@@ -4,6 +4,8 @@
 
 This source review compares `v0.9.0` (`e39b4d0b3`) with `main` at `3e7ce5642`. Paths refer to the latter under `native/`. The last column separates the 0.10.0 scope from what needs testing on a real PC. The review did not run the app.
 
+> **Note of 2026-12-23.** Talk AI can now share a window or a monitor on Wayland. Sharing a window for chat reading is no longer required for 0.10.0. It is a [known limitation](../spec/external-interfaces.md#window-sharing-linux). The table keeps the scope decided at the time.
+
 | Control | What the code does | Scope and checks left |
 |---|---|---|
 | Typing in the main window | Both versions open Settings. The control panel and Quick Chat each send from a separate window (`ui/src/settings.rs`, `control_panel_ui` and `quick_chat_ui`). | Leave the main input out. Opening and closing Quick Chat on Windows beta.2 did not test sending from either window. |
@@ -20,6 +22,8 @@ This source review compares `v0.9.0` (`e39b4d0b3`) with `main` at `3e7ce5642`. P
 # CPUI移行後のデスクトップとVRの操作（日本語版）
 
 2026年12月15日に`v0.9.0`（`e39b4d0b3`）と`main`（`3e7ce5642`）のソースを比較しました。表のパスは後者の`native/`からの相対パスです。右端の欄では0.10.0の対応予定と実機での確認事項を分けました。今回アプリは起動していません。
+
+> **2026年12月23日の追記。** おしゃべりAIでは、Waylandのウィンドウとモニターを共有できるようになりました。チャット読み取りのためのウィンドウの共有は0.10.0の必須から外し、[既知の制限](../spec/external-interfaces.md#ウィンドウの共有linux)にしました。表には当時の対応予定をそのまま残します。
 
 | 操作 | 実装で確認したこと | 対応予定と残る確認 |
 |---|---|---|

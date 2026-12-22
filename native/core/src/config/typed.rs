@@ -27,9 +27,9 @@
 //! speech settings as `astarot_tts::settings::VoiceSettings`, and the core's own objects of
 //! [`objects`](super::objects): the experimental features, the avatar link's parameters and the
 //! message formats. The proxy conversation's options are [`ProxyOptions`], beside their check in
-//! the talk AI's controller, and its names a list of names. The direct voice settings are
+//! [`talk_ai`](super::talk_ai), and its names a list of names. The direct voice settings are
 //! [`DirectSettings`] and the realtime recognition settings [`RealtimeAsrSettings`], each beside
-//! its check in `voice_settings`. The translation settings of [`translation`](super::translation)
+//! its check in [`voice_settings`](super::voice_settings). The translation settings of [`translation`](super::translation)
 //! are each tab's engine and languages ([`TabEngines`], [`YourLanguages`], [`TargetLanguages`]) and
 //! the local translation's device ([`ComputeDevice`]). The services' keys, translation's
 //! ([`AuthKeys`]) and recognition's ([`TranscriptionKeys`]), are of one type
@@ -42,8 +42,8 @@ use super::{
     AuthKeys, AvatarParameters, ComputeDevice, Config, ExperimentalFeatures, Invalid, MessageFormat, RouteSwitches, TabEngines,
     TargetLanguages, TranscriptionKeys, YourLanguages,
 };
-use crate::controller::talk_ai::ProxyOptions;
-use crate::voice_settings::{DirectSettings, RealtimeAsrSettings};
+use super::talk_ai::ProxyOptions;
+use super::voice_settings::{DirectSettings, RealtimeAsrSettings};
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_tts::settings::VoiceSettings;
 use serde_json::{Map, Value, json};
@@ -395,17 +395,6 @@ groups! {
         catalog_layout: String = CATALOG_LAYOUT,
         /// `preset` and the `custom` colors (#965).
         theme: Value = THEME,
-        /// The screen edge the tray companion's hexagram hides at.
-        tray_companion_edge: String = TRAY_COMPANION_EDGE,
-        /// The monitor it shows on; empty for the primary one.
-        tray_companion_monitor: String = TRAY_COMPANION_MONITOR,
-        tray_companion_wheel_hint_shown: bool = TRAY_COMPANION_WHEEL_HINT_SHOWN,
-        /// `start`, `center` or `end` along the hexagram's edge (#1502).
-        tray_companion_position: String = TRAY_COMPANION_POSITION,
-        /// How far the hexagram was turned, in points of 60° (0 to 5, #1502).
-        tray_companion_rotation: i64 = TRAY_COMPANION_ROTATION,
-        /// The tray companion's hexagram at a screen edge (#355).
-        tray_companion_hexagram: bool = TRAY_COMPANION_HEXAGRAM,
     }
 
     /// The hotkeys, and the saved phrases they send.
@@ -526,8 +515,7 @@ groups! {
         send_only_translated: bool = SEND_ONLY_TRANSLATED_MESSAGES,
         send_to_vrc: bool = SEND_MESSAGE_TO_VRC,
         send_received_to_vrc: bool = SEND_RECEIVED_MESSAGE_TO_VRC,
-        /// The VR panel's route switches (#1077): which outputs take their input, and whether with
-        /// the translation.
+        /// The route switches (#1077): which outputs take their input, and whether with the translation.
         routes: RouteSwitches = ROUTE_SWITCHES,
         /// The conversation log.
         logger: bool = LOGGER_FEATURE,
@@ -564,13 +552,6 @@ groups! {
         desktop_settings: Value = OVERLAY_DESKTOP_SETTINGS,
         desktop_placement: Value = OVERLAY_DESKTOP_PLACEMENT,
         io_flow: Value = IO_FLOW_OVERLAY_SETTINGS,
-        vr_panel: bool = OVERLAY_VR_PANEL,
-        vr_panel_settings: Value = OVERLAY_VR_PANEL_SETTINGS,
-        vr_panel_locked: bool = OVERLAY_VR_PANEL_LOCKED,
-        vr_panel_font_size: i64 = OVERLAY_VR_PANEL_FONT_SIZE,
-        vr_launcher_settings: Value = OVERLAY_VR_LAUNCHER_SETTINGS,
-        vr_launcher_auto_hide: bool = OVERLAY_VR_LAUNCHER_AUTO_HIDE,
-        vr_tooltip: bool = OVERLAY_VR_TOOLTIP,
         /// The subtitles' font family; empty for automatic.
         font_family: String = OVERLAY_FONT_FAMILY,
         show_only_translated: bool = OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES,
@@ -744,10 +725,6 @@ groups! {
         release_channels: Vec<String> = SELECTABLE_RELEASE_CHANNEL_LIST,
         max_mic_threshold: i64 = MAX_MIC_THRESHOLD,
         max_speaker_threshold: i64 = MAX_SPEAKER_THRESHOLD,
-        /// In seconds.
-        watchdog_timeout: i64 = WATCHDOG_TIMEOUT,
-        /// In seconds.
-        watchdog_interval: i64 = WATCHDOG_INTERVAL,
         tabs: Vec<String> = SELECTABLE_TAB_NO_LIST,
         target_language_slots: Vec<String> = SELECTED_TAB_TARGET_LANGUAGES_NO_LIST,
         weight_types: Vec<String> = SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST,
@@ -759,9 +736,6 @@ groups! {
         compute_mode: String = COMPUTE_MODE,
         compute_devices: Vec<Value> = SELECTABLE_COMPUTE_DEVICE_LIST,
         send_message_button_types: Vec<String> = SEND_MESSAGE_BUTTON_TYPE_LIST,
-        tray_companion_edges: Vec<String> = TRAY_COMPANION_EDGE_LIST,
-        /// Where along its edge the hexagram can be (#1502).
-        tray_companion_positions: Vec<String> = TRAY_COMPANION_POSITION_LIST,
     }
 }
 
@@ -817,7 +791,8 @@ mod tests {
 
     #[test]
     fn every_default_is_of_its_handles_type() {
-        let defaults = schema::defaults(&environment());
+        let env = environment();
+        let defaults = schema::defaults(&env, &crate::controller::translation::weight_ids(&env));
         let wrong: Vec<&str> = default_types(&defaults).into_iter().filter(|(_, ok)| !ok).map(|(key, _)| key).collect();
         assert!(wrong.is_empty(), "{wrong:?}");
     }
@@ -1015,7 +990,7 @@ mod tests {
 
     #[test]
     fn the_direct_voice_settings_read_field_by_field_and_keep_their_numbers_as_written() {
-        use crate::voice_settings::DirectMode;
+        use crate::config::voice_settings::DirectMode;
         let dir = tempfile::tempdir().unwrap();
         let mut env = environment();
         env.state_dir = dir.path().to_path_buf();
@@ -1203,7 +1178,7 @@ mod tests {
 
     #[test]
     fn the_realtime_settings_read_field_by_field_and_write_the_form_their_check_keeps() {
-        use crate::voice_settings::{RealtimeServer, normalize_realtime};
+        use crate::config::voice_settings::{RealtimeServer, normalize_realtime};
         let dir = tempfile::tempdir().unwrap();
         let config = opened(dir.path());
 

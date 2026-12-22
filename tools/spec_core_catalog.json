@@ -652,71 +652,6 @@
       "immediate": false
     },
     {
-      "endpoint": "/get/data/tray_companion_hexagram",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/enable/tray_companion_hexagram",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/disable/tray_companion_hexagram",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/tray_companion_edge",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/data/tray_companion_edge",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/tray_companion_monitor",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/data/tray_companion_monitor",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/tray_companion_wheel_hint_shown",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/data/tray_companion_wheel_hint_shown",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/tray_companion_position",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/data/tray_companion_position",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/tray_companion_rotation",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/data/tray_companion_rotation",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
       "endpoint": "/get/data/mic_avg_logprob",
       "wait_for_init": false,
       "immediate": false
@@ -902,56 +837,6 @@
       "immediate": false
     },
     {
-      "endpoint": "/get/data/overlay_vr_panel_opacity",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/overlay_vr_panel_anchor",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/overlay_vr_panel_locked",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/overlay_vr_panel_font_size",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/overlay_vr_launcher_hand",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/overlay_vr_launcher_auto_hide",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/overlay_vr_tooltip",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/enable/overlay_vr_tooltip",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/disable/overlay_vr_tooltip",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/data/overlay_vr_panel_font_size",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
       "endpoint": "/get/data/overlay_small_log",
       "wait_for_init": false,
       "immediate": false
@@ -963,11 +848,6 @@
     },
     {
       "endpoint": "/get/data/overlay_large_log",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/overlay_vr_panel",
       "wait_for_init": false,
       "immediate": false
     },
@@ -1313,11 +1193,6 @@
     },
     {
       "endpoint": "/set/disable/notification_vrc_sfx",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/run/feed_watchdog",
       "wait_for_init": false,
       "immediate": false
     },
@@ -2252,82 +2127,7 @@
       "immediate": false
     },
     {
-      "endpoint": "/run/vr_panel_tooltip",
-      "wait_for_init": true,
-      "immediate": false
-    },
-    {
-      "endpoint": "/run/vr_panel_windows",
-      "wait_for_init": true,
-      "immediate": false
-    },
-    {
-      "endpoint": "/run/vr_panel_recall_log",
-      "wait_for_init": true,
-      "immediate": false
-    },
-    {
-      "endpoint": "/run/vr_launcher_reset",
-      "wait_for_init": true,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/vr_panel_layout",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/run/vr_panel_layout_rendered",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/data/overlay_vr_panel_anchor",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/data/overlay_vr_launcher_hand",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/enable/overlay_vr_launcher_auto_hide",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/enable/overlay_vr_panel_locked",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/disable/overlay_vr_launcher_auto_hide",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/disable/overlay_vr_panel_locked",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/data/overlay_vr_panel_opacity",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
       "endpoint": "/set/data/overlay_small_log_settings",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/enable/overlay_vr_panel",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/disable/overlay_vr_panel",
       "wait_for_init": false,
       "immediate": false
     },
@@ -3313,30 +3113,6 @@
       "endpoint": "/run/overlay_small_log_settings"
     },
     {
-      "name": "vr_panel_pointer",
-      "endpoint": "/run/vr_panel_pointer"
-    },
-    {
-      "name": "vr_panel_log_out_of_view",
-      "endpoint": "/run/vr_panel_log_out_of_view"
-    },
-    {
-      "name": "overlay_vr_launcher_hand",
-      "endpoint": "/run/overlay_vr_launcher_hand"
-    },
-    {
-      "name": "vr_panel_launcher_intro",
-      "endpoint": "/run/vr_panel_launcher_intro"
-    },
-    {
-      "name": "overlay_vr_panel_anchor",
-      "endpoint": "/run/overlay_vr_panel_anchor"
-    },
-    {
-      "name": "vr_panel_layout",
-      "endpoint": "/run/vr_panel_layout"
-    },
-    {
       "name": "overlay_large_log_settings",
       "endpoint": "/run/overlay_large_log_settings"
     },
@@ -3389,6 +3165,10 @@
       "endpoint": "/run/talk_ai_status"
     },
     {
+      "name": "talk_ai_answer",
+      "endpoint": "/run/talk_ai_answer"
+    },
+    {
       "name": "talk_ai_proxy_transcript",
       "endpoint": "/run/talk_ai_proxy_transcript"
     },
@@ -3435,13 +3215,6 @@
       "message": "The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then enable it again.",
       "severity": "error",
       "user_action_required": true
-    },
-    {
-      "code": "OVERLAY_VR_PANEL_UNSUPPORTED",
-      "category": "general",
-      "message": "The VR UI is not available in this environment. Subtitle overlays are not affected.",
-      "severity": "error",
-      "user_action_required": false
     },
     {
       "code": "STEAMVR_AUTO_LAUNCH_UNAVAILABLE",
@@ -4300,16 +4073,6 @@
       "default": 2000
     },
     {
-      "key": "WATCHDOG_TIMEOUT",
-      "kind": "readonly",
-      "default": 60
-    },
-    {
-      "key": "WATCHDOG_INTERVAL",
-      "kind": "readonly",
-      "default": 20
-    },
-    {
       "key": "SELECTABLE_TAB_NO_LIST",
       "kind": "readonly",
       "default": [
@@ -4416,25 +4179,6 @@
         "show",
         "hide",
         "show_and_disable_enter_key"
-      ]
-    },
-    {
-      "key": "TRAY_COMPANION_EDGE_LIST",
-      "kind": "readonly",
-      "default": [
-        "right",
-        "left",
-        "top",
-        "bottom"
-      ]
-    },
-    {
-      "key": "TRAY_COMPANION_POSITION_LIST",
-      "kind": "readonly",
-      "default": [
-        "start",
-        "center",
-        "end"
       ]
     },
     {
@@ -4915,36 +4659,6 @@
       }
     },
     {
-      "key": "TRAY_COMPANION_HEXAGRAM",
-      "kind": "immediate",
-      "default": false
-    },
-    {
-      "key": "TRAY_COMPANION_EDGE",
-      "kind": "saved",
-      "default": "right"
-    },
-    {
-      "key": "TRAY_COMPANION_MONITOR",
-      "kind": "saved",
-      "default": ""
-    },
-    {
-      "key": "TRAY_COMPANION_WHEEL_HINT_SHOWN",
-      "kind": "saved",
-      "default": false
-    },
-    {
-      "key": "TRAY_COMPANION_POSITION",
-      "kind": "saved",
-      "default": "center"
-    },
-    {
-      "key": "TRAY_COMPANION_ROTATION",
-      "kind": "saved",
-      "default": 0
-    },
-    {
       "key": "SPEAKER_THRESHOLD",
       "kind": "saved",
       "default": 300
@@ -5097,42 +4811,6 @@
       "default": {
         "desktop": false,
         "count": 1
-      }
-    },
-    {
-      "key": "OVERLAY_VR_PANEL_SETTINGS",
-      "kind": "saved",
-      "default": {
-        "width": 900,
-        "height": 700,
-        "x_pos": 0.5209,
-        "y_pos": 0.6442,
-        "z_pos": -0.9509,
-        "x_rotation": 95.0133,
-        "y_rotation": 44.0232,
-        "z_rotation": 42.6138,
-        "display_duration": 5,
-        "fadeout_duration": 0,
-        "opacity": 1.0,
-        "ui_scaling": 0.4,
-        "tracker": "Playspace"
-      }
-    },
-    {
-      "key": "OVERLAY_VR_LAUNCHER_SETTINGS",
-      "kind": "saved",
-      "default": {
-        "x_pos": 0.0641,
-        "y_pos": -0.0416,
-        "z_pos": -0.0063,
-        "x_rotation": 9.3648,
-        "y_rotation": -22.0338,
-        "z_rotation": -17.1646,
-        "display_duration": 5,
-        "fadeout_duration": 0,
-        "opacity": 1.0,
-        "ui_scaling": 0.1984,
-        "tracker": "LeftHand"
       }
     },
     {
@@ -5389,31 +5067,6 @@
       "key": "OVERLAY_DESKTOP",
       "kind": "saved",
       "default": false
-    },
-    {
-      "key": "OVERLAY_VR_PANEL",
-      "kind": "saved",
-      "default": false
-    },
-    {
-      "key": "OVERLAY_VR_PANEL_LOCKED",
-      "kind": "saved",
-      "default": false
-    },
-    {
-      "key": "OVERLAY_VR_PANEL_FONT_SIZE",
-      "kind": "saved",
-      "default": 17
-    },
-    {
-      "key": "OVERLAY_VR_LAUNCHER_AUTO_HIDE",
-      "kind": "saved",
-      "default": true
-    },
-    {
-      "key": "OVERLAY_VR_TOOLTIP",
-      "kind": "saved",
-      "default": true
     },
     {
       "key": "OVERLAY_FONT_FAMILY",

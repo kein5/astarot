@@ -444,7 +444,7 @@ impl Telemetry {
             theme,
             &mut shown,
             "",
-            SwitchOptions { disabled, name: Some(&label), description: Some(description), at_row_end: true },
+            SwitchOptions { disabled, name: Some(&label), description: Some(description), at_row_end: true, ..SwitchOptions::default() },
         );
         if !disabled {
             placed(ui, &switch);
@@ -464,24 +464,6 @@ impl Telemetry {
             status_readout(ui, theme, ReadoutTone::Info, &tr!(setting_text::telemetry::UNANSWERED).to_string());
         }
         self.show_contents(ui, theme, link, true);
-    }
-
-    /// Draws the setting's row content: the switch, the note while the notice is unanswered,
-    /// and what gets sent.
-    pub fn show_setting(
-        &mut self,
-        ui: &mut Ui<'_>,
-        theme: &SegalTheme,
-        link: Option<&CoreLink>,
-        description: &str,
-        placed: &mut dyn FnMut(&mut Ui<'_>, &cpui::Response),
-    ) -> bool {
-        let mut focused = false;
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            focused = self.show_setting_switch(ui, theme, link, description, placed);
-            self.show_setting_details(ui, theme, link);
-        });
-        focused
     }
 }
 

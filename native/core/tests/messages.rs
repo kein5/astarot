@@ -406,8 +406,8 @@ fn recognised_speech_is_filtered_deduplicated_and_pushed() {
     let mark = run.ui.lines().len();
     core.deliver_transcription(Source::Mic, heard("this is SPAM"), None);
     assert_eq!(
-        run.ui.wait_endpoint(mark, "/run/word_filter")["result"]["message"],
-        "Detected by word filter: this is SPAM"
+        run.ui.wait_endpoint(mark, "/run/word_filter")["result"],
+        json!({ "message": "Detected by word filter: this is SPAM", "source": "mic", "id": null, "text": "this is SPAM" })
     );
     assert!(run.ui.on(mark, "/run/transcription_send_mic_message").is_empty());
 
@@ -415,12 +415,16 @@ fn recognised_speech_is_filtered_deduplicated_and_pushed() {
     core.config().set("ENABLE_OCR_CAPTURE", json!(true)).unwrap();
     let mark = run.ui.lines().len();
     let read =
-        Recognized { text: "hello".into(), language: None, id: Some("transcription-ocr-7".into()), asr_ms: None };
+        Recognized { text: "hello".into(), language: None, id: Some("transcription-ocr-7".into()), ..Recognized::default() };
     assert!(core.deliver_transcription(Source::Ocr, read, None));
     let pushed = run.ui.wait_endpoint(mark, "/run/transcription_ocr_message");
     assert_eq!(pushed["result"]["id"], "transcription-ocr-7");
     assert_eq!(pushed["result"]["source"], "ocr");
     assert!(run.chatbox_text(Duration::from_millis(300)).is_none());
+    // The word filter says which input it took a line from.
+    let mark = run.ui.lines().len();
+    core.deliver_transcription(Source::Ocr, heard("more spam"), None);
+    assert_eq!(run.ui.wait_endpoint(mark, "/run/word_filter")["result"]["source"], "ocr");
 
     // Speech from the speaker reaches the chatbox only when the user asked for it.
     core.config().set("ENABLE_TRANSCRIPTION_RECEIVE", json!(true)).unwrap();
@@ -495,6 +499,28 @@ fn a_microphone_line_that_loses_its_chatbox_turn_says_so_on_its_row_and_in_the_l
     assert_eq!(skipped.len(), 1, "{log}");
     assert!(skipped[0].contains(r#""source":"mic""#), "{}", skipped[0]);
     assert!(!log.contains("マイクの文"), "the text reached process.log");
+    run.ui.stop();
+}
+
+#[test]
+fn the_trace_of_a_typed_message_has_all_of_its_text_and_every_translation() {
+    let slot = |language: &str, country: &str| json!({ "language": language, "country": country, "enable": true });
+    let run = start(json!({}), None);
+    let mut targets = run.ui.ok("/get/data/selected_target_languages", None);
+    targets["1"]["2"] = slot("Korean", "South Korea");
+    targets["1"]["3"] = slot("French", "France");
+    run.ui.ok("/set/data/selected_target_languages", Some(targets));
+    run.translate_with_deepl();
+    let long = "とても長い話です。".repeat(60);
+    let mark = run.ui.lines().len();
+    let answer = run.chat("m-1", &long);
+    let trace = run.ui.wait_endpoint(mark, "/run/io_trace")["result"].clone();
+    assert_eq!((trace["id"].as_str(), trace["text"].as_str()), (Some("m-1"), Some(long.as_str())));
+    let translated: Vec<&Value> = answer["translations"].as_array().unwrap().iter().map(|text| &text["message"]).collect();
+    assert_eq!(translated.len(), 3);
+    assert_eq!(trace["translations"].as_array().unwrap().iter().collect::<Vec<_>>(), translated);
+    assert!(trace["translations"][2].as_str().unwrap().ends_with(&long), "{trace}");
+    assert!(!run.process_log().contains("とても長い話"), "the text reached process.log");
     run.ui.stop();
 }
 
@@ -708,7 +734,7 @@ fn the_overlay_and_speech_hooks_get_each_message_and_a_failure_is_reported() {
     run.ui.stop();
 }
 
-/// #1077: the VR panel's route switches of the chatbox. Each of the voice and typed chat has its
+/// #1077: the route switches of the chatbox. Each of the voice and typed chat has its
 /// own: off, its chatbox is not sent (said as sending to VRChat off); without its translation, the
 /// original goes alone. The other route is not touched, and the switches are saved.
 #[test]
@@ -1284,6 +1310,48 @@ fn a_project_limits_typed_chat_on_both_paths_without_duplicating_delivery() {
         assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("third"));
         assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
     }
+}
+
+#[test]
+fn a_workflow_translates_each_source_by_the_language_preset_of_its_translation() {
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+    let slot = |language: &str, country: &str| json!({ "language": language, "country": country, "enable": true });
+    let run = start(json!({}), None);
+    let mut engines = run.ui.ok("/get/data/selected_translation_engines", None);
+    for tab in ["1", "2"] {
+        engines[tab] = json!("DeepL_API");
+    }
+    run.ui.ok("/set/data/selected_translation_engines", Some(engines));
+    // Preset 1 is Japanese to English. In preset 2 what others say in Korean is read in French.
+    for (endpoint, language) in [("selected_your_languages", slot("French", "France")), ("selected_target_languages", slot("Korean", "South Korea"))] {
+        let mut languages = run.ui.ok(&format!("/get/data/{endpoint}"), None);
+        languages["2"]["1"] = language;
+        run.ui.ok(&format!("/set/data/{endpoint}"), Some(languages));
+    }
+    let core = run.ui.backend.core();
+    let mut plan = core.default_project().duplicate("Two languages".into());
+    let speaker = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.speaker").unwrap();
+    assert!(speaker.set_own(&NodeValue::Languages("2".into())));
+    let plan = core.save_project(plan).unwrap();
+    assert!(core.select_project(plan, core.revoke_delivery()));
+    assert_eq!(run.ui.ok("/set/enable/translation", None), true);
+    let asked = || {
+        let sent = run.fake.seen_under("/deepl-free/v2/translate").pop().unwrap();
+        (sent.body["source_lang"].as_str().unwrap().to_owned(), sent.body["target_lang"].as_str().unwrap().to_owned())
+    };
+    run.chat("typed", "こんにちは");
+    assert_eq!(asked(), ("JA".into(), "EN-US".into()));
+    core.config().set("ENABLE_TRANSCRIPTION_RECEIVE", json!(true)).unwrap();
+    let mark = run.ui.lines().len();
+    core.deliver_transcription(Source::Speaker, heard("annyeong", "Korean"), None);
+    run.ui.wait_endpoint(mark, "/run/transcription_receive_speaker_message");
+    assert_eq!(asked(), ("KO".into(), "FR".into()));
+    // The flow of typed chat and of your voice keeps the languages of theirs.
+    let flow = run.ui.ok("/get/data/io_flow", None);
+    for side in ["chat", "voice"] {
+        assert_eq!(flow[side]["translation"], json!({ "on": true, "source": "Japanese", "targets": ["English"] }), "{side}");
+    }
+    run.ui.stop();
 }
 
 #[test]

@@ -80,10 +80,10 @@ fn a_setting_this_version_does_not_know_is_written_back_as_it_was() {
 }
 
 #[test]
-fn the_settings_of_the_removed_local_whisper_are_not_written_back() {
-    // The local Whisper engine and its options went in #288: a saved file of that time still
-    // names them, and the migration leaves them out of the file (`lifecycle.rs`). They must not
-    // come back as unknown keys kept for a newer version.
+fn the_settings_of_removed_features_are_not_written_back() {
+    // The local Whisper engine and its options went in #288, and the hexagram's overlay and the
+    // VR UI after them: a saved file of that time still names their settings. They must not come back as
+    // unknown keys kept for a newer version.
     let retired = json!({
         "WHISPER_WEIGHT_TYPE": "small",
         "SELECTED_TRANSCRIPTION_COMPUTE_DEVICE": { "device": "cpu", "device_index": 0 },
@@ -92,6 +92,21 @@ fn the_settings_of_the_removed_local_whisper_are_not_written_back() {
         "SPEAKER_NO_REPEAT_NGRAM_SIZE": 3,
         // The notice of the move to speech.cpp, retired in 0.6.0 (#288).
         "LOCAL_ASR_NOTICE_PENDING": true,
+        // The hexagram's overlay, on and moved away from its defaults.
+        "TRAY_COMPANION_HEXAGRAM": true,
+        "TRAY_COMPANION_EDGE": "left",
+        "TRAY_COMPANION_MONITOR": "DP-1",
+        "TRAY_COMPANION_WHEEL_HINT_SHOWN": true,
+        "TRAY_COMPANION_POSITION": "end",
+        "TRAY_COMPANION_ROTATION": 4,
+        // The VR UI, on and changed from its defaults.
+        "OVERLAY_VR_PANEL": true,
+        "OVERLAY_VR_PANEL_SETTINGS": { "width": 1200, "height": 900, "opacity": 0.5, "ui_scaling": 0.4, "tracker": "HMD" },
+        "OVERLAY_VR_PANEL_LOCKED": true,
+        "OVERLAY_VR_PANEL_FONT_SIZE": 20,
+        "OVERLAY_VR_LAUNCHER_SETTINGS": { "x_pos": 0.1, "tracker": "RightHand" },
+        "OVERLAY_VR_LAUNCHER_AUTO_HIDE": false,
+        "OVERLAY_VR_TOOLTIP": false,
     });
     assert_eq!(retired.as_object().unwrap().len(), RETIRED_KEYS.len());
     let known: Vec<&str> = astarot_core::config::schema::keys().iter().map(|key| key.name).collect();
@@ -167,7 +182,7 @@ fn servers(voice: &Value) -> (String, String) {
 fn a_saved_file_that_never_chose_a_speech_server_keeps_the_external_one() {
     // New settings speak through the bundled server (#566). Before that a missing choice meant the
     // external server, so an update keeps it for a saved file that names none; a new install does
-    // not get it. Python's `_migrateSpeechServers` does the same (tests/voice/test_speech_server_migration.py).
+    // not get it. The rule was ported from the Python backend's `_migrateSpeechServers`.
     let bundled = || ("bundled".to_string(), "bundled".to_string());
     let cases: [(Option<&str>, (&str, &str)); 8] = [
         (None, ("bundled", "bundled")),

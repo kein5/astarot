@@ -31,7 +31,7 @@ pub struct Services {
     /// The PC's audio devices (`native/audio-routing`): the lists the device manager watches,
     /// the speech outputs and the virtual microphone check. Tests give fakes.
     pub audio: Arc<dyn astarot_audio_routing::platform::AudioPlatform>,
-    /// SteamVR: the overlays, the VR panel and the watch of SteamVR's auto-launch
+    /// SteamVR: the overlays and the watch of SteamVR's auto-launch
     /// ([`super::overlay`], [`super::steamvr`]).
     pub vr: VrPorts,
     /// Chat reading ([`super::ocr`]).
@@ -163,17 +163,13 @@ pub struct MessagePorts {
     pub clipboard: clipboard::ClipboardFn,
 }
 
-/// SteamVR: the overlays, the VR panel and the watch of SteamVR's auto-launch
+/// SteamVR: the overlays and the watch of SteamVR's auto-launch
 /// ([`super::overlay`], [`super::steamvr`]).
 #[derive(Clone)]
 pub struct VrPorts {
     /// SteamVR for the VR overlays and the clipboard: OpenVR, loaded when SteamVR runs
     /// ([`super::overlay`]). One connection serves both ([`astarot_vr_overlay::shared::SharedVr`]).
     pub runtime: Arc<dyn astarot_vr_overlay::runtime::Vr>,
-    /// Where the VR panel's page is captured. The app hands its page to it
-    /// ([`astarot_vr_overlay::surface::Native`], #1491) and gives it here; `None`, the default,
-    /// where nothing hands a page over and the VR panel cannot run.
-    pub panel_surface: Option<Arc<dyn astarot_vr_overlay::surface::PanelSurface>>,
     /// The subtitle fonts, from the settings' environment ([`overlay::default_fonts`]).
     pub fonts: Arc<dyn Fn(&crate::config::Environment) -> Arc<astarot_vr_overlay::fonts::FontLibrary> + Send + Sync>,
     /// How often the overlay looks for SteamVR while it does not run (10 seconds), and the
@@ -275,7 +271,6 @@ impl Default for Services {
             audio: Arc::new(astarot_audio_routing::platform::NativePlatform),
             vr: VrPorts {
                 runtime: vr,
-                panel_surface: None,
                 fonts: Arc::new(overlay::default_fonts),
                 steamvr_poll: Duration::from_secs(10),
                 steamvr_install: steamvr::this_install(),

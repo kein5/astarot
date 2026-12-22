@@ -33,6 +33,7 @@ fn press(hotkeys: &Win32Hotkeys, number: usize) {
     assert_ne!(unsafe { PostThreadMessageW(hotkeys.thread_id(), WM_HOTKEY, number, 0) }, 0);
 }
 
+// CT-24 (docs/spec/contracts.md): each hotkey runs its own action, until it is unregistered.
 #[test]
 fn a_registered_hotkey_reports_its_action_until_it_is_unregistered() {
     let (handler, received) = recording();

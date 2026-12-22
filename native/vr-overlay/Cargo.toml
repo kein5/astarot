@@ -1,7 +1,7 @@
 [package]
 name = "astarot-vr-overlay"
 version = "0.0.0"
-description = "The SteamVR overlays of ASTAROT: the subtitle logs, the VR panel and its launcher (codename Nuberus)"
+description = "The SteamVR overlays of ASTAROT: the subtitle logs (codename Nuberus)"
 edition = "2024"
 license.workspace = true
 publish = false
@@ -27,12 +27,7 @@ windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
-    "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi_Common",
-    "Win32_Graphics_Gdi",
-    "Win32_Storage_Xps",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_SystemInformation",
-    "Win32_UI_HiDpi",
-    "Win32_UI_WindowsAndMessaging",
 ] }

@@ -130,7 +130,6 @@ impl Run {
             devices: None,
             websocket_token: None,
         });
-        options.watchdog = None;
         options.services = services;
         let link = CoreLink::start(options, Hooks::default());
         Self { link, _dir: dir }
@@ -302,7 +301,7 @@ fn check_scrolled_voice_actions(language: &str, scaling: i64) {
         let _ = ctx.frame(&mut target, &mut app);
     }
     let top = app.settings_frame().layout().page.y;
-    ctx.input.pointer = Some((200.0, 250.0));
+    ctx.input.pointer = Some((200.0, 200.0));
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.scroll = 600.0;
     for _ in 0..4 {
@@ -310,19 +309,30 @@ fn check_scrolled_voice_actions(language: &str, scaling: i64) {
     }
     assert!(app.settings_frame().layout().page.y < top - 100.0, "top={top}, now={:?}", app.settings_frame().layout());
     assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&voice_ui::TOPBAR_STOP.to_string())));
-    for back in [false, true] {
-        let label = voice_ui::MUTE_ROW;
-        if back {
-            ctx.input.push_key(cpui::Key::Tab);
-            let _ = ctx.frame(&mut target, &mut app);
-        }
+    let label = voice_ui::MUTE_ROW.to_string();
+    let tab = |ctx: &mut cpui::Context, target: &mut cpui::Offscreen, app: &mut SettingsApp, back: bool| {
         ctx.input.shift = back;
         ctx.input.push_key(cpui::Key::Tab);
-        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(target, app);
+        ctx.input.shift = false;
         let tree = ctx.accessibility();
-        let focused = tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, node)| node);
-        assert_eq!(focused.and_then(|node| node.label()), Some(label.to_string().as_str()));
-        let bounds = focused.unwrap().bounds().unwrap();
+        tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, node)| node.clone())
+    };
+    // The keyboard passes the sidebar first, then what stands above the page.
+    let mut focused = None;
+    for _ in 0..40 {
+        focused = tab(&mut ctx, &mut target, &mut app, false).filter(|node| node.label() == Some(&label));
+        if focused.is_some() {
+            break;
+        }
+    }
+    for back in [false, true] {
+        if back {
+            let _ = tab(&mut ctx, &mut target, &mut app, false);
+            focused = tab(&mut ctx, &mut target, &mut app, true);
+        }
+        let node = focused.as_ref().filter(|node| node.label() == Some(&label)).expect("Tab reaches the mute");
+        let bounds = node.bounds().unwrap();
         assert!(bounds.x0 >= 0.0 && bounds.x1 <= 400.0 && bounds.y0 >= 0.0 && bounds.y1 <= 300.0, "{language} {scaling}%: {bounds:?}");
     }
     assert!(run.link.shutdown(TIMEOUT));
@@ -605,6 +615,7 @@ fn a_message_is_sent_once_by_a_submit_and_blank_text_sends_nothing() {
 
 /// Quick Chat sends as the control panel's box does, and keeps the text until the core has taken
 /// the message: the answer says whether it did, in the one poll it comes in.
+// CT-24 (docs/spec/contracts.md): one send reaches the core once, and an unsent text is kept.
 #[test]
 fn quick_chat_keeps_its_text_until_the_core_takes_the_message() {
     let run = Run::start();
@@ -632,6 +643,12 @@ fn quick_chat_keeps_its_text_until_the_core_takes_the_message() {
     assert_eq!(answer, Some(true), "the core took the message");
     assert_eq!(message.poll(link), None, "the answer is told once");
     assert!(!message.is_sending());
+    // "Send message to VRChat" is off in new settings: the core takes the message, and its answer
+    // says that VRChat did not get it. The next edit forgets that.
+    let off = astarot_i18n::keys::main_page::message_log::SENT_VRCHAT_OFF.to_string();
+    assert_eq!(message.undelivered().map(|output| (output.words.as_str(), output.failed)), Some((off.as_str(), false)));
+    message.forget_undelivered();
+    assert_eq!(message.undelivered(), None);
 
     assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
     let received = received(&run);
@@ -910,7 +927,7 @@ fn a_saved_phrases_hotkey_sends_it_as_typed_text_only_while_the_feature_is_on() 
 }
 
 #[test]
-fn settings_window_places_toasts_beside_the_sidebar_rail() {
+fn the_bottom_bar_says_what_the_core_refuses_and_the_bell_keeps_it() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
@@ -929,25 +946,48 @@ fn settings_window_places_toasts_beside_the_sidebar_rail() {
     for _ in 0..4 {
         frame(&mut ctx, &mut target, &mut app);
     }
-    // Trigger a core notice that SettingsApp renders as a toast.
+    // Without a route to watch, the bar itself says that the state is not known: what is new
+    // stands right over it.
+    let unknown = astarot_i18n::keys::node_graph::sidebar::UNKNOWN.to_string();
+    // The core refuses it with a warning.
     run.link.send("/run/not_an_endpoint_of_the_core", None);
-    let mut toast_bounds = None;
     let deadline = Instant::now() + TIMEOUT;
-    while Instant::now() < deadline {
+    let mut told = None;
+    while told.is_none() && Instant::now() < deadline {
         frame(&mut ctx, &mut target, &mut app);
-        if let Some((_, node)) = ctx.accessibility().nodes.iter().find(|(_, n)| n.role() == cpui::accesskit::Role::Status && n.live().is_some()) {
-            toast_bounds = node.bounds();
-            break;
-        }
+        told = ctx.accessibility().nodes.iter()
+            .find(|(_, n)| n.role() == cpui::accesskit::Role::Alert && n.label() != Some(&unknown))
+            .and_then(|(_, n)| Some((n.label()?.to_owned(), n.bounds()?)));
         std::thread::sleep(Duration::from_millis(10));
     }
-    let toast = toast_bounds.expect("toast appeared in settings window");
-    let rail = app.settings_frame().layout().menu;
-    assert!(rail.w > 0.0, "sidebar rail laid out: {rail:?}");
-    assert!(
-        toast.x0 >= f64::from(rail.x + rail.w),
-        "toast {toast:?} overlaps sidebar rail {rail:?}"
-    );
+    let (words, line) = told.expect("the bar says what the core refused");
+    let button = |label: String| {
+        ctx.accessibility().nodes.iter()
+            .find(|(_, n)| n.role() == cpui::accesskit::Role::Button && n.label() == Some(label.as_str()))
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("no {label}"))
+    };
+    let bell = button(astarot_i18n::keys::node_graph::UNREAD_NOTIFICATIONS.to_string());
+    let settings = button(astarot_i18n::keys::node_graph::sidebar::SETTINGS.to_string());
+    assert!(line.y1 <= bell.y0 && line.y0 >= bell.y0 - 60., "{line:?} is not over the bar with {bell:?}");
+    assert!(line.x0 >= settings.x1, "{line:?} covers the sidebar's buttons {settings:?}");
+    // It goes by itself, and the bell keeps it.
+    for _ in 0..700 {
+        frame(&mut ctx, &mut target, &mut app);
+    }
+    let shows = |ctx: &cpui::Context| ctx.accessibility().nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(words.as_str())));
+    assert!(!shows(&ctx));
+    ctx.input.pointer = Some((((bell.x0 + bell.x1) * 0.5) as f32, ((bell.y0 + bell.y1) * 0.5) as f32));
+    frame(&mut ctx, &mut target, &mut app);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    frame(&mut ctx, &mut target, &mut app);
+    (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+    frame(&mut ctx, &mut target, &mut app);
+    ctx.input.released = false;
+    for _ in 0..4 {
+        frame(&mut ctx, &mut target, &mut app);
+    }
+    assert!(shows(&ctx), "the bell lists it");
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -1143,7 +1183,6 @@ fn saved_phrase_hotkey_does_not_send_stale_text_while_edit_is_pending_or_failed(
         devices: None,
         websocket_token: None,
     });
-    options.watchdog = None;
     options.services = services();
 
     let sent_messages: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -1362,7 +1401,6 @@ fn saved_phrase_hotkey_holds_sending_when_audio_change_is_refused() {
         devices: None,
         websocket_token: None,
     });
-    options.watchdog = None;
     options.services = services();
 
     let sent_messages: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -1531,7 +1569,6 @@ fn losing_focus_before_poll_cancels_record_after_save() {
         devices: None,
         websocket_token: None,
     });
-    options.watchdog = None;
     options.services = services();
 
     let record_requests: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));

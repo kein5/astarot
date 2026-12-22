@@ -1,23 +1,79 @@
 # astarot-vr-overlay
 
-SteamVR のオーバーレイを受け持つ Rust クレートです。字幕の一行ログ（小）と複数行ログ（大）、VR パネル（ログウィンドウ、ランチャー、一時ウィンドウ）を表示します。Issue #282 の範囲で、`src-python/models/overlay/` を置き換えます。中核（`native/core`）がこのクレートを使い、アプリのプロセスの中で動きます。
+[日本語版](#astarot-vr-overlay日本語版)
+
+This Rust crate handles the SteamVR overlays. It shows the captions as a single-line log (small) and a multi-line log (large). It came from the Python backend's `src-python/models/overlay/`, moved in issue #282. The core (`native/core`) uses this crate, and it runs inside the app's process.
+
+## What replaces what in the Python version
+
+| Python (`src-python/models/overlay/`) | Rust |
+|---|---|
+| `Overlay` in [`overlay.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay.py) (starting and stopping, waiting for SteamVR, positions, fading) | `engine::Overlay` |
+| `updateGrab` in [`overlay.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay.py) and what is around it (the laser, grabbing, scaling) | `engine/input.rs` |
+| The calculation of pose and time in [`overlay.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay.py) | `layout`, `math`, `pose`, `timing` |
+| [`overlay_image.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay_image.py) | `subtitle` |
+| [`overlay_fonts.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay_fonts.py) | `fonts` |
+| pyopenvr | `openvr` (loads `openvr_api` at run time) |
+| [`models/process_check.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/process_check.py) (the check for `vrmonitor`; it now looks for `vrserver` too, because SteamVR on Steam Frame does not open `vrmonitor`, #944) | `process` |
+| [`models/openvr_session.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/openvr_session.py) (shares the OpenVR connection with a reference count) | `shared::SharedVr` |
+
+`layout`, `math`, `pose` and `timing` used to be in the Tauri shell ([`vr_overlay` in v0.4.0](https://github.com/kein5/astarot/tree/v0.4.0/src-tauri/src/vr_overlay)). The tests that compare them with Python's values (`src/reference_tests.rs` and `tests/vr_overlay_reference/`) were moved here too.
+
+## How it connects to SteamVR
+
+- OpenVR's C API (`openvr_api`) is loaded only while SteamVR is running. The build does not need the OpenVR SDK. The function tables are those of OpenVR 2.12 (`IVRSystem_023`, `IVROverlay_028`, `IVRApplications_007`, `IVRRenderModels_006`), the same version as pyopenvr 2.12.1401, which Python used. Functions are called by their position in the table. The position is declared together with the function's name (`astarot_openvr_client::fn_table!`), and a test compares it with pyopenvr's function tables (`native/openvr-client/tests/data/pyopenvr_fn_tables.json`). With a wrong position, a different function is called without an error (#610). `IVRApplications` is used to read where voice typing pastes (SteamVR's scene app), and for the registration in SteamVR's list of apps and the mark for automatic start (`registration`, #1384). The overlays work even when it cannot be obtained.
+- A process has one OpenVR connection. `shared::SharedVr` connects for the first user, hands the same connection to later users, and closes it when the last user lets go. The core shares it between the overlays and the clipboard of voice typing.
+- `astarot-openvr-client` looks for the library for the whole process (#1347). The order is the environment variable `ASTAROT_OPENVR_API` (formerly `VRCT_OPENVR_API`), next to the executable, the library bundled with the app (`_internal/openvr`, which the core registers at startup), and the system's search path. When it is not found, that is reported with `OVERLAY_RUNTIME_FAILED` as a failure to connect although SteamVR is running. Both the Windows and the Linux version bundle the OpenVR client library (`tools/runtime_libraries.py`).
+- On Windows, the small and the large captions each have a shared Direct3D 11 texture, which is passed with `SetOverlayTexture`. The same GPU as SteamVR's is used. When the size of the image changes, the old texture is released only after the new one has been submitted.
+- The pointer's mark is passed with `SetOverlayRaw`. On Linux, the captions are passed with `SetOverlayRaw` too.
+
+## Caption fonts
+
+Python bundled four Noto Sans fonts, for Japanese, Korean, Simplified Chinese and Traditional Chinese (29.6 MB). This crate bundles no fonts and uses the fonts on the user's PC. It looks in `Fonts` and the user's font folder on Windows, and in the folders that fontconfig reads by default on Linux (`/usr/share/fonts`, `~/.local/share/fonts` and others), and builds the list of font names from the `name` table of each font file. (It does not call fontconfig itself.)
+
+1. The font chosen in the settings (`FontLibrary::set_family`, the core's `OVERLAY_FONT_FAMILY`).
+2. The standard fonts of each language. For Japanese: Yu Gothic UI, Meiryo, Noto Sans CJK JP and others. For Korean: Malgun Gothic, Noto Sans CJK KR and others. For Simplified Chinese: Microsoft YaHei, Noto Sans CJK SC and others. For Traditional Chinese: Microsoft JhengHei, Noto Sans CJK TC and others. For other languages (the Latin script): Segoe UI, Noto Sans, DejaVu Sans and others.
+3. For a character that 1 and 2 do not have, a font on the system that has it. A character that no font has is not drawn.
+
+`FontLibrary::missing_languages` returns which of Japanese, Korean and Chinese (Simplified and Traditional) no font on this PC can draw (for example on Linux without CJK fonts).
+
+## Controllers
+
+`engine/input.rs` corresponds to Python's `updateGrab` and what is around it. The laser leaves the tip of each controller at 12 degrees upward, and SteamVR's `ComputeOverlayIntersection` tells what it hits.
+
+- You grab a caption log with the grip to move it, and on release `Event::Position` asks for the position to be saved. While grabbing, the trigger scales and the stick moves the log away or closer. A log attached to a hand cannot be grabbed with that hand.
+- The transparent parts of a caption picture cannot be pointed at.
+
+## Tests
+
+```sh
+cargo test --locked --manifest-path native/vr-overlay/Cargo.toml
+```
+
+`runtime::fake::FakeVr` stands in for SteamVR. The fake holds the poses and buttons of the controllers and answers what the laser hits from the positions of the overlays placed in it. `tests/interaction.rs` checks that only the places with captions can be pointed at, grabbing, moving and saving, the limits of scaling, and what happens when a controller is lost. No real SteamVR, headset or GPU is used. The fonts are the system's, and the pixel values of the drawn characters are not compared (the fonts differ between OSes). `native/core/tests/vr_overlay.rs` checks the behavior seen from the core.
+
+Grabbing and moving the logs has not been checked with a real SteamVR yet: whether the laser hits, and whether the trigger, the grip, the stick and the direction of the tip can be read (the first point of item 8 under "Decisions needed" in `docs/records/core-integration.md`).
+
+---
+
+# astarot-vr-overlay（日本語版）
+
+SteamVR のオーバーレイを受け持つ Rust クレートです。字幕の一行ログ（小）と複数行ログ（大）を表示します。由来は Python のバックエンドの `src-python/models/overlay/` で、Issue #282 で移しました。中核（`native/core`）がこのクレートを使い、アプリのプロセスの中で動きます。
 
 ## Python 版との対応
 
 | Python（`src-python/models/overlay/`） | Rust |
 |---|---|
-| [`overlay.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay.py) の `Overlay`（起動と停止、SteamVR を待つこと、位置、フェード、VR パネル） | `engine::Overlay` |
-| [`overlay.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay.py) の `updateGrab` とその周り（レーザー、VR 画面への入力、掴む、拡大縮小、角での大きさの変更、操作バー） | `engine/input.rs` |
-| [`overlay.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay.py) の `computeVrLayout` などの並びと姿勢の計算 | `layout`、`math`、`placement`、`pose`、`timing` |
-| [`overlay_tooltip.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay_tooltip.py) | `tooltip` |
+| [`overlay.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay.py) の `Overlay`（起動と停止、SteamVR を待つこと、位置、フェード） | `engine::Overlay` |
+| [`overlay.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay.py) の `updateGrab` とその周り（レーザー、掴む、拡大縮小） | `engine/input.rs` |
+| [`overlay.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay.py) の姿勢と時間の計算 | `layout`、`math`、`pose`、`timing` |
 | [`overlay_image.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay_image.py) | `subtitle` |
 | [`overlay_fonts.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay_fonts.py) | `fonts` |
 | pyopenvr | `openvr`（`openvr_api` を実行時に読み込む） |
-| [`window_capture.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/window_capture.py)、[`window_capture_linux.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/window_capture_linux.py) | `surface` |
 | [`models/process_check.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/process_check.py)（`vrmonitor` の確認。今は `vrserver` も見る。Steam Frame の SteamVR は `vrmonitor` を開かないため、#944） | `process` |
 | [`models/openvr_session.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/openvr_session.py)（OpenVR の接続を参照数で共有する） | `shared::SharedVr` |
 
-`layout` から `tooltip` までは、以前は `src-tauri/src/vr_overlay/` にありました。Python の値と照らし合わせる試験（`src/reference_tests.rs` と `tests/vr_overlay_reference/`）もここへ移しました。
+`layout`、`math`、`pose`、`timing` は、以前は Tauri のシェルにありました（[v0.4.0 の `vr_overlay`](https://github.com/kein5/astarot/tree/v0.4.0/src-tauri/src/vr_overlay)）。Python の値と照らし合わせる試験（`src/reference_tests.rs` と `tests/vr_overlay_reference/`）もここへ移しました。
 
 ## SteamVR とのつなぎ方
 
@@ -25,7 +81,7 @@ SteamVR のオーバーレイを受け持つ Rust クレートです。字幕の
 - OpenVR の接続はプロセスに 1 つです。`shared::SharedVr` は最初の利用者のときに接続し、後の利用者には同じ接続を渡し、最後の利用者が手放したときに閉じます。中核はオーバーレイと音声タイピングのクリップボードでこれを共有します。
 - ライブラリは `astarot-openvr-client` がプロセス全体のために探します（#1347）。順は、環境変数 `ASTAROT_OPENVR_API`（旧名は `VRCT_OPENVR_API`）、実行ファイルの隣、アプリに同梱したライブラリ（`_internal/openvr`。中核が起動のときに登録します）、システムの検索パスです。見つからないときは、SteamVR が動いているのにつなげなかったものとして `OVERLAY_RUNTIME_FAILED` を知らせます。Windows版とLinux版のどちらにもOpenVRクライアントライブラリを同梱します（`tools/runtime_libraries.py`）。
 - Windows では、大小の字幕にそれぞれ Direct3D 11 の共有テクスチャを用意し、`SetOverlayTexture` で渡します。SteamVR と同じ GPU を使い、画像の寸法が変わるときは新しいテクスチャの送出に成功してから古い方を解放します。
-- Windows の VR パネルは、操作バーと吹き出しを含む各領域で 1 枚のテクスチャを共有します。角で大きさを変えるときの枠には別の 1 枚を使います。ポインタの印は `SetOverlayRaw` で渡します。Linux では字幕、パネル、枠、ポインタの印をすべて `SetOverlayRaw` で渡します。
+- ポインタの印は `SetOverlayRaw` で渡します。Linux では字幕も `SetOverlayRaw` で渡します。
 
 ## 字幕の書体
 
@@ -41,9 +97,8 @@ Python は Noto Sans の日本語・韓国語・簡体字・繁体字の 4 書�
 
 `engine/input.rs` が Python の `updateGrab` とその周りにあたります。レーザーは各コントローラの先端から 12 度上に出し、SteamVR の `ComputeOverlayIntersection` で当たりを調べます。
 
-- VR 画面ではトリガーが左クリック、スティックの上下がスクロールです。入力は `PanelSurface::pointer` で VR 画面に送ります。CPUI版の入力処理は`native/app/src/vr_panel.rs`にあります。
-- グリップで掴んで動かし、離すと `Event::Position` で保存を頼みます。掴んだままトリガーで拡大縮小、スティックで遠ざける・近づける、ログの角で大きさを変える（新しい大きさで描くまで枠を出す）ことができます。ロックしたログは掴めません。
-- ログを少し指していると、下に操作バーを出します。ホバーの吹き出しは、指している位置がボタンの上にあるときだけ出します。
+- グリップで字幕のログを掴んで動かし、離すと `Event::Position` で保存を頼みます。掴んだままトリガーで拡大縮小、スティックで遠ざける・近づけることができます。手に付けたログは、その手では掴めません。
+- 字幕の絵の透明なところは指せません。
 
 ## 試験
 
@@ -51,4 +106,6 @@ Python は Noto Sans の日本語・韓国語・簡体字・繁体字の 4 書�
 cargo test --locked --manifest-path native/vr-overlay/Cargo.toml
 ```
 
-SteamVR の代わりに `runtime::fake::FakeVr` を使います。偽物はコントローラの姿勢とボタンを持ち、置いたオーバーレイの位置からレーザーの当たりを答えます。`tests/interaction.rs` は、指す・押す・スクロールする、掴んで動かして保存する、ロック、拡大縮小の限度、角での大きさの変更と枠、操作バーとホバーの吹き出し、コントローラを見失ったとき、を確かめます。実機の SteamVR、ヘッドセット、GPU は使いません。書体はシステムのものを使い、描いた字の画素の値までは比べません（OS で書体が違うため）。中核から見た振る舞いは `native/core/tests/vr_overlay.rs` が確かめます。実機での確認が残っていることは `docs/internals/core-integration.md` の「判断が要ること」の 8 にあります。
+SteamVR の代わりに `runtime::fake::FakeVr` を使います。偽物はコントローラの姿勢とボタンを持ち、置いたオーバーレイの位置からレーザーの当たりを答えます。`tests/interaction.rs` は、字幕のあるところだけを指すこと、掴んで動かして保存すること、拡大縮小の限度、コントローラを見失ったときを確かめます。実機の SteamVR、ヘッドセット、GPU は使いません。書体はシステムのものを使い、描いた字の画素の値までは比べません（OS で書体が違うため）。中核から見た振る舞いは `native/core/tests/vr_overlay.rs` が確かめます。
+
+ログを掴んで動かす操作は、まだ実機の SteamVR で確かめていません。残っている確認は、レーザーが当たることと、トリガー、グリップ、スティック、先端の向きを読めることです（`docs/records/core-integration.md` の「判断が要ること」の 8 の 1 つ目）。

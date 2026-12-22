@@ -34,7 +34,7 @@ NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/server-r
                  "native/translate-onnx", "native/tts", "native/core", "native/ocr-runtime", "native/rvc-runtime",
                  "native/talk-ai", "native/error-codes", "native/graph-cli", "native/model-catalog",
                  "native/llama-server", "native/voicevox",
-                 "native/platform", "native/i18n", "native/segal-cpui", "native/ui", "native/ui-vr",
+                 "native/platform", "native/i18n", "native/segal-cpui", "native/ui",
                  "native/overlay", "native/app")
 # tests/devtools/test_cargo_workspace.py keeps the root manifest's list equal to this one.
 CARGO_MEMBERS = ("tools/text-gates", *NATIVE_CRATES, "native/test-fakes")
@@ -65,14 +65,12 @@ OSV_FOUND = 1
 # gitleaks read the checkout at root even when dev.py runs from another repository's hook.
 GIT_LOCATION = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
                 "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX")
-SETUP_SCOPES = ("headless", "ui", "browser", "rust", "resources", "integration", "hooks")
+SETUP_SCOPES = ("headless", "ui", "rust", "resources", "integration", "hooks")
 OWNER_FILE = ".vrct-vox-dev-env"
 OWNER = "VRCT-VOX developer environment v1\n"
-# Plain unit tests that live in tests/platform next to the helpers they test; the rest of
-# that folder needs a desktop, a driver or real devices and runs only when asked.
+# Plain unit tests that live in tests/platform; the rest of that folder needs a built app and a
+# display, and runs only when asked.
 PLATFORM_UNIT_TESTS = (
-    # The teardown of the GUI tests' driver, on throwaway processes (Linux only).
-    "tests/platform/test_native_driver_teardown.py",
     "tests/platform/test_display_power_guard.py",
 )
 LINT_PATHS = [
@@ -184,13 +182,13 @@ def env_series(directory):
     return (int(match[1]), int(match[2])) if match else None
 
 
-def choose_python(root, explicit=None, *, profile="headless"):
+def choose_python(root, explicit=None):
     if explicit:
         candidate = Path(explicit).expanduser()
         if not candidate.is_absolute():
             candidate = root / candidate
         return str(candidate.absolute())
-    candidates = [env_python(root / f"build/dev/{profile}-venv"), env_python(root / ".venv")]
+    candidates = [env_python(root / "build/dev/headless-venv"), env_python(root / ".venv")]
     return str(next((p for p in candidates if p.is_file()), candidates[0]))
 
 
@@ -499,18 +497,16 @@ def doctor(args, root, *, preflight=False):
     pinned = pinned_versions(root)
     for tool_name in sorted(needed_tools):
         tool(tool_name, pinned.get(tool_name))
-    python_scopes = set(selected) & {"voice", "lint", "browser"}
+    python_scopes = set(selected) & {"voice", "lint"}
     series = python_series(root)
     for scope in sorted(python_scopes):
-        python = choose_python(root, args.python, profile="browser" if scope == "browser" else "headless")
-        remedy_scope = "browser" if scope == "browser" else "headless"
-        remedy = f"python tools/dev.py setup --scope {remedy_scope} (or pass --python /path/to/python)"
+        python = choose_python(root, args.python)
+        remedy = "python tools/dev.py setup --scope headless (or pass --python /path/to/python)"
         if not Path(python).is_file():
             row(scope, "missing", f"Python environment missing: {python}", remedy)
             continue
-        packages = {"voice": ["pytest", "PyYAML", "numpy", "psutil", "pillow", "tqdm", "python-osc", "openvr"],
-            "lint": ["ruff"],
-            "browser": ["pytest", "playwright", "python-osc"]}[scope]
+        packages = {"voice": ["pytest", "PyYAML", "numpy", "psutil", "pillow", "tqdm", "openvr"],
+            "lint": ["ruff"]}[scope]
         script = "import sys, importlib.metadata as m; print(sys.version); " + "; ".join(
             f"print({p!r}, m.version({p!r}))" for p in packages)
         if scope != "lint" and series:
@@ -544,14 +540,12 @@ def owned_environment(target, root):
     if target.exists():
         marker = target / OWNER_FILE
         if not target.is_dir() or not marker.is_file() or marker.read_text(encoding="utf-8") != OWNER:
-            raise DevError(f"Environment is not owned by dev.py: {target}. Preserve it and choose an explicit existing Python for browser dependencies.")
+            raise DevError(f"Environment is not owned by dev.py: {target}. Move it away before running setup again.")
         if not env_python(target).is_file():
             raise DevError(f"Owned environment is incomplete: {target}. Inspect it before recreating it manually.")
 
 
 def setup(args, root):
-    if args.python and args.scope != "browser":
-        raise DevError("setup --python is supported only with --scope browser (additive install). Other scopes use owned environments.")
     if args.scope == "resources":
         return setup_resources(args, root)
     if args.scope == "hooks":
@@ -566,51 +560,34 @@ def setup(args, root):
             f"net.offline={'true' if args.offline else 'false'}", "fetch", "--locked",
             "--manifest-path", "Cargo.toml"])], root, dry_run=args.dry_run)
     uv = ["uv", *(["--offline"] if args.offline else [])]
-    # Every scope installs an exact subset of uv.lock (pyproject.toml groups).
-    groups = {"headless": ["--only-group", "voice-test"], "browser": ["--only-group", "voice-ui-test"]}[args.scope]
-    requirement = f"build/dev/{args.scope}-requirements.txt"
-    target = root / f"build/dev/{args.scope}-venv"
-    python = choose_python(root, args.python) if args.python else str(env_python(target))
+    # The headless scope installs an exact subset of uv.lock (a pyproject.toml group).
+    requirement = "build/dev/headless-requirements.txt"
+    target = root / "build/dev/headless-venv"
     # The Python mise.toml pins; uv finds it on PATH and never fetches one of its own.
     series = python_series(root)
     label = f"Python {series[0]}.{series[1]}" if series else "Python"
-    if args.python:
-        if not args.dry_run and not Path(python).is_file():
-            raise DevError(f"Existing Python not found: {python}")
+    owned_environment(target, root)
+    # An owned environment from an earlier pin cannot take the lock's wheels: make it again.
+    stale = bool(series) and target.exists() and env_series(target) != series
+    if not target.exists() or stale:
+        version = ["--python", f"{series[0]}.{series[1]}"] if series else []
+        step = Step(f"isolated {label} environment", [*uv, "venv", *version, *(["--clear"] if stale else []),
+            "--no-python-downloads", str(target)])
+        result = execute([step], root, dry_run=args.dry_run)
+        if result:
+            return result
         if not args.dry_run:
-            result = probe([python, "-c", "import sys,json; print(json.dumps({'venv': sys.prefix != sys.base_prefix, 'version': list(sys.version_info[:2])}))"], root)
-            try:
-                info = json.loads(result.stdout) if result.returncode == 0 else {}
-            except ValueError:
-                info = {}
-            if not info.get("venv") or (series and info.get("version") != list(series)):
-                raise DevError(f"Browser dependencies require an existing {label} virtual environment; system Python is never modified.")
-    else:
-        owned_environment(target, root)
-        # An owned environment from an earlier pin cannot take the lock's wheels: make it again.
-        stale = bool(series) and target.exists() and env_series(target) != series
-        if not target.exists() or stale:
-            version = ["--python", f"{series[0]}.{series[1]}"] if series else []
-            step = Step(f"isolated {label} environment", [*uv, "venv", *version, *(["--clear"] if stale else []),
-                "--no-python-downloads", str(target)])
-            result = execute([step], root, dry_run=args.dry_run)
-            if result:
-                return result
-            if not args.dry_run:
-                (target / OWNER_FILE).write_text(OWNER, encoding="utf8")
-    # The export is a complete transitive set. Owned environments are synced
-    # to it exactly; an explicit existing environment only gains packages.
+            (target / OWNER_FILE).write_text(OWNER, encoding="utf8")
+    # The export is a complete transitive set. The environment is synced to it exactly.
     # --no-build takes wheels only, as CI does: building a source distribution
     # would run the package's own scripts. A Python or system that the lock's
     # wheels do not cover stops here instead of building one.
-    method = "install" if args.python else "sync"
     return execute([
         Step("verify Python lock", [sys.executable, str(root / "tools/check_python_lock.py"), str(root / "uv.lock")]),
         Step("locked requirements", [*uv, "export", "--quiet", "--frozen", "--no-header",
-            "--no-annotate", "--format", "requirements-txt", "--no-emit-project", *groups,
+            "--no-annotate", "--format", "requirements-txt", "--no-emit-project", "--only-group", "voice-test",
             "--output-file", requirement]),
-        Step("Python dependencies", [*uv, "pip", method, "--no-build", "--python", python,
-            *([] if method == "sync" else ["-r"]), requirement]),
+        Step("Python dependencies", [*uv, "pip", "sync", "--no-build", "--python", str(env_python(target)), requirement]),
     ], root, dry_run=args.dry_run)
 
 
@@ -620,7 +597,7 @@ def parser():
     commands = result.add_subparsers(dest="command", required=True)
     for command in ("doctor", "check"):
         sub = commands.add_parser(command, help="Inspect local prerequisites" if command == "doctor" else "Run selected model-free checks")
-        sub.add_argument("--scope", choices=(*SCOPES, "browser") if command == "doctor" else SCOPES,
+        sub.add_argument("--scope", choices=SCOPES,
                          default="quick", help="quick = tooling + text + lint; all also runs ui, voice, Rust, integration, workflows, crates, links, refs and hooks (default: quick)")
         sub.add_argument("--python", help="Existing environment's Python executable; never installs packages")
         if command == "doctor":
@@ -632,7 +609,6 @@ def parser():
             sub.add_argument("--dry-run", action="store_true", help="Print commands without executing them")
     sub = commands.add_parser("setup", help="Explicitly install development dependencies (no system installs)")
     sub.add_argument("--scope", choices=SETUP_SCOPES, default="headless")
-    sub.add_argument("--python", help="Existing Python for additive browser dependencies only")
     sub.add_argument("--offline", action="store_true", help="Require populated dependency caches")
     sub.add_argument("--dry-run", action="store_true", help="Print commands without changing anything")
     return result

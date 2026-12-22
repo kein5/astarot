@@ -107,6 +107,7 @@ fn ime_preedit_clause_commit_and_ime_area_work_with_real_core_config() {
     let mut app = SettingsApp::new(Arc::clone(&config), platform, font_config)
         .with_close_config_on_exit(false)
         .with_bench_disabled();
+    app.settings_frame_mut().open_page(PageId::Translation);
 
     // Frame 1: initial render (no focus yet).
     let out_initial = ctx.frame(&mut target, &mut app);
@@ -393,8 +394,9 @@ fn layout_keeps_usable_body_height_at_400x300_200_percent_and_860x640_100_percen
     let _ = ctx_high.frame(&mut min_target, &mut app_high);
     let min_layout = app_high.last_layout().expect("settled 400x300 layout");
     assert!(min_layout.unified_scroll);
+    // The bar with the stop and the edges, which every screen has, take the rest.
     assert!(
-        min_layout.body_rect.h >= 250.0,
+        min_layout.body_rect.h >= 220.0,
         "400x300 @ 200% body scroll must not collapse: {:?}",
         min_layout.body_rect
     );
@@ -420,6 +422,7 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
     )
     .with_close_config_on_exit(false)
     .with_bench_disabled();
+    app.settings_frame_mut().open_page(PageId::Translation);
 
     let (tone, msg) = app.effective_status();
     assert_eq!(tone, ReadoutTone::Failed);
@@ -765,10 +768,9 @@ fn bundled_noto_sans_jp_renders_settings_screen_and_distinguishes_heading_bold_f
 }
 
 /// The read-aloud volume is no setting of a settings page (`docs/spec/data-and-persistence.md`,
-/// "No settings page shows them"): the VR UI's route window changes it. The screen neither shows
-/// it nor touches the saved value.
+/// "No settings page shows them"). The screen neither shows it nor touches the saved value.
 #[test]
-fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
+fn settings_screen_leaves_the_read_aloud_volume_alone() {
     let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
@@ -814,6 +816,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
         .with_close_config_on_exit(false)
         .with_bench_disabled();
+    app.settings_frame_mut().open_page(PageId::Translation);
     let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     assert!(ctx.frame(&mut target, &mut app).drawn);
@@ -930,7 +933,9 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
     assert!(ctx.frame(&mut target, &mut app).drawn);
     open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
 
-    let nodes = ctx.accessibility().nodes;
+    // The page's, without the workflows' in the sidebar beside it.
+    let left = f64::from(app.settings_frame().layout().page.x);
+    let nodes: Vec<_> = ctx.accessibility().nodes.into_iter().filter(|(_, n)| n.bounds().is_some_and(|at| at.x0 >= left)).collect();
     let switches: Vec<(String, f64)> = nodes
         .iter()
         .filter(|(_, n)| n.role() == Role::Switch)
@@ -990,6 +995,7 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
         let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
             .with_close_config_on_exit(false)
             .with_bench_disabled();
+        app.settings_frame_mut().open_page(PageId::Translation);
         let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         let _ = ctx.frame(&mut target, &mut app);
@@ -1194,6 +1200,7 @@ fn settings_screen_shows_the_developer_tools_only_when_asked() {
             .with_close_config_on_exit(false)
             .with_bench_disabled()
             .with_developer_tools(developer_tools);
+        app.settings_frame_mut().open_page(PageId::Translation);
         assert_eq!(app.shows_developer_tools(), developer_tools);
         // Tall enough for everything under the settings to be laid out.
         let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
@@ -1250,6 +1257,7 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
         .with_close_config_on_exit(false)
         .with_bench_disabled()
         .with_developer_tools(true);
+    app.settings_frame_mut().open_page(PageId::Translation);
     let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     assert!(ctx.frame(&mut target, &mut app).drawn);
@@ -1436,6 +1444,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     )
     .with_close_config_on_exit(false)
     .with_bench_disabled();
+    app.settings_frame_mut().open_page(PageId::Translation);
 
     let mut target = Offscreen::with_fonts(860.0, 720.0, 1.0, &font_set).expect("offscreen");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
@@ -1720,6 +1729,7 @@ fn idle_settings_top_bar_keeps_mute_and_apply_notice_and_hides_stop_and_diagnost
     let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
         .with_close_config_on_exit(false)
         .with_bench_disabled();
+    app.settings_frame_mut().open_page(PageId::Translation);
 
     // At 870x654: short Mute and "Changes on this page apply at once" are visible;
     // diagnostic footer stays hidden.

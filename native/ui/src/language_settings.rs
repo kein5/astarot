@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 
-/// How often the choices are read while the section is open: another window (the VR panel) may
+/// How often the choices are read while the section is open: an avatar's toggle may
 /// change them too.
 pub const POLL_EVERY: Duration = Duration::from_millis(2000);
 /// The presets, by the names the core gives them.

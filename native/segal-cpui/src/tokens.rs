@@ -1,6 +1,6 @@
 //! ASTAROT Dark Studio tokens for CPUI.
 //!
-//! Values derive from `DESIGN.md` and `src-ui/views/app/_index_css/variables.css`:
+//! Values derive from `DESIGN.md` and 0.8.x's `src-ui/views/app/_index_css/variables.css`:
 //! Dark Plum (`#261633`), Lilac (`#a47af5`), and Off-White (`#fafafc`). The palettes of the
 //! other themes are derived from two colors in [`crate::themes`].
 //!
@@ -102,7 +102,7 @@ pub struct SegalPalette {
     pub neutral: SegalScale,
     /// Main workspace background (neutral 700, `--vox_canvas`, Dark Plum).
     pub canvas: Color,
-    /// Navigation rail and tooltip background (neutral 800, `--vox_rail`).
+    /// Navigation rail background (neutral 800, `--vox_rail`).
     pub rail: Color,
     /// Raised surfaces: fields, groups, menus (neutral 600, `--vox_surface`).
     pub surface: Color,
@@ -540,7 +540,9 @@ impl SegalTheme {
             ring: p.focus.alpha(FOCUS_RING_ALPHA),
             shadow: p.shadow,
             scrim: p.scrim,
-            tooltip: p.rail,
+            // A step lighter than what the panes stand on, so that a hint between two of them shows
+            // its edge. On a panel of this very color it takes one more (`widgets::on_raised`).
+            tooltip: p.surface_elevated,
             tooltip_foreground: p.text,
             selection: p.selection,
             font_size: self.typography.body,
@@ -554,7 +556,7 @@ impl SegalTheme {
             // control radius. A dialog gets `radii.dialog` from its own scoped theme.
             radius_lg: self.radii.control,
             // `DESIGN.md` "Components": a button and a field are 40 px high, and the compact
-            // ones beside a field 32 px (`packages/segal/src/Button.css.ts`, `Field.css.ts`).
+            // ones beside a field 32 px, as in the browser kit of 0.8.x.
             control_height_sm: even(32.0),
             control_height: even(40.0),
             control_height_lg: even(40.0),

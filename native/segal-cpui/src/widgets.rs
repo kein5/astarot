@@ -83,8 +83,8 @@ pub fn group<R>(ui: &mut Ui<'_>, style: Style, label: &str, body: impl FnOnce(&m
 }
 
 /// The theme CPUI's tab bar is drawn with: no fill under the tabs, the selected one raised as the
-/// chosen item of the kit's toggle group is (`packages/segal/src/Toggle.css.ts`), and tabs as
-/// high as a compact control.
+/// chosen item of the browser kit's toggle group was (`packages/segal/src/Toggle.css.ts` in
+/// v0.8.0), and tabs as high as a compact control.
 fn tabs_theme(base: &Theme, theme: &SegalTheme) -> Theme {
     let p = theme.palette;
     Theme {
@@ -402,7 +402,8 @@ pub fn combobox<V: PartialEq + Clone, T: Display>(
 }
 
 /// The theme a dialog's panel is drawn with: the dialogs' ground and edge, the dialog radius, no
-/// shadow, and a title of the title size (`packages/segal/src/Dialog.css.ts`).
+/// shadow, and a title of the title size, as in the browser kit (`packages/segal/src/Dialog.css.ts`
+/// in v0.8.0).
 fn dialog_theme(base: &Theme, theme: &SegalTheme) -> Theme {
     let p = theme.palette;
     // CPUI sets a panel's title half way between body text and a heading.
@@ -437,7 +438,17 @@ pub fn dialog<R>(
     let outer = ui.theme();
     let scoped = dialog_theme(&outer, theme);
     // The panel is the dialog's; what stands in it keeps the look it has anywhere else.
-    ui.with_theme(scoped, |ui| ui.dialog(key).title(title).children(|ui| ui.with_theme(outer, body)))
+    ui.with_theme(scoped, |ui| ui.dialog(key).title(title).children(|ui| ui.with_theme(outer, on_raised(theme, body))))
+}
+
+/// `body` for a panel as light as a tooltip is elsewhere, such as a dialog: the tooltips opened in
+/// it are one step lighter, so that their edge shows on it.
+pub fn on_raised<R>(theme: &SegalTheme, body: impl FnOnce(&mut Ui<'_>) -> R) -> impl FnOnce(&mut Ui<'_>) -> R {
+    let tooltip = theme.palette.secondary_hover;
+    move |ui| {
+        let base = ui.theme();
+        ui.with_theme(Theme { tooltip, ..base }, body)
+    }
 }
 
 /// The words of a [`confirm_dialog`].
@@ -598,8 +609,8 @@ pub struct DangerButton<'a> {
 /// outline button, whose words take the failed color. Under the pointer its fill sinks to the
 /// canvas, as the destructive confirmation's does. Pressed, CPUI lightens that fill a little
 /// toward the words, and the red words still reach 4.5:1 on it; from the raised surface, the
-/// Tauri kit's fill under the pointer (`packages/segal/src/Button.css.ts`, `danger`), they would
-/// not in every theme. [`danger_button`] draws one; a caller that sets more of the button (its
+/// browser kit's fill under the pointer (`danger` in `packages/segal/src/Button.css.ts` of v0.8.0),
+/// they would not in every theme. [`danger_button`] draws one; a caller that sets more of the button (its
 /// width, its tooltip) declares `ui.button(..).outline()` in it.
 pub fn danger_theme(base: &Theme, theme: &SegalTheme) -> Theme {
     let p = theme.palette;
@@ -664,6 +675,9 @@ pub struct SwitchOptions<'a> {
     /// which grows toward the row's start. Otherwise it stands at the start, where it heads its
     /// column, as in a settings row, and the target grows toward the end.
     pub at_row_end: bool,
+    /// Tab passes the switch by, where it is one of a group of which only one part at a time is a
+    /// stop, as a card of a graph.
+    pub skip_tab: bool,
 }
 
 /// CPUI's switch on a target that grows with the UI scaling (impeccable critique P2 #13).
@@ -684,7 +698,7 @@ pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: i
         .items_center()
         .disabled(options.disabled)
         .children_with_response(|ui| {
-            let mut element = ui.switch(on, text);
+            let mut element = ui.switch(on, text).tab_stop(!options.skip_tab);
             if let Some(name) = options.name {
                 element = element.aria_label(name);
             }
@@ -863,6 +877,7 @@ mod tests {
         confirmed: u32,
         /// The surface of the theme the dialog's content was declared with.
         inner_surface: Option<Color>,
+        inner_tooltip: Option<Color>,
         /// Where the combobox's field is: CPUI's combobox node covers only the text in it.
         field: Rect,
     }
@@ -910,6 +925,7 @@ mod tests {
                     });
                     dialog(ui, &theme, "review", REVIEW_TITLE, |ui| {
                         self.inner_surface = Some(ui.theme().surface);
+                        self.inner_tooltip = Some(ui.theme().tooltip);
                         let first = ui.button(FETCH).response();
                         focus_when_shown(ui, &first);
                         if ui.button(CLOSE).clicked() {
@@ -955,6 +971,7 @@ mod tests {
                 placement: (ToastPlacement::Settings, 0.0),
                 confirmed: 0,
                 inner_surface: None,
+                inner_tooltip: None,
                 field: Rect::new(0.0, 0.0, 0.0, 0.0),
             };
             let mut ctx = Context::new(theme.to_cpui_theme());
@@ -1383,6 +1400,8 @@ mod tests {
             assert_pixel(&stage, under, on(p.canvas, p.scrim), &format!("{name}: no shadow under it"));
             // What stands in the dialog is drawn as anywhere else.
             assert_eq!(stage.app.inner_surface, Some(p.surface), "{name}");
+            // But for a tooltip, which has the dialog's color elsewhere and would show no edge.
+            assert_eq!((stage.app.inner_tooltip, theme.to_cpui_theme().tooltip), (Some(p.secondary_hover), p.dialog), "{name}");
         }
     }
 

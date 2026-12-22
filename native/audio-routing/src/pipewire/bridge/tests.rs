@@ -1,4 +1,5 @@
-//! Ports of `tests/voice/test_source_bridge.py`, with a substitute system.
+//! Ported from the Python backend's `tests/voice/test_source_bridge.py` (v0.5.2), with a substitute
+//! system.
 
 use crate::code::Code;
 use std::sync::atomic::{AtomicI32, Ordering};

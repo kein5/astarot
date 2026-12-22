@@ -14,7 +14,8 @@ use astarot_audio_routing::platform::AudioPlatform;
 use astarot_audio_routing::report::Reporter;
 use astarot_audio_routing::snapshot::{DefaultMic, RawLists};
 use astarot_audio_routing::tracker::{Flow, MeterFactory, MeterSource};
-use astarot_audio_routing::virtual_mic::CableDevices;
+use astarot_audio_routing::router::Output;
+use astarot_audio_routing::virtual_mic::{CableDevices, CablePair, LevelInput};
 use astarot_core::Options;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
@@ -85,6 +86,8 @@ impl AudioPlatform for NoAudio {
 #[derive(Clone)]
 pub enum TestAudio {
     TwoOfEach,
+    /// [`TwoOfEach`] where the virtual microphone can be looked for, and no cable is installed.
+    TwoOfEachWithoutCable,
     PipeWireSpeaker,
 }
 pub use TestAudio::TwoOfEach;
@@ -136,7 +139,21 @@ impl AudioPlatform for TestAudio {
         Ok(Vec::new())
     }
     fn cables(&self) -> Option<Arc<dyn CableDevices>> {
-        None
+        matches!(self, Self::TwoOfEachWithoutCable).then(|| Arc::new(NoCable) as Arc<dyn CableDevices>)
+    }
+}
+
+struct NoCable;
+
+impl CableDevices for NoCable {
+    fn find_cables(&self) -> astarot_audio_routing::Result<Vec<CablePair>> {
+        Ok(Vec::new())
+    }
+    fn open_output(&self, _: &str) -> astarot_audio_routing::Result<Box<dyn Output>> {
+        unreachable!("no cable is listed to open")
+    }
+    fn open_input(&self, _: &str) -> astarot_audio_routing::Result<Box<dyn LevelInput>> {
+        unreachable!("no cable is listed to open")
     }
 }
 
@@ -242,7 +259,6 @@ impl Run {
             devices: None,
             websocket_token: None,
         });
-        options.watchdog = None;
         options.services = services;
         let link = CoreLink::start(options, hooks);
         Self { link, dir: Some(dir) }

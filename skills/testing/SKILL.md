@@ -13,8 +13,8 @@ Write the test in the smallest layer that fits what you want to check.
 
 | What you want to check | Layer and location | Scope to run |
 |---|---|---|
-| UI logic | Rust unit tests in `native/ui` or `native/ui-vr` | `rust` |
-| Rust CPUI screens, platform boundary and desktop overlays | `cpui::Offscreen` layout, rendering, IME and accessibility-tree (`ctx.accessibility()`) tests with `Platform::noop` (`native/platform`, `native/ui`, `native/ui-vr`, `native/app`); mock Wayland/X11 socket tests on Linux (`native/overlay`) and Win32 window tests on Windows (`native/overlay`, `native/app`) | `rust` |
+| UI logic | Rust unit tests in `native/ui` | `rust` |
+| Rust CPUI screens, platform boundary and desktop overlays | `cpui::Offscreen` layout, rendering, IME and accessibility-tree (`ctx.accessibility()`) tests with `Platform::noop` (`native/platform`, `native/ui`, `native/app`); mock Wayland/X11 socket tests on Linux (`native/overlay`) and Win32 window tests on Windows (`native/overlay`, `native/app`) | `rust` |
 | Translation and prose checks | `tools/text-gates/src/tests.rs` and `tools/text-gates/tests/cli.rs` | `cargo test --locked -p text-gates` |
 | Pure logic in a Rust crate | The crate's unit tests. Check boundaries with proptest too | `rust` |
 | Behavior of the core (settings, audio routes, stop and mute) | The integration tests in `native/core/tests`. Use the fake `Services` (`native/core/tests/common`) | `rust` |
@@ -77,8 +77,8 @@ Mutation testing puts small changes into the source and checks whether any test 
 
 **At milestones (before a stable release)**
 
-- Before a stable release, run the whole list of main Rust crates (the release skill). Do not run it for betas. The commands and the list of crates are in the table in "When to run mutation testing" in the development guide. To change the list, edit that table.
-- Comment the results on the record issue. For now this is #550; after #550 is closed, open a record issue for each milestone. Do not write the results in the repository's documents. The figures change with the measurement conditions (version, parallelism, hardware), and in a document they are easily read as a guarantee of quality.
+- Before a stable release, run the whole list of main Rust crates (the release skill). Do not run it for betas. The commands and the list of crates are in the table in "When to run mutation testing" in the development guide. Phase 3 of #550 is finished when targets chosen from the present `native/ui` and `native/core` have been run (decision of 2026-12-15). Until #550 settles those targets, run the list in that table.
+- Comment the results on the record issue. For now this is #550; after #550 is closed, open a record issue for each milestone. Do not write the results in the repository's documents, except the score behind the README's shield, which goes in `docs/testing/badges/mutation-rust.json` and the table of `docs/testing/overview.md` with its date and conditions. The figures change with the measurement conditions (version, parallelism, hardware), and in a document they are easily read as a guarantee of quality.
 - In the same comment, give the week-by-week counts of flaky tests since the previous stable release. `python3 tools/flaky_tests.py --trend` prints them ("Flaky tests" in the development guide).
 - Give the target range and the measurement conditions (version, parallelism, hardware) in the report, and do not present the score as a guarantee of quality.
 

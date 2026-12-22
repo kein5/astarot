@@ -11,20 +11,22 @@ flowchart TD
     topic["Topic branch"] -->|"PR and required checks"| main[("main")]
 
     main -->|"Cut at the first beta"| release["release/X.Y"]
-    main -.->|"Fixes and patches<br>git cherry-pick -x via PR"| release
+    main -->|"Before each version bump up to X.Y.0<br>merge all of main via PR"| release
+    main -.->|"Patches to a published version<br>git cherry-pick -x via PR"| release
+    release -.->|"Fixes made on release/X.Y first<br>back to main via PR"| main
     release -->|"Set version to X.Y.Z-beta.N<br>PR with candidate checks"| betaBuild["Run Release: automatic draft<br>Linux and Windows candidates"]
     betaBuild --> betaDraft["Prepare the draft<br>Release: verified draft"]
     betaDraft --> betaPublish["A person checks and publishes<br>pre-release vX.Y.Z-beta.N"]
-    betaPublish -->|"Change freeze on release/X.Y only<br>main stays open"| release
+    betaPublish -->|"Next beta or the stable release"| release
 
     release -->|"After checking telemetry<br>set version to X.Y.Z via PR"| stableBuild["Run Release: automatic draft<br>Linux and Windows candidates"]
     stableBuild --> stableDraft["Prepare the draft<br>Release: verified draft"]
     stableDraft --> stablePublish["A person checks and publishes<br>stable release vX.Y.Z"]
-    stablePublish --> matrix["Update the support matrix and records<br>PR into main"]
+    stablePublish --> matrix["Update the support matrix, records and README<br>PR into main"]
     matrix --> main
 ```
 
-Betas, stable releases and patches all ship from short-lived `release/X.Y` branches cut from `main` at the first beta of each minor series (ADR-020). Fixes land on `main` first and are cherry-picked to `release/X.Y` through a pull request. The beta change freeze applies only to `release/X.Y`, so `main` stays open for ongoing work ([Change freeze during the beta period](#change-freeze-during-the-beta-period)). Patches to a published version use the same `release/X.Y` branch ([Urgent fixes to a published version](#urgent-fixes-to-a-published-version)). For betas and stable releases alike, a person checks the tag name, the release notes and the behavior on a real PC before publishing. For a stable release, they also check that the beta period's telemetry shows no notable rise in errors ([Check the beta period's telemetry before publishing](#check-the-beta-periods-telemetry-before-publishing)). The steps for each stage are in the sections below.
+Betas, stable releases and patches all ship from short-lived `release/X.Y` branches cut from `main` at the first beta of each minor series (ADR-020). Changes land on `main` first. Before each beta and before the stable release, all of `main` is merged into `release/X.Y` through a pull request, and `main` stays open for ongoing work the whole time ([Bring main into the release branch](#bring-main-into-the-release-branch)). Patches to a published version use the same `release/X.Y` branch, but take only the fix from `main` ([Urgent fixes to a published version](#urgent-fixes-to-a-published-version)). For betas and stable releases alike, a person checks the tag name, the release notes and the behavior on a real PC before publishing. For a stable release, they also check that the beta period's telemetry shows no notable rise in errors ([Check the beta period's telemetry before publishing](#check-the-beta-periods-telemetry-before-publishing)). The steps for each stage are in the sections below.
 
 When you change the release flow, update this diagram in the same PR. The diagram of the contribution flow is in [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests).
 
@@ -37,14 +39,28 @@ When you change the release flow, update this diagram in the same PR. The diagra
 
 If the branch is not `release/X.Y`, or if the version's `X.Y` series does not match the branch, no draft is made. The channel is decided from the version format (`-beta.N` vs `X.Y.Z`), and the app decides its own channel the same way. `release/*` branches are protected and change only through pull requests that pass the required checks, including the Linux and Windows candidate builds. Running "Release: automatic draft" by hand on `release/X.Y` builds the candidates at the branch tip and prepares the draft ([Make the draft](#make-the-draft)). There is no back-merge pull request into `develop`. Each `release/X.Y` branch is kept while `X.Y` is the latest published stable series (including while the next series is in beta) and deleted after the next series' stable release is published ([After publishing](#after-publishing)).
 
-### Change freeze during the beta period
+### Bring main into the release branch
 
-From the time the first beta (`X.Y.0-beta.1`) of a series (`X.Y`) is cut onto `release/X.Y` until the stable release (`X.Y.0`) is published, the only changes that may merge into `release/X.Y` are fixes for problems found in the betas and release-preparation changes (version bumps, `CHANGELOG.md` sections and release notes). The rule keeps the difference between what the betas checked and the stable release small, while leaving `main` open for ongoing development.
+The betas (`X.Y.0-beta.N`) and the stable release (`X.Y.0`) ship what is on `main` (decision of 2026-12-22). Merge all of `main` into `release/X.Y` before each version bump. Apart from that merge, only release preparation (version bumps, `CHANGELOG.md` sections and release notes) goes into `release/X.Y`, unless one of the two exceptions below applies. New features, improvements and refactoring keep merging into `main` during the beta period, so whatever is on `main` at the next merge ships in the next version. Keep unfinished work disconnected from the screens that ship ([ADR-020](../adr/adr-020-trunk-based-development.md), D5).
 
-- The fixes that count are fixes for bugs found while checking the betas or in telemetry, fixes to building or packaging the release files, and corrections to known issues or wording.
-- Work on new features, improvements and refactoring for later versions continues to merge into `main` as usual; it is not cherry-picked to `release/X.Y`.
-- After a fix lands on `main`, cherry-pick it onto `release/X.Y` via a pull request and publish the next beta (`X.Y.0-beta.(N+1)`) when needed.
-- Once `X.Y.0` is published, `release/X.Y` takes patches (`X.Y.Z`) for bugs in that published series through the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version), until the next minor series' stable release ships.
+1. Check that `main` has every change made on `release/X.Y`. This lists the commits that are only on `release/X.Y`:
+
+   ```sh
+   git fetch origin
+   git log --no-merges --oneline --cherry-pick --right-only origin/main...origin/release/X.Y
+   ```
+
+   Version bumps and other release preparation may stay in the list. So may a change that went to `main` in a pull request of its own before an earlier merge of `main`; compare its contents. Take anything else back to `main` first (exception 1).
+2. Cut a working branch from `origin/release/X.Y`, for example `chore/merge-main-into-release-X.Y`, and run `git merge --no-ff origin/main` on it. When files conflict, take `main`'s version, but keep the version number and the release preparation of `release/X.Y`.
+3. Run `git diff origin/main HEAD` and check that only the version number and release preparation differ.
+4. Open a pull request into `release/X.Y`. In its description, list the pull requests it brings in (`git log --first-parent --merges --format=%s origin/release/X.Y..origin/main`) and the files that need a code owner review. Merge it with a merge commit, then bump the version in a separate pull request ([Build the candidates](#build-the-candidates)).
+
+The merge before the stable release can bring in changes that no beta has carried. List those pull requests separately in its description, and check them on a real PC before publishing ([Decide whether to publish](#decide-whether-to-publish)). If one of them needs a wider check than that, publish another beta first.
+
+There are two exceptions. When you use one, say so in the pull request, with the reason.
+
+1. **A change goes into `release/X.Y` first.** This is allowed for a change that the version in preparation needs, such as a fix for a problem found while checking its candidates or the previous beta. Take the change to `main` before the next merge of `main`, or that merge can conflict with it or drop it. Either merge `release/X.Y` into `main` through a pull request, or put the same commits on `main` in a pull request of their own.
+2. **Only selected changes come from `main`.** This is for when `main` holds work that must not ship in the version. Leave `main` out, and take only the changes the version needs onto `release/X.Y` with `git cherry-pick -x`. Patches (`X.Y.Z`) to a published version always work this way, with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version), until the next minor series' stable release ships.
 
 ### Urgent fixes to a published version
 
@@ -56,7 +72,7 @@ When a published version (`X.Y.Z`) has a bug to fix urgently, `main` may already
 4. Bump the version to `X.Y.(Z+1)` and write the changelog section and release notes as for a stable release (step 1 of [Build the candidates](#build-the-candidates), [release notes format](../release-notes/README.md)). If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`.
 5. Merge the PR into `release/X.Y` with a merge commit. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
 6. Run "Release: automatic draft" (`release-draft-auto.yml`) by hand on `release/X.Y` to build the candidates and prepare the draft ([Make the draft](#make-the-draft)).
-7. After publishing, update the support matrix and bring `CHANGELOG.md` and the release notes (`docs/release-notes/X.Y.Z.md`) written on `release/X.Y` back to `main` via a pull request ([After publishing](#after-publishing)).
+7. After publishing, update the user guide and the support matrix, and bring `CHANGELOG.md` and the release notes (`docs/release-notes/X.Y.Z.md`) written on `release/X.Y` back to `main` via a pull request ([After publishing](#after-publishing)).
 
 ## Build the candidates
 
@@ -105,13 +121,13 @@ A successful candidate build does not mean that everything about the release fil
 ### Environments it runs on
 
 - The Linux release files are built on GitHub-hosted Ubuntu 24.04. Other distributions need to be checked separately. Even with the AppImage, the user's system needs the kernel and glibc, the GPU drivers, PipeWire and the audio command-line tools. The bundled audio helper needs Linux 6.9 or later ([AppImage](appimage.md#acceptance-and-limits)).
-- On Linux desktops, only KDE Plasma (Wayland) has been checked. The VR UI on Linux and chat reading from the headset view have been checked only with a test stand-in for SteamVR ([README](../readmes/README.ja.md)).
+- On Linux desktops, only KDE Plasma (Wayland) has been checked. Chat reading from the headset view on Linux has been checked only with a test stand-in for SteamVR ([README](../readmes/README.ja.md)).
 - The Linux release files are for x64 ([README](../readmes/README.ja.md)).
 - Checking the licenses of the dependencies included statically at run time, and checking the licenses and the software bill of materials (SBOM) of the native and Rust parts, are conditions to finish before publishing. The build does not check them ([AppImage](appimage.md#acceptance-and-limits)).
 
 ### Features
 
-- The 0.5.0 app cannot use Seed-VC. The core refuses it with `vc_engine_unavailable` ([Core integration](core-integration.md)).
+- The 0.5.0 app cannot use Seed-VC. The core refuses it with `vc_engine_unavailable` ([Core integration](../records/core-integration.md)).
 - In 0.8.x Tauri, the installer and AppImage support in-app updates. ZIP and tar.gz only announce updates.
 - In 0.9.0, users can install a verified update from the app for a Windows installer, a writable AppImage or a Linux tar.gz if the manifest has the matching CPUI entry. Windows ZIP and read-only AppImage users update manually. Use the package manager for deb and rpm.
 - The app does not read the draft's `latest.json` until the draft is published ([Updater signatures and latest.json](#updater-signatures-and-latestjson)).
@@ -131,7 +147,7 @@ To go on by hand, run "Release: verified draft" by hand on the same commit of `r
 
 This workflow accepts only successful manual builds, and checks the source repository, workflow, branch and commit, and that the branch matches the version format. For the downloaded candidates it also compares the version, the set of files, the sizes and SHA-256, and exits on any difference. It then checks the provenance of every file with `gh attestation verify`: that the signer is that platform's candidate workflow, that the commit and branch are the draft's, and that the files were built on a GitHub runner. If any of these cannot be confirmed, it makes no draft. It does not run any downloaded code.
 
-It makes a draft for `v<version>`. If a tag with that name already exists, it stops, even when the target commit is the same; choose a new version. A failed tag lookup stops it too, and it never overwrites an existing release or publishes on its own. For a stable release, the draft's description is made from this version's section of `CHANGELOG.md` (without the section, no draft is made). For a beta, it is made from the commits since the previous tag. The automation goes as far as making the draft and does not publish. Before publishing, check that the draft's tag name is `v<version>` and that its target commit is the commit the candidates were built from (steps in [Rewrite the tag name just before publishing](#rewrite-the-tag-name-just-before-publishing)). Publishing creates that tag, and a release tag cannot be moved afterwards. For a beta, put the notes directly in the draft. For a stable release or patch, replace the body with the notes in `docs/release-notes/<version>.md` (the format from 0.5.0 is in [release notes format](../release-notes/README.md)). For both channels, check installing on Windows, updating from an older version and uninstalling before you publish. A successful build alone does not confirm that TTS and RVC work on a real Windows PC. The steps for that check are in [Using the voice features on Windows](local-setup-windows.md).
+It makes a draft for `v<version>`. If a tag with that name already exists, it stops, even when the target commit is the same; choose a new version. A failed tag lookup stops it too, and it never overwrites an existing release or publishes on its own. For a stable release, the draft's description is made from this version's section of `CHANGELOG.md` (without the section, no draft is made). For a beta, it is made from the commits since the previous tag. The automation goes as far as making the draft and does not publish. Before publishing, check that the draft's tag name is `v<version>` and that its target commit is the commit the candidates were built from (steps in [Rewrite the tag name just before publishing](#rewrite-the-tag-name-just-before-publishing)). Publishing creates that tag, and a release tag cannot be moved afterwards. For a beta, put the notes directly in the draft. For a stable release or patch, replace the body with the notes in `docs/release-notes/<version>.md` (the format from 0.5.0 is in [release notes format](../release-notes/README.md)). For both channels, check installing on Windows, updating from an older version and uninstalling before you publish. A successful build alone does not confirm that TTS and RVC work on a real Windows PC. The steps for that check are in [Windows audio route](../../site/en/guide/windows-audio.md), [Text to speech](../../site/en/features/tts.mdx) and [Voice changer](../../site/en/features/voice-conversion.mdx).
 
 The Windows setup is copied to `ASTAROT_setup.exe` when the candidate is built. Keep the name `ASTAROT.zip`, which the installer downloads, unchanged as well. In-app updates use [the installer, AppImage and tar.gz](#updater-signatures-and-latestjson).
 
@@ -214,7 +230,7 @@ $env:ASTAROT_CONFIG_DIR = (Resolve-Path "$d\state").Path
 
 ## Check on a Linux desktop before publishing
 
-The candidate build checks automatically that the AppImage starts and draws its window, and up to 0.8.x that the Tauri app's settings screen can be used. Tests that use VRChat need VRChat and the OCR models, so CI does not run them. Tests outside CI go stale unnoticed after the screens change. For 0.1.0-beta.6, it turned out just before publishing that the helper code no longer matched the current screens, and the version was published with part of it unchecked. Running the tests again afterwards found a bug: the speech recognition server, stopped in the settings screen, started again when the screen closed. Before publishing, run the draft's AppImage on a Linux desktop.
+The candidate build checks automatically that the AppImage starts and draws its window. No test in this repository connects the app to VRChat. Tests outside CI go stale unnoticed after the screens change. For 0.1.0-beta.6, it turned out just before publishing that the helper code no longer matched the current screens, and the version was published with part of it unchecked. Running the tests again afterwards found a bug: the speech recognition server, stopped in the settings screen, started again when the screen closed. Before publishing, run the draft's AppImage on a Linux desktop.
 
 ```bash
 # Download the draft's AppImage and check its SHA-256
@@ -225,7 +241,7 @@ cd <repository>
 
 ```
 
-From 0.9.0-beta.1 the AppImage holds the CPUI app. `tools/native_acceptance.py` runs CPUI tests on Xvfb by default. Only `--legacy-tauri` uses the old WebDriver groups. For the real desktop check, run the following test on X11 or XWayland to confirm that the draft AppImage starts and draws its window.
+From 0.9.0-beta.1 the AppImage holds the CPUI app. `tools/native_acceptance.py` runs its tests on Xvfb. For the real desktop check, run the following test on X11 or XWayland to confirm that the draft AppImage starts and draws its window.
 
 ```bash
 python tools/dev.py setup --scope headless
@@ -233,21 +249,14 @@ ASTAROT_TEST_APPIMAGE=<absolute path of the AppImage> ASTAROT_TEST_APPIMAGE_FUSE
   /usr/bin/python3 tools/display_power_guard.py -- build/dev/headless-venv/bin/python -m pytest -c tests/voice/pytest.ini tests/platform/test_appimage.py -k cpui -v
 ```
 
-The text and the table below describe `tools/native_acceptance.py` with the Tauri app up to 0.8.x.
-
-`tools/native_acceptance.py` starts pytest for each test group and shows how many tests passed, failed and were skipped. The results are in `build/native-acceptance/summary.json`, and each group's log is `<group>/pytest.log` in the same folder. The tests open the real app on screen. Give the location of `tauri-driver` 2.1.0 with `--driver` or `ASTAROT_TEST_DRIVER`.
+`tools/native_acceptance.py` starts pytest for each test group and shows how many tests passed, failed and were skipped. The results are in `build/native-acceptance/summary.json`, and each group's log is `<group>/pytest.log` in the same folder. A group that skips a test fails. Both groups need `xvfb-run`, xauth, xdotool and ImageMagick; the [E2E skill](../../skills/e2e/SKILL.md) has the setup and the commands.
 
 | Group | What it checks | What it needs |
 |---|---|---|
-| `appimage` | Starting through FUSE and by extraction, drawing, shutdown, using the settings screen | AppImage |
-| `ui` | The main screen and the settings screen (display scale 100% and 150%). Unmuting the managed route turns the screen to "Voice enabled (confirmed)", and after a restart the route is muted again (#838) | `xwininfo` (for the test of the desktop subtitle window; the `xorg-xwininfo` package on CachyOS and Arch Linux, `x11-utils` on Ubuntu and Debian), the gate helper built with `python tools/build_voice_gate.py` (for the managed route test) |
-| `vrchat` | A sentence typed in the app appears in a real VRChat chatbox bubble and can be read back with chat reading | `--vrchat`, the OCR models |
-| `vrchat-voice` | One typed sentence appears in a real VRChat bubble and is heard exactly once through the managed virtual microphone. Mute stops only the voice, and after the app exits the microphone is silent (#746) | `--vrchat`, the OCR models, a prepared managed route, `pw-record` |
-| `quick_chat` | The Quick Chat hotkey brings up the input window above a fullscreen window and gives it focus without bringing back the main window. The text being written is kept and goes once each to translation, OSC and text to speech. Actions from other windows are refused. On Wayland, it shows that the shortcut is registered through the desktop portal, and the button opens the window | KDE (X11 or XWayland), `xdotool` and `xprop`, `python3` with GTK. The one Wayland case runs only with a development build on a Wayland desktop |
+| `appimage` | Starting through FUSE and by extraction, and drawing the main window | AppImage |
+| `ui` | Changing the theme in a 640 × 480 settings window and finding the choice after a restart | Tesseract with English data, `python-xlib` |
 
-`--vrchat` starts two VRChat clients in the chatbox lab, in a private instance that exists only on the PC running the tests, runs the round-trip tests and then exits. The VRChat account is the one already signed in on that PC.
-
-Up to 0.5 there were also the groups `voice`, `tts-model`, `asr`, `downloads`, `rvc`, `seed-vc`, `vrchat-voice` and `vr-ui`, and `--fetch-models` and `--fetch-runtimes` to download models and runtimes. They used parts of the Python backend (the PipeWire gate, the TTS calls, recording, and the download and setup machinery) to play and listen to the app's audio through a test-only PipeWire graph, so 0.6.0 removed them together with the backend (#285). `vrchat-voice` was rebuilt so that the core drives the route (#746). There are now no tests that check TTS quality, speech recognition or RVC on a real PC. TTS and latency can be measured with the core's examples (`native/core/examples/live_speech.rs`, `pipeline_latency.rs`).
+Up to 0.5 there were also the groups `voice`, `tts-model`, `asr`, `downloads`, `rvc`, `seed-vc`, `vrchat-voice` and `vr-ui`, and `--fetch-models` and `--fetch-runtimes` to download models and runtimes. They used parts of the Python backend (the PipeWire gate, the TTS calls, recording, and the download and setup machinery) to play and listen to the app's audio through a test-only PipeWire graph, so 0.6.0 removed them together with the backend (#285). `vrchat-voice` was rebuilt so that the core drives the route (#746). The groups of the Tauri app (`vrchat`, `vrchat-voice`, `quick_chat` and the WebDriver tests in `appimage` and `ui`) were removed when 0.8.x stopped being maintained (2026-12-22). There are now no tests that check TTS quality, speech recognition or RVC on a real PC. TTS and latency can be measured with the core's examples (`native/core/examples/live_speech.rs`, `pipeline_latency.rs`).
 
 The following baseline from #516 applies alongside the [checks for changed areas](#decide-whether-to-publish).
 
@@ -257,7 +266,7 @@ The following baseline from #516 applies alongside the [checks for changed areas
 
 Write which tests you ran and which you did not under `## 🐞 Known issues` in the release notes. Note the results together with the version, distribution, desktop environment and package. After publishing, add them to [the support matrix and the verification records](#update-the-support-matrix-after-publishing).
 
-If a control could not be operated, look at `blocked-<action>.json` in the test output folder. It records what was covering the control and which dialogs were open.
+If the `ui` group fails, look at the last screenshot of each step in `ui/tmp/` in the output folder.
 
 ## Check the beta period's telemetry before publishing
 
@@ -350,6 +359,34 @@ After publishing, check these four points.
 
    Check that `want` and `published` are equal and that `missing` and `extra` are empty. If the count differs from the previous version, check whether added or removed release files (dropped or renamed ones) explain it. If the draft step changes how the assets are put together, update this expression too.
 
+## Update the user guide after publishing
+
+The user guide (`site/`) describes the latest stable version only (decision of 2026-12-22). What the next version adds is marked as beta, or waits in a PR of its own, until that version is released (section 5 of the `docs` skill). Every push to `main` that touches `site/` publishes the site. Prepare the guide's changes for a stable release before the release, and merge them after the version is published.
+
+After each merge, check that "Publish: user documentation" succeeded, and open the changed pages on the site in both languages.
+
+### Site work for 0.10.0
+
+The guide has beta marks and steps for 0.8.0 until 0.10.0 is published. Do the three items below when 0.10.0 is released, and remove this list in the last of their PRs. The README has a list of its own for 0.10.0, R-1 to R-5 (#2583).
+
+| No. | What to do | How |
+|---|---|---|
+| S-1 | Remove the beta marks from the sections about 0.10.0 | Remove "(beta)" and 「（ベータ）」 from the headings, and the `> **Beta**` and `> **ベータ**` notes. Rewrite each section as a description of the stable version. The sections were written for the betas, so compare them with 0.10.0 itself, and drop sentences that only say 0.9.0 does not have the feature. Update the stable version named on the top page (`releaseNote` in `site/en/index.md` and `site/ja/index.md`), and the tests in `site/theme/guide.test.mjs` that look for the marks. |
+| S-2 | Move the steps for 0.8.0 to a page for old versions | Create the page in both languages and add it to `sidebarGroups` in `site/rspress.config.ts`; there is no such page yet. Move the sections that have a `> **0.8.0**` note or a heading ending in "(0.8.0)", and those under "The steps and screenshots below are for 0.8.0 unless marked otherwise." Leave the steps for 0.10.0 on the original page, with a link to the old ones where a reader of 0.8.0 needs it. Correct the links to headings that moved. |
+| S-3 | Merge the site PRs that waited for the release | List the open PRs that touch `site/` with the command below, and pick those whose description says they wait for 0.10.0. Bring `main` into each one, wait for CI and merge it. Where they touch the same pages as S-1 and S-2, merge them first, so that S-1 also covers the text they add. |
+
+To find what S-1 and S-2 have to change, search for the version numbers and the word "beta". The update channel "Beta" also matches, and stays.
+
+```bash
+grep -rnE '0\.(8|9|10)\.|[Bb]eta|ベータ' site/en site/ja site/theme
+for n in $(gh pr list --state open --limit 100 --json number --jq '.[].number'); do
+  gh api --paginate "repos/{owner}/{repo}/pulls/$n/files" --jq '.[].filename' | grep -q '^site/' \
+    && gh pr view "$n" --json number,title --jq '"#\(.number) \(.title)"'
+done
+```
+
+The 44 screenshots in `site/public/screenshots/` show the screens of 0.8.0 or earlier. Retake them for 0.10.0 along with S-1 (#2579).
+
 ## Update the support matrix after publishing
 
 After publishing a stable release, bring the user-facing [Platform support](../../site/en/guide/support.md) page and its Japanese version ([対応環境と検証の範囲](../../site/ja/guide/support.md)), and the [platform verification records](platform-verification.md) behind them, up to the published version (#516). The same goes for patch versions. The guide site is published from `main`, so make the update a PR into `main` and merge it after the version is published. Merging it before publishing would show users the contents of a version that is not out yet.
@@ -366,6 +403,31 @@ After publishing a stable release, bring the user-facing [Platform support](../.
 
 When a beta is published, the user-facing pages do not change, because they show the scope of the stable release. When a beta is checked on a real PC, add it only to "Records on real PCs" in the evidence list (as with the 0.5.0-beta.5 record).
 
+## Update the README after publishing
+
+The README ([English](../../README.md) and [Japanese](../readmes/README.ja.md)) describes the latest stable version only (decision of 2026-12-22). It does not mention what a beta or `main` has changed. A mistake about the current stable version can be fixed at any time.
+
+GitHub shows the README on `main` as the front page of the repository. Prepare the changes for a stable release in a PR into `main`, and merge it after the version is published, like the support matrix above. The two updates can share a PR. For a patch, do this only when the patch changes something the README says.
+
+1. Compare both README files with the release notes and with the app: the first steps, the features, the settings locations and UI text they quote, the known limitations and the images.
+2. Remove what only an earlier version has, and marks such as "(0.8.0 only)" that no longer apply.
+3. Retake the images in `docs/readmes/images/` that show an older screen, in both languages.
+4. After merging, open the front page of the repository and check the text and images.
+
+### README changes for 0.10.0
+
+The README describes 0.9.0 until 0.10.0 is published. Make the changes below in the README's PR for 0.10.0, and remove this list in the same PR. The review of 2026-12-22 found them by comparing the README with 0.10.0-beta.2, so check each one again against the release.
+
+| No. | Place in the README | What to change |
+|---|---|---|
+| R-1 | "Talk AI (0.8.0 only)" | Talk AI is back in 0.10.0, so remove "(0.8.0 only)". Its settings page appears only after you turn on "Talk AI" under "Settings" → "Experimental"; add that step. The known limitations of beta.2 say that screen sharing is not available on Windows. |
+| R-2 | "Linux desktop" in the folded section | 0.10.0 also supports global shortcuts on Wayland, through the desktop portal. Replace the two sentences about 0.9.0 and 0.8.0. |
+| R-3 | Step 3 of "Getting started" | A new install starts with sending to VRChat off. Add the step that turns on "Settings" → "VRChat" → "Send message to VRChat". The first steps also changed: create a workflow from a template, apply it and start it. |
+| R-4 | The whole README | Describe the workflows built on a node graph, which the main window opens on, and the plugins. The README mentions neither. |
+| R-5 | The desktop image at the top (`translation-en.webp`, `translation-ja.webp`) | The image shows a screen of the Tauri app marked "v0.7.0". Retake it in 0.10.0 together with the other screenshots. The image next to it (`vr-io-flow-*.webp`) shows a VR screen that only 0.8.0 has; replace or remove it. |
+
+Reading a native Wayland window for chat reading, under "Known limitations", is still marked "Only in 0.8.0". It was not back in beta.2. Remove the passage if 0.10.0 does not have it either.
+
 ## After publishing
 
 Because releases ship from `release/X.Y` branches under trunk-based development (ADR-020), there is no back-merge pull request from `main` into `develop`.
@@ -380,7 +442,7 @@ When a serious bug is found in a published version, stop delivering it to users 
 
 - Published releases and tags are not deleted or moved.
 - Do not build a mechanism that automatically moves users who already updated to the faulty version back to the previous version (automatic downgrade). A normal update through `AppUpdater` only considers versions newer than the current one, so even with delivery pointed back at the previous version, installations that already updated wait for the fix (`X.Y.(Z+1)`).
-- For the time being there is no staged rollout (delivery to a percentage of users). Releases rely on the change freeze during the beta period, the pre-release checks on real PCs and in telemetry, and this stop of delivery followed by releasing the fix (roll forward).
+- For the time being there is no staged rollout (delivery to a percentage of users). Releases rely on the betas, the pre-release checks on real PCs and in telemetry, and this stop of delivery followed by releasing the fix (roll forward).
 
 Stop delivery in this order.
 
@@ -418,7 +480,7 @@ Stop delivery in this order.
 
 4. After the fix (or a revert of the change that caused the problem) is in `main`, release the fix according to whether a newer minor beta (`X'.Y'.0-beta.N`) is already published:
    - **When no newer minor beta is published:** cherry-pick the fix onto `release/X.Y` and publish a new patch version (`X.Y.(Z+1)`) with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version). Publishing `X.Y.(Z+1)` moves both `releases/latest` and `beta/latest.json` on `updater-channels` on to the fix, so users of the Tauri app who had already updated to the faulty version also get the fix through in-app updates. Without a matching CPUI entry, CPUI users install it by hand (step 3).
-   - **When a newer minor beta (`X'.Y'.0-beta.N`) is already published:** if that beta is also affected, cherry-pick the fix onto `release/X'.Y'` and publish the next beta (`X'.Y'.0-beta.(N+1)`) **first**, then cherry-pick onto `release/X.Y` and publish `X.Y.(Z+1)`. Publishing the fixed beta before the patch ensures `update-channels.yml` does not repoint `beta/latest.json` back to an unfixed beta while `releases/latest` moves to `X.Y.(Z+1)` for stable users.
+   - **When a newer minor beta (`X'.Y'.0-beta.N`) is already published:** if that beta is also affected, bring the fix onto `release/X'.Y'` ([Bring main into the release branch](#bring-main-into-the-release-branch)) and publish the next beta (`X'.Y'.0-beta.(N+1)`) **first**, then cherry-pick onto `release/X.Y` and publish `X.Y.(Z+1)`. Publishing the fixed beta before the patch ensures `update-channels.yml` does not repoint `beta/latest.json` back to an unfixed beta while `releases/latest` moves to `X.Y.(Z+1)` for stable users.
 
 ## WebView2 on Windows and network access during installation
 
@@ -448,7 +510,7 @@ If the replacement fails, the added items are moved to `.upd\discard` and the ol
 
 When migrating from WiX, the old uninstaller runs after verification and unpacking. When updating an older NSIS installation in the same location, the old uninstaller does not run. When moving to another location, the old version is removed after the new version is in place, and the registry is updated after that. A failure to remove the old version is treated as a warning. The marker that the file replacement has completed is removed before the old version in the other location is removed and before the registry is updated. This is so that, even if the marker cannot be removed, the installer stops in a state where the old version can be restored.
 
-If "Delete the application data" is chosen when uninstalling, all app data in the install location is deleted: `config.json` and the files beside it (lock, backup and temporary files), `secrets.json`, `user_models.json`, `translation_catalog.json`, `transcription_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, `downloaded_models`, `vc_runtimes`, `saved_phrases`, the logs and `weights`. The reference list is in [Data and persistence](../spec/data-and-persistence.md#what-the-windows-uninstaller-removes). The API keys of this installation in Credential Manager (the `store_id` entry in `secrets.json`; `ASTAROT/<id>/` and 0.6.0's `VRCT-VOX/<id>/`) are deleted too, and keys of other folders are not touched. If the keys cannot all be deleted, `secrets.json` is kept so that they can be deleted later. `translation-models` placed by the user and exported `exports` are kept. This option is not selected by default, and without it all of these are kept. A GUI step in `installer-update-tests.yml` checks with the real Credential Manager that uninstalling with this option deletes only the app data and this installation's API keys, and that without it both are kept.
+If "Delete the application data" is chosen when uninstalling, the following app data in the install location is deleted: `config.json` and the files beside it (lock, backup and temporary files), `secrets.json`, `user_models.json`, `translation_catalog.json`, `transcription_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, `downloaded_models`, `vc_runtimes`, `saved_phrases`, `plugins` (the plugins' list, `consent.json` and the app's copies), `mic-caption-worker.json`, `graph-view-state.json`, `updates`, the logs and `weights`. The reference list, with what stays, is in [Data and persistence](../spec/data-and-persistence.md#what-the-windows-uninstaller-removes). The API keys of this installation in Credential Manager (the `store_id` entry in `secrets.json`; `ASTAROT/<id>/` and 0.6.0's `VRCT-VOX/<id>/`) are deleted too, and keys of other folders are not touched. If the keys cannot all be deleted, `secrets.json` is kept so that they can be deleted later. `translation-models` placed by the user and exported `exports` are kept. This option is not selected by default, and without it all of these are kept. A GUI step in `installer-update-tests.yml` checks with the real Credential Manager that uninstalling with this option deletes only the app data and this installation's API keys, and that without it both are kept.
 
 The regression tests run in [installer-update-tests.yml](../../.github/workflows/installer-update-tests.yml), on manual runs and on PRs that change NSIS, the test scripts or the workflow itself. Only inside the Windows job's checkout, the download source is rewritten to a local HTTP server, and the real NSIS installer downloads and unpacks a light dummy payload. The silent tests check file replacement on success and that user data is kept, installation into a folder whose name has characters outside the ANSI code page, matching paths and hashes on each failure, rollback, recovery from an interruption, and switching to a single connection when a Range request fails. They also start a second installer while the first is stopped partway through its download, and check that the second exits with exit code 2 without changing the install location, the registry or `%TEMP%` and without network access, and that the first then succeeds. Every run checks that the downloaded files are in the per-run folder and do not remain afterwards, and that other files with the same names in `%TEMP%` are left unchanged. To check only the real tar without building an installer, use `python tests/installer/windows_update_scenarios.py --mode tar`. The GUI's default selection, and that a second installer with a window shows a message and exits with exit code 2, are checked in a separate step that uses pywinauto. This is not a test of real audio processing or of the release payload.
 
@@ -475,20 +537,22 @@ flowchart TD
     topic["トピックブランチ"] -->|"PR・必須のチェック"| main[("main")]
 
     main -->|"最初のベータで切る"| release["release/X.Y"]
-    main -.->|"修正とパッチ<br>git cherry-pick -x を PR で"| release
+    main -->|"X.Y.0までの版上げの前に毎回<br>mainの全体をPRでマージ"| release
+    main -.->|"公開済みの版へのパッチ<br>git cherry-pick -xをPRで"| release
+    release -.->|"release/X.Yへ先に入れた修正<br>PRでmainへ戻す"| main
     release -->|"版を X.Y.Z-beta.N に<br>候補チェック付き PR"| betaBuild["Release: automatic draft を手動実行<br>Linux・Windows 候補"]
     betaBuild --> betaDraft["下書きを準備<br>Release: verified draft"]
     betaDraft --> betaPublish["人が確かめて公開<br>プレリリース vX.Y.Z-beta.N"]
-    betaPublish -->|"変更凍結は release/X.Y だけ<br>main は止めない"| release
+    betaPublish -->|"次のベータ版か正式版へ"| release
 
     release -->|"テレメトリ確認後に<br>版を X.Y.Z へ PR"| stableBuild["Release: automatic draft を手動実行<br>Linux・Windows 候補"]
     stableBuild --> stableDraft["下書きを準備<br>Release: verified draft"]
     stableDraft --> stablePublish["人が確かめて公開<br>正式版 vX.Y.Z"]
-    stablePublish --> matrix["対応環境の表と検証の記録を更新<br>main への PR"]
+    stablePublish --> matrix["対応環境の表、検証の記録、READMEを更新<br>main への PR"]
     matrix --> main
 ```
 
-ベータ版、正式版、パッチ版はいずれも、各マイナー版の最初のベータで`main`から切る短命の`release/X.Y`ブランチから出します（ADR-020）。修正はまず`main`へ入れ、PRで`release/X.Y`へcherry-pickします。ベータ期間の変更凍結は`release/X.Y`だけに適用するため、`main`の開発は止まりません（[ベータ期間の変更凍結](#ベータ期間の変更凍結)）。公開済みの版へのパッチも同じ`release/X.Y`ブランチから出します（[公開済みの版を急いで直す](#公開済みの版を急いで直す)）。ベータ版も正式版も、公開の前にタグ名、リリースノート、実機での動きを人が確かめます。正式版ではこれに加えて、ベータ期間のテレメトリに目立ったエラーの増加がないことも確かめます（[公開前にベータ期間のテレメトリを確かめる](#公開前にベータ期間のテレメトリを確かめる)）。各段の手順はこの下の節にあります。
+ベータ版、正式版、パッチ版はいずれも、各マイナー版の最初のベータで`main`から切る短命の`release/X.Y`ブランチから出します（ADR-020）。変更はまず`main`へ入れます。ベータ版と正式版を出す前には毎回、`main`の全体をPRで`release/X.Y`へ取り込みます。その間も`main`の開発は止めません（[mainをリリースブランチへ取り込む](#mainをリリースブランチへ取り込む)）。公開済みの版へのパッチも同じ`release/X.Y`ブランチから出しますが、`main`から取り込むのは修正だけです（[公開済みの版を急いで直す](#公開済みの版を急いで直す)）。ベータ版も正式版も、公開の前にタグ名、リリースノート、実機での動きを人が確かめます。正式版ではこれに加えて、ベータ期間のテレメトリに目立ったエラーの増加がないことも確かめます（[公開前にベータ期間のテレメトリを確かめる](#公開前にベータ期間のテレメトリを確かめる)）。各段の手順はこの下の節にあります。
 
 リリースの流れを変えたときは、この図も同じPRで直します。参加の流れの図は[CONTRIBUTING.md](../../CONTRIBUTING.md#プルリクエスト)にあります。
 
@@ -501,14 +565,28 @@ flowchart TD
 
 ブランチが`release/X.Y`でない場合や、版の`X.Y`系統がブランチと一致しない場合、下書きは作成しません。チャンネルは版の形式（`-beta.N`か`X.Y.Z`か）で判定し、アプリ内のチャンネル判定も同じ基準です。`release/*`ブランチは保護されており、LinuxとWindowsの候補ビルドを含む必須チェックに通ったPRでしか変更できません。`release/X.Y`で「Release: automatic draft」を手動実行すると、先頭コミットの候補を作成して下書きまで準備します（[下書きを作る](#下書きを作る)）。`develop`への戻しPRはありません。各`release/X.Y`ブランチは`X.Y`が最新の公開済み安定系統である間（次の系統のベータ期間を含む）は保持し、次の系統の正式版を公開した後に削除します（[公開したあと](#公開したあと)）。
 
-### ベータ期間の変更凍結
+### mainをリリースブランチへ取り込む
 
-ある系統（`X.Y`）の最初のベータ版（`X.Y.0-beta.1`）で`release/X.Y`を切ってから正式版（`X.Y.0`）を公開するまでのあいだ、`release/X.Y`へマージしてよいのはベータ版で見つかった問題の修正とリリース準備の変更（版番号の更新、`CHANGELOG.md`の節、リリースノート）だけです。ベータ版で確かめた中身と正式版の差を小さく保ちつつ、`main`の開発は止めないための決まりです。
+ベータ版（`X.Y.0-beta.N`）と正式版（`X.Y.0`）は`main`の中身で出します（2026-12-22の決定）。版上げの前に毎回、`main`の全体を`release/X.Y`へマージします。この取り込みのほかに`release/X.Y`へ入れるのはリリース準備の変更（版番号の更新、`CHANGELOG.md`の節、リリースノート）だけです。例外は下の2つです。新機能や改善、リファクタリングはベータ期間中も`main`へ統合し続けるので、次に取り込むときに`main`にあるものはすべて次の版に入ります。未完成の作業は配布する画面から切り離しておきます（[ADR-020](../adr/adr-020-trunk-based-development.md)のD5）。
 
-- 対象に含める修正は、ベータ版の動作確認やテレメトリで見つかった不具合の修正、配布物のビルドやパッケージの修正、既知の問題や文言の訂正です。
-- 次の版に向けた新機能や改善、リファクタリングは通常どおり`main`へ統合し続け、`release/X.Y`へはcherry-pickしません。
-- 修正を`main`へ統合したら、PRで`release/X.Y`へcherry-pickし、必要に応じて次のベータ版（`X.Y.0-beta.(N+1)`）を公開します。
-- `X.Y.0`を公開したあとも、次のマイナー系統の正式版を公開するまでのパッチ（`X.Y.Z`）は、公開済みの系統の不具合を[公開済みの版を急いで直す](#公開済みの版を急いで直す)の手順で`release/X.Y`へ入れます。
+1. `release/X.Y`で加えた変更がすべて`main`にもあることを確かめます。次のコマンドは`release/X.Y`にしかないコミットを並べます。
+
+   ```sh
+   git fetch origin
+   git log --no-merges --oneline --cherry-pick --right-only origin/main...origin/release/X.Y
+   ```
+
+   版上げなどのリリース準備のコミットは残っていて構いません。前に`main`を取り込むより先に、別のPRで`main`へ入れた変更も残ることがあるので、中身を見比べます。それ以外のコミットがあれば、先に`main`へ戻します（例外の1）。
+2. `origin/release/X.Y`から作業ブランチ（例：`chore/merge-main-into-release-X.Y`）を切り、そこで`git merge --no-ff origin/main`を実行します。競合したファイルは`main`の内容にします。ただし、版番号とリリース準備の変更は`release/X.Y`のものを残します。
+3. `git diff origin/main HEAD`で、違いが版番号とリリース準備の変更だけであることを確かめます。
+4. `release/X.Y`へのPRを出します。本文には、取り込むPRの一覧（`git log --first-parent --merges --format=%s origin/release/X.Y..origin/main`）と、コードオーナーのレビューが要るファイルを書きます。マージコミットで統合したあと、版上げは別のPRで行います（[候補を作る](#候補を作る)）。
+
+正式版の前の取り込みには、どのベータ版にも入っていない変更が含まれることがあります。そのPRは本文で分けて挙げ、公開の前に実機で確かめます（[公開の条件](#公開の条件)）。それより広く確かめる必要がある変更があれば、先にもう1つベータ版を出します。
+
+例外は次の2つです。使うときはPRにそのことと理由を書きます。
+
+1. **変更を先に`release/X.Y`へ入れる。** 準備中の版に要る変更に限ります。たとえば、その版の候補や前のベータ版を確かめていて見つかった問題の修正です。次に`main`を取り込むより前に、その変更を`main`にも入れます。入れないまま取り込むと、競合したり、その変更が消えたりすることがあります。入れ方は、`release/X.Y`をPRで`main`へマージするか、同じコミットを別のPRで`main`へ入れるかのどちらかです。
+2. **`main`から選んだ変更だけを取り込む。** その版で出してはいけない作業が`main`にあるときの方法です。`main`は取り込まず、その版に要る変更だけを`git cherry-pick -x`で`release/X.Y`へ入れます。公開済みの版へのパッチ（`X.Y.Z`）は、次のマイナー系統の正式版を公開するまで、いつもこの方法です。手順は[公開済みの版を急いで直す](#公開済みの版を急いで直す)にあります。
 
 ### 公開済みの版を急いで直す
 
@@ -520,7 +598,7 @@ flowchart TD
 4. 版を`X.Y.(Z+1)`へ上げ、通常の正式版と同じ手順でCHANGELOGの節とリリースノートを書きます（[候補を作る](#候補を作る)の1、[リリースノートの書式](../release-notes/README.md)）。版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。
 5. `release/X.Y`へのPRはマージコミットで統合します。`CHANGELOG.md`の節はブランチ上のコミットにリンクしているため、squashやrebaseは使いません。
 6. `release/X.Y`で「Release: automatic draft」（`release-draft-auto.yml`）を手動実行し、候補の作成と下書きの準備を進めます（[下書きを作る](#下書きを作る)）。
-7. 公開後に対応環境の表を更新し、`release/X.Y`で書いた`CHANGELOG.md`とリリースノート（`docs/release-notes/X.Y.Z.md`）をPRで`main`へ戻します（[公開したあと](#公開したあと)）。
+7. 公開後に利用者ガイドと対応環境の表を更新し、`release/X.Y`で書いた`CHANGELOG.md`とリリースノート（`docs/release-notes/X.Y.Z.md`）をPRで`main`へ戻します（[公開したあと](#公開したあと)）。
 
 ## 候補を作る
 
@@ -569,13 +647,13 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 ### 動く環境
 
 - Linuxの配布物は、GitHubがホストするUbuntu 24.04で作ります。ほかのディストリビューションは別に確かめる必要があります。カーネルとglibc、GPUのドライバー、PipeWire、音声のコマンドラインツールは、AppImageでも利用者の環境に要ります。同梱の音声補助はLinux 6.9以降が必要です（[AppImage](appimage.md#受け入れ試験と制限)）。
-- Linuxのデスクトップでの動作確認はKDE Plasma（Wayland）だけです。LinuxのVR UIと、ヘッドセットの画面のチャット読み取りは、SteamVRの代わりになる試験用の仕組みでだけ確かめています（[README](../readmes/README.ja.md)）。
+- Linuxのデスクトップでの動作確認はKDE Plasma（Wayland）だけです。Linuxでのヘッドセットの画面のチャット読み取りは、SteamVRの代わりになる試験用の仕組みでだけ確かめています（[README](../readmes/README.ja.md)）。
 - Linuxの配布物はx64向けです（[README](../readmes/README.ja.md)）。
 - 実行時に静的に入る依存のライセンスの確認と、ネイティブとRustのライセンスと部品表（SBOM）の確認は、公開の前に済ませる条件です。ビルドは確かめません（[AppImage](appimage.md#受け入れ試験と制限)）。
 
 ### 機能
 
-- 0.5.0のアプリはSeed-VCを使えません。中核が`vc_engine_unavailable`で断ります（[中核の統合](core-integration.md)）。
+- 0.5.0のアプリはSeed-VCを使えません。中核が`vc_engine_unavailable`で断ります（[中核の統合](../records/core-integration.md)）。
 - 0.8.xのTauri版ではインストーラー版とAppImage版をアプリ内で更新できます。ZIP版とtar.gz版は新しい版を知らせるだけです。
 - 0.9.0のCPUI版では、マニフェストに対応するCPUI用の項目があれば署名を確認した更新をアプリ内でインストールできます。対象はWindowsのインストーラー版、書き込み可能なAppImage版、Linuxのtar.gz版です。WindowsのZIP版と読み取り専用のAppImage版は手動で更新します。debとrpmはパッケージマネージャーで更新します。
 - 下書きの`latest.json`は公開するまでアプリから読まれません（[updaterの署名とlatest.json](#updaterの署名とlatestjson)）。
@@ -595,7 +673,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 
 この処理は成功した手動ビルドだけを受け付け、元のリポジトリ、ワークフロー、ブランチ、コミット、ブランチと版の形式の対応を確認します。取得した候補についても版・ファイル集合・容量・SHA-256を照合し、差異があれば終了します。続けて全ファイルの来歴を`gh attestation verify`で確かめます。署名したのがそのプラットフォームの候補のワークフローであること、コミットとブランチが下書きのものと同じこと、GitHubのランナーで作ったことです。1つでも確かめられなければ下書きを作りません。ダウンロードしたコードは実行しません。
 
-作成するのは`v<version>`の下書きです。既存の同名タグがある場合は、対象コミットが同じでも停止します。新しい版を選んでください。タグ照会の失敗も続行せず、既存リリースの上書きや自動公開は行いません。下書きの説明は、正式版なら`CHANGELOG.md`のこの版の節から作ります（節がなければ下書きを作りません）。ベータ版なら前のタグからのコミットから作ります。自動の処理は下書きを作るところまでで、公開はしません。公開する前に、下書きのタグ名が`v<version>`であることと、対象のコミットが候補を作ったコミットであることを確かめます（手順は[公開の直前にタグ名を書き直す](#公開の直前にタグ名を書き直す)）。公開するとそのタグができ、リリースのタグはあとから動かせません。ベータ版は下書きに直接ノートを書きます。正式版とパッチ版は本文を`docs/release-notes/<version>.md`のノート（0.5.0からの書式は[リリースノートの書式](../release-notes/README.md)）に差し替えます。どちらのチャンネルでもWindowsのインストール・旧版からの更新・アンインストールを確認してから公開してください。ビルド成功だけではWindowsのTTS/RVC実機動作まで確認したことになりません。確認の手順は[Windowsの音声機能](local-setup-windows.md)にあります。
+作成するのは`v<version>`の下書きです。既存の同名タグがある場合は、対象コミットが同じでも停止します。新しい版を選んでください。タグ照会の失敗も続行せず、既存リリースの上書きや自動公開は行いません。下書きの説明は、正式版なら`CHANGELOG.md`のこの版の節から作ります（節がなければ下書きを作りません）。ベータ版なら前のタグからのコミットから作ります。自動の処理は下書きを作るところまでで、公開はしません。公開する前に、下書きのタグ名が`v<version>`であることと、対象のコミットが候補を作ったコミットであることを確かめます（手順は[公開の直前にタグ名を書き直す](#公開の直前にタグ名を書き直す)）。公開するとそのタグができ、リリースのタグはあとから動かせません。ベータ版は下書きに直接ノートを書きます。正式版とパッチ版は本文を`docs/release-notes/<version>.md`のノート（0.5.0からの書式は[リリースノートの書式](../release-notes/README.md)）に差し替えます。どちらのチャンネルでもWindowsのインストール・旧版からの更新・アンインストールを確認してから公開してください。ビルド成功だけではWindowsのTTS/RVC実機動作まで確認したことになりません。確認の手順は[Windowsの音声経路](../../site/ja/guide/windows-audio.md)、[テキスト読み上げ](../../site/ja/features/tts.mdx)、[ボイスチェンジャー](../../site/ja/features/voice-conversion.mdx)にあります。
 
 Windowsのsetupは、候補を作る際に`ASTAROT_setup.exe`へコピーします。インストーラーが取得する`ASTAROT.zip`の名前も維持してください。アプリ内の更新には[インストーラー、AppImage、tar.gz](#updaterの署名とlatestjson)を使います。
 
@@ -678,7 +756,7 @@ $env:ASTAROT_CONFIG_DIR = (Resolve-Path "$d\state").Path
 
 ## 公開前にLinuxのデスクトップで確かめる
 
-候補のビルドは、AppImageの起動とウィンドウの描画を自動で確かめます。0.8.xまでは、Tauriのアプリの設定画面の操作も確かめていました。VRChatを使う試験はVRChatとOCRのモデルが要るので、CIでは実行しません。CIに含まれない試験は、画面を変えたあとに気づかないまま古くなります。0.1.0-beta.6では、公開の直前に補助コードが今の画面と合っていないことが分かり、一部を確かめないまま公開しました。その後に流し直すと、設定画面で音声認識サーバーを止めても、閉じると再開する不具合が見つかっています。公開の前に、下書きのAppImageをLinuxのデスクトップで実行してください。
+候補のビルドは、AppImageの起動とウィンドウの描画を自動で確かめます。アプリをVRChatにつなぐ試験は、このリポジトリにありません。CIに含まれない試験は、画面を変えたあとに気づかないまま古くなります。0.1.0-beta.6では、公開の直前に補助コードが今の画面と合っていないことが分かり、一部を確かめないまま公開しました。その後に流し直すと、設定画面で音声認識サーバーを止めても、閉じると再開する不具合が見つかっています。公開の前に、下書きのAppImageをLinuxのデスクトップで実行してください。
 
 ```bash
 # 下書きのAppImageを取得し、SHA-256を確かめる
@@ -689,7 +767,7 @@ cd <リポジトリ>
 
 ```
 
-0.9.0-beta.1からは、AppImageにCPUIのアプリが入ります。`tools/native_acceptance.py`は既定でCPUIの試験をXvfb上で実行します。旧版のWebDriverを使う試験は`--legacy-tauri`を指定したときだけ実行します。実機では下の試験をX11かXWaylandで実行し、下書きのAppImageが起動してウィンドウを描くことを確かめます。
+0.9.0-beta.1からは、AppImageにCPUIのアプリが入ります。`tools/native_acceptance.py`は試験をXvfb上で実行します。実機では下の試験をX11かXWaylandで実行し、下書きのAppImageが起動してウィンドウを描くことを確かめます。
 
 ```bash
 python tools/dev.py setup --scope headless
@@ -697,21 +775,14 @@ ASTAROT_TEST_APPIMAGE=<AppImageの絶対パス> ASTAROT_TEST_APPIMAGE_FUSE=1 AST
   /usr/bin/python3 tools/display_power_guard.py -- build/dev/headless-venv/bin/python -m pytest -c tests/voice/pytest.ini tests/platform/test_appimage.py -k cpui -v
 ```
 
-下の説明と表は、0.8.xまでのTauriのアプリでの`tools/native_acceptance.py`のことです。
-
-`tools/native_acceptance.py`は、試験のグループごとにpytestを起動し、成功、失敗、スキップの件数を表示します。結果は`build/native-acceptance/summary.json`、各グループのログは同じフォルダーの`<グループ>/pytest.log`です。試験は実際のアプリを画面に開きます。`tauri-driver` 2.1.0の場所は`--driver`か`ASTAROT_TEST_DRIVER`で指定します。
+`tools/native_acceptance.py`は、試験のグループごとにpytestを起動し、成功、失敗、スキップの件数を表示します。結果は`build/native-acceptance/summary.json`、各グループのログは同じフォルダーの`<グループ>/pytest.log`です。試験をスキップしたグループは失敗になります。どちらのグループにも`xvfb-run`、xauth、xdotool、ImageMagickが要ります。準備とコマンドは[e2eスキル](../../skills/e2e/SKILL.md)にあります。
 
 | グループ | 確かめること | 要るもの |
 |---|---|---|
-| `appimage` | FUSEと展開の両方式での起動、描画、終了、設定画面の操作 | AppImage |
-| `ui` | 基本画面と設定画面（表示倍率100%と150%）。管理対象の経路のミュートを解除すると画面が「Voice enabled (confirmed)」になり、再起動のあとはミュートに戻ること（#838） | `xwininfo`（デスクトップの字幕の窓の試験。CachyOSとArch Linuxでは `xorg-xwininfo`、UbuntuとDebianでは `x11-utils` のパッケージ）、`python tools/build_voice_gate.py`で組んだゲートの補助（管理対象の経路の試験） |
-| `vrchat` | アプリで入力した文が実際のVRChatの吹き出しに出て、チャット読み取りで読み戻せること | `--vrchat`、OCRのモデル |
-| `vrchat-voice` | 入力した1つの文が、実際のVRChatの吹き出しに出て、管理対象の仮想マイクで1回だけ聞こえること。ミュートで声だけが止まり、アプリを終了したあとはマイクが無音になること（#746） | `--vrchat`、OCRのモデル、準備済みの管理対象の経路、`pw-record` |
-| `quick_chat` | Quick Chatのショートカットで、入力の窓が全画面の窓の上に出てフォーカスを取り、メインの窓を戻さないこと。下書きを保ち、翻訳、OSC、読み上げへ1回ずつ流れること。ほかの窓からの操作を断ること。Waylandではショートカットをデスクトップのポータルで登録すると示し、ボタンで開けること | KDE（X11かXWayland）、`xdotool`と`xprop`、GTKの入った`python3`。Waylandの1件は、Waylandのデスクトップで開発用のビルドを使うときだけ流れる |
+| `appimage` | FUSEと展開の両方式での起動と、メインウィンドウの描画 | AppImage |
+| `ui` | 640×480の設定ウィンドウでテーマを変え、起動し直したあとも選択が残ること | 英語のデータを入れたTesseract、`python-xlib` |
 
-`--vrchat`は、チャットボックスのラボのVRChatを2つ、このPCの中だけの非公開のインスタンスで起動し、往復の試験を流してから終了します。VRChatのアカウントは、このPCでサインイン済みのものです。
-
-0.5までは、ほかに`voice`、`tts-model`、`asr`、`downloads`、`rvc`、`seed-vc`、`vrchat-voice`、`vr-ui`のグループと、モデルと実行環境を取得する`--fetch-models`、`--fetch-runtimes`がありました。これらは試験専用のPipeWireグラフでアプリの音声を流したり聞いたりするのに、Pythonのバックエンドの部品（PipeWireのゲート、読み上げの呼び出し、録音、取得と準備の仕組み）を使っていたので、0.6.0でバックエンドと一緒に消しました（#285）。`vrchat-voice`は、中核が経路を動かす形で作り直しました（#746）。読み上げの品質、音声認識、RVCを実機で確かめる試験は、今はありません。読み上げと遅延は、中核の例（`native/core/examples/live_speech.rs`、`pipeline_latency.rs`）で測れます。
+0.5までは、ほかに`voice`、`tts-model`、`asr`、`downloads`、`rvc`、`seed-vc`、`vrchat-voice`、`vr-ui`のグループと、モデルと実行環境を取得する`--fetch-models`、`--fetch-runtimes`がありました。これらは試験専用のPipeWireグラフでアプリの音声を流したり聞いたりするのに、Pythonのバックエンドの部品（PipeWireのゲート、読み上げの呼び出し、録音、取得と準備の仕組み）を使っていたので、0.6.0でバックエンドと一緒に消しました（#285）。`vrchat-voice`は、中核が経路を動かす形で作り直しました（#746）。Tauriのアプリのグループ（`vrchat`、`vrchat-voice`、`quick_chat`と、`appimage`と`ui`のWebDriverの試験）は、0.8.xの保守を終えたときに消しました（2026-12-22）。読み上げの品質、音声認識、RVCを実機で確かめる試験は、今はありません。読み上げと遅延は、中核の例（`native/core/examples/live_speech.rs`、`pipeline_latency.rs`）で測れます。
 
 [#516で決めた範囲](https://github.com/kein5/astarot/issues/516)に加えて、[変更した領域](#公開の条件)を確かめます。
 
@@ -721,7 +792,7 @@ ASTAROT_TEST_APPIMAGE=<AppImageの絶対パス> ASTAROT_TEST_APPIMAGE_FUSE=1 AST
 
 実行した試験と実行しなかった試験を、リリースノートの`## 🐞 Known issues`に書いてください。結果は、版、ディストリビューション、デスクトップ環境、配布形式と一緒に控えます。公開したあと、[対応環境の表と検証の記録](#公開したあとに対応環境の表を更新する)に足します。
 
-操作できなかった部品があるときは、試験の出力先の`blocked-<操作>.json`を見てください。何が覆っていたかと、開いていたダイアログを記録してあります。
+`ui`のグループが失敗したときは、出力先の`ui/tmp/`にある各段階の最後の画面を見てください。
 
 ## 公開前にベータ期間のテレメトリを確かめる
 
@@ -814,6 +885,34 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
    `want`と`published`が同じで、`missing`と`extra`が空であることを確かめます。前の版と件数が違うときは、配布物の増減（なくした配布物、名前を変えた配布物）で説明がつくかを確かめます。下書きを作る手順が資産の組み方を変えたら、この式も直します。
 
+## 公開したあとに利用者ガイドを更新する
+
+利用者ガイド（`site/`）の本文では最新の正式版だけを説明します（2026-12-22の決定）。次の版で加わる内容は、その版を公開するまで、ベータの印を付けた節に書くか、別のPRに分けて待たせます（`docs`スキルの5章）。サイトは、`site/`を変えた変更が`main`に入るたびに公開されます。正式版に合わせたガイドの変更は公開の前に用意し、版を公開したあとにマージします。
+
+マージするたびに「Publish: user documentation」が成功したことを確かめ、変えたページをサイトで日英とも開いて確かめます。
+
+### 0.10.0の公開に合わせるサイトの作業
+
+0.10.0を公開するまで、ガイドにはベータの印と0.8.0の手順が残っています。0.10.0を公開したら下の3つを済ませ、最後のPRでこの一覧も消します。READMEで0.10.0に合わせて直す項目は、別の一覧のR-1からR-5にあります（#2583）。
+
+| 番号 | すること | 進め方 |
+|---|---|---|
+| S-1 | 0.10.0の節からベータの印を外す | 見出しの"(beta)"と「（ベータ）」、`> **Beta**`と`> **ベータ**`の断りを外します。節の文章は、正式版の説明として整えます。どの節もベータ版に合わせて書いたものなので、公開した0.10.0と見比べ、0.9.0にはないと断るだけの文は消します。トップページで正式版として挙げている版（`site/en/index.md`と`site/ja/index.md`の`releaseNote`）と、印を探す`site/theme/guide.test.mjs`の試験も直します。 |
+| S-2 | 0.8.0の手順を古い版のページへ移す | 古い版のページはまだないので、日英で作り、`site/rspress.config.ts`の`sidebarGroups`に足します。移すのは、`> **0.8.0**`の断りがある節、見出しが「（0.8.0）」で終わる節、「以下の手順と画面は、版の指定がなければ0.8.0のものです。」の下にある節です。元のページには0.10.0の手順を残し、0.8.0の利用者が必要とする所には古い版のページへのリンクを置きます。移した見出しへのリンクも直します。 |
+| S-3 | 公開まで待たせたサイトのPRをマージする | 下のコマンドで`site/`を変える開いているPRを一覧にし、0.10.0の公開を待つと本文に書いてあるものを選びます。それぞれに`main`を取り込み、CIを待ってからマージします。S-1やS-2と同じページを変えるPRは先にマージし、そのPRで足した文章もS-1で整えます。 |
+
+S-1とS-2で直す所は、版の番号と「ベータ」で検索して探します。更新チャンネルの「ベータ」も結果に出ますが、これは残します。
+
+```bash
+grep -rnE '0\.(8|9|10)\.|[Bb]eta|ベータ' site/en site/ja site/theme
+for n in $(gh pr list --state open --limit 100 --json number --jq '.[].number'); do
+  gh api --paginate "repos/{owner}/{repo}/pulls/$n/files" --jq '.[].filename' | grep -q '^site/' \
+    && gh pr view "$n" --json number,title --jq '"#\(.number) \(.title)"'
+done
+```
+
+`site/public/screenshots/`の画像44枚には、0.8.0以前の画面が写っています。S-1と一緒に0.10.0で撮り直します（#2579）。
+
 ## 公開したあとに対応環境の表を更新する
 
 正式版を公開したら、利用者向けの[対応環境と検証の範囲](../../site/ja/guide/support.md)（英語は[Platform support](../../site/en/guide/support.md)）と、その根拠の[対応環境の検証の記録](platform-verification.md)を、公開した版に合わせて更新します（#516）。パッチ版も同じです。ガイドのサイトは`main`から公開されるので、更新は`main`へのPRにし、版を公開したあとにマージします。公開の前にマージすると、まだ出していない版の内容を利用者に見せることになります。
@@ -830,6 +929,31 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 ベータ版を公開したときは、利用者向けのページは変えません。ページは正式版の範囲を示すためです。ベータ版を実機で確かめたときは、根拠の一覧の「実機の記録」にだけ足します（0.5.0-beta.5の記録と同じ扱いです）。
 
+## 公開したあとにREADMEを更新する
+
+README（[英語](../../README.md)と[日本語](../readmes/README.ja.md)）には最新の正式版のことだけを書きます（2026-12-22の決定）。ベータ版や`main`で変わったことは書きません。いまの正式版についての誤りはいつ直しても構いません。
+
+GitHubは`main`のREADMEをリポジトリの入口に表示します。正式版に合わせた変更は`main`へのPRで用意し、上の対応環境の表と同じように、版を公開したあとにマージします。2つの更新を1つのPRにまとめても構いません。パッチ版では、READMEに書いてあることが変わるときだけ更新します。
+
+1. 日英のREADMEをリリースノートとアプリに照らして確かめます。見るのは、最初の手順、機能、引用している設定の場所と画面の文言、利用上の制限、画像です。
+2. 前の版にしかない説明と、合わなくなった「（0.8.0のみ）」などの印を消します。
+3. `docs/readmes/images/`の画像のうち、古い画面が写っているものを日英とも撮り直します。
+4. マージしたあとにリポジトリの入口のページを開き、文章と画像を確かめます。
+
+### 0.10.0で直すREADMEの項目
+
+0.10.0を公開するまで、READMEには0.9.0のことを書いておきます。下の項目は0.10.0に合わせたREADMEのPRで直し、この一覧も同じPRで消します。2026-12-22の棚卸しでREADMEを0.10.0-beta.2と比べて見つけたものなので、公開する版でもう一度確かめます。
+
+| 番号 | READMEの場所 | 直すこと |
+|---|---|---|
+| R-1 | 「おしゃべりAI（0.8.0のみ）」 | 0.10.0でおしゃべりAIが戻るので「（0.8.0のみ）」を消します。設定のページは「設定」→「実験的機能」で「おしゃべりAI」をオンにするまで出ないので、その手順を足します。beta.2の既知の制限には、Windowsでは画面の共有を使えないとあります。 |
+| R-2 | 折りたたみの中の「Linux対応」 | 0.10.0のグローバルショートカットは、デスクトップのポータルを通してWaylandでも使えます。0.9.0と0.8.0についての2つの文を書き直します。 |
+| R-3 | 「使い始めるには」の手順3 | 新しくインストールすると、VRChatへの送信はオフで始まります。「設定」→「VRChat」→「VRChatにメッセージを送信する」をオンにする手順を足します。最初の手順も変わり、テンプレートからワークフローを作り、適用してから開始します。 |
+| R-4 | README全体 | メイン画面を開くと出るノードグラフのワークフローと、プラグインの説明を足します。READMEにはどちらも書いてありません。 |
+| R-5 | 先頭のデスクトップの画像（`translation-en.webp`、`translation-ja.webp`） | 「v0.7.0」と表示されたTauri版の画面が写っています。ほかの画面写真と一緒に0.10.0で撮り直します。隣の画像（`vr-io-flow-*.webp`）は0.8.0にしかないVRの画面なので、差し替えるか外します。 |
+
+「利用上の制限」には、Waylandネイティブのウィンドウをチャット読み取りで読む方法が「0.8.0に限り」と書いてあります。この機能はbeta.2には戻っていません。0.10.0にもなければ、この説明を消します。
+
 ## 公開したあと
 
 トランクベース開発では`release/X.Y`ブランチからリリースを出すため（ADR-020）、`main`から`develop`への戻しPRはありません。
@@ -844,7 +968,7 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 - 公開済みのリリースとタグは消したり動かしたりしません。
 - すでに問題のある版へ更新した利用者を自動で前の版へ戻す仕組み（自動ダウングレード）は作りません。`AppUpdater`の通常更新は現在より新しい版だけを候補にするため、配信先を前の版へ戻しても、すでに更新した環境では修正版（`X.Y.(Z+1)`）を待つ形になります。
-- 段階公開（割合配信）の仕組みは当面設けず、ベータ期間の変更凍結、公開前の実機とテレメトリの確認、およびこの配信停止と修正版の出し直し（ロールフォワード）で運用します。
+- 段階公開（割合配信）の仕組みは当面設けず、ベータ版での確認、公開前の実機とテレメトリの確認、およびこの配信停止と修正版の出し直し（ロールフォワード）で運用します。
 
 配信の停止は次の順で進めます。
 
@@ -882,7 +1006,7 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 4. 修正（または問題となった変更の取り消し）を`main`へ入れたあと、新しいマイナー系統のベータ版（`X'.Y'.0-beta.N`）がすでに公開されているかに応じて修正版を出します。
    - **新しいマイナー系統のベータ版が公開されていない場合:** `release/X.Y`へcherry-pickして[公開済みの版を急いで直す](#公開済みの版を急いで直す)の手順で新しいパッチ版（`X.Y.(Z+1)`）を公開します。公開すると`releases/latest`と`updater-channels`の`beta/latest.json`の両方が修正版へ進み、すでに問題のある版へ更新していたTauriのアプリの利用者も、アプリ内更新で修正版を受け取れます。対応するCPUI用の項目がない場合は、CPUI版の利用者が手動で更新します（3）。
-   - **新しいマイナー系統のベータ版（`X'.Y'.0-beta.N`）がすでに公開されている場合:** そのベータ版にも同じ問題が含まれるときは、先に`release/X'.Y'`へ修正をcherry-pickして次のベータ版（`X'.Y'.0-beta.(N+1)`）を公開し、そのあとに`release/X.Y`からパッチ版（`X.Y.(Z+1)`）を公開します。修正済みベータを先に公開することで、パッチ公開時に`update-channels.yml`が未修正ベータを`beta/latest.json`へ再配信するのを防ぎつつ、安定版向けの`releases/latest`を`X.Y.(Z+1)`へ進められます。
+   - **新しいマイナー系統のベータ版（`X'.Y'.0-beta.N`）がすでに公開されている場合:** そのベータ版にも同じ問題が含まれるときは、先に`release/X'.Y'`へ修正を取り込んで（[mainをリリースブランチへ取り込む](#mainをリリースブランチへ取り込む)）次のベータ版（`X'.Y'.0-beta.(N+1)`）を公開し、そのあとに`release/X.Y`からパッチ版（`X.Y.(Z+1)`）を公開します。修正済みベータを先に公開することで、パッチ公開時に`update-channels.yml`が未修正ベータを`beta/latest.json`へ再配信するのを防ぎつつ、安定版向けの`releases/latest`を`X.Y.(Z+1)`へ進められます。
 
 ## WindowsのWebView2とインストール時の通信
 
@@ -912,7 +1036,7 @@ tarは引数をANSIコードページで受け取るので、ユーザー名な�
 
 WiXからの移行では検証・展開の後に旧アンインストーラーを実行します。NSISの旧版と同じ場所に更新する場合、旧アンインストーラーは実行しません。別の場所への移行では、新版の配置が成功してから旧版を削除し、その後にレジストリを更新します。旧版の削除失敗は警告として扱います。ファイルの置き換えが完了したマーカーは、別の場所の旧版削除やレジストリ更新より前に消します。マーカーを消せない場合でも、旧版を戻せる状態で停止するためです。
 
-アンインストールでアプリのデータの削除（「アプリケーションデータを削除する」）を選んだ場合は、インストール先にあるアプリのデータをすべて消します。`config.json`とその隣に置くファイル（ロック、退避ファイル、一時ファイル）、`secrets.json`、`user_models.json`、`translation_catalog.json`、`transcription_catalog.json`、`voice_mute_state.json`、`telemetry_state.json`、`downloaded_models`、`vc_runtimes`、`saved_phrases`、ログ、`weights`が当たり、一覧の正本は[データと保存](../spec/data-and-persistence.md#windowsのアンインストールで消すもの)です。資格情報マネージャーにあるこのインストールのAPIキー（`secrets.json`の`store_id`の項目。`ASTAROT/<id>/`と0.6.0の`VRCT-VOX/<id>/`）も消し、ほかのフォルダーのキーには触れません。キーを消しきれなかったときは、あとで消し直せるように`secrets.json`を残します。利用者が置いた`translation-models`と、書き出した`exports`は残します。この項目は既定では選ばれておらず、選ばなければこれらは残ります。`installer-update-tests.yml`のGUIのステップが、この項目を選んだアンインストールでアプリのデータとこのインストールのAPIキーだけが消えること、選ばなければどちらも残ることを、本物の資格情報マネージャーで確かめます。
+アンインストールでアプリのデータの削除（「アプリケーションデータを削除する」）を選んだ場合は、インストール先にあるアプリのデータのうち、次のものを消します。`config.json`とその隣に置くファイル（ロック、退避ファイル、一時ファイル）、`secrets.json`、`user_models.json`、`translation_catalog.json`、`transcription_catalog.json`、`voice_mute_state.json`、`telemetry_state.json`、`downloaded_models`、`vc_runtimes`、`saved_phrases`、`plugins`（プラグインの一覧、`consent.json`、アプリが作ったコピー）、`mic-caption-worker.json`、`graph-view-state.json`、`updates`、ログ、`weights`が当たり、残すものも含めた一覧の正本は[データと保存](../spec/data-and-persistence.md#windowsのアンインストールで消すもの)です。資格情報マネージャーにあるこのインストールのAPIキー（`secrets.json`の`store_id`の項目。`ASTAROT/<id>/`と0.6.0の`VRCT-VOX/<id>/`）も消し、ほかのフォルダーのキーには触れません。キーを消しきれなかったときは、あとで消し直せるように`secrets.json`を残します。利用者が置いた`translation-models`と、書き出した`exports`は残します。この項目は既定では選ばれておらず、選ばなければこれらは残ります。`installer-update-tests.yml`のGUIのステップが、この項目を選んだアンインストールでアプリのデータとこのインストールのAPIキーだけが消えること、選ばなければどちらも残ることを、本物の資格情報マネージャーで確かめます。
 
 回帰試験は[installer-update-tests.yml](../../.github/workflows/installer-update-tests.yml)で実行します。手動実行と、NSIS・試験スクリプト・同ワークフローを変更するPRが対象です。Windowsジョブのcheckout内だけで取得先をローカルHTTPサーバーに書き換え、軽いダミーのペイロードを実際のNSISインストーラーで取得・展開します。サイレント試験では成功時のファイル置き換えと利用者データの保持、ANSIコードページの外の文字を含むフォルダーへのインストール、各失敗時のパス・ハッシュの一致、ロールバック、中断からの復旧、Range失敗時の単一接続への切り替えを調べます。取得の途中で止めたインストーラーがある間に2つ目を起動し、2つ目が終了コード2で終わってインストール先、レジストリ、`%TEMP%`を変えず、通信もしないこと、1つ目がそのまま成功することも調べます。どの実行でも、取得したファイルが実行ごとのフォルダーにあり、終わったあとに残らないこと、`%TEMP%`にある同じ名前のほかのファイルを変えないことを確かめます。インストーラーを作らずに実際のtarだけを確かめるときは、`python tests/installer/windows_update_scenarios.py --mode tar`を使います。GUIの既定選択と、画面のある2つ目のインストーラーがメッセージを出して終了コード2で終わることは、pywinautoを使う別ステップで確認します。これは実際の音声処理や配布用ペイロードの動作試験ではありません。
 

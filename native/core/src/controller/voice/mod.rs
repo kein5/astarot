@@ -19,7 +19,9 @@ mod voicevox;
 
 pub use platform::{NativeVoice, NoGate, VoicePlatform};
 
-use super::messages::{SpeechStage, SpokenMessage};
+use super::messages::plan::DeliveryInputs;
+use super::messages::plan::node_values::{NodeValues, TextSource};
+use super::messages::{SpeechStage, SpokenMessage, Upstream};
 use super::resource_budget;
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
@@ -199,6 +201,11 @@ pub struct Voice {
     bus: Arc<VoiceEventBus>,
     /// `_voice_settings_lock`: voice settings, direct voice settings and their effects.
     settings_lock: Mutex<()>,
+    /// The speech settings as they are saved. The bus has them with the values of the running
+    /// workflow's nodes over them.
+    common: Mutex<VoiceSettings>,
+    /// What the nodes of the running workflow hold for themselves. A leaf lock.
+    nodes: Mutex<NodeValues>,
     owner: Mutex<TtsOwner>,
     direct: Arc<DirectVoice>,
     route: VoiceRoute,
@@ -558,15 +565,15 @@ impl Voice {
         options.on_failure = Some(Arc::new(|code: &str| crate::errors::report_failure(crate::errors::Area::Tts, code)));
         options.converted_router = Some(Arc::new(ConvertedSpeechRouter::new(Arc::new(Speaker(direct.clone())))));
         let started = weak.clone();
-        options.on_first_audio = Some(Arc::new(move |event, timestamp, converted, asked| {
-            // The flow panel: when this message became audible, how long its synthesis took,
-            // and by which path.
+        options.on_first_audio = Some(Arc::new(move |event, start| {
+            // The flow panel: when this message became audible, how long it waited in the queue
+            // and its synthesis took, and by which path.
             if let Some(core) = started.upgrade() {
                 // The avatar link (#382): speech is heard now.
                 core.avatar_speech_heard();
                 if let Some(voice) = core.voice().cloned() {
-                    let conversion = if converted { voice.direct.health().round_trip_ms } else { None };
-                    voice.traces.speech_started(&event.event_id, timestamp, converted, conversion, Some(timestamp - asked));
+                    let conversion = if start.converted { voice.direct.health().round_trip_ms } else { None };
+                    voice.traces.speech_started(&event.event_id, start, conversion);
                 }
             }
         }));
@@ -625,6 +632,8 @@ impl Voice {
             linux,
             bus,
             settings_lock: Mutex::new(()),
+            common: Mutex::new(settings.clone()),
+            nodes: Mutex::default(),
             owner: Mutex::new(TtsOwner::default()),
             direct,
             route,
@@ -653,6 +662,46 @@ impl Voice {
 
     fn tts_platform(&self) -> tts_settings::Platform {
         if self.windows { tts_settings::Platform::Windows } else { tts_settings::Platform::Other }
+    }
+
+    // ------------------------------------------------------------ the workflow's nodes
+
+    fn nodes(&self) -> NodeValues {
+        self.nodes.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Takes what the nodes of a workflow hold, as it is made the running one. Answers whether it
+    /// changed: [`apply_nodes`](Self::apply_nodes) follows once the locks of the switch are gone.
+    pub(crate) fn set_nodes(&self, values: &NodeValues) -> bool {
+        let mut held = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = *held != *values;
+        held.clone_from(values);
+        changed
+    }
+
+    /// Reads aloud with the values of the running workflow's nodes from now on.
+    pub(crate) fn apply_nodes(&self) {
+        let _settings = self.settings_lock.lock().unwrap();
+        let common = self.common.lock().unwrap().clone();
+        self.bus.configure(self.running_settings(&common));
+    }
+
+    /// `common` with the values of the running workflow's nodes over them, where this platform
+    /// takes them.
+    fn running_settings(&self, common: &VoiceSettings) -> VoiceSettings {
+        let settings = self.nodes().over_voice(common);
+        VoiceSettings::from_value_on(&settings.to_value(), self.tts_platform()).unwrap_or_else(|_| common.clone())
+    }
+
+    /// The speech settings in use: the saved ones, with the values of the running workflow's nodes.
+    pub(crate) fn settings_in_use(&self) -> VoiceSettings {
+        (*self.bus.settings()).clone()
+    }
+
+    /// The voice changer's settings in use: the saved ones, with the pitch and the blend of the
+    /// running workflow's node.
+    pub(crate) fn conversion_in_use(&self, core: &Core) -> DirectSettings {
+        self.nodes().over_direct(core.config().read(DIRECT_KEY))
     }
 
     // ------------------------------------------------------------ policies
@@ -779,31 +828,32 @@ impl Voice {
         Self::roles_of(core, &self.bus.settings(), core.config().read(keys::ENABLE_TRANSLATION))
     }
 
-    /// The roles TTS reads in with `settings`, `translating` or not: the languages of the
-    /// selected tab that the modes read, each as its server's role, before checking playback output.
+    /// The roles TTS reads in with `settings`, `translating` or not: the languages that the modes
+    /// read, of the preset that translates typed chat and of the one that translates the
+    /// microphone, each as its server's role, before checking playback output.
     pub(crate) fn speech_roles(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
         if settings.mode == "off" && settings.mic_mode == "off" {
             return Err(UiErrorCode::TtsSourceNotSelected.as_str());
         }
-        let inputs = core.delivery_inputs();
-        let your_language = inputs.your.first().map(|own| own.language.clone());
+        let (chat, mic) = (core.delivery_inputs(TextSource::Chat), core.delivery_inputs(TextSource::Mic));
+        let own = |inputs: &DeliveryInputs| inputs.your.first().map(|own| own.language.clone());
         let mut languages = Vec::new();
         if settings.mode == "original" {
-            languages.push(your_language.clone().ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?);
+            languages.push(own(&chat).ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?);
         }
         if settings.mic_mode == "original" {
-            languages.push(core.mic_speech_language(your_language.as_deref()).ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?);
+            languages.push(core.mic_speech_language(own(&mic).as_deref()).ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?);
         }
-        if settings.mode == "translated" || settings.mic_mode == "translated" {
-            let target = inputs.target.get(&settings.target_slot);
-            if target.is_none() && settings.mic_mode != "original" {
-                return Err(UiErrorCode::SpeechServerOrSettingsNotReady.as_str());
+        let read = [(&settings.mode, &chat), (&settings.mic_mode, &mic)];
+        let targets: Vec<_> = read.iter().filter(|(mode, _)| *mode == "translated").map(|(_, inputs)| inputs.target.get(&settings.target_slot)).collect();
+        if !targets.is_empty() {
+            let ready: Vec<_> = targets.iter().flatten().filter(|target| translating && target.enable).map(|target| target.language.clone()).collect();
+            // The microphone's own words are read without a translation.
+            if ready.is_empty() && settings.mic_mode != "original" {
+                let missing = targets.iter().all(Option::is_none);
+                return Err(if missing { UiErrorCode::SpeechServerOrSettingsNotReady } else { UiErrorCode::TtsTranslationNotReady }.as_str());
             }
-            match target.filter(|target| translating && target.enable) {
-                Some(target) => languages.push(target.language.clone()),
-                None if settings.mic_mode != "original" => return Err(UiErrorCode::TtsTranslationNotReady.as_str()),
-                None => {}
-            }
+            languages.extend(ready);
         }
         let mut roles = Vec::new();
         for language in languages {
@@ -816,8 +866,7 @@ impl Voice {
         Ok(roles)
     }
 
-    /// The roles TTS reads in with `settings`, `translating` or not: the languages of the
-    /// selected tab that the modes read, each as its server's role.
+    /// The roles of [`Self::speech_roles`], where the settings have an output to play them on.
     pub(crate) fn roles_of(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
         let roles = Self::speech_roles(core, settings, translating)?;
         // Checked before any server starts, so this never costs a model load.
@@ -1306,14 +1355,16 @@ impl Voice {
     fn set_settings(&self, core: &Core, change: Option<VoiceSettingsChange>) -> Reply {
         let invalid = || Reply::status(400, json!({ "error_code": "VOICE_SETTINGS_INVALID", "message": "Invalid voice settings; select an output and local server.", "data": null }));
         let _settings = self.settings_lock.lock().unwrap();
-        let current = self.bus.settings();
+        let current = self.common.lock().unwrap().clone();
         let Some(change) = change else { return invalid() };
         let Ok(settings) = VoiceSettings::from_value_on(&change.setting(&current.to_value()), self.tts_platform()) else { return invalid() };
         if settings.routing == "managed" && !self.linux {
             return invalid();
         }
         let device_route = self.windows;
-        if settings.routing != current.routing || (device_route && settings.output_device != current.output_device) {
+        // A device the workflow's node chose stays: only what speech and the conversion use counts.
+        let (before, after) = (self.bus.settings(), self.running_settings(&settings));
+        if after.routing != before.routing || (device_route && after.output_device != before.output_device) {
             let direct = self.direct.health();
             if direct.requested || direct.pending || direct.stopping {
                 return refused(409, UiErrorCode::DirectVoiceStopRequired.as_str());
@@ -1331,7 +1382,8 @@ impl Voice {
         // Another engine reads Japanese now: in-app VOICEVOX's worker ends. Another voice or
         // device of it starts a measured worker again at its next message.
         let leaves_voicevox = current.japanese_engine == tts_settings::VOICEVOX_CORE && settings.japanese_engine != tts_settings::VOICEVOX_CORE;
-        self.bus.configure(settings);
+        *self.common.lock().unwrap() = settings;
+        self.bus.configure(after);
         if leaves_voicevox {
             self.voicevox.stop();
         }
@@ -1600,14 +1652,14 @@ impl Voice {
     }
 
     /// The worker a saved phrase's recording converts with (#1746): the live conversion's model,
-    /// index, pitch and index rate, as the voice changer page saved them. Refused while a live
-    /// conversion runs (`saved_phrase_recording_conversion_running`) and without a model
+    /// index, pitch and index rate, as the voice changer page or the running workflow's node has
+    /// them. Refused while a live conversion runs (`saved_phrase_recording_conversion_running`) and without a model
     /// (`saved_phrase_recording_model_missing`).
     fn recording_worker(&self, core: &Core) -> Result<astarot_voice_conversion::PreparedRvc, String> {
         if self.converting() {
             return Err(UiErrorCode::SavedPhraseRecordingConversionRunning.as_str().into());
         }
-        let direct = core.config().read(DIRECT_KEY);
+        let direct = self.conversion_in_use(core);
         if direct.rvc_model.trim().is_empty() {
             return Err(UiErrorCode::SavedPhraseRecordingModelMissing.as_str().into());
         }
@@ -1804,11 +1856,12 @@ impl Voice {
         ok(json!({ "sources": rows, "error": error, "preferred": preferred.map(|id| id.to_json()) }))
     }
 
-    /// The Device page's microphone is the RVC input's default; the UI applies it only while
-    /// the user has not picked another input on the RVC page.
+    /// The microphone of the running workflow's node, or else of the Device page, is the RVC
+    /// input's default; the UI applies it only while the user has not picked another input on the
+    /// RVC page.
     fn preferred_source(&self, core: &Core, sources: &[Source]) -> Option<SourceId> {
-        let config = core.config();
-        if !config.read(keys::AUTO_MIC_SELECT) {
+        let choice = core.audio_devices().saved(super::audio_devices::Source::Mic);
+        if !choice.auto {
             if !self.windows {
                 core.audio_devices().refresh();
             }
@@ -1831,16 +1884,15 @@ impl Voice {
                 _ => None,
             };
         }
-        let selected = config.read_json(keys::SELECTED_MIC_DEVICE);
         let names = astarot_audio_routing::graph::microphone_names(sources);
         if !self.windows {
-            if config.read_json(keys::SELECTED_MIC_HOST) != "PipeWire" {
+            if choice.host != "PipeWire" {
                 return None;
             }
-            return sources.iter().zip(&names).find(|(_, name)| selected == **name).map(|(s, _)| s.id.clone());
+            return sources.iter().zip(&names).find(|(_, name)| choice.name == **name).map(|(s, _)| s.id.clone());
         }
         // The Device page's choice is the same hardware under a possibly cut name.
-        let found = selected.as_str().and_then(|selected| sources.iter().zip(&names).find(|(_, name)| astarot_audio_routing::naming::same_output(name, selected)).map(|(s, _)| s.id.clone()));
+        let found = sources.iter().zip(&names).find(|(_, name)| astarot_audio_routing::naming::same_output(name, &choice.name)).map(|(s, _)| s.id.clone());
         if found.is_some() || sources.is_empty() {
             return found;
         }
@@ -1884,6 +1936,8 @@ impl Voice {
     fn start_direct(&self, core: &Core, start: Option<DirectStart>) -> Reply {
         let Some(DirectStart { source, generation, mode, options }) = start else { return refused(400, RouteCode::SourceBridgeSourceInvalid.as_str()) };
         let converted = mode == DirectMode::Converted;
+        // The page and the switches send the saved pitch and blend.
+        let options = if converted { self.nodes().over_start(options) } else { options };
         // Safe mode counts a conversion as on while its worker is made (#1971).
         let _start = converted.then(|| core.budget_start(super::readiness::Feature::Rvc));
         let _passthrough = (!converted).then(|| core.delivery.begin_start());
@@ -2302,7 +2356,7 @@ impl Core {
         let Some(voice) = self.voice() else { return false };
         let _settings = voice.settings_lock.lock().unwrap();
         let config = self.config();
-        let inputs = self.delivery_inputs();
+        let inputs = self.delivery_inputs(TextSource::Mic);
         if !current() || *voice.bus.settings() != *snapshot.settings || inputs.tab != tab {
             return false;
         }
@@ -2385,45 +2439,56 @@ impl Core {
 
     // ------------------------------------------------------------ the flow panel
 
-    /// Begins a message's trace (`_beginIoTrace`): the microphone's and typed chat.
-    /// The flow panel's trace of a message (`_beginIoTrace`). A realtime microphone final is
-    /// timed from when it arrived (`received_ns`), with its wait before the message pipeline
-    /// took it; a recorder's from the start of its recognition (`asr_ms`).
+    /// Begins a message's trace (`_beginIoTrace`). A realtime final is timed from when it arrived,
+    /// with its wait before the message pipeline took it; a recorder's line from the start of its
+    /// recognition; a line of the chat from the start of its reading.
     pub(crate) fn io_trace_begin(
         &self,
         kind: &str,
         message: &str,
         id: Option<&str>,
         started_ns: i64,
-        asr_ms: Option<u64>,
-        received_ns: Option<i64>,
+        upstream: Upstream,
     ) -> Option<Arc<IoTrace>> {
         let voice = self.voice()?;
         #[cfg(test)]
         self.received_by("trace");
         let trace_id = id.map(str::to_owned).unwrap_or_else(uuid_text);
-        match kind {
-            "chat" => Some(voice.traces.begin(&trace_id, "chat", message, "send", started_ns)),
-            "mic" => Some(match (received_ns.filter(|received| (1..=started_ns).contains(received)), asr_ms) {
-                (Some(received), _) => {
-                    let trace = voice.traces.begin(&trace_id, "voice", message, "final", received);
-                    trace.stage("wait", Some((started_ns - received) as f64 / 1e6));
-                    trace
-                }
-                (None, Some(asr)) => {
-                    let trace = voice.traces.begin(&trace_id, "voice", message, "recognition", started_ns - (asr as i64) * 1_000_000);
-                    trace.stage("recognition", Some(asr as f64));
-                    trace
-                }
-                (None, None) => voice.traces.begin(&trace_id, "voice", message, "received", started_ns),
-            }),
-            _ => None,
-        }
+        let input = match kind {
+            "chat" => "chat",
+            "mic" => "voice",
+            "speaker" => "speaker",
+            "ocr" => "ocr",
+            _ => return None,
+        };
+        let begin = |origin, before_ms: f64| voice.traces.begin(&trace_id, input, message, origin, started_ns - (before_ms * 1e6) as i64);
+        Some(match upstream {
+            _ if kind == "chat" => begin("send", 0.),
+            Upstream::Final { received_ns } if (1..=started_ns).contains(&received_ns) => {
+                let waited = (started_ns - received_ns) as f64 / 1e6;
+                let trace = begin("final", waited);
+                trace.stage("wait", Some(waited));
+                trace
+            }
+            Upstream::Recognized { ms } => {
+                let trace = begin("recognition", ms as f64);
+                trace.stage("recognition", Some(ms as f64));
+                trace
+            }
+            Upstream::Read(reading) => {
+                let trace = begin("reading", reading.took_ms + reading.waited_ms);
+                trace.stage("reading", Some(reading.took_ms));
+                trace.stage("wait", Some(reading.waited_ms));
+                trace
+            }
+            Upstream::Final { .. } | Upstream::Unknown => begin("received", 0.),
+        })
     }
 
-    /// The chatbox's outcome on a trace: sent, superseded, or off.
+    /// The chatbox's outcome on a trace: sent, superseded, or off. What others said goes there
+    /// only where the user asked for it, so that it is off is not told.
     pub(crate) fn io_trace_chatbox(trace: Option<&Arc<IoTrace>>, sent: Option<bool>) {
-        if let Some(trace) = trace {
+        if let Some(trace) = trace.filter(|trace| sent.is_some() || trace.own()) {
             let state = match sent {
                 Some(true) => "sent",
                 Some(false) => "superseded",
@@ -2438,7 +2503,7 @@ impl Core {
         let (Some(trace), Some(voice)) = (trace, self.voice()) else { return };
         if let Some(translations) = translations {
             trace.stage("translate", Some(translate_ms as f64));
-            trace.set_translation(translations.iter().find(|t| !t.is_empty()).map(String::as_str).unwrap_or(""));
+            trace.set_translations(translations);
         }
         trace.stage("deliver", Some(deliver_ms as f64));
         for failure in failures {
@@ -2455,26 +2520,28 @@ impl Core {
     fn io_flow(&self) -> Reply {
         let Some(voice) = self.voice() else { return ok(Value::Null) };
         let config = self.config();
-        let super::messages::plan::DeliveryInputs { routes, your: own, target: targets, available, .. } = self.delivery_inputs();
-        let enabled: Vec<Value> = targets.enabled().map(|(_, row)| json!(row.language)).collect();
         let settings = voice.bus.settings();
-        let selected = targets.get(&settings.target_slot);
+        let (mic, chat) = (self.delivery_inputs(TextSource::Mic), self.delivery_inputs(TextSource::Chat));
+        let languages = |inputs: &DeliveryInputs| flow::Languages {
+            translation: inputs.available && config.read(keys::ENABLE_TRANSLATION),
+            source: inputs.your.first().map_or(Value::Null, |own| json!(own.language)),
+            targets: inputs.target.enabled().map(|(_, row)| json!(row.language)).collect(),
+            speech: inputs.target.get(&settings.target_slot).filter(|target| target.enable).map_or(Value::Null, |target| json!(target.language)),
+        };
         let status = voice.bus.status();
         let direct = voice.direct.health();
         let realtime_requested = voice.realtime_mic.lock().unwrap().clone().is_some_and(|probe| probe());
         let realtime = !voice.windows || config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE) == "SpeechCpp";
-        let source_language = own.first().map_or(Value::Null, |own| json!(own.language));
+        let voice_languages = languages(&mic);
         let state = FlowState {
             mic_on: config.read(keys::ENABLE_TRANSCRIPTION_SEND) || realtime_requested,
             realtime,
             engine: config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
-            translation: available && config.read(keys::ENABLE_TRANSLATION),
-            mic_language: json!(self.mic_speech_language(source_language.as_str())),
-            source_language,
-            targets: enabled,
-            speech_language: selected.filter(|target| target.enable).map_or(Value::Null, |target| json!(target.language)),
+            mic_language: json!(self.mic_speech_language(voice_languages.source.as_str())),
+            voice_languages,
+            chat_languages: languages(&chat),
             send_to_vrc: config.read(keys::SEND_MESSAGE_TO_VRC),
-            routes,
+            routes: mic.routes,
             only_translated: config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES),
             desktop: config.read(keys::OVERLAY_DESKTOP),
             large_log: config.read(keys::OVERLAY_LARGE_LOG),
@@ -2950,6 +3017,15 @@ mod tests {
         plan.tab = "2".into();
         assert!(core.select_project(core.save_project(plan).unwrap(), core.delivery_epoch()));
         assert_eq!(Voice::roles_of(&core, &settings, true).unwrap(), ["japanese"]);
+        // Typed chat and the microphone are read in the languages of their own translations.
+        let mut plan = core.default_project().duplicate("Both".into());
+        let mic = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.mic").unwrap();
+        assert!(mic.set_own(&super::super::messages::plan::node_values::NodeValue::Languages("2".into())));
+        assert!(core.select_project(core.save_project(plan).unwrap(), core.delivery_epoch()));
+        let both = VoiceSettings { mic_mode: "translated".into(), ..settings.clone() };
+        assert_eq!(Voice::roles_of(&core, &both, true).unwrap(), ["multilingual", "japanese"]);
+        assert_eq!(Voice::roles_of(&core, &VoiceSettings { mode: "off".into(), ..both }, true).unwrap(), ["japanese"]);
+        assert_eq!(Voice::roles_of(&core, &settings, false), Err(UiErrorCode::TtsTranslationNotReady.as_str()));
     }
 
     // #1971: a proxy answer is spoken in Japanese or English whatever languages text to speech

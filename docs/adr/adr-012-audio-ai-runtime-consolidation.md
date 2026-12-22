@@ -18,11 +18,11 @@ evidence:
 Status: Accepted (2026-11-17). Sets the development principles, the division of responsibilities by function and the rules for adopting new models and runtimes. Existing code does not change.
 Date: 2026-11-17
 Decision owners: The repository maintainers
-Related: Issue #507, [ADR 001 to 003](README.md), [ADR-004](adr-004-audio-integration-boundaries.md), [ADR-005](adr-005-managed-microphone-lifetime.md), [ADR-007](adr-007-translated-speech-through-voice-conversion.md), [ADR-008](adr-008-external-speech-engines.md), [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [Core integration](../internals/core-integration.md), [Inference runtime comparison](../records/inference-runtime-comparison.md), `AGENTS.md`, `NOTICE.md`
+Related: Issue #507, [ADR 001 to 003](README.md), [ADR-004](adr-004-audio-integration-boundaries.md), [ADR-005](adr-005-managed-microphone-lifetime.md), [ADR-007](adr-007-translated-speech-through-voice-conversion.md), [ADR-008](adr-008-external-speech-engines.md), [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [Core integration](../records/core-integration.md), [Inference runtime comparison](../records/inference-runtime-comparison.md), `AGENTS.md`, `NOTICE.md`
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT, decided in ADR-011, and identifiers such as the executable name and the app ID remain VRCT-VOX.
 
-> **Migration note** (2026-11-18, Issue #587): This ADR was written while it was in `docs/voice-stack/`. The files that the body names by file name only, `core-integration.md`, `model-downloads.md` and `release-candidates.md`, are now in `docs/internals/` ([Core integration](../internals/core-integration.md), [Model downloads](../internals/model-downloads.md), [Release candidates](../internals/release-candidates.md)). The folder was renamed from `docs/voice-stack/` on 2026-12-02, and the path of the license ledger in 2.7 was changed to `docs/internals/licensing.md` at the same time. The rest of the body has not been rewritten.
+> **Migration note** (2026-11-18, Issue #587): This ADR was written while it was in `docs/voice-stack/`. Of the files that the body names by file name only, `model-downloads.md` and `release-candidates.md` are now in `docs/internals/` ([Model downloads](../internals/model-downloads.md), [Release candidates](../internals/release-candidates.md)), and `core-integration.md` is a record in `docs/records/` ([Core integration](../records/core-integration.md)). The folder was renamed from `docs/voice-stack/` on 2026-12-02, and the path of the license ledger in 2.7 was changed to `docs/internals/licensing.md` at the same time. The rest of the body has not been rewritten.
 
 ## 1. Context
 
@@ -272,11 +272,11 @@ Revisit this ADR or an exception ADR when:
 Status: 採用（2026-11-17）。開発の原則、機能ごとの責務の分担、新しいモデルとランタイムの採用規則を定める。既存のコードは変えない。
 Date: 2026-11-17
 Decision owners: リポジトリの保守担当者
-Related: Issue #507、[ADR 001〜003](README.md)、[ADR-004](adr-004-audio-integration-boundaries.md)、[ADR-005](adr-005-managed-microphone-lifetime.md)、[ADR-007](adr-007-translated-speech-through-voice-conversion.md)、[ADR-008](adr-008-external-speech-engines.md)、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md)、[中核の統合](../internals/core-integration.md)、[推論ランタイムの比較](../records/inference-runtime-comparison.md)、`AGENTS.md`、`NOTICE.md`
+Related: Issue #507、[ADR 001〜003](README.md)、[ADR-004](adr-004-audio-integration-boundaries.md)、[ADR-005](adr-005-managed-microphone-lifetime.md)、[ADR-007](adr-007-translated-speech-through-voice-conversion.md)、[ADR-008](adr-008-external-speech-engines.md)、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md)、[中核の統合](../records/core-integration.md)、[推論ランタイムの比較](../records/inference-runtime-comparison.md)、`AGENTS.md`、`NOTICE.md`
 
 この ADR の「アプリ」は本リポジトリのアプリを指す。表示名は ADR-011 で決めた ASTAROT で、実行ファイル名やアプリ ID などの識別子は VRCT-VOX のままである。
 
-> **移行の注記**（2026-11-18、Issue #587）：この ADR は `docs/voice-stack/` にあったときに書いた。本文でファイル名だけを書いた `core-integration.md`、`model-downloads.md`、`release-candidates.md` は、いまは `docs/internals/` にある（[中核の統合](../internals/core-integration.md)、[モデルの取得](../internals/model-downloads.md)、[配布候補](../internals/release-candidates.md)）。フォルダーの名前は 2026-12-02 に `docs/voice-stack/` から変え、そのときに 2.7 のライセンス台帳のパスも `docs/internals/licensing.md` に直した。ほかの本文は書き換えていない。
+> **移行の注記**（2026-11-18、Issue #587）：この ADR は `docs/voice-stack/` にあったときに書いた。本文でファイル名だけを書いたもののうち、`model-downloads.md` と `release-candidates.md` は `docs/internals/` に（[モデルの取得](../internals/model-downloads.md)、[配布候補](../internals/release-candidates.md)）、`core-integration.md` は記録として `docs/records/` にある（[中核の統合](../records/core-integration.md)）。フォルダーの名前は 2026-12-02 に `docs/voice-stack/` から変え、そのときに 2.7 のライセンス台帳のパスも `docs/internals/licensing.md` に直した。ほかの本文は書き換えていない。
 
 ## 1. Context（背景）
 

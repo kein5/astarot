@@ -1,12 +1,16 @@
 # speech.cpp recognition models (downloadable, not shipped)
 
-VRCT-VOX does not ship these models. The download catalog
+The table "Downloadable models" in the repository's `NOTICE.md` is the
+reference for the license of each model. This file keeps the reviews behind it,
+with the sources and the pinned revisions.
+
+ASTAROT does not ship these models. The download catalog
 (`native/ops/data/speechcpp_asr.json`) offers every file that
 speech.cpp's own catalog lists for the names below. A file is fetched only
 after the user reads the review dialog (provider, license links, exact size,
 destination) and agrees. The file comes straight from the pinned Hugging Face
 revision to the user's PC and is checked against its size and SHA-256.
-VRCT-VOX does not redistribute, modify or host any of them.
+ASTAROT does not redistribute, modify or host any of them.
 
 The files, sizes and SHA-256 are speech.cpp 0.20.0's (the same as 0.11.0's
 for the names offered before) (`speech models --json`, copied by
@@ -55,18 +59,18 @@ non-commercial terms for the latter training data. The official Haas card
 does not identify the starting checkpoint.
 
 - The license of every GGUF repository at its pinned revision (model card
-  metadata and text) and of its upstream model. They agree for all eleven offers. None
+  metadata and text) and of its upstream model. They agree for all twelve offers. None
   is gated, needs a login or accepting terms on Hugging Face, or limits
   commercial use.
 - Apache-2.0 (Qwen3-ASR, ReazonSpeech, Kanaria, Haas-ja, Cohere Transcribe 2.0 and its
   Nano). Redistribution would need the license and notices to go with the
-  files. VRCT-VOX does not redistribute, and the review dialog links the model
+  files. ASTAROT does not redistribute, and the review dialog links the model
   card and the license (Kanaria, Haas-ja and Cohere: the `LICENSE` file in the
   repository). Cohere's cards add no use policy to the license.
 - CC BY 4.0 (the three Parakeet models). Sharing the model needs credit to
   NVIDIA, a link to the license and a note of changes. Parakeet ja dialogue is
   DeNA's fine-tune of Parakeet ja under the same license, so sharing it needs
-  credit to DeNA and NVIDIA. VRCT-VOX does not share the model. The review
+  credit to DeNA and NVIDIA. ASTAROT does not share the model. The review
   dialog links the license and tells the user what sharing the model needs. The
   license puts no condition on the recognized text. DeNA's card also asks that
   the model not be used in ways that break the law or the rights of others.
@@ -77,11 +81,11 @@ does not identify the starting checkpoint.
   agreement with NVIDIA's copyright notice as `LICENSE`, and the dialog links it.
 - Training data. ReazonSpeech v2 and Parakeet ja (its card lists the dataset)
   are trained on the ReazonSpeech corpus, which has terms of its own ("other" on
-  Hugging Face). VRCT-VOX neither offers nor downloads the corpus. The model
+  Hugging Face). ASTAROT neither offers nor downloads the corpus. The model
   cards state Apache-2.0 and CC BY 4.0 for the models and add no conditions
   from the corpus. Parakeet ja dialogue starts from Parakeet ja's weights and
   adds Common Voice v27 (CC0 1.0), FLEURS, DEMAND and MUSAN (CC BY 4.0) and
-  speech made with Irodori-TTS v4.1 Small (MIT), as its card lists; VRCT-VOX
+  speech made with Irodori-TTS v4.1 Small (MIT), as its card lists; ASTAROT
   offers or downloads none of them.
 
 ## Left out
@@ -104,7 +108,7 @@ chosen by default.
 
 # speech.cpp speech synthesis models (downloadable, not shipped)
 
-The same terms apply: VRCT-VOX does not ship, redistribute, modify or host
+The same terms apply: ASTAROT does not ship, redistribute, modify or host
 these files. They are pinned by hand in the model download catalog
 (`native/model-catalog/src/entries.rs`), to the file speech.cpp
 0.10.0, 0.11.0, 0.11.2, 0.11.4, 0.15.0, 0.16.0, 0.18.0, 0.18.1, 0.19.0 and 0.20.0 fetch for each name (the revisions, sizes and SHA-256
@@ -133,7 +137,7 @@ from Google's `t5gemma-2-1b-1b`, so the Gemma Terms of Use apply. They do not
 separate commercial from other use and allow redistribution with conditions
 (a copy of the terms, the use restrictions passed on, a note of changes and the
 "Gemma is provided under and subject to the Gemma Terms of Use" notice).
-VRCT-VOX does not redistribute; the review dialog names the terms and links
+ASTAROT does not redistribute; the review dialog names the terms and links
 `GEMMA_TERMS_OF_USE.md`, `GEMMA_PROHIBITED_USE_POLICY.md`, `LICENSE-MIT` and
 `LICENSE-APACHE-2.0` one by one, and the model is never the default pick. The
 Irodori-TTS model cards, v5's included, also prohibit imitating a voice without
@@ -148,5 +152,5 @@ is under the Fish Audio Community License 1.0. Commercial use is licensed only
 while annual revenue is under USD 500,000; whoever makes speech generation
 available to third parties must bind them by enforceable terms; and a product
 using it must show "Built with Fish Audio". Who would carry these duties if
-VRCT-VOX offered the download is the maintainer's decision, not this review's.
+ASTAROT offered the download is the maintainer's decision, not this review's.
 Its smallest file is 20.79 GB and it needs about 21 GiB of GPU memory.

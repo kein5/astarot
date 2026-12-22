@@ -68,6 +68,8 @@ impl Panel {
                     )
                 })
             };
+            // Its permission is kept on the device and not in the workflow.
+            m.confirmed = cause.is_none();
             if let Some(cause) = cause {
                 m.card_state = NodeCardState::SelfOff;
                 m.attention = Some(cause.clone());
@@ -201,7 +203,7 @@ impl Panel {
 }
 impl NodeGraphViewState {
     pub(super) fn plugin_warning(&mut self, message: String) {
-        self.toast = Some(GraphToast {
+        self.tell(GraphToast {
             tone: ReadoutTone::Warning,
             message,
             can_undo: false,
@@ -383,7 +385,6 @@ mod tests {
             devices: None,
             websocket_token: None,
         });
-        options.watchdog = None;
         options.logs = false;
         let link = CoreLink::start(options, Hooks::default());
         (dir, link)
@@ -455,7 +456,7 @@ mod tests {
             assert!(card.enabled);
             assert_eq!(card.card_state, expected);
             assert_eq!(card.attention, None);
-            assert_eq!(card.face(), (super::super::card_frame::CardStatusTone::Inactive, ""));
+            assert_eq!(card.face(true), (segal_cpui::ItemMark::Off, card.status_line.as_str()));
             let stopped = format!("{} ・ {}", t::STATUS_PREFIX_STOPPED, card.summary);
             assert_eq!(card.status_line, stopped);
             assert!(super::super::canvas::node_aria_label(card, false).contains(&stopped));
