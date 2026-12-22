@@ -710,7 +710,10 @@ fn a_microphone_final_the_word_filter_took_as_it_arrived_stays_filtered_while_li
 
     let outcome = run.caption_of(mark, &item, "outcome");
     assert_eq!((outcome["outcome"].clone(), outcome["reason"].clone()), (json!("not_delivered"), json!("filtered")), "{outcome}");
-    assert!(!run.ui.on(mark, "/run/word_filter").is_empty(), "the log was not told that the filter took it");
+    let told = run.ui.on(mark, "/run/word_filter");
+    let told = &told.first().expect("the log was not told that the filter took it")["result"];
+    let line = format!("{}:{item}", outcome["namespace"].as_str().unwrap());
+    assert_eq!((told["source"].clone(), told["id"].clone(), told["text"].clone()), (json!("mic"), json!(line), json!("こんにちは")));
     run.ui.stop();
 }
 

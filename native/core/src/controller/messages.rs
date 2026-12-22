@@ -791,11 +791,15 @@ impl Core {
         word_filtered(&self.config().read_json(keys::MIC_WORD_FILTER), text)
     }
 
-    /// The word filter took a recognized line: the log says so (`/run/word_filter`).
-    pub(crate) fn word_filter_took(&self, message: &str) {
+    /// The word filter took a recognized line of `source` ("mic", "speaker" or "ocr"): the log says
+    /// so (`/run/word_filter`). `id` is the one a realtime final's trace would have.
+    pub(crate) fn word_filter_took(&self, source: &str, id: Option<&str>, message: &str) {
         #[cfg(test)]
         self.received_by("filtered");
-        self.notify("word_filter", json!({ "message": format!("Detected by word filter: {message}") }));
+        self.notify(
+            "word_filter",
+            json!({ "message": format!("Detected by word filter: {message}"), "source": source, "id": id, "text": message }),
+        );
     }
 
     /// The pipeline for any [`Spec`] (`_processMessage`). Returns the result of a returning
@@ -965,7 +969,7 @@ impl Core {
 
         if spec.word_filter && self.matches_word_filter(message) {
             if current() {
-                self.word_filter_took(message);
+                self.word_filter_took(spec.kind, id.as_deref(), message);
             }
             return None;
         }
@@ -1218,7 +1222,9 @@ impl Core {
                         None => send(),
                     };
                     if let Ok(sent) = &sent {
-                        Self::io_trace_chatbox(trace.as_ref(), Some(*sent == Chatbox::Sent));
+                        // Switched off while it waited is off, as before the first check.
+                        let off = *sent == Chatbox::Withheld && switched_off.get();
+                        Self::io_trace_chatbox(trace.as_ref(), (!off).then_some(*sent == Chatbox::Sent));
                     }
                     match sent {
                         Ok(Chatbox::Sent) => {}
@@ -1897,8 +1903,22 @@ mod tests {
 
     #[test]
     fn turning_off_vrchat_after_admission_keeps_the_same_reason_as_turning_it_off_before() {
+        #[derive(Default)]
+        struct Traces(Mutex<Vec<Value>>);
+        impl crate::dispatch::Output for Traces {
+            fn answer(&self, _: u16, endpoint: Option<&str>, result: &Value) {
+                if endpoint == Some("/run/io_trace") {
+                    self.0.lock().unwrap().push(result.clone());
+                }
+            }
+            fn received(&self, _: &str, _: &Value) {}
+            fn note(&self, _: &str) {}
+        }
         let dir = tempfile::tempdir().unwrap();
-        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let traces = Arc::new(Traces::default());
+        let core = super::super::test_support::core_telling(
+            dir.path(), super::super::Services::default(), crate::config::secrets::MemoryStore::new(), traces.clone(),
+        );
         let _ = super::super::routes(&core);
         core.config().write(keys::SEND_MESSAGE_TO_VRC, true).unwrap();
         let admitted = core.admit_message(&REALTIME_MIC, None, true);
@@ -1920,6 +1940,8 @@ mod tests {
         assert!(switched.get());
         assert_eq!(result["delivery_reason"], "vrchat_off");
         assert!(result["delivery_outcome"].is_null());
+        let traces = traces.0.lock().unwrap();
+        assert_eq!(traces.last().expect("its trace")["outputs"]["chatbox"]["state"], "off", "no newer message went out instead");
     }
 
     #[test]

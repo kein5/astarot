@@ -406,8 +406,8 @@ fn recognised_speech_is_filtered_deduplicated_and_pushed() {
     let mark = run.ui.lines().len();
     core.deliver_transcription(Source::Mic, heard("this is SPAM"), None);
     assert_eq!(
-        run.ui.wait_endpoint(mark, "/run/word_filter")["result"]["message"],
-        "Detected by word filter: this is SPAM"
+        run.ui.wait_endpoint(mark, "/run/word_filter")["result"],
+        json!({ "message": "Detected by word filter: this is SPAM", "source": "mic", "id": null, "text": "this is SPAM" })
     );
     assert!(run.ui.on(mark, "/run/transcription_send_mic_message").is_empty());
 
@@ -421,6 +421,10 @@ fn recognised_speech_is_filtered_deduplicated_and_pushed() {
     assert_eq!(pushed["result"]["id"], "transcription-ocr-7");
     assert_eq!(pushed["result"]["source"], "ocr");
     assert!(run.chatbox_text(Duration::from_millis(300)).is_none());
+    // The word filter says which input it took a line from.
+    let mark = run.ui.lines().len();
+    core.deliver_transcription(Source::Ocr, heard("more spam"), None);
+    assert_eq!(run.ui.wait_endpoint(mark, "/run/word_filter")["result"]["source"], "ocr");
 
     // Speech from the speaker reaches the chatbox only when the user asked for it.
     core.config().set("ENABLE_TRANSCRIPTION_RECEIVE", json!(true)).unwrap();
