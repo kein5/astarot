@@ -242,7 +242,6 @@ impl Run {
             devices: None,
             websocket_token: None,
         });
-        options.watchdog = None;
         options.services = services;
         let link = CoreLink::start(options, hooks);
         Self { link, dir: Some(dir) }

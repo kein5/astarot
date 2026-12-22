@@ -40,7 +40,6 @@ pub struct Setup {
     pub saved: Option<Value>,
     pub raw: Option<String>,
     pub services: Services,
-    pub watchdog: Option<(Duration, Duration)>,
     pub grace: Duration,
     /// The start-up's deadline; none unless a test is about it.
     pub startup_limit: Option<Duration>,
@@ -84,7 +83,6 @@ impl Default for Setup {
                 // The PC's memory sizes are not read: safe mode draws no limit and holds nothing.
                 s.machine_memory = Arc::new(astarot_core::controller::resource_budget::Machine::default);
             }),
-            watchdog: None,
             grace: Duration::from_secs(5),
             startup_limit: None,
             platform: Platform::current(),
@@ -163,7 +161,6 @@ impl Ui {
             }),
         };
         let mut options = Options::new(environment(&dir, setup.platform));
-        options.watchdog = setup.watchdog;
         options.grace = setup.grace;
         options.startup_limit = setup.startup_limit;
         options.continue_logs = setup.continue_logs;

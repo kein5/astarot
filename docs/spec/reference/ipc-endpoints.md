@@ -13,7 +13,7 @@ What the columns mean:
 - UI receiver (frozen 0.8.x snapshot, independent of CPUI): the browser hook that handles a 200 answer, as recorded in `tests/contracts/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (605: get 267, set 153, delete 13, enable 54, disable 57, run 61)
+## Requests (604: get 267, set 153, delete 13, enable 54, disable 57, run 60)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -282,7 +282,6 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/notification_vrc_sfx` | get | accepted | useOthers.updateFromBackendEnableNotificationVrcSfx |  |
 | `/set/enable/notification_vrc_sfx` | enable | accepted | useOthers.setSuccessEnableNotificationVrcSfx |  |
 | `/set/disable/notification_vrc_sfx` | disable | accepted | useOthers.setSuccessEnableNotificationVrcSfx |  |
-| `/run/feed_watchdog` | run | accepted | (receive only) |  |
 | `/get/data/speech_server_settings` | get | accepted | useSpeechServers.updateSettings |  |
 | `/set/data/speech_server_settings` | set | accepted | useSpeechServers.updateSettings |  |
 | `/get/data/speech_server_devices` | get | accepted | useSpeechServers.updateDevices |  |
@@ -748,10 +747,11 @@ In the archived browser UI, if one of these arrives with status 200, the UI writ
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## Routes only in the UI (65)
+## Routes only in the UI (66)
 
 Routes that have a receiver in the UI but are not among the core's requests and notifications. Most are made mechanically from the definitions in `ui_config_setter.ts` and are not used.
 
+- `/run/feed_watchdog`
 - `/run/io_trace`
 - `/run/realtime_caption`
 - `/set/data/auto_clear_message_box`
@@ -831,7 +831,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先（0.8.xの凍結記録。CPUIは対象外）: 200の応答を処理するブラウザー版のフック（`tests/contracts/route_manifest.json`に記録）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（605件: 取得 267、設定 153、削除 13、有効化 54、無効化 57、実行 61）
+## 要求（604件: 取得 267、設定 153、削除 13、有効化 54、無効化 57、実行 60）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1100,7 +1100,6 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/notification_vrc_sfx` | 取得 | 可 | useOthers.updateFromBackendEnableNotificationVrcSfx |  |
 | `/set/enable/notification_vrc_sfx` | 有効化 | 可 | useOthers.setSuccessEnableNotificationVrcSfx |  |
 | `/set/disable/notification_vrc_sfx` | 無効化 | 可 | useOthers.setSuccessEnableNotificationVrcSfx |  |
-| `/run/feed_watchdog` | 実行 | 可 | （受け取るだけ） |  |
 | `/get/data/speech_server_settings` | 取得 | 可 | useSpeechServers.updateSettings |  |
 | `/set/data/speech_server_settings` | 設定 | 可 | useSpeechServers.updateSettings |  |
 | `/get/data/speech_server_devices` | 取得 | 可 | useSpeechServers.updateDevices |  |
@@ -1566,10 +1565,11 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## UIだけにあるルート（65件）
+## UIだけにあるルート（66件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
+- `/run/feed_watchdog`
 - `/run/io_trace`
 - `/run/realtime_caption`
 - `/set/data/auto_clear_message_box`
