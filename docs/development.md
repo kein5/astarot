@@ -137,7 +137,7 @@ On Windows too, `headless`, `ui`, `rust` and `resources` use the same entry poin
 
 ### Files for the app started from source
 
-A debug build of the app ([Launching during development](readme_build.md#launching-during-development)) reads speech.cpp, the helper programs and the workers from `build/` in the checkout it was built from (`development_checkout` in `native/app/src/lib.rs`). A release build does not read `build/`: it looks for them where the packages keep them, in `_internal` (`native/core/src/resources.rs`). In a new checkout or worktree they are not in `build/` yet, and without speech.cpp the bundled speech.cpp servers cannot start: turning on Text to speech (TTS), Mic input or Listening with a bundled server fails, and so does playing a sample of a TTS model.
+A debug build of the app ([Launching during development](readme_build.md#launching-during-development)) reads speech.cpp, the helper programs, the workers, ONNX Runtime and the OpenVR client library from `build/` in the checkout it was built from (`development_checkout` in `native/app/src/lib.rs`). A release build does not read `build/`: it looks for them where the packages keep them, in `_internal` (`native/core/src/resources.rs`). In a new checkout or worktree they are not in `build/` yet, and without speech.cpp the bundled speech.cpp servers cannot start: turning on Text to speech (TTS), Mic input or Listening with a bundled server fails, and so does playing a sample of a TTS model.
 
 On Linux, prepare them like this:
 
@@ -145,14 +145,16 @@ On Linux, prepare them like this:
 mise run build:voice-gate
 python tools/speechcpp_bundle.py --variant linux-x64-vulkan --download --output build/speechcpp
 python tools/speechcpp_bundle.py --variant linux-x64-cpu --download --output build/speechcpp-cpu
+python tools/runtime_libraries.py --platform linux --download --output build
 ```
 
-On Windows there are no helper programs to build, and speech.cpp has one build, `--variant windows-x64-vulkan` in `build/speechcpp`.
+On Windows there are no helper programs to build, speech.cpp has one build, `--variant windows-x64-vulkan` in `build/speechcpp`, and `runtime_libraries.py` takes `--platform windows`.
 
 - `speechcpp_bundle.py` takes the archive of the pinned version, checks its SHA-256, and puts the executable and the license texts in the output folder. `--download` fetches the archive from the official release. If you already have it, give `--archive <path to the ZIP>` instead, and nothing is downloaded.
 - On Linux, one of the two builds is enough. With only the CPU build, inference runs on the CPU, and a server set to a GPU has to be changed to "CPU" or "Automatic": the app passes the saved device on as it is. With only the Vulkan build, you can still choose "CPU", but the build needs the Vulkan loader (`libvulkan.so.1`). `bundle.json` in the folder says which build it is; the folder's name does not.
 - `speechcpp_bundle.py` stops when the output folder exists. With `--replace`, it keeps the folder if it holds the pinned version of the same build, and replaces a speech.cpp bundle of another version or build.
 - Do not put symbolic links to another worktree's files in `build/speechcpp` or `build/speechcpp-cpu`. Each time a server starts, the app checks the version and the hash of its bundle, and it refuses links. When no bundle passes, the start fails with `speech_bundle_missing_or_invalid`, and `error.log` gets a line for each folder with the check that failed, such as `speech_bundle_missing_or_invalid: speech_server.bundle.speechcpp-cpu: hash_mismatch`.
+- `runtime_libraries.py` puts the CPU build of ONNX Runtime in `build/onnxruntime` and the OpenVR client library in `build/openvr`. Chat reading and local translation use ONNX Runtime; the VR overlay and chat reading from the headset view use OpenVR. The first run downloads about 160 MB and keeps it in `build/runtime-libraries`. If you do not use these features, you can leave this step out.
 - Without `astarot-screen-capture`, one of the helper programs, Talk AI cannot share a window or a monitor on Wayland.
 
 A debug build also keeps `config.json`, `logs/`, `downloaded_models/` and `vc_runtimes/` beside its executable, in `target/debug/`. To keep them elsewhere, start the app with `ASTAROT_CONFIG_DIR=/absolute/path/to/folder` (`native/app/src/folders.rs`). This does not change where the app looks for the files in `build/`.
@@ -705,7 +707,7 @@ Windowsでも `headless`、`ui`、`rust`、`resources` は同じ入口です。P
 
 ### ソースから起動したアプリが使うファイル
 
-アプリのデバッグビルド（[開発時の起動](readme_build.md#開発時の起動)）は、speech.cpp、補助プログラム、ワーカーを、ビルドしたcheckoutの `build/` から読みます（`native/app/src/lib.rs` の `development_checkout`）。リリースビルドは `build/` を読まず、配布物での置き場所の `_internal` から探します（`native/core/src/resources.rs`）。新しいcheckoutや作業ツリーの `build/` には、まだどれもありません。speech.cppがないままでは、同梱のspeech.cppのサーバーを起動できません。同梱サーバーを使うテキスト読み上げ（TTS）・マイク入力・聞き取りは、オンにすると失敗します。読み上げのモデルの試聴も失敗します。
+アプリのデバッグビルド（[開発時の起動](readme_build.md#開発時の起動)）は、speech.cpp、補助プログラム、ワーカー、ONNX Runtime、OpenVRのクライアントライブラリを、ビルドしたcheckoutの `build/` から読みます（`native/app/src/lib.rs` の `development_checkout`）。リリースビルドは `build/` を読まず、配布物での置き場所の `_internal` から探します（`native/core/src/resources.rs`）。新しいcheckoutや作業ツリーの `build/` には、まだどれもありません。speech.cppがないままでは、同梱のspeech.cppのサーバーを起動できません。同梱サーバーを使うテキスト読み上げ（TTS）・マイク入力・聞き取りは、オンにすると失敗します。読み上げのモデルの試聴も失敗します。
 
 Linuxでは次のように用意します。
 
@@ -713,14 +715,16 @@ Linuxでは次のように用意します。
 mise run build:voice-gate
 python tools/speechcpp_bundle.py --variant linux-x64-vulkan --download --output build/speechcpp
 python tools/speechcpp_bundle.py --variant linux-x64-cpu --download --output build/speechcpp-cpu
+python tools/runtime_libraries.py --platform linux --download --output build
 ```
 
-Windowsにはビルドする補助プログラムがなく、speech.cppのビルドも `--variant windows-x64-vulkan` の1つだけです。`build/speechcpp` に置きます。
+Windowsにはビルドする補助プログラムがなく、speech.cppのビルドも `--variant windows-x64-vulkan` の1つだけです。`build/speechcpp` に置きます。`runtime_libraries.py` には `--platform windows` を付けます。
 
 - `speechcpp_bundle.py` は、固定した版のアーカイブのSHA-256を確かめ、実行ファイルとライセンス文を出力先に置きます。`--download` は公式リリースからアーカイブを取得します。手元にあるときは、代わりに `--archive <ZIPのパス>` を付けると、何もダウンロードしません。
 - Linuxの2つのビルドは、片方だけで足ります。CPU版だけなら、推論はCPUで動きます。アプリは保存した機器の設定をそのまま渡すので、サーバーの設定がGPUなら「CPU」か「自動」に変えてください。Vulkan版だけでも「CPU」を選べますが、Vulkanのローダー（`libvulkan.so.1`）が要ります。どちらのビルドかはフォルダーの名前ではなく、中の `bundle.json` で決まります。
 - `speechcpp_bundle.py` は、出力先のフォルダーがあると止まります。`--replace` を付けると、固定した版の同じビルドならそのまま残し、別の版や別のビルドのspeech.cppなら置き換えます。
 - `build/speechcpp` と `build/speechcpp-cpu` に、別の作業ツリーのファイルへのシンボリックリンクを置かないでください。アプリはサーバーを起動するたびに版とハッシュを確かめ、リンクを断ります。検査に通るものが1つもなければ、起動は `speech_bundle_missing_or_invalid` で失敗します。`error.log` には、どの検査で落ちたかがフォルダーごとに1行ずつ出ます（例: `speech_bundle_missing_or_invalid: speech_server.bundle.speechcpp-cpu: hash_mismatch`）。
+- `runtime_libraries.py` は、ONNX RuntimeのCPU版を `build/onnxruntime` に、OpenVRのクライアントライブラリを `build/openvr` に置きます。ONNX Runtimeはチャット読み取りとローカル翻訳が、OpenVRはVRのオーバーレイとヘッドセットの映像からのチャット読み取りが使います。初回は約160 MBをダウンロードし、`build/runtime-libraries` に残します。これらの機能を使わないなら、この段は省けます。
 - 補助プログラムの `astarot-screen-capture` がないと、おしゃべりAIはWaylandでウィンドウやモニターを共有できません。
 
 デバッグビルドは、`config.json`、`logs/`、`downloaded_models/`、`vc_runtimes/` も実行ファイルの隣（`target/debug/`）に置きます。別の場所に置くときは、`ASTAROT_CONFIG_DIR=/フォルダーの/絶対パス` を付けて起動します（`native/app/src/folders.rs`）。`build/` のファイルを探す場所は変わりません。

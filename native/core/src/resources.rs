@@ -10,8 +10,9 @@
 //!   `<app>/_internal/build/speechcpp`
 //! - in the AppImage, where the binary is `usr/bin/astarot`:
 //!   `usr/lib/astarot/_internal/build/speechcpp` (`usr/lib/vrct-vox` up to 0.6.x)
-//! - a development checkout keeps them in `build/` at its root; a debug build of the app names
-//!   that root with [`use_development_checkout`].
+//! - a development checkout keeps them in `build/` at its root (`build/speechcpp`, and the
+//!   libraries in `build/onnxruntime` and `build/openvr`); a debug build of the app names that root
+//!   with [`use_development_checkout`].
 //!
 //! speech.cpp is bundled as one folder per build: `build/speechcpp` is the Vulkan build (the
 //! only one on Windows), and the Linux packages add the CPU build in `build/speechcpp-cpu`
@@ -44,6 +45,9 @@ fn folders_from(checkout: Option<&Path>, app_dir: &Path) -> Vec<PathBuf> {
     let mut folders = Vec::new();
     if let Some(root) = checkout {
         folders.push(root.to_path_buf());
+        // What the packages have beside `_internal/build` (`_internal/onnxruntime`), the tools put
+        // in the checkout's `build/` too.
+        folders.push(root.join("build"));
     }
     folders.push(app_dir.join(FOLDER));
     if cfg!(target_os = "linux") {
@@ -75,6 +79,7 @@ fn locate_in(folders: Vec<PathBuf>, app_dir: &Path, relative: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shipped_libraries::{ONNX_RUNTIME, OPENVR};
 
     #[test]
     fn the_folder_beside_the_binary_comes_first_and_a_checkout_is_the_fallback() {
@@ -103,6 +108,28 @@ mod tests {
         assert_eq!(found("build/missing"), app.join("build/missing"), "the path looked for");
         // Without the checkout, as in a package, its build/ is not looked at.
         assert_eq!(locate_in(folders_from(None, &app), &app, "build/speechcpp"), own.join("build/speechcpp"));
+    }
+
+    #[test]
+    fn a_debug_build_finds_the_libraries_in_the_checkouts_build_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = dir.path().join("checkout");
+        let app = checkout.join("target/debug");
+        let put = |file: PathBuf| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, b"library").unwrap();
+            file
+        };
+        for relative in [ONNX_RUNTIME, OPENVR] {
+            let found = |checkout: Option<&Path>| locate_in(folders_from(checkout, &app), &app, relative);
+            assert_eq!(found(Some(&checkout)), app.join(relative), "the path looked for");
+            let own = put(app.join("_internal").join(relative));
+            assert_eq!(found(Some(&checkout)), own, "what the checkout does not have");
+            // Where tools/runtime_libraries.py puts it.
+            let built = put(checkout.join("build").join(relative));
+            assert_eq!(found(Some(&checkout)), built);
+            assert_eq!(found(None), own, "a package does not look at build/");
+        }
     }
 
     #[test]

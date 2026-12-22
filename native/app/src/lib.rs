@@ -56,9 +56,9 @@ pub struct AppFolders {
 }
 
 /// The checkout this build was made from, for a debug build. Its `build/` holds what a package has
-/// in `_internal/build` (speech.cpp, the helper programs, the workers), so the app started from
-/// source needs no copy of them beside its executable. `None` for a release build, which looks
-/// only at the files it ships.
+/// in `_internal` (speech.cpp, the helper programs, the workers, ONNX Runtime, the OpenVR client
+/// library), so the app started from source needs no copy of them beside its executable. `None`
+/// for a release build, which looks only at the files it ships.
 ///
 /// `main` hands it to [`astarot_core::resources::use_development_checkout`].
 pub fn development_checkout() -> Option<PathBuf> {
