@@ -56,7 +56,7 @@ When a published version (`X.Y.Z`) has a bug to fix urgently, `main` may already
 4. Bump the version to `X.Y.(Z+1)` and write the changelog section and release notes as for a stable release (step 1 of [Build the candidates](#build-the-candidates), [release notes format](../release-notes/README.md)). If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`.
 5. Merge the PR into `release/X.Y` with a merge commit. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
 6. Run "Release: automatic draft" (`release-draft-auto.yml`) by hand on `release/X.Y` to build the candidates and prepare the draft ([Make the draft](#make-the-draft)).
-7. After publishing, update the support matrix and bring `CHANGELOG.md` and the release notes (`docs/release-notes/X.Y.Z.md`) written on `release/X.Y` back to `main` via a pull request ([After publishing](#after-publishing)).
+7. After publishing, update the user guide and the support matrix, and bring `CHANGELOG.md` and the release notes (`docs/release-notes/X.Y.Z.md`) written on `release/X.Y` back to `main` via a pull request ([After publishing](#after-publishing)).
 
 ## Build the candidates
 
@@ -350,6 +350,34 @@ After publishing, check these four points.
 
    Check that `want` and `published` are equal and that `missing` and `extra` are empty. If the count differs from the previous version, check whether added or removed release files (dropped or renamed ones) explain it. If the draft step changes how the assets are put together, update this expression too.
 
+## Update the user guide after publishing
+
+The user guide (`site/`) describes the latest stable version only (decision of 2026-12-22). What the next version adds is marked as beta, or waits in a PR of its own, until that version is released (section 5 of the `docs` skill). Every push to `main` that touches `site/` publishes the site. Prepare the guide's changes for a stable release before the release, and merge them after the version is published.
+
+After each merge, check that "Publish: user documentation" succeeded, and open the changed pages on the site in both languages.
+
+### Site work for 0.10.0
+
+The guide has beta marks and steps for 0.8.0 until 0.10.0 is published. Do the three items below when 0.10.0 is released, and remove this list in the last of their PRs. The README has a list of its own for 0.10.0, R-1 to R-5 (#2583).
+
+| No. | What to do | How |
+|---|---|---|
+| S-1 | Remove the beta marks from the sections about 0.10.0 | Remove "(beta)" and 「（ベータ）」 from the headings, and the `> **Beta**` and `> **ベータ**` notes. Rewrite each section as a description of the stable version. The sections were written for the betas, so compare them with 0.10.0 itself, and drop sentences that only say 0.9.0 does not have the feature. Update the stable version named on the top page (`releaseNote` in `site/en/index.md` and `site/ja/index.md`), and the tests in `site/theme/guide.test.mjs` that look for the marks. |
+| S-2 | Move the steps for 0.8.0 to a page for old versions | Create the page in both languages and add it to `sidebarGroups` in `site/rspress.config.ts`; there is no such page yet. Move the sections that have a `> **0.8.0**` note or a heading ending in "(0.8.0)", and those under "The steps and screenshots below are for 0.8.0 unless marked otherwise." Leave the steps for 0.10.0 on the original page, with a link to the old ones where a reader of 0.8.0 needs it. Correct the links to headings that moved. |
+| S-3 | Merge the site PRs that waited for the release | List the open PRs that touch `site/` with the command below, and pick those whose description says they wait for 0.10.0. Bring `main` into each one, wait for CI and merge it. Where they touch the same pages as S-1 and S-2, merge them first, so that S-1 also covers the text they add. |
+
+To find what S-1 and S-2 have to change, search for the version numbers and the word "beta". The update channel "Beta" also matches, and stays.
+
+```bash
+grep -rnE '0\.(8|9|10)\.|[Bb]eta|ベータ' site/en site/ja site/theme
+for n in $(gh pr list --state open --limit 100 --json number --jq '.[].number'); do
+  gh api --paginate "repos/{owner}/{repo}/pulls/$n/files" --jq '.[].filename' | grep -q '^site/' \
+    && gh pr view "$n" --json number,title --jq '"#\(.number) \(.title)"'
+done
+```
+
+The 44 screenshots in `site/public/screenshots/` show the screens of 0.8.0 or earlier. Retake them for 0.10.0 along with S-1 (#2579).
+
 ## Update the support matrix after publishing
 
 After publishing a stable release, bring the user-facing [Platform support](../../site/en/guide/support.md) page and its Japanese version ([対応環境と検証の範囲](../../site/ja/guide/support.md)), and the [platform verification records](platform-verification.md) behind them, up to the published version (#516). The same goes for patch versions. The guide site is published from `main`, so make the update a PR into `main` and merge it after the version is published. Merging it before publishing would show users the contents of a version that is not out yet.
@@ -520,7 +548,7 @@ flowchart TD
 4. 版を`X.Y.(Z+1)`へ上げ、通常の正式版と同じ手順でCHANGELOGの節とリリースノートを書きます（[候補を作る](#候補を作る)の1、[リリースノートの書式](../release-notes/README.md)）。版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。
 5. `release/X.Y`へのPRはマージコミットで統合します。`CHANGELOG.md`の節はブランチ上のコミットにリンクしているため、squashやrebaseは使いません。
 6. `release/X.Y`で「Release: automatic draft」（`release-draft-auto.yml`）を手動実行し、候補の作成と下書きの準備を進めます（[下書きを作る](#下書きを作る)）。
-7. 公開後に対応環境の表を更新し、`release/X.Y`で書いた`CHANGELOG.md`とリリースノート（`docs/release-notes/X.Y.Z.md`）をPRで`main`へ戻します（[公開したあと](#公開したあと)）。
+7. 公開後に利用者ガイドと対応環境の表を更新し、`release/X.Y`で書いた`CHANGELOG.md`とリリースノート（`docs/release-notes/X.Y.Z.md`）をPRで`main`へ戻します（[公開したあと](#公開したあと)）。
 
 ## 候補を作る
 
@@ -813,6 +841,34 @@ gh api repos/{owner}/{repo}/releases/<id> \
    ```
 
    `want`と`published`が同じで、`missing`と`extra`が空であることを確かめます。前の版と件数が違うときは、配布物の増減（なくした配布物、名前を変えた配布物）で説明がつくかを確かめます。下書きを作る手順が資産の組み方を変えたら、この式も直します。
+
+## 公開したあとに利用者ガイドを更新する
+
+利用者ガイド（`site/`）の本文では最新の正式版だけを説明します（2026-12-22の決定）。次の版で加わる内容は、その版を公開するまで、ベータの印を付けた節に書くか、別のPRに分けて待たせます（`docs`スキルの5章）。サイトは、`site/`を変えた変更が`main`に入るたびに公開されます。正式版に合わせたガイドの変更は公開の前に用意し、版を公開したあとにマージします。
+
+マージするたびに「Publish: user documentation」が成功したことを確かめ、変えたページをサイトで日英とも開いて確かめます。
+
+### 0.10.0の公開に合わせるサイトの作業
+
+0.10.0を公開するまで、ガイドにはベータの印と0.8.0の手順が残っています。0.10.0を公開したら下の3つを済ませ、最後のPRでこの一覧も消します。READMEで0.10.0に合わせて直す項目は、別の一覧のR-1からR-5にあります（#2583）。
+
+| 番号 | すること | 進め方 |
+|---|---|---|
+| S-1 | 0.10.0の節からベータの印を外す | 見出しの"(beta)"と「（ベータ）」、`> **Beta**`と`> **ベータ**`の断りを外します。節の文章は、正式版の説明として整えます。どの節もベータ版に合わせて書いたものなので、公開した0.10.0と見比べ、0.9.0にはないと断るだけの文は消します。トップページで正式版として挙げている版（`site/en/index.md`と`site/ja/index.md`の`releaseNote`）と、印を探す`site/theme/guide.test.mjs`の試験も直します。 |
+| S-2 | 0.8.0の手順を古い版のページへ移す | 古い版のページはまだないので、日英で作り、`site/rspress.config.ts`の`sidebarGroups`に足します。移すのは、`> **0.8.0**`の断りがある節、見出しが「（0.8.0）」で終わる節、「以下の手順と画面は、版の指定がなければ0.8.0のものです。」の下にある節です。元のページには0.10.0の手順を残し、0.8.0の利用者が必要とする所には古い版のページへのリンクを置きます。移した見出しへのリンクも直します。 |
+| S-3 | 公開まで待たせたサイトのPRをマージする | 下のコマンドで`site/`を変える開いているPRを一覧にし、0.10.0の公開を待つと本文に書いてあるものを選びます。それぞれに`main`を取り込み、CIを待ってからマージします。S-1やS-2と同じページを変えるPRは先にマージし、そのPRで足した文章もS-1で整えます。 |
+
+S-1とS-2で直す所は、版の番号と「ベータ」で検索して探します。更新チャンネルの「ベータ」も結果に出ますが、これは残します。
+
+```bash
+grep -rnE '0\.(8|9|10)\.|[Bb]eta|ベータ' site/en site/ja site/theme
+for n in $(gh pr list --state open --limit 100 --json number --jq '.[].number'); do
+  gh api --paginate "repos/{owner}/{repo}/pulls/$n/files" --jq '.[].filename' | grep -q '^site/' \
+    && gh pr view "$n" --json number,title --jq '"#\(.number) \(.title)"'
+done
+```
+
+`site/public/screenshots/`の画像44枚には、0.8.0以前の画面が写っています。S-1と一緒に0.10.0で撮り直します（#2579）。
 
 ## 公開したあとに対応環境の表を更新する
 
