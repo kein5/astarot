@@ -85,11 +85,6 @@ impl Canvas {
             }
         }
     }
-
-    /// Whether any pixel has some alpha.
-    pub fn has_ink(&self) -> bool {
-        self.pixels.chunks_exact(4).any(|p| p[3] > 0)
-    }
 }
 
 /// Whether pixel (x, y) is inside a rounded rectangle with included corners `rect`.

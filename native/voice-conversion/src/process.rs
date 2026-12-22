@@ -73,6 +73,10 @@ pub trait VcRoute: Send + Sync {
     fn max_age_ns(&self) -> i64 {
         p::MANAGED_MAX_AGE_NS
     }
+    /// The clock that stamps the captured audio and tells its age.
+    fn now_ns(&self) -> i64 {
+        monotonic_ns() as i64
+    }
 }
 
 /// A chosen output device in place of the managed sink (Windows, [`windows_route.py`]).
@@ -158,6 +162,9 @@ impl VcRoute for ManagedRoute {
     }
     fn monitor_factory(&self) -> MonitorFactory {
         self.monitor.clone()
+    }
+    fn now_ns(&self) -> i64 {
+        self.devices.now_ns()
     }
 }
 
@@ -537,7 +544,7 @@ impl VcProcess {
         let mut monitor = lock(&self.shared.monitor);
         // Every control is a boundary: never reuse a cancelled monitor or its queue.
         monitor.muted = muted;
-        monitor.after_ns = monotonic_ns() as i64;
+        monitor.after_ns = self.shared.route.now_ns();
         if let Some(tee) = &monitor.tee {
             tee.close(false);
             monitor.retiring = true;
@@ -719,7 +726,7 @@ fn audio(shared: &Shared, pcm: &[u8]) -> bool {
         // The last sample arrived now. A capture can hand over several parts at once (PipeWire
         // in quanta of its own), so each part is stamped back from now by what came after it:
         // a block that ended as it arrived is never stamped as ending in the future.
-        let arrived = monotonic_ns() as i64;
+        let arrived = shared.route.now_ns();
         while state.remainder.len() >= PART {
             let part: Vec<u8> = state.remainder.drain(..PART).collect();
             // A part is stamped with when it began.
@@ -789,7 +796,7 @@ fn audio(shared: &Shared, pcm: &[u8]) -> bool {
 fn next_block(shared: &Shared, info: p::Info) -> error::Result<Option<p::Info>> {
     let mut state = lock(&shared.state);
     let end = info.get("end_ns").and_then(Value::as_i64).unwrap_or(0);
-    let age = monotonic_ns() as i64 - end;
+    let age = shared.route.now_ns() - end;
     let late = age > LATE_NS;
     if too_late(&mut state, late, shared.late_window()) {
         return Err(Code::VcCaptureOverrun.into());
@@ -806,6 +813,7 @@ fn next_block(shared: &Shared, info: p::Info) -> error::Result<Option<p::Info>> 
 /// The write's token: the session's cancellation and the block's freshness.
 struct Deadline<'a> {
     token: &'a CancelToken,
+    route: &'a dyn VcRoute,
     end_ns: i64,
     max_age_ns: i64,
 }
@@ -815,7 +823,7 @@ impl Deadline<'_> {
         if self.token.is_set() {
             return Err(astarot_audio_routing::Code::Cancelled.into());
         }
-        p::require_fresh(self.end_ns, monotonic_ns() as i64, self.max_age_ns)
+        p::require_fresh(self.end_ns, self.route.now_ns(), self.max_age_ns)
     }
 }
 
@@ -1063,7 +1071,7 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
         };
         let end_ns = info.get("end_ns").and_then(Value::as_i64).unwrap_or(0);
         let start_ns = info.get("start_ns").and_then(Value::as_i64).unwrap_or(0);
-        let deadline = Deadline { token: &shared.token, end_ns, max_age_ns: route.max_age_ns() };
+        let deadline = Deadline { token: &shared.token, route: route.as_ref(), end_ns, max_age_ns: route.max_age_ns() };
         let fresh = || -> error::Result<()> {
             deadline.fresh()?;
             check_binding()
@@ -1081,7 +1089,7 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
                 state.rounds.pop_front();
             }
         }
-        let converted_state = p::require_output(&result, &converted, &info, &pcm, monotonic_ns() as i64, route.max_age_ns(), shared.block())?;
+        let converted_state = p::require_output(&result, &converted, &info, &pcm, route.now_ns(), route.max_age_ns(), shared.block())?;
         fresh()?;
         let audible = leveled(shared, &mut volume, audible(shared, converted, speech));
         output.write(&audible, &deadline).map_err(code_of)?;
@@ -1694,8 +1702,9 @@ mod tests {
         clock_running();
         let token = CancelToken::default();
         let now = monotonic_ns() as i64;
-        let fresh = super::Deadline { token: &token, end_ns: now, max_age_ns: 1_000_000_000 };
-        let old = super::Deadline { token: &token, end_ns: now - 2_000_000_000, max_age_ns: 1_000_000_000 };
+        let route = unbound();
+        let fresh = super::Deadline { token: &token, route: &route, end_ns: now, max_age_ns: 1_000_000_000 };
+        let old = super::Deadline { token: &token, route: &route, end_ns: now - 2_000_000_000, max_age_ns: 1_000_000_000 };
         assert!(fresh.check().is_ok() && fresh.begin_playback().is_ok());
         assert!(!fresh.is_set() && !fresh.wait(Duration::from_millis(1)));
         assert_eq!(old.check().unwrap_err().code(), "vc_block_expired");

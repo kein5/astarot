@@ -604,6 +604,7 @@ fn a_message_is_sent_once_by_a_submit_and_blank_text_sends_nothing() {
 
 /// Quick Chat sends as the control panel's box does, and keeps the text until the core has taken
 /// the message: the answer says whether it did, in the one poll it comes in.
+// CT-24 (docs/spec/contracts.md): one send reaches the core once, and an unsent text is kept.
 #[test]
 fn quick_chat_keeps_its_text_until_the_core_takes_the_message() {
     let run = Run::start();
@@ -631,6 +632,12 @@ fn quick_chat_keeps_its_text_until_the_core_takes_the_message() {
     assert_eq!(answer, Some(true), "the core took the message");
     assert_eq!(message.poll(link), None, "the answer is told once");
     assert!(!message.is_sending());
+    // "Send message to VRChat" is off in new settings: the core takes the message, and its answer
+    // says that VRChat did not get it. The next edit forgets that.
+    let off = astarot_i18n::keys::main_page::message_log::SENT_VRCHAT_OFF.to_string();
+    assert_eq!(message.undelivered().map(|output| (output.words.as_str(), output.failed)), Some((off.as_str(), false)));
+    message.forget_undelivered();
+    assert_eq!(message.undelivered(), None);
 
     assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
     let received = received(&run);

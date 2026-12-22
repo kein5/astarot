@@ -3,7 +3,7 @@
 
 # Troubleshooting
 
-Find the heading closest to what you see. If your voice or text does not reach VRChat, start with the first section.
+Find the heading closest to what you see. If your voice or text does not reach VRChat, start with the first section. If ASTAROT shows a message or a code such as `realtime_asr_timeout`, look it up in [Error messages and codes](./error-messages).
 
 > **0.9.0** There is no main screen or conversation log. The switches are on the control panel, which you open from the ASTAROT menu in the system tray.
 >
@@ -42,7 +42,7 @@ A message says "VRChat not found" in the log if no VRChat with OSC enabled was f
 1. If the button at the top of the main screen shows "Muted", the voice is muted. Press "Unmute" under Settings → "Device" → "More settings" → "Audio route".
 2. Check that the output under "Text to speech (TTS)" and the microphone chosen in VRChat match (see [Windows audio route](./windows-audio) or [Linux audio route](./linux-audio)).
 3. Check that "Text to speech (TTS)" is on on the main screen (it starts off again after you restart the app). If you chose "External server" or an external speech engine, check that it is running too.
-4. VRChat's microphone test records for a moment and then plays it back. Start the test while VRChat's microphone input meter is moving.
+4. VRChat's microphone test records for a moment and then plays it back. Start the test while VRChat's microphone input meter is moving. If the meter moves but you hear nothing, check that VRChat's menu sounds play, that its master and microphone volumes are up, and that your OS output is not muted.
 
 ### Check for mute in the workflow editor (beta)
 
@@ -58,11 +58,19 @@ Turn off any other tool that reads the same chat, such as VRCT-TTS.
 
 ### The microphone cannot be opened (Windows)
 
+If the message is "The microphone could not be opened.", check that no other app is holding the microphone, then check Windows' permission as below. If it is "No audio arrived from the microphone.", also check that the microphone is connected.
+
 Some Windows versions ask whether ASTAROT may use the microphone the first time it does. Allow it, then start again.
+
+- The question appears on the desktop, so you cannot see it from inside a VR headset. Check the desktop.
+- ASTAROT waits up to 120 seconds for your answer, then stops. In 0.8.0, a notice in the main window tells you after 3 seconds that Windows may be asking. In VR, the microphone button on the wrist launcher says so too.
+- Windows remembers the answer for each location of the app. If you unpack the ZIP into another folder, it asks again.
 
 The microphone also cannot be used while another Windows question is open, such as the firewall's. Answer it, then start again.
 
 From 0.6.0, talking to VRChat (OSC and OSCQuery) no longer brings up the firewall's question. Up to 0.5, that question asked whether to allow the connections that let VRChat find ASTAROT through OSCQuery. If a version up to 0.5 asks, choose Allow access. Cancelling or closing it makes Windows add rules that block ASTAROT's incoming traffic.
+
+Those versions ask again when the app's folder or file name changes, for example when you unpack a new ZIP into another folder.
 
 If ASTAROT closes before the microphone question is answered, Windows refuses the microphone from then on, without asking again. Check Settings → Privacy & security → Microphone.
 

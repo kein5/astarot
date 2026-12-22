@@ -33,7 +33,6 @@ LINUX_CANDIDATE_PATHS = (
     "licenses/**",
     "docs/internals/appimage.md",
     "docs/internals/linux-build-pipeline.md",
-    "docs/internals/local-setup-linux.md",
     "docs/internals/licensing.md",
     "LICENSE",
     "NOTICE.md",

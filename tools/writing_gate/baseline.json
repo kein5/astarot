@@ -310,7 +310,7 @@
     "ja-unit-space|7ms": 2,
     "ja-unit-space|8ms": 1
   },
-  "docs/internals/core-integration.md": {
+  "docs/records/core-integration.md": {
     "ja-kana-words|した時": 1,
     "ja-kana-words|の時": 4,
     "ja-kana-words|及び": 1,
@@ -344,11 +344,6 @@
     "ja-long-vowel-y|エントリー": 1,
     "ja-long-vowel-y|ディレクトリー": 2,
     "ja-long-vowel-y|メモリー": 3
-  },
-  "docs/internals/local-setup-linux.md": {
-    "ja-long-vowel-er|フォルダ": 3,
-    "ja-okurigana|書込み": 2,
-    "ja-roundabout|を実施し": 1
   },
   "docs/records/local-translation-gpu-2026-11-18.md": {
     "ja-long-vowel-er|エンコーダ": 2,
@@ -428,17 +423,6 @@
     "ja-long-vowel-y|メモリー": 5,
     "ja-unit-space|0 %": 1,
     "ja-unit-space|9 %": 1
-  },
-  "docs/internals/troubleshooting.md": {
-    "ja-long-vowel-er|ヘッダ": 1,
-    "ja-okurigana|切替": 1
-  },
-  "docs/internals/tts-quickstart-ja.md": {
-    "ja-kana-words|等": 1,
-    "ja-okurigana|取消": 1,
-    "ja-okurigana|受付": 2,
-    "ja-okurigana|書込み": 1,
-    "ja-okurigana|読込": 1
   },
   "docs/records/web-translators-research.md": {
     "ja-long-vowel-er|サーバ": 1,

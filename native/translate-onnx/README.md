@@ -1,11 +1,172 @@
 # astarot-translate-onnx
 
+[日本語版](#astarot-translate-onnx日本語版)
+
+This Rust crate runs local translation (M2M100 and NLLB-200) on ONNX Runtime. It takes the place of the Python backend's translation with CTranslate2 (`translateCTranslate2` in [`src-python/models/translation/translation_translator.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/translation/translation_translator.py)).
+
+## Current state
+
+- It is the app's local translation engine (decided on 2026-11-16; "Decided" in [core-integration.md](../../docs/records/core-integration.md)). It is behind the feature `onnx-translation` of the core (`native/core`), which is on by default, and it is also on in the app (`native/app`).
+- ONNX Runtime is loaded at run time (`load-dynamic` of `ort`). The build fetches and links nothing. The packages contain the official CPU build 1.31.0 (`_internal/onnxruntime`). The CUDA and DirectML builds for running on a GPU are not bundled and are fetched after the user agrees (2026-11-19; item 2 under "Decisions needed" in [core-integration.md](../../docs/records/core-integration.md)). When the library is not found, no model can be loaded (`translation_runtime_missing`, which is `TRANSLATION_MODEL_LOAD_FAILED` in the core).
+- The models are made with `tools/translation_onnx/export.py`. Those that can be downloaded from the catalog are the int8 versions of M2M100 418M, M2M100 1.2B, NLLB-200 distilled 600M and NLLB-200 distilled 1.3B. `tools/translation_onnx/publish.py` publishes them and makes the catalog entries, which are kept in `native/ops/data/translation_models.json`.
+
+## Supported models
+
+| Name | Original model | License | Number of beams |
+|---|---|---|---|
+| `m2m100_418M` | `facebook/m2m100_418M` | MIT | 5 |
+| `m2m100_1.2B` | `facebook/m2m100_1.2B` | MIT | 5 |
+| `nllb-200-distilled-600M` | `facebook/nllb-200-distilled-600M` | CC-BY-NC-4.0 | 2 |
+| `nllb-200-distilled-1.3B` | `facebook/nllb-200-distilled-1.3B` | CC-BY-NC-4.0 | 2 |
+| `nllb-200-3.3B` | `facebook/nllb-200-3.3B` | CC-BY-NC-4.0 | 2 |
+
+The commits of the original models are pinned in `export.py`. One folder holds one quantization form ("Quantization forms" below).
+
+## Loading ONNX Runtime
+
+`native/onnx-runtime` (`astarot-onnx-runtime`) handles how the library is found and the environment, of which a process has only one. Chat reading (`native/ocr-runtime`) and the voice conversion worker (`native/rvc-runtime`) use the same crate. It looks in this order.
+
+1. The environment variable `ORT_DYLIB_PATH`
+2. The library that the core's `shipped_libraries.rs` names at startup. When CUDA or DirectML is chosen as the processing device for translation and that build is prepared, this is the GPU build in `vc_runtimes/` of the settings folder (named together with the libraries that must be loaded before it). Otherwise it is the CPU build that the app bundles (`_internal/onnxruntime`)
+3. A search by name alone (`ort` first looks next to the executable)
+
+`ort` keeps using the library that was loaded first in a process, and only one environment can be made. Translation and chat reading use the same library and environment, whichever starts first. `runtime.rs` of this crate only looks up the execution providers in the loaded library. The build of that library decides which execution providers there are. The features `cuda`, `tensorrt`, `openvino`, `migraphx` and `webgpu` of `ort` (and `directml` on Windows) only add the calls on the Rust side, and with `load-dynamic` they link nothing. The features of `ort` are merged into one set for the whole app, so the default feature of this crate is `load-dynamic` as well. To link this crate alone to the binaries that `ort` distributes, use `--no-default-features --features download-binaries`.
+
+`astarot-translate --providers` prints the execution providers of the loaded library. On 2026-11-16 it was confirmed that it prints `["cpu"]` with the official `onnxruntime-win-x64-1.31.0.zip` and `["cpu","directml"]` with `Microsoft.ML.OnnxRuntime.DirectML` 1.24.4 from NuGet (Windows 11, no model).
+
+## Execution providers (the device used)
+
+`accelerate.rs` turns the compute device in the settings into an execution provider. When the chosen provider cannot start (it is not in the library, there is no driver, there is not enough memory and so on), the model is loaded again on the CPU and the reason (a fixed code) is returned. The core writes it to the log and tells the UI. It never switches without saying so. However, when ONNX Runtime hands some operations that the provider does not support to the CPU, that happens inside ONNX Runtime and cannot be seen from here.
+
+After loading on a provider other than the CPU, one short translation checks it before it is used (since 2026-11-19; decision 76 in `core-integration.md`). The source text is two tokens, the language token and the end token. It goes once through the encoder, the first step of the decoder and a step with the cache. When any of them fails, or an output is not a finite number, or its absolute value exceeds the largest value of float16 (65504), the model is loaded again on the CPU and the reason is returned as `translation_provider_check_failed`. When memory runs out, it stays `translation_out_of_memory`. The check is there to find, before use begins, the cases where loading succeeds but the first translation fails or gives strange values (the two problems found with DirectML were like this). Whether the values are the same as the CPU's is not compared. Loading on a GPU takes a little longer because of the check.
+
+| Execution provider | Windows | Linux | Devices | What it needs (x64) | License | Maintenance | List of compute devices |
+|---|---|---|---|---|---|---|---|
+| CPU | Yes | Yes | Every CPU | The official ONNX Runtime. `onnxruntime.dll` is 17.3 MB (zip 82.9 MB), and the tgz for Linux is 11.4 MB | MIT | Mainstream | Always listed (`cpu`) |
+| DirectML | Yes | No | DirectX 12 GPUs (NVIDIA, AMD, Intel, Qualcomm) | `Microsoft.ML.OnnxRuntime.DirectML` (1.24.4; `onnxruntime.dll` 17.3 MB) and `Microsoft.AI.DirectML` (1.15.4; `DirectML.dll` 18.5 MB) from NuGet. The app fetches them after consent (`vc_runtimes/onnxruntime-directml`) | ONNX Runtime is MIT. DirectML has a Microsoft license that allows redistribution (Windows only; it states that usage data may be sent) | Kept as it is (sustained engineering). New features have moved to Windows ML. ONNX Runtime with DirectML has stopped at 1.24.4 | Listed when the loaded build has it (`directml`). When it is prepared but not loaded, listed with a note that a restart is needed |
+| CUDA | Yes | Yes | NVIDIA | The official GPU build (`gpu_cuda13`; Windows zip 309.5 MB, Linux tgz 244.6 MB) and the CUDA 13 runtime, cuBLAS and cuDNN (about 1 GB together; the same as in the voice conversion runtime). The app fetches them from the NuGet packages and NVIDIA's wheels after consent (`vc_runtimes/onnxruntime-cuda`; if there is an RVC runtime for the GPU, that one is used) | ONNX Runtime is MIT. CUDA and cuDNN are under NVIDIA's EULA | Mainstream. Since 1.31 there is also a plug-in form | Listed when the loaded build has it (`cuda`). When it is prepared but not loaded, listed with a note that a restart is needed |
+| TensorRT | Yes | Yes | NVIDIA | The TensorRT libraries in addition to the CUDA build | NVIDIA's EULA | Mainstream | Not listed. It builds an engine for each input shape, which does not suit a decoder whose cache grows at every step |
+| OpenVINO | Yes | Yes | Intel CPUs, GPUs and NPUs | Intel's ONNX Runtime (`Intel.ML.OnnxRuntime.OpenVino` 1.24.1 from NuGet for Windows, 41.0 MB; `onnxruntime-openvino` for Linux) and the OpenVINO runtime | ONNX Runtime is MIT, OpenVINO is Apache-2.0 | Maintained by Intel | Listed when the library has it (`openvino`, uses the GPU) |
+| ROCm | - | - | AMD | - | - | Removed in ONNX Runtime 1.23 | Not listed |
+| MIGraphX | No | Yes | AMD GPUs (on Linux with ROCm installed) | AMD's ONNX Runtime (`onnxruntime-migraphx`; a plug-in since ROCm 10) and all of ROCm (installed on the system) | ONNX Runtime is MIT, ROCm differs by component (mostly MIT or Apache-2.0) | Maintained by AMD. There are reports of problems with decoders that use a cache | Listed when the library has it (`migraphx`) |
+| WebGPU | Yes | Yes | GPUs with Direct3D 12 or Vulkan | The WebGPU execution provider (a separate plug-in package in 1.31). It is not in the official zip. Its size was not measured | MIT (Dawn is BSD-3-Clause) | New. Much work is going into it for generative AI | Listed when the library has it (`webgpu`) |
+
+The sizes are those of the official distributions (GitHub and NuGet) on 2026-11-16. 1 MB is 10^6 bytes. The conditions and results of running real models on the CPU are in [the comparison of translation models](../../tools/translation_onnx/README.md).
+
+With small models of random numbers (`tools/translation_onnx/tiny.py`), all four forms gave the same translation IDs on DirectML as on the CPU, on GPUs from Intel and NVIDIA (2026-11-18, ONNX Runtime 1.24.4 with DirectML). Two things were fixed for this.
+
+- `export.py` writes `Reshape` with `allowzero=0`, because DirectML refuses `allowzero=1`. A folder made before 2026-11-18 does not work on DirectML.
+- In a step with the cache, the keys and values of the source text (`present.<layer>.encoder.*`, outputs without rows) are not requested. When they were requested from DirectML, the logits and the cache of the same run had strange values.
+
+The details are in [GPUs for local translation and preparing to publish](../../docs/records/local-translation-gpu-2026-11-18.md).
+
+## Quantization forms
+
+Each folder holds one form. Its name is `variant` in `manifest.json` (int8 for schema 1). The core turns the compute type in the settings into a form as follows and chooses from the forms on the PC.
+
+| Compute type (the value in the settings) | Form chosen |
+|---|---|
+| `auto` | On the CPU: int8, float32, int4, in this order. On a GPU: float16, float32, in this order |
+| `float32` | float32 |
+| `float16` | float16 |
+| `int8`, `int8_float32` | int8 (int8 weights and float calculation, the same idea as `int8_float32` in CTranslate2) |
+| `int4` | int4 |
+
+When no form suits the chosen GPU (for example when there is only an int8 folder), the model is loaded on the CPU, and the user is told so.
+
+| Form × execution provider | CPU | DirectML | CUDA | TensorRT | OpenVINO | MIGraphX | WebGPU |
+|---|---|---|---|---|---|---|---|
+| float32 | Works (measured) | Not checked | Not checked | Not listed | Not checked | Not checked | Not checked |
+| float16 | Not listed (the CPU has almost no float16 operations) | Not checked | Not checked | Not listed | Not checked | Not checked | Not checked |
+| int8 (dynamic quantization, `MatMulInteger`) | Works (measured) | Not checked | Not listed (many operations go to the CPU) | Not listed | Not listed | Not listed | Not listed |
+| int4 (weights only, `MatMulNBits`) | Not checked | Not checked | Not checked | Not listed | Not listed | Not listed | Not listed |
+
+"Not checked" means that ONNX Runtime has an implementation of the operation and the form is in the list of compute types, but it has not been run with a real model yet. "Not listed" means that it is not in the list. The table is the same as `support` in `accelerate.rs`.
+
+int8 and int4 on DirectML have been in the list since 2026-11-19 (decision 75 in `core-integration.md`). With small models of random numbers (`tools/translation_onnx/tiny.py`), both gave the same translation IDs on DirectML as on the CPU. Counting where the nodes ran in ONNX Runtime's profile showed that in every form the operations of the encoder and of the first decoder step ran on DirectML, and that only calculations of shapes (7 `Concat` and 1 `Squeeze`) ran on the CPU. The quantized operations (`MatMulInteger`, `DynamicQuantizeLinear`, `MatMulNBits`) ran on DirectML too. The speed and the quality of translation with real models have not been measured.
+
+When the compute type is `auto`, DirectML chooses from the downloaded forms in the order float16, float32, int4, int8. When there is no float form and only int8, int8 runs on DirectML (up to 2026-11-18 it ran on the CPU with a notification).
+
+## Models you prepared yourself
+
+The user can add a model by choosing its folder under "Add a model of your own" in the translation catalog (#413). The folder can be anywhere. An added model appears in the list of translation models as `user:<ID>`. Earlier versions also listed models placed in `translation-models/<folder name>/` of the data folder as `custom:<folder name>`, but #597 removed that. Those folders are not read.
+
+Requirements:
+
+- The architecture is M2M100 or NLLB-200 (the form of `M2M100ForConditionalGeneration` in `transformers`). `family` in `manifest.json` is `m2m100` or `nllb`.
+- The files have the same form as those that `export.py` writes: the ONNX of the encoder (inputs `input_ids` and `attention_mask`), the ONNX of a decoder that takes past keys and values (one graph that switches between the first step and steps with the cache by `use_cache_branch`, takes `past_key_values.<layer>.decoder|encoder.key|value` and returns `present.*` and `logits`), `tokenizer.json`, `vocab.json` and `manifest.json`. Inputs and outputs are float32 (they stay float32 in the float16 form too).
+- `manifest.json` (schema 2) contains `name`, `family`, `variant`, `license`, the file names of the graphs, the number of layers, the number of attention heads, the size of the hidden layer, the start, end and unknown tokens, the form of the language tokens (`{}` becomes the language code), the list of language codes `languages`, the number of beams, the limits of input and output, and the size and SHA-256 (lower-case hexadecimal) of each file.
+- Optionally, `language_names` (which app language name goes with which code, `{"Japanese": "jpn_Jpan"}`). Without it, only the codes in `languages` are used from the built-in table of the same architecture (M2M100 418M or NLLB 600M).
+- The user checks the license. The app does not show `license`. Even for a non-commercial model, no confirmation appears like the one for the built-in NLLB.
+
+What is checked (when adding, at startup and when loading) and the reasons for refusing. When adding, the reason is the answer to the request. At startup, one line, "Translation model folder refused: <entry ID> (<reason>)", is written to `process.log`. The name and the folder are not written.
+
+| Reason | Meaning |
+|---|---|
+| `translation_manifest_missing` | There is no `manifest.json` |
+| `translation_bundle_invalid` | It cannot be read as JSON, a field is missing, a value does not fit, or a file name points outside the folder |
+| `translation_architecture_unsupported` | `family` is neither `m2m100` nor `nllb` |
+| `translation_variant_unsupported` | `variant` is none of `float32`, `float16`, `int8` and `int4` |
+| `translation_file_missing` | A file in the list is missing |
+| `translation_bundle_modified` | The size of a file differs (when loading, the SHA-256 is compared too, and a difference is treated the same as "no model") |
+| `translation_languages_unknown` | There is no language that the app can name |
+
+## What is the same as in the old backend's CTranslate2
+
+- The input is limited to 1024 tokens, and more than that fails (`translation_input_too_long`).
+- The output is limited to 256 tokens, the language token and the end token included. A translation that did not end with the end token fails (`translation_unfinished`). Both are the same conditions that the earlier app checked with CTranslate2.
+- Beam search follows the rules of CTranslate2 4.8.4.
+  - Each step takes twice as many candidates as there are beams.
+  - In the first free step, an end token that appears as the second or a later candidate is removed.
+  - The place of a finished translation is filled with the next candidate.
+  - The score is divided by the length, the language token and the end token included.
+
+  The rules are described at the top of `src/beam.rs`.
+- The tokenizer returns the same IDs and decoded results as the earlier app (CTranslate2).
+  - NLLB uses the same `tokenizer.json` as the earlier app.
+  - For M2M100, `export.py` makes `tokenizer.json` from the SentencePiece model, and `vocab.json` converts to the model's IDs. 390 of the pieces that SentencePiece produces are not in the model's vocabulary and became `<unk>` in the app. They become `<unk>` here too.
+- The number of CPU threads is 4, the same value that the earlier app passed to CTranslate2.
+
+## Logs and data
+
+The text to translate and the translation go neither into the log nor into errors. Errors are only the fixed strings in `codes`. Running out of memory (`translation_out_of_memory`) is recognized from the wording of ONNX Runtime's error, but that wording is not passed on.
+
+## Tests
+
+```sh
+cargo test --locked --manifest-path native/translate-onnx/Cargo.toml
+```
+
+Beam search, the choice of execution provider and the switch to the CPU (with a fake load), which form goes with which compute type, the check of the manifest, and decoding are tested without a model or ONNX Runtime. To try a real model, name the folder made by `export.py` in an environment variable and pass the ONNX Runtime library in `ORT_DYLIB_PATH`. A normal run shows the tests with real models as not run. When you select such a test with `--ignored`, it fails if the environment variables it needs are missing.
+
+```sh
+ORT_DYLIB_PATH=<the onnxruntime library> \
+ASTAROT_TRANSLATE_M2M100=<folder of m2m100_418M-onnx-int8> \
+ASTAROT_TRANSLATE_NLLB=<folder of nllb-200-distilled-600M-onnx-int8> \
+cargo test --manifest-path native/translate-onnx/Cargo.toml --test real translates_both_ways -- --ignored
+```
+
+`a_device_decodes_as_the_cpu_does` checks whether a GPU execution provider gives the same translation as the CPU. The folder can be a real model or a small model of random numbers made by `tools/translation_onnx/tiny.py`. A small model needs no download, so this can be checked on any PC. The library must have that execution provider. For the DirectML build, also add the folder with `DirectML.dll` to `PATH`.
+
+```sh
+ORT_DYLIB_PATH=<onnxruntime.dll of the DirectML build> \
+ASTAROT_TRANSLATE_DEVICE=directml:0 \
+ASTAROT_TRANSLATE_DEVICE_MODEL=<folder of tiny-nllb-onnx-float32> \
+cargo test --manifest-path native/translate-onnx/Cargo.toml --test real a_device -- --ignored
+```
+
+`tools/translation_onnx/compare.py` compares translations with the old backend's CTranslate2. The steps are in the README of the same folder.
+
+---
+
+# astarot-translate-onnx（日本語版）
+
 ローカル翻訳（M2M100 と NLLB-200）を ONNX Runtime で動かす Rust クレートです。Python のバックエンドにあった CTranslate2 の翻訳（[`src-python/models/translation/translation_translator.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/translation/translation_translator.py) の `translateCTranslate2`）に代わるものです。
 
 ## 現在の状態
 
-- アプリのローカル翻訳のエンジンです（2026-11-16 に決定。[core-integration.md](../../docs/internals/core-integration.md) の「決まったこと」）。中核（`native/core`）の機能 `onnx-translation`（既定でオン）の裏にあり、アプリ（`native/app`）でも有効です。
-- ONNX Runtime は実行時に読み込みます（`ort` の `load-dynamic`）。ビルドでは何も取得もリンクもしません。配布物には公式の CPU 版 1.31.0 が入っています（`_internal/onnxruntime`）。GPU で動かすための CUDA 版と DirectML 版は同梱せず、利用者が同意してから取得します（2026-11-19。[core-integration.md](../../docs/internals/core-integration.md) の「判断が要ること」の 2）。ライブラリが見つからないときはモデルを読み込めません（`translation_runtime_missing`。中核では `TRANSLATION_MODEL_LOAD_FAILED`）。
+- アプリのローカル翻訳のエンジンです（2026-11-16 に決定。[core-integration.md](../../docs/records/core-integration.md) の「決まったこと」）。中核（`native/core`）の機能 `onnx-translation`（既定でオン）の裏にあり、アプリ（`native/app`）でも有効です。
+- ONNX Runtime は実行時に読み込みます（`ort` の `load-dynamic`）。ビルドでは何も取得もリンクもしません。配布物には公式の CPU 版 1.31.0 が入っています（`_internal/onnxruntime`）。GPU で動かすための CUDA 版と DirectML 版は同梱せず、利用者が同意してから取得します（2026-11-19。[core-integration.md](../../docs/records/core-integration.md) の「判断が要ること」の 2）。ライブラリが見つからないときはモデルを読み込めません（`translation_runtime_missing`。中核では `TRANSLATION_MODEL_LOAD_FAILED`）。
 - モデルは `tools/translation_onnx/export.py` で作ります。カタログから取得できるのは M2M100 418M、M2M100 1.2B、NLLB-200 distilled 600M、NLLB-200 distilled 1.3B の int8 版です。公開とカタログの項目の作成には `tools/translation_onnx/publish.py` を使い、項目は `native/ops/data/translation_models.json` に置きます。
 
 ## 対象モデル

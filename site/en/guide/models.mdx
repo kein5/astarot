@@ -9,7 +9,7 @@ In 0.9.0-beta.1, first-run setup saves your choices. Open each feature's setting
 1. Under "Download a default model" on a page, press the card of the model to download. A press anywhere on the card does what "Review download" does. On "Text to speech (TTS)" and "Speech recognition (ASR)" it is inside "Models and servers".
 2. Check the model name, license and size. Open "Breakdown" for the provider, the links to the terms, where it will be saved and each file's exact size.
 3. Tick the agreement and press "Agree and download". You can cancel while it downloads.
-4. When the download and check finish, the model is put in the settings by itself. If the server or feature that uses it is running, stop it, then press "Apply model path".
+4. When the download and check finish, the model is put in the settings by itself. If it is not, see [When the model is not applied by itself](#not-applied).
 
 A model that is already on your PC is used when you press its card: its files are checked, and nothing is downloaded.
 
@@ -26,6 +26,20 @@ For a speech.cpp speech model, "Play sample" on the card of the model in use let
 ::: info File checks
 Downloaded files are checked by size and SHA-256 before use. They come only from Hugging Face repositories and official GitHub releases chosen in advance, at a fixed version of each.
 :::
+
+### When the model is not applied by itself {#not-applied}
+
+> **0.8.0** These steps use the buttons of the 0.8.0 screens.
+
+A finished download is not put in the settings in these cases:
+
+- The server or feature that uses it is running.
+- The field for the model's path has an edit you have not finished.
+- The saved path was changed after the download started.
+
+Stop the server or feature, press Enter or Escape in the field to finish or cancel the edit, then press "Apply model path" on the card. To go back later to another model that is already on your PC, do the same and press "Use this model" on its card.
+
+Applying changes only the model's path. For the voice changer (RVC), the index that comes with the model is set too. If the model has none, the index set before is cleared. Your other settings stay as they are.
 
 ## Available models
 
@@ -79,6 +93,10 @@ The Whisper models of earlier versions can no longer be downloaded. Speech recog
 
 The "Text to speech (TTS)" page shows your GPU's name and its total and free memory, and suggests the standard or the lighter model for that free memory. This is guidance only; it does not reserve memory or guarantee that it runs. Leave more headroom when you use VRChat at the same time.
 
+- In 0.8.0, "Memory headroom" sets how much memory the suggestion leaves free: 2 GiB for use with VRChat or other models, which is the default, or 0.5 GiB for text to speech alone. You can also pick the standard or the lighter model yourself under "Model variant".
+- With more than one GPU, the guidance is for the first GPU the server uses. The memory of the GPUs is not added together.
+- Memory that a GPU shares with the PC, and the CPU, are not counted in suggestions for a GPU with memory of its own.
+
 ### Execution checks
 
 How far each speech model and the voice changer's model have been checked. The settings show the same record on each model's card, under "Memory needs and testing" ("Testing" for a model without a memory estimate).
@@ -126,6 +144,12 @@ Checked on Linux (AppImage): converting a voice and passing it on, and staying s
 | Chat reading | Runs on the CPU |
 
 Under "Models and servers", Automatic selects the dedicated Vulkan GPU with the most memory among those available for computation. It uses the CPU if none is available. You can also select a dedicated GPU by name.
+
+> **0.8.0** You choose this under "Inference device" on the 0.8.0 screens. 0.9.0 has no field for it.
+
+- If the GPU you saved is no longer there, its name is shown with "(not found)". Choose another device.
+- The bundled server also runs on the CPU, without a GPU or a Vulkan driver, but the results come later. With the GPU hidden on a PC with a Core i7-1255U, realtime captions (Qwen3-ASR 0.6B) came 2.7 seconds after the voice ended (median).
+- Right after a GPU driver update, the first start takes longer, because the driver prepares its cache again. On a PC with an RTX 3060 Ti, turning on text to speech took 41 seconds that time. While it starts, the server makes one short sentence and throws the sound away, so that the driver is ready when you speak.
 
 To translate on an AMD or Intel GPU, download the DirectML build of ONNX Runtime on Windows, run a translation LLM on llama.cpp's server, or use a [local LLM](../features/translation#use-local-llms-and-compatible-servers): Ollama and LM Studio support those GPUs too.
 

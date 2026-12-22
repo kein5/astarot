@@ -134,11 +134,6 @@ env = { UV_PYTHON_PREFERENCE = "only-system" }
 description = "Rust dependencies for text gates"
 run = "python tools/dev.py setup --scope ui"
 
-[tasks."setup:browser"]
-description = "Legacy browser fixtures for the 0.8.0 UI only"
-run = "python tools/dev.py setup --scope browser"
-env = { UV_PYTHON_PREFERENCE = "only-system" }
-
 [tasks."setup:rust"]
 description = "cargo fetch --locked for the Cargo workspace (native crates and text checks)"
 run = "python tools/dev.py setup --scope rust"

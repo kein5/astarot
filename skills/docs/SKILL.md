@@ -19,6 +19,7 @@ Decide from what you changed. One change often reaches several documents.
 | The look and operation of screens | `DESIGN.md`. If the user guide's screenshots go out of date, retake them (see 5) |
 | The product's purpose, the features it must keep, how users use it | `PRODUCT.md` |
 | The development environment, verification commands, check tools | `docs/development.md` |
+| What a crate or a tool does, how to run it, its tests | Its `README.md`, when it has one (`native/<crate>/`, `tools/<tool>/`) |
 | Builds, CI, release candidates and the release steps | `docs/readme_build.md`, `docs/internals/release-candidates.md` |
 | Dependencies, bundled components, models | `NOTICE.md`, `docs/internals/licensing.md`. Models offered for download go in the catalog ("Important existing boundaries" in AGENTS.md) |
 | Names, identifiers, storage locations | `docs/internals/project-rename.md` |
@@ -28,6 +29,7 @@ Decide from what you changed. One change often reaches several documents.
 - Keep one document to one feature. Do not write the same thing in two places; connect them with links (the spec's "Update rules").
 - When a document and the implementation disagree, do not decide mechanically that one of them is right. Find out whether the description is only out of date or the implementation breaks a policy. If you cannot decide, write it in `docs/spec/open-issues.md` or in an issue.
 - Point to a file or a function by the file name and its name, not by line number.
+- A new document for developers goes in `docs/internals/`, a dated record in `docs/records/` and a design or a proposal in `docs/design/`. Add it to the index, [`docs/README.md`](../../docs/README.md), in the same pull request.
 
 ## 2. Do not edit generated documents by hand
 
@@ -35,7 +37,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 
 | Document | Command that regenerates it | Check that fails when it is out of date |
 |---|---|---|
-| The three lists in `docs/spec/reference/` | `mise run spec` (the tests that write the core's catalog and answers, with the frozen 0.8.x browser contracts in `tests/contracts/` as inputs, then `python tools/spec_catalog.py --write` and `python tools/spec_diagrams.py --write`) | `native/core/tests/spec_catalog.rs`, `native/core/tests/ui_payloads.rs`, `tests/devtools/test_spec_catalog.py` |
+| The three lists in `docs/spec/reference/` | `mise run spec` (the tests that write the core's catalog and answers, with the frozen 0.8.x browser contract `tests/contracts/ui.json` as an input, then `python tools/spec_catalog.py --write` and `python tools/spec_diagrams.py --write`) | `native/core/tests/spec_catalog.rs`, `native/core/tests/ui_payloads.rs`, `tests/devtools/test_spec_catalog.py` |
 | The index table in `docs/adr/README.md` | `python tools/adr_catalog.py --write` | `tooling` in `check` (`--check`) |
 | `docs/spec/reference/component-map.md` (edit `tools/component_map.toml`, not the page) | `mise run component-map` (`python tools/component_map.py --write`) | `tooling` in `check` (`tests/devtools/test_component_map.py`) |
 | `docs/spec/reference/crate-dependencies.md` and `state-machines.md` (edit the Cargo manifests, `tools/crate_dependencies.toml` or `tools/state_machines/`, not the pages) | `mise run diagrams` (`python tools/spec_diagrams.py --write`; `mise run spec` runs it too) | `tooling` in `check` (`tests/devtools/test_spec_diagrams.py`), and the test next to each state machine for its definition |
@@ -45,7 +47,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 ## 3. Keep the documents in one form
 
 - The English version is authoritative, and the Japanese version is made from it. Where the two differ, the English prevails. The rule, what it covers, the order of the work and what is out of scope are in "English and Japanese" in [AGENTS.md](../../AGENTS.md#english-and-japanese).
-- The root `*.md` and the documents in `docs/` carry the English and Japanese versions in one file (decision of 2026-11-24, #1080 to #1084). Put the English version first, with one line that links to the Japanese version right under the title. After the divider (`---`), the Japanese version follows under `# <title>（日本語版）`. Give the two versions the same headings in the same order.
+- The root `*.md`, the documents in `docs/` and the `README.md` files in `native/` and `tools/` carry the English and Japanese versions in one file (decisions of 2026-11-24, #1080 to #1084, and of 2026-12-23 for the READMEs). Put the English version first, with one line that links to the Japanese version right under the title. After the divider (`---`), the Japanese version follows under `# <title>（日本語版）`. Give the two versions the same headings in the same order.
 - `AGENTS.md`, the skills in `skills/` and the list of the tools agents use (`docs/agent-tools.md`) are read by agents only, so they are in English only: no Japanese version, no link to one and no divider for one (decisions of 2026-12-09). The `jp-writing` skill alone has its title and its body in Japanese; its description is in English, as every skill's is. When you add a skill, write it in English and its description in English.
 - Make a change in the English version first, and bring the Japanese version in line in the same pull request. A pull request that changes only the Japanese version is acceptable only as a translation fix that brings the Japanese in line with the English.
 - `python tools/bilingual_docs.py --check` (`tooling` in `check`) checks that both versions exist and that their headings match. It does not check that they mean the same, so read the two versions side by side before you open the pull request. Files outside this form (legal texts, the README pair, the changelog, which is in English only, the release notes, which are in English only from 0.7.0, `AGENTS.md`, the skills and `docs/agent-tools.md`, and others) are listed in the tool with their reasons. For the files that agents alone read, the tool checks that the other language has not come back and that a skill's description is in English. It reads only their titles, their headings and the skills' descriptions, and it tells Japanese by its kana alone: Japanese text under an English heading passes it, and so does a heading or a description in kanji only. It does not parse a skill's front matter as YAML either. Read those parts yourself before you open the pull request; what the check covers is in "Checking bilingual documents" in `docs/development.md`.
@@ -57,7 +59,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 
 - Follow the [jp-writing skill](../jp-writing/SKILL.md) for Japanese and `docs/writing/english-guideline.md` for English. Documents for users (the user guide, UI text, release notes) also follow each guideline's rules for user-facing text.
 - Write facts after checking them against the code. Quote UI text as `locales` has it, and write a settings location in the form "Settings" → "page" → "item".
-- `docs/records/` holds the dated verification records, and `docs/design/` holds the proposals. The documents in `docs/internals/` also have many dated sections. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) describe the state at the time of writing. Do not rewrite the body of a record. Show the current state in another document or in a note.
+- `docs/records/` holds the dated verification records. `docs/design/` holds designs and proposals, most of them records too. The index [`docs/README.md`](../../docs/README.md) says which documents there are current. The documents in `docs/internals/` also have many dated sections. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) describe the state at the time of writing. Do not rewrite the body of a record. Show the current state in another document or in a note.
 - Do not rewrite what the body of an old ADR decides or why. Show what changed in the front matter, in a note or in a later ADR. A mechanical fix to a path or a term goes into the body without a note (the adr skill).
 - When a dated record linked to a file you delete, replace the link with a GitHub link pinned to the commit before the deletion.
 - Do not write people's names, who was in charge or the environment used for the work in a published document.
@@ -69,7 +71,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 - The site is published from `main`, so a merged page reaches the users of the stable version at once. Which version a page describes was decided on 2026-12-22:
   - The pages describe the latest stable version only. The description of the next version is published when that version is released. The steps for 0.8.0 move to a page for old versions.
   - Until 0.10.0 is released, publish what is new in the 0.10.0 beta in sections marked as beta. End the heading with "(beta)" (「（ベータ）」), and say in a `> **Beta**` (`> **ベータ**`) note under it, or at the top of the page for several sections, that the stable version does not have it. Give a section that still shows 0.8.0 a `> **0.8.0**` note that says what differs in the stable version. `site/en/guide/tasks.mdx` and `site/ja/guide/tasks.mdx` show the form.
-  - After 0.10.0 is released, put the guide's changes for the next version in a pull request of their own, and merge it after the stable version is released. The table of supported environments already works this way (section 7 of the release skill).
+  - After 0.10.0 is released, put the guide's changes for the next version in a pull request of their own, and merge it after the stable version is released. The table of supported environments already works this way (section 7 of the release skill). What to do on the site when 0.10.0 is released is in "Update the user guide after publishing" in `docs/internals/release-candidates.md`.
 - To check locally, run the steps in the same order as the Pages workflow.
 
   ```sh

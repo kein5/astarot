@@ -1,16 +1,18 @@
 # Code owners review the pull requests that change what the project publishes: the release
 # builds, their signatures and notes, what the packages hold and the licenses shipped in them,
 # and the models the app offers for download.
-# The branch rulesets require a code owner's approval for these files. Other files have no owner,
-# and the pull-request skill (skills/pull-request/SKILL.md, "CI and the conditions for merging")
-# says who may merge them.
+# Only a code owner decides to merge a pull request that changes these files. Other files have no
+# owner, and the pull-request skill (skills/pull-request/SKILL.md, "CI and the conditions for
+# merging") says who may merge them.
 #
 # The user documentation has no owner: its pages (site/), the workflow that deploys them to GitHub
 # Pages (.github/workflows/pages.yml) and the repository's front page (README.md, docs/readmes/).
 # A mistake in them can be corrected by the next pull request (decisions of 2026-12-09).
 #
-# A pull request opened from a code owner's own account cannot be approved by that account, so
-# only a code owner merges it, past the ruleset. Keep the skill in step when this list changes.
+# The branch rulesets hold a pull request from another account until a code owner approves it. They
+# do not hold one opened from a code owner's own account: GitHub takes the rule as met without an
+# approval, and the merge button works. For those pull requests, the skill's check before a merge
+# is what keeps anyone but a code owner from merging. Keep the skill in step when this list changes.
 #
 # Each entry is a plain path from the repository root, a folder ending in "/", with no wildcards:
 # the skill matches a branch's files against these paths as they are written, and
