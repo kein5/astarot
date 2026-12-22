@@ -167,6 +167,10 @@ fn typed_chat_is_spoken_once_to_the_chosen_output_and_never_logged() {
     let traces = || run.ui.on(mark, "/run/io_trace");
     eventually("the trace says the speech played", || traces().iter().any(|t| t["result"]["outputs"]["speech"]["state"] == "playing"));
     assert_eq!(traces()[0]["result"]["input"], "chat");
+    // When the speech was asked for, when its synthesis began and when it was heard, in that order.
+    let speech = traces().last().unwrap()["result"]["outputs"]["speech"].clone();
+    let ms = |name: &str| speech[name].as_u64().unwrap_or_else(|| panic!("{name} in {speech}"));
+    assert!(ms("asked_ms") + ms("synthesis_ms") <= ms("at_ms") + 1, "each is rounded: {speech}");
     // The same message twice is spoken once (`duplicates`).
     run.ui.ok("/run/send_message_box", Some(json!({ "id": "m-1", "message": "spoken words" })));
     eventually("the duplicate is counted", || run.status()["duplicates"] == 1);

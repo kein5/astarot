@@ -73,6 +73,7 @@ enum Page {
     Graph,
     List,
     Resources,
+    Log,
     /// The app's settings, which their host draws beside the sidebar.
     Settings,
 }
@@ -94,6 +95,8 @@ pub(super) struct Sidebar {
     return_plus: bool,
     return_resources: bool,
     return_settings: bool,
+    return_log: bool,
+    log: super::log_page::LogPage,
     pub(super) setup: Option<crate::setup_progress::SetupProgress>,
     pub(super) report: Option<StopReport>,
     pub(super) report_at: Option<Instant>,
@@ -254,10 +257,14 @@ impl NodeGraphViewState {
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
         let created = !cx.projects.saved.is_empty() || !self.unsaved_order.is_empty();
         let setup = if self.sidebar.setup.is_some() { 48. } else { 0. };
-        // Leave space for a complete row, including its controls, and for the second page button
-        // under the first.
-        let reserved = 240. + setup;
+        let padding = if compact { rail::INSET } else { inset };
+        let column = Column::new(t, padding);
+        // Leave space for a complete row, including its controls, and for the page buttons under
+        // the first.
+        let reserved = 280. + setup;
         let tight = cx.height < reserved * scale;
+        // Too low a window for the page buttons and a row: they scroll with the rest.
+        let low = cx.height < rail::PAGES * column.side + (rail::PAGES - 1.) * rail::GAP + 100.;
         let changed = self.sidebar.compact != compact;
         if changed && !self.sidebar.collapsed {
             actions.push(NodeGraphAction::AutoWidth);
@@ -268,10 +275,10 @@ impl NodeGraphViewState {
         }
         // A window without room for the names has the rail alone.
         let by_hand = !short && cx.width >= COMPACT_BREAKPOINT;
-        let padding = if compact { rail::INSET } else { inset };
-        let column = Column::new(t, padding);
         // The list runs to the right edge: the room its scrollbar needs is the margin of its rows.
         let edge = if compact { 0. } else { padding };
+        // The page buttons end where the rows of the list do.
+        let end = if compact { 0. } else { LIST_GUTTER };
         ui.column()
             .w(width)
             .h(cx.height)
@@ -333,6 +340,9 @@ impl NodeGraphViewState {
                     ui.column().w_fill().pr(edge).gap(4.).children(|ui| {
                         self.setup_card(ui, t, column, compact, !(compact && by_hand), created, blocked, actions);
                     });
+                    if low {
+                        ui.column().w_fill().pr(end).children(|ui| self.page_buttons(ui, t, column, compact, blocked, actions));
+                    }
                 };
                 if tight {
                     ui.scroll().fill().children(|ui| {
@@ -342,10 +352,21 @@ impl NodeGraphViewState {
                     let mut navigation = navigation;
                     navigation(ui);
                 }
-                // They end where the rows of the list do.
-                let end = if compact { 0. } else { LIST_GUTTER };
-                ui.column().w_fill().pr(end).children(|ui| self.page_buttons(ui, t, column, compact, blocked, actions));
+                if !low {
+                    ui.column().w_fill().pr(end).children(|ui| self.page_buttons(ui, t, column, compact, blocked, actions));
+                }
             });
+    }
+
+    /// Reads what went in and out into the log, whether its page is open or not, up to the core's
+    /// line `read`, and takes the notices that came until then, each with the line it came after.
+    /// `talk_ai`: whether Talk AI is on, whose answers the log then says it has.
+    pub(crate) fn hear(&mut self, link: &crate::core_link::CoreLink, read: u64, notices: Vec<(u64, crate::notices::Notice)>, talk_ai: bool) {
+        self.sidebar.log.talk_ai = talk_ai;
+        self.sidebar.log.log.poll(link, read, &notices);
+        for (_, notice) in notices {
+            self.notify(notice);
+        }
     }
 
     fn output_mute(ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
@@ -468,7 +489,7 @@ impl NodeGraphViewState {
         }
     }
 
-    /// The resources and the settings, one above the other in the column of the fold button. The open
+    /// The app's other screens, one above the other in the column of the fold button. The open
     /// sidebar names them beside their icons, and folding it leaves the icons where they are.
     fn page_buttons(
         &mut self,
@@ -490,18 +511,28 @@ impl NodeGraphViewState {
         };
         let buttons = |ui: &mut Ui<'_>| {
             let in_settings = self.sidebar.page == Page::Settings;
+            // The keyboard comes back to the button of the screen that was left. The settings have
+            // the same sidebar, but only the graph takes it back.
+            let returns = |ui: &mut Ui<'_>, button: &cpui::Response, back: &mut bool| {
+                if !blocked && !in_settings && std::mem::take(back) {
+                    ui.focus(button);
+                }
+            };
+            let in_log = self.sidebar.page == Page::Log;
+            let log = page(ui, IconName::History, words::LOG, in_log);
+            returns(ui, &log, &mut self.sidebar.return_log);
+            if log.clicked() && !blocked && !in_log {
+                self.sidebar.page = Page::Log;
+                self.sidebar.log.opened();
+            }
             let in_resources = self.sidebar.page == Page::Resources;
             let resources = page(ui, IconName::Layers, words::RESOURCES, in_resources);
-            if !blocked && !in_settings && std::mem::take(&mut self.sidebar.return_resources) {
-                ui.focus(&resources);
-            }
+            returns(ui, &resources, &mut self.sidebar.return_resources);
             if resources.clicked() && !blocked {
                 self.sidebar.page = Page::Resources;
             }
             let settings = page(ui, IconName::Settings, words::SETTINGS, in_settings);
-            if !blocked && !in_settings && std::mem::take(&mut self.sidebar.return_settings) {
-                ui.focus(&settings);
-            }
+            returns(ui, &settings, &mut self.sidebar.return_settings);
             if settings.clicked() && !blocked && !in_settings {
                 self.sidebar.return_settings = true;
                 actions.push(NodeGraphAction::OpenCommonSettings(Some(
@@ -784,7 +815,7 @@ impl NodeGraphViewState {
     fn rail_list(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, shown: &Shown, blocked: bool) {
         let name = words::WORKFLOWS.to_string();
         let listed = self.sidebar.page == Page::List;
-        let current = !matches!(self.sidebar.page, Page::Resources | Page::Settings);
+        let current = !matches!(self.sidebar.page, Page::Log | Page::Resources | Page::Settings);
         let selected = words::SELECTED.to_string();
         let says: Vec<_> = [current.then_some(selected.as_str()), Some(shown.hint.as_str())]
             .into_iter().flatten().filter(|part| !part.is_empty()).collect();
@@ -822,6 +853,16 @@ impl NodeGraphViewState {
             return false;
         }
         let theme = cx.theme;
+        if self.sidebar.page == Page::Log {
+            // Escape closes an open entry before it leaves the page.
+            if !blocked && !self.sidebar.log.close_details(ui) && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
+                self.sidebar.return_log = true;
+                self.sidebar.page = Page::Graph;
+                ui.request_repaint();
+            }
+            self.sidebar.log.show(ui, theme, blocked);
+            return true;
+        }
         let inset = pane_inset(theme);
         // What scrolls runs to the pane's lower edge, as on a settings page.
         let foot = if self.sidebar.page == Page::List { inset } else { 0. };

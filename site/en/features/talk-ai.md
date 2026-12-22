@@ -108,7 +108,7 @@ While you are away from your desk or busy, an experimental mode lets the Talk AI
 ## Privacy (0.8.0)
 
 - Starting a conversation sends your microphone's voice (and your "Instructions") to the service or server you chose until you end the conversation. Pictures of your screen are sent only after you start screen sharing and agree to its separate confirmation.
-- API keys for OpenAI Realtime and Gemini Live are stored in your operating system's credential store, separate from the keys for translation and speech recognition. ASTAROT does not write the conversation's words or voice to its logs.
+- API keys for OpenAI Realtime and Gemini Live are stored in your operating system's credential store, separate from the keys for translation and speech recognition. ASTAROT does not write the conversation's words or voice to its log files.
 - For the full list of external connections and stored data, see [Privacy](../guide/privacy).
 
 ## Troubleshooting (0.8.0)

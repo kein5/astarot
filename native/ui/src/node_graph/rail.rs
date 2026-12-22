@@ -12,6 +12,8 @@ pub(super) const WIDTH: f32 = 70.;
 pub(super) const INSET: f32 = 1.;
 /// The room between two buttons of the column.
 pub(super) const GAP: f32 = 4.;
+/// How many screens have a button at the foot of the column.
+pub(super) const PAGES: f32 = 3.;
 /// The size of a screen's name beside its icon, that of a workflow's name.
 const NAME_SIZE: f32 = 14.;
 /// The room between the icon and the name, which then starts where those of the workflows do.

@@ -406,8 +406,8 @@ fn recognised_speech_is_filtered_deduplicated_and_pushed() {
     let mark = run.ui.lines().len();
     core.deliver_transcription(Source::Mic, heard("this is SPAM"), None);
     assert_eq!(
-        run.ui.wait_endpoint(mark, "/run/word_filter")["result"]["message"],
-        "Detected by word filter: this is SPAM"
+        run.ui.wait_endpoint(mark, "/run/word_filter")["result"],
+        json!({ "message": "Detected by word filter: this is SPAM", "source": "mic", "id": null, "text": "this is SPAM" })
     );
     assert!(run.ui.on(mark, "/run/transcription_send_mic_message").is_empty());
 
@@ -415,12 +415,16 @@ fn recognised_speech_is_filtered_deduplicated_and_pushed() {
     core.config().set("ENABLE_OCR_CAPTURE", json!(true)).unwrap();
     let mark = run.ui.lines().len();
     let read =
-        Recognized { text: "hello".into(), language: None, id: Some("transcription-ocr-7".into()), asr_ms: None };
+        Recognized { text: "hello".into(), language: None, id: Some("transcription-ocr-7".into()), ..Recognized::default() };
     assert!(core.deliver_transcription(Source::Ocr, read, None));
     let pushed = run.ui.wait_endpoint(mark, "/run/transcription_ocr_message");
     assert_eq!(pushed["result"]["id"], "transcription-ocr-7");
     assert_eq!(pushed["result"]["source"], "ocr");
     assert!(run.chatbox_text(Duration::from_millis(300)).is_none());
+    // The word filter says which input it took a line from.
+    let mark = run.ui.lines().len();
+    core.deliver_transcription(Source::Ocr, heard("more spam"), None);
+    assert_eq!(run.ui.wait_endpoint(mark, "/run/word_filter")["result"]["source"], "ocr");
 
     // Speech from the speaker reaches the chatbox only when the user asked for it.
     core.config().set("ENABLE_TRANSCRIPTION_RECEIVE", json!(true)).unwrap();
@@ -495,6 +499,28 @@ fn a_microphone_line_that_loses_its_chatbox_turn_says_so_on_its_row_and_in_the_l
     assert_eq!(skipped.len(), 1, "{log}");
     assert!(skipped[0].contains(r#""source":"mic""#), "{}", skipped[0]);
     assert!(!log.contains("マイクの文"), "the text reached process.log");
+    run.ui.stop();
+}
+
+#[test]
+fn the_trace_of_a_typed_message_has_all_of_its_text_and_every_translation() {
+    let slot = |language: &str, country: &str| json!({ "language": language, "country": country, "enable": true });
+    let run = start(json!({}), None);
+    let mut targets = run.ui.ok("/get/data/selected_target_languages", None);
+    targets["1"]["2"] = slot("Korean", "South Korea");
+    targets["1"]["3"] = slot("French", "France");
+    run.ui.ok("/set/data/selected_target_languages", Some(targets));
+    run.translate_with_deepl();
+    let long = "とても長い話です。".repeat(60);
+    let mark = run.ui.lines().len();
+    let answer = run.chat("m-1", &long);
+    let trace = run.ui.wait_endpoint(mark, "/run/io_trace")["result"].clone();
+    assert_eq!((trace["id"].as_str(), trace["text"].as_str()), (Some("m-1"), Some(long.as_str())));
+    let translated: Vec<&Value> = answer["translations"].as_array().unwrap().iter().map(|text| &text["message"]).collect();
+    assert_eq!(translated.len(), 3);
+    assert_eq!(trace["translations"].as_array().unwrap().iter().collect::<Vec<_>>(), translated);
+    assert!(trace["translations"][2].as_str().unwrap().ends_with(&long), "{trace}");
+    assert!(!run.process_log().contains("とても長い話"), "the text reached process.log");
     run.ui.stop();
 }
 
