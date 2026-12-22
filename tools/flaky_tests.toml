@@ -67,6 +67,22 @@ state = "fixed"
 fixed = 2026-11-28
 pull_request = 1416
 
+# Both tests listened for UDP packets with a short receive timeout (50 and 200 ms) and received
+# again after each one. On Windows, a packet that arrives as a receive times out is lost, and each
+# test waited for a packet that is sent once: 7 failures of the first since 2026-12-05 and 5 of the
+# second since 2026-12-07, all on Windows. #2589 receives without blocking instead.
+[[tests]]
+test = "native/adapters/tests/osc.rs::on_windows_services_are_announced_again_for_a_vrchat_started_later"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2589
+
+[[tests]]
+test = "native/core/tests/voice.rs::the_avatar_hears_speech_while_it_is_heard"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2589
+
 [[tests]]
 test = "native/core/tests/translation_llama.rs::a_translation_llm_runs_on_the_server_it_starts_and_hands_other_models_back"
 state = "fixed"
