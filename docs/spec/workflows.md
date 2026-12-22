@@ -28,12 +28,12 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 | Place | What it does |
 |---|---|
 | Sidebar, list | Chooses, starts and arranges workflows ([The list of workflows](#the-list-of-workflows)) |
-| Sidebar, page buttons | Switch between the graph, the list as a page, Resources, and "Who can hear you now?", and open the settings |
+| Sidebar, page buttons | Open Resources and the settings. In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page |
 | Commands above the canvas | Search, add a node, wire with the keyboard, undo and redo, the wheel's behavior, the flow animation |
 | Commands over the canvas, lower right | Zoom in and out, fit all nodes, return to 100% |
 | Bottom bar | The state of the open workflow with "Save" and "Apply this route", what others can hear, the notifications, ASTAROT's output mute, and "Stop all" at the right end |
 
-The settings open in the same window, on Appearance. The button "Route graph" or Escape goes back to the graph.
+The settings open in the same window, on Appearance, beside the sidebar. A row of the list goes back to the graph from the settings and from Resources. Escape does the same in Resources.
 
 Resources shows how much GPU memory is in use, how much the choices in the settings are expected to need, and links to the resource settings, the model catalog and the nodes of the open workflow. Measuring and the memory budget are in [Data formats and storage](data-and-persistence.md).
 
@@ -167,7 +167,7 @@ The applied workflow is not remembered. After a launch, the default workflow is 
 
 "Stop all" is in the bottom bar, in the control panel and in the VR log, and can have a hotkey (`stop_all`, unassigned at first). In the main window it also works while a dialog is open.
 
-It stops the routes, the translation, the downloads of models and runtimes, and the speech servers ASTAROT started. It disconnects from external servers and leaves them running. The settings of the nodes do not change.
+It stops the routes, the recordings to files, the translation, the downloads of models and runtimes, and the speech servers ASTAROT started. No other control ends a recording on its own (decided on 2026-12-23). It disconnects from external servers and leaves them running. The settings of the nodes do not change.
 
 The result has one line for each of the five parts: routes, downloads, speech servers, translation and connections (`StopReport`). Each is stopped, still running or unconfirmed. ASTAROT reports the stop as done only when all five are stopped (CT-26 in [Contracts](contracts.md)).
 
@@ -236,12 +236,12 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | 場所 | すること |
 |---|---|
 | サイドバーの一覧 | ワークフローを選ぶ、始める、並べ替える（[ワークフローの一覧](#ワークフローの一覧)） |
-| サイドバーのページのボタン | グラフ、一覧のページ、「リソース」、「今、誰に聞こえるか」を切り替える。設定も開く |
+| サイドバーのページのボタン | 「リソース」と設定を開く。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く |
 | キャンバスの上のコマンド | 検索、ノードの追加、キーボードでの接続、元に戻すとやり直す、ホイールの働き、流れの表示 |
 | キャンバスの右下のコマンド | 拡大、縮小、すべてのノードを表示、100%に戻す |
 | ボトムバー | 開いているワークフローの状態と「保存」「この経路を適用」、相手に聞こえるもの、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」 |
 
-設定は同じウィンドウで開き、最初に「デザイン」を表示する。「経路グラフ」のボタンかEscでグラフへ戻る。
+設定は同じウィンドウで、サイドバーの横に開き、最初に「デザイン」を表示する。設定と「リソース」からは、一覧の行を押すとグラフへ戻る。「リソース」ではEscでも戻る。
 
 「リソース」は、使用中のGPUメモリ、設定で選んだものが使う見込みの量、リソース設定、モデルカタログ、開いているワークフローのノードへのリンクを表示する。測定とメモリの上限は[データ形式と保存](data-and-persistence.md)にある。
 
@@ -375,7 +375,7 @@ Escは1つずつ閉じる。ダイアログ、次に配置・改名・接続の�
 
 「すべて停止」はボトムバー、操作パネル、VRログにある。ホットキーも割り当てられる（`stop_all`。初めは未割り当て）。メインウィンドウでは、ダイアログを開いている間も使える。
 
-経路、翻訳、モデルと実行環境のダウンロード、ASTAROTが起動した音声サーバーを止める。外部サーバーとは接続だけを切り、サーバーは止めない。ノードの設定は変えない。
+経路、ファイルへの記録、翻訳、モデルと実行環境のダウンロード、ASTAROTが起動した音声サーバーを止める。記録だけを止める操作はほかにない（2026-12-23の決定）。外部サーバーとは接続だけを切り、サーバーは止めない。ノードの設定は変えない。
 
 結果は、経路、ダウンロード、音声サーバー、翻訳、外部への接続の5つに分けて出す（`StopReport`）。それぞれ、停止済み、動作中、未確認のどれかである。5つとも停止済みになったときだけ、停止が終わったと知らせる（[契約](contracts.md)のCT-26）。
 
