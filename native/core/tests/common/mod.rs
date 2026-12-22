@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use astarot_core::config::{Environment, Platform};
+use astarot_core::config::{Environment, Platform, SaveOutcome};
 use astarot_core::controller::Services;
 use astarot_core::protocol::request_line;
 use astarot_core::{Backend, Options, Sink};
@@ -247,6 +247,19 @@ impl Ui {
 
     pub fn saved(&self) -> Value {
         serde_json::from_str(&std::fs::read_to_string(self.dir.join("config.json")).unwrap()).unwrap()
+    }
+
+    /// [`Ui::saved`] without waiting for the delayed save, for a test that is not about when the
+    /// core saves. Most settings are saved 2 s after the last change, and waits of 5 s for that
+    /// save ran out in CI (#1073). If the core counts any change as unsaved, this saves now, and
+    /// otherwise it only reads. `a_change_is_saved_two_seconds_after_the_last_one`
+    /// (`lifecycle.rs`) checks that the delayed save comes.
+    pub fn saved_changes(&self) -> Value {
+        let config = self.backend.core().config();
+        if config.holds_unsaved_change() {
+            assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        }
+        self.saved()
     }
 
     /// Waits until the log has written every line it was handed so far. It writes on a thread of
