@@ -5126,6 +5126,11 @@ node_graph:
         file_translated_srt: "Sub SRT"
         file_txt: "TXT"
         file_wav: "WAV"
+    # The language preset of the whole workflow, at the right end of the bar over the canvas.
+    workflow_preset:
+        name: "Workflow language preset"
+        nodes_keep: "Nodes with their own language preset keep it."
+        makes_copy: "Changing it makes a copy of this workflow."
     # The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
     settings:
         show: "Show settings of {{name}}"

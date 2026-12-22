@@ -255,6 +255,8 @@ An edited workflow has to be saved (decided on 2026-12-22). There are no drafts,
 
 Keep the graph commands in groups on one line above the canvas when they fit. Use a tinted surface for selection, a lighter hover and a visible keyboard focus ring. A disabled command says why in its tooltip. Keep Duplicate in this toolbar, and reserve no space there for speech controls.
 
+The language preset of the whole workflow stands at the right end of the line above the canvas (decided on 2026-12-23), so that it stays readable at every zoom and beside an open detail panel. It is a value of the workflow, so show it as a field with its name and its value. Where room runs out, drop the name first, then the languages, and keep the number.
+
 Commands that change only how the graph is seen stand in a vertical group over the canvas, at its lower right: zoom in, zoom out, fit the whole graph and return to 100% (decided on 2026-12-22). The group keeps its place at every UI size up to 200%.
 
 The bottom bar holds what concerns the whole app:
@@ -719,6 +721,8 @@ UIの大きさに合わせて40%から200%まで変わります。あいだの�
 グラフの操作は群に分け、収まるときはキャンバスの上の1行に並べます。複製はこのツールバーに置き、読み上げの操作のための場所は空けません。
 
 選択中の地には色を付け、ホバーでは明るくし、キーボードのフォーカスには輪を出します。使えない操作の理由はツールチップに書きます。
+
+ワークフロー全体の言語プリセットはキャンバスの上の行の右端に置きます（2026-12-23の決定）。グラフの倍率を変えても、詳細パネルを開いても読めるようにするためです。ワークフローの値なので、名前と値のある欄にします。場所が足りないときは名前、言語の順に省き、番号は残します。
 
 グラフの見え方だけを変える操作は、キャンバスの右下に重ねて縦に並べます。拡大、縮小、全体表示、100%へ戻す操作です（2026-12-22の決定）。UIの大きさを200%にしても置き場は変えません。
 
