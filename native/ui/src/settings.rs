@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
 use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
+use astarot_core::controller::audio_devices::Source as MicSource;
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
 use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
@@ -522,6 +523,10 @@ impl Drop for VoiceClock {
             let _ = thread.join();
         }
     }
+}
+
+fn names_mic(name: &str) -> bool {
+    !name.trim().is_empty() && name != NO_MIC_DEVICE
 }
 
 /// What the core lists and names as the chosen microphone when there is none (`NO_DEVICE` in
@@ -1219,11 +1224,12 @@ impl SettingsApp {
     }
 
     fn first_run_found(&self) -> first_run::Found {
-        // The microphone a node of the applied workflow holds goes before the common one.
-        let mic = self.core_link.as_ref()
-            .and_then(|link| link.backend().core().audio_devices().node_choice(astarot_core::controller::audio_devices::Source::Mic))
-            .filter(|device| !device.auto)
-            .map_or_else(|| self.config.read(keys::SELECTED_MIC_DEVICE), |device| device.name);
+        // The microphone speech recognition would open. A chosen one that is unplugged keeps its
+        // saved name, so the name alone is asked only until the core has listed the devices.
+        let mic = match self.core_link.as_ref().filter(|link| link.is_ready()) {
+            Some(link) => link.backend().core().audio_devices().target(MicSource::Mic, true).map(|device| device.name),
+            None => Some(self.config.read(keys::SELECTED_MIC_DEVICE)),
+        };
         let desktop_captions = self
             .realtime
             .as_ref()
@@ -1231,10 +1237,18 @@ impl SettingsApp {
             .filter(|snap| snap.caption_overlay_available)
             .map(|snap| snap.caption_overlay_enabled);
         first_run::Found {
-            mic: (!mic.trim().is_empty() && mic != "NoDevice").then_some(mic),
+            mic: mic.filter(|name| names_mic(name)),
             virtual_mic: (self.virtual_mic.is_supported() && self.virtual_mic.status().is_some()).then(|| self.virtual_mic.cable().is_some()),
             desktop_captions,
         }
+    }
+
+    /// Whether a microphone was chosen by hand, connected or not.
+    fn mic_is_chosen(&self) -> bool {
+        self.core_link.as_ref().is_some_and(|link| {
+            let saved = link.backend().core().audio_devices().saved(MicSource::Mic);
+            !saved.auto && names_mic(&saved.name)
+        })
     }
 
     /// Says on a page of the common settings that the applied workflow does not take its values,
@@ -1338,8 +1352,10 @@ impl SettingsApp {
     /// Renders minimal contextual bridges from unconfigured pages to Device, VRChat, Captions,
     /// and the control panel, driven by core `feature_readiness` and [`SetupProgress`].
     fn render_setup_bridges(&mut self, ui: &mut Ui<'_>, page: &mut PageUi<'_>, theme: &SegalTheme) {
+        use astarot_i18n::keys::config_page::device::mic_host_device as device_text;
         use astarot_i18n::keys::config_page::page_link;
         use astarot_i18n::keys::cpui::first_run as fr_text;
+        use crate::setup_progress::StepDetail;
 
         let core_ready = self.core_link.as_ref().is_some_and(|link| link.is_ready());
         if !core_ready {
@@ -1359,16 +1375,17 @@ impl SettingsApp {
                 if let Some(block) = self.setup_monitor.readiness().recognition_block() {
                     status_readout(ui, theme, ReadoutTone::Warning, &block.words());
                 }
-                let device_missing = progress.step(SetupStepId::Device).status == StepStatus::NeedsSetup;
+                let mic_missing = matches!(progress.step(SetupStepId::Device).detail, StepDetail::Device { mic: None, mic_required: true, .. });
                 let vrchat_missing = suggested && !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
                 let captions_missing = suggested && progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
-                if device_missing || vrchat_missing || captions_missing {
+                if mic_missing || vrchat_missing || captions_missing {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        if device_missing {
-                            status_readout(ui, theme, ReadoutTone::Warning, &tr!(fr_text::BRIDGE_MIC_MISSING).to_string());
+                        if mic_missing {
+                            let words = if self.mic_is_chosen() { device_text::DISCONNECTED } else { fr_text::BRIDGE_MIC_MISSING };
+                            status_readout(ui, theme, ReadoutTone::Warning, &words.to_string());
                         }
                         ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                            if device_missing && page_bridge(ui, page, PageId::Device) {
+                            if mic_missing && page_bridge(ui, page, PageId::Device) {
                                 self.page_to_open = Some(PageId::Device);
                             }
                             if vrchat_missing && page_bridge(ui, page, PageId::Vrchat) {
