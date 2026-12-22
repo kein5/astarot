@@ -50,7 +50,9 @@ Python bundled four Noto Sans fonts, for Japanese, Korean, Simplified Chinese an
 cargo test --locked --manifest-path native/vr-overlay/Cargo.toml
 ```
 
-`runtime::fake::FakeVr` stands in for SteamVR. The fake holds the poses and buttons of the controllers and answers what the laser hits from the positions of the overlays placed in it. `tests/interaction.rs` checks that only the places with captions can be pointed at, grabbing, moving and saving, the limits of scaling, and what happens when a controller is lost. No real SteamVR, headset or GPU is used. The fonts are the system's, and the pixel values of the drawn characters are not compared (the fonts differ between OSes). `native/core/tests/vr_overlay.rs` checks the behavior seen from the core. What still has to be checked on a real machine is in item 8 under "Decisions needed" in `docs/records/core-integration.md`.
+`runtime::fake::FakeVr` stands in for SteamVR. The fake holds the poses and buttons of the controllers and answers what the laser hits from the positions of the overlays placed in it. `tests/interaction.rs` checks that only the places with captions can be pointed at, grabbing, moving and saving, the limits of scaling, and what happens when a controller is lost. No real SteamVR, headset or GPU is used. The fonts are the system's, and the pixel values of the drawn characters are not compared (the fonts differ between OSes). `native/core/tests/vr_overlay.rs` checks the behavior seen from the core.
+
+Grabbing and moving the logs has not been checked with a real SteamVR yet: whether the laser hits, and whether the trigger, the grip, the stick and the direction of the tip can be read (the first point of item 8 under "Decisions needed" in `docs/records/core-integration.md`).
 
 ---
 
@@ -104,4 +106,6 @@ Python は Noto Sans の日本語・韓国語・簡体字・繁体字の 4 書�
 cargo test --locked --manifest-path native/vr-overlay/Cargo.toml
 ```
 
-SteamVR の代わりに `runtime::fake::FakeVr` を使います。偽物はコントローラの姿勢とボタンを持ち、置いたオーバーレイの位置からレーザーの当たりを答えます。`tests/interaction.rs` は、字幕のあるところだけを指すこと、掴んで動かして保存すること、拡大縮小の限度、コントローラを見失ったときを確かめます。実機の SteamVR、ヘッドセット、GPU は使いません。書体はシステムのものを使い、描いた字の画素の値までは比べません（OS で書体が違うため）。中核から見た振る舞いは `native/core/tests/vr_overlay.rs` が確かめます。実機での確認が残っていることは `docs/records/core-integration.md` の「判断が要ること」の 8 にあります。
+SteamVR の代わりに `runtime::fake::FakeVr` を使います。偽物はコントローラの姿勢とボタンを持ち、置いたオーバーレイの位置からレーザーの当たりを答えます。`tests/interaction.rs` は、字幕のあるところだけを指すこと、掴んで動かして保存すること、拡大縮小の限度、コントローラを見失ったときを確かめます。実機の SteamVR、ヘッドセット、GPU は使いません。書体はシステムのものを使い、描いた字の画素の値までは比べません（OS で書体が違うため）。中核から見た振る舞いは `native/core/tests/vr_overlay.rs` が確かめます。
+
+ログを掴んで動かす操作は、まだ実機の SteamVR で確かめていません。残っている確認は、レーザーが当たることと、トリガー、グリップ、スティック、先端の向きを読めることです（`docs/records/core-integration.md` の「判断が要ること」の 8 の 1 つ目）。
