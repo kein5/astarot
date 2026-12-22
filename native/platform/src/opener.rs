@@ -212,7 +212,7 @@ mod tests {
             "https://www.apache.org/licenses/LICENSE-2.0",
             "https://amehau.com/?page_id=225",
             "https://ついなちゃん.com/voicevox_terms/",
-            "https://www.virvoxproject.com/voicevoxの利用規約",
+            "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約",
             "https://vb-audio.com/Cable/",
             // The licenses of the DirectML runtime's two packages, as its setup's review lists them.
             "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/1.24.4/License",

@@ -111,7 +111,10 @@ const TSUMUGI_TERMS: &str = "https://tsumugi-official.studio.site/rule";
 const AMEHARE_HAU_TERMS: &str = "https://amehau.com/?page_id=225";
 const NO7_TERMS: &str = "https://voiceseven.com/#j0200";
 const GOKI_TERMS: &str = "https://ついなちゃん.com/voicevox_terms/";
-const VIRVOX_TERMS: &str = "https://www.virvoxproject.com/voicevoxの利用規約";
+// The VirVox Project's site is down for maintenance (checked on 2026-12-23, first seen on
+// 2026-12-03): the link is its page's copy of 2026-10-08 on the Internet Archive. When the site is
+// back, compare the page with the copy and link https://www.virvoxproject.com/voicevoxの利用規約 again.
+const VIRVOX_TERMS: &str = "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約";
 const MOCHIKO_TERMS: &str = "https://vtubermochio.wixsite.com/mochizora/利用規約";
 const SAYO_TERMS: &str = "https://316soramegu.wixsite.com/sayo-official/guideline";
 const VOIDOLL_TERMS: &str = "https://blog.nicovideo.jp/niconews/224589.html";
