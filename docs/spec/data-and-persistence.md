@@ -565,10 +565,13 @@ On Windows, the folder that holds `config.json` is the install folder, so the it
 - `user_models.json`, `transcription_catalog.json`, `translation_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, and the temporary files from writes of each of them that stopped midway
 - `downloaded_models/`, `vc_runtimes/`, `logs/`, `weights/`, and `saved_phrases/`, the copies of the saved phrases' audio the app made (#1746; the files the user chose stay where they are)
 - `plugins/`: the list of the plugins, the record of what the user allowed them (`consent.json`), and the app's copies with the folders they run in. The folders the user registered them from stay. If a plugin left a link or a junction in its folder, the uninstaller deletes the link and not what it leads to
+- `mic-caption-worker.json`, the record of whether the user allows the microphone captions in a separate process, and `mic-caption-worker.json.*` (`unreadable-*`)
+- `graph-view-state.json`, how the user last saw the node graph, and `graph-view-state.json.*` (the temporary file from a save that stopped midway)
+- `updates/`: the updates the app fetched. If `updates/` or a folder in it is a link or a junction, the uninstaller deletes the link and not what it leads to
 - The logs that the Python backend up to 0.5 wrote next to the app (`process.log`, `error.log`, `crash_trace.log`, `freeze_trace.log`, `startup_timing.log`)
 - WebView2 data left by versions through 0.8.x (the folders of the app ID in `%APPDATA%` and `%LOCALAPPDATA%`)
 
-`translation-models/` and `exports/` hold files the user placed or exported, so they are not deleted. If either holds files, the install folder also stays. `mic-caption-worker.json`, `graph-view-state.json` and `updates/` are not deleted either, and the install folder stays with them. `installer_language.txt` is deleted whether or not the option was chosen. So is the SteamVR manifest `astarot.vrmanifest`, which is part of the app: before it goes, the uninstaller asks the binary to take the install out of SteamVR's list of applications ([SteamVR's list of applications](external-interfaces.md#steamvrs-list-of-applications)). SteamVR keeps its own record of the registration and of the auto-launch flag, outside the install folder; the app keeps no copy. When adding a file or folder to the table, update `Section Uninstall` too, or write here that it stays (`tests/devtools/test_nsis_staged_update.py` compares both with the table).
+`translation-models/` and `exports/` hold files the user placed or exported, so they are not deleted. If either holds files, the install folder also stays. `installer_language.txt` is deleted whether or not the option was chosen. So is the SteamVR manifest `astarot.vrmanifest`, which is part of the app: before it goes, the uninstaller asks the binary to take the install out of SteamVR's list of applications ([SteamVR's list of applications](external-interfaces.md#steamvrs-list-of-applications)). SteamVR keeps its own record of the registration and of the auto-launch flag, outside the install folder; the app keeps no copy. When adding a file or folder to the table, update `Section Uninstall` too (`tests/devtools/test_nsis_staged_update.py` compares it with the table).
 
 ### Transcription diagnostic log
 
@@ -1197,10 +1200,13 @@ Windowsでは`config.json`を置くフォルダーがインストール先なの
 - `user_models.json`、`transcription_catalog.json`、`translation_catalog.json`、`voice_mute_state.json`、`telemetry_state.json`と、それぞれを書く途中で止まったときの一時ファイル
 - `downloaded_models/`、`vc_runtimes/`、`logs/`、`weights/`と、アプリが作った定型文の音声の写しの`saved_phrases/`（#1746。利用者が選んだファイルは元の場所に残る）
 - `plugins/`: プラグインの登録の一覧、利用者が許可した内容の記録（`consent.json`）、アプリが作ったコピーと、それを実行するフォルダー。利用者が登録に使った元のフォルダーは残る。プラグインが自分のフォルダーにリンクやジャンクションを残していれば、リンクだけを消し、リンク先は消さない
+- `mic-caption-worker.json`（マイクの字幕を別プロセスで処理することを利用者が許可したかどうかの記録）と`mic-caption-worker.json.*`（`unreadable-*`）
+- `graph-view-state.json`（ノードグラフを最後に見たときの表示）と`graph-view-state.json.*`（保存の途中で止まったときの一時ファイル）
+- `updates/`: アプリが取得した更新。`updates/`かその中のフォルダーがリンクやジャンクションなら、リンクだけを消し、リンク先は消さない
 - 0.5までのPythonバックエンドがアプリの隣に書いたログ（`process.log`、`error.log`、`crash_trace.log`、`freeze_trace.log`、`startup_timing.log`）
 - 0.8.xまでの版が残したWebView2のデータ（`%APPDATA%`と`%LOCALAPPDATA%`のアプリIDのフォルダー）
 
-`translation-models/`と`exports/`は利用者が置いたか書き出したファイルなので消さない。この2つにファイルがあれば、インストール先のフォルダーも残る。`mic-caption-worker.json`、`graph-view-state.json`、`updates/`も消さず、これらがあればインストール先のフォルダーも残る。`installer_language.txt`は、選んだかどうかにかかわらず消す。アプリの一部であるSteamVRのマニフェスト`astarot.vrmanifest`も同じく消す。消す前に、アンインストーラーは実行ファイルにSteamVRのアプリの一覧から外させる（[SteamVRのアプリの一覧](external-interfaces.md#steamvrのアプリの一覧)）。登録と自動起動の印は、SteamVRがインストール先の外に自分で持ち、アプリは写しを持たない。表にファイルやフォルダーを足すときは、`Section Uninstall`も直すか、残すことをここに書く（`tests/devtools/test_nsis_staged_update.py`が両方を表と照らし合わせる）。
+`translation-models/`と`exports/`は利用者が置いたか書き出したファイルなので消さない。この2つにファイルがあれば、インストール先のフォルダーも残る。`installer_language.txt`は、選んだかどうかにかかわらず消す。アプリの一部であるSteamVRのマニフェスト`astarot.vrmanifest`も同じく消す。消す前に、アンインストーラーは実行ファイルにSteamVRのアプリの一覧から外させる（[SteamVRのアプリの一覧](external-interfaces.md#steamvrのアプリの一覧)）。登録と自動起動の印は、SteamVRがインストール先の外に自分で持ち、アプリは写しを持たない。表にファイルやフォルダーを足すときは、`Section Uninstall`も直す（`tests/devtools/test_nsis_staged_update.py`が表と照らし合わせる）。
 
 ### 文字起こしの診断ログ
 

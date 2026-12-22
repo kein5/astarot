@@ -1275,6 +1275,11 @@ APP_DATA = {
     "plugins/config.json.0123456789ab.tmp": "{}",
     f"{PLUGIN_COPY}/plugin.exe": "the app's copy",
     f"{PLUGIN_COPY}/work/notes/output.txt": "written by the plugin",
+    "mic-caption-worker.json": "false",
+    "mic-caption-worker.json.unreadable-20260101-000000-0123456789ab": "{",
+    "graph-view-state.json": '{"schema": 1}',
+    "graph-view-state.json.tmp-1234": "{}",
+    "updates/run-1234-0/ASTAROT_setup.exe": "a fetched update",
 }
 # The user's own files in the folder, which stay: model folders put there for versions before
 # #597, and exported vocabulary files.
@@ -1282,15 +1287,11 @@ USER_FILES = {
     "translation-models/my-model/model.bin": "the user's model",
     "exports/vocabulary-20260101-000000.txt": "VRChat",
 }
-# What the app wrote in the folder and the uninstaller leaves: the workflows the user made, and the
-# files docs/spec/data-and-persistence.md says it does not remove.
-LEFT_FILES = {
+# The workflows the user made, which the uninstaller leaves.
+WORKFLOW_FILES = {
     "1.astarot-graph.json": '{"id": 1}',
     "workflow-order.json": '{"schema": 1, "ids": [1]}',
     "workflow-reserved.json": '{"schema": 1, "ids": [1]}',
-    "graph-view-state.json": '{"schema": 1}',
-    "mic-caption-worker.json": "false",
-    "updates/run-1234-0/ASTAROT_setup.exe": "a fetched update",
 }
 
 
@@ -1318,7 +1319,7 @@ def tree_difference(actual, expected):
 
 
 def add_app_data(directory, store_id):
-    for name, value in {**APP_DATA, **USER_FILES, **LEFT_FILES, "secrets.json": secrets_file(store_id)}.items():
+    for name, value in {**APP_DATA, **USER_FILES, **WORKFLOW_FILES, "secrets.json": secrets_file(store_id)}.items():
         path = directory / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(value, encoding="utf-8")
@@ -1362,7 +1363,7 @@ def gui_uninstall(directory, delete_app_data):
 
 def delete_app_data_scenario(installer, work):
     """The uninstaller's "Delete the application data" removes the app data in its folder, and this
-    folder's API keys under both names; the user's own folders, LEFT_FILES, what a link in a
+    folder's API keys under both names; the user's own folders and workflows, what a link in a
     plugin's folder leads to and another folder's keys stay. Without it, all of that stays."""
     mine, other = secrets.token_hex(8), secrets.token_hex(8)
     keys = [f"{prefix}/{mine}/{entry}" for prefix in CREDENTIAL_PREFIXES
@@ -1400,7 +1401,7 @@ def delete_app_data_scenario(installer, work):
         assert (linked / "document.txt").is_file(), "The uninstall went through a link in a plugin's folder"
         kept = after_uninstall(directory)
         user = {}
-        for name, value in {**USER_FILES, **LEFT_FILES}.items():
+        for name, value in {**USER_FILES, **WORKFLOW_FILES}.items():
             user[name] = sha256(value.encode()).hexdigest()
             for parent in Path(name).parents:
                 if str(parent) != ".":

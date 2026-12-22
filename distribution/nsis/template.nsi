@@ -2397,6 +2397,13 @@ Section Uninstall
     Delete "$INSTDIR\.transcription_catalog.json.*"
     Delete "$INSTDIR\telemetry_state.json"
     Delete "$INSTDIR\telemetry_state.json.*"
+    ; What the user allowed for the microphone captions in a separate process, with the copy of an
+    ; unreadable one set aside, and how the user last saw the node graph, with a temporary file.
+    ; The workflows themselves (*.astarot-graph.json, workflow-*.json) stay.
+    Delete "$INSTDIR\mic-caption-worker.json"
+    Delete "$INSTDIR\mic-caption-worker.json.*"
+    Delete "$INSTDIR\graph-view-state.json"
+    Delete "$INSTDIR\graph-view-state.json.*"
     RmDir /r "$INSTDIR\downloaded_models"
     RmDir /r "$INSTDIR\vc_runtimes"
     RmDir /r "$INSTDIR\logs"
@@ -2409,6 +2416,9 @@ Section Uninstall
     ; folders the user registered them from stay where they are. What a program wrote in its
     ; folder may include a link, so this does not go through links.
     Push "$INSTDIR\plugins"
+    Call un.RemoveButNotLinkTargets
+    ; The updates the app fetched, a folder for each run. The folder may be a link to another drive.
+    Push "$INSTDIR\updates"
     Call un.RemoveButNotLinkTargets
     ; Logs the Python backend up to 0.5 wrote next to the app.
     Delete "$INSTDIR\process.log"
