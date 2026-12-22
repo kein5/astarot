@@ -228,11 +228,13 @@ mod walkthrough {
         Capture, CaptureError, CapturePlatform, Code as CaptureCode, OnAudio, OnError,
         Source as CaptureSource, Target as CaptureTarget,
     };
+    use astarot_i18n::keys::config_page::device::mic_host_device;
     use astarot_i18n::keys::cpui::first_run as own_text;
     use astarot_i18n::keys::cpui::safeguard;
     use astarot_i18n::keys::first_run_setup as text;
     use astarot_overlay::{OverlayBackend, OverlayCapabilities, OverlayError, OverlayKind, OverlayWindowSpec};
     use astarot_platform::{AppCommand, Platform};
+    use astarot_ui::RealtimeController;
     use astarot_ui::first_run::Step;
     use astarot_ui::settings::SettingsApp;
     use astarot_ui::settings_frame::PageId;
@@ -715,6 +717,75 @@ mod walkthrough {
         assert!(stage.says(&own_text::BRIDGE_MIC_MISSING.to_string()));
         stage.click(Role::Button, "Open the Device page");
         assert_eq!(stage.app.settings_frame_mut().page(), PageId::Device);
+
+        realtime.shutdown();
+    }
+
+    /// The settings window of someone past the first run, over a core that is ready.
+    fn returning_user(dir: &std::path::Path, audio: support::TestAudio, saved: serde_json::Value) -> (Arc<RealtimeController>, AppStage) {
+        let mut settings = json!({
+            "UI_LANGUAGE": "en",
+            "TELEMETRY_NOTICE": 1,
+            "OSC_QUERY": false,
+            "CHECK_SOFTWARE_UPDATES": false,
+            "SEND_MESSAGE_TO_VRC": false,
+        });
+        settings.as_object_mut().unwrap().extend(saved.as_object().unwrap().clone());
+        std::fs::write(dir.join("config.json"), settings.to_string()).unwrap();
+        let mut services = test_services();
+        services.audio = Arc::new(audio);
+        let overlay: Box<dyn OverlayBackend> = Box::new(RecordingOverlay { state: Arc::default() });
+        let realtime = start_realtime_controller(env_for(dir, CorePlatform::Windows), true, Some(services), Ok(overlay));
+        let font_config = FontConfig::default();
+        let app = SettingsApp::new(realtime.config(), Platform::noop("0.10.0-beta.1", true), font_config.clone())
+            .with_realtime(Arc::clone(&realtime))
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        let mut stage = AppStage::new(app, 900.0, 1400.0, &font_config);
+        stage.until("core is ready", |s| s.app.realtime().is_some_and(|r| r.link().is_ready()));
+        (realtime, stage)
+    }
+
+    #[test]
+    fn a_chosen_mic_that_is_unplugged_is_not_shown_as_ready() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let dir = tempfile::tempdir().expect("config dir");
+        let (realtime, mut stage) = returning_user(dir.path(), support::TwoOfEach, json!({
+            "AUTO_MIC_SELECT": false,
+            "SELECTED_MIC_HOST": support::AUDIO_SYSTEM,
+            "SELECTED_MIC_DEVICE": "Mic C",
+        }));
+        assert_eq!(realtime.config().read(keys::SELECTED_MIC_DEVICE), "Mic C", "the core keeps the choice");
+        assert_eq!(stage.app.setup_progress().step(SetupStepId::Device).status, StepStatus::NeedsSetup);
+
+        stage.click(Role::Button, &text::TITLE.to_string());
+        stage.click(Role::Button, &text::uses::NEXT.to_string());
+        assert!(stage.says(&text::found::MIC_MISSING.to_string()));
+        assert!(!stage.says("Mic C"));
+
+        stage.click(Role::Button, "Open the Speech recognition (ASR) page");
+        stage.frames(3);
+        assert!(stage.says(&mic_host_device::DISCONNECTED.to_string()));
+        assert!(!stage.says(&own_text::BRIDGE_MIC_MISSING.to_string()), "a microphone is selected");
+        stage.click(Role::Button, "Open the Device page");
+        assert_eq!(stage.app.settings_frame_mut().page(), PageId::Device);
+
+        realtime.shutdown();
+    }
+
+    #[test]
+    fn a_missing_virtual_cable_is_not_told_as_a_missing_mic() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let dir = tempfile::tempdir().expect("config dir");
+        let (realtime, mut stage) = returning_user(dir.path(), support::TestAudio::TwoOfEachWithoutCable, json!({}));
+        stage.until("the missing cable is found out", |s| {
+            s.app.setup_progress().step(SetupStepId::Device).status == StepStatus::NeedsSetup
+        });
+
+        stage.app.settings_frame_mut().open_page(PageId::Transcription);
+        stage.frames(3);
+        assert_eq!(stage.app.settings_frame_mut().page(), PageId::Transcription);
+        assert!(!stage.says(&own_text::BRIDGE_MIC_MISSING.to_string()));
 
         realtime.shutdown();
     }
