@@ -6152,7 +6152,6 @@ mod tests {
             websocket_token: None,
         };
         let mut options = astarot_core::backend::Options::new(env);
-        options.watchdog = None;
         options.logs = false;
         let link = CoreLink::start(options, crate::core_link::Hooks::default());
         let config = Arc::clone(link.backend().core().config());
@@ -6230,7 +6229,6 @@ mod tests {
         std::fs::write(&asr_file, b"GGUFtest").unwrap();
 
         let mut options = astarot_core::backend::Options::new(env);
-        options.watchdog = None;
         options.logs = false;
         let link = CoreLink::start(options, crate::core_link::Hooks::default());
         let deadline = Instant::now() + Duration::from_secs(10);

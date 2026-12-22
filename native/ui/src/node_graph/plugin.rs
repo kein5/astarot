@@ -372,7 +372,6 @@ mod tests {
             devices: None,
             websocket_token: None,
         });
-        options.watchdog = None;
         options.logs = false;
         let link = CoreLink::start(options, Hooks::default());
         (dir, link)

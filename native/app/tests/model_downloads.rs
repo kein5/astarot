@@ -143,7 +143,6 @@ impl Run {
             devices: None,
             websocket_token: None,
         });
-        options.watchdog = None;
         options.services = services;
         let link = CoreLink::start(options, hooks);
         let run = Self { link, dir };

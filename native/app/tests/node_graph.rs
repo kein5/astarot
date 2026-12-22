@@ -108,7 +108,6 @@ impl TestRealtime {
         };
         let mut options = CoreOptions::new(env);
         options.logs = false;
-        options.watchdog = None;
         options.services.secret_store = Arc::new(|_| MemoryStore::new());
         options.services.ops.telemetry_forced_off = Arc::new(|| true);
         options.services.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
