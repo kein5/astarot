@@ -487,7 +487,12 @@ fn both_controls_stay_inside_narrow_and_scaled_panels_in_both_languages() {
                 assert!(rect.w > 0.0 && rect.h > 0.0, "{at}");
                 assert!(rect.x >= 0.0 && rect.x + rect.w <= width + 0.5, "{at}");
             }
-            assert!(stop.x + stop.w <= mute.x + 0.5, "the two do not overlap; {at}");
+            // Side by side where both have room for their words, and otherwise one under the other.
+            if width >= 240.0 * scaling as f32 / 100.0 {
+                assert!(stop.x + stop.w <= mute.x + 0.5 && stop.y == mute.y, "the two do not overlap; {at}");
+            } else {
+                assert!(stop.y + stop.h <= mute.y + 0.5 && stop.w == mute.w, "the two do not overlap; {at}");
+            }
         }
     }
 }
@@ -590,14 +595,15 @@ fn at_200_percent_a_switch_takes_a_press_where_its_track_would_reach() {
     let mut stage = Stage::sized(VoiceState::default(), 340.0, 420.0, 200);
     stage.app.switches = six();
     stage.frames(3);
-    let listening = name(Feature::Listening);
-    let own = stage.rect(Role::Switch, &listening);
+    // The first switch is in sight without a scroll.
+    let first = name(Feature::Translation);
+    let own = stage.rect(Role::Switch, &first);
     let at = (own.x + own.w - 36.0 * 2.0 + 2.0, own.y + own.h / 2.0);
     assert!(at.0 < own.x, "outside what CPUI's switch takes: {own:?}");
     stage.press_at(at.0, at.1);
-    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::Listening)]);
+    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::Translation)]);
     // The keyboard is on it, as after a press on the switch.
-    assert_eq!(stage.focused(), Some((Role::Switch, listening)));
+    assert_eq!(stage.focused(), Some((Role::Switch, first)));
 }
 
 #[test]
@@ -1070,6 +1076,35 @@ fn the_language_settings_open_from_a_button_that_names_the_pair_in_use() {
 }
 
 #[test]
+fn a_press_anywhere_on_a_row_opens_and_closes_what_is_under_it_and_its_controls_share_one_edge() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 900.0, 100);
+    stage.app.switches = six();
+    stage.app.languages = Some(language_view());
+    stage.app.quick = Some(QuickView { mute_sync: true, mute_sync_pending: false, caption_overlay: Some(false), foreground: false });
+    stage.frames(3);
+    let opener = "Quick settings · 1 on";
+    let arrow = stage.rect(Role::Button, opener);
+    // On the row's name, far from the arrow that has the keyboard's place.
+    let on_name = (40.0, arrow.y + arrow.h / 2.0);
+    assert!(arrow.x > 200.0, "the arrow stands at the row's end: {arrow:?}");
+    stage.press_at(on_name.0, on_name.1);
+    assert_eq!(stage.node(Role::Button, opener).toggled(), Some(Toggled::True));
+    assert_eq!(stage.focused(), Some((Role::Button, opener.to_owned())));
+    // The quick settings' switches stand in one column with the features'.
+    let feature = stage.rect(Role::Switch, &name(Feature::Translation));
+    let quick = stage.rect(Role::Switch, "VRC mic mute sync");
+    assert_eq!((feature.x, feature.w), (quick.x, quick.w));
+    // Under the pointer the arrow's own button takes the press, once.
+    stage.click(Role::Button, opener);
+    assert_eq!(stage.node(Role::Button, opener).toggled(), Some(Toggled::False));
+    stage.press_at(on_name.0, on_name.1);
+    stage.press_at(on_name.0, on_name.1);
+    assert_eq!(stage.node(Role::Button, opener).toggled(), Some(Toggled::False));
+    assert_eq!(stage.take_asked(), []);
+}
+
+#[test]
 fn the_translators_are_listed_under_a_button_and_the_ones_that_cannot_be_chosen_are_greyed() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
@@ -1148,6 +1183,24 @@ fn the_saved_phrases_are_buttons_named_by_what_a_press_sends() {
         assert!(stage.node(Role::Button, &first).is_disabled());
     }
 }
+#[test]
+fn a_phrase_too_long_for_its_row_is_whole_in_its_tooltip() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
+    let long = "This phrase is far too long to stand on one line of a panel that is 340 pixels wide";
+    let phrase = |slot, label: &str| PhraseButton { waiting_for_logs: false, slot, label: label.into(), audio: false };
+    stage.app.phrases = vec![phrase("saved_phrase_1", long), phrase("saved_phrase_2", "Thanks")];
+    stage.frames(3);
+    for (number, text, tip) in [(1, long, Some(long)), (2, "Thanks", None)] {
+        let said = astarot_i18n::tr!(companion::SAVED_PHRASE_SEND, number = number, text = text).to_string();
+        stage.tab_to(Role::Button, &said);
+        stage.frames(60);
+        assert_eq!(stage.tooltip().as_deref(), tip);
+        let row = stage.rect(Role::Button, &said);
+        assert!(row.x >= 0.0 && row.x + row.w <= 340.0, "{row:?}");
+    }
+}
+
 #[test]
 fn eight_phrases_scroll_with_the_switches_and_the_foot_stays_in_reach() {
     let _language = astarot_i18n::testing::use_language("en");

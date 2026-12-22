@@ -18,9 +18,11 @@ use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
 mod plans;
+mod rows;
+use rows::{RowWords, button_row, card, card_body, field_group, fold_row, menu_field, switch_row};
 use astarot_platform::{PickKind, TalkAction};
 use crate::core_link::talk_ai::{Mode, Snapshot};
-use cpui::{FontWeight, Key, Rect, Style, Ui};
+use cpui::{FontWeight, Key, Rect, Response, Style, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastPlacement, ToastTone, danger_theme, group, idle_danger_theme, place_toasts, progress, scaled_switch, status_readout, toast};
 
 use crate::feature_switches::{Feature, SwitchView};
@@ -40,8 +42,17 @@ const PANEL_NAME: &str = "ASTAROT";
 /// The lowest panel, in logical px at 100% UI scaling, whose switches scroll on their own.
 const PINNED_MIN_HEIGHT: f32 = 380.0;
 
-/// The narrowest panel, in logical px at 100% UI scaling, with the send button beside the field.
-const NARROW_MESSAGE_WIDTH: f32 = 300.0;
+/// The room CPUI keeps for the scroll bar beside what scrolls. The panel's own margin holds it,
+/// so that the cards end where the buttons over and under them do.
+const SCROLLBAR_GUTTER: f32 = 14.0;
+
+/// The narrowest panel, in logical px at 100% UI scaling, with its full margins and with the send
+/// button beside the field.
+const NARROW_WIDTH: f32 = 300.0;
+
+/// The narrowest panel, in logical px at 100% UI scaling, with Stop speech and Mute side by side.
+/// Narrower, their words would run into each other.
+const PAIRED_MIN_WIDTH: f32 = 240.0;
 
 /// What was pressed on the panel, for its host to carry out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,13 +230,18 @@ impl ControlPanel {
         let (_, height) = ui.window_size();
         let scale = theme.ui_scaling_percent as f32 / 100.0;
         let whole = height < PINNED_MIN_HEIGHT * scale;
+        // The scroll bar's room is a part of the margin on its side.
+        let margin = if narrower_than(NARROW_WIDTH, ui.window_size().0, theme) { theme.spacing.small } else { theme.spacing.medium };
+        let gutter = SCROLLBAR_GUTTER.min(margin);
+        let end = if whole { margin - gutter } else { margin };
         let outer = if whole { ui.scroll().scrollbar(cpui::Scrollbar::Auto).scrollbar_gutter() } else { ui.column() };
         let mut top_bars_height = 0.0f32;
         let mut inner = None;
-        let (_, area) = outer.fill().p(theme.spacing.medium).gap(theme.spacing.medium).bg(theme.palette.canvas).children_with_response(|ui| {
+        let gap = theme.spacing.small + theme.spacing.xsmall;
+        let (_, area) = outer.fill().p(margin).pr(end).gap(gap).bg(theme.palette.canvas).children_with_response(|ui| {
             self.header(ui, cx);
             self.startup(ui, cx);
-            let (_, voice_resp) = ui.column().w_fill().gap(theme.spacing.xsmall).children_with_response(|ui| {
+            let (_, voice_resp) = ui.column().w_fill().gap(theme.spacing.small).children_with_response(|ui| {
                 self.voice_actions(ui, cx, &mut actions);
                 if let Some(view) = cx.flow.and_then(|v| v.projects.as_ref()) {
                     if let Some(run) = view.saving {
@@ -267,8 +283,8 @@ impl ControlPanel {
                 self.switches(ui, cx, &mut actions);
                 self.phrases(ui, cx, &mut actions);
             } else {
-                let (_, switches) = ui.scroll().scrollbar(cpui::Scrollbar::Auto).scrollbar_gutter().fill().children_with_response(|ui| {
-                    ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
+                let (_, switches) = ui.scroll().scrollbar(cpui::Scrollbar::Auto).scrollbar_gutter().fill().mr(-gutter).children_with_response(|ui| {
+                    ui.column().w_fill().gap(gap).children(|ui| {
                         self.switches(ui, cx, &mut actions);
                         self.phrases(ui, cx, &mut actions);
                     });
@@ -276,7 +292,7 @@ impl ControlPanel {
                 inner = Some(switches);
             }
             self.message_box(ui, cx, draft, &mut actions);
-            self.footer(ui, cx, &mut actions);
+            self.footer(ui, margin, &mut actions);
         });
         self.picker.pump(ui, &mut self.folder, &mut self.import_path, &mut self.share_path);
         place_toasts(ui, theme, ToastPlacement::Conversation, 0.0, top_bars_height);
@@ -293,10 +309,10 @@ impl ControlPanel {
 
     fn header(&self, ui: &mut Ui<'_>, cx: &PanelContext<'_>) {
         let theme = cx.theme;
-        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+        // The state goes under the name where the two do not fit side by side.
+        ui.flow().w_fill().gap(theme.spacing.small).items_center().justify_between().children(|ui| {
             // i18n-exempt: the app's name
             ui.heading(PANEL_NAME).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
-            ui.spacer();
             // The panel's state: starting, how many of the switches are on, or all off.
             let on = cx.switches.iter().filter(|switch| switch.on).count();
             let state = if cx.ended {
@@ -352,7 +368,8 @@ impl ControlPanel {
         let voice = cx.voice;
         let group_name = voice_ui::STOP_ACTIONS.to_string();
         // Half the panel's width each, as in the shipping app's panel.
-        let style = Style::grid_cols(2).gap(theme.spacing.small);
+        let columns = if narrower_than(PAIRED_MIN_WIDTH, ui.window_size().0, theme) { 1 } else { 2 };
+        let style = Style::grid_cols(columns).gap(theme.spacing.small);
         group(ui, style, &group_name, |ui| {
             // Stop speech keeps its place while there is nothing to stop: it stays in the Tab
             // order, a press then does nothing, and its tooltip says when it can be pressed.
@@ -458,18 +475,25 @@ impl ControlPanel {
         });
     }
 
-    /// The feature switches, one row each: the name and what it is doing on the left, the
-    /// switch on the right.
+    /// The feature switches, one row each on a card: the name and what it is doing on the left,
+    /// the switch on the right. Then a card of what opens: the languages, the quick settings, and
+    /// the inputs and outputs.
     fn switches(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
         let theme = cx.theme;
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+        ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
             if let Some(view) = cx.talk.as_ref().filter(|v| crate::settings::talk_ai::visible(v)) {
-                ui.key(("talk", view.generation), |ui| self.talk_controls(ui, cx, view, actions));
+                ui.key(("talk", view.generation), |ui| {
+                    card(ui, theme, |ui| card_body(ui, theme, theme.spacing.small, |ui| self.talk_controls(ui, cx, view, actions)));
+                });
             }
-            for switch in cx.switches {
-                // Each row by its feature: a reason that opens or closes under one switch leaves
-                // the identity of the others, and the keyboard on the switch it was on.
-                ui.key(("switch", switch.feature.id()), |ui| self.switch_row(ui, cx, switch, actions));
+            if !cx.switches.is_empty() {
+                card(ui, theme, |ui| {
+                    for switch in cx.switches {
+                        // Each row by its feature: a reason that opens or closes under one switch
+                        // leaves the identity of the others, and the keyboard on the switch it was on.
+                        ui.key(("switch", switch.feature.id()), |ui| self.switch_row(ui, cx, switch, actions));
+                    }
+                });
             }
             if let Some(refusal) = cx.switch_refusal {
                 status_readout(ui, theme, ReadoutTone::Failed, refusal);
@@ -482,9 +506,13 @@ impl ControlPanel {
                     }
                 }
             }
-            self.language_settings(ui, cx, actions);
-            self.quick_settings(ui, cx, actions);
-            self.io_flow(ui, cx, actions);
+            if cx.languages.is_some() || cx.quick.is_some() || cx.flow.is_some() {
+                card(ui, theme, |ui| {
+                    self.language_settings(ui, cx, actions);
+                    self.quick_settings(ui, cx, actions);
+                    self.io_flow(ui, cx, actions);
+                });
+            }
         });
     }
 
@@ -617,18 +645,18 @@ impl ControlPanel {
     fn io_flow(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
         let Some(view) = cx.flow else { return };
         let theme = cx.theme;
-        let opener = ui
-            .toggle(&mut self.flow_open, tr!(flow_text::OPEN))
-            .small()
-            .outline()
-            .self_stretch()
-            .tooltip(tr!(flow_text::OPEN_HINT))
-            .response();
-        self.stops.add(&opener);
+        let name = flow_text::OPEN.to_string();
+        let words = RowWords { name: &name, note: None, level: None };
+        fold_row(ui, theme, &mut self.stops, words, &name, Some(&flow_text::OPEN_HINT.to_string()), &mut self.flow_open);
         if !self.flow_open {
             self.reveal_preview = false;
             return;
         }
+        card_body(ui, theme, theme.spacing.small, |ui| self.flow_body(ui, cx, view, actions));
+    }
+
+    fn flow_body(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, view: &FlowView, actions: &mut Vec<PanelAction>) {
+        let theme = cx.theme;
         let small = theme.typography.description;
         let quiet = theme.palette.secondary_text;
         if let Some(projects) = &view.projects {
@@ -675,8 +703,12 @@ impl ControlPanel {
                 }
             }
             if !projects.setup.is_empty() || cx.switches.iter().any(|s| s.block.is_some()) {
-                let details = ui.toggle(&mut self.setup_open, flow_text::SETUP_DETAILS).small().outline().self_stretch().response();
-                self.stops.add(&details);
+                let name = flow_text::SETUP_DETAILS.to_string();
+                // In line with the fields around it: a row has margins of its own.
+                let margin = rows::row_margin(ui, theme);
+                ui.column().w_fill().mx(-margin).children(|ui| {
+                    fold_row(ui, theme, &mut self.stops, RowWords { name: &name, note: None, level: None }, &name, None, &mut self.setup_open);
+                });
                 if self.setup_open {
                     for line in &projects.setup { status_readout(ui, theme, ReadoutTone::Warning, line); }
                     if !projects.setup.is_empty() {
@@ -698,12 +730,15 @@ impl ControlPanel {
         if view.lanes.is_empty() {
             status_readout(ui, theme, ReadoutTone::Info, &flow_text::LOADING.to_string());
         }
-        for lane in &view.lanes {
-            flow_lane(ui, theme, lane);
-        }
-        if let Some(round_trip) = &view.round_trip {
-            ui.text(round_trip).w_fill().text_size(small).text_color(quiet);
-        }
+        // More room between the inputs than inside one, so that each reads as one block.
+        ui.column().w_fill().pt(theme.spacing.xsmall).pb(theme.spacing.small).gap(theme.spacing.medium).children(|ui| {
+            for lane in &view.lanes {
+                flow_lane(ui, theme, lane);
+            }
+            if let Some(round_trip) = &view.round_trip {
+                ui.text(round_trip).w_fill().text_size(small).text_color(quiet);
+            }
+        });
         group(ui, Style::default().w_fill().gap(theme.spacing.xsmall), &flow_text::gpu::TITLE.to_string(), |ui| {
             ui.text(tr!(flow_text::gpu::TITLE)).text_size(theme.typography.body).font_weight(FontWeight::SEMIBOLD);
             match &view.gpu {
@@ -739,18 +774,21 @@ impl ControlPanel {
         let (from, to) = view.pair();
         let pair = tr!(main_page::LANGUAGE_PAIR, from = from, to = to).to_string();
         let name = format!("{} · {pair}", main_page::LANGUAGE_SETTINGS);
-        let opener = ui.toggle(&mut self.languages_open, main_page::LANGUAGE_SETTINGS.to_string())
-            .small().outline().self_stretch().aria_label(&name).response();
-        ui.text(pair).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-        self.stops.add(&opener);
-        if !self.languages_open {
-            return;
+        let words = RowWords { name: &main_page::LANGUAGE_SETTINGS.to_string(), note: Some(&pair), level: None };
+        fold_row(ui, theme, &mut self.stops, words, &name, None, &mut self.languages_open);
+        if self.languages_open {
+            card_body(ui, theme, theme.spacing.small + theme.spacing.xsmall, |ui| self.language_fields(ui, cx, view, actions));
         }
+    }
+
+    fn language_fields(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, view: &LanguageView, actions: &mut Vec<PanelAction>) {
+        let theme = cx.theme;
         // One change at a time: while one waits for its answer, the controls take no other.
         let locked = !cx.ready || view.busy;
         let small = theme.typography.description;
         let quiet = theme.palette.secondary_text;
         ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
+            ui.text(flow_text::LANGUAGE_PRESET).w_fill().text_size(small).text_color(quiet);
             for preset in 0..3 {
                 let mut pressed = view.preset == preset;
                 let said = tr!(preset_text::PRESET_NUMBER, n = preset + 1).to_string();
@@ -765,73 +803,82 @@ impl ControlPanel {
                 }
             }
         });
-        ui.text(tr!(main_page::YOUR_LANGUAGE)).text_size(small).text_color(quiet);
-        let mut yours = view.yours.clone();
-        let field = ui.select(&mut yours, &view.languages).w_fill().disabled(locked).aria_label(tr!(main_page::YOUR_LANGUAGE)).response();
-        if !locked {
-            self.stops.add(&field);
-        }
-        if yours != view.yours {
-            actions.push(PanelAction::SetYourLanguage(yours));
-        }
-        let swap = ui.button(tr!(main_page::SWAP_BUTTON_LABEL)).small().outline().disabled(locked).response();
-        if !locked {
-            self.stops.add(&swap);
-        }
-        if swap.clicked() {
-            actions.push(PanelAction::SwapLanguages);
-        }
-        ui.text(tr!(main_page::TARGET_LANGUAGE)).text_size(small).text_color(quiet);
-        for (index, (key, _)) in view.targets.iter().enumerate().filter(|(_, (_, used))| *used) {
-            let mut chosen = key.clone();
-            let said = [main_page::TARGET_LANGUAGE.to_string(), (index + 1).to_string()].join(" ");
-            let field = ui.key(("target-language", index), |ui| ui.select(&mut chosen, &view.languages).w_fill().disabled(locked).aria_label(&said).response());
+        field_group(ui, theme, |ui| {
+            ui.text(tr!(main_page::YOUR_LANGUAGE)).text_size(small).text_color(quiet);
+            let mut yours = view.yours.clone();
+            let field = ui.select(&mut yours, &view.languages).w_fill().disabled(locked).aria_label(tr!(main_page::YOUR_LANGUAGE)).response();
             if !locked {
                 self.stops.add(&field);
             }
-            if chosen != *key {
-                actions.push(PanelAction::SetTargetLanguage(index, chosen));
-            }
-        }
-        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-            let counts = [
-                (main_page::ADD_TARGET_LANGUAGE, view.can_add_target(), PanelAction::AddTarget),
-                (main_page::REMOVE_TARGET_LANGUAGE, view.can_remove_target(), PanelAction::RemoveTarget),
-            ];
-            for (words, possible, action) in counts {
-                let off = locked || !possible;
-                let button = ui.button(words.to_string()).small().outline().disabled(off).response();
-                if !off {
-                    self.stops.add(&button);
-                }
-                if button.clicked() {
-                    actions.push(action);
-                }
+            if yours != view.yours {
+                actions.push(PanelAction::SetYourLanguage(yours));
             }
         });
-        ui.text(tr!(main_page::TRANSLATOR)).text_size(small).text_color(quiet);
-        // A button that lists every translator under it: the one in use is checked, and the ones
-        // that cannot be chosen now are greyed and take no press, as in the shipping app. A
-        // select cannot grey one of its options, so this is a menu.
-        let in_use = view.engine_name();
-        let said = [main_page::TRANSLATOR.to_string(), in_use.clone()].join(": ");
-        let field = ui.button(&in_use).small().outline().self_stretch().disabled(locked).aria_label(&said).response();
-        if !locked {
-            self.stops.add(&field);
-        }
-        ui.dropdown_menu(&field).children(|ui| {
-            for choice in &view.engines {
-                let chosen = choice.id == view.engine;
-                let item = ui.menu_item(&choice.name).checked(chosen).disabled(!choice.available).response();
-                if item.clicked() && choice.available && !chosen {
-                    actions.push(PanelAction::SetTranslator(choice.id.clone()));
+        field_group(ui, theme, |ui| {
+            // The swap stands between the two sides that it swaps.
+            ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                ui.text(tr!(main_page::TARGET_LANGUAGE)).w_fill().text_size(small).text_color(quiet);
+                let swap = ui.button(tr!(main_page::SWAP_BUTTON_LABEL)).small().outline().disabled(locked).response();
+                if !locked {
+                    self.stops.add(&swap);
+                }
+                if swap.clicked() {
+                    actions.push(PanelAction::SwapLanguages);
+                }
+            });
+            for (index, (key, _)) in view.targets.iter().enumerate().filter(|(_, (_, used))| *used) {
+                let mut chosen = key.clone();
+                let said = [main_page::TARGET_LANGUAGE.to_string(), (index + 1).to_string()].join(" ");
+                let field = ui.key(("target-language", index), |ui| ui.select(&mut chosen, &view.languages).w_fill().disabled(locked).aria_label(&said).response());
+                if !locked {
+                    self.stops.add(&field);
+                }
+                if chosen != *key {
+                    actions.push(PanelAction::SetTargetLanguage(index, chosen));
                 }
             }
+            ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                let counts = [
+                    (main_page::ADD_TARGET_LANGUAGE, view.can_add_target(), PanelAction::AddTarget),
+                    (main_page::REMOVE_TARGET_LANGUAGE, view.can_remove_target(), PanelAction::RemoveTarget),
+                ];
+                for (words, possible, action) in counts {
+                    let off = locked || !possible;
+                    let button = ui.button(words.to_string()).small().outline().disabled(off).response();
+                    if !off {
+                        self.stops.add(&button);
+                    }
+                    if button.clicked() {
+                        actions.push(action);
+                    }
+                }
+            });
         });
-        if view.some_engines_unavailable() {
-            // Why the greyed ones cannot be chosen, and where that is set up.
-            ui.text(tr!(main_page::translator_selector::UNAVAILABLE_HINT)).text_size(small).text_color(quiet);
-        }
+        field_group(ui, theme, |ui| {
+            ui.text(tr!(main_page::TRANSLATOR)).text_size(small).text_color(quiet);
+            // A button that lists every translator under it: the one in use is checked, and the
+            // ones that cannot be chosen now are greyed and take no press, as in the shipping app.
+            // A select cannot grey one of its options, so this is a menu.
+            let in_use = view.engine_name();
+            let said = [main_page::TRANSLATOR.to_string(), in_use.clone()].join(": ");
+            let field = menu_field(ui, theme, &in_use, &said, !locked);
+            if !locked {
+                self.stops.add(&field);
+            }
+            ui.dropdown_menu(&field).children(|ui| {
+                for choice in &view.engines {
+                    let chosen = choice.id == view.engine;
+                    let item = ui.menu_item(&choice.name).checked(chosen).disabled(!choice.available).response();
+                    if item.clicked() && choice.available && !chosen {
+                        actions.push(PanelAction::SetTranslator(choice.id.clone()));
+                    }
+                }
+            });
+            if view.some_engines_unavailable() {
+                // Why the greyed ones cannot be chosen, and where that is set up.
+                ui.text(tr!(main_page::translator_selector::UNAVAILABLE_HINT)).text_size(small).text_color(quiet);
+            }
+        });
         if let Some(refusal) = cx.language_refusal {
             status_readout(ui, theme, ReadoutTone::Failed, refusal);
         }
@@ -845,25 +892,22 @@ impl ControlPanel {
             0 => main_page::QUICK_SETTINGS_ALL_OFF.to_string(),
             on => tr!(main_page::QUICK_SETTINGS_ON, count = on).to_string(),
         };
-        let name = [main_page::QUICK_SETTINGS.to_string(), count].join(" · ");
-        // The panel's own button, so that it is one of Tab's stops like every other control.
-        let opener = ui.toggle(&mut self.quick_open, &name).small().outline().self_stretch().response();
-        self.stops.add(&opener);
+        let name = [main_page::QUICK_SETTINGS.to_string(), count.clone()].join(" · ");
+        let words = RowWords { name: &main_page::QUICK_SETTINGS.to_string(), note: Some(&count), level: None };
+        fold_row(ui, theme, &mut self.stops, words, &name, None, &mut self.quick_open);
         if !self.quick_open {
             return;
         }
         let mut row = |ui: &mut Ui<'_>, stops: &mut TabStops, name: String, on: bool, disabled: bool, action: PanelAction| {
-            ui.row().w_fill().min_h(theme.spacing.section).gap(theme.spacing.small).items_center().children(|ui| {
-                ui.text(&name).w_fill().text_size(theme.typography.body);
-                let mut shown = on;
-                let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&name), at_row_end: true, ..SwitchOptions::default() });
-                if !disabled {
-                    stops.add(&response);
-                }
-                if response.changed() {
-                    actions.push(action);
-                }
-            });
+            let mut shown = on;
+            let words = RowWords { name: &name, note: None, level: None };
+            let response = switch_row(ui, theme, words, &mut shown, &name, disabled);
+            if !disabled {
+                stops.add(&response);
+            }
+            if response.changed() {
+                actions.push(action);
+            }
         };
         let mute_sync = mute_sync_text::LABEL.to_string();
         row(ui, &mut self.stops, mute_sync, quick.mute_sync, !cx.ready || quick.mute_sync_pending, PanelAction::ToggleMuteSync);
@@ -897,39 +941,31 @@ impl ControlPanel {
         } else {
             switch.status.map(|key| key.to_string())
         };
-        ui.row().w_fill().min_h(theme.spacing.section).gap(theme.spacing.small).items_center().children(|ui| {
-            ui.column().w_fill().children(|ui| {
-                ui.text(&name).w_fill().text_size(theme.typography.body);
-                if let Some(status) = &status {
-                    ui.text(status).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                }
-                if let Some(level) = switch.level {
-                    level_meter(ui, theme, level);
+        // The switch shows the core's state. A blocked one stays pressable: its press says why it
+        // cannot turn on.
+        let mut shown = switch.on;
+        let disabled = !cx.ready || waiting_for_logs || !switch.pressable();
+        let words = RowWords { name: &name, note: status.as_deref(), level: switch.level };
+        let response = switch_row(ui, theme, words, &mut shown, &said, disabled);
+        // A switch that takes no press takes no keyboard either: Tab's next stop is the control
+        // after it.
+        if !disabled {
+            self.stops.add(&response);
+        }
+        if response.changed() {
+            actions.push(PanelAction::Toggle(switch.feature));
+        }
+        if let Some(block) = switch.block.as_ref().filter(|_| cx.explained == Some(switch.feature)) {
+            card_body(ui, theme, theme.spacing.small, |ui| {
+                status_readout(ui, theme, ReadoutTone::Warning, &block.words());
+                let page = block.page(switch.feature);
+                let open = tr!(main_page::feature_settings::OPEN_PAGE, page = page.label().to_string()).to_string();
+                let open = ui.button(open).small().outline().response();
+                self.stops.add(&open);
+                if open.clicked() {
+                    actions.push(PanelAction::OpenSettingsPage(page));
                 }
             });
-            // The switch shows the core's state. A blocked one stays pressable: its press says
-            // why it cannot turn on.
-            let mut shown = switch.on;
-            let disabled = !cx.ready || waiting_for_logs || !switch.pressable();
-            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&said), at_row_end: true, ..SwitchOptions::default() });
-            // A switch that takes no press takes no keyboard either: Tab's next stop is the
-            // control after it.
-            if !disabled {
-                self.stops.add(&response);
-            }
-            if response.changed() {
-                actions.push(PanelAction::Toggle(switch.feature));
-            }
-        });
-        if let Some(block) = switch.block.as_ref().filter(|_| cx.explained == Some(switch.feature)) {
-            status_readout(ui, theme, ReadoutTone::Warning, &block.words());
-            let page = block.page(switch.feature);
-            let open = tr!(main_page::feature_settings::OPEN_PAGE, page = page.label().to_string()).to_string();
-            let open = ui.button(open).small().outline().response();
-            self.stops.add(&open);
-            if open.clicked() {
-                actions.push(PanelAction::OpenSettingsPage(page));
-            }
         }
     }
 
@@ -957,7 +993,7 @@ impl ControlPanel {
             // The field keeps its identity, and with it the keyboard, when a notice comes or
             // goes above it. A narrow panel puts the button under the field.
             let (width, _) = ui.window_size();
-            let narrow = width < NARROW_MESSAGE_WIDTH * theme.ui_scaling_percent as f32 / 100.0;
+            let narrow = narrower_than(NARROW_WIDTH, width, theme);
             ui.key("message-box", |ui| {
             let line = if narrow { ui.column() } else { ui.row().items_center() };
             line.w_fill().gap(theme.spacing.small).children(|ui| {
@@ -987,9 +1023,9 @@ impl ControlPanel {
                 let can_send = cx.ready && !message.waiting_for_logs && !message.sending && !draft.trim().is_empty();
                 if message.rules.show_button {
                     let button = ui.with_theme(crate::message_box::send_theme(ui.theme()), |ui| ui
-                        .button(tr!(studio::SEND_MESSAGE))
-                        .small()
+                        .button(tr!(astarot_i18n::keys::quick_chat::SEND))
                         .primary()
+                        .aria_label(tr!(studio::SEND_MESSAGE))
                         .when(narrow, |button| button.w_fill())
                         .disabled(!can_send)
                         .response());
@@ -1016,8 +1052,8 @@ impl ControlPanel {
         ui.key("panel-phrases", |ui| {
             let heading = companion::SAVED_PHRASES.to_string();
             group(ui, Style::default().w_fill().gap(theme.spacing.xsmall), &heading, |ui| {
-                ui.text(&heading).text_size(theme.typography.body).font_weight(FontWeight::SEMIBOLD);
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                ui.text(&heading).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                card(ui, theme, |ui| {
                     for phrase in cx.phrases {
                         let number = crate::saved_phrases_page::slot_number(phrase.slot).unwrap_or(0);
                         let name = if phrase.audio {
@@ -1030,14 +1066,7 @@ impl ControlPanel {
                         // keyboard to another phrase.
                         ui.key(phrase.slot, |ui| {
                             let enabled = cx.ready && !phrase.waiting_for_logs;
-                            let button = ui
-                                .button(format!("{number}  {}", phrase.label))
-                                .small()
-                                .outline()
-                                .w_fill()
-                                .disabled(!enabled)
-                                .aria_label(&name)
-                                .response();
+                            let button = button_row(ui, theme, &number.to_string(), &phrase.label, &name, enabled);
                             if enabled {
                                 self.stops.add(&button);
                             }
@@ -1051,16 +1080,18 @@ impl ControlPanel {
         });
     }
 
-    fn footer(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
-        let theme = cx.theme;
+    fn footer(&mut self, ui: &mut Ui<'_>, margin: f32, actions: &mut Vec<PanelAction>) {
         let buttons = [
             (companion::OPEN_SETTINGS, PanelAction::OpenSettings),
             (companion::CLOSE, PanelAction::Close),
             (companion::QUIT, PanelAction::Quit),
         ];
-        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+        // Words with no frame: they start and end in line with what stands over them, so their
+        // own margins reach past it.
+        let past = (ui.theme().spacing * 1.25).min(margin);
+        ui.flow().w_fill().mx(-past).justify_between().children(|ui| {
             for (name, action) in buttons {
-                let button = ui.button(name.to_string()).small().outline().response();
+                let button = ui.button(name.to_string()).small().ghost().response();
                 self.stops.add(&button);
                 if button.clicked() {
                     actions.push(action);
@@ -1113,6 +1144,11 @@ fn flow_lane(ui: &mut Ui<'_>, theme: &SegalTheme, lane: &LaneView) {
             ui.text(origin).w_fill().text_size(small).text_color(quiet);
         }
     });
+}
+
+/// Whether the panel, `width` logical px wide, is narrower than `limit` at its UI scaling.
+fn narrower_than(limit: f32, width: f32, theme: &SegalTheme) -> bool {
+    width < limit * theme.ui_scaling_percent as f32 / 100.0
 }
 
 fn level_meter(ui: &mut Ui<'_>, theme: &SegalTheme, level: f32) {

@@ -3571,6 +3571,7 @@ io_flow:
     file_live: "Saving"
     file_error: "Could not start saving. Check the folder and the selected workflow."
     file_gap_and_location: "Check save warnings and the file location on the desktop."
+    language_preset: "Language preset"
     edit_in_graph: "To make or change a workflow, open the route graph."
     open_in_graph: "Open in graph"
     pick_folder: "Choose recording folder…"

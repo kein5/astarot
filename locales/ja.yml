@@ -3560,6 +3560,7 @@ io_flow:
     file_live: "保存中"
     file_error: "保存を開始できません。フォルダーと適用中のワークフローを確認してください。"
     file_gap_and_location: "デスクトップで保存の警告と保存先を確認してください。"
+    language_preset: "言語プリセット"
     edit_in_graph: "ワークフローの作成と編集は経路グラフで行います。"
     open_in_graph: "グラフで開く"
     pick_folder: "保存先フォルダーを選ぶ…"
