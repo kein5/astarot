@@ -18,7 +18,7 @@ use astarot_platform::{Platform, UpdateChannel, UpdateCheckResult, UpdateMode, U
 use astarot_ui::SettingsApp;
 use astarot_ui::settings_frame::usage::{self, Purpose};
 use astarot_ui::settings_frame::{
-    FrameContext, MENU, PAGES, PageGroup, PageId, PageUi, SettingsFrame, is_narrow, sections,
+    FrameContext, MENU, MenuNews, PAGES, PageGroup, PageId, PageUi, SettingsFrame, is_narrow, sections,
 };
 use cpui::accesskit::{AriaCurrent, Node, NodeId, Role};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
@@ -310,7 +310,7 @@ impl Stage {
 
     /// The frame in a window high enough for the whole menu, so a press reaches any of its rows.
     fn tall() -> Self {
-        Self::with(SegalTheme::dark_studio().with_reduced_motion(true), 870.0, 1200.0, false)
+        Self::with(SegalTheme::dark_studio().with_reduced_motion(true), 870.0, 1500.0, false)
     }
 
     /// Opens a page without the menu.
@@ -1028,8 +1028,9 @@ fn a_menu_left_open_goes_away_with_the_width_and_with_a_result() {
     let option = stage.rect(Role::ListBoxOption, "UI size");
     let menu = stage.frame().layout().menu;
     // The list lies over the open menu: a press there opens the result, not the page under it.
-    assert!(option.y >= menu.y && option.y < menu.y + menu.h, "{option:?} {menu:?}");
-    stage.press_at(option.x + option.w / 2.0, option.y + option.h / 2.0);
+    let low = option.y + option.h - 4.0;
+    assert!(low > menu.y && low < menu.y + menu.h, "{option:?} {menu:?}");
+    stage.press_at(option.x + option.w / 2.0, low);
     assert_eq!(stage.frame().revealed_setting().map(|entry| entry.id), Some("display.scaling"));
     assert_eq!((stage.frame().page(), stage.frame().layout().menu.w), (PageId::Appearance, 0.0));
 
@@ -1041,6 +1042,59 @@ fn a_menu_left_open_goes_away_with_the_width_and_with_a_result() {
     stage.target = Offscreen::new(640.0, 654.0, 1.0).expect("offscreen");
     stage.frames(3);
     assert_eq!(stage.frame().layout().menu.w, 0.0, "the page is what the user was looking at");
+}
+
+#[test]
+fn a_row_of_the_menu_says_what_its_page_is_set_to_now() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::tall();
+    let said = |stage: &Stage, page: PageId| stage.node(Role::Link, &label(page)).description().unwrap_or_default().to_owned();
+    assert_eq!(said(&stage, PageId::Appearance), "Dark Plum, English, 100%");
+    assert_eq!(stage.rect(Role::Link, &label(PageId::Appearance)).h, 52.0);
+    stage.app.config.write(keys::UI_SCALING, 125).expect("scaling");
+    stage.frames(2);
+    assert_eq!(said(&stage, PageId::Appearance), "Dark Plum, English, 125%");
+
+    // What the host knows takes the place of the setting, and moves no row.
+    let before = stage.rect(Role::Link, &label(PageId::Resources));
+    assert_eq!(said(&stage, PageId::Updater), "Stable, checked at start");
+    stage.app.frame.set_news(MenuNews { update: Some("9.9.9".into()), ..MenuNews::default() });
+    stage.frames(2);
+    assert_eq!(said(&stage, PageId::Updater), "9.9.9 is out");
+    assert_eq!(stage.rect(Role::Link, &label(PageId::Resources)), before);
+}
+
+#[test]
+fn a_row_whose_words_do_not_fit_has_them_all_in_its_tooltip() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::tall();
+    let tip = |stage: &Stage| stage.nodes().iter().any(|(_, n)| n.role() == Role::Tooltip);
+    let rest = |stage: &mut Stage, page: PageId| {
+        let row = stage.rect(Role::Link, &label(page));
+        stage.move_to(row.x + 60.0, row.y + row.h / 2.0);
+        stage.wait(1500);
+    };
+    rest(&mut stage, PageId::Resources);
+    assert!(!tip(&stage), "everything is on the row: {:?}", stage.labels(Role::Tooltip));
+    let title = "A window with a name that is far longer than the menu is wide";
+    stage.app.config.write(keys::OCR_WINDOW_TITLE, title.to_string()).expect("title");
+    stage.frames(2);
+    rest(&mut stage, PageId::Ocr);
+    assert!(tip(&stage) && stage.says(title));
+}
+
+#[test]
+fn the_field_of_a_narrow_frame_shows_the_page_open() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::with(SegalTheme::dark_studio().with_reduced_motion(true), 640.0, 654.0, false);
+    let shown = |stage: &Stage| stage.node(Role::Button, "Settings pages").value().unwrap_or_default().to_owned();
+    for page in [PageId::Hotkeys, PageId::Tts] {
+        stage.open(page);
+        assert_eq!(shown(&stage), label(page));
+    }
+    // The field and the search share the row in halves.
+    let (field, search) = (stage.rect(Role::Button, "Settings pages"), stage.frame().layout().search);
+    assert!((field.w - search.w).abs() < 1.0 && (field.y - search.y).abs() < 1.0, "{field:?} {search:?}");
 }
 
 #[test]
@@ -1089,9 +1143,10 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         let _ = ctx.frame(&mut target, app);
         let _ = ctx.frame(&mut target, app);
         let tree = ctx.accessibility();
-        let hint = "このページの変更はすぐに反映されます";
+        // The menu is behind its field here, so the page says when its changes apply.
+        let hint = "変更はすぐに反映されます";
         let immediate = !matches!(page, PageId::Translation | PageId::Transcription | PageId::TalkAi | PageId::AboutVrct);
-        assert_eq!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Heading && n.description() == Some(hint)), immediate);
+        assert_eq!(tree.nodes.iter().any(|(_, n)| n.value() == Some(hint)), immediate, "{}", page.id());
         // The hotkey page still lists the command even with an idle queue.
         assert!(!tree.nodes.iter().any(|(_, n)| {
             n.role() == Role::Button && n.label() == Some("読み上げを停止")

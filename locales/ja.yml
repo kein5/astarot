@@ -2190,7 +2190,7 @@ voice_ui:
     rvc_latency_hint: "変換した声が届くまでの遅れの目安は、GPUで約0.2秒、CPUで約1.3秒です。NVIDIA以外の単体のGPUがあるWindowsのPCでも、「ONNX Runtime · DirectML」を取得するとDirectMLでGPUを使えます。GPUを使えないPCではCPUで変換します。ただし、CPUでの変換が間に合わないPCでは開始しません。CPUでの変換はCPUを多く使うので、ほかのアプリが重くなることがあります。"
     rvc_running_gpu: "GPUで変換しています。声の遅れは約{{seconds}}秒です。"
     rvc_running_cpu: "CPUで変換しています。声の遅れは約{{seconds}}秒です。NVIDIAのGPUを使える実行環境にすると、遅れが小さくなります。"
-    applies_now: "このページの変更はすぐに反映されます"
+    applies_now: "変更はすぐに反映されます"
     # The same place while a change waits for ASTAROT to start again (#1533).
     applies_after_restart: "再起動を待つ変更があります。ほかの変更はすぐに反映されます"
     leave_title: "未保存の音声設定"
@@ -4768,6 +4768,24 @@ cpui:
         frame:
             # 設定がまだこの画面にないページに出す。
             page_pending: "このページの設定は、まだ用意できていません。"
+            # 設定のメニューで、ページの名前の下に出す今の値。
+            summary:
+                percent: "{{count}}%"
+                on: "{{name}} オン"
+                off: "{{name}} オフ"
+                hotkeys_none: "すべて未割り当て"
+                hotkeys: "{{count}}件を割り当て"
+                channel_stable: "安定版"
+                channel_beta: "ベータ版"
+                checked_at_start: "起動時に確認"
+                not_checked: "自動では確認しない"
+                update_found: "{{version}}が出ています"
+                log: "会話ログ"
+                usage_data_unanswered: "送信は未回答"
+                features_none: "すべてオフ"
+                features: "{{count}}件がオン"
+                phrases: "{{all}}枠のうち{{count}}枠を登録"
+                window: "「{{title}}」を読み取り"
     # この画面の初回の準備（native/ui/src/first_run.rs）。ここでは何も取得しない。同意は各機能のページで求める。
     first_run:
         prepare_heading: "準備するもの"

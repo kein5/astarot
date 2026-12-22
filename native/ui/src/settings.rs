@@ -77,7 +77,7 @@ use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
 use crate::runtime_setup::RuntimeSetup;
 use crate::realtime::{DesktopCaptionLook, RealtimeController, RealtimePhase, RealtimeSnapshot};
-use crate::settings_frame::{FrameContext, FrameParts, PageId, PageUi, SettingsFrame, sections};
+use crate::settings_frame::{self, FrameContext, FrameParts, MenuNews, PageId, PageUi, SettingsFrame, sections};
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::first_run::{self, FirstRun};
@@ -1715,6 +1715,10 @@ impl App for SettingsApp {
         let setup = (!dismissed).then(|| self.setup_progress());
         self.node_graph.guidance(setup, self.io_flow.stop_report);
         self.node_graph.sidebar_online(graph_online);
+        frame.set_news(MenuNews {
+            update: self.updater.offered().map(|offered| offered.version.clone()),
+            usage_data_unanswered: self.telemetry.state().is_some_and(|state| state.pending),
+        });
         self.tell_voice(&voice_state);
         let workspace_cx = NodeGraphContext {
             theme: &theme,
@@ -1742,11 +1746,10 @@ impl App for SettingsApp {
         let mut actions = |ui: &mut Ui<'_>| {
             render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, &mut stop_speech_clicked, &mut toggle_mute_clicked);
         };
-        let mut lead = |ui: &mut Ui<'_>| {
-            render_settings_lead(ui, &theme, &page_heading, current_page, waits_for_restart);
-        };
+        let narrow = settings_frame::is_narrow(&theme, settings_width);
+        let mut lead = |ui: &mut Ui<'_>| render_settings_lead(ui, &theme, &page_heading, waits_for_restart);
         let mut notices = |ui: &mut Ui<'_>| {
-            render_settings_notices(ui, &theme, current_page, waits_for_restart);
+            render_settings_notices(ui, &theme, current_page, waits_for_restart, narrow);
         };
         let mut content = |ui: &mut Ui<'_>| {
         // The three screens stand at the same depth, so that the sidebar keeps its list's place
@@ -4452,28 +4455,31 @@ fn render_voice_actions(
     });
 }
 
-/// Whether every change on a page takes effect at once, so that the heading says so.
+/// Whether every change on a page takes effect at once, so that a page without the menu beside it
+/// says so.
 fn applies_at_once(page: PageId, waits_for_restart: bool) -> bool {
     !waits_for_restart && !matches!(page, PageId::AboutVrct | PageId::Translation | PageId::Transcription | PageId::TalkAi)
 }
 
-/// The settings' heading, above their search.
-fn render_settings_lead(
-    ui: &mut Ui<'_>,
-    theme: &SegalTheme,
-    page_heading: &str,
-    current_page: PageId,
-    waits_for_restart: bool,
-) {
-    let height = ui.theme().control_height_sm;
-    ui.row().w_fill().min_h(height).items_center().children(|ui| {
-        let heading = ui.heading(page_heading);
-        let heading = if applies_at_once(current_page, waits_for_restart) {
-            heading.tooltip(tr!(voice_ui::APPLIES_NOW)).aria_description(tr!(voice_ui::APPLIES_NOW))
-        } else { heading };
-        heading.w_fill().text_size(theme.typography.title)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.palette.text);
+/// The settings' heading, above their search, and under it that a change needs no saving. The page
+/// itself says when a change waits for a restart: the line then keeps its place without words.
+fn render_settings_lead(ui: &mut Ui<'_>, theme: &SegalTheme, page_heading: &str, waits_for_restart: bool) {
+    ui.column().w_fill().children(|ui| {
+        // As high as the row with the page's name beside it, so that the two stand on one line.
+        let height = ui.theme().control_height_sm;
+        ui.row().w_fill().min_h(height).items_center().children(|ui| {
+            ui.heading(page_heading)
+                .w_fill()
+                .text_size(theme.typography.title)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.palette.text);
+        });
+        let words = if waits_for_restart { String::new() } else { tr!(voice_ui::APPLIES_NOW).to_string() };
+        ui.column().w_fill().min_h((theme.typography.description * 1.35).round()).children(|ui| {
+            if !words.is_empty() {
+                ui.text(&words).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
+            }
+        });
     });
 }
 
@@ -4484,7 +4490,13 @@ fn render_settings_notices(
     theme: &SegalTheme,
     current_page: PageId,
     waits_for_restart: bool,
+    narrow: bool,
 ) {
+    if narrow && applies_at_once(current_page, waits_for_restart) {
+        let words = tr!(voice_ui::APPLIES_NOW).to_string();
+        ui.text(&words).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
+        return;
+    }
     // Keep the credential exception visible even when a restart is pending.
     let keys = matches!(current_page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
     if waits_for_restart || keys {

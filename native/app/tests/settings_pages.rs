@@ -606,7 +606,8 @@ fn the_desktop_captions_are_turned_on_through_the_switch_and_their_look_is_saved
     assert_eq!(stage.node(Role::Switch, "Show captions on the desktop").toggled(), Some(Toggled::True));
 
     // A step by the keyboard is saved at once, with the rest of the look as it was.
-    stage.click(Role::Button, "More settings");
+    stage.tab_to(Role::Button, "More settings");
+    stage.key(Key::Space);
     stage.tab_to(Role::Slider, "Caption text size");
     stage.key(Key::Right);
     stage.frames_until("the core saves the size", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["font_size"] == serde_json::json!(30));

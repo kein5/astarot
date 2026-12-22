@@ -10,7 +10,8 @@
 //! # State
 //!
 //! The frame keeps what belongs to it: the page open, the words in the search, which folds are
-//! open, and whether "More pages" shows the pages the uses leave out. The uses themselves are
+//! open, and whether "More pages" shows the pages the uses leave out. Each page's row of the menu
+//! says what the page is set to now ([`summary`]). The uses themselves are
 //! settings (`USAGE_PRESETS`, `USAGE_ENVIRONMENT`), read each frame and written when the user
 //! picks one. Picking a use changes what is shown and nothing else.
 //!
@@ -71,8 +72,10 @@
 //! around the setting opened, brings the setting's section into view, marks it for a moment and
 //! moves the keyboard there.
 
+mod menu_row;
 pub mod pages;
 pub mod search;
+pub mod summary;
 pub mod usage;
 
 use std::collections::HashSet;
@@ -84,11 +87,8 @@ use astarot_i18n::keys::config_page::{self as menu_text, common as common_text, 
 use astarot_i18n::keys::cpui::settings::frame as frame_text;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
-use cpui::{FontWeight, IconName, Key, Place, Rect, Response, Sizing, Style, Ui, Widget};
-use segal_cpui::{
-    ReadoutTone, SIDEBAR_WIDTH_BASE, SegalTheme, SidebarEntry, fold, separator, setting_content_max_width, sidebar_action,
-    sidebar_entry, sidebar_width, status_readout,
-};
+use cpui::{Color, Font, FontWeight, IconName, Key, Place, Rect, Response, Sizing, Style, Theme, Ui, Widget};
+use segal_cpui::{ReadoutTone, SegalTheme, fold, middle_ellipsis, separator, setting_content_max_width, status_readout};
 
 /// The corners of the pane beside the sidebar, the graph's and the frame's.
 pub(crate) const PANE_RADIUS: f32 = 10.0;
@@ -96,21 +96,35 @@ pub(crate) const PANE_RADIUS: f32 = 10.0;
 use crate::core_link::{CoreLink, Watch};
 use crate::scroll_anchor::{AnchorKind, ScrollAnchor};
 use crate::tab_stops::TabStops;
+use menu_row::{MenuRow, ROW_PADDING, menu_row, words_scale};
 
 pub use pages::{FIRST_NODE_GROUP, MENU, PAGES, PageGroup, PageId, PageSpec, split_feature_label};
 pub use search::{SETTINGS, SettingEntry, sections};
+pub use summary::MenuNews;
+use summary::{Summary, summary};
 pub use usage::{Environment, Purpose, Usage};
 
+/// The menu's column, in logical px at 100% UI scaling: in a frame of [`WIDE_BASE`] or wider, and
+/// in a narrower one.
+const MENU_WIDTH_BASE: f32 = 256.0;
+const MENU_WIDTH_TIGHT_BASE: f32 = 220.0;
+const WIDE_BASE: f32 = 860.0;
 /// The narrowest a page gets beside the menu, in logical px at 100% UI scaling. In a narrower
-/// frame a button opens the menu over the page instead.
+/// frame a field that shows the page open takes the menu's place.
 const PAGE_MIN_WIDTH_BASE: f32 = 480.0;
-/// The narrowest a frame shows the words of that button, in logical px at 100% UI scaling.
-const MENU_BUTTON_WORDS_BASE: f32 = 400.0;
 /// The narrowest column that holds a page's name and the controls beside it on one line, at the
 /// UI scaling 100%.
 const HEAD_ROW_BASE: f32 = 240.0;
-/// The same in a wide frame, where the way out stands beside them too.
-const HEAD_ROW_WIDE_BASE: f32 = 400.0;
+/// The room at each side of a page beside the menu: in a frame of [`WIDE_BASE`] or wider, and in a
+/// narrower one. It does not grow with the UI scaling, which needs the room for words.
+const PAGE_SIDE: f32 = 32.0;
+const PAGE_SIDE_TIGHT: f32 = 24.0;
+/// The room above the menu's column and the page, and at the sides of the menu's rows. What
+/// stands over the rows begins where their icons do.
+const TOP: f32 = 16.0;
+const MENU_SIDE: f32 = 8.0;
+/// The room between two rows of the menu.
+const ROW_GAP: f32 = 2.0;
 /// The narrowest an open menu stands in two columns, in logical px at 100% UI scaling.
 const MENU_COLUMNS_BASE: f32 = 480.0;
 
@@ -160,7 +174,7 @@ pub struct FrameLayout {
 
 /// What the host adds to the frame. Each closure is called once a frame, and may draw nothing.
 pub struct FrameParts<'a> {
-    /// Above the search: the heading of the settings.
+    /// Above the search where the menu stands beside the page: the heading of the settings.
     pub lead: &'a mut dyn FnMut(&mut Ui<'_>),
     /// At the end of the row with the page's name.
     pub actions: &'a mut dyn FnMut(&mut Ui<'_>),
@@ -215,6 +229,8 @@ pub struct SettingsFrame {
     /// The other folds that are open, by their page and their key.
     folds_open: HashSet<(PageId, &'static str)>,
     reveal: Option<Reveal>,
+    /// What the settings do not say of the pages, for their rows of the menu.
+    news: MenuNews,
     /// Sections the host does not draw now, kept in sync with [`FrameContext::absent_sections`].
     absent_sections: Vec<&'static str>,
     /// The page drawn in the previous frame, so switching pages starts with every core slice.
@@ -260,6 +276,11 @@ impl SettingsFrame {
     /// to call when it brings the settings up.
     pub fn focus_open_page(&mut self) {
         self.focus_open_row = true;
+    }
+
+    /// Tells the menu what the settings do not say of the pages.
+    pub fn set_news(&mut self, news: MenuNews) {
+        self.news = news;
     }
 
     /// Records which sections of [`sections`] the host does not draw now, so
@@ -407,7 +428,6 @@ impl SettingsFrame {
         if narrow && !self.menu_open && std::mem::take(&mut self.focus_open_row) {
             self.focus_menu_button = true;
         }
-        let inset = crate::node_graph::pane_inset(theme);
         let gap = theme.spacing.small;
         let mut layout = FrameLayout { narrow, ..FrameLayout::default() };
         let mut results = None;
@@ -418,23 +438,25 @@ impl SettingsFrame {
         let pane = if cx.in_scroll { pane } else { pane.h_fill() };
         let (_, pane) = pane.bg(theme.palette.canvas).rounded(PANE_RADIUS).children_with_response(|ui| {
             if narrow {
-                ui.column().w_fill().px(inset).pt(inset).gap(gap).children(|ui| {
-                    lead(ui);
-                    ui.row().w_fill().gap(gap).items_center().children(|ui| {
-                        self.menu_button(ui, cx);
-                        (layout.search, results) = self.search_field(ui, cx, &usage);
-                    });
+                let side = page_side(theme, cx.width);
+                ui.row().w_fill().px(side).pt(TOP).pb(theme.spacing.medium).gap(theme.spacing.medium).items_center().children(|ui| {
+                    let half = ((cx.width - 2.0 * side - theme.spacing.medium) * 0.5).max(0.0);
+                    self.page_field(ui, cx, half);
+                    ui.column().w(half).children(|ui| (layout.search, results) = self.search_field(ui, cx, &usage));
                 });
+                ui.column().w_fill().h(1.0).bg(theme.palette.border).children(|_| {});
                 (layout.page, layout.menu) = self.page_area(ui, cx, &usage, actions, notices, content);
                 return;
             }
             let row = if cx.in_scroll { ui.row().w_fill().items_start() } else { ui.row().fill() };
             row.children(|ui| {
-                let side = ui.column().w(menu_width(theme)).p(inset).gap(gap);
+                let side = ui.column().w(menu_width(theme, cx.width)).pt(TOP).gap(gap);
                 let side = if cx.in_scroll { side } else { side.h_fill() };
                 side.children(|ui| {
-                    lead(ui);
-                    (layout.search, results) = self.search_field(ui, cx, &usage);
+                    ui.column().w_fill().px(MENU_SIDE + ROW_PADDING).pb(gap).gap(theme.spacing.medium).children(|ui| {
+                        lead(ui);
+                        (layout.search, results) = self.search_field(ui, cx, &usage);
+                    });
                     layout.menu = self.menu(ui, cx, &usage);
                 });
                 ui.column().w(1.0).h_fill().bg(theme.palette.border).children(|_| {});
@@ -640,15 +662,39 @@ impl SettingsFrame {
         }
     }
 
-    /// The button that opens the menu in a narrow frame, beside the search. The menu stands over
-    /// the page until a page is picked, Escape is pressed in it or the button is pressed again.
-    fn menu_button(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>) {
+    /// The field of a narrow frame, `width` wide beside the search: it shows the page open and
+    /// opens the menu. The menu stands over the page until a page is picked, Escape is pressed in
+    /// it or the field is pressed again.
+    fn page_field(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, width: f32) {
+        let theme = cx.theme;
+        let p = theme.palette;
         let name = tr!(menu_text::SIDE_MENU_LABEL).to_string();
-        let words = cx.width >= MENU_BUTTON_WORDS_BASE * scale(cx.theme);
+        let full = self.page.label().to_string();
+        let (label, _) = split_feature_label(&full);
         let mut open = self.menu_open;
-        let button = ui.toggle(&mut open, if words { name.as_str() } else { "" }).icon(IconName::List).outline().aria_label(&name);
-        let button = if words { button } else { button.icon_only().tooltip(&name) };
-        let button = button.response();
+        let base = ui.theme();
+        let height = base.control_height;
+        let clear = |color: Color| color.alpha(0.0);
+        let unpainted = Theme { muted: clear(base.muted), secondary: clear(base.secondary), border: p.field_border, ..base };
+        let field = ui.stack().w(width).h(height).rounded(base.radius).bg(p.surface).hover(|style| style.bg(p.secondary_hover));
+        let button = field.children(|ui| {
+            ui.canvas(Sizing::FILL, height).paint(|painter| {
+                let (width, height) = painter.size();
+                let font = Font::ui(theme.typography.body);
+                let icon = (16.0 * scale(theme).max(1.0)).round().min(height);
+                let end = width - ROW_PADDING - icon;
+                let words = middle_ellipsis(label, (end - 2.0 * ROW_PADDING).max(0.0), |words| painter.measure(font, words));
+                painter.text(font, (ROW_PADDING, ((height - theme.typography.body * 1.35) * 0.5).round()), &words, p.text);
+                let arrow = if open { IconName::ChevronUp } else { IconName::ChevronDown };
+                painter.icon(arrow, Rect::new(end, ((height - icon) * 0.5).round(), icon, icon), p.secondary_text);
+            });
+            ui.with_theme(unpainted, |ui| {
+                // A toggle has no width of its own to set, so the column stretches it over the field.
+                ui.column().w_fill().items_stretch().children(|ui| {
+                    ui.toggle(&mut open, "").outline().aria_label(&name).aria_value(&full).tooltip(&name).response()
+                })
+            })
+        });
         if std::mem::take(&mut self.focus_menu_button) {
             ui.focus(&button);
         }
@@ -668,17 +714,17 @@ impl SettingsFrame {
     fn menu(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, usage: &Usage) -> Rect {
         let theme = cx.theme;
         let gap = theme.spacing.small;
-        let column = ui.column().w_fill().gap(gap);
+        let column = ui.column().w_fill();
         let column = if cx.in_scroll { column } else { column.h_fill() };
         let (_, response) = column.children_with_response(|ui| {
             if cx.in_scroll {
-                self.menu_items(ui, cx, usage, false);
+                ui.column().w_fill().px(MENU_SIDE).children(|ui| self.menu_items(ui, cx, usage, false));
             } else {
-                ui.scroll().fill().gap(gap).children(|ui| self.menu_items(ui, cx, usage, false));
+                ui.scroll().fill().px(MENU_SIDE).pb(gap).children(|ui| self.menu_items(ui, cx, usage, false));
             }
             // The line says that the rows above it scroll on.
             separator(ui, theme);
-            self.setup_entry(ui, theme);
+            ui.column().w_fill().px(MENU_SIDE).py(gap).children(|ui| self.setup_entry(ui, theme));
         });
         response.rect()
     }
@@ -703,6 +749,16 @@ impl SettingsFrame {
         response.rect()
     }
 
+    /// The colors of the menu's rows. Over the page the menu stands on a card, whose ground is the
+    /// one the row of the page open has beside the page.
+    fn row_theme(&self, theme: &SegalTheme) -> SegalTheme {
+        let mut rows = *theme;
+        if self.menu_open {
+            rows.palette.surface = theme.palette.secondary_hover;
+        }
+        rows
+    }
+
     /// The content of the menu. `columns`: the pages of the app and those the uses choose stand
     /// side by side. Returns whether one of its controls has the keyboard.
     fn menu_items(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, usage: &Usage, columns: bool) -> bool {
@@ -712,8 +768,8 @@ impl SettingsFrame {
         let shown = usage.menu_pages(self.page, self.more_pages);
         let tucked = usage.tucked_count(self.page);
         let open = self.page;
-        let mut muted = *theme;
-        muted.palette.text = theme.palette.secondary_text;
+        let news = self.news.clone();
+        let rows = self.row_theme(theme);
         let mut open_row: Option<Response> = None;
         let mut current = self.page;
         let mut toggle_more = false;
@@ -725,9 +781,7 @@ impl SettingsFrame {
                 for (group, pages) in menu {
                     if *group == FIRST_NODE_GROUP {
                         // It chooses among the pages under it, not the ones above.
-                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            self.usage_selector(ui, cx, usage, &mut stops);
-                        });
+                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| self.usage_selector(ui, cx, usage, &mut stops));
                     }
                     let in_group: Vec<PageId> = pages.iter().copied().filter(|page| shown.contains(page)).collect();
                     // A group left without a page is left out: no heading stands over nothing.
@@ -735,16 +789,15 @@ impl SettingsFrame {
                         continue;
                     }
                     let heading = group.label().to_string();
-                    block(ui, Style::column().w_fill().gap(theme.spacing.xsmall), Role::Group, &heading, |ui| {
+                    block(ui, Style::column().w_fill().gap(ROW_GAP), Role::Group, &heading, |ui| {
                         menu_heading(ui, theme, &heading);
                         for page in &in_group {
                             let full = page.label().to_string();
-                            // One line for every page: the short name in brackets stays in the
-                            // tooltip and the accessible name.
-                            let (label, _) = split_feature_label(&full);
-                            let entry = SidebarEntry { label, name: &full, icon: Some(page.icon()), compact: false };
-                            let colors = if *page == open { theme } else { &muted };
-                            let row = ui.key(page.id(), |ui| sidebar_entry(ui, colors, &mut current, *page, entry));
+                            // The short name in brackets stays in the tooltip and the accessible name.
+                            let (name, _) = split_feature_label(&full);
+                            let Summary { words, attention } = summary(*page, cx.config, &news);
+                            let row = MenuRow { icon: page.icon(), name, full: &full, value: Some(&words), attention, action: None };
+                            let row = ui.key(page.id(), |ui| menu_row(ui, &rows, &mut current, *page, row));
                             stops.push(row);
                             if *page == open {
                                 open_row = Some(row);
@@ -758,13 +811,10 @@ impl SettingsFrame {
                     } else {
                         tr!(menu_text::MORE_PAGES, number = tucked).to_string()
                     };
-                    // A quiet row shaped like a page's.
                     let icon = if self.more_pages { IconName::ChevronUp } else { IconName::ChevronDown };
-                    let entry = SidebarEntry { label: &words, name: &words, icon: Some(icon), compact: false };
                     let hint = tr!(menu_text::MORE_PAGES_HINT).to_string();
-                    let (response, pressed) = sidebar_action(ui, theme, entry, &hint);
-                    stops.push(response);
-                    toggle_more = pressed;
+                    let row = MenuRow { icon, name: &words, full: &words, value: None, attention: false, action: Some(&hint) };
+                    stops.push(menu_row(ui, &rows, &mut toggle_more, true, row));
                 }
             };
             if columns {
@@ -812,10 +862,9 @@ impl SettingsFrame {
     fn setup_entry(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) -> bool {
         let words = tr!(astarot_i18n::keys::first_run_setup::TITLE).to_string();
         let hint = tr!(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT).to_string();
-        let entry = SidebarEntry { label: &words, name: &words, icon: Some(IconName::Settings), compact: false };
-        let mut muted = *theme;
-        muted.palette.text = theme.palette.secondary_text;
-        let (response, pressed) = sidebar_action(ui, &muted, entry, &hint);
+        let mut pressed = false;
+        let row = MenuRow { icon: IconName::Settings, name: &words, full: &words, value: None, attention: false, action: Some(&hint) };
+        let response = menu_row(ui, &self.row_theme(theme), &mut pressed, true, row);
         if pressed {
             self.open_first_run = true;
             ui.request_repaint();
@@ -823,7 +872,7 @@ impl SettingsFrame {
         response.focused()
     }
 
-    /// The button that names the uses picked and, under it while open, the two lists: where the
+    /// The row that names the uses picked and, under it while open, the two lists: where the
     /// app is used and what for. Its controls that take the keyboard are added to `stops`.
     fn usage_selector(
         &mut self,
@@ -843,16 +892,12 @@ impl SettingsFrame {
             None => tr!(astarot_i18n::keys::common::LOADING).to_string(),
         };
         let name = tr!(astarot_i18n::keys::cpui::USAGE_BUTTON, names = &summary).to_string();
-        menu_heading(ui, theme, &tr!(usage_presets::TITLE).to_string());
+        let title = tr!(usage_presets::TITLE).to_string();
         let open = self.usage_open && usage.purposes.is_some();
-        // A row of the menu, which names the uses picked on one line and keeps to the menu's
-        // width; what the uses do is its tooltip.
-        let entry = SidebarEntry { label: &summary, name: &name, icon: Some(IconName::Filter), compact: false };
         let help = tr!(astarot_i18n::keys::cpui::USAGE_HELP).to_string();
-        // As quiet as the pages that are not shown.
-        let mut muted = *theme;
-        muted.palette.text = theme.palette.secondary_text;
-        let (response, pressed) = sidebar_action(ui, &muted, entry, &help);
+        let mut pressed = false;
+        let row = MenuRow { icon: IconName::Filter, name: &title, full: &name, value: Some(&summary), attention: false, action: Some(&help) };
+        let response = menu_row(ui, &self.row_theme(theme), &mut pressed, true, row);
         stops.push(response);
         if pressed && usage.purposes.is_some() {
             self.usage_open = !self.usage_open;
@@ -860,7 +905,7 @@ impl SettingsFrame {
             ui.request_repaint();
         }
         if open {
-            let (_, lists) = ui.column().w_fill().gap(theme.spacing.xsmall).children_with_response(|ui| {
+            let (_, lists) = ui.column().w_fill().px(ROW_PADDING).gap(theme.spacing.xsmall).children_with_response(|ui| {
                 self.usage_lists(ui, cx, usage, stops);
             });
             if std::mem::take(&mut self.show_usage_lists) {
@@ -976,17 +1021,16 @@ impl SettingsFrame {
         let to_top = std::mem::take(&mut self.to_top);
         self.anchor_reset = to_top;
         let menu_open = self.menu_open;
-        let inset = crate::node_graph::pane_inset(theme);
+        let side = page_side(theme, cx.width);
         let gap = theme.spacing.medium;
-        let width = (page_width(theme, cx.width) - 2.0 * inset).min(setting_content_max_width(theme)).max(0.0);
+        let width = (page_width(theme, cx.width) - 2.0 * side).min(setting_content_max_width(theme)).max(0.0);
         // The page's name stays in place over what scrolls, with the host's controls at its end.
         let mut head = |ui: &mut Ui<'_>| {
             let height = ui.theme().control_height_sm;
             let row = ui.row().w_fill().min_h(height).gap(theme.spacing.small).items_center();
             // Without room for both, the controls go under the name rather than out of the window.
             // The controls keep their size at a UI scaling under 100%.
-            let one_line = if is_narrow(theme, cx.width) { HEAD_ROW_BASE } else { HEAD_ROW_WIDE_BASE };
-            let row = if width < one_line * scale(theme).max(1.0) { row.flex_wrap().justify_end() } else { row };
+            let row = if width < HEAD_ROW_BASE * scale(theme).max(1.0) { row.flex_wrap().justify_end() } else { row };
             row.children(|ui| {
                 // The page's own name, the bracket included, which assistive technology reads as
                 // the heading.
@@ -1041,7 +1085,7 @@ impl SettingsFrame {
             ui.column().w(width).gap(gap).children(|ui| content(ui));
         };
         if cx.in_scroll {
-            let pane = ui.column().w(page_width(theme, cx.width)).p(inset).items_center();
+            let pane = ui.column().w(page_width(theme, cx.width)).px(side).py(TOP).items_center();
             let (_, response) = pane.children_with_response(|ui| {
                 column(ui, gap, &mut |ui| {
                     if menu_open {
@@ -1056,11 +1100,11 @@ impl SettingsFrame {
         let (area, outer) = ui.column().w(page_width(theme, cx.width)).h_fill().children_with_response(|ui| {
             // The menu over the page takes the page's name down with it.
             if !menu_open {
-                let top = ui.column().w_fill().px(inset).pt(inset).pb(theme.spacing.small).items_center();
+                let top = ui.column().w_fill().px(side).pt(TOP).pb(theme.spacing.small).items_center();
                 top.children(|ui| column(ui, theme.spacing.xsmall, &mut head));
             }
             ui.scroll().fill().children_with_response(|ui| {
-                let rest = ui.column().w_fill().px(inset).pt(theme.spacing.small).pb(2.0 * inset).items_center();
+                let rest = ui.column().w_fill().px(side).pt(theme.spacing.small).pb(2.0 * TOP).items_center();
                 rest.children(|ui| column(ui, gap, &mut |ui| {
                     if menu_open {
                         menu = self.open_menu(ui, cx, usage);
@@ -1301,20 +1345,36 @@ fn scale(theme: &SegalTheme) -> f32 {
     theme.ui_scaling_percent as f32 / 100.0
 }
 
-/// How wide the menu's column is beside the page. Its words do not get smaller than the smallest
-/// UI size draws them, and nor does it.
-fn menu_width(theme: &SegalTheme) -> f32 {
-    sidebar_width(theme).max(SIDEBAR_WIDTH_BASE) + 2.0 * crate::node_graph::pane_inset(theme)
+/// How wide the menu's column is beside the page in a frame `width` wide. Its words do not get
+/// smaller than the smallest UI size draws them, and nor does it.
+fn menu_width(theme: &SegalTheme, width: f32) -> f32 {
+    let base = if is_wide(theme, width) { MENU_WIDTH_BASE } else { MENU_WIDTH_TIGHT_BASE };
+    (base * words_scale(theme)).round()
+}
+
+fn is_wide(theme: &SegalTheme, width: f32) -> bool {
+    width >= WIDE_BASE * scale(theme)
 }
 
 /// Whether a frame `width` wide has no room for the menu beside the page.
 pub fn is_narrow(theme: &SegalTheme, width: f32) -> bool {
-    width < menu_width(theme) + PAGE_MIN_WIDTH_BASE * scale(theme)
+    width < menu_width(theme, width) + PAGE_MIN_WIDTH_BASE * scale(theme)
 }
 
 /// How wide the page is in a frame `width` wide, its padding included.
 fn page_width(theme: &SegalTheme, width: f32) -> f32 {
-    if is_narrow(theme, width) { width } else { width - menu_width(theme) - 1.0 }
+    if is_narrow(theme, width) { width } else { width - menu_width(theme, width) - 1.0 }
+}
+
+/// The room at each side of the page in a frame `width` wide.
+fn page_side(theme: &SegalTheme, width: f32) -> f32 {
+    if is_narrow(theme, width) {
+        crate::node_graph::pane_inset(theme)
+    } else if is_wide(theme, width) {
+        PAGE_SIDE
+    } else {
+        PAGE_SIDE_TIGHT
+    }
 }
 
 fn contains(rect: Rect, (x, y): (f32, f32)) -> bool {
@@ -1351,7 +1411,7 @@ pub(crate) fn block<R>(
 
 /// The quiet name over a group of the menu's rows, in line with their icons.
 fn menu_heading(ui: &mut Ui<'_>, theme: &SegalTheme, name: &str) {
-    ui.row().w_fill().min_h((24. * scale(theme)).round()).px(8.).items_center().children(|ui| {
+    ui.row().w_fill().min_h((24. * scale(theme)).round()).px(ROW_PADDING).items_center().children(|ui| {
         ui.text(name)
             .text_size((theme.typography.description - scale(theme)).max(12. * scale(theme)))
             .text_color(theme.palette.description_text)
