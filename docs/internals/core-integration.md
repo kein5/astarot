@@ -36,7 +36,7 @@ The tests run under cargo-nextest, each test in a process of its own. `python to
 
 | Test | What it checks |
 |---|---|
-| `tests/lifecycle.rs` | The order of notifications at startup and `/run/initialization_complete`; shutdown and saving the settings; the watchdog; shutdown when the input closes; migrating settings from older versions and the notices about it (the notice about the move from Whisper to speech.cpp shows until it is closed); save failures and recovery |
+| `tests/lifecycle.rs` | The order of notifications at startup and `/run/initialization_complete`; shutdown and saving the settings; shutdown when the input closes; migrating settings from older versions and the notices about it (the notice about the move from Whisper to speech.cpp shows until it is closed); save failures and recovery |
 | `tests/config_reference.rs` | Reading 50 variants of settings files written by Python under the Windows and Linux rules, and writing back the same content as Python (the reference is made by actually running Python) |
 | `tests/error_codes.rs` | Error codes and the shape of their bodies match [the error code list](../spec/reference/error-codes.md). Every upper-case code that the core's source uses in responses, notifications and code tables is in the list (except `VOICE_SETTINGS_INVALID`, which Python also returned outside the table) |
 | `tests/dispatch.rs` | 404, 500, the lock order, 423 returned after 20 and 30 seconds, immediate handling of stop requests, the limits on relaying for the VR panel |
@@ -891,7 +891,7 @@ flowchart LR
 
 | 試験 | 確かめること |
 |---|---|
-| `tests/lifecycle.rs` | 起動時の通知の順序と `/run/initialization_complete`、終了と設定の保存、watchdog、入力が閉じたときの終了、古い版の設定の移行と通知（Whisper から speech.cpp への移行の知らせを閉じるまで出すこと）、保存の失敗と回復 |
+| `tests/lifecycle.rs` | 起動時の通知の順序と `/run/initialization_complete`、終了と設定の保存、入力が閉じたときの終了、古い版の設定の移行と通知（Whisper から speech.cpp への移行の知らせを閉じるまで出すこと）、保存の失敗と回復 |
 | `tests/config_reference.rs` | Python が書いた設定ファイル 50 通りを Windows と Linux の規則で読み、Python と同じ内容を書き戻すこと（基準は Python を実際に動かして作る） |
 | `tests/error_codes.rs` | エラーコードと本体の形が [エラーコード一覧](../spec/reference/error-codes.md) と一致すること。中核のソースが応答・通知・コードの表で使う大文字のコードが、すべて一覧にあること（Python も表の外で返していた `VOICE_SETTINGS_INVALID` を除く） |
 | `tests/dispatch.rs` | 404、500、ロックの順序、20 秒と 30 秒で返す 423、停止の要求の即時処理、VR パネルの中継の制限 |

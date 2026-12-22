@@ -213,7 +213,7 @@ Old entries can remain in `config.json` until the store accepts them.
 | `PAPAGO_CLIENT_ID` | `String` | str, custom validation | `""` | OS credential store |  |
 | `TRANSCRIPTION_AUTH_KEYS` | `TranscriptionKeys` | validated by `credentials` | `{"Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null}` | OS credential store | The recognition services' keys, by service. |
 
-## Keys not saved (47)
+## Keys not saved (45)
 
 State that exists only while the app runs, lists of choices and read-only values. The core makes them again at each start, from the default values and from what it detects.
 
@@ -230,8 +230,6 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTABLE_RELEASE_CHANNEL_LIST` | `Vec<String>` |  | `["stable", "beta"]` | read-only |  |
 | `MAX_MIC_THRESHOLD` | `i64` |  | `2000` | read-only |  |
 | `MAX_SPEAKER_THRESHOLD` | `i64` |  | `2000` | read-only |  |
-| `WATCHDOG_TIMEOUT` | `i64` |  | `60` | read-only | In seconds. |
-| `WATCHDOG_INTERVAL` | `i64` |  | `20` | read-only | In seconds. |
 | `SELECTABLE_TAB_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | read-only |  |
 | `SELECTED_TAB_TARGET_LANGUAGES_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | read-only |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST` | `Vec<String>` |  | `["m2m100_418M-ct2-int8", "m2m100_1.2B-ct2-int8", "nllb-200-distilled-600M-ct2-int8", "nllb-200-distilled-1.3B-ct2-int8"]` | read-only |  |
@@ -480,7 +478,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `PAPAGO_CLIENT_ID` | `String` | str、独自の検証 | `""` | OSの資格情報ストア |  |
 | `TRANSCRIPTION_AUTH_KEYS` | `TranscriptionKeys` | 検証 `credentials` | `{"Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null}` | OSの資格情報ストア | The recognition services' keys, by service. |
 
-## 保存しないキー（47件）
+## 保存しないキー（45件）
 
 実行中だけの状態、選択肢の一覧、読み取り専用の値。起動のたびに既定値や検出結果から作り直す。
 
@@ -497,8 +495,6 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTABLE_RELEASE_CHANNEL_LIST` | `Vec<String>` |  | `["stable", "beta"]` | 読み取り専用 |  |
 | `MAX_MIC_THRESHOLD` | `i64` |  | `2000` | 読み取り専用 |  |
 | `MAX_SPEAKER_THRESHOLD` | `i64` |  | `2000` | 読み取り専用 |  |
-| `WATCHDOG_TIMEOUT` | `i64` |  | `60` | 読み取り専用 | In seconds. |
-| `WATCHDOG_INTERVAL` | `i64` |  | `20` | 読み取り専用 | In seconds. |
 | `SELECTABLE_TAB_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | 読み取り専用 |  |
 | `SELECTED_TAB_TARGET_LANGUAGES_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | 読み取り専用 |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST` | `Vec<String>` |  | `["m2m100_418M-ct2-int8", "m2m100_1.2B-ct2-int8", "nllb-200-distilled-600M-ct2-int8", "nllb-200-distilled-1.3B-ct2-int8"]` | 読み取り専用 |  |

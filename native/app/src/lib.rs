@@ -167,9 +167,6 @@ pub fn start_realtime_controller(
     overlay_backend: Result<Box<dyn OverlayBackend>, OverlayError>,
 ) -> Arc<RealtimeController> {
     let mut core_options = CoreOptions::new(env);
-    // In-process desktop host shares the same OS process lifetime, so the sidecar watchdog timer
-    // is disabled (shutdown is driven explicitly on window close / Drop).
-    core_options.watchdog = None;
     if let Some(custom_services) = services {
         core_options.services = custom_services;
     }

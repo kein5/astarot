@@ -130,7 +130,6 @@ impl Run {
             devices: None,
             websocket_token: None,
         });
-        options.watchdog = None;
         options.services = services;
         let link = CoreLink::start(options, Hooks::default());
         Self { link, _dir: dir }
@@ -1143,7 +1142,6 @@ fn saved_phrase_hotkey_does_not_send_stale_text_while_edit_is_pending_or_failed(
         devices: None,
         websocket_token: None,
     });
-    options.watchdog = None;
     options.services = services();
 
     let sent_messages: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -1362,7 +1360,6 @@ fn saved_phrase_hotkey_holds_sending_when_audio_change_is_refused() {
         devices: None,
         websocket_token: None,
     });
-    options.watchdog = None;
     options.services = services();
 
     let sent_messages: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -1531,7 +1528,6 @@ fn losing_focus_before_poll_cancels_record_after_save() {
         devices: None,
         websocket_token: None,
     });
-    options.watchdog = None;
     options.services = services();
 
     let record_requests: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));

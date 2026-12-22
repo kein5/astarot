@@ -195,7 +195,6 @@ pub struct Core {
     log: Arc<Log>,
     output: Arc<dyn Output>,
     services: Services,
-    watchdog: Mutex<Option<astarot_ops::watchdog::Watchdog>>,
     shutdown_requested: AtomicBool,
     /// Recording a stop and opening the endpoints at the end of start-up take turns under it
     /// ([`Core::open_unless_stopping`]). Nothing else is taken while it is held.
@@ -282,7 +281,6 @@ impl Core {
             log,
             output,
             services,
-            watchdog: Mutex::new(None),
             shutdown_requested: AtomicBool::new(false),
             opening: Mutex::new(()),
             shut_down: OrderedMutex::at(Level::Shutdown),
@@ -376,19 +374,6 @@ impl Core {
         self.stamp_voice(endpoint, data);
     }
 
-    pub fn start_watchdog(&self, timeout: Duration, interval: Duration, on_timeout: Arc<dyn Fn() + Send + Sync>) {
-        let watchdog = astarot_ops::watchdog::Watchdog::new(timeout, interval);
-        watchdog.set_callback(move || on_timeout());
-        watchdog.start_in_thread();
-        *self.watchdog.lock().unwrap() = Some(watchdog);
-    }
-
-    pub fn feed_watchdog(&self) {
-        if let Some(watchdog) = self.watchdog.lock().unwrap().as_ref() {
-            watchdog.feed();
-        }
-    }
-
     pub fn shutdown_requested(&self) -> bool {
         self.shutdown_requested.load(Ordering::SeqCst)
     }
@@ -441,11 +426,8 @@ impl Core {
         self.stop_plugins();
     }
 
-    /// The end of the run: the watchdog and the settings saver stop.
+    /// The end of the run: the settings saver stops.
     pub fn close(&self) {
-        if let Some(watchdog) = self.watchdog.lock().unwrap().as_ref() {
-            watchdog.stop(Some(Duration::from_secs(1)));
-        }
         self.config.close();
     }
 
