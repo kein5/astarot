@@ -18,9 +18,11 @@ route: linux-audio
 
 ### アプリがすること
 
-- `astarot-managed-source`、`astarot-managed-tts`、`astarot-managed-vc`の3つのユーザーサービスを作り、有効にします。保存先は<CopyText>\~/.config/systemd/user/</CopyText>です。
+- `astarot-managed-source`、`astarot-managed-tts`、`astarot-managed-vc`の3つのユーザーサービスを作り、有効にします。保存先は<CopyText>\~/.config/systemd/user/</CopyText>です。`$XDG_CONFIG_HOME`を設定しているときは、そのフォルダーの`systemd/user`です。
 - 仮想マイクはASTAROTを終了しても残します。次にログインしたときはミュートした状態で作り直します。
 - 正しく動く仮想マイクがすでにあれば、新しく作らずにそれを使います。
+- ASTAROT 0.6.0以前が作った`vrct-managed-*`のサービスは、停止して削除し、新しい名前で作り直します。そのあとVRChatでマイクを選び直してください。
+- ASTAROTが書いた内容と違うサービスには手を付けず、競合していると知らせます（[`managed_setup_conflict`](./error-messages#managed)）。
 
 ### アプリがしないこと
 
@@ -32,6 +34,10 @@ route: linux-audio
 
 「デバイス」→「詳細設定」→「音声経路」の「ミュートする」は、この仮想マイクを通る読み上げ、ボイスチェンジャー、おしゃべりAIの応答をまとめて止めます。解除するには「ミュートを解除」を押します。ASTAROTを起動し直したときはミュートした状態から始まります。
 
+ASTAROTを終了すると、仮想マイクをミュートします。強制終了したときやPCの電源が切れたときは、仮想マイクがそのときの状態のまま残ります。ミュートを解除していた場合、ほかのアプリが仮想マイクへ流した音は、ASTAROTを起動し直すまでVRChatへ届きます。
+
+PipeWireが止まると、仮想マイクも消えます。そのあとは、VRChatで選んでいるマイクを確かめてください。
+
 ## 仮想マイクを消すとき
 
 1. ASTAROTを終了します。
@@ -42,6 +48,47 @@ route: linux-audio
 systemctl --user disable --now astarot-managed-source.service astarot-managed-tts.service astarot-managed-vc.service
 ```
 
+## systemdのない環境で手作業で用意する {#manual-setup}
+
+自動の準備にはsystemdのユーザーサービスが必要です。systemdのない環境ではPipeWireの設定ファイルから同じ仮想マイクを作れます。この手順はsystemdのあるPCで試しただけで、systemdのないPCでは試していません。
+
+::: warning すべての音が途切れます
+PipeWireを再起動すると、VRChatや無線のVRストリーミングを含むすべてのアプリの音が一瞬途切れます。途切れても困らないときに行ってください。
+:::
+
+1. `90-astarot-managed.conf`を用意します。tar.gz、deb、rpmの配布物では、アプリのフォルダー（debとrpmは`/opt/astarot`）の`_internal/config/pipewire`にあります。AppImageを使っているときは[0.9.0のソースのファイル](https://github.com/kein5/astarot/blob/v0.9.0/config/pipewire/90-astarot-managed.conf)をダウンロードします。
+2. PipeWireの設定フォルダーへコピーします。同じ名前のファイルがすでにあるときは、置き換える前に中身を確かめてください。
+
+   ```sh
+   mkdir -p ~/.config/pipewire/pipewire.conf.d
+   cp 90-astarot-managed.conf ~/.config/pipewire/pipewire.conf.d/
+   ```
+
+3. ASTAROT 0.6.0以前のために`90-vrct-managed.conf`を置いていたときは、同じフォルダーから削除します。ASTAROT 0.9.0以降は、このファイルが作る名前を使いません。
+4. ヘッドホンかスピーカーをつないでから、PipeWireを再起動します。ログアウトしてログインし直しても構いません。
+5. `wpctl status`で、既定の出力がヘッドホンかスピーカーのままになっているかを確かめます。仮想マイクの入力側を既定の出力に選ばないでください。すべてのアプリの音がVRChatへ流れます。
+6. ASTAROTの「音声経路」で「管理対象の仮想マイク（Linux）」を選び、「ミュートを解除」を押します。VRChatのマイクには「ASTAROT Managed Virtual Microphone」を選びます。
+
+元に戻すときは「ミュートする」を押し、「音声経路」を「既存の外部ケーブル」にして、VRChatで別のマイクを選びます。そのあと、置いたフォルダーから`90-astarot-managed.conf`を削除し、PipeWireを再起動します。フォルダーごと消さずに、このファイルだけを消してください。
+
 ## 既存の外部ケーブルを使う
 
 すでに仮想ケーブルなどを用意しているときは、「音声経路」を「既存の外部ケーブル」にして、「テキスト読み上げ（TTS）」の「出力デバイス」でそのケーブルを選びます。VRChatではケーブルの録音側をマイクに選んでください。この経路ではボイスチェンジャー（RVC）は開始できず、「ミュートする」が止めるのはASTAROTの読み上げと、出力先の名前が仮想ケーブルと判定されるおしゃべりAIの音声の応答です（仮想ケーブルと判定されない名前の出力先や、ヘッドホン・スピーカーへの応答は続きます）。
+
+### 一時的なケーブルを作る {#temporary-cable}
+
+仮想ケーブルがなく、少しの間だけ使いたいときは、PipeWireの`pw-loopback`で作れます。コマンドを止めるとケーブルは消えます。
+
+1. 先にヘッドホンかスピーカーをつなぎ、VRChatの音がそこへ出ていることを`wpctl status`で確かめます。出力が`Dummy Output`しかないときは、先へ進まないでください。ゲームの音が新しいケーブルへ移り、VRChatへ流れることがあります。
+2. 端末で次のコマンドを実行し、動かしたままにします。
+
+   ```sh
+   pw-loopback \
+     --capture-props='media.class=Audio/Sink node.name=voice.cable.sink node.description="Voice Cable Input" audio.position=[MONO]' \
+     --playback-props='media.class=Audio/Source node.name=voice.cable.source node.description="Voice Cable Output" audio.position=[MONO] node.passive=true'
+   ```
+
+3. ASTAROTの「テキスト読み上げ（TTS）」のページで「デバイス一覧を更新」を押し、「出力デバイス」に「Voice Cable Input」を選びます。VRChatのマイクには「Voice Cable Output」を選びます。
+4. `wpctl status`で、既定の出力と入力が自分のデバイスのままになっているかを確かめます。ヘッドホンを外している間は、代わりにケーブルが選ばれることがあります。
+
+マイクやゲームの音を直接ケーブルへ流さないでください。使い終わったら、端末でCtrl+Cを押します。

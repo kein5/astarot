@@ -54,8 +54,6 @@ MOVED = {
     "appimage.md": NEW,
     "licensing.md": NEW,
     "linux-build-pipeline.md": NEW,
-    "local-setup-linux.md": NEW,
-    "local-setup-windows.md": NEW,
     "model-downloads.md": NEW,
     "pipeline-latency-tracking.md": NEW,
     "platform-constraints.md": NEW,
@@ -63,8 +61,6 @@ MOVED = {
     "project-rename.md": NEW,
     "publication-and-upstream.md": NEW,
     "release-candidates.md": NEW,
-    "troubleshooting.md": NEW,
-    "tts-quickstart-ja.md": NEW,
 }
 HISTORY = {"CHANGELOG.md"}
 # Files that name the folder itself as history: where something was at the time.

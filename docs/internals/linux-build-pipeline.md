@@ -158,7 +158,7 @@ cache directory. `ASTAROT_CONFIG_DIR` and `ASTAROT_DATA_DIR` (or `VRCT_CONFIG_DI
 `VRCT_DATA_DIR`) override those directories, and a directory named that way is never moved.
 Since 0.5.0 the Rust core does not read `HF_HOME`. See [Data and persistence](../spec/data-and-persistence.md). Existing development/Windows paths are unchanged.
 
-Managed audio still needs the explicit PipeWire setup in `local-setup-linux.md`.
+Managed audio still needs the explicit PipeWire setup in [Linux audio route](../../site/en/guide/linux-audio.mdx).
 The package carries the template at `_internal/config/pipewire/90-astarot-managed.conf`;
 it does not install it or restart the user's audio service. Owned audio workers
 require Linux >=6.9 (`PIDFD_THREAD`), in addition to a supported PipeWire runtime.
@@ -184,7 +184,7 @@ Set `ASTAROT_TEST_CPUI_GUI=1` with `ASTAROT_TEST_LINUX_ARCHIVE` to check that th
 The CPUI test isolates settings with `ASTAROT_CONFIG_DIR`, so it skips the single-instance guard. To test the guard separately, close ASTAROT and run `unset ASTAROT_CONFIG_DIR VRCT_CONFIG_DIR` in a test account. Start the same release binary twice from that shell in the same desktop D-Bus session. Leave the first instance running and hide its window before the second launch. Check that the first window reopens, the second process exits and only one instance remains. Without the session bus the file lock alone cannot bring the first window back.
 
 On a physical desktop run under `tools/display_power_guard.py` via system Python/Gio.
-CI explicitly uses `ASTAROT_TEST_XVFB=1` with Xvfb, checks its server and real rendering.
+CI runs them on Xvfb and checks real rendering.
 Ubuntu 24.04 CI runs these smoke cases and does not claim audio-graph acceptance.
 None of these tests record the physical microphone, contact VRChat, or load inference models.
 
@@ -291,7 +291,7 @@ tar -xzf ASTAROT-<version>-linux-x64-release.tar.gz
 
 Linuxの配布版では、設定とログを`state_dir`（`$XDG_CONFIG_HOME/astarot`、既定は`~/.config/astarot`）に置きます。アプリで取得したモデルは、`config.json`と同じ場所にある`state_dir/downloaded_models`に保存します。`telemetry_state.json`などは`data_dir`（`$XDG_DATA_HOME/astarot`、既定は`~/.local/share/astarot`）に保存します。アプリは`vrct-vox`から`astarot`へ[フォルダーを移動](../spec/data-and-persistence.md#linuxの保存先の移動)すると、元の場所にリンクを残します。アプリはキャッシュのフォルダーを持ちません。`ASTAROT_CONFIG_DIR`と`ASTAROT_DATA_DIR`（または`VRCT_CONFIG_DIR`と`VRCT_DATA_DIR`）は、これらのフォルダーを別の場所に変えます。この方法で指定したフォルダーは移しません。0.5.0以降のRust中核は`HF_HOME`を読みません（[データと保存](../spec/data-and-persistence.md)）。開発用とWindowsの既存のパスは変わりません。
 
-管理対象の音声には引き続き`local-setup-linux.md`にあるPipeWireの明示の準備が要ります。パッケージは`_internal/config/pipewire/90-astarot-managed.conf`にテンプレートを持っていますが、それをインストールすることも利用者の音声のサービスを再起動することもしません。アプリが所有する音声のワーカーには、対応するPipeWireの実行環境に加えてLinux 6.9以降（PIDFD_THREAD）が要ります。利用者のRVCのモデルはこれまでどおり外にあるものを選びます。Seed-VCのアダプターとそのPythonの準備用のファイルは、もう同梱しません。
+管理対象の音声には引き続き[Linuxの音声経路](../../site/ja/guide/linux-audio.mdx)にあるPipeWireの明示の準備が要ります。パッケージは`_internal/config/pipewire/90-astarot-managed.conf`にテンプレートを持っていますが、それをインストールすることも利用者の音声のサービスを再起動することもしません。アプリが所有する音声のワーカーには、対応するPipeWireの実行環境に加えてLinux 6.9以降（PIDFD_THREAD）が要ります。利用者のRVCのモデルはこれまでどおり外にあるものを選びます。Seed-VCのアダプターとそのPythonの準備用のファイルは、もう同梱しません。
 
 ## 受け入れ試験と除外
 
@@ -307,7 +307,7 @@ ASTAROT_TEST_LINUX_ARCHIVE=/absolute/path/candidate.tar.gz \
 
 CPUIの試験は`ASTAROT_CONFIG_DIR`で設定を分けるため、二重起動防止は働きません。別途確認するには、試験用アカウントでASTAROTを終了し、`unset ASTAROT_CONFIG_DIR VRCT_CONFIG_DIR`を実行します。同じデスクトップのD-Busセッションで、そのシェルから同じ配布版を2回起動します。1回目はアプリを終了せずにウィンドウを隠します。2回目の起動で最初のウィンドウが再表示され、2つ目のプロセスが終了して1つだけ残ることを確かめます。セッションバスがない場合、ファイルロックだけでは最初のウィンドウを再表示できません。
 
-実機のデスクトップでは、システムのPythonとGioで動かす`tools/display_power_guard.py`の下で実行します。CIは`ASTAROT_TEST_XVFB=1`を明示してXvfbを使い、そのサーバーと実際の描画を確かめます。Ubuntu 24.04のCIはこれらのスモークテストを流し、音声のグラフの受け入れを確かめたことにはしていません。これらの試験はどれも実際のマイクを録音せず、VRChatに接続せず、推論のモデルも読み込みません。
+実機のデスクトップでは、システムのPythonとGioで動かす`tools/display_power_guard.py`の下で実行します。CIはXvfbで実行し、実際の描画を確かめます。Ubuntu 24.04のCIはこれらのスモークテストを流し、音声のグラフの受け入れを確かめたことにはしていません。これらの試験はどれも実際のマイクを録音せず、VRChatに接続せず、推論のモデルも読み込みません。
 
 収集の処理と、最後のツリーとtarの検査は、OCRの重み、Mia2026の素材、安全でないリンク、パスのトラバーサル、重複したパス、特殊ファイル、中を検査できない入れ子のアーカイブを拒否します。これらはパスと種類の検査で、わざと名前を変えた重みを見つけるものではありません。元のライセンスと通知文書は残します。`astarot`、`astarot-rvc-worker`、`astarot-voicevox-worker`に組み込んだRustのクレートは、ライセンスの文書と一緒に`_internal/licenses/rust/`に一覧にします（`tools/rust_licenses.py`。Cargoのレジストリのソースが要るので、`--offline`のビルドではソースをキャッシュしておく必要があります）。クレートがライセンスの文書を公開しておらず、`licenses/rust/supplements.json`に確認済みの項目もないときは、ビルドが止まります。Silero v5のVADのファイルとPythonのパッケージの通知文書は、Pythonのバックエンドと一緒になくなりました。OCRの重みはいずれにしても除外します。
 
