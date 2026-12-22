@@ -17,7 +17,7 @@ on:
   merge_group:
 permissions:
   contents: read
-# A pull request keeps only its newest run, which has its newest labels.
+# A pull request keeps only its newest run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -29,6 +29,11 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # Reads the labels the pull request has now. The event's own copy would be out of date when
+      # an old run is run again.
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,5 +44,8 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: python3 tools/ci/code_owner_label.py --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$LABELS"
+          NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '[.labels[].name]')
+          python3 tools/ci/code_owner_label.py --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$labels"
