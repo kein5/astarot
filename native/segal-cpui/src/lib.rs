@@ -30,7 +30,7 @@ pub mod step_meter;
 pub use step_meter::step_meter;
 pub use compact_controls::{IconTools,notification_button,percent_slider};
 pub mod tool_strip;
-pub use tool_strip::ToolStrip;
+pub use tool_strip::{ToolStrip, island_command, island_height, tool_island};
 pub mod item_list;
 pub mod theme_preview;
 pub mod node_card;

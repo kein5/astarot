@@ -21,8 +21,8 @@ use segal_cpui::SegalTheme;
 
 use super::card_frame::{
     CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, CardSettingsLayout, CardStatusTone,
-    DISCLOSURE_X, DISCLOSURE_Y, PORT_OVERHANG, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
-    card_disclosure, card_height,
+    DRAWER_BAR_HEIGHT, DrawerWords, PORT_OVERHANG, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
+    card_drawer_bar, card_height, drawer_bar_top,
     hit_test_at, paint_card_frame, paint_ghost_card, port_center_at,
 };
 use super::catalog::{
@@ -103,9 +103,9 @@ pub fn node_card_size(kind: &str) -> (f32, f32) {
     (CARD_WIDTH, card_height(in_ports.len(), out_ports.len()))
 }
 
-/// The card of `node` in graph space, `opened` px taller while it shows its settings.
-fn card_rect(node: &GraphNode, opened: f32) -> Rect {
-    let height = node_card_size(&node.kind).1 + opened;
+/// The card of `node` in graph space, `taller` px higher for its settings.
+fn card_rect(node: &GraphNode, taller: f32) -> Rect {
+    let height = node_card_size(&node.kind).1 + taller;
     Rect::new(node.xy[0] as f32, node.xy[1] as f32, node.card_width() as f32, height)
 }
 
@@ -407,8 +407,11 @@ pub struct GraphCanvas {
     /// a wire there never reaches the graph under them. The wheel and a pinch zoom as beside them.
     pub(super) tools_rect: Option<Rect>,
     pub(super) input_blocked: bool,
-    /// How much taller each card is that shows its settings, by the id of its node.
-    pub(super) opened: HashMap<String, f32>,
+    /// A menu of the bottom bar or of the view commands is open over the canvas, as of the last frame.
+    pub(super) menu_open: bool,
+    /// How much taller each card with settings is, for their bar and the rows it shows, by the id
+    /// of its node.
+    pub(super) taller: HashMap<String, f32>,
     drag: Option<DragGesture>,
     /// Node that should receive CPUI keyboard focus on the next frame.
     pending_focus: Option<String>,
@@ -441,11 +444,11 @@ impl GraphCanvas {
     }
 
     pub(super) fn card(&self, node: &GraphNode) -> Rect {
-        card_rect(node, self.opened.get(&node.id).copied().unwrap_or(0.0))
+        card_rect(node, self.taller.get(&node.id).copied().unwrap_or(0.0))
     }
 
     /// The camera that shows every card in `view`, with the settings of the opened ones.
-    pub(super) fn fitting(&self, nodes: &[GraphNode], view: Rect) -> Camera {
+    pub fn fitting(&self, nodes: &[GraphNode], view: Rect) -> Camera {
         Camera::fitting_cards(nodes.iter().map(|node| self.card(node)), view)
     }
 
@@ -801,7 +804,7 @@ impl GraphCanvas {
             .fill()
             .overflow_hidden()
             .bg(palette.canvas)
-            .rounded(theme.radii.control)
+            .rounded(super::PANE_RADIUS)
             .children_with_response(|ui| {
                 // Layer 1: Background grid + viewport-culled cubic Bezier edges + temporary wire + marquee.
                 const CANVAS_KEYS: [Key; 9] = [
@@ -916,7 +919,7 @@ impl GraphCanvas {
                             if toggled {
                                 self.roving_focus_id = Some(meta.id.clone());
                                 let opened = settings.state.toggle_open(&meta.id);
-                                self.opened = settings.state.heights(catalog, theme);
+                                self.taller = settings.state.heights(catalog, theme);
                                 // The view stays as it is. The keyboard goes on into the settings,
                                 // so the card comes into view as with every move of the focus.
                                 if opened && rows.keyed {
@@ -965,8 +968,10 @@ impl GraphCanvas {
                 // Layer 3: Inline rename text_input overlay positioned over the edited card's title.
                 self.render_inline_rename(ui, &nodes_by_id, can_edit_graph, &mut events);
 
-                // The list of a field opens over the graph. What is done there is not for the graph.
-                let covered = settings.state.any_open() && self.drag.is_none() && self.inline_rename.is_none()
+                // The list of a field, and a menu, open over the graph. What is done there is not for
+                // the graph.
+                let menu_open = std::mem::take(&mut self.menu_open);
+                let covered = (settings.state.any_open() || menu_open) && self.drag.is_none() && self.inline_rename.is_none()
                     && !(used.hovered || bg_resp.hovered() || node_resps.iter().any(|(_, resp)| resp.hovered()));
                 self.handle_interactions(
                     ui,
@@ -1764,7 +1769,7 @@ pub fn node_aria_label(meta: &NodeMeta, selected: bool) -> String {
 
 /// Draws a single variable-height 3-tier node as its own focusable CPUI widget inside the
 /// transformed graph container, and its settings while it is open. Answers the response of the
-/// card, how its settings were used, and whether the chevron was pressed.
+/// card, how its settings were used, and whether the bar that opens and closes them was pressed.
 #[allow(clippy::too_many_arguments)]
 fn render_node_widget(
     ui: &mut Ui<'_>,
@@ -1851,20 +1856,21 @@ fn render_node_widget(
         None
     };
     let level = meta.level;
-    let has_settings = !settings.state.ids(meta).is_empty();
+    let count = settings.state.ids(meta).len();
+    let has_settings = count > 0;
     let open = has_settings && settings.state.is_open(&meta.id);
     let rows = if open { settings.state.of(meta, project, settings.can_edit, settings.unlocked) } else { Vec::new() };
     let layout = CardSettingsLayout::new(theme);
     let problem = settings.state.first_problem(&rows);
+    let show_detail = zoom >= LOD_DETAIL_THRESHOLD;
     let (tone, status_line) = match &problem {
         Some(problem) => (CardStatusTone::Warning, problem.as_str()),
-        None => meta.face(),
+        None => meta.face(show_detail),
     };
     let card_state = meta.card_state;
     let toggle_on = meta.enabled;
     let feedback = CardFeedback::sample(ui, selected, toggle_on);
     let needs_confirm = meta.needs_confirm;
-    let show_detail = zoom >= LOD_DETAIL_THRESHOLD;
     let mut theme_copy = *theme;
     // Keep the status line readable as port labels appear at 55%.
     let size = theme.typography.description.max((10. / zoom).min(20.));
@@ -1877,7 +1883,8 @@ fn render_node_widget(
 
     let fields = if open { settings.state.fields(meta) } else { Vec::new() };
     let settings_h = layout.height(&fields);
-    let full_h = card_h + settings_h;
+    let full_h = card_h + settings.state.added_height(meta, layout);
+    let bar_top = drawer_bar_top(in_specs.len(), out_specs.len());
     let mut result = None;
     let mut used = RowsUse::default();
     let mut toggled = false;
@@ -1943,9 +1950,13 @@ fn render_node_widget(
                     level_meter: level,
                     in_ports: &in_ports,
                     out_ports: &out_ports,
-                    settings: open.then_some(settings_h),
+                    settings: has_settings.then_some(settings_h),
                 };
-                paint_card_frame(p, &theme_copy, &spec, feedback, |p, center, color| super::card_frame::draw_kind_icon(p, icon_glyph, center, color));
+                // Drawn small, the glyph fills its tile, so that the kind can still be told.
+                let glyph = if show_detail { 1.15 } else { 1.7 };
+                paint_card_frame(p, &theme_copy, &spec, feedback, |p, center, color| {
+                    super::card_frame::draw_kind_icon_zoomed(p, icon_glyph, center, glyph, color);
+                });
                 // The 24 px middle tier can carry one line even when port labels
                 // no longer fit. Fit the text before applying the camera transform.
                 if !show_detail && !status_line.is_empty() {
@@ -1965,19 +1976,21 @@ fn render_node_widget(
             if has_settings {
                 let name = if open { ng::settings::HIDE } else { ng::settings::SHOW };
                 let name = name.message().arg("name", meta.title.as_str()).to_string();
-                ui.column().absolute().left(PORT_OVERHANG + DISCLOSURE_X).top(DISCLOSURE_Y).children(|ui| {
-                    let (chevron, pressed) = card_disclosure(ui, theme, open, &name, show_detail, roving_tab_stop);
+                let (title, count) = (ng::settings::BAR.to_string(), tr!(ng::settings::COUNT, count = count).to_string());
+                let words = DrawerWords { name: &name, title: &title, count: &count };
+                ui.column().absolute().left(PORT_OVERHANG).top(bar_top).children(|ui| {
+                    let (bar, pressed) = card_drawer_bar(ui, &theme_copy, width, open, words, show_detail, roving_tab_stop);
                     toggled = pressed;
-                    used.keyed = pressed && !chevron.clicked();
-                    used.hovered = chevron.hovered();
-                    used.focused = chevron.focused();
-                    if active_wire.is_none() && !chevron.pressed() && (chevron.hovered() || chevron.focused()) {
-                        ui.tooltip(&chevron, &name);
+                    used.keyed = pressed && !bar.clicked();
+                    used.hovered = bar.hovered();
+                    used.focused = bar.focused();
+                    if active_wire.is_none() && !bar.pressed() && (bar.hovered() || bar.focused()) {
+                        ui.tooltip(&bar, &name);
                     }
                 });
             }
             if open {
-                ui.column().absolute().left(PORT_OVERHANG + CardSettingsLayout::INSET).top(card_h).children(|ui| {
+                ui.column().absolute().left(PORT_OVERHANG + CardSettingsLayout::INSET).top(bar_top + DRAWER_BAR_HEIGHT).children(|ui| {
                     ui.with_theme(layout.field_theme(ui.theme()), |ui| {
                         let seen = settings.state.show_on_card(ui, theme, meta, layout, width, &rows, roving_tab_stop, actions);
                         used.hovered |= seen.hovered;
@@ -2437,10 +2450,10 @@ mod tests {
             let card = canvas.card(node);
             (canvas.camera.graph_to_local(card.x, card.y).1, canvas.camera.graph_to_local(card.x, card.y + card.h).1)
         };
-        canvas.opened.insert(node.id.clone(), 2_000.0);
+        canvas.taller.insert(node.id.clone(), 2_000.0);
         canvas.fit(&project.graph.nodes);
         assert!(ends(&canvas).0 >= 0.0 && ends(&canvas).1 <= 600.0, "{:?}", ends(&canvas));
-        canvas.opened.insert(node.id.clone(), 72.0);
+        canvas.taller.insert(node.id.clone(), 72.0);
         canvas.camera = Camera::default();
         canvas.center(node, 1000.0, 600.0);
         assert!(((ends(&canvas).0 + ends(&canvas).1) * 0.5 - 300.0).abs() < 0.5, "{:?}", ends(&canvas));

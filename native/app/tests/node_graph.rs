@@ -1714,19 +1714,16 @@ fn graph_feedback_settles_after_interruptions_and_skips_motion_when_reduced() {
             ctx.input.pointer = pointer;
             ctx.input.time = Some(start + Duration::from_millis(ms));
             let output = ctx.frame(&mut target, host);
-            // The flow command has a different icon under reduced motion. Compare the
-            // rest of the window on the first reduced frame and at rest.
+            // Compare the window on the first reduced frame and at rest.
             let snap = target.snapshot();
-            let mut pixels = snap.pixels.clone();
-            let flow = view_tool_bounds(&ctx)[5];
-            for y in flow.y0 as usize..flow.y1.ceil() as usize {
-                pixels[y * snap.width as usize..][flow.x0 as usize..flow.x1.ceil() as usize].fill(0);
-            }
+            let pixels = snap.pixels.clone();
             if !reduced && matches!(ms, 380 | 580 | 750) {
                 settled.push(pixels.clone());
             }
             if reduced && let Some(index) = [220, 420, 590].iter().position(|&time| ms == time) {
-                assert!(pixels == settled[index], "did not snap at {ms} ms");
+                let differs = pixels.iter().zip(&settled[index]).position(|(now, then)| now != then)
+                    .map(|at| (at % snap.width as usize, at / snap.width as usize));
+                assert_eq!(differs, None, "did not snap at {ms} ms");
             }
             output
         };
@@ -1765,6 +1762,8 @@ fn graph_feedback_settles_after_interruptions_and_skips_motion_when_reduced() {
         // Keep the card selection unchanged so only the keyed list rows transition.
         host.projects.saved[0].graph = host.projects.default.graph.clone();
         host.view = NodeGraphView::new();
+        // The app keeps one view, which knows where its canvas is.
+        host.view.canvas.viewport = viewport;
         host.view.restore_view_state(GraphViewState { last_plan_id: 1, ..Default::default() }, &host.projects);
         host.view.selected_node = Some(mic.into());
         assert_eq!(frame(&mut host, 590, None).repaint, !reduced);
@@ -3794,31 +3793,29 @@ fn the_sidebar_beside_the_settings_opens_workflows_and_new_ones() {
 }
 
 /// The view commands over the canvas from the top: zoom in, the zoom with its reset, zoom out, fit,
-/// what the wheel does and whether the flow moves.
+/// the selection in the middle and the menu of how the canvas moves.
 fn view_tools(ctx: &Context) -> [cpui::accesskit::Node; 6] {
     let tree = ctx.accessibility();
-    [
-        [ng::ZOOM_IN; 2],
-        [ng::RESET_ZOOM; 2],
-        [ng::ZOOM_OUT; 2],
-        [ng::FIT_VIEW; 2],
-        [ng::WHEEL_ZOOM, ng::WHEEL_PAN],
-        [ng::FLOW_ON, ng::FLOW_OFF],
-    ]
-    .map(|names| {
-        let names = names.map(|key| key.to_string());
+    [ng::ZOOM_IN, ng::RESET_ZOOM, ng::ZOOM_OUT, ng::FIT_VIEW, ng::CENTER_SELECTION, ng::view::OPTIONS].map(|name| {
+        let name = name.to_string();
         let mut found = tree.nodes.iter().filter(|(_, n)| {
             n.role() == Role::Button
-                && n.label().is_some_and(|label| names.iter().any(|name| label == name || label.ends_with(&format!("% · {name}"))))
+                && n.label().is_some_and(|label| label == name || label.ends_with(&format!("% · {name}")))
         });
-        let node = found.next().unwrap_or_else(|| panic!("missing {names:?}")).1.clone();
-        assert!(found.next().is_none(), "{names:?} is shown twice");
+        let node = found.next().unwrap_or_else(|| panic!("missing {name}")).1.clone();
+        assert!(found.next().is_none(), "{name} is shown twice");
         node
     })
 }
 
 fn view_tool_bounds(ctx: &Context) -> [cpui::accesskit::Rect; 6] {
     view_tools(ctx).map(|node| node.bounds().unwrap())
+}
+
+/// Whether the bottom bar has changes to save.
+fn can_save(ctx: &Context) -> bool {
+    let name = flow_text::SAVE_PLAN.to_string();
+    ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(&name) && !n.is_disabled())
 }
 
 /// The percentage on the reset command.
@@ -3901,7 +3898,7 @@ fn view_commands_and_other_ways_to_zoom_share_the_camera() {
     // Fit glides until every node shows, with the number, and hands the keyboard to one, so the
     // arrow keys go on from there.
     let nodes = run.realtime.backend().core().default_project().graph.nodes;
-    let fitted = Camera::fitting(&nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
+    let fitted = app.node_graph().canvas.fitting(&nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
     click(&mut ctx, &mut target, &mut app, 3);
     let gliding = percent(&app);
     assert!(gliding < 73 && gliding > fitted.zoom_percent(), "{gliding} {fitted:?}");
@@ -3991,7 +3988,7 @@ fn a_press_or_the_wheel_stops_a_glide_even_where_the_camera_stays() {
             let (x, y) = gliding.graph_to_local(node.xy[0] as f32 + 250., node.xy[1] as f32 + 26.);
             click_at(&mut ctx, &mut target, &mut app, vp.x + x, vp.y + y);
             assert_eq!(app.node_graph().selected_node_id(), None);
-            assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&flow_text::SAVE_PLAN.to_string())), "the switch was pressed");
+            assert!(can_save(&ctx), "the switch was pressed");
         } else {
             ctx.input.pointer = Some((vp.x + 330., vp.y + 330.));
             ctx.input.scroll = 24.;
@@ -4013,8 +4010,19 @@ fn a_press_or_the_wheel_stops_a_glide_even_where_the_camera_stays() {
     run.shutdown();
 }
 
+/// The two choices in the menu of the view commands while it is open: the wheel and the flow.
+fn view_options(ctx: &Context) -> Option<[cpui::accesskit::Node; 2]> {
+    let tree = ctx.accessibility();
+    let item = |names: &[astarot_i18n::Key]| {
+        let names: Vec<_> = names.iter().map(|key| key.to_string()).collect();
+        tree.nodes.iter().find(|(_, n)| n.toggled().is_some() && n.label().is_some_and(|label| names.iter().any(|name| label == name)))
+            .map(|(_, n)| n.clone())
+    };
+    Some([item(&[ng::view::WHEEL_ZOOMS])?, item(&[ng::view::FLOW, ng::view::FLOW_STILL])?])
+}
+
 #[test]
-fn wheel_and_flow_commands_change_how_the_canvas_moves_and_are_kept() {
+fn the_wheel_and_the_flow_are_chosen_in_the_menu_of_the_view_and_are_kept() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let mut app = run.build_app_with_motion(false);
@@ -4022,10 +4030,7 @@ fn wheel_and_flow_commands_change_how_the_canvas_moves_and_are_kept() {
     ctx.set_window_focused(true);
     let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
     step_frames(&mut ctx, &mut target, &mut app, 4);
-    let names = |ctx: &Context| view_tools(ctx).map(|tool| tool.label().unwrap().to_owned());
     let (places, vp) = (view_tool_bounds(&ctx), app.node_graph().canvas.viewport);
-    assert_eq!(names(&ctx)[4..], [ng::WHEEL_ZOOM.to_string(), ng::FLOW_ON.to_string()]);
-    // Both stand only here, below the commands for the zoom, and no longer in the tools above the canvas.
     assert!(places.windows(2).all(|pair| pair[0].y1 <= pair[1].y0) && places[0].y0 > f64::from(vp.y));
 
     let wheel = |ctx: &mut Context, app: &mut SettingsApp| {
@@ -4039,20 +4044,48 @@ fn wheel_and_flow_commands_change_how_the_canvas_moves_and_are_kept() {
         let after = app.node_graph().canvas.camera;
         (after.zoom != before.zoom, after.pan_y - before.pan_y)
     };
+    let open = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp| {
+        let (x, y) = middle(places[5]);
+        click_at(ctx, target, app, x, y);
+        step_frames(ctx, target, app, 2);
+        view_options(ctx).expect("the menu is open")
+    };
+    let on = |items: &[cpui::accesskit::Node; 2]| items.each_ref().map(|item| item.toggled() == Some(cpui::accesskit::Toggled::True));
     assert!(wheel(&mut ctx, &mut app).0);
-    // Each choice takes effect and is there again after a restart.
+    assert_eq!(view_options(&ctx), None);
+    // Each choice takes effect and is there again after a restart. The graph under the menu, which
+    // reaches over the canvas, does not see the press.
     let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
-    for (tool, now) in [(4, [ng::WHEEL_PAN, ng::FLOW_ON]), (5, [ng::WHEEL_PAN, ng::FLOW_OFF])] {
-        let (x, y) = middle(places[tool]);
+    for (at, now) in [(0, [false, true]), (1, [false, false])] {
+        let items = open(&mut ctx, &mut target, &mut app);
+        if at == 0 {
+            save_offscreen_png(&target, "view-options.png");
+        }
+        let (x, y) = middle(items[at].bounds().unwrap());
+        assert!(x > vp.x && x < vp.x + vp.w && y > vp.y && y < vp.y + vp.h);
+        // Put a node under the item to press.
+        let node = run.realtime.backend().core().default_project().graph.nodes.into_iter().find(|n| n.id == "in.mic").unwrap();
+        let camera = &mut app.node_graph_mut().canvas.camera;
+        camera.pan_x = x - vp.x - (node.xy[0] as f32 + 90.) * camera.zoom;
+        camera.pan_y = y - vp.y - (node.xy[1] as f32 + 62.) * camera.zoom;
+        let camera = *camera;
+        step_frames(&mut ctx, &mut target, &mut app, 2);
         click_at(&mut ctx, &mut target, &mut app, x, y);
-        let now = now.map(|key| key.to_string());
-        assert_eq!(names(&ctx)[4..], now);
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+        assert_eq!(app.node_graph().canvas.camera, camera);
+        assert_eq!((app.node_graph().selected_node_id(), &app.node_graph().drawer), (None, &DetailDrawer::Closed));
         assert_eq!(view_tool_bounds(&ctx), places);
+        // The menu stays open for the other choice.
+        assert_eq!(view_options(&ctx).as_ref().map(on), Some(now));
+        ctx.input.push_key(Key::Escape);
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+        assert_eq!(view_options(&ctx), None);
         let mut again = run.build_app_with_motion(false);
         let mut ctx = Context::new(again.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
         step_frames(&mut ctx, &mut target, &mut again, 4);
-        assert_eq!(names(&ctx)[4..], now);
-        assert_eq!(again.node_graph().canvas.animate_active_edges, tool == 4);
+        assert_eq!(on(&open(&mut ctx, &mut target, &mut again)), now);
+        assert_eq!(again.node_graph().canvas.animate_active_edges, now[1]);
     }
     let (zoomed, moved) = wheel(&mut ctx, &mut app);
     assert_eq!((zoomed, moved), (false, -24.));
@@ -4112,7 +4145,7 @@ fn view_commands_work_by_keyboard_and_say_why_they_stop_at_the_limits() {
     ctx.input.push_key(Key::Enter);
     let _ = ctx.frame(&mut target, &mut app);
     let (nodes, vp) = (run.realtime.backend().core().default_project().graph.nodes, app.node_graph().canvas.viewport);
-    let fitted = Camera::fitting(&nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
+    let fitted = app.node_graph().canvas.fitting(&nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
     assert_eq!(app.node_graph().canvas.camera, fitted);
     // So does its key on the canvas.
     step_frames(&mut ctx, &mut target, &mut app, 2);
@@ -4125,10 +4158,17 @@ fn view_commands_work_by_keyboard_and_say_why_they_stop_at_the_limits() {
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.text.clear();
     assert_eq!(app.node_graph().canvas.camera, fitted);
-    // Nothing but the flow, which the reduced motion of this run keeps still, is unavailable.
+    // Without a selection there is nothing to center, and the command says so.
     let tools = view_tools(&ctx);
-    assert_eq!(tools.each_ref().map(|tool| tool.is_disabled()), [false, false, false, false, false, true]);
-    assert_eq!(tools[5].description(), Some(ng::MOTION_OFF.to_string().as_str()));
+    assert_eq!(tools.each_ref().map(|tool| tool.is_disabled()), [false, false, false, false, true, false]);
+    assert_eq!(tools[4].description(), Some(ng::SELECT_FIRST.to_string().as_str()));
+    // The reduced motion of this run keeps the flow still, and its item says why.
+    let (x, y) = middle(tools[5].bounds().unwrap());
+    click_at(&mut ctx, &mut target, &mut app, x, y);
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    let [wheel, flow] = view_options(&ctx).expect("the menu is open");
+    assert!(!wheel.is_disabled() && flow.is_disabled());
+    assert_eq!(flow.label(), Some(ng::view::FLOW_STILL.to_string().as_str()));
     run.shutdown();
 }
 
@@ -4191,7 +4231,7 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
                 ctx.input.time = None;
                 let free = if width >= 960. { (panel.x - vp.x, vp.h) } else { (vp.w, panel.y - vp.y) };
                 if free.0.min(free.1) >= 64. {
-                    let fitted = Camera::fitting(&host.projects.default.graph.nodes, cpui::Rect::new(0., 0., free.0, free.1));
+                    let fitted = host.view.canvas.fitting(&host.projects.default.graph.nodes, cpui::Rect::new(0., 0., free.0, free.1));
                     assert_eq!(host.view.canvas.camera, fitted, "{width}x{height} {scale}");
                 }
                 assert_eq!(host.view.drawer, DetailDrawer::Node("out.audio".into()));
@@ -4209,7 +4249,7 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
                     ctx.input.time = Some(start + Duration::from_millis(ms));
                     let _ = ctx.frame(&mut target, &mut host);
                 }
-                let fitted = Camera::fitting(&host.projects.default.graph.nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
+                let fitted = host.view.canvas.fitting(&host.projects.default.graph.nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
                 assert_eq!(host.view.canvas.camera, fitted, "{width}x{height} {scale}");
             }
         }
@@ -4252,7 +4292,7 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
     let node = project.graph.nodes.iter().find(|n| n.id == "in.mic").unwrap().clone();
 
     // Each part of a card in turn lies under a command: the switch, the port, the name and the body.
-    let [plus, reset, minus, fit, wheel, flow] = view_tool_bounds(&ctx).map(middle);
+    let [plus, reset, minus, fit, center, options] = view_tool_bounds(&ctx).map(middle);
     let port = port_graph_position(&node, PortDirection::Out, "audio").unwrap();
     let card = (node.xy[0] as f32, node.xy[1] as f32);
     for part in [(card.0 + 250., card.1 + 26.), port, (card.0 + 90., card.1 + 26.), (card.0 + 90., card.1 + 62.)] {
@@ -4272,14 +4312,14 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
         assert_eq!((once.zoom_percent(), app.node_graph().canvas.camera.zoom_percent()), (110, 121));
         // A press that slides off a step keeps to that step: no pan and no move of a node. The other
         // commands do nothing.
-        for (from, after) in [(plus, once), (reset, camera), (fit, camera), (wheel, camera), (flow, camera)] {
+        for (from, after) in [(plus, once), (reset, camera), (fit, camera), (center, camera), (options, camera)] {
             app.node_graph_mut().canvas.camera = camera;
             step_frames(&mut ctx, &mut target, &mut app, 2);
             drag_between(&mut ctx, &mut target, &mut app, from, (from.0 - 220., from.1 - 90.));
             step_frames(&mut ctx, &mut target, &mut app, 30);
             assert_eq!(app.node_graph().canvas.camera, after, "from {from:?}");
         }
-        assert_eq!(view_tools(&ctx).map(|tool| tool.label().unwrap().to_owned())[4..], [ng::WHEEL_ZOOM.to_string(), ng::FLOW_ON.to_string()]);
+        assert_eq!(view_options(&ctx), None);
         // The wheel and a pinch over the strip zoom around the pointer, as they do beside it.
         let under = |camera: Camera| camera.local_to_graph(plus.0 - vp.x, plus.1 - vp.y);
         for pinch in [false, true] {
@@ -4315,7 +4355,7 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
         assert_eq!((view.selected_node_id(), &view.drawer), (None, &DetailDrawer::Closed));
         assert!(view.canvas.inline_rename.is_none() && !view.add_dialog.is_open());
         assert_eq!(view.current_plan_id(), plan);
-        assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&flow_text::SAVE_PLAN.to_string())), "the graph was edited");
+        assert!(!can_save(&ctx), "the graph was edited");
     }
 
     // A pan that ends over the strip pans and does not press a command.
@@ -4339,7 +4379,7 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
     // The commands wait behind the dialog, for the pointer and for the keyboard.
     let camera = app.node_graph().canvas.camera;
     let names = view_tools(&ctx).map(|tool| tool.label().unwrap().to_owned());
-    for (x, y) in [plus, fit, wheel, flow] {
+    for (x, y) in [plus, fit, center, options] {
         click_at(&mut ctx, &mut target, &mut app, x, y);
     }
     for _ in 0..60 {
@@ -4355,6 +4395,7 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
     step_frames(&mut ctx, &mut target, &mut app, 30);
     assert_eq!(app.node_graph().canvas.camera, camera);
     assert_eq!(view_tools(&ctx).map(|tool| tool.label().unwrap().to_owned()), names);
+    assert_eq!(view_options(&ctx), None);
     app.node_graph_mut().add_dialog.close();
     step_frames(&mut ctx, &mut target, &mut app, 3);
 
@@ -4463,7 +4504,7 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
 }
 
 #[test]
-fn clean_named_workflow_keeps_start_and_only_repeats_its_name_on_the_rail() {
+fn the_bar_names_a_clean_workflow_and_offers_its_start() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let mut host = sidebar_host(&run);
@@ -4472,7 +4513,7 @@ fn clean_named_workflow_keeps_start_and_only_repeats_its_name_on_the_rail() {
     let project = &mut host.projects.saved[0];
     project.name = "字幕だけ".into();
     project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
-    let label = astarot_i18n::tr!(ng::sidebar::APPLIED, name = project.name.clone()).to_string();
+    let name = project.name.clone();
     host.projects.active = Some(project.clone());
     host.view.restore_view_state(GraphViewState { last_plan_id: 1, ..Default::default() }, &host.projects);
     let mut ctx = Context::new(host.theme.to_cpui_theme());
@@ -4484,7 +4525,12 @@ fn clean_named_workflow_keeps_start_and_only_repeats_its_name_on_the_rail() {
         let tree = ctx.accessibility();
         assert_eq!(host.view.current_plan_id(), 1);
         assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::OPEN_START.to_string())));
-        assert_eq!(tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(label.as_str()))), width == 640.);
+        let bar = f64::from(host.height) - 52.;
+        for words in [name.as_str(), ng::bar::APPLIED.to_string().as_str()] {
+            assert_eq!(tree.nodes.iter().filter(|(_, n)| [n.label(), n.value()].contains(&Some(words))
+                && n.bounds().is_some_and(|b| b.y0 >= bar)).count(), 1, "{words} at {width}");
+        }
+        assert!(!can_save(&ctx));
         assert!(!tree.nodes.iter().any(|(_, n)| n.role() == Role::TextInput
             && n.label() == Some(&ng::sidebar::NAME.to_string())));
         save_offscreen_png(&target, &format!("clean-workflow-{width}.png"));
@@ -4766,9 +4812,9 @@ fn keyboard_guidance_opens_the_template_and_start_without_capturing() {
     step_frames(&mut ctx, &mut target, &mut app, 4);
     assert_eq!(app.setup_progress().total, 3);
     let tree = ctx.accessibility();
-    let applied = astarot_i18n::tr!(ng::sidebar::APPLIED, name = core.saved_projects()[0].name.clone()).to_string();
-    assert!(!tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(applied.as_str()))
-        || (n.role() == Role::TextInput && n.label() == Some(&ng::sidebar::NAME.to_string()))));
+    let applied = ng::bar::APPLIED.to_string();
+    assert!(tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(applied.as_str()))));
+    assert!(!tree.nodes.iter().any(|(_, n)| n.role() == Role::TextInput && n.label() == Some(&ng::sidebar::NAME.to_string())));
     for _ in 0..70 {
         if focused_label(&ctx) == ng::OPEN_START.to_string() { break; }
         ctx.input.push_key(Key::Tab);

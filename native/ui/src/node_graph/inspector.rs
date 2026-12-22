@@ -19,7 +19,7 @@ use astarot_core::controller::messages::plan::{Project, files};
 use astarot_i18n::keys::io_flow as flow_text;
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
-use cpui::{FontWeight, Key, Response, Ui};
+use cpui::{FontWeight, IconName, Key, Response, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, danger_theme, scaled_switch, status_readout};
 
 use crate::settings_frame::PageId;
@@ -237,6 +237,8 @@ pub enum InspectorAction {
     DuplicateToEdit,
     ToggleNodeEnabled { id: String, on: bool },
     DuplicateNode(String),
+    /// Starts to connect the node without a drag.
+    Connect(String),
     DeleteNode(String),
     SetRouteOn { route: &'static str, on: bool },
     SetRouteTranslate { route: &'static str, translate: bool },
@@ -631,6 +633,11 @@ pub(super) fn show_inspector(
                                             .response();
                                         if dup_node.clicked() && unlocked {
                                             action = Some(InspectorAction::DuplicateNode(meta.id.clone()));
+                                        }
+                                        let connect = ng::stage2::KEYBOARD_WIRE_BUTTON.to_string();
+                                        if ui.button("").icon(IconName::Link).icon_only().small().outline().disabled(!unlocked)
+                                            .aria_label(&connect).tooltip(&connect).clicked() && unlocked {
+                                            action = Some(InspectorAction::Connect(meta.id.clone()));
                                         }
                                         ui.column().w_fill().children(|_| {});
                                         let del_node = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {

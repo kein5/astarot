@@ -163,8 +163,7 @@ impl Desk {
 
     /// Duplicates the default workflow: the copy can be edited.
     fn edit_a_copy(&mut self) {
-        let label = ng::DUPLICATE_PLAN.to_string();
-        self.click_on(Role::Button, &label);
+        self.click_on(Role::Button, &ng::bar::EDIT_COPY.to_string());
         self.frames(3);
         assert_ne!(self.app.node_graph().current_plan_id(), 0);
     }
@@ -816,7 +815,7 @@ fn a_card_opened_with_the_keyboard_comes_into_view() {
         desk.click_on(Role::Button, &hide(RVC));
         // The card stands at the lower edge, with room for no setting under it.
         let view = desk.app.node_graph().canvas.viewport;
-        let below = view.y + view.h - desk.on_card("rvc.self", 0.0, 118.0).1;
+        let below = view.y + view.h - desk.on_card("rvc.self", 0.0, 142.0).1;
         desk.app.node_graph_mut().canvas.camera.pan_y += below - 2.0;
         desk.frames(2);
         let before = desk.camera();
@@ -857,7 +856,7 @@ fn a_switch_of_the_route_on_the_card_is_the_one_in_the_panel() {
     let mut desk = Desk::new();
     desk.edit_a_copy();
     // The copy leaves the microphone's route off, as its text waits for a consent. The speaker's is on.
-    let chevron = desk.on_card("tx.speaker", 11.0, 24.0);
+    let chevron = desk.on_card("tx.speaker", 142.0, 124.0);
     desk.click(chevron);
     desk.frames(12);
     let on_card = field(TRANSLATE, ng::settings::TRANSLATE);
@@ -874,6 +873,31 @@ fn a_switch_of_the_route_on_the_card_is_the_one_in_the_panel() {
 }
 
 #[test]
+fn the_foot_of_the_details_starts_a_wire_from_the_node_without_a_drag() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    desk.edit_a_copy();
+    let body = desk.on_card("in.mic", 100.0, 62.0);
+    desk.click(body);
+    assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Node("in.mic".into()));
+    // The details hold more than the window shows: the button comes into view with the keyboard.
+    let connect = ng::stage2::KEYBOARD_WIRE_BUTTON.to_string();
+    for _ in 0..80 {
+        if focused_label(&desk.ctx) == connect { break; }
+        desk.key(Key::Tab);
+    }
+    assert_eq!(focused_label(&desk.ctx), connect);
+    desk.key(Key::Enter);
+    desk.frames(3);
+    let graph = desk.app.node_graph();
+    assert_eq!(graph.drawer, DetailDrawer::Closed, "the graph with the ports is in view");
+    assert!(graph.canvas.keyboard_wire.is_some());
+    desk.key(Key::Escape);
+    assert!(desk.app.node_graph().canvas.keyboard_wire.is_none());
+    desk.done();
+}
+
+#[test]
 fn large_text_and_a_narrow_window_keep_every_field_in_its_card() {
     let _lang = astarot_i18n::testing::use_language("ja");
     for (width, height, scaling) in [(1280.0, 720.0, 200), (900.0, 640.0, 100), (700.0, 640.0, 150)] {
@@ -886,7 +910,7 @@ fn large_text_and_a_narrow_window_keep_every_field_in_its_card() {
         let fields: Vec<_> = desk.ctx.accessibility().nodes.iter()
             .filter(|(_, node)| node.role() == Role::SpinButton).filter_map(|(_, node)| node.bounds()).collect();
         assert_eq!(fields.len(), 2, "{width} at {scaling}%");
-        let (left, top) = desk.on_card("rvc.self", 0.0, 118.0);
+        let (left, top) = desk.on_card("rvc.self", 0.0, 142.0);
         let viewport = desk.app.node_graph().canvas.viewport;
         let mut above = f64::from(top);
         for bounds in fields {

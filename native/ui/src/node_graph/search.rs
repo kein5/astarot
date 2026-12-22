@@ -59,15 +59,16 @@ pub struct NodeMeta {
 }
 
 impl NodeMeta {
-    /// The compact face is independent of the full search, tooltip and AccessKit text.
-    pub(super) fn face(&self) -> (super::card_frame::CardStatusTone, &str) {
+    /// The mark and the words of the card's status line. Without `detail` the graph is drawn small,
+    /// and a stopped node gives only what is chosen: the mark says that it does not run.
+    pub(super) fn face(&self, detail: bool) -> (super::card_frame::CardStatusTone, &str) {
         use super::card_frame::CardStatusTone;
         match self.card_state {
             NodeCardState::SelfOff | NodeCardState::StoppedByWorkflow | NodeCardState::EmergencyStopped => {
                 if let Some(reason) = &self.attention {
                     (CardStatusTone::Warning, reason)
                 } else {
-                    (CardStatusTone::Inactive, "")
+                    (CardStatusTone::Inactive, if detail { &self.status_line } else { &self.summary })
                 }
             }
             NodeCardState::Running => (CardStatusTone::Active, self.outlet.as_ref().unwrap_or(&self.status_line)),
@@ -777,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn only_idle_cards_without_actionable_reasons_drop_the_visual_line() {
+    fn a_card_tells_what_is_chosen_unless_something_needs_attention() {
         let _lang = astarot_i18n::testing::use_language("en");
         use super::super::card_frame::CardStatusTone;
         let project = sample_project();
@@ -788,15 +789,16 @@ mod tests {
         m.attention = None;
         for state in [NodeCardState::SelfOff, NodeCardState::StoppedByWorkflow, NodeCardState::EmergencyStopped] {
             m.card_state = state;
-            assert_eq!(m.face(), (CardStatusTone::Inactive, ""));
+            assert_eq!(m.face(true), (CardStatusTone::Inactive, m.status_line.as_str()));
+            assert_eq!(m.face(false), (CardStatusTone::Inactive, m.summary.as_str()), "a graph drawn small leaves the state to the mark");
             assert!(super::super::canvas::node_aria_label(m, false).contains(&m.status_line));
         }
         m.attention = Some("reason".into());
-        assert_eq!(m.face(), (CardStatusTone::Warning, "reason"));
+        assert_eq!(m.face(true), (CardStatusTone::Warning, "reason"));
         m.attention = None;
         for state in [NodeCardState::Running, NodeCardState::ConsentRequired, NodeCardState::InputDisconnected, NodeCardState::StoppedBySafeMode] {
             m.card_state = state;
-            assert_eq!(m.face(), (state.tone(), m.status_line.as_str()));
+            assert_eq!(m.face(true), (state.tone(), m.status_line.as_str()));
         }
         let mut cfg = NodeConfigSummary { populated: true, ..Default::default() };
         assert!(super::super::catalog::missing_setup("core.asr", &cfg));

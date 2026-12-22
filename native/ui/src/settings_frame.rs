@@ -90,8 +90,8 @@ use segal_cpui::{
     sidebar_entry, sidebar_width, status_readout,
 };
 
-/// The corner radius of the frame's pane, the graph's.
-const PANE_RADIUS: f32 = 10.0;
+/// The corners of the pane beside the sidebar, the graph's and the frame's.
+pub(crate) const PANE_RADIUS: f32 = 10.0;
 
 use crate::core_link::{CoreLink, Watch};
 use crate::scroll_anchor::{AnchorKind, ScrollAnchor};

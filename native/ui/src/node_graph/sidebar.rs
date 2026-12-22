@@ -6,7 +6,7 @@ use astarot_core::controller::messages::plan::workflow::{
 use segal_cpui::{ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemList, ItemMark, ItemRow};
 
 #[derive(Clone, Copy)]
-enum Command {
+pub(super) enum Command {
     Rename,
     Duplicate,
     Delete,
@@ -133,13 +133,13 @@ const PLUS_INSET: f32 = 17.;
 
 /// [`ICON_SIDE`] at the UI size in use. It stops at 24 px, since neither the rail nor the bottom
 /// bar grows with the UI, and never goes below its own size.
-fn icon_side(theme: &SegalTheme) -> f32 {
+pub(super) fn icon_side(theme: &SegalTheme) -> f32 {
     (ICON_SIDE * theme.ui_scaling_percent as f32 / 100.).clamp(ICON_SIDE, 24.)
 }
 
 /// `base` for buttons that show an icon alone, `side` large. CPUI makes a button's icon 2 px
 /// larger than its words would be.
-fn icon_buttons(base: cpui::Theme, side: f32) -> cpui::Theme {
+pub(super) fn icon_buttons(base: cpui::Theme, side: f32) -> cpui::Theme {
     let size = side - 2.;
     cpui::Theme { font_size: size, font_size_sm: size, ..base }
 }
@@ -408,13 +408,17 @@ impl NodeGraphViewState {
         let gap = t.spacing.small.min(8.);
         bar.spacing = tight_gap;
         let icons = icon_buttons(bar, icon_side(t));
+        // The words start under the icons of the sidebar.
+        let left = Column::new(t, 0.).center() - icon_side(t) / 2.;
+        // Save would look like the settings' own on their page, which keeps every change by itself.
+        let workflow = graph && matches!(self.sidebar.page, Page::Graph | Page::List);
+        let edge = if narrow { tight_gap } else { gap };
         ui.with_theme(bar, |ui| {
             ui.row()
                 .w_fill()
                 .h(BAR_HEIGHT)
-                // The words start under the icons of the sidebar.
-                .pl(Column::new(t, 0.).center() - icon_side(t) / 2.)
-                .gap(if narrow { tight_gap } else { gap })
+                .pl(left)
+                .gap(edge)
                 .items_center()
                 .bg(t.palette.rail)
                 .children(|ui| {
@@ -442,8 +446,21 @@ impl NodeGraphViewState {
                     } else {
                         None
                     };
-                    if let Some((short, full)) = status {
+                    if workflow {
+                        // The bell, the mute and Stop keep their places, and so does what is captured.
+                        let said = status.map_or(0., |(short, _)| {
+                            ui.font_system().measure(cpui::Font::ui(bar.font_size_sm), &short.to_string()) + edge
+                        });
+                        let room = cx.width - 2. * super::EDGE - left - 3. * (44. + edge) - said - edge;
+                        // Over an open sidebar the steps start under the tools of the graph.
+                        let start = (!self.sidebar.compact)
+                            .then(|| super::sidebar_width(t, cx.width) + t.spacing.small + pane_inset(t) - left);
+                        self.workflow_bar(ui, cx, room, start, blocked, actions);
+                    }
+                    ui.row().w_fill().justify_end().items_center().overflow_hidden().children(|ui| {
+                        let Some((short, full)) = status else { return };
                         ui.text(short.to_string())
+                            .truncate()
                             .aria_role(Role::Status)
                             .aria_label(full.to_string())
                             .when(full == words::UNCONFIRMED, |text| text.aria_description(tr!(flow_text::STOP_FAILED)))
@@ -453,8 +470,7 @@ impl NodeGraphViewState {
                             } else {
                                 t.palette.text
                             });
-                    }
-                    ui.spacer();
+                    });
                     self.sidebar.notice_rect = None;
                     let label = if self.sidebar.unread { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS }.to_string();
                     let bell = ui.with_theme(icons, |ui| {
@@ -889,7 +905,7 @@ impl NodeGraphViewState {
         // What scrolls runs to the pane's lower edge, as on a settings page.
         let foot = if self.sidebar.page == Page::List { inset } else { 0. };
         let pane = ui.column().fill().px(inset).pt(inset).pb(foot).gap(theme.spacing.medium);
-        pane.bg(theme.palette.canvas).rounded(10.).children(|ui| {
+        pane.bg(theme.palette.canvas).rounded(super::PANE_RADIUS).children(|ui| {
             // One column for the name and the cards, as wide as a settings page's.
             let column = |ui: &mut Ui<'_>, fill: bool, body: &mut dyn FnMut(&mut Ui<'_>)| {
                 let outer = if fill { ui.scroll().fill().items_center() } else { ui.column().w_fill().items_center() };
@@ -1304,7 +1320,7 @@ mod tests {
 }
 
 impl NodeGraphViewState {
-    fn handle_row(
+    pub(super) fn handle_row(
         &mut self,
         ui: &mut Ui<'_>,
         projects: &Projects,

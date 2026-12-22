@@ -29,9 +29,9 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 |---|---|
 | Sidebar, list | Chooses, starts and arranges workflows ([The list of workflows](#the-list-of-workflows)) |
 | Sidebar, page buttons | Open Resources and the settings. In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page |
-| Commands above the canvas | Search, add a node, wire with the keyboard, undo and redo, the wheel's behavior, the flow animation |
-| Commands over the canvas, lower right | Zoom in and out, fit all nodes, return to 100% |
-| Bottom bar | The state of the open workflow with "Save" and "Apply this route", the state of the capture, the notifications, ASTAROT's output mute, and "Stop all" at the right end |
+| Commands above the canvas | "Add node" as a button of its own, then undo, redo and search in one group (decided on 2026-12-23) |
+| Commands over the canvas, lower right | Zoom in and out with the percentage between them, which returns to 100%, fit all nodes, center the selected node, and a menu for the wheel's behavior and the flow animation |
+| Bottom bar | At the left, the name and the state of the open workflow, a menu to rename, duplicate or discard its changes, "Save", and the next step: "Apply this route", or "Speech recognition → Start" once it is applied. At the right, the state of the capture, the notifications, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
 
 The settings open in the same window, on Appearance, beside the sidebar. A row of the list goes back to the graph from the settings and from Resources. Escape does the same in Resources.
 
@@ -60,7 +60,7 @@ While a dialog is open, the switches of the rows are disabled.
 - No device is chosen for the user, and no consent is filled in.
 - The result is a draft until it is saved.
 
-Duplicating a workflow also makes a draft. The copy keeps the nodes, wires and widths, and drops every consent. The default workflow cannot be edited, so editing it starts with a duplicate.
+Duplicating a workflow also makes a draft. The copy keeps the nodes, wires and widths, and drops every consent. The default workflow cannot be edited, so editing it starts with a duplicate: the bottom bar offers "Edit a copy" where the other workflows have "Save".
 
 ## Editing on the canvas
 
@@ -71,6 +71,7 @@ Duplicating a workflow also makes a draft. The copy keeps the nodes, wires and w
 | Press a card | Selects the node and opens its [details](#node-details) |
 | Press the name on a card | Renames the node in place |
 | Press the switch on a card | Turns the node on or off in the draft |
+| Press "Quick settings" at the foot of a card | Shows or hides the main settings of the node in the card. Only the kinds that have some carry it |
 | Drag a card | Moves it |
 | Drag the right edge of a card | Changes its width |
 | Drag from a port to another port | Connects them. The wire snaps to a port that can take it |
@@ -109,6 +110,8 @@ The details stand at the right of the graph, or at the bottom in a window narrow
 - "Route & behavior": whether the route is on, whether it translates, and the language preset (1 to 3).
 - "File outputs": which files the input is saved to.
 - "Layout & settings": the position, and links to the model catalog and to the settings page of the feature.
+
+The buttons at its foot duplicate or delete the node, and connect it with the keyboard as the C key does.
 
 Devices, engines, models and voices are set on the settings pages. The card shows the choice in use.
 
@@ -149,7 +152,7 @@ The row's switch and "Apply this route" do the same (`Core::start_workflow`):
 2. The core stops what runs and waits until the stop is confirmed.
 3. The core checks that the workflow, its version and the translation engine are still the ones the user confirmed, and then applies the workflow. If anything changed, it applies nothing and says so.
 
-**Applying starts no input.** The microphone starts from "Start" on the speech recognition page, which "Speech recognition → Start" above the canvas opens, and each feature starts from its own switch in the control panel. The workflow only limits where the results may go.
+**Applying starts no input.** The microphone starts from "Start" on the speech recognition page, which "Speech recognition → Start" in the bottom bar opens, and each feature starts from its own switch in the control panel. The workflow only limits where the results may go.
 
 Turning the row's switch off is [Stop all](#stop-all), with the same question.
 
@@ -239,9 +242,9 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 |---|---|
 | サイドバーの一覧 | ワークフローを選ぶ、始める、並べ替える（[ワークフローの一覧](#ワークフローの一覧)） |
 | サイドバーのページのボタン | 「リソース」と設定を開く。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く |
-| キャンバスの上のコマンド | 検索、ノードの追加、キーボードでの接続、元に戻すとやり直す、ホイールの働き、流れの表示 |
-| キャンバスの右下のコマンド | 拡大、縮小、すべてのノードを表示、100%に戻す |
-| ボトムバー | 開いているワークフローの状態と「保存」「この経路を適用」、収音の状態、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」 |
+| キャンバスの上のコマンド | 独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索（2026-12-23の決定） |
+| キャンバスの右下のコマンド | 拡大と縮小、そのあいだの倍率（押すと100%に戻る）、すべてのノードを表示、選んだノードを中央に表示、ホイールの働きと流れの表示を選ぶメニュー |
+| ボトムバー | 左に、開いているワークフローの名前と状態、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」と、次にすること（「この経路を適用」。適用したあとは「音声認識 → 開始」）。右に、収音の状態、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |
 
 設定は同じウィンドウで、サイドバーの横に開き、最初に「デザイン」を表示する。設定と「リソース」からは、一覧の行を押すとグラフへ戻る。「リソース」ではEscでも戻る。
 
@@ -270,7 +273,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 - 機器は代わりに選ばず、同意も済ませない。
 - 保存するまでは下書きである。
 
-複製も下書きになる。ノード、線、幅は引き継ぎ、同意はすべて外す。既定のワークフローは編集できないので、編集は複製から始める。
+複製も下書きになる。ノード、線、幅は引き継ぎ、同意はすべて外す。既定のワークフローは編集できないので、編集は複製から始める。ほかのワークフローで「保存」が並ぶ所に、ボトムバーは「複製して編集」を出す。
 
 ## キャンバスでの編集
 
@@ -281,6 +284,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | カードを押す | ノードを選び、[詳細](#ノードの詳細)を開く |
 | カードの名前を押す | その場で名前を変える |
 | カードのスイッチを押す | 下書きのノードをオンかオフにする |
+| カードの下端の「簡易設定」を押す | ノードの主な設定をカードの中に出す、しまう。設定のある種類にだけ付く |
 | カードをドラッグする | 動かす |
 | カードの右端をドラッグする | 幅を変える |
 | ポートから別のポートへドラッグする | つなぐ。線は、つなげるポートに吸い付く |
@@ -319,6 +323,8 @@ Escは1つずつ閉じる。ダイアログ、次に配置・改名・接続の�
 - 「経路と動作」：経路を使うか、翻訳するか、言語プリセット（1〜3）。
 - 「ファイル出力」：その入力をどのファイルに保存するか。
 - 「配置と共通設定」：位置と、モデルカタログ、その機能の設定ページへのリンク。
+
+足元のボタンで、ノードの複製と削除、キーボードでの接続（Cキーと同じ）ができる。
 
 機器、エンジン、モデル、声は設定のページで決める。カードには今の選択を表示する。
 
@@ -359,7 +365,7 @@ Escは1つずつ閉じる。ダイアログ、次に配置・改名・接続の�
 2. 中核が、動いているものを止め、停止を確認できるまで待つ。
 3. ワークフローとその版、翻訳エンジンが、利用者が確かめたときと同じかを中核が調べてから適用する。どれかが変わっていれば適用せず、そのことを知らせる。
 
-**適用しても入力は始まらない。** マイクは音声認識のページの「開始」で始める。このページはキャンバスの上の「音声認識 → 開始」から開ける。ほかの機能は操作パネルのそれぞれのスイッチで始める。ワークフローが決めるのは、結果を流してよい先だけである。
+**適用しても入力は始まらない。** マイクは音声認識のページの「開始」で始める。このページはボトムバーの「音声認識 → 開始」から開ける。ほかの機能は操作パネルのそれぞれのスイッチで始める。ワークフローが決めるのは、結果を流してよい先だけである。
 
 行のスイッチをオフにすると、[すべて停止](#すべて停止)と同じ確認を出し、同じように止める。
 

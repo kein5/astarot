@@ -11,6 +11,7 @@ mod plugin;
 mod rail;
 pub mod search;
 mod sidebar;
+mod workflow_bar;
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
@@ -25,11 +26,11 @@ use astarot_i18n::keys::io_flow as flow_text;
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::voice_ui;
 use astarot_i18n::tr;
-use cpui::{FontWeight, IconName, Key, Place, Rect, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, ToolStrip, danger_theme, status_readout};
+use cpui::{Align, FontWeight, IconName, Key, Place, Rect, Side, Ui};
+use segal_cpui::{ReadoutTone, SegalTheme, ToolStrip, danger_theme, island_command, status_readout, tool_island};
 
 use crate::io_flow::Projects;
-use crate::settings_frame::PageId;
+use crate::settings_frame::{PANE_RADIUS, PageId};
 use crate::voice_controls::VoiceState;
 
 use self::canvas::{CanvasEvent, EdgeKey, GraphCanvas, VERTICAL_BREAKPOINT, ZOOM_STEP};
@@ -1025,7 +1026,7 @@ impl NodeGraphViewState {
         let can_edit_graph =
             project_snapshot.unresolved.is_empty() && unlocked && !modal_open && !discard_open;
 
-        self.canvas.opened = self.settings.heights(&catalog, theme);
+        self.canvas.taller = self.settings.heights(&catalog, theme);
         if self.canvas.is_gliding() {
             let now = ui.input().time.unwrap_or_else(Instant::now);
             if self.canvas.advance_glide(now, theme.motion.reduced) {
@@ -1056,11 +1057,13 @@ impl NodeGraphViewState {
                 if self.sidebar_page(ui, cx, compact, modal_open || discard_open, &mut actions) {
                     return;
                 }
+                // The graph runs to the edges of its pane. Only what stands in rows keeps clear of them.
+                let inset = if cx.height < 380. { theme.spacing.xsmall }
+                    else if vertical_mode { theme.spacing.small }
+                    else { pane_inset(theme) };
                 ui.column()
                 .fill()
-                .p(if compact || cx.height < 380. { theme.spacing.xsmall } else { pane_inset(theme) })
-                .gap(theme.spacing.xsmall)
-                .bg(theme.palette.canvas).rounded(10.)
+                .bg(theme.palette.canvas).rounded(PANE_RADIUS)
                 .children(|ui| {
                     // In a shallow window, let the open drawer own the workspace.
                     // Escape or Close restores the same toolbar and draft.
@@ -1068,7 +1071,7 @@ impl NodeGraphViewState {
                     let shallow = cx.height < 270. * scale;
                     let focus_drawer = drawer_open && project_snapshot.unresolved.is_empty()
                         && (shallow || (!right_drawer && cx.height < 420. * scale));
-                    if focus_drawer {
+                    ui.column().w_fill().px(inset).pt(inset).pb(theme.spacing.xsmall).gap(theme.spacing.xsmall).children(|ui| if focus_drawer {
                         if let Some((tone, message)) = self.project_notice(cx) {
                             let color = if matches!(tone, ReadoutTone::Failed) {
                                 theme.palette.state_failed
@@ -1083,25 +1086,10 @@ impl NodeGraphViewState {
                         }
                     } else {
                         let mut controls = |ui: &mut Ui<'_>| {
-                            ui.flow().items_center().gap(theme.spacing.small).children(|ui| {
-                                self.render_canvas_toolbar(ui, theme, true, &project_snapshot, &catalog, unlocked, &mut actions);
-                                self.duplicate_button(ui, cx, unlocked, &project_snapshot);
-                                if !dirty && !cx.audience.mic_live && project_snapshot.unresolved.is_empty()
-                                    && Self::is_applied(&project_snapshot, cx.projects) && has_mic_recognition(&project_snapshot)
-                                {
-                                    let mut link = ui.theme();
-                                    link.font_size_sm = link.font_size_sm.min(18.);
-                                    ui.with_theme(link, |ui| {
-                                        if ui.button(tr!(ng::OPEN_START)).small().primary()
-                                            .disabled(!can_edit_graph || self.canvas.input_blocked).clicked() {
-                                            actions.push(NodeGraphAction::OpenSetting("voice_route.start_stop"));
-                                        }
-                                    });
-                                }
-                            });
+                            self.render_canvas_toolbar(ui, theme, &project_snapshot, unlocked);
                             self.render_recovery(ui, cx, &mut actions);
                             if shallow {
-                                self.render_bottom_bar(ui, cx, shallow, dirty, unlocked, &mut actions);
+                                self.render_notices(ui, cx);
                             }
                         };
                         if shallow {
@@ -1111,7 +1099,7 @@ impl NodeGraphViewState {
                             controls(ui);
                         }
                         self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
-                    }
+                    });
 
                     let selected_id_owned = self.selected_node_id().map(str::to_owned);
                     let mut canvas_events = Vec::new();
@@ -1135,7 +1123,7 @@ impl NodeGraphViewState {
 
                     if !project_snapshot.unresolved.is_empty() {
                         let kinds = project_snapshot.unresolved.join(", ");
-                        ui.column()
+                        ui.column().fill().px(inset).pb(inset).children(|ui| ui.column()
                             .fill()
                             .p(theme.spacing.large)
                             .gap(theme.spacing.medium)
@@ -1160,7 +1148,7 @@ impl NodeGraphViewState {
                                 if back_btn.clicked() {
                                     return_to_default = true;
                                 }
-                            });
+                            }));
                     } else {
                         // What floats stands in the order it is declared. While a card shows its settings,
                         // the view commands and the panel come first, so that the list of a field in it
@@ -1321,9 +1309,9 @@ impl NodeGraphViewState {
                     }
                     self.apply_node_edits(cx.projects);
 
-                    // 5. Bottom bar (Active plan name, status badge, plan name, Discard, Save, Stop all & Apply).
-                    if !focus_drawer && !shallow {
-                        self.render_bottom_bar(ui, cx, shallow, dirty, unlocked, &mut actions);
+                    // 5. What became of the last command. The bottom bar has the workflow itself.
+                    if !focus_drawer && !shallow && self.has_notices(cx) {
+                        ui.column().w_fill().p(inset).gap(theme.spacing.xsmall).children(|ui| self.render_notices(ui, cx));
                     }
                 });
             });
@@ -1403,20 +1391,6 @@ impl NodeGraphViewState {
         actions
     }
 
-    fn duplicate_button(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, unlocked: bool, project: &Project) {
-        let dup = ui
-            .button("")
-            .icon(IconName::Copy).icon_only()
-            .aria_label(tr!(ng::DUPLICATE_PLAN)).tooltip(tr!(ng::DUPLICATE_PLAN))
-            .small()
-            .ghost()
-            .disabled(!unlocked || !project.unresolved.is_empty())
-            .response();
-        if dup.clicked() {
-            self.promote_default_to_draft(cx.projects);
-        }
-    }
-
     fn render_recovery(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
         let theme = cx.theme;
         if !self.stop_pending && !cx.projects.stopping {
@@ -1440,89 +1414,54 @@ impl NodeGraphViewState {
         }
     }
 
-    fn render_canvas_toolbar(
-        &mut self,
-        ui: &mut Ui<'_>,
-        theme: &SegalTheme,
-        shallow: bool,
-        project: &Project,
-        _catalog: &[NodeMeta],
-        unlocked: bool,
-        _actions: &mut Vec<NodeGraphAction>,
-    ) {
-        let can_undo = self
-            .drafts
-            .get(&self.current_plan_id)
-            .is_some_and(|d| !d.undo.is_empty());
-        let can_redo = self
-            .drafts
-            .get(&self.current_plan_id)
-            .is_some_and(|d| !d.redo.is_empty());
-        let has_selection = self.selected_node_id().is_some();
+    /// The tools at the upper left of the graph: adding a node stands alone, and what goes with
+    /// the edits made so far shares one island.
+    fn render_canvas_toolbar(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, project: &Project, unlocked: bool) {
+        let draft = self.drafts.get(&self.current_plan_id);
+        let can_undo = draft.is_some_and(|d| !d.undo.is_empty());
+        let can_redo = draft.is_some_and(|d| !d.redo.is_empty());
         let can_add = unlocked && project.unresolved.is_empty();
-
-        if shallow { ui.row() } else { ui.flow().w_fill() }
-            .gap(pane_inset(theme))
-            .items_center()
-            .children(|ui| {
-                // Top-left "+ Add node" primary entry point per screen rules.
-                let mut tools = segal_cpui::IconTools::default();
-                let locked = ng::EDIT_LOCKED.to_string();
-                ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
-                    let add_btn = tools.command(ui, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), (!can_add).then_some(locked.as_str()));
-                    if add_btn.clicked() && can_add {
-                        self.add_dialog.open(AddDialogMode::Palette);
+        // The words give way in a narrow graph, where the sidebar leaves them no room.
+        let labelled = self.canvas.viewport.w >= 380. * (theme.ui_scaling_percent as f32 / 100.).max(1.);
+        ui.row().items_center().gap(theme.spacing.small).children(|ui| {
+            let locked = ng::EDIT_LOCKED.to_string();
+            let add = island_command(ui, theme, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), labelled, (!can_add).then_some(locked.as_str()));
+            if add.clicked() && can_add {
+                self.add_dialog.open(AddDialogMode::Palette);
+            }
+            tool_island(ui, theme, |ui, tools| {
+                if tools.command(ui, IconName::Undo, &ng::UNDO.to_string(), (!can_undo).then_some(&ng::NO_UNDO.to_string())).clicked() && can_undo {
+                    self.undo_current();
+                }
+                if tools.command(ui, IconName::Redo, &ng::REDO.to_string(), (!can_redo).then_some(&ng::NO_REDO.to_string())).clicked() && can_redo {
+                    self.redo_current();
+                }
+                let mut search_open = matches!(self.drawer, DetailDrawer::Search);
+                let search_btn = tools.toggle(ui, theme, IconName::Search, &ng::SEARCH_LIST.to_string(), &mut search_open);
+                if std::mem::take(&mut self.return_to_search) {
+                    ui.focus(&search_btn);
+                }
+                if search_btn.changed() {
+                    if search_open {
+                        self.open_search();
+                    } else {
+                        self.close_search();
                     }
-
-                    let mut search_open = matches!(self.drawer, DetailDrawer::Search);
-                    let search_btn = tools.toggle(ui, theme, IconName::Search, &ng::SEARCH_LIST.to_string(), &mut search_open);
-                    if std::mem::take(&mut self.return_to_search) {
-                        ui.focus(&search_btn);
-                    }
-                    if search_btn.changed() {
-                        if search_open {
-                            self.open_search();
-                        } else {
-                            self.close_search();
-                        }
-                    }
-
-                    // Keyboard 2-step wiring entry button for the selected or focused node.
-                    let wire_source = self
-                        .selected_node_id()
-                        .or(self.canvas.roving_focus_id.as_deref())
-                        .map(str::to_owned);
-                    let reason = ng::SELECT_FIRST.to_string();
-                    let kb_wire_btn = tools.command(ui, IconName::Link, &ng::stage2::KEYBOARD_WIRE_BUTTON.to_string(),
-                        if !can_add {Some(&locked)} else if wire_source.is_none() {Some(&reason)} else {None});
-                    if kb_wire_btn.clicked()
-                        && can_add
-                        && let Some(src_id) = wire_source
-                    {
-                        if !self.canvas.start_keyboard_wire(&src_id, project) {
-                            self.toast = Some(GraphToast {
-                                tone: ReadoutTone::Info,
-                                message: ng::stage2::KEYBOARD_WIRE_NO_TARGETS.to_string(),
-                                can_undo: false,
-                                undo_target: None,
-                            });
-                        }
-                    }
-
-                    if tools.command(ui, IconName::Locate, &ng::CENTER_SELECTION.to_string(), (!has_selection).then_some(reason.as_str())).clicked() && has_selection {
-                        self.center_on_selected(project);
-                    }
-                });
-                ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
-                    if tools.command(ui, IconName::Undo, &ng::UNDO.to_string(), (!can_undo).then_some(&ng::NO_UNDO.to_string())).clicked() && can_undo {
-                        self.undo_current();
-                    }
-                    if tools.command(ui, IconName::Redo, &ng::REDO.to_string(), (!can_redo).then_some(&ng::NO_REDO.to_string())).clicked() && can_redo {
-                        self.redo_current();
-                    }
-                });
-                tools.finish(ui);
+                }
             });
+        });
+    }
+
+    /// Starts to connect a node with the keyboard or with presses alone, instead of a drag.
+    fn start_wire(&mut self, node: &str, project: &Project) {
+        if !self.canvas.start_keyboard_wire(node, project) {
+            self.toast = Some(GraphToast {
+                tone: ReadoutTone::Info,
+                message: ng::stage2::KEYBOARD_WIRE_NO_TARGETS.to_string(),
+                can_undo: false,
+                undo_target: None,
+            });
+        }
     }
 
     fn render_active_banners(
@@ -1719,113 +1658,18 @@ impl NodeGraphViewState {
         None
     }
 
-    fn render_bottom_bar(
-        &mut self,
-        ui: &mut Ui<'_>,
-        cx: &NodeGraphContext<'_>,
-        shallow: bool,
-        dirty: bool,
-        unlocked: bool,
-        actions: &mut Vec<NodeGraphAction>,
-    ) {
-        let theme = cx.theme;
-        let active_name = cx
-            .projects
-            .active
-            .as_ref()
-            .map_or_else(|| ng::sidebar::DEFAULT_NAME.to_string(), |p| p.name.clone());
-        let project = self.current_project(cx.projects);
-        let is_applied = Self::is_applied(&project, cx.projects);
-        // The expanded list identifies the applied workflow. Keep its name
-        // on the compact rail, and keep notices independent of the action row.
-        let notice = self.project_notice(cx);
-        let provider_changed = !project.provider_matches(&cx.projects.default);
-        let show_state = self.sidebar.compact || !is_applied || dirty || !project.unresolved.is_empty() || provider_changed;
-        if !show_state && notice.is_none() {
-            return;
+    fn has_notices(&self, cx: &NodeGraphContext<'_>) -> bool {
+        self.project_notice(cx).is_some() || !self.current_project(cx.projects).provider_matches(&cx.projects.default)
+    }
+
+    /// What became of the last command, and why this workflow does not translate.
+    fn render_notices(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>) {
+        if let Some((tone, message)) = self.project_notice(cx) {
+            status_readout(ui, cx.theme, tone, &message);
         }
-        let state_label = if !project.unresolved.is_empty() {
-            ng::STATE_READ_ONLY
-        } else if dirty {
-            ng::STATE_DRAFT
-        } else if !is_applied {
-            ng::STATE_UNAPPLIED
-        } else {
-            ng::STATE_RUNNING
-        };
-
-        ui.column().when(!shallow, |c| c.w_fill()).gap(theme.spacing.xsmall).children(|ui| {
-            if let Some((tone, message)) = notice {
-                status_readout(ui, theme, tone, &message);
-            }
-            if !show_state { return; }
-            if provider_changed {
-                status_readout(ui, theme, ReadoutTone::Warning, &flow_text::PROVIDER_CHANGED.to_string());
-            }
-
-            if shallow { ui.row() } else { ui.flow().w_fill() }
-                .gap(theme.spacing.small)
-                .items_center()
-                .children(|ui| {
-                    ui.text(tr!(ng::sidebar::APPLIED, name = active_name))
-                        .text_size(theme.typography.description)
-                        .font_weight(FontWeight::SEMIBOLD);
-                    if !is_applied || dirty || !project.unresolved.is_empty() {
-                        ui.text(state_label.to_string())
-                            .text_size(theme.typography.description)
-                            .text_color(if dirty { theme.palette.state_warning } else { theme.palette.secondary_text });
-
-                    }
-                    let current = self.current_project(cx.projects);
-                    let base_available = self.has_base(cx.projects);
-                    if dirty {
-                        let discard = ui
-                            .button(tr!(flow_text::DISCARD))
-                            .small()
-                            .ghost()
-                            .disabled(!unlocked || !base_available)
-                            .response();
-                        if discard.clicked() && unlocked && base_available {
-                            ui.open_dialog(DISCARD_DIALOG);
-                        }
-
-                        let reason = if !unlocked { Some(ng::WAIT_OPERATION) }
-                            else if !base_available { Some(ng::RELOAD_MISSING) }
-                            else if !current.unresolved.is_empty() { Some(ng::STATE_READ_ONLY) }
-                            else if current.name.trim().is_empty() { Some(ng::NAME_FIRST) }
-                            else if !ui.input().preedit.is_empty() { Some(ng::FINISH_INPUT) }
-                            else { None };
-                        let can_save = reason.is_none();
-                        let hint = reason.unwrap_or(ng::SAVE_FIRST).to_string();
-                        let save = ui.button("").icon(IconName::Save).icon_only()
-                            .aria_label(tr!(flow_text::SAVE_PLAN)).aria_description(&hint)
-                            .tooltip(tr!(flow_text::SAVE_PLAN)).small()
-                            .when(can_save, |b| b.primary()).disabled(!can_save).response();
-                        ui.text(&hint).text_size(theme.typography.description);
-                        if save.clicked() && can_save {
-                            self.settings.settle();
-                            self.apply_node_edits(cx.projects);
-                            actions.push(NodeGraphAction::SaveProject {
-                                draft_id: self.current_plan_id, project: Box::new(self.current_project(cx.projects)),
-                            });
-                        }
-                    } else if !is_applied {
-                        let reason = if !unlocked { Some(ng::WAIT_OPERATION) }
-                            else if !base_available || current.id != self.current_plan_id { Some(ng::RELOAD_MISSING) }
-                            else if !current.unresolved.is_empty() { Some(ng::STATE_READ_ONLY) }
-                            else if !current.provider_matches(&cx.projects.default) { Some(flow_text::PROVIDER_CHANGED) }
-                            else { None };
-                        let hint = reason.unwrap_or(ng::APPLY_EFFECT).to_string();
-                        let label = if cx.audience.any_live() { ng::SWITCH_ROUTE } else { ng::APPLY_ROUTE };
-                        let apply = ui.button(label.to_string()).small().primary().aria_description(&hint)
-                            .disabled(reason.is_some()).response();
-                        ui.text(&hint).text_size(theme.typography.description);
-                        if apply.clicked() && reason.is_none() {
-                            actions.push(NodeGraphAction::ApplyProject(Box::new(current)));
-                        }
-                    }
-                });
-        });
+        if !self.current_project(cx.projects).provider_matches(&cx.projects.default) {
+            status_readout(ui, cx.theme, ReadoutTone::Warning, &flow_text::PROVIDER_CHANGED.to_string());
+        }
     }
 
     /// Computes the approved overlay rectangle anchored inside `self.canvas.viewport`.
@@ -2071,14 +1915,7 @@ impl NodeGraphViewState {
                     if !can_edit_graph {
                         continue;
                     }
-                    if !self.canvas.start_keyboard_wire(&id, project) {
-                        self.toast = Some(GraphToast {
-                            tone: ReadoutTone::Info,
-                            message: ng::stage2::KEYBOARD_WIRE_NO_TARGETS.to_string(),
-                            can_undo: false,
-                            undo_target: None,
-                        });
-                    }
+                    self.start_wire(&id, project);
                 }
                 CanvasEvent::CameraChanged => {
                     self.record_viewport_dirty();
@@ -2616,6 +2453,12 @@ impl NodeGraphViewState {
             InspectorAction::ToggleNodeEnabled { id, on } => {
                 self.toggle_node_with_consent(&id, Some(on), projects);
             }
+            InspectorAction::Connect(id) => {
+                // The panel would hide some of the nodes there are to connect to.
+                self.close_inspector_keeping_selection();
+                let project = self.current_project(projects);
+                self.start_wire(&id, &project);
+            }
             InspectorAction::DuplicateNode(id) => {
                 self.ensure_editable_draft(projects);
                 if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
@@ -2735,13 +2578,13 @@ impl NodeGraphViewState {
     fn view_tools(&self, theme: &SegalTheme, right_drawer: bool, panel: Option<Rect>) -> Option<ToolStrip> {
         let area = self.free_canvas(right_drawer, panel);
         let margin = if right_drawer { OVERLAY_RIGHT_MARGIN } else { OVERLAY_BOTTOM_MARGIN };
-        ToolStrip::lower_right(theme, area, margin, 6)
+        ToolStrip::lower_right(theme, area, margin, &[3, 2, 1])
     }
 
-    /// Draws the view commands in ComfyUI's order: zoom in, zoom out, fit, how the canvas moves and
-    /// what it shows. The percentage stands between the two steps. The zoom belongs to the camera
-    /// alone: the strip reads it each frame and returns the same events as the keys do. Nothing
-    /// acts while it is `blocked` by a dialog.
+    /// Draws the view commands in three groups: the zoom with its percentage between the two steps,
+    /// where the camera goes, and a menu with how the canvas moves and what it shows. The zoom
+    /// belongs to the camera alone: the strip reads it each frame and returns the same events as
+    /// the keys do. Nothing acts while it is `blocked` by a dialog.
     fn show_view_tools(
         &mut self,
         ui: &mut Ui<'_>,
@@ -2766,25 +2609,33 @@ impl NodeGraphViewState {
             if tools.repeat_command(ui, IconName::Minus, &ng::ZOOM_OUT.to_string(), smallest.as_deref()) {
                 command = Some(CanvasEvent::ZoomOut);
             }
+            strip.divider(ui, theme);
             if tools.command(ui, IconName::Expand, &ng::FIT_VIEW.to_string(), None).clicked() {
                 command = Some(CanvasEvent::FitView);
             }
-            let (icon, wheel) = if self.view_state.wheel_zoom {
-                (IconName::Mouse, ng::WHEEL_ZOOM)
-            } else {
-                (IconName::Move, ng::WHEEL_PAN)
-            };
-            if tools.command(ui, icon, &wheel.to_string(), None).clicked() && !blocked {
+            let unselected = self.selected_node_id().is_none().then(|| ng::SELECT_FIRST.to_string());
+            if tools.command(ui, IconName::Locate, &ng::CENTER_SELECTION.to_string(), unselected.as_deref()).clicked() {
+                command = Some(CanvasEvent::CenterSelection);
+            }
+            strip.divider(ui, theme);
+            let options = tools.command(ui, IconName::More, &ng::view::OPTIONS.to_string(), None);
+            let (mut wheel, mut flow) = (false, false);
+            let shown = ui.with_theme(theme.to_cpui_theme(), |ui| {
+                ui.dropdown_menu(&options).side(Side::Left).align(Align::End).children(|ui| {
+                    wheel = ui.menu_item(ng::view::WHEEL_ZOOMS.to_string()).checked(self.view_state.wheel_zoom).clicked();
+                    // Reduced motion leaves nothing to switch: the item says why.
+                    let reduced = theme.motion.reduced;
+                    let label = if reduced { ng::view::FLOW_STILL } else { ng::view::FLOW };
+                    flow = ui.menu_item(label.to_string()).checked(self.view_state.animate_edges && !reduced)
+                        .disabled(reduced).clicked();
+                })
+            });
+            self.canvas.menu_open |= shown.is_some();
+            if wheel && !blocked {
                 self.view_state.wheel_zoom = !self.view_state.wheel_zoom;
                 self.view_state_dirty = true;
             }
-            let reduced = theme.motion.reduced.then(|| ng::MOTION_OFF.to_string());
-            let (icon, flow) = if self.view_state.animate_edges && reduced.is_none() {
-                (IconName::Eye, ng::FLOW_ON)
-            } else {
-                (IconName::EyeOff, ng::FLOW_OFF)
-            };
-            if tools.command(ui, icon, &flow.to_string(), reduced.as_deref()).clicked() && !blocked {
+            if flow && !blocked {
                 self.view_state.animate_edges = !self.view_state.animate_edges;
                 self.view_state_dirty = true;
             }
@@ -3472,8 +3323,10 @@ pub(crate) mod tests {
         for node in ["in.mic", "rvc.self", "out.audio"] {
             view.settings.toggle_open(node);
         }
-        view.canvas.opened = view.settings.heights(&catalog, &SegalTheme::dark_studio());
-        assert_eq!(view.canvas.opened.len(), 3);
+        view.canvas.taller = view.settings.heights(&catalog, &SegalTheme::dark_studio());
+        // An opened card is taller by its rows, the others with settings by the bar that opens them.
+        let bar = |node: &str| view.canvas.taller[node] == card_frame::DRAWER_BAR_ADDS;
+        assert!(["in.mic", "rvc.self", "out.audio"].iter().all(|node| !bar(node)) && bar("tts.self"), "{:?}", view.canvas.taller);
         view.fit_view(&project, true);
         let cards = |canvas: &GraphCanvas| project.graph.nodes.iter().map(|node| {
             let (card, camera) = (canvas.card(node), canvas.resting_camera());
@@ -3644,24 +3497,27 @@ pub(crate) mod tests {
             let _ = ctx.frame(&mut target, &mut host);
         }
 
-        // Clicking Discard once opens confirmation; draft is NOT deleted yet.
-        let disc_box = ctx
-            .accessibility()
-            .nodes
-            .iter()
-            .find_map(|(_, n)| (n.role() == Role::Button && n.label()? == flow_text::DISCARD.to_string()).then(|| n.bounds()).flatten())
-            .expect("Discard button visible");
-        let (x, y) = (((disc_box.x0 + disc_box.x1) * 0.5) as f32, ((disc_box.y0 + disc_box.y1) * 0.5) as f32);
-        ctx.input.pointer = Some((x, y));
-        let _ = ctx.frame(&mut target, &mut host);
-        (ctx.input.pressed, ctx.input.down) = (true, true);
-        let _ = ctx.frame(&mut target, &mut host);
-        (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
-        let _ = ctx.frame(&mut target, &mut host);
-        ctx.input.released = false;
-        for _ in 0..3 {
-            let _ = ctx.frame(&mut target, &mut host);
-        }
+        // The menu of the bottom bar has the way back, and it asks first.
+        let press = |ctx: &mut Context, target: &mut Offscreen, host: &mut Host, name: String| {
+            let at = ctx.accessibility().nodes.iter()
+                .find_map(|(_, n)| (n.label()? == name).then(|| n.bounds()).flatten())
+                .unwrap_or_else(|| panic!("{name} is shown"));
+            ctx.input.pointer = Some((((at.x0 + at.x1) * 0.5) as f32, ((at.y0 + at.y1) * 0.5) as f32));
+            let _ = ctx.frame(target, host);
+            (ctx.input.pressed, ctx.input.down) = (true, true);
+            let _ = ctx.frame(target, host);
+            (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+            let _ = ctx.frame(target, host);
+            ctx.input.released = false;
+            for _ in 0..3 {
+                let _ = ctx.frame(target, host);
+            }
+        };
+        let discard = |ctx: &mut Context, target: &mut Offscreen, host: &mut Host| {
+            press(ctx, target, host, ng::bar::MENU.to_string());
+            press(ctx, target, host, flow_text::DISCARD.to_string());
+        };
+        discard(&mut ctx, &mut target, &mut host);
         assert_eq!(host.view.current_plan_id(), draft_id, "single click on Discard must ask confirmation first");
 
         // Pressing Enter while focused on safe cancel action keeps the draft!
@@ -3672,16 +3528,7 @@ pub(crate) mod tests {
         assert_eq!(host.view.current_plan_id(), draft_id, "Enter on safe initial focus must cancel discard");
 
         // Reopen Discard and confirm via Tab -> Enter -> Enter to actually discard.
-        ctx.input.pointer = Some((x, y));
-        let _ = ctx.frame(&mut target, &mut host);
-        (ctx.input.pressed, ctx.input.down) = (true, true);
-        let _ = ctx.frame(&mut target, &mut host);
-        (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
-        let _ = ctx.frame(&mut target, &mut host);
-        ctx.input.released = false;
-        for _ in 0..3 {
-            let _ = ctx.frame(&mut target, &mut host);
-        }
+        discard(&mut ctx, &mut target, &mut host);
         for key in [Key::Tab, Key::Enter, Key::Enter] {
             ctx.input.keys.push(key);
             let _ = ctx.frame(&mut target, &mut host);
@@ -3808,7 +3655,7 @@ pub(crate) mod tests {
         assert!(live.contains("in.mic") && !live.contains(&second));
         let cards = build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
         let other = cards.iter().find(|card| card.id == second).unwrap();
-        assert!(other.face().1.contains(&told), "{:?}", other.face());
+        assert!(other.face(true).1.contains(&told), "{:?}", other.face(true));
         // A copy with nothing connected to it says that first, with what it holds.
         let copy = project.graph.duplicate_node("rvc.self", [40, 40]).unwrap();
         hold(&mut project, &copy, NodeValue::Pitch(7));
@@ -4088,7 +3935,7 @@ pub(crate) mod tests {
         for id in ["tpl.mic", "tpl.asr"] {
             let card = cards.iter().find(|c| c.id == id).unwrap();
             assert!(!card.enabled);
-            assert!(card.face().1.starts_with(&ng::OUTSIDE_CAPTURE.to_string()));
+            assert!(card.face(true).1.starts_with(&ng::OUTSIDE_CAPTURE.to_string()));
         }
         for id in ["tpl.mic", "tpl.asr", "tpl.caption"] {
             project.graph.set_node_enabled(id, true).unwrap();
