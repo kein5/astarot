@@ -825,7 +825,7 @@ impl RvcPage {
                     }
                     setting_toggle_row(ui, theme, &label, reason.as_deref(), |ui| {
                         let mut shown = on;
-                        let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled: locked, name: Some(&label), description: reason.as_deref(), at_row_end: true });
+                        let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled: locked, name: Some(&label), description: reason.as_deref(), at_row_end: true, ..SwitchOptions::default() });
                         land(ui, page, rows::HIGHPASS, &response, locked);
                         pressed = response.changed() && !locked;
                         response.focused()

@@ -1,6 +1,6 @@
 # astarot-adapters
 
-外部のツールとつなぐ部分（VRChat への OSC と OSCQuery、OBS のブラウザソース、ローカルの WebSocket サーバ、クリップボードへのコピーと自動貼り付け）を受け持つ Rust クレートです。Issue #283 の範囲で、`src-python/models/` の `osc/`、`obs/`、`websocket/`、`clipboard/` を置き換えます。
+外部のツールとつなぐ部分（VRChat への OSC と OSCQuery、OBS のブラウザソース、ローカルの WebSocket サーバ、クリップボードへのコピーと自動貼り付け）を受け持つ Rust クレートです。由来は Python のバックエンドの `src-python/models/` にあった `osc/`、`obs/`、`websocket/`、`clipboard/` で、Issue #283 で移しました。
 
 ## アプリとの接続
 

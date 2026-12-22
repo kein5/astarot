@@ -16,6 +16,7 @@
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
 use super::audio_devices::{CaptureOwner, Reopened, Source, SourceGuard};
+use super::messages::plan::node_values::TextSource;
 use super::messages::{Guard, Recognized};
 use super::routes::{Builder, OPEN, WAIT};
 use super::{Core, ok};
@@ -468,15 +469,10 @@ impl Core {
         payload
     }
 
-    /// The candidate languages of a source (`_transcribe`): its enabled own or target slots.
+    /// The candidate languages of a source (`_transcribe`): its enabled own or target slots, of the
+    /// language preset that translates what it says.
     fn candidates(&self, source: Source, engine: &str) -> Vec<Candidate> {
-        let config = self.config();
-        let tab = config.read(keys::SELECTED_TAB_NO);
-        let slots = if source == Source::Mic {
-            config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab).clone()
-        } else {
-            config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab).clone()
-        };
+        let slots = self.heard_languages(if source == Source::Mic { TextSource::Mic } else { TextSource::Speaker });
         let mut candidates = Vec::new();
         for (_, slot) in slots.enabled() {
             let (language, country) = (slot.language.as_str(), slot.country.as_str());

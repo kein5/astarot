@@ -331,7 +331,7 @@ impl TalkAiPage {
                     theme,
                     &mut on,
                     "",
-                    SwitchOptions { disabled, name: Some(&label), description: Some(&desc), at_row_end: true },
+                    SwitchOptions { disabled, name: Some(&label), description: Some(&desc), at_row_end: true, ..Default::default() },
                 );
                 land(ui, page, id, &response, disabled);
                 if response.changed() && !disabled {

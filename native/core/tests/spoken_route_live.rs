@@ -4,8 +4,8 @@
 //! switch turned off and a server that fails leave the microphone silent; a server started again
 //! replays nothing old; and the microphone is muted again when the core stops.
 //!
-//! Until 0.6.0 `tests/platform/test_native_voice.py` checked this through the app's window with
-//! the Python backend's PipeWire parts. Here the core is driven over the connection the UI uses
+//! Until 0.6.0 `tests/platform/test_native_voice.py` (v0.5.2) checked this through the app's window
+//! with the Python backend's PipeWire parts. Here the core is driven over the connection the UI uses
 //! (`common::Ui`), with its own voice platform ([`NativeVoice`]): the real speech output, the
 //! real `astarot-voice-gate` (`build/`, from `python tools/build_voice_gate.py`) and the real
 //! managed route. The speech server is the fake one (`common::fake_tts`): a tone, no model. The

@@ -1,7 +1,7 @@
 //! The main window's place and size from one run to the next (`MAIN_WINDOW_GEOMETRY`).
 //!
-//! The setting is shared with the Tauri app, so it is read and written as that app does
-//! (`src-tauri/src/window_placement.rs`, `src-ui/logics/common/useWindow.ts`):
+//! The setting is shared with the Tauri app of 0.8.x, so it is read and written as that app did
+//! (`src-tauri/src/window_placement.rs` and `src-ui/logics/common/useWindow.ts` in v0.8.0):
 //!
 //! - **What is saved** is the window's outer rectangle in physical pixels, each time the window
 //!   has been moved or resized and is not minimized. A maximized window is saved as it is.

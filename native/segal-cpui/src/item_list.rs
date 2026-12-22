@@ -608,6 +608,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
                             name: Some(row.name),
                             description: Some(row.toggle_disabled_reason.unwrap_or(detail)),
                             at_row_end: true,
+                            ..SwitchOptions::default()
                         },
                     );
                     let menu = (!context).then(|| {

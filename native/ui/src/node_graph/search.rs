@@ -1,6 +1,7 @@
 //! Node metadata, localized labels, and coordinate-independent Search & List drawer
 //! for the C-plan node graph canvas.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use astarot_core::controller::messages::plan::Project;
@@ -41,6 +42,8 @@ pub struct NodeMeta {
     pub status_line: String,
     /// A stopped node can still need attention. Never infer this from localized text.
     pub(super) attention: Option<String>,
+    /// The number and the name of the node whose settings run in place of this one's.
+    pub(super) replaced_by: Option<String>,
     pub level: Option<f32>,
     pub card_state: NodeCardState,
     pub needs_confirm: bool,
@@ -138,9 +141,14 @@ pub fn build_node_catalog_with_state(
         let Some(node) = project.graph.nodes.iter().find(|n| &n.id == id) else {
             continue;
         };
+        let replaced_by = project.used_instead(id).map(|used| {
+            let at = order.iter().position(|other| *other == used.id).map_or(0, |at| at + 1);
+            format!("{at:02} {}", node_title(used))
+        });
         catalog.push(describe_node(
             project,
-            config_summary,
+            &own_values(config_summary, node),
+            replaced_by,
             node,
             idx + 1,
             emergency_stopped,
@@ -151,9 +159,41 @@ pub fn build_node_catalog_with_state(
     catalog
 }
 
+fn node_title(node: &GraphNode) -> String {
+    node.custom_name().map(str::to_owned).unwrap_or_else(|| display_kind_name(&node.kind))
+}
+
+/// The common settings with what the node holds for itself over them, for the words on its card.
+fn own_values<'a>(common: &'a NodeConfigSummary, node: &GraphNode) -> Cow<'a, NodeConfigSummary> {
+    if !node.has_own() {
+        return Cow::Borrowed(common);
+    }
+    let mut own = common.clone();
+    if let Some(device) = node.capture_choice() {
+        let (name, auto) = match node.kind.as_str() {
+            "core.mic" => (&mut own.mic_device, &mut own.auto_mic_select),
+            _ => (&mut own.speaker_device, &mut own.auto_speaker_select),
+        };
+        // While both follow the default, the common settings know the device.
+        if !(device.auto && *auto) {
+            *name = device.name;
+            *auto = device.auto;
+        }
+    }
+    if let Some((id, name)) = node.output_choice().filter(|_| own.voice_routing != "managed") {
+        own.virtual_mic_device = if name.is_empty() { id } else { name }.to_owned();
+    }
+    if let Some(pitch) = node.own_pitch() {
+        own.rvc_pitch = pitch;
+    }
+    Cow::Owned(own)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn describe_node(
     project: &Project,
     config_summary: &NodeConfigSummary,
+    replaced_by: Option<String>,
     node: &GraphNode,
     number: usize,
     emergency_stopped: bool,
@@ -191,10 +231,7 @@ fn describe_node(
     };
 
     let kind_name = display_kind_name(&node.kind);
-    let title = node
-        .custom_name()
-        .map(str::to_owned)
-        .unwrap_or_else(|| kind_name.clone());
+    let title = node_title(node);
 
     let summary = real_status_summary(node, project, config_summary);
 
@@ -226,10 +263,13 @@ fn describe_node(
     } else if super::catalog::missing_setup(&node.kind, config_summary) {
         Some(summary.clone())
     } else {
-        None
+        replaced_by.as_ref().map(|name| tr!(ng::settings::USES_OTHER, name = name.as_str()).to_string())
     };
     let status_line = if pending && card_state.tone() == super::card_frame::CardStatusTone::Inactive {
         format_card_status_line(&node.kind, card_state, &ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
+    } else if let Some(told) = attention.as_ref().filter(|_| replaced_by.is_some() && card_state != NodeCardState::InputDisconnected) {
+        // An unconnected input is the first thing to fix, and two reasons do not fit on the line.
+        format_card_status_line(&node.kind, card_state, told)
     } else if card_state == NodeCardState::Running {
         format!("{}  {summary}", ng::STATE_RUNNING)
     } else {
@@ -261,6 +301,7 @@ fn describe_node(
         summary,
         status_line,
         attention,
+        replaced_by,
         level: None,
         card_state,
         needs_confirm,
