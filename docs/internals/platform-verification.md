@@ -8,7 +8,7 @@ This list was created on 2026-11-18. Its target version is 0.9.0 (published on 2
 
 Wayland hotkey tests use a private D-Bus desktop to check partial grants, changes and reconnection. Key delivery with another app in front and permission persistence across logins still need checks on KWin and Mutter.
 
-The [CPUI source review](../records/cpui-feature-gaps-2026-12-15.md) covers the Wayland screen picker, VR route switching and the desktop conversation log. It records the scope of 0.10.0 separately from real-PC checks.
+The [CPUI source review](../records/cpui-feature-gaps-2026-12-15.md) covers the Wayland screen picker, VR route switching and the desktop conversation log. It records the scope of 0.10.0 separately from real-PC checks. Sharing a Wayland window for chat reading left that scope on 2026-12-23 and is a [known limitation](../spec/external-interfaces.md#window-sharing-linux).
 
 0.7.0 (published on 2026-11-28) was skipped by the decision of 2026-12-03, and the list below includes the pre-release records for both 0.7.0 and 0.8.0. Where the OS version or package format was not recorded in a pre-release note, or where a real-PC check was not run, the corresponding matrix cell keeps its earlier verified version or says "Not verified".
 
@@ -141,7 +141,7 @@ The only real-PC record for the 0.5.x Linux release files is the 0.5.2 AppImage 
 
 Waylandのホットキーは専用の模擬D-Busで一部の許可、割り当ての変更、再接続を確認した。ほかのアプリを操作中にキーが届くか、再ログイン後も許可が残るかはKWinとMutterで実機確認が必要である。
 
-[CPUIのソースの確認記録](../records/cpui-feature-gaps-2026-12-15.md)にWaylandの画面選択、VRの経路切り替え、デスクトップの会話ログについて、0.10.0の対応予定と実機での確認を分けて記載しました。
+[CPUIのソースの確認記録](../records/cpui-feature-gaps-2026-12-15.md)にWaylandの画面選択、VRの経路切り替え、デスクトップの会話ログについて、0.10.0の対応予定と実機での確認を分けて記載しました。チャット読み取りのためのWaylandのウィンドウの共有は、2026-12-23に0.10.0の対応予定から外し、[既知の制限](../spec/external-interfaces.md#ウィンドウの共有linux)にしました。
 
 0.7.0（2026-11-28 公開）は 2026-12-03 の決定で見送りましたが、0.7.0 と 0.8.0 の公開前の記録を下にまとめました。公開前の記録に OS の版や配布形式が残っていない項目や、実機で確かめていない項目は、マトリクスでは前の版の実機記録を保つか「未検証」と明記します。
 

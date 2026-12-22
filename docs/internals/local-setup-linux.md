@@ -35,7 +35,7 @@ python tools/speechcpp_bundle.py --variant linux-x64-cpu --archive /path/to/spee
 ```
 
 `build_voice_gate.py` builds `build/astarot-voice-gate`, `astarot-source-bridge` and `astarot-screen-capture`. It needs `libpipewire-0.3-dev`.
-Without `astarot-screen-capture`, "Share a window…" in chat reading stops with `screencast_helper_missing` (`native/ocr-runtime/src/capture/portal.rs`).
+Without `astarot-screen-capture`, Talk AI cannot share a window or a monitor on Wayland (`native/app/src/talk_screen.rs`).
 Up to 0.5.x, `vrct-vc-worker` and `vrct-asr-capture` were also built and bundled. `vrct-vc-worker` was the helper that the Python backend (up to 0.4) used to start the bundled server and voice conversion, and `vrct-asr-capture` was the recording helper for speech recognition on Linux. The core no longer starts either of them, so 0.6.0 removed them together with their source (ADR-014, #809).
 
 `speechcpp_bundle.py` takes an archive with a pinned version and SHA-256 and places the `speech` binary and the bundled license documents in the output folder. As in the release package, the Vulkan build goes in `build/speechcpp` and the CPU build in `build/speechcpp-cpu`. `bundle.json` decides which build a folder holds; the folder's name does not.
@@ -47,7 +47,7 @@ If neither of the two is found or passes the check, starting the bundled server 
 
 Models downloaded in a development launch are saved in `downloaded_models/` in the same folder as `config.json`. In a development build, unless `ASTAROT_CONFIG_DIR` is set, that folder is the one that holds the executable (such as `target/debug/` at the repository's root, which git does not track) (`folders` in `native/app/src/folders.rs`). The Python backend (up to 0.4) saved models in `src-python/downloaded_models/`.
 
-On Linux, chat reading captures the VRChat window through X11/XWayland. While SteamVR runs, it reads the headset image through OpenGL (confirmed only with a fake SteamVR). A native Wayland window can be read once the user shares it under "Chat reading" in Settings (XDG ScreenCast portal; a development build uses `build/astarot-screen-capture`). Recording for the legacy ASR is not supported.
+On Linux, chat reading captures the VRChat window through X11/XWayland. While SteamVR runs, it reads the headset image through OpenGL (confirmed only with a fake SteamVR). Chat reading cannot read a native Wayland window from 0.9.0 ([known limitation](../spec/external-interfaces.md#window-sharing-linux)). Up to 0.8.x the user could share one in Settings through the XDG ScreenCast portal, and the results of the sharing route below are from that version. Recording for the legacy ASR is not supported.
 On 2026-11-11 this was confirmed with the real VRChat running on Proton (two clients in a local test instance) and the real PP-OCR models (CachyOS, KDE Plasma 6.8, Wayland). The X11/XWayland route read the chat that the other client sent. The sharing route read VRChat running inside a nested Xwayland (a native Wayland window as KWin sees it) once that window was shared. At the time this was recorded as "5 of 6 sentences (development build), 4 (AppImage)", but that was a mistake in the checking procedure, not a failure to read (corrected on 2026-11-12). The message log draws only the lines visible on screen, so the lines after the log filled the screen were not counted. VRChat inside gamescope and VRChat on Wine's Wayland driver have not been confirmed (with gamescope 3.17 the window crashed, and the Proton-GE build used did not accept the Wayland driver setting). For pasting in voice typing mode, the text was confirmed to arrive in the real VRChat chat box. Desktops other than KDE, such as GNOME, have not been confirmed.
 On 2026-11-12 the same setup was measured again by sending 12 sentences (Japanese and English, including sentences long enough to wrap to 2 lines) every 10 seconds (development build: develop `5d4b1a16` plus the changes of #196). Both the X11/XWayland route and the sharing route read all 12 sentences, and the time from sending to appearing in the log was 0.6 to 1.5 seconds (4.2 seconds for one sentence on X11). The speech bubble detection model was not installed, so text on signs also mixes into the results. The test world moves the speaker and the camera every few seconds, so the distance and the background differ for each sentence. During the check, the title of the speaker's window was changed so that the search by name would not pick up the speaker's window (both clients are named `VRChat`).
 
@@ -249,7 +249,7 @@ python tools/speechcpp_bundle.py --variant linux-x64-cpu --archive /path/to/spee
 ```
 
 `build_voice_gate.py`は、`build/astarot-voice-gate`、`astarot-source-bridge`、`astarot-screen-capture`をビルドする。`libpipewire-0.3-dev`が必要。
-`astarot-screen-capture`がないと、チャット読み取りの「ウィンドウを共有…」は`screencast_helper_missing`で止まる（`native/ocr-runtime/src/capture/portal.rs`）。
+`astarot-screen-capture`がないと、Waylandでは、おしゃべりAIがウィンドウとモニターを共有できない（`native/app/src/talk_screen.rs`）。
 0.5.xまでは`vrct-vc-worker`と`vrct-asr-capture`もビルドして同梱していた。`vrct-vc-worker`は0.4までのPythonバックエンドが同梱サーバーと声質変換の起動に使ったヘルパー、`vrct-asr-capture`はLinuxの音声認識の録音のヘルパーで、中核はどちらも起動しなくなったので、0.6.0でソースごと消した（ADR-014、#809）。
 
 `speechcpp_bundle.py`は、版とSHA-256を固定した書庫から、`speech`本体と同梱のライセンス文書を出力先に置く。配布物と同じく、Vulkan版は`build/speechcpp`、CPU版は`build/speechcpp-cpu`に置く。どちらのビルドかは`bundle.json`で決まり、フォルダの名前では決まらない。
@@ -261,7 +261,7 @@ Linux候補をビルド済みなら、`build/linux/build/speechcpp`と`build/lin
 
 開発起動で取得したモデルは、`config.json`と同じフォルダの`downloaded_models/`に保存される。開発用のビルドでは、`ASTAROT_CONFIG_DIR`を指定しなければ実行ファイルのあるフォルダ（リポジトリのルートの`target/debug/`など。gitの対象外）になる（`native/app/src/folders.rs`の`folders`）。0.4までのPythonバックエンドは`src-python/downloaded_models/`に保存していた。
 
-Linuxのチャット読み取りは、VRChatのウィンドウをX11/XWayland経由で取り込む。SteamVRが動いている間は、ヘッドセットの映像をOpenGLで読む（偽のSteamVRでだけ確認）。Waylandネイティブのウィンドウは、利用者が設定の「チャット読み取り」で共有すると読み取れる（XDG ScreenCast portal。開発ビルドは`build/astarot-screen-capture`を使う）。従来ASRの録音は未対応。
+Linuxのチャット読み取りは、VRChatのウィンドウをX11/XWayland経由で取り込む。SteamVRが動いている間は、ヘッドセットの映像をOpenGLで読む（偽のSteamVRでだけ確認）。0.9.0から、ネイティブのWaylandのウィンドウは読み取れない（[既知の制限](../spec/external-interfaces.md#ウィンドウの共有linux)）。0.8.xまでは、設定でウィンドウを選び、XDG ScreenCast portalで共有できた。下の「共有の経路」の結果はその版のものである。従来ASRの録音は未対応。
 2026-11-11に、Protonで動く実際のVRChat（ローカルの試験インスタンスにクライアントを2つ）と、実際のPP-OCRのモデルで確認した（CachyOS、KDE Plasma 6.8、Wayland）。X11/XWaylandの経路は、もう一方のクライアントが送ったチャットを読めた。共有の経路は、入れ子のXwayland（KWinから見るとWaylandネイティブのウィンドウ）の中で動かしたVRChatを共有して読めた。このとき「6文のうち5文（開発ビルド）、4文（AppImage）」と記録したが、読めなかったのではなく、確認の手順の誤りだった（2026-11-12に訂正）。会話ログは画面に見えている行だけを描くので、ログが画面を埋めたあとの行を数えられていなかった。gamescopeの中のVRChatと、WineのWaylandドライバーで動くVRChatでは確認できていない（gamescope 3.17はウィンドウが落ち、使ったProton-GEはWaylandドライバーの指定を受け付けなかった）。音声タイピングモードの貼り付けは、実際のVRChatのチャット欄に文字が入ることを確認した。GNOMEなど、KDE以外のデスクトップでは確認できていない。
 2026-11-12に、同じ構成で12文（日本語と英語、2行に折り返す長さの文を含む）を10秒おきに送って測り直した（開発ビルド、develop `5d4b1a16`に#196の変更を足したもの）。X11/XWaylandの経路、共有の経路とも12文すべてを読み、送ってからログに出るまでは0.6〜1.5秒だった（X11の1文だけ4.2秒）。吹き出しの検出モデルは入れていないので、看板の文字も結果に混じる。試験用のワールドは数秒ごとに話し手とカメラの位置を変えるため、距離や背景は文ごとに違う。確認のときは、名前の検索が話し手側のウィンドウを拾わないよう、話し手側のウィンドウのタイトルを変えた（2つのクライアントがどちらも`VRChat`という名前になるため）。
 
