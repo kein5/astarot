@@ -4436,14 +4436,15 @@ pub(crate) mod tests {
         let canvas = &stage.page.view.canvas;
         // The card is too small to read at 50%, so it also comes up to 100%.
         assert_eq!(canvas.camera.zoom, 1.0);
-        let mut centered = Camera { zoom: 1.0, ..camera };
-        centered.center_on(node, canvas.viewport.w, canvas.viewport.h, true);
-        assert_eq!(canvas.camera, centered);
-        let (left, _) = canvas.camera.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
-        let right = left + node.card_width() as f32;
-        assert!(((left + right) - canvas.viewport.w).abs() < 1.0, "{left} to {right} in {}", canvas.viewport.w);
+        // The selected card has its settings open, so its middle lies lower than the closed card's.
+        let card = canvas.card(node);
+        assert!(card.h > canvas::node_card_size(&node.kind).1, "{card:?}");
+        let (left, top) = canvas.camera.graph_to_local(card.x, card.y);
+        let middle = (left + card.w / 2.0, top + card.h / 2.0);
+        let expected = (canvas.viewport.w / 2.0, canvas.viewport.h / 2.0);
+        assert!((middle.0 - expected.0).abs() < 1.0 && (middle.1 - expected.1).abs() < 1.0, "{middle:?} for {expected:?}");
         let kept = stage.page.view.view_state.viewport_for(1).unwrap();
-        assert_eq!((kept.zoom, kept.pan), (centered.zoom, [centered.pan_x, centered.pan_y]));
+        assert_eq!((kept.zoom, kept.pan), (canvas.camera.zoom, [canvas.camera.pan_x, canvas.camera.pan_y]));
         assert_eq!(stage.plan(), before);
     }
 
