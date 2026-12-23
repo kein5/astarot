@@ -146,7 +146,7 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-026: Draw the AI's avatar with Bevy in a separate process](adr-026-bevy-avatar-renderer.md) — The avatar runs in its own process and shows on the PC screen only.
 
-[ADR-027: Remove the VR UI until it is rebuilt to fit the node graph](adr-027-remove-vr-ui-until-rebuilt.md) — The app has no VR UI for now. The captions in SteamVR stay.
+[ADR-027: Remove the VR UI until it is rebuilt to fit the node graph](adr-027-remove-vr-ui-until-rebuilt.md) — The earlier VR UI is gone. The rebuild has started with a launcher and a panel of workflows. The captions in SteamVR stay.
 
 ## Relocation (2026-11-18)
 
@@ -354,7 +354,7 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 
 [ADR-026: AIの姿は、別のプロセスのBevyで描く](adr-026-bevy-avatar-renderer.md) — 姿は専用のプロセスで動き、PCの画面にだけ出ます。
 
-[ADR-027: VR UIを、ノードグラフに合わせて作り直すまで取り除く](adr-027-remove-vr-ui-until-rebuilt.md) — いまのアプリにVR UIはありません。SteamVRの字幕は残ります。
+[ADR-027: VR UIを、ノードグラフに合わせて作り直すまで取り除く](adr-027-remove-vr-ui-until-rebuilt.md) — 前のVR UIは取り除きました。作り直しは、ランチャーとワークフローのパネルから始めています。SteamVRの字幕は残ります。
 
 ## 配置の移行（2026-11-18）
 
