@@ -2235,7 +2235,7 @@ voice_ui:
         speech_server_vulkan_missing: "GPUドライバーのVulkanライブラリ（vulkan-1.dll）が見つかりません。GPUドライバーを入れるか更新してから「テキスト読み上げ（TTS）」をオンにしてください。"
         speech_server_device_failed: "お使いのPCのGPUでTTSモデルを動かせませんでした。GPUドライバーを更新するか、設定の「テキスト読み上げ（TTS）」で別のモデルを選んでから、「テキスト読み上げ（TTS）」をオンにしてください。"
         speech_server_start_timeout: "TTSモデルの読み込みに時間がかかりすぎました。設定の「テキスト読み上げ（TTS）」で小さいモデルを選んでから、「テキスト読み上げ（TTS）」をオンにしてください。"
-        speech_server_low_latency_requires_gpu_irodori: "以前の版でオンにした低遅延待機には、GPUで動くIrodori-TTSのモデルが必要です。設定の「テキスト読み上げ（TTS）」でIrodori-TTSのモデルを選んでから、「テキスト読み上げ（TTS）」をオンにしてください。"
+        speech_server_low_latency_requires_gpu_irodori: "以前の版でオンにした低遅延待機には、GPUで動くIrodori-TTSのモデルが必要です。設定の「テキスト読み上げ（TTS）」でIrodori-TTSのモデルを選んでから、「テキスト読み上げ（TTS）」をオンにしてください。それでもオンにならないときは、モデルがGPUで動いていません。同じページの「日本語を読み上げるエンジン」で別のエンジンを選んでください。"
         speech_server_busy: "TTSサーバーを停止中です。少し待ってから「テキスト読み上げ（TTS）」をオンにしてください。"
         speech_server_or_settings_not_ready: "「テキスト読み上げ（TTS）」の設定がそろっていません。設定の「テキスト読み上げ（TTS）」と音声経路を確認してください。"
         tts_state_changed: "切り替え中にTTSの状態が変わりました。もう一度お試しください。"

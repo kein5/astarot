@@ -2238,7 +2238,7 @@ voice_ui:
         speech_server_device_failed: "Your PC's GPU could not run the TTS model. Update your GPU driver, or choose another model in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
         speech_server_out_of_memory: "Not enough memory to load the TTS model. Stop other GPU applications, or choose a smaller model in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
         speech_server_start_timeout: "The TTS model took too long to load. Choose a smaller model in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
-        speech_server_low_latency_requires_gpu_irodori: "Low-latency standby was turned on in an earlier version, and it needs an Irodori-TTS model running on the GPU. Choose an Irodori-TTS model in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
+        speech_server_low_latency_requires_gpu_irodori: "Low-latency standby was turned on in an earlier version, and it needs an Irodori-TTS model running on the GPU. Choose an Irodori-TTS model in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again. If it still does not turn on, the model is not running on the GPU. Choose another \"Engine that reads Japanese\" on the same page."
         speech_server_busy: "The TTS server is still stopping. Wait a moment, then turn on Text to speech (TTS) again."
         speech_server_or_settings_not_ready: "The Text to speech (TTS) settings are incomplete. Check Settings → Text to speech (TTS) and the voice route."
         tts_state_changed: "The TTS state changed while switching. Try again."
