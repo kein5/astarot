@@ -21,7 +21,8 @@
 use astarot_i18n::keys::cpui::settings::translation as feedback;
 use std::time::{Duration, Instant};
 
-use astarot_core::config::{Config, keys};
+use astarot_core::config::{Config, Platform, keys};
+use astarot_core::controller::audio_devices::Source as CoreSource;
 use astarot_core::controller::messages::plan::node_values::Saved;
 use astarot_i18n::keys::common as common_text;
 use astarot_i18n::keys::config_page::device as text;
@@ -104,6 +105,13 @@ impl Source {
         match self {
             Self::Mic => rows::MIC_DEVICE,
             Self::Speaker => rows::SPEAKER_DEVICE,
+        }
+    }
+
+    fn in_core(self) -> CoreSource {
+        match self {
+            Self::Mic => CoreSource::Mic,
+            Self::Speaker => CoreSource::Speaker,
         }
     }
 
@@ -227,12 +235,15 @@ pub fn threshold_of(typed: &str, max: i64) -> Option<i64> {
 }
 
 /// What the speech recognition on this PC listens to instead of the page's choice, in words; none
-/// while it listens to the page's choice, or runs elsewhere. A device chosen there is named as
+/// while it listens to the page's choice, or to the device a node of the applied workflow holds,
+/// or runs elsewhere (a cloud engine on Windows). A device chosen there is named as
 /// the list of `endpoints` (endpoint, label) names it, and is not connected while it is not in
 /// it, as the shipping app has it (`realtimeSourceInUse.ts`). Without the list, by its saved name.
-pub fn realtime_input_words(config: &Config, source: Source, endpoints: Option<&[(Value, String)]>) -> Option<String> {
+pub fn realtime_input_words(config: &Config, link: Option<&CoreLink>, source: Source, endpoints: Option<&[(Value, String)]>) -> Option<String> {
     let engine: Option<String> = config.read(keys::SELECTED_TRANSCRIPTION_ENGINE);
-    if engine.is_some_and(|engine| CLOUD_ENGINES.contains(&engine.as_str())) {
+    let recorder = config.environment().platform == Platform::Windows && engine.is_some_and(|engine| CLOUD_ENGINES.contains(&engine.as_str()));
+    let of_node = link.is_some_and(|link| link.backend().core().audio_devices().node_choice(source.in_core()).is_some());
+    if recorder || of_node {
         return None;
     }
     let settings = config.read(keys::REALTIME_ASR_SETTINGS);
@@ -752,10 +763,10 @@ impl DevicePage {
             };
             page.section(ui, section, |ui, page| {
                 setting_group(ui, theme, &heading.to_string(), |ui| {
-                    let own_input = realtime_input_words(config, source, self.endpoints[source.at()].as_deref());
+                    let own_input = realtime_input_words(config, link, source, self.endpoints[source.at()].as_deref());
                     let id = source.captions_row();
                     // The button that gave the own input up is gone: the keyboard goes on from the choice above it.
-                    let given_up = own_input.is_none() && self.writes.take_ended(id);
+                    let given_up = self.writes.take_ended(id) && self.writes.refusal(id).is_none();
                     self.show_device(ui, theme, page, config, link, source, given_up);
                     if let Some(device) = own_input {
                         let (field, label, status, desc, button) = match source {
@@ -1314,7 +1325,7 @@ fn max_threshold(config: &Config, source: Source) -> i64 {
 
 /// Whether the choices of `source` are PipeWire's outputs, which leave out one without an id.
 pub(crate) fn lists_pipewire_outputs(config: &Config, source: Source) -> bool {
-    source == Source::Speaker && config.environment().platform == astarot_core::config::Platform::Linux
+    source == Source::Speaker && config.environment().platform == Platform::Linux
 }
 
 /// The devices the core listed for a source, and how far that list is.
@@ -1362,10 +1373,7 @@ pub(crate) fn device_choices(source: Source, saved: &Saved, list: DeviceList<'_>
     let (device_id, device_name) = (saved.id.clone(), saved.name.clone());
     let DeviceList { listed, loading, failed, asked } = list;
     let none_found = if loading { feedback::LOADING } else if failed { feedback::LIST_FAILED } else { text::NONE_FOUND }.to_string();
-    let routing_source = match source {
-        Source::Mic => astarot_core::controller::audio_devices::Source::Mic,
-        Source::Speaker => astarot_core::controller::audio_devices::Source::Speaker,
-    };
+    let routing_source = source.in_core();
     let mut options: Vec<(String, String)> = listed
         .iter()
         .filter(|(id, _)| !pipewire || !id.is_empty())

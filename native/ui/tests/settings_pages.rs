@@ -1512,10 +1512,11 @@ fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_t
     let own_microphone = "Realtime captions microphone: Use this page's microphone";
     assert!(stage.node(Role::Button, own_microphone).is_disabled());
     assert!(stage.find(Role::Button, "Realtime captions listening: Use this page's speaker").is_none(), "the speaker's follows this page");
-    // A speech recognition that runs elsewhere records this page's choice: no such row.
+    // With a cloud engine, Windows records this page's choice: no such row. Linux still runs the
+    // realtime recognition, with its own input.
     stage.app.config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("Deepgram".to_string())).expect("saved");
     stage.frames(3);
-    assert!(stage.find(Role::Button, own_microphone).is_none());
+    assert_eq!(stage.find(Role::Button, own_microphone).is_some(), CorePlatform::current() == CorePlatform::Linux);
 }
 // ------------------------------------------------------------------------- the Appearance page
 
