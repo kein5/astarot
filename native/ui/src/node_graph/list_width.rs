@@ -155,8 +155,8 @@ impl ListWidth {
 
     /// The right edge of the open sidebar, over the room between it and what stands beside it,
     /// `room` wide and as high as the sidebar. It is seen under the pointer, while it is moved and
-    /// with the keyboard on it.
-    pub fn edge(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, window: f32, (room, height): (f32, f32), blocked: bool, actions: &mut Vec<NodeGraphAction>) {
+    /// with the keyboard on it. Returns whether it has the keyboard.
+    pub fn edge(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, window: f32, (room, height): (f32, f32), blocked: bool, actions: &mut Vec<NodeGraphAction>) -> bool {
         let scale = scale(theme);
         let base = ui.theme();
         let fit = self.fit(theme, &base, window);
@@ -173,7 +173,7 @@ impl ListWidth {
             });
         if blocked {
             self.grip = None;
-            return;
+            return edge.focused();
         }
         if edge.hovered() || self.grip.is_some() {
             ui.set_cursor(cpui::CursorIcon::ResizeHorizontal);
@@ -222,6 +222,7 @@ impl ListWidth {
             self.set(Some(to), actions);
             ui.request_repaint();
         }
+        edge.focused()
     }
 }
 

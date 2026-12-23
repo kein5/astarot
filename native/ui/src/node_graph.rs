@@ -45,6 +45,7 @@ use astarot_i18n::tr;
 use cpui::{Align, FontWeight, IconName, Key, Place, Rect, Side, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, ToolStrip, danger_theme, island_command, status_readout, tool_island};
 
+use crate::areas::Area;
 use crate::io_flow::Projects;
 use crate::settings_frame::{PANE_RADIUS, PageId};
 use crate::tab_stops::TabStops;
@@ -390,6 +391,11 @@ impl Default for NodeGraphViewState {
 }
 
 impl NodeGraphViewState {
+    /// Whether one of the dialogs that the graph draws itself is open. CPUI does not know these.
+    pub(crate) fn own_dialog_open(&self) -> bool {
+        self.pending_consent.is_some() || self.add_dialog.is_open() || self.template_dialog.open
+    }
+
 
     /// Loads persisted revisit state (`lastPlanId`, zoom, pan, wheel mode) once on entry.
     pub fn restore_view_state(&mut self, state: GraphViewState, projects: &Projects) {
@@ -849,8 +855,7 @@ impl NodeGraphViewState {
         // plus Ctrl+Z / Ctrl+Shift+Z Undo/Redo when not editing text.
         let discard_open = ui.is_dialog_open(DISCARD_DIALOG) || self.workflow_dialog_open() || self.leaving.is_some()
             || ui.is_dialog_open(crate::confirm::STOP_ALL) || self.models.dialog_open;
-        let modal_open =
-            self.pending_consent.is_some() || self.add_dialog.is_open() || self.template_dialog.open;
+        let modal_open = self.own_dialog_open();
         self.canvas.input_blocked = modal_open || discard_open;
         if !self.canvas.input_blocked && self.sidebar.notifications_open && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
             self.sidebar.notifications_open = false;
