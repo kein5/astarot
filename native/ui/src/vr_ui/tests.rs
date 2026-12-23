@@ -796,17 +796,73 @@ fn what_failed_shows_on_its_own_button_until_it_is_on() {
 }
 
 #[test]
-fn the_buttons_fill_the_launcher_to_its_edges() {
+fn the_chat_is_on_for_either_way_to_it_and_nothing_is_known_without_the_core() {
+    let stage = Stage::new(&[]);
+    let switches = FeatureSwitches::new();
+    let read = |mic: bool, typed: bool, offline: bool| {
+        let audience = LiveAudienceSummary { mic_chatbox_live: mic, manual_chat_live: typed, ..LiveAudienceSummary::default() };
+        let inputs = SwitchInputs { realtime: None, muted: false };
+        io::Reading { controller: &stage.controller, switches: &switches, inputs: &inputs, audience: &audience, captions_hidden: false, offline, now: stage.now }.all()
+    };
+    let chat = |mic, typed| read(mic, typed, false).into_iter().find(|view| view.io == Io::Chatbox).unwrap().state;
+    assert_eq!([chat(false, false), chat(true, false), chat(false, true)], [IoState::Off, IoState::On, IoState::On]);
+    assert!(read(true, true, true).iter().all(|view| view.state == IoState::Blocked));
+}
+
+#[test]
+fn both_rows_of_buttons_fill_the_launcher_to_its_edges() {
     let mut stage = Stage::new(&[]);
     stage.view.launcher = true;
     stage.turn(&[]);
     let nodes = stage.ui.launcher_canvas.as_mut().expect("drawn").context().accessibility().nodes;
     let places: Vec<_> = nodes.iter().filter(|(_, node)| matches!(node.role(), Role::Button | Role::Status)).filter_map(|(_, node)| node.bounds()).collect();
-    assert_eq!(places.len(), Page::ALL.len() + 1 + Io::INPUTS.len() + Io::OUTPUTS.len());
-    let edge = |of: fn(&cpui::accesskit::Rect) -> f64, last: fn(f64, f64) -> f64| places.iter().map(of).reduce(last).unwrap();
-    let (left, right, bottom) = (edge(|place| place.x0, f64::min), edge(|place| place.x1, f64::max), edge(|place| place.y1, f64::max));
-    let (width, height) = launcher::SIZE;
-    assert_eq!((left, right, bottom), (8., f64::from(width) - 8., f64::from(height) - 8.));
+    let (width, height) = (f64::from(launcher::SIZE.0), f64::from(launcher::SIZE.1));
+    let (lower, upper): (Vec<_>, Vec<_>) = places.into_iter().partition(|place| place.y1 == height - 8.);
+    assert_eq!((upper.len(), lower.len()), (Page::ALL.len() + 1, Io::INPUTS.len() + Io::OUTPUTS.len()));
+    for row in [upper, lower] {
+        let edges = (row.iter().map(|place| place.x0).fold(f64::MAX, f64::min), row.iter().map(|place| place.x1).fold(f64::MIN, f64::max));
+        assert_eq!(edges, (8., width - 8.));
+    }
+}
+
+/// The launcher as it is now, with the laser where no button is.
+fn launcher_picture(stage: &mut Stage) -> Picture {
+    stage.view.launcher = true;
+    let aside = PaneEvent { pane: Pane::Launcher, input: PaneInput::Move { x: 0.5, y: 0.02 } };
+    let turns = [stage.turn(&[aside]), stage.turn(&[])];
+    let pictures = turns.into_iter().flat_map(|turn| turn.pictures);
+    pictures.filter(|(pane, _)| *pane == Pane::Launcher).last().expect("something on it is new").1
+}
+
+/// The pages whose buttons are not the same in two pictures at a place of the button.
+fn changed_at(stage: &mut Stage, (before, now): (&Picture, &Picture), (x, y): (f64, f64)) -> Vec<Page> {
+    let nodes = stage.ui.launcher_canvas.as_mut().unwrap().context().accessibility().nodes;
+    let scale = f64::from(now.width) / f64::from(launcher::SIZE.0);
+    let is_changed = |page: &Page| {
+        let place = nodes.iter().find(|(_, node)| node.label() == Some(&page.name().to_string())).unwrap().1.bounds().unwrap();
+        let at = ((((place.y0 + y) * scale) as u32 * now.width + ((place.x0 + x) * scale) as u32) * 4) as usize;
+        before.rgba[at..at + 4] != now.rgba[at..at + 4]
+    };
+    Page::ALL.into_iter().filter(is_changed).collect()
+}
+
+#[test]
+fn the_button_of_the_open_page_alone_lies_on_another_ground() {
+    let mut stage = Stage::new(&[]);
+    let before = launcher_picture(&mut stage);
+    stage.press(Page::Log.name());
+    let now = launcher_picture(&mut stage);
+    assert_eq!(changed_at(&mut stage, (&before, &now), (6., 6.)), [Page::Log]);
+}
+
+#[test]
+fn an_unread_notification_puts_a_dot_on_its_button_alone() {
+    let mut stage = Stage::new(&[]);
+    let before = launcher_picture(&mut stage);
+    stage.ui.notices.add([Notice { tone: NoticeTone::Info, text: "a".into(), key: "a".into(), sticky: false, replaces: None }]);
+    let now = launcher_picture(&mut stage);
+    assert_eq!(changed_at(&mut stage, (&before, &now), (31., 11.)), [Page::Notices]);
+    assert_eq!(changed_at(&mut stage, (&before, &now), (6., 6.)), []);
 }
 
 #[test]
@@ -827,8 +883,13 @@ fn what_the_laser_is_on_is_named_over_the_launcher() {
     stage.ui.notices.add([Notice { tone: NoticeTone::Info, text: "a".into(), key: "a".into(), sticky: false, replaces: None }]);
     assert_eq!(said(&mut stage, &page(Page::Notices)), [page(Page::Notices), UNREAD_NOTIFICATIONS.to_string()]);
     assert_eq!(said(&mut stage, &page(Page::Log)), [page(Page::Log)]);
-    let (mic, chat) = (stage.io(Io::Mic).words.clone(), stage.io(Io::Chatbox).words.clone());
-    assert_eq!(said(&mut stage, &Io::Mic.name()), [Io::Mic.name(), mic]);
+    // A press here turns the captions on or off, and what the speech misses needs the room.
+    for io in [Io::Mic, Io::Speech, Io::Captions] {
+        let words = stage.io(io).words.clone();
+        assert_eq!(said(&mut stage, &io.name()), [io.name(), words]);
+    }
+    assert_eq!([Io::Mic, Io::Speech, Io::Captions].map(|io| stage.io(io).state), [IoState::Blocked, IoState::Blocked, IoState::Off]);
+    let chat = stage.io(Io::Chatbox).words.clone();
     assert_eq!(said(&mut stage, &Io::Chatbox.name()), [Io::Chatbox.name(), format!("{chat} ・ {}", astarot_i18n::keys::vr_pages::ON_DESKTOP)]);
     stage.press_row("配信用");
     stage.settle();
@@ -894,9 +955,10 @@ fn the_settings_change_the_captions_and_show_what_they_changed() {
     // The one that is on is edited first.
     let size = look(&stage, "ui_scaling");
     stage.view.captions_hidden = true;
+    assert!(!stage.reads("110%"));
     let turn = stage.click(Role::Button, "大きくする");
     assert_eq!(turn.captions_hidden, Some(false), "what changes is to be seen");
-    stage.until("the size is saved", |stage| look(stage, "ui_scaling") > size);
+    stage.until("the size is saved and shown", |stage| look(stage, "ui_scaling") > size && stage.reads("110%"));
     let height = look(&stage, "y_pos");
     stage.click(Role::Button, "上げる");
     stage.until("the height is saved", |stage| look(stage, "y_pos") > height);
@@ -1051,6 +1113,22 @@ fn what_the_core_says_while_nobody_looks_is_on_the_pages_afterwards() {
     stage.press(Page::Log.name());
     stage.turn(&[]);
     stage.until("the line is on the page", |stage| stage.reads("こんにちは"));
+}
+
+#[test]
+fn the_log_puts_what_the_user_reads_first_above_the_other_text() {
+    let mut stage = Stage::new(&[]);
+    let core = Arc::clone(stage.controller.backend().core());
+    for (source, text, translations) in [("mic", "おはよう", vec!["Good morning"]), ("speaker", "See you", vec!["またね"]), ("speaker", "Thanks", vec![])] {
+        core.run(200, "/run/realtime_caption", serde_json::json!({ "source": source, "namespace": source, "item_id": text, "state": "final", "text": text, "translations": translations }));
+    }
+    stage.press(Page::Log.name());
+    stage.turn(&[]);
+    stage.until("the last line is on the page", |stage| stage.reads("Thanks"));
+    let mut lines: Vec<_> = stage.nodes().iter().filter_map(|node| Some((node.bounds()?.y0, node.value()?.to_owned()))).collect();
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let said: Vec<_> = lines.iter().map(|(_, words)| words.as_str()).filter(|words| ["おはよう", "Good morning", "See you", "またね", "Thanks"].contains(words)).collect();
+    assert_eq!(said, ["おはよう", "Good morning", "またね", "See you", "Thanks"]);
 }
 
 #[test]
