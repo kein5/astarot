@@ -965,7 +965,7 @@ impl NodeGraphViewState {
         // What scrolls runs to the pane's lower edge, as on a settings page.
         let foot = if self.sidebar.page == Page::List { inset } else { 0. };
         let pane = ui.column().fill().px(inset).pt(inset).pb(foot).gap(theme.spacing.medium);
-        pane.bg(theme.palette.canvas).rounded(super::PANE_RADIUS).children(|ui| {
+        pane.bg(theme.palette.canvas).rounded(theme.radii.group).children(|ui| {
             // One column for the name and the cards, as wide as a settings page's.
             let column = |ui: &mut Ui<'_>, fill: bool, body: &mut dyn FnMut(&mut Ui<'_>)| {
                 let outer = if fill { ui.scroll().fill().items_center() } else { ui.column().w_fill().items_center() };

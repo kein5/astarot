@@ -91,9 +91,6 @@ use cpui::accesskit::Role;
 use cpui::{Color, Font, FontWeight, IconName, Key, Place, Rect, Response, Sizing, Style, Theme, Ui, Widget};
 use segal_cpui::{ReadoutTone, SegalTheme, fold, middle_ellipsis, separator, setting_content_max_width, status_readout};
 
-/// The corners of the pane beside the sidebar, the graph's and the frame's.
-pub(crate) const PANE_RADIUS: f32 = 10.0;
-
 use crate::core_link::{CoreLink, Watch};
 use crate::scroll_anchor::{AnchorKind, ScrollAnchor};
 use crate::areas::Area;
@@ -456,7 +453,7 @@ impl SettingsFrame {
         // was measured in a wider window would keep it that wide.
         let pane = ui.column().w(cx.width);
         let pane = if cx.in_scroll { pane } else { pane.h_fill() };
-        let (_, pane) = pane.bg(theme.palette.canvas).rounded(PANE_RADIUS).children_with_response(|ui| {
+        let (_, pane) = pane.bg(theme.palette.canvas).rounded(theme.radii.group).children_with_response(|ui| {
             // The search and the page each have one parent in both layouts: a control's id comes from
             // its parent, and its focus from its id.
             let body = if narrow { ui.column() } else { ui.row().items_start() };
