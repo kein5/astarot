@@ -790,7 +790,8 @@ fn linux_unselected_engine_progresses_to_next_prerequisite_and_preserves_refusal
     let next = readiness_after(&ui, mark, "selecting engine reveals next missing prerequisites", |r| {
         r["transcription_send"]["reason"] == "asr_endpoint" && r["transcription_receive"]["reason"] == "asr_models"
     });
-    assert_eq!(next["transcription_send"]["action"], "transcription");
+    // The Device page is where the captions' own input is given up for the microphone chosen there.
+    assert_eq!(next["transcription_send"]["action"], "device");
     assert_eq!(next["transcription_receive"]["action"], "recognition_setup");
     ui.stop();
 }

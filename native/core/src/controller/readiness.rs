@@ -215,7 +215,7 @@ impl Recognition {
             Recognition::Ready => None,
             Recognition::EngineUnset => Some(Block::one(Reason::AsrEngine, Some(Action::Transcription))),
             Recognition::CaptionPermission => Some(Block::one(Reason::AsrCaptionPermission, Some(Action::Transcription))),
-            Recognition::EndpointMissing => Some(Block::one(Reason::AsrEndpoint, Some(Action::Transcription))),
+            Recognition::EndpointMissing => Some(Block::one(Reason::AsrEndpoint, Some(Action::Device))),
             Recognition::BundledModelsMissing => Some(Block::one(Reason::AsrModels, Some(Action::RecognitionSetup))),
             Recognition::BundledModelInvalid => Some(Block::one(Reason::AsrModelInvalid, Some(Action::Transcription))),
             Recognition::ExternalServerInvalid => Some(Block::one(Reason::AsrExternalServer, Some(Action::Transcription))),

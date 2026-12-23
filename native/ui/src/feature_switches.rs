@@ -204,14 +204,13 @@ impl SwitchRefusal {
     /// The refusal in the UI language: the words of the code where it has some, otherwise the
     /// code and the settings page to check, as the shipping app's notice says it.
     pub fn words(&self) -> String {
-        let names = [
-            format!("voice_ui.errors.{}", self.code),
-            format!("voice.input_errors.{}", self.code),
-            format!("realtime_toggle.{}", self.code),
-            format!("voice_ui.{}", self.code),
-            format!("backend_errors.{}", self.code),
-        ];
-        if let Some(key) = names.iter().find_map(|name| Key::find(name)).filter(|key| key.variables().is_empty()) {
+        // The bundled servers of speech recognition and of text to speech fail with the same codes:
+        // a feature that recognizes speech looks in its own words first.
+        let mut groups = ["voice_ui.errors", "voice.input_errors", "realtime_toggle", "voice_ui", "backend_errors"];
+        if matches!(self.feature, Feature::MicInput | Feature::Listening) {
+            groups[..3].rotate_right(1);
+        }
+        if let Some(key) = groups.iter().find_map(|group| Key::find(&format!("{group}.{}", self.code))).filter(|key| key.variables().is_empty()) {
             return key.to_string();
         }
         if let Some(key) = astarot_i18n::errors::notice_key(&self.code).filter(|key| key.variables().is_empty()) {
@@ -1093,6 +1092,18 @@ mod tests {
         let unknown = SwitchRefusal { feature: Feature::ChatReading, code: "made_up_code".into() };
         assert!(unknown.words().starts_with("made_up_code\n"), "{}", unknown.words());
         assert!(unknown.words().contains("Chat reading"), "{}", unknown.words());
+    }
+
+    /// Both of the bundled servers fail with the same codes, and each feature has its own words
+    /// for them: Listening is turned on again and fixed on another page than text to speech.
+    #[test]
+    fn a_failed_server_is_said_in_the_words_of_the_feature_that_asked_for_it() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let listening = SwitchRefusal { feature: Feature::Listening, code: "speech_server_out_of_memory".into() };
+        assert_eq!(listening.words(), astarot_i18n::keys::realtime_toggle::SPEECH_SERVER_OUT_OF_MEMORY.to_string());
+        assert_eq!(listening.page(), PageId::Transcription);
+        let reading = SwitchRefusal { feature: Feature::Tts, code: "speech_server_out_of_memory".into() };
+        assert_eq!(reading.words(), voice_ui::errors::SPEECH_SERVER_OUT_OF_MEMORY.to_string());
     }
 
     #[test]
