@@ -38,7 +38,7 @@ The settings open in the same window, on Appearance, beside the sidebar. A row o
 
 Resources shows how much GPU memory is in use, how much running everything is expected to need, and a breakdown by node: one line for each node that needs memory, with its state, its amount and a button that opens its details. The breakdown is of the workflow that is on, or of the open one when none is on. Nodes that share one model share one line. Measuring separates the parts of the app but not the nodes, so the amounts in the breakdown are estimates. Below are links to the resource settings and the model catalog. Measuring and the memory budget are in [Cross-cutting behavior](cross-cutting.md#initialization-offline-use-and-missing-capabilities).
 
-In a window narrower than 680 px, or lower than 404 px without its title bar, the sidebar becomes a narrow strip by itself. This does not change the saved choice of the "Collapse workflows" button.
+In a window narrower than 680 px, or lower than 396 px without its title bar, the sidebar becomes a narrow strip by itself. This does not change the saved choice of the "Collapse workflows" button.
 
 ### What is live
 
@@ -327,7 +327,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 「リソース」は、使用中のGPUメモリ、全部を動かしたときに使う見込みの量、ノードごとの内訳を表示する。内訳はメモリを使うノードごとに1行で、状態、量、詳細を開くボタンを並べる。オンのワークフローの内訳を出し、オンのものがなければ開いているワークフローの内訳を出す。1つのモデルを共有するノードは1行にまとめる。測定で分けられるのはアプリの部分ごとまでで、ノードごとには分けられないため、内訳の量は見込みである。下にリソース設定とモデルカタログへのリンクを置く。測定とメモリの上限は[横断的な振る舞い](cross-cutting.md#初期化中オフライン能力の不足)にある。
 
-ウィンドウの幅が680px未満か、タイトルバーを除いた高さが404px未満のとき、サイドバーは自動で細くなる。このとき「一覧を畳む」で保存した選択は変わらない。
+ウィンドウの幅が680px未満か、タイトルバーを除いた高さが396px未満のとき、サイドバーは自動で細くなる。このとき「一覧を畳む」で保存した選択は変わらない。
 
 ### いま生きている入出力
 

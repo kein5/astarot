@@ -50,7 +50,7 @@ flowchart LR
 | Intake and dispatch | `native/core/src/dispatch.rs`, `controller/routes.rs` | The table that maps endpoints to their handlers, the notification names (`controller::RUN_MAPPING`), queues and locks |
 | Feature code | `native/core/src/controller/` and the other crates in `native/` | Each feature (translation in `translation` and `translate-onnx`, the translation LLM server in `llama-server`, speech recognition in `transcription`, TTS in `tts`, in-app VOICEVOX in `voicevox`, voice conversion in `voice-conversion`, Talk AI in `talk-ai`, the audio route in `audio-routing`, OCR in `ocr-runtime`, the overlay in `vr-overlay`, OSC and others in `adapters`, the bundled servers in `speech-server`, model downloads and telemetry in `ops`) |
 | Settings | `native/core/src/config/` | Declaring, validating (`config/schema.rs`) and saving settings |
-| Errors | `native/core/src/errors/` | Error codes and their default messages |
+| Errors | `native/error-codes`, `native/core/src/errors/` | The table of error codes with their default messages, and the answers built from it |
 | Native helpers | `native/`, `build/` | `astarot-rvc-worker`, `astarot-voicevox-worker` (in-app VOICEVOX, ADR-019); on Linux, `astarot-voice-gate`, `astarot-source-bridge` and `astarot-screen-capture` (screen sharing in Talk AI on Wayland); the speech.cpp binaries |
 | Python backend (up to 0.4) | `src-python/` (removed in 0.6.0) | Not in the 0.5.0 distribution, and not started. Removed from the repository as well in 0.6.0 (#285). The lists in `reference/` are built from the core (`tools/spec_core_catalog.json`). The mapping to the core is in `native/core/README.md` |
 
@@ -74,7 +74,7 @@ From 0.10.0 the main window opens on the route graph, with the list of workflows
 
 ### Settings screen
 
-You choose a page in the rail on the left. Stop speech, Mute ASTAROT's audio output and, on every page but About, the note that the page's changes apply at once (or, while a change waits for a restart, that it does, #1533) are always at the top (the settings window has no back button, #1236). Every setting saves by itself (#1111).
+You choose a page in the rail on the left. Stop speech, Mute ASTAROT's audio output and, on every page but About, the note that the page's changes apply at once (or, while a change waits for a restart, that it does, #1533) are always at the top (the settings open in the main window, [Workflows](workflows.md)). Every setting saves by itself (#1111).
 
 An item that concerns several pages is placed on every page it concerns (VRC mic mute sync, the audio route, the TTS output destination). Changing it on any page changes the same setting, and settings search shows one result for each page.
 
@@ -82,16 +82,17 @@ An item that concerns several pages is placed on every page it concerns (VRC mic
 |---|---|---|
 | Device | Audio route, choice of microphone and speakers, input sensitivity, VRC mic mute sync | At once |
 | Appearance | UI language, UI size, theme, log text size, transparency, font, send button, clearing the input field after sending, hiragana and romaji | At once |
-| Translation | The built-in translation model and its device, the translation catalog, keys and models of external APIs, local LLMs | Choices at once, keys and URLs on Enter or when focus leaves them |
-| Speech recognition (ASR) | Silence time, queued messages, mic input word filter, confirming recognized lines before sending, engine (local (speech.cpp), four cloud engines), cloud keys and models, realtime speech recognition, the bundled ASR server | Choices at once, keys, URLs and the server's paths on Enter or when focus leaves them |
+| Translation | The built-in translation model and its device, the translation catalog, keys and models of external APIs, local LLMs | Choices at once, keys on Enter only, URLs on Enter or when focus leaves them |
+| Speech recognition (ASR) | Silence time, queued messages, mic input word filter, confirming recognized lines before sending, engine (local (speech.cpp), four cloud engines), cloud keys and models, realtime speech recognition, the bundled ASR server | Choices at once, keys on Enter only, URLs and the server's paths on Enter or when focus leaves them |
 | Text to speech (TTS) | The source to read aloud, output device, monitor, server and voice per language (speech.cpp, in-app VOICEVOX, external engines), model and runtime downloads | Choices at once, addresses and voices on Enter or when focus leaves the form |
 | Voice changer (RVC) | Pitch, blend, the input to forward, device and processing, runtime and model | Choices at once, numbers and paths on Enter or when focus leaves them |
-| Talk AI | Service (OpenAI Realtime, Gemini Live, vLLM-Omni), API key or local URL, voice, screen sharing, 3D avatar overlay, and proxy conversation while enabled in Experimental | Choices at once, keys and URLs on Enter or when focus leaves them, starting a conversation through consent |
+| Talk AI | Service (OpenAI Realtime, Gemini Live, vLLM-Omni), API key or local URL, voice, screen sharing, 3D avatar overlay, and proxy conversation while enabled in Experimental | Choices at once, keys on Enter only, URLs on Enter or when focus leaves them, starting a conversation through consent |
 | Saved phrases | Shown while the experimental feature `saved_phrases` is on; 8 slots with text, WAV audio or recorded voice, and each slot's hotkey | Text on Enter or when focus leaves it, hotkeys when entered |
 | Chat reading (OCR) | Source language, recognition models, area to read, capture target. Sharing a Wayland window is in 0.8.x only ([Window sharing](external-interfaces.md#window-sharing-linux)) | Choices at once, model downloads through the consent step |
 | Captions and VR | The caption overlay's position and look, the caption typeface, showing captions and inputs and outputs on the desktop, starting with SteamVR (Windows) | At once |
 | VRChat | Sending to the chatbox (sending, translation only, notification sound, received messages, VRC mic mute sync, VRChat presence check), message formats, OSC, audio route, TTS output destination | Choices at once, text fields on Enter or when focus leaves them |
 | Hotkeys | Keys for Quick Chat, showing and hiding the window, the main switches, Stop speech and Mute, Talk AI, and a link to Saved phrases when enabled (only Quick Chat has a default in CPUI, Ctrl+Shift+Q) | When entered |
+| Resources | What the app uses of the memory and the processor now, and the limits | Display only |
 | Advanced | Saving the conversation log, the settings file, GPU report, WebSocket, OBS browser source | Text fields on Enter or when focus leaves them, switches at once |
 | Experimental | Switches and descriptions for features that passed checks on real hardware and are under trial before graduating to the regular settings (all off by default). When there are no items, the page says so | At once |
 | Updater | Version, update check, update channel (Stable or Beta, #1537) and release policy | Choices at once |
@@ -160,7 +161,7 @@ flowchart LR
 | 受付と振り分け | `native/core/src/dispatch.rs`、`controller/routes.rs` | エンドポイントと処理の対応表、通知の名前（`controller::RUN_MAPPING`）、キューとロック |
 | 処理の本体 | `native/core/src/controller/`と、`native/`のほかのクレート | 各機能（翻訳は`translation`と`translate-onnx`、翻訳LLMのサーバーは`llama-server`、音声認識は`transcription`、読み上げは`tts`、アプリ内のVOICEVOXは`voicevox`、声質変換は`voice-conversion`、おしゃべりAIは`talk-ai`、音声経路は`audio-routing`、OCRは`ocr-runtime`、オーバーレイは`vr-overlay`、OSCなどは`adapters`、同梱サーバーは`speech-server`、モデル取得とテレメトリは`ops`） |
 | 設定 | `native/core/src/config/` | 設定の宣言、検証（`config/schema.rs`）、保存 |
-| エラー | `native/core/src/errors/` | エラーコードと既定の文言 |
+| エラー | `native/error-codes`、`native/core/src/errors/` | エラーコードと既定の文言の表と、それから作る応答 |
 | ネイティブの補助 | `native/`、`build/` | `astarot-rvc-worker`、`astarot-voicevox-worker`（アプリ内のVOICEVOX、ADR-019）、Linuxの`astarot-voice-gate`・`astarot-source-bridge`・`astarot-screen-capture`（WaylandでのおしゃべりAIの画面共有）、speech.cppのバイナリ |
 | Pythonバックエンド（0.4まで） | `src-python/`（0.6.0で消した） | 0.5.0の配布物には入らず、起動もしない。0.6.0でリポジトリからも消した（#285）。`reference/`の一覧は中核から作る（`tools/spec_core_catalog.json`）。中核との対応は`native/core/README.md`にある |
 
@@ -184,7 +185,7 @@ flowchart LR
 
 ### 設定画面
 
-左のレールでページを選ぶ。上部に読み上げ停止、ASTAROTの音声出力をミュートと、About以外のページでは「このページの変更はすぐに反映されます」の注記（再起動を待つ変更がある間はそのこと、#1533）が常にある（設定のウィンドウに戻るボタンはない、#1236）。どの設定も自分で保存する（#1111）。
+左のレールでページを選ぶ。上部に読み上げ停止、ASTAROTの音声出力をミュートと、About以外のページでは「このページの変更はすぐに反映されます」の注記（再起動を待つ変更がある間はそのこと、#1533）が常にある（設定はメインのウィンドウの中で開く、[ワークフロー](workflows.md)）。どの設定も自分で保存する（#1111）。
 
 複数のページに関係する項目は、関係するページすべてに置く（VRCマイクミュート同期、音声経路、読み上げの出力先）。どのページで変えても同じ設定を変え、設定検索ではページごとに結果が出る。
 
@@ -192,16 +193,17 @@ flowchart LR
 |---|---|---|
 | デバイス | 音声経路、マイクとスピーカーの選択、入力の感度、VRCマイクミュート同期 | 即時 |
 | デザイン | UIの言語、UIの大きさ、テーマ、ログの文字の大きさ、透明度、フォント、送信ボタン、送信後に入力欄を空にする、ひらがな・ローマ字 | 即時 |
-| 翻訳 | 内蔵翻訳のモデルと実行デバイス、翻訳のカタログ、外部APIのキーとモデル、ローカルLLM | 選択は即時、キーとURLはEnterか欄を離れたとき |
-| 音声認識（ASR） | 無音時間、待機数、ワードフィルター、認識した文を送る前に確かめる設定、エンジン（ローカル（speech.cpp）、クラウド4種）、クラウドのキーとモデル、リアルタイム音声認識、同梱ASRサーバー | 選択は即時、キーとURLとサーバーのパスはEnterか欄を離れたとき |
+| 翻訳 | 内蔵翻訳のモデルと実行デバイス、翻訳のカタログ、外部APIのキーとモデル、ローカルLLM | 選択は即時、キーはEnterだけ、URLはEnterか欄を離れたとき |
+| 音声認識（ASR） | 無音時間、待機数、ワードフィルター、認識した文を送る前に確かめる設定、エンジン（ローカル（speech.cpp）、クラウド4種）、クラウドのキーとモデル、リアルタイム音声認識、同梱ASRサーバー | 選択は即時、キーはEnterだけ、URLとサーバーのパスはEnterか欄を離れたとき |
 | テキスト読み上げ（TTS） | 読み上げの元、出力デバイス、モニター、言語ごとのサーバーと声（speech.cpp、アプリ内のVOICEVOX、外部エンジン）、モデルと実行環境の取得 | 選択は即時、アドレスと声はEnterかフォームを離れたとき |
 | ボイスチェンジャー（RVC） | ピッチ、混合率、転送する入力、変換デバイスと処理、実行環境とモデル | 選択は即時、数とパスはEnterか欄を離れたとき |
-| おしゃべりAI | 接続先（OpenAI Realtime、Gemini Live、vLLM-Omni）、APIキーまたはローカルURL、声、画面共有、3Dアバター表示、実験的機能で有効化した代理会話 | 選択は即時、キーとURLはEnterか欄を離れたとき、対話の開始は同意の操作 |
+| おしゃべりAI | 接続先（OpenAI Realtime、Gemini Live、vLLM-Omni）、APIキーまたはローカルURL、声、画面共有、3Dアバター表示、実験的機能で有効化した代理会話 | 選択は即時、キーはEnterだけ、URLはEnterか欄を離れたとき、対話の開始は同意の操作 |
 | 定型文 | 実験的機能`saved_phrases`がオンの間だけ表示。文・WAV音声・録音音声を持つ8つの枠と枠ごとのホットキー | 文はEnterか欄を離れたとき、ホットキーは入力した時点 |
 | チャット読み取り（OCR） | 読み取り言語、認識モデル、読み取る範囲、キャプチャの対象。Waylandのウィンドウの共有は0.8.xだけにある（[ウィンドウの共有](external-interfaces.md#ウィンドウの共有linux)） | 選択は即時、モデルの取得は同意の操作 |
 | 字幕とVR | 字幕オーバーレイの位置と見た目、字幕の書体、デスクトップの字幕と入力と出力の表示、SteamVRと一緒の起動（Windows） | 即時 |
 | VRChat | チャットボックスへの送信（送信、訳だけ、通知音、受信したメッセージ、VRCマイクミュート同期、VRChatの在席確認）、メッセージフォーマット、OSC、音声経路、読み上げの出力先 | 選択は即時、文字の欄はEnterか欄を離れたとき |
 | ホットキー | Quick Chat、ウィンドウの表示と非表示、メインスイッチ、読み上げ停止とミュート、おしゃべりAIのキー、有効化時の定型文への案内（CPUIでは既定でQuick ChatにだけCtrl+Shift+Qを割り当てる） | 入力した時点 |
+| リソース | アプリがいま使っているメモリとCPUの量と、上限 | 表示のみ |
 | 高度な設定 | 会話ログの保存、設定ファイル、GPUの動作の報告、WebSocket、OBSブラウザソース | 文字の欄はEnterか欄を離れたとき、スイッチは即時 |
 | 実験的機能 | 実機の確認を通って通常の設定へ卒業する前の機能のスイッチと説明（既定はすべてオフ）。項目がないときはその旨を出す | 即時 |
 | アップデート | 版、更新の確認、更新のチャンネル（安定版・ベータ版、#1537）、配布の方針 | 選択は即時 |
