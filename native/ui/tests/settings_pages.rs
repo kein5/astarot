@@ -1780,6 +1780,57 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
 
 // ------------------------------------------------------------------------- the Speech recognition page
 
+/// A catalog with Silero VAD and `count` recognition models, with `state` as the core tells it.
+fn recognition_models(stage: &mut Stage, count: usize, state: &serde_json::Value) {
+    use serde_json::json;
+    let mut models = vec![json!({"id":"silero","name":"Silero VAD","target":"vad","total_bytes":1000,"license":"MIT"})];
+    models.extend((0..count).map(|i| json!({"id":format!("asr{i}"),"name":format!("Model {i}"),"target":"asr","total_bytes":1000,"license":"MIT"})));
+    stage.app.transcription.downloads_mut().set_for_test(&json!({"catalog_version":"v1","models":models}), state);
+    stage.frames(3);
+}
+
+#[test]
+fn tab_stops_at_the_bar_of_every_fold_also_where_the_text_is_large() {
+    use serde_json::json;
+    // The disclaimer has its original under a fold in Japanese only.
+    let _language = astarot_i18n::testing::use_language("ja");
+    for percent in [100, 200] {
+        for (page, folds) in [(PageId::Transcription, 3), (PageId::Tts, 1), (PageId::Vr, 1), (PageId::Vrchat, 1), (PageId::AboutVrct, 1)] {
+            let mut stage = Stage::on(page);
+            stage.app.theme = stage.app.theme.with_ui_scaling(percent);
+            stage.ctx.set_theme(stage.app.theme.to_cpui_theme());
+            stage.target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+            if page == PageId::Transcription {
+                recognition_models(&mut stage, 3, &json!({}));
+            }
+            stage.frames(4);
+            let bars: Vec<String> = stage.nodes().into_iter()
+                .filter(|(_, n)| n.role() == Role::Button && n.is_expanded().is_some() && !n.is_disabled())
+                .map(|(_, n)| n.label().unwrap_or_default().to_owned()).collect();
+            assert!(bars.len() >= folds, "{page:?} at {percent}%: {bars:?}");
+            for back in [false, true] {
+                // Once round, from wherever the keyboard is.
+                let mut met = Vec::new();
+                let mut first = None;
+                for _ in 0..200 {
+                    stage.ctx.input.shift = back;
+                    stage.ctx.input.keys.push(Key::Tab);
+                    stage.frames(2);
+                    let at = stage.ctx.accessibility().focus;
+                    if first == Some(at) {
+                        break;
+                    }
+                    first.get_or_insert(at);
+                    met.extend(stage.focused().map(|(_, name)| name));
+                }
+                stage.ctx.input.shift = false;
+                let passed: Vec<_> = bars.iter().filter(|bar| !met.contains(bar)).collect();
+                assert!(passed.is_empty(), "{page:?} at {percent}%, back: {back}: passed over {passed:?} in {met:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_recognition_choices_mark_only_the_recommendation_for_each_input() {
     use serde_json::json;
