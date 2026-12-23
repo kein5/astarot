@@ -116,9 +116,19 @@ pub(super) struct Sidebar {
     pub(super) notice_rect: Option<Rect>,
     stopped_on_press: bool,
     pub(super) focus_bell: bool,
+    /// The sidebar as it was drawn last. The keyboard comes in at the button of the screen that is
+    /// shown.
+    area: Area,
+    /// Where the keyboard comes in on a screen of the sidebar's that is not the graph.
+    page_entry: Option<cpui::Response>,
 }
 
 impl Sidebar {
+    /// Notes whether `control`, one of the sidebar's, has the keyboard.
+    fn note(&mut self, control: &cpui::Response) {
+        self.area.keys |= control.focused();
+    }
+
     pub(super) fn shows_resources(&self) -> bool {
         self.page == Page::Resources
     }
@@ -276,6 +286,17 @@ impl NodeGraphViewState {
         left
     }
 
+    /// The sidebar for F6, as it was drawn in this frame.
+    pub(crate) fn sidebar_area(&self) -> Area {
+        self.sidebar.area
+    }
+
+    /// The graph or another screen of the sidebar's for F6, as it was drawn in this frame.
+    pub(crate) fn screen_area(&self) -> Area {
+        let entry = if self.sidebar.page == Page::Graph { self.canvas.entry } else { self.sidebar.page_entry };
+        Area { keys: false, entry }
+    }
+
     pub(crate) fn sidebar_online(&mut self, online: bool) {
         self.sidebar.offline = !online;
     }
@@ -289,6 +310,7 @@ impl NodeGraphViewState {
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let t = cx.theme;
+        self.sidebar.area = Area::default();
         let inset = pane_inset(t);
         let base = ui.theme();
         let width = if compact { rail::WIDTH } else { self.sidebar.width.fit(t, &base, cx.width).shown };
@@ -333,7 +355,9 @@ impl NodeGraphViewState {
                     ui.row().w_fill().pr(if compact { 0. } else { TOOLS_INSET }).gap(HEADING_GAP).items_center().children(|ui| {
                         let wide = ui.column();
                         (if compact { wide.w_fill() } else { wide.w(column.end()) }).children(|ui| column.show(ui, |ui| {
-                            if icon_button(ui, t, column, IconName::Sidebar, say, false, true).clicked() && !blocked {
+                            let fold = icon_button(ui, t, column, IconName::Sidebar, say, false, true);
+                            self.sidebar.note(&fold);
+                            if fold.clicked() && !blocked {
                                 self.sidebar.refocus = compact;
                                 if compact {
                                     self.sidebar.width.open(t, &base, cx.width, actions);
@@ -342,7 +366,7 @@ impl NodeGraphViewState {
                             }
                         }));
                         if !compact {
-                            self.sidebar.tools.search(ui, t, column, blocked);
+                            self.sidebar.area.keys |= self.sidebar.tools.search(ui, t, column, blocked);
                         }
                     });
                 }
@@ -380,8 +404,13 @@ impl NodeGraphViewState {
                                 let base = ui.theme();
                                 let muted = if on { t.palette.text.alpha(0.16) } else { base.muted };
                                 ui.with_theme(cpui::Theme { muted, ..base }, |ui| {
-                                    self.sidebar.tools.fold(ui, t, tools, blocked);
-                                    if column.heading(ui, t, on, tools).clicked() && !blocked {
+                                    self.sidebar.area.keys |= self.sidebar.tools.fold(ui, t, tools, blocked);
+                                    let heading = column.heading(ui, t, on, tools);
+                                    self.sidebar.note(&heading);
+                                    if on {
+                                        self.sidebar.area.entry = Some(heading);
+                                    }
+                                    if heading.clicked() && !blocked {
                                         self.sidebar.page = Page::Graph;
                                         ui.request_repaint();
                                     }
@@ -426,7 +455,7 @@ impl NodeGraphViewState {
                 if !compact {
                     let room = t.spacing.small;
                     ui.column().absolute().top(0.).right(-room).w(room).h_fill().children(|ui| {
-                        self.sidebar.width.edge(ui, t, cx.width, (room, cx.height), blocked, actions);
+                        self.sidebar.area.keys |= self.sidebar.width.edge(ui, t, cx.width, (room, cx.height), blocked, actions);
                     });
                 }
             });
@@ -593,6 +622,7 @@ impl NodeGraphViewState {
             let in_log = self.sidebar.page == Page::Log;
             let log = page(ui, IconName::History, words::LOG, in_log);
             returns(ui, &log, &mut self.sidebar.return_log);
+            self.sidebar.note(&log);
             if log.clicked() && !blocked && !in_log {
                 self.sidebar.page = Page::Log;
                 self.sidebar.log.opened();
@@ -600,11 +630,18 @@ impl NodeGraphViewState {
             let in_resources = self.sidebar.page == Page::Resources;
             let resources = page(ui, IconName::Layers, words::RESOURCES, in_resources);
             returns(ui, &resources, &mut self.sidebar.return_resources);
+            self.sidebar.note(&resources);
             if resources.clicked() && !blocked {
                 self.sidebar.page = Page::Resources;
             }
             let settings = page(ui, IconName::Settings, words::SETTINGS, in_settings);
             returns(ui, &settings, &mut self.sidebar.return_settings);
+            self.sidebar.note(&settings);
+            for (shown, button) in [(in_log, log), (in_resources, resources), (in_settings, settings)] {
+                if shown {
+                    self.sidebar.area.entry = Some(button);
+                }
+            }
             if settings.clicked() && !blocked && !in_settings {
                 self.sidebar.return_settings = true;
                 actions.push(NodeGraphAction::OpenCommonSettings(Some(
@@ -659,6 +696,7 @@ impl NodeGraphViewState {
                     .response()
             })
         };
+        self.sidebar.note(&add);
         if self.sidebar.return_plus && !blocked {
             ui.focus(&add);
             self.sidebar.return_plus = false;
@@ -820,6 +858,10 @@ impl NodeGraphViewState {
                 ItemFace { mark: Some(row.mark), line, unsaved: row.unsaved, ..ItemFace::default() }
             },
         );
+        // The rail opens the list on a page of its own.
+        if beside {
+            self.sidebar.area.keys |= self.sidebar.rows.0.has_keyboard();
+        }
         if !blocked && let Some(mut event) = event {
             if let ItemEvent::Move { id, to } = &mut event
                 && beside
@@ -847,16 +889,19 @@ impl NodeGraphViewState {
             if let Some(key) = self.sidebar.message {
                 status_readout(ui, t, ReadoutTone::Warning, &key.to_string());
             }
-            if undo && ui.button(tr!(words::UNDO_DELETE)).small().clicked() && !blocked {
+            let beside = !self.sidebar.compact;
+            let mut pressed = |ui: &mut Ui<'_>, words: String| {
+                let button = ui.button(words).small().response();
+                self.sidebar.area.keys |= beside && button.focused();
+                button.clicked() && !blocked
+            };
+            if undo && pressed(ui, tr!(words::UNDO_DELETE).to_string()) {
                 actions.push(NodeGraphAction::UndoDelete);
             }
             for problem in &projects.problems {
                 status_readout(ui, t, ReadoutTone::Warning, problem);
             }
-            if !projects.problems.is_empty()
-                && ui.button(tr!(words::RETRY)).small().response().clicked()
-                && !blocked
-            {
+            if !projects.problems.is_empty() && pressed(ui, tr!(words::RETRY).to_string()) {
                 actions.push(NodeGraphAction::ReloadWorkflows);
             }
         });
@@ -875,6 +920,10 @@ impl NodeGraphViewState {
         let say = Words { name: &name, description: &says.join("\n"), hint };
         let turn = segal_cpui::mark_turn(ui, theme, shown.mark);
         let open = column.button(ui, theme, say, current, true, |p, ink| rail::paint_workflows(p, theme, (shown.mark, turn), ink, theme.palette.rail));
+        self.sidebar.note(&open);
+        if current {
+            self.sidebar.area.entry = Some(open);
+        }
         // While the list is open, it stands on a page of its own and keeps its own focus.
         let asked = if listed { open.clicked() } else { self.sidebar.rows.0.folded(ui, &open, Some(self.current_plan_id())) };
         if asked && !blocked {
@@ -897,6 +946,7 @@ impl NodeGraphViewState {
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) -> bool {
+        self.sidebar.page_entry = None;
         if self.sidebar.page == Page::Graph {
             return false;
         }
@@ -908,7 +958,7 @@ impl NodeGraphViewState {
                 self.sidebar.page = Page::Graph;
                 ui.request_repaint();
             }
-            self.sidebar.log.show(ui, theme, blocked);
+            self.sidebar.page_entry = self.sidebar.log.show(ui, theme, blocked);
             return true;
         }
         let inset = pane_inset(theme);
@@ -940,7 +990,9 @@ impl NodeGraphViewState {
                     }
                     // The rows of the sidebar lead from the resources back to the graph.
                     if !resources {
-                        back = ui.button(ng::BACK_TO_GRAPH.to_string()).icon(IconName::ArrowLeft).small().clicked();
+                        let button = ui.button(ng::BACK_TO_GRAPH.to_string()).icon(IconName::ArrowLeft).small().response();
+                        self.sidebar.page_entry = Some(button);
+                        back = button.clicked();
                     }
                 });
             });
@@ -950,7 +1002,7 @@ impl NodeGraphViewState {
                 return;
             }
             match self.sidebar.page {
-                Page::Resources => column(ui, true, &mut |ui| self.resource_cards(ui, cx, blocked, actions)),
+                Page::Resources => column(ui, true, &mut |ui| self.sidebar.page_entry = self.resource_cards(ui, cx, blocked, actions)),
                 Page::List if compact => {
                     let data = self.row_states(cx);
                     self.workflow_list(ui, cx, &data, blocked, actions);
@@ -1526,7 +1578,9 @@ impl NodeGraphViewState {
             if closes {
                 let name = words::CLOSE_SETUP.to_string();
                 let say = Words { name: &name, description: "", hint: &name };
-                if icon_button(ui, theme, column, IconName::Close, say, false, !blocked).clicked() && !blocked {
+                let close = icon_button(ui, theme, column, IconName::Close, say, false, !blocked);
+                self.sidebar.area.keys |= close.focused();
+                if close.clicked() && !blocked {
                     actions.push(NodeGraphAction::SetupCard(true));
                 }
             }
@@ -1536,6 +1590,7 @@ impl NodeGraphViewState {
             let open = column.button(ui, theme, say, false, true, |p, ink| {
                 rail::paint_setup(p, theme, side, (progress.completed, progress.total), ink);
             });
+            self.sidebar.area.keys |= open.focused();
             if open.clicked() && !blocked {
                 actions.push(NodeGraphAction::Checklist);
             }
@@ -1565,6 +1620,7 @@ impl NodeGraphViewState {
         let (left, names) = (column.center() - side / 2., column.names(theme));
         let mut open = self.sidebar.setup_open;
         let mut closed = false;
+        let mut keys = false;
         let ((meter, arrow), row) = ui.row().w_fill().pr(LIST_GUTTER).children(|ui| {
             let line = ui.row().w_fill().h(column.side).pl(left).pr(TOOLS_INSET - LIST_GUTTER).gap(names - left - side).items_center();
             let line = line.rounded(theme.radii.control).hover(|style| style.bg(theme.palette.surface));
@@ -1577,7 +1633,8 @@ impl NodeGraphViewState {
                     if open {
                         let name = words::CLOSE_SETUP.to_string();
                         let close = ui.button("").small().ghost().icon(IconName::Close).icon_only().disabled(blocked);
-                        closed = close.aria_label(&name).tooltip(&name).clicked();
+                        let close = close.aria_label(&name).tooltip(&name).response();
+                        (closed, keys) = (close.clicked(), close.focused());
                     }
                     let side = column.tool_side(ui);
                     let icon = if open { IconName::ChevronUp } else { IconName::ChevronDown };
@@ -1598,6 +1655,7 @@ impl NodeGraphViewState {
             open = !open;
             ui.focus(&arrow);
         }
+        self.sidebar.area.keys |= keys || arrow.focused();
         // Over the row: beside it stand the tools of the graph.
         ui.tooltip_with(if arrow.focused() { &arrow } else { &row }, &hint).side(cpui::Side::Top);
         if closed {
@@ -1608,9 +1666,9 @@ impl NodeGraphViewState {
             let checklist = words::CHECKLIST.to_string();
             let mut links: Vec<_> = Self::setup_shortcut(progress).into_iter().collect();
             links.push((CardLink { label: checklist.clone(), name: checklist, why: next }, NodeGraphAction::Checklist));
-            if let Some(action) = card_links(ui, theme, (names, room), links).filter(|_| !blocked) {
-                actions.push(action);
-            }
+            let (action, keys) = card_links(ui, theme, (names, room), links);
+            self.sidebar.area.keys |= keys;
+            actions.extend(action.filter(|_| !blocked));
         }
         if open != self.sidebar.setup_open && !blocked {
             self.sidebar.setup_open = open;
@@ -1647,10 +1705,11 @@ struct CardLink {
     why: String,
 }
 
-/// The links of the open setup card under each other, and what the one that was pressed leads to.
+/// The links of the open setup card under each other. Returns what the one that was pressed leads
+/// to, and whether one of them has the keyboard.
 /// Their words start `left` from the edge of what the sidebar holds, which is `room` wide, or all
 /// of them closer to it where one needs that.
-fn card_links<T>(ui: &mut Ui<'_>, theme: &SegalTheme, (left, room): (f32, f32), links: Vec<(CardLink, T)>) -> Option<T> {
+fn card_links<T>(ui: &mut Ui<'_>, theme: &SegalTheme, (left, room): (f32, f32), links: Vec<(CardLink, T)>) -> (Option<T>, bool) {
     let mut style = ui.theme();
     style.control_height_sm = style.control_height_sm.min(36.);
     style.font_size_sm = style.font_size_sm.min(18.);
@@ -1668,7 +1727,7 @@ fn card_links<T>(ui: &mut Ui<'_>, theme: &SegalTheme, (left, room): (f32, f32), 
         }).collect();
         let widest = sizes.iter().fold(0_f32, |widest, size| widest.max(size.0));
         let inset = (left - padding).min(room - TOOLS_INSET - widest).max(0.);
-        let mut pressed = None;
+        let (mut pressed, mut keys) = (None, false);
         for (i, ((width, shown), (CardLink { label, why, .. }, _))) in sizes.iter().zip(&links).enumerate() {
             let link = ui.row().ml(inset).children(|ui| drawn_button(
                 ui,
@@ -1679,11 +1738,12 @@ fn card_links<T>(ui: &mut Ui<'_>, theme: &SegalTheme, (left, room): (f32, f32), 
                     ui.button("").small().ghost().w_fill().aria_label(label).aria_description(why).tooltip(format!("{label}\n{why}")).response()
                 },
             ));
+            keys |= link.focused();
             if link.clicked() {
                 pressed = Some(i);
             }
         }
-        pressed.and_then(|i| links.into_iter().nth(i)).map(|(_, to)| to)
+        (pressed.and_then(|i| links.into_iter().nth(i)).map(|(_, to)| to), keys)
     })
 }
 

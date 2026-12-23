@@ -1591,6 +1591,9 @@ impl App for SettingsApp {
         // A replacement screen may return without drawing a band.
         self.main_focused = ui.window_focused();
         self.talk_indicator.begin_main_frame();
+        // While a hotkey is recorded, F6 is a key of it. The recording ends as its row is drawn.
+        let keeps_keys = self.hotkeys_page.recording().is_some() || self.graph_workspace && self.node_graph.own_dialog_open();
+        let to_area = crate::areas::asked(ui).filter(|_| !keeps_keys);
         let render_start = Instant::now();
         let (is_new_frame, should_quit) = self.bench.begin_frame(ui);
         self.poll_persistence_status();
@@ -1616,6 +1619,7 @@ impl App for SettingsApp {
             let cpui_theme = self.theme.to_cpui_theme();
             ui.set_themes(cpui_theme, cpui_theme);
             ui.set_appearance(Appearance::Dark);
+            ui.set_keymap(crate::areas::keymap());
             // A window made anew (the settings shown again from the tray) has not been told
             // yet, whatever the one before it was told.
             self.main_on_top = None;
@@ -2079,6 +2083,16 @@ impl App for SettingsApp {
         };
         self.title_bar = title_bar;
         self.frame = frame;
+        if let Some(way) = to_area {
+            let sidebar = self.node_graph.sidebar_area();
+            let [menu, page] = self.frame.areas();
+            let graph = [sidebar, self.node_graph.screen_area()];
+            let settings = [sidebar, menu, page];
+            if let Some(entry) = crate::areas::entry(if graph_workspace { &graph } else { &settings }, way) {
+                // While the key is there, so that the ring shows.
+                ui.focus(&entry);
+            }
+        }
         if open_graph_clicked {
             self.graph_workspace = true;
             ui.request_repaint();
