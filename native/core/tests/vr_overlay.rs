@@ -137,30 +137,27 @@ fn a_failure_turns_the_overlays_off_and_is_reported() {
     // SteamVR runs but OpenVR cannot be loaded.
     let ui = with_vr(Arc::new(NoLibrary), None);
     ui.ready();
-    let mark = ui.send("/set/enable/overlay_small_log", None);
-    // On until it fails; when the failure comes first, the answer says so (as in Python).
-    let answer = ui.wait_endpoint(mark, "/set/enable/overlay_small_log");
-    assert!(answer["result"] == true || error_code(&answer) == "OVERLAY_RUNTIME_FAILED", "{answer}");
-    let failure = ui.wait_endpoint(mark, "/run/message_output_error");
-    assert_eq!(failure["status"], 400);
-    assert_eq!(failure["result"]["error_code"], "OVERLAY_RUNTIME_FAILED");
-    assert_eq!(failure["result"]["data"], json!({ "reason": "runtime" }));
-    wait("turned off", || ui.ok("/get/data/overlay_small_log", None) == false);
+    // A switch is on until the start fails. When the failure comes first, the answer carries it and
+    // no notification follows (as in Python).
+    let fails = |switch: &str| {
+        let path = format!("/set/enable/{switch}");
+        let mark = ui.send(&path, None);
+        let answer = ui.wait_endpoint(mark, &path);
+        if answer["result"] == true {
+            let failure = ui.wait_endpoint(mark, "/run/message_output_error");
+            assert_eq!(failure["status"], 400);
+            assert_eq!(failure["result"]["error_code"], "OVERLAY_RUNTIME_FAILED");
+            assert_eq!(failure["result"]["data"], json!({ "reason": "runtime" }));
+        } else {
+            assert_eq!(error_code(&answer), "OVERLAY_RUNTIME_FAILED", "{answer}");
+        }
+        wait("turned off", || ui.ok(&format!("/get/data/{switch}"), None) == false);
+    };
+    fails("overlay_small_log");
     // The launcher needs the same library, so its switch does not stay on either.
-    let mark = ui.send("/set/enable/vr_launcher", None);
-    ui.wait_endpoint(mark, "/run/message_output_error");
-    wait("turned off", || ui.ok("/get/data/vr_launcher", None) == false);
-    // Turning it on again tries again (and may fail first again, as above).
-    let mark = ui.send("/set/enable/overlay_small_log", None);
-    let again = ui.wait_endpoint(mark, "/set/enable/overlay_small_log");
-    // It tried again: either the answer carries the failure, or the answer came first and the
-    // failure follows as a notification.
-    if again["result"] == true {
-        let failure = ui.wait_endpoint(mark, "/run/message_output_error");
-        assert_eq!(failure["result"]["error_code"], "OVERLAY_RUNTIME_FAILED");
-    } else {
-        assert_eq!(error_code(&again), "OVERLAY_RUNTIME_FAILED", "{again}");
-    }
+    fails("vr_launcher");
+    // Turning it on again tries again.
+    fails("overlay_small_log");
     ui.stop();
 
     // An upload that keeps failing after the reconnect.
