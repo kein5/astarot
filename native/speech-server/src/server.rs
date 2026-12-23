@@ -198,7 +198,8 @@ type Hook<T> = Option<Box<dyn Fn(T) + Send + Sync>>;
 pub struct Hooks {
     /// The server ended, for any reason. Called once, after its child is gone, or after the stop's
     /// waits when they could not confirm that and the child is looked for later
-    /// ([`END_CHECK_LIMIT`]).
+    /// ([`END_CHECK_LIMIT`]). A server that was stopped says [`State::Stopping`] until this
+    /// returns.
     pub on_end: Hook<Profile>,
     /// The server failed with this code. For the usage events.
     pub on_failure: Hook<Code>,
@@ -926,12 +927,9 @@ impl Inner {
             } else {
                 watched.as_ref().map(|failed| failed.code)
             };
-            // A stop is still stopping while its child is looked for; a failure says itself at once.
-            shared.health.state = match failure {
-                Some(_) => State::Failed,
-                None if later.is_some() => State::Stopping,
-                None => State::Stopped,
-            };
+            // A failure says itself at once. A stop is still stopping until its end is told and the
+            // run is done.
+            shared.health.state = if failure.is_some() { State::Failed } else { State::Stopping };
             shared.health.base_url = None;
             shared.health.error_code = failure;
             failure
@@ -947,10 +945,19 @@ impl Inner {
                 causes.push(Failure::new(Code::SpeechServerNotificationFailed, HOOKS, "on_end_panicked"));
             }
         }
+        {
+            // Together: whoever reads Stopped can start the profile again at once, and a `close`
+            // that saw the run done reads Stopped.
+            let mut shared = self.shared.lock().unwrap();
+            if later.is_none() && shared.health.state == State::Stopping {
+                shared.health.state = State::Stopped;
+            }
+            self.done.finish();
+        }
+        // After `done`, for the same reason: this may find the child gone and say Stopped at once.
         if let Some(ending) = later {
             causes.extend(self.check_end_later(ending, cleanup + self.launch.end_check_limit));
         }
-        self.done.finish();
         // Release the run's handle outside the lock before writing diagnostics. An
         // unconfirmed preview retains its own handle for a later close.
         let child = self.shared.lock().unwrap().child.take();
