@@ -422,6 +422,7 @@ impl NodeGraphViewState {
         }
     }
 
+    /// Draws the bar. Answers its Stop button where it takes a press: it works over a dialog too.
     pub(crate) fn status_bar(
         &mut self,
         ui: &mut Ui<'_>,
@@ -429,7 +430,7 @@ impl NodeGraphViewState {
         graph: bool,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
-    ) {
+    ) -> Option<cpui::Response> {
         let t = cx.theme;
         let pending = self.stopping(cx);
         let mut bar = ui.theme();
@@ -447,7 +448,7 @@ impl NodeGraphViewState {
         let workflow = graph && matches!(self.sidebar.page, Page::Graph | Page::List);
         let height = bar_height(t);
         let mut over = None;
-        let (_, row) = ui.with_theme(bar, |ui| {
+        let (stop, row) = ui.with_theme(bar, |ui| {
             ui.row()
                 .w_fill()
                 .h(height)
@@ -497,11 +498,13 @@ impl NodeGraphViewState {
                     if self.sidebar.stop_requested(pressed && available, input.down, input.released, stop.clicked()) && available {
                         actions.push(NodeGraphAction::StopAll);
                     }
+                    available.then_some(stop)
                 })
         });
         if let Some(line) = over {
             self.show_over(ui, cx, &line, row.rect());
         }
+        stop
     }
 
     /// The app's other screens, one above the other in the column of the fold button. The open

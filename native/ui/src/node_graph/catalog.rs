@@ -17,6 +17,7 @@ use super::card_frame::{
     fit_text_width,
 };
 use super::search::normalize_search;
+use crate::tab_stops::TabStops;
 
 /// Resolved runtime state for a node card's Tier 2 status row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -551,7 +552,8 @@ impl AddNodeDialog {
             .collect()
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) -> Option<AddDialogAction> {
+    /// Draws the dialog and adds its controls to `stops`.
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut TabStops) -> Option<AddDialogAction> {
         let mode = self.mode.clone()?;
         let mut action = None;
         let heading = match &mode {
@@ -588,11 +590,13 @@ impl AddNodeDialog {
                     .children(segal_cpui::on_raised(theme, |ui| {
                         let close = segal_cpui::compact_controls::list_header(ui, theme, &heading,
                             &tr!(ng::LIST_COUNT, count = matching.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
+                        stops.add(&close);
                         if close.clicked() {
                             action = Some(AddDialogAction::Close);
                         }
                         let field = segal_cpui::compact_controls::list_input(ui, &mut self.query,
                             &heading, &ng::stage2::ADD_NODE_SEARCH_PLACEHOLDER.to_string());
+                        stops.add(&field);
                         if std::mem::take(&mut self.focus_search) {
                             ui.focus(&field);
                         }
@@ -633,7 +637,7 @@ impl AddNodeDialog {
                                             for pair in in_cat.chunks(2) {
                                                 ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
                                                     for &kind in pair {
-                                                        if render_palette_kind_tile(ui, theme, kind) {
+                                                        if render_palette_kind_tile(ui, theme, kind, stops) {
                                                             action = Some(AddDialogAction::ChooseKind {
                                                                 kind: kind.to_owned(),
                                                                 mode: mode.clone(),
@@ -657,7 +661,7 @@ impl AddNodeDialog {
     }
 }
 
-fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static str) -> bool {
+fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static str, stops: &mut TabStops) -> bool {
     let title = display_kind_name(kind);
     let desc = kind_description(kind);
     let (glyph, icon_color) = kind_visual(kind, theme);
@@ -715,6 +719,7 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
                 p.text(desc_font, (text_x, 31.0), &fitted_desc, palette.secondary_text);
             })
     });
+    stops.add(&resp);
     ui.tooltip(&resp, &hint);
     resp.clicked() || (resp.focused() && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
 }
@@ -918,7 +923,8 @@ impl TemplateDialog {
         self.open = false;
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, taken: impl Fn(&str) -> bool) -> Option<TemplateDialogAction> {
+    /// Draws the dialog and adds its controls to `stops`.
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut TabStops, taken: impl Fn(&str) -> bool) -> Option<TemplateDialogAction> {
         if !self.open {
             return None;
         }
@@ -944,6 +950,7 @@ impl TemplateDialog {
                     .children(segal_cpui::on_raised(theme, |ui| {
                         let close = segal_cpui::compact_controls::list_header(ui, theme, &ng::stage2::TEMPLATE_DIALOG_TITLE.to_string(),
                             &tr!(ng::LIST_COUNT, count = WorkflowTemplate::ALL.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
+                        stops.add(&close);
                         if close.clicked() {
                             action = Some(TemplateDialogAction::Close);
                         }
@@ -951,6 +958,7 @@ impl TemplateDialog {
                             .text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                         let field = segal_cpui::compact_controls::list_input(ui, &mut self.name,
                             &ng::stage2::TEMPLATE_NAME_LABEL.to_string(), &ng::stage2::TEMPLATE_NAME_PLACEHOLDER.to_string());
+                        stops.add(&field);
                         if std::mem::take(&mut self.focus_name) {
                             ui.focus(&field);
                         }
@@ -998,6 +1006,7 @@ impl TemplateDialog {
                                                 p.text(ff, (12.0, flow_y), &f_fit, palette.secondary_text);
                                             })
                                     });
+                                    stops.add(&resp);
                                     ui.tooltip(&resp, &hint);
                                     let activated = resp.clicked()
                                         || (resp.focused()
@@ -1040,6 +1049,9 @@ impl TemplateDialog {
                                 .when(!can_create, |b| b.ghost())
                                 .disabled(!can_create)
                                 .response();
+                            if can_create {
+                                stops.add(&create);
+                            }
                             if (create.clicked() || (field.submitted() && can_create)) && can_create {
                                 action = Some(TemplateDialogAction::Create {
                                     name: trimmed_name.to_owned(),

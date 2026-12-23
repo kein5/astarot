@@ -18,7 +18,8 @@ use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
-    GraphEdge, GraphNode, PortKind, WorkflowTemplate,
+    ADDABLE_NODE_KINDS, GraphEdge, GraphNode, NodeCategory, PortKind, WorkflowTemplate, category_for_kind,
+    requires_consent_kind,
 };
 use astarot_core::controller::messages::plan::view_state::{GraphViewState, SavedViewport};
 use astarot_i18n::keys::{io_flow as flow_text, node_graph as ng, voice_ui};
@@ -29,7 +30,7 @@ use astarot_ui::node_graph::{
     DetailDrawer, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView,
     canvas::{Camera, LOD_DETAIL_THRESHOLD, WireDragState, port_graph_position},
     card_frame::PortDirection,
-    catalog::AddDialogMode,
+    catalog::{AddDialogMode, PendingConsent, display_kind_name, template_name},
 };
 use astarot_ui::voice_controls::VoiceState;
 use astarot_ui::{RealtimeController, SettingsApp};
@@ -5070,5 +5071,107 @@ fn the_details_of_a_recognition_list_its_models_and_a_download_asks_first() {
         assert_eq!(matches!(app.node_graph().drawer, DetailDrawer::Node(_)), open);
     }
     assert!(!app.downloads_mut().is_busy());
+    run.shutdown();
+}
+
+#[test]
+fn tab_stays_in_a_graph_dialog_and_on_stop_all() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let stop = flow_text::STOP_ALL.to_string();
+    let close = ng::INSPECTOR_CLOSE.to_string();
+    let mut template = vec![ng::stage2::TEMPLATE_NAME_LABEL.to_string()];
+    template.extend(WorkflowTemplate::ALL.map(template_name));
+    template.push(ng::stage2::TEMPLATE_CREATE_BUTTON.to_string());
+    let mut add = vec![ng::stage2::ADD_NODE_TITLE.to_string()];
+    for category in NodeCategory::ALL {
+        for kind in ADDABLE_NODE_KINDS.iter().filter(|kind| category_for_kind(kind) == category) {
+            let name = display_kind_name(kind);
+            add.push(if requires_consent_kind(kind) { format!("{name} ({})", ng::stage2::STATUS_CONFIRM_ARIA) } else { name });
+        }
+    }
+    for (opener, mut round) in [(ng::stage2::NEW_WORKFLOW, template), (ng::stage2::ADD_NODE, add)] {
+        round.extend([stop.clone(), close.clone()]);
+        click_access_node(&mut ctx, &mut target, &mut app, &opener.to_string());
+        let mut press = |ctx: &mut Context, key: Key, shift: bool| {
+            ctx.input.shift = shift;
+            ctx.input.push_key(key);
+            step_frames(ctx, &mut target, &mut app, 1);
+            ctx.input.shift = false;
+            focused_label(ctx)
+        };
+        // Twice round, so that Tab also goes on from the last control to the first.
+        let forward: Vec<_> = (0..round.len() * 2).map(|_| press(&mut ctx, Key::Tab, false)).collect();
+        let expected: Vec<_> = round.iter().cycle().skip(1).take(forward.len()).cloned().collect();
+        assert_eq!(forward, expected);
+        let back: Vec<_> = (0..round.len()).map(|_| press(&mut ctx, Key::Tab, true)).collect();
+        let expected: Vec<_> = round.iter().rev().cloned().collect();
+        assert_eq!(back, expected);
+
+        // Stop answers the keyboard over the dialog, and its question has Tab to itself.
+        assert_eq!(press(&mut ctx, Key::Tab, true), close);
+        assert_eq!(press(&mut ctx, Key::Tab, true), stop);
+        press(&mut ctx, Key::Enter, false);
+        let asked: std::collections::BTreeSet<_> = (0..6).map(|_| press(&mut ctx, Key::Tab, false)).collect();
+        assert!(asked.iter().all(|label| !round.contains(label) || *label == stop), "{asked:?}");
+        assert!(asked.contains(&astarot_i18n::keys::cpui::safeguard::BACK.to_string()), "{asked:?}");
+        press(&mut ctx, Key::Escape, false);
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+        assert_eq!(focused_label(&ctx), stop);
+
+        // Create takes no press without a name, and Tab goes on past it.
+        if app.node_graph().template_dialog.open {
+            app.node_graph_mut().template_dialog.name.clear();
+            round.retain(|label| *label != ng::stage2::TEMPLATE_CREATE_BUTTON.to_string());
+            for label in round.iter().cycle().skip(round.len() - 1).take(round.len()) {
+                ctx.input.push_key(Key::Tab);
+                step_frames(&mut ctx, &mut target, &mut app, 1);
+                assert_eq!(focused_label(&ctx), *label);
+            }
+        }
+        ctx.input.push_key(Key::Escape);
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+        assert!(!app.node_graph().template_dialog.open && !app.node_graph().add_dialog.is_open());
+    }
+    run.shutdown();
+}
+
+#[test]
+fn tab_reaches_every_check_of_the_consent_dialog() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    app.node_graph_mut().pending_consent = Some(PendingConsent {
+        plugin: None,
+        route: None,
+        node_id: "talk".into(),
+        node_kind: "core.talk_ai".into(),
+        node_name: "Talk AI".into(),
+        plan_name: "Stream".into(),
+        checks: [false; 3],
+    });
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let mut reached = std::collections::BTreeSet::new();
+    for _ in 0..40 {
+        ctx.input.push_key(Key::Tab);
+        step_frames(&mut ctx, &mut target, &mut app, 1);
+        reached.insert(focused_label(&ctx));
+    }
+    for control in [
+        ng::stage2::CONSENT_TALK_AI_C1,
+        ng::stage2::CONSENT_TALK_AI_C2,
+        ng::stage2::CONSENT_TALK_AI_C3,
+        ng::stage2::CONSENT_CANCEL,
+    ] {
+        assert!(reached.contains(&control.to_string()), "{control}: {reached:?}");
+    }
     run.shutdown();
 }
