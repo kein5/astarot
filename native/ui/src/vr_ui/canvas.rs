@@ -100,6 +100,12 @@ impl Canvas {
     }
 
     #[cfg(test)]
+    pub fn again(&mut self) -> Picture {
+        self.changed = true;
+        self.take_picture().unwrap()
+    }
+
+    #[cfg(test)]
     pub fn context(&mut self) -> &mut Context {
         &mut self.ctx
     }

@@ -945,9 +945,20 @@ pub struct RealtimeController {
     /// Whether a shutdown saw the core stop.
     shutdown_completed: AtomicBool,
     last_stop: crate::io_flow::LastStop,
+    capture_hold: Mutex<CaptureHold>,
     /// Held while a stop asks for all it stops, and while something starts on the word that no
     /// stop came. The desktop and the panel inside VR stop and start on threads of their own.
     stops: Mutex<()>,
+}
+
+/// What keeps the inputs from being turned on for a moment, as the settings know it: whoever has a
+/// switch for them looks here first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CaptureHold {
+    /// The folder of the logs is being changed.
+    pub log_folder: bool,
+    /// The model of the microphone is being changed. It holds the microphone alone.
+    pub mic_model: bool,
 }
 
 impl RealtimeController {
@@ -1152,8 +1163,17 @@ impl RealtimeController {
             shutting_down,
             shutdown_completed: AtomicBool::new(false),
             last_stop: Default::default(),
+            capture_hold: Mutex::default(),
             stops: Mutex::new(()),
         })
+    }
+
+    pub(crate) fn capture_hold(&self) -> CaptureHold {
+        *self.capture_hold.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn hold_capture(&self, hold: CaptureHold) {
+        *self.capture_hold.lock().unwrap_or_else(|e| e.into_inner()) = hold;
     }
 
     /// How the last Stop all ended, wherever it was asked for.

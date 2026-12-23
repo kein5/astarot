@@ -4,6 +4,8 @@ use astarot_core::config::{Environment, Platform, secrets::MemoryStore};
 use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
 use astarot_i18n::keys::{common, cpui::safeguard};
 use cpui::accesskit::{Node, Role, Toggled};
+use crate::realtime::CaptureHold;
+use io::IoState;
 use segal_cpui::FontConfig;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -62,6 +64,9 @@ impl Stage {
             Some(false) => self.view.panel = PanelView::Closed,
             None => {}
         }
+        if let Some(hidden) = turn.captions_hidden {
+            self.view.captions_hidden = hidden;
+        }
         turn
     }
 
@@ -71,10 +76,60 @@ impl Stage {
         self.turn(&[event(PaneInput::Move { x, y }), event(PaneInput::Down { x, y }), event(PaneInput::Up { x, y })])
     }
 
-    fn press_launcher(&mut self) -> Turn {
+    /// Presses a button of the launcher.
+    fn press(&mut self, name: impl ToString) -> Turn {
         self.view.launcher = true;
         self.turn(&[]);
-        self.click_at(Pane::Launcher, (0.5, 0.5))
+        let place = self.on_launcher(&name.to_string());
+        self.click_at(Pane::Launcher, place)
+    }
+
+    fn press_launcher(&mut self) -> Turn {
+        self.press(words::WORKFLOWS)
+    }
+
+    /// The middle of a button of the launcher as a share of it.
+    fn on_launcher(&mut self, name: &str) -> (f64, f64) {
+        let nodes = self.ui.launcher_canvas.as_mut().expect("drawn").context().accessibility().nodes;
+        let found = nodes.into_iter().map(|(_, node)| node).find(|node| node.role() == Role::Button && node.label() == Some(name));
+        middle(&found.unwrap_or_else(|| panic!("no {name}")), launcher::SIZE)
+    }
+
+    fn io(&self, io: Io) -> &IoView {
+        self.ui.launcher.shown.ios.iter().find(|view| view.io == io).expect("each has a place")
+    }
+
+    /// Says whether the captions are on, one line first.
+    fn captions(&self, small: bool, large: bool) {
+        let config = self.controller.config();
+        config.write(keys::OVERLAY_SMALL_LOG, small).unwrap();
+        config.write(keys::OVERLAY_LARGE_LOG, large).unwrap();
+    }
+
+    /// Goes on until `ok`.
+    fn until(&mut self, what: &str, ok: impl Fn(&mut Self) -> bool) {
+        let deadline = Instant::now() + TIMEOUT;
+        while !ok(self) {
+            assert!(Instant::now() < deadline, "{what}: {:?}", self.ui.launcher.shown);
+            std::thread::sleep(Duration::from_millis(2));
+            self.turn(&[]);
+        }
+    }
+
+    /// The core said what each input needs. Before that a press waits.
+    fn know_the_inputs(&mut self) {
+        self.view.launcher = true;
+        self.until("the core answers", |stage| stage.ui.switches.is_known());
+        self.turn(&[]);
+    }
+
+    /// The page the panel shows, or nothing while it is closed.
+    fn page(&self) -> Option<Page> {
+        self.ui.panel_canvas.as_ref().map(|_| self.ui.panel.shown.content.page())
+    }
+
+    fn notices(&self) -> Vec<NoticeRow> {
+        self.ui.notices.rows()
     }
 
     fn open(names: &[&str]) -> Self {
@@ -105,12 +160,15 @@ impl Stage {
         self.nodes().into_iter().find(|node| node.role() == role && node.label() == Some(name))
     }
 
+    /// Whether the panel says `words` somewhere.
+    fn reads(&mut self, words: &str) -> bool {
+        self.nodes().iter().any(|node| node.label() == Some(words) || node.value() == Some(words))
+    }
+
     /// The middle of a control as a share of the panel.
     fn place(&mut self, role: Role, name: &str) -> (f64, f64) {
         let found = self.find(role, name).unwrap_or_else(|| panic!("no {name}"));
-        let at = found.bounds().unwrap();
-        let (width, height) = self.ui.panel_canvas.as_ref().unwrap().size();
-        ((at.x0 + at.x1) / 2. / f64::from(width), (at.y0 + at.y1) / 2. / f64::from(height))
+        middle(&found, self.ui.panel_canvas.as_ref().unwrap().size())
     }
 
     fn click(&mut self, role: Role, name: &str) -> Turn {
@@ -177,6 +235,11 @@ impl Drop for Stage {
     }
 }
 
+fn middle(node: &Node, (width, height): (f32, f32)) -> (f64, f64) {
+    let at = node.bounds().unwrap();
+    ((at.x0 + at.x1) / 2. / f64::from(width), (at.y0 + at.y1) / 2. / f64::from(height))
+}
+
 fn drew(turn: &Turn, pane: Pane) -> bool {
     turn.pictures.iter().any(|(drawn, _)| *drawn == pane)
 }
@@ -187,16 +250,16 @@ fn the_launcher_opens_the_panel_closes_it_and_calls_it_back() {
     let first = stage.turn(&[]).pictures;
     let [(Pane::Launcher, picture)] = first.as_slice() else { panic!("it has a picture before it is looked at: {first:?}") };
     let alpha = |x: u32, y: u32| picture.rgba[((y * picture.width + x) * 4 + 3) as usize];
-    assert_eq!((alpha(0, 0), alpha(2, picture.height / 2)), (0, 255), "its ends are half circles");
+    assert_eq!((alpha(picture.width / 2, 8), alpha(8, picture.height / 2 + 40)), (0, 255), "nothing is over its card until the laser is on a button");
     assert_eq!(stage.press_launcher().panel, Some(true));
     let turn = stage.turn(&[]);
-    assert!(drew(&turn, Pane::Panel) && drew(&turn, Pane::Launcher) && stage.ui.launcher.open, "the launcher shows that it is open");
+    assert!(drew(&turn, Pane::Panel) && drew(&turn, Pane::Launcher) && stage.ui.launcher.open == Some(Page::Workflows), "the launcher shows that it is open");
     // Turned away from, it comes back instead of closing unseen.
     stage.view.panel = PanelView::Open { in_sight: false };
     assert_eq!(stage.press_launcher().panel, Some(true));
     assert_eq!(stage.press_launcher().panel, Some(false));
     let turn = stage.turn(&[]);
-    assert!(!drew(&turn, Pane::Panel) && drew(&turn, Pane::Launcher) && !stage.ui.launcher.open);
+    assert!(!drew(&turn, Pane::Panel) && drew(&turn, Pane::Launcher) && stage.ui.launcher.open.is_none());
     assert!(stage.ui.panel_canvas.is_none(), "a closed panel takes no memory");
 }
 
@@ -276,13 +339,14 @@ fn a_look_brings_the_list_up_to_date_and_the_files_are_read_now_and_then() {
     }
     assert!(stage.find(Role::Switch, "録画用").is_some());
     let size = stage.ui.panel_canvas.as_ref().unwrap().size();
-    assert_eq!(size, (PANEL_WIDTH, panel_height(4)), "the panel grew with its rows");
+    assert_eq!(size, (PANEL_WIDTH, panel_height(Page::Workflows, 4)), "the panel grew with its rows");
 }
 
 #[test]
 fn the_panel_grows_with_its_rows_until_half_a_row_tells_of_more() {
     // The room a question needs, a heading with four rows and a message, and six rows and a half.
-    assert_eq!([1, 3, 4, 9, 50].map(panel_height), [300., 300., 356., 432., 432.]);
+    assert_eq!([1, 3, 4, 9, 50].map(|rows| panel_height(Page::Workflows, rows)), [300., 300., 356., 432., 432.]);
+    assert_eq!(panel_height(Page::Log, 1), 432., "what scrolls has the most room");
 }
 
 #[test]
@@ -485,7 +549,12 @@ fn nothing_is_drawn_while_nobody_looks() {
     assert_eq!(turn.wait, REST);
     stage.view.launcher = true;
     assert!(drew(&stage.turn(&[]), Pane::Launcher), "it is up to date once it is looked at");
-    assert!(stage.turn(&[]).pictures.is_empty(), "and drawn once");
+    // What the core still answers may change it once more.
+    stage.know_the_inputs();
+    stage.until("it is drawn once", |stage| stage.turn(&[]).pictures.is_empty());
+    for _ in 0..4 {
+        assert!(stage.turn(&[]).pictures.is_empty(), "and drawn once");
+    }
 }
 
 #[test]
@@ -556,4 +625,580 @@ fn a_question_stays_when_the_panel_changes_its_colors_or_its_size() {
         paint(&mut stage, "dark_plum");
         assert!(!stage.asks(question), "{row}: once answered it does not come back");
     }
+}
+
+#[test]
+fn a_page_takes_the_place_of_the_last_one_and_its_own_button_closes_the_panel() {
+    let mut stage = Stage::new(&[]);
+    assert_eq!(stage.press(Page::Log.name()).panel, Some(true));
+    stage.turn(&[]);
+    assert_eq!((stage.page(), stage.ui.launcher.open), (Some(Page::Log), Some(Page::Log)));
+    for page in [Page::Resources, Page::Settings, Page::Notices, Page::Workflows] {
+        assert_eq!(stage.press(page.name()).panel, None, "{page:?}: the panel stays where it hangs");
+        assert_eq!((stage.page(), stage.ui.launcher.open), (Some(page), Some(page)));
+        assert!(stage.nodes().iter().any(|node| node.role() == Role::Heading && node.label() == Some(&page.name().to_string())), "{page:?} says what it is");
+    }
+    assert_eq!(stage.press(Page::Workflows.name()).panel, Some(false));
+    stage.turn(&[]);
+    assert_eq!(stage.page(), None);
+    // It opens with the page that was asked for, not with the last one.
+    stage.press(Page::Settings.name());
+    stage.turn(&[]);
+    assert_eq!(stage.page(), Some(Page::Settings));
+    // The user turned away from it: another page comes before the eyes as well.
+    stage.view.panel = PanelView::Open { in_sight: false };
+    assert_eq!(stage.press(Page::Log.name()).panel, Some(true));
+}
+
+// CT-24 (docs/spec/contracts.md): the launcher's Stop all asks on the panel first.
+#[test]
+fn stop_all_opens_the_panel_only_to_ask() {
+    let mut stage = Stage::open(&["配信用"]);
+    stage.press_row("配信用");
+    stage.settle();
+    stage.press_launcher();
+    stage.turn(&[]);
+    for (answer, runs) in [(safeguard::BACK, Some("配信用")), (flow_text::STOP_ALL, None)] {
+        assert_eq!(stage.press(flow_text::STOP_ALL).panel, Some(true));
+        stage.turn(&[]);
+        assert!(stage.asks(flow_text::STOP_QUESTION));
+        assert_eq!((stage.running().as_deref(), stage.ui.launcher.open), (Some("配信用"), None), "nothing stops before the answer, and no page is open");
+        assert_eq!(stage.click(Role::Button, &answer.to_string()).panel, Some(false), "{answer}: it closes with the answer");
+        stage.settle();
+        assert_eq!((stage.running().as_deref(), stage.page()), (runs, None));
+    }
+
+    // On an open panel it asks over the page, which stays.
+    stage.press(Page::Log.name());
+    stage.turn(&[]);
+    assert_eq!(stage.press(flow_text::STOP_ALL).panel, None);
+    assert!(stage.asks(flow_text::STOP_QUESTION));
+    assert_eq!(stage.click(Role::Button, &safeguard::BACK.to_string()).panel, None);
+    stage.turn(&[]);
+    assert_eq!((stage.asks(flow_text::STOP_QUESTION), stage.page()), (false, Some(Page::Log)));
+}
+
+#[test]
+fn a_page_asked_for_while_stop_all_asks_stays_after_the_answer() {
+    let mut stage = Stage::new(&[]);
+    stage.press(flow_text::STOP_ALL);
+    stage.turn(&[]);
+    assert!(stage.asks(flow_text::STOP_QUESTION));
+    stage.press(Page::Log.name());
+    stage.turn(&[]);
+    assert_eq!((stage.asks(flow_text::STOP_QUESTION), stage.page()), (false, Some(Page::Log)), "the question is taken back");
+    // The page it was opened over is as good as another.
+    stage.press(flow_text::STOP_ALL);
+    stage.click(Role::Button, &safeguard::BACK.to_string());
+    stage.turn(&[]);
+    assert_eq!(stage.page(), Some(Page::Log));
+}
+
+#[test]
+fn an_input_that_misses_something_says_what_on_the_page_of_the_notifications() {
+    let mut stage = Stage::new(&[]);
+    stage.know_the_inputs();
+    let mic = stage.io(Io::Mic).clone();
+    assert_eq!(mic.state, IoState::Blocked, "{mic:?}");
+    assert_eq!(stage.press(Io::Mic.name()).panel, Some(true));
+    assert!(stage.ui.notices.unread, "nobody saw it yet");
+    stage.turn(&[]);
+    assert_eq!(stage.page(), Some(Page::Notices));
+    let [notice] = stage.notices().try_into().expect("one");
+    assert!(notice.says(&mic.words), "{notice:?} {mic:?}");
+    stage.turn(&[]);
+    assert!(!stage.ui.panel.shown.unread, "looked at, it is read");
+    assert!(!stage.controller.snapshot().mic_request_pending);
+    // Said once however often it is pressed, and not again to someone who looks at it.
+    stage.press(Io::Mic.name());
+    stage.press(Io::Mic.name());
+    assert_eq!((stage.notices().len(), stage.page()), (1, Some(Page::Notices)));
+}
+
+/// A stage where nothing is missing to turn the microphone on. What it is set to listen to is on no
+/// PC, so that no test records anything.
+fn ready_to_listen() -> Stage {
+    let mut stage = Stage::new(&[]);
+    let config = stage.controller.config().clone();
+    config.update("REALTIME_ASR_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        (next["server"], next["base_url"], next["model"]) = ("external".into(), "http://127.0.0.1:9".into(), "a-model".into());
+        let nowhere = serde_json::json!({ "cookie": "1", "serial": "1", "name": "on-no-pc", "media_class": "Audio/Source" });
+        (next["mic"]["endpoint"], next["mic"]["follow_default"], next["mic"]["follow_devices"]) = (nowhere, false.into(), false.into());
+        next
+    });
+    config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
+    let realtime = config.read(keys::REALTIME_ASR_SETTINGS);
+    assert!(realtime.mic.endpoint.is_some() && !realtime.mic.follow_devices, "{realtime:?}");
+    stage.know_the_inputs();
+    stage.until("nothing is missing", |stage| stage.io(Io::Mic).state == IoState::Off);
+    stage
+}
+
+#[test]
+fn a_press_on_an_input_turns_it_on_through_the_core() {
+    let mut stage = ready_to_listen();
+    assert!(!stage.controller.snapshot().mic_request_pending);
+    let turn = stage.press(Io::Mic.name());
+    assert_eq!((turn.panel, stage.notices()), (None, Vec::new()), "nothing is in the way");
+    let snap = stage.controller.snapshot();
+    assert!(snap.mic_active || snap.mic_request_pending || snap.last_error.is_some(), "the core was asked: {snap:?}");
+}
+
+#[test]
+fn what_holds_the_inputs_on_the_desktop_holds_them_here() {
+    use astarot_i18n::keys::cpui::{LOG_FOLDER_CAPTURE_PENDING, settings::translation::APPLYING};
+    let none = CaptureHold::default();
+    for (hold, words) in [(CaptureHold { log_folder: true, ..none }, LOG_FOLDER_CAPTURE_PENDING), (CaptureHold { mic_model: true, ..none }, APPLYING)] {
+        let mut stage = ready_to_listen();
+        stage.controller.hold_capture(hold);
+        assert_eq!(stage.press(Io::Mic.name()).panel, Some(true));
+        assert!(stage.notices()[0].says(&words.to_string()), "{hold:?}");
+        let snap = stage.controller.snapshot();
+        assert!(!snap.mic_active && !snap.mic_request_pending && snap.last_error.is_none(), "{hold:?}");
+    }
+}
+
+#[test]
+fn the_settings_say_what_holds_the_inputs() {
+    let stage = Stage::new(&[]);
+    let mut settings = crate::settings::SettingsApp::new(stage.controller.config().clone(), astarot_platform::Platform::noop("test", false), FontConfig::default())
+        .with_realtime(Arc::clone(&stage.controller));
+    stage.controller.hold_capture(CaptureHold { log_folder: true, mic_model: true });
+    settings.sync_voice();
+    assert_eq!(stage.controller.capture_hold(), CaptureHold::default(), "nothing is being changed");
+}
+
+#[test]
+fn a_press_that_waited_is_made_unless_everything_was_stopped_since() {
+    let mut stage = Stage::new(&[]);
+    stage.turn(&[]);
+    let press_early = |stage: &mut Stage| {
+        // The core may answer in between, so it is asked until the press is the first.
+        for _ in 0..1000 {
+            stage.ui.switches = FeatureSwitches::new();
+            stage.ui.notices = NoticeList::default();
+            stage.ui.press_switch(Feature::MicInput, stage.now, &mut Turn::default());
+            if stage.ui.switches.is_queued(Feature::MicInput) {
+                return;
+            }
+        }
+        panic!("the core always answered first");
+    };
+    press_early(&mut stage);
+    assert!(stage.turn(&[]).wait <= SWITCH_EVERY || !stage.notices().is_empty());
+    stage.until("it is made", |stage| !stage.notices().is_empty());
+
+    press_early(&mut stage);
+    stage.controller.backend().core().revoke_delivery();
+    stage.turn(&[]);
+    assert!(!stage.ui.switches.is_queued(Feature::MicInput));
+    stage.know_the_inputs();
+    assert_eq!(stage.notices(), []);
+}
+
+#[test]
+fn the_captions_go_out_of_sight_and_come_back_with_their_button() {
+    let mut stage = Stage::new(&[]);
+    stage.captions(true, false);
+    let captions = Io::Captions.name();
+    assert_eq!(stage.press(&captions).captions_hidden, Some(true));
+    assert_eq!((stage.io(Io::Captions).state, stage.io(Io::Captions).words.as_str()), (IoState::Off, "一時的に隠しています"));
+    assert_eq!(stage.press(&captions).captions_hidden, Some(false));
+    assert_eq!((stage.io(Io::Captions).state, stage.io(Io::Captions).words.as_str()), (IoState::On, "表示中"));
+    assert_eq!(stage.page(), None);
+    // The overlay did not: a hand held one of them.
+    stage.view.launcher = true;
+    let place = stage.on_launcher(&captions);
+    let event = |input| PaneEvent { pane: Pane::Launcher, input };
+    let (x, y) = place;
+    stage.ui.turn(stage.view, &[event(PaneInput::Down { x, y }), event(PaneInput::Up { x, y })], stage.now);
+    stage.turn(&[]);
+    assert_eq!(stage.io(Io::Captions).state, IoState::On);
+
+    // With both off there is nothing to hide, and the settings turn them on.
+    stage.captions(false, false);
+    let turn = stage.press(&captions);
+    assert_eq!((turn.captions_hidden, turn.panel), (None, Some(true)));
+    stage.turn(&[]);
+    assert_eq!((stage.page(), stage.io(Io::Captions).words.as_str()), (Some(Page::Settings), "字幕の表示はオフです"));
+}
+
+#[test]
+fn what_failed_shows_on_its_own_button_until_it_is_on() {
+    let stage = Stage::new(&[]);
+    let mut switches = FeatureSwitches::new();
+    let mut audience = LiveAudienceSummary::default();
+    let failed = |switches: &FeatureSwitches, audience: &LiveAudienceSummary| -> Vec<Io> {
+        let inputs = SwitchInputs { realtime: None, muted: false };
+        let reading = io::Reading { controller: &stage.controller, switches, inputs: &inputs, audience, captions_hidden: false, offline: false, now: stage.now };
+        reading.all().into_iter().filter(|view| view.state == IoState::Failed).map(|view| view.io).collect()
+    };
+    assert_eq!(failed(&switches, &audience), []);
+    // Refused, as no voice is chosen. Later it was turned on in another way.
+    let direct = |on: bool| serde_json::json!({ "observation_id": "1", "requested": on, "mode": "converted" });
+    let none = serde_json::json!({});
+    let (link, inputs) = (stage.controller.link(), SwitchInputs { realtime: None, muted: false });
+    // They learn that the core runs, which forgets what was known before.
+    switches.poll(link, stage.now, &inputs);
+    switches.set_for_test(&none, &direct(false), &none);
+    switches.press(Feature::Rvc, link, None, &inputs, stage.now);
+    assert_eq!(failed(&switches, &audience), [Io::VoiceChanger]);
+    switches.set_for_test(&none, &direct(true), &none);
+    assert_eq!(failed(&switches, &audience), []);
+    audience.failed = vec![(Feature::Listening, "聞き取りを開始できませんでした".into())];
+    assert_eq!(failed(&switches, &audience), [Io::Speaker]);
+}
+
+#[test]
+fn the_chat_is_on_for_either_way_to_it_and_nothing_is_known_without_the_core() {
+    let stage = Stage::new(&[]);
+    let switches = FeatureSwitches::new();
+    let read = |mic: bool, typed: bool, offline: bool| {
+        let audience = LiveAudienceSummary { mic_chatbox_live: mic, manual_chat_live: typed, ..LiveAudienceSummary::default() };
+        let inputs = SwitchInputs { realtime: None, muted: false };
+        io::Reading { controller: &stage.controller, switches: &switches, inputs: &inputs, audience: &audience, captions_hidden: false, offline, now: stage.now }.all()
+    };
+    let chat = |mic, typed| read(mic, typed, false).into_iter().find(|view| view.io == Io::Chatbox).unwrap().state;
+    assert_eq!([chat(false, false), chat(true, false), chat(false, true)], [IoState::Off, IoState::On, IoState::On]);
+    assert!(read(true, true, true).iter().all(|view| view.state == IoState::Blocked));
+}
+
+#[test]
+fn both_rows_of_buttons_fill_the_launcher_to_its_edges() {
+    let mut stage = Stage::new(&[]);
+    stage.view.launcher = true;
+    stage.turn(&[]);
+    let nodes = stage.ui.launcher_canvas.as_mut().expect("drawn").context().accessibility().nodes;
+    let places: Vec<_> = nodes.iter().filter(|(_, node)| matches!(node.role(), Role::Button | Role::Status)).filter_map(|(_, node)| node.bounds()).collect();
+    let (width, height) = (f64::from(launcher::SIZE.0), f64::from(launcher::SIZE.1));
+    let (lower, upper): (Vec<_>, Vec<_>) = places.into_iter().partition(|place| place.y1 == height - 8.);
+    assert_eq!((upper.len(), lower.len()), (Page::ALL.len() + 1, Io::INPUTS.len() + Io::OUTPUTS.len()));
+    for row in [upper, lower] {
+        let edges = (row.iter().map(|place| place.x0).fold(f64::MAX, f64::min), row.iter().map(|place| place.x1).fold(f64::MIN, f64::max));
+        assert_eq!(edges, (8., width - 8.));
+    }
+}
+
+/// The launcher as it is now, with the laser where no button is.
+fn launcher_picture(stage: &mut Stage) -> Picture {
+    stage.view.launcher = true;
+    let aside = PaneEvent { pane: Pane::Launcher, input: PaneInput::Move { x: 0.5, y: 0.02 } };
+    let turns = [stage.turn(&[aside]), stage.turn(&[])];
+    let pictures = turns.into_iter().flat_map(|turn| turn.pictures);
+    pictures.filter(|(pane, _)| *pane == Pane::Launcher).last().expect("something on it is new").1
+}
+
+/// The pages whose buttons are not the same in two pictures at a place of the button.
+fn changed_at(stage: &mut Stage, (before, now): (&Picture, &Picture), (x, y): (f64, f64)) -> Vec<Page> {
+    let nodes = stage.ui.launcher_canvas.as_mut().unwrap().context().accessibility().nodes;
+    let scale = f64::from(now.width) / f64::from(launcher::SIZE.0);
+    let is_changed = |page: &Page| {
+        let place = nodes.iter().find(|(_, node)| node.label() == Some(&page.name().to_string())).unwrap().1.bounds().unwrap();
+        let at = ((((place.y0 + y) * scale) as u32 * now.width + ((place.x0 + x) * scale) as u32) * 4) as usize;
+        before.rgba[at..at + 4] != now.rgba[at..at + 4]
+    };
+    Page::ALL.into_iter().filter(is_changed).collect()
+}
+
+#[test]
+fn the_button_of_the_open_page_alone_lies_on_another_ground() {
+    let mut stage = Stage::new(&[]);
+    let before = launcher_picture(&mut stage);
+    stage.press(Page::Log.name());
+    let now = launcher_picture(&mut stage);
+    assert_eq!(changed_at(&mut stage, (&before, &now), (6., 6.)), [Page::Log]);
+}
+
+#[test]
+fn an_unread_notification_puts_a_dot_on_its_button_alone() {
+    let mut stage = Stage::new(&[]);
+    let before = launcher_picture(&mut stage);
+    stage.ui.notices.add([Notice { tone: NoticeTone::Info, text: "a".into(), key: "a".into(), sticky: false, replaces: None }]);
+    let now = launcher_picture(&mut stage);
+    assert_eq!(changed_at(&mut stage, (&before, &now), (31., 11.)), [Page::Notices]);
+    assert_eq!(changed_at(&mut stage, (&before, &now), (6., 6.)), []);
+}
+
+#[test]
+fn what_the_laser_is_on_is_named_over_the_launcher() {
+    use astarot_i18n::keys::node_graph::UNREAD_NOTIFICATIONS;
+    let mut stage = Stage::open(&["配信用"]);
+    stage.know_the_inputs();
+    let said = |stage: &mut Stage, name: &str| -> Vec<String> {
+        let nodes = |stage: &mut Stage| stage.ui.launcher_canvas.as_mut().unwrap().context().accessibility().nodes;
+        let on = nodes(stage).into_iter().map(|(_, node)| node).find(|node| node.label().is_some_and(|label| label.starts_with(name))).unwrap_or_else(|| panic!("no {name}"));
+        let (x, y) = middle(&on, launcher::SIZE);
+        stage.turn(&[PaneEvent { pane: Pane::Launcher, input: PaneInput::Move { x, y } }]);
+        stage.turn(&[]);
+        nodes(stage).iter().filter_map(|(_, node)| node.value().map(str::to_owned)).collect()
+    };
+    let page = |page: Page| page.name().to_string();
+    assert_eq!(said(&mut stage, &page(Page::Notices)), [page(Page::Notices)], "there is nothing more to say");
+    stage.ui.notices.add([Notice { tone: NoticeTone::Info, text: "a".into(), key: "a".into(), sticky: false, replaces: None }]);
+    assert_eq!(said(&mut stage, &page(Page::Notices)), [page(Page::Notices), UNREAD_NOTIFICATIONS.to_string()]);
+    assert_eq!(said(&mut stage, &page(Page::Log)), [page(Page::Log)]);
+    // A press here turns the captions on or off, and what the speech misses needs the room.
+    for io in [Io::Mic, Io::Speech, Io::Captions] {
+        let words = stage.io(io).words.clone();
+        assert_eq!(said(&mut stage, &io.name()), [io.name(), words]);
+    }
+    assert_eq!([Io::Mic, Io::Speech, Io::Captions].map(|io| stage.io(io).state), [IoState::Blocked, IoState::Blocked, IoState::Off]);
+    let chat = stage.io(Io::Chatbox).words.clone();
+    assert_eq!(said(&mut stage, &Io::Chatbox.name()), [Io::Chatbox.name(), format!("{chat} ・ {}", astarot_i18n::keys::vr_pages::ON_DESKTOP)]);
+    stage.press_row("配信用");
+    stage.settle();
+    let [name, state] = said(&mut stage, &page(Page::Workflows)).try_into().expect("a name and a state");
+    assert!(name == page(Page::Workflows) && state.starts_with("配信用 "), "{name} {state}");
+}
+
+#[test]
+fn an_icon_stands_in_the_middle_of_its_button_and_what_is_on_has_a_bar_at_its_foot() {
+    let mut stage = Stage::new(&[]);
+    let first = stage.turn(&[]).pictures.remove(0).1;
+    stage.captions(true, false);
+    stage.view.launcher = true;
+    let lit = stage.turn(&[]).pictures.remove(0).1;
+    let nodes = stage.ui.launcher_canvas.as_mut().unwrap().context().accessibility().nodes;
+    // How far what a button shows is from its middle, and whether its bar is there.
+    let looks = |picture: &Picture, name: &str| -> ((f64, f64), bool) {
+        let place = nodes.iter().map(|(_, node)| node).find(|node| node.label() == Some(name)).unwrap_or_else(|| panic!("no {name}")).bounds().unwrap();
+        let scale = f64::from(picture.width) / f64::from(launcher::SIZE.0);
+        let pixel = |x: f64, y: f64| {
+            let at = ((((place.y0 + y) * scale) as u32 * picture.width + ((place.x0 + x) * scale) as u32) * 4) as usize;
+            [0, 1, 2].map(|i| i32::from(picture.rgba[at + i]))
+        };
+        let (side, ground) = (place.x1 - place.x0, pixel(6., 6.));
+        let inked = |x: f64, y: f64| pixel(x, y).iter().zip(ground).any(|(a, b)| (a - b).abs() > 40);
+        // The foot is left to the bar.
+        let steps = || (3..=36).map(f64::from);
+        let ink: Vec<_> = steps().flat_map(|y| steps().map(move |x| (x, y))).filter(|(x, y)| *y < side - 7. && inked(*x, *y)).collect();
+        let off = |of: fn(&(f64, f64)) -> f64| (ink.iter().map(of).fold(f64::MAX, f64::min) + ink.iter().map(of).fold(f64::MIN, f64::max) + 1.) / 2. - side / 2.;
+        ((off(|at| at.0), off(|at| at.1)), inked(side / 2., side - 4.5))
+    };
+    let captions = Io::Captions.name();
+    for (picture, name, on) in [(&first, Page::Log.name().to_string(), false), (&first, Page::Resources.name().to_string(), false), (&first, captions.clone(), false), (&lit, captions, true)] {
+        let ((x, y), bar) = looks(picture, &name);
+        assert!(x.abs() < 2.5 && y.abs() < 3. && bar == on, "{name} {x} {y} {bar}");
+    }
+}
+
+#[test]
+fn what_reaches_other_people_shows_its_state_and_takes_no_press() {
+    let mut stage = Stage::new(&[]);
+    stage.know_the_inputs();
+    for io in [Io::Chatbox, Io::Speech, Io::VoiceChanger] {
+        let nodes = stage.ui.launcher_canvas.as_mut().unwrap().context().accessibility().nodes;
+        let found = nodes.into_iter().map(|(_, node)| node).find(|node| node.label().is_some_and(|label| label.starts_with(&io.name()))).unwrap_or_else(|| panic!("no {io:?}"));
+        assert_eq!(found.role(), Role::Status, "{io:?}");
+        let before = stage.controller.backend().core().active_features();
+        let turn = stage.click_at(Pane::Launcher, middle(&found, launcher::SIZE));
+        assert_eq!((turn.panel, turn.captions_hidden), (None, None), "{io:?}");
+        stage.turn(&[]);
+        assert_eq!((stage.controller.backend().core().active_features(), stage.ui.switches.is_waiting()), (before, false), "{io:?}");
+    }
+}
+
+#[test]
+fn the_settings_change_the_captions_and_show_what_they_changed() {
+    let mut stage = Stage::new(&[]);
+    stage.captions(false, true);
+    stage.press(Page::Settings.name());
+    stage.turn(&[]);
+    let config = stage.controller.config().clone();
+    let look = |stage: &Stage, part: &str| stage.controller.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS)[part].as_f64().unwrap();
+    // The one that is on is edited first.
+    let size = look(&stage, "ui_scaling");
+    stage.view.captions_hidden = true;
+    assert!(!stage.reads("110%"));
+    let turn = stage.click(Role::Button, "大きくする");
+    assert_eq!(turn.captions_hidden, Some(false), "what changes is to be seen");
+    stage.until("the size is saved and shown", |stage| look(stage, "ui_scaling") > size && stage.reads("110%"));
+    let height = look(&stage, "y_pos");
+    stage.click(Role::Button, "上げる");
+    stage.until("the height is saved", |stage| look(stage, "y_pos") > height);
+    // Attached to something else it starts in the middle of that.
+    stage.click(Role::RadioButton, "右手");
+    stage.until("it is saved", |stage| look(stage, "y_pos") == 0.0);
+    assert_eq!(config.read(keys::OVERLAY_LARGE_LOG_SETTINGS)["tracker"], "RightHand");
+    assert!(look(&stage, "ui_scaling") > size, "the size stays");
+    assert_eq!(config.read(keys::OVERLAY_SMALL_LOG_SETTINGS), crate::caption_look::default_look(Log::Small), "the other one is as it was");
+
+    // The other one, which is off: its look takes no change until it is on.
+    stage.click(Role::RadioButton, "一行");
+    stage.turn(&[]);
+    assert!(stage.find(Role::Button, "大きくする").unwrap().is_disabled());
+    stage.click(Role::Switch, "表示する");
+    stage.until("it is on", |stage| stage.controller.config().read(keys::OVERLAY_SMALL_LOG));
+    stage.turn(&[]);
+    assert!(!stage.find(Role::Button, "大きくする").unwrap().is_disabled());
+}
+
+#[test]
+fn a_page_with_nothing_on_it_says_so() {
+    use astarot_i18n::keys::node_graph::{NO_NOTIFICATIONS, log::EMPTY};
+    let mut stage = Stage::new(&[]);
+    for (page, words) in [(Page::Log, EMPTY), (Page::Notices, NO_NOTIFICATIONS)] {
+        stage.press(page.name());
+        stage.turn(&[]);
+        assert!(stage.reads(&words.to_string()), "{page:?}");
+    }
+}
+
+#[test]
+fn a_caption_goes_back_to_its_place_only_when_it_was_moved() {
+    use astarot_i18n::keys::vr_pages::settings::RESET;
+    let mut stage = Stage::new(&[]);
+    stage.captions(true, false);
+    stage.press(Page::Settings.name());
+    stage.turn(&[]);
+    let reset = RESET.to_string();
+    let height = |stage: &Stage| stage.controller.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["y_pos"].as_f64().unwrap();
+    let can_reset = |stage: &mut Stage| !stage.find(Role::Button, &reset).expect("it is there").is_disabled();
+    assert!(!can_reset(&mut stage), "it is in its place");
+    stage.click(Role::Button, "上げる");
+    stage.until("it was moved", |stage| height(stage) != 0.0 && can_reset(stage));
+    stage.click(Role::Button, &reset);
+    stage.until("it is back", |stage| height(stage) == 0.0 && !can_reset(stage));
+    stage.click(Role::Button, "上げる");
+    stage.until("it was moved again", |stage| height(stage) != 0.0 && can_reset(stage));
+    // Turned off, there is nothing to see of it: it is not brought back into sight.
+    stage.view.captions_hidden = true;
+    assert_eq!(stage.click(Role::Switch, "表示する").captions_hidden, None);
+    stage.until("it is off", |stage| !stage.controller.config().read(keys::OVERLAY_SMALL_LOG) && !can_reset(stage));
+}
+
+#[test]
+fn the_captions_that_are_on_are_edited_first() {
+    let stage = Stage::new(&[]);
+    for (small, large, first) in [(true, true, Log::Small), (true, false, Log::Small), (false, true, Log::Large), (false, false, Log::Small)] {
+        stage.captions(small, large);
+        assert_eq!(tune::first_log(&stage.controller.config()), first, "{small} {large}");
+    }
+}
+
+#[test]
+fn a_saved_workflow_says_that_it_keeps_its_language_preset_while_it_is_on() {
+    use astarot_i18n::keys::vr_pages::settings::PRESET_FIXED;
+    let mut stage = Stage::open(&["配信用"]);
+    let words = astarot_i18n::tr!(PRESET_FIXED, name = "配信用").to_string();
+    stage.press(Page::Settings.name());
+    stage.turn(&[]);
+    assert!(!stage.reads(&words), "nothing is on");
+    let default = stage.controller.backend().core().default_project();
+    stage.on_the_desktop(ProjectAction::Apply(Box::new(default)));
+    stage.turn(&[]);
+    assert!(!stage.reads(&words), "the default workflow has the one chosen");
+    stage.on_the_desktop(ProjectAction::StopAll);
+    let saved = stage.saved("配信用");
+    stage.on_the_desktop(ProjectAction::Apply(saved));
+    stage.until("the page says so", |stage| stage.reads(&words));
+}
+
+#[test]
+fn the_volume_and_the_language_preset_are_the_desktops() {
+    let mut stage = Stage::open(&["配信用"]);
+    stage.press(Page::Settings.name());
+    stage.turn(&[]);
+    stage.click(Role::RadioButton, "50%");
+    stage.until("it is saved", |stage| stage.controller.config().read(keys::TTS_OUTPUT_VOLUME) == 50);
+
+    let preset = |stage: &mut Stage, tab: &str| {
+        // The rows are below what shows at first.
+        let event = |input| PaneEvent { pane: Pane::Panel, input };
+        stage.turn(&[event(PaneInput::Move { x: 0.3, y: 0.5 }), event(PaneInput::Scroll { x: 0.3, y: 0.5, by: 5. })]);
+        for _ in 0..4 {
+            stage.turn(&[]);
+        }
+        let core = stage.controller.backend().core();
+        let words = format!("{tab} {}", core.active_project().unwrap_or_else(|| core.default_project()).languages_of(tab));
+        let rows = stage.nodes();
+        let row = rows.iter().find(|node| node.value().or(node.label()) == Some(&words)).unwrap_or_else(|| panic!("no {words}"));
+        let place = middle(row, stage.ui.panel_canvas.as_ref().unwrap().size());
+        stage.click_at(Pane::Panel, place);
+    };
+    let chosen = |stage: &mut Stage| stage.controller.backend().core().default_project().tab;
+    assert_eq!(chosen(&mut stage), "1");
+    preset(&mut stage, "2");
+    stage.until("it is chosen", |stage| chosen(stage) == "2");
+
+    // A saved workflow runs with the preset it was saved with, which only its graph changes.
+    stage.press(Page::Workflows.name());
+    stage.press_row("配信用");
+    stage.settle();
+    stage.press(Page::Settings.name());
+    preset(&mut stage, "3");
+    for _ in 0..4 {
+        stage.turn(&[]);
+    }
+    assert_eq!(chosen(&mut stage), "2");
+}
+
+#[test]
+fn a_notification_is_unread_until_its_page_is_looked_at() {
+    let mut stage = Stage::new(&[]);
+    stage.view.launcher = true;
+    stage.turn(&[]);
+    assert!(!stage.ui.launcher.shown.unread);
+    let notice = |key: &str| Notice { tone: NoticeTone::Info, text: key.into(), key: key.into(), sticky: false, replaces: None };
+    stage.ui.notices.add([notice("a")]);
+    stage.turn(&[]);
+    assert!(stage.ui.launcher.shown.unread);
+    // Its page is open behind the back.
+    stage.press(Page::Notices.name());
+    stage.turn(&[]);
+    assert!(!stage.ui.launcher.shown.unread);
+    stage.view.panel = PanelView::Open { in_sight: false };
+    stage.ui.notices.add([notice("b")]);
+    stage.turn(&[]);
+    assert!(stage.ui.launcher.shown.unread);
+}
+
+#[test]
+fn what_the_core_says_while_nobody_looks_is_on_the_pages_afterwards() {
+    let mut stage = Stage::new(&[]);
+    let core = stage.controller.backend().core();
+    core.run(200, "/run/realtime_caption", serde_json::json!({ "source": "mic", "namespace": "a", "item_id": "1", "state": "final", "text": "こんにちは", "translations": [] }));
+    core.run(400, "/run/error_device", serde_json::json!({ "error_code": "DEVICE_NO_MIC", "message": "no mic" }));
+    assert!(!stage.view.launcher && stage.page().is_none());
+    stage.until("both were heard", |stage| !stage.ui.log.entries().is_empty() && !stage.notices().is_empty());
+    assert!(stage.ui.notices.unread);
+    stage.view.launcher = true;
+    stage.turn(&[]);
+    stage.press(Page::Log.name());
+    stage.turn(&[]);
+    stage.until("the line is on the page", |stage| stage.reads("こんにちは"));
+}
+
+#[test]
+fn the_log_puts_what_the_user_reads_first_above_the_other_text() {
+    let mut stage = Stage::new(&[]);
+    let core = Arc::clone(stage.controller.backend().core());
+    for (source, text, translations) in [("mic", "おはよう", vec!["Good morning"]), ("speaker", "See you", vec!["またね"]), ("speaker", "Thanks", vec![])] {
+        core.run(200, "/run/realtime_caption", serde_json::json!({ "source": source, "namespace": source, "item_id": text, "state": "final", "text": text, "translations": translations }));
+    }
+    stage.press(Page::Log.name());
+    stage.turn(&[]);
+    stage.until("the last line is on the page", |stage| stage.reads("Thanks"));
+    let mut lines: Vec<_> = stage.nodes().iter().filter_map(|node| Some((node.bounds()?.y0, node.value()?.to_owned()))).collect();
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let said: Vec<_> = lines.iter().map(|(_, words)| words.as_str()).filter(|words| ["おはよう", "Good morning", "See you", "またね", "Thanks"].contains(words)).collect();
+    assert_eq!(said, ["おはよう", "Good morning", "またね", "See you", "Thanks"]);
+}
+
+#[test]
+fn the_memory_is_drawn_when_its_reading_comes_after_the_page() {
+    let mut stage = Stage::new(&[]);
+    stage.view.launcher = true;
+    stage.turn(&[]);
+    stage.press(Page::Resources.name());
+    stage.turn(&[]);
+    let title = astarot_i18n::keys::cpui::resources::SECTION_RAM.to_string();
+    assert!(!stage.reads(&title), "nothing was read yet");
+    stage.until("the main memory is on the page", |stage| stage.reads(&title));
+    // Come back to, it does not show what was so before.
+    stage.press(Page::Log.name());
+    stage.press(Page::Resources.name());
+    assert!(!stage.reads(&title), "the old reading is gone");
+    stage.until("it is read again", |stage| stage.reads(&title));
 }

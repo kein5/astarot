@@ -33,7 +33,7 @@ impl Pane {
 
     pub fn width_m(self) -> f64 {
         match self {
-            Self::Launcher => 0.16,
+            Self::Launcher => 0.18,
             Self::Panel => 0.5,
         }
     }
@@ -102,6 +102,8 @@ pub struct PaneView {
     /// The launcher is looked at.
     pub launcher: bool,
     pub panel: PanelView,
+    /// The captions are out of sight for now.
+    pub captions_hidden: bool,
 }
 
 /// Where the launcher hangs on the left wrist, from the hand's base ([`Tracker::base`]), in

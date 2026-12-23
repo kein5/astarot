@@ -1,6 +1,7 @@
 //! What a press asks for, from a hotkey, a switch or the tray: the hotkeys' actions, the main
 //! switches and the presses that wait for the core.
 use super::*;
+use crate::realtime::CaptureHold;
 
 impl SettingsApp {
     /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
@@ -182,6 +183,14 @@ impl SettingsApp {
         true
     }
 
+    /// What holds the inputs now, for a switch that is not of this window.
+    pub(super) fn capture_hold(&mut self) -> CaptureHold {
+        CaptureHold {
+            log_folder: self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE)),
+            mic_model: self.mic_model_changing(),
+        }
+    }
+
     pub(super) fn mic_model_changing(&mut self) -> bool {
         self.transcription_page.downloads_mut().mic_model_changing()
             || self.downloads.mic_model_changing()
@@ -246,6 +255,10 @@ impl SettingsApp {
     /// are in. Returns how long until there is something to do again, or nothing without a core.
     pub fn sync_voice(&mut self) -> Option<Duration> {
         self.check_project_stop();
+        let hold = self.capture_hold();
+        if let Some(realtime) = &self.realtime {
+            realtime.hold_capture(hold);
+        }
         let wait = self.read_voice();
         self.press_waiting();
         wait

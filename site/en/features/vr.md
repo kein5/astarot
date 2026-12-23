@@ -14,7 +14,7 @@ You can read translations and captions inside VR or on top of your desktop. The 
 |---|---|---|
 | Caption overlay | show captions in your VR view | SteamVR |
 | Desktop caption overlay | show captions above VRChat when you play without a headset | Windows or Linux (AppImage) |
-| Launcher on your wrist (beta) | turn workflows on and off inside VR | SteamVR and two controllers |
+| Launcher on your wrist (beta) | turn workflows and inputs on and off inside VR, adjust the captions, and read the log | SteamVR and two controllers |
 | VR UI (0.9.0 and earlier) | control ASTAROT inside VR | SteamVR |
 
 ## What you need
@@ -58,25 +58,37 @@ The background is a drawing for this page. In use, the captions sit above whatev
 - They do not appear above an app in exclusive full screen (a mode in which the app takes over the whole display). VRChat's full screen is a borderless window, so they do appear there.
 - On Linux they work when you start the AppImage, also on a Wayland desktop, where the app runs through XWayland. Start the tar.gz with `GDK_BACKEND=x11`; without it the app runs on native Wayland and the section is not shown.
 
-### Turn workflows on and off in VR (beta)
+### Use the launcher on your wrist (beta)
 
 > **Beta** This comes in a version after 0.10.0-beta.2. It is not in 0.9.0 or 0.10.0-beta.2, and it has not been tried with a real headset.
 
 1. Start ASTAROT and SteamVR. The launcher is on from the start. If you turned it off, turn on "Show a launcher on your wrist" under Settings → "Captions and VR".
-2. In VR, look at your left wrist. The launcher shows the workflow that is on and how it is doing. With none on, it shows "Workflows".
-3. Point at the launcher with the right controller and pull the trigger. A panel with your workflows opens in front of you.
+2. In VR, look at your left wrist. The launcher has two rows of icons. Point at one with the right controller to see its name and state.
+3. Pull the trigger on the first icon of the upper row. A panel with your workflows opens in front of you.
 4. Point at a workflow and pull the trigger to turn it on or off. Tilt the stick to scroll a long list.
-5. To close the panel, press the close button at its upper right or press the launcher again. If the panel is behind you, the first press on the launcher brings it back in front of you, and the next one closes it.
+5. To close the panel, press the close button at its upper right or the same icon again. If the panel is behind you, the first press on the icon brings it back in front of you, and the next one closes it.
+
+The other icons of the upper row open the log, the memory in use, the settings and the notifications in the same panel. The red square is "Stop all", which asks first.
+
+The lower row has your inputs on the left and your outputs on the right. An icon has its color while it is on.
+
+| Icon | What the trigger does |
+|---|---|
+| Microphone, Speaker listening, Chat reading | Turns the input on or off. If something is missing, the notifications say what. |
+| VRChat chat send, Text to speech (TTS), Voice changer | Nothing: they show their state. Turn them on or off on the desktop. |
+| Caption overlay | Hides the captions for now, or shows them again. If both captions are off, the settings open. |
+
+In the settings of the panel you can move the captions, change their size, set the volume of text to speech and choose the language preset. Changes to the captions show at once with a sample line.
 
 - Turning a workflow off, or turning one on while another is running, asks first, as on the desktop.
 - VR starts the workflow as you last saved it. Save your edits on the desktop first.
 - The game gets the trigger and the stick too, so what you hold in the game may react while you point at the panel.
-- The log, languages and settings are on the desktop only.
+- While a saved workflow is on, change its language preset in the node graph on the desktop.
 - If you do not need the launcher, turn off "Show a launcher on your wrist" under Settings → "Captions and VR".
 
 ### Use ASTAROT in VR (VR UI, 0.9.0 and earlier)
 
-> **0.9.0 and earlier** This VR UI is part of 0.9.0 and earlier, and of the betas up to 0.10.0-beta.2. Later versions do not have it. A launcher for workflows takes its place ([Turn workflows on and off in VR](#turn-workflows-on-and-off-in-vr-beta)). In 0.9.0 it can only open and close the log and bring it back to you. The two betas also have "Stop all" and a button that stops saving to files. The steps below are for 0.8.0.
+> **0.9.0 and earlier** This VR UI is part of 0.9.0 and earlier, and of the betas up to 0.10.0-beta.2. Later versions do not have it. A new launcher takes its place ([Use the launcher on your wrist](#use-the-launcher-on-your-wrist-beta)). In 0.9.0 it can only open and close the log and bring it back to you. The two betas also have "Stop all" and a button that stops saving to files. The steps below are for 0.8.0.
 
 Turn on "Show the VR UI" under Settings → "Captions and VR". It shows a launcher on your wrist (a row of buttons) and windows in VR. From there you can turn features and routes on and off (including per-route switches and TTS/RVC volume presets in the "Routes" window under "More windows") and open the log, languages and settings. It works separately from the caption overlay. It comes from upstream VRCT.
 

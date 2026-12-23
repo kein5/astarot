@@ -73,6 +73,11 @@ impl VrPages {
         self.0.close_panel();
     }
 
+    /// See [`Overlay::hide_captions`].
+    pub fn hide_captions(&self, hidden: bool) {
+        self.0.hide_captions(hidden);
+    }
+
     /// See [`Overlay::pane_events`].
     pub fn events(&self, wait: Duration) -> (PaneView, Vec<PaneEvent>) {
         self.0.pane_events(wait)
