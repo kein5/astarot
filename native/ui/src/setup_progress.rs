@@ -36,7 +36,6 @@ pub struct Focus {
     pub speech: bool,
     pub rvc: bool,
     pub ocr: bool,
-    pub mic: bool,
     pub virtual_mic: bool,
 }
 
@@ -55,7 +54,6 @@ impl Default for Focus {
             speech: true,
             rvc: true,
             ocr: true,
-            mic: true,
             virtual_mic: true,
         }
     }
@@ -81,7 +79,6 @@ pub fn focus_of(picked: Option<&[Purpose]>) -> Focus {
         speech,
         rvc,
         ocr: has(Purpose::Nonverbal) || has(Purpose::Accessibility),
-        mic: send || rvc,
         virtual_mic: speech || rvc,
     }
 }
@@ -221,7 +218,10 @@ pub struct SetupInputs {
     pub readiness: ReadinessSource,
     pub focus: Focus,
     pub environment: Environment,
+    /// The Device page's microphone, or the one a node of the applied workflow holds.
     pub mic: Option<String>,
+    /// Speech recognition hears a microphone of its own in place of `mic`.
+    pub own_mic: bool,
     pub speaker: Speaker,
     pub virtual_mic: Option<bool>,
     pub vrchat: Presence,
@@ -237,6 +237,7 @@ impl Default for SetupInputs {
             focus: Focus::default(),
             environment: Environment::Both,
             mic: None,
+            own_mic: false,
             speaker: Speaker::Unknown,
             virtual_mic: None,
             vrchat: Presence::Checking,
@@ -340,7 +341,12 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
         detail: StepDetail::Models { ready: ready_features, total: features.len() },
     };
 
-    let mic_missing = inputs.focus.mic && inputs.mic.is_none();
+    // Speech recognition's own microphone is not looked for here. The voice changer hears `mic`
+    // in any case.
+    let mic_is_heard = inputs.focus.rvc || !inputs.own_mic;
+    let mic_required = mic_is_heard && (inputs.focus.mic_input || inputs.focus.rvc);
+    let mic = inputs.mic.clone().filter(|_| mic_is_heard);
+    let mic_missing = mic_required && mic.is_none();
     let speaker = if inputs.focus.listening { inputs.speaker.clone() } else { Speaker::Unknown };
     let virtual_mic_missing = inputs.focus.virtual_mic && inputs.virtual_mic == Some(false);
     let device_status = if mic_missing || speaker == Speaker::Missing || virtual_mic_missing {
@@ -354,8 +360,8 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
         primary_action: SetupAction::OpenPage(PageId::Device),
         secondary_action: virtual_mic_missing.then_some(SetupAction::OpenVirtualMicGuide),
         detail: StepDetail::Device {
-            mic: inputs.mic.clone(),
-            mic_required: inputs.focus.mic,
+            mic,
+            mic_required,
             speaker,
             virtual_mic: inputs.virtual_mic,
             virtual_mic_required: inputs.focus.virtual_mic,
@@ -436,7 +442,7 @@ pub(crate) fn for_workflow(mut inputs: SetupInputs, active: Option<&astarot_core
     }) {
         return evaluate(&inputs);
     }
-    inputs.focus = Focus { mic_input: true, listening: false, mic: true, translation: false, speech: false, rvc: false, ocr: false, virtual_mic: false };
+    inputs.focus = Focus { mic_input: true, listening: false, translation: false, speech: false, rvc: false, ocr: false, virtual_mic: false };
     let mut progress = evaluate(&inputs);
     progress.original_captions = true;
     progress.total -= 1;
@@ -601,6 +607,7 @@ impl SetupMonitor {
             focus: focus_of(picked.as_deref()),
             environment,
             mic: found.mic.clone(),
+            own_mic: found.own_mic,
             speaker: found.speaker.clone(),
             virtual_mic: found.virtual_mic,
             vrchat: self.vrchat_presence(config),
@@ -693,6 +700,7 @@ mod tests {
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: None,
+            own_mic: false,
             speaker: Speaker::Missing,
             virtual_mic: None,
             vrchat: Presence::NotFound,
@@ -716,6 +724,7 @@ mod tests {
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: Some("USB Mic".into()),
+            own_mic: false,
             speaker: Speaker::Named("Headset".into()),
             virtual_mic: None,
             vrchat: Presence::Found,
@@ -750,11 +759,11 @@ mod tests {
     #[test]
     fn focus_of_filters_features_to_selected_uses() {
         let everything = focus_of(None);
-        assert!(everything.mic_input && everything.listening && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.mic && everything.virtual_mic);
+        assert!(everything.mic_input && everything.listening && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.virtual_mic);
         assert_eq!(focus_of(Some(&[Purpose::All])), everything);
 
         let translation = focus_of(Some(&[Purpose::Translation]));
-        assert!(translation.mic_input && translation.listening && translation.translation && translation.mic);
+        assert!(translation.mic_input && translation.listening && translation.translation);
         assert!(!translation.speech && !translation.rvc && !translation.ocr && !translation.virtual_mic);
     }
 }

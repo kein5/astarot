@@ -1293,6 +1293,7 @@ impl SettingsApp {
             .map(|snap| snap.caption_overlay_enabled);
         first_run::Found {
             mic: mic.filter(|name| names_mic(name)),
+            own_mic: self.recognition_has_own_input(crate::device_page::Source::Mic),
             speaker: self.listening_speaker(),
             mic_node: None,
             speaker_node: None,
@@ -1301,10 +1302,14 @@ impl SettingsApp {
         }
     }
 
-    /// The speaker Listening would hear. Speech recognition may have an input of its own in place of
-    /// the Device page's, which is not looked for here.
+    /// Whether speech recognition hears an input of its own in place of the Device page's.
+    fn recognition_has_own_input(&self, source: crate::device_page::Source) -> bool {
+        realtime_input_words(&self.config, self.core_link.as_deref(), source, None).is_some()
+    }
+
+    /// The speaker Listening would hear. One of speech recognition's own is not looked for here.
     fn listening_speaker(&self) -> Speaker {
-        let own_input = realtime_input_words(&self.config, self.core_link.as_deref(), crate::device_page::Source::Speaker, None).is_some();
+        let own_input = self.recognition_has_own_input(crate::device_page::Source::Speaker);
         let Some(link) = self.core_link.as_ref().filter(|link| link.is_ready() && !own_input) else { return Speaker::Unknown };
         let device = link.backend().core().audio_devices().target(MicSource::Speaker, true);
         device.map_or(Speaker::Missing, |device| Speaker::Named(device.name))
@@ -1461,7 +1466,8 @@ impl SettingsApp {
                 if let Some(block) = readiness.block(Feature::Listening).filter(|block| mic_input.as_ref() != Some(block)) {
                     status_readout(ui, theme, ReadoutTone::Warning, &format!("{}: {}", Feature::Listening.label(), block.words()));
                 }
-                let mic_missing = matches!(progress.step(SetupStepId::Device).detail, StepDetail::Device { mic: None, mic_required: true, .. });
+                let mic_missing = matches!(progress.step(SetupStepId::Device).detail, StepDetail::Device { mic: None, mic_required: true, .. })
+                    && !self.recognition_has_own_input(crate::device_page::Source::Mic);
                 let vrchat_missing = suggested && !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
                 let captions_missing = suggested && progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
                 if mic_missing || vrchat_missing || captions_missing {
