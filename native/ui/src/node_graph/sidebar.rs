@@ -95,6 +95,7 @@ pub(super) struct Sidebar {
     rows: Rows,
     pub(super) tools: ListTools,
     pub(super) collapsed: bool,
+    pub(super) width: super::list_width::ListWidth,
     pub(super) running: Option<Project>,
     prompt: Option<Prompt>,
     message: Option<astarot_i18n::Key>,
@@ -163,7 +164,7 @@ const ICON_SIDE: f32 = 16.;
 const BAR_ICON_SIDE: f32 = 20.;
 
 /// The room CPUI keeps for the scrollbar of the list.
-const LIST_GUTTER: f32 = 14.;
+pub(super) const LIST_GUTTER: f32 = 14.;
 
 /// The least room between two things in the rows over the list.
 const HEADING_GAP: f32 = 8.;
@@ -172,9 +173,12 @@ const HEADING_GAP: f32 = 8.;
 const HEADING_OVER: f32 = 2.;
 
 /// The room right of the last button over the list, which puts its icon over the switches.
-const TOOLS_INSET: f32 = 15.;
+pub(super) const TOOLS_INSET: f32 = 15.;
 
-/// The room between the two buttons of the heading.
+/// The room beside the words of the heading, which a press on them has too.
+pub(super) const HEADING_OVER_NAMES: f32 = 8.;
+
+/// The room between the two buttons of the setup card.
 const TOOLS_GAP: f32 = 2.;
 
 /// [`ICON_SIDE`] at the UI size in use. It stops at 20 px, since the rail does not grow with the
@@ -224,15 +228,24 @@ fn icon_button(
 }
 
 impl NodeGraphViewState {
-    /// Whether the sidebar is a rail of icons in a window this large: folded by the user, or in a
-    /// window without room for its names.
-    pub(super) fn sidebar_folds(&self, width: f32, height: f32) -> bool {
-        self.sidebar.collapsed || width < COMPACT_BREAKPOINT || height < 380.
+    /// Measures the names in the sidebar, which decide whether it can be open. Before the first
+    /// question for its width in a frame.
+    pub(crate) fn measure_sidebar(&mut self, ui: &mut Ui<'_>, projects: &Projects) {
+        let first = words::DEFAULT_NAME.to_string();
+        let open = self.session.as_ref().map(|open| open.project.name.as_str()).filter(|_| self.current_plan_id() != 0);
+        self.sidebar.width.measure(ui, projects.saved.iter().map(|project| project.name.as_str()).chain([first.as_str()]).chain(open));
+    }
+
+    /// Whether the sidebar is a rail of icons in a window this large: folded by the user, or
+    /// without room for its names.
+    pub(super) fn sidebar_folds(&self, theme: &SegalTheme, base: &cpui::Theme, width: f32, height: f32) -> bool {
+        self.sidebar.collapsed || width < COMPACT_BREAKPOINT || height < 380. || !self.sidebar.width.fit(theme, base, width).names
     }
 
     /// The width the sidebar leaves to the settings in a window `width` wide.
-    pub(crate) fn width_beside_sidebar(&self, theme: &SegalTheme, width: f32, height: f32) -> f32 {
-        let side = if self.sidebar_folds(width, height) { rail::WIDTH } else { super::sidebar_width(theme, width) };
+    pub(crate) fn width_beside_sidebar(&self, theme: &SegalTheme, base: &cpui::Theme, width: f32, height: f32) -> f32 {
+        let folds = self.sidebar_folds(theme, base, width, height);
+        let side = if folds { rail::WIDTH } else { self.sidebar.width.fit(theme, base, width).shown };
         (width - 2. * super::EDGE - side - theme.spacing.small).max(1.)
     }
 
@@ -244,7 +257,7 @@ impl NodeGraphViewState {
         self.sidebar.page = Page::Settings;
         self.follow_library(cx.projects);
         self.observe_stop(cx.projects.stopping, cx.projects.last_stop, cx.audience);
-        let compact = self.sidebar_folds(cx.width, cx.height);
+        let compact = self.sidebar_folds(cx.theme, &ui.theme(), cx.width, cx.height);
         let beside = NodeGraphContext { height: (cx.height - bar_height(cx.theme)).max(1.), ..*cx };
         self.render_sidebar(ui, &beside, compact, self.workflow_dialog_open(), actions);
     }
@@ -282,7 +295,8 @@ impl NodeGraphViewState {
     ) {
         let t = cx.theme;
         let inset = pane_inset(t);
-        let width = if compact { rail::WIDTH } else { super::sidebar_width(t, cx.width) };
+        let base = ui.theme();
+        let width = if compact { rail::WIDTH } else { self.sidebar.width.fit(t, &base, cx.width).shown };
         let short = cx.height < 380.;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
         let guides = self.sidebar.setup_open && self.sidebar.setup.is_some();
@@ -326,6 +340,9 @@ impl NodeGraphViewState {
                         (if compact { wide.w_fill() } else { wide.w(column.end()) }).children(|ui| column.show(ui, |ui| {
                             if icon_button(ui, t, column, IconName::Sidebar, say, false, true).clicked() && !blocked {
                                 self.sidebar.refocus = compact;
+                                if compact {
+                                    self.sidebar.width.open(t, &base, cx.width, actions);
+                                }
                                 actions.push(NodeGraphAction::Collapse(!compact));
                             }
                         }));
@@ -349,9 +366,9 @@ impl NodeGraphViewState {
                             ui.column().h_fill().children(|_| {});
                         }
                     } else {
-                        // The heading is one thing: its icon, its words and its buttons stand on one
-                        // ground, as wide as those of the rows. While the graph is shown, it is the
-                        // ground the icon has in the rail, as that of the other screens' buttons.
+                        // The heading is one thing: its words and its buttons stand on one ground, as
+                        // wide as those of the rows. While the graph is shown, it is the ground the
+                        // icon has in the rail, as that of the other screens' buttons.
                         let on = self.sidebar.page.shows_workflows();
                         let tools = column.tool_side(ui);
                         // Over the list it is as far from the first row as the rows are from each other.
@@ -359,17 +376,7 @@ impl NodeGraphViewState {
                         ui.row().w_fill().pr(LIST_GUTTER).children(|ui| {
                             let ground = ui.row().w_fill().h(tools + 2. * over).my(-over).rounded(t.radii.control);
                             let ground = ground.bg(t.palette.selected.alpha(if on { 1. } else { 0. }));
-                            ground.pr(TOOLS_INSET - LIST_GUTTER).gap(rail::HEADING_GAP).items_center().children(|ui| {
-                                column.heading_icon(ui, t, on, shown.mark);
-                                // As large as the names under it: its weight makes it their heading.
-                                let font = cpui::Font::ui(rail::NAME_SIZE * scale).weight(FontWeight::SEMIBOLD);
-                                let name = words::WORKFLOWS.to_string();
-                                let taken = column.names(t) + HEADING_GAP + 2. * tools + TOOLS_GAP + TOOLS_INSET;
-                                let fits = ui.font_system().measure(font, &name).ceil() <= width - padding - taken;
-                                ui.text(if scale > 1.4 || !fits { words::LIST.to_string() } else { name })
-                                    .text_size(font.size)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .w_fill();
+                            ground.pr(TOOLS_INSET - LIST_GUTTER).items_center().children(|ui| {
                                 if self.sidebar.refocus {
                                     self.sidebar.rows.0.focus_row(self.current_plan_id());
                                     self.sidebar.refocus = false;
@@ -377,10 +384,14 @@ impl NodeGraphViewState {
                                 // Under the pointer a button is a lighter spot of the ground it is on.
                                 let base = ui.theme();
                                 let muted = if on { t.palette.text.alpha(0.16) } else { base.muted };
-                                ui.with_theme(cpui::Theme { muted, ..base }, |ui| ui.row().gap(TOOLS_GAP).children(|ui| {
+                                ui.with_theme(cpui::Theme { muted, ..base }, |ui| {
+                                    self.sidebar.tools.fold(ui, t, tools, blocked);
+                                    if column.heading(ui, t, on, tools).clicked() && !blocked {
+                                        self.sidebar.page = Page::Graph;
+                                        ui.request_repaint();
+                                    }
                                     self.plus(ui, cx, column, blocked);
-                                    self.sidebar.tools.fold(ui, t, column, blocked);
-                                }));
+                                });
                             });
                         });
                         if self.sidebar.tools.folded() {
@@ -416,6 +427,12 @@ impl NodeGraphViewState {
                 }
                 if !low {
                     ui.column().w_fill().pr(end).children(|ui| self.page_buttons(ui, t, column, compact, blocked, actions));
+                }
+                if !compact {
+                    let room = t.spacing.small;
+                    ui.column().absolute().top(0.).right(-room).w(room).h_fill().children(|ui| {
+                        self.sidebar.width.edge(ui, t, cx.width, (room, cx.height), blocked, actions);
+                    });
                 }
             });
     }
@@ -1378,6 +1395,7 @@ impl NodeGraphViewState {
         self.sidebar.collapsed = core
             .config()
             .read(astarot_core::config::keys::WORKFLOW_SIDEBAR_COLLAPSED);
+        self.sidebar.width.sync(core.config().read(astarot_core::config::keys::WORKFLOW_SIDEBAR_WIDTH));
     }
 
     pub(crate) fn run_workflow_action(
@@ -1393,6 +1411,11 @@ impl NodeGraphViewState {
             NodeGraphAction::AutoWidth => {
                 let _ = core.set_sidebar_collapsed(SidebarChange::Automatic);
                 return;
+            }
+            NodeGraphAction::SidebarWidth(width) => {
+                if core.set_sidebar_width(width).is_err() {
+                    self.sidebar.message = Some(words::SAVE_FAILED);
+                }
             }
             NodeGraphAction::Collapse(value) => {
                 if core

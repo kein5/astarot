@@ -5291,6 +5291,11 @@
       "default": false
     },
     {
+      "key": "WORKFLOW_SIDEBAR_WIDTH",
+      "kind": "saved",
+      "default": 0
+    },
+    {
       "key": "SELECTED_PLAMO_MODEL",
       "kind": "saved",
       "default": null

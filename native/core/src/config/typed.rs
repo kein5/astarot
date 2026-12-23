@@ -677,6 +677,8 @@ groups! {
         first_run_setup_auto_open: bool = FIRST_RUN_SETUP_AUTO_OPEN,
         workflow_card_dismissed: bool = WORKFLOW_CARD_DISMISSED,
         workflow_sidebar_collapsed: bool = WORKFLOW_SIDEBAR_COLLAPSED,
+        /// The width the user gave the open sidebar, in logical pixels at 100%. 0: the app picks it.
+        workflow_sidebar_width: i64 = WORKFLOW_SIDEBAR_WIDTH,
     }
 
     /// The main switches of this run: they start off at every launch.

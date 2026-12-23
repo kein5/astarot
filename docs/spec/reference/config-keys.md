@@ -14,7 +14,7 @@ These keys belong to the app. Plans have their own files. Rust types and descrip
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (171)
+## Keys saved in config.json (172)
 
 | Key | Rust type | Type and validation | Default | Saving | Description |
 |---|---|---|---|---|---|
@@ -150,6 +150,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `FIRST_RUN_SETUP_AUTO_OPEN` | `bool` | bool | `true` | batched after 2 seconds | The first-run setup still opens by itself once: a new install, until it has (#1572). |
 | `WORKFLOW_CARD_DISMISSED` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `WORKFLOW_SIDEBAR_COLLAPSED` | `bool` | bool | `false` | batched after 2 seconds |  |
+| `WORKFLOW_SIDEBAR_WIDTH` | `i64` | int (0 to 2000) | `0` | batched after 2 seconds | The width the user gave the open sidebar, in logical pixels at 100%. 0: the app picks it. |
 | `SELECTED_PLAMO_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_PLAMO_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
 | `SELECTED_GEMINI_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_GEMINI_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
 | `SELECTED_OPENAI_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_OPENAI_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
@@ -264,7 +265,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（171件）
+## config.jsonに保存するキー（172件）
 
 | キー | Rustの型 | 型・検証 | 既定値 | 保存 | 説明（英語） |
 |---|---|---|---|---|---|
@@ -400,6 +401,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `FIRST_RUN_SETUP_AUTO_OPEN` | `bool` | bool | `true` | 2秒後にまとめて | The first-run setup still opens by itself once: a new install, until it has (#1572). |
 | `WORKFLOW_CARD_DISMISSED` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `WORKFLOW_SIDEBAR_COLLAPSED` | `bool` | bool | `false` | 2秒後にまとめて |  |
+| `WORKFLOW_SIDEBAR_WIDTH` | `i64` | int（0〜2000） | `0` | 2秒後にまとめて | The width the user gave the open sidebar, in logical pixels at 100%. 0: the app picks it. |
 | `SELECTED_PLAMO_MODEL` | `Option<String>` | str か null（`SELECTABLE_PLAMO_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
 | `SELECTED_GEMINI_MODEL` | `Option<String>` | str か null（`SELECTABLE_GEMINI_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
 | `SELECTED_OPENAI_MODEL` | `Option<String>` | str か null（`SELECTABLE_OPENAI_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |

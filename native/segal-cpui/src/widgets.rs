@@ -665,6 +665,11 @@ const SWITCH_WORDS_GAP: f32 = 8.0;
 /// How far a switch's target reaches over and under the room it takes, at 100%.
 const SWITCH_REACH: f32 = 4.0;
 
+/// How wide a switch without words is with the room it keeps after its track.
+pub(crate) fn switch_width(theme: &SegalTheme) -> f32 {
+    (SWITCH_TRACK.0 * theme.ui_scaling_percent as f32 / 100.0).max(SWITCH_TRACK.0 + SWITCH_WORDS_GAP)
+}
+
 /// How large a switch is drawn, as a share of CPUI's: 29 by 16 px at 100% (decided on 2026-12-23).
 /// It grows with the UI scaling up to CPUI's own 36 by 20 px, which it reaches at 125%. The switch
 /// on a node's card is drawn at the same share of its own full size.
@@ -717,7 +722,7 @@ pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: i
     // The room after the track shrinks with it. This gives back what is missing at a row's end.
     let row = if options.at_row_end { ui.row().justify_end().pr(SWITCH_WORDS_GAP * (1.0 - drawn)) } else { ui.row() };
     let (mut response, target) = row
-        .min_w((SWITCH_TRACK.0 * factor).max(SWITCH_TRACK.0 + SWITCH_WORDS_GAP))
+        .min_w(switch_width(theme))
         .min_h((SWITCH_TRACK.1 + 2.0 * SWITCH_REACH) * tall)
         .my(-SWITCH_REACH * tall)
         .items_center()

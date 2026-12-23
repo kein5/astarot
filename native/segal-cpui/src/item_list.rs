@@ -23,6 +23,10 @@ const MARK_SIZE: f32 = 15.;
 const MARK_GAP: f32 = 9.;
 const UNSAVED_SIZE: f32 = 6.;
 const UNSAVED_GAP: f32 = 6.;
+/// The space between the name of a row and its switch.
+const ROW_CONTROL_GAP: f32 = 4.;
+/// The space after the switch. CPUI 0.4.2 adds an 8 px gap after an unlabeled one.
+const ROW_END: f32 = ROW_INSET_X - 8.;
 /// The space between the boxes of two rows. A press there still reaches the name.
 const ROW_GAP: f32 = 4.;
 /// How much of the selection's color the ground of the selected row has. In full it is the color
@@ -710,8 +714,8 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
             .w_fill()
             .h(height - ROW_GAP)
             .items_center()
-            .gap(4. * scale)
-            .pr(ROW_INSET_X - 8.) // CPUI 0.4.2 adds an 8 px gap after an unlabeled switch.
+            .gap(ROW_CONTROL_GAP * scale)
+            .pr(ROW_END)
             .rounded(theme.radii.control)
             .bg(plain.mix(selected, selection))
             .when(picked && !active, |r| r.bg(theme.palette.surface_elevated))
@@ -841,6 +845,14 @@ fn mark_left(s: f32, center: Option<f32>) -> f32 {
 /// Where the two lines start.
 fn name_start(s: f32, mark_left: Option<f32>) -> f32 {
     mark_left.map_or(ROW_INSET_X, |left| left + ((MARK_SIZE + MARK_GAP) * mark_scale(s)).round())
+}
+
+/// The room a row `width` wide leaves to its name where [`ItemList::align_marks`] puts the middle
+/// of its mark at `mark_center`, for a host that picks the width of the list by its names.
+pub fn item_name_room(theme: &SegalTheme, width: f32, mark_center: f32) -> f32 {
+    let s = scale(theme);
+    let start = name_start(s, Some(mark_left(s, Some(mark_center))));
+    (width - start - ROW_CONTROL_GAP * s - crate::widgets::switch_width(theme) - ROW_END).max(0.)
 }
 
 fn name_width(p: &Painter<'_>, s: f32, start: f32, position: &str) -> f32 {

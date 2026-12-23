@@ -1850,7 +1850,8 @@ impl App for SettingsApp {
             width: win_w,
             height: (win_h - EDGE - FOOT).max(1.0),
         };
-        let settings_width = self.node_graph.width_beside_sidebar(&theme, win_w, workspace_cx.height);
+        self.node_graph.measure_sidebar(ui, &projects);
+        let settings_width = self.node_graph.width_beside_sidebar(&theme, &ui.theme(), win_w, workspace_cx.height);
         let frame_cx = FrameContext {
             theme: &theme,
             config: &frame_config,
@@ -2096,7 +2097,7 @@ impl App for SettingsApp {
                 NodeGraphAction::SetupCard(dismissed) => {
                     self.set_setup_card_dismissed(ui, dismissed);
                 }
-                NodeGraphAction::AutoWidth | NodeGraphAction::StartWorkflow(..) | NodeGraphAction::Reorder(_) | NodeGraphAction::DeleteWorkflow(_) | NodeGraphAction::UndoDelete | NodeGraphAction::Collapse(_) => {
+                NodeGraphAction::AutoWidth | NodeGraphAction::SidebarWidth(_) | NodeGraphAction::StartWorkflow(..) | NodeGraphAction::Reorder(_) | NodeGraphAction::DeleteWorkflow(_) | NodeGraphAction::UndoDelete | NodeGraphAction::Collapse(_) => {
                     if let Some(controller) = &self.realtime {
                         self.node_graph.run_workflow_action(ui, action, controller, &mut self.io_flow);
                     }
