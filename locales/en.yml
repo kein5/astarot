@@ -4974,6 +4974,7 @@ node_graph:
         menu: "Actions for"
         rename: "Rename"
         remove: "Delete workflow"
+        delete_question: "Delete {{name}}?"
         undo_delete: "Undo last deletion"
         deleted: "You can undo this deletion until you delete another workflow or quit."
         expired: "Could not undo. Check the workflow folder."
