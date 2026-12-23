@@ -4879,6 +4879,7 @@ cpui:
         bridge_captions_off: "字幕がオフです。"
         reason_asr_engine: "音声認識エンジンが未選択です。"
         reason_asr_models: "音声認識モデルまたはVADモデルが未設定です。"
+        reason_asr_downloading: "音声認識に使うモデルを取得中です…"
         reason_translation_model: "翻訳モデルが未取得です。"
         reason_translation_unavailable: "選択中の翻訳モデルは取得できません。"
         reason_translation_downloading: "翻訳モデルを取得中です…"
@@ -5138,6 +5139,7 @@ node_graph:
     # sidebar has no room for that.
     setup_engine: "音声認識エンジンを選ぶ"
     setup_asr_models: "音声認識モデルを取得する"
+    setup_asr_download: "認識モデルの取得状況を見る"
     setup_translation_model: "翻訳モデルを取得する"
     setup_translation_download: "翻訳モデルの取得状況を見る"
     setup_open_page: "「{{page}}」を開く"

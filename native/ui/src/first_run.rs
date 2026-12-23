@@ -821,6 +821,7 @@ fn short_block_reason(block: &crate::feature_switches::Block) -> String {
     match block.reason.as_str() {
         "asr_engine" => tr!(own_text::REASON_ASR_ENGINE).to_string(),
         "asr_models" => tr!(own_text::REASON_ASR_MODELS).to_string(),
+        crate::setup_progress::ASR_DOWNLOADING => tr!(own_text::REASON_ASR_DOWNLOADING).to_string(),
         "translation_model" => tr!(own_text::REASON_TRANSLATION_MODEL).to_string(),
         "translation_unavailable" => tr!(own_text::REASON_TRANSLATION_UNAVAILABLE).to_string(),
         "translation_downloading" => tr!(own_text::REASON_TRANSLATION_DOWNLOADING).to_string(),

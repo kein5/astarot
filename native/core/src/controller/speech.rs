@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_speech_server::server::{Binary, Hooks, Launch};
-pub use astarot_speech_server::settings::expand_user as expand_model_path;
+pub use astarot_speech_server::settings::{expand_user as expand_model_path, usable_gguf};
 use astarot_speech_server::settings::Settings;
 use astarot_speech_server::{Code, Profile, Stage, StartOptions, State, builds, devices};
 use crate::config::{Setting, keys};
@@ -454,7 +454,7 @@ impl Core {
         let row = settings.profile(profile);
         let model = if profile == Profile::AsrListening { &row.listening_model } else { &row.model };
         for path in [model, &row.vad_model, &row.diarization_model, &row.voice_file] {
-            if !path.is_empty() && !astarot_speech_server::settings::usable_gguf(path) {
+            if !path.is_empty() && !usable_gguf(path) {
                 self.mark_download(profile, path);
             }
         }

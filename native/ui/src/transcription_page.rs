@@ -350,6 +350,10 @@ impl TranscriptionPage {
         Self::default()
     }
 
+    pub(crate) fn downloads(&self) -> &ModelDownloads {
+        &self.downloads
+    }
+
     /// The downloads of the page's models.
     pub fn downloads_mut(&mut self) -> &mut ModelDownloads {
         &mut self.downloads

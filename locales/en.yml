@@ -4893,6 +4893,7 @@ cpui:
         bridge_captions_off: "Captions are off."
         reason_asr_engine: "No speech recognition engine selected."
         reason_asr_models: "Speech recognition or VAD model is missing."
+        reason_asr_downloading: "Downloading speech recognition models…"
         reason_translation_model: "Translation model is not downloaded yet."
         reason_translation_unavailable: "Selected translation model cannot be downloaded."
         reason_translation_downloading: "Downloading translation model…"
@@ -5152,6 +5153,7 @@ node_graph:
     # sidebar has no room for that.
     setup_engine: "Choose an ASR engine"
     setup_asr_models: "Get ASR models"
+    setup_asr_download: "See download progress"
     setup_translation_model: "Get the translation model"
     setup_translation_download: "See download progress"
     setup_open_page: "Open {{page}}"
