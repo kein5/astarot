@@ -770,6 +770,104 @@ fn the_captions_go_out_of_sight_and_come_back_with_their_button() {
 }
 
 #[test]
+fn what_failed_shows_on_its_own_button_until_it_is_on() {
+    let stage = Stage::new(&[]);
+    let mut switches = FeatureSwitches::new();
+    let mut audience = LiveAudienceSummary::default();
+    let failed = |switches: &FeatureSwitches, audience: &LiveAudienceSummary| -> Vec<Io> {
+        let inputs = SwitchInputs { realtime: None, muted: false };
+        let reading = io::Reading { controller: &stage.controller, switches, inputs: &inputs, audience, captions_hidden: false, offline: false, now: stage.now };
+        reading.all().into_iter().filter(|view| view.state == IoState::Failed).map(|view| view.io).collect()
+    };
+    assert_eq!(failed(&switches, &audience), []);
+    // Refused, as no voice is chosen. Later it was turned on in another way.
+    let direct = |on: bool| serde_json::json!({ "observation_id": "1", "requested": on, "mode": "converted" });
+    let none = serde_json::json!({});
+    let (link, inputs) = (stage.controller.link(), SwitchInputs { realtime: None, muted: false });
+    // They learn that the core runs, which forgets what was known before.
+    switches.poll(link, stage.now, &inputs);
+    switches.set_for_test(&none, &direct(false), &none);
+    switches.press(Feature::Rvc, link, None, &inputs, stage.now);
+    assert_eq!(failed(&switches, &audience), [Io::VoiceChanger]);
+    switches.set_for_test(&none, &direct(true), &none);
+    assert_eq!(failed(&switches, &audience), []);
+    audience.failed = vec![(Feature::Listening, "聞き取りを開始できませんでした".into())];
+    assert_eq!(failed(&switches, &audience), [Io::Speaker]);
+}
+
+#[test]
+fn the_buttons_fill_the_launcher_to_its_edges() {
+    let mut stage = Stage::new(&[]);
+    stage.view.launcher = true;
+    stage.turn(&[]);
+    let nodes = stage.ui.launcher_canvas.as_mut().expect("drawn").context().accessibility().nodes;
+    let places: Vec<_> = nodes.iter().filter(|(_, node)| matches!(node.role(), Role::Button | Role::Status)).filter_map(|(_, node)| node.bounds()).collect();
+    assert_eq!(places.len(), Page::ALL.len() + 1 + Io::INPUTS.len() + Io::OUTPUTS.len());
+    let edge = |of: fn(&cpui::accesskit::Rect) -> f64, last: fn(f64, f64) -> f64| places.iter().map(of).reduce(last).unwrap();
+    let (left, right, bottom) = (edge(|place| place.x0, f64::min), edge(|place| place.x1, f64::max), edge(|place| place.y1, f64::max));
+    let (width, height) = launcher::SIZE;
+    assert_eq!((left, right, bottom), (8., f64::from(width) - 8., f64::from(height) - 8.));
+}
+
+#[test]
+fn what_the_laser_is_on_is_named_over_the_launcher() {
+    use astarot_i18n::keys::node_graph::UNREAD_NOTIFICATIONS;
+    let mut stage = Stage::open(&["配信用"]);
+    stage.know_the_inputs();
+    let said = |stage: &mut Stage, name: &str| -> Vec<String> {
+        let nodes = |stage: &mut Stage| stage.ui.launcher_canvas.as_mut().unwrap().context().accessibility().nodes;
+        let on = nodes(stage).into_iter().map(|(_, node)| node).find(|node| node.label().is_some_and(|label| label.starts_with(name))).unwrap_or_else(|| panic!("no {name}"));
+        let (x, y) = middle(&on, launcher::SIZE);
+        stage.turn(&[PaneEvent { pane: Pane::Launcher, input: PaneInput::Move { x, y } }]);
+        stage.turn(&[]);
+        nodes(stage).iter().filter_map(|(_, node)| node.value().map(str::to_owned)).collect()
+    };
+    let page = |page: Page| page.name().to_string();
+    assert_eq!(said(&mut stage, &page(Page::Notices)), [page(Page::Notices)], "there is nothing more to say");
+    stage.ui.notices.add([Notice { tone: NoticeTone::Info, text: "a".into(), key: "a".into(), sticky: false, replaces: None }]);
+    assert_eq!(said(&mut stage, &page(Page::Notices)), [page(Page::Notices), UNREAD_NOTIFICATIONS.to_string()]);
+    assert_eq!(said(&mut stage, &page(Page::Log)), [page(Page::Log)]);
+    let (mic, chat) = (stage.io(Io::Mic).words.clone(), stage.io(Io::Chatbox).words.clone());
+    assert_eq!(said(&mut stage, &Io::Mic.name()), [Io::Mic.name(), mic]);
+    assert_eq!(said(&mut stage, &Io::Chatbox.name()), [Io::Chatbox.name(), format!("{chat} ・ {}", astarot_i18n::keys::vr_pages::ON_DESKTOP)]);
+    stage.press_row("配信用");
+    stage.settle();
+    let [name, state] = said(&mut stage, &page(Page::Workflows)).try_into().expect("a name and a state");
+    assert!(name == page(Page::Workflows) && state.starts_with("配信用 "), "{name} {state}");
+}
+
+#[test]
+fn an_icon_stands_in_the_middle_of_its_button_and_what_is_on_has_a_bar_at_its_foot() {
+    let mut stage = Stage::new(&[]);
+    let first = stage.turn(&[]).pictures.remove(0).1;
+    stage.captions(true, false);
+    stage.view.launcher = true;
+    let lit = stage.turn(&[]).pictures.remove(0).1;
+    let nodes = stage.ui.launcher_canvas.as_mut().unwrap().context().accessibility().nodes;
+    // How far what a button shows is from its middle, and whether its bar is there.
+    let looks = |picture: &Picture, name: &str| -> ((f64, f64), bool) {
+        let place = nodes.iter().map(|(_, node)| node).find(|node| node.label() == Some(name)).unwrap_or_else(|| panic!("no {name}")).bounds().unwrap();
+        let scale = f64::from(picture.width) / f64::from(launcher::SIZE.0);
+        let pixel = |x: f64, y: f64| {
+            let at = ((((place.y0 + y) * scale) as u32 * picture.width + ((place.x0 + x) * scale) as u32) * 4) as usize;
+            [0, 1, 2].map(|i| i32::from(picture.rgba[at + i]))
+        };
+        let (side, ground) = (place.x1 - place.x0, pixel(6., 6.));
+        let inked = |x: f64, y: f64| pixel(x, y).iter().zip(ground).any(|(a, b)| (a - b).abs() > 40);
+        // The foot is left to the bar.
+        let steps = || (3..=36).map(f64::from);
+        let ink: Vec<_> = steps().flat_map(|y| steps().map(move |x| (x, y))).filter(|(x, y)| *y < side - 7. && inked(*x, *y)).collect();
+        let off = |of: fn(&(f64, f64)) -> f64| (ink.iter().map(of).fold(f64::MAX, f64::min) + ink.iter().map(of).fold(f64::MIN, f64::max) + 1.) / 2. - side / 2.;
+        ((off(|at| at.0), off(|at| at.1)), inked(side / 2., side - 4.5))
+    };
+    let captions = Io::Captions.name();
+    for (picture, name, on) in [(&first, Page::Log.name().to_string(), false), (&first, Page::Resources.name().to_string(), false), (&first, captions.clone(), false), (&lit, captions, true)] {
+        let ((x, y), bar) = looks(picture, &name);
+        assert!(x.abs() < 2.5 && y.abs() < 3. && bar == on, "{name} {x} {y} {bar}");
+    }
+}
+
+#[test]
 fn what_reaches_other_people_shows_its_state_and_takes_no_press() {
     let mut stage = Stage::new(&[]);
     stage.know_the_inputs();
@@ -817,6 +915,67 @@ fn the_settings_change_the_captions_and_show_what_they_changed() {
     stage.until("it is on", |stage| stage.controller.config().read(keys::OVERLAY_SMALL_LOG));
     stage.turn(&[]);
     assert!(!stage.find(Role::Button, "大きくする").unwrap().is_disabled());
+}
+
+#[test]
+fn a_page_with_nothing_on_it_says_so() {
+    use astarot_i18n::keys::node_graph::{NO_NOTIFICATIONS, log::EMPTY};
+    let mut stage = Stage::new(&[]);
+    for (page, words) in [(Page::Log, EMPTY), (Page::Notices, NO_NOTIFICATIONS)] {
+        stage.press(page.name());
+        stage.turn(&[]);
+        assert!(stage.reads(&words.to_string()), "{page:?}");
+    }
+}
+
+#[test]
+fn a_caption_goes_back_to_its_place_only_when_it_was_moved() {
+    use astarot_i18n::keys::vr_pages::settings::RESET;
+    let mut stage = Stage::new(&[]);
+    stage.captions(true, false);
+    stage.press(Page::Settings.name());
+    stage.turn(&[]);
+    let reset = RESET.to_string();
+    let height = |stage: &Stage| stage.controller.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["y_pos"].as_f64().unwrap();
+    let can_reset = |stage: &mut Stage| !stage.find(Role::Button, &reset).expect("it is there").is_disabled();
+    assert!(!can_reset(&mut stage), "it is in its place");
+    stage.click(Role::Button, "上げる");
+    stage.until("it was moved", |stage| height(stage) != 0.0 && can_reset(stage));
+    stage.click(Role::Button, &reset);
+    stage.until("it is back", |stage| height(stage) == 0.0 && !can_reset(stage));
+    stage.click(Role::Button, "上げる");
+    stage.until("it was moved again", |stage| height(stage) != 0.0 && can_reset(stage));
+    // Turned off, there is nothing to see of it: it is not brought back into sight.
+    stage.view.captions_hidden = true;
+    assert_eq!(stage.click(Role::Switch, "表示する").captions_hidden, None);
+    stage.until("it is off", |stage| !stage.controller.config().read(keys::OVERLAY_SMALL_LOG) && !can_reset(stage));
+}
+
+#[test]
+fn the_captions_that_are_on_are_edited_first() {
+    let stage = Stage::new(&[]);
+    for (small, large, first) in [(true, true, Log::Small), (true, false, Log::Small), (false, true, Log::Large), (false, false, Log::Small)] {
+        stage.captions(small, large);
+        assert_eq!(tune::first_log(&stage.controller.config()), first, "{small} {large}");
+    }
+}
+
+#[test]
+fn a_saved_workflow_says_that_it_keeps_its_language_preset_while_it_is_on() {
+    use astarot_i18n::keys::vr_pages::settings::PRESET_FIXED;
+    let mut stage = Stage::open(&["配信用"]);
+    let words = astarot_i18n::tr!(PRESET_FIXED, name = "配信用").to_string();
+    stage.press(Page::Settings.name());
+    stage.turn(&[]);
+    assert!(!stage.reads(&words), "nothing is on");
+    let default = stage.controller.backend().core().default_project();
+    stage.on_the_desktop(ProjectAction::Apply(Box::new(default)));
+    stage.turn(&[]);
+    assert!(!stage.reads(&words), "the default workflow has the one chosen");
+    stage.on_the_desktop(ProjectAction::StopAll);
+    let saved = stage.saved("配信用");
+    stage.on_the_desktop(ProjectAction::Apply(saved));
+    stage.until("the page says so", |stage| stage.reads(&words));
 }
 
 #[test]
