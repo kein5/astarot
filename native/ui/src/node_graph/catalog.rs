@@ -576,7 +576,7 @@ impl AddNodeDialog {
             .left(0.0)
             .top(0.0)
             .fill()
-            .bg(theme.palette.canvas.alpha(0.62))
+            .bg(super::graph_ground(theme).alpha(0.62))
             .items_center()
             .p(theme.spacing.large)
             .children(|ui| {
@@ -778,7 +778,7 @@ pub fn show_consent_dialog(
 
     ui.scroll()
         .fill()
-        .bg(theme.palette.canvas.alpha(0.68))
+        .bg(super::graph_ground(theme).alpha(0.68))
         .items_center()
         .p(theme.spacing.large)
         .children(|ui| {
@@ -955,7 +955,7 @@ impl TemplateDialog {
             .left(0.0)
             .top(0.0)
             .fill()
-            .bg(theme.palette.canvas.alpha(0.66))
+            .bg(super::graph_ground(theme).alpha(0.66))
             .items_center()
             .p(theme.spacing.large)
             .children(|ui| {

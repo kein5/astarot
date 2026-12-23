@@ -807,7 +807,7 @@ impl GraphCanvas {
             .stack()
             .fill()
             .overflow_hidden()
-            .bg(palette.canvas)
+            .bg(super::graph_ground(theme))
             .rounded(super::PANE_RADIUS)
             .children_with_response(|ui| {
                 // Layer 1: Background grid + viewport-culled cubic Bezier edges + temporary wire + marquee.
@@ -1098,8 +1098,9 @@ impl GraphCanvas {
         let (_, area) = ui
             .scroll()
             .fill()
-            .p(theme.spacing.small)
-            .bg(theme.palette.canvas)
+            .px(theme.spacing.small - super::GRAPH_LINE)
+            .py(theme.spacing.small)
+            .bg(super::graph_ground(theme))
             .rounded(theme.radii.control)
             .children_with_response(|ui| {
                 ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
