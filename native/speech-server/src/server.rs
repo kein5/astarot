@@ -560,6 +560,10 @@ impl Inner {
     fn health(&self) -> Health {
         let shared = self.shared.lock().unwrap();
         let mut health = shared.health.clone();
+        // A new start is refused while the preview of this run still ends (`SpeechServer::close`).
+        if health.state == State::Stopped && shared.preview.as_ref().is_some_and(|preview| !preview.inner.end_settled()) {
+            health.state = State::Stopping;
+        }
         health.low_latency = shared.standby.as_ref().map(|standby| standby.health());
         // The process id is there once the process was launched.
         health.stage = Stage::of(health.state, shared.pid.is_some());
@@ -568,6 +572,13 @@ impl Inner {
 
     fn stopping(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
+    }
+
+    /// Whether the end of a preview is decided: its process is gone, or was still there at the
+    /// check's limit. After that limit only a new start or a `close` looks for the process again.
+    fn end_settled(&self) -> bool {
+        let shared = self.shared.lock().unwrap();
+        self.done.wait(Duration::ZERO) && (shared.cleanup_ok || shared.unconfirmed_preview.is_some())
     }
 
     fn arguments(&self, options: &StartOptions) -> Vec<String> {
