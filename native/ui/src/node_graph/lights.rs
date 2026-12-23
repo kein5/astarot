@@ -48,7 +48,7 @@ impl Lights {
     }
 
     fn cell(theme: &SegalTheme) -> f32 {
-        sidebar::icon_side(theme) + 10.
+        sidebar::bar_icon_side(theme) + 10.
     }
 
     /// The room for every icon, or for none.
@@ -85,7 +85,7 @@ impl Lights {
         // The line stands after the last input while an output follows it.
         let split = (!self.inputs.is_empty() && self.inputs.len() < drawn).then_some(self.inputs.len());
         let width = slots as f32 * cell + if split.is_some() { DIVIDER } else { 0. };
-        let (height, icon) = (ui.theme().control_height, sidebar::icon_side(theme));
+        let (height, icon) = (ui.theme().control_height, sidebar::bar_icon_side(theme));
         let lines = self.words();
         let colors = *theme;
         let response = ui.canvas(width, height)

@@ -248,7 +248,7 @@ impl NodeGraphViewState {
     /// What the row of the workflow offers with a right click, and the way back to what is saved.
     fn workflow_menu(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, dirty: bool, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
         let label = ng::bar::MENU.to_string();
-        let icons = super::sidebar::icon_buttons(ui.theme(), super::sidebar::icon_side(cx.theme));
+        let icons = super::sidebar::icon_buttons(ui.theme(), super::sidebar::bar_icon_side(cx.theme));
         let more = ui.with_theme(icons, |ui| {
             ui.button("").icon(IconName::More).icon_only().small().ghost().aria_label(&label).tooltip(&label).response()
         });

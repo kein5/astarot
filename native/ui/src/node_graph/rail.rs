@@ -17,7 +17,7 @@ pub(super) const PAGES: f32 = 3.;
 /// The size of a screen's name beside its icon and of the workflows' heading, that of a workflow's name.
 pub(super) const NAME_SIZE: f32 = 14.;
 /// The room between the icon and the name, which then starts where those of the workflows do.
-const NAME_GAP: f32 = 7.;
+const NAME_GAP: f32 = 9.;
 
 /// The column of square buttons in the sidebar. Its middle is the rail's, with the sidebar folded
 /// or open, so that folding moves none of the buttons.

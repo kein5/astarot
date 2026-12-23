@@ -159,8 +159,11 @@ pub(super) fn preview_notice(reason: astarot_core::controller::PreviewMemoryRefu
     tr!(words::PREVIEW_SKIPPED, reason = label.to_string()).to_string()
 }
 
-/// The side of every icon in the sidebar and in the bottom bar.
-const ICON_SIDE: f32 = 20.;
+/// The side of every icon in the sidebar. The buttons around them are larger.
+const ICON_SIDE: f32 = 16.;
+
+/// The side of every icon in the bottom bar.
+const BAR_ICON_SIDE: f32 = 20.;
 
 /// The room CPUI keeps for the scrollbar of the list.
 const LIST_GUTTER: f32 = 14.;
@@ -169,15 +172,20 @@ const LIST_GUTTER: f32 = 14.;
 const HEADING_GAP: f32 = 8.;
 
 /// The room right of the last button over the list, which puts its icon over the switches.
-const TOOLS_INSET: f32 = 17.;
+const TOOLS_INSET: f32 = 15.;
 
 /// The room between the two buttons of the heading.
 const TOOLS_GAP: f32 = 2.;
 
-/// [`ICON_SIDE`] at the UI size in use. It stops at 24 px, since neither the rail nor the bottom
-/// bar grows with the UI, and never goes below its own size.
+/// [`ICON_SIDE`] at the UI size in use. It stops at 20 px, since the rail does not grow with the
+/// UI, and never goes below its own size.
 pub(super) fn icon_side(theme: &SegalTheme) -> f32 {
-    (ICON_SIDE * theme.ui_scaling_percent as f32 / 100.).clamp(ICON_SIDE, 24.)
+    (ICON_SIDE * theme.ui_scaling_percent as f32 / 100.).clamp(ICON_SIDE, 20.)
+}
+
+/// [`BAR_ICON_SIDE`] at the UI size in use, up to 24 px as the bar does not grow either.
+pub(super) fn bar_icon_side(theme: &SegalTheme) -> f32 {
+    (BAR_ICON_SIDE * theme.ui_scaling_percent as f32 / 100.).clamp(BAR_ICON_SIDE, 24.)
 }
 
 /// `base` for buttons that show an icon alone, `side` large. CPUI makes a button's icon 2 px
@@ -427,7 +435,7 @@ impl NodeGraphViewState {
         } else {
             IconName::VolumeHigh
         };
-        let mut colors = icon_buttons(ui.theme(), icon_side(cx.theme));
+        let mut colors = icon_buttons(ui.theme(), bar_icon_side(cx.theme));
         if muted || uncertain {
             colors.secondary = segal_cpui::tint_over(cx.theme.palette.warning_tint, cx.theme.palette.surface);
             colors.foreground = cx.theme.palette.state_warning;
@@ -463,7 +471,7 @@ impl NodeGraphViewState {
         let narrow = cx.width < 500.;
         let gap = if narrow { 2. } else { 6. };
         bar.spacing = 4.;
-        let icons = icon_buttons(bar, icon_side(t));
+        let icons = icon_buttons(bar, bar_icon_side(t));
         // The mark of the workflow stands under the icons of the sidebar.
         let left = Column::new(t, 0.).center() - super::workflow_bar::MARK / 2.;
         // Save would look like the settings' own on their page, which keeps every change by itself.

@@ -340,6 +340,41 @@ mod tests {
         assert_eq!(moved, [vec![2, 3, 1]]);
     }
 
+    #[test]
+    fn the_icons_over_the_list_are_small_on_buttons_that_are_not_and_end_over_the_switches() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        for (scale, most, side) in [(100, 16., 32.), (125, 20., 40.), (200, 20., 40.)] {
+            let mut shown = open_sidebar((1280., 900.), scale);
+            // What is drawn on a button without a ground: its left and right end, and its height.
+            let ink = |shown: &Shown, key: astarot_i18n::Key| {
+                let at = shown.place(key);
+                let ground = shown.pixel(at.x + 1., at.y + 1.);
+                let spots = (at.y as u32..(at.y + at.h) as u32).flat_map(|y| (at.x as u32..(at.x + at.w) as u32).map(move |x| (x, y)));
+                let drawn: Vec<_> = spots.filter(|&(x, y)| shown.pixel(x as f32, y as f32) != ground).collect();
+                let (xs, ys) = (drawn.iter().map(|p| p.0), drawn.iter().map(|p| p.1));
+                (xs.clone().min().unwrap() as f32, xs.max().unwrap() as f32 + 1., (ys.clone().max().unwrap() - ys.min().unwrap()) as f32 + 1.)
+            };
+            for key in [words::FIND, ng::stage2::NEW_WORKFLOW, words::FOLD_LIST] {
+                let (left, right, height) = ink(&shown, key);
+                assert!(right - left <= most && height <= most, "{scale}% {key}: {left} to {right}, {height} high");
+                let at = shown.place(key);
+                assert!((at.w, at.h) == (side, side), "{scale}% {key}: {at:?}");
+            }
+            let nodes = shown.1.accessibility().nodes;
+            let switch = nodes.iter().find(|(_, n)| n.role() == Role::Switch).and_then(|(_, n)| n.bounds()).expect("a switch");
+            // CPUI's room after the track is part of the switch.
+            let end = switch.x0 as f32 + switch.width() as f32 * 36. / 44.;
+            let right = ink(&shown, words::FIND).1;
+            assert!((right - end).abs() <= 1.5, "{scale}%: the magnifier ends at {right} over {end}");
+            // The button that folds the sidebar shows the same icon at the same place in the rail.
+            let open = ink(&shown, words::COLLAPSE);
+            assert!(open.1 - open.0 <= most, "{scale}%: {open:?}");
+            shown.0.view.sidebar.collapsed = true;
+            shown.frames(3);
+            assert_eq!(ink(&shown, words::EXPAND), open, "{scale}%");
+        }
+    }
+
     /// The heading differs from the names under it by its weight alone.
     #[test]
     fn the_heading_is_as_large_as_the_names_under_it() {
