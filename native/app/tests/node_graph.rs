@@ -4551,6 +4551,7 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
         ctx.set_window_focused(true);
         let mut target = offscreen_with_jp_fonts(width, host.height, 1.);
         let mut baseline: Option<Vec<cpui::accesskit::Rect>> = None;
+        let mut now = Instant::now();
         for state in ["idle", "live", "exception", "move", "cancel"] {
             match state {
                 "live" => host.audience = live.clone(),
@@ -4569,7 +4570,12 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
                 "cancel" => ctx.input.push_key(Key::Escape),
                 _ => {}
             }
-            for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+            // Rows that a move passed have the time to slide into their places.
+            for _ in 0..4 {
+                now += Duration::from_millis(50);
+                ctx.input.time = Some(now);
+                let _ = ctx.frame(&mut target, &mut host);
+            }
             save_offscreen_png(&target, &format!("rows-{width}-{scale}-{state}.png"));
             let tree = ctx.accessibility();
             let mut bounds = Vec::new();
@@ -4595,7 +4601,6 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
                 bounds.push(row.bounds().unwrap());
             }
             if state == "live" {
-                let mut now = std::time::Instant::now();
                 ctx.input.pointer = Some((bounds[0].x0 as f32 + 15., bounds[0].y0 as f32 + 15.));
                 for _ in 0..12 {
                     now += std::time::Duration::from_millis(60);
@@ -4607,7 +4612,6 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
                     v.contains(&ng::sidebar::DEFAULT_NAME.to_string()) && v.contains("ノードが動作中"))));
                 save_offscreen_png(&target, &format!("rows-{width}-{scale}-hint.png"));
                 ctx.input.pointer = None;
-                ctx.input.time = None;
             }
             assert_eq!(baseline.get_or_insert(bounds.clone()), &bounds);
         }
