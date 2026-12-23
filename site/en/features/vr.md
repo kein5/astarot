@@ -83,7 +83,7 @@ In the settings of the panel you can move the captions, change their size, set t
 - Turning a workflow off, or turning one on while another is running, asks first, as on the desktop.
 - VR starts the workflow as you last saved it. Save your edits on the desktop first.
 - The game gets the trigger and the stick too, so what you hold in the game may react while you point at the panel.
-- While a saved workflow is on, change its language preset in the node graph on the desktop. With the default workflow, a preset you choose in VR is used the next time you turn the workflow on.
+- While a saved workflow is on, change its language preset in the node graph on the desktop.
 - If you do not need the launcher, turn off "Show a launcher on your wrist" under Settings → "Captions and VR".
 
 ### Use ASTAROT in VR (VR UI, 0.9.0 and earlier)
