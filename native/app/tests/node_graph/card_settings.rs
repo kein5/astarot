@@ -1220,6 +1220,7 @@ fn the_setup_leads_from_a_missing_device_to_the_node_that_chose_it() {
 fn a_long_node_name_stays_inside_the_setup_and_is_read_whole() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::over(Arc::new(Devices), 870.0, 720.0, 150, false);
+    desk.click_on(Role::Button, &ng::sidebar::EXPAND.to_string());
     let name = "会議のときにヘッドセットと一緒に使っているほうのマイク（二本目）";
     apply_with_devices(&mut desk, vec![("in.mic", name, Saved { name: "Mic C".into(), id: "mic:Windows WASAPI:gone".into(), ..Saved::default() })]);
     desk.app.first_run_mut().open_checklist();

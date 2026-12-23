@@ -133,10 +133,11 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // it recognized. ROUTE_SWITCHES (#1077) too: the Python backend had no route switches. SEND_MESSAGE_TO_VRC_CONFIRMED
 // too: the Python backend had no launcher in VR to ask it. SAFE_MODE
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
-const CORE_ONLY_KEYS: [&str; 52] = [
+const CORE_ONLY_KEYS: [&str; 53] = [
     "SEND_MESSAGE_TO_VRC_CONFIRMED",
     "WORKFLOW_CARD_DISMISSED",
     "WORKFLOW_SIDEBAR_COLLAPSED",
+    "WORKFLOW_SIDEBAR_WIDTH",
     "QUICK_CHAT_HOTKEY_MIGRATED",
     "OLLAMA_URL",
     "SAFE_MODE",

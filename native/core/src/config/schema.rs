@@ -1158,6 +1158,8 @@ pub fn keys() -> Vec<Key> {
         key("FIRST_RUN_SETUP_AUTO_OPEN", b()),
         key("WORKFLOW_CARD_DISMISSED", b()),
         key("WORKFLOW_SIDEBAR_COLLAPSED", b()),
+        // The width of the open sidebar in logical pixels at a UI size of 100%. 0: the app picks it.
+        key("WORKFLOW_SIDEBAR_WIDTH", int_in(0, 2000)),
         key("SELECTED_PLAMO_MODEL", in_populated("SELECTABLE_PLAMO_MODEL_LIST")),
         key("SELECTED_GEMINI_MODEL", in_populated("SELECTABLE_GEMINI_MODEL_LIST")),
         key("SELECTED_OPENAI_MODEL", in_populated("SELECTABLE_OPENAI_MODEL_LIST")),
@@ -1430,6 +1432,7 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("FIRST_RUN_SETUP_AUTO_OPEN", json!(true)),
         ("WORKFLOW_CARD_DISMISSED", json!(false)),
         ("WORKFLOW_SIDEBAR_COLLAPSED", json!(false)),
+        ("WORKFLOW_SIDEBAR_WIDTH", json!(0)),
         ("SELECTED_PLAMO_MODEL", Value::Null),
         ("SELECTED_GEMINI_MODEL", Value::Null),
         ("SELECTED_OPENAI_MODEL", Value::Null),

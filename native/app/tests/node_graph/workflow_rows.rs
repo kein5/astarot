@@ -58,7 +58,8 @@ impl Stage {
         host.view.restore_view_state(GraphViewState { last_plan_id: 1, ..Default::default() }, &host.projects);
         let mut ctx = Context::new(host.theme.to_cpui_theme());
         ctx.set_window_focused(true);
-        let target = offscreen_with_jp_fonts(host.width, host.height, 1.);
+        let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
+        open_sidebar(&mut ctx, &mut target, &mut host);
         Self { host, ctx, target, now: Instant::now(), scale: scale as f32 / 100. }
     }
 

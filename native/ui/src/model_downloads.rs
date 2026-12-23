@@ -1939,6 +1939,13 @@ impl ModelDownloads {
         });
     }
 
+    /// Whether a model for `target` has something to say in its row: it is downloaded or checked
+    /// right now, or that failed.
+    pub(crate) fn has_news_of(&self, target: &str) -> bool {
+        let told = |id: &str| self.jobs.get(id).is_some_and(|job| job.is_active() || job.phase == "failed");
+        self.models.iter().any(|model| model.target == target && told(&model.id))
+    }
+
     /// Draws one target's models inside a fold headed by the target's group name and its
     /// total/downloaded counts (`model_catalog.group.<target>`).
     #[allow(clippy::too_many_arguments)]

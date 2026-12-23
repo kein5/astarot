@@ -1266,6 +1266,12 @@ impl<'f> PageUi<'f> {
         result
     }
 
+    /// Whether the user is led to `setting` in this frame, by a search result or a shortcut: the
+    /// moment to open what it is behind. True until its section comes into view.
+    pub(crate) fn arrives_at(&self, setting: &str) -> bool {
+        self.reveal.is_some_and(|reveal| reveal.entry.id == setting && reveal.scroll)
+    }
+
     /// A loading placeholder has no useful scroll destination. Reveal the first
     /// loaded item once, unless the user already moved away from the landing.
     pub(crate) fn reveal_item(&mut self, ui: &mut Ui<'_>, id: &str, first: Option<&Response>, loading: bool) {

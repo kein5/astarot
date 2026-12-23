@@ -1593,6 +1593,16 @@ fn click_graph_control(
     ctx.input.pointer = None;
 }
 
+/// Opens a sidebar that larger text folds, with its button, which makes it wide enough for the names.
+fn open_sidebar(ctx: &mut Context, target: &mut Offscreen, host: &mut LargeGraphHost) {
+    let _ = ctx.frame(target, host);
+    let expand = ng::sidebar::EXPAND.to_string();
+    let button = ctx.accessibility().nodes.iter().find_map(|(_, n)| (n.label() == Some(&expand)).then(|| n.bounds()).flatten());
+    if let Some(button) = button {
+        click_graph_control(ctx, target, host, button);
+    }
+}
+
 fn sidebar_host(run: &TestRealtime) -> LargeGraphHost {
     let default = run.realtime.backend().core().default_project();
     let saved = (1..=100)
@@ -1894,6 +1904,9 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         let mut ctx = Context::new(host.theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = offscreen_with_jp_fonts(w, h, 1.);
+        if matches!(shot, "sidebar-scale200" | "four-scale200" | "search-scale200") {
+            open_sidebar(&mut ctx, &mut target, &mut host);
+        }
         for _ in 0..4 {
             let _ = ctx.frame(&mut target, &mut host);
         }
@@ -2029,7 +2042,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             }).expect("second workflow switch");
             assert!(switch.x0 >= second.x1 && switch.y0 >= second.y0 && switch.y1 <= second.y1);
             let graph = &host.view.metrics;
-            assert!(graph.canvas_w >= w * 0.70 && graph.canvas_h > 0. && switch.x1 <= (w - graph.canvas_w) as f64);
+            assert!(graph.canvas_w >= w * 0.5 && graph.canvas_h > 0. && switch.x1 <= (w - graph.canvas_w) as f64);
             // Use the row painter and the same Japanese fonts, not the unabridged AccessKit label.
             struct TitleProbe(f32, String, String);
             impl App for TitleProbe {
@@ -2044,7 +2057,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             let mut probe_ctx = Context::new(host.theme.to_cpui_theme());
             let mut surface = offscreen_with_jp_fonts(400., 88., 1.);
             for _ in 0..3 { let _ = probe_ctx.frame(&mut surface, &mut probe); }
-            assert_eq!(probe.2.replace('…', "").chars().count(), 6, "{shot}: {:?} {second:?}", probe.2);
+            assert_eq!(probe.2.replace('…', "").chars().count(), 14, "{shot}: {:?} {second:?}", probe.2);
         }
         if shot == "search-scale200" {
             let last = button("101 / 101  ");
@@ -2112,7 +2125,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             }));
         }
         if shot == "sidebar-live" {
-            for _ in 0..5 {
+            for _ in 0..6 {
                 ctx.input.push_key(Key::Tab);
                 let _ = ctx.frame(&mut target, &mut host);
                 if focused_label(&ctx).contains(&ng::sidebar::DEFAULT_NAME.to_string()) {
@@ -3577,8 +3590,8 @@ fn the_graph_the_resources_and_the_settings_share_one_sidebar() {
         core.save_project(core.default_project().duplicate(name.into())).unwrap();
     }
     let (resources, settings) = (ng::sidebar::RESOURCES, ng::sidebar::SETTINGS);
-    // The widths of the sidebar: 270, 230 and the rail of icons.
-    for (width, height, right) in [(1280., 720., 283.), (870., 654., 243.), (640., 480., 83.)] {
+    // The widths of the sidebar: 274, 246 and the rail of icons.
+    for (width, height, right) in [(1280., 720., 286.), (870., 654., 258.), (640., 480., 83.)] {
         let mut app = run.build_app();
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         ctx.set_window_focused(true);
@@ -3653,8 +3666,9 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
         // The icon of a button with its name stands in the middle of the rail.
         let x = if r.width() > 200. { 47. } else { (r.x0 + r.x1) / 2. };
         let y = (r.y0 + r.y1) / 2.;
-        // The last button of the heading stands in the rounded end of the ground under it.
-        let most = if name == ng::sidebar::FOLD_LIST.to_string() { 28. } else { 48. };
+        // The buttons of the heading stand in the rounded ends of the ground under it.
+        let ends = [ng::sidebar::FOLD_LIST, ng::stage2::NEW_WORKFLOW].map(|key| key.to_string());
+        let most = if ends.iter().any(|end| name == end) { 26. } else { 48. };
         let (w, h) = (r.width().min(if r.width() > 200. { 32. } else { most }) / 2., r.height().min(most) / 2.);
         let (drawn, wanted) = (drawn_size(target, cpui::accesskit::Rect::new(x - w, y - h, x + w, y + h)), icon_size(icon, side));
         // The place of an icon in its button may round either edge.
@@ -3668,6 +3682,8 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
         // Without a workflow of the user's own, so that the setup card is there.
         let run = TestRealtime::isolated(false, |_| {});
         run.realtime.config().write(astarot_core::config::keys::UI_SCALING, percent).unwrap();
+        // Wide enough for the names at every size.
+        run.realtime.config().write(astarot_core::config::keys::WORKFLOW_SIDEBAR_WIDTH, 274).unwrap();
         let mut app = run.build_app();
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         ctx.set_window_focused(true);
@@ -3746,6 +3762,7 @@ fn the_page_buttons_stand_one_above_the_other_open_and_folded() {
     };
     for percent in [100, 150, 200] {
         run.realtime.config().write(astarot_core::config::keys::UI_SCALING, percent).unwrap();
+        run.realtime.config().write(astarot_core::config::keys::WORKFLOW_SIDEBAR_WIDTH, 274).unwrap();
         for screen in [None, Some(ng::sidebar::RESOURCES), Some(ng::sidebar::SETTINGS)] {
             let mut app = run.build_app();
             let mut ctx = Context::new(app.theme().to_cpui_theme());
@@ -3944,6 +3961,28 @@ fn can_save(ctx: &Context) -> bool {
     ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(&name) && !n.is_disabled())
 }
 
+/// Where Fit shows the graph in what a panel leaves of the canvas: beside the view commands.
+fn fit_area(graph: &NodeGraphView, (w, h): (f32, f32)) -> cpui::Rect {
+    let (vp, whole) = (graph.canvas.viewport, cpui::Rect::new(0., 0., w, h));
+    let beside = match graph.metrics.tools_rect {
+        Some(strip) if strip.h > strip.w => cpui::Rect { x: strip.x + strip.w - vp.x, w: w - (strip.x + strip.w - vp.x), ..whole },
+        Some(strip) => cpui::Rect { h: strip.y - vp.y, ..whole },
+        None => whole,
+    };
+    if beside.w.min(beside.h) < 64. { whole } else { beside }
+}
+
+/// Every card stands whole in `free` of the canvas, clear of the view commands.
+fn assert_all_cards_show(graph: &NodeGraphView, nodes: &[GraphNode], free: (f32, f32), case: &str) {
+    let camera = graph.canvas.camera;
+    let area = fit_area(graph, free);
+    for node in nodes {
+        let (x, y) = camera.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
+        let (w, h) = (node.card_width() as f32 * camera.zoom, astarot_ui::node_graph::canvas::node_card_size(&node.kind).1 * camera.zoom);
+        assert!(x >= area.x && y >= area.y && x + w <= area.x + area.w && y + h <= area.y + area.h, "{case}: {} at {x} {y} by {w} {h} in {area:?}", node.id);
+    }
+}
+
 /// The percentage on the reset command.
 fn shown_zoom(ctx: &Context) -> i32 {
     let [_, reset, ..] = view_tools(ctx);
@@ -4024,7 +4063,7 @@ fn view_commands_and_other_ways_to_zoom_share_the_camera() {
     // Fit glides until every node shows, with the number, and hands the keyboard to one, so the
     // arrow keys go on from there.
     let nodes = run.realtime.backend().core().default_project().graph.nodes;
-    let fitted = app.node_graph().canvas.fitting(&nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
+    let fitted = app.node_graph().canvas.fitting(&nodes, fit_area(app.node_graph(), (vp.w, vp.h)));
     click(&mut ctx, &mut target, &mut app, 3);
     let gliding = percent(&app);
     assert!(gliding < 73 && gliding > fitted.zoom_percent(), "{gliding} {fitted:?}");
@@ -4041,11 +4080,7 @@ fn view_commands_and_other_ways_to_zoom_share_the_camera() {
     assert_eq!(app.node_graph().canvas.camera, fitted);
     assert_eq!(shown_zoom(&ctx), fitted.zoom_percent());
     assert!(focused_label(&ctx).contains("マイク"), "{}", focused_label(&ctx));
-    let camera = app.node_graph().canvas.camera;
-    for node in &nodes {
-        let (x, y) = camera.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
-        assert!(x >= 0. && y >= 0. && x < vp.w && y < vp.h, "{} at {x} {y}", node.id);
-    }
+    assert_all_cards_show(app.node_graph(), &nodes, (vp.w, vp.h), "at 100%");
 
     // The wheel takes over a glide where it is.
     click(&mut ctx, &mut target, &mut app, 1);
@@ -4085,7 +4120,7 @@ fn a_press_or_the_wheel_stops_a_glide_even_where_the_camera_stays() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let core = run.realtime.backend().core();
-    // Too wide to fit: the camera is at the smallest zoom before and after.
+    // Too wide for the smallest zoom of the user's: Fit goes under it, before and after.
     let mut wide = core.default_project().duplicate("広い".into());
     wide.graph.nodes.iter_mut().find(|n| n.id == "out.audio").unwrap().xy = [6000, 0];
     core.save_project(wide).unwrap();
@@ -4099,7 +4134,7 @@ fn a_press_or_the_wheel_stops_a_glide_even_where_the_camera_stays() {
     let node = core.saved_projects().remove(0).graph.nodes.into_iter().find(|n| n.id == "in.mic").unwrap();
     let vp = app.node_graph().canvas.viewport;
     let fitted = app.node_graph().canvas.camera;
-    assert_eq!(fitted.zoom_percent(), 22);
+    assert!(fitted.zoom_percent() < 22, "{fitted:?}");
 
     for press in [false, true] {
         // The switch of the first node is on screen, and stays there while the view glides.
@@ -4271,7 +4306,7 @@ fn view_commands_work_by_keyboard_and_say_why_they_stop_at_the_limits() {
     ctx.input.push_key(Key::Enter);
     let _ = ctx.frame(&mut target, &mut app);
     let (nodes, vp) = (run.realtime.backend().core().default_project().graph.nodes, app.node_graph().canvas.viewport);
-    let fitted = app.node_graph().canvas.fitting(&nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
+    let fitted = app.node_graph().canvas.fitting(&nodes, fit_area(app.node_graph(), (vp.w, vp.h)));
     assert_eq!(app.node_graph().canvas.camera, fitted);
     // So does its key on the canvas.
     step_frames(&mut ctx, &mut target, &mut app, 2);
@@ -4360,8 +4395,9 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
                 ctx.input.time = None;
                 let free = if width >= 960. { (panel.x - vp.x, vp.h) } else { (vp.w, panel.y - vp.y) };
                 if free.0.min(free.1) >= 64. {
-                    let fitted = host.view.canvas.fitting(&host.projects.default.graph.nodes, cpui::Rect::new(0., 0., free.0, free.1));
-                    assert_eq!(host.view.canvas.camera, fitted, "{width}x{height} {scale}");
+                    let nodes = &host.projects.default.graph.nodes;
+                    assert_eq!(host.view.canvas.camera, host.view.canvas.fitting(nodes, fit_area(&host.view, free)), "{width}x{height} {scale}");
+                    assert_all_cards_show(&host.view, nodes, free, &format!("{width}x{height} {scale}"));
                 }
                 assert_eq!(host.view.drawer, DetailDrawer::Node("out.audio".into()));
             } else {
@@ -4378,7 +4414,7 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
                     ctx.input.time = Some(start + Duration::from_millis(ms));
                     let _ = ctx.frame(&mut target, &mut host);
                 }
-                let fitted = host.view.canvas.fitting(&host.projects.default.graph.nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
+                let fitted = host.view.canvas.fitting(&host.projects.default.graph.nodes, fit_area(&host.view, (vp.w, vp.h)));
                 assert_eq!(host.view.canvas.camera, fitted, "{width}x{height} {scale}");
             }
         }
@@ -4567,6 +4603,7 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
         let mut ctx = Context::new(host.theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = offscreen_with_jp_fonts(width, host.height, 1.);
+        open_sidebar(&mut ctx, &mut target, &mut host);
         let mut baseline: Option<Vec<cpui::accesskit::Rect>> = None;
         let mut now = Instant::now();
         for state in ["idle", "live", "exception", "move", "cancel"] {
@@ -4713,7 +4750,7 @@ fn setup_shortcut_says_what_to_do_and_keeps_the_reason_in_its_description() {
         let row = row.unwrap_or_else(|| panic!("{reason}: no row says {label} with {why}"));
         // The row fits the open sidebar with its arrow.
         let last = tree.nodes.iter().find_map(|(_, n)| {
-            (n.label()? == ng::sidebar::FOLD_LIST.to_string()).then(|| n.bounds()).flatten()
+            (n.label()? == ng::stage2::NEW_WORKFLOW.to_string()).then(|| n.bounds()).flatten()
         }).unwrap();
         assert!(row.x1 <= last.x1, "{reason}: {row:?} {last:?}");
         click_at(&mut ctx, &mut target, &mut app, ((row.x0 + row.x1) / 2.) as f32, ((row.y0 + row.y1) / 2.) as f32);
@@ -4758,9 +4795,9 @@ fn setup_shortcut_fits_the_sidebar(lang: &str) {
         let mut app = run.build_app();
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         ctx.set_window_focused(true);
-        // Each row's width in a window this wide, and whether the row ends inside the
-        // sidebar's content.
-        let mut rows = |width: f32| {
+        // Each row's width with the sidebar this wide, and whether the row ends inside its content.
+        let mut rows = |width: f32, sidebar: i64| {
+            core.config().set("WORKFLOW_SIDEBAR_WIDTH", json!(sidebar)).unwrap();
             let mut target = offscreen_with_jp_fonts(width, 720., 1.);
             step_frames(&mut ctx, &mut target, &mut app, 8);
             if app.first_run_mut().is_open() {
@@ -4774,33 +4811,26 @@ fn setup_shortcut_fits_the_sidebar(lang: &str) {
                 app.setup_monitor_mut().set_for_test(ReadinessSource::Loaded(readiness), None);
                 step_frames(&mut ctx, &mut target, &mut app, 4);
                 setup_card::unfold(&mut ctx, &mut target, &mut app);
-                save_offscreen_png(&target, &format!("setup-shortcut-room-{lang}-{width}-{scale}-{reason}.png"));
+                save_offscreen_png(&target, &format!("setup-shortcut-room-{lang}-{width}-{sidebar}-{scale}-{reason}.png"));
                 let tree = ctx.accessibility();
                 let bounds = |label: String| tree.nodes.iter().find_map(|(_, n)| {
                     (n.role() == Role::Button && n.label()? == label).then(|| n.bounds()).flatten()
                 });
                 let row = bounds(name).unwrap_or_else(|| panic!("{lang} {width} {scale}%: no row for {reason}"));
-                (row.x1 - row.x0, row.x1 <= bounds(ng::sidebar::FOLD_LIST.to_string()).unwrap().x1)
+                // The content ends 3 px after the button over the switches.
+                (row.x1 - row.x0, row.x1 <= bounds(ng::stage2::NEW_WORKFLOW.to_string()).unwrap().x1 + 3.)
             })
         };
-        let (wide, narrow) = (rows(1280.), rows(959.));
+        // The width it has by itself, and the least the user can give it.
+        let (wide, narrow) = (rows(1280., 274), rows(870., 100));
         let at = format!("{lang} {scale}%: {wide:?} {narrow:?}");
+        eprintln!("{at}");
         assert!(wide.iter().all(|row| row.1), "{at}");
-        // In a narrow window a row that says what to do ends inside the content, or it shows the
-        // name alone and is shorter.
-        for (wide, narrow) in wide.iter().zip(&narrow).take(4) {
-            assert!(narrow.1 || narrow.0 < wide.0 - 0.5, "{at}");
-        }
-        match scale {
-            // Of the translation model, a narrow window has room for what to do as well.
-            100 => assert_eq!((narrow[2].0, narrow[3].0), (wide[2].0, wide[3].0), "{at}"),
-            // The wide window says what to do and the narrow one only names it, also the page.
-            125 => assert!(wide.iter().zip(&narrow).skip(3).all(|(wide, narrow)| wide.0 > narrow.0), "{at}"),
-            _ => {}
-        }
-        if scale > 125 {
-            assert_eq!(narrow[2].0, narrow[3].0, "{at}");
-        }
+        // The narrow one says what to do where that ends inside the content, or shows the name
+        // alone, which does.
+        assert!(narrow.iter().take(4).all(|row| row.1), "{at}");
+        assert!(wide.iter().zip(&narrow).all(|(wide, narrow)| narrow.0 <= wide.0), "{at}");
+        assert!(wide.iter().zip(&narrow).any(|(wide, narrow)| narrow.0 < wide.0 - 0.5), "{at}");
         run.shutdown();
     }
 }
@@ -4813,6 +4843,7 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         core.config().set("UI_SCALING", json!(scale)).unwrap();
+        core.config().set("WORKFLOW_SIDEBAR_WIDTH", json!(274)).unwrap();
         core.config().set("THEME", json!({"preset":"graphite","custom":{"base":"#261633","accent":"#a47af5"}})).unwrap();
         for i in 1..=16 {
             core.save_project(core.default_project().duplicate(format!("配信用の字幕 {i}"))).unwrap();

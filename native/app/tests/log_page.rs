@@ -41,6 +41,7 @@ impl Run {
             "CHECK_SOFTWARE_UPDATES": false,
             "SEND_MESSAGE_TO_VRC": false,
             "UI_SCALING": scale,
+            "WORKFLOW_SIDEBAR_WIDTH": 274,
             "EXPERIMENTAL_FEATURES": { "talk_ai_conversation": on },
         });
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");

@@ -303,6 +303,8 @@ pub struct TranscriptionPage {
     vad_open: bool,
     asr_open: bool,
     diarization_open: bool,
+    /// Whether a download of a recognition model ran or had failed in the last frame.
+    asr_job: bool,
     /// The engine that was asked for, until the core has answered.
     engine_asked: Option<String>,
     /// The engine the core kept instead of the one asked for.
@@ -326,11 +328,12 @@ impl Default for TranscriptionPage {
             texts: Texts::default(),
             sliders: Sliders::default(),
             downloads: ModelDownloads::default().with_proposal_key(crate::bundled_asr_proposal::TRANSCRIPTION_DIALOG_KEY),
-            // Silero VAD and ASR models are open by default so both are immediately reachable;
-            // speaker diarization is optional and starts folded.
+            // The one VAD model needs no fold to be looked over. The recognition models are many:
+            // the page would be long, and Tab would stop at each of them.
             vad_open: true,
-            asr_open: true,
+            asr_open: false,
             diarization_open: false,
+            asr_job: false,
             engine_asked: None,
             engine_not_chosen: false,
             count_problem: None,
@@ -463,6 +466,8 @@ impl TranscriptionPage {
             });
         });
 
+        // Whoever is led to the models finds them listed.
+        self.asr_open |= page.arrives_at(rows::DOWNLOADS);
         page.section(ui, sections::TRANSCRIPTION_LOCAL, |ui, page| {
             setting_group(ui, theme, &tr!(text::speechcpp_section::LABEL).to_string(), |ui| {
                 describe(ui, theme, &own_text::LOCAL_DESC.to_string());
@@ -484,6 +489,9 @@ impl TranscriptionPage {
                             action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
                         } else {
                             ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
+                            // A download that starts, also one started elsewhere, shows its row with Cancel.
+                            let before = std::mem::replace(&mut self.asr_job, self.downloads.has_news_of("asr"));
+                            self.asr_open |= self.asr_job && !before;
                             // Silero VAD sits first so it is always visible without scrolling past the
                             // recognition model list; diarization is optional and folded by default.
                             action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "vad", &mut self.vad_open));

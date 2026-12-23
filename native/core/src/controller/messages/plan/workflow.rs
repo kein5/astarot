@@ -66,6 +66,12 @@ impl Core {
         Ok(())
     }
 
+    /// `width` is in logical pixels at a UI size of 100%, or 0 for the one the app picks.
+    pub fn set_sidebar_width(&self, width: i64) -> Result<(), config::Invalid> {
+        self.config().write(keys::WORKFLOW_SIDEBAR_WIDTH, width)?;
+        Ok(())
+    }
+
     pub fn set_setup_card_dismissed(&self, dismissed: bool) -> Result<(), config::Invalid> {
         self.config()
             .write(keys::WORKFLOW_CARD_DISMISSED, dismissed)?;
@@ -567,10 +573,15 @@ mod tests {
             c.set_sidebar_collapsed(SidebarChange::Manual(true))
                 .unwrap();
             c.set_sidebar_collapsed(SidebarChange::Automatic).unwrap();
+            // The app picks the width until the user does.
+            assert_eq!(c.config().read(keys::WORKFLOW_SIDEBAR_WIDTH), 0);
+            c.set_sidebar_width(312).unwrap();
+            assert!(c.set_sidebar_width(-1).is_err());
             c.config().save_now();
             let new = core(dir.path(), Services::default());
             assert!(new.config().read(keys::WORKFLOW_CARD_DISMISSED));
             assert!(new.config().read(keys::WORKFLOW_SIDEBAR_COLLAPSED));
+            assert_eq!(new.config().read(keys::WORKFLOW_SIDEBAR_WIDTH), 312);
             new.set_sidebar_collapsed(SidebarChange::Manual(false))
                 .unwrap();
             new.set_sidebar_collapsed(SidebarChange::Automatic).unwrap();
