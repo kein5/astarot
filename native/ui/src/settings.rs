@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 use astarot_core::config::secrets::SECRET_SETTINGS;
 use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
 use astarot_core::controller::audio_devices::Source as MicSource;
+use astarot_core::controller::messages::plan::Project;
+use astarot_core::controller::messages::plan::free_graph::GraphNode;
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
 use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
@@ -1314,6 +1316,13 @@ impl SettingsApp {
         })
     }
 
+    /// The node of the applied workflow that chose the microphone, with its workflow.
+    fn mic_of_node(&self) -> Option<(Project, GraphNode)> {
+        let project = self.core_link.as_ref()?.backend().core().active_project()?;
+        let node = project.graph.node_in_use("core.mic").filter(|node| node.capture_choice().is_some_and(|device| !device.auto))?.clone();
+        Some((project, node))
+    }
+
     /// Says on a page of the common settings that the applied workflow does not take its values,
     /// where a node holds its own.
     fn tell_node_values(&self, ui: &mut Ui<'_>, theme: &SegalTheme, page: PageId) {
@@ -1417,6 +1426,7 @@ impl SettingsApp {
         use astarot_i18n::keys::config_page::device::mic_host_device as device_text;
         use astarot_i18n::keys::config_page::page_link;
         use astarot_i18n::keys::cpui::first_run as fr_text;
+        use astarot_i18n::keys::node_graph::settings as node_text;
         use crate::setup_progress::StepDetail;
 
         let core_ready = self.core_link.as_ref().is_some_and(|link| link.is_ready());
@@ -1446,13 +1456,25 @@ impl SettingsApp {
                 let vrchat_missing = suggested && !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
                 let captions_missing = suggested && progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
                 if mic_missing || vrchat_missing || captions_missing {
+                    let of_node = if mic_missing { self.mic_of_node() } else { None };
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                         if mic_missing {
-                            let words = if self.mic_is_chosen() { device_text::DISCONNECTED } else { fr_text::BRIDGE_MIC_MISSING };
-                            status_readout(ui, theme, ReadoutTone::Warning, &words.to_string());
+                            let words = match &of_node {
+                                Some((project, _)) => tr!(node_text::MIC_MISSING, name = project.name.as_str()).to_string(),
+                                None if self.mic_is_chosen() => device_text::DISCONNECTED.to_string(),
+                                None => fr_text::BRIDGE_MIC_MISSING.to_string(),
+                            };
+                            status_readout(ui, theme, ReadoutTone::Warning, &words);
                         }
                         ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                            if mic_missing && page_bridge(ui, page, PageId::Device) {
+                            if let Some((project, node)) = &of_node {
+                                let label = tr!(node_text::OPEN_NODE, name = crate::node_graph::search::node_title(node)).to_string();
+                                let open = ui.button(&label).outline().response();
+                                page.tab_stop(&open);
+                                if open.clicked() {
+                                    self.node_graph.open_node(project.id, node.id.clone());
+                                }
+                            } else if mic_missing && page_bridge(ui, page, PageId::Device) {
                                 self.page_to_open = Some(PageId::Device);
                             }
                             if vrchat_missing && page_bridge(ui, page, PageId::Vrchat) {

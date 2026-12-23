@@ -8,6 +8,7 @@ use astarot_audio_routing::graph::OutputOption;
 use astarot_audio_routing::manager::DeviceBackend;
 use astarot_audio_routing::platform::AudioPlatform;
 use astarot_core::controller::messages::plan::free_graph::GraphNode;
+use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved};
 use astarot_audio_routing::report::Reporter;
 use astarot_audio_routing::virtual_mic::CableDevices;
 use astarot_i18n::keys::config_page::device as device_text;
@@ -55,7 +56,11 @@ impl Desk {
     }
 
     fn with_motion(width: f32, height: f32, scaling: u32, moves: bool) -> Self {
-        let run = TestRealtime::with_options(|options| options.services.audio = Arc::new(Devices));
+        Self::over(Arc::new(Devices), width, height, scaling, moves)
+    }
+
+    fn over(audio: Arc<dyn AudioPlatform>, width: f32, height: f32, scaling: u32, moves: bool) -> Self {
+        let run = TestRealtime::with_options(|options| options.services.audio = audio);
         run.realtime.backend().core().config().set("UI_SCALING", json!(scaling)).unwrap();
         let app = run.build_app_with_motion(!moves);
         let mut ctx = Context::new(app.theme().to_cpui_theme());
@@ -1006,4 +1011,54 @@ fn large_text_and_a_narrow_window_keep_every_field_in_its_card() {
         }
         desk.done();
     }
+}
+
+/// Applies a workflow whose microphone node, renamed, holds `device`, and opens the Speech
+/// recognition page while another workflow is on the screen.
+fn recognition_page_over(desk: &mut Desk, device: Saved) -> Project {
+    let core = Arc::clone(desk.run.realtime.backend().core());
+    let mut plan = core.default_project().duplicate("ヘッドセット".into());
+    plan.graph.rename_node("in.mic", "会議のマイク").unwrap();
+    assert!(plan.graph.nodes.iter_mut().find(|node| node.id == "in.mic").unwrap().set_own(&NodeValue::Capture(device)));
+    let plan = core.save_project(plan).unwrap();
+    assert!(core.select_project(plan.clone(), core.delivery_epoch()));
+    desk.until("the workflow is listed", |desk| desk.workflow("ヘッドセット").is_some());
+    assert_eq!(desk.app.node_graph().current_plan_id(), 0);
+    desk.app.open_common_settings();
+    desk.app.settings_frame_mut().open_page(PageId::Transcription);
+    desk.frames(4);
+    plan
+}
+
+fn open_device_page() -> String {
+    astarot_i18n::tr!(astarot_i18n::keys::config_page::page_link::OPEN, page = PageId::Device.label().to_string()).to_string()
+}
+
+#[test]
+fn a_microphone_missing_from_a_node_leads_to_that_node_and_not_to_the_device_page() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    let plan = recognition_page_over(&mut desk, Saved { host: support::AUDIO_SYSTEM.into(), name: "Mic C".into(), id: "endpoint-Mic C".into(), auto: false });
+    save_offscreen_png(&desk.target, "node-mic-missing.png");
+    assert!(desk.labels().contains(&astarot_i18n::tr!(ng::settings::MIC_MISSING, name = "ヘッドセット").to_string()), "{:#?}", desk.labels());
+    assert!(!desk.labels().contains(&device_text::mic_host_device::DISCONNECTED.to_string()));
+    assert!(desk.find(Role::Button, &open_device_page()).is_none(), "nothing there changes the node");
+
+    desk.click_on(Role::Button, &astarot_i18n::tr!(ng::settings::OPEN_NODE, name = "会議のマイク").to_string());
+    desk.frames(20);
+    save_offscreen_png(&desk.target, "node-mic-opened.png");
+    assert!(desk.app.is_graph_workspace());
+    let graph = desk.app.node_graph();
+    assert_eq!((graph.current_plan_id(), graph.selected_node_id(), &graph.drawer), (plan.id, Some("in.mic"), &DetailDrawer::Node("in.mic".into())));
+    desk.done();
+}
+
+#[test]
+fn a_microphone_node_that_follows_the_default_did_not_choose_the_missing_one() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::over(Arc::new(support::NoAudio), 1280.0, 720.0, 100, false);
+    recognition_page_over(&mut desk, Saved { auto: true, ..Saved::default() });
+    assert!(desk.labels().contains(&astarot_i18n::keys::cpui::first_run::BRIDGE_MIC_MISSING.to_string()), "{:#?}", desk.labels());
+    assert!(desk.find(Role::Button, &open_device_page()).is_some());
+    desk.done();
 }

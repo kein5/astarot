@@ -139,6 +139,11 @@ impl NodeGraphViewState {
         }
     }
 
+    /// Opens the workflow `id` at one of its nodes, asked about as [`Self::open_workflow`] is.
+    pub(crate) fn open_node(&mut self, id: u64, node: String) {
+        self.ask_to_leave(Leaving::OpenNode { id, node });
+    }
+
     /// Takes the question back from outside it: the user goes on with the edits as they are.
     pub(crate) fn keep_editing(&mut self) {
         if let Some(question) = &mut self.leaving {
