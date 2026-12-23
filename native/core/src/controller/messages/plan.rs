@@ -993,13 +993,20 @@ impl Delivery {
     }
 }
 
+/// The applied workflow when it holds a preset, languages and translators of its own. The built-in
+/// one is the settings themselves, also where they change after it was applied: only its routes stay
+/// as they were then.
+fn saved(selected: &Option<Project>) -> Option<&Project> {
+    selected.as_ref().filter(|project| project.id != 0)
+}
+
 impl Core {
     pub fn default_project(&self) -> Project {
         Project::from_config(self.config())
     }
 
     pub fn active_project(&self) -> Option<Project> {
-        self.delivery.selected.read().unwrap().clone().filter(|p| p.id != 0)
+        saved(&self.delivery.selected.read().unwrap()).cloned()
     }
 
     pub fn revoke_delivery(&self) -> u64 {
@@ -1242,14 +1249,17 @@ impl Core {
         let epoch = self.delivery_epoch();
         let (mut routes, mut tab, mut own, mut targets, engines) = self.config().delivery_settings();
         if let Some(project) = selected.as_ref() {
-            project.preset_of(source).clone_into(&mut tab);
-            own.clone_from(&project.own);
-            targets.clone_from(&project.targets);
             // A copy cannot override a live revocation on the device.
             routes.limit_to(&project.routes);
         }
+        let saved = saved(&selected);
+        if let Some(project) = saved {
+            project.preset_of(source).clone_into(&mut tab);
+            own.clone_from(&project.own);
+            targets.clone_from(&project.targets);
+        }
         let engine = engines.engine(&tab).to_owned();
-        let available = selected.as_ref().is_none_or(|p| p.engines.engine(&tab) == engine);
+        let available = saved.is_none_or(|p| p.engines.engine(&tab) == engine);
         DeliveryInputs { epoch, routes, your: own.tab(&tab).clone(), target: targets.tab(&tab).clone(), tab, engine, available }
     }
 
@@ -1257,7 +1267,7 @@ impl Core {
     pub(crate) fn translators_in_use(&self) -> Vec<String> {
         let selected = self.delivery.selected.read().unwrap();
         let (_, tab, _, _, engines) = self.config().delivery_settings();
-        match selected.as_ref() {
+        match saved(&selected) {
             Some(project) => project.presets_in_use().into_iter().map(|tab| engines.engine(tab).to_owned()).collect(),
             None => vec![engines.engine(&tab).to_owned()],
         }
@@ -1268,8 +1278,7 @@ impl Core {
     pub(crate) fn heard_languages(&self, source: TextSource) -> TabSlots {
         let selected = self.delivery.selected.read().unwrap();
         let (_, tab, own, targets, _) = self.config().delivery_settings();
-        // The built-in workflow is the settings themselves, also where they change after it applied.
-        let (tab, own, targets) = match selected.as_ref().filter(|project| project.id != 0) {
+        let (tab, own, targets) = match saved(&selected) {
             Some(project) => (project.preset_of(source), &project.own, &project.targets),
             None => (tab.as_str(), &own, &targets),
         };
@@ -1412,6 +1421,18 @@ mod tests {
         config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines);
         assert!(!saved.provider_matches(&core.default_project()) && !core.can_select_project(&saved));
         assert!(!core.delivery_inputs(TextSource::Speaker).available && core.delivery_inputs(TextSource::Mic).available);
+    }
+
+    #[test]
+    fn the_built_in_workflow_listens_for_the_languages_the_settings_have_now() {
+        use crate::config::{LanguageChoice, keys};
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        assert!(core.activate_workflow(core.default_project(), core.revoke_delivery()));
+        let mut targets = core.config().read(keys::SELECTED_TARGET_LANGUAGES);
+        *targets.tab_mut("1").unwrap().first_mut().unwrap() = LanguageChoice::new("French", "France", true);
+        core.config().write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+        assert_eq!(core.heard_languages(TextSource::Speaker).first().unwrap().language, "French");
     }
 
     #[test]
