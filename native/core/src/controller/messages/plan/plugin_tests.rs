@@ -145,6 +145,30 @@ fn plugin_tamper_corrupt_consent_and_reinstall_stop_the_branch() {
     }
 }
 #[test]
+fn plugin_copy_the_system_does_not_let_read_is_not_asked_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = example(&c);
+    let (mut p, id, _) = turned_on(&c, &entry);
+    let exe = c.plugin_root().join(&entry.installation).join("plugin.exe");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    // Windows denies a program that opens a folder as a file.
+    #[cfg(windows)]
+    {
+        fs::remove_file(&exe).unwrap();
+        fs::create_dir(&exe).unwrap();
+    }
+    let Err(error) = fs::read(&exe) else { return }; // root reads every file
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    assert_eq!(c.check_plugin(&entry), Err(Refusal::Damaged));
+    assert_eq!(c.enable_plugin(&mut p, &id), Err(Refusal::Damaged));
+    assert_eq!(c.plugin_status(&p)[&id], std::io::ErrorKind::Other);
+}
+#[test]
 fn plugin_sample_transforms_only_the_selected_file() {
     let dir = tempfile::tempdir().unwrap();
     let c = core(dir.path(), Services::default());

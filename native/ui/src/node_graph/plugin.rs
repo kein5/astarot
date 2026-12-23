@@ -284,7 +284,8 @@ impl NodeGraphViewState {
                 let label = |kind| match kind {
                     ErrorKind::InvalidData => t::PLUGIN_HASH,
                     ErrorKind::PermissionDenied => t::PLUGIN_MISSING,
-                    _ => t::PLUGIN_UNAVAILABLE,
+                    ErrorKind::NotFound => t::PLUGIN_UNAVAILABLE,
+                    _ => t::PLUGIN_INVALID_GRANT,
                 };
                 self.plugins.unavailable =
                     unavailable.into_iter().map(|(id, kind)| (id, label(kind).to_string())).collect();

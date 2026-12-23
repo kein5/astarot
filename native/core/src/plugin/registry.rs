@@ -187,11 +187,16 @@ impl Entry {
     }
     /// The program, if it is still the registered copy and the user allowed it. The permission
     /// is for this copy at every node, so it goes with the copy when that is replaced or removed.
+    /// `PermissionDenied` is only the user's part: a copy the system does not let the app read is
+    /// another error.
     pub(super) fn permitted(&self, root: &Path) -> io::Result<PathBuf> {
         if entries(root)?.get(&self.manifest.id) != Some(self) {
             return Err(NotFound.into());
         }
-        let exe = self.verify(root)?;
+        let exe = self.verify(root).map_err(|e| match e.kind() {
+            PermissionDenied => io::Error::other(e),
+            _ => e,
+        })?;
         let allowed = read(&self.dir(root)?.join(ALLOWED));
         if allowed.is_ok_and(|sha256| sha256 == self.sha256.as_bytes()) {
             Ok(exe)
