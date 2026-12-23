@@ -276,7 +276,7 @@ backend_errors:
     TRANSLATION_VRAM_MIC: "GPUのメモリが足りず、マイクの音声を翻訳できませんでした。設定の「翻訳」で処理デバイスをCPUにするか、ほかのGPUアプリを止めてください。"
     TRANSLATION_VRAM_SPEAKER: "GPUのメモリが足りず、スピーカーの音声を翻訳できませんでした。設定の「翻訳」で処理デバイスをCPUにするか、ほかのGPUアプリを止めてください。"
     TRANSLATION_DISABLED_VRAM: "GPUのメモリが足りないため、翻訳をオフにしました。"
-    TRANSLATION_MODEL_MISSING: "翻訳モデルまたはトークナイザーがないため、翻訳を開始できませんでした。設定の「翻訳」でモデルをダウンロードするか、メイン画面でほかの翻訳エンジンを選んでください。"
+    TRANSLATION_MODEL_MISSING: "翻訳モデルまたはトークナイザーがないため、翻訳を開始できませんでした。設定の「翻訳」でモデルをダウンロードするか、コントロールパネルの「翻訳エンジン」でほかのエンジンを選んでください。"
     TRANSLATION_MODEL_LOAD_FAILED: "翻訳モデルを読み込めないため、翻訳を開始できませんでした。設定の「翻訳」でモデルをダウンロードし直すか、処理デバイスを変えてください。"
     # 会話ログに出す音声認識の失敗。_mic や _speaker のキーがあれば、その入力ではそちらを使う。
     AUDIO_OPEN_ERROR: "音声デバイスを開けませんでした。デバイスがつながっているか、ほかのアプリが占有していないかを確かめてから、もう一度試してください。"
@@ -738,8 +738,8 @@ config_page:
         label_device: "デバイス"
         mic_host_device:
             label: "マイク（デバイス）"
-            desc: "どのエンジンの音声認識も、ここで選んだマイクを聞きます。「音声認識（ASR）」の「リアルタイム字幕」で別のマイクを選んでいるときは、お使いのPCで動かす音声認識（speech.cpp）はそちらを聞きます。選んだマイクはRVCの入力の初期値にもなります（RVCはメイン画面の「ボイスチェンジャー（RVC）」スイッチで開始）。"
-            desc_pipewire: "LinuxではPipeWireの入力デバイスを表示します。選んだマイクがRVCの入力の初期値になります（RVCはメイン画面の「ボイスチェンジャー（RVC）」スイッチで開始）。"
+            desc: "どのエンジンの音声認識も、ここで選んだマイクを聞きます。「音声認識（ASR）」の「リアルタイム字幕」で別のマイクを選んでいるときは、お使いのPCで動かす音声認識（speech.cpp）はそちらを聞きます。選んだマイクはRVCの入力の初期値にもなります（RVCはコントロールパネルの「ボイスチェンジャー（RVC）」スイッチで開始）。"
+            desc_pipewire: "LinuxではPipeWireの入力デバイスを表示します。選んだマイクがRVCの入力の初期値になります（RVCはコントロールパネルの「ボイスチェンジャー（RVC）」スイッチで開始）。"
             disconnected: "選んだマイクが切断されているか特定できません。マイクをつなぎ直すか、別のマイクを選ぶか、「自動選択」をオンにしてください。"
         mic_dynamic_energy_threshold:
             label: "マイクの感度の決め方"
@@ -890,7 +890,7 @@ config_page:
 
         deepl_auth_key:
             label: "DeepL APIキー"
-            desc: "使うときは、メイン画面の{{translator}}を「DeepL API」にしてください。\n※対応していない言語もあります。"
+            desc: "使うときは、コントロールパネルの{{translator}}を「DeepL API」にしてください。\n※対応していない言語もあります。"
 
         google_cloud_auth_key:
             label: "Google Cloud APIキー"
@@ -1029,7 +1029,7 @@ config_page:
         # #1622: recognized microphone lines wait in the message box until the user sends them.
         mic_confirm_before_send:
             label: "認識した文を送る前に確かめる"
-            desc: "マイク入力で認識した文を、送らずにメッセージ入力欄に入れます。入力欄から、入力した文と同じように送れます。それまでは翻訳も読み上げも送信もしません。入力欄はメインのウィンドウにあります。雑音と、ワードフィルターにかかった文は入れません。"
+            desc: "マイク入力で認識した文を、送らずにメッセージ入力欄に入れます。入力欄から、入力した文と同じように送れます。それまでは翻訳も読み上げも送信もしません。入力欄はコントロールパネルにあります。雑音と、ワードフィルターにかかった文は入れません。"
         mic_word_filter:
             remove_word: "「{{word}}」を削除"
             label: "ワードフィルター"
@@ -1449,11 +1449,11 @@ config_page:
                 converting: "録音中: 声を変換しています…"
                 saving: "録音中: 声を保存しています…"
             recording_errors:
-                saved_phrase_recording_speech_off: "先にメイン画面で「テキスト読み上げ（TTS）」をオンにしてください。録音は、その読み上げの声を使います。"
+                saved_phrase_recording_speech_off: "先にコントロールパネルで「テキスト読み上げ（TTS）」をオンにしてください。録音は、その読み上げの声を使います。"
                 saved_phrase_recording_no_text: "先に文を書いてください。録音はその文を読み上げます。"
                 saved_phrase_recording_busy: "ほかの定型文を録音しています。終わるまで待ってください。"
                 saved_phrase_recording_closed: "ASTAROTを終了しています。起動し直してから録音してください。"
-                saved_phrase_recording_conversion_running: "録音する間は、メイン画面で「ボイスチェンジャー（RVC）」をオフにしてください。録音は自分で声を変換します。"
+                saved_phrase_recording_conversion_running: "録音する間は、コントロールパネルで「ボイスチェンジャー（RVC）」をオフにしてください。録音は自分で声を変換します。"
                 saved_phrase_recording_model_missing: "テキスト読み上げはボイスチェンジャーを通す設定ですが、声のモデルが選ばれていません。設定の「ボイスチェンジャー（RVC）」で選んでください。"
                 saved_phrase_recording_timeout: "録音に時間がかかりすぎたので止めました。もう一度試すか、文を短くしてください。"
                 saved_phrase_recording_failed: "録音できませんでした。もう一度試してください。"
@@ -1476,7 +1476,7 @@ config_page:
                 saved_phrase_audio_missing: "音声がありません。「設定」→「定型文」でWAVファイルを選んでください。"
                 saved_phrase_audio_muted: "声をミュートしています。ミュートを解除してから、もう一度送ってください。"
                 saved_phrase_audio_stopped: "流す前に読み上げを止めました。"
-                saved_phrase_audio_speech_off: "テキスト読み上げ（TTS）がオフか、送った文を読み上げない設定です。メイン画面で「テキスト読み上げ（TTS）」をオンにし、設定の「テキスト読み上げ（TTS）」で「読み上げ」をオフ以外にしてください。"
+                saved_phrase_audio_speech_off: "テキスト読み上げ（TTS）がオフか、送った文を読み上げない設定です。コントロールパネルで「テキスト読み上げ（TTS）」をオンにし、設定の「テキスト読み上げ（TTS）」で「読み上げ」をオフ以外にしてください。"
                 failed: "うまくいきませんでした。もう一度試してください。"
 
     experimental_features:
@@ -1684,7 +1684,7 @@ config_page:
         section_label_safe_mode: "安全モード"
         safe_mode:
             label: "安全モード"
-            desc: "オンにするとメモリが足りなくなりそうな機能を、メイン画面でオンにできなくします。使う量は機能とモデルごとの実測から見積もります。すでにオンの機能は切りません。既定はオンです。"
+            desc: "オンにするとメモリが足りなくなりそうな機能を、オンにできなくします。使う量は機能とモデルごとの実測から見積もります。すでにオンの機能は切りません。既定はオンです。"
         resource_budget_deduction:
             label: "VRChatなどに残しておくメモリ"
             desc: "VRAMとRAMのそれぞれからこの量を引いた値が、ASTAROTの上限です。上限を上げるには、残す量を減らします（既定は4 GiB）。"
@@ -3558,7 +3558,7 @@ virtual_mic:
         hint_restart: "入れたばかりなら、Windowsを再起動してからもう一度試してください。"
         stopped: "「読み上げを停止」か「ASTAROTの音声出力をミュート」でテストを止めました。"
         error:
-            virtual_mic_voice_muted: "ミュート中なのでテスト音を流しません。メイン画面のミュートを解除してから試してください。"
+            virtual_mic_voice_muted: "ミュート中なのでテスト音を流しません。コントロールパネルでミュートを解除してから試してください。"
             virtual_mic_recording_unavailable: "「{{recording}}」を開けませんでした。Windowsの設定の「プライバシーとセキュリティ」→「マイク」で、デスクトップアプリにマイクへのアクセスを許可しているか確かめてください。"
             virtual_mic_playback_unavailable: "「{{playback}}」に音を流せませんでした。ほかのアプリが独占していないか確かめてください。"
             virtual_mic_missing: "仮想ケーブルが見つからなくなりました。外したり無効にしたりしたときは元に戻してください。"
@@ -3568,7 +3568,7 @@ virtual_mic:
     vrchat:
         heading: "VRChatのマイクを選ぶ"
         select: "VRChatの設定のオーディオ（Audio）で、マイク（Microphone）に「{{recording}}」を選びます。"
-        confirm: "そのあとメイン画面の「テキスト読み上げ（TTS）」をオンにして短い文を送ります。VRChatのマイクのメーターが動けば準備はできています。"
+        confirm: "そのあとコントロールパネルで「テキスト読み上げ（TTS）」をオンにして短い文を送ります。VRChatのマイクのメーターが動けば準備はできています。"
     entry:
         label: "仮想マイク"
         found: "VRChatへ声を届ける仮想ケーブルのつながりをテスト音で確かめます。"

@@ -276,7 +276,7 @@ backend_errors:
     TRANSLATION_VRAM_MIC: "Not enough GPU memory to translate your microphone's speech. Choose CPU as the device under Settings → Translation, or close other GPU apps."
     TRANSLATION_VRAM_SPEAKER: "Not enough GPU memory to translate the speaker's speech. Choose CPU as the device under Settings → Translation, or close other GPU apps."
     TRANSLATION_DISABLED_VRAM: "Translation was turned off because GPU memory ran out."
-    TRANSLATION_MODEL_MISSING: "Translation could not start because the translation model or its tokenizer files are missing. Download it in Settings > Translation, or choose another translation engine on the main screen."
+    TRANSLATION_MODEL_MISSING: "Translation could not start because the translation model or its tokenizer files are missing. Download it in Settings > Translation, or choose another engine under \"Translator\" in the control panel."
     TRANSLATION_MODEL_LOAD_FAILED: "Translation could not start because the translation model could not be loaded. Download it again in Settings > Translation, or change the compute device."
     # Recognition failures shown in the message log. A _mic or _speaker key is used for that source.
     AUDIO_OPEN_ERROR: "The audio device could not be opened. Check that it is connected and that no other app holds it, then try again."
@@ -738,8 +738,8 @@ config_page:
         label_device: "Device"
         mic_host_device:
             label: "Microphone device"
-            desc: "Speech recognition listens to this mic, whichever engine you use. If another mic is chosen under \"Realtime captions\" in \"Speech recognition (ASR)\", speech recognition on your PC (speech.cpp) listens to that one instead. The selected mic is also the default RVC input (Start RVC from the Voice changer (RVC) switch)."
-            desc_pipewire: "On Linux this list shows PipeWire inputs. The selected mic is the default RVC input (Start RVC from the Voice changer (RVC) switch)."
+            desc: "Speech recognition listens to this mic, whichever engine you use. If another mic is chosen under \"Realtime captions\" in \"Speech recognition (ASR)\", speech recognition on your PC (speech.cpp) listens to that one instead. The selected mic is also the default RVC input (Start RVC from the Voice changer (RVC) switch in the control panel)."
+            desc_pipewire: "On Linux this list shows PipeWire inputs. The selected mic is the default RVC input (Start RVC from the Voice changer (RVC) switch in the control panel)."
             disconnected: "The selected microphone is not connected or could not be identified. Reconnect it, choose another microphone, or turn on Auto select."
         mic_dynamic_energy_threshold:
             label: "Microphone sensitivity mode"
@@ -890,7 +890,7 @@ config_page:
 
         deepl_auth_key:
             label: "DeepL API key"
-            desc: "To use it, set {{translator}} on the main screen to \"DeepL API\". Some languages may not be supported."
+            desc: "To use it, set {{translator}} in the control panel to \"DeepL API\". Some languages may not be supported."
 
         google_cloud_auth_key:
             label: "Google Cloud API key"
@@ -1029,7 +1029,7 @@ config_page:
         # #1622: recognized microphone lines wait in the message box until the user sends them.
         mic_confirm_before_send:
             label: "Check recognized lines before sending"
-            desc: "Puts what Mic input recognizes in the message box instead of sending it. Send a line from there as you send what you type; until then it is not translated, spoken or sent. The message box is in the main window. Noise and lines the word filter takes are not put there."
+            desc: "Puts what Mic input recognizes in the message box instead of sending it. Send a line from there as you send what you type; until then it is not translated, spoken or sent. The message box is in the control panel. Noise and lines the word filter takes are not put there."
         mic_word_filter:
             remove_word: "Remove {{word}}"
             label: "Mic input word filter"
@@ -1451,11 +1451,11 @@ config_page:
                 converting: "Recording: converting the voice…"
                 saving: "Recording: saving the voice…"
             recording_errors:
-                saved_phrase_recording_speech_off: "Turn on Text to speech (TTS) on the main screen first. The recording uses the voice it reads with."
+                saved_phrase_recording_speech_off: "Turn on Text to speech (TTS) in the control panel first. The recording uses the voice it reads with."
                 saved_phrase_recording_no_text: "Write the phrase first. The recording reads its words."
                 saved_phrase_recording_busy: "Another phrase is being recorded. Wait until it ends."
                 saved_phrase_recording_closed: "ASTAROT is closing. Record again after it starts."
-                saved_phrase_recording_conversion_running: "Turn off Voice changer (RVC) on the main screen while you record. The recording converts the voice on its own."
+                saved_phrase_recording_conversion_running: "Turn off Voice changer (RVC) in the control panel while you record. The recording converts the voice on its own."
                 saved_phrase_recording_model_missing: "Text to speech goes through the voice changer, but no voice model is chosen. Choose one under Settings → Voice changer (RVC)."
                 saved_phrase_recording_timeout: "The recording took too long and stopped. Try again, or shorten the phrase."
                 saved_phrase_recording_failed: "The recording failed. Try again."
@@ -1478,7 +1478,7 @@ config_page:
                 saved_phrase_audio_missing: "It has no audio. Choose a WAV file under Settings → \"Saved phrases\"."
                 saved_phrase_audio_muted: "Your voice is muted. Unmute it, then send the phrase again."
                 saved_phrase_audio_stopped: "Speech was stopped before it played."
-                saved_phrase_audio_speech_off: "Text to speech (TTS) is off, or it does not read what you send. Turn on Text to speech (TTS) on the main screen, and set Chat voice under Settings → Text to speech (TTS) to something other than Off."
+                saved_phrase_audio_speech_off: "Text to speech (TTS) is off, or it does not read what you send. Turn on Text to speech (TTS) in the control panel, and set Chat voice under Settings → Text to speech (TTS) to something other than Off."
                 failed: "Something went wrong. Try again."
 
     experimental_features:
@@ -1686,7 +1686,7 @@ config_page:
         section_label_safe_mode: "Safe mode"
         safe_mode:
             label: "Safe mode"
-            desc: "Keeps a feature off on the main screen when turning it on may leave too little memory. Its use is estimated from measurements of each feature and model. Features already on stay on. On by default."
+            desc: "Keeps a feature off when turning it on may leave too little memory. Its use is estimated from measurements of each feature and model. Features already on stay on. On by default."
         resource_budget_deduction:
             label: "Memory to leave for VRChat and the rest of the PC"
             desc: "ASTAROT subtracts this amount from both VRAM and RAM. Leave less to raise the limits or more to lower them. The default is 4 GiB."
@@ -3568,7 +3568,7 @@ virtual_mic:
         hint_restart: "If you just installed the cable, restart Windows and try again."
         stopped: "The test was stopped by \"Stop speech\" or \"Mute ASTAROT's audio output\"."
         error:
-            virtual_mic_voice_muted: "The voice is muted, so no test sound is played. Unmute on the main screen and try again."
+            virtual_mic_voice_muted: "The voice is muted, so no test sound is played. Unmute in the control panel and try again."
             virtual_mic_recording_unavailable: "\"{{recording}}\" could not be opened. In Windows Settings → Privacy & security → Microphone, check that desktop apps may use the microphone."
             virtual_mic_playback_unavailable: "No sound could be played into \"{{playback}}\". Check that no other app holds it exclusively."
             virtual_mic_missing: "The virtual cable can no longer be found. If you removed or disabled it, put it back."
@@ -3578,7 +3578,7 @@ virtual_mic:
     vrchat:
         heading: "Choose the microphone in VRChat"
         select: "In VRChat's Audio settings, choose \"{{recording}}\" as the Microphone."
-        confirm: "Then turn on Text to speech (TTS) on the main screen and send a short message. When VRChat's microphone meter moves, you are ready."
+        confirm: "Then turn on Text to speech (TTS) in the control panel and send a short message. When VRChat's microphone meter moves, you are ready."
     entry:
         label: "Virtual microphone"
         found: "Check with a test sound that the virtual cable carries your voice to VRChat."
