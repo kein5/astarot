@@ -261,9 +261,10 @@ impl SettingsApp {
     }
 
     pub(super) fn poll_recovery(&mut self) {
-        let Some(controller) = &self.realtime else {
+        let Some(controller) = self.realtime.clone() else {
             return;
         };
+        let controller = &controller;
         let now = Instant::now();
         let snap = controller.snapshot();
         let inputs = SwitchInputs {
@@ -311,6 +312,9 @@ impl SettingsApp {
         let Some(attempt) = &mut saved.attempt else {
             return;
         };
+        // A stop from inside VR comes before this check or after what is started below, never
+        // between them.
+        let _no_stop = controller.hold_stops();
         let core = controller.backend().core();
         let active = core.active_features();
         if saved.epoch != core.delivery_epoch() {

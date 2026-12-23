@@ -125,7 +125,7 @@ impl App for PanelPage {
                     }
                 }
             });
-            if let Some(notice) = self.shown.notice {
+            for &notice in &self.shown.notices {
                 let tone = if notice == flow_text::STOPPING { ReadoutTone::Active } else { ReadoutTone::Warning };
                 ui.column().w_fill().pt(8.).children(|ui| status_readout(ui, &self.theme, tone, &notice.to_string()));
             }

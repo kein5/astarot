@@ -50,7 +50,8 @@ struct Shown {
     rows: Vec<Row>,
     /// A start or a stop is on its way, from here or from the desktop.
     busy: bool,
-    notice: Option<Key>,
+    /// What there is to say under the rows.
+    notices: Vec<Key>,
     applied: u64,
 }
 
@@ -215,18 +216,18 @@ impl VrUi {
             can_switch: !offline && project.unresolved.is_empty(),
         }).collect();
         let busy = files.stopping || self.panel.flow.switching();
-        let notice = if busy {
-            Some(flow_text::STOPPING)
-        } else if self.panel.flow.refused() {
-            Some(flow_text::INVALID_PROJECT)
+        // A press that was refused does not hide that something may still be running.
+        let notices = if busy {
+            vec![flow_text::STOPPING]
         } else {
-            stop_failed.then_some(flow_text::STOP_FAILED)
+            let refused = self.panel.flow.refused().then_some(flow_text::INVALID_PROJECT);
+            refused.into_iter().chain(stop_failed.then_some(flow_text::STOP_FAILED)).collect()
         };
         let shown = Shown {
             language: astarot_i18n::language(),
             rows,
             busy,
-            notice,
+            notices,
             applied: observed.applied_id(),
         };
         let theme = theme_of(&controller);
@@ -251,13 +252,18 @@ impl VrUi {
         let Some(canvas) = &mut self.launcher_canvas else { return };
         let page = &mut self.launcher;
         page.open = self.view.panel != PanelView::Closed;
-        if canvas.is_due(self.revision, self.view.launcher, now) {
+        let mut drawn = canvas.is_due(self.revision, self.view.launcher, now);
+        if drawn {
             canvas.draw(page, now);
         }
         for event in events.iter().filter(|event| event.pane == Pane::Launcher) {
             canvas.feed(page, event.input, now);
+            drawn = true;
         }
-        canvas.drawn = Some(self.revision);
+        if drawn {
+            // Left as it was while nobody looks, it is due at the next look.
+            canvas.drawn = Some(self.revision);
+        }
         if std::mem::take(&mut page.pressed) {
             // A panel the user turned away from comes back before the eyes.
             turn.panel = Some(self.view.panel != PanelView::Open { in_sight: true });
