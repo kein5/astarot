@@ -1266,8 +1266,8 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
     assert!(!snap.caption_overlay_available);
     assert!(
         snap.caption_overlay_note
-            .as_deref()
-            .is_some_and(|n| n.contains("wayland layer-shell")),
+            .as_ref()
+            .is_some_and(|trouble| trouble.detail.contains("wayland layer-shell")),
         "unsupported overlay reason must be surfaced: {:?}",
         snap.caption_overlay_note
     );
@@ -1302,7 +1302,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         "リアルタイム音声",
         "状態: エラー | 発話: 0件 | 字幕: 非対応 | Chatbox: ",
         "音声経路エラー: ",
-        "字幕オーバーレイ注記: ",
+        "このデスクトップではデスクトップ字幕を表示できません。詳細: ",
         "音声認識の開始／停止",
         "開始",
         "停止",
@@ -1318,7 +1318,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         "Realtime voice",
         "State: Error | Utterances: 0 | Captions: Not supported | Chatbox: ",
         "Voice route error: ",
-        "Caption overlay: ",
+        "Desktop captions cannot be shown on this desktop. Details: ",
         "Start or stop speech recognition",
         "Start",
         "Stop",

@@ -55,7 +55,7 @@ use crate::io_flow::{IoFlow, ProjectAction, Projects};
 use crate::node_graph::{EDGE, FOOT, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
-use crate::notices::{MIC_WAIT, Notice, NoticeTone, Notices, mic_wait_notice, startup_failure_reason};
+use crate::notices::{CAPTION_WINDOW, MIC_WAIT, Notice, NoticeTone, Notices, caption_window_notice, mic_wait_notice, startup_failure_reason};
 use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::quick_chat::{QuickChat, QuickChatAction, QuickChatContext, QuickChatState, quick_chat_window};
 use crate::quick_settings::QuickSettings;
@@ -347,6 +347,8 @@ pub struct SettingsApp {
     notices: Notices,
     /// The last wait for the microphone to open that was said ([`FeatureSwitches::mic_open_wait`]).
     mic_wait_said: Option<String>,
+    /// What was last said to be wrong with the desktop captions' window, until it is over.
+    caption_window_said: Option<Key>,
     /// The control panel's quick settings.
     quick: QuickSettings,
     /// The VRChat page of the settings.
@@ -701,6 +703,7 @@ impl SettingsApp {
             message: MessageBox::new(),
             notices: Notices::new(),
             mic_wait_said: None,
+            caption_window_said: None,
             quick: QuickSettings::new(),
             vrchat: {
                 // The advanced page sets where OSC is sent, and chat reading has a page of its
@@ -2293,6 +2296,7 @@ impl App for SettingsApp {
             self.hear_notices(&link);
             self.say_mic_wait(ui, &link);
         }
+        self.say_caption_window(ui);
         // Leave notices to a recently drawn panel. If it was minimized, settings takes
         // over. Local notices (including an unsuccessful update) need no core link.
         if let Some(wait) = self.panel_drawn.and_then(|drawn| PANEL_SHOWS_FOR.checked_sub(drawn.elapsed())) {
@@ -2750,6 +2754,24 @@ impl SettingsApp {
         }
     }
 
+    /// Says what is wrong with the desktop captions' window, once until it is over. Like
+    /// [`Self::say_mic_wait`], every window that shows notices calls this. A desktop that cannot
+    /// show the window at all is told only while the captions are on.
+    fn say_caption_window(&mut self, ui: &mut Ui<'_>) {
+        let snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+        let trouble = snap.filter(|snap| snap.caption_overlay_available || snap.caption_overlay_enabled).and_then(|snap| snap.caption_overlay_note);
+        let words = trouble.map(|trouble| trouble.words);
+        match words {
+            None => {
+                ui.close_toast(CAPTION_WINDOW);
+                self.node_graph.unsay(CAPTION_WINDOW);
+            }
+            Some(words) if self.caption_window_said != Some(words) => self.notices.add(caption_window_notice(words)),
+            Some(_) => {}
+        }
+        self.caption_window_said = words;
+    }
+
     /// Shows the notices that wait, in the window of the control panel. Each keeps the place of an
     /// earlier one about the same thing; one that tells of a failure that lasts stays until it
     /// is closed.
@@ -2929,6 +2951,7 @@ impl SettingsApp {
         if let Some(link) = &link {
             self.say_mic_wait(ui, link);
         }
+        self.say_caption_window(ui);
         self.show_notices(ui);
         let requested = actions.iter().any(|a| matches!(a, PanelAction::ApplyProject(_)));
         for action in actions {
@@ -3376,12 +3399,13 @@ impl SettingsApp {
                             &tr!(text::voice_route::MUTE_SYNC_NOTICE, notice = note).to_string(),
                         );
                     }
-                    if let Some(ref note) = snap.caption_overlay_note {
+                    if let Some(ref trouble) = snap.caption_overlay_note {
                         status_readout(
                             ui,
                             theme,
                             ReadoutTone::Warning,
-                            &tr!(text::voice_route::CAPTION_OVERLAY_NOTICE, notice = note).to_string(),
+                            &tr!(text::voice_route::CAPTION_OVERLAY_NOTICE, problem = trouble.words.to_string(), detail = &trouble.detail)
+                                .to_string(),
                         );
                     }
                     if !snap.latest_original.is_empty() || !snap.latest_translation.is_empty() {

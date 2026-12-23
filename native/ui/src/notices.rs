@@ -280,6 +280,13 @@ pub(crate) fn mic_wait_notice() -> Notice {
     Notice { tone: NoticeTone::Warning, text, key: MIC_WAIT.to_owned(), sticky: true, replaces: None }
 }
 
+pub(crate) const CAPTION_WINDOW: &str = "caption_window";
+
+/// The notice that something is wrong with the desktop captions' window.
+pub(crate) fn caption_window_notice(words: Key) -> Notice {
+    failed(words.to_string(), CAPTION_WINDOW.to_owned(), true)
+}
+
 /// Why the core did not start, by how its start-up ended (`STARTUP_FAILED_EXIT`,
 /// `STARTUP_TIMEOUT_EXIT` of the core).
 pub fn startup_failure_reason(exit_code: i32) -> String {
