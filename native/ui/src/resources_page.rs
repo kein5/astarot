@@ -481,7 +481,7 @@ impl ResourcesPage {
                 } else {
                     show_holds(ui, theme, page, &snap, &mut action);
                 }
-                show_hold_history(ui, theme, &snap.hold_history);
+                show_hold_history(ui, theme, page, &snap.hold_history);
             });
         });
 
@@ -525,7 +525,7 @@ impl ResourcesPage {
                         blocked: None,
                     },
                 );
-                let chosen = slider_row(
+                slider_row(
                     ui,
                     theme,
                     page,
@@ -543,11 +543,7 @@ impl ResourcesPage {
                         disabled: !ready || self.writes.is_pending(rows::BUDGET_DEDUCTION),
                         refusal: self.writes.refusal(rows::BUDGET_DEDUCTION),
                     },
-                );
-                if snap.safe_mode {
-                    ui.column().pb(theme.spacing.small).children(|ui| quiet_line(ui, theme, &text::BUDGET_RULE.to_string()));
-                }
-                chosen
+                )
             })
             .0
         });
@@ -582,6 +578,32 @@ fn quiet_line(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str) {
     ui.text(words)
         .text_size(theme.typography.description)
         .text_color(theme.palette.secondary_text);
+}
+
+/// An "i" beside `words` with `hint` in its tooltip, which the pointer and the keyboard open. It
+/// has the size of the one in a settings row and takes the keyboard like the one of a heading.
+fn info(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: &str) -> cpui::Response {
+    let side = (theme.typography.description + 2.0).max(12.0);
+    let shown = ui.canvas(side, side).rounded(side * 0.5).focusable().aria_role(Role::Button).aria_label(words).aria_description(hint).paint(|painter| {
+        let at = painter.response();
+        let color = if at.focused() || at.hovered() { theme.palette.text } else { theme.palette.description_text };
+        painter.icon(IconName::Info, Rect::new(0.0, 0.0, side, side), color);
+    });
+    ui.tooltip(&shown, hint);
+    shown
+}
+
+/// A quiet line that says how things are, with the rest of it behind its "i", which is answered.
+pub(crate) fn quiet_line_with_hint(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: &str) -> cpui::Response {
+    line_with_hint(ui, theme, |ui| quiet_line(ui, theme, words), words, hint)
+}
+
+/// The line `words` as `draw` draws it, with `hint` behind the "i" after it, which is answered.
+fn line_with_hint(ui: &mut Ui<'_>, theme: &SegalTheme, draw: impl FnOnce(&mut Ui<'_>), words: &str, hint: &str) -> cpui::Response {
+    ui.row().w_fill().items_center().gap(theme.spacing.xsmall + 2.0).children(|ui| {
+        draw(ui);
+        info(ui, theme, words, hint)
+    })
 }
 
 /// How the memory stands, in a few words: the tone, the words and what they mean.
@@ -622,8 +644,9 @@ fn standing(snap: &ResourcesSnapshot) -> (ReadoutTone, String, Option<String>) {
     }
 }
 
-/// The words of [`standing`] on a tint of their tone, and when the figures are read.
-fn show_standing(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) {
+/// The words of [`standing`] on a tint of their tone, and the "i" that tells what they mean and
+/// when the figures are read, which is answered.
+fn show_standing(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) -> cpui::Response {
     let (tone, words, note) = standing(snap);
     let p = theme.palette;
     let (fg, bg, icon) = match tone {
@@ -649,13 +672,10 @@ fn show_standing(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) 
         if let Some(note) = &note {
             ui.tooltip(&badge, note);
         }
-        let hint = text::LIVE_HINT.to_string();
-        let side = (16.0 * factor(theme)).round();
-        let info = ui.canvas(side, side).aria_role(Role::Label).aria_label(&hint).paint(|painter| {
-            painter.icon(IconName::Info, Rect::new(0.0, 0.0, side, side), p.description_text);
-        });
-        ui.tooltip(&info, &hint);
-    });
+        // The keyboard does not reach the words, so the mark has their meaning too.
+        let hint = note.into_iter().chain([text::LIVE_HINT.to_string()]).collect::<Vec<_>>().join("\n");
+        info(ui, theme, &words, &hint)
+    })
 }
 
 /// What ASTAROT uses, as the one large figure of a card, and the limit beside it, quieter.
@@ -707,10 +727,13 @@ fn show_vram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &
                 });
             }
         });
-        show_standing(ui, theme, snap);
+        page.tab_stop(&show_standing(ui, theme, snap));
     });
     let Some(data) = data else {
-        return show_no_memory(ui, theme, snap);
+        if let Some(info) = show_no_memory(ui, theme, snap) {
+            page.tab_stop(&info);
+        }
+        return;
     };
     show_graph_notes(ui, theme, snap, &data);
     let ruler = Ruler::whole(&data, Resource::Vram);
@@ -718,20 +741,21 @@ fn show_vram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &
     page.reveal_target(ui, rows::GRAPH, &bar);
     if snap.outlook.is_some() {
         show_forecast_line(ui, theme, page, &data, preview);
-        estimated_part(ui, theme, &data, &ruler, &forecast_words(&data, forecast_when(*preview)));
+        estimated_bar(ui, theme, &data, &ruler, &forecast_words(&data, forecast_when(*preview)));
     }
 }
 
-/// Why there is no GPU memory to draw.
-fn show_no_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) {
+/// Why there is no GPU memory to draw. Answers the "i" beside it, where there is more to say.
+fn show_no_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) -> Option<cpui::Response> {
     let words = if snap.usage.state == UsageState::Measuring && snap.outlook.is_none() {
         usage_text::state::MEASURING
     } else if snap.outlook.is_some_and(|o| o.machine.gpu.is_none()) && snap.usage.gpu_name.is_none() {
-        text::NO_SEPARATE_GPU
+        return Some(quiet_line_with_hint(ui, theme, &text::NO_SEPARATE_GPU.to_string(), &text::NO_SEPARATE_GPU_HINT.to_string()));
     } else {
         text::GPU_UNKNOWN
     };
     quiet_line(ui, theme, &words.to_string());
+    None
 }
 
 /// The main memory: the same bars, smaller.
@@ -758,8 +782,8 @@ fn show_ram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &R
     page.tab_stop(&bar);
     if snap.outlook.is_some() {
         let words = forecast_words(&data, forecast_when(preview));
-        quiet_line(ui, theme, &words);
-        estimated_part(ui, theme, &data, &ruler, &words);
+        page.tab_stop(&quiet_line_with_hint(ui, theme, &words, &forecast_hint()));
+        estimated_bar(ui, theme, &data, &ruler, &words);
     }
 }
 
@@ -776,7 +800,8 @@ pub(crate) fn show_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesS
         }
     });
     let Some(data) = data else {
-        return show_no_memory(ui, theme, snap);
+        show_no_memory(ui, theme, snap);
+        return;
     };
     show_graph_notes(ui, theme, snap, data);
     let ruler = Ruler::own(data, resource);
@@ -790,12 +815,14 @@ pub(crate) fn show_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesS
                 .text_size(theme.typography.readout)
                 .text_color(if over { theme.palette.state_failed } else { theme.palette.secondary_text })
                 .response();
-            ui.tooltip(&line, text::TRACK_ESTIMATE_HINT.to_string());
+            let hint = forecast_hint();
+            ui.tooltip(&line, &hint);
+            info(ui, theme, &words, &hint);
             if data.estimate_has_unmeasured {
                 badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
             }
         });
-        estimated_part(ui, theme, data, &ruler, &words);
+        estimated_bar(ui, theme, data, &ruler, &words);
     }
 }
 
@@ -805,12 +832,6 @@ fn measured_part(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, 
     let bar = measured_bar(ui, theme, snap, data, ruler, &names);
     show_measured_legend(ui, theme, data, ruler, &names);
     bar
-}
-
-/// The bar of the estimate, and that it is one.
-fn estimated_part(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, ruler: &Ruler, words: &str) {
-    estimated_bar(ui, theme, data, ruler, words);
-    quiet_line(ui, theme, &text::FORECAST_NOTE.to_string());
 }
 
 /// A few words on a tint, with what they mean as their hint.
@@ -863,6 +884,12 @@ fn forecast_words(data: &MemoryGraphData, when: String) -> String {
     }
 }
 
+/// That the lower bar is an estimate, and which.
+fn forecast_hint() -> String {
+    // i18n-exempt: only joins sentences that are translated apart
+    format!("{}\n{}", text::FORECAST_NOTE, text::TRACK_ESTIMATE_HINT)
+}
+
 /// The words over the lower bar: what it stands for, and the way out of a preview.
 fn show_forecast_line(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, data: &MemoryGraphData, preview: &mut Option<Feature>) {
     let height = ui.theme().control_height_sm + theme.spacing.small;
@@ -877,7 +904,9 @@ fn show_forecast_line(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>
                 .text_size(theme.typography.readout)
                 .text_color(if over { theme.palette.state_failed } else { theme.palette.secondary_text })
                 .response();
-            ui.tooltip(&line, text::TRACK_ESTIMATE_HINT.to_string());
+            let hint = forecast_hint();
+            ui.tooltip(&line, &hint);
+            page.tab_stop(&info(ui, theme, &words, &hint));
             if data.estimate_has_unmeasured {
                 badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
             }
@@ -902,10 +931,12 @@ fn ago(moment: Instant) -> String {
     }
 }
 
-/// The features safe mode holds off now: why, and what would let them start.
+/// The features safe mode holds off now and why. What would let one start is behind the "i" of its
+/// row (decided on 2026-12-23).
 fn show_holds(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &ResourcesSnapshot, action: &mut Option<ResourcesAction>) {
     if !snap.safe_mode {
-        return quiet_line(ui, theme, &text::HOLDS_OFF_NOTE.to_string());
+        page.tab_stop(&quiet_line_with_hint(ui, theme, &text::HOLDS_OFF.to_string(), &text::HOLDS_OFF_HINT.to_string()));
+        return;
     }
     if snap.held.is_empty() {
         return quiet_line(ui, theme, &text::HOLDS_NONE.to_string());
@@ -928,11 +959,9 @@ fn show_holds(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: 
                         .text_size(theme.typography.description)
                         .text_color(theme.palette.state_warning);
                 });
-                ui.text(&reason).w_fill().text_size(theme.typography.description);
-                ui.text(&next)
-                    .w_fill()
-                    .text_size(theme.typography.description)
-                    .text_color(theme.palette.secondary_text);
+                let small = theme.typography.description;
+                let mark = line_with_hint(ui, theme, |ui| { ui.text(&reason).text_size(small); }, &reason, &next);
+                page.tab_stop(&mark);
             });
             let open = ui.key(("hold-open", held.feature.id()), |ui| {
                 ui.button(text::HOLD_OPEN_SETTINGS.to_string()).outline().small().response()
@@ -953,8 +982,9 @@ fn hold_reason(resource: Resource, predicted: u64, limit: u64) -> String {
     }
 }
 
-/// What safe mode held off since the app started, the latest first: the core keeps eight.
-fn show_hold_history(ui: &mut Ui<'_>, theme: &SegalTheme, history: &[SafeModeHoldRecord]) {
+/// What safe mode held off since the app started, the latest first: the core keeps eight. The
+/// figures of the time are behind the "i" of the row (decided on 2026-12-23).
+fn show_hold_history(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, history: &[SafeModeHoldRecord]) {
     if history.is_empty() {
         return;
     }
@@ -982,16 +1012,11 @@ fn show_hold_history(ui: &mut Ui<'_>, theme: &SegalTheme, history: &[SafeModeHol
         };
         list_row(ui, theme).children(|ui| {
             ui.column().w((72.0 * factor(theme)).round()).children(|ui| quiet_line(ui, theme, &ago(record.recorded_at)));
-            ui.column().w_fill().gap(2.0).children(|ui| {
-                ui.text(tr!(text::HISTORY_ITEM, feature = feature)).w_fill();
-                // i18n-exempt: only joins sentences that are translated apart
-                for words in [format!("{reason} · {left}"), measured] {
-                    ui.text(words)
-                        .w_fill()
-                        .text_size(theme.typography.description)
-                        .text_color(theme.palette.secondary_text);
-                }
-            });
+            let item = tr!(text::HISTORY_ITEM, feature = feature).to_string();
+            // i18n-exempt: only puts sentences that are translated apart on lines of their own
+            let figures = format!("{reason}\n{left}\n{measured}");
+            let mark = line_with_hint(ui, theme, |ui| { ui.text(&item); }, &item, &figures);
+            page.tab_stop(&mark);
         });
     }
 }
@@ -1792,6 +1817,7 @@ fn feature_row(
                 let toggle = ui.key(("feature-preview", feature.id()), |ui| {
                     ui.with_theme(plain, |ui| ui.toggle(&mut pressed, words.to_string()).small().aria_label(&said).response())
                 });
+                ui.tooltip(&toggle, text::PREVIEW_HINT.to_string());
                 page.tab_stop(&toggle);
                 if toggle.clicked() {
                     *preview = pressed.then_some(feature);
