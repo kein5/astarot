@@ -1,4 +1,5 @@
-//! The setup card of the open sidebar: a bar, a count and an arrow, which unfold what to do next.
+//! The setup card of the open sidebar: an icon, a bar, a count and an arrow, which unfold what to
+//! do next.
 use super::*;
 use astarot_core::config::keys;
 use astarot_ui::setup_progress::ReadinessSource;
@@ -42,6 +43,19 @@ fn meter(ctx: &Context) -> Rect {
     ctx.accessibility().nodes.iter().find_map(|(_, n)| (n.role() == Role::ProgressIndicator).then(|| n.bounds()).flatten()).expect("the bar")
 }
 
+/// The middle of what is drawn left of `x` and as high as `row`, on the ground at its left end.
+fn icon_center(target: &Offscreen, row: Rect, x: f64) -> f32 {
+    let snap = target.snapshot();
+    let (top, bottom) = (row.y0.ceil() as usize + 4, row.y1 as usize - 4);
+    let differs = |x: usize, y: usize| {
+        let (a, b) = (snap.pixels[y * snap.width as usize + x], snap.pixels[y * snap.width as usize + 26]);
+        [16, 8, 0].iter().any(|shift| ((a >> shift) & 0xff).abs_diff((b >> shift) & 0xff) > 12)
+    };
+    let inked: Vec<_> = (26..x as usize).filter(|&x| (top..bottom).any(|y| differs(x, y))).collect();
+    let (first, last) = (inked.first().expect("an icon"), inked.last().unwrap());
+    (first + last + 1) as f32 / 2.
+}
+
 /// The app with `workflows` of the user's, a missing speech model and the first-run dialog closed.
 fn stage(run: &TestRealtime, workflows: usize, scale: i64, height: f32) -> (SettingsApp, Context, Offscreen) {
     let core = run.realtime.backend().core();
@@ -73,7 +87,7 @@ fn readiness(app: &mut SettingsApp, ready: bool) {
 const INSIDE: [astarot_i18n::Key; 3] = [ng::SETUP_ASR_MODELS, ng::sidebar::CHECKLIST, ng::sidebar::CLOSE_SETUP];
 
 #[test]
-fn the_card_starts_as_a_bar_a_count_and_an_arrow_and_unfolds_what_to_do_next() {
+fn the_card_starts_as_an_icon_a_bar_a_count_and_an_arrow_and_unfolds_what_to_do_next() {
     let _lang = astarot_i18n::testing::use_language("ja");
     for (workflows, scale) in [(1, 100), (0, 100), (1, 150), (1, 200)] {
         let run = TestRealtime::isolated(false, |_| {});
@@ -88,6 +102,10 @@ fn the_card_starts_as_a_bar_a_count_and_an_arrow_and_unfolds_what_to_do_next() {
         let bar = meter(&ctx);
         let (list, log) = (button(&ctx, ng::sidebar::FOLD_LIST).unwrap(), button(&ctx, ng::sidebar::LOG).unwrap());
         assert!((folded.x0 - list.x0).abs() < 1. && bar.x1 <= folded.x0 && folded.y1 <= log.y0, "{at}: {bar:?} {folded:?} {list:?}");
+
+        // The icon stands over those of the screens, which are as far from their names.
+        let icons = [bar, log].map(|row| icon_center(&target, row, bar.x0 - 2.));
+        assert!((icons[0] - icons[1]).abs() <= 1., "{at}: {icons:?}");
 
         // The bar takes the press as the arrow does.
         press(&mut ctx, &mut target, &mut app, bar);
