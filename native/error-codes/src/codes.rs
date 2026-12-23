@@ -102,7 +102,6 @@ codes! {
     // docs/spec/reference/error-codes.md: reply(category, severity, whether the user must act,
     // whether it is a usage event, default message).
     OverlayRuntimeFailed = "OVERLAY_RUNTIME_FAILED" => reply(General, Error, action: true, reported: true, "The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then enable it again."),
-    OverlayVrPanelUnsupported = "OVERLAY_VR_PANEL_UNSUPPORTED" => reply(General, Error, action: false, reported: true, "The VR UI is not available in this environment. Subtitle overlays are not affected."),
     SteamvrAutoLaunchUnavailable = "STEAMVR_AUTO_LAUNCH_UNAVAILABLE" => reply(General, Warning, action: true, reported: false, "Starting with SteamVR can be changed only while SteamVR is running, in the installed app."),
     SteamvrAutoLaunchFailed = "STEAMVR_AUTO_LAUNCH_FAILED" => reply(General, Error, action: false, reported: true, "SteamVR did not accept the change to starting with SteamVR. The switch shows what SteamVR holds now."),
     MessageOutputFailed = "MESSAGE_OUTPUT_FAILED" => reply(General, Warning, action: false, reported: true, "One message output failed; other outputs continued. Resending may duplicate delivery."),
@@ -400,6 +399,8 @@ codes! {
     RealtimeAlreadyStarted = "realtime_already_started" => refusal(Conflict),
     /// The device the source follows on the Device page is not among the inputs (#1510).
     RealtimeDeviceMissing = "realtime_device_missing" => refusal(Conflict),
+    /// The device a node of the running workflow holds is not among the inputs.
+    RealtimeNodeDeviceMissing = "realtime_node_device_missing" => refusal(Conflict),
     /// The server did not list its models. Also in the answer of the model list, and the reason
     /// the recorder's VAD cannot reach an external server.
     RealtimeModelsUnavailable = "realtime_models_unavailable" => refusal(Conflict),
@@ -541,7 +542,7 @@ codes! {
     TalkProxyWorker = "talk_proxy_worker" => refusal(Conflict),
     // The rest: the virtual microphone's check (`controller/audio_devices.rs`), the names of a
     // session's voices (`controller/speakers.rs`), the answer to the usage events' notice
-    // (`controller/telemetry.rs`) and the requests relayed for the VR panel (`dispatch.rs`).
+    // (`controller/telemetry.rs`) and the requests of an unknown origin (`dispatch.rs`).
     /// This system has no virtual cables to check.
     VirtualMicUnsupported = "virtual_mic_unsupported" => refusal(Conflict),
     /// The cable to check is not among those found.
@@ -551,8 +552,8 @@ codes! {
     SpeakerNamesInvalid = "speaker_names_invalid" => refusal(BadRequest),
     /// The answer is not exactly `{"send": true}` or `{"send": false}`.
     TelemetryNoticeInvalid = "telemetry_notice_invalid" => refusal(BadRequest),
-    /// The VR panel may ask only for the endpoints of its list (SEC-02).
-    VrPanelRequestRefused = "vr_panel_request_refused" => refusal(Forbidden),
+    /// The request names an origin that is none of the app's windows (SEC-02).
+    RequestOriginRefused = "request_origin_refused" => refusal(Forbidden),
 
     // What a feature's state says, or a warning beside a successful answer: state().
     // Realtime recognition's list of inputs (`/get/data/realtime_asr_endpoints`) when it has none

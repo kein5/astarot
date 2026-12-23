@@ -48,7 +48,7 @@ Windows records that give the OS version come from Windows 11 Insider Preview bu
 
 | Desktop | Real PC | Notes |
 |---|---|---|
-| KDE Plasma (Wayland) | 0.5.2: start, drawing and the settings screen of the AppImage | The app can run on Wayland or XWayland. Version 0.9.0 has no Wayland hotkeys. Development builds use the desktop's GlobalShortcuts portal. Key delivery is unverified |
+| KDE Plasma (Wayland) | 0.5.2: start, drawing and the settings screen of the AppImage | The app can run on Wayland or XWayland. Version 0.9.0 has no Wayland hotkeys. The 0.10.0 beta uses the desktop's GlobalShortcuts portal. Key delivery is unverified |
 | GNOME and other desktops | Not verified | Where the tray cannot be shown, closing the main window quits the app |
 | X11 session | Not verified | CI runs on a virtual X11 display with no window manager |
 
@@ -78,9 +78,9 @@ The Windows and Linux columns show what has been checked on a real PC. Both buil
 | Saved phrases and avatar parameter link | Not verified on a real PC (avatar link in VRChat not verified) | Not verified | Core and OSC adapter tests |
 | Chat reading (OCR) | 0.5.1: reading a fixed area of a test window. Detecting chat bubbles in real VRChat is not verified | Not verified since 0.5. The VRChat window is read through XWayland. Version 0.9.0 cannot open the native Wayland screen picker | Tests without models only |
 | Sending messages to VRChat (OSC) | 0.6.0-beta.1: used with real VRChat without a Windows Firewall prompt | Not verified | Tests without devices, and an integration test with a stand-in OSC receiver (both systems) |
-| Switching routes in VR | Unavailable in 0.9.0 and outside the scope of 0.10.0. Choose a plan on the desktop in the development build. | Same as Windows | Stopping all routes does not test switching to another route. |
+| Switching routes in VR | Unavailable in 0.9.0 and outside the scope of 0.10.0. Choose a workflow on the desktop in the 0.10.0 beta. | Same as Windows | Stopping all routes does not test switching to another route. |
 | Desktop conversation log | Unavailable in 0.9.0 and outside the scope of 0.10.0. You can type in the control panel or Quick Chat. | Same as Windows | No log view to test |
-| VR caption overlay and VR UI | 0.7.0 and 0.8.0: captions, wrist launcher, and "Inputs and outputs", "VR settings" and "Routes" (including "Switch all routes" and "Volume") windows in a Steam Frame headset | Not verified. Before 0.5, checked only with a stand-in for SteamVR | Tests with a fake SteamVR |
+| VR caption overlay, and VR UI (0.9.0 and earlier) | 0.7.0 and 0.8.0: captions, wrist launcher, and "Inputs and outputs", "VR settings" and "Routes" (including "Switch all routes" and "Volume") windows in a Steam Frame headset | Not verified. Before 0.5, checked only with a stand-in for SteamVR | Tests with a fake SteamVR |
 | Desktop caption overlay | Not verified since 0.5. Before 0.5, shown on top of VRChat | Not verified | Linux X11 window test |
 | Hotkeys | Not verified since 0.5. Checked before 0.5 with keys sent by a program | Not verified | CPUI hotkey tests |
 | In-app update | 0.5.1: updating the installer version from 0.5.0 | AppImage not verified. deb and rpm update through the package manager | Windows installer update and rollback with a small stand-in payload |

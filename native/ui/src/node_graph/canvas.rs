@@ -1,10 +1,10 @@
-//! CPUI 0.4.0 node graph canvas: background grid, viewport-culled typed cubic Bezier edges
+//! CPUI 0.4.0 node graph canvas: a grid of dots, viewport-culled typed cubic Bezier edges
 //! with exact per-port endpoints, variable-height 3-tier cards (`card_frame`), pointer drag
 //! wiring with magnetic snap & Link Release, placement mode, inline rename, keyboard 2-step
 //! wiring, marquee multi-selection, roving `tab_stop` (Report C §3), and <= 620px vertical layout.
 
 use std::collections::{BTreeSet, HashMap};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
@@ -17,24 +17,33 @@ use cpui::accesskit::Role;
 use cpui::{
     Color, CursorIcon, FontWeight, Key, LineCap, Path, Rect, Response, Sizing, StrokeStyle, Ui,
 };
-use segal_cpui::SegalTheme;
+use segal_cpui::{ItemMark, SegalTheme};
 
 use super::card_frame::{
-    CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, PORT_OVERHANG,
-    PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y, card_height,
+    CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, CardSettingsLayout,
+    CARD_RADIUS, DRAWER_BAR_HEIGHT, DRAWER_SECONDS, DrawerWords, PORT_OVERHANG, PortDirection, PortVisualState, STATUS_TEXT_X, TITLE_W, TITLE_X, TITLE_Y,
+    card_drawer_bar, card_height,
     hit_test_at, paint_card_frame, paint_ghost_card, port_center_at,
 };
 use super::catalog::{
     LinkReleaseFilter, NodeCardState, display_kind_name, kind_visual, port_display_label,
     port_kind_color,
 };
+use super::inspector::InspectorAction;
+use super::node_settings::{CardSettings, RowsUse};
 use super::search::{NodeLane, NodeMeta};
 
-/// Maximum automatic Fit View zoom (Report C §2: 135%).
-pub const FIT_MAX_ZOOM: f32 = 1.35;
+/// Share of the free canvas that Fit View fills, as in ComfyUI.
+const FIT_SHARE: f32 = 0.75;
 
-/// Manual +/- zoom step in logical ratio (Report C §2: 20 percentage points).
-pub const ZOOM_STEP: f32 = 0.20;
+/// Smallest side of the area Fit View frames, in graph px, so that one node keeps some space around it.
+const FIT_MIN_SPAN: f32 = 300.0;
+
+/// How long Fit View takes to move the camera.
+const GLIDE: Duration = Duration::from_millis(350);
+
+/// Factor of one step of the zoom commands and keys, as in ComfyUI.
+pub const ZOOM_STEP: f32 = 1.1;
 
 /// Width at or below which the graph switches to vertical stacked lanes (Report C §2: 620px).
 pub const VERTICAL_BREAKPOINT: f32 = 620.0;
@@ -94,8 +103,10 @@ pub fn node_card_size(kind: &str) -> (f32, f32) {
     (CARD_WIDTH, card_height(in_ports.len(), out_ports.len()))
 }
 
-fn size_of_node(node: &GraphNode) -> (f32, f32) {
-    (node.card_width() as f32, node_card_size(&node.kind).1)
+/// The card of `node` in graph space, `taller` px higher for its settings.
+fn card_rect(node: &GraphNode, taller: f32) -> Rect {
+    let height = node_card_size(&node.kind).1 + taller;
+    Rect::new(node.xy[0] as f32, node.xy[1] as f32, node.card_width() as f32, height)
 }
 
 /// Returns the exact graph-space center `(gx, gy)` of port `(dir, port_id)` on `node`.
@@ -154,66 +165,87 @@ impl Camera {
         self.pan_y = (ly - gy * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
     }
 
-    /// Fits all variable-height nodes inside `(viewport_w, viewport_h)` up to [`FIT_MAX_ZOOM`].
+    /// Fits all variable-height nodes inside `(viewport_w, viewport_h)`.
     pub fn fit_nodes(&mut self, nodes: &[GraphNode], viewport_w: f32, viewport_h: f32) {
-        if nodes.is_empty() || viewport_w <= 1.0 || viewport_h <= 1.0 {
-            *self = Self::default();
-            return;
+        *self = Self::fitting(nodes, Rect::new(0.0, 0.0, viewport_w, viewport_h));
+    }
+
+    /// The camera that shows all variable-height nodes in the middle of `view`, the part of the
+    /// viewport no panel covers, in viewport-local coordinates.
+    pub fn fitting(nodes: &[GraphNode], view: Rect) -> Self {
+        Self::fitting_cards(nodes.iter().map(|node| card_rect(node, 0.0)), view)
+    }
+
+    fn fitting_cards(cards: impl ExactSizeIterator<Item = Rect>, view: Rect) -> Self {
+        if cards.len() == 0 || view.w <= 1.0 || view.h <= 1.0 {
+            return Self::default();
         }
         let mut min_x = f32::INFINITY;
         let mut min_y = f32::INFINITY;
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
-        for n in nodes {
-            let (nw, nh) = size_of_node(n);
-            let x = n.xy[0] as f32;
-            let y = n.xy[1] as f32;
-            min_x = min_x.min(x);
-            min_y = min_y.min(y);
-            max_x = max_x.max(x + nw);
-            max_y = max_y.max(y + nh);
+        for card in cards {
+            min_x = min_x.min(card.x);
+            min_y = min_y.min(card.y);
+            max_x = max_x.max(card.x + card.w);
+            max_y = max_y.max(card.y + card.h);
         }
-        let pad = 36.0;
-        let content_w = (max_x - min_x).max(1.);
-        let content_h = (max_y - min_y).max(card_height(1, 1));
-        let avail_w = (viewport_w - pad * 2.0).max(64.0);
-        let avail_h = (viewport_h - pad * 2.0).max(64.0);
-        let zoom = (avail_w / content_w).min(avail_h / content_h).clamp(ZOOM_MIN, FIT_MAX_ZOOM);
-        let cx = (min_x + max_x) * 0.5;
-        let cy = (min_y + max_y) * 0.5;
-        self.zoom = zoom;
-        self.pan_x = (viewport_w * 0.5 - cx * zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
-        self.pan_y = (viewport_h * 0.5 - cy * zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
+        let fit_w = FIT_SHARE * view.w / (max_x - min_x).max(FIT_MIN_SPAN);
+        let fit_h = FIT_SHARE * view.h / (max_y - min_y).max(FIT_MIN_SPAN);
+        let zoom = fit_w.min(fit_h).clamp(ZOOM_MIN, ZOOM_MAX);
+        Self::looking_at(
+            ((min_x + max_x) * 0.5, (min_y + max_y) * 0.5),
+            zoom,
+            (view.x + view.w * 0.5, view.y + view.h * 0.5),
+        )
+    }
+
+    /// The camera that shows the graph point `at` in the viewport-local place `local`.
+    fn looking_at(at: (f32, f32), zoom: f32, local: (f32, f32)) -> Self {
+        Self {
+            zoom,
+            pan_x: (local.0 - at.0 * zoom).clamp(-PAN_LIMIT, PAN_LIMIT),
+            pan_y: (local.1 - at.1 * zoom).clamp(-PAN_LIMIT, PAN_LIMIT),
+        }
+    }
+
+    /// The camera at `t` (0 to 1) of the way to `to`. The zoom changes at an even pace for the
+    /// eye, and the graph point at `middle` moves in a straight line.
+    fn toward(self, to: Self, t: f32, middle: (f32, f32)) -> Self {
+        let (a, b) = (self.local_to_graph(middle.0, middle.1), to.local_to_graph(middle.0, middle.1));
+        let at = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        Self::looking_at(at, self.zoom * (to.zoom / self.zoom).powf(t), middle)
     }
 
     /// Centers the camera on `node` using its variable card height. When `ensure_readable` is true
     /// and zoom is below 80%, restores zoom to 100% (Report C §2).
     pub fn center_on(&mut self, node: &GraphNode, viewport_w: f32, viewport_h: f32, ensure_readable: bool) {
+        self.center_on_card(card_rect(node, 0.0), viewport_w, viewport_h, ensure_readable);
+    }
+
+    fn center_on_card(&mut self, card: Rect, viewport_w: f32, viewport_h: f32, ensure_readable: bool) {
         if ensure_readable && self.zoom < 0.80 {
             self.zoom = 1.0;
         }
-        let (nw, nh) = size_of_node(node);
-        let cx = node.xy[0] as f32 + nw * 0.5;
-        let cy = node.xy[1] as f32 + nh * 0.5;
+        let cx = card.x + card.w * 0.5;
+        let cy = card.y + card.h * 0.5;
         self.pan_x = (viewport_w * 0.5 - cx * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
         self.pan_y = (viewport_h * 0.5 - cy * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
-    }
-
-    /// Pans minimally only if `node` lies outside the padded viewport (keyboard navigation).
-    pub fn reveal_node(&mut self, node: &GraphNode, viewport_w: f32, viewport_h: f32) {
-        self.reveal_node_in_bounds(node, Rect::new(0.0, 0.0, viewport_w, viewport_h));
     }
 
     /// Pans by the minimum delta needed so `node` is unobstructed inside `visible_local`
     /// (in viewport-local coordinates). Leaves the camera untouched if already visible.
     pub fn reveal_node_in_bounds(&mut self, node: &GraphNode, visible_local: Rect) -> bool {
+        self.reveal_card(card_rect(node, 0.0), visible_local)
+    }
+
+    fn reveal_card(&mut self, card: Rect, visible_local: Rect) -> bool {
         if visible_local.w <= 1.0 || visible_local.h <= 1.0 {
             return false;
         }
-        let (nw, nh) = size_of_node(node);
-        let (x0, y0) = self.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
-        let x1 = x0 + nw * self.zoom;
-        let y1 = y0 + nh * self.zoom;
+        let (x0, y0) = self.graph_to_local(card.x, card.y);
+        let x1 = x0 + card.w * self.zoom;
+        let y1 = y0 + card.h * self.zoom;
         let pad_x = 24.0_f32.min((visible_local.w - (x1 - x0)).max(0.0) * 0.5);
         let pad_y = 24.0_f32.min((visible_local.h - (y1 - y0)).max(0.0) * 0.5);
         let min_x = visible_local.x + pad_x;
@@ -306,6 +338,9 @@ enum DragGesture {
         hit_title: bool,
         moved: bool,
     },
+    /// A press on a card's switch, which changes when the click completes. `Response::pressed`
+    /// stays true while the button is held, and a frame can build the canvas more than once.
+    Switch { id: String },
     Wire(WireDragState),
     Marquee {
         start_local: (f32, f32),
@@ -340,23 +375,47 @@ pub enum CanvasEvent {
     EmptyDoubleClick { xy: [i32; 2] },
     StartKeyboardWire(String),
     CameraChanged,
+    /// A setting of the workflow changed on a card: the same edit as in the detail panel.
+    Setting(InspectorAction),
     OpenSearch,
     ZoomIn,
     ZoomOut,
+    ResetZoom,
     FitView,
     CenterSelection,
+}
+
+/// A move of the camera to another view. Whatever else moves the camera, or a press on the canvas, ends it.
+#[derive(Debug, Clone, Copy)]
+struct Glide {
+    from: Camera,
+    to: Camera,
+    /// When the first frame of the move was drawn.
+    start: Option<Instant>,
+    /// Where the move has put the camera.
+    shown: Camera,
 }
 
 /// Interactive state of the graph canvas.
 #[derive(Debug, Default)]
 pub struct GraphCanvas {
     pub camera: Camera,
+    glide: Option<Glide>,
     pub viewport: Rect,
     /// Window-space rectangle currently covered by an overlaid detail or search panel.
     /// Pointer events inside this rectangle belong to the overlay and never pan/zoom the canvas.
     pub overlay_rect: Option<Rect>,
-    pub(super) notice_rect: Option<Rect>,
+    /// What stands over the graph and is not a part of it: the notifications, and the words of a stop.
+    pub(super) notice_rects: [Option<Rect>; 4],
+    /// Window-space rectangle of the view commands floating over the canvas. A press or the end of
+    /// a wire there never reaches the graph under them. The wheel and a pinch zoom as beside them.
+    pub(super) tools_rect: Option<Rect>,
     pub(super) input_blocked: bool,
+    /// A menu of the bottom bar or of the view commands is open over the canvas, as of the last frame.
+    pub(super) menu_open: bool,
+    /// How much taller each card with settings is, for their bar and the rows it shows, by the id
+    /// of its node.
+    pub(super) taller: HashMap<String, f32>,
     drag: Option<DragGesture>,
     /// Node that should receive CPUI keyboard focus on the next frame.
     pending_focus: Option<String>,
@@ -388,6 +447,30 @@ impl GraphCanvas {
         }
     }
 
+    pub(super) fn card(&self, node: &GraphNode) -> Rect {
+        card_rect(node, self.taller.get(&node.id).copied().unwrap_or(0.0))
+    }
+
+    /// The camera that shows every card in `view`, with the settings of the opened ones.
+    pub fn fitting(&self, nodes: &[GraphNode], view: Rect) -> Camera {
+        Camera::fitting_cards(nodes.iter().map(|node| self.card(node)), view)
+    }
+
+    /// Fits every card in the viewport.
+    pub(super) fn fit(&mut self, nodes: &[GraphNode]) {
+        self.camera = self.fitting(nodes, Rect::new(0.0, 0.0, self.viewport.w, self.viewport.h));
+    }
+
+    /// Centers the card of `node` at a readable zoom in `(w, h)`.
+    pub(super) fn center(&mut self, node: &GraphNode, w: f32, h: f32) {
+        self.camera.center_on_card(self.card(node), w, h, true);
+    }
+
+    /// Moves the view as little as shows the card of `node` in `visible`. Answers whether it moved.
+    pub(super) fn reveal(&mut self, node: &GraphNode, visible: Rect) -> bool {
+        self.camera.reveal_card(self.card(node), visible)
+    }
+
     pub fn request_focus_node(&mut self, id: String) {
         self.roving_focus_id = Some(id.clone());
         self.pending_focus = Some(id);
@@ -395,6 +478,43 @@ impl GraphCanvas {
 
     pub fn cancel_drag(&mut self) {
         self.drag = None;
+    }
+
+    /// Moves the camera to `to` over the next frames. [`Self::camera`] stays the only view.
+    pub(super) fn glide_to(&mut self, to: Camera) {
+        self.glide = Some(Glide { from: self.camera, to, start: None, shown: self.camera });
+    }
+
+    pub(super) fn is_gliding(&self) -> bool {
+        self.glide.is_some()
+    }
+
+    /// Leaves the camera where it is. Returns whether it was on its way somewhere.
+    pub(super) fn stop_glide(&mut self) -> bool {
+        self.glide.take().is_some()
+    }
+
+    /// Moves the camera on. Returns whether the move goes on after this frame.
+    pub(super) fn advance_glide(&mut self, now: Instant, reduced_motion: bool) -> bool {
+        let Some(mut glide) = self.glide.take().filter(|g| g.shown == self.camera && self.drag.is_none()) else {
+            return false;
+        };
+        let start = *glide.start.get_or_insert(now);
+        let t = now.saturating_duration_since(start).as_secs_f32() / GLIDE.as_secs_f32();
+        if reduced_motion || t >= 1.0 {
+            self.camera = glide.to;
+            return false;
+        }
+        let eased = if t < 0.5 { 2.0 * t * t } else { 1.0 - 2.0 * (1.0 - t) * (1.0 - t) };
+        self.camera = glide.from.toward(glide.to, eased, (self.viewport.w * 0.5, self.viewport.h * 0.5));
+        glide.shown = self.camera;
+        self.glide = Some(glide);
+        true
+    }
+
+    /// The view to remember: where the camera is, or where it is going.
+    pub(super) fn resting_camera(&self) -> Camera {
+        self.glide.filter(|g| g.shown == self.camera).map_or(self.camera, |g| g.to)
     }
 
     pub fn active_wire(&self) -> Option<&WireDragState> {
@@ -532,7 +652,8 @@ impl GraphCanvas {
         wheel_zoom: bool,
         can_edit_graph: bool,
         vertical_mode: bool,
-        emergency_stopped: bool,
+        wires_still: bool,
+        mut settings: CardSettings<'_>,
     ) -> Vec<CanvasEvent> {
         let mut events = Vec::new();
         // Ensure roving Tab stop always points to an existing node.
@@ -607,14 +728,14 @@ impl GraphCanvas {
                     &meta_by_id,
                     selected_id,
                     self.selected_edge.as_ref(),
-                    emergency_stopped,
+                    wires_still,
                     theme,
                 )
             })
             .collect();
         let animate_edges = self.animate_active_edges && !theme.motion.reduced;
         let any_flowing = animate_edges
-            && !emergency_stopped
+            && !wires_still
             && edges_snapshot.iter().any(|e| e.flowing);
         let dash_phase = if any_flowing {
             ui.request_repaint_after(Duration::from_millis(FLOW_ANIMATION_INTERVAL_MS));
@@ -687,7 +808,7 @@ impl GraphCanvas {
             .fill()
             .overflow_hidden()
             .bg(palette.canvas)
-            .rounded(theme.radii.control)
+            .rounded(super::PANE_RADIUS)
             .children_with_response(|ui| {
                 // Layer 1: Background grid + viewport-culled cubic Bezier edges + temporary wire + marquee.
                 const CANVAS_KEYS: [Key; 9] = [
@@ -714,9 +835,7 @@ impl GraphCanvas {
                 }
                 let bg_resp = bg_canvas.paint(|p| {
                         let (vw, vh) = p.size();
-                        if camera.zoom >= LOD_DETAIL_THRESHOLD {
-                            paint_dot_grid(p, vw, vh, camera, palette.border.alpha(0.32));
-                        }
+                        paint_dot_grid(p, vw, vh, camera, palette.border);
                         for pe in &edges_snapshot {
                             paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed);
                         }
@@ -732,6 +851,12 @@ impl GraphCanvas {
                 let vh = self.viewport.h.max(bg_resp.rect().h);
 
                 let mut node_resps: Vec<(String, Response)> = Vec::with_capacity(catalog.len());
+                // An opened card reaches over the cards below it, so it is drawn after them.
+                let mut cards: Vec<&NodeMeta> = catalog.iter().collect();
+                if settings.state.any_open() {
+                    cards.sort_by_key(|meta| settings.state.drawn_last(&meta.id));
+                }
+                let mut used = RowsUse::default();
 
                 ui.stack()
                     .fill()
@@ -739,7 +864,7 @@ impl GraphCanvas {
                     .scale(camera.zoom)
                     .translate(camera.pan_x, camera.pan_y)
                     .children(|ui| {
-                        for meta in catalog {
+                        for meta in cards {
                             let Some(node) = nodes_by_id.get(meta.id.as_str()).copied() else {
                                 continue;
                             };
@@ -747,13 +872,13 @@ impl GraphCanvas {
                             let is_multi = self.multi_selected.contains(&meta.id);
                             let is_roving = self.roving_focus_id.as_deref() == Some(meta.id.as_str());
                             let is_pending_focus = self.pending_focus.as_deref() == Some(meta.id.as_str());
-                            let (nw, nh) = size_of_node(node);
+                            let card = self.card(node);
 
                             // Viewport culling using exact variable card height.
                             if vw > 1.0 && vh > 1.0 && !is_selected && !is_roving && !is_pending_focus {
-                                let (lx, ly) = camera.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
-                                let sw = nw * camera.zoom;
-                                let sh = nh * camera.zoom;
+                                let (lx, ly) = camera.graph_to_local(card.x, card.y);
+                                let sw = card.w * camera.zoom;
+                                let sh = card.h * camera.zoom;
                                 if lx + sw < -CULL_MARGIN
                                     || ly + sh < -CULL_MARGIN
                                     || lx > vw + CULL_MARGIN
@@ -763,12 +888,16 @@ impl GraphCanvas {
                                 }
                             }
 
-                            let resp = ui.key(("ng-node", meta.id.as_str()), |ui| {
+                            let mut actions = Vec::new();
+                            let (resp, rows, toggled) = ui.key(("ng-node", meta.id.as_str()), |ui| {
                                 render_node_widget(
                                     ui,
                                     theme,
+                                    project,
                                     node,
                                     meta,
+                                    &mut settings,
+                                    &mut actions,
                                     is_selected,
                                     is_multi,
                                     is_roving,
@@ -782,6 +911,29 @@ impl GraphCanvas {
                             if is_pending_focus {
                                 ui.focus(&resp);
                                 self.pending_focus = None;
+                            }
+                            events.extend(actions.into_iter().map(CanvasEvent::Setting));
+                            used.hovered |= rows.hovered;
+                            if rows.focused {
+                                self.roving_focus_id = Some(meta.id.clone());
+                            }
+                            if rows.leave {
+                                self.request_focus_node(meta.id.clone());
+                            }
+                            if rows.all {
+                                self.multi_selected.clear();
+                                events.push(CanvasEvent::SelectNode { id: meta.id.clone(), focus_inspector: true });
+                            }
+                            if toggled {
+                                self.roving_focus_id = Some(meta.id.clone());
+                                let opened = settings.state.toggle_open(&meta.id);
+                                self.taller = settings.state.heights(catalog, theme);
+                                // The view stays as it is. The keyboard goes on into the settings,
+                                // so the card comes into view as with every move of the focus.
+                                if opened && rows.keyed {
+                                    events.push(CanvasEvent::FocusNode(meta.id.clone()));
+                                }
+                                ui.request_repaint();
                             }
                             node_resps.push((meta.id.clone(), resp));
                         }
@@ -824,8 +976,14 @@ impl GraphCanvas {
                 // Layer 3: Inline rename text_input overlay positioned over the edited card's title.
                 self.render_inline_rename(ui, &nodes_by_id, can_edit_graph, &mut events);
 
+                // The list of a field, and a menu, open over the graph. What is done there is not for
+                // the graph.
+                let menu_open = std::mem::take(&mut self.menu_open);
+                let covered = (settings.state.any_open() || menu_open) && self.drag.is_none() && self.inline_rename.is_none()
+                    && !(used.hovered || bg_resp.hovered() || node_resps.iter().any(|(_, resp)| resp.hovered()));
                 self.handle_interactions(
                     ui,
+                    covered,
                     &bg_resp,
                     &node_resps,
                     &nodes_by_id,
@@ -1018,6 +1176,7 @@ impl GraphCanvas {
     fn handle_interactions(
         &mut self,
         ui: &mut Ui<'_>,
+        covered: bool,
         bg_resp: &Response,
         node_resps: &[(String, Response)],
         nodes_by_id: &HashMap<&str, &GraphNode>,
@@ -1037,11 +1196,26 @@ impl GraphCanvas {
             return;
         }
         let pointer = ui.input().pointer;
-        let pointer_over_overlay = self.notice_rect.is_some_and(|r| pointer.is_some_and(|(x,y)| r.contains(x,y))) || self
-            .overlay_rect
-            .is_some_and(|r| pointer.is_some_and(|(x, y)| r.contains(x, y)));
+        let pointer_over_panel = covered || pointer.is_some_and(|(x, y)| {
+            self.notice_rects.into_iter().chain([self.overlay_rect]).flatten().any(|r| r.contains(x, y))
+        });
+        let tools_rect = self.tools_rect;
+        let over_tools = |(x, y): (f32, f32)| tools_rect.is_some_and(|r| r.contains(x, y));
+        let pointer_over_overlay = pointer_over_panel || pointer.is_some_and(over_tools);
+        // The view commands take presses but, unlike a panel, leave the wheel to the canvas.
+        let wheel_in_viewport =
+            !pointer_over_panel && pointer.is_some_and(|(x, y)| viewport.contains(x, y));
         let pointer_in_viewport =
             !pointer_over_overlay && pointer.is_some_and(|(x, y)| viewport.contains(x, y));
+
+        // Taking hold of the canvas ends a move of the camera, also where the press or the wheel
+        // changes nothing else, such as a node's switch or the wheel at the largest zoom.
+        let input = ui.input();
+        let pressed = pointer_in_viewport && (input.pressed || input.middle_pressed);
+        let scrolled = input.scroll != 0.0 || input.scroll_x != 0.0 || input.pinch.is_some();
+        if (pressed || wheel_in_viewport && scrolled) && self.stop_glide() {
+            events.push(CanvasEvent::CameraChanged);
+        }
 
         // Cursor feedback for placement mode and active drag gestures.
         if pointer_in_viewport {
@@ -1102,7 +1276,12 @@ impl GraphCanvas {
 
         // 1. Pinch zoom (trackpad pinch or Ctrl+wheel via CPUI).
         // `Ui::pinch_on` already returns viewport-local coordinates (`pinch.center - rect.origin`).
-        if !pointer_over_overlay && let Some(pinch) = ui.pinch_on(bg_resp) {
+        let pinch = ui.pinch_on(bg_resp).or_else(|| {
+            let mut pinch = ui.input().pinch.filter(|pinch| over_tools(pinch.center))?;
+            pinch.center = (pinch.center.0 - viewport.x, pinch.center.1 - viewport.y);
+            Some(pinch)
+        });
+        if !pointer_over_panel && let Some(pinch) = pinch {
             let next = self.camera.zoom * pinch.factor;
             self.camera.zoom_at(pinch.center.0, pinch.center.1, next);
             events.push(CanvasEvent::CameraChanged);
@@ -1111,7 +1290,7 @@ impl GraphCanvas {
         // 2. Mouse wheel over viewport: bare wheel zooms by default (22%..180%).
         let scroll_y = ui.input().scroll;
         let scroll_x = ui.input().scroll_x;
-        if pointer_in_viewport && (scroll_y.abs() > f32::EPSILON || scroll_x.abs() > f32::EPSILON) {
+        if wheel_in_viewport && (scroll_y.abs() > f32::EPSILON || scroll_x.abs() > f32::EPSILON) {
             let (px, py) = pointer.unwrap_or((viewport.x + viewport.w * 0.5, viewport.y + viewport.h * 0.5));
             let lx = px - viewport.x;
             let ly = py - viewport.y;
@@ -1256,7 +1435,7 @@ impl GraphCanvas {
                             }));
                         }
                         CardHitZone::Toggle if can_edit_graph => {
-                            events.push(CanvasEvent::ToggleNode { id: id.clone() });
+                            self.drag = Some(DragGesture::Switch { id: id.clone() });
                         }
                         CardHitZone::Title => {
                             self.drag = Some(DragGesture::Node {
@@ -1384,6 +1563,21 @@ impl GraphCanvas {
                         }
                     }
                 }
+                DragGesture::Switch { id } => {
+                    if !ui.input().down {
+                        self.drag = None;
+                        let clicked = node_resps.iter().any(|(node, resp)| *node == id && resp.clicked());
+                        let on_switch = pointer.zip(nodes_by_id.get(id.as_str())).is_some_and(|((px, py), node)| {
+                            let (gx, gy) = self.camera.local_to_graph(px - viewport.x, py - viewport.y);
+                            let (card_x, card_y) = (gx - node.xy[0] as f32, gy - node.xy[1] as f32);
+                            let (in_ports, out_ports) = ports_for_kind(&node.kind);
+                            hit_test_at(node.card_width() as f32, card_x, card_y, in_ports.len(), out_ports.len()) == CardHitZone::Toggle
+                        });
+                        if clicked && on_switch {
+                            events.push(CanvasEvent::ToggleNode { id });
+                        }
+                    }
+                }
                 DragGesture::Wire(mut wire) => {
                     let still_down = ui.input().down;
                     if let Some((px, py)) = pointer {
@@ -1397,14 +1591,14 @@ impl GraphCanvas {
                         // cancels the wire preview instead of committing or triggering Link Release.
                         if can_edit_graph && pointer_in_viewport {
                             // Find nearest visible compatible port within magnetic snap radius
-                            // (excluding ports outside the viewport or covered by the overlay drawer).
+                            // (excluding ports outside the viewport or under what floats over it).
                             if let Some((target_node, target_port)) = find_nearest_compatible_port_visible(
                                 nodes_by_id,
                                 &wire,
                                 WIRE_SNAP_RADIUS,
                                 self.camera,
                                 viewport,
-                                self.overlay_rect,
+                                &[self.notice_rects[0], self.notice_rects[1], self.notice_rects[2], self.notice_rects[3], self.overlay_rect, self.tools_rect],
                             ) {
                                 let (from_node, from_port, to_node, to_port) = match wire.from_dir {
                                     PortDirection::Out => (wire.from_node, wire.from_port, target_node, target_port),
@@ -1447,10 +1641,10 @@ impl GraphCanvas {
                         self.drag = None;
                         self.multi_selected.clear();
                         for node in nodes_by_id.values() {
-                            let (nw, nh) = size_of_node(node);
-                            let (nx0, ny0) = self.camera.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
-                            let nx1 = nx0 + nw * self.camera.zoom;
-                            let ny1 = ny0 + nh * self.camera.zoom;
+                            let card = self.card(node);
+                            let (nx0, ny0) = self.camera.graph_to_local(card.x, card.y);
+                            let nx1 = nx0 + card.w * self.camera.zoom;
+                            let ny1 = ny0 + card.h * self.camera.zoom;
                             if nx1 >= rx0 && nx0 <= rx1 && ny1 >= ry0 && ny0 <= ry1 {
                                 self.multi_selected.insert(node.id.clone());
                             }
@@ -1529,38 +1723,15 @@ impl GraphCanvas {
     }
 }
 
-/// Finds the nearest compatible target port within `max_radius` (graph px), sorted by distance.
-pub fn find_nearest_compatible_port(
-    nodes_by_id: &HashMap<&str, &GraphNode>,
-    wire: &WireDragState,
-    max_radius: f32,
-) -> Option<(String, String)> {
-    find_nearest_compatible_port_inner(nodes_by_id, wire, max_radius, None)
-}
-
 /// Finds the nearest visible compatible target port within `max_radius` (graph px),
-/// skipping candidates outside `viewport` or covered by `overlay_rect`.
+/// skipping candidates outside `viewport` or under one of `covers`.
 fn find_nearest_compatible_port_visible(
     nodes_by_id: &HashMap<&str, &GraphNode>,
     wire: &WireDragState,
     max_radius: f32,
     camera: Camera,
     viewport: Rect,
-    overlay_rect: Option<Rect>,
-) -> Option<(String, String)> {
-    find_nearest_compatible_port_inner(
-        nodes_by_id,
-        wire,
-        max_radius,
-        Some((camera, viewport, overlay_rect)),
-    )
-}
-
-fn find_nearest_compatible_port_inner(
-    nodes_by_id: &HashMap<&str, &GraphNode>,
-    wire: &WireDragState,
-    max_radius: f32,
-    visibility: Option<(Camera, Rect, Option<Rect>)>,
+    covers: &[Option<Rect>],
 ) -> Option<(String, String)> {
     let target_dir = match wire.from_dir {
         PortDirection::Out => PortDirection::In,
@@ -1583,15 +1754,13 @@ fn find_nearest_compatible_port_inner(
             let (lx, ly) = port_center_at(node.card_width() as f32, target_dir, idx);
             let gx = node.xy[0] as f32 + lx;
             let gy = node.xy[1] as f32 + ly;
-            if let Some((camera, viewport, overlay_rect)) = visibility {
-                let (vx, vy) = camera.graph_to_local(gx, gy);
-                let wx = viewport.x + vx;
-                let wy = viewport.y + vy;
-                if !viewport.contains(wx, wy)
-                    || overlay_rect.is_some_and(|ov| ov.contains(wx, wy))
-                {
-                    continue;
-                }
+            let (vx, vy) = camera.graph_to_local(gx, gy);
+            let wx = viewport.x + vx;
+            let wy = viewport.y + vy;
+            if !viewport.contains(wx, wy)
+                || covers.iter().flatten().any(|cover| cover.contains(wx, wy))
+            {
+                continue;
             }
             let dist = (wire.current_graph.0 - gx).hypot(wire.current_graph.1 - gy);
             if dist <= max_radius && best.as_ref().is_none_or(|(bd, ..)| dist < *bd) {
@@ -1605,7 +1774,7 @@ fn find_nearest_compatible_port_inner(
 /// Accessible label carrying number, name, destination, status line, confirm requirement, and selection.
 pub fn node_aria_label(meta: &NodeMeta, selected: bool) -> String {
     let sel = if selected { ng::STATUS_SELECTED } else { ng::STATUS_NOT_SELECTED };
-    let state_desc = if meta.needs_confirm {
+    let state_desc = if meta.needs_confirm && !meta.confirmed {
         format!("{} ({})", meta.status_line, ng::stage2::STATUS_CONFIRM_ARIA)
     } else {
         meta.status_line.clone()
@@ -1621,19 +1790,18 @@ pub fn node_aria_label(meta: &NodeMeta, selected: bool) -> String {
     .to_string()
 }
 
-/// Port color from screen rules (Audio = teal, Text = purple).
-pub fn port_color(kind: PortKind, theme: &SegalTheme) -> Color {
-    port_kind_color(kind, theme)
-}
-
 /// Draws a single variable-height 3-tier node as its own focusable CPUI widget inside the
-/// transformed graph container.
+/// transformed graph container, and its settings while it is open. Answers the response of the
+/// card, how its settings were used, and whether the bar that opens and closes them was pressed.
 #[allow(clippy::too_many_arguments)]
 fn render_node_widget(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
+    project: &Project,
     node: &GraphNode,
     meta: &NodeMeta,
+    settings: &mut CardSettings<'_>,
+    actions: &mut Vec<InspectorAction>,
     selected: bool,
     multi_selected: bool,
     roving_tab_stop: bool,
@@ -1642,7 +1810,7 @@ fn render_node_widget(
     connected_out: &BTreeSet<(&str, &str)>,
     active_wire: Option<&WireDragState>,
     kb_wire: Option<&KeyboardWireState>,
-) -> Response {
+) -> (Response, RowsUse, bool) {
     let width = node.card_width() as f32;
     let aria = node_aria_label(meta, selected);
     let (in_specs, out_specs) = ports_for_kind(&node.kind);
@@ -1711,12 +1879,24 @@ fn render_node_widget(
         None
     };
     let level = meta.level;
-    let (tone, status_line) = meta.face();
-    let card_state = meta.card_state;
-    let toggle_on = meta.enabled;
-    let feedback = CardFeedback::sample(ui, selected, toggle_on);
-    let needs_confirm = meta.needs_confirm;
+    let count = settings.state.ids(meta).len();
+    let has_settings = count > 0;
+    let open = has_settings && settings.state.is_open(&meta.id);
+    // The settings take a moment to open and to close. Where the cards stand, and what a fit shows,
+    // goes by their full height at once.
+    let grown = ui.animate_with("card-drawer", f32::from(open), cpui::Motion::new(DRAWER_SECONDS));
+    let rows = if grown > 0.0 { settings.state.of(meta, project, settings.can_edit, settings.unlocked) } else { Vec::new() };
+    let layout = CardSettingsLayout::new(theme);
+    let problem = if open { settings.state.first_problem(&rows) } else { None };
     let show_detail = zoom >= LOD_DETAIL_THRESHOLD;
+    let (mark, status_line) = match &problem {
+        Some(problem) => (ItemMark::Attention, problem.as_str()),
+        None => meta.face(show_detail),
+    };
+    let toggle_on = meta.enabled;
+    let turn = segal_cpui::mark_turn(ui, theme, mark);
+    let feedback = CardFeedback::sample(ui, selected, toggle_on);
+    let confirmed = meta.needs_confirm.then_some(meta.confirmed);
     let mut theme_copy = *theme;
     // Keep the status line readable as port labels appear at 55%.
     let size = theme.typography.description.max((10. / zoom).min(20.));
@@ -1727,14 +1907,21 @@ fn render_node_widget(
         theme_copy.typography.subheading = theme.typography.subheading.max((10. / zoom).min(34.));
     }
 
+    let settings_full = layout.height(&settings.state.fields(meta));
+    let settings_h = settings_full * grown;
+    let full_h = if has_settings { card_h + DRAWER_BAR_HEIGHT + settings_h } else { card_h };
     let mut result = None;
-    ui.column()
+    let mut used = RowsUse::default();
+    let mut toggled = false;
+    ui.stack()
         .absolute()
         .left(node.xy[0] as f32 - PORT_OVERHANG)
         .top(node.xy[1] as f32)
         .children(|ui| {
+            let shadow = cpui::BoxShadow::new(14, theme.palette.shadow).offset(0, 4);
+            ui.column().absolute().left(PORT_OVERHANG).top(0).w(width).h(full_h).rounded(CARD_RADIUS).box_shadow(shadow).children(|_| {});
             let mut canvas = ui
-                .canvas(width + 2. * PORT_OVERHANG, card_h)
+                .canvas(width + 2. * PORT_OVERHANG, full_h)
                 .aria_role(Role::Button)
                 .aria_label(&aria)
                 .rounded(theme.radii.control);
@@ -1777,41 +1964,79 @@ fn render_node_widget(
                     width,
                     title: label,
                     icon_color,
-                    needs_confirm_badge: needs_confirm,
+                    confirmed,
                     toggle_on,
-                    inactive_dimmed: card_state.is_dimmed(),
+                    // What has to be put right stays as clear as what runs.
+                    inactive_dimmed: mark == ItemMark::Off,
                     selected,
                     multi_selected,
                     hovered,
                     focused,
                     show_detail,
-                    status_tone: tone,
+                    mark,
+                    turn,
                     status_text: status_line,
                     level_meter: level,
                     in_ports: &in_ports,
                     out_ports: &out_ports,
+                    settings: has_settings.then_some(settings_h),
                 };
-                paint_card_frame(p, &theme_copy, &spec, feedback, |p, center, color| super::card_frame::draw_kind_icon(p, icon_glyph, center, color));
+                // Drawn small, the glyph fills its tile, so that the kind can still be told.
+                let glyph = if show_detail { 1.15 } else { 1.7 };
+                paint_card_frame(p, &theme_copy, &spec, feedback, |p, center, color| {
+                    super::card_frame::draw_kind_icon_zoomed(p, icon_glyph, center, glyph, color);
+                });
                 // The 24 px middle tier can carry one line even when port labels
                 // no longer fit. Fit the text before applying the camera transform.
                 if !show_detail && !status_line.is_empty() {
                     let font = cpui::Font::ui(size.min(20.));
-                    let text = super::card_frame::fit_text_width(p, font, status_line, width - 38.);
-                    let color = match spec.status_tone {
-                        super::card_frame::CardStatusTone::Warning => theme_copy.palette.state_warning,
+                    let text = super::card_frame::fit_text_width(p, font, status_line, width - STATUS_TEXT_X - 12.);
+                    let color = match mark {
+                        ItemMark::Attention | ItemMark::Failed => mark.color(&theme_copy),
                         _ => theme_copy.palette.secondary_text,
                     };
-                    p.text(font, (PORT_OVERHANG + 26., 56.), &text, color);
+                    p.text(font, (PORT_OVERHANG + STATUS_TEXT_X, 56.), &text, color);
                 }
             });
             if active_wire.is_none() && !resp.pressed() && (resp.focused() || resp.hovered()) {
                 ui.tooltip(&resp, format!("{aria}\n{}", ng::RESIZE_HINT));
             }
             result = Some(resp);
+            if has_settings {
+                let name = if open { ng::settings::HIDE } else { ng::settings::SHOW };
+                let name = name.message().arg("name", meta.title.as_str()).to_string();
+                let (title, count) = (ng::settings::BAR.to_string(), tr!(ng::settings::COUNT, count = count).to_string());
+                let words = DrawerWords { name: &name, title: &title, count: &count };
+                ui.column().absolute().left(PORT_OVERHANG).top(card_h).children(|ui| {
+                    let (bar, pressed) = card_drawer_bar(ui, &theme_copy, width, grown, words, show_detail, roving_tab_stop);
+                    toggled = pressed;
+                    used.keyed = pressed && !bar.clicked();
+                    used.hovered = bar.hovered();
+                    used.focused = bar.focused();
+                    if active_wire.is_none() && !bar.pressed() && (bar.hovered() || bar.focused()) {
+                        ui.tooltip(&bar, &name);
+                    }
+                });
+            }
+            if grown > 0.0 {
+                let area = ui.stack().absolute().left(PORT_OVERHANG).top(card_h + DRAWER_BAR_HEIGHT).w(width).h(settings_h);
+                // Settings on their way out take nothing more.
+                area.overflow_hidden().disabled(!open).children(|ui| {
+                    ui.column().w(width).h(settings_full).pl(CardSettingsLayout::INSET).children(|ui| {
+                        ui.with_theme(layout.field_theme(ui.theme()), |ui| {
+                            let seen = settings.state.show_on_card(ui, theme, meta, layout, width, &rows, roving_tab_stop && open, actions);
+                            used.hovered |= seen.hovered;
+                            used.focused |= seen.focused;
+                            used.leave = seen.leave;
+                            used.all = seen.all;
+                        });
+                    });
+                });
+            }
         });
     let response = result.expect("node widget rendered");
-    CardFeedback::observe_hover(ui, response.hovered());
-    response
+    CardFeedback::observe_hover(ui, response.hovered() || used.hovered);
+    (response, used, toggled)
 }
 
 /// Precomputed edge geometry in graph space using exact per-port positions.
@@ -1831,7 +2056,7 @@ fn build_painted_edge(
     metas: &HashMap<&str, &NodeMeta>,
     selected_node: Option<&str>,
     selected_edge: Option<&EdgeKey>,
-    emergency_stopped: bool,
+    wires_still: bool,
     theme: &SegalTheme,
 ) -> Option<PaintedEdge> {
     let from_node = nodes.get(edge.from[0].as_str())?;
@@ -1851,7 +2076,7 @@ fn build_painted_edge(
     let to_running = metas
         .get(to_node.id.as_str())
         .is_some_and(|m| m.card_state == NodeCardState::Running);
-    let flowing = !emergency_stopped && edge.is_enabled() && from_running && to_running;
+    let flowing = !wires_still && edge.is_enabled() && from_running && to_running;
 
     let key = EdgeKey::from_edge(edge);
     let is_selected_edge = selected_edge.is_some_and(|se| *se == key);
@@ -1946,22 +2171,35 @@ fn hit_test_edges(edges: &[PaintedEdge], camera: Camera, lx: f32, ly: f32) -> Op
     best.map(|(_, k)| k)
 }
 
-fn paint_dot_grid(p: &mut cpui::Painter<'_>, vw: f32, vh: f32, camera: Camera, color: Color) {
-    let spacing = 32.0 * camera.zoom;
-    if spacing < 10.0 || vw <= 0.0 || vh <= 0.0 {
-        return;
+/// The dots stand on every second step of the placement grid, so that a card can line up with them.
+const GRID_SPACING: f32 = 20.;
+/// Closer than this on the screen every second dot is left out. This also bounds how many there are.
+const GRID_CLOSEST: f32 = 15.;
+
+/// Where the marks of the grid stand on a canvas this large, and whether each is a cross.
+fn grid_points(vw: f32, vh: f32, camera: Camera) -> impl Iterator<Item = (f32, f32, bool)> {
+    let mut step = GRID_SPACING * camera.zoom.max(ZOOM_MIN);
+    while step < GRID_CLOSEST {
+        step *= 2.;
     }
-    let start_x = camera.pan_x.rem_euclid(spacing);
-    let start_y = camera.pan_y.rem_euclid(spacing);
-    let dot = (1.5 * camera.zoom).clamp(1.0, 2.5);
-    let mut y = start_y;
-    while y < vh {
-        let mut x = start_x;
-        while x < vw {
-            p.rect(Rect::new(x, y, dot, dot), color);
-            x += spacing;
+    let along = move |pan: f32, length: f32| (-pan / step).floor() as i64..=((length - pan) / step).floor() as i64;
+    along(camera.pan_y, vh).flat_map(move |row| {
+        along(camera.pan_x, vw).map(move |col| {
+            (camera.pan_x + col as f32 * step, camera.pan_y + row as f32 * step, row % 5 == 0 && col % 5 == 0)
+        })
+    })
+}
+
+/// Dots over the whole canvas at every zoom, with a small cross in place of every fifth.
+fn paint_dot_grid(p: &mut cpui::Painter<'_>, vw: f32, vh: f32, camera: Camera, color: Color) {
+    let dot = color.alpha(0.55);
+    for (x, y, cross) in grid_points(vw, vh, camera) {
+        if cross {
+            p.rect(Rect::new(x - 3., y - 0.5, 6., 1.), color);
+            p.rect(Rect::new(x - 0.5, y - 3., 1., 6.), color);
+        } else {
+            p.rect(Rect::new(x - 0.75, y - 0.75, 1.5, 1.5), dot);
         }
-        y += spacing;
     }
 }
 
@@ -2059,11 +2297,42 @@ fn paint_temp_wire(
 
 #[cfg(test)]
 mod tests {
+    use super::super::node_settings::NodeSettings;
     use super::*;
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
     use astarot_core::controller::messages::plan::view_state::SavedViewport;
     use cpui::{App, Context, Offscreen};
+
+    #[test]
+    fn the_grid_covers_the_canvas_at_every_zoom_and_cards_can_line_up_with_it() {
+        let (w, h) = (1920., 1080.);
+        for zoom in [ZOOM_MIN, 0.3, 0.53, 0.74, 0.75, 1., 1.5, ZOOM_MAX] {
+            let camera = Camera { zoom, pan_x: -137.5, pan_y: 64.25 };
+            let points: Vec<_> = grid_points(w, h, camera).collect();
+            // Close to every edge there is one, and there are never more than the closest spacing gives.
+            let far = (2. * GRID_CLOSEST).max(GRID_SPACING * zoom);
+            for (from, to, at) in [
+                (0., w, points.iter().map(|p| p.0).collect::<Vec<_>>()),
+                (0., h, points.iter().map(|p| p.1).collect()),
+            ] {
+                assert!(at.iter().any(|&v| v <= from + far) && at.iter().any(|&v| v >= to - far && v <= to), "{zoom}");
+            }
+            assert!(points.len() as f32 <= (w / GRID_CLOSEST + 2.) * (h / GRID_CLOSEST + 2.), "{zoom}: {}", points.len());
+            for &(x, y, cross) in &points {
+                let (gx, gy) = ((x - camera.pan_x) / zoom, (y - camera.pan_y) / zoom);
+                // On the steps cards are placed at, and a cross at each hundred when all are drawn.
+                for v in [gx, gy] {
+                    assert!((v / GRID_SPACING - (v / GRID_SPACING).round()).abs() < 0.02, "{zoom}: {v}");
+                }
+                if GRID_SPACING * zoom >= GRID_CLOSEST {
+                    let hundred = |v: f32| (v / 100. - (v / 100.).round()).abs() < 0.004;
+                    assert_eq!(cross, hundred(gx) && hundred(gy), "{zoom}: {gx}, {gy}");
+                }
+            }
+            assert!(points.iter().any(|p| p.2), "{zoom}");
+        }
+    }
 
     fn sample_project() -> Project {
         let dir = tempfile::tempdir().unwrap();
@@ -2093,7 +2362,8 @@ mod tests {
         };
         let bounds = Rect::new(0.0, 0.0, 800.0, 600.0);
         assert!(cam.reveal_node_in_bounds(&node, bounds));
-        let (nw, nh) = size_of_node(&node);
+        let card = card_rect(&node, 0.0);
+        let (nw, nh) = (card.w, card.h);
         let (x0, y0) = cam.graph_to_local(50_000.0, 50_000.0);
         assert!(x0 >= 0.0 && x0 + nw * cam.zoom <= 800.0 + 1.0, "far node x0={x0} outside viewport");
         assert!(y0 >= 0.0 && y0 + nh * cam.zoom <= 600.0 + 1.0, "far node y0={y0} outside viewport");
@@ -2101,6 +2371,130 @@ mod tests {
         let saved = SavedViewport { zoom: cam.zoom, pan: [cam.pan_x, cam.pan_y] }.sanitized().unwrap();
         assert!((saved.pan[0] - cam.pan_x).abs() < 0.5);
         assert!((saved.pan[1] - cam.pan_y).abs() < 0.5);
+    }
+
+    fn node(id: &str, xy: [i32; 2]) -> GraphNode {
+        GraphNode { id: id.into(), kind: "core.mic".into(), version: 1, xy, settings: std::collections::BTreeMap::new() }
+    }
+
+    /// The screen area of `nodes` in viewport-local coordinates: left, top, right and bottom.
+    fn shown_area(camera: Camera, nodes: &[GraphNode]) -> [f32; 4] {
+        nodes.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |[l, t, r, b], n| {
+            let card = card_rect(n, 0.0);
+            let (x, y) = camera.graph_to_local(card.x, card.y);
+            [l.min(x), t.min(y), r.max(x + card.w * camera.zoom), b.max(y + card.h * camera.zoom)]
+        })
+    }
+
+    #[test]
+    fn fit_shows_every_node_in_the_middle_three_quarters_of_the_free_canvas() {
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.1, "{a} is not {b}");
+        // The nodes fill three quarters of the free width, then of the free height.
+        for (nodes, axis) in [
+            (vec![node("a", [-300, 40]), node("b", [1500, 240])], 0),
+            (vec![node("a", [100, -500]), node("b", [160, 900])], 1),
+        ] {
+            for view in [Rect::new(0., 0., 1000., 600.), Rect::new(0., 0., 588., 600.), Rect::new(0., 0., 700., 260.)] {
+                let camera = Camera::fitting(&nodes, view);
+                let [l, t, r, b] = shown_area(camera, &nodes);
+                near((l + r) / 2., view.w / 2.);
+                near((t + b) / 2., view.h / 2.);
+                if camera.zoom > ZOOM_MIN {
+                    let share = [(r - l) / view.w, (b - t) / view.h];
+                    near(share[axis], 0.75);
+                    assert!(share[1 - axis] <= 0.75, "{share:?}");
+                }
+            }
+        }
+        // One node grows no further than the space around it allows, and never past the largest zoom.
+        let one = [node("a", [900, 700])];
+        near(Camera::fitting(&one, Rect::new(0., 0., 480., 400.)).zoom, 1.);
+        near(Camera::fitting(&one, Rect::new(0., 0., 2000., 1600.)).zoom, ZOOM_MAX);
+        // A graph too large for the smallest zoom still stands in the middle.
+        let far = [node("a", [-20_000, 0]), node("b", [20_000, 0])];
+        let camera = Camera::fitting(&far, Rect::new(0., 0., 800., 600.));
+        near(camera.zoom, ZOOM_MIN);
+        near(camera.local_to_graph(400., 300.).0, card_rect(&far[0], 0.0).w / 2.);
+        assert_eq!(Camera::fitting(&[], Rect::new(0., 0., 800., 600.)), Camera::default());
+        assert_eq!(Camera::fitting(&one, Rect::new(0., 0., 1., 600.)), Camera::default());
+    }
+
+    #[test]
+    fn a_glide_ends_at_its_view_unless_something_else_moves_the_camera() {
+        let (from, to) = (Camera { zoom: 0.4, pan_x: 20., pan_y: -60. }, Camera { zoom: 1.6, pan_x: -900., pan_y: 300. });
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let canvas = || {
+            let mut canvas = GraphCanvas { camera: from, viewport: Rect::new(40., 30., 800., 600.), ..GraphCanvas::new() };
+            canvas.glide_to(to);
+            canvas
+        };
+        let mut moving = canvas();
+        // The view to remember is the end of the move from the first frame on.
+        assert_eq!((moving.camera, moving.resting_camera()), (from, to));
+        assert!(moving.advance_glide(at(0), false));
+        assert_eq!(moving.camera.zoom, from.zoom);
+        // Halfway the zoom has grown by half of the ratio, and the middle is halfway between the two.
+        assert!(moving.advance_glide(at(175), false));
+        assert!((moving.camera.zoom - 0.8).abs() < 1e-3, "{:?}", moving.camera);
+        let middle = |camera: Camera| camera.local_to_graph(400., 300.);
+        let (a, b, half) = (middle(from), middle(to), middle(moving.camera));
+        assert!((half.0 - (a.0 + b.0) / 2.).abs() < 0.1 && (half.1 - (a.1 + b.1) / 2.).abs() < 0.1, "{a:?} {half:?} {b:?}");
+        assert!(moving.advance_glide(at(349), false));
+        assert_eq!(moving.resting_camera(), to);
+        // It starts and ends slowly.
+        let mut steps = canvas();
+        let zooms = [0, 50, 150, 200, 300, 349].map(|ms| {
+            assert!(steps.advance_glide(at(ms), false));
+            steps.camera.zoom.ln()
+        });
+        let pace = |from: usize| (zooms[from + 1] - zooms[from]) / [50., 100., 50., 100., 49.][from];
+        assert!(pace(0) * 3. < pace(2) && pace(4) * 3. < pace(2), "{zooms:?}");
+        assert!(!moving.advance_glide(at(350), false));
+        assert_eq!((moving.camera, moving.is_gliding()), (to, false));
+
+        // The wheel, a step or a press on the canvas takes over where the camera is.
+        for press in [false, true] {
+            let mut taken = canvas();
+            for ms in [0, 100] {
+                assert!(taken.advance_glide(at(ms), false));
+            }
+            if press {
+                taken.drag = Some(DragGesture::Pan { start_pointer: (0., 0.), start_pan: (0., 0.), moved: false, middle: false });
+            } else {
+                taken.camera.pan_x += 5.;
+                assert_eq!(taken.resting_camera(), taken.camera);
+            }
+            let here = taken.camera;
+            assert!(!taken.advance_glide(at(120), false));
+            assert_eq!((taken.camera, taken.resting_camera(), taken.is_gliding()), (here, here, false));
+        }
+        // Reduced motion shows the view at once.
+        let mut still = canvas();
+        assert!(!still.advance_glide(at(0), true));
+        assert_eq!(still.camera, to);
+    }
+
+    #[test]
+    fn fitting_centering_and_revealing_count_the_settings_of_an_opened_card() {
+        let project = sample_project();
+        let mut canvas = GraphCanvas { viewport: Rect::new(0.0, 0.0, 1000.0, 600.0), ..Default::default() };
+        let node = project.graph.nodes.iter().find(|node| node.kind == "core.output").unwrap();
+        let ends = |canvas: &GraphCanvas| {
+            let card = canvas.card(node);
+            (canvas.camera.graph_to_local(card.x, card.y).1, canvas.camera.graph_to_local(card.x, card.y + card.h).1)
+        };
+        canvas.taller.insert(node.id.clone(), 2_000.0);
+        canvas.fit(&project.graph.nodes);
+        assert!(ends(&canvas).0 >= 0.0 && ends(&canvas).1 <= 600.0, "{:?}", ends(&canvas));
+        canvas.taller.insert(node.id.clone(), 72.0);
+        canvas.camera = Camera::default();
+        canvas.center(node, 1000.0, 600.0);
+        assert!(((ends(&canvas).0 + ends(&canvas).1) * 0.5 - 300.0).abs() < 0.5, "{:?}", ends(&canvas));
+        canvas.camera.pan_y += 600.0 - ends(&canvas).0 - 118.0;
+        assert!(ends(&canvas).1 > 600.0, "only the settings are out of view");
+        assert!(canvas.reveal(node, Rect::new(0.0, 0.0, 1000.0, 600.0)));
+        assert!(ends(&canvas).1 <= 600.0, "{:?}", ends(&canvas));
     }
 
     #[test]
@@ -2115,14 +2509,15 @@ mod tests {
             project: Project,
             catalog: Vec<NodeMeta>,
             theme: SegalTheme,
+            settings: NodeSettings,
             events: Vec<CanvasEvent>,
         }
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {
-                self.events.extend(self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, true, false));
+                self.events.extend(self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, true, false, CardSettings { state: &mut self.settings, can_edit: true, unlocked: true }));
             }
         }
-        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme, events: Vec::new() };
+        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme, settings: NodeSettings::default(), events: Vec::new() };
         // Simulate an active node drag carried over from wide mode before resizing to vertical mode.
         host.canvas.drag = Some(DragGesture::Node {
             id: "in.mic".into(),
@@ -2169,16 +2564,18 @@ mod tests {
             project: Project,
             catalog: Vec<NodeMeta>,
             theme: SegalTheme,
+            settings: NodeSettings,
         }
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {
                 // Offset the canvas viewport away from (0, 0) just like the real top bar does.
                 ui.column().fill().pt(120.0).pl(80.0).children(|ui| {
-                    let _ = self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, false, false);
+                    let settings = CardSettings { state: &mut self.settings, can_edit: true, unlocked: true };
+                    let _ = self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, false, false, settings);
                 });
             }
         }
-        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme };
+        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme, settings: NodeSettings::default() };
         let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(900.0, 640.0, 1.0).unwrap();
@@ -2197,6 +2594,63 @@ mod tests {
         let (lx_after, ly_after) = host.canvas.camera.graph_to_local(gx_before, gy_before);
         assert!((lx_after - local_cx).abs() < 0.5, "pinch x drifted: {lx_after} vs {local_cx}");
         assert!((ly_after - local_cy).abs() < 0.5, "pinch y drifted: {ly_after} vs {local_cy}");
+    }
+
+    #[test]
+    fn a_click_changes_a_cards_switch_once_however_long_the_button_is_held() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let project = sample_project();
+        struct Host {
+            canvas: GraphCanvas,
+            project: Project,
+            catalog: Vec<NodeMeta>,
+            settings: NodeSettings,
+            events: Vec<CanvasEvent>,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let settings = CardSettings { state: &mut self.settings, can_edit: true, unlocked: true };
+                self.events.extend(self.canvas.show(ui, &SegalTheme::dark_studio(), &self.project, &self.catalog, None, true, true, false, false, settings));
+            }
+        }
+        let catalog = super::super::search::build_node_catalog(&project);
+        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, settings: NodeSettings::default(), events: Vec::new() };
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        let mic = host.project.graph.nodes.iter().find(|n| n.id == "in.mic").unwrap();
+        let (x, y) = host.canvas.camera.graph_to_local(
+            mic.xy[0] as f32 + super::super::card_frame::TOGGLE_X + 21.0,
+            mic.xy[1] as f32 + super::super::card_frame::TOGGLE_Y + 12.0,
+        );
+        let switch = (host.canvas.viewport.x + x, host.canvas.viewport.y + y);
+        // Presses on the switch, takes the pointer along `path`, one frame each, and lets go at its end.
+        let mut press = |path: &[(f32, f32)], cancel: bool| {
+            host.events.clear();
+            ctx.input.pointer = Some(switch);
+            let _ = ctx.frame(&mut target, &mut host);
+            (ctx.input.pressed, ctx.input.down) = (true, true);
+            let _ = ctx.frame(&mut target, &mut host);
+            for (dx, dy) in path {
+                ctx.input.pointer = Some((switch.0 + dx, switch.1 + dy));
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            (ctx.input.released, ctx.input.down, ctx.input.cancel) = (true, false, cancel);
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            std::mem::take(&mut host.events)
+        };
+        let once = [CanvasEvent::ToggleNode { id: "in.mic".into() }];
+        assert_eq!(press(&[], false), once);
+        assert_eq!(press(&[(0., 0.), (0., 0.)], false), once);
+        assert_eq!(press(&[(1., 0.), (2., 1.), (1., 0.)], false), once, "the pointer moves a little during a click");
+        // Letting go beside the switch, or a press the system takes away, leaves it and the card as they were.
+        assert_eq!(press(&[(0., 20.), (0., 45.)], false), []);
+        assert_eq!(press(&[(0., 0.)], true), []);
     }
 
     #[test]
@@ -2282,14 +2736,16 @@ mod tests {
         let viewport = Rect::new(0.0, 0.0, 1280.0, 720.0);
         // Without overlay, asr.mic:audio snaps.
         assert_eq!(
-            find_nearest_compatible_port_visible(&nodes_by_id, &wire, WIRE_SNAP_RADIUS, cam, viewport, None),
+            find_nearest_compatible_port_visible(&nodes_by_id, &wire, WIRE_SNAP_RADIUS, cam, viewport, &[None, None]),
             Some(("asr.mic".into(), "audio".into()))
         );
         // With an overlay covering asr.mic's input port, it is excluded from snap candidates.
         let overlay = Rect::new(gx - 20.0, 0.0, 400.0, 720.0);
-        assert_eq!(
-            find_nearest_compatible_port_visible(&nodes_by_id, &wire, WIRE_SNAP_RADIUS, cam, viewport, Some(overlay)),
-            None
-        );
+        for covers in [[Some(overlay), None], [None, Some(overlay)]] {
+            assert_eq!(
+                find_nearest_compatible_port_visible(&nodes_by_id, &wire, WIRE_SNAP_RADIUS, cam, viewport, &covers),
+                None
+            );
+        }
     }
 }

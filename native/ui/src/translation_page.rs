@@ -282,11 +282,6 @@ impl TranslationPage {
         self.connected.get(&server).copied()
     }
 
-    /// The model whose license is asked for.
-    pub fn license_asked(&self) -> Option<&str> {
-        self.license_for.as_deref()
-    }
-
     /// Takes what the core would have said, for a screen drawn without a core.
     #[doc(hidden)]
     pub fn set_for_test(&mut self, catalog: Option<Value>, connected: &[(Server, bool)]) {

@@ -19,11 +19,13 @@
 #   failed on more than one branch, say), or a later deadline. `deadline` and `reason` are needed.
 # - Set owner to "rust" or "python" only to override the default for the file.
 
+# This test was not repaired: it failed again on 2026-12-12, after #2075. It tested the driver of
+# the 0.8.x Tauri app's tests, and #2568 removed it together with them.
 [[tests]]
 test = "tests/platform/test_native_driver_teardown.py::test_teardown_stops_owned_child_even_when_driver_exits_first"
 state = "fixed"
-fixed = 2026-12-10
-pull_request = 2075
+fixed = 2026-12-22
+pull_request = 2568
 
 [[tests]]
 test = "native/ops/src/lib.rs::downloads::manager::tests::a_damaged_cache_holding_anything_else_is_kept_and_fails"
@@ -66,6 +68,22 @@ test = "native/adapters/tests/obs.rs::the_page_follows_a_new_token_at_once"
 state = "fixed"
 fixed = 2026-11-28
 pull_request = 1416
+
+# Both tests listened for UDP packets with a short receive timeout (50 and 200 ms) and received
+# again after each one. On Windows, a packet that arrives as a receive times out is lost, and each
+# test waited for a packet that is sent once: 7 failures of the first since 2026-12-05 and 5 of the
+# second since 2026-12-07, all on Windows. #2589 receives without blocking instead.
+[[tests]]
+test = "native/adapters/tests/osc.rs::on_windows_services_are_announced_again_for_a_vrchat_started_later"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2589
+
+[[tests]]
+test = "native/core/tests/voice.rs::the_avatar_hears_speech_while_it_is_heard"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2589
 
 [[tests]]
 test = "native/core/tests/translation_llama.rs::a_translation_llm_runs_on_the_server_it_starts_and_hands_other_models_back"
@@ -192,6 +210,15 @@ state = "fixed"
 fixed = 2026-12-17
 pull_request = 2332
 
+# The one failure waited 20 s for the two answers the page reads from the core. Between them they
+# asked the real screen, ONNX Runtime and OpenVR. #2559 gives these tests a stand-in instead. That
+# one of those calls stood still is inferred; which one, and why, is not in the log.
+[[tests]]
+test = "native/app/tests/settings_pages.rs::the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2559
+
 [[tests]]
 test = "native/core/tests/translation.rs::safe_mode_counts_the_local_model_from_its_load"
 state = "fixed"
@@ -246,6 +273,71 @@ state = "fixed"
 fixed = 2026-12-22
 pull_request = 2526
 
+# Both failed on Windows only. In one of the first test's seven failures and two of the second's
+# three, the conversion had ended by itself: on this route it ends when a block of audio is older
+# than 160 ms or a second one waits. The logs do not say what stopped. On Linux, with the test or
+# its worker stopped for 0.2 to 0.8 s, 140 of 180 runs failed the same way. In the first test's
+# other six, the managed route was left before it had confirmed the mute, as in #2526. With #2578
+# the audio stands still while the conversion does, and the route is left once muted: 0 of 180 runs
+# failed. The second's failure of 2026-12-17 was another one, fixed in #2418. A worker stopped for
+# more than 1 s still ends the conversion. Nothing was run repeatedly on Windows.
+[[tests]]
+test = "native/core/tests/voice.rs::a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_conversion"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2578
+
+[[tests]]
+test = "native/core/tests/voice.rs::a_resume_waits_for_the_gate_and_keeps_tts_and_the_conversion_on"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2578
+
+# Two tests waited up to 5 s for a setting to reach `config.json`, though the core saves most
+# settings 2 s after the last change. Each failed at that wait twice on Windows, from 2026-12-09 to
+# 2026-12-13. The logs do not show what held the save up; in three of the four jobs, tests that
+# wait for no save took seconds longer too. On Linux, with every fsync 3.5 s slower or the test
+# process stopped for 4.5 s, both fail the same way. With #2558 the tests save at once and read
+# the file, and no run failed at the save. A stop of 5.5 s still fails the second test, at other
+# waits of 5 s. Nothing was run on Windows.
+[[tests]]
+test = "native/core/tests/voice.rs::tts_starts_off_and_its_switch_names_each_blocking_condition"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2558
+
+[[tests]]
+test = "native/core/tests/voice.rs::a_conversion_runs_through_the_worker_and_never_passes_the_microphone_through"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2558
+
+# The test's server gave the client 5 seconds to end the connection and counted them from its
+# write of the response's head, before the test started its child process. In the one failure the
+# test heard of the server's timeout within a millisecond of dropping the response: the 5 seconds
+# had gone by before the stop. The log does not show what held the test up. On Linux, with the
+# child's start delayed by 6 s, the test fails the same way. #2545 counts the 5 seconds from
+# the stop. Nothing was run on Windows.
+[[tests]]
+test = "native/net-transport/tests/transport.rs::a_child_process_started_during_a_download_does_not_keep_its_connection"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2545
+
+# The test asks for the stop 300 ms after the start. In its one failure (2026-12-08, Windows) the
+# check ended as done, with a report that said the TTS model could not be read. The core gave
+# that report when the stop came while `speech info` read the model, or just before that run
+# started: the stop ended the run, and the core read it as a model that cannot be read. On Linux,
+# on one CPU kept busy, the test failed with the same report in 105 of 371 runs. #2550 ends a
+# stopped check as cancelled whichever run the stop comes in, and 0 of 362 runs failed. The log
+# shows only the report, so a `speech info` that failed without a stop is not ruled out. Nothing
+# was run on Windows.
+[[tests]]
+test = "native/core/tests/gpu_check.rs::a_check_stops_when_asked_and_only_one_runs_at_a_time"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2550
+
 # The test took its closed port by binding port 0 and letting the port go, and failed on Windows
 # with an answer where it expected a refusal. The logs do not show which socket answered. On
 # Linux, with the OS's range of ports narrowed, the port is taken again by another test's listener
@@ -256,3 +348,66 @@ test = "native/translation/src/lib.rs::http::tests::a_cancel_gives_up_a_connecti
 state = "fixed"
 fixed = 2026-12-22
 pull_request = 2540
+
+# The test gave the manager one second to close while a download's body stalled, and failed when
+# `close` returned false. In each log, no test of the binary finished for a second or more just
+# before the failure; the logs do not show where the job was. On Linux, with the whole test
+# process frozen for 1.1 s while the close waits, the test fails the same way. #2544 lets only the
+# close's abort end the read and no longer times the close. Nothing was run on Windows.
+[[tests]]
+test = "native/ops/src/lib.rs::downloads::manager::tests::real_stopped_http_body_is_aborted_on_close"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2544
+
+# The tests' server read the app's handshake with the 50 ms receive timeout of its loop. In the
+# two failures whose logs name the handshake (2026-12-02 on Windows, 2026-12-06 on Linux), the
+# server's thread ended in that read and the test waited 5 s for a conversation that never got
+# ready. On Linux, with the app's handshake delayed by 120 ms, the test fails the same way.
+# #2548 reads the handshake before it sets that timeout. A third failure (2026-12-09 on Windows)
+# came after the handshake and is not explained: the avatar did not go back to listening after
+# the muted answer. Nothing was run on Windows.
+[[tests]]
+test = "native/core/tests/talk_ai.rs::the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2548
+
+# The fake service gave its socket a receive timeout of 10 ms and read again after each timeout.
+# On Windows such a read can fail with OS error 997; the service's thread ended there, and the
+# test waited 10 s for an event that nothing read any more. On windows-latest, 17 of 7,721 runs of
+# the test binary failed that way, 3 of them with the words of the failure in CI, whose log does
+# not name the error. #2547 waits with poll: 0 of 8,179 runs failed that way.
+[[tests]]
+test = "native/talk-ai/tests/fake_service.rs::the_app_ends_the_turn_when_the_service_does_not"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2547
+
+# Three failures passed on a rerun, from 2026-12-02 to 2026-12-10, all "stale element reference" on
+# the RVC page at 150%. #2551 reproduces it outside CI with the 0.8.0 image: the press meant for a
+# fold on the page landed on the settings menu widening over it, and opened another page. That the
+# three failed this way is inferred from the same words at the same line; their logs do not say
+# where the press landed. The failure of 2026-12-01 ("element not interactable" for five seconds,
+# not rerun) has other words, and its cause is not known. CI has not run this test since #2155 made
+# it check the CPUI app's image, so no CI run shows the fix.
+[[tests]]
+test = "tests/platform/test_appimage.py::test_appimage_settings_open_save_and_fit_a_small_window"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2551
+
+# One failure, on Windows (2026-12-08): a wait of 4 s ran out and a start passed the 3 s the test
+# gives it, while no test of the file finished for 5.68 s. The log does not say what stood still.
+# Tried on Linux: a slow child gives the log's two lines in the other order, a blocked spawn only
+# the first. A stop of the whole process group gives both in the log's order in 1 of 20 runs of
+# the test alone; run with the tests beside it, those fail too in 17 of 20 runs, and they passed
+# in CI. The cause is not found. #2552 makes a wait that runs out say how often it looked and how
+# long its longest look and sleep took, so the next failure says whether the test's thread was
+# held up. The deadline is the last day the failure is in the weekly list. If the test has not
+# failed again by then, remove this entry from 2027-01-06 on.
+[[tests]]
+test = "native/speech-server/tests/servers.rs::a_new_start_waits_until_the_last_process_is_found_gone"
+state = "open"
+deadline = 2027-01-05
+reason = "the cause is not in the log; #2552 makes the next failure say whether the test's thread was held up"

@@ -16,7 +16,7 @@
 //! [`LocalTranslation`] given by [`super::TranslationPorts::local`]: the registered runtimes
 //! ([`super::translation_registry`]), ONNX Runtime (`native/translate-onnx`) when the core is built
 //! with the `onnx-translation` feature, else nothing (see "判断が要ること" 1 and 2 in
-//! `docs/internals/core-integration.md`), and llama.cpp's server for the translation LLMs.
+//! `docs/records/core-integration.md`), and llama.cpp's server for the translation LLMs.
 //!
 //! Keys, URLs with their queries and the user's text never reach the log.
 //!
@@ -1576,7 +1576,7 @@ impl Core {
             history.items.clear();
             history.generation = current;
         }
-        let selected = self.delivery_inputs().engine == engine;
+        let selected = self.translators_in_use().iter().any(|used| used == engine);
         if !config.read(keys::ENABLE_TRANSLATION) || !selected || generation != current {
             return Vec::new();
         }
@@ -2957,10 +2957,10 @@ impl Core {
     }
 
     pub(crate) fn translation_loads_local(&self) -> bool {
-        // As `enable_translation` decides: only a connected provider of the tab, with the local
-        // model unavailable, turns translation on without loading the local model.
-        let engine = self.delivery_inputs().engine;
-        !(engine != LOCAL_ENGINE && self.engine_status(&engine) && !self.engine_status(LOCAL_ENGINE))
+        // As `enable_translation` decides: only connected providers in every preset in use, with
+        // the local model unavailable, turn translation on without loading the local model.
+        self.engine_status(LOCAL_ENGINE)
+            || !self.translators_in_use().iter().all(|engine| engine != LOCAL_ENGINE && self.engine_status(engine))
     }
 
     /// The local translation model loaded now, when it runs on the CPU: its weight, for the

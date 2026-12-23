@@ -1,6 +1,6 @@
 ---
 name: release
-description: Steps for releasing an ASTAROT version. Covers the release/X.Y branch, the beta change freeze on that branch, cherry-picking fixes from main, version bump, CHANGELOG, release notes (docs/release-notes), candidate builds, the draft from prepare-release.yml, checks before publishing (tag_name, real PCs, telemetry), publishing, checks after it (latest, the Worker's latest.json, asset count), the support matrix and verification records, retiring old release branches and stopping delivery. Use when asked to prepare, draft, publish, check or halt a release (beta, stable or hotfix), bump a version or write release notes. Not for ordinary pull requests (pull-request skill).
+description: Steps for releasing an ASTAROT version. Covers the release/X.Y branch, merging main into it before each beta and stable release, cherry-picking fixes for patches, version bump, CHANGELOG, release notes (docs/release-notes), candidate builds, the draft from prepare-release.yml, checks before publishing (tag_name, real PCs, telemetry), publishing, checks after it (latest, the Worker's latest.json, asset count), the support matrix and verification records, retiring old release branches and stopping delivery. Use when asked to prepare, draft, publish, check or halt a release (beta, stable or hotfix), bump a version or write release notes. Not for ordinary pull requests (pull-request skill).
 ---
 
 # Releasing a version
@@ -19,13 +19,13 @@ Versions are published on GitHub Releases. A workflow makes the draft, and the m
 
 Follow the steps in this order.
 
-1. The release branch (`release/X.Y`, with the beta change freeze on that branch only)
+1. The release branch (`release/X.Y`, with `main` merged into it before each beta and the stable release)
 2. Building the candidates
 3. The draft
 4. Checks before publishing (tag_name, real PCs and, for a stable release, the beta period's telemetry)
 5. Publishing
 6. Checks after publishing (make_latest, releases/latest, the Worker's latest.json and the asset count)
-7. Updating the support matrix and the verification records (stable releases and patches)
+7. Updating the support matrix, the verification records and the README (stable releases and patches), and the user guide (stable releases)
 8. Post-release cleanup (retiring the previous `release/X.(Y-1)` branch)
 
 ## 1. The release branch
@@ -44,8 +44,10 @@ git worktree add ../<repository-name>-release-<X.Y> -b <work-branch> origin/rele
 
 When creating a new `release/X.Y`, push it to `origin` first; after that, bring changes onto `release/X.Y` through pull requests into `release/X.Y` (passing the required checks, including the candidate checks).
 
+- **Bringing in `main` (before the version bump of every beta and of `X.Y.0`):** Merge all of `origin/main` into a work branch cut from `origin/release/X.Y`, and open a pull request into `release/X.Y` that lists the pull requests it brings in. The steps, the checks before and after the merge and the two exceptions are in "Bring main into the release branch" in `release-candidates.md`. Right after you cut `release/X.Y`, there is nothing to merge unless `main` has moved.
 - **Beta (`X.Y.Z-beta.N`):** On a PR branch targeting `release/X.Y`, set `native/app/Cargo.toml` to `X.Y.Z-beta.N`, run `python tools/update_version.py`, commit `chore(release): version X.Y.Z-beta.N` and merge into `release/X.Y` with a merge commit. Do not write a beta in `CHANGELOG.md` or in `docs/release-notes/`; its changes go in the pre-release notes.
-- **Fixes during the beta period and patches (`X.Y.Z`):** Land the fix on `main` first through an ordinary PR, then cherry-pick its commits onto a PR branch targeting `release/X.Y` with `git cherry-pick -x <commit>` (leaving out merge commits). Confirm with `git diff` that the cherry-picked files match `main`.
+- **Fixes during the beta period:** Land the fix on `main` through an ordinary PR. It reaches `release/X.Y` with the next merge of `main`. A fix that the version in preparation needs may go into `release/X.Y` first, but then take it to `main` before that merge (exception 1).
+- **Patches (`X.Y.Z`):** Land the fix on `main` first through an ordinary PR, then cherry-pick its commits onto a PR branch targeting `release/X.Y` with `git cherry-pick -x <commit>` (leaving out merge commits). Confirm with `git diff` that the cherry-picked files match `main`. Do the same for a beta or `X.Y.0` when `main` holds work that must not ship in it (exception 2).
 - **Stable release (`X.Y.0`) and patches (`X.Y.Z`):**
   1. Set `version` in `native/app/Cargo.toml` to `X.Y.Z`, and apply it to each file with `python tools/update_version.py`.
   2. Write this version's section in `CHANGELOG.md` with `python tools/changelog.py write`. Read the section, and fix lines that are hard to understand in the file. The section is in English only (decision of 2026-11-29); do not add a Japanese section.
@@ -54,11 +56,11 @@ When creating a new `release/X.Y`, push it to `origin` first; after that, bring 
   5. Open a pull request into `release/X.Y` (`gh pr create --base release/X.Y`). In its description, write the changes it includes, what you checked and what needs a decision.
   6. Merge the pull request into `release/X.Y` with a merge commit after the maintainer has reviewed it. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
 
-For a stable release, run the full mutation testing (the list of the main Rust crates) before merging the release pull request into `release/X.Y`, and comment the results on the issue that keeps the record (for now, #550). The commands and the rough times are in "When to run mutation testing" in `docs/development.md`. Do not run it for a beta.
+For a stable release, run the full mutation testing (the list in "When to run mutation testing" in `docs/development.md`, until #550 settles new targets from `native/ui` and `native/core`) before merging the release pull request into `release/X.Y`, and comment the results on the issue that keeps the record (for now, #550). The commands are in the same section. Do not run it for a beta.
 
 If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`. Before rewriting, compare it with the output of `python tools/changelog.py print`.
 
-During the beta period, the change freeze applies only to `release/X.Y`: only fixes for problems found in the betas and release-preparation changes (version bumps, `CHANGELOG.md` updates and release notes) may merge into `release/X.Y`, while `main` stays open for ongoing work ("Change freeze during the beta period" in `release-candidates.md`).
+`main` stays open for ongoing work during the beta period, so the merge before `X.Y.0` can bring in changes that no beta has carried. List those pull requests separately in its description, and check them on a real PC in step 3 of 4.
 
 ## 2. Building the candidates
 
@@ -130,6 +132,11 @@ After publishing a stable release or a hotfix version, update the user-facing su
 
 For a beta, do not change the tables. When you check a beta on a real PC, add it only to the real-PC records in the evidence list.
 
+Update the README (`README.md` and `docs/readmes/README.ja.md`) after a stable release too, in this pull request or in one of its own. It describes the latest stable version only (decision of 2026-12-22), so merge the update after the version is published, and leave the README alone for a beta. The steps, and the changes to make for 0.10.0, are in "Update the README after publishing" in `release-candidates.md`.
+
+
+The rest of the user guide (`site/`) follows a stable release too. Merge its changes after the version is published. The steps, and the site work to do for 0.10.0 (removing the beta marks, moving the steps for 0.8.0 to a page for old versions, and merging the site pull requests that waited), are in "Update the user guide after publishing" in `release-candidates.md`.
+
 ## 8. Post-release cleanup
 
 Releases ship from `release/X.Y`. Bring the stable changelog and release notes back to `main`.
@@ -153,5 +160,5 @@ When a serious bug is found in a published version, do not delete the published 
 1. PATCH `make_latest=true` onto the release of the last safe stable version (`v<previous>`), and point `releases/latest`, the stable Worker's `/latest.json` and the official site's download back at the previous version.
 2. To stop delivery on the beta channel as well, replace `beta/latest.json` on the `updater-channels` branch with the previous version's `latest.json` and push (`update-channels.yml` does not point it back automatically).
 3. At the top of the faulty version's release notes, add what the problem is, that delivery is stopped, and guidance for users who already updated. The 0.9.0 CPUI beta can install verified updates for Windows installer, writable AppImage and Linux tar.gz builds with a matching CPUI manifest entry. For manual updates (Windows ZIP, read-only AppImage or no matching entry, including betas published without `latest.json`), say where the fix is, how to install it by hand and how to check its build provenance first (`gh attestation verify` with the fix's workflow and the commit its files were built from, which its tag points at), there and at the top of the fix's notes.
-4. After the fix is in `main`, if a newer minor beta (`X'.Y'.0-beta.N`) is already published and affected, cherry-pick the fix onto `release/X'.Y'` and publish the fixed beta (`X'.Y'.0-beta.(N+1)`) first so `update-channels.yml` does not point `beta/latest.json` back at an unfixed beta; then cherry-pick onto `release/X.Y` and publish a new patch version (`X.Y.(Z+1)`).
+4. After the fix is in `main`, if a newer minor beta (`X'.Y'.0-beta.N`) is already published and affected, bring the fix onto `release/X'.Y'` (1) and publish the fixed beta (`X'.Y'.0-beta.(N+1)`) first so `update-channels.yml` does not point `beta/latest.json` back at an unfixed beta; then cherry-pick onto `release/X.Y` and publish a new patch version (`X.Y.(Z+1)`).
    A CPUI beta published without `latest.json` goes after the fix that has `latest.json`, never before it: while the faulty version is the newest published release with `latest.json`, publishing a release without it points `beta/latest.json` back at the faulty version ("Publish without latest.json" in `release-candidates.md`).

@@ -5,7 +5,7 @@
 //! answers with status 400 and a body built here:
 //! `{"error_code", "message", "data", "details", "category", "severity"}`. `data` is the value
 //! the UI rolls back to. The codes, their default English messages and their categories are a
-//! contract with the UI (`src-ui/logics/_useBackendErrorHandling.ts`) and with
+//! contract with the UI (`native/ui/src/notices.rs`) and with
 //! `docs/spec/reference/error-codes.md`; their wire strings never change. Why a failure happened
 //! goes to the diagnostic log alone, as a [`DiagnosticCause`] ([`crate::log::Log::diagnostic`]).
 //!
@@ -137,7 +137,7 @@ mod tests {
     #[test]
     fn the_codes_of_the_full_body_are_those_of_the_table_in_its_order() {
         let listed: Vec<UiErrorCode> = codes().collect();
-        assert_eq!(listed.len(), 115, "the codes of docs/spec/reference/error-codes.md");
+        assert_eq!(listed.len(), 114, "the codes of docs/spec/reference/error-codes.md");
         assert_eq!(listed[0], UiErrorCode::OverlayRuntimeFailed);
         assert!(listed.iter().all(|code| code.body().is_some()));
         assert!(listed.windows(2).all(|pair| (pair[0] as usize) < (pair[1] as usize)), "in the table's order");
@@ -179,7 +179,7 @@ mod tests {
         assert_eq!(refusal_status("translation_catalog_in_use"), 409);
         assert_eq!(refusal_status(UiErrorCode::SpeechServerStartFailed.as_str()), 409);
         assert_eq!(refusal_status(UiErrorCode::SpeechServerRequestInvalid.as_str()), 400);
-        assert_eq!(refusal_status(UiErrorCode::VrPanelRequestRefused.as_str()), 403);
+        assert_eq!(refusal_status(UiErrorCode::RequestOriginRefused.as_str()), 403);
         for code in ["download_request_invalid", "TRANSLATION_MODEL_MISSING", "speech_server_exited", ""] {
             assert_eq!(refusal_status(code), 400, "{code}");
         }

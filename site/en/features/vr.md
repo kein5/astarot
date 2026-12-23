@@ -14,7 +14,7 @@ You can read translations and captions inside VR or on top of your desktop. The 
 |---|---|---|
 | Caption overlay | show captions in your VR view | SteamVR |
 | Desktop caption overlay | show captions above VRChat when you play without a headset | Windows or Linux (AppImage) |
-| VR UI (0.8.0) | control ASTAROT inside VR | SteamVR |
+| VR UI (0.9.0 and earlier) | control ASTAROT inside VR | SteamVR |
 
 ## What you need
 
@@ -57,7 +57,9 @@ The background is a drawing for this page. In use, the captions sit above whatev
 - They do not appear above an app in exclusive full screen (a mode in which the app takes over the whole display). VRChat's full screen is a borderless window, so they do appear there.
 - On Linux they work when you start the AppImage, also on a Wayland desktop, where the app runs through XWayland. Start the tar.gz with `GDK_BACKEND=x11`; without it the app runs on native Wayland and the section is not shown.
 
-### Use ASTAROT in VR (VR UI)
+### Use ASTAROT in VR (VR UI, 0.9.0 and earlier)
+
+> **0.9.0 and earlier** The VR UI is part of 0.9.0 and earlier. It is being removed for now, to be rebuilt. In 0.9.0 it can only open and close the log and bring it back to you. The steps below are for 0.8.0.
 
 Turn on "Show the VR UI" under Settings → "Captions and VR". It shows a launcher on your wrist (a row of buttons) and windows in VR. From there you can turn features and routes on and off (including per-route switches and TTS/RVC volume presets in the "Routes" window under "More windows") and open the log, languages and settings. It works separately from the caption overlay. It comes from upstream VRCT.
 

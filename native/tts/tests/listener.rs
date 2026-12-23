@@ -1,5 +1,6 @@
-//! A stopped listener must interrupt playback even with unread HTTP PCM
-//! (tests/voice/test_tts_listener_failure.py, src-python/test/test_tts_listener_monitor.py).
+//! A stopped listener must interrupt playback even with unread HTTP PCM. Ported from the Python
+//! backend's tests/voice/test_tts_listener_failure.py and
+//! src-python/test/test_tts_listener_monitor.py (v0.5.2).
 
 mod common;
 

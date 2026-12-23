@@ -1,8 +1,8 @@
 //! The pages of the settings against a running core: a row's change reaches the core and is
 //! saved, a refusal is said in words, and a page asks nothing that its settings rule out.
 //!
-//! The core runs in-process with stand-ins (`support`): no audio device, a fake VR, and settings
-//! that send nothing to a VRChat that may run on this PC.
+//! The core runs in-process with stand-ins (`support`): no audio device, no screen to read, a
+//! fake VR, and settings that send nothing to a VRChat that may run on this PC.
 
 mod support;
 
@@ -606,7 +606,8 @@ fn the_desktop_captions_are_turned_on_through_the_switch_and_their_look_is_saved
     assert_eq!(stage.node(Role::Switch, "Show captions on the desktop").toggled(), Some(Toggled::True));
 
     // A step by the keyboard is saved at once, with the rest of the look as it was.
-    stage.click(Role::Button, "More settings");
+    stage.tab_to(Role::Button, "More settings");
+    stage.key(Key::Space);
     stage.tab_to(Role::Slider, "Caption text size");
     stage.key(Key::Right);
     stage.frames_until("the core saves the size", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["font_size"] == serde_json::json!(30));
@@ -890,6 +891,78 @@ fn a_fetch_of_the_channel_before_does_not_use_up_what_the_check_of_the_new_chann
     });
     assert_eq!(*page.status(), UpdateStatus::Available);
     assert_eq!(page.offered().expect("the offer of the beta channel").version, "9.9.9");
+    assert!(link.shutdown(TIMEOUT));
+}
+
+/// A copy that installs its updates, on which 9.9.10 is out.
+struct InstallsAnother;
+
+impl UpdateService for InstallsAnother {
+    fn current_version(&self) -> &str {
+        "0.8.0"
+    }
+    fn can_self_update(&self) -> bool {
+        false
+    }
+    fn check_for_update(&self, _: UpdateChannel) -> UpdateCheckResult {
+        UpdateCheckResult::Available { version: "9.9.10".into(), notes_url: None, installable: true }
+    }
+    fn mode(&self) -> UpdateMode {
+        UpdateMode::Install
+    }
+    fn fetch_update(
+        &self,
+        _: UpdateChannel,
+        version: &str,
+        _: &(dyn Fn(astarot_platform::UpdateFetchProgress) + Sync),
+        _: &std::sync::atomic::AtomicBool,
+    ) -> astarot_platform::UpdateFetchResult {
+        astarot_platform::UpdateFetchResult::Verified { version: version.into(), path: "ASTAROT_setup.exe".into() }
+    }
+    fn install_update(&self, version: &str) -> astarot_platform::UpdateInstallResult {
+        astarot_platform::UpdateInstallResult::Ready { version: version.into() }
+    }
+}
+
+#[test]
+fn an_update_that_waits_for_the_restart_gives_way_to_no_other_version_or_channel() {
+    use astarot_ui::updater_page::UPDATE_INFO_LINE;
+
+    let run = Run::start_with(|settings, services| {
+        settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
+        services.software_updates = Arc::new(NewerIsOutAsAsked);
+    });
+    run.ready();
+    let link = &run.link;
+    let config = link.backend().core().config();
+    let updater: Arc<dyn UpdateService> = Arc::new(InstallsAnother);
+    let mut page = UpdaterPage::new();
+    let until_free = |page: &mut UpdaterPage| {
+        eventually("what the page started ends", || {
+            page.poll(None, config);
+            *page.status() == UpdateStatus::Installing || !page.is_busy()
+        });
+    };
+    assert!(page.check(&updater, UpdateChannel::Stable, true));
+    until_free(&mut page);
+    assert!(page.fetch(&updater, UpdateChannel::Stable));
+    until_free(&mut page);
+    assert!(page.install(&updater, None));
+    eventually("the install is ready", || {
+        page.poll(None, config);
+        page.take_restart()
+    });
+    page.put_off_restart();
+
+    // Another channel is chosen meanwhile, and the core finds another version on it.
+    link.send(&endpoint::set_data("release_channel"), Some(&serde_json::json!("beta")));
+    eventually("the core checks the beta channel", || {
+        config.read(keys::SELECTED_RELEASE_CHANNEL) == "beta" && link.latest_push(UPDATE_INFO_LINE).is_some_and(|said| said.result["channel"] == "beta")
+    });
+    page.poll(Some(link), config);
+    assert_eq!(*page.status(), UpdateStatus::Verified);
+    assert_eq!(page.offered().expect("the version that waits").version, "9.9.10");
+    assert!(page.install(&updater, None) && page.take_restart());
     assert!(link.shutdown(TIMEOUT));
 }
 
@@ -1261,23 +1334,23 @@ fn the_block_length_is_chosen_from_its_list_and_the_gpu_check_starts_on_a_press(
     // Safe mode memory deduction also uses a Select control that closes on Escape.
     let budget_label = "Memory to leave for VRChat and the rest of the PC";
     stage.frames_until("the budget select takes a press", |stage| !stage.node(Role::ComboBox, budget_label).is_disabled());
-    assert_eq!(stage.node(Role::ComboBox, budget_label).value(), Some("4 GB"));
-    stage.frames_until("the default memory limits", |stage| stage.says("VRAM 4.0 GB") && stage.says("RAM 12.0 GB"));
+    assert_eq!(stage.node(Role::ComboBox, budget_label).value(), Some("4 GiB"));
+    stage.frames_until("the default memory limits", |stage| stage.says("VRAM 4.0 GiB") && stage.says("RAM 12.0 GiB"));
     stage.click(Role::ComboBox, budget_label);
-    assert!(has_item(&stage, "2 GB"), "select popup should list 2 GB");
+    assert!(has_item(&stage, "2 GiB"), "select popup should list 2 GiB");
     stage.key(Key::Escape);
     stage.frames(3);
-    assert!(!has_item(&stage, "2 GB"), "Escape closes the safe-mode budget select popup");
+    assert!(!has_item(&stage, "2 GiB"), "Escape closes the safe-mode budget select popup");
     assert_eq!(stage.focused(), Some((Role::ComboBox, budget_label.to_owned())));
     stage.click(Role::ComboBox, budget_label);
-    let role = item(&stage, "2 GB");
-    stage.click(role, "2 GB");
+    let role = item(&stage, "2 GiB");
+    stage.click(role, "2 GiB");
     stage.frames_until("the core saves the budget deduction", |stage| stage.app.config().read(keys::RESOURCE_BUDGET_DEDUCTION_GIB) == 2);
     stage.frames_until("the budget select says it", |stage| {
-        stage.find(Role::ComboBox, budget_label).is_some_and(|combo| combo.value() == Some("2 GB") && !combo.is_disabled())
+        stage.find(Role::ComboBox, budget_label).is_some_and(|combo| combo.value() == Some("2 GiB") && !combo.is_disabled())
     });
 
-    stage.frames_until("both limits rise after saving", |stage| stage.says("VRAM 6.0 GB") && stage.says("RAM 14.0 GB"));
+    stage.frames_until("both limits rise after saving", |stage| stage.says("VRAM 6.0 GiB") && stage.says("RAM 14.0 GiB"));
 
     // Nothing asked for the state of the GPU check but once, and no check runs before a press.
     assert!(stage.says("Run the check"));
@@ -1946,8 +2019,8 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
 
     // The button waits for keys; the first key pressed with the modifiers held is taken.
     stage.click(Role::Button, "Stop speech: Not set");
-    assert!(stage.says("Press the keys to use. Esc cancels."));
-    assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Press a key combination".to_owned())));
+    assert!(stage.says("Esc cancels."));
+    assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Press a key…".to_owned())));
     press_keys(&mut stage, 's', true, true, false);
     stage.frames_until("the core saves the keys", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));
     // The core saves the keys before it answers: the rows take the next press once it has.
@@ -1980,7 +2053,7 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     // Esc stops waiting: nothing is taken, and the row says its keys again.
     stage.click(Role::Button, "Mute or unmute ASTAROT's audio output: Not set");
     press_keys(&mut stage, cpui::Key::Escape, false, false, false);
-    assert!(!stage.says("Press the keys to use."));
+    assert!(!stage.says("Esc cancels."));
     press_keys(&mut stage, 'm', true, false, false);
     stage.frames(5);
     assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
@@ -2025,12 +2098,12 @@ fn keys_that_come_with_the_starting_keys_repeat_in_one_frame_are_taken() {
     // Space comes as a key and as a shortcut, as the keyboard gives it.
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
     stage.key(cpui::Key::Space);
-    assert!(stage.says("Press the keys to use. Esc cancels."));
+    assert!(stage.says("Esc cancels."));
     // A frame of the repeat alone, as a shortcut and as a key that presses the button: the wait
     // goes on.
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
     stage.key(cpui::Key::Space);
-    assert!(stage.says("Press the keys to use. Esc cancels."), "a repeat does not end the wait");
+    assert!(stage.says("Esc cancels."), "a repeat does not end the wait");
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods { cmd: false, ctrl: true, alt: false, shift: true }, key: 's'.into() });
     stage.frames_until("the core saves the keys after the repeat", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));

@@ -242,15 +242,10 @@ impl DirectVoice {
         backend.speaking_available().then(|| backend.clone())
     }
 
-    /// Whether a conversion is asked for: started and not stopped, whether or not it runs yet.
-    /// Read without counting as an observation of the health (the resource budget, #1971).
-    pub fn converting_requested(&self) -> bool {
-        let state = self.state();
-        state.requested && state.mode == "converted"
-    }
-
     /// The options of the conversion asked for, as its start took them (the request's, which may
-    /// differ from the saved settings); None while none is. Read as [`Self::converting_requested`].
+    /// differ from the saved settings); None while none is: from its start until a stop, whether or
+    /// not it runs yet. Read without counting as an observation of the health (the resource budget,
+    /// #1971).
     pub fn converting_options(&self) -> Option<Value> {
         let state = self.state();
         (state.requested && state.mode == "converted").then(|| state.options.clone())

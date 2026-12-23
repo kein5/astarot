@@ -1,8 +1,8 @@
 //! Color arithmetic for the themes: 8-bit sRGB, OKLCH as CSS Color 4 converts it, and the WCAG
 //! 2.x contrast ratio `DESIGN.md` "Colors" measures with.
 //!
-//! A port of `src-ui/logics/theme/color.ts`, kept step for step in `f64` so that a theme has the
-//! same colors here as in the shipping UI.
+//! A port of 0.8.x's `src-ui/logics/theme/color.ts` (v0.8.0), kept step for step in `f64` so that a
+//! theme has the same colors here as it had there.
 
 /// An opaque sRGB color, one byte for each of red, green and blue.
 pub(crate) type Rgb = [u8; 3];

@@ -250,7 +250,7 @@ impl NodeConfigSummary {
             irodori_model: tts_profile.model.clone(),
             irodori_device: tts_profile.device.clone(),
             tts_engine: voice.speech.japanese_engine,
-            caption_vr: overlay.small_log || overlay.large_log || overlay.vr_panel,
+            caption_vr: overlay.small_log || overlay.large_log,
             caption_desktop: overlay.desktop,
             caption_multiline: overlay.large_log,
             osc_port: adapters.osc_port,
@@ -1359,12 +1359,6 @@ impl FreeGraph {
         }
 
         forward.intersection(&backward).cloned().collect()
-    }
-
-    /// Returns true if any enabled node of `source_kind` has an enabled path to any enabled node
-    /// of `sink_kind`.
-    pub fn has_enabled_kind_path(&self, source_kind: &str, sink_kind: &str) -> bool {
-        !self.nodes_between_kinds(&[source_kind], &[sink_kind], true).is_empty()
     }
 
     /// Nodes on upstream paths for a canonical recording: every node along the path (including user-added

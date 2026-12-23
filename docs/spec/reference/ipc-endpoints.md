@@ -10,813 +10,711 @@ What the columns mean:
 
 - Before initialization: "waits" marks a request that is locked until initialization finishes (the core retries it for up to about 30 seconds, then returns 423 if the lock has not opened). "accepted" marks a request that the core accepts right after startup.
 - CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
-- UI receiver (frozen 0.8.x snapshot, independent of CPUI): the browser hook that handles a 200 answer, as recorded in `tests/contracts/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (605: get 267, set 153, delete 13, enable 54, disable 57, run 61)
+## Requests (565: get 252, set 144, delete 13, enable 49, disable 52, run 55)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
-| Endpoint | Kind | Before initialization | UI receiver | Notes |
-|---|---|---|---|---|
-| `/get/data/foreground` | get | accepted | useMainFunction.restoreForeground |  |
-| `/set/enable/foreground` | enable | accepted | useMainFunction.updateForegroundStatus |  |
-| `/set/disable/foreground` | disable | accepted | useMainFunction.updateForegroundStatus |  |
-| `/get/data/selected_tab_no` | get | accepted | useLanguageSettings.updateSelectedPresetTabNumber |  |
-| `/set/data/selected_tab_no` | set | accepted | useLanguageSettings.updateSelectedPresetTabNumber |  |
-| `/get/data/main_window_sidebar_compact_mode` | get | accepted | useIsMainPageCompactMode.updateIsMainPageCompactMode |  |
-| `/set/enable/main_window_sidebar_compact_mode` | enable | accepted | useIsMainPageCompactMode.updateIsMainPageCompactMode |  |
-| `/set/disable/main_window_sidebar_compact_mode` | disable | accepted | useIsMainPageCompactMode.updateIsMainPageCompactMode |  |
-| `/get/data/selectable_translation_engines` | get | accepted | useLanguageSettings.updateTranslatorAvailability |  |
-| `/get/data/selectable_language_list` | get | accepted | useLanguageSettings.updateSelectableLanguageList |  |
-| `/get/data/selected_translation_engines` | get | waits | useLanguageSettings.updateSelectedTranslationEngines |  |
-| `/set/data/selected_translation_engines` | set | accepted | useLanguageSettings.updateSelectedTranslationEngines |  |
-| `/get/data/selected_your_languages` | get | accepted | useLanguageSettings.updateSelectedYourLanguages |  |
-| `/set/data/selected_your_languages` | set | accepted | useLanguageSettings.updateSelectedYourLanguages |  |
-| `/get/data/selected_target_languages` | get | accepted | useLanguageSettings.updateSelectedTargetLanguages |  |
-| `/set/data/selected_target_languages` | set | accepted | useLanguageSettings.updateSelectedTargetLanguages |  |
-| `/get/data/selectable_transcription_engines` | get | waits | useTranscription.updateFromBackendSelectableTranscriptionEngines |  |
-| `/get/data/selected_transcription_engine` | get | waits | useTranscription.updateFromBackendSelectedTranscriptionEngine |  |
-| `/set/data/selected_transcription_engine` | set | waits | useTranscription.setSuccessSelectedTranscriptionEngine |  |
-| `/get/data/selectable_groq_whisper_model_list` | get | accepted | useTranscription.updateFromBackendSelectableGroqWhisperModelList |  |
-| `/get/data/selected_groq_whisper_model` | get | accepted | useTranscription.updateFromBackendSelectedGroqWhisperModel |  |
-| `/set/data/selected_groq_whisper_model` | set | waits | useTranscription.setSuccessSelectedGroqWhisperModel |  |
-| `/get/data/selectable_openai_whisper_model_list` | get | accepted | useTranscription.updateFromBackendSelectableOpenAIWhisperModelList |  |
-| `/get/data/selected_openai_whisper_model` | get | accepted | useTranscription.updateFromBackendSelectedOpenAIWhisperModel |  |
-| `/set/data/selected_openai_whisper_model` | set | waits | useTranscription.setSuccessSelectedOpenAIWhisperModel |  |
-| `/get/data/custom_whisper_url` | get | accepted | useTranscription.updateFromBackendCustomWhisperURL |  |
-| `/get/data/selectable_custom_whisper_model_list` | get | accepted | useTranscription.updateFromBackendSelectableCustomWhisperModelList |  |
-| `/get/data/selected_custom_whisper_model` | get | accepted | useTranscription.updateFromBackendSelectedCustomWhisperModel |  |
-| `/set/data/selected_custom_whisper_model` | set | waits | useTranscription.setSuccessSelectedCustomWhisperModel |  |
-| `/get/data/selectable_deepgram_model_list` | get | accepted | useTranscription.updateFromBackendSelectableDeepgramModelList |  |
-| `/get/data/selected_deepgram_model` | get | accepted | useTranscription.updateFromBackendSelectedDeepgramModel |  |
-| `/set/data/selected_deepgram_model` | set | waits | useTranscription.setSuccessSelectedDeepgramModel |  |
-| `/get/data/selectable_release_channels` | get | accepted | (receive only) |  |
-| `/get/data/release_channel` | get | accepted | useOthers.updateFromBackendReleaseChannel |  |
-| `/set/data/release_channel` | set | accepted | useOthers.setSuccessReleaseChannel |  |
-| `/get/data/telemetry` | get | accepted | useOthers.updateFromBackendTelemetry |  |
-| `/get/data/auto_download_models` | get | accepted | useOthers.updateFromBackendAutoDownloadModels |  |
-| `/set/enable/auto_download_models` | enable | accepted | useOthers.setSuccessAutoDownloadModels |  |
-| `/set/disable/auto_download_models` | disable | accepted | useOthers.setSuccessAutoDownloadModels |  |
-| `/get/data/safe_mode` | get | accepted | useAdvancedSettings.updateFromBackendSafeMode |  |
-| `/set/enable/safe_mode` | enable | accepted | useAdvancedSettings.setSuccessSafeMode |  |
-| `/set/disable/safe_mode` | disable | accepted | useAdvancedSettings.setSuccessSafeMode |  |
-| `/get/data/resource_budget_deduction_gib` | get | accepted | useAdvancedSettings.updateFromBackendResourceBudgetDeductionGib |  |
-| `/set/data/resource_budget_deduction_gib` | set | accepted | useAdvancedSettings.setSuccessResourceBudgetDeductionGib |  |
-| `/run/shutdown` | run | accepted | (receive only) |  |
-| `/run/swap_your_language_and_target_language` | run | accepted | useLanguageSettings.updateBothSelectedLanguages |  |
-| `/set/disable/translation` | disable | waits | useMainFunction.updateTranslationStatus |  |
-| `/get/data/auto_mic_select` | get | accepted | useDevice.updateFromBackendEnableAutoMicSelect |  |
-| `/get/data/auto_speaker_select` | get | accepted | useDevice.updateFromBackendEnableAutoSpeakerSelect |  |
-| `/get/data/selected_mic_host` | get | accepted | useDevice.updateFromBackendSelectedMicHost |  |
-| `/get/data/selected_mic_device` | get | accepted | useDevice.updateFromBackendSelectedMicDevice |  |
-| `/get/data/selected_mic_device_id` | get | accepted | useDevice.updateFromBackendSelectedMicDeviceId |  |
-| `/get/data/selected_speaker_device` | get | accepted | useDevice.updateFromBackendSelectedSpeakerDevice |  |
-| `/get/data/selected_speaker_device_id` | get | accepted | useDevice.updateFromBackendSelectedSpeakerDeviceId |  |
-| `/get/data/voice_settings` | get | accepted | useVoice.updateSettings | masked in the log |
-| `/get/data/rvc_block_ms` | get | accepted | useAdvancedSettings.updateFromBackendRvcBlockMs |  |
-| `/set/data/rvc_block_ms` | set | accepted | useAdvancedSettings.setSuccessRvcBlockMs |  |
-| `/get/data/tts_output_volume` | get | accepted | useRoutes.updateFromBackendTtsOutputVolume |  |
-| `/set/data/tts_output_volume` | set | accepted | useRoutes.setSuccessTtsOutputVolume |  |
-| `/get/data/rvc_output_volume` | get | accepted | useRoutes.updateFromBackendRvcOutputVolume |  |
-| `/set/data/rvc_output_volume` | set | accepted | useRoutes.setSuccessRvcOutputVolume |  |
-| `/get/data/version` | get | accepted | useSoftwareVersion.updateSoftwareVersion |  |
-| `/get/data/transparency` | get | accepted | useAppearance.updateFromBackendTransparency |  |
-| `/set/data/transparency` | set | accepted | useAppearance.setSuccessTransparency |  |
-| `/get/data/ui_scaling` | get | accepted | useAppearance.updateFromBackendUiScaling |  |
-| `/set/data/ui_scaling` | set | accepted | useAppearance.setSuccessUiScaling |  |
-| `/get/data/textbox_ui_scaling` | get | accepted | useAppearance.updateFromBackendMessageLogUiScaling |  |
-| `/set/data/textbox_ui_scaling` | set | accepted | useAppearance.setSuccessMessageLogUiScaling |  |
-| `/get/data/message_box_ratio` | get | accepted | useMessageInputBoxRatio.updateMessageInputBoxRatio |  |
-| `/set/data/message_box_ratio` | set | accepted | useMessageInputBoxRatio.updateMessageInputBoxRatio |  |
-| `/get/data/send_message_button_type` | get | accepted | useAppearance.updateFromBackendSendMessageButtonType |  |
-| `/set/data/send_message_button_type` | set | accepted | useAppearance.setSuccessSendMessageButtonType |  |
-| `/get/data/show_resend_button` | get | accepted | useAppearance.updateFromBackendShowResendButton |  |
-| `/set/enable/show_resend_button` | enable | accepted | useAppearance.setSuccessShowResendButton |  |
-| `/set/disable/show_resend_button` | disable | accepted | useAppearance.setSuccessShowResendButton |  |
-| `/get/data/font_family` | get | accepted | useAppearance.updateFromBackendSelectedFontFamily |  |
-| `/set/data/font_family` | set | accepted | useAppearance.setSuccessSelectedFontFamily |  |
-| `/get/data/ui_language` | get | accepted | useAppearance.updateFromBackendUiLanguage |  |
-| `/set/data/ui_language` | set | accepted | useAppearance.setSuccessUiLanguage |  |
-| `/get/data/main_window_geometry` | get | accepted | (receive only) |  |
-| `/set/data/main_window_geometry` | set | accepted | (receive only) |  |
-| `/get/data/settings_window_geometry` | get | accepted | (receive only) |  |
-| `/set/data/settings_window_geometry` | set | accepted | (receive only) |  |
-| `/get/data/compute_mode` | get | accepted | useComputeMode.updateComputeMode |  |
-| `/get/data/selectable_translation_compute_device_list` | get | accepted | useTranslation.updateFromBackendSelectableTranslationComputeDeviceList |  |
-| `/get/data/selected_translation_compute_device` | get | accepted | useTranslation.updateFromBackendSelectedTranslationComputeDevice |  |
-| `/set/data/selected_translation_compute_device` | set | accepted | useTranslation.setSuccessSelectedTranslationComputeDevice |  |
-| `/get/data/selectable_ctranslate2_weight_type_dict` | get | accepted | useTranslation.updateDownloadedCTranslate2WeightTypeStatus |  |
-| `/get/data/selected_ctranslate2_weight_type` | get | accepted | useTranslation.updateFromBackendSelectedCTranslate2WeightType |  |
-| `/get/data/selected_translation_compute_type` | get | accepted | useTranslation.updateFromBackendSelectedTranslationComputeType |  |
-| `/set/data/selected_translation_compute_type` | set | accepted | useTranslation.setSuccessSelectedTranslationComputeType |  |
-| `/get/data/convert_message_to_romaji` | get | accepted | useOthers.updateFromBackendConvertMessageToRomaji |  |
-| `/set/enable/convert_message_to_romaji` | enable | accepted | useOthers.setSuccessConvertMessageToRomaji |  |
-| `/set/disable/convert_message_to_romaji` | disable | accepted | useOthers.setSuccessConvertMessageToRomaji |  |
-| `/get/data/convert_message_to_hiragana` | get | accepted | useOthers.updateFromBackendConvertMessageToHiragana |  |
-| `/set/enable/convert_message_to_hiragana` | enable | accepted | useOthers.setSuccessConvertMessageToHiragana |  |
-| `/set/disable/convert_message_to_hiragana` | disable | accepted | useOthers.setSuccessConvertMessageToHiragana |  |
-| `/get/data/mic_threshold` | get | accepted | useDevice.updateFromBackendMicThreshold |  |
-| `/set/data/mic_threshold` | set | accepted | useDevice.setSuccessMicThreshold |  |
-| `/get/data/mic_automatic_threshold` | get | accepted | useDevice.updateFromBackendEnableAutomaticMicThreshold |  |
-| `/set/enable/mic_automatic_threshold` | enable | accepted | useDevice.setSuccessEnableAutomaticMicThreshold |  |
-| `/set/disable/mic_automatic_threshold` | disable | accepted | useDevice.setSuccessEnableAutomaticMicThreshold |  |
-| `/get/data/mic_record_timeout` | get | accepted | useTranscription.updateFromBackendMicRecordTimeout |  |
-| `/set/data/mic_record_timeout` | set | accepted | useTranscription.setSuccessMicRecordTimeout |  |
-| `/get/data/mic_phrase_timeout` | get | accepted | useTranscription.updateFromBackendMicPhraseTimeout |  |
-| `/set/data/mic_phrase_timeout` | set | accepted | useTranscription.setSuccessMicPhraseTimeout |  |
-| `/get/data/mic_max_phrases` | get | accepted | useTranscription.updateFromBackendMicMaxWords |  |
-| `/set/data/mic_max_phrases` | set | accepted | useTranscription.setSuccessMicMaxWords |  |
-| `/get/data/hotkeys` | get | accepted | useHotkeys.updateHotkeys |  |
-| `/set/data/hotkeys` | set | accepted | useHotkeys.setSuccessHotkeys |  |
-| `/get/data/avatar_parameters` | get | accepted | useOthers.updateFromBackendAvatarParameters |  |
-| `/set/data/avatar_parameters` | set | accepted | useOthers.setSuccessAvatarParameters |  |
-| `/get/data/saved_phrases` | get | accepted | useSavedPhrases.updateFromBackendSavedPhrases | masked in the log |
-| `/set/data/saved_phrases` | set | accepted | useSavedPhrases.setSuccessSavedPhrases | masked in the log |
-| `/get/data/experimental_features` | get | accepted | useExperimentalFeatures.updateFromBackendExperimentalFeatures |  |
-| `/set/data/experimental_features` | set | accepted | useExperimentalFeatures.setSuccessExperimentalFeatures |  |
-| `/get/data/route_switches` | get | accepted | useRoutes.updateFromBackendRouteSwitches |  |
-| `/set/data/route_switches` | set | accepted | useRoutes.setSuccessRouteSwitches |  |
-| `/get/data/usage_presets` | get | accepted | useUsagePresets.updateFromBackendUsagePresets |  |
-| `/set/data/usage_presets` | set | accepted | useUsagePresets.setSuccessUsagePresets |  |
-| `/get/data/usage_environment` | get | accepted | useUsageEnvironment.updateFromBackendUsageEnvironment |  |
-| `/set/data/usage_environment` | set | accepted | useUsageEnvironment.setSuccessUsageEnvironment |  |
-| `/get/data/catalog_layout` | get | accepted | useAppearance.updateFromBackendCatalogLayout |  |
-| `/set/data/catalog_layout` | set | accepted | useAppearance.setSuccessCatalogLayout |  |
-| `/get/data/theme` | get | accepted | useAppearance.updateFromBackendTheme |  |
-| `/set/data/theme` | set | accepted | useAppearance.setSuccessTheme |  |
-| `/get/data/llm_translation_temperature` | get | accepted | useTranslation.updateFromBackendLLMTranslationTemperature |  |
-| `/set/data/llm_translation_temperature` | set | accepted | useTranslation.setSuccessLLMTranslationTemperature |  |
-| `/get/data/llm_translation_instructions` | get | accepted | useTranslation.updateFromBackendLLMTranslationInstructions | masked in the log |
-| `/set/data/llm_translation_instructions` | set | accepted | useTranslation.setSuccessLLMTranslationInstructions | masked in the log |
-| `/get/data/tray_companion_hexagram` | get | accepted | useTrayCompanion.updateFromBackendTrayCompanionHexagram |  |
-| `/set/enable/tray_companion_hexagram` | enable | accepted | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
-| `/set/disable/tray_companion_hexagram` | disable | accepted | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
-| `/get/data/tray_companion_edge` | get | accepted | useTrayCompanion.updateFromBackendTrayCompanionEdge |  |
-| `/set/data/tray_companion_edge` | set | accepted | useTrayCompanion.setSuccessTrayCompanionEdge |  |
-| `/get/data/tray_companion_monitor` | get | accepted | useTrayCompanion.updateFromBackendTrayCompanionMonitor |  |
-| `/set/data/tray_companion_monitor` | set | accepted | useTrayCompanion.setSuccessTrayCompanionMonitor |  |
-| `/get/data/tray_companion_wheel_hint_shown` | get | accepted | useTrayCompanion.updateFromBackendTrayCompanionWheelHintShown |  |
-| `/set/data/tray_companion_wheel_hint_shown` | set | accepted | useTrayCompanion.setSuccessTrayCompanionWheelHintShown |  |
-| `/get/data/tray_companion_position` | get | accepted | useTrayCompanion.updateFromBackendTrayCompanionPosition |  |
-| `/set/data/tray_companion_position` | set | accepted | useTrayCompanion.setSuccessTrayCompanionPosition |  |
-| `/get/data/tray_companion_rotation` | get | accepted | useTrayCompanion.updateFromBackendTrayCompanionRotation |  |
-| `/set/data/tray_companion_rotation` | set | accepted | useTrayCompanion.setSuccessTrayCompanionRotation |  |
-| `/get/data/mic_avg_logprob` | get | accepted | useTranscription.updateFromBackendMicAvgLogprob |  |
-| `/set/data/mic_avg_logprob` | set | accepted | useTranscription.setSuccessMicAvgLogprob |  |
-| `/get/data/mic_no_speech_prob` | get | accepted | useTranscription.updateFromBackendMicNoSpeechProb |  |
-| `/set/data/mic_no_speech_prob` | set | accepted | useTranscription.setSuccessMicNoSpeechProb |  |
-| `/get/data/mic_vad_filter` | get | accepted | useDevice.updateFromBackendMicVadFilter |  |
-| `/set/enable/mic_vad_filter` | enable | accepted | useDevice.setSuccessMicVadFilter |  |
-| `/set/disable/mic_vad_filter` | disable | accepted | useDevice.setSuccessMicVadFilter |  |
-| `/get/data/mic_word_filter` | get | accepted | useTranscription.updateFromBackendMicWordFilterList |  |
-| `/set/data/mic_word_filter` | set | accepted | useTranscription.setSuccessMicWordFilterList |  |
-| `/get/data/mic_confirm_before_send` | get | accepted | useTranscription.updateFromBackendEnableMicConfirmBeforeSend |  |
-| `/set/enable/mic_confirm_before_send` | enable | accepted | useTranscription.setSuccessEnableMicConfirmBeforeSend |  |
-| `/set/disable/mic_confirm_before_send` | disable | accepted | useTranscription.setSuccessEnableMicConfirmBeforeSend |  |
-| `/get/data/speaker_threshold` | get | accepted | useDevice.updateFromBackendSpeakerThreshold |  |
-| `/set/data/speaker_threshold` | set | accepted | useDevice.setSuccessSpeakerThreshold |  |
-| `/get/data/speaker_automatic_threshold` | get | accepted | useDevice.updateFromBackendEnableAutomaticSpeakerThreshold |  |
-| `/set/enable/speaker_automatic_threshold` | enable | accepted | useDevice.setSuccessEnableAutomaticSpeakerThreshold |  |
-| `/set/disable/speaker_automatic_threshold` | disable | accepted | useDevice.setSuccessEnableAutomaticSpeakerThreshold |  |
-| `/get/data/speaker_record_timeout` | get | accepted | useTranscription.updateFromBackendSpeakerRecordTimeout |  |
-| `/set/data/speaker_record_timeout` | set | accepted | useTranscription.setSuccessSpeakerRecordTimeout |  |
-| `/get/data/speaker_phrase_timeout` | get | accepted | useTranscription.updateFromBackendSpeakerPhraseTimeout |  |
-| `/set/data/speaker_phrase_timeout` | set | accepted | useTranscription.setSuccessSpeakerPhraseTimeout |  |
-| `/get/data/speaker_max_phrases` | get | accepted | useTranscription.updateFromBackendSpeakerMaxWords |  |
-| `/set/data/speaker_max_phrases` | set | accepted | useTranscription.setSuccessSpeakerMaxWords |  |
-| `/get/data/speaker_avg_logprob` | get | accepted | useTranscription.updateFromBackendSpeakerAvgLogprob |  |
-| `/set/data/speaker_avg_logprob` | set | accepted | useTranscription.setSuccessSpeakerAvgLogprob |  |
-| `/get/data/speaker_no_speech_prob` | get | accepted | useTranscription.updateFromBackendSpeakerNoSpeechProb |  |
-| `/set/data/speaker_no_speech_prob` | set | accepted | useTranscription.setSuccessSpeakerNoSpeechProb |  |
-| `/get/data/speaker_vad_filter` | get | accepted | useDevice.updateFromBackendSpeakerVadFilter |  |
-| `/set/enable/speaker_vad_filter` | enable | accepted | useDevice.setSuccessSpeakerVadFilter |  |
-| `/set/disable/speaker_vad_filter` | disable | accepted | useDevice.setSuccessSpeakerVadFilter |  |
-| `/get/data/vad_available` | get | accepted | useDevice.updateFromBackendVadAvailable |  |
-| `/get/data/virtual_mic_notice` | get | accepted | useVirtualMic.updateNotice |  |
-| `/set/disable/virtual_mic_notice` | disable | accepted | useVirtualMic.updateNotice |  |
-| `/get/data/first_run_setup` | get | accepted | useFirstRunSetup.updateNotice |  |
-| `/set/disable/first_run_setup` | disable | accepted | useFirstRunSetup.updateNotice |  |
-| `/get/data/first_run_setup_auto_open` | get | accepted | useFirstRunSetup.updateAutoOpen |  |
-| `/set/disable/first_run_setup_auto_open` | disable | accepted | useFirstRunSetup.updateAutoOpen |  |
-| `/get/data/overlay_vr_panel_opacity` | get | accepted | useVr.updateFromBackendOverlayVrPanelOpacity |  |
-| `/get/data/overlay_vr_panel_anchor` | get | accepted | useVr.updateFromBackendOverlayVrPanelAnchor |  |
-| `/get/data/overlay_vr_panel_locked` | get | accepted | useVr.updateFromBackendOverlayVrPanelLocked |  |
-| `/get/data/overlay_vr_panel_font_size` | get | accepted | useVr.updateFromBackendOverlayVrPanelFontSize |  |
-| `/get/data/overlay_vr_launcher_hand` | get | accepted | useVr.updateFromBackendOverlayVrLauncherHand |  |
-| `/get/data/overlay_vr_launcher_auto_hide` | get | accepted | useVr.updateFromBackendOverlayVrLauncherAutoHide |  |
-| `/get/data/overlay_vr_tooltip` | get | accepted | useVr.updateFromBackendOverlayVrTooltip |  |
-| `/set/enable/overlay_vr_tooltip` | enable | accepted | useVr.setSuccessOverlayVrTooltip |  |
-| `/set/disable/overlay_vr_tooltip` | disable | accepted | useVr.setSuccessOverlayVrTooltip |  |
-| `/set/data/overlay_vr_panel_font_size` | set | accepted | useVr.setSuccessOverlayVrPanelFontSize |  |
-| `/get/data/overlay_small_log` | get | accepted | useVr.updateFromBackendIsEnabledOverlaySmallLog |  |
-| `/get/data/overlay_small_log_settings` | get | accepted | useVr.updateFromBackendOverlaySmallLogSettings |  |
-| `/get/data/overlay_large_log` | get | accepted | useVr.updateFromBackendIsEnabledOverlayLargeLog |  |
-| `/get/data/overlay_vr_panel` | get | accepted | useVr.updateFromBackendIsEnabledOverlayVrPanel |  |
-| `/get/data/overlay_large_log_settings` | get | accepted | useVr.updateFromBackendOverlayLargeLogSettings |  |
-| `/get/data/overlay_desktop` | get | accepted | useVr.updateFromBackendIsEnabledOverlayDesktop |  |
-| `/set/enable/overlay_desktop` | enable | accepted | useVr.setSuccessIsEnabledOverlayDesktop |  |
-| `/set/disable/overlay_desktop` | disable | accepted | useVr.setSuccessIsEnabledOverlayDesktop |  |
-| `/get/data/overlay_desktop_settings` | get | accepted | useVr.updateFromBackendOverlayDesktopSettings |  |
-| `/set/data/overlay_desktop_settings` | set | accepted | useVr.setSuccessOverlayDesktopSettings |  |
-| `/get/data/overlay_desktop_placement` | get | accepted | useVr.updateFromBackendOverlayDesktopPlacement |  |
-| `/set/data/overlay_desktop_placement` | set | accepted | useVr.setSuccessOverlayDesktopPlacement |  |
-| `/get/data/io_flow_overlay_settings` | get | accepted | useVr.updateFromBackendIoFlowOverlaySettings |  |
-| `/set/data/io_flow_overlay_settings` | set | accepted | useVr.setSuccessIoFlowOverlaySettings |  |
-| `/get/data/overlay_show_only_translated_messages` | get | accepted | useVr.updateFromBackendOverlayShowOnlyTranslatedMessages |  |
-| `/set/enable/overlay_show_only_translated_messages` | enable | accepted | useVr.setSuccessOverlayShowOnlyTranslatedMessages |  |
-| `/set/disable/overlay_show_only_translated_messages` | disable | accepted | useVr.setSuccessOverlayShowOnlyTranslatedMessages |  |
-| `/get/data/send_message_format_parts` | get | accepted | useOthers.updateFromBackendSendMessageFormatParts |  |
-| `/set/data/send_message_format_parts` | set | accepted | useOthers.setSuccessSendMessageFormatParts |  |
-| `/get/data/received_message_format_parts` | get | accepted | useOthers.updateFromBackendReceivedMessageFormatParts |  |
-| `/set/data/received_message_format_parts` | set | accepted | useOthers.setSuccessReceivedMessageFormatParts |  |
-| `/get/data/auto_clear_message_box` | get | accepted | useOthers.updateFromBackendEnableAutoClearMessageInputBox |  |
-| `/set/enable/auto_clear_message_box` | enable | accepted | useOthers.setSuccessEnableAutoClearMessageInputBox |  |
-| `/set/disable/auto_clear_message_box` | disable | accepted | useOthers.setSuccessEnableAutoClearMessageInputBox |  |
-| `/get/data/send_only_translated_messages` | get | accepted | useOthers.updateFromBackendEnableSendOnlyTranslatedMessages |  |
-| `/set/enable/send_only_translated_messages` | enable | accepted | useOthers.setSuccessEnableSendOnlyTranslatedMessages |  |
-| `/set/disable/send_only_translated_messages` | disable | accepted | useOthers.setSuccessEnableSendOnlyTranslatedMessages |  |
-| `/get/data/check_software_updates` | get | accepted | useOthers.updateFromBackendEnableCheckSoftwareUpdates |  |
-| `/set/enable/check_software_updates` | enable | accepted | useOthers.setSuccessEnableCheckSoftwareUpdates |  |
-| `/set/disable/check_software_updates` | disable | accepted | useOthers.setSuccessEnableCheckSoftwareUpdates |  |
-| `/get/data/vrc_mic_mute_sync` | get | accepted | useOthers.updateFromBackendEnableVrcMicMuteSync |  |
-| `/get/data/send_message_to_vrc` | get | accepted | useOthers.updateFromBackendEnableSendMessageToVrc |  |
-| `/get/data/send_received_message_to_vrc` | get | accepted | useOthers.updateFromBackendEnableSendReceivedMessageToVrc |  |
-| `/set/enable/send_received_message_to_vrc` | enable | accepted | useOthers.setSuccessEnableSendReceivedMessageToVrc |  |
-| `/set/disable/send_received_message_to_vrc` | disable | accepted | useOthers.setSuccessEnableSendReceivedMessageToVrc |  |
-| `/get/data/websocket_host` | get | accepted | useAdvancedSettings.updateFromBackendWebsocketHost |  |
-| `/get/data/websocket_port` | get | accepted | useAdvancedSettings.updateFromBackendWebsocketPort |  |
-| `/get/data/websocket_auth_token` | get | accepted | useAdvancedSettings.updateFromBackendWebsocketAuthToken | masked in the log |
-| `/get/data/websocket_tls` | get | accepted | useAdvancedSettings.updateFromBackendWebsocketTls |  |
-| `/get/data/websocket_server` | get | accepted | useAdvancedSettings.updateFromBackendEnableWebsocket |  |
-| `/get/data/websocket_speaker_names` | get | accepted | useAdvancedSettings.updateFromBackendEnableWebsocketSpeakerNames | masked in the log |
-| `/set/enable/websocket_speaker_names` | enable | accepted | useAdvancedSettings.setSuccessEnableWebsocketSpeakerNames | masked in the log |
-| `/set/disable/websocket_speaker_names` | disable | accepted | useAdvancedSettings.setSuccessEnableWebsocketSpeakerNames | masked in the log |
-| `/get/data/obs_browser_source` | get | accepted | useAdvancedSettings.updateFromBackendEnableObsBrowserSource |  |
-| `/get/data/obs_browser_source_port` | get | accepted | useAdvancedSettings.updateFromBackendObsBrowserSourcePort |  |
-| `/get/data/obs_browser_source_max_messages` | get | accepted | useAdvancedSettings.updateFromBackendObsBrowserSourceMaxMessages |  |
-| `/get/data/obs_browser_source_display_duration` | get | accepted | useAdvancedSettings.updateFromBackendObsBrowserSourceDisplayDuration |  |
-| `/get/data/obs_browser_source_fadeout_duration` | get | accepted | useAdvancedSettings.updateFromBackendObsBrowserSourceFadeoutDuration |  |
-| `/get/data/obs_browser_source_font_size` | get | accepted | useAdvancedSettings.updateFromBackendObsBrowserSourceFontSize |  |
-| `/get/data/obs_browser_source_font_color` | get | accepted | useAdvancedSettings.updateFromBackendObsBrowserSourceFontColor |  |
-| `/get/data/obs_browser_source_font_outline_thickness` | get | accepted | useAdvancedSettings.updateFromBackendObsBrowserSourceFontOutlineThickness |  |
-| `/get/data/obs_browser_source_font_outline_color` | get | accepted | useAdvancedSettings.updateFromBackendObsBrowserSourceFontOutlineColor |  |
-| `/get/data/clipboard` | get | accepted | useVr.updateFromBackendVoiceTypingMode |  |
-| `/set/enable/clipboard` | enable | accepted | useVr.setSuccessVoiceTypingMode |  |
-| `/set/disable/clipboard` | disable | accepted | useVr.setSuccessVoiceTypingMode |  |
-| `/get/data/selectable_ocr_source_languages` | get | accepted | useOcr.updateFromBackendSelectableOcrSourceLanguageList |  |
-| `/get/data/ocr_source_language` | get | accepted | useOcr.updateFromBackendOcrSourceLanguage |  |
-| `/get/data/ocr_window_title` | get | accepted | useOcr.updateFromBackendOcrWindowTitle |  |
-| `/get/data/ocr_poll_interval_ms` | get | accepted | useOcr.updateFromBackendOcrPollIntervalMs |  |
-| `/get/data/ocr_min_confidence` | get | accepted | useOcr.updateFromBackendOcrMinConfidence |  |
-| `/get/data/ocr_bubble_min_text_length` | get | accepted | useOcr.updateFromBackendOcrBubbleMinTextLength |  |
-| `/get/data/ocr_capture_region` | get | accepted | useOcr.updateFromBackendOcrCaptureRegion |  |
-| `/get/data/ocr_vr_capture_region` | get | accepted | useOcr.updateFromBackendOcrVrCaptureRegion |  |
-| `/get/data/ocr_chatbox_filter` | get | accepted | useOcr.updateFromBackendOcrChatboxFilter |  |
-| `/get/data/ocr_use_chatbox_detector` | get | accepted | useOcr.updateFromBackendOcrUseChatboxDetector |  |
-| `/get/data/ocr_portal_restore_token` | get | accepted | useOcr.updateFromBackendOcrPortalRestoreToken | masked in the log |
-| `/set/data/ocr_portal_restore_token` | set | accepted | useOcr.updateFromBackendOcrPortalRestoreToken | masked in the log |
-| `/get/data/osc_ip_address` | get | accepted | useAdvancedSettings.updateFromBackendOscIpAddress |  |
-| `/get/data/osc_port` | get | accepted | useAdvancedSettings.updateFromBackendOscPort |  |
-| `/get/data/osc_query` | get | accepted | useAdvancedSettings.updateFromBackendEnableOscQuery |  |
-| `/get/data/notification_vrc_sfx` | get | accepted | useOthers.updateFromBackendEnableNotificationVrcSfx |  |
-| `/set/enable/notification_vrc_sfx` | enable | accepted | useOthers.setSuccessEnableNotificationVrcSfx |  |
-| `/set/disable/notification_vrc_sfx` | disable | accepted | useOthers.setSuccessEnableNotificationVrcSfx |  |
-| `/run/feed_watchdog` | run | accepted | (receive only) |  |
-| `/get/data/speech_server_settings` | get | accepted | useSpeechServers.updateSettings |  |
-| `/set/data/speech_server_settings` | set | accepted | useSpeechServers.updateSettings |  |
-| `/get/data/speech_server_devices` | get | accepted | useSpeechServers.updateDevices |  |
-| `/get/data/speech_server_state` | get | accepted | useSpeechServers.updateState |  |
-| `/run/start_speech_server` | run | accepted | useSpeechServers.updateState |  |
-| `/run/stop_speech_server` | run | accepted | useSpeechServers.updateState | immediate (skips the queue) |
-| `/get/data/start_speech_servers_at_launch` | get | accepted | useAdvancedSettings.updateFromBackendStartSpeechServersAtLaunch |  |
-| `/set/enable/start_speech_servers_at_launch` | enable | accepted | useAdvancedSettings.setSuccessStartSpeechServersAtLaunch |  |
-| `/set/disable/start_speech_servers_at_launch` | disable | accepted | useAdvancedSettings.setSuccessStartSpeechServersAtLaunch |  |
-| `/set/enable/telemetry` | enable | accepted | useOthers.setSuccessTelemetry |  |
-| `/set/disable/telemetry` | disable | accepted | useOthers.setSuccessTelemetry |  |
-| `/get/data/telemetry_notice` | get | accepted | useOthers.updateFromBackendTelemetryNotice |  |
-| `/set/data/telemetry_notice` | set | accepted | useOthers.setSuccessTelemetryNotice |  |
-| `/get/data/telemetry_preview` | get | accepted | useOthers.updateFromBackendTelemetryPreview |  |
-| `/get/data/model_download_catalog` | get | accepted | useModelDownloads.updateCatalog |  |
-| `/get/data/model_download_hardware` | get | accepted | useModelDownloads.updateHardware |  |
-| `/run/refresh_model_download_hardware` | run | accepted | useModelDownloads.updateHardware |  |
-| `/get/data/model_download_state` | get | accepted | useModelDownloads.updateState |  |
-| `/run/start_model_download` | run | accepted | useModelDownloads.acknowledge |  |
-| `/run/check_model_download` | run | accepted | useModelDownloads.acknowledge |  |
-| `/run/verify_model_download` | run | accepted | useModelDownloads.acknowledge |  |
-| `/run/cancel_model_download` | run | accepted | useModelDownloads.acknowledge |  |
-| `/run/apply_model_download` | run | accepted | useModelDownloads.acknowledge |  |
-| `/get/data/user_models` | get | accepted | useModelDownloads.updateUserModels | masked in the log |
-| `/run/register_user_model` | run | accepted | useModelDownloads.acknowledgeUserModels | masked in the log |
-| `/run/remove_user_model` | run | accepted | useModelDownloads.acknowledgeUserModels | masked in the log |
-| `/run/apply_user_model` | run | accepted | useModelDownloads.acknowledgeUserModels | masked in the log |
-| `/run/typing_message_box` | run | waits | (receive only) |  |
-| `/run/stop_typing_message_box` | run | waits | (receive only) |  |
-| `/set/enable/vrc_mic_mute_sync` | enable | accepted | useOthers.setSuccessEnableVrcMicMuteSync |  |
-| `/set/disable/vrc_mic_mute_sync` | disable | accepted | useOthers.setSuccessEnableVrcMicMuteSync |  |
-| `/set/enable/send_message_to_vrc` | enable | accepted | useOthers.setSuccessEnableSendMessageToVrc |  |
-| `/set/disable/send_message_to_vrc` | disable | accepted | useOthers.setSuccessEnableSendMessageToVrc |  |
-| `/get/data/vrchat_osc_presence` | get | accepted | useOthers.updateFromBackendVrchatOscPresence |  |
-| `/get/data/vrchat_presence_check` | get | accepted | useOthers.updateFromBackendEnableVrchatPresenceCheck |  |
-| `/set/enable/vrchat_presence_check` | enable | accepted | useOthers.setSuccessEnableVrchatPresenceCheck |  |
-| `/set/disable/vrchat_presence_check` | disable | accepted | useOthers.setSuccessEnableVrchatPresenceCheck |  |
-| `/set/data/osc_ip_address` | set | accepted | useAdvancedSettings.setSuccessOscIpAddress |  |
-| `/set/data/osc_port` | set | accepted | useAdvancedSettings.setSuccessOscPort |  |
-| `/set/enable/osc_query` | enable | accepted | useAdvancedSettings.setSuccessEnableOscQuery |  |
-| `/set/disable/osc_query` | disable | accepted | useAdvancedSettings.setSuccessEnableOscQuery |  |
-| `/set/data/websocket_host` | set | waits | useAdvancedSettings.setSuccessWebsocketHost |  |
-| `/set/data/websocket_port` | set | waits | useAdvancedSettings.setSuccessWebsocketPort |  |
-| `/run/regenerate_websocket_auth_token` | run | waits | useAdvancedSettings.updateFromBackendWebsocketAuthToken | masked in the log |
-| `/set/data/websocket_tls` | set | waits | useAdvancedSettings.setSuccessWebsocketTls |  |
-| `/set/enable/websocket_server` | enable | waits | useAdvancedSettings.setSuccessEnableWebsocket |  |
-| `/set/disable/websocket_server` | disable | waits | useAdvancedSettings.setSuccessEnableWebsocket |  |
-| `/set/enable/obs_browser_source` | enable | waits | useAdvancedSettings.setSuccessEnableObsBrowserSource |  |
-| `/set/disable/obs_browser_source` | disable | waits | useAdvancedSettings.setSuccessEnableObsBrowserSource |  |
-| `/set/data/obs_browser_source_port` | set | waits | useAdvancedSettings.setSuccessObsBrowserSourcePort |  |
-| `/set/data/obs_browser_source_max_messages` | set | accepted | useAdvancedSettings.setSuccessObsBrowserSourceMaxMessages |  |
-| `/set/data/obs_browser_source_display_duration` | set | accepted | useAdvancedSettings.setSuccessObsBrowserSourceDisplayDuration |  |
-| `/set/data/obs_browser_source_fadeout_duration` | set | accepted | useAdvancedSettings.setSuccessObsBrowserSourceFadeoutDuration |  |
-| `/set/data/obs_browser_source_font_size` | set | accepted | useAdvancedSettings.setSuccessObsBrowserSourceFontSize |  |
-| `/set/data/obs_browser_source_font_outline_thickness` | set | accepted | useAdvancedSettings.setSuccessObsBrowserSourceFontOutlineThickness |  |
-| `/set/data/obs_browser_source_font_color` | set | accepted | useAdvancedSettings.setSuccessObsBrowserSourceFontColor |  |
-| `/set/data/obs_browser_source_font_outline_color` | set | accepted | useAdvancedSettings.setSuccessObsBrowserSourceFontOutlineColor |  |
-| `/get/data/deepl_auth_key` | get | waits | useTranslation.updateFromBackendDeepLAuthKey | masked in the log |
-| `/delete/data/deepl_auth_key` | delete | waits | useTranslation.deleteSuccessDeepLAuthKey | masked in the log |
-| `/get/data/plamo_auth_key` | get | waits | useTranslation.updateFromBackendPlamoAuthKey | masked in the log |
-| `/delete/data/plamo_auth_key` | delete | waits | useTranslation.deleteSuccessPlamoAuthKey | masked in the log |
-| `/get/data/selectable_plamo_model_list` | get | waits | useTranslation.updateFromBackendSelectablePlamoModelList |  |
-| `/get/data/selected_plamo_model` | get | waits | useTranslation.updateFromBackendSelectedPlamoModel |  |
-| `/get/data/gemini_auth_key` | get | accepted | useTranslation.updateFromBackendGeminiAuthKey | masked in the log |
-| `/delete/data/gemini_auth_key` | delete | waits | useTranslation.deleteSuccessGeminiAuthKey | masked in the log |
-| `/get/data/selectable_gemini_model_list` | get | accepted | useTranslation.updateFromBackendSelectableGeminiModelList |  |
-| `/get/data/selected_gemini_model` | get | accepted | useTranslation.updateFromBackendSelectedGeminiModel |  |
-| `/get/data/openai_auth_key` | get | accepted | useTranslation.updateFromBackendOpenAIAuthKey | masked in the log |
-| `/delete/data/openai_auth_key` | delete | waits | useTranslation.deleteSuccessOpenAIAuthKey | masked in the log |
-| `/get/data/selectable_openai_model_list` | get | accepted | useTranslation.updateFromBackendSelectableOpenAIModelList |  |
-| `/get/data/selected_openai_model` | get | accepted | useTranslation.updateFromBackendSelectedOpenAIModel |  |
-| `/get/data/groq_auth_key` | get | accepted | useTranslation.updateFromBackendGroqAuthKey | masked in the log |
-| `/delete/data/groq_auth_key` | delete | waits | useTranslation.deleteSuccessGroqAuthKey | masked in the log |
-| `/get/data/selectable_groq_model_list` | get | accepted | useTranslation.updateFromBackendSelectableGroqModelList |  |
-| `/get/data/selected_groq_model` | get | accepted | useTranslation.updateFromBackendSelectedGroqModel |  |
-| `/get/data/openrouter_auth_key` | get | accepted | useTranslation.updateFromBackendOpenRouterAuthKey | masked in the log |
-| `/delete/data/openrouter_auth_key` | delete | waits | useTranslation.deleteSuccessOpenRouterAuthKey | masked in the log |
-| `/get/data/selectable_openrouter_model_list` | get | accepted | useTranslation.updateFromBackendSelectableOpenRouterModelList |  |
-| `/get/data/selected_openrouter_model` | get | accepted | useTranslation.updateFromBackendSelectedOpenRouterModel |  |
-| `/get/data/openai_compatible_auth_key` | get | accepted | useTranslation.updateFromBackendOpenAICompatibleAuthKey | masked in the log |
-| `/delete/data/openai_compatible_auth_key` | delete | waits | useTranslation.deleteSuccessOpenAICompatibleAuthKey | masked in the log |
-| `/get/data/openai_compatible_url` | get | accepted | useTranslation.updateFromBackendOpenAICompatibleURL |  |
-| `/set/data/openai_compatible_url` | set | waits | useTranslation.setSuccessOpenAICompatibleURL |  |
-| `/get/data/selectable_openai_compatible_model_list` | get | accepted | useTranslation.updateFromBackendSelectableOpenAICompatibleModelList |  |
-| `/get/data/selected_openai_compatible_model` | get | accepted | useTranslation.updateFromBackendSelectedOpenAICompatibleModel |  |
-| `/get/data/lmstudio_url` | get | accepted | useTranslation.updateFromBackendLMStudioURL |  |
-| `/get/data/selected_lmstudio_model` | get | accepted | useTranslation.updateFromBackendSelectedLMStudioModel |  |
-| `/get/data/selected_ollama_model` | get | accepted | useTranslation.updateFromBackendSelectedOllamaModel |  |
-| `/get/data/ollama_url` | get | accepted | useTranslation.updateFromBackendOllamaURL |  |
-| `/get/data/google_cloud_auth_key` | get | accepted | useTranslation.updateFromBackendGoogleCloudAuthKey | masked in the log |
-| `/delete/data/google_cloud_auth_key` | delete | waits | useTranslation.deleteSuccessGoogleCloudAuthKey | masked in the log |
-| `/get/data/papago_client_id` | get | accepted | useTranslation.updateFromBackendPapagoClientID | masked in the log |
-| `/get/data/papago_auth_key` | get | accepted | useTranslation.updateFromBackendPapagoAuthKey | masked in the log |
-| `/delete/data/papago_auth_key` | delete | waits | useTranslation.deleteSuccessPapagoAuthKey | masked in the log |
-| `/get/data/groq_whisper_auth_key` | get | accepted | useTranscription.updateFromBackendGroqWhisperAuthKey | masked in the log |
-| `/delete/data/groq_whisper_auth_key` | delete | waits | useTranscription.deleteSuccessGroqWhisperAuthKey | masked in the log |
-| `/get/data/openai_whisper_auth_key` | get | accepted | useTranscription.updateFromBackendOpenAIWhisperAuthKey | masked in the log |
-| `/delete/data/openai_whisper_auth_key` | delete | waits | useTranscription.deleteSuccessOpenAIWhisperAuthKey | masked in the log |
-| `/get/data/custom_whisper_auth_key` | get | accepted | useTranscription.updateFromBackendCustomWhisperAuthKey | masked in the log |
-| `/delete/data/custom_whisper_auth_key` | delete | waits | useTranscription.deleteSuccessCustomWhisperAuthKey | masked in the log |
-| `/get/data/deepgram_auth_key` | get | accepted | useTranscription.updateFromBackendDeepgramAuthKey | masked in the log |
-| `/delete/data/deepgram_auth_key` | delete | waits | useTranscription.deleteSuccessDeepgramAuthKey | masked in the log |
-| `/set/data/custom_whisper_url` | set | waits | useTranscription.setSuccessCustomWhisperURL |  |
-| `/get/data/talk_ai_catalog` | get | accepted | useTalkAiSession.updateCatalog |  |
-| `/get/data/talk_ai_provider` | get | accepted | useTalkAi.updateFromBackendTalkAiProvider |  |
-| `/get/data/talk_ai_local_url` | get | accepted | useTalkAi.updateFromBackendTalkAiLocalUrl |  |
-| `/get/data/talk_ai_local_vision` | get | accepted | useTalkAi.updateFromBackendTalkAiLocalVision |  |
-| `/set/data/talk_ai_provider` | set | accepted | useTalkAi.setSuccessTalkAiProvider |  |
-| `/get/data/talk_ai_gemini_model` | get | accepted | useTalkAi.updateFromBackendTalkAiGeminiModel |  |
-| `/get/data/talk_ai_voice` | get | accepted | useTalkAi.updateFromBackendTalkAiVoice |  |
-| `/get/data/talk_ai_instructions` | get | accepted | useTalkAi.updateFromBackendTalkAiInstructions | masked in the log |
-| `/set/data/talk_ai_gemini_model` | set | accepted | useTalkAi.setSuccessTalkAiGeminiModel |  |
-| `/set/data/talk_ai_voice` | set | accepted | useTalkAi.setSuccessTalkAiVoice |  |
-| `/set/data/talk_ai_instructions` | set | accepted | useTalkAi.setSuccessTalkAiInstructions | masked in the log |
-| `/get/data/talk_ai_gemini_auth_key` | get | accepted | useTalkAiSession.updateGeminiKey | masked in the log |
-| `/set/data/talk_ai_gemini_auth_key` | set | accepted | useTalkAiSession.answerGeminiKey | masked in the log |
-| `/set/data/talk_ai_local_url` | set | accepted | useTalkAi.setSuccessTalkAiLocalUrl |  |
-| `/set/enable/talk_ai_local_vision` | enable | accepted | useTalkAi.setSuccessTalkAiLocalVision |  |
-| `/set/disable/talk_ai_local_vision` | disable | accepted | useTalkAi.setSuccessTalkAiLocalVision |  |
-| `/get/data/talk_ai_auth_key` | get | accepted | useTalkAiSession.updateKey | masked in the log |
-| `/set/data/talk_ai_auth_key` | set | accepted | useTalkAiSession.answerKey | masked in the log |
-| `/get/data/talk_ai_avatar_overlay` | get | accepted | useTalkAi.updateFromBackendTalkAiAvatarOverlay |  |
-| `/set/enable/talk_ai_avatar_overlay` | enable | accepted | useTalkAi.setSuccessTalkAiAvatarOverlay |  |
-| `/set/disable/talk_ai_avatar_overlay` | disable | accepted | useTalkAi.setSuccessTalkAiAvatarOverlay |  |
-| `/get/data/talk_ai_avatar_model` | get | accepted | useTalkAi.updateFromBackendTalkAiAvatarModel |  |
-| `/set/data/talk_ai_avatar_model` | set | accepted | useTalkAi.setSuccessTalkAiAvatarModel |  |
-| `/get/data/talk_ai_avatar_corner` | get | accepted | useTalkAi.updateFromBackendTalkAiAvatarCorner |  |
-| `/set/data/talk_ai_avatar_corner` | set | accepted | useTalkAi.setSuccessTalkAiAvatarCorner |  |
-| `/get/data/talk_ai_avatar_size` | get | accepted | useTalkAi.updateFromBackendTalkAiAvatarSize |  |
-| `/set/data/talk_ai_avatar_size` | set | accepted | useTalkAi.setSuccessTalkAiAvatarSize |  |
-| `/get/data/talk_ai_status` | get | accepted | useTalkAiSession.updateStatus |  |
-| `/run/check_talk_ai_local_server` | run | accepted | useTalkAiSession.answerCheck |  |
-| `/get/data/talk_ai_screen_interval_ms` | get | accepted | useTalkAi.updateFromBackendTalkAiScreenIntervalMs |  |
-| `/set/data/talk_ai_screen_interval_ms` | set | accepted | useTalkAi.setSuccessTalkAiScreenIntervalMs |  |
-| `/get/data/talk_ai_screen_long_edge` | get | accepted | useTalkAi.updateFromBackendTalkAiScreenLongEdge |  |
-| `/set/data/talk_ai_screen_long_edge` | set | accepted | useTalkAi.setSuccessTalkAiScreenLongEdge |  |
-| `/get/data/talk_ai_screen_detail` | get | accepted | useTalkAi.updateFromBackendTalkAiScreenDetail |  |
-| `/set/data/talk_ai_screen_detail` | set | accepted | useTalkAi.setSuccessTalkAiScreenDetail |  |
-| `/get/data/talk_ai_screen_sources` | get | accepted | useTalkAiSession.updateSources |  |
-| `/set/enable/talk_ai_screen` | enable | accepted | useTalkAiSession.answer |  |
-| `/set/disable/talk_ai_screen` | disable | accepted | useTalkAiSession.answer |  |
-| `/set/enable/talk_ai_audio` | enable | accepted | useTalkAiSession.answer |  |
-| `/set/data/talk_ai_interrupt` | set | accepted | (receive only) |  |
-| `/set/data/talk_ai_end_turn` | set | accepted | (receive only) |  |
-| `/set/enable/talk_ai` | enable | accepted | useTalkAiSession.answer |  |
-| `/set/disable/talk_ai` | disable | accepted | useTalkAiSession.answer |  |
-| `/get/data/talk_ai_proxy_names` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyNames | masked in the log |
-| `/set/data/talk_ai_proxy_names` | set | accepted | useTalkAi.setSuccessTalkAiProxyNames | masked in the log |
-| `/get/data/talk_ai_proxy_options` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyOptions |  |
-| `/set/data/talk_ai_proxy_options` | set | accepted | useTalkAi.setSuccessTalkAiProxyOptions |  |
-| `/get/data/talk_ai_proxy_instructions` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyInstructions | masked in the log |
-| `/set/data/talk_ai_proxy_instructions` | set | accepted | useTalkAi.setSuccessTalkAiProxyInstructions | masked in the log |
-| `/get/data/talk_ai_proxy_backend` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyBackend |  |
-| `/set/data/talk_ai_proxy_backend` | set | accepted | useTalkAi.setSuccessTalkAiProxyBackend |  |
-| `/get/data/talk_ai_proxy_model` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyModel |  |
-| `/set/data/talk_ai_proxy_model` | set | accepted | useTalkAi.setSuccessTalkAiProxyModel |  |
-| `/get/data/talk_ai_proxy_local_url` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyLocalUrl |  |
-| `/set/data/talk_ai_proxy_local_url` | set | accepted | useTalkAi.setSuccessTalkAiProxyLocalUrl |  |
-| `/get/data/talk_ai_proxy_notice_ack` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyNoticeAck |  |
-| `/set/data/talk_ai_proxy_notice_ack` | set | accepted | useTalkAi.setSuccessTalkAiProxyNoticeAck |  |
-| `/get/data/talk_ai_proxy_readiness` | get | accepted | useTalkAiProxy.updateReadiness |  |
-| `/set/enable/talk_ai_proxy` | enable | accepted | useTalkAiProxy.answerSession |  |
-| `/set/disable/talk_ai_proxy` | disable | accepted | useTalkAiProxy.answerSession |  |
-| `/set/data/talk_ai_proxy_stop_answer` | set | accepted | useTalkAiProxy.answered |  |
-| `/set/data/talk_ai_proxy_resume` | set | accepted | useTalkAiProxy.answered |  |
-| `/get/data/talk_ai_proxy_transcript` | get | accepted | useTalkAiProxy.updateTranscript | masked in the log |
-| `/set/data/talk_ai_proxy_clear_transcript` | set | accepted | useTalkAiProxy.answered |  |
-| `/set/data/ocr_window_title` | set | accepted | useOcr.setSuccessOcrWindowTitle |  |
-| `/set/data/ocr_poll_interval_ms` | set | accepted | useOcr.setSuccessOcrPollIntervalMs |  |
-| `/set/data/ocr_min_confidence` | set | accepted | useOcr.setSuccessOcrMinConfidence |  |
-| `/set/data/ocr_bubble_min_text_length` | set | accepted | useOcr.setSuccessOcrBubbleMinTextLength |  |
-| `/set/data/ocr_capture_region` | set | accepted | useOcr.setSuccessOcrCaptureRegion |  |
-| `/set/data/ocr_vr_capture_region` | set | accepted | useOcr.setSuccessOcrVrCaptureRegion |  |
-| `/set/enable/ocr_chatbox_filter` | enable | accepted | useOcr.setSuccessOcrChatboxFilter |  |
-| `/set/disable/ocr_chatbox_filter` | disable | accepted | useOcr.setSuccessOcrChatboxFilter |  |
-| `/set/enable/ocr_use_chatbox_detector` | enable | accepted | useOcr.setSuccessOcrUseChatboxDetector |  |
-| `/set/disable/ocr_use_chatbox_detector` | disable | accepted | useOcr.setSuccessOcrUseChatboxDetector |  |
-| `/set/enable/ocr_capture` | enable | waits | useMainFunction.updateOcrCaptureStatus |  |
-| `/set/disable/ocr_capture` | disable | waits | useMainFunction.updateOcrCaptureStatus |  |
-| `/set/data/ocr_source_language` | set | accepted | useOcr.setSuccessOcrSourceLanguage |  |
-| `/get/data/ocr_capture_status` | get | accepted | useOcr.updateFromBackendOcrCaptureStatus |  |
-| `/get/data/ocr_readiness` | get | accepted | useOcr.updateFromBackendOcrReadiness |  |
-| `/get/data/ocr_model_readiness` | get | accepted | useOcr.updateFromBackendOcrModelReadiness |  |
-| `/run/send_text_overlay` | run | accepted | (receive only) |  |
-| `/set/enable/overlay_small_log` | enable | accepted | useVr.setSuccessIsEnabledOverlaySmallLog |  |
-| `/set/disable/overlay_small_log` | disable | accepted | useVr.setSuccessIsEnabledOverlaySmallLog |  |
-| `/run/vr_panel_tooltip` | run | waits | (receive only) |  |
-| `/run/vr_panel_windows` | run | waits | (receive only) |  |
-| `/run/vr_panel_recall_log` | run | waits | (receive only) |  |
-| `/run/vr_launcher_reset` | run | waits | (receive only) |  |
-| `/get/data/vr_panel_layout` | get | accepted | useVr.updateFromBackendVrPanelLayout |  |
-| `/run/vr_panel_layout_rendered` | run | accepted | (receive only) |  |
-| `/set/data/overlay_vr_panel_anchor` | set | accepted | useVr.setSuccessOverlayVrPanelAnchor |  |
-| `/set/data/overlay_vr_launcher_hand` | set | accepted | useVr.setSuccessOverlayVrLauncherHand |  |
-| `/set/enable/overlay_vr_launcher_auto_hide` | enable | accepted | useVr.setSuccessOverlayVrLauncherAutoHide |  |
-| `/set/enable/overlay_vr_panel_locked` | enable | accepted | useVr.setSuccessOverlayVrPanelLocked |  |
-| `/set/disable/overlay_vr_launcher_auto_hide` | disable | accepted | useVr.setSuccessOverlayVrLauncherAutoHide |  |
-| `/set/disable/overlay_vr_panel_locked` | disable | accepted | useVr.setSuccessOverlayVrPanelLocked |  |
-| `/set/data/overlay_vr_panel_opacity` | set | accepted | useVr.setSuccessOverlayVrPanelOpacity |  |
-| `/set/data/overlay_small_log_settings` | set | accepted | useVr.setSuccessOverlaySmallLogSettings |  |
-| `/set/enable/overlay_vr_panel` | enable | accepted | useVr.setSuccessIsEnabledOverlayVrPanel |  |
-| `/set/disable/overlay_vr_panel` | disable | accepted | useVr.setSuccessIsEnabledOverlayVrPanel |  |
-| `/set/enable/overlay_large_log` | enable | accepted | useVr.setSuccessIsEnabledOverlayLargeLog |  |
-| `/set/disable/overlay_large_log` | disable | accepted | useVr.setSuccessIsEnabledOverlayLargeLog |  |
-| `/set/data/overlay_large_log_settings` | set | accepted | useVr.setSuccessOverlayLargeLogSettings |  |
-| `/get/data/overlay_font_family` | get | accepted | useVr.updateFromBackendOverlayFontFamily |  |
-| `/set/data/overlay_font_family` | set | accepted | useVr.setSuccessOverlayFontFamily |  |
-| `/get/data/overlay_font_missing_languages` | get | accepted | useVr.updateFromBackendOverlayFontMissingLanguages |  |
-| `/get/data/steamvr_auto_launch_supported` | get | accepted | useVr.updateFromBackendSteamVrAutoLaunchSupported |  |
-| `/get/data/steamvr_auto_launch` | get | accepted | useVr.updateFromBackendSteamVrAutoLaunch |  |
-| `/set/enable/steamvr_auto_launch` | enable | accepted | useVr.setSuccessSteamVrAutoLaunch |  |
-| `/set/disable/steamvr_auto_launch` | disable | accepted | useVr.setSuccessSteamVrAutoLaunch |  |
-| `/set/data/speaker_names` | set | accepted | useSpeakerNames.updateNames | masked in the log |
-| `/get/data/path_config` | get | accepted | useAdvancedSettings.updateFromBackendPathConfig |  |
-| `/run/open_filepath_config_file` | run | accepted | useOpenFolder.openedFolder_ConfigFile |  |
-| `/run/open_filepath_logs` | run | accepted | useOpenFolder.openedFolder_MessageLogs |  |
-| `/run/export_vocabulary` | run | accepted | (receive only) | masked in the log |
-| `/run/fetch_vocabulary` | run | accepted | (receive only) | masked in the log |
-| `/run/open_filepath_vocabulary_exports` | run | accepted | useOpenFolder.openedFolder_VocabularyExports | masked in the log |
-| `/get/data/gpu_check_state` | get | accepted | useGpuCheck.updateState |  |
-| `/run/start_gpu_check` | run | accepted | useGpuCheck.updateAnswer |  |
-| `/run/stop_gpu_check` | run | accepted | useGpuCheck.updateAnswer |  |
-| `/set/data/deepl_auth_key` | set | waits | useTranslation.setSuccessDeepLAuthKey | masked in the log |
-| `/set/data/plamo_auth_key` | set | waits | useTranslation.setSuccessPlamoAuthKey | masked in the log |
-| `/set/data/selected_plamo_model` | set | waits | useTranslation.setSuccessSelectedPlamoModel |  |
-| `/set/data/gemini_auth_key` | set | waits | useTranslation.setSuccessGeminiAuthKey | masked in the log |
-| `/set/data/selected_gemini_model` | set | waits | useTranslation.setSuccessSelectedGeminiModel |  |
-| `/set/data/openai_auth_key` | set | waits | useTranslation.setSuccessOpenAIAuthKey | masked in the log |
-| `/set/data/selected_openai_model` | set | waits | useTranslation.setSuccessSelectedOpenAIModel |  |
-| `/set/data/groq_auth_key` | set | waits | useTranslation.setSuccessGroqAuthKey | masked in the log |
-| `/set/data/selected_groq_model` | set | waits | useTranslation.setSuccessSelectedGroqModel |  |
-| `/set/data/openrouter_auth_key` | set | waits | useTranslation.setSuccessOpenRouterAuthKey | masked in the log |
-| `/set/data/selected_openrouter_model` | set | waits | useTranslation.setSuccessSelectedOpenRouterModel |  |
-| `/set/data/google_cloud_auth_key` | set | waits | useTranslation.setSuccessGoogleCloudAuthKey | masked in the log |
-| `/set/data/papago_client_id` | set | waits | useTranslation.setSuccessPapagoClientID | masked in the log |
-| `/set/data/papago_auth_key` | set | waits | useTranslation.setSuccessPapagoAuthKey | masked in the log |
-| `/get/data/connected_lmstudio` | get | accepted | useLLMConnection.setConnectionStatus_LMStudio |  |
-| `/run/lmstudio_connection` | run | waits | useLLMConnection.setConnectionStatus_LMStudio |  |
-| `/get/data/selectable_lmstudio_model_list` | get | accepted | useTranslation.updateFromBackendSelectableLMStudioModelList |  |
-| `/set/data/selected_lmstudio_model` | set | waits | useTranslation.setSuccessSelectedLMStudioModel |  |
-| `/set/data/lmstudio_url` | set | waits | useTranslation.setSuccessLMStudioURL |  |
-| `/set/data/openai_compatible_auth_key` | set | waits | useTranslation.setSuccessOpenAICompatibleAuthKey | masked in the log |
-| `/set/data/openai_compatible_auth_key_and_url` | set | waits | useTranslation.setSuccessOpenAICompatibleAuthKey | masked in the log |
-| `/set/data/selected_openai_compatible_model` | set | waits | useTranslation.setSuccessSelectedOpenAICompatibleModel |  |
-| `/get/data/connected_ollama` | get | accepted | useLLMConnection.setConnectionStatus_Ollama |  |
-| `/run/ollama_connection` | run | waits | useLLMConnection.setConnectionStatus_Ollama |  |
-| `/get/data/selectable_ollama_model_list` | get | accepted | useTranslation.updateFromBackendSelectableOllamaModelList |  |
-| `/set/data/selected_ollama_model` | set | waits | useTranslation.setSuccessSelectedOllamaModel |  |
-| `/set/data/ollama_url` | set | waits | useTranslation.setSuccessOllamaURL |  |
-| `/set/data/selected_ctranslate2_weight_type` | set | accepted | useTranslation.setSuccessSelectedCTranslate2WeightType |  |
-| `/set/enable/translation` | enable | waits | useMainFunction.updateTranslationStatus |  |
-| `/get/data/translation_catalog` | get | accepted | useTranslationCatalog.updateCatalog | masked in the log |
-| `/run/register_translation_catalog_entry` | run | waits | useTranslationCatalog.acknowledge | masked in the log |
-| `/run/remove_translation_catalog_entry` | run | waits | useTranslationCatalog.acknowledge | masked in the log |
-| `/run/use_translation_catalog_entry` | run | waits | useTranslationCatalog.acknowledge | masked in the log |
-| `/get/data/transcription_catalog` | get | accepted | useTranscriptionCatalog.updateCatalog | masked in the log |
-| `/run/register_transcription_catalog_entry` | run | waits | useTranscriptionCatalog.acknowledge | masked in the log |
-| `/run/remove_transcription_catalog_entry` | run | waits | useTranscriptionCatalog.acknowledge | masked in the log |
-| `/run/use_transcription_catalog_entry` | run | waits | useTranscriptionCatalog.acknowledge | masked in the log |
-| `/run/send_message_box` | run | waits | useMessage.updateSentMessageLogById |  |
-| `/get/data/path_logs` | get | accepted | useAdvancedSettings.updateFromBackendPathLogs |  |
-| `/set/data/path_logs` | set | accepted | useAdvancedSettings.setSuccessPathLogs |  |
-| `/get/data/logger_feature` | get | accepted | useOthers.updateFromBackendEnableAutoExportMessageLogs |  |
-| `/set/enable/logger_feature` | enable | accepted | useOthers.setSuccessEnableAutoExportMessageLogs |  |
-| `/set/disable/logger_feature` | disable | accepted | useOthers.setSuccessEnableAutoExportMessageLogs |  |
-| `/run/import_saved_phrases_audio` | run | accepted | useSavedPhrases.updateFromBackendSavedPhrases | masked in the log |
-| `/run/remove_saved_phrases_audio` | run | accepted | useSavedPhrases.updateFromBackendSavedPhrases | masked in the log |
-| `/run/play_saved_phrases_audio` | run | accepted | (receive only) | masked in the log |
-| `/run/record_saved_phrases_audio` | run | accepted | useSavedPhraseRecording.updateState | masked in the log |
-| `/get/data/saved_phrases_recording` | get | accepted | useSavedPhraseRecording.updateState | masked in the log |
-| `/run/stop_saved_phrases_recording` | run | accepted | useSavedPhraseRecording.updateState | immediate (skips the queue), masked in the log |
-| `/get/data/selectable_mic_host_list` | get | accepted | useDevice.updateFromBackendMicHostList |  |
-| `/get/data/selectable_mic_device_list` | get | accepted | useDevice.updateFromBackendMicDeviceList |  |
-| `/get/data/selectable_speaker_device_list` | get | accepted | useDevice.updateFromBackendSpeakerDeviceList |  |
-| `/set/enable/auto_mic_select` | enable | accepted | useDevice.setSuccessEnableAutoMicSelect |  |
-| `/set/disable/auto_mic_select` | disable | accepted | useDevice.setSuccessEnableAutoMicSelect |  |
-| `/get/data/selectable_mic_device_options` | get | accepted | useDevice.updateFromBackendMicDeviceOptions |  |
-| `/set/data/selected_mic_device` | set | accepted | useDevice.setSuccessSelectedMicDevice |  |
-| `/set/data/selected_mic_device_id` | set | accepted | useDevice.setSuccessSelectedMicDeviceId |  |
-| `/set/enable/auto_speaker_select` | enable | accepted | useDevice.setSuccessEnableAutoSpeakerSelect |  |
-| `/set/disable/auto_speaker_select` | disable | accepted | useDevice.setSuccessEnableAutoSpeakerSelect |  |
-| `/get/data/selectable_speaker_device_options` | get | accepted | useDevice.updateFromBackendSpeakerDeviceOptions |  |
-| `/set/data/selected_speaker_device` | set | accepted | useDevice.setSuccessSelectedSpeakerDevice |  |
-| `/set/data/selected_speaker_device_id` | set | accepted | useDevice.setSuccessSelectedSpeakerDeviceId |  |
-| `/set/data/selected_mic_host` | set | accepted | useDevice.setSuccessSelectedMicHost |  |
-| `/get/data/virtual_mic_status` | get | accepted | useVirtualMic.updateStatus |  |
-| `/run/virtual_mic_test` | run | accepted | useVirtualMic.updateResult |  |
-| `/get/data/available_releases` | get | accepted | (receive only) |  |
-| `/run/update_software` | run | accepted | (receive only) |  |
-| `/run/update_cuda_software` | run | accepted | (receive only) |  |
-| `/set/enable/transcription_send` | enable | waits | useMainFunction.updateTranscriptionSendStatus |  |
-| `/set/disable/transcription_send` | disable | waits | useMainFunction.updateTranscriptionSendStatus |  |
-| `/set/enable/check_mic_threshold` | enable | accepted | useVolume.updateMicThresholdCheckStatus |  |
-| `/set/disable/check_mic_threshold` | disable | accepted | useVolume.updateMicThresholdCheckStatus |  |
-| `/set/enable/transcription_receive` | enable | waits | useMainFunction.updateTranscriptionReceiveStatus |  |
-| `/set/disable/transcription_receive` | disable | waits | useMainFunction.updateTranscriptionReceiveStatus |  |
-| `/set/enable/check_speaker_threshold` | enable | accepted | useVolume.updateSpeakerThresholdCheckStatus |  |
-| `/set/disable/check_speaker_threshold` | disable | accepted | useVolume.updateSpeakerThresholdCheckStatus |  |
-| `/get/data/recorder_level` | get | accepted | useRealtimeASR.updateRecorderLevel |  |
-| `/set/data/groq_whisper_auth_key` | set | waits | useTranscription.setSuccessGroqWhisperAuthKey | masked in the log |
-| `/set/data/openai_whisper_auth_key` | set | waits | useTranscription.setSuccessOpenAIWhisperAuthKey | masked in the log |
-| `/set/data/custom_whisper_auth_key` | set | waits | useTranscription.setSuccessCustomWhisperAuthKey | masked in the log |
-| `/set/data/custom_whisper_auth_key_and_url` | set | waits | useTranscription.setSuccessCustomWhisperAuthKey | masked in the log |
-| `/set/data/deepgram_auth_key` | set | waits | useTranscription.setSuccessDeepgramAuthKey | masked in the log |
-| `/get/data/realtime_asr_settings` | get | accepted | useRealtimeASR.updateSettings |  |
-| `/set/data/realtime_asr_settings` | set | accepted | useRealtimeASR.updateSettings |  |
-| `/get/data/realtime_asr_endpoints` | get | accepted | useRealtimeASR.updateEndpoints |  |
-| `/get/data/realtime_asr_models` | get | accepted | useRealtimeASR.updateModels |  |
-| `/get/data/builtin_vocabulary` | get | accepted | useRealtimeASR.updateBuiltinVocabulary | masked in the log |
-| `/get/data/realtime_asr_state` | get | accepted | useRealtimeASR.updateState |  |
-| `/run/start_realtime_asr` | run | accepted | useRealtimeASR.updateState |  |
-| `/run/stop_realtime_asr` | run | accepted | useRealtimeASR.updateState | immediate (skips the queue) |
-| `/set/data/voice_settings` | set | accepted | useVoice.updateSettings | masked in the log |
-| `/get/data/voice_status` | get | accepted | useVoice.updateStatus |  |
-| `/get/data/tts_model_options` | get | accepted | useVoice.updateModelOptions |  |
-| `/get/data/tts_engine_voices` | get | accepted | useVoice.updateEngineVoices |  |
-| `/get/data/voice_output_devices` | get | accepted | useVoice.updateDevices |  |
-| `/run/stop_voice` | run | accepted | useVoice.updateStatus | immediate (skips the queue) |
-| `/run/enable_tts` | run | accepted | useVoice.updateStatus |  |
-| `/run/disable_tts` | run | accepted | useVoice.updateStatus | immediate (skips the queue) |
-| `/get/data/voice_route` | get | accepted | useVoice.updateRoute |  |
-| `/set/disable/managed_route_rename_notice` | disable | accepted | useVoice.updateRoute |  |
-| `/run/mute_voice` | run | accepted | useVoice.updateRoute | immediate (skips the queue) |
-| `/run/resume_voice` | run | accepted | useVoice.updateRoute | immediate (skips the queue) |
-| `/get/data/direct_voice_sources` | get | accepted | useVoice.updateDirectSources |  |
-| `/set/data/direct_voice_settings` | set | accepted | useVoice.updateDirectState | masked in the log |
-| `/get/data/direct_voice_state` | get | accepted | useVoice.updateDirectState |  |
-| `/get/data/io_flow` | get | accepted | useIoFlow.updateIoFlow |  |
-| `/run/start_direct_voice` | run | accepted | useVoice.updateDirectState |  |
-| `/run/stop_direct_voice` | run | accepted | useVoice.updateDirectState | immediate (skips the queue) |
-| `/get/data/voice_audition_state` | get | accepted | useVoiceAudition.updateState |  |
-| `/run/start_voice_audition` | run | accepted | useVoiceAudition.updateState |  |
-| `/run/stop_voice_audition` | run | accepted | useVoiceAudition.updateState | immediate (skips the queue) |
-| `/get/data/vc_runtime_catalog` | get | accepted | useVcRuntimes.updateCatalog |  |
-| `/get/data/vc_runtime_state` | get | accepted | useVcRuntimes.updateState |  |
-| `/run/start_vc_runtime_setup` | run | accepted | useVcRuntimes.acknowledge |  |
-| `/run/cancel_vc_runtime_setup` | run | accepted | useVcRuntimes.acknowledge |  |
-| `/get/data/gpu_memory` | get | accepted | useGpuMemory.updateGpuMemory |  |
-| `/get/data/resource_usage` | get | accepted | useResourceUsage.updateResourceUsage |  |
-| `/get/data/resource_forecast` | get | accepted | useResourceForecast.updateResourceForecast |  |
-| `/get/data/feature_readiness` | get | accepted | useSwitchBlocks.updateFeatureReadiness |  |
+| Endpoint | Kind | Before initialization | Notes |
+|---|---|---|---|
+| `/get/data/foreground` | get | accepted |  |
+| `/set/enable/foreground` | enable | accepted |  |
+| `/set/disable/foreground` | disable | accepted |  |
+| `/get/data/selected_tab_no` | get | accepted |  |
+| `/set/data/selected_tab_no` | set | accepted |  |
+| `/get/data/main_window_sidebar_compact_mode` | get | accepted |  |
+| `/set/enable/main_window_sidebar_compact_mode` | enable | accepted |  |
+| `/set/disable/main_window_sidebar_compact_mode` | disable | accepted |  |
+| `/get/data/selectable_translation_engines` | get | accepted |  |
+| `/get/data/selectable_language_list` | get | accepted |  |
+| `/get/data/selected_translation_engines` | get | waits |  |
+| `/set/data/selected_translation_engines` | set | accepted |  |
+| `/get/data/selected_your_languages` | get | accepted |  |
+| `/set/data/selected_your_languages` | set | accepted |  |
+| `/get/data/selected_target_languages` | get | accepted |  |
+| `/set/data/selected_target_languages` | set | accepted |  |
+| `/get/data/selectable_transcription_engines` | get | waits |  |
+| `/get/data/selected_transcription_engine` | get | waits |  |
+| `/set/data/selected_transcription_engine` | set | waits |  |
+| `/get/data/selectable_groq_whisper_model_list` | get | accepted |  |
+| `/get/data/selected_groq_whisper_model` | get | accepted |  |
+| `/set/data/selected_groq_whisper_model` | set | waits |  |
+| `/get/data/selectable_openai_whisper_model_list` | get | accepted |  |
+| `/get/data/selected_openai_whisper_model` | get | accepted |  |
+| `/set/data/selected_openai_whisper_model` | set | waits |  |
+| `/get/data/custom_whisper_url` | get | accepted |  |
+| `/get/data/selectable_custom_whisper_model_list` | get | accepted |  |
+| `/get/data/selected_custom_whisper_model` | get | accepted |  |
+| `/set/data/selected_custom_whisper_model` | set | waits |  |
+| `/get/data/selectable_deepgram_model_list` | get | accepted |  |
+| `/get/data/selected_deepgram_model` | get | accepted |  |
+| `/set/data/selected_deepgram_model` | set | waits |  |
+| `/get/data/selectable_release_channels` | get | accepted |  |
+| `/get/data/release_channel` | get | accepted |  |
+| `/set/data/release_channel` | set | accepted |  |
+| `/get/data/telemetry` | get | accepted |  |
+| `/get/data/auto_download_models` | get | accepted |  |
+| `/set/enable/auto_download_models` | enable | accepted |  |
+| `/set/disable/auto_download_models` | disable | accepted |  |
+| `/get/data/safe_mode` | get | accepted |  |
+| `/set/enable/safe_mode` | enable | accepted |  |
+| `/set/disable/safe_mode` | disable | accepted |  |
+| `/get/data/resource_budget_deduction_gib` | get | accepted |  |
+| `/set/data/resource_budget_deduction_gib` | set | accepted |  |
+| `/run/shutdown` | run | accepted |  |
+| `/run/swap_your_language_and_target_language` | run | accepted |  |
+| `/set/disable/translation` | disable | waits |  |
+| `/get/data/auto_mic_select` | get | accepted |  |
+| `/get/data/auto_speaker_select` | get | accepted |  |
+| `/get/data/selected_mic_host` | get | accepted |  |
+| `/get/data/selected_mic_device` | get | accepted |  |
+| `/get/data/selected_mic_device_id` | get | accepted |  |
+| `/get/data/selected_speaker_device` | get | accepted |  |
+| `/get/data/selected_speaker_device_id` | get | accepted |  |
+| `/get/data/voice_settings` | get | accepted | masked in the log |
+| `/get/data/rvc_block_ms` | get | accepted |  |
+| `/set/data/rvc_block_ms` | set | accepted |  |
+| `/get/data/tts_output_volume` | get | accepted |  |
+| `/set/data/tts_output_volume` | set | accepted |  |
+| `/get/data/rvc_output_volume` | get | accepted |  |
+| `/set/data/rvc_output_volume` | set | accepted |  |
+| `/get/data/version` | get | accepted |  |
+| `/get/data/transparency` | get | accepted |  |
+| `/set/data/transparency` | set | accepted |  |
+| `/get/data/ui_scaling` | get | accepted |  |
+| `/set/data/ui_scaling` | set | accepted |  |
+| `/get/data/textbox_ui_scaling` | get | accepted |  |
+| `/set/data/textbox_ui_scaling` | set | accepted |  |
+| `/get/data/message_box_ratio` | get | accepted |  |
+| `/set/data/message_box_ratio` | set | accepted |  |
+| `/get/data/send_message_button_type` | get | accepted |  |
+| `/set/data/send_message_button_type` | set | accepted |  |
+| `/get/data/show_resend_button` | get | accepted |  |
+| `/set/enable/show_resend_button` | enable | accepted |  |
+| `/set/disable/show_resend_button` | disable | accepted |  |
+| `/get/data/font_family` | get | accepted |  |
+| `/set/data/font_family` | set | accepted |  |
+| `/get/data/ui_language` | get | accepted |  |
+| `/set/data/ui_language` | set | accepted |  |
+| `/get/data/main_window_geometry` | get | accepted |  |
+| `/set/data/main_window_geometry` | set | accepted |  |
+| `/get/data/settings_window_geometry` | get | accepted |  |
+| `/set/data/settings_window_geometry` | set | accepted |  |
+| `/get/data/compute_mode` | get | accepted |  |
+| `/get/data/selectable_translation_compute_device_list` | get | accepted |  |
+| `/get/data/selected_translation_compute_device` | get | accepted |  |
+| `/set/data/selected_translation_compute_device` | set | accepted |  |
+| `/get/data/selectable_ctranslate2_weight_type_dict` | get | accepted |  |
+| `/get/data/selected_ctranslate2_weight_type` | get | accepted |  |
+| `/get/data/selected_translation_compute_type` | get | accepted |  |
+| `/set/data/selected_translation_compute_type` | set | accepted |  |
+| `/get/data/convert_message_to_romaji` | get | accepted |  |
+| `/set/enable/convert_message_to_romaji` | enable | accepted |  |
+| `/set/disable/convert_message_to_romaji` | disable | accepted |  |
+| `/get/data/convert_message_to_hiragana` | get | accepted |  |
+| `/set/enable/convert_message_to_hiragana` | enable | accepted |  |
+| `/set/disable/convert_message_to_hiragana` | disable | accepted |  |
+| `/get/data/mic_threshold` | get | accepted |  |
+| `/set/data/mic_threshold` | set | accepted |  |
+| `/get/data/mic_automatic_threshold` | get | accepted |  |
+| `/set/enable/mic_automatic_threshold` | enable | accepted |  |
+| `/set/disable/mic_automatic_threshold` | disable | accepted |  |
+| `/get/data/mic_record_timeout` | get | accepted |  |
+| `/set/data/mic_record_timeout` | set | accepted |  |
+| `/get/data/mic_phrase_timeout` | get | accepted |  |
+| `/set/data/mic_phrase_timeout` | set | accepted |  |
+| `/get/data/mic_max_phrases` | get | accepted |  |
+| `/set/data/mic_max_phrases` | set | accepted |  |
+| `/get/data/hotkeys` | get | accepted |  |
+| `/set/data/hotkeys` | set | accepted |  |
+| `/get/data/avatar_parameters` | get | accepted |  |
+| `/set/data/avatar_parameters` | set | accepted |  |
+| `/get/data/saved_phrases` | get | accepted | masked in the log |
+| `/set/data/saved_phrases` | set | accepted | masked in the log |
+| `/get/data/experimental_features` | get | accepted |  |
+| `/set/data/experimental_features` | set | accepted |  |
+| `/get/data/route_switches` | get | accepted |  |
+| `/set/data/route_switches` | set | accepted |  |
+| `/get/data/usage_presets` | get | accepted |  |
+| `/set/data/usage_presets` | set | accepted |  |
+| `/get/data/usage_environment` | get | accepted |  |
+| `/set/data/usage_environment` | set | accepted |  |
+| `/get/data/catalog_layout` | get | accepted |  |
+| `/set/data/catalog_layout` | set | accepted |  |
+| `/get/data/theme` | get | accepted |  |
+| `/set/data/theme` | set | accepted |  |
+| `/get/data/llm_translation_temperature` | get | accepted |  |
+| `/set/data/llm_translation_temperature` | set | accepted |  |
+| `/get/data/llm_translation_instructions` | get | accepted | masked in the log |
+| `/set/data/llm_translation_instructions` | set | accepted | masked in the log |
+| `/get/data/mic_avg_logprob` | get | accepted |  |
+| `/set/data/mic_avg_logprob` | set | accepted |  |
+| `/get/data/mic_no_speech_prob` | get | accepted |  |
+| `/set/data/mic_no_speech_prob` | set | accepted |  |
+| `/get/data/mic_vad_filter` | get | accepted |  |
+| `/set/enable/mic_vad_filter` | enable | accepted |  |
+| `/set/disable/mic_vad_filter` | disable | accepted |  |
+| `/get/data/mic_word_filter` | get | accepted |  |
+| `/set/data/mic_word_filter` | set | accepted |  |
+| `/get/data/mic_confirm_before_send` | get | accepted |  |
+| `/set/enable/mic_confirm_before_send` | enable | accepted |  |
+| `/set/disable/mic_confirm_before_send` | disable | accepted |  |
+| `/get/data/speaker_threshold` | get | accepted |  |
+| `/set/data/speaker_threshold` | set | accepted |  |
+| `/get/data/speaker_automatic_threshold` | get | accepted |  |
+| `/set/enable/speaker_automatic_threshold` | enable | accepted |  |
+| `/set/disable/speaker_automatic_threshold` | disable | accepted |  |
+| `/get/data/speaker_record_timeout` | get | accepted |  |
+| `/set/data/speaker_record_timeout` | set | accepted |  |
+| `/get/data/speaker_phrase_timeout` | get | accepted |  |
+| `/set/data/speaker_phrase_timeout` | set | accepted |  |
+| `/get/data/speaker_max_phrases` | get | accepted |  |
+| `/set/data/speaker_max_phrases` | set | accepted |  |
+| `/get/data/speaker_avg_logprob` | get | accepted |  |
+| `/set/data/speaker_avg_logprob` | set | accepted |  |
+| `/get/data/speaker_no_speech_prob` | get | accepted |  |
+| `/set/data/speaker_no_speech_prob` | set | accepted |  |
+| `/get/data/speaker_vad_filter` | get | accepted |  |
+| `/set/enable/speaker_vad_filter` | enable | accepted |  |
+| `/set/disable/speaker_vad_filter` | disable | accepted |  |
+| `/get/data/vad_available` | get | accepted |  |
+| `/get/data/virtual_mic_notice` | get | accepted |  |
+| `/set/disable/virtual_mic_notice` | disable | accepted |  |
+| `/get/data/first_run_setup` | get | accepted |  |
+| `/set/disable/first_run_setup` | disable | accepted |  |
+| `/get/data/first_run_setup_auto_open` | get | accepted |  |
+| `/set/disable/first_run_setup_auto_open` | disable | accepted |  |
+| `/get/data/overlay_small_log` | get | accepted |  |
+| `/get/data/overlay_small_log_settings` | get | accepted |  |
+| `/get/data/overlay_large_log` | get | accepted |  |
+| `/get/data/overlay_large_log_settings` | get | accepted |  |
+| `/get/data/overlay_desktop` | get | accepted |  |
+| `/set/enable/overlay_desktop` | enable | accepted |  |
+| `/set/disable/overlay_desktop` | disable | accepted |  |
+| `/get/data/overlay_desktop_settings` | get | accepted |  |
+| `/set/data/overlay_desktop_settings` | set | accepted |  |
+| `/get/data/overlay_desktop_placement` | get | accepted |  |
+| `/set/data/overlay_desktop_placement` | set | accepted |  |
+| `/get/data/io_flow_overlay_settings` | get | accepted |  |
+| `/set/data/io_flow_overlay_settings` | set | accepted |  |
+| `/get/data/overlay_show_only_translated_messages` | get | accepted |  |
+| `/set/enable/overlay_show_only_translated_messages` | enable | accepted |  |
+| `/set/disable/overlay_show_only_translated_messages` | disable | accepted |  |
+| `/get/data/send_message_format_parts` | get | accepted |  |
+| `/set/data/send_message_format_parts` | set | accepted |  |
+| `/get/data/received_message_format_parts` | get | accepted |  |
+| `/set/data/received_message_format_parts` | set | accepted |  |
+| `/get/data/auto_clear_message_box` | get | accepted |  |
+| `/set/enable/auto_clear_message_box` | enable | accepted |  |
+| `/set/disable/auto_clear_message_box` | disable | accepted |  |
+| `/get/data/send_only_translated_messages` | get | accepted |  |
+| `/set/enable/send_only_translated_messages` | enable | accepted |  |
+| `/set/disable/send_only_translated_messages` | disable | accepted |  |
+| `/get/data/check_software_updates` | get | accepted |  |
+| `/set/enable/check_software_updates` | enable | accepted |  |
+| `/set/disable/check_software_updates` | disable | accepted |  |
+| `/get/data/vrc_mic_mute_sync` | get | accepted |  |
+| `/get/data/send_message_to_vrc` | get | accepted |  |
+| `/get/data/send_received_message_to_vrc` | get | accepted |  |
+| `/set/enable/send_received_message_to_vrc` | enable | accepted |  |
+| `/set/disable/send_received_message_to_vrc` | disable | accepted |  |
+| `/get/data/websocket_host` | get | accepted |  |
+| `/get/data/websocket_port` | get | accepted |  |
+| `/get/data/websocket_auth_token` | get | accepted | masked in the log |
+| `/get/data/websocket_tls` | get | accepted |  |
+| `/get/data/websocket_server` | get | accepted |  |
+| `/get/data/websocket_speaker_names` | get | accepted | masked in the log |
+| `/set/enable/websocket_speaker_names` | enable | accepted | masked in the log |
+| `/set/disable/websocket_speaker_names` | disable | accepted | masked in the log |
+| `/get/data/obs_browser_source` | get | accepted |  |
+| `/get/data/obs_browser_source_port` | get | accepted |  |
+| `/get/data/obs_browser_source_max_messages` | get | accepted |  |
+| `/get/data/obs_browser_source_display_duration` | get | accepted |  |
+| `/get/data/obs_browser_source_fadeout_duration` | get | accepted |  |
+| `/get/data/obs_browser_source_font_size` | get | accepted |  |
+| `/get/data/obs_browser_source_font_color` | get | accepted |  |
+| `/get/data/obs_browser_source_font_outline_thickness` | get | accepted |  |
+| `/get/data/obs_browser_source_font_outline_color` | get | accepted |  |
+| `/get/data/clipboard` | get | accepted |  |
+| `/set/enable/clipboard` | enable | accepted |  |
+| `/set/disable/clipboard` | disable | accepted |  |
+| `/get/data/selectable_ocr_source_languages` | get | accepted |  |
+| `/get/data/ocr_source_language` | get | accepted |  |
+| `/get/data/ocr_window_title` | get | accepted |  |
+| `/get/data/ocr_poll_interval_ms` | get | accepted |  |
+| `/get/data/ocr_min_confidence` | get | accepted |  |
+| `/get/data/ocr_bubble_min_text_length` | get | accepted |  |
+| `/get/data/ocr_capture_region` | get | accepted |  |
+| `/get/data/ocr_vr_capture_region` | get | accepted |  |
+| `/get/data/ocr_chatbox_filter` | get | accepted |  |
+| `/get/data/ocr_use_chatbox_detector` | get | accepted |  |
+| `/get/data/ocr_portal_restore_token` | get | accepted | masked in the log |
+| `/set/data/ocr_portal_restore_token` | set | accepted | masked in the log |
+| `/get/data/osc_ip_address` | get | accepted |  |
+| `/get/data/osc_port` | get | accepted |  |
+| `/get/data/osc_query` | get | accepted |  |
+| `/get/data/notification_vrc_sfx` | get | accepted |  |
+| `/set/enable/notification_vrc_sfx` | enable | accepted |  |
+| `/set/disable/notification_vrc_sfx` | disable | accepted |  |
+| `/get/data/speech_server_settings` | get | accepted |  |
+| `/set/data/speech_server_settings` | set | accepted |  |
+| `/get/data/speech_server_devices` | get | accepted |  |
+| `/get/data/speech_server_state` | get | accepted |  |
+| `/run/start_speech_server` | run | accepted |  |
+| `/run/stop_speech_server` | run | accepted | immediate (skips the queue) |
+| `/get/data/start_speech_servers_at_launch` | get | accepted |  |
+| `/set/enable/start_speech_servers_at_launch` | enable | accepted |  |
+| `/set/disable/start_speech_servers_at_launch` | disable | accepted |  |
+| `/set/enable/telemetry` | enable | accepted |  |
+| `/set/disable/telemetry` | disable | accepted |  |
+| `/get/data/telemetry_notice` | get | accepted |  |
+| `/set/data/telemetry_notice` | set | accepted |  |
+| `/get/data/telemetry_preview` | get | accepted |  |
+| `/get/data/model_download_catalog` | get | accepted |  |
+| `/get/data/model_download_hardware` | get | accepted |  |
+| `/run/refresh_model_download_hardware` | run | accepted |  |
+| `/get/data/model_download_state` | get | accepted |  |
+| `/run/start_model_download` | run | accepted |  |
+| `/run/check_model_download` | run | accepted |  |
+| `/run/verify_model_download` | run | accepted |  |
+| `/run/cancel_model_download` | run | accepted |  |
+| `/run/apply_model_download` | run | accepted |  |
+| `/get/data/user_models` | get | accepted | masked in the log |
+| `/run/register_user_model` | run | accepted | masked in the log |
+| `/run/remove_user_model` | run | accepted | masked in the log |
+| `/run/apply_user_model` | run | accepted | masked in the log |
+| `/run/typing_message_box` | run | waits |  |
+| `/run/stop_typing_message_box` | run | waits |  |
+| `/set/enable/vrc_mic_mute_sync` | enable | accepted |  |
+| `/set/disable/vrc_mic_mute_sync` | disable | accepted |  |
+| `/set/enable/send_message_to_vrc` | enable | accepted |  |
+| `/set/disable/send_message_to_vrc` | disable | accepted |  |
+| `/get/data/vrchat_osc_presence` | get | accepted |  |
+| `/get/data/vrchat_presence_check` | get | accepted |  |
+| `/set/enable/vrchat_presence_check` | enable | accepted |  |
+| `/set/disable/vrchat_presence_check` | disable | accepted |  |
+| `/set/data/osc_ip_address` | set | accepted |  |
+| `/set/data/osc_port` | set | accepted |  |
+| `/set/enable/osc_query` | enable | accepted |  |
+| `/set/disable/osc_query` | disable | accepted |  |
+| `/set/data/websocket_host` | set | waits |  |
+| `/set/data/websocket_port` | set | waits |  |
+| `/run/regenerate_websocket_auth_token` | run | waits | masked in the log |
+| `/set/data/websocket_tls` | set | waits |  |
+| `/set/enable/websocket_server` | enable | waits |  |
+| `/set/disable/websocket_server` | disable | waits |  |
+| `/set/enable/obs_browser_source` | enable | waits |  |
+| `/set/disable/obs_browser_source` | disable | waits |  |
+| `/set/data/obs_browser_source_port` | set | waits |  |
+| `/set/data/obs_browser_source_max_messages` | set | accepted |  |
+| `/set/data/obs_browser_source_display_duration` | set | accepted |  |
+| `/set/data/obs_browser_source_fadeout_duration` | set | accepted |  |
+| `/set/data/obs_browser_source_font_size` | set | accepted |  |
+| `/set/data/obs_browser_source_font_outline_thickness` | set | accepted |  |
+| `/set/data/obs_browser_source_font_color` | set | accepted |  |
+| `/set/data/obs_browser_source_font_outline_color` | set | accepted |  |
+| `/get/data/deepl_auth_key` | get | waits | masked in the log |
+| `/delete/data/deepl_auth_key` | delete | waits | masked in the log |
+| `/get/data/plamo_auth_key` | get | waits | masked in the log |
+| `/delete/data/plamo_auth_key` | delete | waits | masked in the log |
+| `/get/data/selectable_plamo_model_list` | get | waits |  |
+| `/get/data/selected_plamo_model` | get | waits |  |
+| `/get/data/gemini_auth_key` | get | accepted | masked in the log |
+| `/delete/data/gemini_auth_key` | delete | waits | masked in the log |
+| `/get/data/selectable_gemini_model_list` | get | accepted |  |
+| `/get/data/selected_gemini_model` | get | accepted |  |
+| `/get/data/openai_auth_key` | get | accepted | masked in the log |
+| `/delete/data/openai_auth_key` | delete | waits | masked in the log |
+| `/get/data/selectable_openai_model_list` | get | accepted |  |
+| `/get/data/selected_openai_model` | get | accepted |  |
+| `/get/data/groq_auth_key` | get | accepted | masked in the log |
+| `/delete/data/groq_auth_key` | delete | waits | masked in the log |
+| `/get/data/selectable_groq_model_list` | get | accepted |  |
+| `/get/data/selected_groq_model` | get | accepted |  |
+| `/get/data/openrouter_auth_key` | get | accepted | masked in the log |
+| `/delete/data/openrouter_auth_key` | delete | waits | masked in the log |
+| `/get/data/selectable_openrouter_model_list` | get | accepted |  |
+| `/get/data/selected_openrouter_model` | get | accepted |  |
+| `/get/data/openai_compatible_auth_key` | get | accepted | masked in the log |
+| `/delete/data/openai_compatible_auth_key` | delete | waits | masked in the log |
+| `/get/data/openai_compatible_url` | get | accepted |  |
+| `/set/data/openai_compatible_url` | set | waits |  |
+| `/get/data/selectable_openai_compatible_model_list` | get | accepted |  |
+| `/get/data/selected_openai_compatible_model` | get | accepted |  |
+| `/get/data/lmstudio_url` | get | accepted |  |
+| `/get/data/selected_lmstudio_model` | get | accepted |  |
+| `/get/data/selected_ollama_model` | get | accepted |  |
+| `/get/data/ollama_url` | get | accepted |  |
+| `/get/data/google_cloud_auth_key` | get | accepted | masked in the log |
+| `/delete/data/google_cloud_auth_key` | delete | waits | masked in the log |
+| `/get/data/papago_client_id` | get | accepted | masked in the log |
+| `/get/data/papago_auth_key` | get | accepted | masked in the log |
+| `/delete/data/papago_auth_key` | delete | waits | masked in the log |
+| `/get/data/groq_whisper_auth_key` | get | accepted | masked in the log |
+| `/delete/data/groq_whisper_auth_key` | delete | waits | masked in the log |
+| `/get/data/openai_whisper_auth_key` | get | accepted | masked in the log |
+| `/delete/data/openai_whisper_auth_key` | delete | waits | masked in the log |
+| `/get/data/custom_whisper_auth_key` | get | accepted | masked in the log |
+| `/delete/data/custom_whisper_auth_key` | delete | waits | masked in the log |
+| `/get/data/deepgram_auth_key` | get | accepted | masked in the log |
+| `/delete/data/deepgram_auth_key` | delete | waits | masked in the log |
+| `/set/data/custom_whisper_url` | set | waits |  |
+| `/get/data/talk_ai_catalog` | get | accepted |  |
+| `/get/data/talk_ai_provider` | get | accepted |  |
+| `/get/data/talk_ai_local_url` | get | accepted |  |
+| `/get/data/talk_ai_local_vision` | get | accepted |  |
+| `/set/data/talk_ai_provider` | set | accepted |  |
+| `/get/data/talk_ai_gemini_model` | get | accepted |  |
+| `/get/data/talk_ai_voice` | get | accepted |  |
+| `/get/data/talk_ai_instructions` | get | accepted | masked in the log |
+| `/set/data/talk_ai_gemini_model` | set | accepted |  |
+| `/set/data/talk_ai_voice` | set | accepted |  |
+| `/set/data/talk_ai_instructions` | set | accepted | masked in the log |
+| `/get/data/talk_ai_gemini_auth_key` | get | accepted | masked in the log |
+| `/set/data/talk_ai_gemini_auth_key` | set | accepted | masked in the log |
+| `/set/data/talk_ai_local_url` | set | accepted |  |
+| `/set/enable/talk_ai_local_vision` | enable | accepted |  |
+| `/set/disable/talk_ai_local_vision` | disable | accepted |  |
+| `/get/data/talk_ai_auth_key` | get | accepted | masked in the log |
+| `/set/data/talk_ai_auth_key` | set | accepted | masked in the log |
+| `/get/data/talk_ai_avatar_overlay` | get | accepted |  |
+| `/set/enable/talk_ai_avatar_overlay` | enable | accepted |  |
+| `/set/disable/talk_ai_avatar_overlay` | disable | accepted |  |
+| `/get/data/talk_ai_avatar_model` | get | accepted |  |
+| `/set/data/talk_ai_avatar_model` | set | accepted |  |
+| `/get/data/talk_ai_avatar_corner` | get | accepted |  |
+| `/set/data/talk_ai_avatar_corner` | set | accepted |  |
+| `/get/data/talk_ai_avatar_size` | get | accepted |  |
+| `/set/data/talk_ai_avatar_size` | set | accepted |  |
+| `/get/data/talk_ai_status` | get | accepted |  |
+| `/run/check_talk_ai_local_server` | run | accepted |  |
+| `/get/data/talk_ai_screen_interval_ms` | get | accepted |  |
+| `/set/data/talk_ai_screen_interval_ms` | set | accepted |  |
+| `/get/data/talk_ai_screen_long_edge` | get | accepted |  |
+| `/set/data/talk_ai_screen_long_edge` | set | accepted |  |
+| `/get/data/talk_ai_screen_detail` | get | accepted |  |
+| `/set/data/talk_ai_screen_detail` | set | accepted |  |
+| `/get/data/talk_ai_screen_sources` | get | accepted |  |
+| `/set/enable/talk_ai_screen` | enable | accepted |  |
+| `/set/disable/talk_ai_screen` | disable | accepted |  |
+| `/set/enable/talk_ai_audio` | enable | accepted |  |
+| `/set/data/talk_ai_interrupt` | set | accepted |  |
+| `/set/data/talk_ai_end_turn` | set | accepted |  |
+| `/set/enable/talk_ai` | enable | accepted |  |
+| `/set/disable/talk_ai` | disable | accepted |  |
+| `/get/data/talk_ai_proxy_names` | get | accepted | masked in the log |
+| `/set/data/talk_ai_proxy_names` | set | accepted | masked in the log |
+| `/get/data/talk_ai_proxy_options` | get | accepted |  |
+| `/set/data/talk_ai_proxy_options` | set | accepted |  |
+| `/get/data/talk_ai_proxy_instructions` | get | accepted | masked in the log |
+| `/set/data/talk_ai_proxy_instructions` | set | accepted | masked in the log |
+| `/get/data/talk_ai_proxy_backend` | get | accepted |  |
+| `/set/data/talk_ai_proxy_backend` | set | accepted |  |
+| `/get/data/talk_ai_proxy_model` | get | accepted |  |
+| `/set/data/talk_ai_proxy_model` | set | accepted |  |
+| `/get/data/talk_ai_proxy_local_url` | get | accepted |  |
+| `/set/data/talk_ai_proxy_local_url` | set | accepted |  |
+| `/get/data/talk_ai_proxy_notice_ack` | get | accepted |  |
+| `/set/data/talk_ai_proxy_notice_ack` | set | accepted |  |
+| `/get/data/talk_ai_proxy_readiness` | get | accepted |  |
+| `/set/enable/talk_ai_proxy` | enable | accepted |  |
+| `/set/disable/talk_ai_proxy` | disable | accepted |  |
+| `/set/data/talk_ai_proxy_stop_answer` | set | accepted |  |
+| `/set/data/talk_ai_proxy_resume` | set | accepted |  |
+| `/get/data/talk_ai_proxy_transcript` | get | accepted | masked in the log |
+| `/set/data/talk_ai_proxy_clear_transcript` | set | accepted |  |
+| `/set/data/ocr_window_title` | set | accepted |  |
+| `/set/data/ocr_poll_interval_ms` | set | accepted |  |
+| `/set/data/ocr_min_confidence` | set | accepted |  |
+| `/set/data/ocr_bubble_min_text_length` | set | accepted |  |
+| `/set/data/ocr_capture_region` | set | accepted |  |
+| `/set/data/ocr_vr_capture_region` | set | accepted |  |
+| `/set/enable/ocr_chatbox_filter` | enable | accepted |  |
+| `/set/disable/ocr_chatbox_filter` | disable | accepted |  |
+| `/set/enable/ocr_use_chatbox_detector` | enable | accepted |  |
+| `/set/disable/ocr_use_chatbox_detector` | disable | accepted |  |
+| `/set/enable/ocr_capture` | enable | waits |  |
+| `/set/disable/ocr_capture` | disable | waits |  |
+| `/set/data/ocr_source_language` | set | accepted |  |
+| `/get/data/ocr_capture_status` | get | accepted |  |
+| `/get/data/ocr_readiness` | get | accepted |  |
+| `/get/data/ocr_model_readiness` | get | accepted |  |
+| `/run/send_text_overlay` | run | accepted |  |
+| `/set/enable/overlay_small_log` | enable | accepted |  |
+| `/set/disable/overlay_small_log` | disable | accepted |  |
+| `/set/data/overlay_small_log_settings` | set | accepted |  |
+| `/set/enable/overlay_large_log` | enable | accepted |  |
+| `/set/disable/overlay_large_log` | disable | accepted |  |
+| `/set/data/overlay_large_log_settings` | set | accepted |  |
+| `/get/data/overlay_font_family` | get | accepted |  |
+| `/set/data/overlay_font_family` | set | accepted |  |
+| `/get/data/overlay_font_missing_languages` | get | accepted |  |
+| `/get/data/steamvr_auto_launch_supported` | get | accepted |  |
+| `/get/data/steamvr_auto_launch` | get | accepted |  |
+| `/set/enable/steamvr_auto_launch` | enable | accepted |  |
+| `/set/disable/steamvr_auto_launch` | disable | accepted |  |
+| `/set/data/speaker_names` | set | accepted | masked in the log |
+| `/get/data/path_config` | get | accepted |  |
+| `/run/open_filepath_config_file` | run | accepted |  |
+| `/run/open_filepath_logs` | run | accepted |  |
+| `/run/export_vocabulary` | run | accepted | masked in the log |
+| `/run/fetch_vocabulary` | run | accepted | masked in the log |
+| `/run/open_filepath_vocabulary_exports` | run | accepted | masked in the log |
+| `/get/data/gpu_check_state` | get | accepted |  |
+| `/run/start_gpu_check` | run | accepted |  |
+| `/run/stop_gpu_check` | run | accepted |  |
+| `/set/data/deepl_auth_key` | set | waits | masked in the log |
+| `/set/data/plamo_auth_key` | set | waits | masked in the log |
+| `/set/data/selected_plamo_model` | set | waits |  |
+| `/set/data/gemini_auth_key` | set | waits | masked in the log |
+| `/set/data/selected_gemini_model` | set | waits |  |
+| `/set/data/openai_auth_key` | set | waits | masked in the log |
+| `/set/data/selected_openai_model` | set | waits |  |
+| `/set/data/groq_auth_key` | set | waits | masked in the log |
+| `/set/data/selected_groq_model` | set | waits |  |
+| `/set/data/openrouter_auth_key` | set | waits | masked in the log |
+| `/set/data/selected_openrouter_model` | set | waits |  |
+| `/set/data/google_cloud_auth_key` | set | waits | masked in the log |
+| `/set/data/papago_client_id` | set | waits | masked in the log |
+| `/set/data/papago_auth_key` | set | waits | masked in the log |
+| `/get/data/connected_lmstudio` | get | accepted |  |
+| `/run/lmstudio_connection` | run | waits |  |
+| `/get/data/selectable_lmstudio_model_list` | get | accepted |  |
+| `/set/data/selected_lmstudio_model` | set | waits |  |
+| `/set/data/lmstudio_url` | set | waits |  |
+| `/set/data/openai_compatible_auth_key` | set | waits | masked in the log |
+| `/set/data/openai_compatible_auth_key_and_url` | set | waits | masked in the log |
+| `/set/data/selected_openai_compatible_model` | set | waits |  |
+| `/get/data/connected_ollama` | get | accepted |  |
+| `/run/ollama_connection` | run | waits |  |
+| `/get/data/selectable_ollama_model_list` | get | accepted |  |
+| `/set/data/selected_ollama_model` | set | waits |  |
+| `/set/data/ollama_url` | set | waits |  |
+| `/set/data/selected_ctranslate2_weight_type` | set | accepted |  |
+| `/set/enable/translation` | enable | waits |  |
+| `/get/data/translation_catalog` | get | accepted | masked in the log |
+| `/run/register_translation_catalog_entry` | run | waits | masked in the log |
+| `/run/remove_translation_catalog_entry` | run | waits | masked in the log |
+| `/run/use_translation_catalog_entry` | run | waits | masked in the log |
+| `/get/data/transcription_catalog` | get | accepted | masked in the log |
+| `/run/register_transcription_catalog_entry` | run | waits | masked in the log |
+| `/run/remove_transcription_catalog_entry` | run | waits | masked in the log |
+| `/run/use_transcription_catalog_entry` | run | waits | masked in the log |
+| `/run/send_message_box` | run | waits |  |
+| `/get/data/path_logs` | get | accepted |  |
+| `/set/data/path_logs` | set | accepted |  |
+| `/get/data/logger_feature` | get | accepted |  |
+| `/set/enable/logger_feature` | enable | accepted |  |
+| `/set/disable/logger_feature` | disable | accepted |  |
+| `/run/import_saved_phrases_audio` | run | accepted | masked in the log |
+| `/run/remove_saved_phrases_audio` | run | accepted | masked in the log |
+| `/run/play_saved_phrases_audio` | run | accepted | masked in the log |
+| `/run/record_saved_phrases_audio` | run | accepted | masked in the log |
+| `/get/data/saved_phrases_recording` | get | accepted | masked in the log |
+| `/run/stop_saved_phrases_recording` | run | accepted | immediate (skips the queue), masked in the log |
+| `/get/data/selectable_mic_host_list` | get | accepted |  |
+| `/get/data/selectable_mic_device_list` | get | accepted |  |
+| `/get/data/selectable_speaker_device_list` | get | accepted |  |
+| `/set/enable/auto_mic_select` | enable | accepted |  |
+| `/set/disable/auto_mic_select` | disable | accepted |  |
+| `/get/data/selectable_mic_device_options` | get | accepted |  |
+| `/set/data/selected_mic_device` | set | accepted |  |
+| `/set/data/selected_mic_device_id` | set | accepted |  |
+| `/set/enable/auto_speaker_select` | enable | accepted |  |
+| `/set/disable/auto_speaker_select` | disable | accepted |  |
+| `/get/data/selectable_speaker_device_options` | get | accepted |  |
+| `/set/data/selected_speaker_device` | set | accepted |  |
+| `/set/data/selected_speaker_device_id` | set | accepted |  |
+| `/set/data/selected_mic_host` | set | accepted |  |
+| `/get/data/virtual_mic_status` | get | accepted |  |
+| `/run/virtual_mic_test` | run | accepted |  |
+| `/get/data/available_releases` | get | accepted |  |
+| `/run/update_software` | run | accepted |  |
+| `/run/update_cuda_software` | run | accepted |  |
+| `/set/enable/transcription_send` | enable | waits |  |
+| `/set/disable/transcription_send` | disable | waits |  |
+| `/set/enable/check_mic_threshold` | enable | accepted |  |
+| `/set/disable/check_mic_threshold` | disable | accepted |  |
+| `/set/enable/transcription_receive` | enable | waits |  |
+| `/set/disable/transcription_receive` | disable | waits |  |
+| `/set/enable/check_speaker_threshold` | enable | accepted |  |
+| `/set/disable/check_speaker_threshold` | disable | accepted |  |
+| `/get/data/recorder_level` | get | accepted |  |
+| `/set/data/groq_whisper_auth_key` | set | waits | masked in the log |
+| `/set/data/openai_whisper_auth_key` | set | waits | masked in the log |
+| `/set/data/custom_whisper_auth_key` | set | waits | masked in the log |
+| `/set/data/custom_whisper_auth_key_and_url` | set | waits | masked in the log |
+| `/set/data/deepgram_auth_key` | set | waits | masked in the log |
+| `/get/data/realtime_asr_settings` | get | accepted |  |
+| `/set/data/realtime_asr_settings` | set | accepted |  |
+| `/get/data/realtime_asr_endpoints` | get | accepted |  |
+| `/get/data/realtime_asr_models` | get | accepted |  |
+| `/get/data/builtin_vocabulary` | get | accepted | masked in the log |
+| `/get/data/realtime_asr_state` | get | accepted |  |
+| `/run/start_realtime_asr` | run | accepted |  |
+| `/run/stop_realtime_asr` | run | accepted | immediate (skips the queue) |
+| `/set/data/voice_settings` | set | accepted | masked in the log |
+| `/get/data/voice_status` | get | accepted |  |
+| `/get/data/tts_model_options` | get | accepted |  |
+| `/get/data/tts_engine_voices` | get | accepted |  |
+| `/get/data/voice_output_devices` | get | accepted |  |
+| `/run/stop_voice` | run | accepted | immediate (skips the queue) |
+| `/run/enable_tts` | run | accepted |  |
+| `/run/disable_tts` | run | accepted | immediate (skips the queue) |
+| `/get/data/voice_route` | get | accepted |  |
+| `/set/disable/managed_route_rename_notice` | disable | accepted |  |
+| `/run/mute_voice` | run | accepted | immediate (skips the queue) |
+| `/run/resume_voice` | run | accepted | immediate (skips the queue) |
+| `/get/data/direct_voice_sources` | get | accepted |  |
+| `/set/data/direct_voice_settings` | set | accepted | masked in the log |
+| `/get/data/direct_voice_state` | get | accepted |  |
+| `/get/data/io_flow` | get | accepted |  |
+| `/run/start_direct_voice` | run | accepted |  |
+| `/run/stop_direct_voice` | run | accepted | immediate (skips the queue) |
+| `/get/data/voice_audition_state` | get | accepted |  |
+| `/run/start_voice_audition` | run | accepted |  |
+| `/run/stop_voice_audition` | run | accepted | immediate (skips the queue) |
+| `/get/data/vc_runtime_catalog` | get | accepted |  |
+| `/get/data/vc_runtime_state` | get | accepted |  |
+| `/run/start_vc_runtime_setup` | run | accepted |  |
+| `/run/cancel_vc_runtime_setup` | run | accepted |  |
+| `/get/data/gpu_memory` | get | accepted |  |
+| `/get/data/resource_usage` | get | accepted |  |
+| `/get/data/resource_forecast` | get | accepted |  |
+| `/get/data/feature_readiness` | get | accepted |  |
 
-## Notifications (core to UI, 95)
+## Requests that no CPUI screen sends (85)
+
+The core serves these requests, but no code of the CPUI app's screens (`native/ui`, `native/app`) names them. The marks tell the requests left from 0.8.x from those of features that the CPUI app is to show. They are kept by hand in `tools/unsent_endpoints.toml`. Many of the values read here also go out in `/run/initialization_complete`.
+
+### Only 0.8.x sent these (60)
+
+The browser UI of 0.8.x sent these. No screen of the CPUI app needs them.
+
+| Endpoints | Why | Written in |
+|---|---|---|
+| `/get/data/available_releases`<br>`/run/update_software`<br>`/run/update_cuda_software`<br>`/get/data/selectable_release_channels` | The Tauri app listed the releases and installed the one the user picked. The CPUI app updates itself (`native/app/src/update.rs`) and has its own list of channels | [App updates](../external-interfaces.md#app-updates) |
+| `/get/data/auto_download_models`<br>`/set/enable/auto_download_models`<br>`/set/disable/auto_download_models` | Automatic download at startup was retired in 0.5.0. The core does not read the value | [Cross-cutting behavior](../cross-cutting.md) |
+| `/get/data/virtual_mic_notice`<br>`/set/disable/virtual_mic_notice` | The virtual microphone guide does not open by itself since #943. The key stays for earlier versions that read the same settings file | [Data formats and storage](../data-and-persistence.md) |
+| `/get/data/selectable_transcription_engines`<br>`/get/data/selectable_groq_whisper_model_list`<br>`/get/data/selectable_openai_whisper_model_list`<br>`/get/data/selectable_custom_whisper_model_list`<br>`/get/data/selectable_deepgram_model_list`<br>`/get/data/selectable_plamo_model_list`<br>`/get/data/selectable_gemini_model_list`<br>`/get/data/selectable_openai_model_list`<br>`/get/data/selectable_groq_model_list`<br>`/get/data/selectable_openrouter_model_list`<br>`/get/data/selectable_openai_compatible_model_list`<br>`/get/data/selectable_lmstudio_model_list`<br>`/get/data/selectable_ollama_model_list`<br>`/get/data/selectable_ctranslate2_weight_type_dict`<br>`/get/data/selectable_translation_compute_device_list`<br>`/get/data/selectable_ocr_source_languages`<br>`/get/data/websocket_auth_token`<br>`/get/data/path_config` | The CPUI app reads the same lists and values straight from the core's `Config` | judged from the code |
+| `/get/data/main_window_geometry`<br>`/set/data/main_window_geometry`<br>`/get/data/usage_environment`<br>`/set/data/usage_environment`<br>`/get/data/catalog_layout`<br>`/set/data/catalog_layout`<br>`/get/data/selected_translation_compute_device`<br>`/set/data/selected_translation_compute_device`<br>`/get/data/selected_translation_compute_type`<br>`/set/data/selected_translation_compute_type` | The CPUI app reads and writes the same settings through the core's `Config` | judged from the code |
+| `/get/data/selected_speaker_device`<br>`/set/data/selected_speaker_device`<br>`/get/data/selectable_mic_device_list`<br>`/get/data/selectable_speaker_device_list` | Devices by name. The CPUI app asks for `selectable_mic_device_options` and `selectable_speaker_device_options` and chooses by ID | judged from the code |
+| `/get/data/ocr_model_readiness` | The CPUI app asks for `ocr_readiness` and `feature_readiness`, whose answers cover the models | judged from the code |
+| `/get/data/main_window_sidebar_compact_mode`<br>`/set/enable/main_window_sidebar_compact_mode`<br>`/set/disable/main_window_sidebar_compact_mode`<br>`/get/data/message_box_ratio`<br>`/set/data/message_box_ratio`<br>`/get/data/textbox_ui_scaling`<br>`/set/data/textbox_ui_scaling`<br>`/get/data/transparency`<br>`/set/data/transparency`<br>`/get/data/settings_window_geometry`<br>`/set/data/settings_window_geometry`<br>`/get/data/compute_mode` | The layout and look of the browser UI's main and settings windows, and the CPU or CUDA mark it showed. The main window of the CPUI app is the settings, without these controls | judged from the code |
+| `/get/data/route_switches`<br>`/set/data/route_switches`<br>`/get/data/io_flow_overlay_settings`<br>`/set/data/io_flow_overlay_settings`<br>`/get/data/overlay_desktop_placement`<br>`/set/data/overlay_desktop_placement` | The route switches, the route display over the desktop and the place a dragged caption window was left at. In the CPUI app a plan holds the routes, and the captions stand at the top or the bottom | judged from the code |
+
+### CPUI screens are to send these (25)
+
+The core's side of features that the CPUI app does not show.
+
+| Endpoints | Why | Written in |
+|---|---|---|
+| `/get/data/builtin_vocabulary`<br>`/run/export_vocabulary`<br>`/run/fetch_vocabulary`<br>`/run/open_filepath_vocabulary_exports` | The dictionary editor, with its files and its import from a URL | #2438, #2049 |
+| `/set/data/speaker_names` | Names for the speakers in the conversation log | #2439 |
+| `/get/data/ocr_portal_restore_token`<br>`/set/data/ocr_portal_restore_token` | The window the user shared for chat reading on Wayland. The chat reader of the CPUI app has no portal chooser | judged from the code |
+| `/run/register_translation_catalog_entry`<br>`/run/remove_translation_catalog_entry`<br>`/run/use_translation_catalog_entry`<br>`/get/data/transcription_catalog`<br>`/run/register_transcription_catalog_entry`<br>`/run/remove_transcription_catalog_entry`<br>`/run/use_transcription_catalog_entry` | The user's own entries in the translation catalog (#413) and the speech recognition catalog (#414) | judged from the code |
+| `/run/start_voice_audition`<br>`/run/stop_voice_audition` | Samples of the text-to-speech and voice changer voices (UC-19 and UC-20, #415). Stop speech ends one already | judged from the code |
+| `/run/verify_model_download` | "Verify files" on the card of a downloaded model (#517) | judged from the code |
+| `/get/data/tts_output_volume`<br>`/set/data/tts_output_volume`<br>`/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | The volumes of speech and the converted voice (#1837). Speech plays at the saved values, which no screen changes | judged from the code |
+| `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices`<br>`/get/data/realtime_asr_models` | Starting and stopping one bundled server, the devices it can run on and the models an external recognition server offers. The CPUI app starts the bundled servers with their feature or at launch | judged from the code |
+
+## Notifications (core to UI, 90)
 
 Messages that the core sends on its own, apart from the answers to requests. The core sends one with `Core::notify(name, result)`, and `RUN_MAPPING` in `controller/mod.rs` turns the name into the endpoint. A name that is not in the table is stopped when it is sent (contract CT-02, `native/core/tests/run_mapping.rs`).
 
-| Name | Endpoint | UI receiver |
-|---|---|---|
-| `enable_translation` | `/run/enable_translation` | — |
-| `enable_transcription_send` | `/run/enable_transcription_send` | — |
-| `enable_transcription_receive` | `/run/enable_transcription_receive` | — |
-| `disable_transcription_send` | `/set/disable/transcription_send` | useMainFunction.updateTranscriptionSendStatus |
-| `disable_transcription_receive` | `/set/disable/transcription_receive` | useMainFunction.updateTranscriptionReceiveStatus |
-| `disable_check_mic_threshold` | `/set/disable/check_mic_threshold` | useVolume.updateMicThresholdCheckStatus |
-| `disable_check_speaker_threshold` | `/set/disable/check_speaker_threshold` | useVolume.updateSpeakerThresholdCheckStatus |
-| `connected_network` | `/run/connected_network` | useHandleNetworkConnection.handleNetworkConnection |
-| `enable_ai_models` | `/run/enable_ai_models` | useIsVrctAvailable.handleAiModelsAvailability |
-| `update_software` | `/run/update_software` | (receive only) |
-| `update_cuda_software` | `/run/update_cuda_software` | (receive only) |
-| `transcription_mic` | `/run/transcription_send_mic_message` | useMessage.addSentMessageLog |
-| `transcription_speaker` | `/run/transcription_receive_speaker_message` | useMessage.addReceivedMessageLog |
-| `transcription_ocr` | `/run/transcription_ocr_message` | useMessage.addReceivedMessageLog |
-| `enable_ocr_capture` | `/run/enable_ocr_capture` | — |
-| `check_mic_volume` | `/run/check_mic_volume` | useVolume.updateVolumeVariable_Mic |
-| `check_speaker_volume` | `/run/check_speaker_volume` | useVolume.updateVolumeVariable_Speaker |
-| `audio_device_switched` | `/run/audio_device_switched` | (receive only) |
-| `error_device` | `/run/error_device` | — |
-| `error_translation_engine` | `/run/error_translation_engine` | — |
-| `message_output_error` | `/run/message_output_error` | — |
-| `error_translation_enable_vram_overflow` | `/run/error_translation_enable_vram_overflow` | — |
-| `error_translation_chat_vram_overflow` | `/run/error_translation_chat_vram_overflow` | — |
-| `error_translation_mic_vram_overflow` | `/run/error_translation_mic_vram_overflow` | — |
-| `error_translation_speaker_vram_overflow` | `/run/error_translation_speaker_vram_overflow` | — |
-| `translation_compute_device_fallback` | `/run/translation_compute_device_fallback` | (receive only) |
-| `word_filter` | `/run/word_filter` | useMessage.addSystemMessageLog_FromBackend |
-| `transcription_recognition_error` | `/run/transcription_recognition_error` | useMessage.addSystemMessageLog_FromBackend |
-| `vad_unavailable` | `/run/vad_unavailable` | — |
-| `downloaded_ctranslate2_weight` | `/run/downloaded_ctranslate2_weight` | useTranslation.downloadedCTranslate2WeightTypeStatus |
-| `ctranslate2_license_notice` | `/run/ctranslate2_license_notice` | — |
-| `translation_model_retired` | `/run/translation_model_retired` | — |
-| `translation_language_unsupported` | `/run/translation_language_unsupported` | — |
-| `selected_mic_host` | `/run/selected_mic_host` | useDevice.updateFromBackendSelectedMicHost |
-| `selected_mic_device_id` | `/run/selected_mic_device_id` | useDevice.updateFromBackendSelectedMicDeviceId |
-| `selectable_mic_device_options` | `/run/selectable_mic_device_options` | useDevice.updateFromBackendMicDeviceOptions |
-| `selected_mic_device` | `/run/selected_mic_device` | useDevice.updateFromBackendSelectedMicDevice |
-| `selected_speaker_device_id` | `/run/selected_speaker_device_id` | useDevice.updateFromBackendSelectedSpeakerDeviceId |
-| `selectable_speaker_device_options` | `/run/selectable_speaker_device_options` | useDevice.updateFromBackendSpeakerDeviceOptions |
-| `selected_speaker_device` | `/run/selected_speaker_device` | useDevice.updateFromBackendSelectedSpeakerDevice |
-| `selected_translation_engines` | `/run/selected_translation_engines` | useLanguageSettings.updateSelectedTranslationEngines |
-| `translation_engines` | `/run/translation_engines` | useLanguageSettings.updateTranslatorAvailability |
-| `selected_your_languages` | `/run/selected_your_languages` | useLanguageSettings.updateSelectedYourLanguages |
-| `selected_target_languages` | `/run/selected_target_languages` | useLanguageSettings.updateSelectedTargetLanguages |
-| `selectable_language_list` | `/run/selectable_language_list` | useLanguageSettings.updateSelectableLanguageList |
-| `selected_translation_compute_type` | `/run/selected_translation_compute_type` | useTranslation.updateFromBackendSelectedTranslationComputeType |
-| `selectable_plamo_model_list` | `/run/selectable_plamo_model_list` | useTranslation.updateFromBackendSelectablePlamoModelList |
-| `selected_plamo_model` | `/run/selected_plamo_model` | useTranslation.updateFromBackendSelectedPlamoModel |
-| `selectable_gemini_model_list` | `/run/selectable_gemini_model_list` | useTranslation.updateFromBackendSelectableGeminiModelList |
-| `selected_gemini_model` | `/run/selected_gemini_model` | useTranslation.updateFromBackendSelectedGeminiModel |
-| `selectable_openai_model_list` | `/run/selectable_openai_model_list` | useTranslation.updateFromBackendSelectableOpenAIModelList |
-| `selected_openai_model` | `/run/selected_openai_model` | useTranslation.updateFromBackendSelectedOpenAIModel |
-| `selectable_groq_model_list` | `/run/selectable_groq_model_list` | useTranslation.updateFromBackendSelectableGroqModelList |
-| `selected_groq_model` | `/run/selected_groq_model` | useTranslation.updateFromBackendSelectedGroqModel |
-| `selectable_openrouter_model_list` | `/run/selectable_openrouter_model_list` | useTranslation.updateFromBackendSelectableOpenRouterModelList |
-| `selected_openrouter_model` | `/run/selected_openrouter_model` | useTranslation.updateFromBackendSelectedOpenRouterModel |
-| `selectable_lmstudio_model_list` | `/run/selectable_lmstudio_model_list` | useTranslation.updateFromBackendSelectableLMStudioModelList |
-| `selected_lmstudio_model` | `/run/selected_lmstudio_model` | useTranslation.updateFromBackendSelectedLMStudioModel |
-| `selectable_openai_compatible_model_list` | `/run/selectable_openai_compatible_model_list` | useTranslation.updateFromBackendSelectableOpenAICompatibleModelList |
-| `selected_openai_compatible_model` | `/run/selected_openai_compatible_model` | useTranslation.updateFromBackendSelectedOpenAICompatibleModel |
-| `selectable_ollama_model_list` | `/run/selectable_ollama_model_list` | useTranslation.updateFromBackendSelectableOllamaModelList |
-| `selected_ollama_model` | `/run/selected_ollama_model` | useTranslation.updateFromBackendSelectedOllamaModel |
-| `selectable_groq_whisper_model_list` | `/run/selectable_groq_whisper_model_list` | useTranscription.updateFromBackendSelectableGroqWhisperModelList |
-| `selected_groq_whisper_model` | `/run/selected_groq_whisper_model` | useTranscription.updateFromBackendSelectedGroqWhisperModel |
-| `selectable_openai_whisper_model_list` | `/run/selectable_openai_whisper_model_list` | useTranscription.updateFromBackendSelectableOpenAIWhisperModelList |
-| `selected_openai_whisper_model` | `/run/selected_openai_whisper_model` | useTranscription.updateFromBackendSelectedOpenAIWhisperModel |
-| `selectable_custom_whisper_model_list` | `/run/selectable_custom_whisper_model_list` | useTranscription.updateFromBackendSelectableCustomWhisperModelList |
-| `selected_custom_whisper_model` | `/run/selected_custom_whisper_model` | useTranscription.updateFromBackendSelectedCustomWhisperModel |
-| `selectable_deepgram_model_list` | `/run/selectable_deepgram_model_list` | useTranscription.updateFromBackendSelectableDeepgramModelList |
-| `selected_deepgram_model` | `/run/selected_deepgram_model` | useTranscription.updateFromBackendSelectedDeepgramModel |
-| `overlay_small_log_settings` | `/run/overlay_small_log_settings` | useVr.updateFromBackendOverlaySmallLogSettings |
-| `vr_panel_pointer` | `/run/vr_panel_pointer` | useVrPanelPointer.forwardVrPanelPointer |
-| `vr_panel_log_out_of_view` | `/run/vr_panel_log_out_of_view` | useVrPanelLogOutOfView.updateVrPanelLogOutOfView |
-| `overlay_vr_launcher_hand` | `/run/overlay_vr_launcher_hand` | useVr.updateFromBackendOverlayVrLauncherHand |
-| `vr_panel_launcher_intro` | `/run/vr_panel_launcher_intro` | useVrPanelLauncherIntro.updateVrPanelLauncherIntro |
-| `overlay_vr_panel_anchor` | `/run/overlay_vr_panel_anchor` | useVr.updateFromBackendOverlayVrPanelAnchor |
-| `vr_panel_layout` | `/run/vr_panel_layout` | useVr.updateFromBackendVrPanelLayout |
-| `overlay_large_log_settings` | `/run/overlay_large_log_settings` | useVr.updateFromBackendOverlayLargeLogSettings |
-| `selectable_mic_host_list` | `/run/selectable_mic_host_list` | useDevice.updateFromBackendMicHostList |
-| `selectable_mic_device_list` | `/run/selectable_mic_device_list` | useDevice.updateFromBackendMicDeviceList |
-| `selectable_speaker_device_list` | `/run/selectable_speaker_device_list` | useDevice.updateFromBackendSpeakerDeviceList |
-| `software_update_info` | `/run/software_update_info` | useSoftwareVersion.updateSoftwareVersionInfo |
-| `virtual_mic_level` | `/run/virtual_mic_level` | useVirtualMic.updateLevel |
-| `initialization_progress` | `/run/initialization_progress` | useInitProgress.updateInitProgress |
-| `initialization_complete` | `/run/initialization_complete` | — |
-| `config_file_unreadable` | `/run/config_file_unreadable` | (receive only) |
-| `config_save_failed` | `/run/config_save_failed` | (receive only) |
-| `config_save_recovered` | `/run/config_save_recovered` | (receive only) |
-| `secret_store_failed` | `/run/secret_store_failed` | (receive only) |
-| `talk_ai_status` | `/run/talk_ai_status` | useTalkAiSession.updateStatus |
-| `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | useTalkAiProxy.updateTranscript |
-| `talk_ai_avatar` | `/run/talk_ai_avatar` | useTalkAiAvatar.updateCue |
-| `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
-| `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
-| `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
-
-## Endpoints with no receiver in the UI (16)
-
-In the archived browser UI, if one of these arrives with status 200, the UI writes it to the console as `Invalid endpoint`. Error notifications that arrive with status 400 (`/run/error_…` and others) are handled by `errorHandling_Backend` through the error routes (`errors/backendErrorRoutes.ts`), and `/run/initialization_complete` is handled separately by `receiveRoutes`, so an endpoint that is one of these does no harm.
-
-- `/run/ctranslate2_license_notice`
-- `/run/enable_ocr_capture`
-- `/run/enable_transcription_receive`
-- `/run/enable_transcription_send`
-- `/run/enable_translation`
-- `/run/error_device`
-- `/run/error_translation_chat_vram_overflow`
-- `/run/error_translation_enable_vram_overflow`
-- `/run/error_translation_engine`
-- `/run/error_translation_mic_vram_overflow`
-- `/run/error_translation_speaker_vram_overflow`
-- `/run/initialization_complete`
-- `/run/message_output_error`
-- `/run/translation_language_unsupported`
-- `/run/translation_model_retired`
-- `/run/vad_unavailable`
-
-## Routes only in the UI (65)
-
-Routes that have a receiver in the UI but are not among the core's requests and notifications. Most are made mechanically from the definitions in `ui_config_setter.ts` and are not used.
-
-- `/run/io_trace`
-- `/run/realtime_caption`
-- `/set/data/auto_clear_message_box`
-- `/set/data/auto_download_models`
-- `/set/data/auto_mic_select`
-- `/set/data/auto_speaker_select`
-- `/set/data/check_software_updates`
-- `/set/data/clipboard`
-- `/set/data/convert_message_to_hiragana`
-- `/set/data/convert_message_to_romaji`
-- `/set/data/logger_feature`
-- `/set/data/mic_automatic_threshold`
-- `/set/data/mic_confirm_before_send`
-- `/set/data/mic_vad_filter`
-- `/set/data/notification_vrc_sfx`
-- `/set/data/obs_browser_source`
-- `/set/data/ocr_chatbox_filter`
-- `/set/data/ocr_use_chatbox_detector`
-- `/set/data/osc_query`
-- `/set/data/overlay_desktop`
-- `/set/data/overlay_large_log`
-- `/set/data/overlay_show_only_translated_messages`
-- `/set/data/overlay_small_log`
-- `/set/data/overlay_vr_launcher_auto_hide`
-- `/set/data/overlay_vr_panel`
-- `/set/data/overlay_vr_panel_locked`
-- `/set/data/overlay_vr_tooltip`
-- `/set/data/safe_mode`
-- `/set/data/selectable_custom_whisper_model_list`
-- `/set/data/selectable_deepgram_model_list`
-- `/set/data/selectable_gemini_model_list`
-- `/set/data/selectable_groq_model_list`
-- `/set/data/selectable_groq_whisper_model_list`
-- `/set/data/selectable_lmstudio_model_list`
-- `/set/data/selectable_mic_device_list`
-- `/set/data/selectable_mic_device_options`
-- `/set/data/selectable_mic_host_list`
-- `/set/data/selectable_ocr_source_languages`
-- `/set/data/selectable_ollama_model_list`
-- `/set/data/selectable_openai_compatible_model_list`
-- `/set/data/selectable_openai_model_list`
-- `/set/data/selectable_openai_whisper_model_list`
-- `/set/data/selectable_openrouter_model_list`
-- `/set/data/selectable_plamo_model_list`
-- `/set/data/selectable_speaker_device_list`
-- `/set/data/selectable_speaker_device_options`
-- `/set/data/selectable_translation_compute_device_list`
-- `/set/data/send_message_to_vrc`
-- `/set/data/send_only_translated_messages`
-- `/set/data/send_received_message_to_vrc`
-- `/set/data/show_resend_button`
-- `/set/data/speaker_automatic_threshold`
-- `/set/data/speaker_vad_filter`
-- `/set/data/start_speech_servers_at_launch`
-- `/set/data/steamvr_auto_launch`
-- `/set/data/talk_ai_avatar_overlay`
-- `/set/data/talk_ai_local_vision`
-- `/set/data/telemetry`
-- `/set/data/tray_companion_hexagram`
-- `/set/data/vrc_mic_mute_sync`
-- `/set/data/vrchat_presence_check`
-- `/set/data/websocket_server`
-- `/set/data/websocket_speaker_names`
-- `/set/disable/tray_companion_wheel_hint_shown`
-- `/set/enable/tray_companion_wheel_hint_shown`
+| Name | Endpoint |
+|---|---|
+| `enable_translation` | `/run/enable_translation` |
+| `enable_transcription_send` | `/run/enable_transcription_send` |
+| `enable_transcription_receive` | `/run/enable_transcription_receive` |
+| `disable_transcription_send` | `/set/disable/transcription_send` |
+| `disable_transcription_receive` | `/set/disable/transcription_receive` |
+| `disable_check_mic_threshold` | `/set/disable/check_mic_threshold` |
+| `disable_check_speaker_threshold` | `/set/disable/check_speaker_threshold` |
+| `connected_network` | `/run/connected_network` |
+| `enable_ai_models` | `/run/enable_ai_models` |
+| `update_software` | `/run/update_software` |
+| `update_cuda_software` | `/run/update_cuda_software` |
+| `transcription_mic` | `/run/transcription_send_mic_message` |
+| `transcription_speaker` | `/run/transcription_receive_speaker_message` |
+| `transcription_ocr` | `/run/transcription_ocr_message` |
+| `enable_ocr_capture` | `/run/enable_ocr_capture` |
+| `check_mic_volume` | `/run/check_mic_volume` |
+| `check_speaker_volume` | `/run/check_speaker_volume` |
+| `audio_device_switched` | `/run/audio_device_switched` |
+| `error_device` | `/run/error_device` |
+| `error_translation_engine` | `/run/error_translation_engine` |
+| `message_output_error` | `/run/message_output_error` |
+| `error_translation_enable_vram_overflow` | `/run/error_translation_enable_vram_overflow` |
+| `error_translation_chat_vram_overflow` | `/run/error_translation_chat_vram_overflow` |
+| `error_translation_mic_vram_overflow` | `/run/error_translation_mic_vram_overflow` |
+| `error_translation_speaker_vram_overflow` | `/run/error_translation_speaker_vram_overflow` |
+| `translation_compute_device_fallback` | `/run/translation_compute_device_fallback` |
+| `word_filter` | `/run/word_filter` |
+| `transcription_recognition_error` | `/run/transcription_recognition_error` |
+| `vad_unavailable` | `/run/vad_unavailable` |
+| `downloaded_ctranslate2_weight` | `/run/downloaded_ctranslate2_weight` |
+| `ctranslate2_license_notice` | `/run/ctranslate2_license_notice` |
+| `translation_model_retired` | `/run/translation_model_retired` |
+| `translation_language_unsupported` | `/run/translation_language_unsupported` |
+| `selected_mic_host` | `/run/selected_mic_host` |
+| `selected_mic_device_id` | `/run/selected_mic_device_id` |
+| `selectable_mic_device_options` | `/run/selectable_mic_device_options` |
+| `selected_mic_device` | `/run/selected_mic_device` |
+| `selected_speaker_device_id` | `/run/selected_speaker_device_id` |
+| `selectable_speaker_device_options` | `/run/selectable_speaker_device_options` |
+| `selected_speaker_device` | `/run/selected_speaker_device` |
+| `selected_translation_engines` | `/run/selected_translation_engines` |
+| `translation_engines` | `/run/translation_engines` |
+| `selected_your_languages` | `/run/selected_your_languages` |
+| `selected_target_languages` | `/run/selected_target_languages` |
+| `selectable_language_list` | `/run/selectable_language_list` |
+| `selected_translation_compute_type` | `/run/selected_translation_compute_type` |
+| `selectable_plamo_model_list` | `/run/selectable_plamo_model_list` |
+| `selected_plamo_model` | `/run/selected_plamo_model` |
+| `selectable_gemini_model_list` | `/run/selectable_gemini_model_list` |
+| `selected_gemini_model` | `/run/selected_gemini_model` |
+| `selectable_openai_model_list` | `/run/selectable_openai_model_list` |
+| `selected_openai_model` | `/run/selected_openai_model` |
+| `selectable_groq_model_list` | `/run/selectable_groq_model_list` |
+| `selected_groq_model` | `/run/selected_groq_model` |
+| `selectable_openrouter_model_list` | `/run/selectable_openrouter_model_list` |
+| `selected_openrouter_model` | `/run/selected_openrouter_model` |
+| `selectable_lmstudio_model_list` | `/run/selectable_lmstudio_model_list` |
+| `selected_lmstudio_model` | `/run/selected_lmstudio_model` |
+| `selectable_openai_compatible_model_list` | `/run/selectable_openai_compatible_model_list` |
+| `selected_openai_compatible_model` | `/run/selected_openai_compatible_model` |
+| `selectable_ollama_model_list` | `/run/selectable_ollama_model_list` |
+| `selected_ollama_model` | `/run/selected_ollama_model` |
+| `selectable_groq_whisper_model_list` | `/run/selectable_groq_whisper_model_list` |
+| `selected_groq_whisper_model` | `/run/selected_groq_whisper_model` |
+| `selectable_openai_whisper_model_list` | `/run/selectable_openai_whisper_model_list` |
+| `selected_openai_whisper_model` | `/run/selected_openai_whisper_model` |
+| `selectable_custom_whisper_model_list` | `/run/selectable_custom_whisper_model_list` |
+| `selected_custom_whisper_model` | `/run/selected_custom_whisper_model` |
+| `selectable_deepgram_model_list` | `/run/selectable_deepgram_model_list` |
+| `selected_deepgram_model` | `/run/selected_deepgram_model` |
+| `overlay_small_log_settings` | `/run/overlay_small_log_settings` |
+| `overlay_large_log_settings` | `/run/overlay_large_log_settings` |
+| `selectable_mic_host_list` | `/run/selectable_mic_host_list` |
+| `selectable_mic_device_list` | `/run/selectable_mic_device_list` |
+| `selectable_speaker_device_list` | `/run/selectable_speaker_device_list` |
+| `software_update_info` | `/run/software_update_info` |
+| `virtual_mic_level` | `/run/virtual_mic_level` |
+| `initialization_progress` | `/run/initialization_progress` |
+| `initialization_complete` | `/run/initialization_complete` |
+| `config_file_unreadable` | `/run/config_file_unreadable` |
+| `config_save_failed` | `/run/config_save_failed` |
+| `config_save_recovered` | `/run/config_save_recovered` |
+| `secret_store_failed` | `/run/secret_store_failed` |
+| `talk_ai_status` | `/run/talk_ai_status` |
+| `talk_ai_answer` | `/run/talk_ai_answer` |
+| `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` |
+| `talk_ai_avatar` | `/run/talk_ai_avatar` |
+| `enable_osc_query` | `/run/enable_osc_query` |
+| `steamvr_auto_launch` | `/run/steamvr_auto_launch` |
+| `avatar_parameter_control` | `/run/avatar_parameter_control` |
 
 ---
 
@@ -828,810 +726,708 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 
 - 初期化前: 「待つ」は初期化が終わるまでロックされる要求（中核が約30秒まで入れ直し、解けなければ423を返す）。「可」は起動直後から受け付ける。
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
-- UIの受信先（0.8.xの凍結記録。CPUIは対象外）: 200の応答を処理するブラウザー版のフック（`tests/contracts/route_manifest.json`に記録）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（605件: 取得 267、設定 153、削除 13、有効化 54、無効化 57、実行 61）
+## 要求（565件: 取得 252、設定 144、削除 13、有効化 49、無効化 52、実行 55）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
-| エンドポイント | 種別 | 初期化前 | UIの受信先 | 備考 |
-|---|---|---|---|---|
-| `/get/data/foreground` | 取得 | 可 | useMainFunction.restoreForeground |  |
-| `/set/enable/foreground` | 有効化 | 可 | useMainFunction.updateForegroundStatus |  |
-| `/set/disable/foreground` | 無効化 | 可 | useMainFunction.updateForegroundStatus |  |
-| `/get/data/selected_tab_no` | 取得 | 可 | useLanguageSettings.updateSelectedPresetTabNumber |  |
-| `/set/data/selected_tab_no` | 設定 | 可 | useLanguageSettings.updateSelectedPresetTabNumber |  |
-| `/get/data/main_window_sidebar_compact_mode` | 取得 | 可 | useIsMainPageCompactMode.updateIsMainPageCompactMode |  |
-| `/set/enable/main_window_sidebar_compact_mode` | 有効化 | 可 | useIsMainPageCompactMode.updateIsMainPageCompactMode |  |
-| `/set/disable/main_window_sidebar_compact_mode` | 無効化 | 可 | useIsMainPageCompactMode.updateIsMainPageCompactMode |  |
-| `/get/data/selectable_translation_engines` | 取得 | 可 | useLanguageSettings.updateTranslatorAvailability |  |
-| `/get/data/selectable_language_list` | 取得 | 可 | useLanguageSettings.updateSelectableLanguageList |  |
-| `/get/data/selected_translation_engines` | 取得 | 待つ | useLanguageSettings.updateSelectedTranslationEngines |  |
-| `/set/data/selected_translation_engines` | 設定 | 可 | useLanguageSettings.updateSelectedTranslationEngines |  |
-| `/get/data/selected_your_languages` | 取得 | 可 | useLanguageSettings.updateSelectedYourLanguages |  |
-| `/set/data/selected_your_languages` | 設定 | 可 | useLanguageSettings.updateSelectedYourLanguages |  |
-| `/get/data/selected_target_languages` | 取得 | 可 | useLanguageSettings.updateSelectedTargetLanguages |  |
-| `/set/data/selected_target_languages` | 設定 | 可 | useLanguageSettings.updateSelectedTargetLanguages |  |
-| `/get/data/selectable_transcription_engines` | 取得 | 待つ | useTranscription.updateFromBackendSelectableTranscriptionEngines |  |
-| `/get/data/selected_transcription_engine` | 取得 | 待つ | useTranscription.updateFromBackendSelectedTranscriptionEngine |  |
-| `/set/data/selected_transcription_engine` | 設定 | 待つ | useTranscription.setSuccessSelectedTranscriptionEngine |  |
-| `/get/data/selectable_groq_whisper_model_list` | 取得 | 可 | useTranscription.updateFromBackendSelectableGroqWhisperModelList |  |
-| `/get/data/selected_groq_whisper_model` | 取得 | 可 | useTranscription.updateFromBackendSelectedGroqWhisperModel |  |
-| `/set/data/selected_groq_whisper_model` | 設定 | 待つ | useTranscription.setSuccessSelectedGroqWhisperModel |  |
-| `/get/data/selectable_openai_whisper_model_list` | 取得 | 可 | useTranscription.updateFromBackendSelectableOpenAIWhisperModelList |  |
-| `/get/data/selected_openai_whisper_model` | 取得 | 可 | useTranscription.updateFromBackendSelectedOpenAIWhisperModel |  |
-| `/set/data/selected_openai_whisper_model` | 設定 | 待つ | useTranscription.setSuccessSelectedOpenAIWhisperModel |  |
-| `/get/data/custom_whisper_url` | 取得 | 可 | useTranscription.updateFromBackendCustomWhisperURL |  |
-| `/get/data/selectable_custom_whisper_model_list` | 取得 | 可 | useTranscription.updateFromBackendSelectableCustomWhisperModelList |  |
-| `/get/data/selected_custom_whisper_model` | 取得 | 可 | useTranscription.updateFromBackendSelectedCustomWhisperModel |  |
-| `/set/data/selected_custom_whisper_model` | 設定 | 待つ | useTranscription.setSuccessSelectedCustomWhisperModel |  |
-| `/get/data/selectable_deepgram_model_list` | 取得 | 可 | useTranscription.updateFromBackendSelectableDeepgramModelList |  |
-| `/get/data/selected_deepgram_model` | 取得 | 可 | useTranscription.updateFromBackendSelectedDeepgramModel |  |
-| `/set/data/selected_deepgram_model` | 設定 | 待つ | useTranscription.setSuccessSelectedDeepgramModel |  |
-| `/get/data/selectable_release_channels` | 取得 | 可 | （受け取るだけ） |  |
-| `/get/data/release_channel` | 取得 | 可 | useOthers.updateFromBackendReleaseChannel |  |
-| `/set/data/release_channel` | 設定 | 可 | useOthers.setSuccessReleaseChannel |  |
-| `/get/data/telemetry` | 取得 | 可 | useOthers.updateFromBackendTelemetry |  |
-| `/get/data/auto_download_models` | 取得 | 可 | useOthers.updateFromBackendAutoDownloadModels |  |
-| `/set/enable/auto_download_models` | 有効化 | 可 | useOthers.setSuccessAutoDownloadModels |  |
-| `/set/disable/auto_download_models` | 無効化 | 可 | useOthers.setSuccessAutoDownloadModels |  |
-| `/get/data/safe_mode` | 取得 | 可 | useAdvancedSettings.updateFromBackendSafeMode |  |
-| `/set/enable/safe_mode` | 有効化 | 可 | useAdvancedSettings.setSuccessSafeMode |  |
-| `/set/disable/safe_mode` | 無効化 | 可 | useAdvancedSettings.setSuccessSafeMode |  |
-| `/get/data/resource_budget_deduction_gib` | 取得 | 可 | useAdvancedSettings.updateFromBackendResourceBudgetDeductionGib |  |
-| `/set/data/resource_budget_deduction_gib` | 設定 | 可 | useAdvancedSettings.setSuccessResourceBudgetDeductionGib |  |
-| `/run/shutdown` | 実行 | 可 | （受け取るだけ） |  |
-| `/run/swap_your_language_and_target_language` | 実行 | 可 | useLanguageSettings.updateBothSelectedLanguages |  |
-| `/set/disable/translation` | 無効化 | 待つ | useMainFunction.updateTranslationStatus |  |
-| `/get/data/auto_mic_select` | 取得 | 可 | useDevice.updateFromBackendEnableAutoMicSelect |  |
-| `/get/data/auto_speaker_select` | 取得 | 可 | useDevice.updateFromBackendEnableAutoSpeakerSelect |  |
-| `/get/data/selected_mic_host` | 取得 | 可 | useDevice.updateFromBackendSelectedMicHost |  |
-| `/get/data/selected_mic_device` | 取得 | 可 | useDevice.updateFromBackendSelectedMicDevice |  |
-| `/get/data/selected_mic_device_id` | 取得 | 可 | useDevice.updateFromBackendSelectedMicDeviceId |  |
-| `/get/data/selected_speaker_device` | 取得 | 可 | useDevice.updateFromBackendSelectedSpeakerDevice |  |
-| `/get/data/selected_speaker_device_id` | 取得 | 可 | useDevice.updateFromBackendSelectedSpeakerDeviceId |  |
-| `/get/data/voice_settings` | 取得 | 可 | useVoice.updateSettings | ログで伏せる |
-| `/get/data/rvc_block_ms` | 取得 | 可 | useAdvancedSettings.updateFromBackendRvcBlockMs |  |
-| `/set/data/rvc_block_ms` | 設定 | 可 | useAdvancedSettings.setSuccessRvcBlockMs |  |
-| `/get/data/tts_output_volume` | 取得 | 可 | useRoutes.updateFromBackendTtsOutputVolume |  |
-| `/set/data/tts_output_volume` | 設定 | 可 | useRoutes.setSuccessTtsOutputVolume |  |
-| `/get/data/rvc_output_volume` | 取得 | 可 | useRoutes.updateFromBackendRvcOutputVolume |  |
-| `/set/data/rvc_output_volume` | 設定 | 可 | useRoutes.setSuccessRvcOutputVolume |  |
-| `/get/data/version` | 取得 | 可 | useSoftwareVersion.updateSoftwareVersion |  |
-| `/get/data/transparency` | 取得 | 可 | useAppearance.updateFromBackendTransparency |  |
-| `/set/data/transparency` | 設定 | 可 | useAppearance.setSuccessTransparency |  |
-| `/get/data/ui_scaling` | 取得 | 可 | useAppearance.updateFromBackendUiScaling |  |
-| `/set/data/ui_scaling` | 設定 | 可 | useAppearance.setSuccessUiScaling |  |
-| `/get/data/textbox_ui_scaling` | 取得 | 可 | useAppearance.updateFromBackendMessageLogUiScaling |  |
-| `/set/data/textbox_ui_scaling` | 設定 | 可 | useAppearance.setSuccessMessageLogUiScaling |  |
-| `/get/data/message_box_ratio` | 取得 | 可 | useMessageInputBoxRatio.updateMessageInputBoxRatio |  |
-| `/set/data/message_box_ratio` | 設定 | 可 | useMessageInputBoxRatio.updateMessageInputBoxRatio |  |
-| `/get/data/send_message_button_type` | 取得 | 可 | useAppearance.updateFromBackendSendMessageButtonType |  |
-| `/set/data/send_message_button_type` | 設定 | 可 | useAppearance.setSuccessSendMessageButtonType |  |
-| `/get/data/show_resend_button` | 取得 | 可 | useAppearance.updateFromBackendShowResendButton |  |
-| `/set/enable/show_resend_button` | 有効化 | 可 | useAppearance.setSuccessShowResendButton |  |
-| `/set/disable/show_resend_button` | 無効化 | 可 | useAppearance.setSuccessShowResendButton |  |
-| `/get/data/font_family` | 取得 | 可 | useAppearance.updateFromBackendSelectedFontFamily |  |
-| `/set/data/font_family` | 設定 | 可 | useAppearance.setSuccessSelectedFontFamily |  |
-| `/get/data/ui_language` | 取得 | 可 | useAppearance.updateFromBackendUiLanguage |  |
-| `/set/data/ui_language` | 設定 | 可 | useAppearance.setSuccessUiLanguage |  |
-| `/get/data/main_window_geometry` | 取得 | 可 | （受け取るだけ） |  |
-| `/set/data/main_window_geometry` | 設定 | 可 | （受け取るだけ） |  |
-| `/get/data/settings_window_geometry` | 取得 | 可 | （受け取るだけ） |  |
-| `/set/data/settings_window_geometry` | 設定 | 可 | （受け取るだけ） |  |
-| `/get/data/compute_mode` | 取得 | 可 | useComputeMode.updateComputeMode |  |
-| `/get/data/selectable_translation_compute_device_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableTranslationComputeDeviceList |  |
-| `/get/data/selected_translation_compute_device` | 取得 | 可 | useTranslation.updateFromBackendSelectedTranslationComputeDevice |  |
-| `/set/data/selected_translation_compute_device` | 設定 | 可 | useTranslation.setSuccessSelectedTranslationComputeDevice |  |
-| `/get/data/selectable_ctranslate2_weight_type_dict` | 取得 | 可 | useTranslation.updateDownloadedCTranslate2WeightTypeStatus |  |
-| `/get/data/selected_ctranslate2_weight_type` | 取得 | 可 | useTranslation.updateFromBackendSelectedCTranslate2WeightType |  |
-| `/get/data/selected_translation_compute_type` | 取得 | 可 | useTranslation.updateFromBackendSelectedTranslationComputeType |  |
-| `/set/data/selected_translation_compute_type` | 設定 | 可 | useTranslation.setSuccessSelectedTranslationComputeType |  |
-| `/get/data/convert_message_to_romaji` | 取得 | 可 | useOthers.updateFromBackendConvertMessageToRomaji |  |
-| `/set/enable/convert_message_to_romaji` | 有効化 | 可 | useOthers.setSuccessConvertMessageToRomaji |  |
-| `/set/disable/convert_message_to_romaji` | 無効化 | 可 | useOthers.setSuccessConvertMessageToRomaji |  |
-| `/get/data/convert_message_to_hiragana` | 取得 | 可 | useOthers.updateFromBackendConvertMessageToHiragana |  |
-| `/set/enable/convert_message_to_hiragana` | 有効化 | 可 | useOthers.setSuccessConvertMessageToHiragana |  |
-| `/set/disable/convert_message_to_hiragana` | 無効化 | 可 | useOthers.setSuccessConvertMessageToHiragana |  |
-| `/get/data/mic_threshold` | 取得 | 可 | useDevice.updateFromBackendMicThreshold |  |
-| `/set/data/mic_threshold` | 設定 | 可 | useDevice.setSuccessMicThreshold |  |
-| `/get/data/mic_automatic_threshold` | 取得 | 可 | useDevice.updateFromBackendEnableAutomaticMicThreshold |  |
-| `/set/enable/mic_automatic_threshold` | 有効化 | 可 | useDevice.setSuccessEnableAutomaticMicThreshold |  |
-| `/set/disable/mic_automatic_threshold` | 無効化 | 可 | useDevice.setSuccessEnableAutomaticMicThreshold |  |
-| `/get/data/mic_record_timeout` | 取得 | 可 | useTranscription.updateFromBackendMicRecordTimeout |  |
-| `/set/data/mic_record_timeout` | 設定 | 可 | useTranscription.setSuccessMicRecordTimeout |  |
-| `/get/data/mic_phrase_timeout` | 取得 | 可 | useTranscription.updateFromBackendMicPhraseTimeout |  |
-| `/set/data/mic_phrase_timeout` | 設定 | 可 | useTranscription.setSuccessMicPhraseTimeout |  |
-| `/get/data/mic_max_phrases` | 取得 | 可 | useTranscription.updateFromBackendMicMaxWords |  |
-| `/set/data/mic_max_phrases` | 設定 | 可 | useTranscription.setSuccessMicMaxWords |  |
-| `/get/data/hotkeys` | 取得 | 可 | useHotkeys.updateHotkeys |  |
-| `/set/data/hotkeys` | 設定 | 可 | useHotkeys.setSuccessHotkeys |  |
-| `/get/data/avatar_parameters` | 取得 | 可 | useOthers.updateFromBackendAvatarParameters |  |
-| `/set/data/avatar_parameters` | 設定 | 可 | useOthers.setSuccessAvatarParameters |  |
-| `/get/data/saved_phrases` | 取得 | 可 | useSavedPhrases.updateFromBackendSavedPhrases | ログで伏せる |
-| `/set/data/saved_phrases` | 設定 | 可 | useSavedPhrases.setSuccessSavedPhrases | ログで伏せる |
-| `/get/data/experimental_features` | 取得 | 可 | useExperimentalFeatures.updateFromBackendExperimentalFeatures |  |
-| `/set/data/experimental_features` | 設定 | 可 | useExperimentalFeatures.setSuccessExperimentalFeatures |  |
-| `/get/data/route_switches` | 取得 | 可 | useRoutes.updateFromBackendRouteSwitches |  |
-| `/set/data/route_switches` | 設定 | 可 | useRoutes.setSuccessRouteSwitches |  |
-| `/get/data/usage_presets` | 取得 | 可 | useUsagePresets.updateFromBackendUsagePresets |  |
-| `/set/data/usage_presets` | 設定 | 可 | useUsagePresets.setSuccessUsagePresets |  |
-| `/get/data/usage_environment` | 取得 | 可 | useUsageEnvironment.updateFromBackendUsageEnvironment |  |
-| `/set/data/usage_environment` | 設定 | 可 | useUsageEnvironment.setSuccessUsageEnvironment |  |
-| `/get/data/catalog_layout` | 取得 | 可 | useAppearance.updateFromBackendCatalogLayout |  |
-| `/set/data/catalog_layout` | 設定 | 可 | useAppearance.setSuccessCatalogLayout |  |
-| `/get/data/theme` | 取得 | 可 | useAppearance.updateFromBackendTheme |  |
-| `/set/data/theme` | 設定 | 可 | useAppearance.setSuccessTheme |  |
-| `/get/data/llm_translation_temperature` | 取得 | 可 | useTranslation.updateFromBackendLLMTranslationTemperature |  |
-| `/set/data/llm_translation_temperature` | 設定 | 可 | useTranslation.setSuccessLLMTranslationTemperature |  |
-| `/get/data/llm_translation_instructions` | 取得 | 可 | useTranslation.updateFromBackendLLMTranslationInstructions | ログで伏せる |
-| `/set/data/llm_translation_instructions` | 設定 | 可 | useTranslation.setSuccessLLMTranslationInstructions | ログで伏せる |
-| `/get/data/tray_companion_hexagram` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionHexagram |  |
-| `/set/enable/tray_companion_hexagram` | 有効化 | 可 | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
-| `/set/disable/tray_companion_hexagram` | 無効化 | 可 | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
-| `/get/data/tray_companion_edge` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionEdge |  |
-| `/set/data/tray_companion_edge` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionEdge |  |
-| `/get/data/tray_companion_monitor` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionMonitor |  |
-| `/set/data/tray_companion_monitor` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionMonitor |  |
-| `/get/data/tray_companion_wheel_hint_shown` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionWheelHintShown |  |
-| `/set/data/tray_companion_wheel_hint_shown` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionWheelHintShown |  |
-| `/get/data/tray_companion_position` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionPosition |  |
-| `/set/data/tray_companion_position` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionPosition |  |
-| `/get/data/tray_companion_rotation` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionRotation |  |
-| `/set/data/tray_companion_rotation` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionRotation |  |
-| `/get/data/mic_avg_logprob` | 取得 | 可 | useTranscription.updateFromBackendMicAvgLogprob |  |
-| `/set/data/mic_avg_logprob` | 設定 | 可 | useTranscription.setSuccessMicAvgLogprob |  |
-| `/get/data/mic_no_speech_prob` | 取得 | 可 | useTranscription.updateFromBackendMicNoSpeechProb |  |
-| `/set/data/mic_no_speech_prob` | 設定 | 可 | useTranscription.setSuccessMicNoSpeechProb |  |
-| `/get/data/mic_vad_filter` | 取得 | 可 | useDevice.updateFromBackendMicVadFilter |  |
-| `/set/enable/mic_vad_filter` | 有効化 | 可 | useDevice.setSuccessMicVadFilter |  |
-| `/set/disable/mic_vad_filter` | 無効化 | 可 | useDevice.setSuccessMicVadFilter |  |
-| `/get/data/mic_word_filter` | 取得 | 可 | useTranscription.updateFromBackendMicWordFilterList |  |
-| `/set/data/mic_word_filter` | 設定 | 可 | useTranscription.setSuccessMicWordFilterList |  |
-| `/get/data/mic_confirm_before_send` | 取得 | 可 | useTranscription.updateFromBackendEnableMicConfirmBeforeSend |  |
-| `/set/enable/mic_confirm_before_send` | 有効化 | 可 | useTranscription.setSuccessEnableMicConfirmBeforeSend |  |
-| `/set/disable/mic_confirm_before_send` | 無効化 | 可 | useTranscription.setSuccessEnableMicConfirmBeforeSend |  |
-| `/get/data/speaker_threshold` | 取得 | 可 | useDevice.updateFromBackendSpeakerThreshold |  |
-| `/set/data/speaker_threshold` | 設定 | 可 | useDevice.setSuccessSpeakerThreshold |  |
-| `/get/data/speaker_automatic_threshold` | 取得 | 可 | useDevice.updateFromBackendEnableAutomaticSpeakerThreshold |  |
-| `/set/enable/speaker_automatic_threshold` | 有効化 | 可 | useDevice.setSuccessEnableAutomaticSpeakerThreshold |  |
-| `/set/disable/speaker_automatic_threshold` | 無効化 | 可 | useDevice.setSuccessEnableAutomaticSpeakerThreshold |  |
-| `/get/data/speaker_record_timeout` | 取得 | 可 | useTranscription.updateFromBackendSpeakerRecordTimeout |  |
-| `/set/data/speaker_record_timeout` | 設定 | 可 | useTranscription.setSuccessSpeakerRecordTimeout |  |
-| `/get/data/speaker_phrase_timeout` | 取得 | 可 | useTranscription.updateFromBackendSpeakerPhraseTimeout |  |
-| `/set/data/speaker_phrase_timeout` | 設定 | 可 | useTranscription.setSuccessSpeakerPhraseTimeout |  |
-| `/get/data/speaker_max_phrases` | 取得 | 可 | useTranscription.updateFromBackendSpeakerMaxWords |  |
-| `/set/data/speaker_max_phrases` | 設定 | 可 | useTranscription.setSuccessSpeakerMaxWords |  |
-| `/get/data/speaker_avg_logprob` | 取得 | 可 | useTranscription.updateFromBackendSpeakerAvgLogprob |  |
-| `/set/data/speaker_avg_logprob` | 設定 | 可 | useTranscription.setSuccessSpeakerAvgLogprob |  |
-| `/get/data/speaker_no_speech_prob` | 取得 | 可 | useTranscription.updateFromBackendSpeakerNoSpeechProb |  |
-| `/set/data/speaker_no_speech_prob` | 設定 | 可 | useTranscription.setSuccessSpeakerNoSpeechProb |  |
-| `/get/data/speaker_vad_filter` | 取得 | 可 | useDevice.updateFromBackendSpeakerVadFilter |  |
-| `/set/enable/speaker_vad_filter` | 有効化 | 可 | useDevice.setSuccessSpeakerVadFilter |  |
-| `/set/disable/speaker_vad_filter` | 無効化 | 可 | useDevice.setSuccessSpeakerVadFilter |  |
-| `/get/data/vad_available` | 取得 | 可 | useDevice.updateFromBackendVadAvailable |  |
-| `/get/data/virtual_mic_notice` | 取得 | 可 | useVirtualMic.updateNotice |  |
-| `/set/disable/virtual_mic_notice` | 無効化 | 可 | useVirtualMic.updateNotice |  |
-| `/get/data/first_run_setup` | 取得 | 可 | useFirstRunSetup.updateNotice |  |
-| `/set/disable/first_run_setup` | 無効化 | 可 | useFirstRunSetup.updateNotice |  |
-| `/get/data/first_run_setup_auto_open` | 取得 | 可 | useFirstRunSetup.updateAutoOpen |  |
-| `/set/disable/first_run_setup_auto_open` | 無効化 | 可 | useFirstRunSetup.updateAutoOpen |  |
-| `/get/data/overlay_vr_panel_opacity` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelOpacity |  |
-| `/get/data/overlay_vr_panel_anchor` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelAnchor |  |
-| `/get/data/overlay_vr_panel_locked` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelLocked |  |
-| `/get/data/overlay_vr_panel_font_size` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelFontSize |  |
-| `/get/data/overlay_vr_launcher_hand` | 取得 | 可 | useVr.updateFromBackendOverlayVrLauncherHand |  |
-| `/get/data/overlay_vr_launcher_auto_hide` | 取得 | 可 | useVr.updateFromBackendOverlayVrLauncherAutoHide |  |
-| `/get/data/overlay_vr_tooltip` | 取得 | 可 | useVr.updateFromBackendOverlayVrTooltip |  |
-| `/set/enable/overlay_vr_tooltip` | 有効化 | 可 | useVr.setSuccessOverlayVrTooltip |  |
-| `/set/disable/overlay_vr_tooltip` | 無効化 | 可 | useVr.setSuccessOverlayVrTooltip |  |
-| `/set/data/overlay_vr_panel_font_size` | 設定 | 可 | useVr.setSuccessOverlayVrPanelFontSize |  |
-| `/get/data/overlay_small_log` | 取得 | 可 | useVr.updateFromBackendIsEnabledOverlaySmallLog |  |
-| `/get/data/overlay_small_log_settings` | 取得 | 可 | useVr.updateFromBackendOverlaySmallLogSettings |  |
-| `/get/data/overlay_large_log` | 取得 | 可 | useVr.updateFromBackendIsEnabledOverlayLargeLog |  |
-| `/get/data/overlay_vr_panel` | 取得 | 可 | useVr.updateFromBackendIsEnabledOverlayVrPanel |  |
-| `/get/data/overlay_large_log_settings` | 取得 | 可 | useVr.updateFromBackendOverlayLargeLogSettings |  |
-| `/get/data/overlay_desktop` | 取得 | 可 | useVr.updateFromBackendIsEnabledOverlayDesktop |  |
-| `/set/enable/overlay_desktop` | 有効化 | 可 | useVr.setSuccessIsEnabledOverlayDesktop |  |
-| `/set/disable/overlay_desktop` | 無効化 | 可 | useVr.setSuccessIsEnabledOverlayDesktop |  |
-| `/get/data/overlay_desktop_settings` | 取得 | 可 | useVr.updateFromBackendOverlayDesktopSettings |  |
-| `/set/data/overlay_desktop_settings` | 設定 | 可 | useVr.setSuccessOverlayDesktopSettings |  |
-| `/get/data/overlay_desktop_placement` | 取得 | 可 | useVr.updateFromBackendOverlayDesktopPlacement |  |
-| `/set/data/overlay_desktop_placement` | 設定 | 可 | useVr.setSuccessOverlayDesktopPlacement |  |
-| `/get/data/io_flow_overlay_settings` | 取得 | 可 | useVr.updateFromBackendIoFlowOverlaySettings |  |
-| `/set/data/io_flow_overlay_settings` | 設定 | 可 | useVr.setSuccessIoFlowOverlaySettings |  |
-| `/get/data/overlay_show_only_translated_messages` | 取得 | 可 | useVr.updateFromBackendOverlayShowOnlyTranslatedMessages |  |
-| `/set/enable/overlay_show_only_translated_messages` | 有効化 | 可 | useVr.setSuccessOverlayShowOnlyTranslatedMessages |  |
-| `/set/disable/overlay_show_only_translated_messages` | 無効化 | 可 | useVr.setSuccessOverlayShowOnlyTranslatedMessages |  |
-| `/get/data/send_message_format_parts` | 取得 | 可 | useOthers.updateFromBackendSendMessageFormatParts |  |
-| `/set/data/send_message_format_parts` | 設定 | 可 | useOthers.setSuccessSendMessageFormatParts |  |
-| `/get/data/received_message_format_parts` | 取得 | 可 | useOthers.updateFromBackendReceivedMessageFormatParts |  |
-| `/set/data/received_message_format_parts` | 設定 | 可 | useOthers.setSuccessReceivedMessageFormatParts |  |
-| `/get/data/auto_clear_message_box` | 取得 | 可 | useOthers.updateFromBackendEnableAutoClearMessageInputBox |  |
-| `/set/enable/auto_clear_message_box` | 有効化 | 可 | useOthers.setSuccessEnableAutoClearMessageInputBox |  |
-| `/set/disable/auto_clear_message_box` | 無効化 | 可 | useOthers.setSuccessEnableAutoClearMessageInputBox |  |
-| `/get/data/send_only_translated_messages` | 取得 | 可 | useOthers.updateFromBackendEnableSendOnlyTranslatedMessages |  |
-| `/set/enable/send_only_translated_messages` | 有効化 | 可 | useOthers.setSuccessEnableSendOnlyTranslatedMessages |  |
-| `/set/disable/send_only_translated_messages` | 無効化 | 可 | useOthers.setSuccessEnableSendOnlyTranslatedMessages |  |
-| `/get/data/check_software_updates` | 取得 | 可 | useOthers.updateFromBackendEnableCheckSoftwareUpdates |  |
-| `/set/enable/check_software_updates` | 有効化 | 可 | useOthers.setSuccessEnableCheckSoftwareUpdates |  |
-| `/set/disable/check_software_updates` | 無効化 | 可 | useOthers.setSuccessEnableCheckSoftwareUpdates |  |
-| `/get/data/vrc_mic_mute_sync` | 取得 | 可 | useOthers.updateFromBackendEnableVrcMicMuteSync |  |
-| `/get/data/send_message_to_vrc` | 取得 | 可 | useOthers.updateFromBackendEnableSendMessageToVrc |  |
-| `/get/data/send_received_message_to_vrc` | 取得 | 可 | useOthers.updateFromBackendEnableSendReceivedMessageToVrc |  |
-| `/set/enable/send_received_message_to_vrc` | 有効化 | 可 | useOthers.setSuccessEnableSendReceivedMessageToVrc |  |
-| `/set/disable/send_received_message_to_vrc` | 無効化 | 可 | useOthers.setSuccessEnableSendReceivedMessageToVrc |  |
-| `/get/data/websocket_host` | 取得 | 可 | useAdvancedSettings.updateFromBackendWebsocketHost |  |
-| `/get/data/websocket_port` | 取得 | 可 | useAdvancedSettings.updateFromBackendWebsocketPort |  |
-| `/get/data/websocket_auth_token` | 取得 | 可 | useAdvancedSettings.updateFromBackendWebsocketAuthToken | ログで伏せる |
-| `/get/data/websocket_tls` | 取得 | 可 | useAdvancedSettings.updateFromBackendWebsocketTls |  |
-| `/get/data/websocket_server` | 取得 | 可 | useAdvancedSettings.updateFromBackendEnableWebsocket |  |
-| `/get/data/websocket_speaker_names` | 取得 | 可 | useAdvancedSettings.updateFromBackendEnableWebsocketSpeakerNames | ログで伏せる |
-| `/set/enable/websocket_speaker_names` | 有効化 | 可 | useAdvancedSettings.setSuccessEnableWebsocketSpeakerNames | ログで伏せる |
-| `/set/disable/websocket_speaker_names` | 無効化 | 可 | useAdvancedSettings.setSuccessEnableWebsocketSpeakerNames | ログで伏せる |
-| `/get/data/obs_browser_source` | 取得 | 可 | useAdvancedSettings.updateFromBackendEnableObsBrowserSource |  |
-| `/get/data/obs_browser_source_port` | 取得 | 可 | useAdvancedSettings.updateFromBackendObsBrowserSourcePort |  |
-| `/get/data/obs_browser_source_max_messages` | 取得 | 可 | useAdvancedSettings.updateFromBackendObsBrowserSourceMaxMessages |  |
-| `/get/data/obs_browser_source_display_duration` | 取得 | 可 | useAdvancedSettings.updateFromBackendObsBrowserSourceDisplayDuration |  |
-| `/get/data/obs_browser_source_fadeout_duration` | 取得 | 可 | useAdvancedSettings.updateFromBackendObsBrowserSourceFadeoutDuration |  |
-| `/get/data/obs_browser_source_font_size` | 取得 | 可 | useAdvancedSettings.updateFromBackendObsBrowserSourceFontSize |  |
-| `/get/data/obs_browser_source_font_color` | 取得 | 可 | useAdvancedSettings.updateFromBackendObsBrowserSourceFontColor |  |
-| `/get/data/obs_browser_source_font_outline_thickness` | 取得 | 可 | useAdvancedSettings.updateFromBackendObsBrowserSourceFontOutlineThickness |  |
-| `/get/data/obs_browser_source_font_outline_color` | 取得 | 可 | useAdvancedSettings.updateFromBackendObsBrowserSourceFontOutlineColor |  |
-| `/get/data/clipboard` | 取得 | 可 | useVr.updateFromBackendVoiceTypingMode |  |
-| `/set/enable/clipboard` | 有効化 | 可 | useVr.setSuccessVoiceTypingMode |  |
-| `/set/disable/clipboard` | 無効化 | 可 | useVr.setSuccessVoiceTypingMode |  |
-| `/get/data/selectable_ocr_source_languages` | 取得 | 可 | useOcr.updateFromBackendSelectableOcrSourceLanguageList |  |
-| `/get/data/ocr_source_language` | 取得 | 可 | useOcr.updateFromBackendOcrSourceLanguage |  |
-| `/get/data/ocr_window_title` | 取得 | 可 | useOcr.updateFromBackendOcrWindowTitle |  |
-| `/get/data/ocr_poll_interval_ms` | 取得 | 可 | useOcr.updateFromBackendOcrPollIntervalMs |  |
-| `/get/data/ocr_min_confidence` | 取得 | 可 | useOcr.updateFromBackendOcrMinConfidence |  |
-| `/get/data/ocr_bubble_min_text_length` | 取得 | 可 | useOcr.updateFromBackendOcrBubbleMinTextLength |  |
-| `/get/data/ocr_capture_region` | 取得 | 可 | useOcr.updateFromBackendOcrCaptureRegion |  |
-| `/get/data/ocr_vr_capture_region` | 取得 | 可 | useOcr.updateFromBackendOcrVrCaptureRegion |  |
-| `/get/data/ocr_chatbox_filter` | 取得 | 可 | useOcr.updateFromBackendOcrChatboxFilter |  |
-| `/get/data/ocr_use_chatbox_detector` | 取得 | 可 | useOcr.updateFromBackendOcrUseChatboxDetector |  |
-| `/get/data/ocr_portal_restore_token` | 取得 | 可 | useOcr.updateFromBackendOcrPortalRestoreToken | ログで伏せる |
-| `/set/data/ocr_portal_restore_token` | 設定 | 可 | useOcr.updateFromBackendOcrPortalRestoreToken | ログで伏せる |
-| `/get/data/osc_ip_address` | 取得 | 可 | useAdvancedSettings.updateFromBackendOscIpAddress |  |
-| `/get/data/osc_port` | 取得 | 可 | useAdvancedSettings.updateFromBackendOscPort |  |
-| `/get/data/osc_query` | 取得 | 可 | useAdvancedSettings.updateFromBackendEnableOscQuery |  |
-| `/get/data/notification_vrc_sfx` | 取得 | 可 | useOthers.updateFromBackendEnableNotificationVrcSfx |  |
-| `/set/enable/notification_vrc_sfx` | 有効化 | 可 | useOthers.setSuccessEnableNotificationVrcSfx |  |
-| `/set/disable/notification_vrc_sfx` | 無効化 | 可 | useOthers.setSuccessEnableNotificationVrcSfx |  |
-| `/run/feed_watchdog` | 実行 | 可 | （受け取るだけ） |  |
-| `/get/data/speech_server_settings` | 取得 | 可 | useSpeechServers.updateSettings |  |
-| `/set/data/speech_server_settings` | 設定 | 可 | useSpeechServers.updateSettings |  |
-| `/get/data/speech_server_devices` | 取得 | 可 | useSpeechServers.updateDevices |  |
-| `/get/data/speech_server_state` | 取得 | 可 | useSpeechServers.updateState |  |
-| `/run/start_speech_server` | 実行 | 可 | useSpeechServers.updateState |  |
-| `/run/stop_speech_server` | 実行 | 可 | useSpeechServers.updateState | 即時（キューを通らない） |
-| `/get/data/start_speech_servers_at_launch` | 取得 | 可 | useAdvancedSettings.updateFromBackendStartSpeechServersAtLaunch |  |
-| `/set/enable/start_speech_servers_at_launch` | 有効化 | 可 | useAdvancedSettings.setSuccessStartSpeechServersAtLaunch |  |
-| `/set/disable/start_speech_servers_at_launch` | 無効化 | 可 | useAdvancedSettings.setSuccessStartSpeechServersAtLaunch |  |
-| `/set/enable/telemetry` | 有効化 | 可 | useOthers.setSuccessTelemetry |  |
-| `/set/disable/telemetry` | 無効化 | 可 | useOthers.setSuccessTelemetry |  |
-| `/get/data/telemetry_notice` | 取得 | 可 | useOthers.updateFromBackendTelemetryNotice |  |
-| `/set/data/telemetry_notice` | 設定 | 可 | useOthers.setSuccessTelemetryNotice |  |
-| `/get/data/telemetry_preview` | 取得 | 可 | useOthers.updateFromBackendTelemetryPreview |  |
-| `/get/data/model_download_catalog` | 取得 | 可 | useModelDownloads.updateCatalog |  |
-| `/get/data/model_download_hardware` | 取得 | 可 | useModelDownloads.updateHardware |  |
-| `/run/refresh_model_download_hardware` | 実行 | 可 | useModelDownloads.updateHardware |  |
-| `/get/data/model_download_state` | 取得 | 可 | useModelDownloads.updateState |  |
-| `/run/start_model_download` | 実行 | 可 | useModelDownloads.acknowledge |  |
-| `/run/check_model_download` | 実行 | 可 | useModelDownloads.acknowledge |  |
-| `/run/verify_model_download` | 実行 | 可 | useModelDownloads.acknowledge |  |
-| `/run/cancel_model_download` | 実行 | 可 | useModelDownloads.acknowledge |  |
-| `/run/apply_model_download` | 実行 | 可 | useModelDownloads.acknowledge |  |
-| `/get/data/user_models` | 取得 | 可 | useModelDownloads.updateUserModels | ログで伏せる |
-| `/run/register_user_model` | 実行 | 可 | useModelDownloads.acknowledgeUserModels | ログで伏せる |
-| `/run/remove_user_model` | 実行 | 可 | useModelDownloads.acknowledgeUserModels | ログで伏せる |
-| `/run/apply_user_model` | 実行 | 可 | useModelDownloads.acknowledgeUserModels | ログで伏せる |
-| `/run/typing_message_box` | 実行 | 待つ | （受け取るだけ） |  |
-| `/run/stop_typing_message_box` | 実行 | 待つ | （受け取るだけ） |  |
-| `/set/enable/vrc_mic_mute_sync` | 有効化 | 可 | useOthers.setSuccessEnableVrcMicMuteSync |  |
-| `/set/disable/vrc_mic_mute_sync` | 無効化 | 可 | useOthers.setSuccessEnableVrcMicMuteSync |  |
-| `/set/enable/send_message_to_vrc` | 有効化 | 可 | useOthers.setSuccessEnableSendMessageToVrc |  |
-| `/set/disable/send_message_to_vrc` | 無効化 | 可 | useOthers.setSuccessEnableSendMessageToVrc |  |
-| `/get/data/vrchat_osc_presence` | 取得 | 可 | useOthers.updateFromBackendVrchatOscPresence |  |
-| `/get/data/vrchat_presence_check` | 取得 | 可 | useOthers.updateFromBackendEnableVrchatPresenceCheck |  |
-| `/set/enable/vrchat_presence_check` | 有効化 | 可 | useOthers.setSuccessEnableVrchatPresenceCheck |  |
-| `/set/disable/vrchat_presence_check` | 無効化 | 可 | useOthers.setSuccessEnableVrchatPresenceCheck |  |
-| `/set/data/osc_ip_address` | 設定 | 可 | useAdvancedSettings.setSuccessOscIpAddress |  |
-| `/set/data/osc_port` | 設定 | 可 | useAdvancedSettings.setSuccessOscPort |  |
-| `/set/enable/osc_query` | 有効化 | 可 | useAdvancedSettings.setSuccessEnableOscQuery |  |
-| `/set/disable/osc_query` | 無効化 | 可 | useAdvancedSettings.setSuccessEnableOscQuery |  |
-| `/set/data/websocket_host` | 設定 | 待つ | useAdvancedSettings.setSuccessWebsocketHost |  |
-| `/set/data/websocket_port` | 設定 | 待つ | useAdvancedSettings.setSuccessWebsocketPort |  |
-| `/run/regenerate_websocket_auth_token` | 実行 | 待つ | useAdvancedSettings.updateFromBackendWebsocketAuthToken | ログで伏せる |
-| `/set/data/websocket_tls` | 設定 | 待つ | useAdvancedSettings.setSuccessWebsocketTls |  |
-| `/set/enable/websocket_server` | 有効化 | 待つ | useAdvancedSettings.setSuccessEnableWebsocket |  |
-| `/set/disable/websocket_server` | 無効化 | 待つ | useAdvancedSettings.setSuccessEnableWebsocket |  |
-| `/set/enable/obs_browser_source` | 有効化 | 待つ | useAdvancedSettings.setSuccessEnableObsBrowserSource |  |
-| `/set/disable/obs_browser_source` | 無効化 | 待つ | useAdvancedSettings.setSuccessEnableObsBrowserSource |  |
-| `/set/data/obs_browser_source_port` | 設定 | 待つ | useAdvancedSettings.setSuccessObsBrowserSourcePort |  |
-| `/set/data/obs_browser_source_max_messages` | 設定 | 可 | useAdvancedSettings.setSuccessObsBrowserSourceMaxMessages |  |
-| `/set/data/obs_browser_source_display_duration` | 設定 | 可 | useAdvancedSettings.setSuccessObsBrowserSourceDisplayDuration |  |
-| `/set/data/obs_browser_source_fadeout_duration` | 設定 | 可 | useAdvancedSettings.setSuccessObsBrowserSourceFadeoutDuration |  |
-| `/set/data/obs_browser_source_font_size` | 設定 | 可 | useAdvancedSettings.setSuccessObsBrowserSourceFontSize |  |
-| `/set/data/obs_browser_source_font_outline_thickness` | 設定 | 可 | useAdvancedSettings.setSuccessObsBrowserSourceFontOutlineThickness |  |
-| `/set/data/obs_browser_source_font_color` | 設定 | 可 | useAdvancedSettings.setSuccessObsBrowserSourceFontColor |  |
-| `/set/data/obs_browser_source_font_outline_color` | 設定 | 可 | useAdvancedSettings.setSuccessObsBrowserSourceFontOutlineColor |  |
-| `/get/data/deepl_auth_key` | 取得 | 待つ | useTranslation.updateFromBackendDeepLAuthKey | ログで伏せる |
-| `/delete/data/deepl_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessDeepLAuthKey | ログで伏せる |
-| `/get/data/plamo_auth_key` | 取得 | 待つ | useTranslation.updateFromBackendPlamoAuthKey | ログで伏せる |
-| `/delete/data/plamo_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessPlamoAuthKey | ログで伏せる |
-| `/get/data/selectable_plamo_model_list` | 取得 | 待つ | useTranslation.updateFromBackendSelectablePlamoModelList |  |
-| `/get/data/selected_plamo_model` | 取得 | 待つ | useTranslation.updateFromBackendSelectedPlamoModel |  |
-| `/get/data/gemini_auth_key` | 取得 | 可 | useTranslation.updateFromBackendGeminiAuthKey | ログで伏せる |
-| `/delete/data/gemini_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessGeminiAuthKey | ログで伏せる |
-| `/get/data/selectable_gemini_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableGeminiModelList |  |
-| `/get/data/selected_gemini_model` | 取得 | 可 | useTranslation.updateFromBackendSelectedGeminiModel |  |
-| `/get/data/openai_auth_key` | 取得 | 可 | useTranslation.updateFromBackendOpenAIAuthKey | ログで伏せる |
-| `/delete/data/openai_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessOpenAIAuthKey | ログで伏せる |
-| `/get/data/selectable_openai_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableOpenAIModelList |  |
-| `/get/data/selected_openai_model` | 取得 | 可 | useTranslation.updateFromBackendSelectedOpenAIModel |  |
-| `/get/data/groq_auth_key` | 取得 | 可 | useTranslation.updateFromBackendGroqAuthKey | ログで伏せる |
-| `/delete/data/groq_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessGroqAuthKey | ログで伏せる |
-| `/get/data/selectable_groq_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableGroqModelList |  |
-| `/get/data/selected_groq_model` | 取得 | 可 | useTranslation.updateFromBackendSelectedGroqModel |  |
-| `/get/data/openrouter_auth_key` | 取得 | 可 | useTranslation.updateFromBackendOpenRouterAuthKey | ログで伏せる |
-| `/delete/data/openrouter_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessOpenRouterAuthKey | ログで伏せる |
-| `/get/data/selectable_openrouter_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableOpenRouterModelList |  |
-| `/get/data/selected_openrouter_model` | 取得 | 可 | useTranslation.updateFromBackendSelectedOpenRouterModel |  |
-| `/get/data/openai_compatible_auth_key` | 取得 | 可 | useTranslation.updateFromBackendOpenAICompatibleAuthKey | ログで伏せる |
-| `/delete/data/openai_compatible_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessOpenAICompatibleAuthKey | ログで伏せる |
-| `/get/data/openai_compatible_url` | 取得 | 可 | useTranslation.updateFromBackendOpenAICompatibleURL |  |
-| `/set/data/openai_compatible_url` | 設定 | 待つ | useTranslation.setSuccessOpenAICompatibleURL |  |
-| `/get/data/selectable_openai_compatible_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableOpenAICompatibleModelList |  |
-| `/get/data/selected_openai_compatible_model` | 取得 | 可 | useTranslation.updateFromBackendSelectedOpenAICompatibleModel |  |
-| `/get/data/lmstudio_url` | 取得 | 可 | useTranslation.updateFromBackendLMStudioURL |  |
-| `/get/data/selected_lmstudio_model` | 取得 | 可 | useTranslation.updateFromBackendSelectedLMStudioModel |  |
-| `/get/data/selected_ollama_model` | 取得 | 可 | useTranslation.updateFromBackendSelectedOllamaModel |  |
-| `/get/data/ollama_url` | 取得 | 可 | useTranslation.updateFromBackendOllamaURL |  |
-| `/get/data/google_cloud_auth_key` | 取得 | 可 | useTranslation.updateFromBackendGoogleCloudAuthKey | ログで伏せる |
-| `/delete/data/google_cloud_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessGoogleCloudAuthKey | ログで伏せる |
-| `/get/data/papago_client_id` | 取得 | 可 | useTranslation.updateFromBackendPapagoClientID | ログで伏せる |
-| `/get/data/papago_auth_key` | 取得 | 可 | useTranslation.updateFromBackendPapagoAuthKey | ログで伏せる |
-| `/delete/data/papago_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessPapagoAuthKey | ログで伏せる |
-| `/get/data/groq_whisper_auth_key` | 取得 | 可 | useTranscription.updateFromBackendGroqWhisperAuthKey | ログで伏せる |
-| `/delete/data/groq_whisper_auth_key` | 削除 | 待つ | useTranscription.deleteSuccessGroqWhisperAuthKey | ログで伏せる |
-| `/get/data/openai_whisper_auth_key` | 取得 | 可 | useTranscription.updateFromBackendOpenAIWhisperAuthKey | ログで伏せる |
-| `/delete/data/openai_whisper_auth_key` | 削除 | 待つ | useTranscription.deleteSuccessOpenAIWhisperAuthKey | ログで伏せる |
-| `/get/data/custom_whisper_auth_key` | 取得 | 可 | useTranscription.updateFromBackendCustomWhisperAuthKey | ログで伏せる |
-| `/delete/data/custom_whisper_auth_key` | 削除 | 待つ | useTranscription.deleteSuccessCustomWhisperAuthKey | ログで伏せる |
-| `/get/data/deepgram_auth_key` | 取得 | 可 | useTranscription.updateFromBackendDeepgramAuthKey | ログで伏せる |
-| `/delete/data/deepgram_auth_key` | 削除 | 待つ | useTranscription.deleteSuccessDeepgramAuthKey | ログで伏せる |
-| `/set/data/custom_whisper_url` | 設定 | 待つ | useTranscription.setSuccessCustomWhisperURL |  |
-| `/get/data/talk_ai_catalog` | 取得 | 可 | useTalkAiSession.updateCatalog |  |
-| `/get/data/talk_ai_provider` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProvider |  |
-| `/get/data/talk_ai_local_url` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiLocalUrl |  |
-| `/get/data/talk_ai_local_vision` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiLocalVision |  |
-| `/set/data/talk_ai_provider` | 設定 | 可 | useTalkAi.setSuccessTalkAiProvider |  |
-| `/get/data/talk_ai_gemini_model` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiGeminiModel |  |
-| `/get/data/talk_ai_voice` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiVoice |  |
-| `/get/data/talk_ai_instructions` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiInstructions | ログで伏せる |
-| `/set/data/talk_ai_gemini_model` | 設定 | 可 | useTalkAi.setSuccessTalkAiGeminiModel |  |
-| `/set/data/talk_ai_voice` | 設定 | 可 | useTalkAi.setSuccessTalkAiVoice |  |
-| `/set/data/talk_ai_instructions` | 設定 | 可 | useTalkAi.setSuccessTalkAiInstructions | ログで伏せる |
-| `/get/data/talk_ai_gemini_auth_key` | 取得 | 可 | useTalkAiSession.updateGeminiKey | ログで伏せる |
-| `/set/data/talk_ai_gemini_auth_key` | 設定 | 可 | useTalkAiSession.answerGeminiKey | ログで伏せる |
-| `/set/data/talk_ai_local_url` | 設定 | 可 | useTalkAi.setSuccessTalkAiLocalUrl |  |
-| `/set/enable/talk_ai_local_vision` | 有効化 | 可 | useTalkAi.setSuccessTalkAiLocalVision |  |
-| `/set/disable/talk_ai_local_vision` | 無効化 | 可 | useTalkAi.setSuccessTalkAiLocalVision |  |
-| `/get/data/talk_ai_auth_key` | 取得 | 可 | useTalkAiSession.updateKey | ログで伏せる |
-| `/set/data/talk_ai_auth_key` | 設定 | 可 | useTalkAiSession.answerKey | ログで伏せる |
-| `/get/data/talk_ai_avatar_overlay` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiAvatarOverlay |  |
-| `/set/enable/talk_ai_avatar_overlay` | 有効化 | 可 | useTalkAi.setSuccessTalkAiAvatarOverlay |  |
-| `/set/disable/talk_ai_avatar_overlay` | 無効化 | 可 | useTalkAi.setSuccessTalkAiAvatarOverlay |  |
-| `/get/data/talk_ai_avatar_model` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiAvatarModel |  |
-| `/set/data/talk_ai_avatar_model` | 設定 | 可 | useTalkAi.setSuccessTalkAiAvatarModel |  |
-| `/get/data/talk_ai_avatar_corner` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiAvatarCorner |  |
-| `/set/data/talk_ai_avatar_corner` | 設定 | 可 | useTalkAi.setSuccessTalkAiAvatarCorner |  |
-| `/get/data/talk_ai_avatar_size` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiAvatarSize |  |
-| `/set/data/talk_ai_avatar_size` | 設定 | 可 | useTalkAi.setSuccessTalkAiAvatarSize |  |
-| `/get/data/talk_ai_status` | 取得 | 可 | useTalkAiSession.updateStatus |  |
-| `/run/check_talk_ai_local_server` | 実行 | 可 | useTalkAiSession.answerCheck |  |
-| `/get/data/talk_ai_screen_interval_ms` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiScreenIntervalMs |  |
-| `/set/data/talk_ai_screen_interval_ms` | 設定 | 可 | useTalkAi.setSuccessTalkAiScreenIntervalMs |  |
-| `/get/data/talk_ai_screen_long_edge` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiScreenLongEdge |  |
-| `/set/data/talk_ai_screen_long_edge` | 設定 | 可 | useTalkAi.setSuccessTalkAiScreenLongEdge |  |
-| `/get/data/talk_ai_screen_detail` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiScreenDetail |  |
-| `/set/data/talk_ai_screen_detail` | 設定 | 可 | useTalkAi.setSuccessTalkAiScreenDetail |  |
-| `/get/data/talk_ai_screen_sources` | 取得 | 可 | useTalkAiSession.updateSources |  |
-| `/set/enable/talk_ai_screen` | 有効化 | 可 | useTalkAiSession.answer |  |
-| `/set/disable/talk_ai_screen` | 無効化 | 可 | useTalkAiSession.answer |  |
-| `/set/enable/talk_ai_audio` | 有効化 | 可 | useTalkAiSession.answer |  |
-| `/set/data/talk_ai_interrupt` | 設定 | 可 | （受け取るだけ） |  |
-| `/set/data/talk_ai_end_turn` | 設定 | 可 | （受け取るだけ） |  |
-| `/set/enable/talk_ai` | 有効化 | 可 | useTalkAiSession.answer |  |
-| `/set/disable/talk_ai` | 無効化 | 可 | useTalkAiSession.answer |  |
-| `/get/data/talk_ai_proxy_names` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyNames | ログで伏せる |
-| `/set/data/talk_ai_proxy_names` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyNames | ログで伏せる |
-| `/get/data/talk_ai_proxy_options` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyOptions |  |
-| `/set/data/talk_ai_proxy_options` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyOptions |  |
-| `/get/data/talk_ai_proxy_instructions` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyInstructions | ログで伏せる |
-| `/set/data/talk_ai_proxy_instructions` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyInstructions | ログで伏せる |
-| `/get/data/talk_ai_proxy_backend` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyBackend |  |
-| `/set/data/talk_ai_proxy_backend` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyBackend |  |
-| `/get/data/talk_ai_proxy_model` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyModel |  |
-| `/set/data/talk_ai_proxy_model` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyModel |  |
-| `/get/data/talk_ai_proxy_local_url` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyLocalUrl |  |
-| `/set/data/talk_ai_proxy_local_url` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyLocalUrl |  |
-| `/get/data/talk_ai_proxy_notice_ack` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyNoticeAck |  |
-| `/set/data/talk_ai_proxy_notice_ack` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyNoticeAck |  |
-| `/get/data/talk_ai_proxy_readiness` | 取得 | 可 | useTalkAiProxy.updateReadiness |  |
-| `/set/enable/talk_ai_proxy` | 有効化 | 可 | useTalkAiProxy.answerSession |  |
-| `/set/disable/talk_ai_proxy` | 無効化 | 可 | useTalkAiProxy.answerSession |  |
-| `/set/data/talk_ai_proxy_stop_answer` | 設定 | 可 | useTalkAiProxy.answered |  |
-| `/set/data/talk_ai_proxy_resume` | 設定 | 可 | useTalkAiProxy.answered |  |
-| `/get/data/talk_ai_proxy_transcript` | 取得 | 可 | useTalkAiProxy.updateTranscript | ログで伏せる |
-| `/set/data/talk_ai_proxy_clear_transcript` | 設定 | 可 | useTalkAiProxy.answered |  |
-| `/set/data/ocr_window_title` | 設定 | 可 | useOcr.setSuccessOcrWindowTitle |  |
-| `/set/data/ocr_poll_interval_ms` | 設定 | 可 | useOcr.setSuccessOcrPollIntervalMs |  |
-| `/set/data/ocr_min_confidence` | 設定 | 可 | useOcr.setSuccessOcrMinConfidence |  |
-| `/set/data/ocr_bubble_min_text_length` | 設定 | 可 | useOcr.setSuccessOcrBubbleMinTextLength |  |
-| `/set/data/ocr_capture_region` | 設定 | 可 | useOcr.setSuccessOcrCaptureRegion |  |
-| `/set/data/ocr_vr_capture_region` | 設定 | 可 | useOcr.setSuccessOcrVrCaptureRegion |  |
-| `/set/enable/ocr_chatbox_filter` | 有効化 | 可 | useOcr.setSuccessOcrChatboxFilter |  |
-| `/set/disable/ocr_chatbox_filter` | 無効化 | 可 | useOcr.setSuccessOcrChatboxFilter |  |
-| `/set/enable/ocr_use_chatbox_detector` | 有効化 | 可 | useOcr.setSuccessOcrUseChatboxDetector |  |
-| `/set/disable/ocr_use_chatbox_detector` | 無効化 | 可 | useOcr.setSuccessOcrUseChatboxDetector |  |
-| `/set/enable/ocr_capture` | 有効化 | 待つ | useMainFunction.updateOcrCaptureStatus |  |
-| `/set/disable/ocr_capture` | 無効化 | 待つ | useMainFunction.updateOcrCaptureStatus |  |
-| `/set/data/ocr_source_language` | 設定 | 可 | useOcr.setSuccessOcrSourceLanguage |  |
-| `/get/data/ocr_capture_status` | 取得 | 可 | useOcr.updateFromBackendOcrCaptureStatus |  |
-| `/get/data/ocr_readiness` | 取得 | 可 | useOcr.updateFromBackendOcrReadiness |  |
-| `/get/data/ocr_model_readiness` | 取得 | 可 | useOcr.updateFromBackendOcrModelReadiness |  |
-| `/run/send_text_overlay` | 実行 | 可 | （受け取るだけ） |  |
-| `/set/enable/overlay_small_log` | 有効化 | 可 | useVr.setSuccessIsEnabledOverlaySmallLog |  |
-| `/set/disable/overlay_small_log` | 無効化 | 可 | useVr.setSuccessIsEnabledOverlaySmallLog |  |
-| `/run/vr_panel_tooltip` | 実行 | 待つ | （受け取るだけ） |  |
-| `/run/vr_panel_windows` | 実行 | 待つ | （受け取るだけ） |  |
-| `/run/vr_panel_recall_log` | 実行 | 待つ | （受け取るだけ） |  |
-| `/run/vr_launcher_reset` | 実行 | 待つ | （受け取るだけ） |  |
-| `/get/data/vr_panel_layout` | 取得 | 可 | useVr.updateFromBackendVrPanelLayout |  |
-| `/run/vr_panel_layout_rendered` | 実行 | 可 | （受け取るだけ） |  |
-| `/set/data/overlay_vr_panel_anchor` | 設定 | 可 | useVr.setSuccessOverlayVrPanelAnchor |  |
-| `/set/data/overlay_vr_launcher_hand` | 設定 | 可 | useVr.setSuccessOverlayVrLauncherHand |  |
-| `/set/enable/overlay_vr_launcher_auto_hide` | 有効化 | 可 | useVr.setSuccessOverlayVrLauncherAutoHide |  |
-| `/set/enable/overlay_vr_panel_locked` | 有効化 | 可 | useVr.setSuccessOverlayVrPanelLocked |  |
-| `/set/disable/overlay_vr_launcher_auto_hide` | 無効化 | 可 | useVr.setSuccessOverlayVrLauncherAutoHide |  |
-| `/set/disable/overlay_vr_panel_locked` | 無効化 | 可 | useVr.setSuccessOverlayVrPanelLocked |  |
-| `/set/data/overlay_vr_panel_opacity` | 設定 | 可 | useVr.setSuccessOverlayVrPanelOpacity |  |
-| `/set/data/overlay_small_log_settings` | 設定 | 可 | useVr.setSuccessOverlaySmallLogSettings |  |
-| `/set/enable/overlay_vr_panel` | 有効化 | 可 | useVr.setSuccessIsEnabledOverlayVrPanel |  |
-| `/set/disable/overlay_vr_panel` | 無効化 | 可 | useVr.setSuccessIsEnabledOverlayVrPanel |  |
-| `/set/enable/overlay_large_log` | 有効化 | 可 | useVr.setSuccessIsEnabledOverlayLargeLog |  |
-| `/set/disable/overlay_large_log` | 無効化 | 可 | useVr.setSuccessIsEnabledOverlayLargeLog |  |
-| `/set/data/overlay_large_log_settings` | 設定 | 可 | useVr.setSuccessOverlayLargeLogSettings |  |
-| `/get/data/overlay_font_family` | 取得 | 可 | useVr.updateFromBackendOverlayFontFamily |  |
-| `/set/data/overlay_font_family` | 設定 | 可 | useVr.setSuccessOverlayFontFamily |  |
-| `/get/data/overlay_font_missing_languages` | 取得 | 可 | useVr.updateFromBackendOverlayFontMissingLanguages |  |
-| `/get/data/steamvr_auto_launch_supported` | 取得 | 可 | useVr.updateFromBackendSteamVrAutoLaunchSupported |  |
-| `/get/data/steamvr_auto_launch` | 取得 | 可 | useVr.updateFromBackendSteamVrAutoLaunch |  |
-| `/set/enable/steamvr_auto_launch` | 有効化 | 可 | useVr.setSuccessSteamVrAutoLaunch |  |
-| `/set/disable/steamvr_auto_launch` | 無効化 | 可 | useVr.setSuccessSteamVrAutoLaunch |  |
-| `/set/data/speaker_names` | 設定 | 可 | useSpeakerNames.updateNames | ログで伏せる |
-| `/get/data/path_config` | 取得 | 可 | useAdvancedSettings.updateFromBackendPathConfig |  |
-| `/run/open_filepath_config_file` | 実行 | 可 | useOpenFolder.openedFolder_ConfigFile |  |
-| `/run/open_filepath_logs` | 実行 | 可 | useOpenFolder.openedFolder_MessageLogs |  |
-| `/run/export_vocabulary` | 実行 | 可 | （受け取るだけ） | ログで伏せる |
-| `/run/fetch_vocabulary` | 実行 | 可 | （受け取るだけ） | ログで伏せる |
-| `/run/open_filepath_vocabulary_exports` | 実行 | 可 | useOpenFolder.openedFolder_VocabularyExports | ログで伏せる |
-| `/get/data/gpu_check_state` | 取得 | 可 | useGpuCheck.updateState |  |
-| `/run/start_gpu_check` | 実行 | 可 | useGpuCheck.updateAnswer |  |
-| `/run/stop_gpu_check` | 実行 | 可 | useGpuCheck.updateAnswer |  |
-| `/set/data/deepl_auth_key` | 設定 | 待つ | useTranslation.setSuccessDeepLAuthKey | ログで伏せる |
-| `/set/data/plamo_auth_key` | 設定 | 待つ | useTranslation.setSuccessPlamoAuthKey | ログで伏せる |
-| `/set/data/selected_plamo_model` | 設定 | 待つ | useTranslation.setSuccessSelectedPlamoModel |  |
-| `/set/data/gemini_auth_key` | 設定 | 待つ | useTranslation.setSuccessGeminiAuthKey | ログで伏せる |
-| `/set/data/selected_gemini_model` | 設定 | 待つ | useTranslation.setSuccessSelectedGeminiModel |  |
-| `/set/data/openai_auth_key` | 設定 | 待つ | useTranslation.setSuccessOpenAIAuthKey | ログで伏せる |
-| `/set/data/selected_openai_model` | 設定 | 待つ | useTranslation.setSuccessSelectedOpenAIModel |  |
-| `/set/data/groq_auth_key` | 設定 | 待つ | useTranslation.setSuccessGroqAuthKey | ログで伏せる |
-| `/set/data/selected_groq_model` | 設定 | 待つ | useTranslation.setSuccessSelectedGroqModel |  |
-| `/set/data/openrouter_auth_key` | 設定 | 待つ | useTranslation.setSuccessOpenRouterAuthKey | ログで伏せる |
-| `/set/data/selected_openrouter_model` | 設定 | 待つ | useTranslation.setSuccessSelectedOpenRouterModel |  |
-| `/set/data/google_cloud_auth_key` | 設定 | 待つ | useTranslation.setSuccessGoogleCloudAuthKey | ログで伏せる |
-| `/set/data/papago_client_id` | 設定 | 待つ | useTranslation.setSuccessPapagoClientID | ログで伏せる |
-| `/set/data/papago_auth_key` | 設定 | 待つ | useTranslation.setSuccessPapagoAuthKey | ログで伏せる |
-| `/get/data/connected_lmstudio` | 取得 | 可 | useLLMConnection.setConnectionStatus_LMStudio |  |
-| `/run/lmstudio_connection` | 実行 | 待つ | useLLMConnection.setConnectionStatus_LMStudio |  |
-| `/get/data/selectable_lmstudio_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableLMStudioModelList |  |
-| `/set/data/selected_lmstudio_model` | 設定 | 待つ | useTranslation.setSuccessSelectedLMStudioModel |  |
-| `/set/data/lmstudio_url` | 設定 | 待つ | useTranslation.setSuccessLMStudioURL |  |
-| `/set/data/openai_compatible_auth_key` | 設定 | 待つ | useTranslation.setSuccessOpenAICompatibleAuthKey | ログで伏せる |
-| `/set/data/openai_compatible_auth_key_and_url` | 設定 | 待つ | useTranslation.setSuccessOpenAICompatibleAuthKey | ログで伏せる |
-| `/set/data/selected_openai_compatible_model` | 設定 | 待つ | useTranslation.setSuccessSelectedOpenAICompatibleModel |  |
-| `/get/data/connected_ollama` | 取得 | 可 | useLLMConnection.setConnectionStatus_Ollama |  |
-| `/run/ollama_connection` | 実行 | 待つ | useLLMConnection.setConnectionStatus_Ollama |  |
-| `/get/data/selectable_ollama_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableOllamaModelList |  |
-| `/set/data/selected_ollama_model` | 設定 | 待つ | useTranslation.setSuccessSelectedOllamaModel |  |
-| `/set/data/ollama_url` | 設定 | 待つ | useTranslation.setSuccessOllamaURL |  |
-| `/set/data/selected_ctranslate2_weight_type` | 設定 | 可 | useTranslation.setSuccessSelectedCTranslate2WeightType |  |
-| `/set/enable/translation` | 有効化 | 待つ | useMainFunction.updateTranslationStatus |  |
-| `/get/data/translation_catalog` | 取得 | 可 | useTranslationCatalog.updateCatalog | ログで伏せる |
-| `/run/register_translation_catalog_entry` | 実行 | 待つ | useTranslationCatalog.acknowledge | ログで伏せる |
-| `/run/remove_translation_catalog_entry` | 実行 | 待つ | useTranslationCatalog.acknowledge | ログで伏せる |
-| `/run/use_translation_catalog_entry` | 実行 | 待つ | useTranslationCatalog.acknowledge | ログで伏せる |
-| `/get/data/transcription_catalog` | 取得 | 可 | useTranscriptionCatalog.updateCatalog | ログで伏せる |
-| `/run/register_transcription_catalog_entry` | 実行 | 待つ | useTranscriptionCatalog.acknowledge | ログで伏せる |
-| `/run/remove_transcription_catalog_entry` | 実行 | 待つ | useTranscriptionCatalog.acknowledge | ログで伏せる |
-| `/run/use_transcription_catalog_entry` | 実行 | 待つ | useTranscriptionCatalog.acknowledge | ログで伏せる |
-| `/run/send_message_box` | 実行 | 待つ | useMessage.updateSentMessageLogById |  |
-| `/get/data/path_logs` | 取得 | 可 | useAdvancedSettings.updateFromBackendPathLogs |  |
-| `/set/data/path_logs` | 設定 | 可 | useAdvancedSettings.setSuccessPathLogs |  |
-| `/get/data/logger_feature` | 取得 | 可 | useOthers.updateFromBackendEnableAutoExportMessageLogs |  |
-| `/set/enable/logger_feature` | 有効化 | 可 | useOthers.setSuccessEnableAutoExportMessageLogs |  |
-| `/set/disable/logger_feature` | 無効化 | 可 | useOthers.setSuccessEnableAutoExportMessageLogs |  |
-| `/run/import_saved_phrases_audio` | 実行 | 可 | useSavedPhrases.updateFromBackendSavedPhrases | ログで伏せる |
-| `/run/remove_saved_phrases_audio` | 実行 | 可 | useSavedPhrases.updateFromBackendSavedPhrases | ログで伏せる |
-| `/run/play_saved_phrases_audio` | 実行 | 可 | （受け取るだけ） | ログで伏せる |
-| `/run/record_saved_phrases_audio` | 実行 | 可 | useSavedPhraseRecording.updateState | ログで伏せる |
-| `/get/data/saved_phrases_recording` | 取得 | 可 | useSavedPhraseRecording.updateState | ログで伏せる |
-| `/run/stop_saved_phrases_recording` | 実行 | 可 | useSavedPhraseRecording.updateState | 即時（キューを通らない）、ログで伏せる |
-| `/get/data/selectable_mic_host_list` | 取得 | 可 | useDevice.updateFromBackendMicHostList |  |
-| `/get/data/selectable_mic_device_list` | 取得 | 可 | useDevice.updateFromBackendMicDeviceList |  |
-| `/get/data/selectable_speaker_device_list` | 取得 | 可 | useDevice.updateFromBackendSpeakerDeviceList |  |
-| `/set/enable/auto_mic_select` | 有効化 | 可 | useDevice.setSuccessEnableAutoMicSelect |  |
-| `/set/disable/auto_mic_select` | 無効化 | 可 | useDevice.setSuccessEnableAutoMicSelect |  |
-| `/get/data/selectable_mic_device_options` | 取得 | 可 | useDevice.updateFromBackendMicDeviceOptions |  |
-| `/set/data/selected_mic_device` | 設定 | 可 | useDevice.setSuccessSelectedMicDevice |  |
-| `/set/data/selected_mic_device_id` | 設定 | 可 | useDevice.setSuccessSelectedMicDeviceId |  |
-| `/set/enable/auto_speaker_select` | 有効化 | 可 | useDevice.setSuccessEnableAutoSpeakerSelect |  |
-| `/set/disable/auto_speaker_select` | 無効化 | 可 | useDevice.setSuccessEnableAutoSpeakerSelect |  |
-| `/get/data/selectable_speaker_device_options` | 取得 | 可 | useDevice.updateFromBackendSpeakerDeviceOptions |  |
-| `/set/data/selected_speaker_device` | 設定 | 可 | useDevice.setSuccessSelectedSpeakerDevice |  |
-| `/set/data/selected_speaker_device_id` | 設定 | 可 | useDevice.setSuccessSelectedSpeakerDeviceId |  |
-| `/set/data/selected_mic_host` | 設定 | 可 | useDevice.setSuccessSelectedMicHost |  |
-| `/get/data/virtual_mic_status` | 取得 | 可 | useVirtualMic.updateStatus |  |
-| `/run/virtual_mic_test` | 実行 | 可 | useVirtualMic.updateResult |  |
-| `/get/data/available_releases` | 取得 | 可 | （受け取るだけ） |  |
-| `/run/update_software` | 実行 | 可 | （受け取るだけ） |  |
-| `/run/update_cuda_software` | 実行 | 可 | （受け取るだけ） |  |
-| `/set/enable/transcription_send` | 有効化 | 待つ | useMainFunction.updateTranscriptionSendStatus |  |
-| `/set/disable/transcription_send` | 無効化 | 待つ | useMainFunction.updateTranscriptionSendStatus |  |
-| `/set/enable/check_mic_threshold` | 有効化 | 可 | useVolume.updateMicThresholdCheckStatus |  |
-| `/set/disable/check_mic_threshold` | 無効化 | 可 | useVolume.updateMicThresholdCheckStatus |  |
-| `/set/enable/transcription_receive` | 有効化 | 待つ | useMainFunction.updateTranscriptionReceiveStatus |  |
-| `/set/disable/transcription_receive` | 無効化 | 待つ | useMainFunction.updateTranscriptionReceiveStatus |  |
-| `/set/enable/check_speaker_threshold` | 有効化 | 可 | useVolume.updateSpeakerThresholdCheckStatus |  |
-| `/set/disable/check_speaker_threshold` | 無効化 | 可 | useVolume.updateSpeakerThresholdCheckStatus |  |
-| `/get/data/recorder_level` | 取得 | 可 | useRealtimeASR.updateRecorderLevel |  |
-| `/set/data/groq_whisper_auth_key` | 設定 | 待つ | useTranscription.setSuccessGroqWhisperAuthKey | ログで伏せる |
-| `/set/data/openai_whisper_auth_key` | 設定 | 待つ | useTranscription.setSuccessOpenAIWhisperAuthKey | ログで伏せる |
-| `/set/data/custom_whisper_auth_key` | 設定 | 待つ | useTranscription.setSuccessCustomWhisperAuthKey | ログで伏せる |
-| `/set/data/custom_whisper_auth_key_and_url` | 設定 | 待つ | useTranscription.setSuccessCustomWhisperAuthKey | ログで伏せる |
-| `/set/data/deepgram_auth_key` | 設定 | 待つ | useTranscription.setSuccessDeepgramAuthKey | ログで伏せる |
-| `/get/data/realtime_asr_settings` | 取得 | 可 | useRealtimeASR.updateSettings |  |
-| `/set/data/realtime_asr_settings` | 設定 | 可 | useRealtimeASR.updateSettings |  |
-| `/get/data/realtime_asr_endpoints` | 取得 | 可 | useRealtimeASR.updateEndpoints |  |
-| `/get/data/realtime_asr_models` | 取得 | 可 | useRealtimeASR.updateModels |  |
-| `/get/data/builtin_vocabulary` | 取得 | 可 | useRealtimeASR.updateBuiltinVocabulary | ログで伏せる |
-| `/get/data/realtime_asr_state` | 取得 | 可 | useRealtimeASR.updateState |  |
-| `/run/start_realtime_asr` | 実行 | 可 | useRealtimeASR.updateState |  |
-| `/run/stop_realtime_asr` | 実行 | 可 | useRealtimeASR.updateState | 即時（キューを通らない） |
-| `/set/data/voice_settings` | 設定 | 可 | useVoice.updateSettings | ログで伏せる |
-| `/get/data/voice_status` | 取得 | 可 | useVoice.updateStatus |  |
-| `/get/data/tts_model_options` | 取得 | 可 | useVoice.updateModelOptions |  |
-| `/get/data/tts_engine_voices` | 取得 | 可 | useVoice.updateEngineVoices |  |
-| `/get/data/voice_output_devices` | 取得 | 可 | useVoice.updateDevices |  |
-| `/run/stop_voice` | 実行 | 可 | useVoice.updateStatus | 即時（キューを通らない） |
-| `/run/enable_tts` | 実行 | 可 | useVoice.updateStatus |  |
-| `/run/disable_tts` | 実行 | 可 | useVoice.updateStatus | 即時（キューを通らない） |
-| `/get/data/voice_route` | 取得 | 可 | useVoice.updateRoute |  |
-| `/set/disable/managed_route_rename_notice` | 無効化 | 可 | useVoice.updateRoute |  |
-| `/run/mute_voice` | 実行 | 可 | useVoice.updateRoute | 即時（キューを通らない） |
-| `/run/resume_voice` | 実行 | 可 | useVoice.updateRoute | 即時（キューを通らない） |
-| `/get/data/direct_voice_sources` | 取得 | 可 | useVoice.updateDirectSources |  |
-| `/set/data/direct_voice_settings` | 設定 | 可 | useVoice.updateDirectState | ログで伏せる |
-| `/get/data/direct_voice_state` | 取得 | 可 | useVoice.updateDirectState |  |
-| `/get/data/io_flow` | 取得 | 可 | useIoFlow.updateIoFlow |  |
-| `/run/start_direct_voice` | 実行 | 可 | useVoice.updateDirectState |  |
-| `/run/stop_direct_voice` | 実行 | 可 | useVoice.updateDirectState | 即時（キューを通らない） |
-| `/get/data/voice_audition_state` | 取得 | 可 | useVoiceAudition.updateState |  |
-| `/run/start_voice_audition` | 実行 | 可 | useVoiceAudition.updateState |  |
-| `/run/stop_voice_audition` | 実行 | 可 | useVoiceAudition.updateState | 即時（キューを通らない） |
-| `/get/data/vc_runtime_catalog` | 取得 | 可 | useVcRuntimes.updateCatalog |  |
-| `/get/data/vc_runtime_state` | 取得 | 可 | useVcRuntimes.updateState |  |
-| `/run/start_vc_runtime_setup` | 実行 | 可 | useVcRuntimes.acknowledge |  |
-| `/run/cancel_vc_runtime_setup` | 実行 | 可 | useVcRuntimes.acknowledge |  |
-| `/get/data/gpu_memory` | 取得 | 可 | useGpuMemory.updateGpuMemory |  |
-| `/get/data/resource_usage` | 取得 | 可 | useResourceUsage.updateResourceUsage |  |
-| `/get/data/resource_forecast` | 取得 | 可 | useResourceForecast.updateResourceForecast |  |
-| `/get/data/feature_readiness` | 取得 | 可 | useSwitchBlocks.updateFeatureReadiness |  |
+| エンドポイント | 種別 | 初期化前 | 備考 |
+|---|---|---|---|
+| `/get/data/foreground` | 取得 | 可 |  |
+| `/set/enable/foreground` | 有効化 | 可 |  |
+| `/set/disable/foreground` | 無効化 | 可 |  |
+| `/get/data/selected_tab_no` | 取得 | 可 |  |
+| `/set/data/selected_tab_no` | 設定 | 可 |  |
+| `/get/data/main_window_sidebar_compact_mode` | 取得 | 可 |  |
+| `/set/enable/main_window_sidebar_compact_mode` | 有効化 | 可 |  |
+| `/set/disable/main_window_sidebar_compact_mode` | 無効化 | 可 |  |
+| `/get/data/selectable_translation_engines` | 取得 | 可 |  |
+| `/get/data/selectable_language_list` | 取得 | 可 |  |
+| `/get/data/selected_translation_engines` | 取得 | 待つ |  |
+| `/set/data/selected_translation_engines` | 設定 | 可 |  |
+| `/get/data/selected_your_languages` | 取得 | 可 |  |
+| `/set/data/selected_your_languages` | 設定 | 可 |  |
+| `/get/data/selected_target_languages` | 取得 | 可 |  |
+| `/set/data/selected_target_languages` | 設定 | 可 |  |
+| `/get/data/selectable_transcription_engines` | 取得 | 待つ |  |
+| `/get/data/selected_transcription_engine` | 取得 | 待つ |  |
+| `/set/data/selected_transcription_engine` | 設定 | 待つ |  |
+| `/get/data/selectable_groq_whisper_model_list` | 取得 | 可 |  |
+| `/get/data/selected_groq_whisper_model` | 取得 | 可 |  |
+| `/set/data/selected_groq_whisper_model` | 設定 | 待つ |  |
+| `/get/data/selectable_openai_whisper_model_list` | 取得 | 可 |  |
+| `/get/data/selected_openai_whisper_model` | 取得 | 可 |  |
+| `/set/data/selected_openai_whisper_model` | 設定 | 待つ |  |
+| `/get/data/custom_whisper_url` | 取得 | 可 |  |
+| `/get/data/selectable_custom_whisper_model_list` | 取得 | 可 |  |
+| `/get/data/selected_custom_whisper_model` | 取得 | 可 |  |
+| `/set/data/selected_custom_whisper_model` | 設定 | 待つ |  |
+| `/get/data/selectable_deepgram_model_list` | 取得 | 可 |  |
+| `/get/data/selected_deepgram_model` | 取得 | 可 |  |
+| `/set/data/selected_deepgram_model` | 設定 | 待つ |  |
+| `/get/data/selectable_release_channels` | 取得 | 可 |  |
+| `/get/data/release_channel` | 取得 | 可 |  |
+| `/set/data/release_channel` | 設定 | 可 |  |
+| `/get/data/telemetry` | 取得 | 可 |  |
+| `/get/data/auto_download_models` | 取得 | 可 |  |
+| `/set/enable/auto_download_models` | 有効化 | 可 |  |
+| `/set/disable/auto_download_models` | 無効化 | 可 |  |
+| `/get/data/safe_mode` | 取得 | 可 |  |
+| `/set/enable/safe_mode` | 有効化 | 可 |  |
+| `/set/disable/safe_mode` | 無効化 | 可 |  |
+| `/get/data/resource_budget_deduction_gib` | 取得 | 可 |  |
+| `/set/data/resource_budget_deduction_gib` | 設定 | 可 |  |
+| `/run/shutdown` | 実行 | 可 |  |
+| `/run/swap_your_language_and_target_language` | 実行 | 可 |  |
+| `/set/disable/translation` | 無効化 | 待つ |  |
+| `/get/data/auto_mic_select` | 取得 | 可 |  |
+| `/get/data/auto_speaker_select` | 取得 | 可 |  |
+| `/get/data/selected_mic_host` | 取得 | 可 |  |
+| `/get/data/selected_mic_device` | 取得 | 可 |  |
+| `/get/data/selected_mic_device_id` | 取得 | 可 |  |
+| `/get/data/selected_speaker_device` | 取得 | 可 |  |
+| `/get/data/selected_speaker_device_id` | 取得 | 可 |  |
+| `/get/data/voice_settings` | 取得 | 可 | ログで伏せる |
+| `/get/data/rvc_block_ms` | 取得 | 可 |  |
+| `/set/data/rvc_block_ms` | 設定 | 可 |  |
+| `/get/data/tts_output_volume` | 取得 | 可 |  |
+| `/set/data/tts_output_volume` | 設定 | 可 |  |
+| `/get/data/rvc_output_volume` | 取得 | 可 |  |
+| `/set/data/rvc_output_volume` | 設定 | 可 |  |
+| `/get/data/version` | 取得 | 可 |  |
+| `/get/data/transparency` | 取得 | 可 |  |
+| `/set/data/transparency` | 設定 | 可 |  |
+| `/get/data/ui_scaling` | 取得 | 可 |  |
+| `/set/data/ui_scaling` | 設定 | 可 |  |
+| `/get/data/textbox_ui_scaling` | 取得 | 可 |  |
+| `/set/data/textbox_ui_scaling` | 設定 | 可 |  |
+| `/get/data/message_box_ratio` | 取得 | 可 |  |
+| `/set/data/message_box_ratio` | 設定 | 可 |  |
+| `/get/data/send_message_button_type` | 取得 | 可 |  |
+| `/set/data/send_message_button_type` | 設定 | 可 |  |
+| `/get/data/show_resend_button` | 取得 | 可 |  |
+| `/set/enable/show_resend_button` | 有効化 | 可 |  |
+| `/set/disable/show_resend_button` | 無効化 | 可 |  |
+| `/get/data/font_family` | 取得 | 可 |  |
+| `/set/data/font_family` | 設定 | 可 |  |
+| `/get/data/ui_language` | 取得 | 可 |  |
+| `/set/data/ui_language` | 設定 | 可 |  |
+| `/get/data/main_window_geometry` | 取得 | 可 |  |
+| `/set/data/main_window_geometry` | 設定 | 可 |  |
+| `/get/data/settings_window_geometry` | 取得 | 可 |  |
+| `/set/data/settings_window_geometry` | 設定 | 可 |  |
+| `/get/data/compute_mode` | 取得 | 可 |  |
+| `/get/data/selectable_translation_compute_device_list` | 取得 | 可 |  |
+| `/get/data/selected_translation_compute_device` | 取得 | 可 |  |
+| `/set/data/selected_translation_compute_device` | 設定 | 可 |  |
+| `/get/data/selectable_ctranslate2_weight_type_dict` | 取得 | 可 |  |
+| `/get/data/selected_ctranslate2_weight_type` | 取得 | 可 |  |
+| `/get/data/selected_translation_compute_type` | 取得 | 可 |  |
+| `/set/data/selected_translation_compute_type` | 設定 | 可 |  |
+| `/get/data/convert_message_to_romaji` | 取得 | 可 |  |
+| `/set/enable/convert_message_to_romaji` | 有効化 | 可 |  |
+| `/set/disable/convert_message_to_romaji` | 無効化 | 可 |  |
+| `/get/data/convert_message_to_hiragana` | 取得 | 可 |  |
+| `/set/enable/convert_message_to_hiragana` | 有効化 | 可 |  |
+| `/set/disable/convert_message_to_hiragana` | 無効化 | 可 |  |
+| `/get/data/mic_threshold` | 取得 | 可 |  |
+| `/set/data/mic_threshold` | 設定 | 可 |  |
+| `/get/data/mic_automatic_threshold` | 取得 | 可 |  |
+| `/set/enable/mic_automatic_threshold` | 有効化 | 可 |  |
+| `/set/disable/mic_automatic_threshold` | 無効化 | 可 |  |
+| `/get/data/mic_record_timeout` | 取得 | 可 |  |
+| `/set/data/mic_record_timeout` | 設定 | 可 |  |
+| `/get/data/mic_phrase_timeout` | 取得 | 可 |  |
+| `/set/data/mic_phrase_timeout` | 設定 | 可 |  |
+| `/get/data/mic_max_phrases` | 取得 | 可 |  |
+| `/set/data/mic_max_phrases` | 設定 | 可 |  |
+| `/get/data/hotkeys` | 取得 | 可 |  |
+| `/set/data/hotkeys` | 設定 | 可 |  |
+| `/get/data/avatar_parameters` | 取得 | 可 |  |
+| `/set/data/avatar_parameters` | 設定 | 可 |  |
+| `/get/data/saved_phrases` | 取得 | 可 | ログで伏せる |
+| `/set/data/saved_phrases` | 設定 | 可 | ログで伏せる |
+| `/get/data/experimental_features` | 取得 | 可 |  |
+| `/set/data/experimental_features` | 設定 | 可 |  |
+| `/get/data/route_switches` | 取得 | 可 |  |
+| `/set/data/route_switches` | 設定 | 可 |  |
+| `/get/data/usage_presets` | 取得 | 可 |  |
+| `/set/data/usage_presets` | 設定 | 可 |  |
+| `/get/data/usage_environment` | 取得 | 可 |  |
+| `/set/data/usage_environment` | 設定 | 可 |  |
+| `/get/data/catalog_layout` | 取得 | 可 |  |
+| `/set/data/catalog_layout` | 設定 | 可 |  |
+| `/get/data/theme` | 取得 | 可 |  |
+| `/set/data/theme` | 設定 | 可 |  |
+| `/get/data/llm_translation_temperature` | 取得 | 可 |  |
+| `/set/data/llm_translation_temperature` | 設定 | 可 |  |
+| `/get/data/llm_translation_instructions` | 取得 | 可 | ログで伏せる |
+| `/set/data/llm_translation_instructions` | 設定 | 可 | ログで伏せる |
+| `/get/data/mic_avg_logprob` | 取得 | 可 |  |
+| `/set/data/mic_avg_logprob` | 設定 | 可 |  |
+| `/get/data/mic_no_speech_prob` | 取得 | 可 |  |
+| `/set/data/mic_no_speech_prob` | 設定 | 可 |  |
+| `/get/data/mic_vad_filter` | 取得 | 可 |  |
+| `/set/enable/mic_vad_filter` | 有効化 | 可 |  |
+| `/set/disable/mic_vad_filter` | 無効化 | 可 |  |
+| `/get/data/mic_word_filter` | 取得 | 可 |  |
+| `/set/data/mic_word_filter` | 設定 | 可 |  |
+| `/get/data/mic_confirm_before_send` | 取得 | 可 |  |
+| `/set/enable/mic_confirm_before_send` | 有効化 | 可 |  |
+| `/set/disable/mic_confirm_before_send` | 無効化 | 可 |  |
+| `/get/data/speaker_threshold` | 取得 | 可 |  |
+| `/set/data/speaker_threshold` | 設定 | 可 |  |
+| `/get/data/speaker_automatic_threshold` | 取得 | 可 |  |
+| `/set/enable/speaker_automatic_threshold` | 有効化 | 可 |  |
+| `/set/disable/speaker_automatic_threshold` | 無効化 | 可 |  |
+| `/get/data/speaker_record_timeout` | 取得 | 可 |  |
+| `/set/data/speaker_record_timeout` | 設定 | 可 |  |
+| `/get/data/speaker_phrase_timeout` | 取得 | 可 |  |
+| `/set/data/speaker_phrase_timeout` | 設定 | 可 |  |
+| `/get/data/speaker_max_phrases` | 取得 | 可 |  |
+| `/set/data/speaker_max_phrases` | 設定 | 可 |  |
+| `/get/data/speaker_avg_logprob` | 取得 | 可 |  |
+| `/set/data/speaker_avg_logprob` | 設定 | 可 |  |
+| `/get/data/speaker_no_speech_prob` | 取得 | 可 |  |
+| `/set/data/speaker_no_speech_prob` | 設定 | 可 |  |
+| `/get/data/speaker_vad_filter` | 取得 | 可 |  |
+| `/set/enable/speaker_vad_filter` | 有効化 | 可 |  |
+| `/set/disable/speaker_vad_filter` | 無効化 | 可 |  |
+| `/get/data/vad_available` | 取得 | 可 |  |
+| `/get/data/virtual_mic_notice` | 取得 | 可 |  |
+| `/set/disable/virtual_mic_notice` | 無効化 | 可 |  |
+| `/get/data/first_run_setup` | 取得 | 可 |  |
+| `/set/disable/first_run_setup` | 無効化 | 可 |  |
+| `/get/data/first_run_setup_auto_open` | 取得 | 可 |  |
+| `/set/disable/first_run_setup_auto_open` | 無効化 | 可 |  |
+| `/get/data/overlay_small_log` | 取得 | 可 |  |
+| `/get/data/overlay_small_log_settings` | 取得 | 可 |  |
+| `/get/data/overlay_large_log` | 取得 | 可 |  |
+| `/get/data/overlay_large_log_settings` | 取得 | 可 |  |
+| `/get/data/overlay_desktop` | 取得 | 可 |  |
+| `/set/enable/overlay_desktop` | 有効化 | 可 |  |
+| `/set/disable/overlay_desktop` | 無効化 | 可 |  |
+| `/get/data/overlay_desktop_settings` | 取得 | 可 |  |
+| `/set/data/overlay_desktop_settings` | 設定 | 可 |  |
+| `/get/data/overlay_desktop_placement` | 取得 | 可 |  |
+| `/set/data/overlay_desktop_placement` | 設定 | 可 |  |
+| `/get/data/io_flow_overlay_settings` | 取得 | 可 |  |
+| `/set/data/io_flow_overlay_settings` | 設定 | 可 |  |
+| `/get/data/overlay_show_only_translated_messages` | 取得 | 可 |  |
+| `/set/enable/overlay_show_only_translated_messages` | 有効化 | 可 |  |
+| `/set/disable/overlay_show_only_translated_messages` | 無効化 | 可 |  |
+| `/get/data/send_message_format_parts` | 取得 | 可 |  |
+| `/set/data/send_message_format_parts` | 設定 | 可 |  |
+| `/get/data/received_message_format_parts` | 取得 | 可 |  |
+| `/set/data/received_message_format_parts` | 設定 | 可 |  |
+| `/get/data/auto_clear_message_box` | 取得 | 可 |  |
+| `/set/enable/auto_clear_message_box` | 有効化 | 可 |  |
+| `/set/disable/auto_clear_message_box` | 無効化 | 可 |  |
+| `/get/data/send_only_translated_messages` | 取得 | 可 |  |
+| `/set/enable/send_only_translated_messages` | 有効化 | 可 |  |
+| `/set/disable/send_only_translated_messages` | 無効化 | 可 |  |
+| `/get/data/check_software_updates` | 取得 | 可 |  |
+| `/set/enable/check_software_updates` | 有効化 | 可 |  |
+| `/set/disable/check_software_updates` | 無効化 | 可 |  |
+| `/get/data/vrc_mic_mute_sync` | 取得 | 可 |  |
+| `/get/data/send_message_to_vrc` | 取得 | 可 |  |
+| `/get/data/send_received_message_to_vrc` | 取得 | 可 |  |
+| `/set/enable/send_received_message_to_vrc` | 有効化 | 可 |  |
+| `/set/disable/send_received_message_to_vrc` | 無効化 | 可 |  |
+| `/get/data/websocket_host` | 取得 | 可 |  |
+| `/get/data/websocket_port` | 取得 | 可 |  |
+| `/get/data/websocket_auth_token` | 取得 | 可 | ログで伏せる |
+| `/get/data/websocket_tls` | 取得 | 可 |  |
+| `/get/data/websocket_server` | 取得 | 可 |  |
+| `/get/data/websocket_speaker_names` | 取得 | 可 | ログで伏せる |
+| `/set/enable/websocket_speaker_names` | 有効化 | 可 | ログで伏せる |
+| `/set/disable/websocket_speaker_names` | 無効化 | 可 | ログで伏せる |
+| `/get/data/obs_browser_source` | 取得 | 可 |  |
+| `/get/data/obs_browser_source_port` | 取得 | 可 |  |
+| `/get/data/obs_browser_source_max_messages` | 取得 | 可 |  |
+| `/get/data/obs_browser_source_display_duration` | 取得 | 可 |  |
+| `/get/data/obs_browser_source_fadeout_duration` | 取得 | 可 |  |
+| `/get/data/obs_browser_source_font_size` | 取得 | 可 |  |
+| `/get/data/obs_browser_source_font_color` | 取得 | 可 |  |
+| `/get/data/obs_browser_source_font_outline_thickness` | 取得 | 可 |  |
+| `/get/data/obs_browser_source_font_outline_color` | 取得 | 可 |  |
+| `/get/data/clipboard` | 取得 | 可 |  |
+| `/set/enable/clipboard` | 有効化 | 可 |  |
+| `/set/disable/clipboard` | 無効化 | 可 |  |
+| `/get/data/selectable_ocr_source_languages` | 取得 | 可 |  |
+| `/get/data/ocr_source_language` | 取得 | 可 |  |
+| `/get/data/ocr_window_title` | 取得 | 可 |  |
+| `/get/data/ocr_poll_interval_ms` | 取得 | 可 |  |
+| `/get/data/ocr_min_confidence` | 取得 | 可 |  |
+| `/get/data/ocr_bubble_min_text_length` | 取得 | 可 |  |
+| `/get/data/ocr_capture_region` | 取得 | 可 |  |
+| `/get/data/ocr_vr_capture_region` | 取得 | 可 |  |
+| `/get/data/ocr_chatbox_filter` | 取得 | 可 |  |
+| `/get/data/ocr_use_chatbox_detector` | 取得 | 可 |  |
+| `/get/data/ocr_portal_restore_token` | 取得 | 可 | ログで伏せる |
+| `/set/data/ocr_portal_restore_token` | 設定 | 可 | ログで伏せる |
+| `/get/data/osc_ip_address` | 取得 | 可 |  |
+| `/get/data/osc_port` | 取得 | 可 |  |
+| `/get/data/osc_query` | 取得 | 可 |  |
+| `/get/data/notification_vrc_sfx` | 取得 | 可 |  |
+| `/set/enable/notification_vrc_sfx` | 有効化 | 可 |  |
+| `/set/disable/notification_vrc_sfx` | 無効化 | 可 |  |
+| `/get/data/speech_server_settings` | 取得 | 可 |  |
+| `/set/data/speech_server_settings` | 設定 | 可 |  |
+| `/get/data/speech_server_devices` | 取得 | 可 |  |
+| `/get/data/speech_server_state` | 取得 | 可 |  |
+| `/run/start_speech_server` | 実行 | 可 |  |
+| `/run/stop_speech_server` | 実行 | 可 | 即時（キューを通らない） |
+| `/get/data/start_speech_servers_at_launch` | 取得 | 可 |  |
+| `/set/enable/start_speech_servers_at_launch` | 有効化 | 可 |  |
+| `/set/disable/start_speech_servers_at_launch` | 無効化 | 可 |  |
+| `/set/enable/telemetry` | 有効化 | 可 |  |
+| `/set/disable/telemetry` | 無効化 | 可 |  |
+| `/get/data/telemetry_notice` | 取得 | 可 |  |
+| `/set/data/telemetry_notice` | 設定 | 可 |  |
+| `/get/data/telemetry_preview` | 取得 | 可 |  |
+| `/get/data/model_download_catalog` | 取得 | 可 |  |
+| `/get/data/model_download_hardware` | 取得 | 可 |  |
+| `/run/refresh_model_download_hardware` | 実行 | 可 |  |
+| `/get/data/model_download_state` | 取得 | 可 |  |
+| `/run/start_model_download` | 実行 | 可 |  |
+| `/run/check_model_download` | 実行 | 可 |  |
+| `/run/verify_model_download` | 実行 | 可 |  |
+| `/run/cancel_model_download` | 実行 | 可 |  |
+| `/run/apply_model_download` | 実行 | 可 |  |
+| `/get/data/user_models` | 取得 | 可 | ログで伏せる |
+| `/run/register_user_model` | 実行 | 可 | ログで伏せる |
+| `/run/remove_user_model` | 実行 | 可 | ログで伏せる |
+| `/run/apply_user_model` | 実行 | 可 | ログで伏せる |
+| `/run/typing_message_box` | 実行 | 待つ |  |
+| `/run/stop_typing_message_box` | 実行 | 待つ |  |
+| `/set/enable/vrc_mic_mute_sync` | 有効化 | 可 |  |
+| `/set/disable/vrc_mic_mute_sync` | 無効化 | 可 |  |
+| `/set/enable/send_message_to_vrc` | 有効化 | 可 |  |
+| `/set/disable/send_message_to_vrc` | 無効化 | 可 |  |
+| `/get/data/vrchat_osc_presence` | 取得 | 可 |  |
+| `/get/data/vrchat_presence_check` | 取得 | 可 |  |
+| `/set/enable/vrchat_presence_check` | 有効化 | 可 |  |
+| `/set/disable/vrchat_presence_check` | 無効化 | 可 |  |
+| `/set/data/osc_ip_address` | 設定 | 可 |  |
+| `/set/data/osc_port` | 設定 | 可 |  |
+| `/set/enable/osc_query` | 有効化 | 可 |  |
+| `/set/disable/osc_query` | 無効化 | 可 |  |
+| `/set/data/websocket_host` | 設定 | 待つ |  |
+| `/set/data/websocket_port` | 設定 | 待つ |  |
+| `/run/regenerate_websocket_auth_token` | 実行 | 待つ | ログで伏せる |
+| `/set/data/websocket_tls` | 設定 | 待つ |  |
+| `/set/enable/websocket_server` | 有効化 | 待つ |  |
+| `/set/disable/websocket_server` | 無効化 | 待つ |  |
+| `/set/enable/obs_browser_source` | 有効化 | 待つ |  |
+| `/set/disable/obs_browser_source` | 無効化 | 待つ |  |
+| `/set/data/obs_browser_source_port` | 設定 | 待つ |  |
+| `/set/data/obs_browser_source_max_messages` | 設定 | 可 |  |
+| `/set/data/obs_browser_source_display_duration` | 設定 | 可 |  |
+| `/set/data/obs_browser_source_fadeout_duration` | 設定 | 可 |  |
+| `/set/data/obs_browser_source_font_size` | 設定 | 可 |  |
+| `/set/data/obs_browser_source_font_outline_thickness` | 設定 | 可 |  |
+| `/set/data/obs_browser_source_font_color` | 設定 | 可 |  |
+| `/set/data/obs_browser_source_font_outline_color` | 設定 | 可 |  |
+| `/get/data/deepl_auth_key` | 取得 | 待つ | ログで伏せる |
+| `/delete/data/deepl_auth_key` | 削除 | 待つ | ログで伏せる |
+| `/get/data/plamo_auth_key` | 取得 | 待つ | ログで伏せる |
+| `/delete/data/plamo_auth_key` | 削除 | 待つ | ログで伏せる |
+| `/get/data/selectable_plamo_model_list` | 取得 | 待つ |  |
+| `/get/data/selected_plamo_model` | 取得 | 待つ |  |
+| `/get/data/gemini_auth_key` | 取得 | 可 | ログで伏せる |
+| `/delete/data/gemini_auth_key` | 削除 | 待つ | ログで伏せる |
+| `/get/data/selectable_gemini_model_list` | 取得 | 可 |  |
+| `/get/data/selected_gemini_model` | 取得 | 可 |  |
+| `/get/data/openai_auth_key` | 取得 | 可 | ログで伏せる |
+| `/delete/data/openai_auth_key` | 削除 | 待つ | ログで伏せる |
+| `/get/data/selectable_openai_model_list` | 取得 | 可 |  |
+| `/get/data/selected_openai_model` | 取得 | 可 |  |
+| `/get/data/groq_auth_key` | 取得 | 可 | ログで伏せる |
+| `/delete/data/groq_auth_key` | 削除 | 待つ | ログで伏せる |
+| `/get/data/selectable_groq_model_list` | 取得 | 可 |  |
+| `/get/data/selected_groq_model` | 取得 | 可 |  |
+| `/get/data/openrouter_auth_key` | 取得 | 可 | ログで伏せる |
+| `/delete/data/openrouter_auth_key` | 削除 | 待つ | ログで伏せる |
+| `/get/data/selectable_openrouter_model_list` | 取得 | 可 |  |
+| `/get/data/selected_openrouter_model` | 取得 | 可 |  |
+| `/get/data/openai_compatible_auth_key` | 取得 | 可 | ログで伏せる |
+| `/delete/data/openai_compatible_auth_key` | 削除 | 待つ | ログで伏せる |
+| `/get/data/openai_compatible_url` | 取得 | 可 |  |
+| `/set/data/openai_compatible_url` | 設定 | 待つ |  |
+| `/get/data/selectable_openai_compatible_model_list` | 取得 | 可 |  |
+| `/get/data/selected_openai_compatible_model` | 取得 | 可 |  |
+| `/get/data/lmstudio_url` | 取得 | 可 |  |
+| `/get/data/selected_lmstudio_model` | 取得 | 可 |  |
+| `/get/data/selected_ollama_model` | 取得 | 可 |  |
+| `/get/data/ollama_url` | 取得 | 可 |  |
+| `/get/data/google_cloud_auth_key` | 取得 | 可 | ログで伏せる |
+| `/delete/data/google_cloud_auth_key` | 削除 | 待つ | ログで伏せる |
+| `/get/data/papago_client_id` | 取得 | 可 | ログで伏せる |
+| `/get/data/papago_auth_key` | 取得 | 可 | ログで伏せる |
+| `/delete/data/papago_auth_key` | 削除 | 待つ | ログで伏せる |
+| `/get/data/groq_whisper_auth_key` | 取得 | 可 | ログで伏せる |
+| `/delete/data/groq_whisper_auth_key` | 削除 | 待つ | ログで伏せる |
+| `/get/data/openai_whisper_auth_key` | 取得 | 可 | ログで伏せる |
+| `/delete/data/openai_whisper_auth_key` | 削除 | 待つ | ログで伏せる |
+| `/get/data/custom_whisper_auth_key` | 取得 | 可 | ログで伏せる |
+| `/delete/data/custom_whisper_auth_key` | 削除 | 待つ | ログで伏せる |
+| `/get/data/deepgram_auth_key` | 取得 | 可 | ログで伏せる |
+| `/delete/data/deepgram_auth_key` | 削除 | 待つ | ログで伏せる |
+| `/set/data/custom_whisper_url` | 設定 | 待つ |  |
+| `/get/data/talk_ai_catalog` | 取得 | 可 |  |
+| `/get/data/talk_ai_provider` | 取得 | 可 |  |
+| `/get/data/talk_ai_local_url` | 取得 | 可 |  |
+| `/get/data/talk_ai_local_vision` | 取得 | 可 |  |
+| `/set/data/talk_ai_provider` | 設定 | 可 |  |
+| `/get/data/talk_ai_gemini_model` | 取得 | 可 |  |
+| `/get/data/talk_ai_voice` | 取得 | 可 |  |
+| `/get/data/talk_ai_instructions` | 取得 | 可 | ログで伏せる |
+| `/set/data/talk_ai_gemini_model` | 設定 | 可 |  |
+| `/set/data/talk_ai_voice` | 設定 | 可 |  |
+| `/set/data/talk_ai_instructions` | 設定 | 可 | ログで伏せる |
+| `/get/data/talk_ai_gemini_auth_key` | 取得 | 可 | ログで伏せる |
+| `/set/data/talk_ai_gemini_auth_key` | 設定 | 可 | ログで伏せる |
+| `/set/data/talk_ai_local_url` | 設定 | 可 |  |
+| `/set/enable/talk_ai_local_vision` | 有効化 | 可 |  |
+| `/set/disable/talk_ai_local_vision` | 無効化 | 可 |  |
+| `/get/data/talk_ai_auth_key` | 取得 | 可 | ログで伏せる |
+| `/set/data/talk_ai_auth_key` | 設定 | 可 | ログで伏せる |
+| `/get/data/talk_ai_avatar_overlay` | 取得 | 可 |  |
+| `/set/enable/talk_ai_avatar_overlay` | 有効化 | 可 |  |
+| `/set/disable/talk_ai_avatar_overlay` | 無効化 | 可 |  |
+| `/get/data/talk_ai_avatar_model` | 取得 | 可 |  |
+| `/set/data/talk_ai_avatar_model` | 設定 | 可 |  |
+| `/get/data/talk_ai_avatar_corner` | 取得 | 可 |  |
+| `/set/data/talk_ai_avatar_corner` | 設定 | 可 |  |
+| `/get/data/talk_ai_avatar_size` | 取得 | 可 |  |
+| `/set/data/talk_ai_avatar_size` | 設定 | 可 |  |
+| `/get/data/talk_ai_status` | 取得 | 可 |  |
+| `/run/check_talk_ai_local_server` | 実行 | 可 |  |
+| `/get/data/talk_ai_screen_interval_ms` | 取得 | 可 |  |
+| `/set/data/talk_ai_screen_interval_ms` | 設定 | 可 |  |
+| `/get/data/talk_ai_screen_long_edge` | 取得 | 可 |  |
+| `/set/data/talk_ai_screen_long_edge` | 設定 | 可 |  |
+| `/get/data/talk_ai_screen_detail` | 取得 | 可 |  |
+| `/set/data/talk_ai_screen_detail` | 設定 | 可 |  |
+| `/get/data/talk_ai_screen_sources` | 取得 | 可 |  |
+| `/set/enable/talk_ai_screen` | 有効化 | 可 |  |
+| `/set/disable/talk_ai_screen` | 無効化 | 可 |  |
+| `/set/enable/talk_ai_audio` | 有効化 | 可 |  |
+| `/set/data/talk_ai_interrupt` | 設定 | 可 |  |
+| `/set/data/talk_ai_end_turn` | 設定 | 可 |  |
+| `/set/enable/talk_ai` | 有効化 | 可 |  |
+| `/set/disable/talk_ai` | 無効化 | 可 |  |
+| `/get/data/talk_ai_proxy_names` | 取得 | 可 | ログで伏せる |
+| `/set/data/talk_ai_proxy_names` | 設定 | 可 | ログで伏せる |
+| `/get/data/talk_ai_proxy_options` | 取得 | 可 |  |
+| `/set/data/talk_ai_proxy_options` | 設定 | 可 |  |
+| `/get/data/talk_ai_proxy_instructions` | 取得 | 可 | ログで伏せる |
+| `/set/data/talk_ai_proxy_instructions` | 設定 | 可 | ログで伏せる |
+| `/get/data/talk_ai_proxy_backend` | 取得 | 可 |  |
+| `/set/data/talk_ai_proxy_backend` | 設定 | 可 |  |
+| `/get/data/talk_ai_proxy_model` | 取得 | 可 |  |
+| `/set/data/talk_ai_proxy_model` | 設定 | 可 |  |
+| `/get/data/talk_ai_proxy_local_url` | 取得 | 可 |  |
+| `/set/data/talk_ai_proxy_local_url` | 設定 | 可 |  |
+| `/get/data/talk_ai_proxy_notice_ack` | 取得 | 可 |  |
+| `/set/data/talk_ai_proxy_notice_ack` | 設定 | 可 |  |
+| `/get/data/talk_ai_proxy_readiness` | 取得 | 可 |  |
+| `/set/enable/talk_ai_proxy` | 有効化 | 可 |  |
+| `/set/disable/talk_ai_proxy` | 無効化 | 可 |  |
+| `/set/data/talk_ai_proxy_stop_answer` | 設定 | 可 |  |
+| `/set/data/talk_ai_proxy_resume` | 設定 | 可 |  |
+| `/get/data/talk_ai_proxy_transcript` | 取得 | 可 | ログで伏せる |
+| `/set/data/talk_ai_proxy_clear_transcript` | 設定 | 可 |  |
+| `/set/data/ocr_window_title` | 設定 | 可 |  |
+| `/set/data/ocr_poll_interval_ms` | 設定 | 可 |  |
+| `/set/data/ocr_min_confidence` | 設定 | 可 |  |
+| `/set/data/ocr_bubble_min_text_length` | 設定 | 可 |  |
+| `/set/data/ocr_capture_region` | 設定 | 可 |  |
+| `/set/data/ocr_vr_capture_region` | 設定 | 可 |  |
+| `/set/enable/ocr_chatbox_filter` | 有効化 | 可 |  |
+| `/set/disable/ocr_chatbox_filter` | 無効化 | 可 |  |
+| `/set/enable/ocr_use_chatbox_detector` | 有効化 | 可 |  |
+| `/set/disable/ocr_use_chatbox_detector` | 無効化 | 可 |  |
+| `/set/enable/ocr_capture` | 有効化 | 待つ |  |
+| `/set/disable/ocr_capture` | 無効化 | 待つ |  |
+| `/set/data/ocr_source_language` | 設定 | 可 |  |
+| `/get/data/ocr_capture_status` | 取得 | 可 |  |
+| `/get/data/ocr_readiness` | 取得 | 可 |  |
+| `/get/data/ocr_model_readiness` | 取得 | 可 |  |
+| `/run/send_text_overlay` | 実行 | 可 |  |
+| `/set/enable/overlay_small_log` | 有効化 | 可 |  |
+| `/set/disable/overlay_small_log` | 無効化 | 可 |  |
+| `/set/data/overlay_small_log_settings` | 設定 | 可 |  |
+| `/set/enable/overlay_large_log` | 有効化 | 可 |  |
+| `/set/disable/overlay_large_log` | 無効化 | 可 |  |
+| `/set/data/overlay_large_log_settings` | 設定 | 可 |  |
+| `/get/data/overlay_font_family` | 取得 | 可 |  |
+| `/set/data/overlay_font_family` | 設定 | 可 |  |
+| `/get/data/overlay_font_missing_languages` | 取得 | 可 |  |
+| `/get/data/steamvr_auto_launch_supported` | 取得 | 可 |  |
+| `/get/data/steamvr_auto_launch` | 取得 | 可 |  |
+| `/set/enable/steamvr_auto_launch` | 有効化 | 可 |  |
+| `/set/disable/steamvr_auto_launch` | 無効化 | 可 |  |
+| `/set/data/speaker_names` | 設定 | 可 | ログで伏せる |
+| `/get/data/path_config` | 取得 | 可 |  |
+| `/run/open_filepath_config_file` | 実行 | 可 |  |
+| `/run/open_filepath_logs` | 実行 | 可 |  |
+| `/run/export_vocabulary` | 実行 | 可 | ログで伏せる |
+| `/run/fetch_vocabulary` | 実行 | 可 | ログで伏せる |
+| `/run/open_filepath_vocabulary_exports` | 実行 | 可 | ログで伏せる |
+| `/get/data/gpu_check_state` | 取得 | 可 |  |
+| `/run/start_gpu_check` | 実行 | 可 |  |
+| `/run/stop_gpu_check` | 実行 | 可 |  |
+| `/set/data/deepl_auth_key` | 設定 | 待つ | ログで伏せる |
+| `/set/data/plamo_auth_key` | 設定 | 待つ | ログで伏せる |
+| `/set/data/selected_plamo_model` | 設定 | 待つ |  |
+| `/set/data/gemini_auth_key` | 設定 | 待つ | ログで伏せる |
+| `/set/data/selected_gemini_model` | 設定 | 待つ |  |
+| `/set/data/openai_auth_key` | 設定 | 待つ | ログで伏せる |
+| `/set/data/selected_openai_model` | 設定 | 待つ |  |
+| `/set/data/groq_auth_key` | 設定 | 待つ | ログで伏せる |
+| `/set/data/selected_groq_model` | 設定 | 待つ |  |
+| `/set/data/openrouter_auth_key` | 設定 | 待つ | ログで伏せる |
+| `/set/data/selected_openrouter_model` | 設定 | 待つ |  |
+| `/set/data/google_cloud_auth_key` | 設定 | 待つ | ログで伏せる |
+| `/set/data/papago_client_id` | 設定 | 待つ | ログで伏せる |
+| `/set/data/papago_auth_key` | 設定 | 待つ | ログで伏せる |
+| `/get/data/connected_lmstudio` | 取得 | 可 |  |
+| `/run/lmstudio_connection` | 実行 | 待つ |  |
+| `/get/data/selectable_lmstudio_model_list` | 取得 | 可 |  |
+| `/set/data/selected_lmstudio_model` | 設定 | 待つ |  |
+| `/set/data/lmstudio_url` | 設定 | 待つ |  |
+| `/set/data/openai_compatible_auth_key` | 設定 | 待つ | ログで伏せる |
+| `/set/data/openai_compatible_auth_key_and_url` | 設定 | 待つ | ログで伏せる |
+| `/set/data/selected_openai_compatible_model` | 設定 | 待つ |  |
+| `/get/data/connected_ollama` | 取得 | 可 |  |
+| `/run/ollama_connection` | 実行 | 待つ |  |
+| `/get/data/selectable_ollama_model_list` | 取得 | 可 |  |
+| `/set/data/selected_ollama_model` | 設定 | 待つ |  |
+| `/set/data/ollama_url` | 設定 | 待つ |  |
+| `/set/data/selected_ctranslate2_weight_type` | 設定 | 可 |  |
+| `/set/enable/translation` | 有効化 | 待つ |  |
+| `/get/data/translation_catalog` | 取得 | 可 | ログで伏せる |
+| `/run/register_translation_catalog_entry` | 実行 | 待つ | ログで伏せる |
+| `/run/remove_translation_catalog_entry` | 実行 | 待つ | ログで伏せる |
+| `/run/use_translation_catalog_entry` | 実行 | 待つ | ログで伏せる |
+| `/get/data/transcription_catalog` | 取得 | 可 | ログで伏せる |
+| `/run/register_transcription_catalog_entry` | 実行 | 待つ | ログで伏せる |
+| `/run/remove_transcription_catalog_entry` | 実行 | 待つ | ログで伏せる |
+| `/run/use_transcription_catalog_entry` | 実行 | 待つ | ログで伏せる |
+| `/run/send_message_box` | 実行 | 待つ |  |
+| `/get/data/path_logs` | 取得 | 可 |  |
+| `/set/data/path_logs` | 設定 | 可 |  |
+| `/get/data/logger_feature` | 取得 | 可 |  |
+| `/set/enable/logger_feature` | 有効化 | 可 |  |
+| `/set/disable/logger_feature` | 無効化 | 可 |  |
+| `/run/import_saved_phrases_audio` | 実行 | 可 | ログで伏せる |
+| `/run/remove_saved_phrases_audio` | 実行 | 可 | ログで伏せる |
+| `/run/play_saved_phrases_audio` | 実行 | 可 | ログで伏せる |
+| `/run/record_saved_phrases_audio` | 実行 | 可 | ログで伏せる |
+| `/get/data/saved_phrases_recording` | 取得 | 可 | ログで伏せる |
+| `/run/stop_saved_phrases_recording` | 実行 | 可 | 即時（キューを通らない）、ログで伏せる |
+| `/get/data/selectable_mic_host_list` | 取得 | 可 |  |
+| `/get/data/selectable_mic_device_list` | 取得 | 可 |  |
+| `/get/data/selectable_speaker_device_list` | 取得 | 可 |  |
+| `/set/enable/auto_mic_select` | 有効化 | 可 |  |
+| `/set/disable/auto_mic_select` | 無効化 | 可 |  |
+| `/get/data/selectable_mic_device_options` | 取得 | 可 |  |
+| `/set/data/selected_mic_device` | 設定 | 可 |  |
+| `/set/data/selected_mic_device_id` | 設定 | 可 |  |
+| `/set/enable/auto_speaker_select` | 有効化 | 可 |  |
+| `/set/disable/auto_speaker_select` | 無効化 | 可 |  |
+| `/get/data/selectable_speaker_device_options` | 取得 | 可 |  |
+| `/set/data/selected_speaker_device` | 設定 | 可 |  |
+| `/set/data/selected_speaker_device_id` | 設定 | 可 |  |
+| `/set/data/selected_mic_host` | 設定 | 可 |  |
+| `/get/data/virtual_mic_status` | 取得 | 可 |  |
+| `/run/virtual_mic_test` | 実行 | 可 |  |
+| `/get/data/available_releases` | 取得 | 可 |  |
+| `/run/update_software` | 実行 | 可 |  |
+| `/run/update_cuda_software` | 実行 | 可 |  |
+| `/set/enable/transcription_send` | 有効化 | 待つ |  |
+| `/set/disable/transcription_send` | 無効化 | 待つ |  |
+| `/set/enable/check_mic_threshold` | 有効化 | 可 |  |
+| `/set/disable/check_mic_threshold` | 無効化 | 可 |  |
+| `/set/enable/transcription_receive` | 有効化 | 待つ |  |
+| `/set/disable/transcription_receive` | 無効化 | 待つ |  |
+| `/set/enable/check_speaker_threshold` | 有効化 | 可 |  |
+| `/set/disable/check_speaker_threshold` | 無効化 | 可 |  |
+| `/get/data/recorder_level` | 取得 | 可 |  |
+| `/set/data/groq_whisper_auth_key` | 設定 | 待つ | ログで伏せる |
+| `/set/data/openai_whisper_auth_key` | 設定 | 待つ | ログで伏せる |
+| `/set/data/custom_whisper_auth_key` | 設定 | 待つ | ログで伏せる |
+| `/set/data/custom_whisper_auth_key_and_url` | 設定 | 待つ | ログで伏せる |
+| `/set/data/deepgram_auth_key` | 設定 | 待つ | ログで伏せる |
+| `/get/data/realtime_asr_settings` | 取得 | 可 |  |
+| `/set/data/realtime_asr_settings` | 設定 | 可 |  |
+| `/get/data/realtime_asr_endpoints` | 取得 | 可 |  |
+| `/get/data/realtime_asr_models` | 取得 | 可 |  |
+| `/get/data/builtin_vocabulary` | 取得 | 可 | ログで伏せる |
+| `/get/data/realtime_asr_state` | 取得 | 可 |  |
+| `/run/start_realtime_asr` | 実行 | 可 |  |
+| `/run/stop_realtime_asr` | 実行 | 可 | 即時（キューを通らない） |
+| `/set/data/voice_settings` | 設定 | 可 | ログで伏せる |
+| `/get/data/voice_status` | 取得 | 可 |  |
+| `/get/data/tts_model_options` | 取得 | 可 |  |
+| `/get/data/tts_engine_voices` | 取得 | 可 |  |
+| `/get/data/voice_output_devices` | 取得 | 可 |  |
+| `/run/stop_voice` | 実行 | 可 | 即時（キューを通らない） |
+| `/run/enable_tts` | 実行 | 可 |  |
+| `/run/disable_tts` | 実行 | 可 | 即時（キューを通らない） |
+| `/get/data/voice_route` | 取得 | 可 |  |
+| `/set/disable/managed_route_rename_notice` | 無効化 | 可 |  |
+| `/run/mute_voice` | 実行 | 可 | 即時（キューを通らない） |
+| `/run/resume_voice` | 実行 | 可 | 即時（キューを通らない） |
+| `/get/data/direct_voice_sources` | 取得 | 可 |  |
+| `/set/data/direct_voice_settings` | 設定 | 可 | ログで伏せる |
+| `/get/data/direct_voice_state` | 取得 | 可 |  |
+| `/get/data/io_flow` | 取得 | 可 |  |
+| `/run/start_direct_voice` | 実行 | 可 |  |
+| `/run/stop_direct_voice` | 実行 | 可 | 即時（キューを通らない） |
+| `/get/data/voice_audition_state` | 取得 | 可 |  |
+| `/run/start_voice_audition` | 実行 | 可 |  |
+| `/run/stop_voice_audition` | 実行 | 可 | 即時（キューを通らない） |
+| `/get/data/vc_runtime_catalog` | 取得 | 可 |  |
+| `/get/data/vc_runtime_state` | 取得 | 可 |  |
+| `/run/start_vc_runtime_setup` | 実行 | 可 |  |
+| `/run/cancel_vc_runtime_setup` | 実行 | 可 |  |
+| `/get/data/gpu_memory` | 取得 | 可 |  |
+| `/get/data/resource_usage` | 取得 | 可 |  |
+| `/get/data/resource_forecast` | 取得 | 可 |  |
+| `/get/data/feature_readiness` | 取得 | 可 |  |
 
-## 通知（中核からUIへ、95件）
+## CPUIの画面が送らない要求（85件）
+
+中核は受け付けるが、CPUIの画面のコード（`native/ui`、`native/app`）に名前が出てこない要求。0.8.xから残っているものと、CPUIがこれから画面に出す機能のものを印で分ける。印は`tools/unsent_endpoints.toml`に手で書く。ここで読み取る値の多くは、`/run/initialization_complete`でも届く。
+
+### 0.8.xだけが送っていたもの（60件）
+
+0.8.xのブラウザー版のUIが送っていた。CPUIの画面には要らない。
+
+| エンドポイント | 理由 | 書いてある場所 |
+|---|---|---|
+| `/get/data/available_releases`<br>`/run/update_software`<br>`/run/update_cuda_software`<br>`/get/data/selectable_release_channels` | Tauri版は版の一覧を出し、選んだ版を入れていた。CPUIは自分で更新し（`native/app/src/update.rs`）、チャンネルの一覧も自分で持つ | [アプリの更新](../external-interfaces.md#アプリの更新) |
+| `/get/data/auto_download_models`<br>`/set/enable/auto_download_models`<br>`/set/disable/auto_download_models` | 起動時の自動取得は0.5.0で引退した。中核は値を読まない | [横断的な振る舞い](../cross-cutting.md) |
+| `/get/data/virtual_mic_notice`<br>`/set/disable/virtual_mic_notice` | 仮想マイクの案内は#943から自分では開かない。キーは、同じ設定ファイルを読む前の版のために残している | [データ形式と保存](../data-and-persistence.md) |
+| `/get/data/selectable_transcription_engines`<br>`/get/data/selectable_groq_whisper_model_list`<br>`/get/data/selectable_openai_whisper_model_list`<br>`/get/data/selectable_custom_whisper_model_list`<br>`/get/data/selectable_deepgram_model_list`<br>`/get/data/selectable_plamo_model_list`<br>`/get/data/selectable_gemini_model_list`<br>`/get/data/selectable_openai_model_list`<br>`/get/data/selectable_groq_model_list`<br>`/get/data/selectable_openrouter_model_list`<br>`/get/data/selectable_openai_compatible_model_list`<br>`/get/data/selectable_lmstudio_model_list`<br>`/get/data/selectable_ollama_model_list`<br>`/get/data/selectable_ctranslate2_weight_type_dict`<br>`/get/data/selectable_translation_compute_device_list`<br>`/get/data/selectable_ocr_source_languages`<br>`/get/data/websocket_auth_token`<br>`/get/data/path_config` | 同じ一覧と値を、CPUIは中核の`Config`から直接読む | コードからの判断 |
+| `/get/data/main_window_geometry`<br>`/set/data/main_window_geometry`<br>`/get/data/usage_environment`<br>`/set/data/usage_environment`<br>`/get/data/catalog_layout`<br>`/set/data/catalog_layout`<br>`/get/data/selected_translation_compute_device`<br>`/set/data/selected_translation_compute_device`<br>`/get/data/selected_translation_compute_type`<br>`/set/data/selected_translation_compute_type` | 同じ設定を、CPUIは中核の`Config`で読み書きする | コードからの判断 |
+| `/get/data/selected_speaker_device`<br>`/set/data/selected_speaker_device`<br>`/get/data/selectable_mic_device_list`<br>`/get/data/selectable_speaker_device_list` | 名前で扱うデバイス。CPUIは`selectable_mic_device_options`と`selectable_speaker_device_options`を求め、IDで選ぶ | コードからの判断 |
+| `/get/data/ocr_model_readiness` | CPUIは`ocr_readiness`と`feature_readiness`を求める。モデルの状態はその答えに入っている | コードからの判断 |
+| `/get/data/main_window_sidebar_compact_mode`<br>`/set/enable/main_window_sidebar_compact_mode`<br>`/set/disable/main_window_sidebar_compact_mode`<br>`/get/data/message_box_ratio`<br>`/set/data/message_box_ratio`<br>`/get/data/textbox_ui_scaling`<br>`/set/data/textbox_ui_scaling`<br>`/get/data/transparency`<br>`/set/data/transparency`<br>`/get/data/settings_window_geometry`<br>`/set/data/settings_window_geometry`<br>`/get/data/compute_mode` | ブラウザー版のメインウィンドウと設定ウィンドウの配置と見た目、画面に出していたCPUとCUDAの別。CPUIのメインウィンドウは設定画面で、これらの操作はない | コードからの判断 |
+| `/get/data/route_switches`<br>`/set/data/route_switches`<br>`/get/data/io_flow_overlay_settings`<br>`/set/data/io_flow_overlay_settings`<br>`/get/data/overlay_desktop_placement`<br>`/set/data/overlay_desktop_placement` | 経路のスイッチ、デスクトップに重ねる経路の表示、ドラッグした字幕のウィンドウの位置。CPUIでは経路を計画が持ち、字幕は画面の上か下に出る | コードからの判断 |
+
+### CPUIの画面がこれから送るもの（25件）
+
+CPUIの画面に出ていない機能の、中核の側。
+
+| エンドポイント | 理由 | 書いてある場所 |
+|---|---|---|
+| `/get/data/builtin_vocabulary`<br>`/run/export_vocabulary`<br>`/run/fetch_vocabulary`<br>`/run/open_filepath_vocabulary_exports` | 用語辞書の編集画面と、そのファイルの書き出し、URLからの読み込み | #2438, #2049 |
+| `/set/data/speaker_names` | 会話ログの話者の名前付け | #2439 |
+| `/get/data/ocr_portal_restore_token`<br>`/set/data/ocr_portal_restore_token` | Waylandでチャット読み取りに共有したウィンドウ。CPUIのチャット読み取りにポータルの選択画面はない | コードからの判断 |
+| `/run/register_translation_catalog_entry`<br>`/run/remove_translation_catalog_entry`<br>`/run/use_translation_catalog_entry`<br>`/get/data/transcription_catalog`<br>`/run/register_transcription_catalog_entry`<br>`/run/remove_transcription_catalog_entry`<br>`/run/use_transcription_catalog_entry` | 翻訳のカタログ（#413）と音声認識のカタログ（#414）に利用者が足す項目 | コードからの判断 |
+| `/run/start_voice_audition`<br>`/run/stop_voice_audition` | 読み上げとボイスチェンジャーの声の試聴（UC-19とUC-20、#415）。読み上げの停止は、いまも試聴を止める | コードからの判断 |
+| `/run/verify_model_download` | 取得済みのモデルのカードの「ファイルを確かめる」（#517） | コードからの判断 |
+| `/get/data/tts_output_volume`<br>`/set/data/tts_output_volume`<br>`/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | 読み上げと変換した声の音量（#1837）。再生は保存した値を使うが、変える画面がない | コードからの判断 |
+| `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices`<br>`/get/data/realtime_asr_models` | 同梱サーバーを1つずつ起動し停止する操作、動かせる装置、外部の認識サーバーが持つモデル。CPUIは、機能をオンにしたときか起動時に同梱サーバーを起動する | コードからの判断 |
+
+## 通知（中核からUIへ、90件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`native/core/tests/run_mapping.rs`）。
 
-| 名前 | エンドポイント | UIの受信先 |
-|---|---|---|
-| `enable_translation` | `/run/enable_translation` | — |
-| `enable_transcription_send` | `/run/enable_transcription_send` | — |
-| `enable_transcription_receive` | `/run/enable_transcription_receive` | — |
-| `disable_transcription_send` | `/set/disable/transcription_send` | useMainFunction.updateTranscriptionSendStatus |
-| `disable_transcription_receive` | `/set/disable/transcription_receive` | useMainFunction.updateTranscriptionReceiveStatus |
-| `disable_check_mic_threshold` | `/set/disable/check_mic_threshold` | useVolume.updateMicThresholdCheckStatus |
-| `disable_check_speaker_threshold` | `/set/disable/check_speaker_threshold` | useVolume.updateSpeakerThresholdCheckStatus |
-| `connected_network` | `/run/connected_network` | useHandleNetworkConnection.handleNetworkConnection |
-| `enable_ai_models` | `/run/enable_ai_models` | useIsVrctAvailable.handleAiModelsAvailability |
-| `update_software` | `/run/update_software` | （受け取るだけ） |
-| `update_cuda_software` | `/run/update_cuda_software` | （受け取るだけ） |
-| `transcription_mic` | `/run/transcription_send_mic_message` | useMessage.addSentMessageLog |
-| `transcription_speaker` | `/run/transcription_receive_speaker_message` | useMessage.addReceivedMessageLog |
-| `transcription_ocr` | `/run/transcription_ocr_message` | useMessage.addReceivedMessageLog |
-| `enable_ocr_capture` | `/run/enable_ocr_capture` | — |
-| `check_mic_volume` | `/run/check_mic_volume` | useVolume.updateVolumeVariable_Mic |
-| `check_speaker_volume` | `/run/check_speaker_volume` | useVolume.updateVolumeVariable_Speaker |
-| `audio_device_switched` | `/run/audio_device_switched` | （受け取るだけ） |
-| `error_device` | `/run/error_device` | — |
-| `error_translation_engine` | `/run/error_translation_engine` | — |
-| `message_output_error` | `/run/message_output_error` | — |
-| `error_translation_enable_vram_overflow` | `/run/error_translation_enable_vram_overflow` | — |
-| `error_translation_chat_vram_overflow` | `/run/error_translation_chat_vram_overflow` | — |
-| `error_translation_mic_vram_overflow` | `/run/error_translation_mic_vram_overflow` | — |
-| `error_translation_speaker_vram_overflow` | `/run/error_translation_speaker_vram_overflow` | — |
-| `translation_compute_device_fallback` | `/run/translation_compute_device_fallback` | （受け取るだけ） |
-| `word_filter` | `/run/word_filter` | useMessage.addSystemMessageLog_FromBackend |
-| `transcription_recognition_error` | `/run/transcription_recognition_error` | useMessage.addSystemMessageLog_FromBackend |
-| `vad_unavailable` | `/run/vad_unavailable` | — |
-| `downloaded_ctranslate2_weight` | `/run/downloaded_ctranslate2_weight` | useTranslation.downloadedCTranslate2WeightTypeStatus |
-| `ctranslate2_license_notice` | `/run/ctranslate2_license_notice` | — |
-| `translation_model_retired` | `/run/translation_model_retired` | — |
-| `translation_language_unsupported` | `/run/translation_language_unsupported` | — |
-| `selected_mic_host` | `/run/selected_mic_host` | useDevice.updateFromBackendSelectedMicHost |
-| `selected_mic_device_id` | `/run/selected_mic_device_id` | useDevice.updateFromBackendSelectedMicDeviceId |
-| `selectable_mic_device_options` | `/run/selectable_mic_device_options` | useDevice.updateFromBackendMicDeviceOptions |
-| `selected_mic_device` | `/run/selected_mic_device` | useDevice.updateFromBackendSelectedMicDevice |
-| `selected_speaker_device_id` | `/run/selected_speaker_device_id` | useDevice.updateFromBackendSelectedSpeakerDeviceId |
-| `selectable_speaker_device_options` | `/run/selectable_speaker_device_options` | useDevice.updateFromBackendSpeakerDeviceOptions |
-| `selected_speaker_device` | `/run/selected_speaker_device` | useDevice.updateFromBackendSelectedSpeakerDevice |
-| `selected_translation_engines` | `/run/selected_translation_engines` | useLanguageSettings.updateSelectedTranslationEngines |
-| `translation_engines` | `/run/translation_engines` | useLanguageSettings.updateTranslatorAvailability |
-| `selected_your_languages` | `/run/selected_your_languages` | useLanguageSettings.updateSelectedYourLanguages |
-| `selected_target_languages` | `/run/selected_target_languages` | useLanguageSettings.updateSelectedTargetLanguages |
-| `selectable_language_list` | `/run/selectable_language_list` | useLanguageSettings.updateSelectableLanguageList |
-| `selected_translation_compute_type` | `/run/selected_translation_compute_type` | useTranslation.updateFromBackendSelectedTranslationComputeType |
-| `selectable_plamo_model_list` | `/run/selectable_plamo_model_list` | useTranslation.updateFromBackendSelectablePlamoModelList |
-| `selected_plamo_model` | `/run/selected_plamo_model` | useTranslation.updateFromBackendSelectedPlamoModel |
-| `selectable_gemini_model_list` | `/run/selectable_gemini_model_list` | useTranslation.updateFromBackendSelectableGeminiModelList |
-| `selected_gemini_model` | `/run/selected_gemini_model` | useTranslation.updateFromBackendSelectedGeminiModel |
-| `selectable_openai_model_list` | `/run/selectable_openai_model_list` | useTranslation.updateFromBackendSelectableOpenAIModelList |
-| `selected_openai_model` | `/run/selected_openai_model` | useTranslation.updateFromBackendSelectedOpenAIModel |
-| `selectable_groq_model_list` | `/run/selectable_groq_model_list` | useTranslation.updateFromBackendSelectableGroqModelList |
-| `selected_groq_model` | `/run/selected_groq_model` | useTranslation.updateFromBackendSelectedGroqModel |
-| `selectable_openrouter_model_list` | `/run/selectable_openrouter_model_list` | useTranslation.updateFromBackendSelectableOpenRouterModelList |
-| `selected_openrouter_model` | `/run/selected_openrouter_model` | useTranslation.updateFromBackendSelectedOpenRouterModel |
-| `selectable_lmstudio_model_list` | `/run/selectable_lmstudio_model_list` | useTranslation.updateFromBackendSelectableLMStudioModelList |
-| `selected_lmstudio_model` | `/run/selected_lmstudio_model` | useTranslation.updateFromBackendSelectedLMStudioModel |
-| `selectable_openai_compatible_model_list` | `/run/selectable_openai_compatible_model_list` | useTranslation.updateFromBackendSelectableOpenAICompatibleModelList |
-| `selected_openai_compatible_model` | `/run/selected_openai_compatible_model` | useTranslation.updateFromBackendSelectedOpenAICompatibleModel |
-| `selectable_ollama_model_list` | `/run/selectable_ollama_model_list` | useTranslation.updateFromBackendSelectableOllamaModelList |
-| `selected_ollama_model` | `/run/selected_ollama_model` | useTranslation.updateFromBackendSelectedOllamaModel |
-| `selectable_groq_whisper_model_list` | `/run/selectable_groq_whisper_model_list` | useTranscription.updateFromBackendSelectableGroqWhisperModelList |
-| `selected_groq_whisper_model` | `/run/selected_groq_whisper_model` | useTranscription.updateFromBackendSelectedGroqWhisperModel |
-| `selectable_openai_whisper_model_list` | `/run/selectable_openai_whisper_model_list` | useTranscription.updateFromBackendSelectableOpenAIWhisperModelList |
-| `selected_openai_whisper_model` | `/run/selected_openai_whisper_model` | useTranscription.updateFromBackendSelectedOpenAIWhisperModel |
-| `selectable_custom_whisper_model_list` | `/run/selectable_custom_whisper_model_list` | useTranscription.updateFromBackendSelectableCustomWhisperModelList |
-| `selected_custom_whisper_model` | `/run/selected_custom_whisper_model` | useTranscription.updateFromBackendSelectedCustomWhisperModel |
-| `selectable_deepgram_model_list` | `/run/selectable_deepgram_model_list` | useTranscription.updateFromBackendSelectableDeepgramModelList |
-| `selected_deepgram_model` | `/run/selected_deepgram_model` | useTranscription.updateFromBackendSelectedDeepgramModel |
-| `overlay_small_log_settings` | `/run/overlay_small_log_settings` | useVr.updateFromBackendOverlaySmallLogSettings |
-| `vr_panel_pointer` | `/run/vr_panel_pointer` | useVrPanelPointer.forwardVrPanelPointer |
-| `vr_panel_log_out_of_view` | `/run/vr_panel_log_out_of_view` | useVrPanelLogOutOfView.updateVrPanelLogOutOfView |
-| `overlay_vr_launcher_hand` | `/run/overlay_vr_launcher_hand` | useVr.updateFromBackendOverlayVrLauncherHand |
-| `vr_panel_launcher_intro` | `/run/vr_panel_launcher_intro` | useVrPanelLauncherIntro.updateVrPanelLauncherIntro |
-| `overlay_vr_panel_anchor` | `/run/overlay_vr_panel_anchor` | useVr.updateFromBackendOverlayVrPanelAnchor |
-| `vr_panel_layout` | `/run/vr_panel_layout` | useVr.updateFromBackendVrPanelLayout |
-| `overlay_large_log_settings` | `/run/overlay_large_log_settings` | useVr.updateFromBackendOverlayLargeLogSettings |
-| `selectable_mic_host_list` | `/run/selectable_mic_host_list` | useDevice.updateFromBackendMicHostList |
-| `selectable_mic_device_list` | `/run/selectable_mic_device_list` | useDevice.updateFromBackendMicDeviceList |
-| `selectable_speaker_device_list` | `/run/selectable_speaker_device_list` | useDevice.updateFromBackendSpeakerDeviceList |
-| `software_update_info` | `/run/software_update_info` | useSoftwareVersion.updateSoftwareVersionInfo |
-| `virtual_mic_level` | `/run/virtual_mic_level` | useVirtualMic.updateLevel |
-| `initialization_progress` | `/run/initialization_progress` | useInitProgress.updateInitProgress |
-| `initialization_complete` | `/run/initialization_complete` | — |
-| `config_file_unreadable` | `/run/config_file_unreadable` | （受け取るだけ） |
-| `config_save_failed` | `/run/config_save_failed` | （受け取るだけ） |
-| `config_save_recovered` | `/run/config_save_recovered` | （受け取るだけ） |
-| `secret_store_failed` | `/run/secret_store_failed` | （受け取るだけ） |
-| `talk_ai_status` | `/run/talk_ai_status` | useTalkAiSession.updateStatus |
-| `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | useTalkAiProxy.updateTranscript |
-| `talk_ai_avatar` | `/run/talk_ai_avatar` | useTalkAiAvatar.updateCue |
-| `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
-| `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
-| `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
-
-## UIに受信先がないエンドポイント（16件）
-
-旧ブラウザー版で200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`がエラーの経路（`errors/backendErrorRoutes.ts`）で処理し、`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。
-
-- `/run/ctranslate2_license_notice`
-- `/run/enable_ocr_capture`
-- `/run/enable_transcription_receive`
-- `/run/enable_transcription_send`
-- `/run/enable_translation`
-- `/run/error_device`
-- `/run/error_translation_chat_vram_overflow`
-- `/run/error_translation_enable_vram_overflow`
-- `/run/error_translation_engine`
-- `/run/error_translation_mic_vram_overflow`
-- `/run/error_translation_speaker_vram_overflow`
-- `/run/initialization_complete`
-- `/run/message_output_error`
-- `/run/translation_language_unsupported`
-- `/run/translation_model_retired`
-- `/run/vad_unavailable`
-
-## UIだけにあるルート（65件）
-
-UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
-
-- `/run/io_trace`
-- `/run/realtime_caption`
-- `/set/data/auto_clear_message_box`
-- `/set/data/auto_download_models`
-- `/set/data/auto_mic_select`
-- `/set/data/auto_speaker_select`
-- `/set/data/check_software_updates`
-- `/set/data/clipboard`
-- `/set/data/convert_message_to_hiragana`
-- `/set/data/convert_message_to_romaji`
-- `/set/data/logger_feature`
-- `/set/data/mic_automatic_threshold`
-- `/set/data/mic_confirm_before_send`
-- `/set/data/mic_vad_filter`
-- `/set/data/notification_vrc_sfx`
-- `/set/data/obs_browser_source`
-- `/set/data/ocr_chatbox_filter`
-- `/set/data/ocr_use_chatbox_detector`
-- `/set/data/osc_query`
-- `/set/data/overlay_desktop`
-- `/set/data/overlay_large_log`
-- `/set/data/overlay_show_only_translated_messages`
-- `/set/data/overlay_small_log`
-- `/set/data/overlay_vr_launcher_auto_hide`
-- `/set/data/overlay_vr_panel`
-- `/set/data/overlay_vr_panel_locked`
-- `/set/data/overlay_vr_tooltip`
-- `/set/data/safe_mode`
-- `/set/data/selectable_custom_whisper_model_list`
-- `/set/data/selectable_deepgram_model_list`
-- `/set/data/selectable_gemini_model_list`
-- `/set/data/selectable_groq_model_list`
-- `/set/data/selectable_groq_whisper_model_list`
-- `/set/data/selectable_lmstudio_model_list`
-- `/set/data/selectable_mic_device_list`
-- `/set/data/selectable_mic_device_options`
-- `/set/data/selectable_mic_host_list`
-- `/set/data/selectable_ocr_source_languages`
-- `/set/data/selectable_ollama_model_list`
-- `/set/data/selectable_openai_compatible_model_list`
-- `/set/data/selectable_openai_model_list`
-- `/set/data/selectable_openai_whisper_model_list`
-- `/set/data/selectable_openrouter_model_list`
-- `/set/data/selectable_plamo_model_list`
-- `/set/data/selectable_speaker_device_list`
-- `/set/data/selectable_speaker_device_options`
-- `/set/data/selectable_translation_compute_device_list`
-- `/set/data/send_message_to_vrc`
-- `/set/data/send_only_translated_messages`
-- `/set/data/send_received_message_to_vrc`
-- `/set/data/show_resend_button`
-- `/set/data/speaker_automatic_threshold`
-- `/set/data/speaker_vad_filter`
-- `/set/data/start_speech_servers_at_launch`
-- `/set/data/steamvr_auto_launch`
-- `/set/data/talk_ai_avatar_overlay`
-- `/set/data/talk_ai_local_vision`
-- `/set/data/telemetry`
-- `/set/data/tray_companion_hexagram`
-- `/set/data/vrc_mic_mute_sync`
-- `/set/data/vrchat_presence_check`
-- `/set/data/websocket_server`
-- `/set/data/websocket_speaker_names`
-- `/set/disable/tray_companion_wheel_hint_shown`
-- `/set/enable/tray_companion_wheel_hint_shown`
+| 名前 | エンドポイント |
+|---|---|
+| `enable_translation` | `/run/enable_translation` |
+| `enable_transcription_send` | `/run/enable_transcription_send` |
+| `enable_transcription_receive` | `/run/enable_transcription_receive` |
+| `disable_transcription_send` | `/set/disable/transcription_send` |
+| `disable_transcription_receive` | `/set/disable/transcription_receive` |
+| `disable_check_mic_threshold` | `/set/disable/check_mic_threshold` |
+| `disable_check_speaker_threshold` | `/set/disable/check_speaker_threshold` |
+| `connected_network` | `/run/connected_network` |
+| `enable_ai_models` | `/run/enable_ai_models` |
+| `update_software` | `/run/update_software` |
+| `update_cuda_software` | `/run/update_cuda_software` |
+| `transcription_mic` | `/run/transcription_send_mic_message` |
+| `transcription_speaker` | `/run/transcription_receive_speaker_message` |
+| `transcription_ocr` | `/run/transcription_ocr_message` |
+| `enable_ocr_capture` | `/run/enable_ocr_capture` |
+| `check_mic_volume` | `/run/check_mic_volume` |
+| `check_speaker_volume` | `/run/check_speaker_volume` |
+| `audio_device_switched` | `/run/audio_device_switched` |
+| `error_device` | `/run/error_device` |
+| `error_translation_engine` | `/run/error_translation_engine` |
+| `message_output_error` | `/run/message_output_error` |
+| `error_translation_enable_vram_overflow` | `/run/error_translation_enable_vram_overflow` |
+| `error_translation_chat_vram_overflow` | `/run/error_translation_chat_vram_overflow` |
+| `error_translation_mic_vram_overflow` | `/run/error_translation_mic_vram_overflow` |
+| `error_translation_speaker_vram_overflow` | `/run/error_translation_speaker_vram_overflow` |
+| `translation_compute_device_fallback` | `/run/translation_compute_device_fallback` |
+| `word_filter` | `/run/word_filter` |
+| `transcription_recognition_error` | `/run/transcription_recognition_error` |
+| `vad_unavailable` | `/run/vad_unavailable` |
+| `downloaded_ctranslate2_weight` | `/run/downloaded_ctranslate2_weight` |
+| `ctranslate2_license_notice` | `/run/ctranslate2_license_notice` |
+| `translation_model_retired` | `/run/translation_model_retired` |
+| `translation_language_unsupported` | `/run/translation_language_unsupported` |
+| `selected_mic_host` | `/run/selected_mic_host` |
+| `selected_mic_device_id` | `/run/selected_mic_device_id` |
+| `selectable_mic_device_options` | `/run/selectable_mic_device_options` |
+| `selected_mic_device` | `/run/selected_mic_device` |
+| `selected_speaker_device_id` | `/run/selected_speaker_device_id` |
+| `selectable_speaker_device_options` | `/run/selectable_speaker_device_options` |
+| `selected_speaker_device` | `/run/selected_speaker_device` |
+| `selected_translation_engines` | `/run/selected_translation_engines` |
+| `translation_engines` | `/run/translation_engines` |
+| `selected_your_languages` | `/run/selected_your_languages` |
+| `selected_target_languages` | `/run/selected_target_languages` |
+| `selectable_language_list` | `/run/selectable_language_list` |
+| `selected_translation_compute_type` | `/run/selected_translation_compute_type` |
+| `selectable_plamo_model_list` | `/run/selectable_plamo_model_list` |
+| `selected_plamo_model` | `/run/selected_plamo_model` |
+| `selectable_gemini_model_list` | `/run/selectable_gemini_model_list` |
+| `selected_gemini_model` | `/run/selected_gemini_model` |
+| `selectable_openai_model_list` | `/run/selectable_openai_model_list` |
+| `selected_openai_model` | `/run/selected_openai_model` |
+| `selectable_groq_model_list` | `/run/selectable_groq_model_list` |
+| `selected_groq_model` | `/run/selected_groq_model` |
+| `selectable_openrouter_model_list` | `/run/selectable_openrouter_model_list` |
+| `selected_openrouter_model` | `/run/selected_openrouter_model` |
+| `selectable_lmstudio_model_list` | `/run/selectable_lmstudio_model_list` |
+| `selected_lmstudio_model` | `/run/selected_lmstudio_model` |
+| `selectable_openai_compatible_model_list` | `/run/selectable_openai_compatible_model_list` |
+| `selected_openai_compatible_model` | `/run/selected_openai_compatible_model` |
+| `selectable_ollama_model_list` | `/run/selectable_ollama_model_list` |
+| `selected_ollama_model` | `/run/selected_ollama_model` |
+| `selectable_groq_whisper_model_list` | `/run/selectable_groq_whisper_model_list` |
+| `selected_groq_whisper_model` | `/run/selected_groq_whisper_model` |
+| `selectable_openai_whisper_model_list` | `/run/selectable_openai_whisper_model_list` |
+| `selected_openai_whisper_model` | `/run/selected_openai_whisper_model` |
+| `selectable_custom_whisper_model_list` | `/run/selectable_custom_whisper_model_list` |
+| `selected_custom_whisper_model` | `/run/selected_custom_whisper_model` |
+| `selectable_deepgram_model_list` | `/run/selectable_deepgram_model_list` |
+| `selected_deepgram_model` | `/run/selected_deepgram_model` |
+| `overlay_small_log_settings` | `/run/overlay_small_log_settings` |
+| `overlay_large_log_settings` | `/run/overlay_large_log_settings` |
+| `selectable_mic_host_list` | `/run/selectable_mic_host_list` |
+| `selectable_mic_device_list` | `/run/selectable_mic_device_list` |
+| `selectable_speaker_device_list` | `/run/selectable_speaker_device_list` |
+| `software_update_info` | `/run/software_update_info` |
+| `virtual_mic_level` | `/run/virtual_mic_level` |
+| `initialization_progress` | `/run/initialization_progress` |
+| `initialization_complete` | `/run/initialization_complete` |
+| `config_file_unreadable` | `/run/config_file_unreadable` |
+| `config_save_failed` | `/run/config_save_failed` |
+| `config_save_recovered` | `/run/config_save_recovered` |
+| `secret_store_failed` | `/run/secret_store_failed` |
+| `talk_ai_status` | `/run/talk_ai_status` |
+| `talk_ai_answer` | `/run/talk_ai_answer` |
+| `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` |
+| `talk_ai_avatar` | `/run/talk_ai_avatar` |
+| `enable_osc_query` | `/run/enable_osc_query` |
+| `steamvr_auto_launch` | `/run/steamvr_auto_launch` |
+| `avatar_parameter_control` | `/run/avatar_parameter_control` |

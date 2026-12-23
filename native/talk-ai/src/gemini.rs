@@ -38,17 +38,12 @@ pub fn start(key: Key, settings: Settings, on_update: OnUpdate) -> Talk {
     start_at(URL.into(), Network::SystemProxy, Duration::from_secs(10), key, settings, on_update)
 }
 
-/// [`start`] at another address and network: the app passes [`URL`] and the system's proxy, and its
-/// tests a loopback service.
-pub fn start_to(url: String, network: Network, key: Key, settings: Settings, on_update: OnUpdate) -> Talk {
-    start_at(url, network, Duration::from_secs(10), key, settings, on_update)
-}
-
 fn start_at(url: String, network: Network, wait: Duration, key: Key, settings: Settings, on_update: OnUpdate) -> Talk {
     session::start(Box::new(Gemini::new(settings)), wait, move |cancel| connection::open_gemini(&url, key, network, wait, POLL, cancel), on_update)
 }
 
-/// Private input to the review controller. Never forward these values to avatar or status events.
+/// Private input to the review controller; the words also go to the log page's notice, which is
+/// never logged. Never forward these values to avatar or status events.
 pub enum Observation<'a> {
     Audio(u64),
     Text(u64, &'a str),

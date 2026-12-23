@@ -371,7 +371,7 @@ impl ExperimentalPage {
         let mut pressed = false;
         let control = |ui: &mut Ui<'_>| {
             let mut shown = on;
-            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: Some(&described), ..SwitchOptions::default() });
+            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: Some(&described), at_row_end: true, ..SwitchOptions::default() });
             land(ui, page, id, &response, disabled);
             pressed = response.changed() && !disabled;
             response.focused()

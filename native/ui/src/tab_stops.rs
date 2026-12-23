@@ -88,6 +88,16 @@ impl TabStops {
     /// Use the last layout, as Response::rect does. The viewport excludes padding.
     pub fn end_in(&mut self, ui: &mut Ui<'_>, area: &Response) -> bool {
         let viewport = ui.scroll_metrics(area).map_or(0.0, |metrics| metrics.viewport);
+        self.end(ui, viewport)
+    }
+
+    /// Ends a frame whose stops stand in no one scroll area, as those of a dialog and a button
+    /// outside it: CPUI would give Tab to the controls between them, so each Tab is moved here.
+    pub fn end_apart(&mut self, ui: &mut Ui<'_>) -> bool {
+        self.end(ui, 0.0)
+    }
+
+    fn end(&mut self, ui: &mut Ui<'_>, viewport: f32) -> bool {
         let count = self.stops.len();
         let mut at = self.stops.iter().position(Response::focused);
         let fresh_tab = ui.input().keys.contains(&Key::Tab) && self.tab_taken != Some(ui.elapsed());

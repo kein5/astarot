@@ -410,6 +410,7 @@ dependencies = [
  "astarot-core",
  "astarot-error-codes",
  "astarot-i18n",
+ "astarot-ocr-runtime",
  "astarot-ops",
  "astarot-overlay",
  "astarot-platform",
@@ -417,7 +418,6 @@ dependencies = [
  "astarot-transcription",
  "astarot-translation",
  "astarot-ui",
- "astarot-ui-vr",
  "astarot-voice-conversion",
  "base64 0.23.1",
  "bevy",
@@ -767,16 +767,6 @@ dependencies = [
  "trimasel-mozc",
  "trimasel-platform",
  "unicode-normalization",
-]
-
-[[package]]
-name = "astarot-ui-vr"
-version = "0.0.0"
-dependencies = [
- "astarot-i18n",
- "astarot-vr-overlay",
- "cpui",
- "segal-cpui",
 ]
 
 [[package]]

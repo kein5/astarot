@@ -492,7 +492,8 @@ fn a_pointer_of_the_settings_window_opens_its_page_at_either_height_of_the_windo
         let button = |ctx: &Context| {
             let node = ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("Open Chat reading (OCR)"))?.1;
             let b = node.bounds()?;
-            (b.y0 >= 0.0 && b.y1 <= f64::from(height)).then(|| (((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
+            // Above the bar with the stop, which does not scroll.
+            (b.y0 >= 0.0 && b.y1 <= f64::from(height) - 64.0).then(|| (((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
         };
         for _ in 0..120 {
             if button(&ctx).is_some() {
@@ -517,21 +518,15 @@ fn a_pointer_of_the_settings_window_opens_its_page_at_either_height_of_the_windo
 // ------------------------------------------------------------------------- the "Captions and VR" page
 
 #[test]
-fn the_headsets_captions_and_the_vr_ui_are_at_the_head_of_the_page_in_vr() {
+fn the_headsets_captions_are_at_the_head_of_the_page_in_vr() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Vr);
     // A new profile is used in VR and on the desktop: nothing is kept away.
-    for name in ["Show captions (single line)", "Show captions (multiple lines)", "Show the VR UI"] {
+    for name in ["Show captions (single line)", "Show captions (multiple lines)"] {
         assert_eq!(stage.node(Role::Switch, name).toggled(), Some(Toggled::False), "{name}");
     }
     // Where SteamVR cannot start the app, or before the core has said, its row is not shown.
     assert!(stage.find(Role::Switch, "Start with SteamVR").is_none());
-    // The launcher is put back only while the VR UI is on.
-    assert!(!stage.says("Reset the launcher position and size"));
-    stage.app.config.write(keys::OVERLAY_VR_PANEL, true).expect("saved");
-    stage.frames(3);
-    assert_eq!(stage.node(Role::Switch, "Show the VR UI").toggled(), Some(Toggled::True));
-    assert!(stage.find(Role::Button, "Reset the launcher position and size: Reset to default").is_some(), "{:?}", stage.labels(Role::Button));
 
     // What SteamVR holds, and why it cannot be changed while SteamVR does not run.
     stage.app.captions.set_for_test(true, Some(SteamVr::Available { enabled: true }));
@@ -561,7 +556,6 @@ fn on_the_desktop_alone_the_headsets_settings_are_kept_behind_more_settings() {
     stage.open_more();
     assert!(stage.says("VR headset (SteamVR)\nNot used on the desktop"));
     assert!(stage.find(Role::Switch, single).is_some());
-    assert!(stage.find(Role::Switch, "Show the VR UI").is_some());
 
     // One of them on brings them back to the head of the page, whatever the use.
     stage.click(Role::Button, "More settings");
@@ -804,6 +798,56 @@ fn a_verified_update_is_installed_by_its_own_button_and_the_app_restarts() {
     assert!(stage.node(Role::Button, "Check for updates").is_disabled());
     assert!(stage.find(Role::Button, "Update to 9.9.9 and restart").is_none());
     assert!(!stage.app.updater_page.take_restart());
+}
+
+#[test]
+fn a_restart_put_off_is_offered_again_without_installing_twice() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Updater);
+    let installed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    stage.app.updater = Arc::new(FakeUpdater { installed: Arc::clone(&installed), ..FakeUpdater::installer() });
+    let install = "Update to 9.9.9 and restart";
+    stage.fetch_the_offer();
+    // Nothing to put off yet.
+    stage.app.updater_page.put_off_restart();
+    assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Verified);
+    stage.click(Role::Button, install);
+    assert!(stage.until_installed());
+    for _ in 0..2 {
+        // The user went back to unsaved edits instead: the page offers the restart again.
+        stage.app.updater_page.put_off_restart();
+        stage.frames(2);
+        assert!(!stage.app.updater_page.take_restart());
+        assert!(stage.says("Version 9.9.9 is ready. Restart with the button below to update. Quitting without a restart cancels this update."));
+        // Nothing newer is looked for: this version is in place, or goes there at the restart.
+        assert!(stage.node(Role::Button, "Check for updates").is_disabled());
+        let updater: Arc<dyn UpdateService> = Arc::clone(&stage.app.updater);
+        for asked_by_user in [true, false] {
+            assert!(!stage.app.updater_page.check(&updater, UpdateChannel::Stable, asked_by_user));
+        }
+        assert!(!stage.app.updater_page.fetch(&updater, UpdateChannel::Stable));
+        assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Verified);
+        stage.click(Role::Button, install);
+        assert!(stage.until_installed());
+    }
+    assert_eq!(*installed.lock().unwrap(), ["9.9.9"], "what was put aside is not replaced");
+}
+
+/// An AppImage was replaced already: any next start is the new version.
+#[test]
+fn a_restart_put_off_says_what_quitting_does_to_the_update() {
+    let _language = astarot_i18n::testing::use_language("en");
+    for (kind, kept) in [("windows_installer", false), ("linux_archive", false), ("appimage", true)] {
+        let mut stage = Stage::on(PageId::Updater);
+        stage.app.updater = Arc::new(FakeUpdater { kind, ..FakeUpdater::installer() });
+        stage.fetch_the_offer();
+        stage.click(Role::Button, "Update to 9.9.9 and restart");
+        assert!(stage.until_installed());
+        stage.app.updater_page.put_off_restart();
+        stage.frames(2);
+        assert_eq!(stage.says("Version 9.9.9 is ready. The next restart of ASTAROT updates to it."), kept, "{kind}");
+        assert_eq!(stage.says("Quitting without a restart cancels this update."), !kept, "{kind}");
+    }
 }
 
 #[test]
@@ -1110,7 +1154,7 @@ fn the_advanced_page_shows_what_is_saved_and_takes_no_change_without_a_core() {
     assert!(stage.says("They match VRChat's defaults"), "what the destination is for is said on the page");
     assert_eq!(stage.node(Role::ComboBox, "Conversion block length").value(), Some("Automatic"));
     assert!(stage.find(Role::Button, "Conversion block length: Time GPU again").is_some());
-    assert_eq!(stage.node(Role::ComboBox, "Memory to leave for VRChat and the rest of the PC").value(), Some("4 GB"));
+    assert_eq!(stage.node(Role::ComboBox, "Memory to leave for VRChat and the rest of the PC").value(), Some("4 GiB"));
 
     // Without a core nothing takes a change: the saved values are shown, and nothing is sent.
     for (role, name) in [
@@ -1480,6 +1524,9 @@ fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() 
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Appearance);
     assert!(stage.find(Role::Button, "Midnight").is_none());
+    // The theme opens from the whole width of its field, which lines up with the choice above it.
+    let span = |stage: &Stage, role, name| stage.node(role, name).bounds().map(|at| (at.x0.round(), at.x1.round()));
+    assert_eq!(span(&stage, Role::Button, "Theme  Dark Plum"), span(&stage, Role::ComboBox, "UI language"));
     stage.click(Role::Button, "Theme  Dark Plum");
     // The language of the screen and the theme preview cards, as they are saved.
     assert_eq!(stage.node(Role::ComboBox, "UI language").value(), Some("English"));
@@ -1556,7 +1603,9 @@ fn the_hotkeys_page_says_the_saved_keys_and_where_they_do_not_work() {
     let stop = stage.node(Role::Button, "Stop speech: Not set");
     assert!(stop.is_disabled(), "no core: nothing can be changed");
     assert!(stage.find(Role::Button, "Mute or unmute ASTAROT's audio output: Ctrl + Shift + M").is_some());
-    assert!(stage.find(Role::Button, "Clear shortcut: Stop speech").is_some_and(|clear| clear.is_disabled()));
+    // The ✕ stands only where there is a key to clear.
+    assert!(stage.find(Role::Button, "Clear shortcut: Stop speech").is_none());
+    assert!(stage.find(Role::Button, "Clear shortcut: Mute or unmute ASTAROT's audio output").is_some_and(|clear| clear.is_disabled()));
     assert!(stage.find(Role::Button, "Open quick chat: Not set").is_some());
     assert!(stage.find(Role::Button, "Open input window").is_some());
     // The keys of the window and the switches stay behind "More settings".
@@ -2127,7 +2176,8 @@ fn experimental_feature_headings_and_leads_stay_single_line_and_keep_talk_ai_con
     let font_set = segal_cpui::FontConfig::default().with_strategy(strategy).to_cpui_font_set();
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
-        for width in [870.0_f32, 600.0] {
+        // The usual window, and one whose sidebar is a rail of icons.
+        for width in [870.0_f32, 660.0] {
             let dir = tempfile::tempdir().expect("tempdir");
             let config = open_config(dir.path());
             config
@@ -2375,6 +2425,28 @@ fn cpui_wording_on_tts_ocr_saved_phrases_and_experimental_matches_cpui_reality()
         }
         config.close();
     }
+}
+
+/// The switches, the mute, the translator and the message box are in the control panel. The screen
+/// of 0.8.x that had them, the "main screen", is gone.
+#[test]
+fn no_settings_page_sends_the_user_to_the_main_screen_that_is_gone() {
+    let mut said = Vec::new();
+    for (language, gone) in [
+        ("ja", ["メイン画面で", "メイン画面の", "入力欄はメイン"]),
+        ("en", ["on the main screen", "the main screen's", "message box is in the main window"]),
+    ] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let more = astarot_i18n::keys::config_page::common::ADVANCED_SECTION.to_string();
+        for page in PageId::all() {
+            let mut stage = Stage::on(page);
+            if stage.find(Role::Button, &more).is_some() {
+                stage.click(Role::Button, &more);
+            }
+            said.extend(gone.into_iter().filter(|words| stage.says(words)).map(|words| (language, page, words)));
+        }
+    }
+    assert!(said.is_empty(), "pages that name a screen that is gone: {said:?}");
 }
 
 #[test]

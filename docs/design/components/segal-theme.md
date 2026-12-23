@@ -2,9 +2,9 @@
 
 [日本語版](#cpui-版-segal-のテーマ日本語版)
 
-> The workspace builds the [Segal source and tests](../../../native/segal-cpui/) from [0ad916d](https://github.com/kein5/segal/tree/0ad916d69937f0c2c7a8d56dc9629dc8cf12629f) with its own CPUI dependency. Local React paths refer to the archived 0.8.x design.
+> The kit that ASTAROT builds is the crate [`native/segal-cpui`](../../../native/segal-cpui/) in this repository. Where this document and that source differ, the source is right. Local React paths refer to the archived 0.8.x design.
 
-This document describes how Segal for CPUI ([`segal-cpui`](../../../native/segal-cpui/)) gives a theme its colors: two scales of ten steps, the roles that each take one step, and the projection of the roles onto CPUI's theme. It is stage 2 of the plan to grow Segal into a shadcn/ui for CPUI, the completion of the theme projection. Stage 1 is the [component inventory](segal-inventory.md). The document also says how each of the ten rules of color that the stage follows is checked, and what CPUI does not let Segal set.
+This document describes how Segal for CPUI ([`segal-cpui`](../../../native/segal-cpui/)) gives a theme its colors: two scales of ten steps, the roles that each take one step, and the projection of the roles onto CPUI's theme. It is stage 2 of the plan to grow Segal into a shadcn/ui for CPUI, the completion of the theme projection. Stage 1 is the [component inventory](segal-inventory.md), which is now a record. The document also says how each of the ten rules of color that the stage follows is checked, and what CPUI does not let Segal set.
 
 - Checked against: `main` at `f3522f1c8` (2026-12-11), with `cpui` pinned to `=0.2.0`, and the change that added this document
 - Code: [`src/tokens.rs`](../../../native/segal-cpui/src/tokens.rs) (the scales, the roles and the projection), `themes.rs` (the scales of the presets and of the user's own colors), `widgets.rs` (themes scoped to one widget), `rules.rs` (the tests of the ten rules)
@@ -40,7 +40,7 @@ The default theme's steps, and the tokens they are:
 | Role | Step | What it is for |
 |---|---|---|
 | `canvas` | Neutral 700 | The main ground of a window |
-| `rail` | Neutral 800 | The navigation rail and the tooltips |
+| `rail` | Neutral 800 | The navigation rail and the gaps between the panes |
 | `surface` | Neutral 600 | Fields, groups and menus |
 | `surface_elevated` | Neutral 500 | A surface raised over the surface: the selected tab, a toggle that is on, the default button |
 | `dialog` | Neutral 500 | The ground of a modal dialog |
@@ -81,7 +81,7 @@ The default theme's steps, and the tokens they are:
 | `warning` | `state_warning` | Warning marks |
 | `ring` | `focus` at 55% | The 3 px focus ring, which still reaches 3:1 on every ground |
 | `shadow`, `scrim`, `selection` | `shadow`, `scrim`, `selection` | |
-| `tooltip`, `tooltip_foreground` | `rail`, `text` | Tooltips |
+| `tooltip`, `tooltip_foreground` | `surface_elevated`, `text` | Tooltips, a step lighter than the panes and the gaps between them, so that their edge shows (decision of 2026-12-23) |
 
 The themes scoped to one widget:
 
@@ -92,6 +92,7 @@ The themes scoped to one widget:
 | `idle_danger_theme`, `DangerButton::idle` | `danger_theme` with the words, the edge and the fill at half strength (`disabled_opacity`), and the same fill under the pointer: the danger button while a press would do nothing. The panel's stop speech uses it while there is nothing to stop or a stop is being answered, and stop all in the VR UI's routes window while no route runs, as the Tauri app draws them. The button stays enabled, so it keeps its place in the Tab order and its tooltip |
 | `confirm_dialog` (destructive) | `danger` to `dialog`, `danger_hover` to `surface`, `danger_active` to `canvas`, `danger_foreground` to `state_failed`: the confirming button is red words on the dialog's ground |
 | `dialog` | `surface` to `dialog`, `border` to `dialog_border`, no shadow |
+| `on_raised` | `tooltip` to `secondary_hover`: what stands on a panel as light as a tooltip, such as a dialog, the search or the details of a node. One step more keeps the edge of its tooltips |
 | `sidebar_item`, `sidebar_entry`, `sidebar_action` | `muted` to `selected`, `muted_foreground` to `secondary_text` |
 | `fold`, `combobox` | `muted` to `secondary_hover`; the combobox's field edge lightens to `description_text` under the pointer |
 | `progress` | `muted` to `track`, `accent` to the tone's color: `state_active`, `state_warning` or `state_failed` |
@@ -157,9 +158,9 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 # CPUI 版 Segal のテーマ（日本語版）
 
-> [Segalの部品と試験](../../../native/segal-cpui/)は[0ad916d](https://github.com/kein5/segal/tree/0ad916d69937f0c2c7a8d56dc9629dc8cf12629f)から取り込みました。CPUIの版はワークスペースで指定します。Reactのパスは0.8.xの設計記録です。
+> ASTAROT がビルドするキットは、このリポジトリのクレート [`native/segal-cpui`](../../../native/segal-cpui/) です。この文書とソースが食い違うときは、ソースが正しいものとします。React のパスは 0.8.x の設計記録です。
 
-この文書は、CPUI 版の Segal（[`segal-cpui`](../../../native/segal-cpui/)）がテーマに色を与えるしくみを説明します。しくみは、10段の階調が2つ、それぞれが1つの段を取る役割、そして役割から CPUI のテーマへの投影からなります。Segal を CPUI 向けの shadcn/ui に育てる計画の第2段、テーマ投影の完成にあたります。第1段は[部品の棚卸し](segal-inventory.md)です。この段が従う10の色の決まりをそれぞれどう確かめるか、CPUI が Segal に決めさせない部分も、この文書に書きます。
+この文書は、CPUI 版の Segal（[`segal-cpui`](../../../native/segal-cpui/)）がテーマに色を与えるしくみを説明します。しくみは、10段の階調が2つ、それぞれが1つの段を取る役割、そして役割から CPUI のテーマへの投影からなります。Segal を CPUI 向けの shadcn/ui に育てる計画の第2段、テーマ投影の完成にあたります。第1段は[部品の棚卸し](segal-inventory.md)で、いまは記録です。この段が従う10の色の決まりをそれぞれどう確かめるか、CPUI が Segal に決めさせない部分も、この文書に書きます。
 
 - 照合した版: `main` の `f3522f1c8`（2026-12-11）、`cpui` は `=0.2.0` に固定。この文書を足した変更を含む
 - コード: [`src/tokens.rs`](../../../native/segal-cpui/src/tokens.rs)（階調、役割、投影）、`themes.rs`（プリセットと利用者の色の階調）、`widgets.rs`（1つの部品に絞ったテーマ）、`rules.rs`（10の決まりの試験）
@@ -195,7 +196,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | 役割 | 段 | 使い道 |
 |---|---|---|
 | `canvas` | neutral 700 | ウィンドウの地 |
-| `rail` | neutral 800 | ナビゲーションのレールとツールチップ |
+| `rail` | neutral 800 | ナビゲーションのレールと、パネルの間のすき間 |
 | `surface` | neutral 600 | 入力欄、グループ、メニュー |
 | `surface_elevated` | neutral 500 | 面の上に一段上げた面。選んだタブ、オンのトグル、既定のボタン |
 | `dialog` | neutral 500 | モーダルのダイアログの地 |
@@ -236,7 +237,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | `warning` | `state_warning` | 警告の印 |
 | `ring` | `focus` の 55% | 3 px のフォーカスの輪。どの地の上でも 3:1 に届きます |
 | `shadow`、`scrim`、`selection` | `shadow`、`scrim`、`selection` | |
-| `tooltip`、`tooltip_foreground` | `rail`、`text` | ツールチップ |
+| `tooltip`、`tooltip_foreground` | `surface_elevated`、`text` | ツールチップ。縁が見えるように、パネルとその間のすき間より一段明るくします（2026-12-23の決定） |
 
 1つの部品に絞ったテーマは次のとおりです。
 
@@ -247,6 +248,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | `idle_danger_theme`、`DangerButton::idle` | `danger_theme` の文字、縁、塗りを半分の強さ（`disabled_opacity`）にし、ポインターの下でも塗りを変えません。押しても何も起きない間の danger ボタンです。パネルの「読み上げを停止」は止めるものがない間と止める要求に答えを待つ間に、VR UI の経路のウィンドウの「すべて停止」はどの経路も動いていない間に使います。Tauri 版の描き方と同じです。ボタンは使える状態のままなので、Tab の順番の中の位置とツールチップを保ちます |
 | `confirm_dialog`（取り消せない操作） | `danger` を `dialog` に、`danger_hover` を `surface` に、`danger_active` を `canvas` に、`danger_foreground` を `state_failed` に。確定のボタンは、ダイアログの地の上の赤い文字になります |
 | `dialog` | `surface` を `dialog` に、`border` を `dialog_border` に。影はなし |
+| `on_raised` | `tooltip` を `secondary_hover` に。ダイアログ、検索、ノードの詳細のように、ツールチップと同じ明るさのパネルに載るものに使います。さらに一段明るくして、ツールチップの縁を見せます |
 | `sidebar_item`、`sidebar_entry`、`sidebar_action` | `muted` を `selected` に、`muted_foreground` を `secondary_text` に |
 | `fold`、`combobox` | `muted` を `secondary_hover` に。コンボボックスの縁は、ポインターの下で `description_text` まで明るくなります |
 | `progress` | `muted` を `track` に、`accent` を状態の色（`state_active`、`state_warning`、`state_failed`）に |

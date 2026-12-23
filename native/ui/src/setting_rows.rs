@@ -386,7 +386,7 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
             theme,
             &mut shown,
             "",
-            SwitchOptions { disabled, name: Some(&label), description: described.as_deref(), at_row_end: true },
+            SwitchOptions { disabled, name: Some(&label), description: described.as_deref(), at_row_end: true, ..SwitchOptions::default() },
         );
         land(ui, page, row.id, &response, disabled);
         pressed = response.changed();
@@ -420,10 +420,11 @@ pub fn land(ui: &mut Ui<'_>, page: &mut PageUi<'_>, id: &str, control: &Response
     }
 }
 
-/// Rows already named by their page or disclosure do not need a second heading.
+/// Rows already named by their page or disclosure do not need a second heading. They stand on a
+/// card as the rows with a heading do.
 pub(crate) fn page_rows(ui: &mut Ui<'_>, theme: &SegalTheme, body: impl FnOnce(&mut Ui<'_>)) {
     ui.column().w_fill().px(theme.spacing.medium).py(theme.spacing.small)
-        .gap(theme.spacing.xsmall).children(body);
+        .gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.group).children(body);
 }
 
 /// Under a row's control: why it cannot be changed now, and what the core refused of its last
@@ -513,11 +514,6 @@ pub struct Sliders {
 impl Sliders {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Whether the slider is held now, or was in the last frame.
-    pub fn is_held(&self, id: &str) -> bool {
-        self.held.contains_key(id)
     }
 
     /// The value the slider holds while it is held, before it is let go.

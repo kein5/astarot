@@ -1,6 +1,7 @@
-//! The speech.cpp servers over the connection the UI uses (`tests/voice/test_speech_server_controls.py`
-//! and the controller parts of the other speech server tests). A small stand-in executable
-//! (`tests/fixture/fake_speech.rs`) plays speech.cpp: no model, GPU or audio.
+//! The speech.cpp servers over the connection the UI uses. Ported from the Python backend's
+//! `tests/voice/test_speech_server_controls.py` and the controller parts of its other speech server
+//! tests (v0.5.2). A small stand-in executable (`tests/fixture/fake_speech.rs`) plays speech.cpp:
+//! no model, GPU or audio.
 
 mod common;
 

@@ -378,11 +378,6 @@ impl WebSocketServer {
         Ok(())
     }
 
-    /// The same as [`send`](Self::send).
-    pub fn broadcast(&self, message: &str) -> Result<(), SendError> {
-        self.send(message)
-    }
-
     /// Launch an attempt without waiting, so that `stop()` can cancel it. Concurrent
     /// calls share one attempt.
     pub fn begin_start(&self, timeout: Duration) -> Result<Arc<Run>, StartError> {

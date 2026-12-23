@@ -400,10 +400,16 @@ impl Core {
     pub(crate) fn readiness_inputs(&self) -> Inputs {
         let config = self.config();
         let speech_servers = config.read(keys::SPEECH_SERVER_SETTINGS);
-        let voice = config.read(keys::VOICE_SETTINGS);
+        // The values of the running workflow's nodes count where they stand over the settings.
+        let running = self.voice();
+        let voice = running.map_or_else(|| config.read(keys::VOICE_SETTINGS), |voice| voice.settings_in_use());
+        let direct = running.map_or_else(|| config.read(keys::DIRECT_VOICE_SETTINGS), |voice| voice.conversion_in_use(self));
         let realtime_toggles = self.realtime_toggles();
         let engine = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
-        let realtime = config.read(keys::REALTIME_ASR_SETTINGS);
+        let mut realtime = config.read(keys::REALTIME_ASR_SETTINGS);
+        // The device a node holds is captured whatever input is chosen for the recognition.
+        realtime.mic.follow_devices |= self.audio_devices().node_choice(Source::Mic).is_some();
+        realtime.speaker.follow_devices |= self.audio_devices().node_choice(Source::Speaker).is_some();
         let engine_selected = engine.as_str().is_some_and(filled);
         let recognition = [Source::Mic, Source::Speaker].map(|source| {
             let profile = self.recognition_profile(source);
@@ -421,9 +427,9 @@ impl Core {
             chat_reading: Some(self.chat_reading_readiness()),
             speech: Some(self.speech_readiness_now(&voice, &speech_servers)),
             voice_changer: Some(voice_changer_readiness(
-                &config.read(keys::DIRECT_VOICE_SETTINGS),
+                &direct,
                 Some(&voice),
-                self.voice().is_some_and(|voice| voice.output_route_is_device()),
+                running.is_some_and(|voice| voice.output_route_is_device()),
             )),
             budget: self.resource_budget(),
         }

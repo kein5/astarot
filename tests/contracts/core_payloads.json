@@ -2,7 +2,7 @@
   "_comment": "Written by native/core/tests/ui_payloads.rs from the core; the UI's codecs are tested against it (contract.test.ts). Do not edit by hand.",
   "answers": {
     "/get/data/model_download_catalog": {
-      "catalog_version": "2026-12-20.1",
+      "catalog_version": "2026-12-23.1",
       "models": [
         {
           "id": "irodori-v41-f16",
@@ -7001,7 +7001,7 @@
           "license": "VOICEVOX 音声モデル 利用規約",
           "licenses": [
             "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
-            "https://www.virvoxproject.com/voicevoxの利用規約",
+            "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約",
             "https://frontier.creatia.cc/fanclubs/413/posts/4507"
           ],
           "notice": "voicevox",
@@ -7037,7 +7037,7 @@
               "speaker_uuid": "c30dc15a-0992-4f8d-8bb8-ad3b314e6a6f",
               "name": "玄野武宏",
               "credit": "VOICEVOX:玄野武宏",
-              "terms": "https://www.virvoxproject.com/voicevoxの利用規約",
+              "terms": "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約",
               "restrictions": [],
               "styles": [
                 {
@@ -7361,7 +7361,7 @@
           "license": "VOICEVOX 音声モデル 利用規約",
           "licenses": [
             "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
-            "https://www.virvoxproject.com/voicevoxの利用規約"
+            "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約"
           ],
           "notice": "voicevox",
           "artifacts": [
@@ -7396,7 +7396,7 @@
               "speaker_uuid": "e5020595-5c5d-4e87-b849-270a518d0dcf",
               "name": "白上虎太郎",
               "credit": "VOICEVOX:白上虎太郎",
-              "terms": "https://www.virvoxproject.com/voicevoxの利用規約",
+              "terms": "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約",
               "restrictions": [],
               "styles": [
                 {
@@ -7433,7 +7433,7 @@
           "license": "VOICEVOX 音声モデル 利用規約",
           "licenses": [
             "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
-            "https://www.virvoxproject.com/voicevoxの利用規約",
+            "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約",
             "https://docs.google.com/presentation/d/1AcD8zXkfzKFf2ertHwWRwJuQXjNnijMxhz7AJzEkaI4"
           ],
           "notice": "voicevox",
@@ -7469,7 +7469,7 @@
               "speaker_uuid": "c30dc15a-0992-4f8d-8bb8-ad3b314e6a6f",
               "name": "玄野武宏",
               "credit": "VOICEVOX:玄野武宏",
-              "terms": "https://www.virvoxproject.com/voicevoxの利用規約",
+              "terms": "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約",
               "restrictions": [],
               "styles": [
                 {
@@ -7606,7 +7606,7 @@
           "licenses": [
             "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
             "https://commons.nicovideo.jp/material/nc296132",
-            "https://www.virvoxproject.com/voicevoxの利用規約"
+            "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約"
           ],
           "notice": "voicevox",
           "artifacts": [
@@ -7654,7 +7654,7 @@
               "speaker_uuid": "0acebdee-a4a5-4e12-a695-e19609728e30",
               "name": "雀松朱司",
               "credit": "VOICEVOX:雀松朱司",
-              "terms": "https://www.virvoxproject.com/voicevoxの利用規約",
+              "terms": "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約",
               "restrictions": [],
               "styles": [
                 {
@@ -7667,7 +7667,7 @@
               "speaker_uuid": "7d1e7ba7-f957-40e5-a3fc-da49f769ab65",
               "name": "麒ヶ島宗麟",
               "credit": "VOICEVOX:麒ヶ島宗麟",
-              "terms": "https://www.virvoxproject.com/voicevoxの利用規約",
+              "terms": "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約",
               "restrictions": [],
               "styles": [
                 {
@@ -7902,7 +7902,7 @@
           "licenses": [
             "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
             "https://zunko.jp/con_ongen_kiyaku.html",
-            "https://www.virvoxproject.com/voicevoxの利用規約",
+            "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約",
             "https://vtubermochio.wixsite.com/mochizora/利用規約",
             "https://316soramegu.wixsite.com/sayo-official/guideline"
           ],
@@ -7959,7 +7959,7 @@
               "speaker_uuid": "4f51116a-d9ee-4516-925d-21f183e2afad",
               "name": "青山龍星",
               "credit": "VOICEVOX:青山龍星",
-              "terms": "https://www.virvoxproject.com/voicevoxの利用規約",
+              "terms": "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約",
               "restrictions": [
                 "company_use_needs_permission"
               ],
@@ -8282,7 +8282,7 @@
           "licenses": [
             "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
             "https://litmus9.com/voicebank",
-            "https://www.virvoxproject.com/voicevoxの利用規約"
+            "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約"
           ],
           "notice": "voicevox",
           "artifacts": [
@@ -8334,7 +8334,7 @@
               "speaker_uuid": "0b466290-f9b6-4718-8d37-6c0c81e824ac",
               "name": "黒沢冴白",
               "credit": "VOICEVOX:黒沢冴白",
-              "terms": "https://www.virvoxproject.com/voicevoxの利用規約",
+              "terms": "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約",
               "restrictions": [],
               "styles": [
                 {
@@ -10099,45 +10099,6 @@
         "country": "Vietnam"
       }
     ],
-    "/get/data/vr_panel_layout": {
-      "atlas": [
-        1628,
-        880
-      ],
-      "regions": {
-        "panel": [
-          0,
-          0,
-          900,
-          700
-        ],
-        "launcher": [
-          10,
-          708,
-          880,
-          128
-        ],
-        "popup": [
-          908,
-          0,
-          720,
-          640
-        ],
-        "toolbar": [
-          908,
-          656,
-          720,
-          96
-        ],
-        "tooltip": [
-          908,
-          760,
-          360,
-          120
-        ]
-      },
-      "tooltip_epoch": 0
-    },
     "/get/data/hotkeys": {
       "stop_all": null,
       "open_quick_chat": null,
@@ -10670,7 +10631,10 @@
       }
     },
     "/run/word_filter": {
-      "message": "Detected by word filter: this is spam"
+      "message": "Detected by word filter: this is spam",
+      "source": "mic",
+      "id": null,
+      "text": "this is spam"
     },
     "/run/transcription_recognition_error": {
       "text": "",

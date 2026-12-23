@@ -53,7 +53,6 @@ impl Core {
     /// Runs the start-up sequence; the caller opens the endpoints afterwards.
     pub fn init(&self, dispatcher: &Dispatcher) {
         let config = self.config();
-        self.announce_overlay();
         self.notify("connected_network", Value::Null);
         self.notify("initialization_progress", json!(1));
 

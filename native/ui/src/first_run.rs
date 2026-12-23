@@ -12,8 +12,8 @@
 //!   [`SetupProgress`], with direct buttons to each page and the control panel. It downloads
 //!   nothing itself; each page asks for consent with license and size.
 //! - "Later" and Escape close it without ending the suggestion; "End setup guide" sets
-//!   `FIRST_RUN_SETUP_PENDING = false`. It can always be reopened from the bottom of the settings
-//!   sidebar, or via the return button after visiting a setup page.
+//!   `FIRST_RUN_SETUP_PENDING = false`. It can always be reopened from the foot of the settings
+//!   menu, or via the return button after visiting a setup page.
 
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::page_link;
@@ -31,7 +31,7 @@ use crate::feature_switches::Feature;
 use crate::settings_frame::PageId;
 use crate::settings_frame::usage::{Environment, Purpose, picked_purposes, save_environment, save_purposes, toggle_purpose};
 pub use crate::setup_progress::{Focus, focus_of};
-use crate::setup_progress::{FeatureProgress, SetupProgress, SetupStepId, StepDetail, StepStatus};
+use crate::setup_progress::{FeatureProgress, SetupProgress, SetupStepId, Speaker, StepDetail, StepStatus};
 
 const SETUP_DIALOG: &str = "first-run-setup";
 /// What "larger text" sets, at least: the desktop captions' size and opacity, the window's size.
@@ -114,6 +114,7 @@ pub fn larger_desktop_change(saved: &Value) -> Value {
 pub struct Found {
     /// The microphone the settings name; none when there is none.
     pub mic: Option<String>,
+    pub speaker: Speaker,
     /// Whether a virtual cable was found, where the virtual microphone can be looked for and its
     /// list was read.
     pub virtual_mic: Option<bool>,
@@ -518,13 +519,21 @@ impl FirstRun {
         // Step 2: Device (microphone and virtual microphone).
         let device = progress.step(SetupStepId::Device);
         step_heading(ui, theme, &tr!(own_text::STEP_DEVICE).to_string(), device.status);
-        if let StepDetail::Device { mic, mic_required, virtual_mic, virtual_mic_required } = &device.detail {
+        if let StepDetail::Device { mic, mic_required, speaker, virtual_mic, virtual_mic_required } = &device.detail {
             if *mic_required || mic.is_some() {
                 let (tone, words) = match mic {
                     Some(name) => (ReadoutTone::Active, name.clone()),
                     None => (ReadoutTone::Failed, tr!(text::found::MIC_MISSING).to_string()),
                 };
                 status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::MIC)));
+            }
+            let heard = match speaker {
+                Speaker::Unknown => None,
+                Speaker::Named(name) => Some((ReadoutTone::Active, name.clone())),
+                Speaker::Missing => Some((ReadoutTone::Failed, tr!(text::found::SPEAKER_MISSING).to_string())),
+            };
+            if let Some((tone, words)) = heard {
+                status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::SPEAKER)));
             }
             if *virtual_mic_required
                 && let Some(cable) = virtual_mic
@@ -805,23 +814,23 @@ mod tests {
     #[test]
     fn the_uses_say_what_the_second_step_looks_at() {
         let everything = focus_of(None);
-        assert!(everything.recognition && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.mic && everything.virtual_mic);
+        assert!(everything.mic_input && everything.listening && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.mic && everything.virtual_mic);
         assert_eq!(focus_of(Some(&[Purpose::All])), everything);
 
         let translation = focus_of(Some(&[Purpose::Translation]));
-        assert!(translation.recognition && translation.translation && translation.mic);
+        assert!(translation.mic_input && translation.listening && translation.translation && translation.mic);
         assert!(!translation.speech && !translation.rvc && !translation.ocr && !translation.virtual_mic);
 
         let nonverbal = focus_of(Some(&[Purpose::Nonverbal]));
-        assert!(nonverbal.recognition && nonverbal.speech && nonverbal.ocr && nonverbal.virtual_mic);
-        assert!(!nonverbal.translation && !nonverbal.rvc && !nonverbal.mic);
+        assert!(nonverbal.listening && nonverbal.speech && nonverbal.ocr && nonverbal.virtual_mic);
+        assert!(!nonverbal.mic_input && !nonverbal.translation && !nonverbal.rvc && !nonverbal.mic);
 
         let voice = focus_of(Some(&[Purpose::VoiceChanger]));
         assert!(voice.rvc && voice.mic && voice.virtual_mic);
-        assert!(!voice.recognition && !voice.translation && !voice.speech && !voice.ocr);
+        assert!(!voice.recognition() && !voice.translation && !voice.speech && !voice.ocr);
 
         let accessibility = focus_of(Some(&[Purpose::Accessibility]));
-        assert!(accessibility.recognition && accessibility.ocr);
-        assert!(!accessibility.translation && !accessibility.speech && !accessibility.rvc && !accessibility.mic && !accessibility.virtual_mic);
+        assert!(accessibility.listening && accessibility.ocr);
+        assert!(!accessibility.mic_input && !accessibility.translation && !accessibility.speech && !accessibility.rvc && !accessibility.mic && !accessibility.virtual_mic);
     }
 }

@@ -17,7 +17,7 @@
 //! - The block length is "Automatic" or 20 to 200 ms in steps of 20. Choosing "Automatic" again
 //!   is sent too: the core then has the GPU timed again.
 //! - Safe mode (#1971) is a switch, on by default; what its limit leaves of each memory is 0 to
-//!   8 GB in whole GB, 4 by default. The feature switches follow through the core's answer.
+//!   8 GiB in whole GiB, 4 by default. The feature switches follow through the core's answer.
 //!
 //! The page changes nothing by being shown: every change is a press or a text that was typed.
 //! The folders are opened by the core in the system's file manager, on a press.
@@ -291,12 +291,6 @@ impl AdvancedPage {
     #[doc(hidden)]
     pub fn writes_mut(&mut self) -> &mut Writes {
         &mut self.writes
-    }
-
-    /// The WebSocket server and the OBS Browser Source, for a test.
-    #[doc(hidden)]
-    pub fn servers_mut(&mut self) -> &mut StreamServers {
-        &mut self.servers
     }
 
     /// On a page other than this one: a start of the GPU check that waits for its answer, or a

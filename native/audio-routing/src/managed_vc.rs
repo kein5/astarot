@@ -1,5 +1,5 @@
 //! A conversion on the managed route (Linux; `_PipeWireRoute` of [`process.py`], decision 11 in
-//! `docs/internals/core-integration.md`): the microphone it converts is captured from
+//! `docs/records/core-integration.md`): the microphone it converts is captured from
 //! PipeWire, and the converted voice goes into the managed VC input (`astarot.managed.vc`), whose
 //! OS gate owns mute. Nothing is written in place of the gate.
 //!
@@ -8,6 +8,7 @@
 use crate::error::Result;
 use crate::graph::Endpoint;
 use crate::router::Output;
+use crate::sync::monotonic_ns;
 use crate::windows_route::{Capture, CaptureCallbacks};
 
 /// The OS gate of the managed VC input mutes: writes are not silenced here.
@@ -28,6 +29,10 @@ pub trait ManagedVcDevices: Send + Sync {
     fn open_output(&self, sink: &Endpoint) -> Result<Box<dyn Output>>;
     /// `source` at 48 kHz mono s16le.
     fn capture(&self, source: &Endpoint, callbacks: CaptureCallbacks) -> Box<dyn Capture>;
+    /// The clock that stamps the captured audio and tells its age. Tests pass their own.
+    fn now_ns(&self) -> i64 {
+        monotonic_ns() as i64
+    }
 }
 
 /// The managed route's devices through PipeWire. It observes the graph while it lives, so that

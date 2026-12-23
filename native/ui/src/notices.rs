@@ -25,7 +25,9 @@ use std::collections::VecDeque;
 use astarot_i18n::errors::{self, ErrorContext};
 use astarot_i18n::keys::cpui::realtime as realtime_text;
 use astarot_i18n::keys::cpui::settings::updater as updater_text;
+use astarot_i18n::keys::realtime::mic_wait;
 use astarot_i18n::keys::{common_error, common_warning, realtime_toggle};
+use astarot_i18n::keys::voice_ui::{self, unread};
 use astarot_i18n::{Key, tr};
 use serde_json::Value;
 
@@ -39,6 +41,7 @@ pub const STARTUP_STEPS: u8 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeTone {
+    Info,
     Warning,
     Failed,
     Success,
@@ -267,6 +270,23 @@ pub fn stopped_notice(exit_code: i32) -> Notice {
     failed(text, "backend_stopped".to_owned(), true)
 }
 
+/// The key of [`mic_wait_notice`], to put it away by.
+pub(crate) const MIC_WAIT: &str = "mic_wait";
+
+/// The notice that Mic input's microphone has not opened yet. Only Windows asks for permission on
+/// the desktop; on Linux the device, or another app that holds it, keeps it closed (#1314).
+pub(crate) fn mic_wait_notice() -> Notice {
+    let text = if cfg!(windows) { mic_wait::WINDOWS } else { mic_wait::LINUX }.to_string();
+    Notice { tone: NoticeTone::Warning, text, key: MIC_WAIT.to_owned(), sticky: true, replaces: None }
+}
+
+pub(crate) const CAPTION_WINDOW: &str = "caption_window";
+
+/// The notice that something is wrong with the desktop captions' window.
+pub(crate) fn caption_window_notice(words: Key) -> Notice {
+    failed(words.to_string(), CAPTION_WINDOW.to_owned(), true)
+}
+
 /// Why the core did not start, by how its start-up ended (`STARTUP_FAILED_EXIT`,
 /// `STARTUP_TIMEOUT_EXIT` of the core).
 pub fn startup_failure_reason(exit_code: i32) -> String {
@@ -277,13 +297,33 @@ pub fn startup_failure_reason(exit_code: i32) -> String {
     }
 }
 
+/// The notice that a message was not read aloud, by the core's code for why (`last_error` of
+/// `/get/data/voice_status`), or none when the core no longer has it.
+pub(crate) fn unread_notice(code: Option<&str>) -> Notice {
+    if code == Some("speech_expired") {
+        let text = voice_ui::SPEECH_EXPIRED.to_string();
+        return Notice { tone: NoticeTone::Warning, text, key: "speech_expired".to_owned(), sticky: false, replaces: None };
+    }
+    let key = match code.unwrap_or_default() {
+        "" => Some(unread::UNKNOWN),
+        "transport_error" | "server_unavailable" => Some(unread::CONNECTION),
+        "first_audio_timeout" | "request_timeout" => Some(unread::TOO_SLOW),
+        "language_or_text_unavailable" => Some(unread::NO_TEXT),
+        code if code == "audio_output_error" || code.starts_with("output_") => Some(unread::OUTPUT),
+        code => errors::error_key(code, ErrorContext::Voice, &[]).filter(|key| key.variables().is_empty()),
+    };
+    let text = key.map_or_else(|| tr!(unread::OTHER, code = code.unwrap_or_default()).to_string(), |key| key.to_string());
+    failed(text, "speech_failed".to_owned(), false)
+}
+
 /// The notices over a [`CoreLink`].
 #[derive(Debug, Default)]
 pub struct Notices {
     /// The number of the last line read.
     seq: u64,
     waiting: VecDeque<Notice>,
-    history: VecDeque<Notice>,
+    /// Each with the number of the core's line it came after.
+    history: VecDeque<(u64, Notice)>,
     /// The start-up's step, 1 to [`STARTUP_STEPS`]; none before its first report.
     startup_step: Option<u8>,
     /// The endpoints of the lines read in the last [`Self::poll`], for a screen that has more
@@ -329,7 +369,7 @@ impl Notices {
         // Record failures before a recovery coalesces the live toast, even
         // when the separate control panel takes the toast first.
         if self.history.len() == WAITING_MAX { self.history.pop_front(); }
-        self.history.push_back(notice.clone());
+        self.history.push_back((self.seq, notice.clone()));
         self.waiting.retain(|waiting| waiting.key != notice.key && Some(&waiting.key) != notice.replaces.as_ref());
         if self.waiting.len() == WAITING_MAX {
             self.waiting.pop_front();
@@ -337,8 +377,14 @@ impl Notices {
         self.waiting.push_back(notice);
     }
 
-    pub(crate) fn take_history(&mut self) -> impl Iterator<Item = Notice> + '_ {
+    /// The notices since the last call, each with the number of the core's line it came after.
+    pub(crate) fn take_history(&mut self) -> impl Iterator<Item = (u64, Notice)> + '_ {
         self.history.drain(..)
+    }
+
+    /// The number of the last line read.
+    pub(crate) fn seq(&self) -> u64 {
+        self.seq
     }
 
     /// The notices to show now, oldest first. Taken once: the window that takes them shows them.
@@ -408,6 +454,31 @@ mod tests {
     }
 
     #[test]
+    fn a_message_not_read_aloud_says_why_or_gives_the_code_to_look_up() {
+        for language in ["en", "ja"] {
+            let _language = astarot_i18n::testing::use_language(language);
+            let skipped = unread_notice(Some("speech_expired"));
+            assert_eq!((skipped.tone, skipped.text), (NoticeTone::Warning, voice_ui::SPEECH_EXPIRED.to_string()));
+            for (code, words) in [
+                (None, unread::UNKNOWN),
+                (Some("transport_error"), unread::CONNECTION),
+                (Some("server_unavailable"), unread::CONNECTION),
+                (Some("first_audio_timeout"), unread::TOO_SLOW),
+                (Some("request_timeout"), unread::TOO_SLOW),
+                (Some("language_or_text_unavailable"), unread::NO_TEXT),
+                (Some("audio_output_error"), unread::OUTPUT),
+                (Some("output_disconnected"), unread::OUTPUT),
+                (Some("tts_text_refused"), voice_ui::errors::TTS_TEXT_REFUSED),
+            ] {
+                assert_eq!(unread_notice(code).text, words.to_string(), "{language} {code:?}");
+            }
+            let other = unread_notice(Some("http_404"));
+            assert_eq!(other.tone, NoticeTone::Failed);
+            assert!(other.text.contains("http_404"), "{language}: {other:?}");
+        }
+    }
+
+    #[test]
     fn a_start_replaced_by_a_newer_press_is_no_notice() {
         let stale = push(400, "/set/enable/transcription_send", json!({ "error_code": "TRANSCRIPTION_SEND_NOT_READY", "details": { "reason": "realtime_stale_start" } }));
         assert_eq!(notice_of(&stale), None);
@@ -461,7 +532,7 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].tone, NoticeTone::Success);
         assert!(notices.take().is_empty(), "taken once");
-        let history: Vec<_> = notices.take_history().collect();
+        let history: Vec<_> = notices.take_history().map(|(_, notice)| notice).collect();
         assert_eq!(history, [failure("disk_full"), failure("read_only"), shown[0].clone()]);
         assert_eq!(notices.take_history().count(), 0);
     }

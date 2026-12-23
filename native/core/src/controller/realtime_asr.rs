@@ -52,7 +52,7 @@ const ASR_START_FAILURES: [SpeechCode; 8] = [SpeechCode::SpeechServerOutOfMemory
 
 /// How long realtime recognition waits ([`super::TranscriptionPorts::realtime_limits`]). The app keeps
 /// [`RealtimeLimits::default`], Python's values; tests shorten them (decision 81 in
-/// `docs/internals/core-integration.md`).
+/// `docs/records/core-integration.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RealtimeLimits {
     /// Each step of the model list request (`GET /v1/models`): connecting, writing and each
@@ -505,14 +505,7 @@ impl Core {
 
     /// `_realtimeFallbackLanguage`: the language the settings have for this side.
     fn realtime_fallback_language(&self, source: Source) -> Option<String> {
-        let config = self.config();
-        let tab = config.read(keys::SELECTED_TAB_NO);
-        let first = if source == Source::Mic {
-            config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab).first().cloned()
-        } else {
-            config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab).first().cloned()
-        };
-        first.map(|first| first.language)
+        self.heard_languages(spec(source).source()).first().map(|first| first.language.clone())
     }
 
     /// Keep admission feedback local to the current microphone run, including while
@@ -1173,9 +1166,21 @@ impl Core {
     /// none and no monitor is pinned. Otherwise the input chosen in the realtime
     /// settings. It asks the system for its lists: never called under the state's lock. A failure
     /// is the start's reason (`details.reason`): the capture's own code, or the core's.
+    /// A device the running workflow's node holds goes before the input chosen there.
     fn capture_endpoint(&self, input: &RealtimeInput, source: Source, platform: &dyn CapturePlatform) -> Result<Endpoint, String> {
-        let choice = input.follow_devices.then(|| self.audio_devices().saved(source));
+        let choice = self.follows_devices(input, source).then(|| self.audio_devices().saved(source));
         self.capture_endpoint_for(input, source, platform, choice.as_ref())
+    }
+
+    /// Whether a source captures the choice of the Device page or of the running workflow's node.
+    fn follows_devices(&self, input: &RealtimeInput, source: Source) -> bool {
+        input.follow_devices || self.audio_devices().node_choice(source).is_some()
+    }
+
+    /// What a chosen device that is not among the inputs is told as: a choice of the running
+    /// workflow's node is not changed on the Device page.
+    fn device_missing(&self, source: Source) -> UiErrorCode {
+        if self.audio_devices().node_choice(source).is_some() { UiErrorCode::RealtimeNodeDeviceMissing } else { UiErrorCode::RealtimeDeviceMissing }
     }
 
     fn capture_endpoint_for(
@@ -1186,14 +1191,15 @@ impl Core {
         choice: Option<&Saved>,
     ) -> Result<Endpoint, String> {
         let reason = |error: CaptureError| error.code().to_owned();
+        let missing = || self.device_missing(source).to_string();
         if let Some(saved) = choice {
             if saved.auto {
                 return platform.default_endpoint(source).map_err(reason);
             }
             return match selection::target(&self.audio_devices().snapshot(), source, saved, true) {
                 Some(device) if !device.is_no_device() => endpoint_of_device(&platform.endpoints(source).map_err(reason)?, &device)
-                    .ok_or_else(|| UiErrorCode::RealtimeDeviceMissing.to_string()),
-                _ if source == Source::Mic || saved.pinned_monitor() => Err(UiErrorCode::RealtimeDeviceMissing.to_string()),
+                    .ok_or_else(missing),
+                _ if source == Source::Mic || saved.pinned_monitor() => Err(missing()),
                 _ => platform.default_endpoint(source).map_err(reason),
             };
         }
@@ -1246,7 +1252,7 @@ impl Core {
         let selected_input = input(&settings, source);
         let devices = self.audio_devices();
         let endpoint = loop {
-            let choice = selected_input.follow_devices.then(|| devices.saved(source));
+            let choice = self.follows_devices(selected_input, source).then(|| devices.saved(source));
             if choice.as_ref().is_some_and(|saved| !saved.auto) {
                 devices.refresh();
             }
@@ -1467,7 +1473,7 @@ impl Core {
             let mut toggle = self.realtime().toggle();
             let reason = {
                 let mut state = self.realtime().state();
-                if state.closed || !input(&state.settings, source).follow_devices || !Self::realtime_active(&state, source) {
+                if state.closed || !self.follows_devices(input(&state.settings, source), source) || !Self::realtime_active(&state, source) {
                     None
                 } else {
                     self.invalidate_locked(&mut state, source);
@@ -1493,7 +1499,7 @@ impl Core {
             let Some(owner) = &state.owners[i] else { return };
             (input(&state.settings, source).clone(), owner.id, owner.endpoint.clone())
         };
-        if !settings.follow_devices {
+        if !self.follows_devices(&settings, source) {
             return;
         }
         let saved = self.audio_devices().saved(source);
@@ -1513,7 +1519,7 @@ impl Core {
         let switched_to_other_node = selection::pipewire_node_name(source, &saved.id)
             .is_some_and(|node| node != recorded.name);
         let stop_reason = match &wanted {
-            Ok(endpoint) if endpoint.name == recorded.name => Some(UiErrorCode::RealtimeDeviceMissing.as_str()),
+            Ok(endpoint) if endpoint.name == recorded.name => Some(self.device_missing(source).as_str()),
             Err(code)
                 if !saved.auto
                     && self.config().environment().platform == Platform::Linux
@@ -2050,7 +2056,8 @@ impl Core {
                             return Ok(None);
                         }
                         if filtered {
-                            core.word_filter_took(update.text());
+                            let id = format!("{}:{}", update.namespace(), update.item_id());
+                            core.word_filter_took(source.as_str(), Some(&id), update.text());
                             return Ok(None);
                         }
                         let (current, admitted) = (current.clone(), admitted.clone());
@@ -2344,8 +2351,8 @@ impl CaptionView {
     fn capture(core: &Core, source: Source, language: Option<String>) -> Self {
         let epoch = core.partial_log_epoch();
         let _guard = core.language_lock.lock().unwrap();
-        let inputs = core.delivery_inputs();
         let spec = spec(source);
+        let inputs = core.delivery_inputs(spec.source());
         let (from, to) = if spec.multi_target { (&inputs.your, &inputs.target) } else { (&inputs.target, &inputs.your) };
         let config = core.config();
         let on = spec.caption_route().is_none_or(|route| inputs.routes.get(route).on) && config.read(keys::OVERLAY_LARGE_LOG);

@@ -36,7 +36,6 @@ astarot-ops = { path = "../ops" }
 astarot-overlay = { path = "../overlay" }
 astarot-platform = { path = "../platform" }
 astarot-ui = { path = "../ui" }
-astarot-ui-vr = { path = "../ui-vr" }
 base64 = { workspace = true }
 cpui = { workspace = true }
 # The tar.gz an update of the tar.gz copy unpacks (src/update.rs).
@@ -75,7 +74,8 @@ embed-resource = "=3.0.12"
 tungstenite = { workspace = true, features = ["handshake"] }
 astarot-adapters = { path = "../adapters" }
 astarot-audio-routing = { path = "../audio-routing", default-features = false }
-astarot-test-fakes = { path = "../test-fakes" }
+astarot-ocr-runtime = { path = "../ocr-runtime", default-features = false }
+astarot-test-fakes = { path = "../test-fakes", features = ["transcription"] }
 astarot-translation = { path = "../translation", features = ["fake-server"] }
 astarot-voice-conversion = { path = "../voice-conversion" }
 tempfile = { workspace = true }

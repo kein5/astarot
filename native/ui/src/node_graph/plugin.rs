@@ -68,6 +68,8 @@ impl Panel {
                     )
                 })
             };
+            // Its permission is kept on the device and not in the workflow.
+            m.confirmed = cause.is_none();
             if let Some(cause) = cause {
                 m.card_state = NodeCardState::SelfOff;
                 m.attention = Some(cause.clone());
@@ -201,7 +203,7 @@ impl Panel {
 }
 impl NodeGraphViewState {
     pub(super) fn plugin_warning(&mut self, message: String) {
-        self.toast = Some(GraphToast {
+        self.tell(GraphToast {
             tone: ReadoutTone::Warning,
             message,
             can_undo: false,
@@ -215,23 +217,12 @@ impl NodeGraphViewState {
         projects: &Projects,
     ) {
         self.plugins.core = Arc::downgrade(core);
-        let seq = self
-            .drafts
-            .get(&self.current_plan_id)
-            .map_or(0, |d| d.edit_seq);
-        let revision = self
-            .drafts
-            .get(&self.current_plan_id)
-            .map(|d| d.project.revision)
-            .or_else(|| {
-                projects
-                    .saved
-                    .iter()
-                    .find(|p| p.id == self.current_plan_id)
-                    .map(|p| p.revision)
-            })
-            .unwrap_or(projects.default.revision);
-        let version = (self.current_plan_id, revision, seq);
+        let (revision, seq) = self
+            .session
+            .as_ref()
+            .map_or((projects.default.revision, 0), |open| (open.project.revision, open.edit_seq()));
+        // Two new workflows share an ID and a revision. The visit tells them apart.
+        let version = (self.visit, revision, seq);
         if self
             .plugins
             .checked
@@ -288,8 +279,8 @@ impl NodeGraphViewState {
         let key = DialogKey::new("node-plugin");
         let outcome = dialogs.take_outcome(&key);
         if outcome.is_some()
-            && self.plugins.picker.as_ref().is_some_and(|(plan, node, _)| {
-                *plan != self.current_plan_id || self.selected_node.as_ref() != Some(node)
+            && self.plugins.picker.as_ref().is_some_and(|(visit, node, _)| {
+                *visit != self.visit || self.selected_node.as_ref() != Some(node)
             })
         {
             self.plugins.picker = None;
@@ -322,7 +313,7 @@ impl NodeGraphViewState {
                         .request(key, PickRequest::new(PickKind::Folder))
                         .is_ok()
                     {
-                        self.plugins.picker = Some((self.current_plan_id, id, replace));
+                        self.plugins.picker = Some((self.visit, id, replace));
                     } else {
                         self.plugin_warning(t::PLUGIN_INVALID.to_string())
                     }
@@ -383,7 +374,6 @@ mod tests {
             devices: None,
             websocket_token: None,
         });
-        options.watchdog = None;
         options.logs = false;
         let link = CoreLink::start(options, Hooks::default());
         (dir, link)
@@ -397,14 +387,13 @@ mod tests {
         let mut projects = super::super::tests::sample_projects();
         let mut view = super::super::NodeGraphView::new();
         let p = &mut projects.saved[0];
-        view.current_plan_id = p.id;
         let id = p.graph.add_node("core.plugin", [300, 400]).unwrap();
         let entry = core.install_plugin(None, None).unwrap();
         let installed = Installation {
             entry,
             cleanup_error: Some(std::io::ErrorKind::PermissionDenied),
         };
-        view.ensure_draft(&projects);
+        view.open_plan(1, &projects);
         view.finish_plugin_command(&id, &projects, Ok(Some(installed)));
         let updated = view.current_project(&projects);
         let node = updated.graph.nodes.iter().find(|n| n.id == id).unwrap();
@@ -455,7 +444,7 @@ mod tests {
             assert!(card.enabled);
             assert_eq!(card.card_state, expected);
             assert_eq!(card.attention, None);
-            assert_eq!(card.face(), (super::super::card_frame::CardStatusTone::Inactive, ""));
+            assert_eq!(card.face(true), (segal_cpui::ItemMark::Off, card.status_line.as_str()));
             let stopped = format!("{} ・ {}", t::STATUS_PREFIX_STOPPED, card.summary);
             assert_eq!(card.status_line, stopped);
             assert!(super::super::canvas::node_aria_label(card, false).contains(&stopped));
@@ -493,10 +482,10 @@ mod tests {
         let mut projects = super::super::tests::sample_projects();
         let mut view = super::super::NodeGraphView::new();
         let p = &mut projects.saved[0];
-        view.current_plan_id = p.id;
         let id = p.graph.add_node("core.plugin", [300, 400]).unwrap();
         let n = p.graph.nodes.iter_mut().find(|n| n.id == id).unwrap();
         n.settings.insert("pluginId".into(), "missing".into());
+        view.open_plan(1, &projects);
         let core = link.backend().core();
         view.plugin_frame(core, &dialogs, &projects);
         assert!(view.plugins.unavailable.is_empty(), "copy checked inline");

@@ -5,9 +5,10 @@
 //!
 //! - The route map comes from `/get/data/io_flow`, read every second while the section is open:
 //!   two lanes (the user's voice, typed chat), each output on or off, and why when off.
-//! - Each of the user's own messages arrives as a trace on `/run/io_trace`, a line the core sends
-//!   by itself: the ms from a named origin to each stage and output. Speech that starts later
-//!   sends the same id again, which replaces the earlier copy. The last 20 are kept.
+//! - Each message arrives as a trace on `/run/io_trace`, a line the core sends by itself: the ms
+//!   from a named origin to each stage and output. Speech that starts later sends the same id
+//!   again, which replaces the earlier copy. The last 20 of the user's own are kept. What others
+//!   said and wrote is timed too, for the log page.
 //! - The GPUs' memory comes from `/get/data/gpu_memory`, read every 2 seconds and only while the
 //!   section is open: the core measures it only when asked.
 //!
@@ -31,41 +32,57 @@ pub const FLOW_EVERY: Duration = Duration::from_millis(1000);
 pub const GPU_EVERY: Duration = Duration::from_millis(2000);
 /// How many traces are kept, newest last.
 pub const TRACE_KEEP: usize = 20;
+/// How much of the latest message the panel shows, in letters.
+const LATEST_CHARS: usize = 200;
 /// A reading of the GPUs' memory older than this was taken before the section was opened again.
 const STALE_MS: u64 = 5000;
 /// A GPU with less memory of its own than this counts as integrated, working in system memory,
 /// in an answer that does not say whether it is (the core says, from what the driver reports).
 const INTEGRATED_BELOW: u64 = 1024 * 1024 * 1024;
 /// The stages before any output, in the order they happen.
-const STAGES: [&str; 4] = ["recognition", "wait", "translate", "deliver"];
+const STAGES: [(&str, Part); 5] = [
+    ("recognition", Part::Recognition),
+    ("reading", Part::Reading),
+    ("wait", Part::Wait),
+    ("translate", Part::Translate),
+    ("deliver", Part::Deliver),
+];
 /// The parts of the app's GPU memory, in the order they are said.
 const PARTS: [&str; 3] = ["speech", "conversion", "other"];
 /// The states of an output a message did not reach.
 const NOT_REACHED: [&str; 5] = ["off", "superseded", "failed", "not_spoken", "queued"];
 const ENDPOINT_TRACE: &str = "/run/io_trace";
 
-/// One of the two inputs the flow follows.
+/// What a message came in by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
     Voice,
     Chat,
+    /// What Listening heard.
+    Speaker,
+    /// What Chat reading read.
+    Ocr,
 }
 
 impl Input {
-    pub const ALL: [Self; 2] = [Self::Voice, Self::Chat];
+    /// The user's own two, which the panel follows.
+    pub const OWN: [Self; 2] = [Self::Voice, Self::Chat];
+
+    fn parse(id: &str) -> Option<Self> {
+        [Self::Voice, Self::Chat, Self::Speaker, Self::Ocr].into_iter().find(|input| input.id() == id)
+    }
 
     fn id(self) -> &'static str {
         match self {
             Self::Voice => "voice",
             Self::Chat => "chat",
+            Self::Speaker => "speaker",
+            Self::Ocr => "ocr",
         }
     }
 
-    fn name(self) -> String {
-        match self {
-            Self::Voice => text::VOICE.to_string(),
-            Self::Chat => text::CHAT.to_string(),
-        }
+    pub(crate) fn own(self) -> bool {
+        Self::OWN.contains(&self)
     }
 }
 
@@ -75,13 +92,13 @@ pub fn format_ms(ms: Option<u64>) -> String {
     ms.map_or_else(|| "—".to_owned(), |ms| format!("{ms} ms"))
 }
 
-/// Sizes as people read them: GB with one decimal from 1 GB, else whole MB.
+/// Sizes as people read them: GiB with one decimal from 1 GiB, else whole MiB.
 pub fn format_bytes(bytes: Option<u64>) -> String {
     match bytes {
         None => "—".to_owned(),
         // i18n-exempt: units, written the same in every language
-        Some(bytes) if bytes >= INTEGRATED_BELOW => format!("{:.1} GB", bytes as f64 / INTEGRATED_BELOW as f64),
-        Some(bytes) => format!("{} MB", (bytes as f64 / (1024.0 * 1024.0)).round()),
+        Some(bytes) if bytes >= INTEGRATED_BELOW => format!("{:.1} GiB", bytes as f64 / INTEGRATED_BELOW as f64),
+        Some(bytes) => format!("{} MiB", (bytes as f64 / (1024.0 * 1024.0)).round()),
     }
 }
 
@@ -99,6 +116,8 @@ struct Reached {
     at: Option<u64>,
     converted: bool,
     conversion: Option<u64>,
+    /// When the speech was asked for.
+    asked: Option<u64>,
     synthesis: Option<u64>,
 }
 
@@ -111,8 +130,85 @@ impl Reached {
             at: ms("at_ms"),
             converted: value.get("converted").and_then(Value::as_bool) == Some(true),
             conversion: ms("conversion_ms"),
+            asked: ms("asked_ms"),
             synthesis: ms("synthesis_ms"),
         })
+    }
+}
+
+/// What one step of a message's way through the app was, in the order of that way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Part {
+    Recognition,
+    /// Chat reading.
+    Reading,
+    Wait,
+    Translate,
+    Deliver,
+    Chatbox,
+    /// From when the speech was asked for until its synthesis began.
+    Queue,
+    Synthesis,
+    Speech,
+    Conversion,
+}
+
+impl Part {
+    pub fn label(self) -> String {
+        match self {
+            Self::Recognition => text::stage::RECOGNITION,
+            Self::Reading => text::stage::READING,
+            Self::Wait => text::stage::WAIT,
+            Self::Translate => text::stage::TRANSLATE,
+            Self::Deliver => text::stage::DELIVER,
+            Self::Chatbox => text::output_short::CHATBOX,
+            Self::Queue => text::state::QUEUED,
+            Self::Synthesis => text::SYNTHESIS,
+            Self::Speech => text::output_short::SPEECH,
+            Self::Conversion => text::CONVERSION_GUIDE,
+        }
+        .to_string()
+    }
+}
+
+/// What is known of a step's time, in ms from the message's origin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Timing {
+    /// When it began and how long it took.
+    Took(u64, u64),
+    /// The same as a guide: the recent median, not this message's own.
+    Guide(u64, u64),
+    /// When an output was reached.
+    Reached(u64),
+    /// The state of an output that was not reached.
+    NotReached(String),
+}
+
+impl Timing {
+    /// When it was over, or none where there is no time.
+    pub fn end(&self) -> Option<u64> {
+        match self {
+            Self::Took(from, ms) | Self::Guide(from, ms) => Some(from.saturating_add(*ms)),
+            Self::Reached(at) => Some(*at),
+            Self::NotReached(_) => None,
+        }
+    }
+}
+
+/// One step of a message's way through the app: what it was and its time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Step {
+    pub part: Part,
+    pub timing: Timing,
+}
+
+impl Step {
+    /// How long it took or when it was reached, or why not.
+    pub fn value(&self) -> String {
+        match &self.timing {
+            Timing::Took(_, ms) | Timing::Guide(_, ms) | Timing::Reached(ms) => format_ms(Some(*ms)),
+            Timing::NotReached(state) => word("io_flow.state", state),
+        }
     }
 }
 
@@ -123,14 +219,14 @@ pub struct FlowRow {
     pub value: String,
 }
 
-/// One of the user's messages, with the ms from its origin to each stage and output.
+/// One message, with the ms from its origin to each stage and output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trace {
     id: String,
     input: Input,
     text: String,
     origin: Option<String>,
-    stages: [Option<u64>; 4],
+    stages: [Option<u64>; STAGES.len()],
     chatbox: Option<Reached>,
     speech: Option<Reached>,
 }
@@ -138,11 +234,7 @@ pub struct Trace {
 impl Trace {
     /// A trace as the core sends it, or none when it is not one.
     pub fn parse(value: &Value) -> Option<Self> {
-        let input = match value.get("input").and_then(Value::as_str)? {
-            "voice" => Input::Voice,
-            "chat" => Input::Chat,
-            _ => return None,
-        };
+        let input = Input::parse(value.get("input")?.as_str()?)?;
         let stages = value.get("stages")?.as_object()?;
         let outputs = value.get("outputs")?.as_object()?;
         Some(Self {
@@ -150,20 +242,54 @@ impl Trace {
             input,
             text: value.get("text").and_then(Value::as_str).unwrap_or_default().to_owned(),
             origin: value.get("origin").and_then(Value::as_str).map(str::to_owned),
-            stages: STAGES.map(|stage| stages.get(stage).and_then(Value::as_u64)),
+            stages: STAGES.map(|(stage, _)| stages.get(stage).and_then(Value::as_u64)),
             chatbox: Reached::parse(outputs.get("chatbox")),
             speech: Reached::parse(outputs.get("speech")),
         })
     }
 
+    /// The message's id in the core. A realtime final's is its connection and its item.
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(crate) fn input(&self) -> Input {
+        self.input
+    }
+
+    /// The text said or typed, all of it.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Where the times are counted from, in words.
+    pub(crate) fn origin_words(&self) -> Option<String> {
+        self.origin_in("io_flow.origin")
+    }
+
+    /// The same in the words of `section`.
+    pub(crate) fn origin_in(&self, section: &str) -> Option<String> {
+        self.origin.as_deref().and_then(|origin| errors::key_in(section, origin)).map(|key| key.to_string())
+    }
+
+    /// What the core says of the chatbox: "sent", "off", "superseded" or "failed".
+    pub(crate) fn chatbox_state(&self) -> Option<&str> {
+        self.chatbox.as_ref().map(|output| output.state.as_str())
+    }
+
+    /// What the core says of the speech: "queued", "playing", "not_spoken" or "failed".
+    pub(crate) fn speech_state(&self) -> Option<&str> {
+        self.speech.as_ref().map(|output| output.state.as_str())
+    }
+
     /// The stages measured, as consecutive parts from the origin: which, its start, its length.
-    fn segments(&self) -> Vec<(&'static str, u64, u64)> {
-        let mut at = 0;
+    fn segments(&self) -> Vec<(Part, u64, u64)> {
+        let mut at: u64 = 0;
         let mut segments = Vec::new();
-        for (stage, ms) in STAGES.into_iter().zip(self.stages) {
+        for ((_, stage), ms) in STAGES.into_iter().zip(self.stages) {
             if let Some(ms) = ms {
                 segments.push((stage, at, ms));
-                at += ms;
+                at = at.saturating_add(ms);
             }
         }
         segments
@@ -174,54 +300,78 @@ impl Trace {
         self.chatbox.as_ref().filter(|chatbox| chatbox.state == "sent").and_then(|chatbox| chatbox.at)
     }
 
-    /// When speech began: its first sound, how much of the way was the synthesis, and the voice
-    /// changer's round trip where the speech went through it. The round trip is a guide: the
-    /// recent median, not this message's own.
-    fn speech_at(&self) -> Option<(u64, Option<u64>, Option<u64>)> {
+    /// The speech that began, with when its first sound was heard.
+    fn speech_at(&self) -> Option<(u64, &Reached)> {
         let speech = self.speech.as_ref().filter(|speech| speech.state == "playing")?;
-        let at = speech.at?;
-        Some((at, speech.synthesis.map(|ms| ms.min(at)), speech.conversion.filter(|_| speech.converted)))
+        Some((speech.at?, speech))
     }
 
-    /// The time until the last output was reached, or the stages' end when nothing went out.
+    /// The voice changer's round trip where the speech went through it. It is a guide: the recent
+    /// median, not this message's own.
+    fn conversion(&self) -> Option<(u64, u64)> {
+        let (at, speech) = self.speech_at()?;
+        Some((at, speech.conversion.filter(|_| speech.converted)?))
+    }
+
+    /// When the stages before the outputs were over.
+    fn stages_end(&self) -> Option<u64> {
+        self.segments().last().map(|(_, start, ms)| start.saturating_add(*ms))
+    }
+
+    /// The time until the last output was reached, or the stages' end when nothing went out. All of
+    /// it was measured: the voice changer's guide is left out.
+    pub(crate) fn measured(&self) -> Option<u64> {
+        self.chatbox_at().max(self.speech_at().map(|(at, _)| at)).or(self.stages_end())
+    }
+
+    /// When all of it was over, the voice changer's guide included.
     pub fn total(&self) -> Option<u64> {
-        let stages = self.segments().last().map(|(_, start, ms)| start + ms);
-        let speech = self.speech_at().map(|(at, _, conversion)| at + conversion.unwrap_or(0));
-        [stages, self.chatbox_at(), speech].into_iter().flatten().max()
+        let converted = self.conversion().map(|(at, ms)| at.saturating_add(ms));
+        self.measured().max(self.stages_end()).max(converted)
     }
 
-    /// The times of the message: the stages one after another, then each output's arrival, then
-    /// the outputs it did not reach, which say why.
-    pub fn rows(&self) -> Vec<FlowRow> {
-        let mut rows: Vec<FlowRow> = self
-            .segments()
-            .into_iter()
-            .map(|(stage, _, ms)| FlowRow { label: word("io_flow.stage", stage), value: format_ms(Some(ms)) })
-            .collect();
+    /// The message's way through the app: the stages one after another, then each output's arrival,
+    /// then the outputs it did not reach, which say why. A wait of no time is no step.
+    pub(crate) fn steps(&self) -> Vec<Step> {
+        let step = |part, timing| Step { part, timing };
+        let stages = self.segments().into_iter().filter(|(part, _, ms)| *part != Part::Wait || *ms > 0);
+        let mut steps: Vec<Step> = stages.map(|(part, at, ms)| step(part, Timing::Took(at, ms))).collect();
         if let Some(at) = self.chatbox_at() {
-            rows.push(FlowRow { label: text::output_short::CHATBOX.to_string(), value: format_ms(Some(at)) });
+            steps.push(step(Part::Chatbox, Timing::Reached(at)));
         }
-        if let Some((at, synthesis, conversion)) = self.speech_at() {
-            if let Some(synthesis) = synthesis {
-                rows.push(FlowRow { label: text::SYNTHESIS.to_string(), value: format_ms(Some(synthesis)) });
+        if let Some((at, speech)) = self.speech_at() {
+            if let Some(ms) = speech.synthesis.map(|ms| ms.min(at)) {
+                let began = at - ms;
+                if let Some(asked) = speech.asked.filter(|asked| *asked < began) {
+                    steps.push(step(Part::Queue, Timing::Took(asked, began - asked)));
+                }
+                steps.push(step(Part::Synthesis, Timing::Took(began, ms)));
             }
-            rows.push(FlowRow { label: text::output_short::SPEECH.to_string(), value: format_ms(Some(at)) });
-            if let Some(conversion) = conversion {
-                rows.push(FlowRow { label: text::CONVERSION_GUIDE.to_string(), value: format_ms(Some(conversion)) });
+            steps.push(step(Part::Speech, Timing::Reached(at)));
+        }
+        if let Some((at, ms)) = self.conversion() {
+            steps.push(step(Part::Conversion, Timing::Guide(at, ms)));
+        }
+        for (part, output) in [(Part::Chatbox, &self.chatbox), (Part::Speech, &self.speech)] {
+            if let Some(output) = output.as_ref().filter(|output| NOT_REACHED.contains(&output.state.as_str())) {
+                steps.push(step(part, Timing::NotReached(output.state.clone())));
             }
         }
-        for (label, output) in [(text::output_short::CHATBOX, &self.chatbox), (text::output_short::SPEECH, &self.speech)] {
-            if let Some(state) = output.as_ref().map(|output| output.state.as_str()).filter(|state| NOT_REACHED.contains(state)) {
-                rows.push(FlowRow { label: label.to_string(), value: word("io_flow.state", state) });
-            }
-        }
-        rows
+        steps
+    }
+
+    /// The times of the message in words, as the core measured them.
+    pub fn rows(&self) -> Vec<FlowRow> {
+        self.steps().into_iter().map(|step| FlowRow { label: step.part.label(), value: step.value() }).collect()
     }
 }
 
-/// Keeps a trace, newest last. One that comes again (its speech started) replaces its earlier
-/// copy in place.
+/// Keeps a trace of the user's own, newest last. One that comes again (its speech started) replaces
+/// its earlier copy in place.
 pub fn merge_trace(traces: &mut Vec<Trace>, trace: Trace) {
+    if !trace.input.own() {
+        return;
+    }
     match traces.iter_mut().find(|kept| kept.id == trace.id) {
         Some(kept) => *kept = trace,
         None => traces.push(trace),
@@ -322,6 +472,14 @@ fn output_detail(row: &Value) -> String {
     }
 }
 
+/// The start of a text, which the panel shows to tell which message its times are of.
+fn shortened(text: &str) -> String {
+    match text.char_indices().nth(LATEST_CHARS) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
 fn lane_view(input: Input, lane: &Value, traces: &[Trace]) -> LaneView {
     let outputs = lane.get("outputs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let is_on = |row: &&Value| row.get("on").and_then(Value::as_bool) == Some(true);
@@ -346,12 +504,12 @@ fn lane_view(input: Input, lane: &Value, traces: &[Trace]) -> LaneView {
     let totals: Vec<u64> = own.iter().filter_map(|trace| trace.total()).collect();
     let lane_on = lane.get("on").and_then(Value::as_bool) != Some(false);
     LaneView {
-        name: input.name(),
+        name: if input == Input::Chat { text::CHAT } else { text::VOICE }.to_string(),
         note: (input == Input::Voice && !lane_on).then(|| text::MIC_OFF_LANE.to_string()),
         used,
         unused,
-        latest: latest.filter(|trace| !trace.text.is_empty()).map(|trace| tr!(text::LATEST_TEXT, text = &trace.text).to_string()),
-        origin: latest.and_then(|trace| trace.origin.as_deref()).and_then(|origin| errors::key_in("io_flow.origin", origin)).map(|key| key.to_string()),
+        latest: latest.filter(|trace| !trace.text.is_empty()).map(|trace| tr!(text::LATEST_TEXT, text = shortened(&trace.text)).to_string()),
+        origin: latest.and_then(Trace::origin_words),
         rows: latest.map(Trace::rows).unwrap_or_default(),
         total: latest.and_then(Trace::total).map(|total| format_ms(Some(total))),
         median: (totals.len() > 1).then(|| tr!(text::MEDIAN, count = totals.len(), value = format_ms(median(&totals))).to_string()),
@@ -454,7 +612,6 @@ pub enum FileAction {
     Export(String),
     Import(String),
     Start(Box<Project>, String, u64),
-    Stop(u64),
     Recover(String),
 }
 
@@ -539,7 +696,6 @@ pub struct IoFlow {
     stop_seq: u64,
     last_stop: Option<(u64, bool)>,
     estimates: Vec<String>,
-    pub(crate) graph_memory: Option<(u64, Option<u64>)>,
     switching: Option<Switching>,
     prompt: Option<Box<StartPrompt>>,
     pub stop_report: Option<StopReport>,
@@ -635,7 +791,7 @@ impl IoFlow {
         if let FileAction::Acknowledge(ids) = &action {
             return core.acknowledge_file_warnings(ids);
         }
-        if self.files_pending() && !matches!(action, FileAction::Stop(_)) {
+        if self.files_pending() {
             return;
         }
         self.file_notice = None;
@@ -674,7 +830,6 @@ impl IoFlow {
                 }
                 _ => self.file_notice = Some(text::FILE_ERROR),
             },
-            FileAction::Stop(id) => core.stop_file_run(id),
             FileAction::Recover(path) => {
                 self.recovery.clear();
                 self.background(move || {
@@ -704,6 +859,10 @@ impl IoFlow {
         Ok(result)
     }
 
+    pub(crate) fn stopping_all(&self) -> bool {
+        self.switching.as_ref().is_some_and(|s| matches!(s.action, ProjectAction::StopAll))
+    }
+
     pub fn switch(&mut self, controller: &RealtimeController, action: ProjectAction) {
         if let ProjectAction::Apply(project) = action {
             match self.start_workflow(controller, *project, None) {
@@ -716,7 +875,7 @@ impl IoFlow {
             }
         } else {
             self.prompt = None;
-            if !self.switching.as_ref().is_some_and(|s| matches!(s.action, ProjectAction::StopAll)) {
+            if !self.stopping_all() {
                 self.begin_switch(controller, action);
             }
         }
@@ -813,7 +972,11 @@ impl IoFlow {
                 self.last_stop = Some((self.stop_seq, false));
                 text::STOP_FAILED
             }
-            StopProgress::Confirmed(_) if !controller.mic_stopped() => {
+            // Stop all also ends file saving, and the core confirms it only once the files are closed.
+            // Past the deadline `poll` reports the failure.
+            StopProgress::Confirmed(_) if !controller.mic_stopped()
+                || matches!(change.action, ProjectAction::StopAll) && !core.file_status().finalizing.is_empty() =>
+            {
                 self.switching = Some(change);
                 return true;
             }
@@ -871,8 +1034,6 @@ impl IoFlow {
             }
             let outlook = core.resource_outlook();
             let usage = core.resource_usage();
-            self.graph_memory = measured_total(&usage, &usage["vram"]["memory"]["app"])
-                .map(|used| (used, outlook.as_ref().and_then(|o| o.vram_limit)));
             self.estimates = forecast(outlook);
             self.estimates.insert(0, measured(&usage));
         }
@@ -986,7 +1147,6 @@ impl IoFlow {
     /// when the section closes: nothing read before is shown as new later. The times of the
     /// messages are kept. Called also when the whole panel closes.
     pub fn forget(&mut self) {
-        self.graph_memory = None;
         self.library = None;
         self.flow_read.cancel();
         self.gpu_read.cancel();
@@ -1000,7 +1160,7 @@ impl IoFlow {
     /// What the section shows now.
     pub fn view(&self) -> FlowView {
         let lanes = self.flow.as_ref().map_or_else(Vec::new, |flow| {
-            Input::ALL.into_iter().filter_map(|input| Some(lane_view(input, flow.get(input.id()).filter(|lane| lane.is_object())?, &self.traces))).collect()
+            Input::OWN.into_iter().filter_map(|input| Some(lane_view(input, flow.get(input.id()).filter(|lane| lane.is_object())?, &self.traces))).collect()
         });
         let round_trip = self.flow.as_ref().and_then(|flow| flow.get("conversion_round_trip_ms")).and_then(Value::as_u64);
         FlowView { projects: None, lanes, round_trip: round_trip.map(|ms| tr!(text::CONVERSION_LIVE, ms = ms).to_string()), gpu: gpu_view_after(self.gpu.as_ref(), self.gpu_taken.map_or(Duration::ZERO, |taken| taken.elapsed())) }
@@ -1129,7 +1289,6 @@ mod tests {
             websocket_token: None,
         });
         options.logs = false;
-        options.watchdog = None;
         options.services.secret_store = std::sync::Arc::new(|_| MemoryStore::new());
         options.services.ops.telemetry_forced_off = std::sync::Arc::new(|| true);
         options.services.vr.runtime = std::sync::Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
@@ -1198,9 +1357,9 @@ mod tests {
         let mut sample = json!({"state":"ready","age_ms":0,
             "ram":{"app":{"speech":1048576,"conversion":1048576,"other":0}}});
         let fresh = measured(&sample);
-        assert!(fresh.contains("RAM 2 MB") && fresh.contains("VRAM —"), "{fresh}");
+        assert!(fresh.contains("RAM 2 MiB") && fresh.contains("VRAM —"), "{fresh}");
         sample["age_ms"] = json!(STALE_MS + 1);
-        assert!(!measured(&sample).contains("2 MB"));
+        assert!(!measured(&sample).contains("2 MiB"));
     }
 
     fn trace(id: &str, input: &str, stages: Value, outputs: Value) -> Trace {
@@ -1209,8 +1368,12 @@ mod tests {
 
     #[test]
     fn only_a_trace_of_the_users_voice_or_chat_is_kept() {
-        assert!(Trace::parse(&json!({ "id": "1", "input": "voice", "stages": {}, "outputs": {} })).is_some());
-        assert!(Trace::parse(&json!({ "id": "1", "input": "speaker", "stages": {}, "outputs": {} })).is_none());
+        let mut traces = Vec::new();
+        for input in ["voice", "speaker", "chat", "ocr"] {
+            merge_trace(&mut traces, trace(input, input, json!({}), json!({})));
+        }
+        assert_eq!(traces.iter().map(Trace::id).collect::<Vec<_>>(), ["voice", "chat"], "the panel does not follow what others said");
+        assert!(Trace::parse(&json!({ "id": "1", "input": "elsewhere", "stages": {}, "outputs": {} })).is_none());
         assert!(Trace::parse(&json!({ "id": 1, "input": "voice", "stages": {}, "outputs": {} })).is_none());
         assert!(Trace::parse(&json!({ "id": "1", "input": "chat", "outputs": {} })).is_none());
         assert!(Trace::parse(&json!(null)).is_none());
@@ -1252,7 +1415,7 @@ mod tests {
         let stages = json!({ "recognition": 300, "wait": 5, "translate": 200 });
         let outputs = json!({
             "chatbox": { "state": "sent", "at_ms": 520 },
-            "speech": { "state": "playing", "at_ms": 900, "synthesis_ms": 250, "converted": true, "conversion_ms": 150 },
+            "speech": { "state": "playing", "at_ms": 900, "asked_ms": 610, "synthesis_ms": 250, "converted": true, "conversion_ms": 150 },
         });
         let said: Vec<(String, String)> = trace("a", "voice", stages, outputs).rows().into_iter().map(|row| (row.label, row.value)).collect();
         let expect = [
@@ -1260,6 +1423,7 @@ mod tests {
             ("Waiting", "5 ms"),
             ("Translation", "200 ms"),
             ("Chatbox", "520 ms"),
+            ("Waiting to speak", "40 ms"),
             ("Speech synthesis", "250 ms"),
             ("Speech", "900 ms"),
             ("Voice changer (guide)", "150 ms"),
@@ -1272,11 +1436,45 @@ mod tests {
     }
 
     #[test]
-    fn durations_and_sizes_are_written_as_the_shipping_app_writes_them() {
+    fn each_step_says_when_it_began_so_that_steps_side_by_side_can_be_drawn() {
+        let stages = json!({ "wait": 5, "translate": 400, "deliver": 10 });
+        // The original is read aloud while it is still being translated.
+        let outputs = json!({
+            "chatbox": { "state": "sent", "at_ms": 412 },
+            "speech": { "state": "playing", "at_ms": 260, "asked_ms": 6, "synthesis_ms": 240, "converted": true, "conversion_ms": 150 },
+        });
+        let steps: Vec<(Part, Timing)> = trace("a", "voice", stages, outputs).steps().into_iter().map(|step| (step.part, step.timing)).collect();
+        assert_eq!(steps, [
+            (Part::Wait, Timing::Took(0, 5)),
+            (Part::Translate, Timing::Took(5, 400)),
+            (Part::Deliver, Timing::Took(405, 10)),
+            (Part::Chatbox, Timing::Reached(412)),
+            (Part::Queue, Timing::Took(6, 14)),
+            (Part::Synthesis, Timing::Took(20, 240)),
+            (Part::Speech, Timing::Reached(260)),
+            (Part::Conversion, Timing::Guide(260, 150)),
+        ]);
+        // What did not wait does not say so.
+        assert_eq!(trace("a", "voice", json!({ "wait": 0, "translate": 5 }), json!({})).steps(), [Step { part: Part::Translate, timing: Timing::Took(0, 5) }]);
+        let late = json!({ "speech": { "state": "playing", "at_ms": 900, "asked_ms": 600, "synthesis_ms": 300, "converted": true, "conversion_ms": 150 } });
+        let late = trace("a", "voice", json!({ "translate": 400, "deliver": 10 }), late);
+        assert_eq!(late.steps()[2], Step { part: Part::Synthesis, timing: Timing::Took(600, 300) });
+        assert_eq!((late.measured(), late.total()), (Some(900), Some(1050)), "the guide is no measurement");
+        let sent = trace("a", "chat", json!({ "translate": 400, "deliver": 10 }), json!({ "chatbox": { "state": "sent", "at_ms": 405 } }));
+        assert_eq!((sent.measured(), sent.total()), (Some(405), Some(410)), "the stages end a little after the message was sent");
+        // Times past any clock are drawn at its end, not wrapped.
+        assert_eq!(trace("a", "voice", json!({ "wait": u64::MAX, "translate": 5 }), json!({})).total(), Some(u64::MAX));
+        // A synthesis longer than the way to the first sound began with the message.
+        let early = json!({ "speech": { "state": "playing", "at_ms": 100, "synthesis_ms": 130 } });
+        assert_eq!(trace("a", "voice", json!({}), early).steps()[0].timing, Timing::Took(0, 100));
+    }
+
+    #[test]
+    fn durations_and_sizes_are_written_with_their_units() {
         assert_eq!(format_ms(Some(0)), "0 ms");
         assert_eq!(format_ms(None), "—");
-        assert_eq!(format_bytes(Some(512 * 1024 * 1024)), "512 MB");
-        assert_eq!(format_bytes(Some(3 * 1024 * 1024 * 1024 / 2)), "1.5 GB");
+        assert_eq!(format_bytes(Some(512 * 1024 * 1024)), "512 MiB");
+        assert_eq!(format_bytes(Some(3 * 1024 * 1024 * 1024 / 2)), "1.5 GiB");
         assert_eq!(format_bytes(None), "—");
         assert_eq!(median(&[900, 100, 500]), Some(500));
         assert_eq!(median(&[100, 900]), Some(900), "the upper one of two, as the shipping app takes it");
@@ -1330,9 +1528,13 @@ mod tests {
             ["Not used: Text to speech (Text to speech (TTS) is off)", "Not used: Large VR log, Clipboard (Off in the settings)"]
         );
         assert_eq!(voice.latest.as_deref(), Some("Latest: “there”"));
-        assert_eq!(voice.origin.as_deref(), Some("Counted from the final recognition result. The app does not know when you stopped speaking."));
+        assert_eq!(voice.origin.as_deref(), Some("Counted from the final recognition result. The app does not know when the speech ended."));
         assert_eq!(voice.total.as_deref(), Some("500 ms"));
         assert_eq!(voice.median.as_deref(), Some("Median of the last 2: 500 ms"));
+        // The core sends all of a text, and the panel shows the start of a long one.
+        let long = json!({ "id": "c", "input": "voice", "text": "あ".repeat(LATEST_CHARS + 1), "origin": "final", "stages": { "recognition": 500 }, "outputs": {} });
+        io.set_for_test(Some(flow()), None, &[long]);
+        assert_eq!(io.view().lanes[0].latest, Some(format!("Latest: “{}…”", "あ".repeat(LATEST_CHARS))));
 
         let chat = &view.lanes[1];
         assert_eq!(chat.note, None);
@@ -1367,15 +1569,15 @@ mod tests {
         let GpuView::Rows(rows) = gpu_view(Some(&json!({ "state": "ready", "gpus": [discrete, integrated], "age_ms": 100 }))) else { panic!("rows") };
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "GPU A");
-        assert_eq!(rows[0].app, "ASTAROT uses 2.5 GB");
-        assert_eq!(rows[0].parts, ["Recognition and speech 2.0 GB", "Other 512 MB"]);
-        assert_eq!(rows[0].whole.as_deref(), Some("Whole GPU 3.0 GB / 8.0 GB"));
+        assert_eq!(rows[0].app, "ASTAROT uses 2.5 GiB");
+        assert_eq!(rows[0].parts, ["Recognition and speech 2.0 GiB", "Other 512 MiB"]);
+        assert_eq!(rows[0].whole.as_deref(), Some("Whole GPU 3.0 GiB / 8.0 GiB"));
         assert_eq!(rows[0].share, Some(0.3125));
 
         // An integrated GPU the app works on says what it holds in shared memory, with no whole.
         let working = json!({ "name": "GPU B", "total": 0, "used": 0, "app": { "speech": 0, "conversion": 0, "other": 0 }, "app_shared": 300 * 1024 * 1024 });
         let GpuView::Rows(rows) = gpu_view(Some(&json!({ "state": "ready", "gpus": [working], "age_ms": 100 }))) else { panic!("rows") };
-        assert_eq!(rows[0].app, "ASTAROT uses 300 MB of shared memory");
+        assert_eq!(rows[0].app, "ASTAROT uses 300 MiB of shared memory");
         assert_eq!((rows[0].whole.as_deref(), rows[0].share), (None, None));
 
         // The core says which GPU is integrated, whatever its size: an APU given 2 GB of the main
@@ -1383,9 +1585,9 @@ mod tests {
         let apu = json!({ "name": "Radeon 610M", "total": 2 * GB, "used": GB / 4, "app": { "speech": 0, "conversion": 0, "other": 163 * 1024 * 1024 }, "app_shared": null, "integrated": true });
         let small = json!({ "name": "GPU C", "total": GB / 2, "used": GB / 4, "app": { "speech": 0, "conversion": 0, "other": GB / 8 }, "app_shared": 0, "integrated": false });
         let GpuView::Rows(rows) = gpu_view(Some(&json!({ "state": "ready", "gpus": [apu, small], "age_ms": 100 }))) else { panic!("rows") };
-        assert_eq!(rows[0].app, "ASTAROT uses 163 MB of shared memory");
+        assert_eq!(rows[0].app, "ASTAROT uses 163 MiB of shared memory");
         assert_eq!((rows[0].whole.as_deref(), rows[0].share), (None, None));
-        assert_eq!(rows[1].whole.as_deref(), Some("Whole GPU 256 MB / 512 MB"));
+        assert_eq!(rows[1].whole.as_deref(), Some("Whole GPU 256 MiB / 512 MiB"));
         assert_eq!(rows[1].share, Some(0.25));
     }
 }

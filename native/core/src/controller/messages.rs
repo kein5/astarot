@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
+use astarot_ocr_runtime::pipeline::Reading;
 use astarot_transcription::diagnostics::{Event as Diagnosed, Stage};
 use astarot_translation::transliteration::Tokenizer;
 use crate::config::{MessageFormat, Setting, TabSlots, keys};
@@ -42,7 +43,7 @@ use crate::config::{MessageFormat, Setting, TabSlots, keys};
 pub type ReadingsSource = Arc<dyn Fn(&crate::config::Environment) -> Arc<dyn Tokenizer> + Send + Sync>;
 
 /// The SudachiDict system dictionary inside the shipped files (decision 3 in
-/// `docs/internals/core-integration.md`).
+/// `docs/records/core-integration.md`).
 pub const READINGS_DICTIONARY: &str = "build/sudachi/system.dic";
 
 /// Sudachi with the dictionary shipped beside the app, opened on the first message that asks
@@ -200,6 +201,17 @@ impl Spec {
         }
     }
 
+    /// Where the direction's text comes from, for the settings a workflow gives each source.
+    pub(crate) fn source(&self) -> plan::node_values::TextSource {
+        use plan::node_values::TextSource;
+        match self.kind {
+            "mic" => TextSource::Mic,
+            "speaker" => TextSource::Speaker,
+            "ocr" => TextSource::Ocr,
+            _ => TextSource::Chat,
+        }
+    }
+
     /// The route switch (#1077) of the other party's subtitles on the VR logs: their voice and their
     /// chatbox. The user's own lines on the large log have none.
     pub(crate) fn caption_route(&self) -> Option<&'static str> {
@@ -227,8 +239,28 @@ pub struct Recognized {
     pub language: Option<String>,
     /// An id to carry to the UI (OCR: `transcription-ocr-<segment>`).
     pub id: Option<String>,
-    /// How long the recognition took, for the latency line.
+    /// How long the recognition took, for the latency line and the message's times.
     pub asr_ms: Option<u64>,
+    /// How long chat reading took to read it, for the message's times.
+    pub reading: Option<Reading>,
+}
+
+/// What is known of a message's way to the pipeline: its times are counted from the start of it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Upstream {
+    Unknown,
+    /// A realtime final, with when it arrived on speech's clock.
+    Final { received_ns: i64 },
+    /// A recorder's line, with how long its recognition took.
+    Recognized { ms: u64 },
+    /// A line read in the chat.
+    Read(Reading),
+}
+
+impl Upstream {
+    fn asr_ms(self) -> Option<u64> {
+        if let Self::Recognized { ms } = self { Some(ms) } else { None }
+    }
 }
 
 /// Whether a message may still be published (a stop or a mute after it was admitted).
@@ -534,7 +566,7 @@ impl Snapshot {
         let _guard = core.language_lock.lock().unwrap();
         let config = core.config();
         let generation = config.history_generation();
-        let plan::DeliveryInputs { epoch: delivery_epoch, routes, tab, your, target, engine, available } = core.delivery_inputs();
+        let plan::DeliveryInputs { epoch: delivery_epoch, routes, tab, your, target, engine, available } = core.delivery_inputs(spec.source());
         let source = if spec.multi_target { &your } else { &target };
         let pushed_recognition = matches!(spec.kind, "mic" | "speaker") && spec.push.is_some();
         let source_language = if pushed_recognition {
@@ -590,7 +622,7 @@ impl Snapshot {
 /// What a message is admitted with: its settings and its place in the chatbox order
 /// (`MessageSnapshot.capture` and `chatbox_order.admit()`). A realtime final takes it when it
 /// arrives, before it waits for translation (decision 80 in
-/// `docs/internals/core-integration.md`); other messages when the pipeline takes them.
+/// `docs/records/core-integration.md`); other messages when the pipeline takes them.
 #[derive(Clone, Debug)]
 pub(crate) struct Admitted {
     pub interval: Option<(Instant, Instant)>,
@@ -738,14 +770,18 @@ impl Core {
         let language = recognized.language.as_deref().filter(|l| !l.is_empty());
         // Speech gets the term dictionary's written forms (#446); OCR reads what others typed.
         let text = if source == Source::Ocr { recognized.text.clone() } else { self.corrected_recognition(&recognized.text) };
+        let upstream = match (recognized.reading, recognized.asr_ms) {
+            (Some(reading), _) => Upstream::Read(reading),
+            (None, Some(ms)) => Upstream::Recognized { ms },
+            (None, None) => Upstream::Unknown,
+        };
         self.process_message_stamped(
             &spec,
             &text,
             language,
             recognized.id.clone(),
-            recognized.asr_ms,
+            upstream,
             guard.clone(),
-            None,
             None,
             None,
             None,
@@ -780,11 +816,15 @@ impl Core {
         word_filtered(&self.config().read_json(keys::MIC_WORD_FILTER), text)
     }
 
-    /// The word filter took a recognized line: the log says so (`/run/word_filter`).
-    pub(crate) fn word_filter_took(&self, message: &str) {
+    /// The word filter took a recognized line of `source` ("mic", "speaker" or "ocr"): the log says
+    /// so (`/run/word_filter`). `id` is the one a realtime final's trace would have.
+    pub(crate) fn word_filter_took(&self, source: &str, id: Option<&str>, message: &str) {
         #[cfg(test)]
         self.received_by("filtered");
-        self.notify("word_filter", json!({ "message": format!("Detected by word filter: {message}") }));
+        self.notify(
+            "word_filter",
+            json!({ "message": format!("Detected by word filter: {message}"), "source": source, "id": id, "text": message }),
+        );
     }
 
     /// The pipeline for any [`Spec`] (`_processMessage`). Returns the result of a returning
@@ -798,7 +838,8 @@ impl Core {
         asr_ms: Option<u64>,
         guard: Option<Guard>,
     ) -> Option<Value> {
-        self.process_message_stamped(spec, message, language, id, asr_ms, guard, None, None, None, None, None, None, None)
+        let upstream = asr_ms.map_or(Upstream::Unknown, |ms| Upstream::Recognized { ms });
+        self.process_message_stamped(spec, message, language, id, upstream, guard, None, None, None, None, None, None)
     }
 
     /// In-flight work only. An enabled route on its own never indicates activity.
@@ -877,12 +918,11 @@ impl Core {
             transcript.text(),
             None,
             Some(id),
-            None,
+            Upstream::Final { received_ns },
             Some(guard),
             None,
             Some(admitted),
             mic_voice.as_ref(),
-            Some(received_ns),
             Some(&voices),
             Some(output),
             None,
@@ -898,12 +938,11 @@ impl Core {
         message: &str,
         language: Option<&str>,
         id: Option<String>,
-        asr_ms: Option<u64>,
+        upstream: Upstream,
         guard: Option<Guard>,
         voice_generation: Option<u64>,
         admitted: Option<Admitted>,
         mic_voice: Option<&MicVoice>,
-        received_ns: Option<i64>,
         voices: Option<&Voices>,
         output: Option<RealtimeOutput<'_>>,
         recorded: Option<(Instant, Instant)>,
@@ -954,7 +993,7 @@ impl Core {
 
         if spec.word_filter && self.matches_word_filter(message) {
             if current() {
-                self.word_filter_took(message);
+                self.word_filter_took(spec.kind, id.as_deref(), message);
             }
             return None;
         }
@@ -989,7 +1028,7 @@ impl Core {
         };
         let started = Instant::now();
         let started_ns = astarot_tts::clock::monotonic_ns();
-        let trace = self.io_trace_begin(spec.kind, message, id.as_deref(), started_ns, asr_ms, received_ns);
+        let trace = self.io_trace_begin(spec.kind, message, id.as_deref(), started_ns, upstream);
         let voice = (voice_generation, started_ns, file_run);
         let slots = snapshot.target_slots();
         let speaks = plan.map_or_else(|| matches!(spec.kind, "chat" | "mic"), |p| p.speech);
@@ -1027,7 +1066,7 @@ impl Core {
             translate_ms = translate_started.elapsed().as_millis();
             if !current() || result.is_err() {
                 // Slow translation is kept even when the message goes no further.
-                self.record_latency(spec, asr_ms, translate_ms, started.elapsed().as_millis(), true);
+                self.record_latency(spec, upstream.asr_ms(), translate_ms, started.elapsed().as_millis(), true);
             }
             if !current() {
                 return None;
@@ -1207,7 +1246,9 @@ impl Core {
                         None => send(),
                     };
                     if let Ok(sent) = &sent {
-                        Self::io_trace_chatbox(trace.as_ref(), Some(*sent == Chatbox::Sent));
+                        // Switched off while it waited is off, as before the first check.
+                        let off = *sent == Chatbox::Withheld && switched_off.get();
+                        Self::io_trace_chatbox(trace.as_ref(), (!off).then_some(*sent == Chatbox::Sent));
                     }
                     match sent {
                         Ok(Chatbox::Sent) => {}
@@ -1391,7 +1432,7 @@ impl Core {
         let translated = snapshot.translation_enabled.then_some(translations.as_slice());
         let failed: Vec<Value> = payload.get("output_failures").and_then(Value::as_array).cloned().unwrap_or_default();
         self.io_trace_publish(trace, translated, translate_ms, total.saturating_sub(translate_ms), &failed);
-        self.record_latency(spec, asr_ms, translate_ms, total, false);
+        self.record_latency(spec, upstream.asr_ms(), translate_ms, total, false);
         if spec.push.is_none() {
             return Some(Value::Object(payload));
         }
@@ -1615,10 +1656,9 @@ impl Core {
             text,
             None,
             Some(id_text.clone()),
-            None,
+            Upstream::Unknown,
             None,
             stamped,
-            None,
             None,
             None,
             None,
@@ -1886,15 +1926,29 @@ mod tests {
 
     #[test]
     fn turning_off_vrchat_after_admission_keeps_the_same_reason_as_turning_it_off_before() {
+        #[derive(Default)]
+        struct Traces(Mutex<Vec<Value>>);
+        impl crate::dispatch::Output for Traces {
+            fn answer(&self, _: u16, endpoint: Option<&str>, result: &Value) {
+                if endpoint == Some("/run/io_trace") {
+                    self.0.lock().unwrap().push(result.clone());
+                }
+            }
+            fn received(&self, _: &str, _: &Value) {}
+            fn note(&self, _: &str) {}
+        }
         let dir = tempfile::tempdir().unwrap();
-        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let traces = Arc::new(Traces::default());
+        let core = super::super::test_support::core_telling(
+            dir.path(), super::super::Services::default(), crate::config::secrets::MemoryStore::new(), traces.clone(),
+        );
         let _ = super::super::routes(&core);
         core.config().write(keys::SEND_MESSAGE_TO_VRC, true).unwrap();
         let admitted = core.admit_message(&REALTIME_MIC, None, true);
         let switched = std::cell::Cell::new(false);
         let result = core.process_message_stamped(
-            &REALTIME_MIC, "hello", None, Some("id".into()), None, Some(Arc::new(|| true)), None,
-            Some(admitted), None, Some(0),
+            &REALTIME_MIC, "hello", None, Some("id".into()), Upstream::Final { received_ns: 0 }, Some(Arc::new(|| true)), None,
+            Some(admitted), None,
             Some(&Voices { session: "session".into(), speakers: vec![], voiced_ms: None, hint: String::new() }),
             Some(RealtimeOutput {
                 valid: Arc::new(|| true),
@@ -1909,6 +1963,8 @@ mod tests {
         assert!(switched.get());
         assert_eq!(result["delivery_reason"], "vrchat_off");
         assert!(result["delivery_outcome"].is_null());
+        let traces = traces.0.lock().unwrap();
+        assert_eq!(traces.last().expect("its trace")["outputs"]["chatbox"]["state"], "off", "no newer message went out instead");
     }
 
     #[test]

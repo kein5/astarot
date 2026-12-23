@@ -1,6 +1,6 @@
-//! The speech worker's queueing, interruption and expiry
-//! (tests/voice/test_scheduler.py, test_spoken_scheduler.py, test_tts_toggle.py,
-//! test_tts_model_options.py and test_speech_through_conversion.py).
+//! The speech worker's queueing, interruption and expiry. Ported from the Python backend's
+//! tests/voice/test_scheduler.py, test_spoken_scheduler.py, test_tts_toggle.py,
+//! test_tts_model_options.py and test_speech_through_conversion.py (v0.5.2).
 
 mod common;
 
@@ -13,7 +13,7 @@ use common::*;
 use astarot_tts::clock::monotonic_ns;
 use astarot_tts::converted::ConvertedRouter;
 use astarot_tts::playback::{FirstAudio, Frames, Monitor, OutputSink, SpeechRouter};
-use astarot_tts::scheduler::{BusOptions, ProviderFactory, Synthesizer};
+use astarot_tts::scheduler::{BusOptions, ProviderFactory, SpeechStart, Synthesizer};
 use astarot_tts::settings::{EngineVoice, Platform, SpeechRequest, VoiceSettings, VoicevoxAsk};
 use astarot_tts::sync::Event;
 use astarot_tts::{AudioFrame, CancelToken, Source, SpeechError, SpeechMessageEvent, SynthesisOptions, TtsError, VoiceEventBus};
@@ -747,7 +747,7 @@ fn run_conversion(conversion: &str, available: bool) -> (usize, usize, Vec<bool>
     let mut options = BusOptions::new(device.clone());
     options.provider_factory = provider(|_, _, _| Ok(frames([1, 0].repeat(480))));
     options.converted_router = Some(converted.clone());
-    options.on_first_audio = Some(Arc::new(move |_event: &SpeechMessageEvent, _at: i64, through: bool, _asked: i64| record.lock().unwrap().push(through)));
+    options.on_first_audio = Some(Arc::new(move |_event: &SpeechMessageEvent, start: SpeechStart| record.lock().unwrap().push(start.converted)));
     let settings = VoiceSettings { japanese_server: "external".into(), conversion: conversion.into(), ..original() };
     let bus = VoiceEventBus::new(settings, options);
     assert!(bus.publish(chat("e1"), None, None));
@@ -848,7 +848,7 @@ fn a_panicking_first_audio_readout_never_stops_speech() {
     let sink = Sink::default();
     let bus = bus(original(), &sink, |o| {
         o.provider_factory = provider(|_, _, _| Ok(frames(vec![1, 0])));
-        o.on_first_audio = Some(Arc::new(|_: &SpeechMessageEvent, _: i64, _: bool, _: i64| panic!("readout failure")));
+        o.on_first_audio = Some(Arc::new(|_: &SpeechMessageEvent, _: SpeechStart| panic!("readout failure")));
     });
     assert!(bus.publish(chat("one"), None, None));
     until2(|| bus.status().completed == 1);
@@ -857,26 +857,31 @@ fn a_panicking_first_audio_readout_never_stops_speech() {
 }
 
 #[test]
-fn the_first_audio_readout_tells_when_synthesis_was_asked_for() {
+fn the_first_audio_readout_tells_the_wait_in_the_queue_apart_from_the_synthesis() {
     let sink = Sink::default();
-    let times: Arc<Mutex<Vec<(i64, i64, i64)>>> = Arc::default();
+    let times: Arc<Mutex<Vec<(i64, SpeechStart)>>> = Arc::default();
     let record = times.clone();
     let bus = bus(original(), &sink, |o| {
         o.provider_factory = provider(|_, _, _| {
             thread::sleep(Duration::from_millis(30));
             Ok(frames(vec![1, 0]))
         });
-        o.on_first_audio = Some(Arc::new(move |event: &SpeechMessageEvent, at: i64, _: bool, asked: i64| record.lock().unwrap().push((event.timestamp_ns, asked, at))));
+        o.on_first_audio = Some(Arc::new(move |event: &SpeechMessageEvent, start: SpeechStart| record.lock().unwrap().push((event.timestamp_ns, start))));
     });
+    // The second is queued before the first is read: the worker cannot have it done by then.
     assert!(bus.publish(chat("one"), None, None));
-    until2(|| bus.status().completed == 1);
+    assert!(bus.publish(chat("two"), None, None));
+    until2(|| bus.status().completed == 2);
     close(&bus);
     let times = times.lock().unwrap().clone();
-    assert_eq!(times.len(), 1);
-    let (published, asked, at) = times[0];
-    assert!(published <= asked && asked <= at, "{times:?}");
-    // The engine's 30 ms come after the request, so they count as synthesis.
-    assert!(at - asked >= 25_000_000, "{times:?}");
+    assert_eq!(times.len(), 2);
+    for (published, start) in &times {
+        assert!(*published <= start.queued_ns && start.queued_ns <= start.synthesis_ns && start.synthesis_ns <= start.written_ns, "{times:?}");
+        // The engine's 30 ms come after the request, so they count as synthesis.
+        assert!(start.written_ns - start.synthesis_ns >= 25_000_000, "{times:?}");
+    }
+    let (first, second) = (times[0].1, times[1].1);
+    assert!(second.synthesis_ns >= first.written_ns, "it waited for the message before it: {times:?}");
 }
 
 #[test]
@@ -1098,7 +1103,7 @@ fn a_saved_phrases_audio_plays_as_it_is_past_the_conversion_and_never_synthesize
     let mut options = BusOptions::new(device.clone());
     options.provider_factory = provider(|_, _, _| panic!("a clip is not synthesized"));
     options.converted_router = Some(converted.clone());
-    options.on_first_audio = Some(Arc::new(move |_: &SpeechMessageEvent, _: i64, via: bool, _: i64| record.lock().unwrap().push(via)));
+    options.on_first_audio = Some(Arc::new(move |_: &SpeechMessageEvent, start: SpeechStart| record.lock().unwrap().push(start.converted)));
     let settings = VoiceSettings { conversion: "on".into(), ..original() };
     let bus = VoiceEventBus::new(settings, options);
     // Its text may be empty: a phrase can be only its audio.
