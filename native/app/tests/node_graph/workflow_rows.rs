@@ -1,0 +1,254 @@
+//! The rows of the workflow list in the whole window: the mark before the name is all a row shows
+//! of its state, and the words stay in what a reader hears and in the tooltip.
+
+use super::*;
+use cpui::accesskit::Rect;
+use segal_cpui::ItemMark;
+
+const NAME: &str = "字幕だけ";
+const NODES: [&str; 4] = ["tpl.mic", "tpl.asr", "tpl.tx", "tpl.caption"];
+
+/// One row as it stands in the window.
+#[derive(Debug, Clone, PartialEq)]
+struct Row {
+    /// What a reader hears, and the words of the tooltip, which a reader has as the description.
+    said: String,
+    hint: String,
+    place: Rect,
+    mark: ItemMark,
+    /// The pixels of the mark, from the left edge of the row to the gap before the name.
+    ink: Vec<(u32, u32, u32)>,
+}
+
+/// The default workflow and one other, which is open and applied.
+struct Stage {
+    host: LargeGraphHost,
+    ctx: Context,
+    target: Offscreen,
+    now: Instant,
+    scale: f32,
+}
+
+impl Stage {
+    fn new(run: &TestRealtime, template: WorkflowTemplate, scale: i64, still: bool) -> Self {
+        let mut host = sidebar_host(run);
+        host.theme = SegalTheme::dark_studio().with_ui_scaling(scale).with_reduced_motion(still);
+        host.audience = LiveAudienceSummary::default();
+        host.projects.saved.truncate(1);
+        let project = &mut host.projects.saved[0];
+        project.name = NAME.into();
+        project.graph = template.build_graph("1");
+        host.projects.active = Some(project.clone());
+        host.view.restore_view_state(GraphViewState { last_plan_id: 1, ..Default::default() }, &host.projects);
+        let mut ctx = Context::new(host.theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let target = offscreen_with_jp_fonts(host.width, host.height, 1.);
+        Self { host, ctx, target, now: Instant::now(), scale: scale as f32 / 100. }
+    }
+
+    fn turn_on(&mut self, nodes: &[&str]) {
+        for project in [&mut self.host.projects.saved[0], self.host.projects.active.as_mut().unwrap()] {
+            for id in NODES {
+                if project.graph.nodes.iter().any(|node| node.id == id) {
+                    project.graph.set_node_enabled(id, nodes.contains(&id)).unwrap();
+                }
+            }
+        }
+    }
+
+    fn frames(&mut self, count: usize, step: u64) {
+        for _ in 0..count {
+            self.now += Duration::from_millis(step);
+            self.ctx.input.time = Some(self.now);
+            let _ = self.ctx.frame(&mut self.target, &mut self.host);
+        }
+    }
+
+    /// The row at `position` in the list.
+    fn row(&self, position: &str) -> Row {
+        let (said, hint, place) = self.ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+            let said = n.label().filter(|said| said.starts_with(position))?;
+            Some((said.to_owned(), n.description().unwrap_or_default().to_owned(), n.bounds().unwrap()))
+        }).expect("the workflow has a row");
+        let shot = self.target.snapshot();
+        let pixel = |x: u32, y: u32| shot.pixels[(y * shot.width + x) as usize] & 0x00ff_ffff;
+        let (left, middle) = (place.x0 as u32, ((place.y0 + place.y1) / 2.) as u32);
+        let ground = pixel(left + 6, middle);
+        let column = |x: u32| (middle - 16..middle + 16).filter_map(move |y| Some((x, y, pixel(x, y))).filter(|p| p.2 != ground)).collect::<Vec<_>>();
+        let from = (left + 7..left + 60).find(|&x| !column(x).is_empty()).expect("the row has a mark");
+        let ink: Vec<_> = (from..).map(column).take_while(|ink| !ink.is_empty()).flatten().collect();
+        let to = ink.last().unwrap().0;
+
+        // The row writes no second line: under the name there is only its ground.
+        let below = place.y1 as u32 - 8 - (8. * self.scale) as u32..place.y1 as u32 - 8;
+        assert!(below.clone().all(|y| (to + 1..to + 1 + (80. * self.scale) as u32).all(|x| pixel(x, y) == ground)), "{said}");
+
+        // A ring in one of the colors, and whether something stands inside it.
+        let near = |a: u32, b: cpui::Color| [(16, b.r), (8, b.g), (0, b.b)].iter()
+            .all(|(shift, v)| (((a >> shift) & 0xff) as f32 - v * 255.).abs() <= 2.);
+        let palette = self.host.theme.palette;
+        let has = |color| ink.iter().any(|p| near(p.2, color));
+        let radius = (to + 1 - from) as f32 / 2.;
+        let filled = ink.iter().any(|p| (p.0 as f32 + 0.5 - from as f32 - radius).hypot(p.1 as f32 + 0.5 - (place.y0 + place.y1) as f32 / 2.) < radius * 0.5);
+        let mark = match (has(palette.state_warning), has(segal_cpui::node_card::STATUS_ACTIVE_GREEN), has(palette.state_failed), filled) {
+            (false, false, false, false) => ItemMark::Off,
+            (true, false, false, false) => ItemMark::Stopped,
+            (false, true, false, true) => ItemMark::Running,
+            (true, false, false, true) => ItemMark::Attention,
+            (false, false, true, true) => ItemMark::Failed,
+            other => panic!("no mark of a state: {other:?}, {said}"),
+        };
+        Row { said, hint, place, mark, ink }
+    }
+
+    /// The row of the applied workflow.
+    fn applied(&self) -> Row {
+        self.row("2 / 2  ")
+    }
+
+    /// Whether its switch is disabled, and where it stands.
+    fn switch(&self) -> (bool, Rect) {
+        self.ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+            (n.role() == Role::Switch && n.label() == Some(NAME)).then(|| (n.is_disabled(), n.bounds().unwrap()))
+        }).expect("the workflow has a switch")
+    }
+
+    /// The words of the tooltip that is open.
+    fn tooltip(&self) -> String {
+        let nodes = self.ctx.accessibility().nodes;
+        let open: Vec<_> = nodes.iter().filter(|(_, n)| n.role() == Role::Tooltip).collect();
+        assert_eq!(open.len(), 1);
+        nodes.iter().find(|(id, _)| open[0].1.children().contains(id)).and_then(|(_, n)| n.value()).expect("its words").to_owned()
+    }
+
+    /// Rests the pointer on `row` and reads the tooltip.
+    fn pointed(&mut self, row: &Row) -> String {
+        self.ctx.input.pointer = Some((row.place.x0 as f32 + 15., row.place.y0 as f32 + 15.));
+        self.frames(12, 60);
+        let words = self.tooltip();
+        self.ctx.input.pointer = None;
+        self.frames(4, 60);
+        words
+    }
+}
+
+fn starts(row: &Row, detail: &str) {
+    assert!(row.said.starts_with(&format!("2 / 2  {NAME}  {detail}  ")), "{detail}: {}", row.said);
+    assert!(row.hint.starts_with(&format!("{NAME}\n{detail}\n")), "{detail}: {}", row.hint);
+}
+
+#[test]
+fn a_mark_alone_tells_the_state_and_the_words_stay_for_a_reader_and_the_tooltip() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let live = |count: usize| astarot_i18n::tr!(ng::sidebar::LIVE, live = count, count = 4).to_string();
+    let idle = LiveAudienceSummary { translation_live: true, ..Default::default() };
+    let capturing = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
+    let both = LiveAudienceSummary { translation_live: true, ..capturing.clone() };
+    // A capture has no mark: the three states with one show what the nodes do.
+    let states = [
+        ("off", LiveAudienceSummary::default(), &[][..], astarot_i18n::tr!(ng::sidebar::OFF, count = 4).to_string(), ItemMark::Off),
+        ("unknown", LiveAudienceSummary::default(), &[], ng::sidebar::UNKNOWN_SHORT.to_string(), ItemMark::Failed),
+        ("stopped", idle.clone(), &[], format!("{}  {}", ng::MIC_IDLE, live(0)), ItemMark::Stopped),
+        ("running", idle, &["tpl.tx"], format!("{}  {}", ng::MIC_IDLE, live(1)), ItemMark::Running),
+        ("outside-stopped", capturing.clone(), &[], ng::sidebar::OUTSIDE_CAPTURE.to_string(), ItemMark::Stopped),
+        ("outside", both, &["tpl.tx"], format!("{}  {}", ng::sidebar::OUTSIDE_CAPTURE, live(1)), ItemMark::Running),
+        ("capturing", capturing, &NODES, format!("{}  {}", ng::CAPTURING, live(3)), ItemMark::Running),
+    ];
+    for scale in [100, 200] {
+        let mut stage = Stage::new(&run, WorkflowTemplate::CaptionOnly, scale, true);
+        let mut place = None;
+        let mut marks = std::collections::BTreeMap::<String, _>::new();
+        for (state, audience, on, detail, mark) in &states {
+            stage.host.audience = audience.clone();
+            // A stop that could not be confirmed leaves the state unknown.
+            stage.host.projects.last_stop = (*state == "unknown").then_some((1, false));
+            stage.turn_on(on);
+            stage.frames(4, 60);
+            save_offscreen_png(&stage.target, &format!("row-mark-{state}-scale{scale}.png"));
+            let row = stage.applied();
+            starts(&row, detail);
+            assert_eq!(row.mark, *mark, "{state} at {scale}%");
+            // Neither the row, its switch nor its mark moves with the state.
+            let (disabled, switch) = stage.switch();
+            assert!(!disabled, "{state} at {scale}%");
+            assert_eq!(place.get_or_insert((row.place, switch)), &(row.place, switch), "{state} at {scale}%");
+            assert_eq!(marks.entry(format!("{mark:?}")).or_insert_with(|| row.ink.clone()), &row.ink, "{state} at {scale}%");
+            // The state of the applied workflow marks no other row.
+            assert_eq!(stage.row("1 / 2  ").mark, ItemMark::Off, "{state} at {scale}%");
+            assert_eq!(stage.pointed(&row), row.hint, "{state} at {scale}%");
+        }
+        let place = place.unwrap();
+
+        // A change on its way disables the switch, and only the words tell of it.
+        let ready = stage.applied();
+        stage.host.projects.busy = true;
+        stage.frames(4, 60);
+        let row = stage.applied();
+        let pending = ng::sidebar::PENDING.to_string();
+        assert!([&row.said, &row.hint].iter().all(|words| words.contains(&pending)), "{row:?}");
+        assert!([&ready.said, &ready.hint].iter().all(|words| !words.contains(&pending)), "{ready:?}");
+        assert_eq!((&row.ink, stage.switch()), (&ready.ink, (true, place.1)), "{scale}%");
+        assert_eq!(stage.pointed(&row), row.hint, "{scale}%");
+        stage.host.projects.busy = false;
+
+        // A workflow that cannot be switched has the mark of something to put right.
+        stage.host.audience = LiveAudienceSummary::default();
+        stage.host.projects.saved[0].unresolved.push("external".into());
+        stage.host.projects.active.as_mut().unwrap().unresolved.push("external".into());
+        stage.frames(4, 60);
+        let row = stage.applied();
+        starts(&row, &ng::STATE_READ_ONLY.to_string());
+        assert_eq!((row.mark, row.place, stage.switch()), (ItemMark::Attention, place.0, (true, place.1)), "{scale}%");
+        assert_eq!(stage.pointed(&row), row.hint, "{scale}%");
+
+        // The Tab key opens the tooltip as the pointer does.
+        for _ in 0..70 {
+            stage.ctx.input.push_key(Key::Tab);
+            stage.frames(4, 60);
+            if focused_label(&stage.ctx) == row.said { break; }
+        }
+        assert_eq!(focused_label(&stage.ctx), row.said, "{scale}%");
+        stage.frames(12, 60);
+        assert_eq!(stage.tooltip(), row.hint, "{scale}%");
+    }
+    run.shutdown();
+}
+
+#[test]
+fn a_capture_neither_moves_nor_changes_the_mark() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    // No path leads from a microphone to speech recognition here, so the row says nothing of a
+    // capture that the speech recognition page starts.
+    let mut stage = Stage::new(&run, WorkflowTemplate::Listening, 100, true);
+    stage.turn_on(&["tpl.tx"]);
+    stage.host.audience = LiveAudienceSummary { mic_live: true, translation_live: true, ..Default::default() };
+    stage.frames(4, 60);
+    let row = stage.applied();
+    let count = stage.host.projects.saved[0].graph.nodes.len();
+    starts(&row, &astarot_i18n::tr!(ng::sidebar::LIVE, live = 1, count = count).to_string());
+    assert_eq!(row.mark, ItemMark::Running);
+
+    // With motion on, the row stays as it is in every frame of a start and a stop.
+    let idle = LiveAudienceSummary { translation_live: true, ..Default::default() };
+    let mut stage = Stage::new(&run, WorkflowTemplate::CaptionOnly, 100, false);
+    stage.turn_on(&NODES);
+    stage.host.audience = idle.clone();
+    stage.frames(20, 60);
+    let before = stage.applied();
+    assert!(before.said.contains(&ng::MIC_IDLE.to_string()), "{}", before.said);
+    assert_eq!(before.mark, ItemMark::Running);
+    let switch = stage.switch();
+    stage.host.audience = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
+    for step in 0..12 {
+        stage.frames(1, 40);
+        let row = stage.applied();
+        assert!(row.said.contains(&ng::CAPTURING.to_string()), "{}", row.said);
+        assert_eq!((row.place, stage.switch(), row.ink), (before.place, switch, before.ink.clone()), "frame {step}");
+    }
+    stage.host.audience = idle;
+    stage.frames(1, 40);
+    assert_eq!(stage.applied(), before);
+    run.shutdown();
+}
