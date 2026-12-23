@@ -36,8 +36,10 @@ pub struct Focus {
     pub speech: bool,
     pub rvc: bool,
     pub ocr: bool,
-    pub mic: bool,
     pub virtual_mic: bool,
+    /// The checklist's VRChat and captions steps.
+    pub vrchat: bool,
+    pub captions: bool,
 }
 
 impl Focus {
@@ -55,8 +57,9 @@ impl Default for Focus {
             speech: true,
             rvc: true,
             ocr: true,
-            mic: true,
             virtual_mic: true,
+            vrchat: true,
+            captions: true,
         }
     }
 }
@@ -67,6 +70,8 @@ pub fn focus_of(picked: Option<&[Purpose]>) -> Focus {
         return Focus::default();
     };
     let has = |purpose: Purpose| picked.contains(&purpose);
+    // A step that only leads to its page is asked for where the settings menu has that page.
+    let has_page = |page: PageId| picked.iter().any(|purpose| purpose.pages().contains(&page));
     // The main switches of each use (`usagePresets.ts`): translation sends, hears and
     // translates; nonverbal speaks by text, hears and reads; the voice changer changes the
     // voice; accessibility hears and reads.
@@ -81,8 +86,9 @@ pub fn focus_of(picked: Option<&[Purpose]>) -> Focus {
         speech,
         rvc,
         ocr: has(Purpose::Nonverbal) || has(Purpose::Accessibility),
-        mic: send || rvc,
         virtual_mic: speech || rvc,
+        vrchat: has_page(PageId::Vrchat),
+        captions: has_page(PageId::Vr),
     }
 }
 
@@ -209,6 +215,9 @@ pub enum StepDetail {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupStep {
     pub id: SetupStepId,
+    /// Whether the chosen uses, or the applied workflow, ask for this step. One they do not ask
+    /// for is neither shown nor counted.
+    pub needed: bool,
     pub status: StepStatus,
     pub primary_action: SetupAction,
     pub secondary_action: Option<SetupAction>,
@@ -221,7 +230,10 @@ pub struct SetupInputs {
     pub readiness: ReadinessSource,
     pub focus: Focus,
     pub environment: Environment,
+    /// The Device page's microphone, or the one a node of the applied workflow holds.
     pub mic: Option<String>,
+    /// Speech recognition hears a microphone of its own in place of `mic`.
+    pub own_mic: bool,
     pub speaker: Speaker,
     pub virtual_mic: Option<bool>,
     pub vrchat: Presence,
@@ -237,6 +249,7 @@ impl Default for SetupInputs {
             focus: Focus::default(),
             environment: Environment::Both,
             mic: None,
+            own_mic: false,
             speaker: Speaker::Unknown,
             virtual_mic: None,
             vrchat: Presence::Checking,
@@ -264,9 +277,21 @@ impl SetupProgress {
         &self.steps[id as usize]
     }
 
+    /// The place of a needed step among those needed, from 1. A step that is not needed takes no
+    /// number from the ones after it.
+    pub fn number_of(&self, id: SetupStepId) -> usize {
+        self.steps.iter().filter(|step| step.needed && (step.id as usize) < id as usize).count() + 1
+    }
+
     /// Returns the first step that is not [`StepStatus::Ready`], in user task order.
     pub fn next_step(&self) -> Option<&SetupStep> {
-        self.steps.iter().find(|step| (!self.original_captions || step.id != SetupStepId::Vrchat) && step.status != StepStatus::Ready)
+        self.steps.iter().find(|step| step.needed && step.status != StepStatus::Ready)
+    }
+
+    /// Whether a step that is needed still waits for the user.
+    pub fn is_missing(&self, id: SetupStepId) -> bool {
+        let step = self.step(id);
+        step.needed && step.status == StepStatus::NeedsSetup
     }
 
     /// Returns `true` when all required checklist steps are [`StepStatus::Ready`].
@@ -334,13 +359,19 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
         .map_or(PageId::Transcription, |item| item.target);
     let models_step = SetupStep {
         id: SetupStepId::Models,
+        needed: true,
         status: models_status,
         primary_action: SetupAction::OpenPage(models_target),
         secondary_action: None,
         detail: StepDetail::Models { ready: ready_features, total: features.len() },
     };
 
-    let mic_missing = inputs.focus.mic && inputs.mic.is_none();
+    // Speech recognition's own microphone is not looked for here. The voice changer hears `mic`
+    // in any case.
+    let mic_is_heard = inputs.focus.rvc || !inputs.own_mic;
+    let mic_required = mic_is_heard && (inputs.focus.mic_input || inputs.focus.rvc);
+    let mic = inputs.mic.clone().filter(|_| mic_is_heard);
+    let mic_missing = mic_required && mic.is_none();
     let speaker = if inputs.focus.listening { inputs.speaker.clone() } else { Speaker::Unknown };
     let virtual_mic_missing = inputs.focus.virtual_mic && inputs.virtual_mic == Some(false);
     let device_status = if mic_missing || speaker == Speaker::Missing || virtual_mic_missing {
@@ -350,12 +381,13 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
     };
     let device_step = SetupStep {
         id: SetupStepId::Device,
+        needed: true,
         status: device_status,
         primary_action: SetupAction::OpenPage(PageId::Device),
         secondary_action: virtual_mic_missing.then_some(SetupAction::OpenVirtualMicGuide),
         detail: StepDetail::Device {
-            mic: inputs.mic.clone(),
-            mic_required: inputs.focus.mic,
+            mic,
+            mic_required,
             speaker,
             virtual_mic: inputs.virtual_mic,
             virtual_mic_required: inputs.focus.virtual_mic,
@@ -369,6 +401,7 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
     };
     let vrchat_step = SetupStep {
         id: SetupStepId::Vrchat,
+        needed: inputs.focus.vrchat,
         status: vrchat_status,
         primary_action: SetupAction::OpenPage(PageId::Vrchat),
         secondary_action: None,
@@ -385,6 +418,7 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
     let captions_status = if captions_on { StepStatus::Ready } else { StepStatus::NeedsSetup };
     let captions_step = SetupStep {
         id: SetupStepId::Captions,
+        needed: inputs.focus.captions,
         status: captions_status,
         primary_action: SetupAction::OpenPage(PageId::Vr),
         secondary_action: Some(SetupAction::OpenControlPanel),
@@ -397,8 +431,9 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
     };
 
     let steps = [models_step, device_step, vrchat_step, captions_step];
-    let total = steps.len();
-    let completed = steps.iter().filter(|step| step.status == StepStatus::Ready).count();
+    let needed = || steps.iter().filter(|step| step.needed);
+    let total = needed().count();
+    let completed = needed().filter(|step| step.status == StepStatus::Ready).count();
     let readiness_status = match inputs.readiness {
         ReadinessSource::Waiting => StepStatus::Waiting,
         ReadinessSource::Failed => StepStatus::Failed,
@@ -436,12 +471,8 @@ pub(crate) fn for_workflow(mut inputs: SetupInputs, active: Option<&astarot_core
     }) {
         return evaluate(&inputs);
     }
-    inputs.focus = Focus { mic_input: true, listening: false, mic: true, translation: false, speech: false, rvc: false, ocr: false, virtual_mic: false };
-    let mut progress = evaluate(&inputs);
-    progress.original_captions = true;
-    progress.total -= 1;
-    progress.completed -= usize::from(progress.step(SetupStepId::Vrchat).status == StepStatus::Ready);
-    progress
+    inputs.focus = Focus { mic_input: true, listening: false, translation: false, speech: false, rvc: false, ocr: false, virtual_mic: false, vrchat: false, captions: true };
+    SetupProgress { original_captions: true, ..evaluate(&inputs) }
 }
 
 fn needed_features(focus: Focus) -> Vec<Feature> {
@@ -601,6 +632,7 @@ impl SetupMonitor {
             focus: focus_of(picked.as_deref()),
             environment,
             mic: found.mic.clone(),
+            own_mic: found.own_mic,
             speaker: found.speaker.clone(),
             virtual_mic: found.virtual_mic,
             vrchat: self.vrchat_presence(config),
@@ -693,6 +725,7 @@ mod tests {
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: None,
+            own_mic: false,
             speaker: Speaker::Missing,
             virtual_mic: None,
             vrchat: Presence::NotFound,
@@ -716,6 +749,7 @@ mod tests {
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: Some("USB Mic".into()),
+            own_mic: false,
             speaker: Speaker::Named("Headset".into()),
             virtual_mic: None,
             vrchat: Presence::Found,
@@ -750,11 +784,11 @@ mod tests {
     #[test]
     fn focus_of_filters_features_to_selected_uses() {
         let everything = focus_of(None);
-        assert!(everything.mic_input && everything.listening && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.mic && everything.virtual_mic);
+        assert!(everything.mic_input && everything.listening && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.virtual_mic);
         assert_eq!(focus_of(Some(&[Purpose::All])), everything);
 
         let translation = focus_of(Some(&[Purpose::Translation]));
-        assert!(translation.mic_input && translation.listening && translation.translation && translation.mic);
+        assert!(translation.mic_input && translation.listening && translation.translation);
         assert!(!translation.speech && !translation.rvc && !translation.ocr && !translation.virtual_mic);
     }
 }

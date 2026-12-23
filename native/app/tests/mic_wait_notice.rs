@@ -1,6 +1,7 @@
-//! The notice that Mic input's microphone has not opened yet (#1300, #2607), on the main window
-//! over a running core. The microphone is a stand-in whose open is held, as Windows holds one until
-//! its permission question is answered.
+//! What the app says while an input's device is not open, over a running core: the notice that Mic
+//! input's microphone has not opened yet (#1300, #2607), and why Listening could not start. The
+//! devices are stand-ins. The microphone's open is held, as Windows holds one until its permission
+//! question is answered, and the speaker's is refused.
 
 mod support;
 
@@ -9,20 +10,30 @@ use std::time::{Duration, Instant};
 
 use astarot_app::start_realtime_controller;
 use astarot_core::config::{Environment, Platform as CorePlatform};
+use astarot_i18n::Key;
+use astarot_i18n::keys::cpui::realtime::MIC_OPEN_FAILED;
 use astarot_i18n::keys::node_graph::INSPECTOR_CLOSE;
 use astarot_i18n::keys::realtime::mic_wait;
+use astarot_i18n::keys::realtime_toggle::{self, listening};
 use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
 use astarot_test_fakes::asr::FakeAsr;
 use astarot_test_fakes::transcription_capture::FakeCapture;
 use astarot_transcription::capture::Source;
+use astarot_transcription::realtime::Code;
+use astarot_ui::core_link::Push;
+use astarot_ui::feature_switches::{Feature, SwitchRefusal};
+use astarot_ui::notices::notice_of;
+use astarot_ui::settings::control_panel_window;
 use astarot_ui::{RealtimeController, RealtimePhase, SettingsApp};
+use cpui::Window;
 use cpui::accesskit::Role;
 use segal_cpui::FontConfig;
 use serde_json::json;
 use support::{Stage, eventually};
 
 const MIC: &str = "alsa.mic";
+const SPEAKER: &str = "alsa.speaker";
 /// How long the core lets an open run before it reports a wait.
 const WAIT_BEFORE_NOTICE: Duration = Duration::from_secs(3);
 /// How often a screen reads the captions' state while Mic input is on.
@@ -42,6 +53,8 @@ impl Run {
         let capture = FakeCapture::new();
         capture.add_endpoint(Source::Mic, MIC, "USB Mic");
         capture.set_default(Source::Mic, Some(MIC));
+        capture.add_endpoint(Source::Speaker, SPEAKER, "Speakers");
+        capture.set_default(Source::Speaker, Some(SPEAKER));
         let dir = tempfile::tempdir().unwrap();
         let settings = json!({
             "OSC_QUERY": false,
@@ -51,7 +64,7 @@ impl Run {
             "REALTIME_ASR_SETTINGS": {
                 "version": 1, "server": "external", "base_url": asr.base(), "model": "haas-ja",
                 "mic": { "language": "ja", "endpoint": null, "follow_default": true, "follow_devices": false },
-                "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+                "speaker": { "language": "ja", "endpoint": null, "follow_default": true, "follow_devices": false },
             },
         });
         std::fs::write(dir.path().join("config.json"), settings.to_string()).unwrap();
@@ -160,4 +173,45 @@ fn each_wait_is_told_once() {
     let pressed = run.turn_on();
     run.draw_until_told();
     assert!(pressed.elapsed() >= WAIT_BEFORE_NOTICE, "the closed wait was told again: {:?}", pressed.elapsed());
+}
+
+#[test]
+fn a_speaker_that_does_not_open_is_not_called_a_microphone() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut run = Run::start(false);
+    run.capture.refuse(SPEAKER);
+    run.stage.ctx.set_windows(control_panel_window(), &[Window::MAIN, control_panel_window()]);
+    let switch = Feature::Listening.label().to_string();
+    run.stage.frames_until("the control panel", |stage| stage.find(Role::Switch, &switch).is_some());
+    run.stage.click(Role::Switch, &switch);
+    let words = listening::ASR_CAPTURE_STREAM_CREATE_FAILED.to_string();
+    let of_the_microphone = [MIC_OPEN_FAILED, realtime_toggle::ASR_CAPTURE_STREAM_CREATE_FAILED].map(|key| key.to_string());
+    run.stage.frames_until("why Listening is off", |stage| {
+        assert!(!of_the_microphone.iter().any(|words| stage.says(words)), "said as the microphone's failure");
+        stage.says(&words)
+    });
+}
+
+/// A failure reaches the screen as the answer to the press of the switch, or as a line of its own
+/// once the press was answered.
+#[test]
+fn no_failure_of_listening_names_the_microphone_alone() {
+    let named = Key::all().iter().filter_map(|key| key.name().strip_prefix("realtime_toggle.")).filter(|code| !code.contains('.'));
+    let codes: Vec<&str> = Code::ALL.iter().map(|code| code.as_str()).chain(named).collect();
+    let mut wrong = Vec::new();
+    for (language, microphone, own) in [("en", "microphone", ["speaker", "listening"]), ("ja", "マイク", ["スピーカー", "聞き取り"])] {
+        let _language = astarot_i18n::testing::use_language(language);
+        for &code in &codes {
+            let result = json!({ "error_code": "TRANSCRIPTION_RECEIVE_NOT_READY", "details": { "reason": code } });
+            let line = Push { seq: 1, endpoint: "/set/enable/transcription_receive".into(), status: 400, result };
+            let on_the_switch = SwitchRefusal { feature: Feature::Listening, code: code.into() }.words();
+            for words in notice_of(&line).map(|notice| notice.text).into_iter().chain([on_the_switch]) {
+                let said = words.to_lowercase();
+                if said.contains(microphone) && !own.iter().any(|name| said.contains(name)) {
+                    wrong.push(format!("{language} {code}: {words}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

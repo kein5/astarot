@@ -28,6 +28,7 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 | Place | What it does |
 |---|---|
 | Sidebar, list | Chooses, starts, finds and arranges workflows ([The list of workflows](#the-list-of-workflows)). The search is at the right end of the first row, and "+" and the button that folds the list are at the right end of the heading (decided on 2026-12-23) |
+| Sidebar, setup card | Shows how far the setup is, above the page buttons, until it is dismissed. It is folded when the app starts, and is then an icon in as many parts as there are steps, a bar, the count of the features that are ready, such as "0/4", and an arrow. The tooltip says that they are of the setup and gives the next step. A press on the row, or Enter or Space on the arrow, unfolds it: "Dismiss setup card" appears as an icon beside the arrow, and below the row stand the shortcut to the setting the next step waits for and "Review setup" (decided on 2026-12-23). In the collapsed sidebar the card is a disc that opens the setup status |
 | Sidebar, page buttons | Open the log (UC-27 in [Use cases](use-cases.md)), Resources and the settings. The open sidebar has their names beside the icons, the collapsed one the icons alone, in the same places (decided on 2026-12-23). In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page. The heading of the open list starts with the same icon and mark, as a picture that cannot be pressed (decided on 2026-12-23). The ground the icon has in the collapsed sidebar while the graph is shown is that of the whole heading there |
 | Commands above the canvas | At the upper left, the open workflow in one group (decided on 2026-12-23): its mark, its name with a dot while it has unsaved edits, "Save workflow" and "Apply this route" as icons, and a menu to rename or duplicate it or to discard its changes. The two icons keep their places: the step that comes next has the accent, and one with nothing to do now is faint and gives the reason in its tooltip. The tooltip of the name has the whole name and the state in words. The group is as wide for every workflow, so that what stands after it does not move. Then "Add node" as a button of its own, and undo, redo and search in one group (decided on 2026-12-23). In a narrow window the name is cut and "Add node" shows its icon alone, and then the commands go on a second line. A window too low for that keeps one line in view and scrolls to the rest. The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
 | Commands over the canvas, lower left (decided on 2026-12-23) | Zoom in and out with the percentage between them, which returns to 100%, fit all nodes, center the selected node, and a menu for the wheel's behavior and the flow animation |
@@ -66,7 +67,7 @@ Notices and warnings appear in the bottom bar, one at a time on one line (decide
 
 The default workflow is always first. The saved workflows follow in the order the user gave them. The open workflow comes last while it has no saved file.
 
-- **Row.** A row holds a mark, the name and the switch, and nothing else (decided on 2026-12-23). They stand on one ground, so that the row reads as one thing. A press in the gap between two rows still reaches a name. The switch is drawn smaller than those of the settings up to a UI size of 100%, and grows to their size at 125%. The area that takes a press is no smaller than theirs. The heading over the rows is as large as the names and differs from them by its weight. Its icon, its words and its buttons stand on one ground as wide as those of the rows, and its words start where the names do. Pressing the name opens the workflow. The switch starts or stops it. The [mark](#what-the-graph-shows-while-it-runs) shows the state. A dot follows the name while there are unsaved edits. The tooltip and screen readers give the state in words: the number of nodes, how many of them run, and the state of the microphone.
+- **Row.** A row holds a mark, the name and the switch, and nothing else (decided on 2026-12-23). Rows are plain. Only the row of the open workflow stands on the theme's color, from its mark to its switch (decided on 2026-12-23). A row under the pointer gets a quiet ground. When the keyboard moves to a row, a ring goes around it and its color stays. A press adds no ring. A press in the gap between two rows still reaches a name. The switch is drawn smaller than those of the settings up to a UI size of 100%, and grows to their size at 125%. The area that takes a press is no smaller than theirs. The heading over the rows is as large as the names and differs from them by its weight. Its icon, its words and its buttons stand on one ground as wide as the rows, and its words start where the names do. Pressing the name opens the workflow. The switch starts or stops it. The [mark](#what-the-graph-shows-while-it-runs) shows the state. A dot follows the name while there are unsaved edits. The tooltip and screen readers give the state in words: the number of nodes, how many of them run, and the state of the microphone.
 - **Commands of a row.** A right click or Shift+F10 opens Duplicate, Rename and Delete. The default workflow offers only Duplicate. A workflow that was never saved has no Delete. It goes away when the user leaves it without saving.
 - **Order.** The user drags a row, or chooses the move command and uses the arrow keys, Enter and Escape. Only saved workflows move.
 - **Search.** The magnifier opens to its left into a field and is the right end of it while it is open. The magnifier keeps its place, and nothing below it moves. The list then shows only the names that hold every word typed, whatever their case and width, and one line in words when there are none. Escape in the field, or the magnifier again, closes it and shows every row. A row moved while the list is narrowed goes beside the rows it was dropped between, past the ones that are left out.
@@ -160,7 +161,10 @@ Translation, chat reading, VOICEVOX and the voice changer have no list here. The
 
 "Workflow language preset", at the right end of the bar above the canvas, sets the preset of the whole workflow (`Project::tab`). It is the value for every translation node without a preset of its own, and for speech recognition whose text goes through no translation node.
 
-- Pressing it opens a menu with the three presets, their languages and their translators. The languages of a preset are those the workflow was made with.
+- Pressing it opens a menu with the three presets, their languages and their translators. A workflow takes the languages of the settings when it is made. Changing the settings later does not change them, and the menu says so for a saved or new workflow.
+- "Use current language settings", below the presets, gives the workflow the languages that the settings have now, in all three presets (decided on 2026-12-23). The chosen preset, the presets of the nodes and the translators stay. The default workflow follows the settings and does not have this command.
+- The command is off, and says why, when the workflow already has these languages. It is also off when a preset the workflow uses has another translator in the settings: such a workflow cannot be applied. That is so when its translator does not support the new languages, because the settings then change to local translation. ASTAROT never changes the translator of the workflow here.
+- While a saved workflow is applied, the language settings of the control panel say which languages it uses and name this command.
 - A choice is an edit of the workflow like any other: it can be undone, and it takes effect once the workflow is saved and applied. Choosing the preset in use changes nothing. On the default workflow, a choice makes a copy and changes the copy, and the menu says so.
 - Nodes with their own preset keep it. The menu says so when the workflow has one. "Use workflow's preset" in the details of such a node returns it to this value.
 - The field is off while the workflow cannot be edited.
@@ -214,6 +218,8 @@ The row's switch and "Apply this route" do the same (`Core::start_workflow`):
 **Applying starts no input.** Nothing beside "Apply this route" does either (decided on 2026-12-23). The microphone starts from "Start" on the speech recognition page of the settings or from its switch in the control panel, and each other feature from its own switch in the control panel. The workflow only limits where the results may go.
 
 Turning the row's switch off is [Stop all](#stop-all), with the same question.
+
+The default workflow follows the settings also after it was applied (`Core::delivery_inputs`). A message takes the language preset, the languages and the translator that the settings have when it is accepted. Only the routes stay as they were: turning a route off in the settings counts at once, and one that was off when the workflow was applied stays off until it is applied again. A saved workflow keeps its own languages. When the user gives one of its presets another translator in the settings, [the translations with that preset stop](cross-cutting.md#accepting-and-outputting-messages). When the core itself puts local translation in the place of a translator that it cannot use, the workflow goes on with local translation.
 
 The applied workflow is not remembered. After a launch, the default workflow is applied, and the window opens the workflow that was open last.
 
@@ -311,6 +317,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | 場所 | すること |
 |---|---|
 | サイドバーの一覧 | ワークフローを選ぶ、始める、探す、並べ替える（[ワークフローの一覧](#ワークフローの一覧)）。検索は最上段の右端に、「+」と一覧を折り畳むボタンは見出しの右端に置く（2026-12-23の決定） |
+| サイドバーの準備カード | 初回設定の進み具合を、ページのボタンの上に示す。閉じると出なくなる。アプリの起動時は畳んだ状態で、手順の数に分かれた丸いアイコン、進み具合の棒、使える機能の数（「0/4」など）、矢印だけを出す。何の進み具合かと次の手順は、ツールチップで示す。この行を押すか、矢印の上でEnterかスペースを押すと開く。開くと、矢印の隣に「初回設定を閉じる」のアイコンが、行の下に次の手順の設定への近道と「設定状況を見る」が出る（2026-12-23の決定）。畳んだサイドバーでは丸い印になり、押すと設定状況を開く |
 | サイドバーのページのボタン | 「ログ」（[ユースケース](use-cases.md)のUC-27）、「リソース」、「設定」を開く。サイドバーを広げているときはアイコンの横に名前を出し、畳んだときはアイコンだけにする。アイコンの位置は変わらない（2026-12-23の決定）。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く。広げたサイドバーでは、一覧の見出しの左端に同じアイコンと印を出す。こちらは絵だけで、押せない（2026-12-23の決定）。グラフを表示している間、畳んだときのアイコンに付く地は、広げると見出しの段全体の地になる |
 | キャンバスの上のコマンド | 左上に、開いているワークフローを1つの群にまとめる（2026-12-23の決定）。状態の印、名前（未保存の編集がある間は点が付く）、アイコンの「ワークフローを保存」と「この経路を適用」、名前の変更・複製・変更の破棄を選ぶメニューが並ぶ。2つのアイコンは位置を変えない。次にすることに強調色を付け、いまできることがないものは薄くして、理由をツールチップに出す。名前のツールチップには、名前の全体と状態の言葉を出す。群の幅はどのワークフローでも同じで、後ろに並ぶものは動かない。続いて、独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索が並ぶ（2026-12-23の決定）。狭いウィンドウでは名前を縮め、「ノードを追加」をアイコンだけにし、それでも足りなければ2行にする。2行にする高さもないウィンドウでは1行だけを見せ、残りはスクロールで出す。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
 | キャンバスの左下のコマンド（2026-12-23の決定） | 拡大と縮小、そのあいだの倍率（押すと100%に戻る）、すべてのノードを表示、選んだノードを中央に表示、ホイールの働きと流れの表示を選ぶメニュー |
@@ -349,7 +356,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 先頭は必ず既定のワークフローである。その下に、保存したワークフローを利用者が決めた順で並べる。開いているワークフローに保存先のファイルがない間は、それを最後に出す。
 
-- **行。** 状態の印、名前、スイッチだけを置く（2026-12-23の決定）。3つは1枚の地に載せ、行を1つのまとまりに見せる。行と行の隙間を押しても、名前を押したことになる。スイッチは、表示100%までは設定のスイッチより小さく描き、125%で同じ大きさになる。押せる範囲は設定のスイッチより狭くしない。一覧の見出しの文字は名前と同じ大きさで、太さで見分ける。見出しのアイコン、文字、ボタンは、行の地と同じ幅の1枚の地に載せ、文字の始まりを名前とそろえる。名前を押すと開く。スイッチは開始と停止である。[印](#動作中の表示)が状態を示す。未保存の変更がある間は、名前の後ろに点を付ける。ツールチップと読み上げでは、ノードの数、動作中の数、マイクの状態を言葉で伝える。
+- **行。** 状態の印、名前、スイッチだけを置く（2026-12-23の決定）。行に地の色は付けない。開いているワークフローの行だけは、印からスイッチまでをテーマの色の地に載せる（2026-12-23の決定）。ポインターの下の行には、控えめな地が付く。キーボードで行へ移ると行のまわりに枠が付き、地の色は変わらない。押しただけでは枠は付かない。行と行の隙間を押しても、名前を押したことになる。スイッチは、表示100%までは設定のスイッチより小さく描き、125%で同じ大きさになる。押せる範囲は設定のスイッチより狭くしない。一覧の見出しの文字は名前と同じ大きさで、太さで見分ける。見出しのアイコン、文字、ボタンは、行と同じ幅の1枚の地に載せ、文字の始まりを名前とそろえる。名前を押すと開く。スイッチは開始と停止である。[印](#動作中の表示)が状態を示す。未保存の変更がある間は、名前の後ろに点を付ける。ツールチップと読み上げでは、ノードの数、動作中の数、マイクの状態を言葉で伝える。
 - **行の操作。** 右クリックかShift+F10で「複製」「名前を変更」「ワークフローを削除」を開く。既定のワークフローで選べるのは複製だけである。一度も保存していないワークフローに削除はない。保存せずに離れると消える。
 - **並べ替え。** 行をドラッグするか、「並べ替え」を選んで矢印キー、Enter、Escで動かす。動かせるのは保存したワークフローだけである。
 - **検索。** 虫眼鏡を押すと左へ広がって入力欄になり、開いている間は虫眼鏡がその右端になる。虫眼鏡の位置と、下の表示は動かない。一覧には、入力した語をすべて名前に含むワークフローだけを出す。大文字と小文字、全角と半角は区別しない。1つもないときは、その旨を1行で出す。欄でEscを押すか、もう一度虫眼鏡を押すと欄を閉じ、すべての行に戻る。絞り込んでいる間に動かした行は、隠れた行を越えて、置いた場所の前後の行の隣に入る。
@@ -443,7 +450,10 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 キャンバスの上の右端にある「ワークフローの言語プリセット」は、ワークフロー全体のプリセット（`Project::tab`）を決める。自分のプリセットを持たない翻訳のノードと、翻訳のノードを通らない入力の音声認識が、この値を使う。
 
-- 押すとメニューが開き、3つのプリセットの言語と翻訳エンジンが並ぶ。各プリセットの言語は、ワークフローを作ったときのものである。
+- 押すとメニューが開き、3つのプリセットの言語と翻訳エンジンが並ぶ。ワークフローは作ったときに設定の言語を写す。あとから設定を変えても、ワークフローの言語は変わらない。保存したワークフローと新しいワークフローでは、メニューにもそのことを書く。
+- プリセットの下の「いまの言語設定に合わせる」を押すと、3つのプリセットの言語が、いまの設定の言語に変わる（2026-12-23に決定）。選んでいるプリセット、ノードごとのプリセット、翻訳エンジンは変わらない。既定のワークフローは設定に従うので、この項目を出さない。
+- すでに同じ言語のときは押せず、その理由を出す。ワークフローが使うプリセットの翻訳エンジンが設定と違うときも、同じように押せない。そのワークフローは適用できないためである。新しい言語に翻訳エンジンが対応していないと、設定のほうがローカル翻訳に変わるので、この状態になる。ワークフローの翻訳エンジンを、ここで代わりに変えることはしない。
+- 保存したワークフローを適用している間は、コントロールパネルの言語設定に、そのワークフローが使う言語とこの項目の名前を出す。
 - 選ぶとワークフローの編集になる。ほかの編集と同じく元に戻せて、保存して適用すると使われる。今のプリセットを選んでも何も変わらない。既定のワークフローで選ぶとコピーができ、コピーのほうが変わる。メニューにもそのことを書く。
 - 自分のプリセットを持つノードは変わらない。そういうノードがあるときは、メニューにもそのことを書く。ノードの詳細の「ワークフローに合わせる」を押すと、この値に戻る。
 - ワークフローを編集できない間は押せない。
@@ -497,6 +507,8 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 **適用しても入力は始まらない。** 「この経路を適用」の並びにも、入力を始めるボタンは置かない（2026-12-23の決定）。マイクは、設定の音声認識のページの「開始」か、操作パネルのスイッチで始める。ほかの機能は操作パネルのそれぞれのスイッチで始める。ワークフローが決めるのは、結果を流してよい先だけである。
 
 行のスイッチをオフにすると、[すべて停止](#すべて停止)と同じ確認を出し、同じように止める。
+
+既定のワークフローは、適用したあとも設定に従う（`Core::delivery_inputs`）。メッセージには、受け付けたときの設定にある言語プリセット、言語、翻訳エンジンを使う。適用したときのまま残るのは経路だけである。設定で経路をオフにするとすぐ効くが、適用したときにオフだった経路は、もう一度適用するまでオフのままになる。保存したワークフローは自分の言語を使い続ける。利用者が設定でそのプリセットの翻訳エンジンを変えると、[そのプリセットでの翻訳は止まる](cross-cutting.md#メッセージの受付と出力)。翻訳エンジンを使えず、中核がローカル翻訳に切り替えたときは、ローカル翻訳で続ける。
 
 適用中のワークフローは記録しない。次に起動すると既定のワークフローを適用し、画面には最後に開いていたワークフローを出す。
 

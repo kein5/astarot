@@ -521,6 +521,36 @@ fn a_new_start_waits_until_the_last_process_is_found_gone() {
     assert!(hub.close(SECOND));
 }
 
+/// Decided on 2026-12-23: a profile says Stopped only once its last server has fully ended, its
+/// owner's notice of the end included. A start before that is refused, so a user who saw Stopped
+/// and pressed Start was told to wait.
+#[test]
+fn a_profile_says_stopped_only_once_a_new_start_is_taken() {
+    let folder = Folder::new();
+    let profile = Profile::Japanese;
+    let (telling, held) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(true)));
+    let (told, hold) = (telling.clone(), held.clone());
+    let on_end = move |_: Profile, _: u64| {
+        told.store(true, Ordering::SeqCst);
+        wait_for(|| !hold.load(Ordering::SeqCst));
+    };
+    let hub = SpeechServers::new(launch(SECOND), Some(Box::new(on_end)));
+    let state = || hub.profile_state(profile);
+    let opts = options(&folder, "tts", profile, None);
+    hub.start(profile, opts.clone(), state().generation).unwrap();
+    wait_for(|| state().health.state == State::Ready);
+    assert!(hub.stop(profile, None, None));
+    // The process is gone, and its owner is being told.
+    wait_for(|| telling.load(Ordering::SeqCst));
+    assert_eq!(state().health.state, State::Stopping);
+    assert_eq!(hub.start(profile, opts.clone(), state().generation).err(), Some(Code::SpeechServerBusy));
+    held.store(false, Ordering::SeqCst);
+    wait_for(|| state().health.state == State::Stopped);
+    hub.start(profile, opts, state().generation).unwrap();
+    wait_for(|| state().health.state == State::Ready);
+    assert!(hub.close(SECOND));
+}
+
 /// #1786: a start that fails while its process runs says its failure at once, as when the end is
 /// confirmed; only the check of the end comes later, and a new start waits for it.
 #[test]
@@ -543,17 +573,17 @@ fn a_failed_start_says_its_failure_while_the_end_of_its_process_is_checked() {
     assert_eq!(*failed.lock().unwrap(), [Code::SpeechServerModelTasks]);
 }
 
+/// Decided on 2026-12-23: a model that has no standby, or runs on the CPU, starts without one.
 #[test]
-fn the_opt_in_standby_rejects_an_unsupported_or_cpu_model() {
+fn the_opt_in_standby_stays_off_with_an_unsupported_or_cpu_model() {
     let folder = Folder::new();
     for name in ["tts", "irodori_cpu"] {
         let mut opts = options(&folder, name, Profile::Japanese, None);
         opts.low_latency = true;
         let server = server(Profile::Japanese, opts);
         server.start().unwrap();
-        assert_eq!(settled(&server), State::Failed);
-        assert_eq!(server.health().error_code, Some(Code::SpeechServerLowLatencyRequiresGpuIrodori));
-        assert_eq!(server.health().low_latency, None);
+        assert_eq!(settled(&server), State::Ready, "{name}: {:?}", server.health());
+        assert_eq!(server.health().low_latency, None, "{name}");
         assert!(server.close(SECOND));
     }
 }
@@ -785,13 +815,23 @@ fn place(to: &Path) {
 }
 
 fn haas_with_launch(folder: &Folder, free: u64, mode: &str, configure: impl FnOnce(&mut Launch)) -> SpeechServers {
+    haas_with_end(folder, free, mode, configure, |_, _| {})
+}
+
+fn haas_with_end(
+    folder: &Folder,
+    free: u64,
+    mode: &str,
+    configure: impl FnOnce(&mut Launch),
+    on_end: impl Fn(Profile, u64) + Send + Sync + 'static,
+) -> SpeechServers {
     let binary = folder.0.join(format!("speech{}", std::env::consts::EXE_SUFFIX));
     place(&binary);
     let gpu = json!({"name":"Vulkan0","kind":"gpu","description":"test","memory_total":8_u64<<30,"memory_free":free});
     std::fs::write(folder.0.join("devices.json"), json!({"devices":[gpu]}).to_string()).unwrap();
     let mut launch = Launch::fixed(binary);
     configure(&mut launch);
-    let servers = SpeechServers::new(launch, None);
+    let servers = SpeechServers::new(launch, Some(Box::new(on_end)));
     servers.start(Profile::Asr, options(folder, mode, Profile::Asr, Some("diarization")), 0).unwrap();
     wait_for(|| servers.binding(Profile::Asr).is_ok());
     servers
@@ -960,6 +1000,60 @@ fn check_preview_recovery(retry_stop: bool) {
     assert!(stop_all(), "the old stop must not reach the replacement");
     assert!(servers.binding(profile).is_ok());
     assert!(servers.close(SECOND));
+}
+
+/// Decided on 2026-12-23: a recognizer says Stopped only once its preview has ended too. A start
+/// before that is refused, so a user who saw Stopped and pressed Start was told to wait.
+#[test]
+fn a_recognizer_says_stopped_only_once_its_preview_has_ended() {
+    // `haas_mismatch`: the preview has already failed by itself, and its process is still there.
+    for (mode, before) in [("haas", State::Ready), ("haas_mismatch", State::Failed)] {
+        let folder = Folder::new();
+        let process = held_process();
+        let servers = haas_with_launch(&folder, 7_u64 << 30, mode, |launch| {
+            launch.slow_preview_end = Some(process.clone());
+            launch.end_check_limit = NEVER;
+        });
+        let profile = Profile::Asr;
+        let state = || servers.profile_state(profile);
+        let opts = options(&folder, "haas", profile, None);
+        let preview = servers.start_preview(1).unwrap();
+        wait_for(|| preview.health().state == before);
+        // It waits for the recognizer's own end, and says no because of the preview's process.
+        assert!(!servers.stop_before(servers.next_owner(), SECOND, || true, |_, _| {}));
+        assert_eq!(state().health.state, State::Stopping, "{mode}");
+        assert_eq!(servers.start(profile, opts.clone(), state().generation).err(), Some(Code::SpeechServerBusy));
+        process.store(false, Ordering::SeqCst);
+        wait_for(|| state().health.state == State::Stopped);
+        servers.start(profile, opts.clone(), state().generation).unwrap();
+        wait_for(|| servers.binding(profile).is_ok());
+        // The same with nothing held: the preview ends a little after its recognizer.
+        let preview = servers.start_preview(servers.current_run(profile).unwrap()).unwrap();
+        wait_for(|| preview.health().state != State::Preparing);
+        assert!(servers.stop(profile, None, None));
+        wait_for(|| state().health.state == State::Stopped);
+        servers.start(profile, opts, state().generation).unwrap();
+        assert!(servers.close(SECOND));
+    }
+}
+
+#[test]
+fn a_recognizer_says_its_failure_while_its_preview_still_ends() {
+    let folder = Folder::new();
+    let process = held_process();
+    let configure = |launch: &mut Launch| {
+        launch.slow_preview_end = Some(process.clone());
+        launch.end_check_limit = NEVER;
+    };
+    let servers = haas_with_end(&folder, 7_u64 << 30, "haas", configure, |_, _| panic!("the notice of the end fails"));
+    let preview = servers.start_preview(1).unwrap();
+    wait_for(|| preview.health().state == State::Ready);
+    assert!(servers.stop(Profile::Asr, None, None));
+    wait_for(|| servers.profile_state(Profile::Asr).health.state == State::Failed);
+    assert_eq!(servers.profile_state(Profile::Asr).health.error_code, Some(Code::SpeechServerNotificationFailed));
+    assert_eq!(preview.health().state, State::Stopping);
+    process.store(false, Ordering::SeqCst);
+    wait_for(|| preview.health().state == State::Stopped);
 }
 
 fn blocked_preview_query(folder: &Folder, servers: &SpeechServers) -> (astarot_speech_server::server::PreviewServer, u32) {

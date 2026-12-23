@@ -117,7 +117,10 @@ pub struct CatalogModel {
     stronger: Vec<String>,
     speech_name: String,
     default_file: bool,
-    detects: bool,
+    /// Whether a recognition model tells the language itself.
+    pub(crate) detects: bool,
+    /// The languages a recognition model takes, by their codes; none where they are not known.
+    pub(crate) languages: Vec<String>,
     pub talk_ai_languages: Vec<String>,
     pub target: String,
     pub total_bytes: u64,
@@ -195,6 +198,7 @@ impl CatalogModel {
             speech_name: value["speech"]["name"].as_str().unwrap_or_else(|| value["profile"]["name"].as_str().unwrap_or_default()).to_owned(),
             default_file: value["speech"]["default"] != false,
             detects: value["speech"]["detects"] == true,
+            languages: texts_of(&value["speech"], "languages"),
             talk_ai_languages: if value["speech"]["default"] == false {
                 Vec::new()
             } else {

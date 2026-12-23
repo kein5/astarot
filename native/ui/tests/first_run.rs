@@ -13,7 +13,7 @@ use astarot_i18n::keys::first_run_setup as text;
 use astarot_i18n::tr;
 use astarot_ui::first_run::{DisplayDefault, FirstRun, Found, Outcome, Step, display_defaults, larger_desktop_look};
 use astarot_ui::settings_frame::PageId;
-use astarot_ui::setup_progress::{ReadinessSource, SetupMonitor, StepStatus};
+use astarot_ui::setup_progress::{ReadinessSource, SetupMonitor, Speaker, StepStatus};
 use cpui::accesskit::{Node, NodeId, Role};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
 use segal_cpui::SegalTheme;
@@ -160,7 +160,7 @@ fn the_first_step_asks_the_language_and_the_uses_in_both_languages() {
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
         let stage = Stage::new(Found::default());
-        for key in [text::TITLE, text::uses::HEADING, text::uses::LEAD, text::uses::ENVIRONMENT, text::uses::PURPOSES] {
+        for key in [text::TITLE, text::uses::LEAD, text::uses::ENVIRONMENT, text::uses::PURPOSES] {
             assert!(stage.says(&key.to_string()), "{language}: {key:?}");
         }
         assert!(stage.says("UI Language / 言語"), "{language}");
@@ -296,6 +296,7 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     // Device, VRChat, Captions, and Control panel are all directly reachable from Step 2.
     stage.click(Role::Button, "Open the Device page");
     assert_eq!(stage.app.outcomes.last().and_then(|o| o.open_page), Some(PageId::Device));
+    stage.app.config.write(keys::USAGE_PRESETS, vec!["translation".to_owned()]).expect("uses");
     stage.click(Role::Button, &astarot_i18n::keys::cpui::safeguard::RETURN_SETUP.to_string());
     stage.click(Role::Button, "Open the VRChat page");
     assert_eq!(stage.app.outcomes.last().and_then(|o| o.open_page), Some(PageId::Vrchat));
@@ -336,6 +337,184 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     // Done closes it; without a core nothing is written.
     stage.click(Role::Button, &text::DONE.to_string());
     assert!(!stage.app.first_run.is_open());
+}
+
+/// A use is prepared to the end without the parts that its menu leaves out: the voice changer has
+/// neither a VRChat page nor a captions page there. Every use still starts from the control panel.
+#[test]
+fn the_second_step_asks_only_for_what_the_uses_have() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let everything_ready = ["translation", "transcription_send", "transcription_receive", "ocr", "tts", "rvc"]
+        .map(|feature| (feature.to_owned(), serde_json::json!({ "ready": true })));
+    let look = |(uses, vrchat): (&[&str], &str)| {
+        let mut stage = Stage::new(Found {
+            mic: Some("USB Mic".into()),
+            speaker: Speaker::Named("Headset".into()),
+            virtual_mic: Some(true),
+            desktop_captions: Some(false),
+            ..Found::default()
+        });
+        let readiness = serde_json::Value::Object(everything_ready.clone().into_iter().collect());
+        stage.app.monitor.set_for_test(ReadinessSource::Loaded(readiness), Some(vrchat));
+        stage.app.config.write(keys::USAGE_PRESETS, uses.iter().map(|&id| id.to_owned()).collect()).expect("uses");
+        stage.app.config.write(keys::SEND_MESSAGE_TO_VRC, true).expect("VRChat is looked for only while messages go to it");
+        // The uses change what the step offers, which moves "Next".
+        stage.frames(1);
+        stage.click(Role::Button, &text::uses::NEXT.to_string());
+        let progress = (0..=4).flat_map(|total| (0..=total).map(move |done| format!("{done}/{total}")))
+            .find(|counted| stage.says(&format!("Setup progress: {counted}")));
+        let open_panel = astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL.to_string();
+        let ways = ["Open the VRChat page", "Open the Captions and VR page", &open_panel].map(|way| stage.find(Role::Button, way).is_some());
+        (progress.expect("how far the setup is"), ways)
+    };
+    // No captions are on. The models and the devices are ready.
+    let expected: [(&[&str], &str, &str, [bool; 3]); 8] = [
+        (&["translation"], "not_found", "2/4", [true, true, true]),
+        (&["translation"], "found", "3/4", [true, true, true]),
+        (&["nonverbal"], "not_found", "2/4", [true, true, true]),
+        (&["accessibility"], "found", "2/3", [false, true, true]),
+        (&["voice_changer"], "not_found", "2/2", [false, false, true]),
+        (&["accessibility", "voice_changer"], "not_found", "2/3", [false, true, true]),
+        (&["translation", "voice_changer"], "not_found", "2/4", [true, true, true]),
+        (&["all"], "not_found", "2/4", [true, true, true]),
+    ];
+    for (uses, vrchat, progress, ways) in expected {
+        assert_eq!(look((uses, vrchat)), (progress.to_owned(), ways), "{uses:?}, VRChat {vrchat}: the ways to VRChat, the captions, the control panel");
+    }
+}
+
+/// The boxes of the questions or the steps shown, from the top: the name of each, and the names of
+/// the controls that stand in it.
+fn boxes(stage: &Stage) -> Vec<(String, Vec<String>)> {
+    let nodes = stage.nodes();
+    let named = |roles: &[Role]| -> Vec<(String, cpui::accesskit::Rect)> {
+        let of_role = nodes.iter().filter(|(_, n)| roles.contains(&n.role()));
+        of_role.filter_map(|(_, n)| Some((n.label()?.to_owned(), n.bounds()?))).collect()
+    };
+    let inside = |outer: &cpui::accesskit::Rect, b: &cpui::accesskit::Rect| b.x0 >= outer.x0 && b.x1 <= outer.x1 && b.y0 >= outer.y0 && b.y1 <= outer.y1;
+    let headings = named(&[Role::Heading]);
+    let controls = named(&[Role::Button, Role::RadioButton, Role::CheckBox]);
+    let mut groups = named(&[Role::Group, Role::RadioGroup]);
+    groups.sort_by(|a, b| a.1.y0.total_cmp(&b.1.y0));
+    for pair in groups.windows(2) {
+        assert!(pair[0].1.y1 < pair[1].1.y0, "a gap between the boxes: {pair:?}");
+    }
+    let of_box = |(name, area): &(String, cpui::accesskit::Rect)| {
+        let heads: Vec<_> = headings.iter().filter(|(_, b)| inside(area, b)).map(|(words, _)| words.clone()).collect();
+        assert_eq!(heads.len(), 1, "one heading in the box of {name}: {heads:?}");
+        assert!(heads[0].ends_with(name.as_str()), "{name}: {heads:?}");
+        (heads[0].clone(), controls.iter().filter(|(_, b)| inside(area, b)).map(|(words, _)| words.clone()).collect())
+    };
+    groups.iter().map(of_box).collect()
+}
+
+/// Each question and each step stands in a box of its own, with its number at the head. The numbers
+/// go up by one over the steps shown: one that the uses do not need leaves no gap.
+#[test]
+fn each_question_and_each_step_has_a_box_of_its_own_and_a_number() {
+    use astarot_i18n::keys::cpui::first_run as own;
+    use astarot_ui::settings_frame::usage::Environment;
+
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let numbered = |names: &[String]| -> Vec<String> { names.iter().enumerate().map(|(i, name)| format!("{}. {name}", i + 1)).collect() };
+        let stage = Stage::new(Found { desktop_captions: Some(false), ..Found::default() });
+        let questions = boxes(&stage);
+        let names = ["UI Language / 言語".to_owned(), text::uses::ENVIRONMENT.to_string(), text::uses::PURPOSES.to_string()];
+        assert_eq!(questions.iter().map(|(head, _)| head.clone()).collect::<Vec<_>>(), numbered(&names));
+        assert_eq!(questions[0].1, ["English", "日本語"]);
+        assert_eq!(questions[1].1, Environment::ALL.map(|place| place.label().to_string()));
+        assert_eq!(questions[2].1.len(), 5, "the four uses and everything: {:?}", questions[2].1);
+
+        let page = |id: PageId| tr!(astarot_i18n::keys::config_page::page_link::OPEN, page = id.label().to_string()).to_string();
+        let (models, device, vrchat) = (own::STEP_MODELS.to_string(), own::STEP_DEVICE.to_string(), own::STEP_VRCHAT.to_string());
+        let (captions, start) = (own::STEP_CAPTIONS.to_string(), own::STEP_START.to_string());
+        let panel = own::OPEN_CONTROL_PANEL.to_string();
+        let expected = [
+            ("translation", vec![models.clone(), device.clone(), vrchat, captions.clone()], vec![page(PageId::Vr), panel.clone()]),
+            ("accessibility", vec![models.clone(), device.clone(), captions], vec![page(PageId::Vr), panel.clone()]),
+            ("voice_changer", vec![models, device, start], vec![panel]),
+        ];
+        for (uses, names, last) in expected {
+            let mut stage = Stage::new(Found { virtual_mic: Some(true), ..Found::default() });
+            stage.app.config.write(keys::USAGE_PRESETS, vec![uses.to_owned()]).expect("uses");
+            // The uses change what the step offers, which moves "Next".
+            stage.frames(1);
+            stage.click(Role::Button, &text::uses::NEXT.to_string());
+            let steps = boxes(&stage);
+            assert_eq!(steps.iter().map(|(head, _)| head.clone()).collect::<Vec<_>>(), numbered(&names), "{uses}");
+            assert_eq!(steps[1].1, [page(PageId::Device)], "{uses}: the way to the devices is in their box");
+            assert_eq!(steps.last().expect("steps").1, last, "{uses}: the ways of the last step are in its box");
+        }
+    }
+}
+
+/// The keyboard starts on "Next", at the foot. A dialog higher than the window would be scrolled
+/// down to it, with its top out of view.
+#[test]
+fn the_first_step_fits_the_window_the_app_opens_with() {
+    use segal_cpui::{FontConfig, FontStrategy};
+
+    // The font the app carries, so that the PC's fonts do not decide the height.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts/NotoSansJP[wght].ttf");
+    let font_set = FontConfig::default().with_strategy(FontStrategy::FontFile { path, fallback_os: true }).to_cpui_font_set();
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let height_in = |window: f32| {
+            // As on a new install, with the offer of the display settings.
+            let mut stage = Stage::new(Found { desktop_captions: Some(false), ..Found::default() });
+            stage.target = Offscreen::with_fonts(870.0, window, 1.0, &font_set).expect("offscreen");
+            stage.frames(4);
+            assert_eq!(stage.focused(), Some((Role::Button, text::uses::NEXT.to_string())), "{language}");
+            let dialog = stage.nodes().into_iter().find(|(_, n)| n.role() == Role::Dialog).and_then(|(_, n)| n.bounds()).expect("dialog");
+            dialog.y1 - dialog.y0
+        };
+        assert_eq!(height_in(654.0), height_in(2000.0), "{language}: the window does not make the dialog lower");
+    }
+}
+
+/// The dialog keeps its width at a larger UI size, so the names of the ways out of it can be wider
+/// than their box. The button is then cut in the middle and still has the whole name.
+#[test]
+fn step2_stays_inside_its_dialog_at_every_ui_size() {
+    use segal_cpui::FontConfig;
+
+    let font_set = FontConfig::default().to_cpui_font_set();
+    for (language, scaling) in [("ja", 100), ("en", 100), ("ja", 200), ("en", 200)] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = Stage::new(Found { virtual_mic: Some(false), ..Found::default() });
+        stage.app.config.write(keys::USAGE_PRESETS, vec!["all".to_owned()]).expect("all uses");
+        stage.app.theme = stage.app.theme.with_ui_scaling(scaling);
+        stage.ctx = Context::new(stage.app.theme.to_cpui_theme());
+        stage.ctx.set_window_focused(true);
+        stage.target = Offscreen::with_fonts(680.0, 4000.0, 1.0, &font_set).expect("offscreen");
+        stage.app.first_run.open_checklist();
+        stage.frames(4);
+        assert_eq!(stage.app.first_run.step(), Step::Prepare);
+
+        let boxes = boxes(&stage);
+        assert_eq!(boxes.len(), 4, "{language} at {scaling}%");
+        let rvc = tr!(
+            astarot_i18n::keys::config_page::page_link::DO,
+            action = text::rvc::ACTION.to_string(),
+            page = PageId::Rvc.label().to_string()
+        )
+        .to_string();
+        assert!(boxes[0].1.contains(&rvc), "{language} at {scaling}%: {:?}", boxes[0].1);
+        assert!(boxes[1].1.contains(&text::found::VIRTUAL_MIC_OPEN.to_string()), "{language} at {scaling}%: {:?}", boxes[1].1);
+
+        let nodes = stage.nodes();
+        let dialog = nodes.iter().find(|(_, n)| n.role() == Role::Dialog).and_then(|(_, n)| n.bounds()).expect("dialog");
+        for (_, node) in &nodes {
+            let Some(b) = node.bounds() else { continue };
+            // The button behind the dialog and the window itself are not of the setup.
+            if matches!(node.role(), Role::Window | Role::Dialog) || b.y0 < dialog.y0 || b.y1 > dialog.y1 {
+                continue;
+            }
+            let words = node.label().or(node.value());
+            assert!(b.x0 >= dialog.x0 && b.x1 <= dialog.x1, "{language} at {scaling}%: {:?} {words:?} leaves the dialog ({b:?} in {dialog:?})", node.role());
+        }
+    }
 }
 
 #[test]
@@ -492,11 +671,11 @@ fn step2_initial_focus_keeps_what_was_found_visible() {
         assert_ne!(focused.as_deref(), Some(text::DONE.to_string().as_str()), "{language}: Step 2 should not focus Done at the bottom");
 
         let dialog = tree.nodes.iter().find(|(_, n)| n.role() == Role::Dialog).and_then(|(_, n)| n.bounds()).expect("dialog");
-        let heading_text = astarot_i18n::keys::cpui::first_run::STEP_MODELS.to_string();
+        let heading_text = format!("1. {}", astarot_i18n::keys::cpui::first_run::STEP_MODELS);
         let heading = tree
             .nodes
             .iter()
-            .find(|(_, n)| n.role() == Role::Label && n.value() == Some(heading_text.as_str()))
+            .find(|(_, n)| n.role() == Role::Heading && n.label() == Some(heading_text.as_str()))
             .and_then(|(_, n)| n.bounds())
             .expect("Models heading");
         assert!(

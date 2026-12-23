@@ -100,6 +100,8 @@ pub(super) struct Sidebar {
     return_log: bool,
     log: super::log_page::LogPage,
     pub(super) setup: Option<crate::setup_progress::SetupProgress>,
+    /// Whether the setup card shows what to do next. The app starts with it folded.
+    setup_open: bool,
     pub(super) report: Option<StopReport>,
     pub(super) report_at: Option<Instant>,
     pub(super) said: super::bar_notices::Said,
@@ -276,7 +278,7 @@ impl NodeGraphViewState {
         let width = if compact { rail::WIDTH } else { super::sidebar_width(t, cx.width) };
         let short = cx.height < 380.;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
-        let created = !cx.projects.saved.is_empty() || self.session.is_some();
+        let guides = self.sidebar.setup_open && self.sidebar.setup.is_some();
         let setup = if self.sidebar.setup.is_some() { 48. } else { 0. };
         let padding = if compact { rail::INSET } else { inset };
         let column = Column::new(t, padding);
@@ -382,15 +384,17 @@ impl NodeGraphViewState {
                         } else if tight {
                             ui.column()
                                 .w_fill()
-                                .h(if created && scale >= 1.5 { 84. } else { 104. } * scale)
+                                .h(if guides && scale >= 1.5 { 84. } else { 104. } * scale)
                                 .children(|ui| self.workflow_list(ui, cx, &data, blocked, actions));
                         } else {
                             self.workflow_list(ui, cx, &data, blocked, actions);
                         }
                     }
-                    ui.column().w_fill().pr(edge).gap(4.).children(|ui| {
-                        self.setup_card(ui, t, column, compact, !(compact && by_hand), created, blocked, actions);
-                    });
+                    if compact {
+                        self.setup_disc(ui, t, column, !by_hand, blocked, actions);
+                    } else {
+                        self.setup_card(ui, t, column, width - 2. * padding, blocked, actions);
+                    }
                     if low {
                         ui.column().w_fill().pr(end).children(|ui| self.page_buttons(ui, t, column, compact, blocked, actions));
                     }
@@ -1063,7 +1067,7 @@ mod tests {
             capture_detail(project, audience, compute_live_node_ids(project, audience).len())
         };
         // A template starts with every node off, and the speech recognition page can still capture.
-        assert_eq!(detail(&project, &idle), "収音停止中  0/4 ノードが動作中");
+        assert_eq!(detail(&project, &idle), "収音していません  0/4 ノードが動作中");
         assert_eq!(detail(&project, &capturing), "ノード外で収音中");
         // A microphone node alone does not recognize speech: its count stays beside the capture.
         project.graph.set_node_enabled("tpl.mic", true).unwrap();
@@ -1073,7 +1077,7 @@ mod tests {
             project.graph.set_node_enabled(id, true).unwrap();
         }
         assert_eq!(detail(&project, &capturing), "収音中  3/4 ノードが動作中");
-        assert_eq!(detail(&project, &idle), "収音停止中  0/4 ノードが動作中");
+        assert_eq!(detail(&project, &idle), "収音していません  0/4 ノードが動作中");
         let live = compute_live_node_ids(&project, &capturing);
         let cards = search::build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
         assert_eq!(cards.iter().filter(|card| card.card_state == catalog::NodeCardState::Running).count(), 3);
@@ -1431,31 +1435,10 @@ impl NodeGraphViewState {
         }
     }
 
-    /// How far the setup is: a disc in the column with the next step in its hint. `closes` adds the
-    /// way to put the card away, which a rail leaves to the open sidebar if there is one.
-    #[allow(clippy::too_many_arguments)]
-    fn setup_card(
-        &self,
-        ui: &mut Ui<'_>,
-        theme: &SegalTheme,
-        column: Column,
-        compact: bool,
-        closes: bool,
-        created: bool,
-        blocked: bool,
-        actions: &mut Vec<NodeGraphAction>,
-    ) {
+    /// How far the setup is, as the bar draws it, and its next step in words.
+    fn setup_words(progress: &crate::setup_progress::SetupProgress) -> (String, String) {
         use crate::setup_progress::SetupStepId;
         use astarot_i18n::keys::cpui::first_run as first;
-        let Some(progress) = &self.sidebar.setup else {
-            return;
-        };
-        let title = tr!(
-            first::PROGRESS,
-            done = progress.completed,
-            total = progress.total
-        )
-        .to_string();
         let next = progress.next_step().map_or_else(
             || first::STATE_READY.to_string(),
             |step| {
@@ -1468,81 +1451,188 @@ impl NodeGraphViewState {
                 format!("{name}  {}", crate::first_run::step_status_label(step.status))
             },
         );
-        let side = icon_side(theme);
-        let close = |ui: &mut Ui<'_>, actions: &mut Vec<NodeGraphAction>| {
-            let name = words::CLOSE_SETUP.to_string();
-            let say = Words { name: &name, description: "", hint: &name };
-            if icon_button(ui, theme, column, IconName::ChevronDown, say, false, !blocked).clicked() && !blocked {
-                actions.push(NodeGraphAction::SetupCard(true));
-            }
-        };
-        // What else belongs to the card stands over the disc, which keeps its place.
-        if compact && closes {
-            column.show(ui, |ui| close(ui, actions));
-        } else if !compact && created {
-            self.setup_shortcut(ui, theme, progress, blocked, actions);
-        }
-        column.show(ui, |ui| {
-            ui.row().w_fill().gap(4.).items_center().children(|ui| {
-                let (name, says) = (words::CHECKLIST.to_string(), format!("{title}\n{next}"));
-                let hint = format!("{}\n{next}", ng::SETUP_SHORT);
-                let say = Words { name: &name, description: &says, hint: &hint };
-                let open = column.button(ui, theme, say, false, true, |p, ink| {
-                    rail::paint_setup(p, theme, side, (progress.completed, progress.total), ink);
-                });
-                if open.clicked() && !blocked { actions.push(NodeGraphAction::Checklist); }
-                if !compact {
-                    ui.text(tr!(ng::SETUP_SHORT)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                    segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total);
-                    close(ui, actions);
-                }
-            });
-        });
+        (tr!(first::PROGRESS, done = progress.completed, total = progress.total).to_string(), next)
     }
 
-    /// The way to the setting the first feature that is not ready waits for.
-    fn setup_shortcut(
-        &self,
+    /// The setup in the rail: a disc with the next step in its hint. `closes` adds the way to put
+    /// it away, for a window without room for the open sidebar, which has it otherwise.
+    fn setup_disc(
+        &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
-        progress: &crate::setup_progress::SetupProgress,
+        column: Column,
+        closes: bool,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
-        let Some(item) = progress.features.iter().find(|item| item.status != crate::setup_progress::StepStatus::Ready) else {
+        let Some(progress) = &self.sidebar.setup else {
             return;
         };
-        let why = crate::first_run::feature_status_words(item).unwrap_or_else(|| crate::first_run::step_status_label(item.status));
-        let (label, target) = match item.block.as_ref().map(|b| b.reason.as_str()) {
-            Some("asr_engine") => (ng::SETUP_ENGINE, NodeGraphAction::OpenSetting("transcription.engine")),
-            Some("asr_models") => (ng::SETUP_ASR_MODELS, NodeGraphAction::OpenSetting("transcription.downloads")),
-            Some("translation_model" | "translation_downloading") =>
-                (ng::SETUP_TRANSLATION_MODEL, NodeGraphAction::OpenSetting("translation.downloads")),
-            _ => (item.target.label(), NodeGraphAction::OpenCommonSettings(Some(item.target))),
-        };
-        let label = label.to_string();
-        let mut link = ui.theme();
-        link.control_height_sm = link.control_height_sm.min(36.);
-        link.font_size_sm = link.font_size_sm.min(18.);
-        ui.with_theme(link, |ui| {
-            let words = ui.font_system().measure(cpui::Font::ui(link.font_size_sm), &label);
-            // As wide as CPUI's small button: the words, the gap, the icon and two paddings.
-            let width = (words + icon_side(theme) + 3.25 * link.spacing).ceil();
-            let open = drawn_button(
-                ui,
-                theme,
-                (width.into(), link.control_height_sm),
-                |p| icon_and_words(p, theme, IconName::ChevronRight, false, &label),
-                |ui| {
-                    ui.button("").small().ghost().w_fill()
-                        .aria_label(&label).aria_description(&why).tooltip(format!("{label}\n{why}")).response()
-                },
-            );
+        let (title, next) = Self::setup_words(progress);
+        let side = icon_side(theme);
+        column.show(ui, |ui| {
+            if closes {
+                let name = words::CLOSE_SETUP.to_string();
+                let say = Words { name: &name, description: "", hint: &name };
+                if icon_button(ui, theme, column, IconName::Close, say, false, !blocked).clicked() && !blocked {
+                    actions.push(NodeGraphAction::SetupCard(true));
+                }
+            }
+            let (name, says) = (words::CHECKLIST.to_string(), format!("{title}\n{next}"));
+            let hint = format!("{}\n{next}", ng::SETUP_SHORT);
+            let say = Words { name: &name, description: &says, hint: &hint };
+            let open = column.button(ui, theme, say, false, true, |p, ink| {
+                rail::paint_setup(p, theme, side, (progress.completed, progress.total), ink);
+            });
             if open.clicked() && !blocked {
-                actions.push(target);
+                actions.push(NodeGraphAction::Checklist);
             }
         });
     }
+
+    /// The setup in the open sidebar: how far it is, which unfolds what to do next and the way to
+    /// put the card away. Folded it is the disc of the rail as a picture, the bar, the count and
+    /// the arrow, and its hint says what they are of. The links are at most `room` wide.
+    fn setup_card(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        column: Column,
+        room: f32,
+        blocked: bool,
+        actions: &mut Vec<NodeGraphAction>,
+    ) {
+        let Some(progress) = &self.sidebar.setup else {
+            return;
+        };
+        let (title, next) = Self::setup_words(progress);
+        let hint = format!("{}\n{next}", ng::SETUP_SHORT);
+        // The disc stands over the icons and the bar over the names of the buttons below, and the
+        // arrow under that of the list.
+        let side = icon_side(theme);
+        let (left, names) = (column.center() - side / 2., column.names(theme));
+        let mut open = self.sidebar.setup_open;
+        let mut closed = false;
+        let ((meter, arrow), row) = ui.row().w_fill().pr(LIST_GUTTER).children(|ui| {
+            let line = ui.row().w_fill().h(column.side).pl(left).pr(TOOLS_INSET - LIST_GUTTER).gap(names - left - side).items_center();
+            let line = line.rounded(theme.radii.control).hover(|style| style.bg(theme.palette.surface));
+            line.children_with_response(|ui| {
+                let steps = (progress.completed, progress.total);
+                ui.canvas(side, side).pointer_events_none().paint(|p| rail::paint_setup(p, theme, side, steps, theme.palette.secondary_text));
+                let meter = segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total);
+                let base = tool_buttons(ui, theme, column);
+                let arrow = ui.with_theme(base, |ui| ui.row().gap(TOOLS_GAP).children(|ui| {
+                    if open {
+                        let name = words::CLOSE_SETUP.to_string();
+                        let close = ui.button("").small().ghost().icon(IconName::Close).icon_only().disabled(blocked);
+                        closed = close.aria_label(&name).tooltip(&name).clicked();
+                    }
+                    let side = column.tool_side(ui);
+                    let icon = if open { IconName::ChevronUp } else { IconName::ChevronDown };
+                    ui.stack().w(side).h(side).items_center().justify_center().children(|ui| {
+                        ui.icon(icon).size(icon_side(theme)).text_color(base.foreground);
+                        // CPUI's own button draws no more than the focus ring here: the row is its face.
+                        let unpainted = cpui::Theme { muted: base.muted.alpha(0.), secondary: base.secondary.alpha(0.), ..base };
+                        // The key keeps the keyboard on the arrow when the button before it comes and goes.
+                        ui.with_theme(unpainted, |ui| ui.key("unfold-setup", |ui| ui.column().w(side).children(|ui| {
+                            ui.toggle(&mut open, "").small().self_stretch().aria_label(&title).aria_description(&next).response()
+                        })))
+                    })
+                }));
+                (meter, arrow)
+            })
+        });
+        if (row.clicked() || meter.clicked()) && !arrow.clicked() && !closed {
+            open = !open;
+            ui.focus(&arrow);
+        }
+        // Over the row: beside it stand the tools of the graph.
+        ui.tooltip_with(if arrow.focused() { &arrow } else { &row }, &hint).side(cpui::Side::Top);
+        if closed {
+            open = false;
+            actions.push(NodeGraphAction::SetupCard(true));
+        }
+        if open && self.sidebar.setup_open {
+            let checklist = words::CHECKLIST.to_string();
+            let mut links: Vec<_> = Self::setup_shortcut(progress).into_iter().collect();
+            links.push((CardLink { label: checklist.clone(), name: checklist, why: next }, NodeGraphAction::Checklist));
+            if let Some(action) = card_links(ui, theme, (names, room), links).filter(|_| !blocked) {
+                actions.push(action);
+            }
+        }
+        if open != self.sidebar.setup_open && !blocked {
+            self.sidebar.setup_open = open;
+            ui.request_repaint();
+        }
+    }
+
+    /// The way to the setting the first feature that is not ready waits for.
+    fn setup_shortcut(progress: &crate::setup_progress::SetupProgress) -> Option<(CardLink, NodeGraphAction)> {
+        let item = progress.features.iter().find(|item| item.status != crate::setup_progress::StepStatus::Ready)?;
+        let why = crate::first_run::feature_status_words(item).unwrap_or_else(|| crate::first_run::step_status_label(item.status));
+        let setting = |label: astarot_i18n::Key, name: astarot_i18n::Key, id| (label.to_string(), name.to_string(), NodeGraphAction::OpenSetting(id));
+        let (label, name, target) = match item.block.as_ref().map(|b| b.reason.as_str()) {
+            Some("asr_engine") => setting(ng::SETUP_ENGINE, ng::SETUP_ENGINE_NAME, "transcription.engine"),
+            Some("asr_models") => setting(ng::SETUP_ASR_MODELS, ng::SETUP_ASR_MODELS_NAME, "transcription.downloads"),
+            Some("translation_model") => setting(ng::SETUP_TRANSLATION_MODEL, ng::SETUP_TRANSLATION_MODEL_NAME, "translation.downloads"),
+            Some("translation_downloading") =>
+                setting(ng::SETUP_TRANSLATION_DOWNLOAD, ng::SETUP_TRANSLATION_MODEL_NAME, "translation.downloads"),
+            // The page as a whole is what is left to name.
+            _ => {
+                let page = item.target.label().to_string();
+                (tr!(ng::SETUP_OPEN_PAGE, page = &page).to_string(), page, NodeGraphAction::OpenCommonSettings(Some(item.target)))
+            }
+        };
+        Some((CardLink { label, name, why }, target))
+    }
+}
+
+/// A link of the open setup card. `label` says what it does, `name` stands there where the sidebar
+/// has no room for that, and `why` is read after them.
+struct CardLink {
+    label: String,
+    name: String,
+    why: String,
+}
+
+/// The links of the open setup card under each other, and what the one that was pressed leads to.
+/// Their words start `left` from the edge of what the sidebar holds, which is `room` wide, or all
+/// of them closer to it where one needs that.
+fn card_links<T>(ui: &mut Ui<'_>, theme: &SegalTheme, (left, room): (f32, f32), links: Vec<(CardLink, T)>) -> Option<T> {
+    let mut style = ui.theme();
+    style.control_height_sm = style.control_height_sm.min(36.);
+    style.font_size_sm = style.font_size_sm.min(18.);
+    // The paddings do not grow either: the words need the room.
+    style.spacing = style.spacing.min(8.);
+    ui.with_theme(style, |ui| {
+        // As wide as CPUI's small button: the words, the gap, the icon and two paddings.
+        let padding = 1.25 * style.spacing;
+        let width_of = |words: &str| {
+            (ui.font_system().measure(cpui::Font::ui(style.font_size_sm), words) + icon_side(theme) + 0.75 * style.spacing + 2. * padding).ceil()
+        };
+        let sizes: Vec<_> = links.iter().map(|(link, _)| {
+            let width = width_of(&link.label);
+            if width > room { (width_of(&link.name), &link.name) } else { (width, &link.label) }
+        }).collect();
+        let widest = sizes.iter().fold(0_f32, |widest, size| widest.max(size.0));
+        let inset = (left - padding).min(room - TOOLS_INSET - widest).max(0.);
+        let mut pressed = None;
+        for (i, ((width, shown), (CardLink { label, why, .. }, _))) in sizes.iter().zip(&links).enumerate() {
+            let link = ui.row().ml(inset).children(|ui| drawn_button(
+                ui,
+                theme,
+                ((*width).into(), style.control_height_sm),
+                |p| icon_and_words(p, theme, IconName::ChevronRight, false, shown),
+                |ui| {
+                    ui.button("").small().ghost().w_fill().aria_label(label).aria_description(why).tooltip(format!("{label}\n{why}")).response()
+                },
+            ));
+            if link.clicked() {
+                pressed = Some(i);
+            }
+        }
+        pressed.and_then(|i| links.into_iter().nth(i)).map(|(_, to)| to)
+    })
 }
 
 #[cfg(test)]

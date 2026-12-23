@@ -489,6 +489,8 @@ There is no splash screen. While the core starts, the control panel shows the st
 
 The setup guide shows what each step still needs and offers a way back from the page it opens. It downloads nothing and starts no feature by itself.
 
+Each question and each step of the guide has a box of its own, with its number and name at the head. The numbers count what is shown. The state of a step is at the right edge, so that the states stand under each other. Inside a box, what was found is a plain line and what needs attention is a readout. The progress is a line above the boxes, because a box is a step.
+
 ### Words
 
 - English headings, labels and options use sentence case. Only names and acronyms keep their capitals (VRChat, OBS Browser Source, API key).
@@ -1004,6 +1006,8 @@ PCにあるモデルはカードから使えます。PCにないモデルは取�
 起動に失敗したら、理由と次にすること、やり直しと終了のボタンをダイアログに出します。
 
 準備の案内は、段ごとに何が足りないかを示します。案内から開いたページには、案内へ戻る道を付けます。案内だけでは何も取得せず、どの機能も始めません。
+
+案内の質問と段は、1つずつ別の枠に入れます。枠の先頭には番号と名前を置き、番号は示しているものだけを数えます。段の状態は右端に置き、縦にそろえます。枠の中では、見つかったものをふつうの行で、対応が要るものを読み出しで示します。枠は段を表すので、進み具合は枠にせず、枠の上に線で示します。
 
 ### 言葉
 

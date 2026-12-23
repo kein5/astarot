@@ -690,9 +690,11 @@ pub(super) mod tests {
             }
             shown.0.view.sidebar.collapsed = false;
             shown.frames(3);
-            let open = column.map(|key| shown.place(key));
-            assert_eq!(open[0], folded[0], "{scale}%");
-            for (open, folded) in open.iter().zip(folded).skip(1) {
+            // The setup's row is as high as the disc, and stands in its place.
+            let row = shown.1.accessibility().nodes.iter().find_map(|(_, n)| (n.role() == Role::ProgressIndicator).then(|| n.bounds()).flatten()).expect("the setup's bar");
+            assert!(((row.y0 + row.y1) as f32 / 2. - folded[0].y - folded[0].h / 2.).abs() <= 0.5, "{scale}%: {row:?} {folded:?}");
+            let open = [words::RESOURCES, words::SETTINGS].map(|key| shown.place(key));
+            for (open, folded) in open.iter().zip(&folded[1..]) {
                 // The names join the icons, which stay where they are.
                 assert!((open.y, open.h) == (folded.y, folded.h) && open.x <= folded.x + 1. && open.w > 200., "{scale}%: {open:?} {folded:?}");
             }

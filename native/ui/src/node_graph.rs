@@ -1169,10 +1169,10 @@ impl NodeGraphViewState {
                         self.workflow_menu(ui, cx, &more, modal_open || discard_open, &mut actions);
                     }
                     if let Some(field) = preset_field.filter(|_| preset_editing.can_edit) {
-                        let (open, chosen) = workflow_preset::show_menu(ui, &project_snapshot, preset_editing, &field);
+                        let (open, chosen) = workflow_preset::show_menu(ui, &project_snapshot, &cx.projects.default, preset_editing, &field);
                         self.preset_menu_open |= open;
-                        if let Some(tab) = chosen {
-                            self.choose_workflow_preset(tab, cx.projects);
+                        if let Some(choice) = chosen {
+                            self.choose_in_preset_menu(&choice, cx.projects);
                         }
                     }
 
@@ -1326,9 +1326,12 @@ impl NodeGraphViewState {
         actions
     }
 
-    fn choose_workflow_preset(&mut self, tab: &str, projects: &Projects) {
+    fn choose_in_preset_menu(&mut self, choice: &workflow_preset::Choice, projects: &Projects) {
         let mut candidate = self.current_project(projects);
-        candidate.tab = tab.to_owned();
+        match choice {
+            workflow_preset::Choice::Preset(tab) => (*tab).clone_into(&mut candidate.tab),
+            workflow_preset::Choice::CurrentLanguages => candidate.take_languages_of(&projects.default),
+        }
         candidate.sync_graph();
         self.commit_candidate_edit(candidate, projects);
     }
@@ -2764,6 +2767,7 @@ pub(crate) mod tests {
         Projects {
             default,
             active: None,
+            local_stands_in: false,
             saved: vec![p1, p2],
             forecast: Vec::new(),
             recording: false,

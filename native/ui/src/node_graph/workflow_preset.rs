@@ -17,6 +17,14 @@ pub(super) const NUMBER_WIDTH: f32 = 56.0;
 /// The least room that still shows a language beside the number, at 100%.
 const WORDS_WIDTH: f32 = 150.0;
 
+/// What the user chose in the menu.
+pub(super) enum Choice {
+    /// Another preset than the one in use.
+    Preset(&'static str),
+    /// The languages of the settings, in every preset.
+    CurrentLanguages,
+}
+
 /// Whether a choice can be made now, and what to say before it is.
 #[derive(Clone, Copy)]
 pub(super) struct Editing {
@@ -89,8 +97,8 @@ pub(super) fn show_field(ui: &mut Ui<'_>, theme: &SegalTheme, project: &Project,
 }
 
 /// The menu of the field, declared after what floats over the canvas so that it opens over it.
-/// Gives whether it is open, and the preset chosen in place of the one in use.
-pub(super) fn show_menu(ui: &mut Ui<'_>, project: &Project, editing: Editing, field: &Response) -> (bool, Option<&'static str>) {
+/// Gives whether it is open, and what was chosen. `settings` is the default workflow.
+pub(super) fn show_menu(ui: &mut Ui<'_>, project: &Project, settings: &Project, editing: Editing, field: &Response) -> (bool, Option<Choice>) {
     let mut chosen = None;
     let open = ui.popover(field).align(Align::End).children(|ui| {
         ui.column().gap(0).children(|ui| {
@@ -98,25 +106,42 @@ pub(super) fn show_menu(ui: &mut Ui<'_>, project: &Project, editing: Editing, fi
             for tab in TABS {
                 let engine = tr!(ng::settings::TRANSLATOR, name = engine_label(project.engine_of(tab)));
                 if ui.menu_item(words(project, tab)).description(engine).checked(tab == project.tab).clicked() {
-                    chosen = Some(tab);
+                    chosen = Some(Choice::Preset(tab));
                 }
             }
-            let notes = [
-                (project.has_node_presets(), ng::workflow_preset::NODES_KEEP),
-                (editing.makes_copy, ng::workflow_preset::MAKES_COPY),
-            ];
-            if notes.iter().any(|(said, _)| *said) {
-                ui.menu_separator();
+            ui.menu_separator();
+            // The default workflow has the languages of the settings, and no node of it a preset.
+            if editing.makes_copy {
+                ui.menu_label(ng::workflow_preset::MAKES_COPY);
+            } else {
+                if match_item(ui, project, settings) {
+                    chosen = Some(Choice::CurrentLanguages);
+                }
+                ui.menu_label(ng::workflow_preset::SETTINGS_LEAVE);
             }
-            for (_, note) in notes.into_iter().filter(|(said, _)| *said) {
-                ui.menu_label(note);
+            if project.has_node_presets() {
+                ui.menu_label(ng::workflow_preset::NODES_KEEP);
             }
         });
         if chosen.is_some() {
             ui.close_popover();
         }
     });
-    (open.is_some(), chosen.filter(|tab| *tab != project.tab))
+    (open.is_some(), chosen.filter(|choice| !matches!(choice, Choice::Preset(tab) if *tab == project.tab)))
+}
+
+/// Gives the workflow the languages that the settings have now. It is off where that changes
+/// nothing, and where the settings have another translator: such a workflow cannot be applied, and
+/// its translator may not take these languages.
+fn match_item(ui: &mut Ui<'_>, project: &Project, settings: &Project) -> bool {
+    let (ready, note) = if project.has_languages_of(settings) {
+        (false, ng::workflow_preset::MATCHED)
+    } else if !project.provider_matches(settings) {
+        (false, ng::workflow_preset::OTHER_TRANSLATOR)
+    } else {
+        (true, ng::workflow_preset::MATCH_EFFECT)
+    };
+    ui.menu_item(ng::workflow_preset::MATCH).description(note).disabled(!ready).clicked()
 }
 
 #[cfg(test)]

@@ -70,7 +70,7 @@ fn handle(mut stream: TcpStream, asr: bool, model: &Path, slow: bool) {
         let tasks: &[&str] = if asr { &["recognition", "detection"] } else { &["synthesis"] };
         let rows: Vec<String> = tasks
             .iter()
-            .map(|task| format!(r#"{{"id":"{task}","speech":{{"task":"{task}","architecture":"other","device":"CPU"}}}}"#))
+            .map(|task| format!(r#"{{"id":"{task}","speech":{{"task":"{task}","architecture":"other","device":"CPU","options":[]}}}}"#))
             .collect();
         return respond(&mut stream, "200 OK", format!(r#"{{"data":[{}]}}"#, rows.join(",")).as_bytes());
     }

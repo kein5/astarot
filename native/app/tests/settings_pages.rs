@@ -3383,6 +3383,34 @@ fn the_recognition_server_can_be_changed_by_keyboard_without_starting_a_download
 }
 
 #[test]
+fn the_language_of_each_input_is_chosen_on_the_page_and_saved_alone() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let before = run.read("realtime_asr_settings");
+    let mut stage = stage_on(&run, PageId::Transcription);
+    for (setting, label, input, first, next, code) in [
+        ("transcription.mic_language", "Mic input language", "mic", "Japanese", "Korean", "ko"),
+        ("transcription.listening_language", "Listening language", "speaker", "Detect automatically (auto)", "Arabic", "ar"),
+    ] {
+        assert!(stage.app.frame.open_setting(setting), "{setting}");
+        stage.frames_until("the choice has the keyboard and the catalog's languages", |stage| {
+            stage.focused() == Some((Role::ComboBox, label.to_owned())) && !stage.app.transcription.downloads_mut().models().is_empty()
+        });
+        assert_eq!(stage.node(Role::ComboBox, label).value(), Some(first));
+        stage.key(Key::Down);
+        stage.frames_until("the page shows the language the core saved", |stage| {
+            run.read("realtime_asr_settings")[input]["language"] == code && stage.node(Role::ComboBox, label).value() == Some(next)
+        });
+    }
+    let mut expected = before;
+    expected["mic"]["language"] = serde_json::json!("ko");
+    expected["speaker"]["language"] = serde_json::json!("ar");
+    assert_eq!(run.read("realtime_asr_settings"), expected);
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn listening_can_clear_a_whitespace_only_override_with_the_keyboard() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();

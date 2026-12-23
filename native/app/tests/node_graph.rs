@@ -8,6 +8,8 @@ mod support;
 mod card_settings;
 #[path = "node_graph/two_screens.rs"]
 mod two_screens;
+#[path = "node_graph/setup_card.rs"]
+mod setup_card;
 #[path = "node_graph/workflow_rows.rs"]
 mod workflow_rows;
 
@@ -27,6 +29,7 @@ use astarot_core::controller::messages::plan::free_graph::{
 };
 use astarot_core::controller::messages::plan::view_state::{GraphViewState, SavedViewport};
 use astarot_i18n::keys::{io_flow as flow_text, node_graph as ng, voice_ui};
+use astarot_i18n::tr;
 use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
 use astarot_ui::io_flow::Projects;
@@ -36,6 +39,7 @@ use astarot_ui::node_graph::{
     card_frame::PortDirection,
     catalog::{AddDialogMode, PendingConsent, display_kind_name, template_name},
 };
+use astarot_ui::settings_frame::PageId;
 use astarot_ui::voice_controls::VoiceState;
 use astarot_ui::{RealtimeController, SettingsApp};
 use cpui::accesskit::Role;
@@ -492,6 +496,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     let base_projects = Projects {
         default: run.realtime.backend().core().default_project(),
         active: None,
+        local_stands_in: false,
         saved: vec![],
         forecast: vec![],
         recording: false,
@@ -1160,6 +1165,7 @@ fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
     let projects = Projects {
         default: big.clone(),
         active: Some(big.clone()),
+        local_stands_in: false,
         saved: vec![big],
         forecast: Vec::new(),
         recording: false,
@@ -1599,6 +1605,7 @@ fn sidebar_host(run: &TestRealtime) -> LargeGraphHost {
     let projects = Projects {
         default,
         active: None,
+        local_stands_in: false,
         saved,
         forecast: Vec::new(),
         recording: false,
@@ -3356,6 +3363,7 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     assert_eq!(core.saved_projects().len(),1);
     save_offscreen_png(&target,"caption-saved.png");
     assert!(!core.active_features().contains(&true));
+    setup_card::unfold(&mut ctx, &mut target, &mut app);
     let mic = ctx.accessibility().nodes.into_iter().find_map(|(_, n)| {
         (n.role() == Role::Button && n.label() == Some(&ng::SETUP_ENGINE.to_string())
             && n.description() == Some("音声認識エンジンが未選択です。")).then(|| n.bounds()).flatten()
@@ -3426,7 +3434,8 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     click_access_node(&mut ctx, &mut target, &mut app, &astarot_i18n::keys::first_run_setup::TITLE.to_string());
     click_access_node(&mut ctx, &mut target, &mut app, &restore);
     step_frames(&mut ctx, &mut target, &mut app, 4);
-    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::sidebar::CHECKLIST.to_string())));
+    // It comes back as the app starts with it.
+    assert_eq!(setup_card::arrow(&ctx).map(|arrow| arrow.1), Some(false));
     assert!(!core.active_features().contains(&true));
     save_offscreen_png(&target, "setup-restored.png");
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
@@ -3637,10 +3646,9 @@ fn icon_size(icon: cpui::IconName, side: f32) -> (i32, i32) {
 fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_another() {
     use cpui::IconName;
     let _lang = astarot_i18n::testing::use_language("ja");
-    let check = |target: &Offscreen, ctx: &Context, key: astarot_i18n::Key, icon: IconName, side: f32, at: &str| {
-        let name = key.to_string();
+    let check_named = |target: &Offscreen, ctx: &Context, name: &str, icon: IconName, side: f32, at: &str| {
         let tree = ctx.accessibility();
-        let bounds = tree.nodes.iter().find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(&name)).then(|| n.bounds()).flatten());
+        let bounds = tree.nodes.iter().find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(name)).then(|| n.bounds()).flatten());
         let r = bounds.unwrap_or_else(|| panic!("{at}: no {name}"));
         // The icon of a button with its name stands in the middle of the rail.
         let x = if r.width() > 200. { 47. } else { (r.x0 + r.x1) / 2. };
@@ -3652,6 +3660,9 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
         // The place of an icon in its button may round either edge.
         let close = (drawn.0 - wanted.0).abs() <= 1 && (drawn.1 - wanted.1).abs() <= 1;
         assert!(close, "{at}: {name} is {drawn:?}, not {wanted:?}");
+    };
+    let check = |target: &Offscreen, ctx: &Context, key: astarot_i18n::Key, icon: IconName, side: f32, at: &str| {
+        check_named(target, ctx, &key.to_string(), icon, side, at);
     };
     for (percent, side, bar) in [(100, 16., 20.), (150, 20., 24.), (200, 20., 24.)] {
         // Without a workflow of the user's own, so that the setup card is there.
@@ -3681,11 +3692,15 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
             (ng::sidebar::COLLAPSE, IconName::Sidebar, side),
             (ng::sidebar::FIND, IconName::Search, side),
             (ng::sidebar::FOLD_LIST, IconName::ChevronUp, side),
-            (ng::sidebar::CLOSE_SETUP, IconName::ChevronDown, side),
         ];
         for (key, icon, side) in both.into_iter().chain(open) {
             check(&target, &ctx, key, icon, side, &format!("{percent}% open"));
         }
+        check_named(&target, &ctx, &setup_card::name(&ctx), IconName::ChevronDown, side, &format!("{percent}% setup folded"));
+        setup_card::unfold(&mut ctx, &mut target, &mut app);
+        click_at(&mut ctx, &mut target, &mut app, 700., 700.);
+        check_named(&target, &ctx, &setup_card::name(&ctx), IconName::ChevronUp, side, &format!("{percent}% setup open"));
+        check(&target, &ctx, ng::sidebar::CLOSE_SETUP, IconName::Close, side, &format!("{percent}% setup open"));
         click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::COLLAPSE.to_string());
         click_at(&mut ctx, &mut target, &mut app, 700., 700.);
         ctx.input.pointer = None;
@@ -4553,6 +4568,7 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
         ctx.set_window_focused(true);
         let mut target = offscreen_with_jp_fonts(width, host.height, 1.);
         let mut baseline: Option<Vec<cpui::accesskit::Rect>> = None;
+        let mut now = Instant::now();
         for state in ["idle", "live", "exception", "move", "cancel"] {
             match state {
                 "live" => host.audience = live.clone(),
@@ -4571,7 +4587,12 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
                 "cancel" => ctx.input.push_key(Key::Escape),
                 _ => {}
             }
-            for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+            // Rows that a move passed have the time to slide into their places.
+            for _ in 0..4 {
+                now += Duration::from_millis(50);
+                ctx.input.time = Some(now);
+                let _ = ctx.frame(&mut target, &mut host);
+            }
             save_offscreen_png(&target, &format!("rows-{width}-{scale}-{state}.png"));
             let tree = ctx.accessibility();
             let mut bounds = Vec::new();
@@ -4597,7 +4618,6 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
                 bounds.push(row.bounds().unwrap());
             }
             if state == "live" {
-                let mut now = std::time::Instant::now();
                 ctx.input.pointer = Some((bounds[0].x0 as f32 + 15., bounds[0].y0 as f32 + 15.));
                 for _ in 0..12 {
                     now += std::time::Duration::from_millis(60);
@@ -4609,7 +4629,6 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
                     v.contains(&ng::sidebar::DEFAULT_NAME.to_string()) && v.contains("ノードが動作中"))));
                 save_offscreen_png(&target, &format!("rows-{width}-{scale}-hint.png"));
                 ctx.input.pointer = None;
-                ctx.input.time = None;
             }
             assert_eq!(baseline.get_or_insert(bounds.clone()), &bounds);
         }
@@ -4652,15 +4671,12 @@ fn the_tools_over_the_graph_name_a_clean_workflow_and_what_became_of_it() {
 }
 
 #[test]
-fn three_workflows_fit_above_the_setup_shortcut_at_double_scale() {
+fn setup_shortcut_says_what_to_do_and_keeps_the_reason_in_its_description() {
     use astarot_ui::setup_progress::ReadinessSource;
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::isolated(false, |_| {});
     let core = run.realtime.backend().core();
-    core.config().set("UI_SCALING", json!(200)).unwrap();
-    for i in 1..=6 {
-        core.save_project(core.default_project().duplicate(format!("配信用の字幕 {i}"))).unwrap();
-    }
+    core.save_project(core.default_project().duplicate("配信用の字幕".into())).unwrap();
     let mut app = run.build_app();
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     ctx.set_window_focused(true);
@@ -4670,24 +4686,123 @@ fn three_workflows_fit_above_the_setup_shortcut_at_double_scale() {
         ctx.input.push_key(Key::Escape);
         step_frames(&mut ctx, &mut target, &mut app, 4);
     }
-    app.setup_monitor_mut().set_for_test(ReadinessSource::Loaded(json!({
-        "transcription_send":{"ready":false,"reason":"asr_models"}
-    })), None);
-    step_frames(&mut ctx, &mut target, &mut app, 4);
-    save_offscreen_png(&target, "setup-rows-at-double-scale.png");
-    let tree = ctx.accessibility();
-    let button = |key: astarot_i18n::Key| tree.nodes.iter().find_map(|(_, n)|
-        (n.role() == Role::Button && n.label()? == key.to_string()).then(|| n.bounds()).flatten()
-    ).unwrap_or_else(|| panic!("missing {key}"));
-    let setup = button(ng::sidebar::CHECKLIST);
-    let shortcut = button(ng::SETUP_ASR_MODELS);
-    // Over the disc, which stands where the rail has it.
-    assert!(shortcut.y1 <= setup.y0 && setup.y1 <= button(ng::sidebar::LOG).y0);
-    let rows: Vec<_> = tree.nodes.iter().filter_map(|(_, n)|
-        (n.role() == Role::Button && n.label()?.contains(" / 7  ")).then(|| n.bounds()).flatten()
-    ).collect();
-    assert_eq!(rows.iter().filter(|r| r.y0 >= 0. && r.y1 <= shortcut.y0).count(), 3, "{rows:?} {shortcut:?}");
+    let ready = json!({"ready": true});
+    let blocked = |reason: &str| json!({"ready": false, "reason": reason});
+    // What the core reports, the row's words, the reason it keeps, and the setting or the page it opens.
+    let cases = [
+        ("transcription_send", "asr_engine", "音声認識エンジンを選ぶ", "音声認識エンジンが未選択です。", Ok("transcription.engine")),
+        ("transcription_send", "asr_models", "音声認識モデルを取得する", "音声認識モデルまたはVADモデルが未設定です。", Ok("transcription.downloads")),
+        ("translation", "translation_model", "翻訳モデルを取得する", "翻訳モデルが未取得です。", Ok("translation.downloads")),
+        ("translation", "translation_downloading", "翻訳モデルの取得状況を見る", "翻訳モデルを取得中です…", Ok("translation.downloads")),
+        // No one setting settles these.
+        ("transcription_send", "asr_external_server", "「音声認識（ASR）」を開く", "外部ASRサーバーのURLが正しくありません。", Err(PageId::Transcription)),
+        ("translation", "translation_unavailable", "「翻訳」を開く", "選択中の翻訳モデルは取得できません。", Err(PageId::Translation)),
+    ];
+    for (feature, reason, label, why, opens) in cases {
+        let mut readiness = json!({"transcription_send": ready, "transcription_receive": ready, "translation": ready});
+        readiness[feature] = blocked(reason);
+        app.open_graph_workspace();
+        app.setup_monitor_mut().set_for_test(ReadinessSource::Loaded(readiness), None);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        setup_card::unfold(&mut ctx, &mut target, &mut app);
+        save_offscreen_png(&target, &format!("setup-shortcut-{reason}.png"));
+        let tree = ctx.accessibility();
+        let row = tree.nodes.iter().find_map(|(_, n)| {
+            (n.role() == Role::Button && n.label() == Some(label) && n.description().is_some_and(|told| told.starts_with(why))).then(|| n.bounds()).flatten()
+        });
+        let row = row.unwrap_or_else(|| panic!("{reason}: no row says {label} with {why}"));
+        // The row fits the open sidebar with its arrow.
+        let last = tree.nodes.iter().find_map(|(_, n)| {
+            (n.label()? == ng::sidebar::FOLD_LIST.to_string()).then(|| n.bounds()).flatten()
+        }).unwrap();
+        assert!(row.x1 <= last.x1, "{reason}: {row:?} {last:?}");
+        click_at(&mut ctx, &mut target, &mut app, ((row.x0 + row.x1) / 2.) as f32, ((row.y0 + row.y1) / 2.) as f32);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        let frame = app.settings_frame();
+        assert_eq!(frame.revealed_setting().map(|entry| entry.id), opens.ok(), "{reason}");
+        if let Err(page) = opens {
+            assert_eq!(frame.page(), page, "{reason}");
+        }
+    }
     run.shutdown();
+}
+
+#[test]
+fn setup_shortcut_names_the_thing_alone_where_the_sidebar_has_no_room() {
+    setup_shortcut_fits_the_sidebar("ja");
+}
+
+#[test]
+fn setup_shortcut_names_the_thing_alone_where_the_sidebar_has_no_room_in_english() {
+    setup_shortcut_fits_the_sidebar("en");
+}
+
+fn setup_shortcut_fits_the_sidebar(lang: &str) {
+    use astarot_ui::setup_progress::ReadinessSource;
+    // The rows, by the name each gives assistive technology. Of the translation model there are
+    // two, which name it alike where there is no room.
+    let reasons = || [
+        ("transcription_send", "asr_engine", ng::SETUP_ENGINE.to_string()),
+        ("transcription_send", "asr_models", ng::SETUP_ASR_MODELS.to_string()),
+        ("translation", "translation_model", ng::SETUP_TRANSLATION_MODEL.to_string()),
+        ("translation", "translation_downloading", ng::SETUP_TRANSLATION_DOWNLOAD.to_string()),
+        ("transcription_send", "asr_external_server", tr!(ng::SETUP_OPEN_PAGE, page = PageId::Transcription.label().to_string()).to_string()),
+    ];
+    let ready = json!({"ready": true});
+    let _lang = astarot_i18n::testing::use_language(lang);
+    for scale in [100, 125, 150, 200] {
+        let run = TestRealtime::isolated(false, |_| {});
+        let core = run.realtime.backend().core();
+        core.config().set("UI_SCALING", json!(scale)).unwrap();
+        core.save_project(core.default_project().duplicate("配信用の字幕".into())).unwrap();
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        // Each row's width in a window this wide, and whether the row ends inside the
+        // sidebar's content.
+        let mut rows = |width: f32| {
+            let mut target = offscreen_with_jp_fonts(width, 720., 1.);
+            step_frames(&mut ctx, &mut target, &mut app, 8);
+            if app.first_run_mut().is_open() {
+                ctx.input.push_key(Key::Escape);
+                step_frames(&mut ctx, &mut target, &mut app, 4);
+            }
+            reasons().map(|(feature, reason, name)| {
+                let mut readiness = json!({"transcription_send": ready, "transcription_receive": ready, "translation": ready});
+                readiness[feature] = json!({"ready": false, "reason": reason});
+                app.open_graph_workspace();
+                app.setup_monitor_mut().set_for_test(ReadinessSource::Loaded(readiness), None);
+                step_frames(&mut ctx, &mut target, &mut app, 4);
+                setup_card::unfold(&mut ctx, &mut target, &mut app);
+                save_offscreen_png(&target, &format!("setup-shortcut-room-{lang}-{width}-{scale}-{reason}.png"));
+                let tree = ctx.accessibility();
+                let bounds = |label: String| tree.nodes.iter().find_map(|(_, n)| {
+                    (n.role() == Role::Button && n.label()? == label).then(|| n.bounds()).flatten()
+                });
+                let row = bounds(name).unwrap_or_else(|| panic!("{lang} {width} {scale}%: no row for {reason}"));
+                (row.x1 - row.x0, row.x1 <= bounds(ng::sidebar::FOLD_LIST.to_string()).unwrap().x1)
+            })
+        };
+        let (wide, narrow) = (rows(1280.), rows(959.));
+        let at = format!("{lang} {scale}%: {wide:?} {narrow:?}");
+        assert!(wide.iter().all(|row| row.1), "{at}");
+        // In a narrow window a row that says what to do ends inside the content, or it shows the
+        // name alone and is shorter.
+        for (wide, narrow) in wide.iter().zip(&narrow).take(4) {
+            assert!(narrow.1 || narrow.0 < wide.0 - 0.5, "{at}");
+        }
+        match scale {
+            // Of the translation model, a narrow window has room for what to do as well.
+            100 => assert_eq!((narrow[2].0, narrow[3].0), (wide[2].0, wide[3].0), "{at}"),
+            // The wide window says what to do and the narrow one only names it, also the page.
+            125 => assert!(wide.iter().zip(&narrow).skip(3).all(|(wide, narrow)| wide.0 > narrow.0), "{at}"),
+            _ => {}
+        }
+        if scale > 125 {
+            assert_eq!(narrow[2].0, narrow[3].0, "{at}");
+        }
+        run.shutdown();
+    }
 }
 
 #[test]
@@ -4860,6 +4975,10 @@ fn setup_card_round_trips_without_a_realtime_controller() {
         let has_close = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_, n)| {
             n.role() == Role::Button && n.label() == Some(&close)
         });
+        // The rail has no card to unfold, and keeps the button in sight.
+        assert_eq!(setup_card::arrow(&ctx).is_some(), width == 1280.);
+        assert_eq!(has_close(&ctx), width != 1280.);
+        setup_card::unfold(&mut ctx, &mut target, &mut app);
         assert!(has_close(&ctx), "no close button at {width}");
         save_offscreen_png(&target, &format!("setup-close-{width}.png"));
         if linked {
@@ -4896,6 +5015,7 @@ fn setup_card_round_trips_without_a_realtime_controller() {
         assert!(config.read(keys::WORKFLOW_CARD_DISMISSED));
         click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::SHOW_SETUP.to_string());
         assert!(!config.read(keys::WORKFLOW_CARD_DISMISSED));
+        setup_card::unfold(&mut ctx, &mut target, &mut app);
         assert!(has_close(&ctx));
     }
     run.shutdown();
@@ -4954,7 +5074,7 @@ fn workflow_row_names_a_capture_outside_its_nodes_as_the_cards_do() {
     // The workflow is applied in every state. A template starts with every node off, and the
     // speech recognition page can still start the capture.
     let states = [
-        ("mic-idle", LiveAudienceSummary { translation_live: true, ..Default::default() }, false, "収音停止中  0/4 ノードが動作中".to_string()),
+        ("mic-idle", LiveAudienceSummary { translation_live: true, ..Default::default() }, false, "収音していません  0/4 ノードが動作中".to_string()),
         ("outside", capturing.clone(), false, ng::sidebar::OUTSIDE_CAPTURE.to_string()),
         ("counted", capturing, true, "収音中  3/4 ノードが動作中".to_string()),
     ];

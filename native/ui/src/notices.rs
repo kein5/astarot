@@ -111,6 +111,11 @@ fn lookup_error_text(code: &str, result: &Value) -> Option<String> {
     None
 }
 
+/// Listening's own words for a failure whose general words name the microphone.
+pub(crate) fn listening_words(code: &str) -> Option<String> {
+    errors::key_in("realtime_toggle.listening", code).map(|key| key.to_string())
+}
+
 /// Resolves a core refusal or failure into localized user-facing text.
 ///
 /// Checks `details.reason` first (so `TRANSCRIPTION_SEND_NOT_READY` / `TRANSCRIPTION_RECEIVE_NOT_READY`
@@ -119,6 +124,11 @@ fn lookup_error_text(code: &str, result: &Value) -> Option<String> {
 pub fn resolve_error_text(code: Option<&str>, reason: Option<&str>, result: &Value, endpoint: &str) -> (String, bool) {
     let code = code.filter(|value| !value.is_empty());
     let reason = reason.filter(|value| !value.is_empty());
+    if code == Some("TRANSCRIPTION_RECEIVE_NOT_READY")
+        && let Some(text) = reason.and_then(listening_words)
+    {
+        return (text, false);
+    }
     if let Some(reason) = reason
         && let Some(text) = lookup_error_text(reason, result)
     {
@@ -187,6 +197,17 @@ pub fn refusal_page(code: Option<&str>, reason: Option<&str>, fallback: Option<P
         }
     }
     fallback
+}
+
+/// The settings page that `why` text to speech could not start sends the user to.
+pub fn tts_start_page(why: Key) -> PageId {
+    if why == voice_ui::errors::VOICE_ROUTE_MUTED {
+        PageId::Device
+    } else if why == voice_ui::errors::SPEECH_SERVER_MODEL_TOO_NEW {
+        PageId::Updater
+    } else {
+        PageId::Tts
+    }
 }
 
 /// The notice of a line the core sent by itself, or none for a line that is no notice.

@@ -260,3 +260,111 @@ fn a_capture_neither_moves_nor_changes_the_mark() {
     assert_eq!(stage.applied(), before);
     run.shutdown();
 }
+
+#[test]
+fn reordered_workflow_rows_slide_one_row_and_snap_when_motion_is_reduced() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    // Two drawings of the same rows may round the edge of a corner differently.
+    let same = |a: &[u32], b: &[u32]| {
+        a.iter().zip(b).all(|(a, b)| a.to_le_bytes().iter().zip(b.to_le_bytes()).all(|(a, b)| a.abs_diff(b) <= 2))
+    };
+    // The sidebar at rest after each move, in the run with motion.
+    let mut rest: Vec<Vec<u32>> = Vec::new();
+    for reduced in [false, true] {
+        let mut host = sidebar_host(&run);
+        host.projects.saved.truncate(4);
+        for (project, name) in host.projects.saved.iter_mut().zip(["字幕だけ", "配信用", "聞き取り", "おしゃべりAI"]) {
+            project.name = name.into();
+        }
+        host.audience = LiveAudienceSummary::default();
+        host.theme = host.theme.with_reduced_motion(reduced);
+        let mut ctx = Context::new(host.theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
+        let start = Instant::now();
+        let mut ms = 0;
+        // The rows as drawn, from the left edge to the end of the sidebar.
+        let sidebar = |target: &Offscreen| {
+            let snap = target.snapshot();
+            let rows = snap.pixels.chunks(snap.width as usize).take(420);
+            rows.flat_map(|row| row[..290].iter().copied()).collect::<Vec<_>>()
+        };
+        let mut shoot = |host: &mut LargeGraphHost, ctx: &mut Context, after: u64, key: Option<Key>, shot: &str| {
+            ms += after;
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            if let Some(key) = key {
+                ctx.input.push_key(key);
+            }
+            let output = ctx.frame(&mut target, host);
+            if !shot.is_empty() {
+                save_offscreen_png(&target, shot);
+            }
+            (sidebar(&target), output.repaint)
+        };
+        let mut frame = |host: &mut LargeGraphHost, ctx: &mut Context, after: u64, key: Option<Key>| {
+            shoot(host, ctx, after, key, "")
+        };
+        let place = |ctx: &Context, name: &str| {
+            let tree = ctx.accessibility();
+            let row = tree.nodes.iter().find_map(|(_, n)| {
+                (n.role() == Role::Button && n.label()?.contains(&format!("  {name}  "))).then(|| n.bounds()).flatten()
+            });
+            row.unwrap_or_else(|| panic!("no row for {name}")).y0
+        };
+        for _ in 0..4 {
+            frame(&mut host, &mut ctx, 50, None);
+        }
+        let slots = ["字幕だけ", "配信用", "聞き取り"].map(|name| place(&ctx, name));
+        let row = slots[1] - slots[0];
+        assert_eq!(slots[2] - slots[1], row);
+
+        // Focus the first saved workflow from the keyboard and pick it up.
+        frame(&mut host, &mut ctx, 10, Some(Key::Tab));
+        for _ in 0..200 {
+            if focused_label(&ctx).contains("  字幕だけ  ") {
+                break;
+            }
+            let key = if focused_label(&ctx).contains(" / 5  ") { Key::Down } else { Key::Tab };
+            frame(&mut host, &mut ctx, 10, Some(key));
+        }
+        assert!(focused_label(&ctx).contains("  字幕だけ  "), "{}", focused_label(&ctx));
+        frame(&mut host, &mut ctx, 10, Some(Key::Space));
+        for _ in 0..5 {
+            frame(&mut host, &mut ctx, 50, None);
+        }
+        let label = if reduced { "reduced" } else { "motion" };
+        for (step, key) in [("down", Key::Down), ("up", Key::Up)] {
+            // The key arrives with the first frame, and the times follow it.
+            let mut shown = Vec::new();
+            for (at, after) in [(0, 0), (40, 40), (80, 40), (120, 40), (160, 40), (240, 80)] {
+                let shot = format!("reorder-{label}-{step}-{at:03}.png");
+                let (pixels, more) = shoot(&mut host, &mut ctx, after, (at == 0).then_some(key), &shot);
+                shown.push((at, pixels, more, place(&ctx, "字幕だけ"), place(&ctx, "配信用")));
+            }
+            // The picked row is in its new place on the first frame, and stays.
+            let picked = if step == "down" { slots[1] } else { slots[0] };
+            let passed = if step == "down" { slots[0] } else { slots[1] };
+            assert!(shown.iter().all(|frame| frame.3 == picked), "{label} {step}");
+            let last = shown.last().unwrap();
+            assert!(!last.2, "{label} {step}: at rest after the motion");
+            assert_eq!(last.4, passed);
+            if reduced {
+                // No frame differs from the rest: it looks as the run with motion ends.
+                let settled = &rest[usize::from(step == "up")];
+                for (at, pixels, more, _, to) in &shown {
+                    assert!(same(pixels, settled) && !more && *to == passed, "{step}: did not snap at {at} ms");
+                }
+            } else {
+                // One row in the theme's motion: on its way at 80 ms, home at 120 ms.
+                let on_the_way = |at: u64| (shown.iter().find(|frame| frame.0 == at).unwrap().4 - passed).abs();
+                assert!(on_the_way(0) > on_the_way(40) && on_the_way(40) > on_the_way(80), "{step}");
+                assert!(on_the_way(80) > 0. && on_the_way(80) < row / 4., "{step}: {}", on_the_way(80));
+                assert_eq!((on_the_way(120), on_the_way(160)), (0., 0.), "{step}");
+                assert!(!same(&shown[0].1, &last.1) && same(&shown[3].1, &last.1), "{step}: the frames show the move and end at rest");
+                rest.push(last.1.clone());
+            }
+        }
+    }
+    run.shutdown();
+}

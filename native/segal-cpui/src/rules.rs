@@ -8,6 +8,8 @@ use crate::color::{Oklch, Rgb, hue_apart, to_oklch};
 use crate::themes::{PRESETS, ThemeColors, sample_themes};
 use crate::tokens::{FOCUS_RING_ALPHA, KeptColors, SegalPalette, SegalScale, SegalTheme, Step, contrast_ratio, tint_over};
 use crate::components::ReadoutTone;
+use crate::item_list::selected_ground;
+use crate::state_mark::ItemMark;
 use crate::widgets::{danger_theme, progress_fill};
 
 /// Segal keeps the off switch knob white across themes.
@@ -570,6 +572,21 @@ fn edges_marks_and_the_focus_reach_3_on_what_is_beside_them() {
         found.reaches(name, "an on switch's knob on its track", (t.accent_foreground, t.accent), 3.0);
         found.reaches(name, "an on switch's knob on its track under the pointer", (t.accent_foreground, t.accent_hover), 3.0);
         found.reaches(name, "a check on the primary fill", (t.accent_foreground, t.accent), 3.0);
+        // What the selected row of a list in the sidebar holds.
+        let row = tint_over(selected_ground(&p), p.rail);
+        for (what, color, least) in [
+            ("the name", p.text, 4.5),
+            ("the groove of an off switch", t.border_strong, 3.0),
+            ("the groove of an on switch", t.accent, 3.0),
+            ("the ring", p.focus, 3.0),
+        ] {
+            found.reaches(name, &format!("{what} on the selected row"), (color, row), least);
+        }
+        // The mark of a row that is off is pale, and the extreme colors of a custom theme leave it a little short.
+        let pale = case.preset.then_some(ItemMark::Off);
+        for mark in [ItemMark::Stopped, ItemMark::Attention, ItemMark::Starting, ItemMark::Running, ItemMark::Failed].into_iter().chain(pale) {
+            found.reaches(name, &format!("the mark {mark:?} on the selected row"), (tint_over(mark.color(&case.theme), row), row), 3.0);
+        }
         for tone in [ReadoutTone::Info, ReadoutTone::Active, ReadoutTone::Warning, ReadoutTone::Failed] {
             found.reaches(name, &format!("a {tone:?} progress bar's value on its groove"), (progress_fill(&case.theme, tone), p.track), 3.0);
         }

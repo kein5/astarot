@@ -1817,6 +1817,49 @@ fn the_recognition_choices_mark_only_the_recommendation_for_each_input() {
 }
 
 #[test]
+fn a_language_the_model_in_use_does_not_take_is_said_at_the_input() {
+    use serde_json::json;
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Transcription);
+    stage.app.transcription.downloads_mut().set_for_test(
+        &json!({"models":[
+            {"id":"european","name":"European","target":"asr","speech":{"languages":["de","en"],"detects":true}},
+            {"id":"japanese","name":"Japanese only","target":"asr","speech":{"languages":["ja"],"detects":false}},
+            {"id":"registered","name":"Registered","target":"asr"}
+        ]}),
+        &json!({"downloaded":{"european":{"model":"european.gguf"},"japanese":{"model":"japanese.gguf"},"registered":{"model":"registered.gguf"}}}),
+    );
+    let unrecognized = "European does not recognize Japanese. Choose another language, or a model that recognizes it.";
+    let undetected = "Japanese only cannot detect the language. Choose the language, or a model that detects it.";
+    for (server, mic_model, listening_model, mic_language, said) in [
+        ("bundled", "european.gguf", "", "ja", vec![unrecognized]),
+        ("bundled", "european.gguf", "", "de", vec![]),
+        ("bundled", "european.gguf", "japanese.gguf", "auto", vec![undetected]),
+        ("bundled", "japanese.gguf", "", "ja", vec![undetected]),
+        // What one's own model or a server of one's own recognizes is not known here.
+        ("bundled", "registered.gguf", "", "ja", vec![]),
+        ("bundled", "elsewhere.gguf", "", "ja", vec![]),
+        ("external", "european.gguf", "japanese.gguf", "ja", vec![]),
+    ] {
+        stage.app.config.update("SPEECH_SERVER_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["profiles"]["asr"]["model"] = json!(mic_model);
+            next["profiles"]["asr"]["listening_model"] = json!(listening_model);
+            next
+        });
+        stage.app.config.update("REALTIME_ASR_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["server"] = json!(server);
+            next["mic"]["language"] = json!(mic_language);
+            next
+        });
+        stage.frames(2);
+        let warned: Vec<String> = stage.labels(Role::Status).into_iter().filter(|words| words.contains("does not recognize") || words.contains("cannot detect")).collect();
+        assert_eq!(warned, said, "{server}, {mic_model}, {listening_model}, {mic_language}");
+    }
+}
+
+#[test]
 fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Transcription);
@@ -1878,6 +1921,40 @@ fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
     assert!(stage.node(Role::Switch, "Check recognized lines before sending").is_disabled());
 }
 
+/// The names and the values the page shows now.
+fn shown_names(stage: &Stage) -> Vec<String> {
+    stage.nodes().into_iter().flat_map(|(_, node)| [node.label().map(str::to_owned), node.value().map(str::to_owned)]).flatten().collect()
+}
+
+/// The settings pages that `words` name, in their order, and what they name that is not there.
+/// `there` holds the names that a failure can be about, by page.
+fn named_places(language: &str, words: &str, there: &[(PageId, Vec<String>)]) -> (Vec<PageId>, Vec<String>) {
+    // What the words name: each step of a way ("Settings → Device"), and each quoted name.
+    let ways: Vec<&str> = words.split('→').skip(1).map(|rest| rest.trim_start().trim_start_matches(['「', '"'])).collect();
+    let quoted: Vec<&str> = match language {
+        "ja" => words.split('「').skip(1).filter_map(|rest| rest.split('」').next()).collect(),
+        _ => words.split('"').skip(1).step_by(2).collect(),
+    };
+    let mut pages: Vec<PageId> = PAGES
+        .iter()
+        .map(|page| page.id)
+        .filter(|page| {
+            let label = page.label().to_string();
+            quoted.contains(&label.as_str()) || ways.iter().any(|way| way.starts_with(&label))
+        })
+        .collect();
+    pages.sort_by_key(|page| words.find(&page.label().to_string()));
+    let rows: Vec<&String> = there.iter().filter(|(page, _)| pages.contains(page)).flat_map(|(_, names)| names).filter(|name| name.chars().count() > 1).collect();
+    // The name of a row ends where the sentence goes on: "Voice" is not the "Voice route".
+    let ends = |rest: &str| !rest.trim_start().starts_with(char::is_alphanumeric);
+    let is_page = |name: &str| pages.iter().any(|page| name.starts_with(&page.label().to_string()));
+    let mut missing: Vec<String> = ways.iter().filter(|way| !is_page(way) && !rows.iter().any(|row| way.strip_prefix(row.as_str()).is_some_and(ends))).map(|way| format!("→ {way}")).collect();
+    // A button is read with the name of its row before its own, and a group of models with
+    // their number after it.
+    missing.extend(quoted.iter().filter(|name| !is_page(name) && !rows.iter().any(|row| row.starts_with(*name) || row.ends_with(&format!(": {name}")))).map(|name| format!("\"{name}\"")));
+    (pages, missing)
+}
+
 /// The words of a failure of speech recognition send the user to a settings page, and often to a
 /// row of it. The page has to be the one the button beside the words opens, and the row has to be
 /// there: the words of 0.8 named tabs and choices the pages no longer have.
@@ -1886,7 +1963,6 @@ fn the_words_of_a_recognition_failure_lead_to_a_setting_that_is_there() {
     use serde_json::json;
     for language in ["en", "ja"] {
         let _language = astarot_i18n::testing::use_language(language);
-        let labels = |stage: &Stage| stage.nodes().into_iter().flat_map(|(_, node)| [node.label().map(str::to_owned), node.value().map(str::to_owned)]).flatten().collect::<Vec<_>>();
         // Both pages with the rows a failure can be about: the models to download, and the inputs
         // an earlier version set for the captions alone.
         let mut stage = Stage::on(PageId::Transcription);
@@ -1898,7 +1974,7 @@ fn the_words_of_a_recognition_failure_lead_to_a_setting_that_is_there() {
             &json!({}),
         );
         stage.frames(2);
-        let mut transcription = labels(&stage);
+        let mut transcription = shown_names(&stage);
         // The rows of an external server are drawn only beside a running core.
         transcription.push(astarot_i18n::keys::cpui::settings::transcription::CAPTION_MODEL.to_string());
 
@@ -1907,7 +1983,7 @@ fn the_words_of_a_recognition_failure_lead_to_a_setting_that_is_there() {
         (realtime.mic.follow_devices, realtime.speaker.follow_devices) = (false, false);
         stage.app.config.write(keys::REALTIME_ASR_SETTINGS, realtime).expect("saved");
         stage.frames(2);
-        let device = labels(&stage);
+        let there = [(PageId::Transcription, transcription), (PageId::Device, shown_names(&stage))];
 
         let mut wrong = Vec::new();
         let mut led = Vec::new();
@@ -1921,38 +1997,8 @@ fn the_words_of_a_recognition_failure_lead_to_a_setting_that_is_there() {
             if words.contains("Privacy & security") || words.contains("プライバシーとセキュリティ") {
                 continue;
             }
-            // What the words name: each step of a way ("Settings → Device"), and each quoted name.
-            let ways: Vec<&str> = words.split('→').skip(1).map(|rest| rest.trim_start().trim_start_matches('「')).collect();
-            let quoted: Vec<&str> = match language {
-                "ja" => words.split('「').skip(1).filter_map(|rest| rest.split('」').next()).collect(),
-                _ => words.split('"').skip(1).step_by(2).collect(),
-            };
-            let pages: Vec<PageId> = PAGES
-                .iter()
-                .map(|page| page.id)
-                .filter(|page| {
-                    let label = page.label().to_string();
-                    quoted.contains(&label.as_str()) || ways.iter().any(|way| way.starts_with(&label))
-                })
-                .collect();
-            let rows: Vec<&String> = pages
-                .iter()
-                .flat_map(|page| match page {
-                    PageId::Transcription => transcription.as_slice(),
-                    PageId::Device => device.as_slice(),
-                    _ => &[],
-                })
-                .filter(|label| label.chars().count() > 1)
-                .collect();
-            let is_page = |name: &str| pages.iter().any(|page| name.starts_with(&page.label().to_string()));
-            for way in ways.iter().filter(|way| !is_page(way) && !rows.iter().any(|row| way.starts_with(row.as_str()))) {
-                wrong.push(format!("{}: nothing there is called → {way}", key.name()));
-            }
-            // A button is read with the name of its row before its own, and a group of models with
-            // their number after it.
-            for name in quoted.iter().filter(|name| !is_page(name) && !rows.iter().any(|row| row.starts_with(*name) || row.ends_with(&format!(": {name}")))) {
-                wrong.push(format!("{}: nothing there is called \"{name}\"", key.name()));
-            }
+            let (pages, missing) = named_places(language, &words, &there);
+            wrong.extend(missing.into_iter().map(|name| format!("{}: nothing there is called {name}", key.name())));
             if let Some(code) = code
                 && !pages.is_empty()
             {
@@ -1964,6 +2010,88 @@ fn the_words_of_a_recognition_failure_lead_to_a_setting_that_is_there() {
             }
         }
         assert!(led.contains(&"realtime_endpoint_required") && led.contains(&"speech_server_exited"), "{language}: {led:?}");
+        assert!(wrong.is_empty(), "{language}:\n{}", wrong.join("\n"));
+    }
+}
+
+/// The same of text to speech: what it could not start for, why a message was not read aloud, and
+/// what the page says under the engine that reads Japanese.
+#[test]
+fn the_words_of_a_speech_failure_lead_to_a_setting_that_is_there() {
+    use astarot_i18n::keys::{speech_servers, voice};
+    use serde_json::json;
+    for language in ["en", "ja"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let more = astarot_i18n::keys::config_page::common::ADVANCED_SECTION.to_string();
+        // The page as each engine that reads Japanese leaves it, with "More settings" open.
+        let mut tts = Vec::new();
+        for (engine, server) in [("speechcpp", "bundled"), ("speechcpp", "external"), ("voicevox", "bundled"), ("voicevox_core", "bundled")] {
+            let mut stage = Stage::on(PageId::Tts);
+            stage.app.tts.downloads_mut().set_for_test(
+                &json!({"models":[
+                    {"id":"irodori-v5-q8","name":"v5","target":"japanese","total_bytes":1,"license":"MIT"},
+                    {"id":"multi","name":"multi","target":"multilingual","total_bytes":1,"license":"MIT"},
+                    {"id":"voices","name":"voices","target":"voicevox","total_bytes":1,"license":"MIT"},
+                ]}),
+                &json!({"downloaded":{"irodori-v5-q8":{"model":"v5.gguf"}}}),
+            );
+            stage.app.tts.runtimes_mut().set_for_test(&json!({"runtimes":[{"id":"voicevox","name":"VOICEVOX","version":"v1","license":"MIT","download_bytes":1,"disk_bytes":1}]}), &json!({}));
+            stage.app.config.update("SPEECH_SERVER_SETTINGS", |saved| {
+                let mut next = saved.clone();
+                next["profiles"]["japanese"]["model"] = json!("v5.gguf");
+                next
+            });
+            stage.app.config.update("VOICE_SETTINGS", |saved| {
+                let mut next = saved.clone();
+                next["japanese_engine"] = json!(engine);
+                next["japanese_server"] = json!(server);
+                next["japanese_voice"] = json!("none");
+                next
+            });
+            stage.frames(2);
+            stage.click(Role::Button, &more);
+            tts.extend(shown_names(&stage));
+        }
+        // Only the state of the two servers: nothing is downloaded or set up in that row.
+        tts.retain(|name| *name != speech_servers::SETUP_TITLE.to_string());
+        // The choices of a list are drawn once it is open, and the processor VOICEVOX reads on
+        // only on Windows.
+        tts.extend([voice::OFF, speech_servers::BUNDLED, speech_servers::EXTERNAL, astarot_i18n::keys::voice_ui::voicevox::DEVICE].map(|name| name.to_string()));
+        let mut stage = Stage::on(PageId::Device);
+        stage.click(Role::Button, &more);
+        let mut device = shown_names(&stage);
+        device.push(voice::ROUTING_MANAGED.to_string());
+        let there = [(PageId::Tts, tts), (PageId::Device, device)];
+
+        let (mut wrong, mut led) = (Vec::new(), 0);
+        for key in astarot_i18n::Key::all() {
+            let failure = key.name().starts_with("voice_ui.errors.") || key.name().starts_with("voice_ui.unread.") || key.name().starts_with("main_page.switch_blocked.tts_");
+            // What the page itself says names the parts of the same page.
+            let on_the_page = key.name().starts_with("voice_ui.engine.description") || (key.name().starts_with("voice_ui.voicevox.voicevox_") && key.name().ends_with("_missing"));
+            if !failure && !on_the_page {
+                continue;
+            }
+            let mut words = key.to_string();
+            if on_the_page {
+                words = format!("Settings → \"{0}\" 「{0}」 {words}", PageId::Tts.label());
+            }
+            let (pages, missing) = named_places(language, &words, &there);
+            wrong.extend(missing.into_iter().map(|name| format!("{}: nothing there is called {name}", key.name())));
+            // 0.8 let the user choose what a server runs on. The page has no such choice.
+            if key.name().starts_with("voice_ui.errors.speech_server_") {
+                let chosen = [speech_servers::DEVICE, speech_servers::CPU].map(|name| name.to_string());
+                wrong.extend(chosen.iter().filter(|name| words.to_lowercase().contains(&name.to_lowercase())).map(|name| format!("{}: {name} cannot be chosen", key.name())));
+            }
+            // Of two ways out, the button opens the one the words name first.
+            if let Some(first) = pages.first().filter(|_| key.name().starts_with("voice_ui.errors.")) {
+                led += 1;
+                let opened = astarot_ui::notices::tts_start_page(*key);
+                if *first != opened {
+                    wrong.push(format!("{}: names {pages:?}, but the button opens {opened:?}", key.name()));
+                }
+            }
+        }
+        assert!(led > 20, "{language}: {led}");
         assert!(wrong.is_empty(), "{language}:\n{}", wrong.join("\n"));
     }
 }
