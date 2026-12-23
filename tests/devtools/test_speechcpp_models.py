@@ -99,6 +99,10 @@ class KeepRevisions(unittest.TestCase):
             "nemotron-3.5-asr-streaming-0.6b", "nemotron-3.5-asr-streaming-0.6b-ja-dialogue",
         })
 
+    def test_the_snapshot_is_the_one_of_the_bundled_release(self):
+        # A new speech.cpp release needs its own `speech models --json` (tools/speechcpp_models.py).
+        self.assertEqual(speechcpp_models.current()["version"], speechcpp_models.bundled_version())
+
     def test_the_written_snapshot_is_what_the_check_accepts(self):
         current = speechcpp_models.current()
         normalized = speechcpp_models.normalize(copy.deepcopy(current), current["version"])
