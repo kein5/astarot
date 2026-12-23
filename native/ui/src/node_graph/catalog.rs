@@ -757,10 +757,12 @@ pub enum ConsentAction {
     Cancelled,
 }
 
-/// Renders the screen-rules confirmation modal ("見出し＋ノード名とワークフロー名＋チェック付き3行＋注記、「やめておく」と「分かった、オンにする」").
+/// Renders the screen-rules confirmation modal ("見出し＋ノード名とワークフロー名＋チェック付き3行＋注記、「やめておく」と「分かった、オンにする」")
+/// and adds its controls to `stops`.
 pub fn show_consent_dialog(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
+    stops: &mut TabStops,
     pending: &mut PendingConsent,
 ) -> Option<ConsentAction> {
     let mut action = None;
@@ -840,7 +842,7 @@ pub fn show_consent_dialog(
                             .children(|ui| {
                                 for (i, label) in items.iter().enumerate() {
                                     ui.key(("ng-consent-check", i), |ui| {
-                                        crate::first_run::wrapped_checkbox(ui, theme, &mut pending.checks[i], label, false);
+                                        stops.add(&crate::first_run::wrapped_checkbox(ui, theme, &mut pending.checks[i], label, false));
                                     });
                                 }
                             });
@@ -855,6 +857,7 @@ pub fn show_consent_dialog(
                                 .small()
                                 .outline()
                                 .response();
+                            stops.add(&cancel);
                             if cancel.clicked() {
                                 action = Some(ConsentAction::Cancelled);
                             }
@@ -865,6 +868,9 @@ pub fn show_consent_dialog(
                                 .when(!all_checked, |b| b.outline())
                                 .disabled(!all_checked)
                                 .response();
+                            if all_checked {
+                                stops.add(&confirm);
+                            }
                             if confirm.clicked() && all_checked {
                                 action = Some(ConsentAction::Approved {
                                     node_id: pending.node_id.clone(),
