@@ -39,6 +39,7 @@ pub mod panel;
 pub mod quick_chat;
 pub mod quick_settings;
 pub mod realtime;
+mod recognition_language;
 pub mod resources_page;
 pub mod runtime_setup;
 pub mod rvc_page;

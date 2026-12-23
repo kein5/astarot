@@ -1816,6 +1816,49 @@ fn the_recognition_choices_mark_only_the_recommendation_for_each_input() {
 }
 
 #[test]
+fn a_language_the_model_in_use_does_not_take_is_said_at_the_input() {
+    use serde_json::json;
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Transcription);
+    stage.app.transcription.downloads_mut().set_for_test(
+        &json!({"models":[
+            {"id":"european","name":"European","target":"asr","speech":{"languages":["de","en"],"detects":true}},
+            {"id":"japanese","name":"Japanese only","target":"asr","speech":{"languages":["ja"],"detects":false}},
+            {"id":"registered","name":"Registered","target":"asr"}
+        ]}),
+        &json!({"downloaded":{"european":{"model":"european.gguf"},"japanese":{"model":"japanese.gguf"},"registered":{"model":"registered.gguf"}}}),
+    );
+    let unrecognized = "European does not recognize Japanese. Choose another language, or a model that recognizes it.";
+    let undetected = "Japanese only cannot detect the language. Choose the language, or a model that detects it.";
+    for (server, mic_model, listening_model, mic_language, said) in [
+        ("bundled", "european.gguf", "", "ja", vec![unrecognized]),
+        ("bundled", "european.gguf", "", "de", vec![]),
+        ("bundled", "european.gguf", "japanese.gguf", "auto", vec![undetected]),
+        ("bundled", "japanese.gguf", "", "ja", vec![undetected]),
+        // What one's own model or a server of one's own recognizes is not known here.
+        ("bundled", "registered.gguf", "", "ja", vec![]),
+        ("bundled", "elsewhere.gguf", "", "ja", vec![]),
+        ("external", "european.gguf", "japanese.gguf", "ja", vec![]),
+    ] {
+        stage.app.config.update("SPEECH_SERVER_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["profiles"]["asr"]["model"] = json!(mic_model);
+            next["profiles"]["asr"]["listening_model"] = json!(listening_model);
+            next
+        });
+        stage.app.config.update("REALTIME_ASR_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["server"] = json!(server);
+            next["mic"]["language"] = json!(mic_language);
+            next
+        });
+        stage.frames(2);
+        let warned: Vec<String> = stage.labels(Role::Status).into_iter().filter(|words| words.contains("does not recognize") || words.contains("cannot detect")).collect();
+        assert_eq!(warned, said, "{server}, {mic_model}, {listening_model}, {mic_language}");
+    }
+}
+
+#[test]
 fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Transcription);
