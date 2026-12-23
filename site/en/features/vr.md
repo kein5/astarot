@@ -66,7 +66,7 @@ The background is a drawing for this page. In use, the captions sit above whatev
 2. In VR, look at your left wrist. The launcher shows the workflow that is on and how it is doing. With none on, it shows "Workflows".
 3. Point at the launcher with the right controller and pull the trigger. A panel with your workflows opens in front of you.
 4. Point at a workflow and pull the trigger to turn it on or off. Tilt the stick to scroll a long list.
-5. To close the panel, press the close button at its upper right or press the launcher again.
+5. To close the panel, press the close button at its upper right or press the launcher again. If the panel is behind you, the first press on the launcher brings it back in front of you, and the next one closes it.
 
 - Turning a workflow off, or turning one on while another is running, asks first, as on the desktop.
 - VR starts the workflow as you last saved it. Save your edits on the desktop first.
@@ -75,7 +75,7 @@ The background is a drawing for this page. In use, the captions sit above whatev
 
 ### Use ASTAROT in VR (VR UI, 0.9.0 and earlier)
 
-> **0.9.0 and earlier** This VR UI is part of 0.9.0 and earlier. Later versions do not have it. A launcher for workflows takes its place ([Turn workflows on and off in VR](#turn-workflows-on-and-off-in-vr-beta)). In 0.9.0 it can only open and close the log and bring it back to you. The steps below are for 0.8.0.
+> **0.9.0 and earlier** This VR UI is part of 0.9.0 and earlier, and of the betas up to 0.10.0-beta.2. Later versions do not have it. A launcher for workflows takes its place ([Turn workflows on and off in VR](#turn-workflows-on-and-off-in-vr-beta)). In 0.9.0 it can only open and close the log and bring it back to you. The two betas also have "Stop all" and a button that stops saving to files. The steps below are for 0.8.0.
 
 Turn on "Show the VR UI" under Settings → "Captions and VR". It shows a launcher on your wrist (a row of buttons) and windows in VR. From there you can turn features and routes on and off (including per-route switches and TTS/RVC volume presets in the "Routes" window under "More windows") and open the log, languages and settings. It works separately from the caption overlay. It comes from upstream VRCT.
 

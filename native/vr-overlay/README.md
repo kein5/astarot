@@ -50,8 +50,9 @@ Python bundled four Noto Sans fonts, for Japanese, Korean, Simplified Chinese an
 
 - `Pane::Launcher` hangs on the left wrist. It fades in while the user looks at it, and takes a press only a moment later, so that turning the wrist does not press it.
 - `Pane::Panel` opens before the user's eyes and stays there in the play space until it is closed.
-- The laser moves the pointer on a page, the trigger presses and the stick scrolls. A press that leaves the page is given up. The hand that carries the launcher cannot point at it.
+- The laser moves the pointer on a page, the trigger presses and the stick scrolls. A press that leaves the page is given up, and so is one whose controller can no longer be read. The hand that carries the launcher cannot point at it.
 - The thread runs at its quicker rate while a page is pointed at or the launcher fades.
+- When SteamVR refuses a page its overlay, both pages go, the captions stay, and the thread asks for the two again after `Options::steamvr_poll`.
 
 The app's side is `native/ui/src/vr_ui.rs`.
 
