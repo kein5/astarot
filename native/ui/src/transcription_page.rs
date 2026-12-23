@@ -299,6 +299,8 @@ pub struct TranscriptionPage {
     texts: Texts,
     sliders: Sliders,
     downloads: ModelDownloads,
+    /// Whether a download started from the list of a node brings Silero VAD.
+    pub(crate) vad_comes_from_node: bool,
     /// Which catalog groups under "On your PC (speech.cpp)" are unfolded.
     vad_open: bool,
     asr_open: bool,
@@ -328,6 +330,7 @@ impl Default for TranscriptionPage {
             texts: Texts::default(),
             sliders: Sliders::default(),
             downloads: ModelDownloads::default().with_proposal_key(crate::bundled_asr_proposal::TRANSCRIPTION_DIALOG_KEY),
+            vad_comes_from_node: false,
             // The one VAD model needs no fold to be looked over. The recognition models are many:
             // the page would be long, and Tab would stop at each of them.
             vad_open: true,
@@ -651,7 +654,7 @@ impl TranscriptionPage {
         }
     }
 
-    /// The downloaded speech.cpp models chosen for Mic input and Listening, and a warning while
+    /// The downloaded speech.cpp models chosen for Mic input and Listening, and a note while
     /// Silero VAD is still unset.
     #[allow(clippy::too_many_arguments)]
     fn show_local_models(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, now: Instant) {
@@ -815,7 +818,12 @@ impl TranscriptionPage {
             describe(ui, theme, &source_models::NONE_ON_PC.to_string());
         }
         if vad_path.is_empty() {
-            status_readout(ui, theme, ReadoutTone::Warning, &own_text::VAD_MISSING_NOTE.to_string());
+            let (tone, note) = if self.vad_comes_from_node || self.downloads.coming("vad") {
+                (ReadoutTone::Info, own_text::VAD_COMING_NOTE)
+            } else {
+                (ReadoutTone::Warning, own_text::VAD_MISSING_NOTE)
+            };
+            status_readout(ui, theme, tone, &note.to_string());
         }
     }
 

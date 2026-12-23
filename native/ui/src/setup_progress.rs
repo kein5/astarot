@@ -28,6 +28,11 @@ pub const FEATURE_READINESS_ENDPOINT: &str = "/get/data/feature_readiness";
 /// core does not know that a download is applied, and the engine chosen, when it ends.
 pub(crate) const ASR_DOWNLOADING: &str = "asr_downloading";
 
+/// Whether the core asks for something a download of the recognition models brings.
+pub(crate) fn asks_for_recognition(block: &Block) -> bool {
+    matches!(block.reason.as_str(), "asr_engine" | "asr_models")
+}
+
 /// What the user's selected uses ask onboarding to prepare (`setupFocus`).
 /// Everything, or uses not known yet, includes every feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -329,7 +334,7 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
             ReadinessSource::Loaded(value) => {
                 let entry = &value[feature.id()];
                 if let Some(mut block) = Block::parse(entry) {
-                    if inputs.recognition_coming && matches!(block.reason.as_str(), "asr_engine" | "asr_models") {
+                    if inputs.recognition_coming && asks_for_recognition(&block) {
                         block.reason = ASR_DOWNLOADING.to_owned();
                     }
                     let status = if matches!(block.reason.as_str(), "translation_downloading" | ASR_DOWNLOADING) {

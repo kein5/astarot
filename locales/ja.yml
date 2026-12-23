@@ -4742,6 +4742,8 @@ cpui:
             setup_needs_vad: "発話区間検出（Silero VAD）がまだ設定されていません。下の「お使いのPCで動かす（speech.cpp）」で選ぶか、取得して適用してください。"
             # Inline note under the input model selectors while Silero VAD is not yet set.
             vad_missing_note: "発話区間検出（Silero VAD）がまだ設定されていません。ローカルの音声認識を使うには、下の「発話区間の検出（VAD）」から取得して適用してください。"
+            # In its place while a download the user agreed to brings Silero VAD.
+            vad_coming_note: "発話区間検出（Silero VAD）は、このあと自動で設定されます。"
             # A record timeout longer than the phrase timeout is refused, so it is not sent.
             record_after_phrase: "1回の録音の長さの上限は、発話を区切るまでの待ち時間より長くできません。先に上限を短くするか、待ち時間を長くしてください。"
         tts:

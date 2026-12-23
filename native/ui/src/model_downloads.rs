@@ -782,7 +782,7 @@ impl ModelDownloads {
 
     /// Whether a step the user already agreed to fills the settings field of `target`. Silero VAD's
     /// also comes with a recognizer, until its own download starts.
-    fn coming(&self, target: &str) -> bool {
+    pub(crate) fn coming(&self, target: &str) -> bool {
         let applies = self.applying.iter().filter(|apply| !apply.expired).map(|apply| (apply.destination.as_str(), &apply.companion));
         let retries = self.apply_retries.iter().chain(&self.apply_read).map(|retry| (retry.target.as_str(), &retry.companion));
         let vad_alone = self.companion_vad.is_some() || self.starting_companion.is_some()
