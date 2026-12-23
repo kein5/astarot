@@ -277,6 +277,12 @@ impl SetupProgress {
         &self.steps[id as usize]
     }
 
+    /// The place of a needed step among those needed, from 1. A step that is not needed takes no
+    /// number from the ones after it.
+    pub fn number_of(&self, id: SetupStepId) -> usize {
+        self.steps.iter().filter(|step| step.needed && (step.id as usize) < id as usize).count() + 1
+    }
+
     /// Returns the first step that is not [`StepStatus::Ready`], in user task order.
     pub fn next_step(&self) -> Option<&SetupStep> {
         self.steps.iter().find(|step| step.needed && step.status != StepStatus::Ready)

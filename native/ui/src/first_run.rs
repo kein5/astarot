@@ -24,18 +24,19 @@ use astarot_i18n::keys::cpui::safeguard;
 use astarot_i18n::keys::first_run_setup as text;
 use astarot_i18n::keys::node_graph::settings as node_text;
 use astarot_i18n::tr;
-use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, status_readout};
+use cpui::accesskit::Role;
+use cpui::{Font, FontWeight, Rect, Style, Ui};
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, separator, status_readout, step_meter};
 use serde_json::{Value, json};
 
 use crate::appearance_page::LANGUAGES;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::feature_switches::Feature;
-use crate::node_graph::search::open_node_button;
-use crate::settings_frame::PageId;
+use crate::node_graph::search::{open_node_button, outline_button_in_room};
+use crate::settings_frame::{PageId, block};
 use crate::settings_frame::usage::{Environment, Purpose, picked_purposes, save_environment, save_purposes, toggle_purpose};
 pub use crate::setup_progress::{Focus, focus_of};
-use crate::setup_progress::{FeatureProgress, SetupProgress, SetupStepId, Speaker, StepDetail, StepStatus};
+use crate::setup_progress::{FeatureProgress, SetupProgress, SetupStep, SetupStepId, Speaker, StepDetail, StepStatus};
 
 const SETUP_DIALOG: &str = "first-run-setup";
 /// What "larger text" sets, at least: the desktop captions' size and opacity, the window's size.
@@ -321,7 +322,8 @@ impl FirstRun {
         let title = tr!(text::TITLE).to_string();
         let mut close = false;
         dialog(ui, theme, SETUP_DIALOG, &title, |ui| {
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| match self.step {
+            // More room between the sections than within them.
+            ui.column().w_fill().gap(1.5 * theme.spacing.small).children(|ui| match self.step {
                 Step::Uses => self.show_uses(ui, theme, config, link, found, &mut outcome, &mut close),
                 Step::Prepare => self.show_prepare(ui, theme, link, found, progress, &mut outcome, &mut close),
             });
@@ -337,10 +339,7 @@ impl FirstRun {
 
     #[allow(clippy::too_many_arguments)]
     fn show_uses(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, link: Option<&CoreLink>, found: &Found, outcome: &mut Outcome, close: &mut bool) {
-        let small = theme.typography.description;
-        let quiet = theme.palette.description_text;
-        ui.text(tr!(text::uses::HEADING)).text_size(theme.typography.subheading);
-        ui.text(tr!(text::uses::LEAD)).text_size(small);
+        ui.text(tr!(text::uses::LEAD)).w_fill().text_size(theme.typography.description);
 
         // The host saves card visibility locally, even without a core link.
         if config.read(keys::WORKFLOW_CARD_DISMISSED) {
@@ -356,13 +355,15 @@ impl FirstRun {
         let saved: String = config.read(keys::UI_LANGUAGE);
         let mut language = saved.clone();
         // i18n-exempt: the label stands in both languages, as in the shipping app
-        ui.text("UI Language / 言語").text_size(small).text_color(quiet);
-        ui.row().gap(theme.spacing.medium).children(|ui| {
-            for (id, name) in LANGUAGES {
-                let words = (*name).to_owned();
-                let off = !ready || self.language.is_pending();
-                ui.radio(&mut language, (*id).to_owned(), &words).disabled(off);
-            }
+        let title = "UI Language / 言語";
+        section(ui, theme, Section { number: 1, title, status: None, role: Role::RadioGroup, beside: true }, |ui| {
+            ui.row().gap(theme.spacing.medium).children(|ui| {
+                for (id, name) in LANGUAGES {
+                    let words = (*name).to_owned();
+                    let off = !ready || self.language.is_pending();
+                    ui.radio(&mut language, (*id).to_owned(), &words).disabled(off);
+                }
+            });
         });
         if language != saved
             && let Some(link) = link
@@ -373,12 +374,14 @@ impl FirstRun {
         // Where the app is used.
         let saved = Environment::from_saved(&config.read(keys::USAGE_ENVIRONMENT));
         let mut environment = saved;
-        ui.text(tr!(text::uses::ENVIRONMENT)).text_size(small).text_color(quiet);
-        ui.column().gap(theme.spacing.xsmall).children(|ui| {
-            for choice in Environment::ALL {
-                let words = choice.label().to_string();
-                ui.radio(&mut environment, choice, &words).tooltip(choice.description());
-            }
+        let title = tr!(text::uses::ENVIRONMENT).to_string();
+        section(ui, theme, Section { number: 2, title: &title, status: None, role: Role::RadioGroup, beside: false }, |ui| {
+            ui.flow().w_fill().gap_x(theme.spacing.medium).gap_y(theme.spacing.xsmall).children(|ui| {
+                for choice in Environment::ALL {
+                    let words = choice.label().to_string();
+                    ui.radio(&mut environment, choice, &words).tooltip(choice.description());
+                }
+            });
         });
         if environment != saved {
             save_environment(config, saved, environment);
@@ -389,24 +392,26 @@ impl FirstRun {
         let picked = picked_purposes(&config.read(keys::USAGE_PRESETS));
         let everything = picked.as_deref().is_none_or(|picked| picked.contains(&Purpose::All));
         let mut toggled: Option<Purpose> = None;
-        ui.text(tr!(text::uses::PURPOSES)).text_size(small).text_color(quiet);
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            for purpose in Purpose::ALL.into_iter().filter(|purpose| *purpose != Purpose::All) {
-                let mut checked = !everything && picked.as_deref().is_some_and(|picked| picked.contains(&purpose));
-                // The last use picked stays: something is always picked.
-                let last = checked && picked.as_deref().is_some_and(|picked| picked.len() == 1);
-                let words = format!("{} — {}", purpose.label(), purpose.description());
-                let response = wrapped_checkbox(ui, theme, &mut checked, &words, last);
-                if response.changed() {
-                    toggled = Some(purpose);
+        let title = tr!(text::uses::PURPOSES).to_string();
+        section(ui, theme, Section { number: 3, title: &title, status: None, role: Role::Group, beside: false }, |ui| {
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                for purpose in Purpose::ALL.into_iter().filter(|purpose| *purpose != Purpose::All) {
+                    let mut checked = !everything && picked.as_deref().is_some_and(|picked| picked.contains(&purpose));
+                    // The last use picked stays: something is always picked.
+                    let last = checked && picked.as_deref().is_some_and(|picked| picked.len() == 1);
+                    let words = format!("{} — {}", purpose.label(), purpose.description());
+                    let response = wrapped_checkbox(ui, theme, &mut checked, &words, last);
+                    if response.changed() {
+                        toggled = Some(purpose);
+                    }
                 }
-            }
-            let mut all = everything;
-            let all_words = tr!(text::uses::EVERYTHING).to_string();
-            let response = wrapped_checkbox(ui, theme, &mut all, &all_words, false);
-            if response.changed() {
-                toggled = Some(Purpose::All);
-            }
+                let mut all = everything;
+                let all_words = tr!(text::uses::EVERYTHING).to_string();
+                let response = wrapped_checkbox(ui, theme, &mut all, &all_words, false);
+                if response.changed() {
+                    toggled = Some(Purpose::All);
+                }
+            });
         });
         if let Some(purpose) = toggled {
             let current = if everything { None } else { picked.as_deref() };
@@ -486,27 +491,23 @@ impl FirstRun {
         let mut first_focus: Option<cpui::Response> = None;
 
         if !progress.original_captions {
-            let create = ui.button(tr!(astarot_i18n::keys::node_graph::sidebar::EMPTY)).primary().response();
-            first_focus = Some(create);
-            if create.clicked() {
-                outcome.create_workflow = true;
-                *close = true;
-            }
-            ui.text(tr!(astarot_i18n::keys::node_graph::TEMPLATE_HINT)).w_fill().text_size(small);
+            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                let create = ui.button(tr!(astarot_i18n::keys::node_graph::sidebar::EMPTY)).primary().response();
+                first_focus = Some(create);
+                if create.clicked() {
+                    outcome.create_workflow = true;
+                    *close = true;
+                }
+                ui.text(tr!(astarot_i18n::keys::node_graph::TEMPLATE_HINT)).w_fill().text_size(small);
+            });
         }
 
-        // Overall progress summary.
-        let progress_tone = if progress.readiness_status == StepStatus::Failed {
-            ReadoutTone::Failed
-        } else if progress.all_ready() {
-            ReadoutTone::Active
-        } else if progress.readiness_status == StepStatus::Waiting {
-            ReadoutTone::Info
-        } else {
-            ReadoutTone::Warning
-        };
-        let summary = tr!(own_text::PROGRESS, done = progress.completed, total = progress.total).to_string();
-        status_readout(ui, theme, progress_tone, &summary);
+        // How many of the steps below are ready. It is a line, not a box: the boxes are the steps.
+        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+            ui.text(tr!(astarot_i18n::keys::node_graph::SETUP_SHORT)).text_size(small).text_color(theme.palette.secondary_text);
+            let summary = tr!(own_text::PROGRESS, done = progress.completed, total = progress.total).to_string();
+            step_meter(ui, theme, &summary, progress.completed, progress.total);
+        });
 
         match progress.readiness_status {
             StepStatus::Waiting => {
@@ -525,117 +526,130 @@ impl FirstRun {
 
         // Step 1: Models (all features evaluated from core's feature_readiness).
         let models = progress.step(SetupStepId::Models);
-        step_heading(ui, theme, &tr!(own_text::STEP_MODELS).to_string(), models.status);
-        ui.text(tr!(own_text::PREPARE_LEAD)).text_size(small).text_color(theme.palette.description_text);
-        for item in &progress.features {
-            show_feature_row(ui, theme, item, &mut first_focus, outcome);
-        }
+        let title = tr!(own_text::STEP_MODELS).to_string();
+        section(ui, theme, Section::step(progress, models, &title), |ui| {
+            ui.text(tr!(own_text::PREPARE_LEAD)).w_fill().text_size(small).text_color(theme.palette.description_text);
+            for item in &progress.features {
+                separator(ui, theme);
+                show_feature_row(ui, theme, item, &mut first_focus, outcome);
+            }
+        });
 
         // Step 2: Device (microphone and virtual microphone).
         let device = progress.step(SetupStepId::Device);
-        step_heading(ui, theme, &tr!(own_text::STEP_DEVICE).to_string(), device.status);
-        if let StepDetail::Device { mic, mic_required, speaker, virtual_mic, virtual_mic_required } = &device.detail {
-            if *mic_required || mic.is_some() {
-                let (tone, words) = match mic {
-                    Some(name) => (ReadoutTone::Active, name.clone()),
-                    None => (ReadoutTone::Failed, match &found.mic_node {
-                        Some((project, _)) => tr!(node_text::MIC_MISSING, name = project.name.as_str()),
-                        None => tr!(text::found::MIC_MISSING),
-                    }.to_string()),
+        let title = tr!(own_text::STEP_DEVICE).to_string();
+        section(ui, theme, Section::step(progress, device, &title), |ui| {
+            if let StepDetail::Device { mic, mic_required, speaker, virtual_mic, virtual_mic_required } = &device.detail {
+                if *mic_required || mic.is_some() {
+                    let (tone, words) = match mic {
+                        Some(name) => (ReadoutTone::Active, name.clone()),
+                        None => (ReadoutTone::Failed, match &found.mic_node {
+                            Some((project, _)) => tr!(node_text::MIC_MISSING, name = project.name.as_str()),
+                            None => tr!(text::found::MIC_MISSING),
+                        }.to_string()),
+                    };
+                    found_line(ui, theme, tone, &format!("{}: {words}", tr!(text::found::MIC)));
+                }
+                let heard = match speaker {
+                    Speaker::Unknown => None,
+                    Speaker::Named(name) => Some((ReadoutTone::Active, name.clone())),
+                    Speaker::Missing => Some((ReadoutTone::Failed, match &found.speaker_node {
+                        Some((project, _)) => tr!(node_text::SPEAKER_MISSING, name = project.name.as_str()),
+                        None => tr!(text::found::SPEAKER_MISSING),
+                    }.to_string())),
                 };
-                status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::MIC)));
-            }
-            let heard = match speaker {
-                Speaker::Unknown => None,
-                Speaker::Named(name) => Some((ReadoutTone::Active, name.clone())),
-                Speaker::Missing => Some((ReadoutTone::Failed, match &found.speaker_node {
-                    Some((project, _)) => tr!(node_text::SPEAKER_MISSING, name = project.name.as_str()),
-                    None => tr!(text::found::SPEAKER_MISSING),
-                }.to_string())),
-            };
-            if let Some((tone, words)) = heard {
-                status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::SPEAKER)));
-            }
-            if *virtual_mic_required
-                && let Some(cable) = virtual_mic
-            {
-                let (tone, words) = if *cable {
-                    (ReadoutTone::Active, tr!(text::found::VIRTUAL_MIC_FOUND).to_string())
-                } else {
-                    (ReadoutTone::Failed, tr!(text::found::VIRTUAL_MIC_MISSING).to_string())
-                };
-                status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::VIRTUAL_MIC)));
-            }
-            let to_choose_again = [
-                found.mic_node.as_ref().filter(|_| *mic_required && mic.is_none()),
-                found.speaker_node.as_ref().filter(|_| *speaker == Speaker::Missing),
-            ];
-            ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                for (project, node) in to_choose_again.into_iter().flatten() {
-                    let open_node = open_node_button(ui, node);
-                    first_focus.get_or_insert(open_node);
-                    if open_node.clicked() {
-                        outcome.open_node = Some((project.id, node.id.clone()));
+                if let Some((tone, words)) = heard {
+                    found_line(ui, theme, tone, &format!("{}: {words}", tr!(text::found::SPEAKER)));
+                }
+                if *virtual_mic_required
+                    && let Some(cable) = virtual_mic
+                {
+                    let (tone, words) = if *cable {
+                        (ReadoutTone::Active, tr!(text::found::VIRTUAL_MIC_FOUND).to_string())
+                    } else {
+                        (ReadoutTone::Failed, tr!(text::found::VIRTUAL_MIC_MISSING).to_string())
+                    };
+                    found_line(ui, theme, tone, &format!("{}: {words}", tr!(text::found::VIRTUAL_MIC)));
+                }
+                let to_choose_again = [
+                    found.mic_node.as_ref().filter(|_| *mic_required && mic.is_none()),
+                    found.speaker_node.as_ref().filter(|_| *speaker == Speaker::Missing),
+                ];
+                ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                    for (project, node) in to_choose_again.into_iter().flatten() {
+                        let open_node = open_node_button(ui, node);
+                        first_focus.get_or_insert(open_node);
+                        if open_node.clicked() {
+                            outcome.open_node = Some((project.id, node.id.clone()));
+                        }
                     }
-                }
-                let open_device = open_page_button(ui, PageId::Device, None);
-                first_focus.get_or_insert(open_device);
-                if open_device.clicked() {
-                    outcome.open_page = Some(PageId::Device);
-                }
-                if *virtual_mic_required && *virtual_mic == Some(false) {
-                    let guide = ui.button(tr!(text::found::VIRTUAL_MIC_OPEN)).outline().response();
-                    first_focus.get_or_insert(guide);
-                    if guide.clicked() {
-                        outcome.open_virtual_mic_guide = true;
+                    let open_device = open_page_button(ui, PageId::Device, None);
+                    first_focus.get_or_insert(open_device);
+                    if open_device.clicked() {
+                        outcome.open_page = Some(PageId::Device);
+                    }
+                    if *virtual_mic_required && *virtual_mic == Some(false) {
+                        let guide = outline_button_in_room(ui, &tr!(text::found::VIRTUAL_MIC_OPEN).to_string());
+                        first_focus.get_or_insert(guide);
+                        if guide.clicked() {
+                            outcome.open_virtual_mic_guide = true;
+                        }
+                    }
+                });
+            }
+        });
+
+        // Step 3: VRChat integration (existing 5 s Presence check, never mixed into feature_readiness).
+        let vrchat = progress.step(SetupStepId::Vrchat);
+        if vrchat.needed {
+            let title = tr!(own_text::STEP_VRCHAT).to_string();
+            section(ui, theme, Section::step(progress, vrchat, &title), |ui| {
+                if let StepDetail::Vrchat { presence } = vrchat.detail {
+                    found_line(ui, theme, presence.tone(), &format!("{}: {}", tr!(text::found::VRCHAT), presence.words()));
+                    let open_vrchat = open_page_button(ui, PageId::Vrchat, None);
+                    first_focus.get_or_insert(open_vrchat);
+                    if open_vrchat.clicked() {
+                        outcome.open_page = Some(PageId::Vrchat);
                     }
                 }
             });
         }
 
-        // Step 3: VRChat integration (existing 5 s Presence check, never mixed into feature_readiness).
-        let vrchat = progress.step(SetupStepId::Vrchat);
-        if vrchat.needed {
-            step_heading(ui, theme, &tr!(own_text::STEP_VRCHAT).to_string(), vrchat.status);
-            if let StepDetail::Vrchat { presence } = vrchat.detail {
-                status_readout(ui, theme, presence.tone(), &format!("{}: {}", tr!(text::found::VRCHAT), presence.words()));
-                let open_vrchat = open_page_button(ui, PageId::Vrchat, None);
-                first_focus.get_or_insert(open_vrchat);
-                if open_vrchat.clicked() {
-                    outcome.open_page = Some(PageId::Vrchat);
-                }
-            }
-        }
-
         // Step 4: Captions, and starting via the control panel, which every use needs.
         let captions = progress.step(SetupStepId::Captions);
-        if captions.needed {
-            step_heading(ui, theme, &tr!(own_text::STEP_CAPTIONS).to_string(), captions.status);
-            let (caption_tone, caption_words) = if captions.status == StepStatus::Ready {
-                (ReadoutTone::Active, tr!(own_text::CAPTIONS_READY).to_string())
-            } else {
-                (ReadoutTone::Warning, tr!(own_text::CAPTIONS_OFF).to_string())
-            };
-            status_readout(ui, theme, caption_tone, &caption_words);
+        let (captions_title, start_title) = (tr!(own_text::STEP_CAPTIONS).to_string(), tr!(own_text::STEP_START).to_string());
+        let start = if captions.needed {
+            Section::step(progress, captions, &captions_title)
         } else {
-            ui.text(tr!(own_text::STEP_START)).text_size(theme.typography.subheading).font_weight(cpui::FontWeight::SEMIBOLD);
-        }
-        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+            // Nothing to prepare, so the progress does not count it: it comes after what is.
+            Section { number: progress.total + 1, title: &start_title, status: None, role: Role::Group, beside: false }
+        };
+        section(ui, theme, start, |ui| {
             if captions.needed {
-                let open_captions = open_page_button(ui, PageId::Vr, None);
-                first_focus.get_or_insert(open_captions);
-                if open_captions.clicked() {
-                    outcome.open_page = Some(PageId::Vr);
+                let (tone, words) = if captions.status == StepStatus::Ready {
+                    (ReadoutTone::Active, tr!(own_text::CAPTIONS_READY).to_string())
+                } else {
+                    (ReadoutTone::Warning, tr!(own_text::CAPTIONS_OFF).to_string())
+                };
+                found_line(ui, theme, tone, &words);
+            }
+            ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                if captions.needed {
+                    let open_captions = open_page_button(ui, PageId::Vr, None);
+                    first_focus.get_or_insert(open_captions);
+                    if open_captions.clicked() {
+                        outcome.open_page = Some(PageId::Vr);
+                    }
                 }
-            }
-            let open_panel = ui.button(tr!(own_text::OPEN_CONTROL_PANEL)).outline().response();
-            first_focus.get_or_insert(open_panel);
-            if open_panel.clicked() {
-                outcome.open_control_panel = true;
-            }
+                let open_panel = ui.button(tr!(own_text::OPEN_CONTROL_PANEL)).outline().response();
+                first_focus.get_or_insert(open_panel);
+                if open_panel.clicked() {
+                    outcome.open_control_panel = true;
+                }
+            });
         });
 
-        ui.text(tr!(own_text::DONE_HINT)).text_size(small).text_color(theme.palette.description_text);
+        ui.text(tr!(own_text::DONE_HINT)).w_fill().text_size(small).text_color(theme.palette.description_text);
         ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
             let back = ui.button(tr!(own_text::BACK)).outline().response();
             if back.clicked() {
@@ -681,13 +695,98 @@ fn step_status_color(theme: &SegalTheme, status: StepStatus) -> cpui::Color {
     }
 }
 
-fn step_heading(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, status: StepStatus) {
-    ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-        ui.text(title).text_size(theme.typography.subheading).font_weight(cpui::FontWeight::SEMIBOLD);
-        ui.text(step_status_label(status))
-            .text_size(theme.typography.description)
-            .text_color(step_status_color(theme, status));
+/// One question or step of the setup: what stands in a box of its own.
+struct Section<'a> {
+    /// Its place among the questions, or among the steps the uses need.
+    number: usize,
+    title: &'a str,
+    /// What a step still needs. A question has none.
+    status: Option<StepStatus>,
+    role: Role,
+    /// Its few short controls stand at the end of its heading, where there is room for both.
+    beside: bool,
+}
+
+impl<'a> Section<'a> {
+    /// A step the uses need, under the number it has among them.
+    fn step(progress: &SetupProgress, step: &SetupStep, title: &'a str) -> Self {
+        Section { number: progress.number_of(step.id), title, status: Some(step.status), role: Role::Group, beside: false }
+    }
+}
+
+/// Declares `body` in the box of `section`, under its number and name.
+fn section(ui: &mut Ui<'_>, theme: &SegalTheme, section: Section<'_>, body: impl FnOnce(&mut Ui<'_>)) {
+    let Section { number, title, status, role, beside } = section;
+    // The dialog keeps its width where the words are large.
+    let narrow = ui.available_width() < 3.2 * theme.ui_scaling_percent as f32;
+    let (side, end) = if narrow {
+        (1.5 * theme.spacing.xsmall, 1.5 * theme.spacing.xsmall)
+    } else {
+        (theme.spacing.medium, 1.25 * theme.spacing.small)
+    };
+    let style = Style::column()
+        .w_fill()
+        .px(side)
+        .py(end)
+        .gap(theme.spacing.small)
+        .bg(theme.palette.surface)
+        .border(1.0, theme.palette.border)
+        .rounded(theme.radii.group);
+    block(ui, style, role, title, |ui| {
+        let mut body = Some(body);
+        ui.row().w_fill().gap(theme.spacing.small).items_start().children(|ui| {
+            // One height for the disc and the lines of the words, so that the number and the
+            // state stand at the first line of a name that wraps.
+            let line = (theme.typography.readout * 1.7).round();
+            number_disc(ui, theme, line, number);
+            ui.text(title)
+                .aria_role(Role::Heading)
+                .aria_label(format!("{number}. {title}"))
+                .w_fill()
+                .line_height(line)
+                .text_size(theme.typography.subheading)
+                .font_weight(FontWeight::SEMIBOLD);
+            if let Some(status) = status {
+                step_status(ui, theme, line, status);
+            }
+            if beside && !narrow && let Some(body) = body.take() {
+                body(ui);
+            }
+        });
+        if let Some(body) = body {
+            body(ui);
+        }
     });
+}
+
+/// The number at the head of a section. Its heading's name says it to assistive technology.
+fn number_disc(ui: &mut Ui<'_>, theme: &SegalTheme, side: f32, number: usize) {
+    let font = Font::ui(theme.typography.readout).weight(FontWeight::SEMIBOLD);
+    let (ground, ink) = (theme.palette.selected, theme.palette.text);
+    ui.canvas(side, side).paint(|p| {
+        p.rounded(Rect::new(0.0, 0.0, side, side), side / 2.0, ground);
+        let words = number.to_string();
+        let width = p.measure(font, &words);
+        p.text(font, ((side - width) / 2.0, (side - theme.typography.readout * 1.35) / 2.0), &words, ink);
+    });
+}
+
+/// The state of a step or a feature, at the right edge of its heading: the states of the steps
+/// stand under each other there. `line` is the height of the heading's lines.
+fn step_status(ui: &mut Ui<'_>, theme: &SegalTheme, line: f32, status: StepStatus) {
+    ui.text(step_status_label(status))
+        .line_height(line)
+        .text_size(theme.typography.description)
+        .text_color(step_status_color(theme, status));
+}
+
+/// What was found: a plain line where nothing is left to do, and a readout where something is.
+fn found_line(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, words: &str) {
+    if tone == ReadoutTone::Active {
+        ui.text(words).aria_role(Role::Status).aria_label(words).w_fill().text_color(theme.palette.secondary_text);
+    } else {
+        status_readout(ui, theme, tone, words);
+    }
 }
 
 fn feature_heading(feature: Feature) -> String {
@@ -743,14 +842,13 @@ fn show_feature_row(
 ) {
     let small = theme.typography.description;
     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-            ui.text(feature_heading(item.feature)).font_weight(cpui::FontWeight::SEMIBOLD);
-            ui.text(step_status_label(item.status))
-                .text_size(small)
-                .text_color(step_status_color(theme, item.status));
+        ui.row().w_fill().gap(theme.spacing.small).items_start().children(|ui| {
+            let line = (theme.typography.body * 1.45).round();
+            ui.text(feature_heading(item.feature)).w_fill().line_height(line).font_weight(FontWeight::MEDIUM);
+            step_status(ui, theme, line, item.status);
         });
         if let Some(words) = feature_status_words(item) {
-            ui.text(words).text_size(small).text_color(theme.palette.secondary_text);
+            ui.text(words).w_fill().text_size(small).text_color(theme.palette.secondary_text);
         }
         let button = open_page_button(ui, item.target, feature_action_label(item.feature));
         first_focus.get_or_insert(button);
@@ -766,7 +864,7 @@ fn open_page_button(ui: &mut Ui<'_>, page: PageId, action: Option<String>) -> cp
         Some(action) => tr!(page_link::DO, action = action, page = name).to_string(),
         None => tr!(page_link::OPEN, page = name).to_string(),
     };
-    ui.button(&words).outline().response()
+    outline_button_in_room(ui, &words)
 }
 
 /// A checkbox whose label wraps inside its container instead of overflowing the dialog's edge.

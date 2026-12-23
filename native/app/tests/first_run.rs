@@ -999,7 +999,8 @@ mod walkthrough {
             .with_realtime(Arc::clone(&realtime))
             .with_close_config_on_exit(false)
             .with_bench_disabled();
-        let mut stage = AppStage::new(app, 900.0, 1400.0, &font_config);
+        // High enough for every step of the setup, down to its last button.
+        let mut stage = AppStage::new(app, 900.0, 1800.0, &font_config);
 
         stage.until("core is ready", |s| s.app.realtime().is_some_and(|r| r.link().is_ready()));
         for _ in 0..15 {
