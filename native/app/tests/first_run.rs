@@ -213,6 +213,39 @@ fn choosing_a_language_in_first_run_switches_the_screen_at_once() {
     assert!(run.link.shutdown(support::TIMEOUT));
 }
 
+/// In a window that becomes too narrow, the languages move under their heading. The keyboard stays
+/// on the one it was on.
+#[test]
+fn a_language_keeps_the_keyboard_when_the_window_becomes_narrow() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let theme = SegalTheme::lilac().with_reduced_motion(true).with_ui_scaling(125);
+    let mut first_run = FirstRun::new();
+    first_run.open();
+    let applied_language = run.link.backend().core().config().read(keys::UI_LANGUAGE);
+    let host = Host { applied_language, first_run, monitor: SetupMonitor::new(), link: Arc::clone(&run.link), theme, outcomes: Vec::new() };
+    let mut stage = Stage::new(host, theme.to_cpui_theme(), 900.0, 1400.0);
+    stage.frames_until("language radios are ready", |stage| {
+        stage.find(Role::RadioButton, "English").is_some_and(|node| !node.is_disabled())
+    });
+    let under_its_heading = |stage: &Stage<Host>| {
+        let heading = stage.node(Role::Heading, "1. UI Language / 言語").bounds().expect("bounds");
+        stage.node(Role::RadioButton, "English").bounds().expect("bounds").y0 >= heading.y1
+    };
+    let english = Some((Role::RadioButton, "English".to_owned()));
+
+    stage.click(Role::RadioButton, "English");
+    assert_eq!((under_its_heading(&stage), stage.focused()), (false, english.clone()));
+
+    for (width, under) in [(420.0, true), (900.0, false)] {
+        stage.target = cpui::Offscreen::new(width, 1400.0, 1.0).expect("offscreen");
+        stage.frames(3);
+        assert_eq!((under_its_heading(&stage), stage.focused()), (under, english.clone()), "{width} px");
+    }
+    assert!(run.link.shutdown(support::TIMEOUT));
+}
+
 mod walkthrough {
     use std::collections::BTreeMap;
     use std::path::PathBuf;

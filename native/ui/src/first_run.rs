@@ -733,29 +733,28 @@ fn section(ui: &mut Ui<'_>, theme: &SegalTheme, section: Section<'_>, body: impl
         .border(1.0, theme.palette.border)
         .rounded(theme.radii.group);
     block(ui, style, role, title, |ui| {
-        let mut body = Some(body);
-        ui.row().w_fill().gap(theme.spacing.small).items_start().children(|ui| {
-            // One height for the disc and the lines of the words, so that the number and the
-            // state stand at the first line of a name that wraps.
-            let line = (theme.typography.readout * 1.7).round();
-            number_disc(ui, theme, line, number);
-            ui.text(title)
-                .aria_role(Role::Heading)
-                .aria_label(format!("{number}. {title}"))
-                .w_fill()
-                .line_height(line)
-                .text_size(theme.typography.subheading)
-                .font_weight(FontWeight::SEMIBOLD);
-            if let Some(status) = status {
-                step_status(ui, theme, line, status);
-            }
-            if beside && !narrow && let Some(body) = body.take() {
-                body(ui);
-            }
-        });
-        if let Some(body) = body {
+        // The body has one parent in both places: a control's id comes from its parent, and its
+        // focus from its id.
+        let place = if beside && !narrow { ui.row().items_start() } else { ui.column() };
+        place.w_fill().gap(theme.spacing.small).children(|ui| {
+            ui.row().w_fill().gap(theme.spacing.small).items_start().children(|ui| {
+                // One height for the disc and the lines of the words, so that the number and the
+                // state stand at the first line of a name that wraps.
+                let line = (theme.typography.readout * 1.7).round();
+                number_disc(ui, theme, line, number);
+                ui.text(title)
+                    .aria_role(Role::Heading)
+                    .aria_label(format!("{number}. {title}"))
+                    .w_fill()
+                    .line_height(line)
+                    .text_size(theme.typography.subheading)
+                    .font_weight(FontWeight::SEMIBOLD);
+                if let Some(status) = status {
+                    step_status(ui, theme, line, status);
+                }
+            });
             body(ui);
-        }
+        });
     });
 }
 
