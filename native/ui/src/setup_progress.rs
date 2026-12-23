@@ -37,6 +37,9 @@ pub struct Focus {
     pub rvc: bool,
     pub ocr: bool,
     pub virtual_mic: bool,
+    /// The checklist's VRChat and captions steps.
+    pub vrchat: bool,
+    pub captions: bool,
 }
 
 impl Focus {
@@ -55,6 +58,8 @@ impl Default for Focus {
             rvc: true,
             ocr: true,
             virtual_mic: true,
+            vrchat: true,
+            captions: true,
         }
     }
 }
@@ -65,6 +70,8 @@ pub fn focus_of(picked: Option<&[Purpose]>) -> Focus {
         return Focus::default();
     };
     let has = |purpose: Purpose| picked.contains(&purpose);
+    // A step that only leads to its page is asked for where the settings menu has that page.
+    let has_page = |page: PageId| picked.iter().any(|purpose| purpose.pages().contains(&page));
     // The main switches of each use (`usagePresets.ts`): translation sends, hears and
     // translates; nonverbal speaks by text, hears and reads; the voice changer changes the
     // voice; accessibility hears and reads.
@@ -80,6 +87,8 @@ pub fn focus_of(picked: Option<&[Purpose]>) -> Focus {
         rvc,
         ocr: has(Purpose::Nonverbal) || has(Purpose::Accessibility),
         virtual_mic: speech || rvc,
+        vrchat: has_page(PageId::Vrchat),
+        captions: has_page(PageId::Vr),
     }
 }
 
@@ -206,6 +215,9 @@ pub enum StepDetail {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupStep {
     pub id: SetupStepId,
+    /// Whether the chosen uses, or the applied workflow, ask for this step. One they do not ask
+    /// for is neither shown nor counted.
+    pub needed: bool,
     pub status: StepStatus,
     pub primary_action: SetupAction,
     pub secondary_action: Option<SetupAction>,
@@ -267,7 +279,13 @@ impl SetupProgress {
 
     /// Returns the first step that is not [`StepStatus::Ready`], in user task order.
     pub fn next_step(&self) -> Option<&SetupStep> {
-        self.steps.iter().find(|step| (!self.original_captions || step.id != SetupStepId::Vrchat) && step.status != StepStatus::Ready)
+        self.steps.iter().find(|step| step.needed && step.status != StepStatus::Ready)
+    }
+
+    /// Whether a step that is needed still waits for the user.
+    pub fn is_missing(&self, id: SetupStepId) -> bool {
+        let step = self.step(id);
+        step.needed && step.status == StepStatus::NeedsSetup
     }
 
     /// Returns `true` when all required checklist steps are [`StepStatus::Ready`].
@@ -335,6 +353,7 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
         .map_or(PageId::Transcription, |item| item.target);
     let models_step = SetupStep {
         id: SetupStepId::Models,
+        needed: true,
         status: models_status,
         primary_action: SetupAction::OpenPage(models_target),
         secondary_action: None,
@@ -356,6 +375,7 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
     };
     let device_step = SetupStep {
         id: SetupStepId::Device,
+        needed: true,
         status: device_status,
         primary_action: SetupAction::OpenPage(PageId::Device),
         secondary_action: virtual_mic_missing.then_some(SetupAction::OpenVirtualMicGuide),
@@ -375,6 +395,7 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
     };
     let vrchat_step = SetupStep {
         id: SetupStepId::Vrchat,
+        needed: inputs.focus.vrchat,
         status: vrchat_status,
         primary_action: SetupAction::OpenPage(PageId::Vrchat),
         secondary_action: None,
@@ -391,6 +412,7 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
     let captions_status = if captions_on { StepStatus::Ready } else { StepStatus::NeedsSetup };
     let captions_step = SetupStep {
         id: SetupStepId::Captions,
+        needed: inputs.focus.captions,
         status: captions_status,
         primary_action: SetupAction::OpenPage(PageId::Vr),
         secondary_action: Some(SetupAction::OpenControlPanel),
@@ -403,8 +425,9 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
     };
 
     let steps = [models_step, device_step, vrchat_step, captions_step];
-    let total = steps.len();
-    let completed = steps.iter().filter(|step| step.status == StepStatus::Ready).count();
+    let needed = || steps.iter().filter(|step| step.needed);
+    let total = needed().count();
+    let completed = needed().filter(|step| step.status == StepStatus::Ready).count();
     let readiness_status = match inputs.readiness {
         ReadinessSource::Waiting => StepStatus::Waiting,
         ReadinessSource::Failed => StepStatus::Failed,
@@ -442,12 +465,8 @@ pub(crate) fn for_workflow(mut inputs: SetupInputs, active: Option<&astarot_core
     }) {
         return evaluate(&inputs);
     }
-    inputs.focus = Focus { mic_input: true, listening: false, translation: false, speech: false, rvc: false, ocr: false, virtual_mic: false };
-    let mut progress = evaluate(&inputs);
-    progress.original_captions = true;
-    progress.total -= 1;
-    progress.completed -= usize::from(progress.step(SetupStepId::Vrchat).status == StepStatus::Ready);
-    progress
+    inputs.focus = Focus { mic_input: true, listening: false, translation: false, speech: false, rvc: false, ocr: false, virtual_mic: false, vrchat: false, captions: true };
+    SetupProgress { original_captions: true, ..evaluate(&inputs) }
 }
 
 fn needed_features(focus: Focus) -> Vec<Feature> {

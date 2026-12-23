@@ -890,6 +890,30 @@ mod walkthrough {
         );
     }
 
+    /// While the setup is suggested, a page leads on to VRChat and the captions only for a use that
+    /// has them.
+    #[test]
+    fn a_page_leads_on_only_to_what_the_uses_have() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let leads = |uses: &str| {
+            let dir = tempfile::tempdir().expect("config dir");
+            let (realtime, mut stage) = returning_user(dir.path(), Arc::new(support::TwoOfEach), json!({ "USAGE_PRESETS": [uses], "USAGE_ENVIRONMENT": "both" }));
+            stage.until("the setup is suggested", |s| s.app.first_run_mut().is_suggested());
+            let found = [PageId::Device, PageId::Transcription].map(|page| {
+                stage.app.settings_frame_mut().open_page(page);
+                stage.frames(3);
+                ["Open the VRChat page", "Open the Captions and VR page"].map(|way| stage.find(Role::Button, way).is_some())
+            });
+            realtime.shutdown();
+            found
+        };
+        assert_eq!(
+            ["translation", "accessibility", "voice_changer"].map(leads),
+            [[[true, true]; 2], [[false, true]; 2], [[false, false]; 2]],
+            "from the Device page and the Speech recognition page: (to VRChat, to the captions)"
+        );
+    }
+
     #[test]
     fn a_missing_virtual_cable_is_not_told_as_a_missing_mic() {
         let _language = astarot_i18n::testing::use_language("en");

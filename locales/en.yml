@@ -4824,6 +4824,8 @@ cpui:
         step_device: "Device"
         step_vrchat: "VRChat"
         step_captions: "Captions and start"
+        # The last step's heading for uses without captions.
+        step_start: "Start"
         models_summary: "{{ready}}/{{total}} ready"
         captions_ready: "Captions are enabled."
         captions_off: "Captions are off. Turn on desktop or VR captions."

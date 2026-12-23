@@ -13,7 +13,7 @@ use astarot_i18n::keys::first_run_setup as text;
 use astarot_i18n::tr;
 use astarot_ui::first_run::{DisplayDefault, FirstRun, Found, Outcome, Step, display_defaults, larger_desktop_look};
 use astarot_ui::settings_frame::PageId;
-use astarot_ui::setup_progress::{ReadinessSource, SetupMonitor, StepStatus};
+use astarot_ui::setup_progress::{ReadinessSource, SetupMonitor, Speaker, StepStatus};
 use cpui::accesskit::{Node, NodeId, Role};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
 use segal_cpui::SegalTheme;
@@ -296,6 +296,7 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     // Device, VRChat, Captions, and Control panel are all directly reachable from Step 2.
     stage.click(Role::Button, "Open the Device page");
     assert_eq!(stage.app.outcomes.last().and_then(|o| o.open_page), Some(PageId::Device));
+    stage.app.config.write(keys::USAGE_PRESETS, vec!["translation".to_owned()]).expect("uses");
     stage.click(Role::Button, &astarot_i18n::keys::cpui::safeguard::RETURN_SETUP.to_string());
     stage.click(Role::Button, "Open the VRChat page");
     assert_eq!(stage.app.outcomes.last().and_then(|o| o.open_page), Some(PageId::Vrchat));
@@ -336,6 +337,48 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     // Done closes it; without a core nothing is written.
     stage.click(Role::Button, &text::DONE.to_string());
     assert!(!stage.app.first_run.is_open());
+}
+
+/// A use is prepared to the end without the parts that its menu leaves out: the voice changer has
+/// neither a VRChat page nor a captions page there. Every use still starts from the control panel.
+#[test]
+fn the_second_step_asks_only_for_what_the_uses_have() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let everything_ready = ["translation", "transcription_send", "transcription_receive", "ocr", "tts", "rvc"]
+        .map(|feature| (feature.to_owned(), serde_json::json!({ "ready": true })));
+    let look = |(uses, vrchat): (&[&str], &str)| {
+        let mut stage = Stage::new(Found {
+            mic: Some("USB Mic".into()),
+            speaker: Speaker::Named("Headset".into()),
+            virtual_mic: Some(true),
+            desktop_captions: Some(false),
+            ..Found::default()
+        });
+        let readiness = serde_json::Value::Object(everything_ready.clone().into_iter().collect());
+        stage.app.monitor.set_for_test(ReadinessSource::Loaded(readiness), Some(vrchat));
+        stage.app.config.write(keys::USAGE_PRESETS, uses.iter().map(|&id| id.to_owned()).collect()).expect("uses");
+        stage.app.config.write(keys::SEND_MESSAGE_TO_VRC, true).expect("VRChat is looked for only while messages go to it");
+        stage.click(Role::Button, &text::uses::NEXT.to_string());
+        let progress = (0..=4).flat_map(|total| (0..=total).map(move |done| format!("{done}/{total}")))
+            .find(|counted| stage.says(&format!("Setup progress: {counted}")));
+        let open_panel = astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL.to_string();
+        let ways = ["Open the VRChat page", "Open the Captions and VR page", &open_panel].map(|way| stage.find(Role::Button, way).is_some());
+        (progress.expect("how far the setup is"), ways)
+    };
+    // No captions are on. The models and the devices are ready.
+    let expected: [(&[&str], &str, &str, [bool; 3]); 8] = [
+        (&["translation"], "not_found", "2/4", [true, true, true]),
+        (&["translation"], "found", "3/4", [true, true, true]),
+        (&["nonverbal"], "not_found", "2/4", [true, true, true]),
+        (&["accessibility"], "found", "2/3", [false, true, true]),
+        (&["voice_changer"], "not_found", "2/2", [false, false, true]),
+        (&["accessibility", "voice_changer"], "not_found", "2/3", [false, true, true]),
+        (&["translation", "voice_changer"], "not_found", "2/4", [true, true, true]),
+        (&["all"], "not_found", "2/4", [true, true, true]),
+    ];
+    for (uses, vrchat, progress, ways) in expected {
+        assert_eq!(look((uses, vrchat)), (progress.to_owned(), ways), "{uses:?}, VRChat {vrchat}: the ways to VRChat, the captions, the control panel");
+    }
 }
 
 #[test]
