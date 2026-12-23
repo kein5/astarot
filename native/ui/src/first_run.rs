@@ -118,6 +118,8 @@ pub fn larger_desktop_change(saved: &Value) -> Value {
 pub struct Found {
     /// The microphone the settings name; none when there is none.
     pub mic: Option<String>,
+    /// Whether speech recognition hears a microphone of its own instead.
+    pub own_mic: bool,
     pub speaker: Speaker,
     /// The nodes of the applied workflow that chose the microphone and the speaker, with it: one
     /// that is missing is chosen again there, not on the Device page.
@@ -844,23 +846,23 @@ mod tests {
     #[test]
     fn the_uses_say_what_the_second_step_looks_at() {
         let everything = focus_of(None);
-        assert!(everything.mic_input && everything.listening && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.mic && everything.virtual_mic);
+        assert!(everything.mic_input && everything.listening && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.virtual_mic);
         assert_eq!(focus_of(Some(&[Purpose::All])), everything);
 
         let translation = focus_of(Some(&[Purpose::Translation]));
-        assert!(translation.mic_input && translation.listening && translation.translation && translation.mic);
+        assert!(translation.mic_input && translation.listening && translation.translation);
         assert!(!translation.speech && !translation.rvc && !translation.ocr && !translation.virtual_mic);
 
         let nonverbal = focus_of(Some(&[Purpose::Nonverbal]));
         assert!(nonverbal.listening && nonverbal.speech && nonverbal.ocr && nonverbal.virtual_mic);
-        assert!(!nonverbal.mic_input && !nonverbal.translation && !nonverbal.rvc && !nonverbal.mic);
+        assert!(!nonverbal.mic_input && !nonverbal.translation && !nonverbal.rvc);
 
         let voice = focus_of(Some(&[Purpose::VoiceChanger]));
-        assert!(voice.rvc && voice.mic && voice.virtual_mic);
+        assert!(voice.rvc && voice.virtual_mic);
         assert!(!voice.recognition() && !voice.translation && !voice.speech && !voice.ocr);
 
         let accessibility = focus_of(Some(&[Purpose::Accessibility]));
         assert!(accessibility.listening && accessibility.ocr);
-        assert!(!accessibility.mic_input && !accessibility.translation && !accessibility.speech && !accessibility.rvc && !accessibility.mic && !accessibility.virtual_mic);
+        assert!(!accessibility.mic_input && !accessibility.translation && !accessibility.speech && !accessibility.rvc && !accessibility.virtual_mic);
     }
 }

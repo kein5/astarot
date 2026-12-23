@@ -820,23 +820,74 @@ mod walkthrough {
         );
     }
 
-    /// The core listens to a device a node of the applied workflow holds before Listening's own.
+    /// The core listens to a device a node of the applied workflow holds before an input of speech
+    /// recognition's own.
     #[test]
-    fn the_setup_asks_for_the_speaker_of_the_workflows_node_and_not_for_listenings_own() {
+    fn the_setup_asks_for_the_device_of_the_workflows_node_and_not_for_recognitions_own() {
         let _language = astarot_i18n::testing::use_language("en");
-        let dir = tempfile::tempdir().expect("config dir");
-        let saved = json!({ "USAGE_PRESETS": ["accessibility"], "REALTIME_ASR_SETTINGS": { "speaker": { "follow_devices": false } } });
-        let (realtime, stage) = returning_user(dir.path(), Arc::new(support::NoAudio), saved);
-        let core = realtime.backend().core();
-        let mut plan = core.default_project().duplicate("Headset".into());
-        let default_speaker = Saved { auto: true, ..Saved::default() };
-        assert!(plan.graph.nodes.iter_mut().find(|node| node.id == "in.speaker").unwrap().set_own(&NodeValue::Capture(default_speaker)));
-        let plan = core.save_project(plan).unwrap();
-        for (project, status) in [(plan, StepStatus::NeedsSetup), (core.default_project(), StepStatus::Ready)] {
-            assert!(core.select_project(project, core.delivery_epoch()));
-            assert_eq!(stage.app.setup_progress().step(SetupStepId::Device).status, status, "{status:?}");
+        for node_id in ["in.mic", "in.speaker"] {
+            let dir = tempfile::tempdir().expect("config dir");
+            let saved = json!({ "USAGE_PRESETS": ["translation"], "REALTIME_ASR_SETTINGS": own_inputs() });
+            let (realtime, stage) = returning_user(dir.path(), Arc::new(support::NoAudio), saved);
+            let core = realtime.backend().core();
+            let mut plan = core.default_project().duplicate("Headset".into());
+            let default_device = Saved { auto: true, ..Saved::default() };
+            assert!(plan.graph.nodes.iter_mut().find(|node| node.id == node_id).unwrap().set_own(&NodeValue::Capture(default_device)));
+            let plan = core.save_project(plan).unwrap();
+            for (project, status) in [(plan, StepStatus::NeedsSetup), (core.default_project(), StepStatus::Ready)] {
+                assert!(core.select_project(project, core.delivery_epoch()));
+                assert_eq!(stage.app.setup_progress().step(SetupStepId::Device).status, status, "{node_id}: {status:?}");
+            }
+            realtime.shutdown();
         }
-        realtime.shutdown();
+    }
+
+    /// Speech recognition with a microphone and a speaker of its own, as 0.8 saved them.
+    fn own_inputs() -> serde_json::Value {
+        json!({ "mic": { "follow_devices": false }, "speaker": { "follow_devices": false } })
+    }
+
+    /// Speech recognition does not open the Device page's microphone where it has its own, and the
+    /// voice changer still does.
+    #[test]
+    fn the_setup_asks_for_the_device_pages_microphone_only_where_something_hears_it() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let look = |audio: Arc<dyn AudioPlatform>, saved: serde_json::Value| {
+            let dir = tempfile::tempdir().expect("config dir");
+            let (realtime, mut stage) = returning_user(dir.path(), audio, saved);
+            stage.app.settings_frame_mut().open_page(PageId::Transcription);
+            stage.frames(3);
+            let warned = stage.says(&own_text::BRIDGE_MIC_MISSING.to_string());
+            stage.app.first_run_mut().open_checklist();
+            stage.frames(3);
+            let said = ["Microphone: Mic A".to_owned(), format!("Microphone: {}", text::found::MIC_MISSING)].map(|words| stage.says(&words));
+            realtime.shutdown();
+            (said, warned)
+        };
+        let uses = |uses: &[&str], own: bool| {
+            let realtime = if own { own_inputs() } else { json!({}) };
+            json!({ "USAGE_PRESETS": uses, "USAGE_ENVIRONMENT": "both", "REALTIME_ASR_SETTINGS": realtime })
+        };
+        let none = || Arc::new(support::NoAudio);
+        assert_eq!(
+            [
+                look(none(), uses(&["translation"], false)),
+                look(none(), uses(&["translation"], true)),
+                look(Arc::new(support::TwoOfEach), uses(&["translation"], true)),
+                look(none(), uses(&["translation", "voice_changer"], true)),
+                look(Arc::new(support::TwoOfEach), uses(&["translation", "voice_changer"], true)),
+                look(none(), uses(&["voice_changer"], true)),
+            ],
+            [
+                ([false, true], true),
+                ([false, false], false),
+                ([false, false], false),
+                ([false, true], false),
+                ([true, false], false),
+                ([false, true], false),
+            ],
+            "(the checklist names it, the checklist finds none), the Speech recognition page warns"
+        );
     }
 
     #[test]
