@@ -666,8 +666,9 @@ const SWITCH_WORDS_GAP: f32 = 8.0;
 const SWITCH_REACH: f32 = 4.0;
 
 /// How large a switch is drawn, as a share of CPUI's: 29 by 16 px at 100% (decided on 2026-12-23).
-/// It grows with the UI scaling up to CPUI's own 36 by 20 px, which it reaches at 125%.
-fn switch_scale(theme: &SegalTheme) -> f32 {
+/// It grows with the UI scaling up to CPUI's own 36 by 20 px, which it reaches at 125%. The switch
+/// on a node's card is drawn at the same share of its own full size.
+pub(crate) fn switch_scale(theme: &SegalTheme) -> f32 {
     (0.8 * theme.ui_scaling_percent as f32 / 100.0).clamp(0.8, 1.0)
 }
 

@@ -5,7 +5,7 @@
 //!   inside the widget canvas so 15 px port circles sit centered on the card edges without clipping).
 //! - Tier 1 (Header, `0..54` px): 38×38 rounded-11 icon tile (16% tint + kind-color line glyph,
 //!   with optional confirmation-required badge), semibold single-line truncated title,
-//!   42×24 on/off toggle pill.
+//!   on/off switch at the end of its 42×24 room (34×19 up to 100% UI scaling).
 //! - Tier 2 (Status, `56..80` px): status symbol and optional single-line text (+ optional
 //!   5-bar live level meter on the right edge when real audio level data is provided).
 //! - Tier 3 (Ports, `84..` px): `max(in_ports.len(), out_ports.len()).max(1)` rows × 26 px + 8 px
@@ -61,7 +61,8 @@ pub const ICON_TILE_Y: f32 = 10.0;
 pub const ICON_TILE_SIZE: f32 = 38.0;
 pub const ICON_TILE_RADIUS: f32 = 11.0;
 
-/// Header toggle switch geometry (42×24 px).
+/// The room of the header's switch (42×24 px). With 4 px around it, it takes the press. The switch
+/// itself is drawn smaller in it ([`toggle_track`]).
 pub const TOGGLE_W: f32 = 42.0;
 pub const TOGGLE_H: f32 = 24.0;
 pub const TOGGLE_X: f32 = CARD_WIDTH - 12.0 - TOGGLE_W;
@@ -289,7 +290,7 @@ pub fn hit_test_at(width: f32, card_x: f32, card_y: f32, in_count: usize, out_co
         return CardHitZone::Port { dir, index };
     }
 
-    // 2. Header toggle pill (with 4 px vertical comfort padding).
+    // 2. The room of the header's switch, with 4 px of comfort around it.
     if card_x >= toggle_x - 4.0
         && card_x <= toggle_x + TOGGLE_W + 4.0
         && (TOGGLE_Y - 4.0..=TOGGLE_Y + TOGGLE_H + 4.0).contains(&card_y)
@@ -667,6 +668,15 @@ fn toggle_colors(theme: &SegalTheme, on: bool) -> (Color, Color) {
     }
 }
 
+/// Where the header's switch is drawn, in a room that starts at `x`: as much smaller than the room as
+/// every other switch is drawn smaller than CPUI's (decided on 2026-12-23), at the room's end, where
+/// the card's switches stand in one line, and in the middle of its height.
+fn toggle_track(x: f32, theme: &SegalTheme) -> Rect {
+    let share = crate::widgets::switch_scale(theme);
+    let (w, h) = (TOGGLE_W * share, TOGGLE_H * share);
+    Rect::new(x + TOGGLE_W - w, TOGGLE_Y + (TOGGLE_H - h) * 0.5, w, h)
+}
+
 fn paint_card_toggle(p: &mut cpui::Painter<'_>, x: f32, theme: &SegalTheme, on: bool, detail: bool, position: f32) {
     let (track, thumb) = toggle_colors(theme, on);
     // At low zoom the track alone carries the state. Switch most of its color
@@ -677,12 +687,13 @@ fn paint_card_toggle(p: &mut cpui::Painter<'_>, x: f32, theme: &SegalTheme, on: 
         track.mix(toggle_colors(theme, !on).0, (f32::from(on) - position).abs() * 0.25)
     };
     // A single fill keeps fractional zoom from rasterizing an uneven outline.
-    p.rounded(Rect::new(x, TOGGLE_Y, TOGGLE_W, TOGGLE_H), TOGGLE_H * 0.5, track);
+    let pill = toggle_track(x, theme);
+    p.rounded(pill, pill.h * 0.5, track);
     if detail {
-        let inset = 3.;
-        let diameter = TOGGLE_H - 2. * inset;
-        let left = inset + position * (TOGGLE_W - diameter - 2. * inset);
-        p.rounded(Rect::new(x + left, TOGGLE_Y + inset, diameter, diameter), diameter * 0.5, thumb);
+        let inset = pill.h * 0.125;
+        let diameter = pill.h - 2. * inset;
+        let left = inset + position * (pill.w - diameter - 2. * inset);
+        p.rounded(Rect::new(pill.x + left, pill.y + inset, diameter, diameter), diameter * 0.5, thumb);
     }
 }
 
@@ -755,7 +766,21 @@ mod tests {
         let list = theme.to_cpui_theme();
         assert_eq!(toggle_colors(&theme, false), (list.border_strong, list.switch_thumb_off));
         assert_eq!(toggle_colors(&theme, true), (list.accent, list.accent_foreground));
-        assert_eq!((TOGGLE_W, TOGGLE_H), (42., 24.));
+    }
+
+    #[test]
+    fn the_cards_switch_is_as_much_smaller_as_the_others_and_takes_a_press_where_the_larger_one_did() {
+        for (percent, w, h) in [(75, 33.6, 19.2), (100, 33.6, 19.2), (110, 36.96, 21.12), (125, 42., 24.), (200, 42., 24.)] {
+            let track = toggle_track(TOGGLE_X, &scaled(percent));
+            assert!((track.w - w).abs() < 0.01 && (track.h - h).abs() < 0.01, "{percent}%: {track:?}");
+            // It ends 12 px from the card's edge, level with the middle of the icon's tile.
+            assert!((track.x + track.w - (CARD_WIDTH - 12.)).abs() < 0.01, "{percent}%: {track:?}");
+            assert!((track.y + track.h * 0.5 - (ICON_TILE_Y + ICON_TILE_SIZE * 0.5)).abs() < 0.01, "{percent}%: {track:?}");
+        }
+        for (x, y) in [(TOGGLE_X - 4., TOGGLE_Y - 4.), (TOGGLE_X + 46., TOGGLE_Y - 4.), (TOGGLE_X - 4., TOGGLE_Y + 28.), (TOGGLE_X + 46., TOGGLE_Y + 28.)] {
+            assert_eq!(hit_test_card(x, y, 1, 1), CardHitZone::Toggle, "the target is 50 by 32 px");
+        }
+        assert_eq!(hit_test_card(TOGGLE_X - 9., TOGGLE_Y + 12., 1, 1), CardHitZone::Title);
     }
 
     #[test]
