@@ -362,24 +362,6 @@ pub const LARGEST_UPDATE: u64 = 2 * 1024 * 1024 * 1024;
 const CHUNK: usize = 64 * 1024;
 /// The name a file has while it is fetched: one that is whole never has it.
 const PART_SUFFIX: &str = ".part";
-/// Held by the fetch that is under way: fetches run one after another.
-static FETCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Waits for [`FETCHING`], and gives up once `cancel` is set: a stop asked while the clean-up
-/// at start removes an old folder, which takes a while, ends the wait.
-fn wait_for_fetching(cancel: &AtomicBool) -> Option<std::sync::MutexGuard<'static, ()>> {
-    loop {
-        match FETCHING.try_lock() {
-            Ok(held) => return Some(held),
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
-            Err(std::sync::TryLockError::WouldBlock) => {}
-        }
-        if cancel.load(Ordering::SeqCst) {
-            return None;
-        }
-        std::thread::sleep(STOP_LOOK);
-    }
-}
 /// How often a fetch looks whether it was asked to stop, to tell its connection.
 const STOP_LOOK: Duration = Duration::from_millis(50);
 
@@ -451,7 +433,9 @@ fn signed_version(trusted_comment: &str) -> Option<&str> {
 /// The file is written under a name of its own while it is fetched, and takes its name only once
 /// its signature holds for the bytes written and for the offered version. After anything else
 /// (a stop, a failure, a signature that does not hold) nothing of it is left. What an earlier
-/// fetch left in `folder` is removed first: the folder holds one verified file at most.
+/// fetch left in `folder` is removed first: the folder holds one verified file at most. One fetch
+/// at a time may use `folder`: a second one would remove the first one's file and put its own
+/// unverified bytes under that name.
 pub fn fetch_and_verify(
     offer: &Offer,
     public_key: &str,
@@ -466,10 +450,6 @@ pub fn fetch_and_verify(
     let key = text_of_base64(public_key).and_then(|text| PublicKey::decode(&text).ok()).ok_or(FetchError::Signature)?;
     let signature = text_of_base64(&offer.signature).and_then(|text| Signature::decode(&text).ok()).ok_or(FetchError::Signature)?;
 
-    // One fetch at a time, from clearing the folder to the file taking its name: a second one
-    // into the same folder would remove the first one's file and put its own unverified bytes
-    // under that name. It waits here, and a stop that came meanwhile is noticed before it reads.
-    let Some(_one_at_a_time) = wait_for_fetching(cancel) else { return Err(FetchError::Cancelled) };
     std::fs::create_dir_all(folder).map_err(|_| FetchError::Download)?;
     clear_folder(folder);
     let staged = folder.join(format!("{name}{PART_SUFFIX}"));
@@ -591,6 +571,9 @@ pub struct AppUpdater {
     folder: Option<PathBuf>,
     /// Where this copy is, which an install replaces.
     place: InstallPlace,
+    /// Held while the folders of this updater are used: by a fetch, an install, the clean-up at
+    /// start and the look at the drive, which run one after another.
+    fetching: Mutex<()>,
     /// The update the last fetch verified.
     verified: Mutex<Option<Verified>>,
     /// What an install left to do once the app has ended.
@@ -687,6 +670,7 @@ impl AppUpdater {
             public_key: PUBLIC_KEY.to_owned(),
             folder: None,
             place: InstallPlace::default(),
+            fetching: Mutex::new(()),
             verified: Mutex::new(None),
             pending: Mutex::new(None),
             installing: Mutex::new(false),
@@ -829,6 +813,8 @@ impl AppUpdater {
                 return failed(FetchError::Download.code());
             }
         };
+        // A second fetch waits here, and a stop that came meanwhile is noticed before it reads.
+        let Some(_one_at_a_time) = self.wait_for_fetching(cancel) else { return UpdateFetchResult::Cancelled };
         match fetch_and_verify(&offer, &self.public_key, &self.open, &folder, progress, cancel) {
             Ok(path) => {
                 *lock(&self.verified) = Some(Verified { version: offer.version.clone(), path: path.clone(), signature: offer.signature.clone() });
@@ -1166,7 +1152,7 @@ impl AppUpdater {
             .ok_or(Fault::new(InstallError::NotFetched, "nothing_verified"))?;
         let (key, signature) = self.signature_of(&verified.signature)?;
         // A fetch does not clear the folder under the file while it is installed.
-        let _one_at_a_time = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one_at_a_time = lock(&self.fetching);
         // An install asked again takes the place of the one before.
         self.drop_pending();
         let check = Check { key: &key, signature: &signature, version: &verified.version };
@@ -1212,6 +1198,22 @@ impl AppUpdater {
         Ok(folder)
     }
 
+    /// Waits for `fetching`, and gives up once `cancel` is set: a stop asked while the clean-up
+    /// at start removes an old folder, which takes a while, ends the wait.
+    fn wait_for_fetching(&self, cancel: &AtomicBool) -> Option<std::sync::MutexGuard<'_, ()>> {
+        loop {
+            match self.fetching.try_lock() {
+                Ok(held) => return Some(held),
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => {}
+            }
+            if cancel.load(Ordering::SeqCst) {
+                return None;
+            }
+            std::thread::sleep(STOP_LOOK);
+        }
+    }
+
     /// Whether the place an install of this copy replaces can be replaced. A tar.gz's folder must
     /// not hold the user's settings or data, nor a way to them; the folder it is in must be one
     /// that can be written, on a drive that can trade two folders in one step. A fetch's stop
@@ -1228,7 +1230,7 @@ impl AppUpdater {
         }
         // The clean-up at start, beside the app, removes what such a check leaves: not while one
         // is under way.
-        let Some(_one_at_a_time) = wait_for_fetching(cancel) else { return Err(Fault::new(InstallError::Failed, "stopped")) };
+        let Some(_one_at_a_time) = self.wait_for_fetching(cancel) else { return Err(Fault::new(InstallError::Failed, "stopped")) };
         folders_trade_in_one_step(parent)
     }
 
@@ -1372,7 +1374,7 @@ impl AppUpdater {
     /// run's install is never under way meanwhile: the lock is held from its start until it has
     /// finished.
     pub fn clean_up(&self) {
-        let _one_at_a_time = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one_at_a_time = lock(&self.fetching);
         if lock(&self.pending).is_some() || lock(&self.verified).is_some() {
             return;
         }
@@ -2681,10 +2683,16 @@ mod tests {
             let body: Box<dyn Read + Send> = Box::new(WaitsToStart { bytes: std::io::Cursor::new(bytes.clone()), go: wait.lock().unwrap().take() });
             Ok((body, None))
         });
-        let offer = offer_of(&signed.for_9_9_9);
+        let installer = if cfg!(windows) { InstallKind::WindowsInstaller } else { InstallKind::AppImage };
+        let (updater, _) = updater("0.8.0", installer, Ok(signed_manifest(&signed.for_9_9_9)));
+        let updates = folder.path().join("updates");
+        let updater = updater.with_download(open, &signed.key).with_folder(updates.clone());
 
-        std::thread::scope(|scope| {
-            let fetch = || fetch_and_verify(&offer, &signed.key, &open, folder.path(), &quiet, &AtomicBool::new(false));
+        let (first, second) = std::thread::scope(|scope| {
+            // Dropped with this closure, also when a check below fails: the first download then
+            // goes on, and the scope, which waits for its threads, ends.
+            let go = go;
+            let fetch = || updater.fetch(Some("stable"), Some("9.9.9"), &quiet, &AtomicBool::new(false));
             let first = scope.spawn(fetch);
             first_opened.recv_timeout(Duration::from_secs(10)).expect("the first fetch opens its download");
             let second = scope.spawn(fetch);
@@ -2692,12 +2700,15 @@ mod tests {
             std::thread::sleep(Duration::from_millis(200));
             assert_eq!(*asked.lock().unwrap(), 1);
             go.send(()).unwrap();
-            assert_eq!(first.join().unwrap(), Ok(folder.path().join("ASTAROT_setup.exe")));
-            assert_eq!(second.join().unwrap(), Ok(folder.path().join("ASTAROT_setup.exe")));
+            (first.join().unwrap(), second.join().unwrap())
         });
+        for fetched in [first, second] {
+            assert!(kept_in(&fetched, &updates, "ASTAROT_setup.exe"), "{fetched:?}");
+        }
         assert_eq!(*asked.lock().unwrap(), 2);
-        assert_eq!(files_in(folder.path()), ["ASTAROT_setup.exe"]);
-        assert_eq!(std::fs::read(folder.path().join("ASTAROT_setup.exe")).unwrap(), signed.payload);
+        let file = fetched_file(&updater);
+        assert_eq!(files_in(file.parent().unwrap()), [FOLDER_MARK, "ASTAROT_setup.exe"]);
+        assert_eq!(std::fs::read(&file).unwrap(), signed.payload);
     }
 
     #[test]
@@ -3529,7 +3540,7 @@ mod tests {
         let (updater, _) = updater("0.8.0", InstallKind::LinuxArchive, Ok(Vec::new()));
         let updater = Arc::new(updater.with_place(place));
         // The clean-up at start, beside the app, removes what such a look leaves.
-        let cleaning = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let cleaning = lock(&updater.fetching);
         let (send, looked) = std::sync::mpsc::channel();
         let looking = Arc::clone(&updater);
         let waiting = std::thread::spawn(move || send.send(looking.replaceable(&AtomicBool::new(false)).is_ok()).unwrap());
@@ -3578,7 +3589,7 @@ mod tests {
             let release = release(name);
             let (updater, _) = installing(install.clone(), place, &release, release_manifest(&release, file), &root.path().join("updates"));
             let updater = Arc::new(updater);
-            let cleaning = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
+            let cleaning = lock(&updater.fetching);
             let cancel = Arc::new(AtomicBool::new(false));
             let (send, fetched) = std::sync::mpsc::channel();
             let (fetching, stop) = (Arc::clone(&updater), Arc::clone(&cancel));
