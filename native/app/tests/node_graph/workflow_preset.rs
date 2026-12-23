@@ -101,7 +101,7 @@ fn the_bar_sets_the_language_preset_of_the_nodes_that_hold_none() {
     // It takes effect once it is saved and applied, and the common settings keep their preset.
     let name = desk.project().name;
     desk.click_on(Role::Button, &flow_text::SAVE_PLAN.to_string());
-    desk.until("the workflow is saved", |desk| desk.find(Role::Button, &ng::APPLY_ROUTE.to_string()).is_some());
+    desk.until("the workflow is saved", |desk| desk.find(Role::Button, &ng::APPLY_ROUTE.to_string()).is_some_and(|apply| !apply.is_disabled()));
     let saved = core.saved_projects().into_iter().find(|saved| saved.name == name).unwrap();
     assert_eq!(TextSource::ALL.map(|source| saved.preset_of(source)), ["3", "2", "2", "2"]);
     desk.click_on(Role::Button, &ng::APPLY_ROUTE.to_string());
@@ -174,18 +174,19 @@ fn the_field_stands_at_the_end_of_the_bar_beside_its_commands_in_both_languages(
     for lang in ["ja", "en"] {
         let _lang = astarot_i18n::testing::use_language(lang);
         // The width, the height, the UI size, and whether the name of the field stands beside it.
-        for (width, height, scaling, named) in [(1280.0, 720.0, 100, true), (960.0, 720.0, 100, true), (640.0, 560.0, 100, false), (1280.0, 900.0, 150, true), (1280.0, 720.0, 200, false), (2560.0, 1440.0, 200, true)] {
+        for (width, height, scaling, named) in [(1280.0, 720.0, 100, true), (960.0, 720.0, 100, false), (640.0, 560.0, 100, false), (1280.0, 900.0, 150, false), (1280.0, 720.0, 200, false), (2560.0, 1440.0, 200, true)] {
             let at = format!("{lang} {width}x{height} {scaling}%");
             let mut desk = Desk::sized(width, height, scaling);
             save_offscreen_png(&desk.target, &format!("workflow-preset-{lang}-{width}-{scaling}.png"));
             let field = desk.get(Role::Button, &desk.preset_field()).bounds().unwrap();
             let canvas = desk.app.node_graph().canvas.viewport;
-            // The bar keeps as far from the end of the graph as from its start.
-            let add = desk.get(Role::Button, &ng::stage2::ADD_NODE.to_string()).bounds().unwrap();
-            let (start, end) = (add.x0 as f32 - canvas.x, canvas.x + canvas.w - field.x1 as f32);
+            // The bar keeps as far from the end of the graph as from its start, where the open
+            // workflow has its mark 12 px inside its island.
+            let mark = desk.get(Role::Image, &ng::bar::APPLIED.to_string()).bounds().unwrap();
+            let (start, end) = (mark.x0 as f32 - 12.0 - canvas.x, canvas.x + canvas.w - field.x1 as f32);
             assert!((start - end).abs() <= 1.5, "{at}: {start} {end}");
             assert!((field.y1 as f32) <= canvas.y, "{at}: {field:?} {canvas:?}");
-            for beside in [ng::stage2::ADD_NODE, ng::SEARCH_LIST] {
+            for beside in [ng::bar::EDIT_COPY, ng::stage2::ADD_NODE, ng::SEARCH_LIST] {
                 let button = desk.get(Role::Button, &beside.to_string()).bounds().unwrap();
                 assert!(button.x1 <= field.x0 || button.y1 <= field.y0, "{at}: {button:?} {field:?}");
             }
@@ -205,13 +206,16 @@ fn the_field_stands_at_the_end_of_the_bar_beside_its_commands_in_both_languages(
 fn a_low_window_scrolls_the_field_into_view_by_tab() {
     let _lang = astarot_i18n::testing::use_language("en");
     let mut desk = Desk::sized(640.0, 500.0, 200);
-    let cut = desk.get(Role::Button, &desk.preset_field()).bounds().unwrap();
-    assert!(cut.x1 > 640.0, "{cut:?}");
+    // The line above the graph has the open workflow. The field stands on the next one.
+    let line = desk.get(Role::Button, &ng::bar::EDIT_COPY.to_string()).bounds().unwrap();
+    let place = |desk: &Desk| desk.get(Role::Button, &desk.preset_field()).bounds().unwrap();
+    let seen = |desk: &Desk| place(desk).y0 >= 0.0 && place(desk).y1 as f32 <= desk.app.node_graph().canvas.viewport.y;
+    assert!(place(&desk).y0 >= line.y1 && !seen(&desk), "{:?}", place(&desk));
     desk.tab_to_preset_field();
     desk.frames(20);
-    let field = desk.get(Role::Button, &desk.preset_field()).bounds().unwrap();
+    let field = place(&desk);
     save_offscreen_png(&desk.target, "workflow-preset-low.png");
-    assert!(field.x0 >= 0.0 && field.x1 <= 640.0, "{field:?}");
+    assert!(seen(&desk) && field.x0 >= 0.0 && field.x1 <= 640.0, "{field:?}");
     desk.key(Key::Enter);
     desk.frames(20);
     assert!(desk.preset_item("2").is_some());

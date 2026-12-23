@@ -5013,7 +5013,6 @@ node_graph:
         list: "一覧"
         settings: "設定"
         default_name: "既定のワークフロー"
-        save: "保存"
         name: "名前"
     workspace_title: "ノードグラフ"
     open_route_graph: "ノードグラフを開く"

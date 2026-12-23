@@ -663,7 +663,7 @@ fn an_applied_workflow_runs_with_its_nodes_values_and_the_common_settings_say_so
     let microphone = |core: &astarot_core::controller::Core| core.audio_devices().saved(astarot_core::controller::audio_devices::Source::Mic).name;
     assert_eq!(microphone(&core), "Mic A", "a draft changes nothing that runs");
     desk.click_on(Role::Button, &flow_text::SAVE_PLAN.to_string());
-    desk.until("the workflow is saved", |desk| desk.find(Role::Button, &ng::APPLY_ROUTE.to_string()).is_some());
+    desk.until("the workflow is saved", |desk| desk.find(Role::Button, &ng::APPLY_ROUTE.to_string()).is_some_and(|apply| !apply.is_disabled()));
     assert_eq!(microphone(&core), "Mic A", "nor does saving");
     desk.click_on(Role::Button, &ng::APPLY_ROUTE.to_string());
     desk.until("the workflow is applied", |_| core.active_project().is_some());
@@ -737,7 +737,7 @@ fn each_translation_holds_a_language_preset_that_the_card_the_panel_and_the_file
     // Saved, applied, and opened again over the same files.
     let name = desk.project().name;
     desk.click_on(Role::Button, &flow_text::SAVE_PLAN.to_string());
-    desk.until("the workflow is saved", |desk| desk.find(Role::Button, &ng::APPLY_ROUTE.to_string()).is_some());
+    desk.until("the workflow is saved", |desk| desk.find(Role::Button, &ng::APPLY_ROUTE.to_string()).is_some_and(|apply| !apply.is_disabled()));
     let saved = core.saved_projects().into_iter().find(|saved| saved.name == name).unwrap();
     assert_eq!(TextSource::ALL.map(|source| saved.preset_of(source)), ["2", "1", "3", "1"]);
     desk.click_on(Role::Button, &ng::APPLY_ROUTE.to_string());

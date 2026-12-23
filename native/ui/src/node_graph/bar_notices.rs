@@ -1,5 +1,4 @@
-//! What the bottom bar says beside the workflow: one thing at a time on one line, the most pressing
-//! first. What was said before stays under the bell.
+//! What the bottom bar says: one thing at a time on one line, the most pressing first. What was said before stays under the bell.
 use super::sidebar::{report_items, report_text, state_label};
 use super::*;
 use crate::notices::{Notice, NoticeTone};
@@ -14,8 +13,8 @@ const SAID_FOR: Duration = Duration::from_secs(9);
 const WAITING: usize = 8;
 const KEPT: usize = 32;
 /// The least room in the bar for something new. With less it stands over the bar.
-pub(super) const LEAST_ROOM: f32 = 200.;
-/// The most letters of a state for which the workflow gives up its room in the bar.
+const LEAST_ROOM: f32 = 200.;
+/// The most letters of a state for which the icons of what is live give up their room in the bar.
 const SHORT: usize = 18;
 /// The name of the answer to the last command among what is said.
 const ANSWER: &str = "graph_answer";
@@ -301,7 +300,7 @@ impl NodeGraphViewState {
         }
     }
 
-    /// What the bar keeps room for before the workflow gets its own: the short words of a state.
+    /// What the bar keeps room for before the icons of what is live: the short words of a state.
     pub(super) fn state_room(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, graph: bool) -> f32 {
         let line = self.pressing(cx).or_else(|| if self.newest(cx.theme).is_some() { None } else { self.lasting(cx, graph) });
         line.filter(|line| line.text.chars().count() <= SHORT).map_or(0., |line| self.line_width(ui, &line))
@@ -334,8 +333,7 @@ impl NodeGraphViewState {
             (None, None) => (self.lasting(cx, graph)?, None),
         };
         let natural = self.line_width(ui, &line);
-        // A state in few words has its room in every window: the workflow gave it up. One in more
-        // words stays in the bar, cut short, while something else has the place over it.
+        // A state in few words has its room in every window. One in more words stays in the bar, cut short, while something else has the place over it.
         let covered = over.is_some() || self.sidebar.notifications_open;
         let state = line.close.is_none() && (covered || line.text.chars().count() <= SHORT);
         let least = LEAST_ROOM * (cx.theme.ui_scaling_percent as f32 / 100.).clamp(1., 1.4);

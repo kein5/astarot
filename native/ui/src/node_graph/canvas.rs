@@ -411,7 +411,7 @@ pub struct GraphCanvas {
     /// a wire there never reaches the graph under them. The wheel and a pinch zoom as beside them.
     pub(super) tools_rect: Option<Rect>,
     pub(super) input_blocked: bool,
-    /// A menu of the bottom bar or of the view commands is open over the canvas, as of the last frame.
+    /// The menu of the open workflow or of the view commands is open over the canvas, as of the last frame.
     pub(super) menu_open: bool,
     /// How much taller each card with settings is, for their bar and the rows it shows, by the id
     /// of its node.

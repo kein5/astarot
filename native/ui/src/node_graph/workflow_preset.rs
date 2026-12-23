@@ -13,7 +13,7 @@ use crate::language_settings::engine_label;
 use crate::panel::{menu_field, menu_field_width};
 
 /// The field with the number of the preset alone, at 100%.
-const NUMBER_WIDTH: f32 = 56.0;
+pub(super) const NUMBER_WIDTH: f32 = 56.0;
 /// The least room that still shows a language beside the number, at 100%.
 const WORDS_WIDTH: f32 = 150.0;
 
@@ -49,7 +49,7 @@ fn words(project: &Project, tab: &str) -> String {
 
 /// Draws the field and gives what [`show_menu`] opens from. It takes the room that the commands
 /// before it leave, and goes to a line of its own once that does not hold the number.
-pub(super) fn show_field(ui: &mut Ui<'_>, theme: &SegalTheme, project: &Project, editing: Editing, scrolls: bool) -> Response {
+pub(super) fn show_field(ui: &mut Ui<'_>, theme: &SegalTheme, project: &Project, editing: Editing) -> Response {
     let scale = (theme.ui_scaling_percent as f32 / 100.0).max(1.0);
     let name = ng::workflow_preset::NAME.to_string();
     let shown = words(project, &project.tab);
@@ -64,12 +64,9 @@ pub(super) fn show_field(ui: &mut Ui<'_>, theme: &SegalTheme, project: &Project,
     small.typography.body = theme.typography.description;
     // The widest of the three, so that a choice does not move the field.
     let whole = TABS.iter().map(|tab| menu_field_width(ui, &small, &words(project, tab))).fold(0.0, f32::max);
-    // A row that scrolls has all the room it asks for.
-    let least = if scrolls { whole } else { NUMBER_WIDTH * scale };
     let mut field = None;
-    let (_, ground) = ui.column().w_fill().min_w(least).h(base.control_height).children_with_response(|ui| {
-        let room = if scrolls { whole } else { ui.available_width() };
-        let fit = fit(room, ui.font_system().measure(Font::ui(small.typography.body), &name) + theme.spacing.small, whole, scale);
+    let (_, ground) = ui.column().w_fill().min_w(NUMBER_WIDTH * scale).h(base.control_height).children_with_response(|ui| {
+        let fit = fit(ui.available_width(), ui.font_system().measure(Font::ui(small.typography.body), &name) + theme.spacing.small, whole, scale);
         // What stands here takes no room in the bar, which would otherwise break before it.
         ui.row().absolute().right(0).top(0).h(base.control_height).items_center().gap(theme.spacing.small).children(|ui| {
             if fit.named {

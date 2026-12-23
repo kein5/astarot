@@ -20,7 +20,7 @@ mod resources;
 pub mod search;
 mod sidebar;
 mod lights;
-mod workflow_bar;
+mod workflow_island;
 mod workflow_preset;
 
 use std::collections::BTreeSet;
@@ -957,24 +957,28 @@ impl NodeGraphViewState {
                     let focus_drawer = drawer_open && project_snapshot.unresolved.is_empty()
                         && (shallow || (!right_drawer && cx.height < 432. * scale));
                     let preset_editing = workflow_preset::Editing { can_edit: can_edit_graph, makes_copy: self.current_plan_id() == 0 };
-                    let mut preset_field = None;
+                    let (mut preset_field, mut workflow_menu) = (None, None);
                     // With the graph in rows, or in a shallow window, the words of a stop stand in a row too.
                     let stopped_floats = !vertical_mode && !shallow;
+                    // A long name in the rows makes the pane wider than a narrow window. The tools go to
+                    // another line there.
+                    let beside = self.width_beside_sidebar(theme, full.width, full.height);
                     if !focus_drawer {
-                        ui.column().w_fill().px(inset).pt(inset).pb(theme.spacing.xsmall).gap(theme.spacing.xsmall).children(|ui| {
+                        ui.column().w_fill().max_w(beside).px(inset).pt(inset).pb(theme.spacing.xsmall).gap(theme.spacing.xsmall).children(|ui| {
                         let mut controls = |ui: &mut Ui<'_>| {
-                            let bar = if shallow { ui.flow() } else { ui.flow().w_fill() };
-                            bar.items_center().gap(theme.spacing.small).children(|ui| {
-                                self.render_canvas_toolbar(ui, theme, &project_snapshot, unlocked);
-                                preset_field = Some(workflow_preset::show_field(ui, theme, &project_snapshot, preset_editing, shallow));
+                            ui.flow().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                                let fit = Self::tools_fit(ui, theme, beside - 2. * inset, workflow_preset::NUMBER_WIDTH * scale);
+                                workflow_menu = self.workflow_island(ui, cx, fit.name, modal_open || discard_open, &mut actions);
+                                self.render_canvas_toolbar(ui, theme, &project_snapshot, unlocked, fit.add_labelled);
+                                preset_field = Some(workflow_preset::show_field(ui, theme, &project_snapshot, preset_editing));
                             });
                             if !stopped_floats && self.shows_stopped(cx) {
                                 self.stopped_band(ui, cx, cx.width, &mut actions);
                             }
                         };
                         if shallow {
-                            // Keep one row of controls reachable by Tab and leave space for the canvas.
-                            ui.scroll().flex_row().w_fill().h(48. * scale).gap(theme.spacing.small).children(controls);
+                            // One line leaves space for the canvas. Tab and the wheel bring the next into view.
+                            ui.scroll().w_fill().h(48. * scale).gap(theme.spacing.small).children(controls);
                         } else {
                             controls(ui);
                         }
@@ -1141,6 +1145,9 @@ impl NodeGraphViewState {
                         }
                     }
 
+                    if let Some(more) = workflow_menu {
+                        self.workflow_menu(ui, cx, &more, modal_open || discard_open, &mut actions);
+                    }
                     if let Some(field) = preset_field.filter(|_| preset_editing.can_edit) {
                         let (open, chosen) = workflow_preset::show_menu(ui, &project_snapshot, preset_editing, &field);
                         self.preset_menu_open |= open;
@@ -1349,14 +1356,12 @@ impl NodeGraphViewState {
             });
     }
 
-    /// The tools at the upper left of the graph: adding a node stands alone, and what goes with
-    /// the edits made so far shares one island.
-    fn render_canvas_toolbar(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, project: &Project, unlocked: bool) {
+    /// The tools beside the open workflow: adding a node stands alone, and what goes with the edits
+    /// made so far shares one island. `labelled` is whether the first has room for its words.
+    fn render_canvas_toolbar(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, project: &Project, unlocked: bool, labelled: bool) {
         let can_undo = self.session.as_ref().is_some_and(EditSession::can_undo);
         let can_redo = self.session.as_ref().is_some_and(EditSession::can_redo);
         let can_add = unlocked && project.unresolved.is_empty();
-        // The words give way in a narrow graph, where the sidebar leaves them no room.
-        let labelled = self.canvas.viewport.w >= 380. * (theme.ui_scaling_percent as f32 / 100.).max(1.);
         ui.row().items_center().gap(theme.spacing.small).children(|ui| {
             let locked = ng::EDIT_LOCKED.to_string();
             let add = island_command(ui, theme, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), labelled, (!can_add).then_some(locked.as_str()));
@@ -3236,7 +3241,7 @@ pub(crate) mod tests {
             let _ = ctx.frame(&mut target, &mut host);
         }
 
-        // The menu of the bottom bar has the way back, and it asks first.
+        // The menu of the open workflow has the way back, and it asks first.
         let press = |ctx: &mut Context, target: &mut Offscreen, host: &mut Host, name: String| {
             let at = ctx.accessibility().nodes.iter()
                 .find_map(|(_, n)| (n.label()? == name).then(|| n.bounds()).flatten())

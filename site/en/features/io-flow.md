@@ -8,7 +8,7 @@ Choose which inputs to send to the VRChat chatbox and VR subtitles. You can save
 
 ## Make a workflow in the route graph (beta)
 
-On the control panel, open **Inputs and outputs** and press **Open node graph**. To copy the default workflow, press **Edit a copy** in the bottom bar. To copy another one, open its menu in the list with the right mouse button or Shift+F10 and choose **Duplicate**. **New workflow** starts from a template. Turn on the cards you want, and select a card to change its details, such as the language preset on a translation. **Save** in the bottom bar leaves the current conversation running.
+On the control panel, open **Inputs and outputs** and press **Open node graph**. To copy the default workflow, press the **Edit a copy** icon at the upper left of the graph. To copy another one, open its menu in the list with the right mouse button or Shift+F10 and choose **Duplicate**. **New workflow** starts from a template. Turn on the cards you want, and select a card to change its details, such as the language preset on a translation. The **Save workflow** icon at the upper left of the graph leaves the current conversation running.
 
 You make, change and save workflows in the graph only. If you open another workflow or the settings, or quit, before you save, ASTAROT asks first. **Keep editing** takes you back with your edits as they were. Edits you discard cannot be brought back.
 

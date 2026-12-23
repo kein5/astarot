@@ -29,9 +29,9 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 |---|---|
 | Sidebar, list | Chooses, starts, finds and arranges workflows ([The list of workflows](#the-list-of-workflows)). The search is at the right end of the first row, and "+" and the button that folds the list are at the right end of the heading (decided on 2026-12-23) |
 | Sidebar, page buttons | Open the log (UC-27 in [Use cases](use-cases.md)), Resources and the settings. The open sidebar has their names beside the icons, the collapsed one the icons alone, in the same places (decided on 2026-12-23). In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page. The heading of the open list starts with the same icon and mark, as a picture that cannot be pressed (decided on 2026-12-23). The ground the icon has in the collapsed sidebar while the graph is shown is that of the whole heading there |
-| Commands above the canvas | "Add node" as a button of its own, then undo, redo and search in one group (decided on 2026-12-23). The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
+| Commands above the canvas | At the upper left, the open workflow in one group (decided on 2026-12-23): its mark, its name with a dot while it has unsaved edits, "Save workflow" and "Apply this route" as icons, and a menu to rename or duplicate it or to discard its changes. The two icons keep their places: the step that comes next has the accent, and one with nothing to do now is faint and gives the reason in its tooltip. The tooltip of the name has the whole name and the state in words. The group is as wide for every workflow, so that what stands after it does not move. Then "Add node" as a button of its own, and undo, redo and search in one group (decided on 2026-12-23). In a narrow window the name is cut and "Add node" shows its icon alone, and then the commands go on a second line. A window too low for that keeps one line in view and scrolls to the rest. The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
 | Commands over the canvas, lower left (decided on 2026-12-23) | Zoom in and out with the percentage between them, which returns to 100%, fit all nodes, center the selected node, and a menu for the wheel's behavior and the flow animation |
-| Bottom bar | One low line. At the left, the mark and the name of the open workflow, a menu to rename, duplicate or discard its changes, "Save", "Apply this route" while the workflow on the screen is not the applied one, and the state in words where there is room. At the right, [notices and warnings](#notices-and-warnings), the icons of [what is live](#what-is-live), the bell with the notices so far, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
+| Bottom bar | One low line with what concerns the whole app, at its right: [notices and warnings](#notices-and-warnings), the icons of [what is live](#what-is-live), the bell with the notices so far, ASTAROT's output mute, and "Stop all" at the end. The settings have no mute in it |
 
 The settings open in the same window, on Appearance, beside the sidebar. A row of the list goes back to the graph from the log, Resources and the settings. Escape does the same on the log and on Resources. On the log it first closes an open entry.
 
@@ -85,7 +85,7 @@ While a dialog is open, the switches of the rows are disabled.
 - No device is chosen for the user, and no consent is filled in.
 - The new workflow opens unsaved.
 
-Duplicating a workflow also opens an unsaved one. The copy keeps the nodes, wires and widths, and drops every consent. The default workflow cannot be edited, so its first edit opens a copy and goes into that. The bottom bar offers "Edit a copy" for it where the other workflows have "Save". When the open workflow has unsaved edits, creating or duplicating a workflow [asks about them](#editing-and-saving) first.
+Duplicating a workflow also opens an unsaved one. The copy keeps the nodes, wires and widths, and drops every consent. The default workflow cannot be edited, so its first edit opens a copy and goes into that. Above the canvas it has "Edit a copy" where the other workflows have "Save workflow", and no menu. When the open workflow has unsaved edits, creating or duplicating a workflow [asks about them](#editing-and-saving) first.
 
 ## Editing on the canvas
 
@@ -205,11 +205,11 @@ The consent for Talk AI and the chatbox is saved in the workflow. A copy, an imp
 
 The row's switch and "Apply this route" do the same (`Core::start_workflow`):
 
-1. With unsaved edits, "Apply this route" is not shown, and the row's switch asks for "Save and start", "Start saved version" (only when there is one) or "Cancel". When another workflow runs, the question names both. While something is live, the button reads "Stop and switch".
+1. With unsaved edits, "Apply this route" cannot be pressed, and the row's switch asks for "Save and start", "Start saved version" (only when there is one) or "Cancel". When another workflow runs, the question names both. While something is live, the button reads "Stop and switch".
 2. The core stops what runs and waits until the stop is confirmed.
 3. The core checks that the workflow, its version and the translation engine are still the ones the user confirmed, and then applies the workflow. If anything changed, it applies nothing and says so.
 
-**Applying starts no input.** The bottom bar has no button for it either (decided on 2026-12-23). The microphone starts from "Start" on the speech recognition page of the settings or from its switch in the control panel, and each other feature from its own switch in the control panel. The workflow only limits where the results may go.
+**Applying starts no input.** Nothing beside "Apply this route" does either (decided on 2026-12-23). The microphone starts from "Start" on the speech recognition page of the settings or from its switch in the control panel, and each other feature from its own switch in the control panel. The workflow only limits where the results may go.
 
 Turning the row's switch off is [Stop all](#stop-all), with the same question.
 
@@ -217,7 +217,7 @@ The applied workflow is not remembered. After a launch, the default workflow is 
 
 ## What the graph shows while it runs
 
-- The rows of the list, the cards, the details of a node and the bottom bar use the same marks (decided on 2026-12-23). The shape tells the state, and the color repeats it:
+- The rows of the list, the cards, the details of a node and the name above the canvas use the same marks (decided on 2026-12-23). The shape tells the state, and the color repeats it:
 
   | Mark | State |
   |---|---|
@@ -310,9 +310,9 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 |---|---|
 | サイドバーの一覧 | ワークフローを選ぶ、始める、探す、並べ替える（[ワークフローの一覧](#ワークフローの一覧)）。検索は最上段の右端に、「+」と一覧を折り畳むボタンは見出しの右端に置く（2026-12-23の決定） |
 | サイドバーのページのボタン | 「ログ」（[ユースケース](use-cases.md)のUC-27）、「リソース」、「設定」を開く。サイドバーを広げているときはアイコンの横に名前を出し、畳んだときはアイコンだけにする。アイコンの位置は変わらない（2026-12-23の決定）。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く。広げたサイドバーでは、一覧の見出しの左端に同じアイコンと印を出す。こちらは絵だけで、押せない（2026-12-23の決定）。グラフを表示している間、畳んだときのアイコンに付く地は、広げると見出しの段全体の地になる |
-| キャンバスの上のコマンド | 独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索（2026-12-23の決定）。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
+| キャンバスの上のコマンド | 左上に、開いているワークフローを1つの群にまとめる（2026-12-23の決定）。状態の印、名前（未保存の編集がある間は点が付く）、アイコンの「ワークフローを保存」と「この経路を適用」、名前の変更・複製・変更の破棄を選ぶメニューが並ぶ。2つのアイコンは位置を変えない。次にすることに強調色を付け、いまできることがないものは薄くして、理由をツールチップに出す。名前のツールチップには、名前の全体と状態の言葉を出す。群の幅はどのワークフローでも同じで、後ろに並ぶものは動かない。続いて、独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索が並ぶ（2026-12-23の決定）。狭いウィンドウでは名前を縮め、「ノードを追加」をアイコンだけにし、それでも足りなければ2行にする。2行にする高さもないウィンドウでは1行だけを見せ、残りはスクロールで出す。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
 | キャンバスの左下のコマンド（2026-12-23の決定） | 拡大と縮小、そのあいだの倍率（押すと100%に戻る）、すべてのノードを表示、選んだノードを中央に表示、ホイールの働きと流れの表示を選ぶメニュー |
-| ボトムバー | 低い1行の帯。左に、開いているワークフローの状態の印と名前、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」、表示中のワークフローを適用していない間は「この経路を適用」、入りきるときは状態の言葉。右に、[通知と警告](#通知と警告)、[いま生きている入出力](#いま生きている入出力)のアイコン、これまでの通知を出すベル、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |
+| ボトムバー | 低い1行の帯。アプリ全体に関わるものを右に並べる。[通知と警告](#通知と警告)、[いま生きている入出力](#いま生きている入出力)のアイコン、これまでの通知を出すベル、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定ではミュートを出さない |
 
 設定は同じウィンドウで、サイドバーの横に開き、最初に「デザイン」を表示する。「ログ」、「リソース」、設定からは、一覧の行を押すとグラフへ戻る。「ログ」と「リソース」ではEscでも戻る。「ログ」で行を開いているときは、先にその行を閉じる。
 
@@ -366,7 +366,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 - 機器は代わりに選ばず、同意も済ませない。
 - 新しいワークフローは未保存の状態で開く。
 
-複製も未保存の状態で開く。ノード、線、幅は引き継ぎ、同意はすべて外す。既定のワークフローは編集できないので、最初の編集でコピーを開き、編集はそのコピーに入れる。ほかのワークフローで「保存」が並ぶ所に、ボトムバーは「複製して編集」を出す。開いているワークフローに未保存の編集があるときは、作成や複製の前に[確認する](#編集と保存)。
+複製も未保存の状態で開く。ノード、線、幅は引き継ぎ、同意はすべて外す。既定のワークフローは編集できないので、最初の編集でコピーを開き、編集はそのコピーに入れる。キャンバスの上では、ほかのワークフローの「ワークフローを保存」の所に「複製して編集」を出し、メニューは出さない。開いているワークフローに未保存の編集があるときは、作成や複製の前に[確認する](#編集と保存)。
 
 ## キャンバスでの編集
 
@@ -486,11 +486,11 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 行のスイッチと「この経路を適用」の動作は同じである（`Core::start_workflow`）。
 
-1. 未保存の変更があるとき「この経路を適用」は出ず、行のスイッチが「保存して開始する」「保存済みの版で開始する」（保存済みの版があるときだけ）「やめる」から選んでもらう。別のワークフローが動作中なら、両方の名前を挙げて確かめる。何かが動いている間、ボタンの名前は「停止して切り替える」になる。
+1. 未保存の変更があるとき「この経路を適用」は押せず、行のスイッチが「保存して開始する」「保存済みの版で開始する」（保存済みの版があるときだけ）「やめる」から選んでもらう。別のワークフローが動作中なら、両方の名前を挙げて確かめる。何かが動いている間、ボタンの名前は「停止して切り替える」になる。
 2. 中核が、動いているものを止め、停止を確認できるまで待つ。
 3. ワークフローとその版、翻訳エンジンが、利用者が確かめたときと同じかを中核が調べてから適用する。どれかが変わっていれば適用せず、そのことを知らせる。
 
-**適用しても入力は始まらない。** ボトムバーにも、入力を始めるボタンは置かない（2026-12-23の決定）。マイクは、設定の音声認識のページの「開始」か、操作パネルのスイッチで始める。ほかの機能は操作パネルのそれぞれのスイッチで始める。ワークフローが決めるのは、結果を流してよい先だけである。
+**適用しても入力は始まらない。** 「この経路を適用」の並びにも、入力を始めるボタンは置かない（2026-12-23の決定）。マイクは、設定の音声認識のページの「開始」か、操作パネルのスイッチで始める。ほかの機能は操作パネルのそれぞれのスイッチで始める。ワークフローが決めるのは、結果を流してよい先だけである。
 
 行のスイッチをオフにすると、[すべて停止](#すべて停止)と同じ確認を出し、同じように止める。
 
@@ -498,7 +498,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 ## 動作中の表示
 
-- 一覧の行、カード、ノードの詳細、ボトムバーは、同じ印を使う（2026-12-23の決定）。形で状態を表し、色を重ねる。
+- 一覧の行、カード、ノードの詳細、キャンバスの上の名前は、同じ印を使う（2026-12-23の決定）。形で状態を表し、色を重ねる。
 
   | 印 | 状態 |
   |---|---|
