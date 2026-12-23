@@ -487,6 +487,37 @@ fn a_new_name_too_long_to_save_is_refused_while_it_is_typed() {
     desk.end();
 }
 
+/// A save waits half a second for another write in the settings folder. That one takes longer
+/// while a download keeps the disk busy.
+#[test]
+fn a_save_kept_waiting_by_another_write_says_so_and_goes_through_afterwards() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::with_saved(&["Talk"]);
+    let talk = desk.saved("Talk");
+    desk.press("Talk");
+    desk.edit();
+    let other = std::fs::File::create(desk.dir.path().join("config.json.lock")).expect("the lock file");
+    other.lock().expect("the other write begins");
+    // Whether it says to wait, and whether it sends the user to check the folder and the name.
+    let says = |desk: &Desk| [flow_text::SAVE_BUSY, ng::sidebar::SAVE_FAILED].map(|words| desk.stage.says(&words.to_string()));
+    desk.press(&flow_text::SAVE_PLAN.to_string());
+    desk.stage.frames(3);
+    assert_eq!(says(&desk), [true, false]);
+    assert!(!desk.stage.app.close_requested(Window::MAIN), "the window stays");
+    desk.stage.frames(3);
+    desk.press(&ng::leave::save::QUIT.to_string());
+    desk.stage.frames(3);
+    assert!(desk.asks("Talk"));
+    assert_eq!(says(&desk), [true, false]);
+    assert_eq!(desk.saved("Talk"), talk);
+    other.unlock().expect("the other write ends");
+    drop(other);
+    desk.press(&ng::leave::save::QUIT.to_string());
+    assert!(desk.stage.quit);
+    assert_eq!(desk.saved("Talk").revision, talk.revision + 1);
+    desk.end();
+}
+
 #[test]
 fn closing_the_app_asks_about_the_edits_and_ends_with_the_answer() {
     let _language = astarot_i18n::testing::use_language("en");

@@ -180,6 +180,8 @@ There are no drafts. When the user leaves a workflow with unsaved edits, the gra
 
 Saving does not apply a workflow. When the file of the open workflow has changed in the meantime, the graph loads the new version only if no edit would be lost. Undone edits count, and so does a node name still being typed. Otherwise the edits stay, and saving is refused until the user duplicates the workflow or discards the edits. No copy is made on its own.
 
+A save that fails keeps the edits and says what to do about it. It waits half a second for another write in the settings folder, and then asks the user to save again a little later. When the disk is full, it asks for free space. For any other reason, it asks the user to check the folder and the name.
+
 ## Nodes and wires
 
 `KNOWN_NODE_KINDS` lists the kinds this version reads, and `ADDABLE_NODE_KINDS` the ones in "Add a node". They come in five groups: Input, Recognition & Transform, Speech, Output and Extension. Each kind has ports for audio or text (`ports_for_kind`). A port is named by its type, "Audio" or "Text", on every node (decided on 2026-12-23). The captions take two texts, so their ports add which one: "Text (original)" and "Text (translated)".
@@ -460,6 +462,8 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 「編集に戻る」とEscでは何も変わらない。編集と元に戻す履歴は、離れたときに終わる。アプリをトレイに残してウィンドウを閉じるときは聞かず、ワークフローも開いたままである。
 
 保存しても適用はしない。開いているワークフローのファイルが先に変わっていた場合、失う編集がないときだけ、新しい版を読み込む。取り消した編集と、入力中のノードの名前も編集に数える。それ以外は編集を残し、複製するか編集を破棄するまで保存を断る。自動でコピーを作ることはない。
+
+保存に失敗しても編集は残り、次にすることを画面に出す。設定フォルダーへのほかの書き込みは0.5秒まで待ち、それでも終わらなければ、少し待ってから保存し直すよう伝える。空き容量が足りないときは、容量を空けるよう伝える。ほかの理由では、保存先と名前を確かめるよう伝える。
 
 ## ノードと線
 
