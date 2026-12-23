@@ -47,6 +47,10 @@ impl Rig {
     /// SteamVR with the head 1.6 m up looking down -Z, both logs out of the way, and the left
     /// wrist held so that the launcher is 35 cm before the eyes and faces them.
     fn start(on: bool) -> Self {
+        Self::start_asking_every(on, Duration::from_millis(20))
+    }
+
+    fn start_asking_every(on: bool, steamvr_poll: Duration) -> Self {
         let vr = FakeVr::running();
         let far = log([0.0, 10.0, 1.0, 0.0, 0.0, 0.0]);
         let lines = Arc::new(Mutex::new(Vec::new()));
@@ -56,7 +60,7 @@ impl Rig {
             settings: [far.clone(), far],
             events: Arc::new(|_| {}),
             log: Arc::new(move |line| told.lock().unwrap().push(line.to_string())),
-            steamvr_poll: Duration::from_millis(20),
+            steamvr_poll,
         });
         let mut head = math::IDENTITY;
         math::set_axis(&mut head, 3, [0.0, 1.6, 0.0]);
@@ -542,6 +546,21 @@ fn pages_steamvr_has_no_overlay_for_are_asked_for_again() {
     rig.wait("the launcher is back", || rig.view.borrow().connected && rig.visible(LAUNCHER) && rig.vr.handle(LAUNCHER) != Some(lost[0]));
     assert_eq!(rig.shown(LAUNCHER), Some(LAUNCHER_PX), "with the picture it had");
     rig.open();
+    rig.overlay.shutdown();
+}
+
+#[test]
+fn a_refused_page_waits_before_it_is_asked_for_again() {
+    let every = Duration::from_millis(500);
+    let rig = Rig::start_asking_every(false, every);
+    rig.vr.with(|s| s.refuse_overlays = true);
+    let asked = Instant::now();
+    rig.overlay.set_panes(true);
+    rig.overlay.show_pane(Pane::Launcher, picture(LAUNCHER_PX));
+    rig.wait("refused", || rig.log.lock().unwrap().iter().any(|line| line.contains("a page inside VR failed")));
+    rig.vr.with(|s| s.refuse_overlays = false);
+    rig.wait("the launcher shows", || rig.visible(LAUNCHER));
+    assert!(asked.elapsed() >= every, "{:?}: SteamVR is not asked in every tick", asked.elapsed());
     rig.overlay.shutdown();
 }
 
