@@ -5064,6 +5064,8 @@ node_graph:
         unknown_retry: "Unconfirmed. Check the connection and try Stop all again."
         find: "Search workflows"
         find_none: "No matching workflows"
+        fold_list: "Fold the list of workflows"
+        unfold_list: "Unfold the list of workflows"
         collapse: "Collapse workflows"
         expand: "Expand workflows"
         menu: "Actions for"

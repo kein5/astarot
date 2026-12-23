@@ -385,7 +385,7 @@ impl NodeGraphViewState {
                             ui.column().h_fill().children(|_| {});
                         }
                     } else {
-                        // The heading is one thing: its words and its button stand on one ground, as
+                        // The heading is one thing: its icon, its words and "+" stand on one ground, as
                         // wide as those of the rows. While the graph is shown, it is the ground the
                         // icon has in the rail, as that of the other screens' buttons.
                         let on = self.sidebar.page.shows_workflows();
@@ -404,6 +404,7 @@ impl NodeGraphViewState {
                                 let base = ui.theme();
                                 let muted = if on { t.palette.text.alpha(0.16) } else { base.muted };
                                 ui.with_theme(cpui::Theme { muted, ..base }, |ui| {
+                                    self.sidebar.area.keys |= self.sidebar.tools.fold(ui, t, column, tools, blocked);
                                     let heading = column.heading(ui, t, on, tools);
                                     self.sidebar.note(&heading);
                                     if on {
@@ -417,7 +418,12 @@ impl NodeGraphViewState {
                                 });
                             });
                         });
-                        if tight {
+                        if self.sidebar.tools.folded() {
+                            if !tight {
+                                ui.column().h_fill().children(|_| {});
+                            }
+                            self.list_notes(ui, cx, blocked, actions);
+                        } else if tight {
                             ui.column()
                                 .w_fill()
                                 .h(if guides && scale >= 1.5 { 84. } else { 104. } * scale)
@@ -871,7 +877,7 @@ impl NodeGraphViewState {
         self.list_notes(ui, cx, blocked, actions);
     }
 
-    /// What there is to say about the list, under it.
+    /// What there is to say about the list, under it: also while it is folded.
     fn list_notes(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
         let (t, projects) = (cx.theme, cx.projects);
         let edge = if self.sidebar.compact { 0. } else { pane_inset(t) };

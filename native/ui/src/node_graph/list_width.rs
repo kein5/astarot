@@ -64,12 +64,12 @@ fn name_room(theme: &SegalTheme, side: f32) -> f32 {
     segal_cpui::item_name_room(theme, side - inset - LIST_GUTTER, Column::new(theme, inset).center())
 }
 
-/// The width of the heading with its button.
+/// The width of the heading with its two buttons.
 fn heading_width(theme: &SegalTheme, base: &cpui::Theme, words: f32) -> f32 {
     let inset = pane_inset(theme);
     let column = Column::new(theme, inset);
     let tool = column.side.min(base.control_height_sm);
-    inset + column.icons(theme) + tool + (words * scale(theme)).ceil() + HEADING_OVER_NAMES + TOOLS_INSET
+    inset + column.heading_words(theme, tool) + tool + (words * scale(theme)).ceil() + HEADING_OVER_NAMES + TOOLS_INSET
 }
 
 /// `by_hand` is the width the user chose, at 100%.
@@ -310,7 +310,8 @@ mod tests {
             let words = shown.0.view.sidebar.width.needs.heading * scale as f32 / 100.;
             let (heading, plus) = (shown.place(words::WORKFLOWS), shown.place(ng::stage2::NEW_WORKFLOW));
             assert!(heading.x + heading.w <= plus.x + 0.5, "{language} {scale}%: {heading:?} {plus:?}");
-            let words = words + Column::new(&theme, pane_inset(&theme)).icons(&theme);
+            let column = Column::new(&theme, pane_inset(&theme));
+            let words = words + column.heading_words(&theme, heading.h) - column.heading_start(heading.h);
             assert!(heading.w >= words, "{language} {scale}%: {words} in {heading:?}");
             // Nor is there more room than that where the heading is what the narrowest width is for.
             let base = theme.to_cpui_theme();

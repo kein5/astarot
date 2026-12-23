@@ -1,7 +1,9 @@
-//! The search over the list of workflows in the open sidebar, which narrows the list to the names it
-//! finds. The rail and the page it opens always have every workflow.
+//! What stands over the list of workflows in the open sidebar: the search that narrows the list to
+//! the names it finds, and the icon that folds the list under its heading. The rail and the page it
+//! opens always have every workflow.
 use super::rail::Column;
 use super::sidebar::{icon_buttons, icon_side};
+use crate::drawn_button::drawn_button;
 use super::*;
 use ng::sidebar as words;
 
@@ -20,6 +22,7 @@ const FIELD_INSET: f32 = 10.;
 pub(super) struct ListTools {
     /// What the list is narrowed to, while the search is open.
     query: Option<String>,
+    folded: bool,
     focus: Option<Focus>,
     /// Whether the search field had the keyboard when it was last drawn.
     typing: bool,
@@ -33,6 +36,10 @@ enum Focus {
 }
 
 impl ListTools {
+    pub fn folded(&self) -> bool {
+        self.folded
+    }
+
     /// Whether the search field is open.
     pub fn searches(&self) -> bool {
         self.query.is_some()
@@ -120,7 +127,8 @@ impl ListTools {
                 if self.query.is_some() {
                     close = true;
                 } else {
-                    (self.query, self.focus) = (Some(String::new()), Some(Focus::Field));
+                    // What it finds is seen at once, also in a list that was folded.
+                    *self = Self { query: Some(String::new()), focus: Some(Focus::Field), ..Self::default() };
                     ui.request_repaint();
                 }
             }
@@ -131,6 +139,33 @@ impl ListTools {
             ui.request_repaint();
         }
         keys
+    }
+
+    /// The icon at the start of the heading, `height` high: the one the rail has for all workflows,
+    /// at the same place. A press on it folds the list and opens it again, and one on the words
+    /// after it leads to the graph. Returns whether it has the keyboard.
+    pub fn fold(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, height: f32, blocked: bool) -> bool {
+        let name = if self.folded { words::UNFOLD_LIST } else { words::FOLD_LIST }.to_string();
+        let (base, side) = (ui.theme(), icon_side(theme));
+        let (left, width) = (column.center() - height / 2., column.heading_start(height));
+        let mut colors = *theme;
+        colors.palette.secondary_hover = base.muted;
+        // The key keeps the keyboard on the button when its name changes.
+        let button = ui.column().w(width).pl(left).children(|ui| {
+            ui.with_theme(cpui::Theme { control_height_sm: height, ..base }, |ui| ui.key("fold-workflows", |ui| {
+                let face = |p: &mut cpui::Painter<'_>| p.icon(IconName::List, super::rail::icon_box(p, side), base.foreground);
+                drawn_button(ui, &colors, (cpui::Sizing::FILL, height), face, |ui| {
+                    ui.button("").small().ghost().w_fill().aria_label(&name).response()
+                })
+            }))
+        });
+        ui.tooltip(&button, &name);
+        let pressed = button.clicked();
+        if pressed && !blocked {
+            *self = Self { folded: !self.folded, ..Self::default() };
+            ui.request_repaint();
+        }
+        button.focused()
     }
 
     /// The line in place of the rows when the search finds none.
@@ -277,13 +312,14 @@ mod tests {
         for (language, scale) in [("ja", 100), ("en", 100), ("ja", 150), ("ja", 200)] {
             let _language = astarot_i18n::testing::use_language(language);
             let mut shown = open_sidebar((1280., 900.), scale);
-            let keys = [words::COLLAPSE, words::FIND, ng::stage2::NEW_WORKFLOW, words::SETTINGS];
+            let keys = [words::COLLAPSE, words::FIND, ng::stage2::NEW_WORKFLOW, words::FOLD_LIST, words::SETTINGS];
             let places = |shown: &Shown| keys.map(|key| shown.place(key));
             let before = places(&shown);
             let default = words::DEFAULT_NAME.to_string();
             assert_eq!(listed(&shown), [default.as_str(), "Plan A", "Stream", "Ｐｌａｎ C"]);
-            // Both buttons over the list end over the switches.
+            // Both last buttons end over the switches, and the one that folds the list is the first.
             assert_eq!((before[1].x, before[1].w), (before[2].x, before[2].w), "{language} {scale}%");
+            assert_eq!(before[3].x + before[3].w / 2., before[0].x + before[0].w / 2., "{language} {scale}%");
 
             shown.click(words::FIND);
             assert_eq!(places(&shown), before, "{language} {scale}%: the field moves nothing");
@@ -316,14 +352,89 @@ mod tests {
     }
 
     #[test]
-    fn a_new_workflow_ends_the_search() {
+    fn the_list_folds_under_its_heading_and_opens_for_a_search_and_for_a_new_workflow() {
+        let _language = astarot_i18n::testing::use_language("ja");
         for size in [(1280., 720.), (1280., 440.)] {
             let mut shown = open_sidebar(size, 100);
+            let keys = [words::FIND, ng::stage2::NEW_WORKFLOW, words::SETTINGS];
+            let before = keys.map(|key| shown.place(key));
+            let at = shown.place(words::FOLD_LIST);
+            shown.click(words::FOLD_LIST);
+            assert!(listed(&shown).is_empty(), "{size:?}");
+            assert_eq!(shown.place(words::UNFOLD_LIST), at);
+            assert_eq!(keys.map(|key| shown.place(key)), before, "{size:?}");
+            assert!(shown.button(words::FOLD_LIST).is_none());
+            press(&mut shown, Key::Enter);
+            assert_eq!(listed(&shown).len(), 4, "the keyboard stays on the button");
+
+            shown.click(words::FOLD_LIST);
             shown.click(words::FIND);
+            assert_eq!(listed(&shown).len(), 4);
             write(&mut shown, "stream");
-            assert_eq!(listed(&shown), ["Stream"], "{size:?}");
+            // Folding ends the search, so that opening the list again shows all of it.
+            shown.click(words::FOLD_LIST);
+            shown.click(words::UNFOLD_LIST);
+            assert_eq!(listed(&shown).len(), 4);
+            shown.click(words::FOLD_LIST);
             shown.click(ng::stage2::NEW_WORKFLOW);
-            assert!(!shown.0.view.sidebar.tools.searches(), "{size:?}");
+            assert!(!shown.0.view.sidebar.tools.folded());
+        }
+    }
+
+    /// The icon and the words beside it are two buttons: one folds the list and leads nowhere, the
+    /// other leads to the graph and folds nothing.
+    #[test]
+    fn the_icon_folds_the_list_and_the_words_beside_it_lead_to_the_graph() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut shown = open_sidebar((1280., 720.), 100);
+        shown.click(words::RESOURCES);
+        let press_at = |shown: &mut Shown, x: f32, y: f32| {
+            shown.1.input.pointer = Some((x, y));
+            (shown.1.input.pressed, shown.1.input.down) = (true, true);
+            shown.frames(1);
+            (shown.1.input.pressed, shown.1.input.down, shown.1.input.released) = (false, false, true);
+            shown.frames(1);
+            shown.1.input.released = false;
+            shown.frames(2);
+        };
+        let (icon, heading) = (shown.place(words::FOLD_LIST), shown.place(words::WORKFLOWS));
+        let y = icon.y + icon.h / 2.;
+        // Up to its last pixel the icon's button folds, and on another screen that screen stays.
+        for (x, rows) in [(icon.x + 1., 0), (icon.x + icon.w / 2., 4), (icon.x + icon.w - 1., 0)] {
+            press_at(&mut shown, x, y);
+            assert_eq!(listed(&shown).len(), rows, "at {x}");
+            assert!(shown.0.view.sidebar.shows_resources(), "at {x}");
+        }
+        // From their first pixel the words lead to the graph, and the list stays as it is.
+        press_at(&mut shown, heading.x + 1., y);
+        assert!(!shown.0.view.sidebar.shows_resources() && listed(&shown).is_empty());
+        shown.click(words::UNFOLD_LIST);
+        shown.click(words::RESOURCES);
+        press_at(&mut shown, heading.x + 1., y);
+        assert!(!shown.0.view.sidebar.shows_resources() && listed(&shown).len() == 4);
+    }
+
+    /// Open or folded, the list has the icon the rail has for it, at the same place.
+    #[test]
+    fn the_icon_that_folds_the_list_is_the_one_the_rail_has_for_it() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        for scale in [100, 200] {
+            let mut shown = open_sidebar((1280., 900.), scale);
+            // Every pixel of the icon, by how far it is from the ground, clear of the rail's mark.
+            let ink = |shown: &Shown, key: astarot_i18n::Key| {
+                let at = shown.place(key);
+                let (cx, cy) = ((at.x + at.w / 2.) as u32, (at.y + at.h / 2.) as u32);
+                let ground = shown.pixel(cx as f32 - 12., cy as f32 - 12.);
+                let differs = |x: u32, y: u32| shown.pixel(x as f32, y as f32).iter().zip(ground).any(|(a, b)| a.abs_diff(b) > 60);
+                (cx - 10..cx).flat_map(|x| (0..12u32).map(move |y| (x, y))).filter(|&(x, y)| differs(x, cy - 10 + y)).collect::<Vec<_>>()
+            };
+            let open = ink(&shown, words::FOLD_LIST);
+            assert!(open.len() > 12, "{scale}%: {open:?}");
+            shown.click(words::FOLD_LIST);
+            assert_eq!(ink(&shown, words::UNFOLD_LIST), open, "{scale}%");
+            shown.0.view.sidebar.collapsed = true;
+            shown.frames(3);
+            assert_eq!(ink(&shown, words::WORKFLOWS), open, "{scale}%");
         }
     }
 
@@ -333,8 +444,8 @@ mod tests {
         let mut shown = open_sidebar((1280., 720.), 100);
         shown.click(words::FIND);
         write(&mut shown, "plan");
-        // From the search button on, Tab leads over the heading and its button to the rows.
-        for _ in 0..4 {
+        // From the search button on, Tab leads over the heading and its two buttons to the rows.
+        for _ in 0..5 {
             press(&mut shown, Key::Tab);
         }
         assert!(focused(&shown).is_some_and(|name| name.contains("Plan A")), "{:?}", focused(&shown));
@@ -361,7 +472,7 @@ mod tests {
                 let (xs, ys) = (drawn.iter().map(|p| p.0), drawn.iter().map(|p| p.1));
                 (xs.clone().min().unwrap() as f32, xs.max().unwrap() as f32 + 1., (ys.clone().max().unwrap() - ys.min().unwrap()) as f32 + 1.)
             };
-            for key in [words::FIND, ng::stage2::NEW_WORKFLOW] {
+            for key in [words::FIND, ng::stage2::NEW_WORKFLOW, words::FOLD_LIST] {
                 let (left, right, height) = ink(&shown, key);
                 assert!(right - left <= most && height <= most, "{scale}% {key}: {left} to {right}, {height} high");
                 let at = shown.place(key);
@@ -402,8 +513,7 @@ mod tests {
                     let inked = |x: u32| (top as u32..bottom as u32).any(|y| shown.pixel(x as f32, y as f32) != ground);
                     (from as u32..to as u32).filter(|&x| inked(x)).collect::<Vec<_>>()
                 };
-                // Past the rounded end of the ground.
-                let title = ink(at.x0 + 8., f64::from(shown.place(ng::stage2::NEW_WORKFLOW).x), (at.y0 + 4., at.y1 - 4.));
+                let title = ink(at.x0 - 1., f64::from(shown.place(ng::stage2::NEW_WORKFLOW).x), (at.y0 + 4., at.y1 - 4.));
                 let mut name = ink(row.x0 + 4., row.x1, (row.y0 + 4., row.y1 - 4.));
                 // The mark comes first, as one run of columns.
                 let mark = name.windows(2).position(|pair| pair[1] > pair[0] + 1).expect("the name after the mark");

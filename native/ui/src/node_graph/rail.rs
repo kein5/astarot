@@ -90,9 +90,21 @@ impl Column {
         response
     }
 
+    /// Where the button of the heading's words starts: after that of the icon before them, which is
+    /// as wide as the heading is high.
+    pub fn heading_start(self, height: f32) -> f32 {
+        self.center() + height / 2.
+    }
+
+    /// Where the heading's words start: with the names under them, or a hair after those where the
+    /// icon's button reaches as far.
+    pub fn heading_words(self, theme: &SegalTheme, height: f32) -> f32 {
+        self.names(theme).max(self.heading_start(height))
+    }
+
     /// The words over the list, `height` high, which lead to the graph as the buttons of the other
-    /// screens do to theirs. They start where the icons of those do. As large as the names under
-    /// them: their weight makes them a heading.
+    /// screens do to theirs. They start where the names under them do, and are as large: their
+    /// weight makes them a heading.
     pub fn heading(self, ui: &mut Ui<'_>, theme: &SegalTheme, current: bool, height: f32) -> Response {
         let words = ng::sidebar::WORKFLOWS.to_string();
         let selected = if current { ng::sidebar::SELECTED.to_string() } else { String::new() };
@@ -100,10 +112,11 @@ impl Column {
         let base = ui.theme();
         let mut colors = *theme;
         colors.palette.secondary_hover = base.muted;
-        ui.with_theme(cpui::Theme { control_height_sm: height, radius: theme.radii.control, ..base }, |ui| {
+        let left = self.heading_words(theme, height) - self.heading_start(height);
+        ui.with_theme(cpui::Theme { control_height_sm: height, ..base }, |ui| {
             let face = |p: &mut Painter<'_>| {
                 let (_, h) = p.size();
-                p.text(font, (self.icons(theme), ((h - font.size * 1.35) / 2.).round()), &words, theme.palette.text);
+                p.text(font, (left, ((h - font.size * 1.35) / 2.).round()), &words, theme.palette.text);
             };
             drawn_button(ui, &colors, (cpui::Sizing::FILL, height), face, |ui| {
                 let button = ui.button("").small().ghost().w_fill().aria_label(&words);
@@ -115,11 +128,6 @@ impl Column {
     /// The side of the small buttons over the list.
     pub fn tool_side(self, ui: &Ui<'_>) -> f32 {
         self.side.min(ui.theme().control_height_sm)
-    }
-
-    /// Where the icons start, from the left edge of what the sidebar holds.
-    pub fn icons(self, theme: &SegalTheme) -> f32 {
-        (self.center() - super::sidebar::icon_side(theme) / 2.).round()
     }
 
     /// Where the names beside the icons start, from the left edge of what the sidebar holds.
@@ -144,7 +152,7 @@ impl Column {
                 if current {
                     painter.rounded(Rect::new(0., 0., w, h), radius, p.selected);
                 }
-                let at = Rect::new(self.icons(theme), ((h - box_side) / 2.).round(), box_side, box_side);
+                let at = Rect::new((self.center() - box_side / 2.).round(), ((h - box_side) / 2.).round(), box_side, box_side);
                 painter.icon(icon, at, if current { p.text } else { p.secondary_text });
                 let x = at.x + at.w + NAME_GAP;
                 let shown = segal_cpui::middle_ellipsis(name, (w - x - NAME_GAP).max(0.), |v| painter.measure(font, v));
@@ -448,12 +456,12 @@ pub(super) mod tests {
                 // Its word is not cut: there is ink up to its end, and room after that.
                 let font = cpui::Font::ui(NAME_SIZE * (scale as f32 / 100.).max(1.)).weight(FontWeight::SEMIBOLD);
                 let long = shown.0.view.sidebar.width.needs.heading * font.size / NAME_SIZE;
-                let start = Column::new(&shown.0.theme, pane_inset(&shown.0.theme)).icons(&shown.0.theme);
+                let column = Column::new(&shown.0.theme, pane_inset(&shown.0.theme));
+                let start = column.heading_words(&shown.0.theme, heading.h) - column.heading_start(heading.h);
                 assert!(heading.w >= start + long, "{language} {size:?} {scale}%: {} px for {long} after {start}", heading.w);
                 let ground = shown.pixel(heading.x + heading.w - 1., heading.y + 4.);
                 let inked = |x: f32| (heading.y as u32 + 2..(heading.y + heading.h) as u32 - 2).any(|y| shown.pixel(x, y as f32) != ground);
-                // Past the rounded end of the ground.
-                let columns: Vec<u32> = (heading.x as u32 + 8..(heading.x + heading.w) as u32).filter(|&x| inked(x as f32)).collect();
+                let columns: Vec<u32> = (heading.x as u32..(heading.x + heading.w) as u32).filter(|&x| inked(x as f32)).collect();
                 let (first, last) = (columns[0] as f32 - heading.x - start, columns[columns.len() - 1] as f32 - heading.x - start);
                 assert!(first <= 4. && (last - long).abs() <= 4., "{language} {size:?} {scale}%: {first} to {last} of {long}");
                 // And it stands in the middle of its height.
@@ -484,20 +492,21 @@ pub(super) mod tests {
     fn the_folded_sidebar_has_the_icon_of_the_list_alone_where_the_heading_is() {
         let _language = astarot_i18n::testing::use_language("ja");
         let mut shown = open_wide((1280., 720.), 100);
-        let heading = shown.place(words::WORKFLOWS);
+        let open = [words::FOLD_LIST, words::WORKFLOWS, ng::stage2::NEW_WORKFLOW].map(|key| shown.place(key));
         shown.click(words::COLLAPSE);
         shown.0.view.sidebar.collapsed = true;
         shown.frames(3);
         let icon = shown.place(words::WORKFLOWS);
         // One square button in the column, in the line of the heading.
         assert_eq!((icon.x + icon.w / 2., icon.w), (WIDTH / 2., icon.h));
-        assert!((icon.y + icon.h / 2. - (heading.y + heading.h / 2.)).abs() <= 4., "{icon:?} for {heading:?}");
-        assert!(shown.button(words::FIND).is_none());
+        assert!((icon.y + icon.h / 2. - (open[0].y + open[0].h / 2.)).abs() <= 4., "{icon:?} for {:?}", open[0]);
+        let keys = [words::FOLD_LIST, words::UNFOLD_LIST, words::FIND];
+        assert!(keys.iter().all(|&key| shown.button(key).is_none()));
         assert!(shown.place(ng::stage2::NEW_WORKFLOW).y >= icon.y + icon.h, "nothing else is in its line");
     }
 
-    /// The words and the plus stand on one ground with the edges of the rows. Nothing comes before
-    /// the words, which start where the icons of the screens' buttons do.
+    /// The icon that folds the list, the words and the plus stand on one ground with the edges of the
+    /// rows. The icon stands where the rail has it and the words where the names under them do.
     #[test]
     fn the_heading_is_one_thing_in_line_with_the_rows() {
         let _language = astarot_i18n::testing::use_language("ja");
@@ -508,7 +517,7 @@ pub(super) mod tests {
             let nodes = shown.1.accessibility().nodes;
             let row = nodes.iter().find_map(|(_, n)| n.label()?.starts_with("1 / 3  ").then(|| n.bounds()).flatten()).expect("the first row");
             let switch = nodes.iter().find(|(_, n)| n.role() == Role::Switch).and_then(|(_, n)| n.bounds()).expect("its switch");
-            let [heading, plus] = [words::WORKFLOWS, ng::stage2::NEW_WORKFLOW].map(|key| shown.place(key));
+            let [fold, heading, plus] = [words::FOLD_LIST, words::WORKFLOWS, ng::stage2::NEW_WORKFLOW].map(|key| shown.place(key));
             let middle = plus.y + plus.h / 2.;
             // Along the top of the heading, over all that stands on it.
             let top = plus.y + 1.;
@@ -521,14 +530,16 @@ pub(super) mod tests {
             let last = |y: f32| (left as u32..switch.x1 as u32 + 30).take_while(|&x| !near(shown.pixel(x as f32, y), theme.palette.rail)).last().unwrap();
             let line = (row.y0 + row.y1) as f32 / 2.;
             assert_eq!((first(middle), last(middle)), (first(line), last(line)), "{size:?} {scale}%");
-            // The button of the words takes a press from the left end to the plus.
-            assert!((heading.x - left).abs() <= 1. && (heading.x + heading.w - plus.x).abs() <= 1., "{size:?} {scale}%: {heading:?} {plus:?} from {left}");
+            // From the left end: the icon, the words right after it, and the plus.
+            assert!((heading.x - fold.x - fold.w).abs() <= 1., "{size:?} {scale}%: {fold:?} {heading:?}");
+            assert!((heading.x + heading.w - plus.x).abs() <= 1., "{size:?} {scale}%: {heading:?} {plus:?}");
+            let column = Column::new(&shown.0.theme, pane_inset(&shown.0.theme));
+            assert!((fold.x + fold.w / 2. - left - column.center()).abs() <= 1., "{size:?} {scale}%: {fold:?} from {left}");
             let inked = |x: &u32| (heading.y as u32 + 4..(heading.y + heading.h) as u32 - 4).any(|y| !near(shown.pixel(*x as f32, y as f32), theme.palette.selected));
-            // Past the rounded end of the ground.
-            let words = (left as u32 + 8..plus.x as u32).find(inked).expect("the words") as f32;
-            let icons = Column::new(&shown.0.theme, pane_inset(&shown.0.theme)).icons(&shown.0.theme) + left;
+            let words = (heading.x as u32..plus.x as u32).find(inked).expect("the words") as f32;
+            let names = column.names(&shown.0.theme) + left;
             // A letter starts a little after its place.
-            assert!((0. ..=NAME_SIZE * scale as f32 / 700. + 1.).contains(&(words - icons)), "{size:?} {scale}%: {words} for {icons}");
+            assert!((-1. ..=NAME_SIZE * scale as f32 / 700. + 1.).contains(&(words - names)), "{size:?} {scale}%: {words} for {names}");
             // On another screen it is plain, as the buttons of the screens are.
             shown.0.view.sidebar.show_resources();
             shown.frames(3);
