@@ -639,53 +639,55 @@ impl OcrPage {
         let description = description.to_string();
         let mut changed = None;
         let mut put_back = false;
-        setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-            let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                for edge in Edge::ALL {
-                    let edge_label = edge.label().to_string();
-                    let slider_id: &'static str = match (vr, edge) {
-                        (false, Edge::Left) => "ocr.region_x",
-                        (false, Edge::Top) => "ocr.region_y",
-                        (false, Edge::Width) => "ocr.region_width",
-                        (false, Edge::Height) => "ocr.region_height",
-                        (true, Edge::Left) => "ocr.vr_region_x",
-                        (true, Edge::Top) => "ocr.vr_region_y",
-                        (true, Edge::Width) => "ocr.vr_region_width",
-                        (true, Edge::Height) => "ocr.vr_region_height",
-                    };
-                    let said_name = [label.as_str(), edge_label.as_str()].join(": ");
-                    let said = |percent: i64| format!("{percent}%");
-                    ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                        ui.text(&edge_label).text_size(theme.typography.description);
-                        let spec = SliderSpec {
-                            blocked: None,
-                            id: slider_id,
-                            name: &said_name,
-                            description: Some(&description),
-                            value: percent_of(saved, edge),
-                            min: edge.min(),
-                            max: 100,
-                            step: 1,
-                            said: &said,
-                            disabled: !ready || pending,
+        page.row(ui, row, 0.0, |ui, page| {
+            setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
+                let mut focused = false;
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    for edge in Edge::ALL {
+                        let edge_label = edge.label().to_string();
+                        let slider_id: &'static str = match (vr, edge) {
+                            (false, Edge::Left) => "ocr.region_x",
+                            (false, Edge::Top) => "ocr.region_y",
+                            (false, Edge::Width) => "ocr.region_width",
+                            (false, Edge::Height) => "ocr.region_height",
+                            (true, Edge::Left) => "ocr.vr_region_x",
+                            (true, Edge::Top) => "ocr.vr_region_y",
+                            (true, Edge::Width) => "ocr.vr_region_width",
+                            (true, Edge::Height) => "ocr.vr_region_height",
                         };
-                        let slid = slider_field(ui, page, &mut self.sliders, spec);
-                        focused |= slid.focused;
-                        if let Some(percent) = slid.save {
-                            changed = Some(region_with(saved, edge, percent));
-                        }
-                        ui.text(said(slid.shown)).text_color(theme.palette.secondary_text);
-                    });
-                }
-                let off = !ready || pending || saved.is_whole();
-                let response = ui.button(reset.to_string()).small().outline().disabled(off).aria_description(&description).response();
-                land(ui, page, row, &response, off);
-                focused |= response.focused();
-                put_back = response.clicked() && !off;
-                said_under(ui, theme, None, self.writes.refusal(row));
+                        let said_name = [label.as_str(), edge_label.as_str()].join(": ");
+                        let said = |percent: i64| format!("{percent}%");
+                        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                            ui.text(&edge_label).text_size(theme.typography.description);
+                            let spec = SliderSpec {
+                                blocked: None,
+                                id: slider_id,
+                                name: &said_name,
+                                description: Some(&description),
+                                value: percent_of(saved, edge),
+                                min: edge.min(),
+                                max: 100,
+                                step: 1,
+                                said: &said,
+                                disabled: !ready || pending,
+                            };
+                            let slid = slider_field(ui, page, &mut self.sliders, spec);
+                            focused |= slid.focused;
+                            if let Some(percent) = slid.save {
+                                changed = Some(region_with(saved, edge, percent));
+                            }
+                            ui.text(said(slid.shown)).text_color(theme.palette.secondary_text);
+                        });
+                    }
+                    let off = !ready || pending || saved.is_whole();
+                    let response = ui.button(reset.to_string()).small().outline().disabled(off).aria_description(&description).response();
+                    land(ui, page, row, &response, off);
+                    focused |= response.focused();
+                    put_back = response.clicked() && !off;
+                    said_under(ui, theme, None, self.writes.refusal(row));
+                });
+                focused
             });
-            focused
         });
         let wanted = if put_back { Some(Region::WHOLE) } else { changed.filter(|region| *region != saved) };
         if let (Some(region), Some(link)) = (wanted, link) {

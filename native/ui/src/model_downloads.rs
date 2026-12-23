@@ -1842,6 +1842,13 @@ impl ModelDownloads {
         page.reveal_item(ui, "models.catalog", self.scroll_anchors.first().map(|(card, _)| card), !self.fetch.catalog_answered());
     }
 
+    /// Keeps a result that leads to the section with the list waiting until the core has said what
+    /// is in it: the head alone would come into view at the end of the page, with the models under
+    /// it. Without a core there is nothing to wait for.
+    pub(crate) fn wait_for_list(&self, ui: &mut Ui<'_>, page: &mut crate::settings_frame::PageUi<'_>, setting: &str, ready: bool) {
+        page.reveal_item(ui, setting, None, ready && !self.fetch.catalog_answered());
+    }
+
     /// Hands the card containers drawn in this pass to a settings page's scroll anchor so banners
     /// or notices changing height above the catalog do not shift the viewed card.
     pub fn register_scroll_anchors(&mut self, page: &mut crate::settings_frame::PageUi<'_>) {

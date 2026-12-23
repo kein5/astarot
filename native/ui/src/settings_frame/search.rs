@@ -23,8 +23,10 @@ pub mod sections {
     pub const VOICE_ROUTE: &str = "voice_route";
     /// The engine that recognizes speech.
     pub const TRANSCRIPTION_ENGINE: &str = "transcription_engine";
-    /// The models of speech.cpp, which recognizes on this PC, and their downloads.
+    /// The server and the models of speech.cpp, which recognizes on this PC.
     pub const TRANSCRIPTION_LOCAL: &str = "transcription_local";
+    /// The downloads of its models, under them.
+    pub const TRANSCRIPTION_DOWNLOADS: &str = "transcription_downloads";
     /// The API keys of the recognition services, one's own Whisper server, and their models.
     pub const TRANSCRIPTION_API: &str = "transcription_api";
     /// The thresholds of the Whisper engines' results.
@@ -35,8 +37,10 @@ pub mod sections {
     pub const TRANSCRIPTION_SPEAKER: &str = "transcription_speaker";
     /// The translation's instructions and its processing device.
     pub const TRANSLATION: &str = "translation";
-    /// The model that translates on this PC, and the downloads of the models.
+    /// The model that translates on this PC.
     pub const TRANSLATION_LOCAL: &str = "translation_local";
+    /// The downloads of the models that translate on this PC, under it.
+    pub const TRANSLATION_DOWNLOADS: &str = "translation_downloads";
     /// The API keys of the translation services, and their models.
     pub const TRANSLATION_API: &str = "translation_api";
     /// LM Studio, Ollama and the OpenAI-compatible server.
@@ -53,8 +57,10 @@ pub mod sections {
     pub const TTS_ENGINE: &str = "tts_engine";
     /// The engine one installs, and the servers of speech.cpp one starts oneself.
     pub const TTS_EXTERNAL: &str = "tts_external";
-    /// The bundled servers of speech.cpp: their state, starting them at launch, their models.
+    /// The bundled servers of speech.cpp: their state, starting them at launch.
     pub const TTS_LOCAL: &str = "tts_local";
+    /// The downloads of their models, under them.
+    pub const TTS_DOWNLOADS: &str = "tts_downloads";
     /// The way to the voice route on the Device page.
     pub const TTS_ROUTE: &str = "tts_route";
     /// Hearing speech on one's own speakers too.
@@ -249,7 +255,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         ..entry(
             "translation.downloads",
             PageId::Translation,
-            sections::TRANSLATION_LOCAL,
+            sections::TRANSLATION_DOWNLOADS,
             model_downloads::TITLE,
             None,
             &[model_downloads::REVIEW],
@@ -464,7 +470,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         ..entry(
             "transcription.downloads",
             PageId::Transcription,
-            sections::TRANSCRIPTION_LOCAL,
+            sections::TRANSCRIPTION_DOWNLOADS,
             config_page::transcription::speechcpp_section::LABEL,
             Some(text::transcription::LOCAL_DESC),
             &[model_downloads::HELP, model_catalog::group::VAD, model_catalog::group::ASR, model_catalog::group::DIARIZATION],
@@ -894,7 +900,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         ..entry(
             "tts.downloads",
             PageId::Tts,
-            sections::TTS_LOCAL,
+            sections::TTS_DOWNLOADS,
             config_page::tts::local_section::LABEL,
             Some(config_page::tts::local_section::DESC),
             &[speech_servers::SETUP_TITLE, model_catalog::group::JAPANESE, model_catalog::group::MULTILINGUAL, voice_ui::voicevox::TITLE, model_catalog::group::VOICEVOX],

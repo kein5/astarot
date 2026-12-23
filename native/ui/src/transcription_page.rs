@@ -470,25 +470,30 @@ impl TranscriptionPage {
                     note(ui, theme, &text::ENGINE_NOT_IN_USE.to_string(), false);
                 }
                 self.show_local_models(ui, theme, page, config, link, ready, now);
-                describe(ui, theme, &download_text::HELP.to_string());
-                if let Some(refusal) = self.downloads.refusal() {
-                    status_readout(ui, theme, ReadoutTone::Failed, &refusal);
-                }
-                self.downloads.bundled_proposal().show_outcome(ui, theme);
-                self.downloads.use_devices(config);
-                let mut action = RowAction::default();
-                if self.downloads.models().is_empty() {
-                    action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
-                } else {
-                    ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
-                    // Silero VAD sits first so it is always visible without scrolling past the
-                    // recognition model list; diarization is optional and folded by default.
-                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "vad", &mut self.vad_open));
-                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "asr", &mut self.asr_open));
-                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "diarization", &mut self.diarization_open));
-                }
-                self.downloads.register_scroll_anchors(page);
-                self.pressed = action;
+                page.section(ui, sections::TRANSCRIPTION_DOWNLOADS, |ui, page| {
+                    self.downloads.wait_for_list(ui, page, rows::DOWNLOADS, ready);
+                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        describe(ui, theme, &download_text::HELP.to_string());
+                        if let Some(refusal) = self.downloads.refusal() {
+                            status_readout(ui, theme, ReadoutTone::Failed, &refusal);
+                        }
+                        self.downloads.bundled_proposal().show_outcome(ui, theme);
+                        self.downloads.use_devices(config);
+                        let mut action = RowAction::default();
+                        if self.downloads.models().is_empty() {
+                            action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
+                        } else {
+                            ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
+                            // Silero VAD sits first so it is always visible without scrolling past the
+                            // recognition model list; diarization is optional and folded by default.
+                            action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "vad", &mut self.vad_open));
+                            action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "asr", &mut self.asr_open));
+                            action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "diarization", &mut self.diarization_open));
+                        }
+                        self.downloads.register_scroll_anchors(page);
+                        self.pressed = action;
+                    });
+                });
             });
         });
 
@@ -763,10 +768,13 @@ impl TranscriptionPage {
             disabled: listening_disabled,
             refusal: listening_refusal.as_deref(),
         };
-        let chosen = choice_row(ui, theme, page, listening_row);
-        if let Some(reason) = listening_reason {
-            describe(ui, theme, &reason);
-        }
+        let chosen = page.row(ui, rows::LISTENING_MODEL, theme.spacing.xsmall, |ui, page| {
+            let chosen = choice_row(ui, theme, page, listening_row);
+            if let Some(reason) = listening_reason {
+                describe(ui, theme, &reason);
+            }
+            chosen
+        });
         if let Some(chosen) = chosen
             && let Some(link) = link
         {
@@ -929,10 +937,13 @@ impl TranscriptionPage {
         let refusal = self.writes.refusal(service.model_row).map(str::to_owned);
         let disabled = !ready || self.writes.is_pending(service.key_row) || blocked.is_some() || options.iter().all(|(name, _)| name.is_empty());
         let row = ChoiceRow { blocked: None, id: service.model_row, label: service.model_label, description: None, value: &saved, options: &options, disabled, refusal: refusal.as_deref() };
-        let chosen = choice_row(ui, theme, page, row);
-        if let Some(blocked) = &blocked {
-            note(ui, theme, blocked, true);
-        }
+        let chosen = page.row(ui, service.model_row, theme.spacing.xsmall, |ui, page| {
+            let chosen = choice_row(ui, theme, page, row);
+            if let Some(blocked) = &blocked {
+                note(ui, theme, blocked, true);
+            }
+            chosen
+        });
         if let Some(chosen) = chosen.filter(|chosen| !chosen.is_empty())
             && let Some(link) = link
         {

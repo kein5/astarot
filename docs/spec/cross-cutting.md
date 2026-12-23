@@ -283,6 +283,7 @@ The table below gives a rough estimate of the wait before falling back. It assum
 - The settings search finds the settings the UI declares once (`src-ui/logics/catalog/settings.ts`, #1336): for each, the element it leads to, its page, and the keys of the texts it is found by. A result names its page with the menu's name, and the results are in the menu's order. When the UI is in Japanese, a setting is also found by its English texts. Choosing a result opens its page, opens the folds around the setting, moves the focus to its first field and scrolls it to the middle. A setting not drawn yet is shown as soon as the page draws it, for about a second.
 - What the app is used for is saved in `USAGE_PRESETS`, and where it is used (VR, the desktop or both, #1569) in `USAGE_ENVIRONMENT` ([Data formats and storage](data-and-persistence.md#other-data)). While a value has not arrived, or when it cannot be read, nothing is hidden. A new install starts with "Translation", used in both VR and on the desktop. An update from a version before the usage presets starts with "Everything", and one from the first usage presets (#554) gets purposes that show at least the same switches and pages.
 - The usage names are provisional and will be decided after users try them (Q-14 in #554).
+- A search result, or a link such as the setup card's to a missing model, brings the row of its setting into view, also while the row cannot be changed yet. What the row says of that, such as that an API key is needed, comes into view with it. The keyboard waits at the head of the row, and moves to the control once it can be changed, unless the user has moved it by then. A link to the models to download brings their list into view, not the settings above it.
 
 ## Experimental features
 
@@ -620,6 +621,7 @@ VAD の取得開始を再試行するのは、ほかの取得が終わったこ�
 - 設定の検索は、UIが一度だけ宣言した設定から探す（`src-ui/logics/catalog/settings.ts`、#1336）。設定ごとに、移る先の要素、ページ、見つける手がかりにする文言のキーを宣言する。結果にはページをメニューの名前で添え、メニューの順に並べる。UIが日本語のときは、英語の文言でも見つかる。結果を選ぶとそのページを開き、設定を囲む折りたたみを開いて、最初の欄にフォーカスを移し、画面の中ほどまでスクロールする。まだ描かれていない設定は、ページが描いたところで示す（約1秒まで待つ）。
 - 何に使うかは`USAGE_PRESETS`に、どこで使うか（VR、デスクトップ、両方、#1569）は`USAGE_ENVIRONMENT`に保存する（[データ形式と保存](data-and-persistence.md#その他)）。値がまだ届いていないときと、読めない値のときは、何も隠さない。新しく入れたときは、使う場所は両方、用途は「翻訳」で始まる。用途がなかった版から更新したときは「すべて表示」で始まり、最初の用途（#554）から更新したときは、同じスイッチとページを少なくとも出す用途になる。
 - 用途の名前は仮のもので、利用者に試してもらって決める（#554 の Q-14）。
+- 検索の結果や、足りないモデルへ案内する準備カードのリンクなどから設定を開くと、その設定の行が見える位置に来る。まだ変えられない行でも同じで、APIキーが要るといった理由も一緒に見える。キーボードの位置は行の先頭で待ち、変えられるようになると操作部へ移る。その前に利用者が動かしていれば移さない。ダウンロードするモデルへのリンクでは、上の設定ではなくモデルの一覧が見える位置に来る。
 
 ## 実験的機能
 

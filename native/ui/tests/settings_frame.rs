@@ -16,6 +16,7 @@ use astarot_core::config::{Config, Environment as CoreEnvironment, Platform as C
 use astarot_i18n::Key as I18nKey;
 use astarot_platform::{Platform, UpdateChannel, UpdateCheckResult, UpdateMode, UpdateService};
 use astarot_ui::SettingsApp;
+use astarot_ui::setting_rows::land;
 use astarot_ui::settings_frame::usage::{self, Purpose};
 use astarot_ui::settings_frame::{
     FrameContext, MENU, MenuNews, PAGES, PageGroup, PageId, PageUi, SETTINGS, SettingsFrame, is_narrow, sections,
@@ -82,6 +83,10 @@ struct Host {
     /// The display button says that it sets the font, so a result leads to it and not to the
     /// head of its section.
     targets_the_control: bool,
+    /// The display button takes no press yet, as a row whose value is still being read.
+    held: bool,
+    /// The lines between the head of the display button's section and the button.
+    lines_above: usize,
     field: String,
     advanced_switch: bool,
     /// The pages the frame asked to be drawn, in order, one entry per change.
@@ -110,10 +115,15 @@ impl Host {
                     ui.text(format_args!("line {line}"));
                 }
                 page.section(ui, sections::DISPLAY, |ui, page| {
-                    let button = ui.button(DISPLAY_BUTTON).response();
-                    if self.targets_the_control {
-                        page.reveal_target(ui, "display.font", &button);
+                    for line in 0..self.lines_above {
+                        ui.text(format_args!("line {line} of the section"));
                     }
+                    page.row(ui, "display.font", 0.0, |ui, page| {
+                        let button = ui.button(DISPLAY_BUTTON).disabled(self.held).response();
+                        if self.targets_the_control {
+                            land(ui, page, "display.font", &button, self.held);
+                        }
+                    });
                 });
                 page.fold(ui, "extra", EXTRA_FOLD, |ui, _| {
                     ui.text(EXTRA_TEXT);
@@ -187,6 +197,8 @@ impl Stage {
             theme,
             in_scroll,
             targets_the_control: false,
+            held: false,
+            lines_above: 0,
             field: String::new(),
             advanced_switch: false,
             drawn: Vec::new(),
@@ -572,6 +584,36 @@ fn a_result_leads_to_the_control_that_names_its_setting() {
     assert!(!stage.app.frame.open_setting("voice_route.microphone"));
     assert_eq!(stage.frame().page(), before);
     assert!(stage.frame().revealed_setting().is_none());
+}
+
+/// A row takes no keyboard while its value is read, or while another setting rules it out. The
+/// result still shows it, however far it is from the head of its section.
+#[test]
+fn a_result_shows_a_row_that_cannot_be_changed_yet_and_gives_it_the_keyboard_once_it_can() {
+    let _language = astarot_i18n::testing::use_language("en");
+    for moved_on in [false, true] {
+        let mut stage = Stage::new();
+        (stage.app.targets_the_control, stage.app.held, stage.app.lines_above) = (true, true, 60);
+        assert!(stage.app.frame.open_setting("display.font"));
+        stage.frames(4);
+        assert!(stage.is_focused(Role::Group, "Font family"), "a place that says the setting's name: {:?}", stage.focused());
+        let page = stage.frame().layout().page;
+        for shown in [stage.rect(Role::Button, DISPLAY_BUTTON), stage.rect(Role::Group, "Font family")] {
+            assert!(shown.y >= page.y && shown.y + shown.h <= page.y + page.h, "{shown:?} in {page:?}");
+        }
+        if moved_on {
+            stage.key(Key::Tab);
+            assert!(stage.is_focused(Role::Button, EXTRA_FOLD), "Tab goes on from the row: {:?}", stage.focused());
+        }
+        let before = stage.focused();
+        stage.app.held = false;
+        stage.frames(3);
+        if moved_on {
+            assert_eq!(stage.focused(), before, "the keyboard stays where the user took it");
+        } else {
+            assert!(stage.is_focused(Role::Button, DISPLAY_BUTTON), "{:?}", stage.focused());
+        }
+    }
 }
 
 #[test]
