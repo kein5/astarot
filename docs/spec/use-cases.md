@@ -156,7 +156,7 @@ By default the core uses a built-in plan. It shares one realtime microphone sess
 
 ## UC-13 View and operate in VR
 
-- Trigger: The user turns on a caption overlay, or "Show a launcher on your wrist" (`VR_LAUNCHER`, off by default).
+- Trigger: The user turns on a caption overlay, or starts SteamVR with "Show a launcher on your wrist" on (`VR_LAUNCHER`, on by default).
 - Main flow: Captions appear at hand or in view. With the launcher on, the user turns workflows on and off inside VR.
 - Launcher: It hangs on the left wrist and shows while the user looks at it. It has the icon all workflows share in the sidebar, the mark of the workflow that is on, and that workflow's name and state. With no workflow on, it says "Workflows". A press on it opens the panel, and a second press closes it. While the panel is open but out of sight, a press brings it back before the eyes instead, and the next one closes it.
 - Panel: It opens before the user's eyes and stays there in the play space. It lists the default workflow and the saved ones with the marks and the switches of the sidebar, and says the state of each one that is on or needs attention. Pressing anywhere on a row turns that workflow on or off. A workflow this version cannot change has a switch that does not move. The panel closes with its close button, with the launcher, or when SteamVR ends.
@@ -464,7 +464,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 ## UC-13 VRの中で見る・操作する
 
-- きっかけ: 字幕オーバーレイか「手首にランチャーを表示する」（`VR_LAUNCHER`。既定はオフ）をオンにする。
+- きっかけ: 字幕オーバーレイをオンにするか、「手首にランチャーを表示する」（`VR_LAUNCHER`。既定はオン）がオンのままSteamVRを起動する。
 - 主な流れ: 字幕を手元や視界に出す。ランチャーがオンなら、VRの中でワークフローをオンやオフにする。
 - ランチャー: 左手首に付き、利用者が見ている間だけ出る。サイドバーと同じワークフロー全体のアイコンと、オンのワークフローの印、名前、状態を出す。オンのものがなければ「ワークフロー」と出す。押すとパネルが開き、もう一度押すと閉じる。開いたままのパネルが視界の外にあるときは、押すと閉じずに目の前へ戻り、次に押すと閉じる。
 - パネル: 利用者の目の前に開き、プレイ空間のその位置にとどまる。既定のワークフローと保存したワークフローを、サイドバーと同じ印とスイッチで並べる。オンのものと対応が要るものには状態も書く。行のどこを押しても、そのワークフローがオンかオフになる。この版では変えられないワークフローのスイッチは動かない。閉じるボタンを押す、ランチャーを押す、SteamVRが終わる、のどれでも閉じる。

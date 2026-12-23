@@ -60,7 +60,7 @@ fn the_overlay_starts_with_the_saved_switches_and_stops_with_the_shut_down() {
 #[test]
 fn a_log_turns_on_without_steamvr_and_connects_once_it_runs() {
     let fake = FakeVr::default();
-    let ui = with_vr(Arc::new(fake.clone()), None);
+    let ui = with_vr(Arc::new(fake.clone()), Some(json!({ "VR_LAUNCHER": false })));
     ui.ready();
     assert_eq!(ui.ok("/set/enable/overlay_large_log", None), true);
     std::thread::sleep(Duration::from_millis(80));
@@ -94,10 +94,7 @@ fn the_launcher_runs_the_overlay_by_itself_and_leaves_the_logs_alone() {
     let fake = FakeVr::running();
     let ui = with_vr(Arc::new(fake.clone()), None);
     ui.ready();
-    assert_eq!(ui.ok("/get/data/vr_launcher", None), false, "off until the user turns it on");
-    std::thread::sleep(Duration::from_millis(80));
-    assert_eq!(fake.with(|s| s.connects), 0, "nothing in VR is on");
-    assert_eq!(ui.ok("/set/enable/vr_launcher", None), true);
+    assert_eq!(ui.ok("/get/data/vr_launcher", None), true, "on until the user turns it off");
     wait("connected", || fake.handle("ASTAROT_launcher").is_some() && fake.handle("ASTAROT_panel").is_some());
 
     // With a log on too, turning the launcher off keeps the log's connection.

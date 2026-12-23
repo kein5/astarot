@@ -522,8 +522,8 @@ fn the_headsets_captions_are_at_the_head_of_the_page_in_vr() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Vr);
     // A new profile is used in VR and on the desktop: nothing is kept away.
-    for name in ["Show captions (single line)", "Show captions (multiple lines)", "Show a launcher on your wrist"] {
-        assert_eq!(stage.node(Role::Switch, name).toggled(), Some(Toggled::False), "{name}");
+    for (name, on) in [("Show captions (single line)", false), ("Show captions (multiple lines)", false), ("Show a launcher on your wrist", true)] {
+        assert_eq!(stage.node(Role::Switch, name).toggled(), Some(if on { Toggled::True } else { Toggled::False }), "{name}");
     }
     // Where SteamVR cannot start the app, or before the core has said, its row is not shown.
     assert!(stage.find(Role::Switch, "Start with SteamVR").is_none());

@@ -527,14 +527,14 @@ fn the_captions_page_turns_the_headsets_captions_on_with_the_keyboard() {
 }
 
 #[test]
-fn the_launcher_inside_vr_starts_off_and_is_saved_apart_from_the_captions() {
+fn the_launcher_inside_vr_starts_on_and_is_saved_apart_from_the_captions() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
     let mut stage = stage_on(&run, PageId::Vr);
     let launcher = "Show a launcher on your wrist";
-    assert_eq!(stage.node(Role::Switch, launcher).toggled(), Some(Toggled::False));
-    for on in [true, false] {
+    assert_eq!(stage.node(Role::Switch, launcher).toggled(), Some(Toggled::True));
+    for on in [false, true] {
         stage.click(Role::Switch, launcher);
         stage.frames_until("the core saves it", |stage| stage.app.config().read(keys::VR_LAUNCHER) == on);
         stage.frames_until("the row is free again", |stage| !stage.node(Role::Switch, launcher).is_disabled());

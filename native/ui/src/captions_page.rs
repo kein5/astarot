@@ -80,8 +80,9 @@ impl SteamVr {
 }
 
 /// Whether what is used in the headset is at the head of the page: the app is used in VR, or one
-/// of these settings, given in `on`, is on.
-pub fn vr_in_sight(environment: Environment, on: [bool; 4]) -> bool {
+/// of these settings, given in `on`, is on. The launcher is not one of them: it is on from the
+/// start, so that says nothing about how the app is used.
+pub fn vr_in_sight(environment: Environment, on: [bool; 3]) -> bool {
     environment != Environment::Desktop || on.contains(&true)
 }
 
@@ -259,7 +260,7 @@ impl CaptionsPage {
         let small_log: bool = config.read(keys::OVERLAY_SMALL_LOG);
         let large_log: bool = config.read(keys::OVERLAY_LARGE_LOG);
         let steamvr_on = self.steamvr.as_ref().is_some_and(SteamVr::is_on);
-        let in_sight = vr_in_sight(page.usage().environment, [small_log, large_log, config.read(keys::VR_LAUNCHER), steamvr_on]);
+        let in_sight = vr_in_sight(page.usage().environment, [small_log, large_log, steamvr_on]);
         if in_sight {
             self.headset(ui, theme, page, config, link);
         }
@@ -427,10 +428,10 @@ mod tests {
 
     #[test]
     fn the_headsets_settings_are_in_sight_in_vr_or_while_one_of_them_is_on() {
-        assert!(vr_in_sight(Environment::Vr, [false; 4]));
-        assert!(vr_in_sight(Environment::Both, [false; 4]));
-        assert!(!vr_in_sight(Environment::Desktop, [false; 4]));
-        for on in 0..4 {
+        assert!(vr_in_sight(Environment::Vr, [false; 3]));
+        assert!(vr_in_sight(Environment::Both, [false; 3]));
+        assert!(!vr_in_sight(Environment::Desktop, [false; 3]));
+        for on in 0..3 {
             assert!(vr_in_sight(Environment::Desktop, std::array::from_fn(|index| index == on)), "{on}");
         }
     }

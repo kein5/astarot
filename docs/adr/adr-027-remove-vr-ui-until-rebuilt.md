@@ -5,7 +5,7 @@ era: rust-core
 validity: current
 implementation_status: partial
 implementation_checked: 2026-12-23
-implementation_note: VR UIは取り除いた。作り直しは、手首のランチャーと、ワークフローをオンやオフにするパネルまで入れた（VR_LAUNCHER、既定はオフ）。ログ、経路のスイッチ、出力の音量、VRでの設定はまだない。字幕のログも作り直したVR UIも、SteamVRの実機では確かめていない。
+implementation_note: VR UIは取り除いた。作り直しは、手首のランチャーと、ワークフローをオンやオフにするパネルまで入れた（VR_LAUNCHER、既定はオン）。ログ、経路のスイッチ、出力の音量、VRでの設定はまだない。字幕のログも作り直したVR UIも、SteamVRの実機では確かめていない。
 evidence:
   - docs/adr/adr-027-remove-vr-ui-until-rebuilt.md
   - docs/adr/adr-021-native-ui-on-cpui.md
@@ -26,7 +26,7 @@ Decision owners: the repository maintainers
 Related: [ADR-021](adr-021-native-ui-on-cpui.md) (the UI on CPUI; this ADR changes one part of it), PR #2591 (the removal, with the record of the decisions), PR #2584 (the removal of the hexagram overlay), [ADR-022](adr-022-route-graph-main-window.md) (the node graph in the main window), Issue #1892 (how the overlays are drawn), [Contracts](../spec/contracts.md), [Data formats and storage](../spec/data-and-persistence.md), `AGENTS.md`, `PRODUCT.md`
 Status: Accepted on 2026-12-23. The decision and the answers on its details are in the comments on PR #2591.
 
-> **Implementation note** (added on 2026-12-23): the rebuild has started. The first part is a launcher on the left wrist and a panel that turns workflows on and off ([UC-13](../spec/use-cases.md#uc-13-view-and-operate-in-vr)). It uses the workflows of the node graph, not the windows of 0.8.x, and has a setting of its own (`VR_LAUNCHER`), so decision 5 stays as it is: nothing takes over the values of the earlier settings. CT-24 has tests for it again. Where this ADR says that the app has no VR UI, it describes the time before that part. The log, the switches of each route and the output volumes have no screen inside VR, and section 7 stays open for them. The body below has not been rewritten.
+> **Implementation note** (added on 2026-12-23): the rebuild has started. The first part is a launcher on the left wrist and a panel that turns workflows on and off ([UC-13](../spec/use-cases.md#uc-13-view-and-operate-in-vr)). It uses the workflows of the node graph, not the windows of 0.8.x, and has a setting of its own (`VR_LAUNCHER`, on by default), so decision 5 stays as it is: nothing takes over the values of the earlier settings. CT-24 has tests for it again. Where this ADR says that the app has no VR UI, it describes the time before that part. The log, the switches of each route and the output volumes have no screen inside VR, and section 7 stays open for them. The body below has not been rewritten.
 
 This ADR applies to the desktop app of this repository, ASTAROT. The premises are the CPUI app of ADR-021 after 0.9.0, with 0.10.0 in beta.
 
@@ -94,7 +94,7 @@ Decision owners: リポジトリの保守担当者
 Related: [ADR-021](adr-021-native-ui-on-cpui.md)（CPUIのUI。このADRはその一部を変える）、PR #2591（取り除く変更と、決定の記録）、PR #2584（六芒星オーバーレイを取り除く変更）、[ADR-022](adr-022-route-graph-main-window.md)（メインウィンドウのノードグラフ）、Issue #1892（オーバーレイの描き方）、[契約](../spec/contracts.md)、[データ形式と保存](../spec/data-and-persistence.md)、`AGENTS.md`、`PRODUCT.md`
 Status: 2026-12-23に採用。決定と、細部についての回答は、PR #2591のコメントにある。
 
-> **実装の注記**（2026-12-23追記）: 作り直しを始めた。最初に入れたのは、左手首のランチャーと、ワークフローをオンやオフにするパネルである（[UC-13](../spec/use-cases.md#uc-13-vrの中で見る操作する)）。0.8.xのウィンドウではなくノードグラフのワークフローを使い、設定も別に持つ（`VR_LAUNCHER`）。したがって決定5は変わらず、前の版の設定の値はどこにも引き継がない。CT-24には、このVR UIの試験が入った。このADRがVR UIはないと書いている所は、これを入れる前のことである。ログ、経路ごとのスイッチ、出力の音量をVRの中で変える画面はなく、これらについて7は未決のままである。以下の本文は書き換えていない。
+> **実装の注記**（2026-12-23追記）: 作り直しを始めた。最初に入れたのは、左手首のランチャーと、ワークフローをオンやオフにするパネルである（[UC-13](../spec/use-cases.md#uc-13-vrの中で見る操作する)）。0.8.xのウィンドウではなくノードグラフのワークフローを使い、設定も別に持つ（`VR_LAUNCHER`、既定はオン）。したがって決定5は変わらず、前の版の設定の値はどこにも引き継がない。CT-24には、このVR UIの試験が入った。このADRがVR UIはないと書いている所は、これを入れる前のことである。ログ、経路ごとのスイッチ、出力の音量をVRの中で変える画面はなく、これらについて7は未決のままである。以下の本文は書き換えていない。
 
 このADRは、このリポジトリのデスクトップアプリASTAROTに当てはまる。前提はADR-021によるCPUIのアプリの、0.9.0よりあとの形である。0.10.0はベータの段階にある。
 

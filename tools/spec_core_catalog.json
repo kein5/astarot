@@ -5086,7 +5086,7 @@
     {
       "key": "VR_LAUNCHER",
       "kind": "saved",
-      "default": false
+      "default": true
     },
     {
       "key": "OVERLAY_FONT_FAMILY",

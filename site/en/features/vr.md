@@ -62,7 +62,7 @@ The background is a drawing for this page. In use, the captions sit above whatev
 
 > **Beta** This comes in a version after 0.10.0-beta.2. It is not in 0.9.0 or 0.10.0-beta.2, and it has not been tried with a real headset.
 
-1. Turn on "Show a launcher on your wrist" under Settings → "Captions and VR". It starts off.
+1. Start SteamVR. The launcher is on from the start.
 2. In VR, look at your left wrist. The launcher shows the workflow that is on and how it is doing. With none on, it shows "Workflows".
 3. Point at the launcher with the right controller and pull the trigger. A panel with your workflows opens in front of you.
 4. Point at a workflow and pull the trigger to turn it on or off. Tilt the stick to scroll a long list.
@@ -72,6 +72,7 @@ The background is a drawing for this page. In use, the captions sit above whatev
 - VR starts the workflow as you last saved it. Save your edits on the desktop first.
 - The game gets the trigger and the stick too, so what you hold in the game may react while you point at the panel.
 - The log, languages and settings are on the desktop only.
+- If you do not need the launcher, turn off "Show a launcher on your wrist" under Settings → "Captions and VR".
 
 ### Use ASTAROT in VR (VR UI, 0.9.0 and earlier)
 

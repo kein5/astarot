@@ -1384,7 +1384,7 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("OVERLAY_SMALL_LOG", json!(false)),
         ("OVERLAY_LARGE_LOG", json!(false)),
         ("OVERLAY_DESKTOP", json!(false)),
-        ("VR_LAUNCHER", json!(false)),
+        ("VR_LAUNCHER", json!(true)),
         ("OVERLAY_FONT_FAMILY", json!("")),
         ("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", json!(false)),
         ("SEND_MESSAGE_TO_VRC", json!(false)),
