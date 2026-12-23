@@ -1,24 +1,24 @@
 {
-  "updated_at": "2026-12-23T06:21:44Z",
-  "commit": "d05c43e20b96513e13e44014e0df93672cf2bf58",
-  "workflow_run_id": 51260714626,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/51260714626",
+  "updated_at": "2026-12-23T07:00:17Z",
+  "commit": "78e6f1160a09db3ab426d7a87269d9c5375c6768",
+  "workflow_run_id": 51266825530,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/51266825530",
   "rust_coverage": {
     "covered": 152633,
-    "count": 179219,
-    "pct": 85.17,
+    "count": 179224,
+    "pct": 85.16,
     "measured_crates": 30,
     "target_crates": 30,
     "tests_failed_crates": 0
   },
   "status": {
     "jobs": {
+      "crates (ubuntu-latest)": "success",
+      "headless (windows-latest)": "success",
       "core-integration (windows-latest)": "success",
       "core-integration (ubuntu-latest)": "success",
-      "crates (windows-latest)": "success",
       "headless (ubuntu-latest)": "success",
-      "headless (windows-latest)": "success",
-      "crates (ubuntu-latest)": "success",
+      "crates (windows-latest)": "success",
       "rust-coverage": "success"
     },
     "reasons": [],
