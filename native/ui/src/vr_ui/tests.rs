@@ -168,7 +168,10 @@ fn drew(turn: &Turn, pane: Pane) -> bool {
 #[test]
 fn the_launcher_opens_the_panel_closes_it_and_calls_it_back() {
     let mut stage = Stage::new(&[]);
-    assert!(drew(&stage.turn(&[]), Pane::Launcher), "it has a picture before it is looked at");
+    let first = stage.turn(&[]).pictures;
+    let [(Pane::Launcher, picture)] = first.as_slice() else { panic!("it has a picture before it is looked at: {first:?}") };
+    let alpha = |x: u32, y: u32| picture.rgba[((y * picture.width + x) * 4 + 3) as usize];
+    assert_eq!((alpha(0, 0), alpha(2, picture.height / 2)), (0, 255), "its ends are half circles");
     assert_eq!(stage.press_launcher().panel, Some(true));
     let turn = stage.turn(&[]);
     assert!(drew(&turn, Pane::Panel) && drew(&turn, Pane::Launcher) && stage.ui.launcher.open, "the launcher shows that it is open");
@@ -257,6 +260,12 @@ fn a_look_brings_the_list_up_to_date_and_the_files_are_read_now_and_then() {
     assert!(stage.find(Role::Switch, "録画用").is_some());
     let size = stage.ui.panel_canvas.as_ref().unwrap().size();
     assert_eq!(size, (PANEL_WIDTH, panel_height(4)), "the panel grew with its rows");
+}
+
+#[test]
+fn the_panel_grows_with_its_rows_until_half_a_row_tells_of_more() {
+    // The room a question needs, a heading with four rows and a message, and six rows and a half.
+    assert_eq!([1, 3, 4, 9, 50].map(panel_height), [300., 300., 356., 432., 432.]);
 }
 
 #[test]

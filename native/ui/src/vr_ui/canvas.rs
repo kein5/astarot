@@ -209,6 +209,14 @@ mod tests {
         for (x, y) in [(20, 0), (0, 15), (39, 15), (20, 29), (5, 5)] {
             assert_eq!(alpha(x, y), 255, "{x},{y}");
         }
+        let mut whole = 0.;
+        for (x, y) in (0..30).flat_map(|y| (0..40).map(move |x| (x, y))) {
+            whole += f64::from(alpha(x, y)) / 255.;
+            assert!(alpha(x, y) == alpha(39 - x, y) && alpha(x, y) == alpha(x, 29 - y), "{x},{y}: the corners are alike");
+        }
+        // What is left of 40 by 30 after four corners of a circle of 10.
+        let round = 40. * 30. - (4. - std::f64::consts::PI) * 100.;
+        assert!((whole - round).abs() < 2., "{whole} {round}");
     }
 
     #[test]
