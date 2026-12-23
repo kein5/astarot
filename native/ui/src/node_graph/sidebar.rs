@@ -44,7 +44,7 @@ struct RowState {
     read_only: bool,
 }
 
-/// What a workflow does now, for its row and for the bottom bar.
+/// What a workflow does now, for its row and for the tools over the graph.
 pub(super) struct RunState {
     on: bool,
     pub(super) mark: ItemMark,
@@ -68,9 +68,6 @@ fn bar_growth(theme: &SegalTheme) -> f32 {
 pub(super) fn bar_height(theme: &SegalTheme) -> f32 {
     (40. * bar_growth(theme)).round()
 }
-
-/// What the shown workflow keeps of a narrow bar: two steps and its menu.
-const WORKFLOW_ROOM: f32 = 110.;
 
 #[derive(Debug, Default, PartialEq)]
 enum Page {
@@ -488,9 +485,7 @@ impl NodeGraphViewState {
         let gap = if narrow { 2. } else { 6. };
         bar.spacing = 4.;
         let icons = icon_buttons(bar, bar_icon_side(t));
-        // The mark of the workflow stands under the icons of the sidebar.
-        let left = Column::new(t, 0.).center() - super::workflow_bar::MARK / 2.;
-        // Save would look like the settings' own on their page, which keeps every change by itself.
+        // What concerns the open workflow alone is said beside it.
         let workflow = graph && matches!(self.sidebar.page, Page::Graph | Page::List);
         let height = bar_height(t);
         let mut over = None;
@@ -498,23 +493,20 @@ impl NodeGraphViewState {
             ui.row()
                 .w_fill()
                 .h(height)
-                .pl(left)
                 .gap(gap)
                 .items_center()
                 .bg(t.palette.rail)
                 .children_with_response(|ui| {
                     // The bell, the mute and Stop keep their places, whatever is said beside them.
                     let buttons = if graph { 3. } else { 2. } * (bar.control_height + gap);
-                    let room = cx.width - 2. * super::EDGE - left - buttons;
+                    let room = cx.width - 2. * super::EDGE - buttons;
                     let kept = self.state_room(ui, cx, workflow);
                     // Nothing is known of a core that does not answer.
                     let lights = if self.sidebar.offline { Default::default() } else { super::lights::Lights::of(cx.audience) };
-                    let least = if workflow { WORKFLOW_ROOM * growth } else { 0. };
-                    let lit = lights.width(t).min(room - kept - least).max(0.);
+                    let lit = lights.width(t).min(room - kept).max(0.);
                     let room = room - lit - gap;
-                    let used = if workflow { self.workflow_bar(ui, cx, room - kept, blocked, actions) + gap } else { 0. };
                     ui.row().w_fill().justify_end().items_center().children(|ui| {
-                        over = self.show_said(ui, cx, workflow, room - used);
+                        over = self.show_said(ui, cx, workflow, room);
                     });
                     lights.show(ui, t, lit);
                     self.bell(ui, cx, icons, blocked);

@@ -3919,7 +3919,7 @@ fn view_tool_bounds(ctx: &Context) -> [cpui::accesskit::Rect; 6] {
     view_tools(ctx).map(|node| node.bounds().unwrap())
 }
 
-/// Whether the bottom bar has changes to save.
+/// Whether the open workflow has changes to save.
 fn can_save(ctx: &Context) -> bool {
     let name = flow_text::SAVE_PLAN.to_string();
     ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(&name) && !n.is_disabled())
@@ -4614,7 +4614,7 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
 }
 
 #[test]
-fn the_bar_names_a_clean_workflow_and_what_became_of_it() {
+fn the_tools_over_the_graph_name_a_clean_workflow_and_what_became_of_it() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let mut host = sidebar_host(&run);
@@ -4634,10 +4634,10 @@ fn the_bar_names_a_clean_workflow_and_what_became_of_it() {
         for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
         let tree = ctx.accessibility();
         assert_eq!(host.view.current_plan_id(), 1);
-        let bar = f64::from(host.height) - 52.;
+        let (left, top) = (f64::from(host.view.canvas.viewport.x), f64::from(host.view.canvas.viewport.y));
         for words in [name.as_str(), ng::bar::APPLIED.to_string().as_str()] {
             assert_eq!(tree.nodes.iter().filter(|(_, n)| [n.label(), n.value()].contains(&Some(words))
-                && n.bounds().is_some_and(|b| b.y0 >= bar)).count(), 1, "{words} at {width}");
+                && n.bounds().is_some_and(|b| b.x0 >= left && b.y1 <= top)).count(), 1, "{words} at {width}");
         }
         assert!(!can_save(&ctx));
         assert!(!tree.nodes.iter().any(|(_, n)| n.role() == Role::TextInput

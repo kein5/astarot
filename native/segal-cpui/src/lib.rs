@@ -34,7 +34,7 @@ pub mod waterfall;
 pub use waterfall::{SpanKind, Waterfall, WaterfallLane, WaterfallSpan, shared_axis, waterfall_strip};
 pub use compact_controls::{IconTools,notification_button,percent_slider};
 pub mod tool_strip;
-pub use tool_strip::{ToolStrip, island_command, island_height, tool_island};
+pub use tool_strip::{ToolStrip, island_cell, island_command, island_height, tool_island};
 pub mod item_list;
 pub mod theme_preview;
 pub mod node_card;

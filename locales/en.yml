@@ -5034,7 +5034,6 @@ node_graph:
         list: "List"
         settings: "Settings"
         default_name: "Default workflow"
-        save: "Save"
         name: "Name"
     workspace_title: "Node graph"
     open_route_graph: "Open node graph"

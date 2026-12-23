@@ -89,16 +89,21 @@ impl ToolStrip {
     }
 }
 
-/// How high an island of tools is, and a command beside it, for the UI size in use.
+/// The side of a tool in an island, for the UI size in use.
+pub fn island_cell(theme: &SegalTheme) -> f32 {
+    ((32. * theme.ui_scaling_percent as f32 / 100.).clamp(MIN_CELL, 44.) / 2.).round() * 2.
+}
+
+/// How high an island of tools is, and a command beside it.
 pub fn island_height(theme: &SegalTheme) -> f32 {
-    ((32. * theme.ui_scaling_percent as f32 / 100.).clamp(MIN_CELL, 44.) / 2.).round() * 2. + 2. * PADDING
+    island_cell(theme) + 2. * PADDING
 }
 
 /// Tools that belong together, on a ground of their own in the row they are declared in: the
 /// ground tells them from their neighbours. Hints open under it.
 pub fn tool_island(ui: &mut Ui<'_>, theme: &SegalTheme, tools: impl FnOnce(&mut Ui<'_>, &mut IconTools)) {
     let mut colors = ui.theme();
-    colors.control_height_sm = island_height(theme) - 2. * PADDING;
+    colors.control_height_sm = island_cell(theme);
     colors.radius = theme.radii.control - PADDING;
     island(ui, theme).p(PADDING).children(|ui| {
         ui.with_theme(colors, |ui| {
