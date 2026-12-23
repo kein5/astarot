@@ -4740,8 +4740,8 @@ cpui:
             caption_save_failed: "Could not save the permission. Check the settings and try again."
             server_help: "Choose the bundled server to use the models below. Changing servers stops captions for both inputs."
             # The languages the recognition on this PC listens for, one for each input.
-            mic_language_desc: "The language you speak. Choose one here only to speak another language than the one in the language preset. Changing it turns Mic input off."
-            listening_language_desc: "The language other people speak. Choose one here only to hear another language than the one in the language preset. \"Detect automatically (auto)\" needs a model that detects the language. Changing it turns Listening off."
+            mic_language_desc: "The language you speak. It follows the language preset until you choose one here. Mic input then stays with your choice, also when the preset changes. Changing it turns Mic input off."
+            listening_language_desc: "The language other people speak. It follows the language preset until you choose one here. Listening then stays with your choice, also when the preset changes. \"Detect automatically (auto)\" needs a model that detects the language. Changing it turns Listening off."
             language_of_preset: "{{languages}} (language preset)"
             language_unsupported: "{{model}} does not recognize {{language}}. Choose another language, or a model that recognizes it."
             language_undetected: "{{model}} cannot detect the language. Choose the language, or a model that detects it."

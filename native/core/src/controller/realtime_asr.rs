@@ -105,12 +105,20 @@ struct AsrSelection {
     model: String,
 }
 
+/// A session as it was looked at: which one, and what it records.
+struct Observed {
+    owner: u64,
+    endpoint: Endpoint,
+}
+
 struct Prepared {
     starter: Starter,
     resume: Option<Resume>,
     options: Options,
     bundled: Option<AsrSelection>,
     preset: Option<FollowedPreset>,
+    /// What the session records that this one takes over from in another language.
+    recorded: Option<Endpoint>,
 }
 
 struct State {
@@ -229,6 +237,12 @@ pub(crate) struct Realtime {
     owners: AtomicU64,
     /// One look at a change of the Device page's choice at a time, for each source (#1510).
     following: [Mutex<()>; 2],
+    /// Held by a start from before it places its session until its switch and its answer have told
+    /// the outcome. A restart waits for that: a session it lets go before then would be told as a
+    /// start that failed.
+    settling: [Mutex<()>; 2],
+    #[cfg(test)]
+    before_outcome: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Realtime {
@@ -255,6 +269,9 @@ impl Realtime {
             toggle: Mutex::new(Toggle::default()),
             owners: AtomicU64::new(0),
             following: Default::default(),
+            settling: Default::default(),
+            #[cfg(test)]
+            before_outcome: Default::default(),
         }
     }
 
@@ -264,6 +281,18 @@ impl Realtime {
 
     fn toggle(&self) -> std::sync::MutexGuard<'_, Toggle> {
         self.toggle.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn settling(&self, source: Source) -> std::sync::MutexGuard<'_, ()> {
+        self.settling[index(source)].lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[cfg(test)]
+    fn before_outcome(&self) {
+        let hook = self.before_outcome.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 }
 
@@ -528,7 +557,7 @@ impl Core {
     /// phrase.
     pub(crate) fn preset_languages_changed(&self) {
         for source in [Source::Mic, Source::Speaker] {
-            let Some(core) = self.transcription().core().filter(|_| self.preset_moved(source)) else { continue };
+            let Some(core) = self.transcription().core().filter(|_| self.preset_moved(source).is_some()) else { continue };
             // The caller may hold a lock of the settings, and a start asks the server.
             if std::thread::Builder::new().name("astarot-realtime-language".into()).spawn(move || core.follow_preset_language(source)).is_err() {
                 self.step("[asr] could not start the language change worker");
@@ -536,24 +565,22 @@ impl Core {
         }
     }
 
-    /// Whether a running session listens for another language than its preset asks of its model.
-    fn preset_moved(&self, source: Source) -> bool {
-        let preset = {
+    /// The running session, if it listens for another language than its preset asks of its model.
+    fn preset_moved(&self, source: Source) -> Option<Observed> {
+        let (running, preset) = {
             let state = self.realtime().state();
-            let running = !state.closed && Self::realtime_active(&state, source);
-            state.owners[index(source)].as_ref().filter(|_| running).and_then(|owner| owner.preset.clone())
+            let owner = state.owners[index(source)].as_ref().filter(|_| !state.closed && Self::realtime_active(&state, source))?;
+            (Observed { owner: owner.id, endpoint: owner.endpoint.clone() }, owner.preset.clone()?)
         };
-        preset.is_some_and(|preset| preset_language(&self.preset_languages(source), &preset.listed, preset.detects).as_ref() != Some(&preset.heard))
+        (preset_language(&self.preset_languages(source), &preset.listed, preset.detects).as_ref() != Some(&preset.heard)).then_some(running)
     }
 
     fn follow_preset_language(self: &Arc<Self>, source: Source) {
         let _one = self.realtime().following[index(source)].lock().unwrap_or_else(|e| e.into_inner());
-        if !self.preset_moved(source) {
-            return;
-        }
+        let Some(running) = self.preset_moved(source) else { return };
         // Talk AI holds the microphone: the session it left running stays as it is.
         let Ok(microphone) = self.microphone.recognition(source) else { return };
-        self.restart_realtime(source, &microphone);
+        self.restart_realtime(source, Some(running), &microphone);
     }
 
     /// `_realtimeFallbackLanguage`: the language the settings have for this side.
@@ -1390,7 +1417,7 @@ impl Core {
             limits: limits.session,
             diagnostics: Some(self.transcription().diagnostics.clone()),
         };
-        Ok(Some(Prepared { starter, resume: None, options, bundled: selection, preset }))
+        Ok(Some(Prepared { starter, resume: None, options, bundled: selection, preset, recorded: None }))
     }
 
     /// `_enableRealtimeToggle`. `losses`: how many times mute sync had been lost when the ON came.
@@ -1454,10 +1481,14 @@ impl Core {
         // Only a start that turned Mic input on counts as its start (#1999). One that found a
         // session running may have come between a loss's count and the loss's stop of it.
         let turned_on = !active;
+        let mut _settling = None;
         if !active {
             self.realtime().toggle().starting += 1;
             let started = match self.prepare_realtime(source, expected, Starter::Switch, blocked) {
-                Ok(Some(options)) => self.start_realtime_session(source, expected, options, microphone).map(Some).map_err(Refusal::from),
+                Ok(Some(options)) => {
+                    _settling = Some(self.realtime().settling(source));
+                    self.start_realtime_session(source, expected, options, microphone).map(Some).map_err(Refusal::from)
+                }
                 Ok(None) => Ok(None),
                 Err(refusal) => Err(refusal),
             };
@@ -1477,6 +1508,8 @@ impl Core {
                 return Reply::error(refusal.not_ready(source));
             }
         }
+        #[cfg(test)]
+        self.realtime().before_outcome();
         let (active, code) = {
             let state = self.realtime().state();
             let code = state.failure_reason(i);
@@ -1590,7 +1623,7 @@ impl Core {
             self.stop_realtime_for_endpoint_loss(source, observed, code);
             return;
         }
-        self.restart_realtime(source, &microphone);
+        self.restart_realtime(source, None, &microphone);
     }
 
     fn stop_realtime_for_endpoint_loss(self: &Arc<Self>, source: Source, observed: u64, code: &str) {
@@ -1628,8 +1661,13 @@ impl Core {
     /// Stops a running session and starts it again, as its switch or its page started it, keeping
     /// the bundled server and the switch on meanwhile. A start that fails turns the switch off and
     /// says why, as a session that ended by itself does. A start that went stale says no reason.
-    fn restart_realtime(self: &Arc<Self>, source: Source, microphone: &Ticket<'_>) {
+    ///
+    /// A change of the language gives the session it looked at (`kept`). It restarts no other: one
+    /// started since then has read the languages itself. Another device that came up under the
+    /// name of the one it records ends the session, as in [`Self::follow_device_choice`].
+    fn restart_realtime(self: &Arc<Self>, source: Source, kept: Option<Observed>, microphone: &Ticket<'_>) {
         let i = index(source);
+        let settling = self.realtime().settling(source);
         // Safe mode counts the switch as on while the session starts again (#1971): the old session
         // is let go before the new one is prepared and placed.
         let _start = self.budget_realtime_start(source);
@@ -1640,19 +1678,24 @@ impl Core {
         }
         let expected = {
             let mut state = self.realtime().state();
-            if state.closed || !Self::realtime_active(&state, source) {
+            let owner = state.owners[i].as_ref().map(|owner| owner.id);
+            if state.closed || !Self::realtime_active(&state, source) || kept.as_ref().is_some_and(|kept| owner != Some(kept.owner)) {
                 None
             } else {
                 self.invalidate_locked(&mut state, source);
                 Some(state.generation[i])
             }
         };
+        drop(settling);
         let refused = expected.and_then(|expected| {
             let starter = if self.realtime_toggles() { Starter::Switch } else { Starter::Page };
             let mut at = expected;
             let result = match self.prepare_realtime(source, expected, starter, [false; 2]) {
                 Ok(None) => None,
-                Ok(Some(options)) => self.start_realtime_attempt(source, &mut at, options, microphone).err(),
+                Ok(Some(options)) => {
+                    let options = Prepared { recorded: kept.map(|kept| kept.endpoint), ..options };
+                    self.start_realtime_attempt(source, &mut at, options, microphone).err()
+                }
                 Err(refusal) => Some(refusal.code),
             };
             self.finish_server_wait(source, expected);
@@ -1695,11 +1738,14 @@ impl Core {
         // Where the main switch shows this session, it starts Mic input as an ON does (#1999). A
         // loss of mute sync after this read stops the session, and Settings' resume stays declined.
         let losses = self.transcription().mute_sync_losses();
-        let started = self
+        let prepared = self
             .prepare_realtime(source, expected, Starter::Page, [false; 2])
             .map_err(|refusal| refusal.code)
-            .and_then(|options| options.ok_or_else(|| UiErrorCode::RealtimeStaleStart.to_string()))
-            .and_then(|options| self.start_realtime_session(source, expected, options, &microphone));
+            .and_then(|options| options.ok_or_else(|| UiErrorCode::RealtimeStaleStart.to_string()));
+        let _settling = self.realtime().settling(source);
+        let started = prepared.and_then(|options| self.start_realtime_session(source, expected, options, &microphone));
+        #[cfg(test)]
+        self.realtime().before_outcome();
         let result = match started {
             Ok(()) => {
                 if self.realtime_toggles() {
@@ -1761,7 +1807,7 @@ impl Core {
     fn start_realtime_attempt(self: &Arc<Self>, source: Source, at: &mut u64, prepared: Prepared, microphone: &Ticket<'_>) -> Result<(), String> {
         let expected = *at;
         let i = index(source);
-        let Prepared { starter, resume, options: prepared, bundled, preset } = prepared;
+        let Prepared { starter, resume, options: prepared, bundled, preset, recorded } = prepared;
         let lifecycle = self.audio_devices().lock_source(source);
         let precheck = |state: &State| -> Result<(), String> {
             if state.closed || expected != state.generation[i] || resume.as_ref().is_some_and(|r| !r.guard.current(self)) {
@@ -1781,6 +1827,9 @@ impl Core {
         };
         let platform = (self.services().transcription.capture)(self.config().environment());
         let looked_up = self.capture_endpoint(&settings, source, platform.as_ref())?;
+        if recorded.is_some_and(|recorded| recorded.name == looked_up.name && recorded != looked_up) {
+            return Err(self.device_missing(source).to_string());
+        }
         if bundled.as_ref().is_some_and(|choice| self.asr_selection(source) != *choice) {
             return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
         }
@@ -2684,7 +2733,7 @@ mod tests {
             let core = Arc::clone(&core);
             move || {
                 let microphone = core.microphone.recognition(Source::Mic).unwrap();
-                core.restart_realtime(Source::Mic, &microphone);
+                core.restart_realtime(Source::Mic, None, &microphone);
             }
         });
         asked_rx.recv_timeout(Duration::from_secs(10)).expect("the restart asked for the devices");
@@ -3069,7 +3118,7 @@ mod tests {
         }
         if matches!(order, LossOrder::Restart) {
             let ticket = core.microphone.recognition(Source::Mic).unwrap();
-            core.restart_realtime(Source::Mic, &ticket);
+            core.restart_realtime(Source::Mic, None, &ticket);
             assert!(!core.realtime().toggle().shown[0]);
         }
         core.realtime_ended(Source::Mic, old_gen);
@@ -3096,6 +3145,87 @@ mod tests {
         );
     }
 
+    // The start's own look at the preset found it changed since the languages were read, and the
+    // restart let the session go before the ON was answered: it was told as a start that failed.
+    #[test]
+    fn a_start_is_answered_as_on_when_its_language_was_changed_meanwhile() {
+        use crate::common::{Setup, Ui, fake_capture::FakeCapture, net::eventually};
+        use std::sync::atomic::AtomicBool;
+        for page in [false, true] {
+            let asr = astarot_test_fakes::asr::FakeAsr::start();
+            *asr.behaviour.models.lock().unwrap() = json!({ "data": [astarot_test_fakes::asr::recognition_model("haas-ja", &["ja", "ko"], false, &[])] });
+            let capture = FakeCapture::new();
+            capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
+            capture.set_default(Source::Mic, Some("alsa.mic"));
+            let saved = json!({ "REALTIME_ASR_SETTINGS": {
+                "version": 1, "server": "external", "base_url": asr.base(), "model": "haas-ja",
+                "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+                "speaker": { "language": "auto", "endpoint": null, "follow_default": true },
+                "vocabulary": { "builtin": false, "terms": [] } } });
+            let mut setup = Setup { saved: Some(saved), platform: crate::config::Platform::Linux, ..Setup::default() };
+            // The restart gets no further than its lookup of the microphone before the answer.
+            let (hold, held) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(())));
+            let (devices, holds, gate) = (capture.factory(), Arc::clone(&hold), Arc::clone(&held));
+            setup.services.transcription.capture = Arc::new(move |env| {
+                if holds.load(Ordering::SeqCst) {
+                    drop(gate.lock());
+                }
+                devices(env)
+            });
+            let ui = Ui::with(setup);
+            ui.ready();
+            let core = Arc::clone(ui.backend.core());
+            let changed = Arc::clone(&core);
+            let answered = held.lock().unwrap();
+            *core.realtime().before_outcome.lock().unwrap() = Some(Box::new(move || {
+                let mut yours = changed.config().get("SELECTED_YOUR_LANGUAGES");
+                yours["1"]["1"] = json!({ "language": "Korean", "country": "South Korea", "enable": true });
+                changed.config().set("SELECTED_YOUR_LANGUAGES", yours).unwrap();
+                hold.store(true, Ordering::SeqCst);
+                changed.preset_languages_changed();
+                // Time for the restart to let the session go, if it does not wait for the answer.
+                let deadline = Instant::now() + Duration::from_millis(500);
+                while changed.realtime_session_on(Source::Mic) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }));
+            let on = "/set/enable/transcription_send";
+            let mark = ui.lines().len();
+            if page {
+                let state = ui.ok("/run/start_realtime_asr", Some(json!({ "source": "mic" })));
+                assert_eq!(state["mic"]["requested"], true, "{state}");
+            } else {
+                assert_eq!(ui.ok(on, None), true);
+            }
+            drop(answered);
+            eventually("the session listens for Korean", || {
+                asr.languages.lock().unwrap().last().is_some_and(|language| language == "ko") && capture.running(Source::Mic) == 1
+            });
+            assert!(ui.on(mark, "/set/disable/transcription_send").is_empty(), "the switch stayed on");
+            assert!(core.realtime().toggle().shown[0]);
+            ui.stop();
+        }
+    }
+
+    #[test]
+    fn a_language_restart_leaves_a_session_started_since_it_looked() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let _session = place_session(&core, Source::Mic);
+        let (owner, endpoint, generation) = {
+            let state = core.realtime().state();
+            let owner = state.owners[0].as_ref().unwrap();
+            (owner.id, owner.endpoint.clone(), state.generation[0])
+        };
+        let ticket = core.microphone.recognition(Source::Mic).unwrap();
+        core.restart_realtime(Source::Mic, Some(Observed { owner: owner + 1, endpoint: endpoint.clone() }), &ticket);
+        assert!(core.realtime_session_on(Source::Mic));
+        assert_eq!(core.realtime().state().generation[0], generation);
+        // The one it looked at starts again: here there is no server for it.
+        core.restart_realtime(Source::Mic, Some(Observed { owner, endpoint }), &ticket);
+        assert!(!core.realtime_session_on(Source::Mic));
+    }
+
     #[test]
     fn a_restart_reports_a_stop_even_when_it_finds_no_active_owner() {
         let dir = tempfile::tempdir().unwrap();
@@ -3103,7 +3233,7 @@ mod tests {
         // Stop won before the restart checked the state. Its notice was suppressed.
         core.realtime().toggle().shown[0] = true;
         let ticket = core.microphone.recognition(Source::Mic).unwrap();
-        core.restart_realtime(Source::Mic, &ticket);
+        core.restart_realtime(Source::Mic, None, &ticket);
         assert!(!core.realtime().toggle().shown[0]);
     }
 

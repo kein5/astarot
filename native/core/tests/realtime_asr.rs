@@ -2753,6 +2753,63 @@ fn the_applied_workflow_is_heard_in_its_own_languages_whatever_the_settings_have
     run.ui.stop();
 }
 
+/// Another node came up under the name of the one recorded, and the app has not been told yet that
+/// the devices changed. The language alone changes: the session does not go on with that node.
+#[test]
+fn a_change_of_language_does_not_record_another_device_under_the_same_name() {
+    use astarot_audio_routing::{graph::{self, Endpoint}, snapshot::{DefaultMic, Host, RawLists}};
+    let usb = "alsa_input.usb-Test_Mic-00.analog-stereo";
+    let endpoint = |serial| Endpoint { cookie: 7, serial, name: usb.into(), media_class: "Audio/Source".into() };
+    let lists = |serial: u64| {
+        let (mics, default) = graph::microphone_devices(&[
+            json!({"type": graph::CORE, "info": {"cookie": 7}}),
+            json!({"id": 10, "type": graph::NODE, "info": {"props": {
+                "node.name": usb, "node.description": "USB Mic", "media.class": "Audio/Source",
+                "object.serial": serial, "device.api": "alsa", "factory.name": "api.alsa.pcm.source"
+            }}}),
+        ]);
+        RawLists {
+            mic_devices: vec![("PipeWire".into(), mics)],
+            default_mic_device: DefaultMic {
+                host: Host { index: 0, name: "PipeWire".into() },
+                device: default.unwrap_or_else(astarot_audio_routing::identity::Device::no_device),
+            },
+            ..RawLists::none()
+        }
+    };
+    for auto in [false, true] {
+        let fake = FakeAudio::with(lists(70));
+        let saved = json!({ "AUTO_MIC_SELECT": auto, "SELECTED_MIC_HOST": "PipeWire", "SELECTED_MIC_DEVICE": "USB Mic",
+            "SELECTED_MIC_DEVICE_ID": format!("pipewire:{usb}") });
+        let run = start_changed(Platform::Linux, saved, true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
+        *run.asr.behaviour.models.lock().unwrap() = json!({ "data": [recognition_model("haas-ja", &["ja", "en", "ko"], true, &[])] });
+        run.ui.ok("/set/data/realtime_asr_settings", Some(json!({ "mic": { "follow_preset": true } })));
+        run.capture.replace_endpoint(Source::Mic, endpoint(70), "USB Mic");
+        run.capture.set_default(Source::Mic, Some(usb));
+        choose_language(&run, "selected_your_languages", "1", ENGLISH);
+        assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+        eventually("the microphone opened", || run.capture.running(Source::Mic) == 1);
+
+        // The same node: it goes on in the other language.
+        choose_language(&run, "selected_your_languages", "1", KOREAN);
+        eventually("the session listens for Korean", || run.asr.languages.lock().unwrap().as_slice() == ["en", "ko"] && run.capture.running(Source::Mic) == 1);
+
+        let mark = run.ui.lines().len();
+        run.capture.replace_endpoint(Source::Mic, endpoint(478), "USB Mic");
+        fake.set(lists(478));
+        choose_language(&run, "selected_your_languages", "1", ENGLISH);
+        assert_eq!(switch_failure(&run, mark), "realtime_device_missing");
+        eventually("the capture stopped", || run.capture.running(Source::Mic) == 0);
+        assert!(run.capture.opened_endpoints().iter().all(|(_, endpoint)| endpoint.serial == 70), "auto {auto}: {:?}", run.capture.opened_endpoints());
+
+        // Turned on again, it records the node that is there now.
+        assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+        eventually("the new node opened", || run.capture.running(Source::Mic) == 1);
+        assert_eq!(run.capture.opened_endpoints().last().unwrap().1.serial, 478);
+        run.ui.stop();
+    }
+}
+
 #[test]
 fn a_language_chosen_while_the_microphone_starts_is_the_one_it_listens_for() {
     let run = start_following_the_preset(true);
