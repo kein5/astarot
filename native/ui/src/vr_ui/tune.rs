@@ -1,0 +1,352 @@
+//! The settings one changes with the headset on: where the captions are and how large, how loud the
+//! speech is, and the languages of the translation. Everything else is on the desktop.
+use astarot_core::config::{Config, TABS, keys};
+use astarot_core::controller::Core;
+use astarot_i18n::keys::vr_pages::settings as words;
+use astarot_i18n::keys::config_page::vr as look_text;
+use astarot_i18n::tr;
+use cpui::{FontWeight, IconName, Ui};
+use segal_cpui::{ItemMark, SegalTheme, SwitchOptions, paint_item_mark, scaled_switch};
+use serde_json::{Value, json};
+
+use crate::caption_look::{Log, PARTS, change_of, sample_text};
+use crate::core_link::{CoreLink, endpoint};
+use crate::setting_rows::Writes;
+
+/// How loud the speech can be, as the core takes it (%).
+const VOLUMES: [i64; 3] = [50, 100, 200];
+const VOLUME: &str = "vr.pages.volume";
+const PRESET: &str = "vr.pages.preset";
+/// What says where a caption is, besides what it is attached to.
+const PLACE: [&str; 6] = ["x_pos", "y_pos", "z_pos", "x_rotation", "y_rotation", "z_rotation"];
+const TRACKERS: [(&str, astarot_i18n::Key); 3] = [("HMD", words::HEAD), ("LeftHand", look_text::LEFT_HAND), ("RightHand", look_text::RIGHT_HAND)];
+const ROW: f32 = 40.;
+
+/// A part of the look that two buttons change by its step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Step {
+    field: &'static str,
+    up: bool,
+}
+
+/// What a press asks for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Change {
+    /// Which of the two captions the rows are about.
+    Edit(Log),
+    Show(Log, bool),
+    Step(Log, Step),
+    Attach(Log, &'static str),
+    ResetPlace(Log),
+    Volume(i64),
+    Preset(&'static str),
+}
+
+/// Why the language preset is not simply the one chosen here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PresetNote {
+    /// The workflow that is on keeps the preset it was saved with.
+    Fixed(String),
+    /// The default workflow took its preset when it was turned on.
+    Later,
+}
+
+/// The settings as they are now.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Tune {
+    log: Log,
+    on: bool,
+    look: Value,
+    volume: i64,
+    preset: String,
+    /// The languages of each preset.
+    languages: Vec<String>,
+    note: Option<PresetNote>,
+    /// What the core refused of the last change of the captions, the volume and the preset.
+    refusals: [Option<String>; 3],
+}
+
+/// Which of the captions is edited first: the one that is on.
+pub(super) fn first_log(config: &Config) -> Log {
+    if !config.read(keys::OVERLAY_SMALL_LOG) && config.read(keys::OVERLAY_LARGE_LOG) { Log::Large } else { Log::Small }
+}
+
+fn is_on(config: &Config, log: Log) -> bool {
+    config.read(match log {
+        Log::Small => keys::OVERLAY_SMALL_LOG,
+        Log::Large => keys::OVERLAY_LARGE_LOG,
+    })
+}
+
+fn look_of(config: &Config, log: Log) -> Value {
+    config.read(match log {
+        Log::Small => keys::OVERLAY_SMALL_LOG_SETTINGS,
+        Log::Large => keys::OVERLAY_LARGE_LOG_SETTINGS,
+    })
+}
+
+impl Tune {
+    pub fn read(core: &Core, log: Log, writes: &Writes) -> Self {
+        let config = core.config();
+        let (default, applied) = (core.default_project(), core.active_project());
+        let note = applied.as_ref().and_then(|project| match project.id {
+            0 => (project.tab != default.tab).then_some(PresetNote::Later),
+            _ => Some(PresetNote::Fixed(project.name.clone())),
+        });
+        let project = applied.as_ref().filter(|project| project.id != 0).unwrap_or(&default);
+        let refusal = |id: &str| writes.refusal(id).map(str::to_owned);
+        Self {
+            log,
+            on: is_on(config, log),
+            look: look_of(config, log),
+            volume: config.read(keys::TTS_OUTPUT_VOLUME),
+            preset: project.tab.clone(),
+            languages: TABS.iter().map(|tab| project.languages_of(tab)).collect(),
+            note,
+            refusals: [refusal(log.write_id()), refusal(VOLUME), refusal(PRESET)],
+        }
+    }
+
+    /// Asks the core for `change`. Returns whether the look of the captions changed, which they
+    /// show at once with a sample.
+    pub fn send(change: Change, link: &CoreLink, writes: &mut Writes) -> bool {
+        let look = |writes: &mut Writes, log: Log, data: &Value| writes.send(link, log.write_id(), &endpoint::set_data(log.name()), Some(data));
+        let sent = match change {
+            Change::Edit(_) => return false,
+            Change::Show(log, on) => {
+                let name = match log {
+                    Log::Small => "overlay_small_log",
+                    Log::Large => "overlay_large_log",
+                };
+                writes.send(link, log.write_id(), &format!("/set/{}/{name}", if on { "enable" } else { "disable" }), None) && on
+            }
+            Change::Step(log, step) => {
+                let saved = look_of(link.backend().core().config(), log);
+                let Some(value) = step.of(&saved) else { return false };
+                look(writes, log, &change_of(step.field, value))
+            }
+            Change::Attach(log, tracker) => look(writes, log, &placed(change_of("tracker", json!(tracker)))),
+            Change::ResetPlace(log) => look(writes, log, &placed(change_of("tracker", Value::Null))),
+            Change::Volume(volume) => {
+                writes.send(link, VOLUME, &endpoint::set_data("tts_output_volume"), Some(&json!(volume)));
+                return false;
+            }
+            Change::Preset(tab) => {
+                writes.send(link, PRESET, &endpoint::set_data("selected_tab_no"), Some(&json!(tab)));
+                return false;
+            }
+        };
+        if sent {
+            // Nothing is done with its answer, which echoes the text.
+            link.request(&endpoint::run("send_text_overlay"), Some(&json!(sample_text(0))));
+        }
+        sent
+    }
+}
+
+/// `request` with the caption back in the middle of what it is attached to, where it is in sight.
+fn placed(mut request: Value) -> Value {
+    for field in PLACE {
+        request[field] = json!(0.0);
+    }
+    request
+}
+
+/// Whether a caption is away from the middle of what it is attached to.
+fn is_moved(look: &Value) -> bool {
+    PLACE.iter().any(|field| look[field].as_f64().is_some_and(|value| value != 0.))
+}
+
+impl Step {
+    /// The value one step from the saved one. `None`: it is as far as it goes.
+    fn of(self, saved: &Value) -> Option<Value> {
+        let part = PARTS.iter().find(|part| part.field == self.field)?;
+        let before = part.unit.of_saved(&saved[part.field]);
+        let after = (before + if self.up { part.step } else { -part.step }).clamp(part.min, part.max);
+        (after != before).then(|| part.unit.to_saved(after))
+    }
+}
+
+/// Draws the page and returns what was pressed.
+pub(super) fn show(ui: &mut Ui<'_>, theme: &SegalTheme, tune: &Tune) -> Option<Change> {
+    // Its groups each ask in their own closure, and one press is in one of them.
+    let change = std::cell::Cell::new(None);
+    ui.scroll().w_fill().h_fill().gap(18.).children(|ui| {
+        let reset = |ui: &mut Ui<'_>| {
+            let name = words::RESET.to_string();
+            if ui.button("").small().icon(IconName::Undo).icon_only().ghost().aria_label(&name).tooltip(&name).disabled(!tune.on || !is_moved(&tune.look)).clicked() {
+                change.set(Some(Change::ResetPlace(tune.log)));
+            }
+        };
+        group(ui, theme, words::CAPTIONS, reset, tune.refusals[0].as_deref(), |ui| {
+            row(ui, theme, None, |ui| {
+                let mut log = tune.log;
+                let picked = ui.segmented(&mut log).w_fill().aria_label(words::CAPTIONS).children(|each| {
+                    each.item(Log::Small, look_text::SINGLE_LINE);
+                    each.item(Log::Large, look_text::MULTI_LINES);
+                });
+                if picked {
+                    change.set(Some(Change::Edit(log)));
+                }
+            });
+            row(ui, theme, Some(words::SHOW), |ui| {
+                let (mut on, name) = (tune.on, words::SHOW.to_string());
+                if scaled_switch(ui, theme, &mut on, "", SwitchOptions { name: Some(&name), at_row_end: true, ..SwitchOptions::default() }).changed() {
+                    change.set(Some(Change::Show(tune.log, !tune.on)));
+                }
+            });
+            ui.column().w_fill().gap(4.).disabled(!tune.on).children(|ui| {
+                row(ui, theme, Some(words::PLACE), |ui| {
+                    let mut tracker = tune.look["tracker"].as_str().unwrap_or_default();
+                    let picked = ui.segmented(&mut tracker).aria_label(words::PLACE).children(|each| {
+                        for (id, name) in TRACKERS {
+                            each.item(id, name);
+                        }
+                    });
+                    if picked && let Some((id, _)) = TRACKERS.iter().find(|(id, _)| *id == tracker) {
+                        change.set(Some(Change::Attach(tune.log, id)));
+                    }
+                });
+                for (field, name, [down, up]) in [
+                    ("y_pos", words::HEIGHT, [words::LOWER, words::RAISE]),
+                    ("z_pos", words::DISTANCE, [words::NEARER, words::FARTHER]),
+                    ("ui_scaling", words::SIZE, [words::SMALLER, words::LARGER]),
+                ] {
+                    row(ui, theme, Some(name), |ui| {
+                        if let Some(step) = stepper(ui, theme, &tune.look, field, [down, up]) {
+                            change.set(Some(Change::Step(tune.log, step)));
+                        }
+                    });
+                }
+            });
+        });
+        group(ui, theme, words::VOLUME, |_| {}, tune.refusals[1].as_deref(), |ui| {
+            row(ui, theme, None, |ui| {
+                let mut volume = tune.volume;
+                let picked = ui.segmented(&mut volume).w_fill().aria_label(words::VOLUME).children(|each| {
+                    for volume in VOLUMES {
+                        // i18n-exempt: a number with its unit sign
+                        each.item(volume, format!("{volume}%"));
+                    }
+                });
+                if picked {
+                    change.set(Some(Change::Volume(volume)));
+                }
+            });
+        });
+        group(ui, theme, words::PRESET, |_| {}, tune.refusals[2].as_deref(), |ui| {
+            let fixed = matches!(tune.note, Some(PresetNote::Fixed(_)));
+            for (tab, languages) in TABS.into_iter().zip(&tune.languages) {
+                if preset(ui, theme, tab, languages, tune.preset == tab, !fixed) {
+                    change.set(Some(Change::Preset(tab)));
+                }
+            }
+            let note = match &tune.note {
+                Some(PresetNote::Fixed(name)) => Some(tr!(words::PRESET_FIXED, name = name).to_string()),
+                Some(PresetNote::Later) => Some(words::PRESET_LATER.to_string()),
+                None => None,
+            };
+            if let Some(note) = note {
+                ui.text(note).w_fill().text_size(12.).text_color(theme.palette.secondary_text);
+            }
+        });
+    });
+    change.take()
+}
+
+fn group(ui: &mut Ui<'_>, theme: &SegalTheme, name: astarot_i18n::Key, beside: impl FnOnce(&mut Ui<'_>), refusal: Option<&str>, rows: impl FnOnce(&mut Ui<'_>)) {
+    let p = theme.palette;
+    ui.column().w_fill().px(4.).gap(4.).children(|ui| {
+        ui.row().w_fill().items_center().children(|ui| {
+            ui.heading(name).w_fill().text_size(14.).font_weight(FontWeight::SEMIBOLD).text_color(p.text);
+            beside(ui);
+        });
+        rows(ui);
+        if let Some(refusal) = refusal {
+            ui.text(refusal).w_fill().text_size(12.).text_color(p.state_failed);
+        }
+    });
+}
+
+fn row(ui: &mut Ui<'_>, theme: &SegalTheme, name: Option<astarot_i18n::Key>, control: impl FnOnce(&mut Ui<'_>)) {
+    ui.row().w_fill().h(ROW).gap(12.).items_center().children(|ui| {
+        if let Some(name) = name {
+            ui.text(name).w_fill().text_size(14.).text_color(theme.palette.text);
+        }
+        control(ui);
+    });
+}
+
+/// The saved value between the two buttons that change it.
+fn stepper(ui: &mut Ui<'_>, theme: &SegalTheme, look: &Value, field: &'static str, names: [astarot_i18n::Key; 2]) -> Option<Step> {
+    let part = PARTS.iter().find(|part| part.field == field)?;
+    let mut pressed = None;
+    ui.row().gap(4.).items_center().children(|ui| {
+        for (icon, name, up) in [(IconName::Minus, names[0], false), (IconName::Plus, names[1], true)] {
+            if up {
+                let said = part.unit.said(part.unit.of_saved(&look[field]));
+                ui.text(said).w(60.).text_align(cpui::Align::Center).text_size(14.).text_color(theme.palette.text);
+            }
+            let step = Step { field, up };
+            let name = name.to_string();
+            if ui.button("").icon(icon).icon_only().outline().aria_label(&name).tooltip(&name).disabled(step.of(look).is_none()).clicked() {
+                pressed = Some(step);
+            }
+        }
+    });
+    pressed
+}
+
+/// A language preset with its languages. Returns whether it was chosen.
+fn preset(ui: &mut Ui<'_>, theme: &SegalTheme, tab: &str, languages: &str, current: bool, enabled: bool) -> bool {
+    let p = theme.palette;
+    let colors = *theme;
+    let words = format!("{tab} {languages}");
+    let (_, whole) = ui
+        .row()
+        .w_fill()
+        .h(ROW)
+        .px(10.)
+        .gap(10.)
+        .items_center()
+        .rounded(theme.radii.control)
+        .bg(if current { p.selected } else { p.surface.alpha(0.6) })
+        .when(enabled && !current, |r| r.hover(|style| style.bg(p.surface_elevated)))
+        .children_with_response(|ui| {
+            let mark = if current { ItemMark::Running } else { ItemMark::Off };
+            ui.canvas(16., 16.).pointer_events_none().paint(move |painter| paint_item_mark(painter, &colors, mark, (0., 0.), 16., 0.));
+            ui.text(&words).w_fill().text_size(14.).text_color(if enabled { p.text } else { p.secondary_text }).truncate();
+        });
+    enabled && !current && whole.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::caption_look::default_look;
+
+    #[test]
+    fn a_step_stops_at_the_end_of_its_range() {
+        let look = default_look(Log::Small);
+        let step = |look: &Value, field, up| Step { field, up }.of(look);
+        assert_eq!(step(&look, "y_pos", true), Some(json!(0.05)));
+        assert_eq!(step(&look, "z_pos", false), Some(json!(-0.05)));
+        assert_eq!(step(&look, "ui_scaling", true), Some(json!(1.1)));
+        let far = json!({"y_pos": 0.8, "z_pos": -0.48, "ui_scaling": 0.4});
+        assert_eq!(step(&far, "y_pos", true), None);
+        assert_eq!(step(&far, "z_pos", false), Some(json!(-0.5)), "the last step is shorter");
+        assert_eq!(step(&far, "ui_scaling", false), None);
+        assert_eq!(step(&far, "opacity_of_nothing", true), None);
+    }
+
+    #[test]
+    fn a_caption_that_is_attached_elsewhere_starts_in_the_middle_of_it() {
+        let request = placed(change_of("tracker", json!("LeftHand")));
+        assert_eq!(request["tracker"], "LeftHand");
+        for field in PLACE {
+            assert_eq!(request[field], 0.0, "{field}");
+        }
+        assert_eq!((&request["ui_scaling"], &request["opacity"]), (&Value::Null, &Value::Null), "the size and the look stay");
+        assert_eq!(placed(change_of("tracker", Value::Null))["tracker"], Value::Null, "a reset leaves it where it is attached");
+    }
+}

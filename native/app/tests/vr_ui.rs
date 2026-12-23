@@ -27,6 +27,10 @@ const FIRST_ROW: f64 = 82.;
 const ROW_STEP: f64 = 56.;
 const CLOSE: (f64, f64) = (450., 28.);
 const PANEL_WIDTH: f64 = 480.;
+/// The middle of a button of the launcher, in the px of its page: the workflows, and the captions.
+const WORKFLOWS: (f64, f64) = (29., 75.);
+const CAPTIONS: (f64, f64) = (313., 123.);
+const LAUNCHER_WIDTH: f64 = 342.;
 
 struct Headset {
     vr: FakeVr,
@@ -144,18 +148,19 @@ impl Headset {
         }
     }
 
-    /// A place of the panel given in the px of its page.
-    fn on_the_panel(&self, (x, y): (f64, f64)) -> (f64, f64) {
-        let (_, (width, height)) = self.picture(Pane::Panel).expect("shown");
-        (x / PANEL_WIDTH, y / (PANEL_WIDTH * f64::from(height) / f64::from(width)))
+    /// A place of a page given in the px of it.
+    fn on(&self, pane: Pane, (x, y): (f64, f64)) -> (f64, f64) {
+        let (_, (width, height)) = self.picture(pane).expect("shown");
+        let page = if pane == Pane::Panel { PANEL_WIDTH } else { LAUNCHER_WIDTH };
+        (x / page, y / (page * f64::from(height) / f64::from(width)))
     }
 
     fn row(&self, index: usize) -> (f64, f64) {
-        self.on_the_panel((200., FIRST_ROW + ROW_STEP * index as f64))
+        self.on(Pane::Panel, (200., FIRST_ROW + ROW_STEP * index as f64))
     }
 
     fn open_panel(&self) {
-        self.press_until(Pane::Launcher, (0.5, 0.5), "the panel opens", || self.shows(Pane::Panel));
+        self.press_until(Pane::Launcher, self.on(Pane::Launcher, WORKFLOWS), "the panel opens", || self.shows(Pane::Panel));
     }
 
     fn running(&self) -> Option<String> {
@@ -184,7 +189,7 @@ fn a_workflow_is_turned_on_and_off_from_inside_vr_and_the_desktop_is_followed() 
     let _language = astarot_i18n::testing::use_language("ja");
     let headset = Headset::put_on(&["字幕だけ", "配信用"]);
     let (picture, size) = headset.picture(Pane::Launcher).expect("shown");
-    assert!(light(&picture) > 200, "the launcher has words: {} of {size:?}", light(&picture));
+    assert!(light(&picture) > 100, "the launcher has icons: {} of {size:?}", light(&picture));
     assert!(!headset.shows(Pane::Panel));
 
     headset.open_panel();
@@ -207,9 +212,9 @@ fn a_workflow_is_turned_on_and_off_from_inside_vr_and_the_desktop_is_followed() 
     assert_eq!(headset.running(), None);
     wait("the panel follows", || headset.picture(Pane::Panel).is_some_and(|(now, _)| now != shows_on));
 
-    headset.press_until(Pane::Panel, headset.on_the_panel(CLOSE), "the panel closes", || !headset.shows(Pane::Panel));
+    headset.press_until(Pane::Panel, headset.on(Pane::Panel, CLOSE), "the panel closes", || !headset.shows(Pane::Panel));
     headset.open_panel();
-    headset.press_until(Pane::Launcher, (0.5, 0.5), "the launcher closes it too", || !headset.shows(Pane::Panel));
+    headset.press_until(Pane::Launcher, headset.on(Pane::Launcher, WORKFLOWS), "the launcher closes it too", || !headset.shows(Pane::Panel));
 }
 
 #[test]
@@ -220,5 +225,21 @@ fn turning_the_launcher_off_takes_both_pages_away() {
     wait("both are gone", || !headset.shows(Pane::Launcher) && !headset.shows(Pane::Panel));
     headset.controller.send_request("/set/enable/vr_launcher", None);
     wait("the launcher is back", || headset.shows(Pane::Launcher) && headset.picture(Pane::Launcher).is_some());
+    assert!(!headset.shows(Pane::Panel));
+}
+
+#[test]
+fn the_captions_are_hidden_and_shown_from_the_wrist() {
+    let headset = Headset::put_on(&[]);
+    let alpha = |key: &str| {
+        let handle = headset.vr.handle(key).expect("made");
+        headset.vr.with(|s| s.alphas.get(&handle).copied()).unwrap_or(1.0)
+    };
+    headset.controller.send_request("/set/enable/overlay_small_log", None);
+    wait("the captions are on", || headset.controller.config().read(astarot_core::config::keys::OVERLAY_SMALL_LOG));
+    let captions = headset.on(Pane::Launcher, CAPTIONS);
+    headset.press_until(Pane::Launcher, captions, "they are out of sight", || alpha("ASTAROT0") == 0.0);
+    headset.press_until(Pane::Launcher, captions, "they are back", || alpha("ASTAROT0") > 0.0);
+    assert!(headset.controller.config().read(astarot_core::config::keys::OVERLAY_SMALL_LOG), "the setting is as it was");
     assert!(!headset.shows(Pane::Panel));
 }

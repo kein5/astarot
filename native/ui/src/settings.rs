@@ -5191,6 +5191,7 @@ mod tests {
             notices.iter().any(|n| n.key == "log_folder_capture_pending"),
             "expected log_folder_capture_pending notice, got {notices:?}"
         );
+        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: true, mic_model: false });
         let _ = link.shutdown(Duration::from_secs(5));
     }
 
@@ -5258,6 +5259,7 @@ mod tests {
         assert!(app.user_models.apply(&link, &asr_id, &serde_json::json!({ "model": "" }), Instant::now()));
         assert!(app.user_models.is_busy());
         assert!(app.mic_model_changing());
+        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: false, mic_model: true });
         assert!(!app.user_models.bundled_proposal().is_switching());
 
         // Navigate away from Advanced settings: only `poll_background_user_models` runs.
@@ -5270,6 +5272,7 @@ mod tests {
         }
         assert!(!app.user_models.is_busy(), "background poll must drain in-flight apply reply");
         assert!(!app.mic_model_changing());
+        assert_eq!(app.capture_hold(), Default::default());
         assert_eq!(
             app.user_models.bundled_proposal().phase(),
             Some(&crate::bundled_asr_proposal::Phase::Ask),

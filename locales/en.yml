@@ -1152,7 +1152,7 @@ config_page:
         section_label_launcher: "Controls in VR"
         launcher:
             label: "Show a launcher on your wrist"
-            desc: "Look at your left wrist to see which workflow is on and how it is doing. Point at it with the right controller and pull the trigger to open a panel where you can turn workflows on and off. Needs SteamVR."
+            desc: "Look at your left wrist to see your inputs and outputs. Point at a button with the right controller and pull the trigger to turn an input on or off, or to open a panel with your workflows, the log and more. Needs SteamVR."
         section_label_steamvr: "SteamVR"
         steamvr_auto_launch:
             label: "Start with SteamVR"
@@ -4952,6 +4952,33 @@ cpui:
         preview_clear: "Clear preview"
         search_graph_label: "Memory and safe mode graph"
         search_graph_desc: "View live VRAM and RAM usage, safe-mode budget limits, per-feature estimates, and features held by safe mode."
+# The pages inside VR: the launcher on the wrist and the panel it opens.
+vr_pages:
+  state_on: "On"
+  state_off: "Off"
+  on_desktop: "Switched on the desktop"
+  captions_shown: "Shown"
+  captions_hidden: "Hidden for now"
+  captions_off: "Captions are off"
+  settings:
+    captions: "Captions"
+    show: "Show"
+    place: "Attached to"
+    head: "Head"
+    height: "Height"
+    lower: "Lower"
+    raise: "Raise"
+    distance: "Distance"
+    nearer: "Nearer"
+    farther: "Farther"
+    size: "Size"
+    smaller: "Smaller"
+    larger: "Larger"
+    reset: "Reset position"
+    volume: "Speech volume"
+    preset: "Translation language preset"
+    preset_fixed: "Change the language preset of \"{{name}}\" in the node graph on the desktop."
+    preset_later: "Used from the next time the default workflow is turned on."
 node_graph:
     # The Resources screen of the sidebar (native/ui/src/node_graph/resources.rs).
     resources:

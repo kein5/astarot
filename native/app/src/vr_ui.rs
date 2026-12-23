@@ -65,6 +65,9 @@ fn run(controller: &Arc<RealtimeController>, fonts: &FontConfig, stop: &AtomicBo
             Some(false) => pages.close_panel(),
             None => {}
         }
+        if let Some(hidden) = turn.captions_hidden {
+            pages.hide_captions(hidden);
+        }
         wait = turn.wait;
     }
 }

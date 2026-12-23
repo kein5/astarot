@@ -109,7 +109,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OVERLAY_SMALL_LOG` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `OVERLAY_LARGE_LOG` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `OVERLAY_DESKTOP` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `VR_LAUNCHER` | `bool` | bool | `true` | batched after 2 seconds | The launcher on the left wrist inside VR, and the panel of workflows it opens. |
+| `VR_LAUNCHER` | `bool` | bool | `true` | batched after 2 seconds | The launcher on the left wrist inside VR, and the panel it opens. |
 | `OVERLAY_FONT_FAMILY` | `String` | str, custom validation | `""` | batched after 2 seconds | The subtitles' font family; empty for automatic. |
 | `OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `SEND_MESSAGE_TO_VRC` | `bool` | bool | `false` | batched after 2 seconds |  |
@@ -360,7 +360,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OVERLAY_SMALL_LOG` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `OVERLAY_LARGE_LOG` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `OVERLAY_DESKTOP` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `VR_LAUNCHER` | `bool` | bool | `true` | 2秒後にまとめて | The launcher on the left wrist inside VR, and the panel of workflows it opens. |
+| `VR_LAUNCHER` | `bool` | bool | `true` | 2秒後にまとめて | The launcher on the left wrist inside VR, and the panel it opens. |
 | `OVERLAY_FONT_FAMILY` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The subtitles' font family; empty for automatic. |
 | `OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `SEND_MESSAGE_TO_VRC` | `bool` | bool | `false` | 2秒後にまとめて |  |

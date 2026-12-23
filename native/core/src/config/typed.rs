@@ -549,7 +549,7 @@ groups! {
         large_log: bool = OVERLAY_LARGE_LOG,
         large_log_settings: Value = OVERLAY_LARGE_LOG_SETTINGS,
         desktop: bool = OVERLAY_DESKTOP,
-        /// The launcher on the left wrist inside VR, and the panel of workflows it opens.
+        /// The launcher on the left wrist inside VR, and the panel it opens.
         vr_launcher: bool = VR_LAUNCHER,
         desktop_settings: Value = OVERLAY_DESKTOP_SETTINGS,
         desktop_placement: Value = OVERLAY_DESKTOP_PLACEMENT,
