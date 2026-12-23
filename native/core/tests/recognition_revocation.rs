@@ -926,3 +926,56 @@ fn a_vrchat_mute_while_a_realtime_final_is_translated_drops_it() {
     run.ui.stop();
     }
 }
+
+#[test]
+fn a_final_the_server_finishes_after_a_cancel_reaches_no_caption() {
+    // #2603: the server has shown the start of an utterance when the microphone is cancelled, and
+    // finishes it only afterwards. `None` is the same utterance without a cancel.
+    #[derive(Clone, Copy, Debug)]
+    enum Cancel {
+        Mute,
+        MuteAndUnmute,
+        Off,
+        OffAndOn,
+    }
+    for cancel in [None, Some(Cancel::Mute), Some(Cancel::MuteAndUnmute), Some(Cancel::Off), Some(Cancel::OffAndOn)] {
+        let run = start(Platform::Linux, json!({}));
+        run.ui.ok("/set/data/realtime_asr_settings", Some(realtime(&run.asr)));
+        run.mute_sync();
+        let (finish, gate) = channel();
+        *run.asr.behaviour.realtime_final_gate.lock().unwrap() = Some(gate);
+        let mark = run.ui.lines().len();
+        assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+        let captions = |from: usize| -> Vec<Value> { run.ui.on(from, "/run/realtime_caption").into_iter().map(|l| l["result"].clone()).collect() };
+        within("the start of the utterance is shown", || captions(mark).iter().any(|r| r["state"] == "partial"), || format!("{:?}", captions(mark)));
+        // What is heard after the cancel says something else.
+        *run.asr.behaviour.text.lock().unwrap() = "また話した".into();
+        match cancel {
+            None => {}
+            Some(Cancel::Mute) => run.vrchat_mutes(true),
+            Some(Cancel::MuteAndUnmute) => run.vrchat_mutes_and_unmutes(),
+            Some(Cancel::Off) => assert_eq!(run.ui.ok("/set/disable/transcription_send", None), false),
+            Some(Cancel::OffAndOn) => {
+                assert_eq!(run.ui.ok("/set/disable/transcription_send", None), false);
+                assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+            }
+        }
+        finish.send(()).expect("the server still holds the utterance");
+        let said = |text: &str| captions(mark).iter().any(|r| r["state"] == "final" && r["text"] == text);
+        match cancel {
+            None => within("the utterance is finished", || said("こんにちは"), || format!("{:?}", captions(mark))),
+            Some(Cancel::MuteAndUnmute | Cancel::OffAndOn) => {
+                within("the next utterance is shown", || said("また話した"), || format!("{:?}", captions(mark)));
+            }
+            Some(Cancel::Mute | Cancel::Off) => std::thread::sleep(Duration::from_millis(500)),
+        }
+        if cancel.is_some() {
+            assert!(!said("こんにちは"), "{cancel:?}: {:?}", captions(mark));
+            assert!(!run.conversation_log().contains("こんにちは"), "{cancel:?}: the conversation log got it");
+            while let Some(text) = run.chatbox_text(Duration::from_millis(300)) {
+                assert!(!text.contains("こんにちは"), "{cancel:?}: the chat box got it");
+            }
+        }
+        run.ui.stop();
+    }
+}
