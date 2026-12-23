@@ -160,6 +160,11 @@ impl Stage {
         self.nodes().into_iter().find(|node| node.role() == role && node.label() == Some(name))
     }
 
+    /// Whether the panel says `words` somewhere.
+    fn reads(&mut self, words: &str) -> bool {
+        self.nodes().iter().any(|node| node.label() == Some(words) || node.value() == Some(words))
+    }
+
     /// The middle of a control as a share of the panel.
     fn place(&mut self, role: Role, name: &str) -> (f64, f64) {
         let found = self.find(role, name).unwrap_or_else(|| panic!("no {name}"));
@@ -871,4 +876,32 @@ fn a_notification_is_unread_until_its_page_is_looked_at() {
     stage.ui.notices.add([notice("b")]);
     stage.turn(&[]);
     assert!(stage.ui.launcher.shown.unread);
+}
+
+#[test]
+fn what_the_core_says_while_nobody_looks_is_on_the_pages_afterwards() {
+    let mut stage = Stage::new(&[]);
+    let core = stage.controller.backend().core();
+    core.run(200, "/run/realtime_caption", serde_json::json!({ "source": "mic", "namespace": "a", "item_id": "1", "state": "final", "text": "こんにちは", "translations": [] }));
+    core.run(400, "/run/error_device", serde_json::json!({ "error_code": "DEVICE_NO_MIC", "message": "no mic" }));
+    assert!(!stage.view.launcher && stage.page().is_none());
+    stage.until("both were heard", |stage| !stage.ui.log.entries().is_empty() && !stage.notices().is_empty());
+    assert!(stage.ui.notices.unread);
+    stage.view.launcher = true;
+    stage.turn(&[]);
+    stage.press(Page::Log.name());
+    stage.turn(&[]);
+    stage.until("the line is on the page", |stage| stage.reads("こんにちは"));
+}
+
+#[test]
+fn the_memory_is_drawn_when_its_reading_comes_after_the_page() {
+    let mut stage = Stage::new(&[]);
+    stage.view.launcher = true;
+    stage.turn(&[]);
+    stage.press(Page::Resources.name());
+    stage.turn(&[]);
+    let title = astarot_i18n::keys::cpui::resources::SECTION_RAM.to_string();
+    assert!(!stage.reads(&title), "nothing was read yet");
+    stage.until("the main memory is on the page", |stage| stage.reads(&title));
 }
