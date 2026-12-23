@@ -1,6 +1,11 @@
 //! The languages the recognition on this PC can listen for, as the Speech recognition page offers
 //! them. The core refuses to start an input whose model does not take its language.
 
+use astarot_core::config::{Config, TabSlots, keys};
+use astarot_core::controller::audio_devices::Source;
+use astarot_core::languages::{preset_language, recognition_code};
+use astarot_core::voice_settings::InputLanguage;
+use astarot_i18n::keys::companion::LIST_SEPARATOR;
 use astarot_i18n::keys::cpui::settings::transcription as text;
 use astarot_i18n::keys::realtime::AUTO_LANGUAGE;
 use astarot_i18n::{Key, tr};
@@ -9,6 +14,25 @@ use crate::model_downloads::CatalogModel;
 
 /// The saved value with which the model tells the language itself.
 const AUTO: &str = "auto";
+/// The option that follows the language preset. No language has a code this long.
+pub const PRESET: &str = "preset";
+
+/// The option of a saved choice.
+pub fn option_of(saved: &InputLanguage) -> &str {
+    match saved {
+        InputLanguage::Preset => PRESET,
+        InputLanguage::Chosen(code) => code,
+    }
+}
+
+/// The languages that the preset chosen in the settings gives an input.
+pub fn settings_preset(config: &Config, source: Source) -> TabSlots {
+    let tab = config.read(keys::SELECTED_TAB_NO);
+    match source {
+        Source::Mic => config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab).clone(),
+        Source::Speaker => config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab).clone(),
+    }
+}
 
 /// A language by its code. One without a name here is shown by its code.
 fn name_of(code: &str) -> String {
@@ -18,32 +42,53 @@ fn name_of(code: &str) -> String {
     Key::find(&format!("cpui.settings.recognition_languages.{code}")).map_or_else(|| code.to_owned(), |key| key.to_string())
 }
 
-/// What an input can be set to: detection where a model has it, then the languages by name. They
-/// are those of `model`, the one the input uses, or of the whole `catalog` where it is not known.
-/// `saved` is among them also when the model does not take it.
-pub fn options(model: Option<&CatalogModel>, catalog: &[CatalogModel], saved: &str) -> Vec<(String, String)> {
+/// The languages an input hears from its preset, by name: the name the list has for the language,
+/// or for one that no model of the `catalog` recognizes, the app's own.
+fn preset_names(preset: &TabSlots, catalog: &[CatalogModel]) -> String {
+    let codes: Vec<String> = catalog.iter().filter(|model| model.target == "asr").flat_map(|model| model.languages.iter().cloned()).collect();
+    let mut names: Vec<String> = Vec::new();
+    for (_, slot) in preset.enabled() {
+        let name = recognition_code(&slot.language, &slot.country, &codes).map_or_else(|| slot.language.clone(), name_of);
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.join(&LIST_SEPARATOR.to_string())
+}
+
+/// What an input can be set to: its language `preset`, detection where a model has it, then the
+/// languages by name. They are those of `model`, the one the input uses, or of the whole `catalog`
+/// where it is not known. A language `saved` for the input is among them also when the model does
+/// not take it.
+pub fn options(model: Option<&CatalogModel>, catalog: &[CatalogModel], preset: &TabSlots, saved: &InputLanguage) -> Vec<(String, String)> {
     let models = model.map_or(catalog, std::slice::from_ref);
     let mut codes: Vec<&str> = models.iter().filter(|model| model.target == "asr").flat_map(|model| &model.languages).map(String::as_str).collect();
     if models.iter().any(|model| model.detects) {
         codes.push(AUTO);
     }
-    codes.push(saved);
+    if let InputLanguage::Chosen(saved) = saved {
+        codes.push(saved);
+    }
     let mut options: Vec<(String, String)> = codes.into_iter().map(|code| (code.to_owned(), name_of(code))).collect();
     options.sort_by(|(code, name), (other_code, other)| (code != AUTO, name, code).cmp(&(other_code != AUTO, other, other_code)));
     options.dedup();
+    options.insert(0, (PRESET.to_owned(), tr!(text::LANGUAGE_OF_PRESET, languages = preset_names(preset, catalog)).to_string()));
     options
 }
 
 /// Why an input cannot start with `saved` on `model`, in words.
-pub fn refusal(model: &CatalogModel, saved: &str) -> Option<String> {
-    if saved == AUTO {
-        return (!model.detects).then(|| tr!(text::LANGUAGE_UNDETECTED, model = &model.name).to_string());
+pub fn refusal(model: &CatalogModel, catalog: &[CatalogModel], preset: &TabSlots, saved: &InputLanguage) -> Option<String> {
+    let unsupported = |language: String| tr!(text::LANGUAGE_UNSUPPORTED, model = &model.name, language = language).to_string();
+    match saved {
+        InputLanguage::Preset => preset_language(preset, &model.languages, model.detects).is_none().then(|| unsupported(preset_names(preset, catalog))),
+        InputLanguage::Chosen(code) if code == AUTO => (!model.detects).then(|| tr!(text::LANGUAGE_UNDETECTED, model = &model.name).to_string()),
+        InputLanguage::Chosen(code) => (!model.languages.contains(code)).then(|| unsupported(name_of(code))),
     }
-    (!model.languages.iter().any(|code| code == saved)).then(|| tr!(text::LANGUAGE_UNSUPPORTED, model = &model.name, language = name_of(saved)).to_string())
 }
 
 #[cfg(test)]
 mod tests {
+    use astarot_core::config::{LanguageChoice, TargetLanguages};
     use serde_json::json;
 
     use super::*;
@@ -68,15 +113,22 @@ mod tests {
         let _language = astarot_i18n::testing::use_language("en");
         let downloads = catalog();
         let models = downloads.models();
-        let shown = |model: Option<usize>, saved: &str| -> Vec<String> {
-            options(model.map(|index| &models[index]), models, saved).into_iter().map(|(code, name)| format!("{code}={name}")).collect()
+        let mut preset = TargetLanguages::default().tab("1").clone();
+        let of_preset = |preset: &TabSlots, model: Option<usize>, saved: InputLanguage| -> Vec<String> {
+            assert!(options(None, models, preset, &saved).iter().any(|(code, _)| code == option_of(&saved)));
+            options(model.map(|index| &models[index]), models, preset, &saved).into_iter().map(|(code, name)| format!("{code}={name}")).collect()
         };
-        let detect = "auto=Detect automatically (auto)";
-        assert_eq!(shown(Some(0), "de"), [detect, "bg=Bulgarian", "en=English", "de=German"]);
-        assert_eq!(shown(Some(1), "ja"), ["ja=Japanese"]);
-        assert_eq!(shown(Some(1), "auto"), [detect, "ja=Japanese"]);
-        assert_eq!(shown(Some(1), "ja-JP"), ["ja=Japanese", "ja-JP=ja-JP"]);
-        assert_eq!(shown(None, "ja"), [detect, "bg=Bulgarian", "en=English", "de=German", "ja=Japanese"]);
+        let shown = |model: Option<usize>, saved: &str| of_preset(&preset, model, InputLanguage::Chosen(saved.into()));
+        let (follow, detect) = ("preset=English (language preset)", "auto=Detect automatically (auto)");
+        assert_eq!(shown(Some(0), "de"), [follow, detect, "bg=Bulgarian", "en=English", "de=German"]);
+        assert_eq!(shown(Some(1), "ja"), [follow, "ja=Japanese"]);
+        assert_eq!(shown(Some(1), "auto"), [follow, detect, "ja=Japanese"]);
+        assert_eq!(shown(Some(1), "ja-JP"), [follow, "ja=Japanese", "ja-JP=ja-JP"]);
+        assert_eq!(shown(None, "ja"), [follow, detect, "bg=Bulgarian", "en=English", "de=German", "ja=Japanese"]);
+        // Every language of the preset is named, also one that no model of the catalog recognizes.
+        *preset.get_mut("2").unwrap() = LanguageChoice::new("Icelandic", "Iceland", true);
+        *preset.get_mut("3").unwrap() = LanguageChoice::new("English", "United Kingdom", true);
+        assert_eq!(of_preset(&preset, Some(1), InputLanguage::Preset), ["preset=English, Icelandic (language preset)", "ja=Japanese"]);
     }
 
     /// A language without a name would be shown by its code, which few people read.

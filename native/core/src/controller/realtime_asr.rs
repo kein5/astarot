@@ -35,8 +35,9 @@ use astarot_transcription::server_vad::{self, ServerVad, Unusable};
 use astarot_transcription::speechcpp;
 use astarot_transcription::vad::Vad;
 use astarot_translation::http::Cancel;
-use crate::config::{Platform, Setting, SettingValue, keys};
-use crate::voice_settings::{RealtimeAsrSettings, RealtimeInput, RealtimeServer};
+use crate::config::{Platform, Setting, SettingValue, TabSlots, keys};
+use crate::languages::{PresetLanguage, preset_language};
+use crate::voice_settings::{InputLanguage, RealtimeAsrSettings, RealtimeInput, RealtimeServer};
 
 /// How long a microphone's utterance must sound as loud as the microphone threshold to be sent
 /// (#1516): the energy listener's `phrase_threshold`, 0.3 s.
@@ -85,6 +86,17 @@ struct Owner {
     device: String,
     /// Include the server and node incarnation when following a speaker change.
     endpoint: Endpoint,
+    /// What the session listens for, while it follows its language preset.
+    preset: Option<FollowedPreset>,
+}
+
+/// The language a session listens for while its input follows its language preset, and what is
+/// needed to tell whether the preset now asks its model for another.
+#[derive(Clone)]
+struct FollowedPreset {
+    heard: PresetLanguage,
+    listed: Vec<String>,
+    detects: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -98,6 +110,7 @@ struct Prepared {
     resume: Option<Resume>,
     options: Options,
     bundled: Option<AsrSelection>,
+    preset: Option<FollowedPreset>,
 }
 
 struct State {
@@ -497,15 +510,55 @@ impl Core {
     /// Language to prepare for microphone speech. Auto detection uses the tab's language
     /// until the recognizer reports the language of a final.
     pub(super) fn mic_speech_language(&self, fallback: Option<&str>) -> Option<String> {
-        match self.config().read(SETTINGS_KEY).mic.language.as_str() {
-            "auto" => fallback.map(str::to_owned),
-            code => Self::realtime_language(code),
+        match self.config().read(SETTINGS_KEY).mic.language {
+            InputLanguage::Chosen(code) if code != "auto" => Self::realtime_language(&code),
+            InputLanguage::Chosen(_) | InputLanguage::Preset => fallback.map(str::to_owned),
         }
+    }
+
+    /// The languages of the preset that a source is translated by: what it listens for while its
+    /// input follows the preset.
+    pub fn preset_languages(&self, source: Source) -> TabSlots {
+        self.heard_languages(spec(source).source())
+    }
+
+    /// The languages of a preset, or the preset in use, may have changed: a running session that
+    /// follows its preset starts again in the language it has now, as it does on another device
+    /// ([`Self::device_choice_changed`]). The recorder of the cloud engines reads them for each
+    /// phrase.
+    pub(crate) fn preset_languages_changed(&self) {
+        for source in [Source::Mic, Source::Speaker] {
+            let Some(core) = self.transcription().core().filter(|_| self.preset_moved(source)) else { continue };
+            // The caller may hold a lock of the settings, and a start asks the server.
+            if std::thread::Builder::new().name("astarot-realtime-language".into()).spawn(move || core.follow_preset_language(source)).is_err() {
+                self.step("[asr] could not start the language change worker");
+            }
+        }
+    }
+
+    /// Whether a running session listens for another language than its preset asks of its model.
+    fn preset_moved(&self, source: Source) -> bool {
+        let preset = {
+            let state = self.realtime().state();
+            let running = !state.closed && Self::realtime_active(&state, source);
+            state.owners[index(source)].as_ref().filter(|_| running).and_then(|owner| owner.preset.clone())
+        };
+        preset.is_some_and(|preset| preset_language(&self.preset_languages(source), &preset.listed, preset.detects).as_ref() != Some(&preset.heard))
+    }
+
+    fn follow_preset_language(self: &Arc<Self>, source: Source) {
+        let _one = self.realtime().following[index(source)].lock().unwrap_or_else(|e| e.into_inner());
+        if !self.preset_moved(source) {
+            return;
+        }
+        // Talk AI holds the microphone: the session it left running stays as it is.
+        let Ok(microphone) = self.microphone.recognition(source) else { return };
+        self.restart_realtime(source, &microphone);
     }
 
     /// `_realtimeFallbackLanguage`: the language the settings have for this side.
     fn realtime_fallback_language(&self, source: Source) -> Option<String> {
-        self.heard_languages(spec(source).source()).first().map(|first| first.language.clone())
+        self.preset_languages(source).first().map(|first| first.language.clone())
     }
 
     /// Keep admission feedback local to the current microphone run, including while
@@ -1316,12 +1369,16 @@ impl Core {
         let Some(chosen) = chosen else {
             return Err(if wanted.is_empty() { UiErrorCode::RealtimeModelRequired.as_str() } else { UiErrorCode::RealtimeModelUnavailable.as_str() }.into());
         };
-        let language = input(&settings, source).language.clone();
-        if !speechcpp::language_supported(&chosen, &language) {
-            // The model's languages go with the answer, so the switch can offer them (#1225).
-            let code = if language == "auto" { Code::RealtimeLanguageAutoUnsupported } else { Code::RealtimeLanguageUnsupported };
-            return Err(Refusal { code: code.to_string(), languages: Some(chosen.languages.clone()) });
-        }
+        // The model's languages go with a refusal, so the switch can offer them (#1225).
+        let refuse = |code: Code| Refusal { code: code.to_string(), languages: Some(chosen.languages.clone()) };
+        let (language, preset) = match &input(&settings, source).language {
+            InputLanguage::Chosen(language) if speechcpp::language_supported(&chosen, language) => (language.clone(), None),
+            InputLanguage::Chosen(language) => return Err(refuse(if language == "auto" { Code::RealtimeLanguageAutoUnsupported } else { Code::RealtimeLanguageUnsupported })),
+            InputLanguage::Preset => {
+                let heard = preset_language(&self.preset_languages(source), &chosen.languages, chosen.detects_language).ok_or_else(|| refuse(Code::RealtimeLanguageUnsupported))?;
+                (heard.code.clone(), Some(FollowedPreset { heard, listed: chosen.languages.clone(), detects: chosen.detects_language }))
+            }
+        };
         let options = Options {
             base_url,
             model: chosen,
@@ -1333,7 +1390,7 @@ impl Core {
             limits: limits.session,
             diagnostics: Some(self.transcription().diagnostics.clone()),
         };
-        Ok(Some(Prepared { starter, resume: None, options, bundled: selection }))
+        Ok(Some(Prepared { starter, resume: None, options, bundled: selection, preset }))
     }
 
     /// `_enableRealtimeToggle`. `losses`: how many times mute sync had been lost when the ON came.
@@ -1704,7 +1761,7 @@ impl Core {
     fn start_realtime_attempt(self: &Arc<Self>, source: Source, at: &mut u64, prepared: Prepared, microphone: &Ticket<'_>) -> Result<(), String> {
         let expected = *at;
         let i = index(source);
-        let Prepared { starter, resume, options: prepared, bundled } = prepared;
+        let Prepared { starter, resume, options: prepared, bundled, preset } = prepared;
         let lifecycle = self.audio_devices().lock_source(source);
         let precheck = |state: &State| -> Result<(), String> {
             if state.closed || expected != state.generation[i] || resume.as_ref().is_some_and(|r| !r.guard.current(self)) {
@@ -1763,6 +1820,8 @@ impl Core {
             let detect = options.language == "auto";
             let language = if detect {
                 self.realtime_fallback_language(source)
+            } else if let Some(preset) = &preset {
+                preset.heard.name.clone()
             } else {
                 Some(Self::realtime_language(&options.language).ok_or(UiErrorCode::RealtimeTranslationLanguageUnsupported.as_str())?)
             };
@@ -1881,7 +1940,7 @@ impl Core {
             session
         };
         let id = self.realtime().owners.fetch_add(1, Ordering::SeqCst);
-        state.owners[i] = Some(Owner { preview_refusal, starter, bundled, plan: plan.clone(), id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded });
+        state.owners[i] = Some(Owner { preview_refusal, starter, bundled, plan: plan.clone(), id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded, preset });
         state.awaiting[i] = None;
         drop(state);
         drop(registration);
@@ -1904,6 +1963,8 @@ impl Core {
             }
             return Err(fail_start(Code::RealtimeStartFailed.as_str()));
         }
+        // A change of the preset that came before the session was placed found none to restart.
+        self.preset_languages_changed();
         Ok(())
     }
 
@@ -3215,7 +3276,7 @@ mod tests {
         let platform = Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new());
         let session = Session::new(source, options, endpoint.clone(), platform);
         let delivery = core.realtime_delivery(source, generation, &session, false, None, String::new(), plan.clone());
-        let owner = Owner { preview_refusal: Default::default(), starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint };
+        let owner = Owner { preview_refusal: Default::default(), starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint, preset: None };
         state.owners[i] = Some(owner);
         session
     }

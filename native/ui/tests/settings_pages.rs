@@ -1830,15 +1830,20 @@ fn a_language_the_model_in_use_does_not_take_is_said_at_the_input() {
     );
     let unrecognized = "European does not recognize Japanese. Choose another language, or a model that recognizes it.";
     let undetected = "Japanese only cannot detect the language. Choose the language, or a model that detects it.";
-    for (server, mic_model, listening_model, mic_language, said) in [
-        ("bundled", "european.gguf", "", "ja", vec![unrecognized]),
-        ("bundled", "european.gguf", "", "de", vec![]),
-        ("bundled", "european.gguf", "japanese.gguf", "auto", vec![undetected]),
-        ("bundled", "japanese.gguf", "", "ja", vec![undetected]),
+    let not_english = "Japanese only does not recognize English. Choose another language, or a model that recognizes it.";
+    let (preset, japanese, detected) = (json!({ "follow_preset": true }), json!({ "language": "ja", "follow_preset": false }), json!({ "language": "auto", "follow_preset": false }));
+    // The preset has Japanese for the microphone and English for Listening.
+    for (server, mic_model, listening_model, mic, speaker, said) in [
+        ("bundled", "european.gguf", "", &preset, &preset, vec![unrecognized]),
+        ("bundled", "european.gguf", "", &japanese, &detected, vec![unrecognized]),
+        ("bundled", "european.gguf", "", &json!({ "language": "de" }), &detected, vec![]),
+        ("bundled", "european.gguf", "japanese.gguf", &detected, &detected, vec![undetected]),
+        ("bundled", "european.gguf", "japanese.gguf", &detected, &preset, vec![not_english]),
+        ("bundled", "japanese.gguf", "", &preset, &japanese, vec![]),
         // What one's own model or a server of one's own recognizes is not known here.
-        ("bundled", "registered.gguf", "", "ja", vec![]),
-        ("bundled", "elsewhere.gguf", "", "ja", vec![]),
-        ("external", "european.gguf", "japanese.gguf", "ja", vec![]),
+        ("bundled", "registered.gguf", "", &preset, &preset, vec![]),
+        ("bundled", "elsewhere.gguf", "", &preset, &preset, vec![]),
+        ("external", "european.gguf", "japanese.gguf", &preset, &preset, vec![]),
     ] {
         stage.app.config.update("SPEECH_SERVER_SETTINGS", |saved| {
             let mut next = saved.clone();
@@ -1849,12 +1854,13 @@ fn a_language_the_model_in_use_does_not_take_is_said_at_the_input() {
         stage.app.config.update("REALTIME_ASR_SETTINGS", |saved| {
             let mut next = saved.clone();
             next["server"] = json!(server);
-            next["mic"]["language"] = json!(mic_language);
+            next["mic"] = mic.clone();
+            next["speaker"] = speaker.clone();
             next
         });
         stage.frames(2);
         let warned: Vec<String> = stage.labels(Role::Status).into_iter().filter(|words| words.contains("does not recognize") || words.contains("cannot detect")).collect();
-        assert_eq!(warned, said, "{server}, {mic_model}, {listening_model}, {mic_language}");
+        assert_eq!(warned, said, "{server}, {mic_model}, {listening_model}, {mic}, {speaker}");
     }
 }
 

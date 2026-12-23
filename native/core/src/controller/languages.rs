@@ -243,7 +243,15 @@ impl Core {
     /// The engines are written only when the tab's engine falls back. Python wrote them back
     /// every time, which made the start drop the engines a newer version saved and this one
     /// cannot read: such a value stays in the file until it is changed here (#560, #1821).
+    ///
+    /// Every write of the languages or of the tab comes here after it, and so does what follows
+    /// their change in recognition on this PC.
     pub fn update_translation_engine_and_list(&self) {
+        self.settle_translation_engine();
+        self.preset_languages_changed();
+    }
+
+    fn settle_translation_engine(&self) {
         let _guard = self.language_lock.lock().unwrap();
         let config = self.config();
         let tab = config.read(keys::SELECTED_TAB_NO);
