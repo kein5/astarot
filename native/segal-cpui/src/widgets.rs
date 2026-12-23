@@ -657,17 +657,17 @@ pub fn danger_button(ui: &mut Ui<'_>, theme: &SegalTheme, text: impl Display, bu
     })
 }
 
-/// The size of CPUI's switch track in logical px, which no UI scaling changes (`switch.rs` of
-/// CPUI 0.2.0).
+/// The size of CPUI's switch track in logical px, which no UI scaling changes, and the room it
+/// keeps after it for the switch's words (`switch.rs` of CPUI 0.4.2).
 const SWITCH_TRACK: (f32, f32) = (36.0, 20.0);
+const SWITCH_WORDS_GAP: f32 = 8.0;
 
-/// The least target of a small switch at 100%, as wide as that of the others with the room after
-/// their track. A press beside the smaller track still counts.
-const SMALL_SWITCH_TARGET: (f32, f32) = (44.0, 28.0);
+/// How far a switch's target reaches over and under the room it takes, at 100%.
+const SWITCH_REACH: f32 = 4.0;
 
-/// How large a small switch is drawn, as a share of CPUI's: 29 by 16 px at 100%. It grows with the
-/// UI scaling up to the size of the others.
-pub(crate) fn small_switch(theme: &SegalTheme) -> f32 {
+/// How large a switch is drawn, as a share of CPUI's: 29 by 16 px at 100% (decided on 2026-12-23).
+/// It grows with the UI scaling up to CPUI's own 36 by 20 px, which it reaches at 125%.
+fn switch_scale(theme: &SegalTheme) -> f32 {
     (0.8 * theme.ui_scaling_percent as f32 / 100.0).clamp(0.8, 1.0)
 }
 
@@ -688,11 +688,11 @@ pub struct SwitchOptions<'a> {
     /// Tab passes the switch by, where it is one of a group of which only one part at a time is a
     /// stop, as a card of a graph.
     pub skip_tab: bool,
-    /// A smaller track, for the rows of a dense list. What takes a press is no smaller.
-    pub small: bool,
 }
 
-/// CPUI's switch on a target that grows with the UI scaling (impeccable critique P2 #13).
+/// CPUI's switch, drawn smaller, on a target that grows with the UI scaling (impeccable critique
+/// P2 #13). It takes the room of a full one: its words keep their size and its track starts or
+/// ends where a full one would. Only the height of a line of words is rounded anew.
 ///
 /// A minimum width on an unlabeled CPUI switch centers the track. Keep the
 /// row so the track stays at the requested edge. Mouse presses can cross the
@@ -702,10 +702,7 @@ pub struct SwitchOptions<'a> {
 /// switch or by its target.
 pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: impl Display, options: SwitchOptions<'_>) -> Response {
     let factor = theme.ui_scaling_percent as f32 / 100.0;
-    let (mut width, mut height) = (SWITCH_TRACK.0 * factor, SWITCH_TRACK.1 * factor);
-    if options.small {
-        (width, height) = (width.max(SMALL_SWITCH_TARGET.0), SMALL_SWITCH_TARGET.1 * factor.max(1.0));
-    }
+    let (drawn, tall) = (switch_scale(theme), factor.max(1.0));
     let switch = |ui: &mut Ui<'_>| {
         let mut element = ui.switch(on, text).tab_stop(!options.skip_tab);
         if let Some(name) = options.name {
@@ -716,14 +713,18 @@ pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: i
         }
         element.response()
     };
-    let row = if options.at_row_end { ui.row().justify_end() } else { ui.row() };
+    // The room after the track shrinks with it. This gives back what is missing at a row's end.
+    let row = if options.at_row_end { ui.row().justify_end().pr(SWITCH_WORDS_GAP * (1.0 - drawn)) } else { ui.row() };
     let (mut response, target) = row
-        .min_w(width)
-        .min_h(height)
+        .min_w((SWITCH_TRACK.0 * factor).max(SWITCH_TRACK.0 + SWITCH_WORDS_GAP))
+        .min_h((SWITCH_TRACK.1 + 2.0 * SWITCH_REACH) * tall)
+        .my(-SWITCH_REACH * tall)
         .items_center()
         .disabled(options.disabled)
         .children_with_response(|ui| {
-            if options.small { ui.row().scale(small_switch(theme)).children(switch) } else { switch(ui) }
+            let base = ui.theme();
+            let words = Theme { font_size: base.font_size / drawn, ..base };
+            ui.row().scale(drawn).children(|ui| ui.with_theme(words, switch))
         });
     let let_go = target.released() || response.released();
     let across = let_go && !response.clicked() && (target.hovered() || response.hovered());
@@ -2120,14 +2121,12 @@ mod tests {
             let mut bench = switch_bench(percent, false);
             let own = rect_of(&bench.node(Role::Switch, AUTO));
             let factor = percent as f32 / 100.0;
-            let (width, height) = (36.0 * factor, 20.0 * factor);
-            // The box the track would fill at this scaling, from the switch's start and around
-            // its middle. Above 100% its far corner is outside what CPUI's switch takes.
+            let (width, height) = ((36.0 * factor).max(44.0), 28.0 * factor);
+            // The box the track would fill at this scaling and a little over and under it, from
+            // the switch's start and around its middle. Its far corner is outside what is drawn.
             let top = own.y + own.h / 2.0 - height / 2.0;
             let corner = (own.x + width - 1.0, top + height - 1.0);
-            if percent > 100 {
-                assert!(corner.0 > own.x + own.w || corner.1 > own.y + own.h, "{percent}%: {own:?}");
-            }
+            assert!(corner.0 > own.x + own.w || corner.1 > own.y + own.h, "{percent}%: {own:?}");
             bench.click_at(corner.0, corner.1);
             assert!(bench.app.on, "{percent}%: a press in the box turns the switch on");
             assert_eq!(bench.app.changed, 1, "{percent}%: and says it changed once");
@@ -2270,102 +2269,88 @@ mod tests {
         assert_eq!((bench.app.on, bench.app.changed), (false, 0));
     }
 
+    /// How much smaller than CPUI's own a switch is drawn at each UI scaling.
+    const DRAWN: [(i64, f32); 6] = [(40, 0.8), (75, 0.8), (100, 0.8), (110, 0.88), (125, 1.0), (200, 1.0)];
+
     #[test]
-    fn up_to_100_percent_the_switch_stands_where_cpuis_own_does() {
-        for percent in [40, 75, 100] {
+    fn up_to_100_percent_the_switch_takes_the_room_of_cpuis_own() {
+        for (percent, drawn) in DRAWN.into_iter().filter(|(percent, _)| *percent <= 100) {
             let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
             let bench = Bench::new(theme, BesideBare { theme, values: [false; 2] });
             let (bare, segal) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
             let (after_bare, after) = (rect_of(&bench.node(Role::Button, AFTER_BARE)), rect_of(&bench.node(Role::Button, CLOSE)));
-            assert_eq!((segal.y, segal.w, segal.h), (bare.y, bare.w, bare.h), "{percent}%: the switch");
+            assert!((segal.w - bare.w * drawn).abs() < 0.01 && segal.h <= bare.h, "{percent}%: {segal:?} beside {bare:?}");
+            assert!((segal.y + segal.h / 2.0 - bare.y - bare.h / 2.0).abs() < 0.01, "{percent}%: {segal:?} beside {bare:?}");
             assert_eq!(after.y, after_bare.y, "{percent}%: what follows it");
         }
     }
 
-    /// CPUI's switch and Segal's, each at the end of a row after its name, as on the control
-    /// panel.
-    struct AtRowEnd {
-        theme: SegalTheme,
-        values: [bool; 2],
-        changed: u32,
-    }
-
-    impl App for AtRowEnd {
-        fn ui(&mut self, ui: &mut Ui<'_>) {
-            let theme = self.theme;
-            let [bare, segal] = &mut self.values;
-            let mut changed = false;
-            ui.column().w(320.0).p(16.0).gap(12.0).children(|ui| {
-                ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                    ui.text(AFTER_BARE).w_fill();
-                    ui.switch(bare, "").aria_label(BARE);
-                });
-                ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                    ui.text(CLOSE).w_fill();
-                    let options = SwitchOptions { name: Some(AUTO), at_row_end: true, ..SwitchOptions::default() };
-                    changed = scaled_switch(ui, &theme, segal, "", options).changed();
-                });
-            });
-            self.changed += u32::from(changed);
-        }
-    }
-
     #[test]
-    fn at_a_rows_end_the_switch_keeps_its_place_and_its_target_grows_toward_the_name() {
-        for percent in [100, 200] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
-            let mut bench = Bench::new(theme, AtRowEnd { theme, values: [false; 2], changed: 0 });
-            let (bare, own) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
-            assert_eq!((own.x, own.w, own.h), (bare.x, bare.w, bare.h), "{percent}%: the switch stands where CPUI's does");
-            let width = 36.0 * percent as f32 / 100.0;
-            let start = own.x + own.w - width.max(own.w);
-            bench.click_at(start + 1.0, own.y + own.h / 2.0);
-            assert_eq!((bench.app.values[1], bench.app.changed), (true, 1), "{percent}%: a press at the target's start");
-            bench.click_at(start - 2.0, own.y + own.h / 2.0);
-            assert_eq!((bench.app.values[1], bench.app.changed), (true, 1), "{percent}%: a press before it");
-        }
-    }
-
-    #[test]
-    fn a_small_switch_ends_where_the_other_does_and_is_no_harder_to_press() {
-        struct Small(SegalTheme, [bool; 2]);
-        impl App for Small {
+    fn the_words_of_a_switch_keep_their_size() {
+        struct Words(SegalTheme, [bool; 2]);
+        impl App for Words {
             fn ui(&mut self, ui: &mut Ui<'_>) {
-                let Self(theme, [large, small]) = self;
-                ui.column().w(320.0).p(16.0).gap(40.0).children(|ui| {
-                    for (on, name, small) in [(large, BARE, false), (small, AUTO, true)] {
-                        // The room CPUI leaves for the words of a switch, at the size it is drawn.
-                        let words = 8.0 * if small { small_switch(theme) } else { 1.0 };
-                        ui.row().w_fill().pr(8.0 - words).items_center().children(|ui| {
-                            ui.text(name).w_fill();
-                            let options = SwitchOptions { name: Some(name), at_row_end: true, small, ..SwitchOptions::default() };
-                            scaled_switch(ui, theme, on, "", options);
-                        });
-                    }
+                let Self(theme, [bare, segal]) = self;
+                ui.column().p(16.0).gap(12.0).items_start().children(|ui| {
+                    ui.switch(bare, "Choose by itself").aria_label(BARE);
+                    scaled_switch(ui, theme, segal, "Choose by itself", SwitchOptions { name: Some(AUTO), ..SwitchOptions::default() });
                 });
             }
         }
-        for (percent, drawn) in [(75, 0.8), (100, 0.8), (110, 0.88), (125, 1.0), (200, 1.0)] {
+        for (percent, drawn) in DRAWN {
             let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
-            let mut bench = Bench::new(theme, Small(theme, [false; 2]));
-            let (large, small) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
+            let mut bench = Bench::new(theme, Words(theme, [false; 2]));
+            let (bare, segal) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
+            // Only the track and the room after it are smaller. The text may be a pixel wider.
+            let (words, own) = (bare.w - 44.0, segal.w - 44.0 * drawn);
+            assert!(words > 40.0 && (own - words).abs() <= 1.0, "{percent}%: {own} for {words}");
+            bench.click_at(segal.x + segal.w - 4.0, segal.y + segal.h / 2.0);
+            assert_eq!(bench.app.1, [false, true], "{percent}%: a press on the words");
+        }
+    }
+
+    #[test]
+    fn at_a_rows_end_the_switch_ends_where_cpuis_does_and_is_no_harder_to_press() {
+        /// CPUI's switch and Segal's, each at the end of a row after its name.
+        struct AtRowEnd(SegalTheme, [bool; 2]);
+        impl App for AtRowEnd {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let Self(theme, [bare, segal]) = self;
+                ui.column().w(320.0).p(16.0).gap(40.0).children(|ui| {
+                    ui.row().w_fill().items_center().children(|ui| {
+                        ui.text(AFTER_BARE).w_fill();
+                        ui.switch(bare, "").aria_label(BARE);
+                    });
+                    ui.row().w_fill().items_center().children(|ui| {
+                        ui.text(CLOSE).w_fill();
+                        scaled_switch(ui, theme, segal, "", SwitchOptions { name: Some(AUTO), at_row_end: true, ..SwitchOptions::default() });
+                    });
+                });
+            }
+        }
+        for (percent, drawn) in DRAWN {
+            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let mut bench = Bench::new(theme, AtRowEnd(theme, [false; 2]));
+            let (bare, own) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
             // The track and the room after it, at the size they are drawn.
-            assert!((small.w - 44.0 * drawn).abs() < 0.01, "{percent}%: {small:?}");
+            assert!((own.w - 44.0 * drawn).abs() < 0.01, "{percent}%: {own:?}");
             // Both end their track at the same place.
             let end = |r: Rect| r.x + r.w * 36.0 / 44.0;
-            assert!((end(small) - end(large)).abs() < 0.01, "{percent}%: {small:?} under {large:?}");
+            assert!((end(own) - end(bare)).abs() < 0.01, "{percent}%: {own:?} under {bare:?}");
             // At its middle, and just inside each side of its target.
-            let (right, middle, factor) = (end(small), small.y + small.h / 2.0, (percent as f32 / 100.0).max(1.0));
-            let (left, reach) = (small.x + small.w - (36.0 * factor).max(44.0), 14.0 * factor);
-            assert!(left <= large.x && reach > large.h / 2.0, "{percent}%: {small:?} under {large:?}");
+            let (right, middle, factor) = (end(own), own.y + own.h / 2.0, percent as f32 / 100.0);
+            let (left, reach) = (bare.x + bare.w - (36.0 * factor).max(44.0), 14.0 * factor.max(1.0));
+            assert!(left <= bare.x && reach > bare.h / 2.0, "{percent}%: {own:?} under {bare:?}");
             let mut on = false;
             for (x, y) in [(right - 5.0, middle), (left + 1.0, middle), (right - 10.0, middle - reach + 1.0), (right - 10.0, middle + reach - 1.0)] {
                 bench.click_at(x, y);
                 on = !on;
-                assert_eq!(bench.app.1, [false, on], "{percent}%: a press at {x}, {y} with the switch at {small:?}");
+                assert_eq!(bench.app.1, [false, on], "{percent}%: a press at {x}, {y} with the switch at {own:?}");
             }
-            bench.click_at(right - 10.0, middle - reach - 2.0);
-            assert_eq!(bench.app.1, [false, on], "{percent}%: a press over the target");
+            for (x, y) in [(right - 10.0, middle - reach - 2.0), (left - 2.0, middle)] {
+                bench.click_at(x, y);
+                assert_eq!(bench.app.1, [false, on], "{percent}%: a press past the target at {x}, {y}");
+            }
             bench.key(Key::Space);
             assert_eq!(bench.app.1[1], on, "{percent}%: that press took the keyboard away");
         }
