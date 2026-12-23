@@ -249,6 +249,11 @@ pub struct SettingsFrame {
     focus_open_row: bool,
     watch: Watch,
     layout: FrameLayout,
+    /// [`FrameContext::in_scroll`] of the last frame.
+    was_in_scroll: Option<bool>,
+    /// The page and the search went into the host's scroll area in this frame, or out of it.
+    /// Their controls then have other ids, and the one with the keyboard hands it over.
+    moved: bool,
 }
 
 impl SettingsFrame {
@@ -422,6 +427,7 @@ impl SettingsFrame {
             self.reveal = None;
         }
         self.expire_reveal(ui);
+        self.moved = self.was_in_scroll.replace(cx.in_scroll).is_some_and(|was| was != cx.in_scroll);
 
         let narrow = is_narrow(theme, cx.width);
         self.menu_open &= narrow;
@@ -437,30 +443,47 @@ impl SettingsFrame {
         let pane = ui.column().w(cx.width);
         let pane = if cx.in_scroll { pane } else { pane.h_fill() };
         let (_, pane) = pane.bg(theme.palette.canvas).rounded(PANE_RADIUS).children_with_response(|ui| {
-            if narrow {
+            // The search and the page each have one parent in both layouts: a control's id comes from
+            // its parent, and its focus from its id.
+            let body = if narrow { ui.column() } else { ui.row().items_start() };
+            let body = if cx.in_scroll { body.w_fill() } else { body.fill() };
+            body.children(|ui| {
                 let side = page_side(theme, cx.width);
-                ui.row().w_fill().px(side).pt(TOP).pb(theme.spacing.medium).gap(theme.spacing.medium).items_center().children(|ui| {
-                    let half = ((cx.width - 2.0 * side - theme.spacing.medium) * 0.5).max(0.0);
-                    self.page_field(ui, cx, half);
-                    ui.column().w(half).children(|ui| (layout.search, results) = self.search_field(ui, cx, &usage));
-                });
-                ui.column().w_fill().h(1.0).bg(theme.palette.border).children(|_| {});
-                (layout.page, layout.menu) = self.page_area(ui, cx, &usage, actions, notices, content);
-                return;
-            }
-            let row = if cx.in_scroll { ui.row().w_fill().items_start() } else { ui.row().fill() };
-            row.children(|ui| {
-                let side = ui.column().w(menu_width(theme, cx.width)).pt(TOP).gap(gap);
-                let side = if cx.in_scroll { side } else { side.h_fill() };
-                side.children(|ui| {
-                    ui.column().w_fill().px(MENU_SIDE + ROW_PADDING).pb(gap).gap(theme.spacing.medium).children(|ui| {
-                        lead(ui);
-                        (layout.search, results) = self.search_field(ui, cx, &usage);
+                let half = ((cx.width - 2.0 * side - theme.spacing.medium) * 0.5).max(0.0);
+                let head = if narrow {
+                    ui.row().w_fill().px(side).pt(TOP).pb(theme.spacing.medium).gap(theme.spacing.medium).items_center()
+                } else {
+                    let head = ui.column().w(menu_width(theme, cx.width)).pt(TOP).gap(gap);
+                    if cx.in_scroll { head } else { head.h_fill() }
+                };
+                head.children(|ui| {
+                    if narrow {
+                        self.page_field(ui, cx, half);
+                    }
+                    ui.key("settings-search", |ui| {
+                        let column = if narrow {
+                            ui.column().w(half)
+                        } else {
+                            ui.column().w_fill().px(MENU_SIDE + ROW_PADDING).pb(gap).gap(theme.spacing.medium)
+                        };
+                        column.children(|ui| {
+                            if !narrow {
+                                lead(ui);
+                            }
+                            (layout.search, results) = self.search_field(ui, cx, &usage);
+                        });
                     });
-                    layout.menu = self.menu(ui, cx, &usage);
+                    if !narrow {
+                        layout.menu = self.menu(ui, cx, &usage);
+                    }
                 });
-                ui.column().w(1.0).h_fill().bg(theme.palette.border).children(|_| {});
-                (layout.page, _) = self.page_area(ui, cx, &usage, actions, notices, content);
+                let line = if narrow { ui.column().w_fill().h(1.0) } else { ui.column().w(1.0).h_fill() };
+                line.bg(theme.palette.border).children(|_| {});
+                let (page, open_menu) = self.page_area(ui, cx, &usage, actions, notices, content);
+                layout.page = page;
+                if narrow {
+                    layout.menu = open_menu;
+                }
             });
         });
         layout.pane = pane.rect();
@@ -507,7 +530,12 @@ impl SettingsFrame {
                 .aria_label(&label)
                 .response()
         });
-        let focused = response.focused();
+        let handed = self.moved && self.search_was_focused;
+        if handed {
+            ui.focus(&response);
+            ui.request_repaint();
+        }
+        let focused = handed || response.focused();
         let listed = self.results_open && !self.query.trim().is_empty();
         if listed && response.lost_focus() && ui.input().keys.contains(&Key::Escape) {
             // CPUI takes the keyboard out of the field on Escape. The results go away and the
@@ -1016,6 +1044,8 @@ impl SettingsFrame {
         if self.shown_page != Some(page) {
             self.shown_page = Some(page);
             self.watch = Watch::new();
+        } else if self.moved {
+            self.page_stops.moved();
         }
         let changed = cx.core.map_or(Changed::NOTHING, |link| self.watch.poll(link));
         let to_top = std::mem::take(&mut self.to_top);

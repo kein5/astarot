@@ -36,6 +36,9 @@ pub struct TabStops {
     tab_taken: Option<Duration>,
     /// Whether every control of the area is a stop.
     closed: bool,
+    /// The place of the stop that hands its keyboard over in this frame, and how many stops
+    /// there were ([`TabStops::moved`]).
+    handed: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +77,13 @@ impl TabStops {
         self
     }
 
+    /// Says that this frame draws the same stops in other containers, where each has a new id:
+    /// the stop that had the keyboard hands it to the one in its place. Call it before
+    /// [`begin`](Self::begin).
+    pub fn moved(&mut self) {
+        self.handed = self.last.map(|last| (last.at, self.stops.len()));
+    }
+
     /// Starts a frame: the stops are declared again, in Tab order.
     pub fn begin(&mut self) {
         self.stops.clear();
@@ -105,6 +115,14 @@ impl TabStops {
         let mut at = self.stops.iter().position(Response::focused);
         let fresh_tab = ui.input().keys.contains(&Key::Tab) && self.tab_taken != Some(ui.elapsed());
 
+        // With another number of stops, the one in that place may be another control.
+        if let Some((place, before)) = self.handed.take()
+            && before == count
+        {
+            ui.focus(&self.stops[place]);
+            ui.request_repaint();
+            at = Some(place);
+        }
         // The Tab of an earlier pass: CPUI has moved the keyboard by now. Where it passed the
         // stop over that was to take it, the keyboard is put there.
         if !fresh_tab && let Some(expected) = self.expected.take() {
@@ -319,6 +337,67 @@ mod tests {
             let tree = ctx.accessibility();
             let (_, node) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
             assert_eq!(node.label(), Some("Restart"), "frames before Tab: {frames_before_tab}");
+        }
+    }
+
+    #[test]
+    fn a_moved_stop_hands_the_keyboard_to_the_one_in_its_place_unless_their_number_changed() {
+        use cpui::{App, Context, Offscreen, Ui};
+
+        #[derive(Default)]
+        struct Page {
+            stops: super::TabStops,
+            focus_cancel: bool,
+            deeper: bool,
+            moved: bool,
+            names: Vec<&'static str>,
+        }
+
+        impl App for Page {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                if std::mem::take(&mut self.moved) {
+                    self.stops.moved();
+                }
+                self.stops.begin();
+                let (_, area) = ui.scroll().fill().children_with_response(|ui| {
+                    let mut buttons = |ui: &mut Ui<'_>| {
+                        for name in &self.names {
+                            let button = ui.button(*name).response();
+                            if *name == "Cancel" && std::mem::take(&mut self.focus_cancel) {
+                                ui.focus(&button);
+                            }
+                            self.stops.add(&button);
+                        }
+                    };
+                    if self.deeper {
+                        ui.column().children(buttons);
+                    } else {
+                        buttons(ui);
+                    }
+                });
+                self.stops.end_in(ui, &area);
+            }
+        }
+
+        let before = vec!["Review", "Cancel", "API"];
+        for (after, expected) in [(before.clone(), Some("Cancel")), (vec!["Review", "Delete", "Cancel", "API"], None)] {
+            let mut page = Page { focus_cancel: true, names: before.clone(), ..Page::default() };
+            let mut ctx = Context::new(cpui::Theme::dark());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::new(400.0, 300.0, 1.0).unwrap();
+            let focused = |ctx: &Context| {
+                let tree = ctx.accessibility();
+                tree.nodes.iter().find(|(id, _)| *id == tree.focus).and_then(|(_, node)| node.label().map(str::to_owned))
+            };
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut page);
+            }
+            assert_eq!(focused(&ctx).as_deref(), Some("Cancel"));
+            (page.deeper, page.moved, page.names) = (true, true, after.clone());
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut page);
+            }
+            assert_eq!(focused(&ctx).as_deref(), expected, "{after:?}");
         }
     }
 

@@ -96,8 +96,9 @@ impl Host {
         }
         match page.id() {
             PageId::Translation => {
-                page.section(ui, sections::TRANSLATION, |ui, _| {
-                    ui.text_input(&mut self.field).w_fill().aria_label(FIELD);
+                page.section(ui, sections::TRANSLATION, |ui, page| {
+                    let field = ui.text_input(&mut self.field).w_fill().aria_label(FIELD).response();
+                    page.tab_stop(&field);
                 });
                 page.advanced(ui, |ui, _| {
                     ui.switch(&mut self.advanced_switch, ADVANCED_SWITCH);
@@ -1015,6 +1016,29 @@ fn the_keyboard_goes_into_the_menu_of_a_narrow_frame_and_back_to_its_button() {
     stage.app.frame.focus_open_page();
     stage.frames(3);
     assert!(stage.is_focused(Role::Button, MENU_BUTTON), "{:?}", stage.focused());
+}
+
+#[test]
+fn the_keyboard_stays_in_its_field_while_the_window_changes_its_layout() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    for name in ["設定を検索", FIELD] {
+        let mut stage = Stage::new();
+        stage.open(PageId::Translation);
+        stage.click(Role::TextInput, name);
+        stage.type_text("a");
+        // Narrow, then too low for the frame to scroll on its own, wide again, and high again.
+        for (typed, width, height) in [("b", 500.0, 654.0), ("c", 500.0, 380.0), ("d", 870.0, 380.0), ("e", 870.0, 654.0)] {
+            stage.target = Offscreen::new(width, height, 1.0).expect("offscreen");
+            stage.app.in_scroll = too_low(height, 1.0);
+            stage.frames(3);
+            assert!(stage.is_focused(Role::TextInput, name), "{name} at {width}×{height}: {:?}", stage.focused());
+            let place = stage.rect(Role::TextInput, name);
+            assert!(place.y >= 0.0 && place.y + place.h <= height, "{name} at {width}×{height} is in view: {place:?}");
+            stage.type_text(typed);
+        }
+        let written = if name == FIELD { stage.app.field.as_str() } else { stage.frame().query() };
+        assert_eq!(written, "abcde", "{name}: the words go on where they were");
+    }
 }
 
 #[test]
