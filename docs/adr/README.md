@@ -209,7 +209,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [020](adr-020-trunk-based-development.md) | Adopt trunk-based development on main and ship releases from release/X.Y branches | 2026-12-05 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [021](adr-021-native-ui-on-cpui.md) | Move the desktop and VR UI from React in a WebView to native Rust on CPUI | 2026-12-09 | 採用 | 一部 | 有効 | Rust の中核 |
 | [022](adr-022-route-graph-main-window.md) | Make a graph of the routes the main window of the desktop app | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
-| [023](adr-023-final-text-plugins.md) | Run programs the user registers as plugins, and give them only final text | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
+| [023](adr-023-final-text-plugins.md) | Run programs the user registers as plugins, and give them only final text | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
 | [024](adr-024-offline-graph-cli.md) | Edit saved workflows from the command line with a developer tool that works on files and is not shipped | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [025](adr-025-chatbox-sending-starts-off.md) | Start a new install with sending to VRChat's chatbox off | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [026](adr-026-bevy-avatar-renderer.md) | Draw the AI's avatar with Bevy in a separate process | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |

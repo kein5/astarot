@@ -20,6 +20,7 @@ use astarot_adapters::osc::{decode_packet, OscArg};
 use astarot_core::controller::messages::{OverlayLog, OverlayMessage, Recognized, Source, SpeechStage, SpokenMessage};
 use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
 use astarot_core::controller::Services;
+use astarot_core::plugin::{Candidate, Refusal};
 use astarot_translation::fake::FakeProviders;
 use astarot_translation::http;
 use astarot_translation::providers::Endpoints;
@@ -1580,17 +1581,16 @@ fn plugin_chatbox_with(folder: Option<&std::path::Path>) -> (Run, astarot_core::
     let sink = p.graph.add_node("core.chatbox", [600, 0]).unwrap();
     p.graph.connect_ports(&input, "text", &plugin, "text").unwrap();
     p.graph.connect_ports(&plugin, "text", &sink, "text").unwrap();
-    core.install_plugin(folder, None).unwrap().bind(&mut p, &plugin).unwrap();
-    let mut p = core.save_project(p).unwrap();
-    assert!(core.plugin_proposal(&p, &plugin).is_err());
+    let program = folder.map_or_else(|| Ok(Candidate::example()), Candidate::read).unwrap();
+    core.install_plugin(&program, None).unwrap().entry.bind(&mut p, &plugin).unwrap();
+    assert_eq!(core.enable_plugin(&mut p, &plugin), Err(Refusal::Chatbox));
     let target = p.graph.nodes.iter_mut().find(|n| n.id == sink).unwrap();
     target.settings.insert("consentConfirmed".into(), json!(true));
     assert!(p.graph.set_node_enabled(&sink, true).is_err());
-    assert!(core.plugin_proposal(&p, &plugin).is_err());
+    assert_eq!(core.enable_plugin(&mut p, &plugin), Err(Refusal::Chatbox));
     p.graph.nodes.iter_mut().find(|n| n.id == sink).unwrap().confirm_consent();
     p.graph.set_node_enabled(&sink, true).unwrap();
-    let shown = core.plugin_proposal(&p, &plugin).unwrap();
-    core.approve_plugin(&mut p, &shown).unwrap();
+    core.enable_plugin(&mut p, &plugin).unwrap();
     let p = core.save_project(p).unwrap();
     assert!(core.select_project(p.clone(), core.revoke_delivery()));
     (run, p, plugin, sink)
@@ -1647,7 +1647,7 @@ fn plugin_retired_installation_cannot_send_pending_chatbox_output() {
         osc.hold_sends(true);
         let mark = run.ui.send("/run/send_message_box", Some(json!({"id":"held", "message":"pending"})));
         eventually("plugin output waiting for OSC", || osc.sends_waiting.load(std::sync::atomic::Ordering::SeqCst) == 1);
-        let changed = if replace { core.install_plugin(None, Some(&entry)).map(drop) } else { core.remove_plugin(&entry) };
+        let changed = if replace { core.install_plugin(&Candidate::example(), Some(&entry)).map(drop) } else { core.remove_plugin(&entry) };
         osc.hold_sends(false);
         changed.unwrap();
         let answer = run.ui.wait_endpoint(mark, "/run/send_message_box");
@@ -1666,6 +1666,26 @@ fn plugin_filtered_chatbox_result_reports_output_failure() {
     let failure = run.ui.wait_endpoint(mark, "/run/message_output_error");
     assert_eq!(failure["result"]["data"]["id"], "filtered");
     assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn plugin_failure_names_the_node_and_the_plugin_in_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = json!({"id":"broken","version":"1","license":"MIT","os":std::env::consts::OS,
+        "arch":std::env::consts::ARCH,"program":"child","protocol":1,"kind":"text.final"});
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(dir.path().join("child"), "#!/bin/sh\n/bin/cat >/dev/null\nexit 9\n").unwrap();
+    let (run, _, plugin, _) = plugin_chatbox_with(Some(dir.path()));
+    run.chat("one", "private words");
+    run.ui.flush_log();
+    let log = run.process_log();
+    let line = log.lines().find(|line| line.contains("Final text plugin stopped")).expect("the failure is in the log");
+    for part in ["\"broken\"", &format!("\"{plugin}\""), "\"Exit\""] {
+        assert!(line.contains(part), "{part} is not in {line}");
+    }
+    assert!(!log.contains("private words"));
+    run.ui.stop();
 }
 
 #[cfg(unix)]

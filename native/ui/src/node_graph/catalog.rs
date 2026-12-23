@@ -6,6 +6,7 @@ use astarot_core::controller::messages::plan::free_graph::{
     ADDABLE_NODE_KINDS, GraphEditError, GraphNode, NodeCategory, NodeConfigSummary, PortKind, WorkflowTemplate,
     category_for_kind, is_server_kind, ports_for_kind, requires_consent_kind,
 };
+use astarot_core::plugin::{Candidate, Entry, Manifest};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
@@ -681,17 +682,38 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
     resp.clicked() || (resp.focused() && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
 }
 
+/// The program a plugin's confirmation asks about. This is the only time the user is asked for it:
+/// what they allow is the copy, at every node and with every destination (ADR-023).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PluginConsent {
+    /// Nothing is copied before the user agrees.
+    Register { program: Candidate, replace: Option<Entry> },
+    /// A copy from 0.10.0-beta.2, where registering did not ask. `turn_on` is whether the question
+    /// came up at the node's switch.
+    Allow { entry: Entry, turn_on: bool },
+}
+
+impl PluginConsent {
+    fn program(&self) -> (&Manifest, &str) {
+        match self {
+            Self::Register { program, .. } => (&program.manifest, &program.sha256),
+            Self::Allow { entry, .. } => (&entry.manifest, &entry.sha256),
+        }
+    }
+}
+
 /// Active first-time confirmation dialog state for a consent-requiring node (`core.talk_ai`, `core.chatbox`, `core.plugin`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingConsent {
-    pub plugin: Option<astarot_core::plugin::Grant>,
+    pub plugin: Option<PluginConsent>,
     /// Inspector route to enable atomically with approval, if requested.
     pub route: Option<&'static str>,
     pub node_id: String,
     pub node_kind: String,
     pub node_name: String,
     pub plan_name: String,
-    pub checks: [bool; 3],
+    /// The user's answer to each line of the dialog, which fills in the ones it has not shown yet.
+    pub checks: Vec<bool>,
 }
 
 impl PendingConsent {
@@ -725,12 +747,11 @@ pub fn show_consent_dialog(
     let mut action = None;
     let is_plugin = pending.node_kind == "core.plugin";
     if is_plugin && pending.plugin.is_none() { return Some(ConsentAction::Cancelled); }
-    let meta_line = tr!(
-        ng::stage2::CONSENT_TARGET_META,
-        node = pending.node_name.as_str(),
-        plan = pending.plan_name.as_str()
-    )
-    .to_string();
+    let (title, cancel, confirm) = if is_plugin {
+        (ng::stage2::PLUGIN_ALLOW_TITLE, ng::stage2::PLUGIN_DENY, ng::stage2::PLUGIN_ALLOW)
+    } else {
+        (ng::stage2::CONSENT_TITLE, ng::stage2::CONSENT_CANCEL, ng::stage2::CONSENT_CONFIRM)
+    };
 
     ui.scroll()
         .fill()
@@ -747,31 +768,40 @@ pub fn show_consent_dialog(
                 .p(theme.spacing.medium)
                 .gap(theme.spacing.small)
                 .children(|ui| {
-                    ui.text(tr!(ng::stage2::CONSENT_TITLE))
+                    ui.text(title).w_fill()
                         .text_size(theme.typography.subheading)
                         .font_weight(FontWeight::SEMIBOLD);
-                    ui.text(&meta_line).w_fill()
-                        .text_size(theme.typography.description)
-                        .text_color(theme.palette.secondary_text);
+                    if !is_plugin {
+                        let target = tr!(ng::stage2::CONSENT_TARGET_META, node = pending.node_name.as_str(), plan = pending.plan_name.as_str());
+                        ui.text(&target.to_string()).w_fill()
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.secondary_text);
+                    }
 
                     {
-                        let (items, note) = if is_plugin {
-                            let grant = pending.plugin.as_ref().unwrap();
-                            let entry = grant.entry();
-                            let info = &entry.manifest;
+                        let (items, note) = if let Some(plugin) = pending.plugin.as_ref().filter(|_| is_plugin) {
+                            let (info, sha256) = plugin.program();
+                            let (first, rest) = sha256.split_at_checked(32).unwrap_or((sha256, ""));
                             for line in [
                                 format!("{} {} · {}", info.id, info.version, info.license),
-                                format!("{} → {} → {}", grant.source(), info.program, grant.destination()),
-                                format!("SHA-256   {}", &entry.sha256[..32]),
-                                entry.sha256[32..].to_owned(),
+                                info.program.clone(),
+                                format!("SHA-256   {first}"),
+                                rest.to_owned(),
                             ] {
                                 ui.text(&line).w_fill().text_size(theme.typography.description);
                             }
-                            ([ng::stage2::PLUGIN_DATA.to_string(), ng::stage2::PLUGIN_RIGHTS.to_string(),
-                              ng::stage2::PLUGIN_RECHECK.to_string()], ng::stage2::PLUGIN_TRUST.to_string())
+                            (
+                                vec![
+                                    ng::stage2::PLUGIN_DATA.to_string(),
+                                    ng::stage2::PLUGIN_RIGHTS.to_string(),
+                                    ng::stage2::PLUGIN_BOTH_SIDES.to_string(),
+                                    ng::stage2::PLUGIN_ONCE.to_string(),
+                                ],
+                                ng::stage2::PLUGIN_TRUST.to_string(),
+                            )
                         } else if pending.node_kind == "core.talk_ai" {
                             (
-                                [
+                                vec![
                                     ng::stage2::CONSENT_TALK_AI_C1.to_string(),
                                     ng::stage2::CONSENT_TALK_AI_C2.to_string(),
                                     ng::stage2::CONSENT_TALK_AI_C3.to_string(),
@@ -780,7 +810,7 @@ pub fn show_consent_dialog(
                             )
                         } else {
                             (
-                                [
+                                vec![
                                     ng::stage2::CONSENT_CHATBOX_C1.to_string(),
                                     ng::stage2::CONSENT_CHATBOX_C2.to_string(),
                                     ng::stage2::CONSENT_CHATBOX_C3.to_string(),
@@ -789,6 +819,7 @@ pub fn show_consent_dialog(
                             )
                         };
 
+                        pending.checks.resize(items.len(), false);
                         ui.column()
                             .w_fill()
                             .bg(theme.palette.surface)
@@ -804,13 +835,14 @@ pub fn show_consent_dialog(
                                 }
                             });
 
-                        status_readout(ui, theme, ReadoutTone::Info, &note);
+                        let tone = if is_plugin { ReadoutTone::Warning } else { ReadoutTone::Info };
+                        status_readout(ui, theme, tone, &note);
 
                         let all_checked = pending.checks.iter().all(|c| *c);
                         let buttons = if ui.window_size().0 < 360.0 { ui.column() } else { ui.row() };
                         buttons.w_fill().gap(theme.spacing.small).children(|ui| {
                             let cancel = ui
-                                .button(tr!(ng::stage2::CONSENT_CANCEL))
+                                .button(cancel.to_string())
                                 .small()
                                 .outline()
                                 .response();
@@ -819,7 +851,7 @@ pub fn show_consent_dialog(
                                 action = Some(ConsentAction::Cancelled);
                             }
                             let confirm = ui
-                                .button(tr!(ng::stage2::CONSENT_CONFIRM))
+                                .button(confirm.to_string())
                                 .small()
                                 .when(all_checked, |b| b.primary())
                                 .when(!all_checked, |b| b.outline())

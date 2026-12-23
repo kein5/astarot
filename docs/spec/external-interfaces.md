@@ -8,13 +8,15 @@ The points where ASTAROT exchanges data with other programs. The interface betwe
 
 ## Final text plugins
 
-In a schema 3 workflow, connect a single source to a `core.plugin` node and connect that node directly to one SRT, TXT, translated SRT or approved Chatbox output. Each source and output format has one worker. Ambiguous routes stay off. Registration reads only the selected folder's `plugin.json` (64 KiB) and the named executable (8 MiB). For example, a manifest for Linux on x86-64 reads as follows.
+Plugins came in 0.10.0-beta.2, and 0.9.0 does not have them. The permission at registration and the working directory of each node come in a version after 0.10.0-beta.2.
+
+In a schema 3 workflow, connect a single source to a `core.plugin` node and connect that node directly to one SRT, TXT, translated SRT or approved Chatbox output. Each source and output format has one worker. Ambiguous routes stay off. Registration reads only the selected folder's `plugin.json` (64 KiB) and the named executable (8 MiB), and asks the user for permission before it copies anything. The permission covers that copy at every node and with every destination ([Plugins](workflows.md#plugins)). For example, a manifest for Linux on x86-64 reads as follows.
 
 ```json
 {"id":"org.example.prefix","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"prefix","protocol":1,"kind":"text.final"}
 ```
 
-Use the target OS and architecture names from Rust. Windows requires an `.exe` file. The executable runs with the user's permissions and can access files and the network. ASTAROT stores a copy under `state_dir/plugins` and checks its SHA-256 before launch. Each installation has its own working directory. The child inherits no environment variables except SystemRoot on Windows.
+Use the target OS and architecture names from Rust. Windows requires an `.exe` file. The executable runs with the user's permissions and can access files and the network. ASTAROT stores a copy under `state_dir/plugins` and checks its SHA-256 before launch. Each node has its own working directory, so what a program keeps at one node does not mix with another's. A node that receives speech from others or text from the screen uses a different directory from the one it uses with the microphone or typed text, so a node that takes the user's own text does not find text from others there, even when it has the ID of a deleted node. The child inherits no environment variables except SystemRoot on Windows.
 
 The host starts one process per final message. It writes one UTF-8 JSON object such as `{"text":"abc"}` and a newline to stdin, then closes it. Return one JSON object with the same single string field on stdout and exit successfully within two seconds. Each direction allows 65,536 bytes including whitespace. A failure stops the branch until the user reapplies the workflow. The host discards stderr and never retries or sends the original in place of a failed result.
 
@@ -562,13 +564,15 @@ ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[I
 
 ## 確定文のプラグイン
 
-スキーマ3のワークフローで、1つの入力から`core.plugin`に文を渡します。出力はSRT、TXT、翻訳後のSRT、許可済みのVRChatチャットから1つ選んで直接つなぎます。入力と出力形式の組み合わせごとに処理を1つ割り当てます。経路を特定できない場合はオフのままです。登録時には選んだフォルダーの`plugin.json`（64 KiBまで）と指定の実行ファイル（8 MiBまで）だけを読みます。次はLinuxのx86-64向けの例です。
+プラグインは0.10.0-beta.2で加わった機能で、0.9.0にはありません。登録するときの許可と、ノードごとの作業フォルダーは、0.10.0-beta.2より後の版で加わります。
+
+スキーマ3のワークフローで、1つの入力から`core.plugin`に文を渡します。出力はSRT、TXT、翻訳後のSRT、許可済みのVRChatチャットから1つ選んで直接つなぎます。入力と出力形式の組み合わせごとに処理を1つ割り当てます。経路を特定できない場合はオフのままです。登録時には選んだフォルダーの`plugin.json`（64 KiBまで）と指定の実行ファイル（8 MiBまで）だけを読み、コピーする前に利用者の許可を求めます。許可はそのコピーに対するもので、どのノードでもどの出力先でも使えます（[プラグイン](workflows.md#プラグイン)）。次はLinuxのx86-64向けの例です。
 
 ```json
 {"id":"org.example.prefix","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"prefix","protocol":1,"kind":"text.final"}
 ```
 
-OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必要です。プラグインは利用者の権限で動き、ファイルやネットワークにアクセスできます。ASTAROTは`state_dir/plugins`にコピーを保存し、起動前にSHA-256を照合します。登録ごとに作業フォルダーを分けます。子プロセスに引き継ぐ環境変数はWindowsのSystemRootだけです。
+OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必要です。プラグインは利用者の権限で動き、ファイルやネットワークにアクセスできます。ASTAROTは`state_dir/plugins`にコピーを保存し、起動前にSHA-256を照合します。作業フォルダーはノードごとに分け、あるノードで残したファイルがほかのノードの分と混ざらないようにします。同じノードでも、聞き取った声や画面の文を受け取るときと、マイクや入力した文を受け取るときでは、別のフォルダーを使います。自分の文を受け取るノードは、削除したノードと同じIDになっても、ほかの人の文が入ったフォルダーを引き継ぎません。子プロセスに引き継ぐ環境変数はWindowsのSystemRootだけです。
 
 確定文ごとに子プロセスを1つ起動します。標準入力にUTF-8のJSONオブジェクト（例は`{"text":"abc"}`）と改行を書いて閉じます。同じ形式で文字列のフィールドを1つだけ持つJSONオブジェクトを標準出力に返し、2秒以内に正常終了してください。入出力は空白を含めてそれぞれ65,536バイトまでです。失敗した枝は利用者がワークフローを再び適用するまで止まります。標準エラー出力は破棄します。自動での再試行や元の文の代送はしません。
 
