@@ -55,14 +55,14 @@ use crate::io_flow::{IoFlow, ProjectAction, Projects};
 use crate::node_graph::{EDGE, FOOT, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
-use crate::notices::{MIC_WAIT, Notice, NoticeTone, Notices, mic_wait_notice, startup_failure_reason};
+use crate::notices::{CAPTION_WINDOW, MIC_WAIT, Notice, NoticeTone, Notices, caption_window_notice, mic_wait_notice, startup_failure_reason};
 use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::quick_chat::{QuickChat, QuickChatAction, QuickChatContext, QuickChatState, quick_chat_window};
 use crate::quick_settings::QuickSettings;
 use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
 use crate::appearance_page::AppearancePage;
-use crate::device_page::DevicePage;
+use crate::device_page::{DevicePage, realtime_input_words};
 use crate::avatar_controls::{AvatarControls, SwitchNow, Target};
 use crate::experimental_page::ExperimentalPage;
 use crate::hotkeys_page::HotkeysPage;
@@ -82,7 +82,7 @@ use crate::settings_frame::{self, FrameContext, FrameParts, MenuNews, PageId, Pa
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::first_run::{self, FirstRun};
-use crate::setup_progress::{SetupMonitor, SetupProgress, SetupStepId, StepStatus};
+use crate::setup_progress::{SetupMonitor, SetupProgress, SetupStepId, Speaker, StepStatus};
 use crate::voice_controls::{POLL_EVERY, StopPhase, VoiceControls, VoiceRefusal, VoiceState};
 
 pub use labels::{
@@ -328,6 +328,8 @@ pub struct SettingsApp {
     /// Page-independent onboarding progress monitor (reads core `feature_readiness` and 5 s VRChat presence).
     setup_monitor: SetupMonitor,
     ask_quit: bool,
+    /// The app ends at the end of this frame.
+    ending: Option<Ending>,
     stop_question: Option<stop_question::StopQuestion>,
     /// The models offered for download, their review and consent, and the downloads that run.
     downloads: ModelDownloads,
@@ -347,6 +349,8 @@ pub struct SettingsApp {
     notices: Notices,
     /// The last wait for the microphone to open that was said ([`FeatureSwitches::mic_open_wait`]).
     mic_wait_said: Option<String>,
+    /// What was last said to be wrong with the desktop captions' window, until it is over.
+    caption_window_said: Option<Key>,
     /// The control panel's quick settings.
     quick: QuickSettings,
     /// The VRChat page of the settings.
@@ -533,6 +537,13 @@ fn names_mic(name: &str) -> bool {
 /// `astarot-audio-routing`; the default of `SELECTED_MIC_DEVICE`).
 const NO_MIC_DEVICE: &str = "NoDevice";
 
+/// How the app ends once the frame is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    Quit,
+    Restart,
+}
+
 /// What a field that saves by itself asks for in a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FieldRequest {
@@ -691,6 +702,7 @@ impl SettingsApp {
             first_run: FirstRun::new(),
             setup_monitor: SetupMonitor::new(),
             ask_quit: false,
+            ending: None,
             stop_question: None,
             downloads: ModelDownloads::new().with_proposal_key(crate::bundled_asr_proposal::DOWNLOADS_DIALOG_KEY),
             user_models: crate::user_models::UserModels::new(),
@@ -701,6 +713,7 @@ impl SettingsApp {
             message: MessageBox::new(),
             notices: Notices::new(),
             mic_wait_said: None,
+            caption_window_said: None,
             quick: QuickSettings::new(),
             vrchat: {
                 // The advanced page sets where OSC is sent, and chat reading has a page of its
@@ -792,9 +805,33 @@ impl SettingsApp {
         self.graph_workspace = true;
     }
 
-    /// Switches the main window to Common settings (`SettingsFrame`).
+    /// Switches the main window to Common settings (`SettingsFrame`), once unsaved edits of the
+    /// open workflow are decided about.
     pub fn open_common_settings(&mut self) {
-        self.graph_workspace = false;
+        self.leave_graph_for(None);
+    }
+
+    fn leave_graph_for(&mut self, page: Option<PageId>) {
+        if self.may_leave_workflow(NodeGraphAction::OpenCommonSettings(page)) {
+            self.graph_workspace = false;
+            if let Some(page) = page {
+                self.frame.open_page(page);
+            }
+        }
+    }
+
+    /// Whether `step` can be taken now. With unsaved edits the graph asks what to do with them,
+    /// and hands `step` back from its frame if the user goes on.
+    fn may_leave_workflow(&mut self, step: NodeGraphAction) -> bool {
+        let ends = matches!(step, NodeGraphAction::Quit | NodeGraphAction::Restart);
+        let now = self.node_graph.may_leave(step);
+        // The question is the graph's to draw.
+        self.graph_workspace |= !now;
+        if ends {
+            // One question at a time: the end of the app stops everything too.
+            self.drop_stop_question(AskedIn::Main);
+        }
+        now
     }
 
     /// Whether the main window is currently displaying the node graph canvas workspace.
@@ -1136,9 +1173,25 @@ impl SettingsApp {
         }
         if crate::confirm::ask(ui, theme, QUIT, &safeguard::QUIT.to_string(),
             Some(&safeguard::QUIT_SCOPE.to_string()), &astarot_i18n::keys::companion::MENU_QUIT.to_string()) {
-            self.finish_quit();
-            ui.quit();
+            if self.may_leave_workflow(NodeGraphAction::Quit) {
+                self.ending = Some(Ending::Quit);
+            }
+            ui.request_repaint();
         }
+        // At the end of the frame: the core stops here, and nothing drawn after it may ask it.
+        match self.ending.take() {
+            Some(Ending::Quit) => self.finish_quit(),
+            Some(Ending::Restart) => self.finish_restart(),
+            None => return,
+        }
+        ui.quit();
+    }
+
+    /// Only marks the restart: this screen ends as for a quit. Whatever runs the window loop reads
+    /// the mark once the loop has returned and starts the app again.
+    fn finish_restart(&mut self) {
+        self.platform.commands.mark_restart();
+        self.finish_quit();
     }
 
     fn finish_quit(&mut self) {
@@ -1238,9 +1291,19 @@ impl SettingsApp {
             .map(|snap| snap.caption_overlay_enabled);
         first_run::Found {
             mic: mic.filter(|name| names_mic(name)),
+            speaker: self.listening_speaker(),
             virtual_mic: (self.virtual_mic.is_supported() && self.virtual_mic.status().is_some()).then(|| self.virtual_mic.cable().is_some()),
             desktop_captions,
         }
+    }
+
+    /// The speaker Listening would hear. Speech recognition may have an input of its own in place of
+    /// the Device page's, which is not looked for here.
+    fn listening_speaker(&self) -> Speaker {
+        let own_input = realtime_input_words(&self.config, crate::device_page::Source::Speaker, None).is_some();
+        let Some(link) = self.core_link.as_ref().filter(|link| link.is_ready() && !own_input) else { return Speaker::Unknown };
+        let device = link.backend().core().audio_devices().target(MicSource::Speaker, true);
+        device.map_or(Speaker::Missing, |device| Speaker::Named(device.name))
     }
 
     /// Whether a microphone was chosen by hand, connected or not.
@@ -1282,7 +1345,7 @@ impl SettingsApp {
     }
 
     fn progress_for(&self, found: &first_run::Found) -> SetupProgress {
-        let inputs = self.setup_monitor.inputs(&self.config, found.mic.clone(), found.virtual_mic, found.desktop_captions);
+        let inputs = self.setup_monitor.inputs(&self.config, found);
         let active = self.realtime.as_ref().and_then(|rt| rt.backend().core().active_project());
         crate::setup_progress::for_workflow(inputs, active.as_ref())
     }
@@ -1322,8 +1385,7 @@ impl SettingsApp {
             ui.request_repaint();
         }
         if let Some(page) = outcome.open_page {
-            self.graph_workspace = false;
-            self.frame.open_page(page);
+            self.leave_graph_for(Some(page));
         }
         if outcome.open_virtual_mic_guide {
             self.virtual_mic.open_guide(ui);
@@ -1804,8 +1866,9 @@ impl App for SettingsApp {
                 self.node_graph.models.take_pressed(),
                 Some(&mut || open_transcription = true),
             );
-            if open_transcription {
-                graph_actions.push(NodeGraphAction::OpenCommonSettings(Some(PageId::Transcription)));
+            let step = NodeGraphAction::OpenCommonSettings(Some(PageId::Transcription));
+            if open_transcription && self.node_graph.may_leave(step.clone()) {
+                graph_actions.push(step);
             }
             return;
         }
@@ -2043,6 +2106,12 @@ impl App for SettingsApp {
                 NodeGraphAction::PersistViewState(state) => {
                     let _ = state.save(&self.config.environment().state_dir);
                 }
+                NodeGraphAction::Quit => self.ending = Some(Ending::Quit),
+                NodeGraphAction::Restart => self.ending = Some(Ending::Restart),
+                NodeGraphAction::RestartPutOff => {
+                    self.updater.put_off_restart();
+                    ui.request_repaint();
+                }
             }
         }
         if let Some(controller) = &self.realtime {
@@ -2265,8 +2334,7 @@ impl App for SettingsApp {
             }
             let action = self.virtual_mic.show_guide(ui, &theme, Some(&link), self.platform.urls.as_ref());
             if action == Some(GuideAction::OpenTtsSettings) {
-                self.graph_workspace = false;
-                self.frame.open_page(PageId::Tts);
+                self.leave_graph_for(Some(PageId::Tts));
             }
         }
 
@@ -2293,6 +2361,7 @@ impl App for SettingsApp {
             self.hear_notices(&link);
             self.say_mic_wait(ui, &link);
         }
+        self.say_caption_window(ui);
         // Leave notices to a recently drawn panel. If it was minimized, settings takes
         // over. Local notices (including an unsuccessful update) need no core link.
         if let Some(wait) = self.panel_drawn.and_then(|drawn| PANEL_SHOWS_FOR.checked_sub(drawn.elapsed())) {
@@ -2347,9 +2416,14 @@ impl App for SettingsApp {
             }
             return true;
         }
-        if !self.close_hides_to_tray() && self.work_in_progress() {
-            self.ask_quit = true;
-            return false;
+        if !self.close_hides_to_tray() {
+            if self.work_in_progress() {
+                self.ask_quit = true;
+                return false;
+            }
+            if !self.may_leave_workflow(NodeGraphAction::Quit) {
+                return false;
+            }
         }
         self.drop_stop_question(AskedIn::Main);
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
@@ -2750,6 +2824,24 @@ impl SettingsApp {
         }
     }
 
+    /// Says what is wrong with the desktop captions' window, once until it is over. Like
+    /// [`Self::say_mic_wait`], every window that shows notices calls this. A desktop that cannot
+    /// show the window at all is told only while the captions are on.
+    fn say_caption_window(&mut self, ui: &mut Ui<'_>) {
+        let snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+        let trouble = snap.filter(|snap| snap.caption_overlay_available || snap.caption_overlay_enabled).and_then(|snap| snap.caption_overlay_note);
+        let words = trouble.map(|trouble| trouble.words);
+        match words {
+            None => {
+                ui.close_toast(CAPTION_WINDOW);
+                self.node_graph.unsay(CAPTION_WINDOW);
+            }
+            Some(words) if self.caption_window_said != Some(words) => self.notices.add(caption_window_notice(words)),
+            Some(_) => {}
+        }
+        self.caption_window_said = words;
+    }
+
     /// Shows the notices that wait, in the window of the control panel. Each keeps the place of an
     /// earlier one about the same thing; one that tells of a failure that lasts stays until it
     /// is closed.
@@ -2929,6 +3021,7 @@ impl SettingsApp {
         if let Some(link) = &link {
             self.say_mic_wait(ui, link);
         }
+        self.say_caption_window(ui);
         self.show_notices(ui);
         let requested = actions.iter().any(|a| matches!(a, PanelAction::ApplyProject(_)));
         for action in actions {
@@ -2936,13 +3029,6 @@ impl SettingsApp {
                 PanelAction::Files(action) => {
                     if let Some(controller) = &self.realtime {
                         self.io_flow.files(controller, action);
-                    }
-                    ui.request_repaint();
-                }
-                PanelAction::SaveProject(project) => {
-                    if let Some(controller) = &self.realtime && let Some(saved) = self.io_flow.save(controller, *project) {
-                        self.node_graph.on_external_project_saved(saved.clone());
-                        self.panel.saved_project(saved);
                     }
                     ui.request_repaint();
                 }
@@ -3031,11 +3117,15 @@ impl SettingsApp {
                 }
                 // The settings open on the page that provides what the switch misses.
                 PanelAction::OpenSettingsPage(page) => {
-                    self.graph_workspace = false;
-                    self.frame.open_page(page);
+                    self.leave_graph_for(Some(page));
                     self.platform.commands.send(AppCommand::OpenSettings);
                 }
                 PanelAction::OpenRouteGraph => {
+                    self.graph_workspace = true;
+                    self.platform.commands.send(AppCommand::OpenSettings);
+                }
+                PanelAction::OpenInGraph(id) => {
+                    self.node_graph.open_workflow(id);
                     self.graph_workspace = true;
                     self.platform.commands.send(AppCommand::OpenSettings);
                 }
@@ -3140,16 +3230,17 @@ impl SettingsApp {
                     self.ask_quit = true;
                     return self.apply_command(AppCommand::ShowMainWindow);
                 }
+                if !self.may_leave_workflow(NodeGraphAction::Quit) {
+                    return self.apply_command(AppCommand::ShowMainWindow);
+                }
                 self.finish_quit();
                 CommandEffect::Quit
             }
             AppCommand::Restart => {
-                // Only marks the request: this screen ends as for a quit. Whatever runs the window
-                // loop reads the mark once the loop has returned and starts the app again.
-                self.platform.commands.mark_restart();
-                self.save_llm_instructions_on_leaving();
-                self.save_typed_before_exit();
-                self.shutdown_on_exit();
+                if !self.may_leave_workflow(NodeGraphAction::Restart) {
+                    return self.apply_command(AppCommand::ShowMainWindow);
+                }
+                self.finish_restart();
                 CommandEffect::Quit
             }
             AppCommand::OpenControlPanel => CommandEffect::OpenControlPanel,
@@ -3376,12 +3467,13 @@ impl SettingsApp {
                             &tr!(text::voice_route::MUTE_SYNC_NOTICE, notice = note).to_string(),
                         );
                     }
-                    if let Some(ref note) = snap.caption_overlay_note {
+                    if let Some(ref trouble) = snap.caption_overlay_note {
                         status_readout(
                             ui,
                             theme,
                             ReadoutTone::Warning,
-                            &tr!(text::voice_route::CAPTION_OVERLAY_NOTICE, notice = note).to_string(),
+                            &tr!(text::voice_route::CAPTION_OVERLAY_NOTICE, problem = trouble.words.to_string(), detail = &trouble.detail)
+                                .to_string(),
                         );
                     }
                     if !snap.latest_original.is_empty() || !snap.latest_translation.is_empty() {
@@ -4761,6 +4853,46 @@ mod tests {
         assert!(!app.ended);
         let (_dir, mut idle) = settings_for_test();
         assert_eq!(idle.apply_command(AppCommand::Quit), CommandEffect::Quit);
+    }
+
+    #[test]
+    fn quitting_asks_about_running_work_first_and_then_about_unsaved_edits() {
+        use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
+        use astarot_i18n::keys::cpui::safeguard;
+        use cpui::accesskit::Role;
+
+        let _language = astarot_i18n::testing::use_language("en");
+        let (_dir, mut app) = settings_for_test();
+        app.graph_workspace = true;
+        app.downloads.set_for_test(&serde_json::json!({}), &serde_json::json!({
+            "jobs": {"voice": {"job_id":"one", "phase":"downloading", "action":"download"}}
+        }));
+        let theme = app.theme().to_cpui_theme();
+        let mut ctx = cpui::Context::new(theme);
+        let mut target = cpui::Offscreen::new(1280.0, 720.0, 1.0).unwrap();
+        let mut frame = |ctx: &mut cpui::Context, app: &mut SettingsApp| {
+            let mut quit = false;
+            for _ in 0..4 { quit |= ctx.frame(&mut target, app).quit; }
+            quit
+        };
+        let dialogs = |ctx: &cpui::Context| ctx.accessibility().nodes.into_iter()
+            .filter(|(_, n)| n.role() == Role::Dialog).map(|(_, n)| n.label().unwrap_or_default().to_owned()).collect::<Vec<_>>();
+        frame(&mut ctx, &mut app);
+        app.node_graph.create_workflow_from_template("New".into(), WorkflowTemplate::CaptionOnly, &crate::node_graph::tests::sample_projects());
+        assert!(!app.close_requested(Window::MAIN));
+        assert!(!frame(&mut ctx, &mut app));
+        assert_eq!(dialogs(&ctx), [safeguard::QUIT.to_string()]);
+        // Yes to the first question: the second follows.
+        let quit = ctx.accessibility().nodes.into_iter()
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(&astarot_i18n::keys::companion::MENU_QUIT.to_string()))
+            .and_then(|(_, n)| n.bounds()).expect("quit button");
+        ctx.input.pointer = Some((((quit.x0 + quit.x1) / 2.0) as f32, ((quit.y0 + quit.y1) / 2.0) as f32));
+        frame(&mut ctx, &mut app);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        frame(&mut ctx, &mut app);
+        (ctx.input.released, ctx.input.down) = (true, false);
+        assert!(!frame(&mut ctx, &mut app));
+        assert_eq!(dialogs(&ctx), [tr!(astarot_i18n::keys::node_graph::leave::TITLE_NEW, name = "New").to_string()]);
     }
 
     #[test]

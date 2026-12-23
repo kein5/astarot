@@ -84,6 +84,8 @@ Pushes can finish out of order. Each completed measurement triggers the publishe
 
 On 2026-11-21, the fake servers of the test got `TCP_NODELAY` (#738, #556) and the Linux values dropped by about 20 ms, so the history was restarted with `develop-2026-11-21-fake-servers-tcp-nodelay`. The move to main reused the existing history (ADR-020 D7).
 
+From 2026-11-29 to 2026-12-23, the Windows values include a delay of the app itself, not of the runner. While the core connected to a server, it waited with `select`, which on Windows can return only at a later tick of the system timer (15.6 ms) although the connection is already made. An utterance makes two connections, one to the translation server and one to the read-aloud server. In this period the p50 of `core: final to chatbox` was about 15 ms and that of `core: final to audible speech` about 20 ms or about 33 ms, depending on how many of the connections met a tick. The connection to the read-aloud server has waited this way since 2026-11-23, and since then its p50 at times reached 17 ms. #2555 changed the wait to one that ends when the connection is made (`native/net-transport/src/socket.rs`). Measured with the same test on three `windows-latest` runners, 6 runs each, the p50 values are now 2.6 to 2.9 ms and 6.4 to 7.6 ms, as before 2026-11-23. The history was not restarted for this change. Until the older values have left the latest 64 results, the upper boundary on Windows is wider than the new values need, so read the graph as well as the alerts.
+
 An alert does not make `bencher run` fail (`--error-on-alert` is not set). The send step has `continue-on-error`, so the workflow does not fail when Bencher cannot be reached either. Because the send uses `--github-actions`, however, Bencher creates a check called "Bencher Report", and that check fails when there is an alert. This check is not one of the required checks in the `main` ruleset, so it does not block merging.
 
 ### Setup by the maintainer
@@ -302,6 +304,8 @@ pushの順番と測定が終わる順番は異なることがあります。測�
 3. マージコミットのSHAを控えます。Bencherの新しい履歴に、そのSHAの結果が`ubuntu-latest`と`windows-latest`の両方で届き、旧方式の結果が混ざっていないことを確認します。送信が失敗してもActionsは成功することがあるため、必ず結果を確認します。旧方式の結果が混ざったら、残る実行の完了を待ち、別の新しいキーで初期化をやり直します。確認後、初期化用のオプションを外し、試験を元に戻して通常のpushを再開します。プルリクエストの送信手順は変えません。[Bencher v0.6.17](https://github.com/bencherdev/bencher/releases/tag/v0.6.17)と`bencher run --help`を参照してください。
 
 2026-11-21に、試験の偽のサーバーに`TCP_NODELAY`を付けて（#738、#556）、Linuxの値が約20 ms下がったので、`develop-2026-11-21-fake-servers-tcp-nodelay`でやり直しました。既定ブランチをmainに移したときは履歴を引き継ぎました（ADR-020のD7）。
+
+2026-11-29から2026-12-23までのWindowsの値には、ランナーではなくアプリ自身の遅れが入っています。中核はサーバーへの接続を`select`で待っていました。Windowsの`select`は、接続ができていても、システムタイマーの後の刻み（15.6 ms）まで戻らないことがあります。1つの発話で、翻訳のサーバーと読み上げのサーバーへ1回ずつ接続します。この期間のp50は、`core: final to chatbox`が約15 ms、`core: final to audible speech`が約20 msか約33 msで、刻みを待った接続の数で変わりました。読み上げのサーバーへの接続は2026-11-23からこの待ち方で、その日からp50が17 msに届くことがありました。#2555で、接続ができた時点で終わる待ち方に変えました（`native/net-transport/src/socket.rs`）。同じ試験を`windows-latest`のランナー3台で6回ずつ流すと、p50は2.6〜2.9 msと6.4〜7.6 msで、2026-11-23より前の水準に戻りました。この変更では履歴をやり直していません。古い値が直近の64件から出るまでは、Windowsの上側の境界が新しい値に対して広いので、アラートだけでなくグラフも見ます。
 
 アラートが出ても、`bencher run`は失敗しません（`--error-on-alert`を付けていません）。送る手順は`continue-on-error`なので、Bencherに届かないときもワークフローは失敗しません。ただし`--github-actions`を付けて送ると、Bencherが「Bencher Report」というチェックを作り、アラートがあるとそのチェックが失敗になります。このチェックは`main`のルールセットの必須のチェックに入っていないので、マージは止まりません。
 

@@ -141,11 +141,11 @@ impl App for Host {
         let theme = self.theme;
         let link = Arc::clone(&self.link);
         self.first_run.poll(&link, true);
-        let found = Found { mic: None, virtual_mic: None, desktop_captions: None };
+        let found = Found::default();
         let config = link.backend().core().config();
         let poll_vrchat = self.first_run.is_open() && self.first_run.step() == Step::Prepare;
         self.monitor.poll(&link, config, std::time::Instant::now(), poll_vrchat);
-        let progress = self.monitor.evaluate(config, found.mic.clone(), found.virtual_mic, found.desktop_captions);
+        let progress = self.monitor.evaluate(config, &found);
         let outcome = self.first_run.show(ui, &theme, config, Some(&link), &found, &progress);
         assert_eq!(astarot_i18n::language(), before, "a selector must not preview an unconfirmed language");
         astarot_ui::settings::apply_saved_language(ui, config, &mut self.applied_language);
@@ -224,6 +224,7 @@ mod walkthrough {
     use astarot_core::controller::Services;
     use astarot_core::controller::messages::{Recognized, Source as Heard};
     use astarot_audio_routing::graph::Endpoint;
+    use astarot_audio_routing::platform::AudioPlatform;
     use astarot_transcription::capture::{
         Capture, CaptureError, CapturePlatform, Code as CaptureCode, OnAudio, OnError,
         Source as CaptureSource, Target as CaptureTarget,
@@ -722,7 +723,7 @@ mod walkthrough {
     }
 
     /// The settings window of someone past the first run, over a core that is ready.
-    fn returning_user(dir: &std::path::Path, audio: support::TestAudio, saved: serde_json::Value) -> (Arc<RealtimeController>, AppStage) {
+    fn returning_user(dir: &std::path::Path, audio: Arc<dyn AudioPlatform>, saved: serde_json::Value) -> (Arc<RealtimeController>, AppStage) {
         let mut settings = json!({
             "UI_LANGUAGE": "en",
             "TELEMETRY_NOTICE": 1,
@@ -733,7 +734,7 @@ mod walkthrough {
         settings.as_object_mut().unwrap().extend(saved.as_object().unwrap().clone());
         std::fs::write(dir.join("config.json"), settings.to_string()).unwrap();
         let mut services = test_services();
-        services.audio = Arc::new(audio);
+        services.audio = audio;
         let overlay: Box<dyn OverlayBackend> = Box::new(RecordingOverlay { state: Arc::default() });
         let realtime = start_realtime_controller(env_for(dir, CorePlatform::Windows), true, Some(services), Ok(overlay));
         let font_config = FontConfig::default();
@@ -750,7 +751,7 @@ mod walkthrough {
     fn a_chosen_mic_that_is_unplugged_is_not_shown_as_ready() {
         let _language = astarot_i18n::testing::use_language("en");
         let dir = tempfile::tempdir().expect("config dir");
-        let (realtime, mut stage) = returning_user(dir.path(), support::TwoOfEach, json!({
+        let (realtime, mut stage) = returning_user(dir.path(), Arc::new(support::TwoOfEach), json!({
             "AUTO_MIC_SELECT": false,
             "SELECTED_MIC_HOST": support::AUDIO_SYSTEM,
             "SELECTED_MIC_DEVICE": "Mic C",
@@ -775,10 +776,54 @@ mod walkthrough {
     }
 
     #[test]
+    fn the_setup_asks_for_the_speaker_where_the_uses_listen() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let device_step = |audio: Arc<dyn AudioPlatform>, saved: serde_json::Value| {
+            let dir = tempfile::tempdir().expect("config dir");
+            let (realtime, mut stage) = returning_user(dir.path(), audio, saved);
+            let status = stage.app.setup_progress().step(SetupStepId::Device).status;
+            stage.app.first_run_mut().open_checklist();
+            stage.frames(3);
+            let said = ["Speaker: Speaker A", "Speaker: Headset", "Speaker: None found. Connect speakers or headphones. You can also choose them in Settings → Device."]
+                .map(|words| stage.says(words));
+            realtime.shutdown();
+            (status, said)
+        };
+        let listens = json!({ "USAGE_PRESETS": ["accessibility"] });
+        let unplugged = json!({
+            "USAGE_PRESETS": ["accessibility"],
+            "AUTO_SPEAKER_SELECT": false,
+            "SELECTED_SPEAKER_DEVICE": "Headset",
+            "SELECTED_SPEAKER_DEVICE_ID": "pipewire:gone",
+        });
+        let own_input = json!({
+            "USAGE_PRESETS": ["accessibility"],
+            "REALTIME_ASR_SETTINGS": { "speaker": { "follow_devices": false } },
+        });
+        assert_eq!(
+            [
+                device_step(Arc::new(support::TwoOfEach), listens.clone()),
+                device_step(Arc::new(support::NoAudio), listens),
+                device_step(Arc::new(support::TestAudio::PipeWireSpeaker), unplugged),
+                device_step(Arc::new(support::NoAudio), own_input),
+                device_step(Arc::new(support::TwoOfEach), json!({ "USAGE_PRESETS": ["voice_changer"], "USAGE_ENVIRONMENT": "both" })),
+            ],
+            [
+                (StepStatus::Ready, [true, false, false]),
+                (StepStatus::NeedsSetup, [false, false, true]),
+                (StepStatus::NeedsSetup, [false, false, true]),
+                (StepStatus::Ready, [false; 3]),
+                (StepStatus::Ready, [false; 3]),
+            ],
+            "a speaker, no speaker, the chosen one unplugged, an input of Listening's own, a use that does not listen"
+        );
+    }
+
+    #[test]
     fn a_missing_virtual_cable_is_not_told_as_a_missing_mic() {
         let _language = astarot_i18n::testing::use_language("en");
         let dir = tempfile::tempdir().expect("config dir");
-        let (realtime, mut stage) = returning_user(dir.path(), support::TestAudio::TwoOfEachWithoutCable, json!({}));
+        let (realtime, mut stage) = returning_user(dir.path(), Arc::new(support::TestAudio::TwoOfEachWithoutCable), json!({}));
         stage.until("the missing cable is found out", |s| {
             s.app.setup_progress().step(SetupStepId::Device).status == StepStatus::NeedsSetup
         });
@@ -805,7 +850,7 @@ mod walkthrough {
                 }
                 (field.to_owned(), json!(file.to_string_lossy()))
             });
-            let (realtime, mut stage) = returning_user(dir.path(), support::TwoOfEach, json!({
+            let (realtime, mut stage) = returning_user(dir.path(), Arc::new(support::TwoOfEach), json!({
                 "USAGE_PRESETS": [uses],
                 "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
                 "REALTIME_ASR_SETTINGS": { "server": "bundled" },

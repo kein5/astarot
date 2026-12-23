@@ -5,12 +5,13 @@ era: rust-core
 validity: current
 implementation_status: partial
 implementation_checked: 2026-12-23
-implementation_note: "経路グラフ、ワークフローの一覧、適用と「すべて停止」は main にある。編集したワークフローから離れるときに保存か破棄を選ぶ動作（2 の 6）はプルリクエスト #2555 で実装中で、main はまだ下書きを残す。Windows の実機での確認は済んでいない。"
+implementation_note: "経路グラフ、ワークフローの一覧、適用と「すべて停止」、編集したワークフローから離れるときに保存か破棄を選ぶ動作（2 の 6）は実装済み。Windows の実機での確認は済んでいない。"
 evidence:
   - docs/adr/adr-022-route-graph-main-window.md
   - docs/adr/adr-021-native-ui-on-cpui.md
   - DESIGN.md
   - native/ui/src/node_graph.rs
+  - native/ui/src/node_graph/leave.rs
   - native/core/src/controller/messages/plan/free_graph.rs
   - native/core/src/controller/messages/plan/workflow.rs
 ---

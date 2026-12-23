@@ -1,5 +1,6 @@
 //! The shown workflow at the left of the bottom bar: its mark and its name, the steps that come
-//! next, and what it does. The bar has one step at a time to press: save, then apply, then start.
+//! next, and what it does. The bar has one step at a time to press: save, then apply. Applying
+//! starts no input, and the bar has no step that does.
 use super::bar_notices::LEAST_ROOM;
 use super::sidebar::Command;
 use super::*;
@@ -29,7 +30,6 @@ enum Do {
     Copy,
     Save,
     Apply,
-    Start,
 }
 
 struct Step {
@@ -60,22 +60,17 @@ impl NodeGraphViewState {
     fn standing(&self, cx: &NodeGraphContext<'_>, ui: &Ui<'_>) -> Standing {
         let projects = cx.projects;
         let project = self.current_project(projects);
-        let (unlocked, base) = (!projects.busy, self.has_base(projects));
-        let default = self.current_plan_id == 0;
+        let (unlocked, missing) = (!projects.busy, self.file_missing());
+        let default = self.session.is_none();
         let read_only = !project.unresolved.is_empty();
         // What is typed into a node's setting is a change to save as well.
-        let dirty = self.is_dirty(projects) || (!default && self.settings.has_draft());
+        let dirty = self.has_unsaved_edits() || (!default && self.settings.has_draft());
         let applied = Self::is_applied(&project, projects);
-        let runs_older = projects.active.as_ref().map_or(0, |active| active.id) == self.current_plan_id;
+        let runs_older = projects.active.as_ref().map_or(0, |active| active.id) == self.current_plan_id();
 
-        let save_waits = if !unlocked { Some(ng::WAIT_OPERATION) }
-            else if !base { Some(ng::RELOAD_MISSING) }
-            else if read_only { Some(ng::STATE_READ_ONLY) }
-            else if project.name.trim().is_empty() { Some(ng::NAME_FIRST) }
-            else if !ui.input().preedit.is_empty() { Some(ng::FINISH_INPUT) }
-            else { None };
+        let save_waits = self.save_refusal(ui, unlocked);
         let apply_waits = if !unlocked { Some(ng::WAIT_OPERATION) }
-            else if !base || project.id != self.current_plan_id { Some(ng::RELOAD_MISSING) }
+            else if missing || project.id != self.current_plan_id() { Some(ng::RELOAD_MISSING) }
             else if read_only { Some(ng::STATE_READ_ONLY) }
             else if !project.provider_matches(&projects.default) { Some(flow_text::PROVIDER_CHANGED) }
             else { None };
@@ -83,8 +78,10 @@ impl NodeGraphViewState {
         let (words, warning) = if read_only {
             (ng::STATE_READ_ONLY, false)
         } else if dirty {
-            // An answer to come changes nothing about the workflow: the words stay.
-            (save_waits.filter(|_| unlocked && ui.input().preedit.is_empty()).unwrap_or(ng::bar::UNSAVED), true)
+            // An answer to come changes nothing about the workflow: the words stay. What the bar
+            // says beside them is why a file saved elsewhere cannot be saved over.
+            let said = |key: &_| unlocked && ui.input().preedit.is_empty() && *key != ng::CHANGED_ELSEWHERE;
+            (save_waits.filter(said).unwrap_or(ng::bar::UNSAVED), true)
         } else if applied {
             (ng::bar::APPLIED, false)
         } else if runs_older {
@@ -127,17 +124,6 @@ impl NodeGraphViewState {
                 ready: apply_waits.is_none(),
                 primary: apply_waits.is_none(),
             });
-        } else if !dirty && applied && !read_only && !cx.audience.mic_live && has_mic_recognition(&project) {
-            let ready = unlocked && (!self.canvas.input_blocked || self.preset_menu_open);
-            steps.push(Step {
-                does: Do::Start,
-                icon: IconName::Mic,
-                label: ng::OPEN_START.to_string(),
-                name: ng::OPEN_START.to_string(),
-                hint: String::new(),
-                ready,
-                primary: ready,
-            });
         }
         Standing { words: words.to_string(), warning, dirty, steps }
     }
@@ -157,8 +143,8 @@ impl NodeGraphViewState {
         let standing = self.standing(cx, ui);
         let project = self.current_project(cx.projects);
         let name = if project.name.trim().is_empty() { ng::sidebar::DEFAULT_NAME.to_string() } else { project.name.clone() };
-        let default = self.current_plan_id == 0;
-        let run = self.run_state(cx, self.current_plan_id, &project, !self.has_base(cx.projects));
+        let default = self.session.is_none();
+        let run = self.run_state(cx, self.current_plan_id(), &project, self.file_missing());
         let words = [Some(standing.words.clone()), run.short].into_iter().flatten().collect::<Vec<_>>().join(" · ");
 
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
@@ -230,16 +216,15 @@ impl NodeGraphViewState {
             }
         });
         match pressed {
-            Some(Do::Copy) => self.promote_default_to_draft(cx.projects),
+            Some(Do::Copy) => self.ask_to_leave(Leaving::Duplicate(None)),
             Some(Do::Save) => {
                 self.settings.settle();
                 self.apply_node_edits(cx.projects);
                 actions.push(NodeGraphAction::SaveProject {
-                    draft_id: self.current_plan_id, project: Box::new(self.current_project(cx.projects)),
+                    draft_id: self.current_plan_id(), project: Box::new(self.current_project(cx.projects)),
                 });
             }
             Some(Do::Apply) => actions.push(NodeGraphAction::ApplyProject(Box::new(project))),
-            Some(Do::Start) => actions.push(NodeGraphAction::OpenSetting("voice_route.start_stop")),
             None => {}
         }
         used
@@ -252,7 +237,7 @@ impl NodeGraphViewState {
         let more = ui.with_theme(icons, |ui| {
             ui.button("").icon(IconName::More).icon_only().small().ghost().aria_label(&label).tooltip(&label).response()
         });
-        let can_discard = dirty && !cx.projects.busy && self.has_base(cx.projects);
+        let can_discard = dirty && !cx.projects.busy && !self.file_missing();
         let mut command = None;
         let mut discard = false;
         let shown = ui.with_theme(cx.theme.to_cpui_theme(), |ui| {
@@ -273,7 +258,7 @@ impl NodeGraphViewState {
             return;
         }
         if let Some(action) = command {
-            let id = self.current_plan_id;
+            let id = self.current_plan_id();
             self.handle_row(ui, cx.projects, ItemEvent::Command { id, action }, actions);
             ui.request_repaint();
         }
@@ -349,11 +334,11 @@ mod tests {
                 }
                 projects.active = (state != "saved").then_some(running);
                 projects.saved = vec![named];
-                view.switch_plan(1, &projects);
+                view.open_plan(1, &projects);
             }
             if state == "dirty" {
                 view.toggle_node_with_consent(&node, None, &projects);
-                assert!(view.is_dirty(&projects));
+                assert!(view.has_unsaved_edits());
             }
             Self {
                 view, projects, size,
@@ -387,12 +372,12 @@ mod tests {
     #[test]
     fn the_bar_offers_one_step_at_a_time_in_every_window() {
         let _lang = astarot_i18n::testing::use_language("ja");
-        let (copy, save, apply, start) = (ng::bar::EDIT_COPY, flow_text::SAVE_PLAN, ng::APPLY_ROUTE, ng::OPEN_START);
+        let (copy, save, apply) = (ng::bar::EDIT_COPY, flow_text::SAVE_PLAN, ng::APPLY_ROUTE);
         for (width, scale) in [(1280., 100), (1280., 200), (860., 100), (860., 200), (640., 100), (640., 200), (480., 100), (480., 200)] {
             for (state, words, steps) in [
-                ("default", ng::bar::APPLIED, vec![(copy, true), (start, true)]),
+                ("default", ng::bar::APPLIED, vec![(copy, true)]),
                 ("saved", ng::bar::UNAPPLIED, vec![(save, false), (apply, true)]),
-                ("applied", ng::bar::APPLIED, vec![(save, false), (start, true)]),
+                ("applied", ng::bar::APPLIED, vec![(save, false)]),
                 ("dirty", ng::bar::UNSAVED, vec![(save, true)]),
                 ("behind", ng::bar::CHANGED, vec![(save, false), (apply, true)]),
                 ("capturing", ng::bar::APPLIED, vec![(save, false)]),
@@ -409,7 +394,7 @@ mod tests {
                     n.role() != Role::Image && n.bounds().is_some_and(|b| b.y0 >= f64::from(top)) && [n.label(), n.value()].contains(&Some(name.as_str()))
                 });
                 let offered: Vec<_> = buttons.iter().filter_map(|n| {
-                    [copy, save, apply, start].into_iter().find(|key| n.label() == Some(&key.to_string())).map(|key| (key.to_string(), !n.is_disabled()))
+                    [copy, save, apply].into_iter().find(|key| n.label() == Some(&key.to_string())).map(|key| (key.to_string(), !n.is_disabled()))
                 }).collect();
                 // Without room for the name, a step that waits gives its place to the one that does not.
                 let shown: Vec<_> = steps.iter().filter(|(_, ready)| named || *ready || steps.len() == 1)

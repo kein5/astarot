@@ -15,9 +15,9 @@ use cpui::{Font, FontWeight, IconName, Rect, Sizing, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
 
 use super::node_models::{ListOf, feature_of};
-use super::search::{NodeMeta, SearchAction, build_node_catalog};
+use super::search::{NodeMeta, build_node_catalog};
 use super::sidebar::preview_notice;
-use super::{NodeGraphAction, NodeGraphContext, NodeGraphViewState, RIGHT_DRAWER_BREAKPOINT, catalog, inspector};
+use super::{Leaving, NodeGraphAction, NodeGraphContext, NodeGraphViewState, catalog, inspector};
 use crate::feature_switches::Feature;
 use crate::io_flow::format_bytes;
 use crate::resources_page::{BarSegment, Ruler, SegmentStyle, build_memory_graph, feature_index, graph_of_nodes, quiet_line_with_hint, show_memory};
@@ -192,12 +192,11 @@ impl NodeGraphViewState {
         });
         self.resources = snap;
         if let Some(node) = open.filter(|_| !blocked) {
-            self.close_sidebar_page();
-            self.switch_plan(project.id, cx.projects);
-            // The workflow that runs can be older than its draft, where the node may be gone.
-            let project = self.current_project(cx.projects);
-            if project.graph.nodes.iter().any(|each| each.id == node) {
-                self.apply_search_action(SearchAction::JumpToNode(node), &project, cx.width >= RIGHT_DRAWER_BREAKPOINT);
+            if project.id == self.current_plan_id() {
+                self.close_sidebar_page();
+                self.show_node(node, cx);
+            } else {
+                self.ask_to_leave(Leaving::OpenNode { id: project.id, node });
             }
         }
     }
@@ -435,5 +434,42 @@ mod tests {
             assert!(!host.0.shows_resources());
             assert_eq!(host.0.drawer, DetailDrawer::Node(rvc));
         }
+    }
+
+    #[test]
+    fn a_node_of_the_workflow_that_runs_opens_once_the_edits_of_another_are_decided() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut host = Host(NodeGraphView::new(), sample_projects(), 1280.);
+        host.0.open_plan(1, &host.1);
+        host.0.rename_current_plan("Edited".into());
+        host.0.sidebar.running = Some(host.1.saved[1].clone());
+        host.0.sidebar.show_resources();
+        host.0.resources.outlook = Some(outlook([false; 6]));
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1280., 900., 1.).unwrap();
+        let mut press = |host: &mut Host, label: Option<String>| {
+            if let Some(label) = label {
+                let tree = ctx.accessibility();
+                let (id, _) = tree.nodes.iter().find(|(_, node)| node.label() == Some(&label)).unwrap_or_else(|| panic!("no {label}"));
+                assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+                    action: cpui::accesskit::Action::Click,
+                    target_tree: cpui::accesskit::TreeId::ROOT,
+                    target_node: *id,
+                    data: None,
+                }));
+            }
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, host);
+            }
+        };
+        press(&mut host, None);
+        press(&mut host, Some(tr!(words::OPEN_NODE, name = catalog::display_kind_name("core.rvc")).to_string()));
+        assert_eq!((host.0.current_plan_id(), host.0.shows_resources()), (1, true));
+        assert_eq!(host.0.current_project(&host.1).name, "Edited");
+        press(&mut host, Some(astarot_i18n::keys::node_graph::leave::discard::SWITCH.to_string()));
+        assert_eq!((host.0.current_plan_id(), host.0.shows_resources()), (2, false));
+        let rvc = host.1.saved[1].graph.nodes.iter().find(|node| node.kind == "core.rvc").unwrap().id.clone();
+        assert_eq!(host.0.drawer, DetailDrawer::Node(rvc));
     }
 }

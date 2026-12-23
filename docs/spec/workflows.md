@@ -17,9 +17,9 @@ The screen is `NodeGraphView` in `native/ui/src/node_graph.rs` and the files in 
 | Open | The workflow is on the canvas. Opening one changes nothing that runs |
 | Applied | The workflow decides the routes. One workflow is applied at a time |
 | Running | The workflow was applied and has not been stopped since, or one of its inputs or outputs is working. The row's switch is on |
-| Draft | An edited workflow that is not saved |
+| Unsaved | The open workflow has edits that its file does not have, or was never saved. Only the open workflow can be unsaved |
 
-The code and some labels also call a workflow a "plan" or a "project".
+The code also calls a workflow a "plan" or a "project".
 
 ## The main window
 
@@ -31,7 +31,7 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 | Sidebar, page buttons | Open the log (UC-27 in [Use cases](use-cases.md)), Resources and the settings. The open sidebar has their names beside the icons, the collapsed one the icons alone, in the same places (decided on 2026-12-23). In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page. The heading of the open list starts with the same icon and mark, as a picture that cannot be pressed (decided on 2026-12-23) |
 | Commands above the canvas | "Add node" as a button of its own, then undo, redo and search in one group (decided on 2026-12-23). The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
 | Commands over the canvas, lower left (decided on 2026-12-23) | Zoom in and out with the percentage between them, which returns to 100%, fit all nodes, center the selected node, and a menu for the wheel's behavior and the flow animation |
-| Bottom bar | One low line. At the left, the mark and the name of the open workflow, a menu to rename, duplicate or discard its changes, "Save", the next step ("Apply this route", or "Speech recognition → Start" once it is applied), and the state in words where there is room. At the right, [notices and warnings](#notices-and-warnings), the icons of [what is live](#what-is-live), the bell with the notices so far, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
+| Bottom bar | One low line. At the left, the mark and the name of the open workflow, a menu to rename, duplicate or discard its changes, "Save", "Apply this route" while the workflow on the screen is not the applied one, and the state in words where there is room. At the right, [notices and warnings](#notices-and-warnings), the icons of [what is live](#what-is-live), the bell with the notices so far, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
 
 The settings open in the same window, on Appearance, beside the sidebar. A row of the list goes back to the graph from the log, Resources and the settings. Escape does the same on the log and on Resources. On the log it first closes an open entry.
 
@@ -64,10 +64,10 @@ Notices and warnings appear in the bottom bar, one at a time on one line (decide
 
 ## The list of workflows
 
-The default workflow is always first. The saved workflows follow in the order the user gave them, then the drafts that have no saved file.
+The default workflow is always first. The saved workflows follow in the order the user gave them. The open workflow comes last while it has no saved file.
 
 - **Row.** A row holds a mark, the name and the switch, and nothing else (decided on 2026-12-23). Pressing the name opens the workflow. The switch starts or stops it. The [mark](#what-the-graph-shows-while-it-runs) shows the state. A dot follows the name while there are unsaved edits. The tooltip and screen readers give the state in words: the number of nodes, how many of them run, and the state of the microphone.
-- **Commands of a row.** A right click or Shift+F10 opens Duplicate, Rename and Delete. The default workflow offers only Duplicate. A draft that was never saved cannot be deleted from the list.
+- **Commands of a row.** A right click or Shift+F10 opens Duplicate, Rename and Delete. The default workflow offers only Duplicate. A workflow that was never saved has no Delete. It goes away when the user leaves it without saving.
 - **Order.** The user drags a row, or chooses the move command and uses the arrow keys, Enter and Escape. Only saved workflows move.
 - **Delete.** The workflow that is open or applied, one with unsaved edits, one that cannot be read and one with a node this version does not know are not deleted. "Undo last deletion" brings the last one back until another is deleted or the app quits. The ID of a deleted workflow is never given to another one.
 - **Unreadable file.** A workflow whose file cannot be read has no row. A warning under the list gives its number, and ASTAROT does not write over the file.
@@ -81,9 +81,9 @@ While a dialog is open, the switches of the rows are disabled.
 
 - Every node of the new workflow is off.
 - No device is chosen for the user, and no consent is filled in.
-- The result is a draft until it is saved.
+- The new workflow opens unsaved.
 
-Duplicating a workflow also makes a draft. The copy keeps the nodes, wires and widths, and drops every consent. The default workflow cannot be edited, so editing it starts with a duplicate: the bottom bar offers "Edit a copy" where the other workflows have "Save".
+Duplicating a workflow also opens an unsaved one. The copy keeps the nodes, wires and widths, and drops every consent. The default workflow cannot be edited, so its first edit opens a copy and goes into that. The bottom bar offers "Edit a copy" for it where the other workflows have "Save". When the open workflow has unsaved edits, creating or duplicating a workflow [asks about them](#editing-and-saving) first.
 
 ## Editing on the canvas
 
@@ -93,7 +93,7 @@ Duplicating a workflow also makes a draft. The copy keeps the nodes, wires and w
 |---|---|
 | Press a card | Selects the node and opens its [details](#node-details) |
 | Press the name on a card | Renames the node in place |
-| Press the switch on a card | Turns the node on or off in the draft |
+| Press the switch on a card | Turns the node on or off in the open workflow |
 | Press "Quick settings" at the foot of a card | Shows or hides the main settings of the node in the card. Only the kinds that have some carry it |
 | Press "All settings" under the quick settings | Opens the [details](#node-details) of the node |
 | Drag a card | Moves it |
@@ -164,13 +164,19 @@ Translation, chat reading, VOICEVOX and the voice changer have no list here. The
 - The field is off while the workflow cannot be edited.
 - In a narrow window the field drops its name first, then shows the number alone. Its tooltip and accessible name keep both. When even the number has no room beside the commands, the field moves to a line of its own.
 
-### Drafts and saving
+### Editing and saving
 
-An edit makes a draft, with up to 64 steps of undo (`MAX_UNDO`). Each workflow keeps its own draft while the user goes to another one. "Save" writes the file, and needs a name. "Discard changes" returns to the saved version after a question. Drafts are kept in memory only: quitting the app drops them without a question.
+Edits stay in memory until the user saves, with up to 64 steps of undo (`MAX_UNDO`). "Save" writes the file, and needs a name. "Discard changes" returns to the saved version after a question. Only the graph edits and saves a workflow. The control panel opens the one it shows in the graph.
 
-Saving does not apply a workflow. When the same workflow has been saved somewhere else in the meantime, such as in the control panel, a draft with edits stays and saving it is refused. A workflow without edits takes the new version, and its undo history is kept as a separate unsaved copy without consent.
+There are no drafts. When the user leaves a workflow with unsaved edits, the graph asks whether to save, discard or go back (`leave.rs`). A name or a setting still being typed counts as an edit. These steps leave a workflow:
 
-"Saving a workflow" in `DESIGN.md` has a decision that replaces drafts: leaving an edited workflow asks whether to save or discard it. Pull request [#2555](https://github.com/kein5/astarot/pull/2555) tracks it.
+- Opening, creating or duplicating a workflow, and renaming one that is not open.
+- Opening the settings.
+- Quitting or restarting the app.
+
+"Keep editing" and Escape change nothing. The edits and the undo steps end when the user leaves. Closing the window with the app in the tray asks nothing and keeps the workflow open.
+
+Saving does not apply a workflow. When the file of the open workflow has changed in the meantime, the graph loads the new version only if no edit would be lost. Undone edits count, and so does a node name still being typed. Otherwise the edits stay, and saving is refused until the user duplicates the workflow or discards the edits. No copy is made on its own.
 
 ## Nodes and wires
 
@@ -201,7 +207,7 @@ The row's switch and "Apply this route" do the same (`Core::start_workflow`):
 2. The core stops what runs and waits until the stop is confirmed.
 3. The core checks that the workflow, its version and the translation engine are still the ones the user confirmed, and then applies the workflow. If anything changed, it applies nothing and says so.
 
-**Applying starts no input.** The microphone starts from "Start" on the speech recognition page, which "Speech recognition → Start" in the bottom bar opens, and each feature starts from its own switch in the control panel. The workflow only limits where the results may go.
+**Applying starts no input.** The bottom bar has no button for it either (decided on 2026-12-23). The microphone starts from "Start" on the speech recognition page of the settings or from its switch in the control panel, and each other feature from its own switch in the control panel. The workflow only limits where the results may go.
 
 Turning the row's switch off is [Stop all](#stop-all), with the same question.
 
@@ -230,7 +236,7 @@ The applied workflow is not remembered. After a launch, the default workflow is 
 
 "Stop all" is in the bottom bar and in the control panel, and can have a hotkey (`stop_all`, unassigned at first). In the main window it also works while a dialog is open.
 
-It asks before it stops anything (decided on 2026-12-23), because it also ends the recordings to files. "Stop all?" lists what would stop now, and says so when files are being saved. The bottom bar, the switch of a running workflow, the control panel and the hotkey ask the same question (`SettingsApp::confirm_stop`). Until the user confirms it, everything keeps running. Escape and "Keep working" take it back. The question opens in the window where the user pressed. The hotkey brings the main window to the front to ask, or the control panel if the question is already open there.
+It asks before it stops anything (decided on 2026-12-23), because it also ends the recordings to files. "Stop all?" lists what would stop now, and says so when files are being saved. The bottom bar, the switch of a running workflow, the control panel and the hotkey ask the same question (`SettingsApp::confirm_stop`). Until the user confirms it, everything keeps running. Escape and "Keep working" take it back. The question opens in the window where the user pressed. The hotkey brings the main window to the front to ask, or the control panel if the question is already open there. The main window asks one question at a time: this one takes the place of the question about [unsaved edits](#editing-and-saving), and the edits stay as they are. When the user closes or restarts the app instead, that question takes the place of this one.
 
 It stops the routes, the recordings to files, the translation, the downloads of models and runtimes, and the speech servers ASTAROT started. No other control ends a recording on its own (decided on 2026-12-23). It disconnects from external servers and leaves them running. The settings of the nodes do not change.
 
@@ -290,9 +296,9 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | 開いている | キャンバスに表示している。開いても、動いているものは変わらない |
 | 適用中 | 経路を決めているワークフロー。同時に1つだけである |
 | 動作中 | 適用したあと、まだ停止していない。または入力か出力が1つ以上動いている。行のスイッチはオンになる |
-| 下書き | 編集したあと保存していないワークフロー |
+| 未保存 | 開いているワークフローに、ファイルへ書いていない編集がある。一度も保存していないワークフローも含む。未保存になるのは開いているものだけである |
 
-コードと一部の表示では、ワークフローを「計画」や`project`とも呼ぶ。
+コードでは、ワークフローを`plan`や`project`とも呼ぶ。
 
 ## メインウィンドウ
 
@@ -304,7 +310,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | サイドバーのページのボタン | 「ログ」（[ユースケース](use-cases.md)のUC-27）、「リソース」、「設定」を開く。サイドバーを広げているときはアイコンの横に名前を出し、畳んだときはアイコンだけにする。アイコンの位置は変わらない（2026-12-23の決定）。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く。広げたサイドバーでは、一覧の見出しの左端に同じアイコンと印を出す。こちらは絵だけで、押せない（2026-12-23の決定） |
 | キャンバスの上のコマンド | 独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索（2026-12-23の決定）。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
 | キャンバスの左下のコマンド（2026-12-23の決定） | 拡大と縮小、そのあいだの倍率（押すと100%に戻る）、すべてのノードを表示、選んだノードを中央に表示、ホイールの働きと流れの表示を選ぶメニュー |
-| ボトムバー | 低い1行の帯。左に、開いているワークフローの状態の印と名前、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」と、次にすること（「この経路を適用」。適用したあとは「音声認識 → 開始」）、入りきるときは状態の言葉。右に、[通知と警告](#通知と警告)、[いま生きている入出力](#いま生きている入出力)のアイコン、これまでの通知を出すベル、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |
+| ボトムバー | 低い1行の帯。左に、開いているワークフローの状態の印と名前、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」、表示中のワークフローを適用していない間は「この経路を適用」、入りきるときは状態の言葉。右に、[通知と警告](#通知と警告)、[いま生きている入出力](#いま生きている入出力)のアイコン、これまでの通知を出すベル、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |
 
 設定は同じウィンドウで、サイドバーの横に開き、最初に「デザイン」を表示する。「ログ」、「リソース」、設定からは、一覧の行を押すとグラフへ戻る。「ログ」と「リソース」ではEscでも戻る。「ログ」で行を開いているときは、先にその行を閉じる。
 
@@ -337,10 +343,10 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 ## ワークフローの一覧
 
-先頭は必ず既定のワークフローである。その下に、保存したワークフローを利用者が決めた順で並べ、最後に保存先のファイルがない下書きを並べる。
+先頭は必ず既定のワークフローである。その下に、保存したワークフローを利用者が決めた順で並べる。開いているワークフローに保存先のファイルがない間は、それを最後に出す。
 
 - **行。** 状態の印、名前、スイッチだけを置く（2026-12-23の決定）。名前を押すと開く。スイッチは開始と停止である。[印](#動作中の表示)が状態を示す。未保存の変更がある間は、名前の後ろに点を付ける。ツールチップと読み上げでは、ノードの数、動作中の数、マイクの状態を言葉で伝える。
-- **行の操作。** 右クリックかShift+F10で「複製」「名前を変更」「ワークフローを削除」を開く。既定のワークフローで選べるのは複製だけである。一度も保存していない下書きは一覧から削除できない。
+- **行の操作。** 右クリックかShift+F10で「複製」「名前を変更」「ワークフローを削除」を開く。既定のワークフローで選べるのは複製だけである。一度も保存していないワークフローに削除はない。保存せずに離れると消える。
 - **並べ替え。** 行をドラッグするか、「並べ替え」を選んで矢印キー、Enter、Escで動かす。動かせるのは保存したワークフローだけである。
 - **削除。** 開いているもの、適用中のもの、未保存の変更があるもの、読めないもの、この版が知らないノードを含むものは削除しない。「直前の削除を取り消す」は、次に削除するかアプリを終了するまで使える。削除したワークフローの番号は、ほかのワークフローに使わない。
 - **読めないファイル。** ファイルを読めないワークフローの行は出ない。一覧の下の警告に番号を出し、ファイルは上書きしない。
@@ -354,9 +360,9 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 - 新しいワークフローのノードはすべてオフである。
 - 機器は代わりに選ばず、同意も済ませない。
-- 保存するまでは下書きである。
+- 新しいワークフローは未保存の状態で開く。
 
-複製も下書きになる。ノード、線、幅は引き継ぎ、同意はすべて外す。既定のワークフローは編集できないので、編集は複製から始める。ほかのワークフローで「保存」が並ぶ所に、ボトムバーは「複製して編集」を出す。
+複製も未保存の状態で開く。ノード、線、幅は引き継ぎ、同意はすべて外す。既定のワークフローは編集できないので、最初の編集でコピーを開き、編集はそのコピーに入れる。ほかのワークフローで「保存」が並ぶ所に、ボトムバーは「複製して編集」を出す。開いているワークフローに未保存の編集があるときは、作成や複製の前に[確認する](#編集と保存)。
 
 ## キャンバスでの編集
 
@@ -366,7 +372,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 |---|---|
 | カードを押す | ノードを選び、[詳細](#ノードの詳細)を開く |
 | カードの名前を押す | その場で名前を変える |
-| カードのスイッチを押す | 下書きのノードをオンかオフにする |
+| カードのスイッチを押す | 開いているワークフローのノードをオンかオフにする |
 | カードの下端の「簡易設定」を押す | ノードの主な設定をカードの中に出す、しまう。設定のある種類にだけ付く |
 | 簡易設定の下の「すべての設定」を押す | ノードの[詳細](#ノードの詳細)を開く |
 | カードをドラッグする | 動かす |
@@ -437,13 +443,19 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 - ワークフローを編集できない間は押せない。
 - ウィンドウが狭いときは、まず名前を省き、次に番号だけにする。ツールチップと読み上げの名前には両方を残す。コマンドの横に番号も入らないときは、次の行に置く。
 
-### 下書きと保存
+### 編集と保存
 
-編集すると下書きになり、64回まで元に戻せる（`MAX_UNDO`）。別のワークフローへ移っても、下書きはワークフローごとに残る。「保存」はファイルに書く。名前が要る。「変更を破棄」は、確かめたあと保存済みの版に戻す。下書きはメモリにだけあり、アプリを終了すると、確かめずに消える。
+編集した内容は、保存するまでメモリにだけある。64回まで元に戻せる（`MAX_UNDO`）。「保存」はファイルに書く。名前が要る。「変更を破棄」は、確かめたあと保存済みの版に戻す。ワークフローを編集して保存できるのはグラフだけである。操作パネルからは、表示中のワークフローをグラフで開ける。
 
-保存しても適用はしない。同じワークフローを操作パネルなど別の場所で先に保存していた場合、編集のある下書きはそのまま残り、保存は断られる。編集のないワークフローは新しい版に変わり、元に戻すための履歴は、同意を外した別の未保存のコピーとして残る。
+下書きはない。未保存の編集があるワークフローから離れるとき、保存するか、破棄するか、編集に戻るかを聞く（`leave.rs`）。入力途中の名前や設定も編集として数える。離れる操作は次のとおり。
 
-下書きをやめ、編集したワークフローから離れるときに保存するか破棄するかを聞くことは、`DESIGN.md`の「ワークフローの保存」で決まっている。この変更はプルリクエスト[#2555](https://github.com/kein5/astarot/pull/2555)で追う。
+- ワークフローを開く、作成する、複製する。開いていないワークフローの名前を変える。
+- 設定を開く。
+- アプリを終了する、再起動する。
+
+「編集に戻る」とEscでは何も変わらない。編集と元に戻す履歴は、離れたときに終わる。アプリをトレイに残してウィンドウを閉じるときは聞かず、ワークフローも開いたままである。
+
+保存しても適用はしない。開いているワークフローのファイルが先に変わっていた場合、失う編集がないときだけ、新しい版を読み込む。取り消した編集と、入力中のノードの名前も編集に数える。それ以外は編集を残し、複製するか編集を破棄するまで保存を断る。自動でコピーを作ることはない。
 
 ## ノードと線
 
@@ -474,7 +486,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 2. 中核が、動いているものを止め、停止を確認できるまで待つ。
 3. ワークフローとその版、翻訳エンジンが、利用者が確かめたときと同じかを中核が調べてから適用する。どれかが変わっていれば適用せず、そのことを知らせる。
 
-**適用しても入力は始まらない。** マイクは音声認識のページの「開始」で始める。このページはボトムバーの「音声認識 → 開始」から開ける。ほかの機能は操作パネルのそれぞれのスイッチで始める。ワークフローが決めるのは、結果を流してよい先だけである。
+**適用しても入力は始まらない。** ボトムバーにも、入力を始めるボタンは置かない（2026-12-23の決定）。マイクは、設定の音声認識のページの「開始」か、操作パネルのスイッチで始める。ほかの機能は操作パネルのそれぞれのスイッチで始める。ワークフローが決めるのは、結果を流してよい先だけである。
 
 行のスイッチをオフにすると、[すべて停止](#すべて停止)と同じ確認を出し、同じように止める。
 
@@ -503,7 +515,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 「すべて停止」はボトムバーと操作パネルにある。ホットキーも割り当てられる（`stop_all`。初めは未割り当て）。メインウィンドウでは、ダイアログを開いている間も使える。
 
-ファイルへの記録も一緒に終わるので、止める前に確認を出す（2026-12-23の決定）。「すべて停止しますか？」に、そのとき止まるものを並べ、ファイルに保存中ならそのことも書く。ボトムバー、動作中のワークフローのスイッチ、操作パネル、ホットキーのどれから押しても同じ確認を出す（`SettingsApp::confirm_stop`）。利用者が確定するまで、何も止めない。Escキーか「戻る」で取り消せる。確認は、押したウィンドウに出す。ホットキーはメインウィンドウを前に出して確認を出し、操作パネルに確認が出ているときは操作パネルを前に出す。
+ファイルへの記録も一緒に終わるので、止める前に確認を出す（2026-12-23の決定）。「すべて停止しますか？」に、そのとき止まるものを並べ、ファイルに保存中ならそのことも書く。ボトムバー、動作中のワークフローのスイッチ、操作パネル、ホットキーのどれから押しても同じ確認を出す（`SettingsApp::confirm_stop`）。利用者が確定するまで、何も止めない。Escキーか「戻る」で取り消せる。確認は、押したウィンドウに出す。ホットキーはメインウィンドウを前に出して確認を出し、操作パネルに確認が出ているときは操作パネルを前に出す。メインウィンドウに出す確認は一度に1つである。[未保存の編集](#編集と保存)の確認中に押すと、編集をそのまま残してこの確認に替わる。この確認中にアプリの終了か再起動を選ぶと、そちらの確認に替わる。
 
 経路、ファイルへの記録、翻訳、モデルと実行環境のダウンロード、ASTAROTが起動した音声サーバーを止める。記録だけを止める操作はほかにない（2026-12-23の決定）。外部サーバーとは接続だけを切り、サーバーは止めない。ノードの設定は変えない。
 

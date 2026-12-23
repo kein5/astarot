@@ -499,14 +499,13 @@ mod tests {
             let ground = shown.pixel(row.x0 as f32 + 6., y);
             (row.x0 as u32..row.x1 as u32).rev().map(|x| (x, shown.pixel(x as f32, y))).find(|(_, color)| *color != ground).unwrap()
         };
-        shown.0.view.current_plan_id = 1;
+        shown.0.view.open_plan(1, &shown.0.projects);
         shown.frames(3);
         let (label, at) = row(&shown, "2 / 3  Plan A  ");
         assert!(!label.contains(&ng::STATE_DRAFT.to_string()), "{label}");
         let saved = end(&shown, at);
-        shown.0.view.rename_current_plan("Plan A".into());
         let id = shown.0.projects.saved[0].graph.nodes[0].id.clone();
-        shown.0.view.drafts.get_mut(&1).unwrap().project.graph.nodes.iter_mut().find(|n| n.id == id).unwrap().xy[0] += 40;
+        shown.0.view.session.as_mut().unwrap().project.graph.nodes.iter_mut().find(|n| n.id == id).unwrap().xy[0] += 40;
         shown.frames(3);
         let (label, now) = row(&shown, "2 / 3  Plan A  ");
         assert!(label.starts_with(&format!("2 / 3  Plan A  {} · ", ng::STATE_DRAFT)), "{label}");
@@ -528,7 +527,7 @@ mod tests {
         graph.nodes.iter_mut().find(|node| node.kind == "core.chatbox").unwrap().confirm_consent();
         graph.set_node_enabled("out.chatbox", true).unwrap();
         shown.0.projects.active = Some(shown.0.projects.saved[0].clone());
-        shown.0.view.current_plan_id = 1;
+        shown.0.view.open_plan(1, &shown.0.projects);
         shown.0.audience = LiveAudienceSummary {
             mic_live: true,
             translation_live: true,
@@ -558,13 +557,12 @@ mod tests {
         assert!(flows(&mut shown));
 
         // A card moved, not saved: the same cards run. The wires on the screen are not what runs.
-        shown.0.view.rename_current_plan("Plan A".into());
         let edit = |shown: &mut Shown, change: &dyn Fn(&mut Project)| {
-            change(&mut shown.0.view.drafts.get_mut(&1).unwrap().project);
+            change(&mut shown.0.view.session.as_mut().unwrap().project);
             shown.frames(3);
         };
         edit(&mut shown, &|project| project.graph.nodes[0].xy[0] += 40);
-        assert!(shown.0.view.is_dirty(&shown.0.projects));
+        assert!(shown.0.view.has_unsaved_edits());
         assert_eq!(says(&shown), (count, told));
         assert!(!flows(&mut shown));
 
@@ -575,7 +573,7 @@ mod tests {
         });
         assert_eq!(says(&shown), (count - 1, [1, 0, 1]));
         // Another workflow on the screen: none of its cards runs.
-        shown.0.view.current_plan_id = 2;
+        shown.0.view.open_plan(2, &shown.0.projects);
         shown.frames(3);
         assert_eq!(says(&shown), (0, [0, 0, 0]));
     }

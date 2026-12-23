@@ -290,6 +290,11 @@ pub fn connect_address(address: &SocketAddr, timeout: Duration) -> io::Result<Tc
 /// (`stalled`) instead of `ConnectionRefused` (`socket`). Setting `SIO_TCP_INITIAL_RTO` with
 /// `TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS` on loopback sockets makes Winsock report
 /// `WSAECONNREFUSED` immediately on the first RST.
+///
+/// The wait is for the event Winsock sets when the connect ends (`WSAEventSelect`), not `select`
+/// or `WSAPoll`: those tell that a connecting socket is ready only at a later tick of the system
+/// timer in a third or more of the connects to this PC, 10 to 25 ms after the peer took the
+/// connection. A spoken translation connects twice, so it could come two ticks late (#2555).
 #[cfg(windows)]
 pub fn connect_address(address: &SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
     use std::mem::{size_of, zeroed};
@@ -298,10 +303,11 @@ pub fn connect_address(address: &SocketAddr, timeout: Duration) -> io::Result<Tc
     use std::sync::Once;
 
     use windows_sys::Win32::Networking::WinSock::{
-        closesocket, connect as ws_connect, getsockopt, ioctlsocket, select, WSAGetLastError, WSAIoctl, WSASocketW, WSAStartup, AF_INET,
-        AF_INET6, FD_SET, FIONBIO, INVALID_SOCKET, IPPROTO_TCP, SIO_TCP_INITIAL_RTO, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6, SOCKET, SOCKET_ERROR,
-        SOCK_STREAM, SOL_SOCKET, SO_ERROR, TCP_INITIAL_RTO_DEFAULT_RTT, TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS, TCP_INITIAL_RTO_PARAMETERS,
-        TIMEVAL, WSADATA, WSAEINPROGRESS, WSAEWOULDBLOCK, WSA_FLAG_NO_HANDLE_INHERIT, WSA_FLAG_OVERLAPPED,
+        closesocket, connect as ws_connect, ioctlsocket, WSACloseEvent, WSACreateEvent, WSAEnumNetworkEvents, WSAEventSelect, WSAGetLastError,
+        WSAIoctl, WSASocketW, WSAStartup, WSAWaitForMultipleEvents, AF_INET, AF_INET6, FD_CONNECT, FD_CONNECT_BIT, FIONBIO, INVALID_SOCKET,
+        IPPROTO_TCP, SIO_TCP_INITIAL_RTO, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6, SOCKET, SOCKET_ERROR, SOCK_STREAM, TCP_INITIAL_RTO_DEFAULT_RTT,
+        TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS, TCP_INITIAL_RTO_PARAMETERS, WSADATA, WSAEINPROGRESS, WSAEVENT, WSAEWOULDBLOCK, WSANETWORKEVENTS,
+        WSA_FLAG_NO_HANDLE_INHERIT, WSA_FLAG_OVERLAPPED, WSA_INVALID_EVENT, WSA_WAIT_FAILED, WSA_WAIT_TIMEOUT,
     };
 
     if timeout.is_zero() {
@@ -315,6 +321,14 @@ pub fn connect_address(address: &SocketAddr, timeout: Duration) -> io::Result<Tc
         let _ = unsafe { WSAStartup(0x0202, &mut data) };
     });
 
+    struct OwnedEvent(WSAEVENT);
+    impl Drop for OwnedEvent {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is an open event object owned exclusively by this guard.
+            unsafe { WSACloseEvent(self.0) };
+        }
+    }
+
     struct OwnedSocket(SOCKET);
     impl Drop for OwnedSocket {
         fn drop(&mut self) {
@@ -327,6 +341,12 @@ pub fn connect_address(address: &SocketAddr, timeout: Duration) -> io::Result<Tc
         SocketAddr::V4(_) => AF_INET as i32,
         SocketAddr::V6(_) => AF_INET6 as i32,
     };
+    // Made before the socket, so that the socket, which refers to it, closes first.
+    // SAFETY: WinSock is initialized above.
+    let event = OwnedEvent(unsafe { WSACreateEvent() });
+    if event.0 == WSA_INVALID_EVENT {
+        return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+    }
     // SAFETY: WinSock is initialized above; flags match Rust std's `TcpStream` socket creation.
     let raw = unsafe { WSASocketW(family, SOCK_STREAM, IPPROTO_TCP, null(), 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT) };
     if raw == INVALID_SOCKET {
@@ -356,9 +376,9 @@ pub fn connect_address(address: &SocketAddr, timeout: Duration) -> io::Result<Tc
         };
     }
 
-    let mut nonblocking = 1u32;
-    // SAFETY: `owned.0` is an open socket and `nonblocking` is a valid `u32`.
-    if unsafe { ioctlsocket(owned.0, FIONBIO, &mut nonblocking) } == SOCKET_ERROR {
+    // This also puts the socket in non-blocking mode.
+    // SAFETY: `owned.0` is an open socket and `event.0` an open event object.
+    if unsafe { WSAEventSelect(owned.0, event.0, FD_CONNECT as i32) } == SOCKET_ERROR {
         return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
     }
 
@@ -390,39 +410,29 @@ pub fn connect_address(address: &SocketAddr, timeout: Duration) -> io::Result<Tc
         if error != WSAEWOULDBLOCK && error != WSAEINPROGRESS {
             return Err(io::Error::from_raw_os_error(error));
         }
-        let mut writefds = FD_SET { fd_count: 1, fd_array: [0; 64] };
-        writefds.fd_array[0] = owned.0;
-        let mut exceptfds = FD_SET { fd_count: 1, fd_array: [0; 64] };
-        exceptfds.fd_array[0] = owned.0;
-        let mut tv = TIMEVAL {
-            tv_sec: timeout.as_secs().min(i32::MAX as u64) as i32,
-            tv_usec: timeout.subsec_micros() as i32,
-        };
-        if tv.tv_sec == 0 && tv.tv_usec == 0 {
-            tv.tv_usec = 1;
+        // SAFETY: one open event object, for the length of the call.
+        match unsafe { WSAWaitForMultipleEvents(1, (&event.0 as *const WSAEVENT).cast(), 1, millis(timeout) as u32, 0) } {
+            WSA_WAIT_TIMEOUT => return Err(io::Error::new(io::ErrorKind::TimedOut, "connection timed out")),
+            WSA_WAIT_FAILED => return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() })),
+            _ => {}
         }
-        // SAFETY: `writefds`, `exceptfds` and `tv` live across `select`.
-        let ready = unsafe { select(0, null_mut(), &mut writefds, &mut exceptfds, &tv) };
-        if ready == SOCKET_ERROR {
+        // SAFETY: `WSANETWORKEVENTS` is a plain C struct, which the call fills in.
+        let mut ended: WSANETWORKEVENTS = unsafe { zeroed() };
+        // SAFETY: `owned.0` is an open socket, `event.0` the event it was given and `ended` a valid struct.
+        if unsafe { WSAEnumNetworkEvents(owned.0, event.0, &mut ended) } == SOCKET_ERROR {
             return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
         }
-        if ready == 0 {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "connection timed out"));
-        }
-        let mut so_error = 0i32;
-        let mut len = size_of::<i32>() as i32;
-        // SAFETY: `owned.0` is an open socket and `so_error` holds `len` bytes.
-        if unsafe { getsockopt(owned.0, SOL_SOCKET, SO_ERROR, (&mut so_error as *mut i32).cast(), &mut len) } == SOCKET_ERROR {
-            return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
-        }
-        if so_error != 0 {
-            return Err(io::Error::from_raw_os_error(so_error));
-        }
-        if writefds.fd_count == 0 {
-            return Err(io::Error::new(io::ErrorKind::ConnectionRefused, "connection failed"));
+        match ended.iErrorCode[FD_CONNECT_BIT as usize] {
+            0 => {}
+            error => return Err(io::Error::from_raw_os_error(error)),
         }
     }
 
+    // A socket that still reports to an event cannot be put back in blocking mode.
+    // SAFETY: `owned.0` is an open socket; no event is given.
+    if unsafe { WSAEventSelect(owned.0, 0, 0) } == SOCKET_ERROR {
+        return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+    }
     let mut blocking = 0u32;
     // SAFETY: `owned.0` is an open socket and `blocking` is a valid `u32`.
     if unsafe { ioctlsocket(owned.0, FIONBIO, &mut blocking) } == SOCKET_ERROR {
