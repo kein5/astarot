@@ -1013,17 +1013,25 @@ fn large_text_and_a_narrow_window_keep_every_field_in_its_card() {
     }
 }
 
-/// Applies a workflow whose microphone node, renamed, holds `device`, and opens the Speech
-/// recognition page while another workflow is on the screen.
-fn recognition_page_over(desk: &mut Desk, device: Saved) -> Project {
+/// Applies a workflow whose nodes, renamed, hold `devices` (node, name, device), while another
+/// workflow is on the screen.
+fn apply_with_devices(desk: &mut Desk, devices: Vec<(&str, &str, Saved)>) -> Project {
     let core = Arc::clone(desk.run.realtime.backend().core());
     let mut plan = core.default_project().duplicate("ヘッドセット".into());
-    plan.graph.rename_node("in.mic", "会議のマイク").unwrap();
-    assert!(plan.graph.nodes.iter_mut().find(|node| node.id == "in.mic").unwrap().set_own(&NodeValue::Capture(device)));
+    for (id, name, device) in devices {
+        plan.graph.rename_node(id, name).unwrap();
+        assert!(plan.graph.nodes.iter_mut().find(|node| node.id == id).unwrap().set_own(&NodeValue::Capture(device)));
+    }
     let plan = core.save_project(plan).unwrap();
     assert!(core.select_project(plan.clone(), core.delivery_epoch()));
     desk.until("the workflow is listed", |desk| desk.workflow("ヘッドセット").is_some());
     assert_eq!(desk.app.node_graph().current_plan_id(), 0);
+    plan
+}
+
+/// The Speech recognition page over an applied workflow whose microphone node holds `device`.
+fn recognition_page_over(desk: &mut Desk, device: Saved) -> Project {
+    let plan = apply_with_devices(desk, vec![("in.mic", "会議のマイク", device)]);
     desk.app.open_common_settings();
     desk.app.settings_frame_mut().open_page(PageId::Transcription);
     desk.frames(4);
@@ -1060,5 +1068,61 @@ fn a_microphone_node_that_follows_the_default_did_not_choose_the_missing_one() {
     recognition_page_over(&mut desk, Saved { auto: true, ..Saved::default() });
     assert!(desk.labels().contains(&astarot_i18n::keys::cpui::first_run::BRIDGE_MIC_MISSING.to_string()), "{:#?}", desk.labels());
     assert!(desk.find(Role::Button, &open_device_page()).is_some());
+    desk.done();
+}
+
+#[test]
+fn the_setup_leads_from_a_missing_device_to_the_node_that_chose_it() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let device = |name: &str, id: &str| Saved { host: support::AUDIO_SYSTEM.into(), name: name.into(), id: id.into(), auto: false };
+    let node_button = |name: &str| astarot_i18n::tr!(ng::settings::OPEN_NODE, name = name).to_string();
+    let mic_missing = astarot_i18n::tr!(ng::settings::MIC_MISSING, name = "ヘッドセット").to_string();
+    let speaker_missing = astarot_i18n::tr!(ng::settings::SPEAKER_MISSING, name = "ヘッドセット").to_string();
+    let (mic, speaker) = (device("Mic B", "mic:Windows WASAPI:endpoint-Mic B"), device("Speaker B", "speaker:0:endpoint-Speaker B"));
+    for (gone, mic, speaker, words, found) in [
+        ("in.mic", device("Mic C", "mic:Windows WASAPI:gone"), speaker, mic_missing, "スピーカー: Speaker B"),
+        ("in.speaker", mic, device("Headset", "pipewire:gone"), speaker_missing, "マイク: Mic B"),
+    ] {
+        let mut desk = Desk::over(Arc::new(Devices), 1280.0, 1500.0, 100, false);
+        let plan = apply_with_devices(&mut desk, vec![("in.mic", "会議のマイク", mic), ("in.speaker", "ゲームの音", speaker)]);
+        let (name, other) = if gone == "in.mic" { ("会議のマイク", "ゲームの音") } else { ("ゲームの音", "会議のマイク") };
+        desk.app.first_run_mut().open_checklist();
+        // From the workflow on the screen, and then from the settings, by the way back to the setup.
+        for from in ["workflow", "settings"] {
+            if from == "settings" {
+                desk.app.open_common_settings();
+                desk.frames(4);
+                desk.click_on(Role::Button, &astarot_i18n::keys::cpui::safeguard::RETURN_SETUP.to_string());
+            }
+            desk.frames(4);
+            save_offscreen_png(&desk.target, &format!("setup-{gone}-{from}.png"));
+            assert!(desk.labels().iter().any(|label| label.ends_with(&words)), "{:#?}", desk.labels());
+            assert!(desk.labels().contains(&found.to_owned()), "{:#?}", desk.labels());
+            assert!(desk.find(Role::Button, &node_button(other)).is_none(), "its device is connected");
+
+            desk.click_on(Role::Button, &node_button(name));
+            desk.frames(20);
+            save_offscreen_png(&desk.target, &format!("setup-{gone}-{from}-opened.png"));
+            assert!(!desk.app.first_run_mut().is_open());
+            assert!(desk.app.is_graph_workspace());
+            let graph = desk.app.node_graph();
+            assert_eq!((graph.current_plan_id(), graph.selected_node_id(), &graph.drawer), (plan.id, Some(gone), &DetailDrawer::Node(gone.into())));
+        }
+        desk.done();
+    }
+}
+
+#[test]
+fn a_long_node_name_stays_inside_the_setup_and_is_read_whole() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::over(Arc::new(Devices), 870.0, 720.0, 150, false);
+    let name = "会議のときにヘッドセットと一緒に使っているほうのマイク（二本目）";
+    apply_with_devices(&mut desk, vec![("in.mic", name, Saved { name: "Mic C".into(), id: "mic:Windows WASAPI:gone".into(), ..Saved::default() })]);
+    desk.app.first_run_mut().open_checklist();
+    desk.frames(6);
+    save_offscreen_png(&desk.target, "setup-long-name.png");
+    let button = desk.get(Role::Button, &astarot_i18n::tr!(ng::settings::OPEN_NODE, name = name).to_string()).bounds().unwrap();
+    let setup = desk.get(Role::Dialog, &astarot_i18n::keys::first_run_setup::TITLE.to_string()).bounds().unwrap();
+    assert!(setup.x0 < button.x0 && button.x1 < setup.x1, "{button:?} in {setup:?}");
     desk.done();
 }

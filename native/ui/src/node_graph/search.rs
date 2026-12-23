@@ -183,6 +183,18 @@ pub(crate) fn node_title(node: &GraphNode) -> String {
     node.custom_name().map(str::to_owned).unwrap_or_else(|| display_kind_name(&node.kind))
 }
 
+/// A button that opens `node`. Words too long for the line are cut in the middle, where the name
+/// is; the hint and assistive technology have them whole.
+pub(crate) fn open_node_button(ui: &mut Ui<'_>, node: &GraphNode) -> cpui::Response {
+    let whole = tr!(astarot_i18n::keys::node_graph::settings::OPEN_NODE, name = node_title(node)).to_string();
+    let theme = ui.theme();
+    // CPUI's button: a padding and a line on each side.
+    let room = ui.available_width() - 2.0 * (1.75 * theme.spacing + 1.0);
+    let shown = segal_cpui::middle_ellipsis(&whole, room, |words| ui.font_system().measure(Font::ui(theme.font_size), words).ceil());
+    let button = ui.button(&shown).outline().aria_label(&whole);
+    if shown == whole { button.response() } else { button.tooltip(&whole).response() }
+}
+
 /// The common settings with what the node holds for itself over them, for the words on its card.
 fn own_values<'a>(common: &'a NodeConfigSummary, node: &GraphNode) -> Cow<'a, NodeConfigSummary> {
     if !node.has_own() {
