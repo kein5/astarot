@@ -400,8 +400,9 @@ fn speech_starts_while_the_server_still_streams_and_messages_follow_in_order() {
     // #279: the start delay and speech one after another (`test_scheduler.py`,
     // `test_tts.py::test_audio_arrives_before_response_completes` through the endpoints).
     let run = start(json!({}), Platform::Windows);
-    let server = FakeTts::speechcpp(1.5);
+    let server = FakeTts::speechcpp(0.1);
     server.set_pace(Duration::from_millis(15));
+    server.set_endless(true);
     speaking(&run, &server);
     run.ui.ok("/run/send_message_box", Some(json!({ "id": "o-1", "message": "first" })));
     run.ui.ok("/run/send_message_box", Some(json!({ "id": "o-2", "message": "second" })));
@@ -416,11 +417,10 @@ fn speech_starts_while_the_server_still_streams_and_messages_follow_in_order() {
     assert_eq!(spoken_inputs(&server), ["first"], "a later message was asked for while the first one speaks");
 
     // Each message is spoken whole, once, in the order it came.
-    server.set_pace(Duration::ZERO);
+    server.set_endless(false);
     eventually("all three are spoken", || run.status()["completed"] == 3);
     assert_eq!(spoken_inputs(&server), ["first", "second", "third"]);
-    let whole = (24000.0 * 1.5) as usize * 2;
-    assert_eq!(run.played_on(OUTPUT), whole * 3, "a message was cut or played twice");
+    assert_eq!(run.played_on(OUTPUT), server.sent(), "a message was cut or played twice");
     assert!(run.voice.played().iter().filter(|p| p.device == OUTPUT).all(|p| p.closed));
     let status = run.status();
     assert_eq!((status["dropped"].clone(), status["cancelled"].clone(), status["errors"].clone(), status["queued"].clone()), (json!(0), json!(0), json!(0), json!(0)), "{status}");
@@ -2456,7 +2456,7 @@ fn speech_goes_through_a_running_conversion_when_chosen() {
 #[test]
 fn turning_the_conversion_off_leaves_tts_on_and_its_speech_playing() {
     let run = converting_run();
-    let server = FakeTts::speechcpp(3.0);
+    let server = FakeTts::speechcpp(0.1);
     server.set_pace(Duration::from_millis(15));
     let mic = source("Mic (Realtek)").id.to_json();
     let (_files, options) = rvc_files("convert");
@@ -2478,15 +2478,14 @@ fn turning_the_conversion_off_leaves_tts_on_and_its_speech_playing() {
 
     // The conversion off while TTS reads: TTS stays on and the speech is not cut. The speech has
     // an output of its own at the server's 24 kHz, apart from the conversion's 48 kHz on the same
-    // device, and the conversion is turned off once that output has audio and the speech is not
-    // over (`active` is set before the speech is made).
+    // device. The conversion is turned off once that output has audio, and the speech goes on
+    // until the conversion has stopped.
     eventually("TTS turns on", || run.enable()["result"]["tts_enabled"] == true);
     let generation = run.generation();
     let speech_played = || run.voice.played().iter().filter(|p| p.device == OUTPUT && p.rate != 48000).map(|p| p.bytes.len()).sum::<usize>();
+    server.set_endless(true);
     run.ui.ok("/run/send_message_box", Some(json!({ "id": "v-1", "message": "goes on" })));
     eventually("the speech is audible", || speech_played() > 0);
-    let status = run.status();
-    assert_eq!((status["active"].clone(), status["completed"].clone()), (json!(true), json!(0)), "the speech was over before the conversion was turned off: {status}");
     run.ui.ok("/run/stop_direct_voice", None);
     eventually("the conversion stops", || {
         let state = run.ui.ok("/get/data/direct_voice_state", None);
@@ -2494,10 +2493,11 @@ fn turning_the_conversion_off_leaves_tts_on_and_its_speech_playing() {
     });
     let status = run.status();
     assert_eq!((status["tts_enabled"].clone(), status["tts_generation"].clone(), status["cancelled"].clone()), (json!(true), generation, json!(0)), "{status}");
-    server.set_pace(Duration::ZERO);
+    assert_eq!((status["active"].clone(), status["completed"].clone()), (json!(true), json!(0)), "the speech ended with the conversion: {status}");
+    server.set_endless(false);
     eventually("the speech plays to its end", || run.status()["completed"] == 1);
     assert_eq!((run.status()["cancelled"].clone(), run.status()["dropped"].clone()), (json!(0), json!(0)));
-    assert_eq!(speech_played(), (24000.0 * 3.0) as usize * 2, "the speech was cut or played twice");
+    assert_eq!(speech_played(), server.sent(), "the speech was cut or played twice");
     run.ui.ok("/run/send_message_box", Some(json!({ "id": "v-2", "message": "next" })));
     eventually("the next message is spoken", || run.status()["completed"] == 2);
     assert_eq!(spoken_inputs(&server), ["goes on", "next"]);
