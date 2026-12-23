@@ -79,7 +79,7 @@ While a dialog is open, the switches of the rows are disabled.
 
 ## Creating a workflow
 
-"+" in the sidebar opens the templates (`WorkflowTemplate` in `free_graph.rs`), including an empty one. The user gives a name and presses "Create (starts off)". A name has up to 64 characters, no control characters, and is not the name of another workflow. Renaming a workflow has the same rules (`workflow_name.rs`).
+"+" in the sidebar opens the templates (`WorkflowTemplate` in `free_graph.rs`), including an empty one. The name starts as the name of the template, with a number when another workflow has that name ("Captions only 2"). The user can change it, and presses "Create (starts off)". A name has up to 64 characters, no control characters, and is not the name of another workflow. Renaming a workflow has the same rules (`workflow_name.rs`).
 
 - Every node of the new workflow is off.
 - No device is chosen for the user, and no consent is filled in.
@@ -360,7 +360,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 ## ワークフローの作成
 
-サイドバーの「+」でテンプレート（`free_graph.rs`の`WorkflowTemplate`）を選ぶ。空のワークフローも選べる。名前を入力し、「オフで作成」を押す。名前は64文字以内で、制御文字と、ほかのワークフローと同じ名前は使えない。名前を変えるときの決まりも同じである（`workflow_name.rs`）。
+サイドバーの「+」でテンプレート（`free_graph.rs`の`WorkflowTemplate`）を選ぶ。空のワークフローも選べる。名前の欄には、テンプレートの名前が初めから入っている。ほかのワークフローが同じ名前を使っていれば、「字幕だけ 2」のように番号が付く。名前は変えられる。「オフで作成」を押すと作られる。名前は64文字以内で、制御文字と、ほかのワークフローと同じ名前は使えない。名前を変えるときの決まりも同じである（`workflow_name.rs`）。
 
 - 新しいワークフローのノードはすべてオフである。
 - 機器は代わりに選ばず、同意も済ませない。

@@ -30,21 +30,35 @@ pub(super) fn refusal(name: &str, taken: bool) -> Option<Key> {
     }
 }
 
+/// `name` for the first workflow called so, with its number for a later one.
+fn numbered(name: String, number: usize) -> String {
+    if number == 1 { name } else { format!("{name} {number}") }
+}
+
+/// `name`, with the first number that is free where another workflow has it.
+pub(super) fn first_free(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let mut number = 1;
+    loop {
+        let candidate = numbered(name.to_owned(), number);
+        if !taken(&candidate) {
+            return candidate;
+        }
+        number += 1;
+    }
+}
+
 /// The name of a copy of the workflow called `source`: one no workflow in `saved` has, with the
 /// end of `source` left out where the whole would be too long to save.
 pub(super) fn of_copy(source: &str, saved: &[Project]) -> String {
-    let numbered = |source: &str, number: usize| {
-        let name = tr!(flow_text::COPY_NAME, name = source).to_string();
-        if number == 1 { name } else { format!("{name} {number}") }
-    };
+    let copy = |source: &str, number: usize| numbered(tr!(flow_text::COPY_NAME, name = source).to_string(), number);
     let mut number = 1;
     loop {
-        let mut name = numbered(source, number);
+        let mut name = copy(source, number);
         let over = name.chars().count().saturating_sub(MAX_NAME_CHARS);
         if over > 0 {
             let kept = source.chars().count().saturating_sub(over + 1);
             let start: String = source.chars().take(kept).collect();
-            name = numbered(&format!("{}…", start.trim_end()), number);
+            name = copy(&format!("{}…", start.trim_end()), number);
         }
         if !is_taken(&name, saved, None, None) {
             return name;
