@@ -769,11 +769,10 @@ fn download_start_progress_and_apply_keep_viewed_card_pinned_in_grid_and_list() 
         };
 
         step(&mut ctx, &mut app, 4);
-        for _ in 0..8 {
-            ctx.input.pointer = Some((500.0, 300.0));
-            ctx.input.scroll = 60.0;
-            step(&mut ctx, &mut app, 2);
-        }
+        // The page opens at the head of the list. A scroll of the user's ends the hold on that place.
+        ctx.input.pointer = Some((500.0, 300.0));
+        ctx.input.scroll = 60.0;
+        step(&mut ctx, &mut app, 2);
         let initial_vad_y = label_y(&ctx, vad_name);
 
         // Download start -> progress -> ready -> applied (removes VAD_MISSING_NOTE above the catalog).
