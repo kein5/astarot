@@ -1,5 +1,6 @@
 //! The shown workflow at the left of the bottom bar: its mark and its name, the steps that come
-//! next, and what it does. The bar has one step at a time to press: save, then apply, then start.
+//! next, and what it does. The bar has one step at a time to press: save, then apply. Applying
+//! starts no input, and the bar has no step that does.
 use super::bar_notices::LEAST_ROOM;
 use super::sidebar::Command;
 use super::*;
@@ -29,7 +30,6 @@ enum Do {
     Copy,
     Save,
     Apply,
-    Start,
 }
 
 struct Step {
@@ -126,17 +126,6 @@ impl NodeGraphViewState {
                 hint: apply_waits.unwrap_or(ng::APPLY_EFFECT).to_string(),
                 ready: apply_waits.is_none(),
                 primary: apply_waits.is_none(),
-            });
-        } else if !dirty && applied && !read_only && !cx.audience.mic_live && has_mic_recognition(&project) {
-            let ready = unlocked && (!self.canvas.input_blocked || self.preset_menu_open);
-            steps.push(Step {
-                does: Do::Start,
-                icon: IconName::Mic,
-                label: ng::OPEN_START.to_string(),
-                name: ng::OPEN_START.to_string(),
-                hint: String::new(),
-                ready,
-                primary: ready,
             });
         }
         Standing { words: words.to_string(), warning, dirty, steps }
@@ -239,7 +228,6 @@ impl NodeGraphViewState {
                 });
             }
             Some(Do::Apply) => actions.push(NodeGraphAction::ApplyProject(Box::new(project))),
-            Some(Do::Start) => actions.push(NodeGraphAction::OpenSetting("voice_route.start_stop")),
             None => {}
         }
         used
@@ -387,12 +375,12 @@ mod tests {
     #[test]
     fn the_bar_offers_one_step_at_a_time_in_every_window() {
         let _lang = astarot_i18n::testing::use_language("ja");
-        let (copy, save, apply, start) = (ng::bar::EDIT_COPY, flow_text::SAVE_PLAN, ng::APPLY_ROUTE, ng::OPEN_START);
+        let (copy, save, apply) = (ng::bar::EDIT_COPY, flow_text::SAVE_PLAN, ng::APPLY_ROUTE);
         for (width, scale) in [(1280., 100), (1280., 200), (860., 100), (860., 200), (640., 100), (640., 200), (480., 100), (480., 200)] {
             for (state, words, steps) in [
-                ("default", ng::bar::APPLIED, vec![(copy, true), (start, true)]),
+                ("default", ng::bar::APPLIED, vec![(copy, true)]),
                 ("saved", ng::bar::UNAPPLIED, vec![(save, false), (apply, true)]),
-                ("applied", ng::bar::APPLIED, vec![(save, false), (start, true)]),
+                ("applied", ng::bar::APPLIED, vec![(save, false)]),
                 ("dirty", ng::bar::UNSAVED, vec![(save, true)]),
                 ("behind", ng::bar::CHANGED, vec![(save, false), (apply, true)]),
                 ("capturing", ng::bar::APPLIED, vec![(save, false)]),
@@ -409,7 +397,7 @@ mod tests {
                     n.role() != Role::Image && n.bounds().is_some_and(|b| b.y0 >= f64::from(top)) && [n.label(), n.value()].contains(&Some(name.as_str()))
                 });
                 let offered: Vec<_> = buttons.iter().filter_map(|n| {
-                    [copy, save, apply, start].into_iter().find(|key| n.label() == Some(&key.to_string())).map(|key| (key.to_string(), !n.is_disabled()))
+                    [copy, save, apply].into_iter().find(|key| n.label() == Some(&key.to_string())).map(|key| (key.to_string(), !n.is_disabled()))
                 }).collect();
                 // Without room for the name, a step that waits gives its place to the one that does not.
                 let shown: Vec<_> = steps.iter().filter(|(_, ready)| named || *ready || steps.len() == 1)

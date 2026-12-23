@@ -31,7 +31,7 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 | Sidebar, page buttons | Open the log (UC-27 in [Use cases](use-cases.md)), Resources and the settings. The open sidebar has their names beside the icons, the collapsed one the icons alone, in the same places (decided on 2026-12-23). In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page. The heading of the open list starts with the same icon and mark, as a picture that cannot be pressed (decided on 2026-12-23) |
 | Commands above the canvas | "Add node" as a button of its own, then undo, redo and search in one group (decided on 2026-12-23). The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
 | Commands over the canvas, lower left (decided on 2026-12-23) | Zoom in and out with the percentage between them, which returns to 100%, fit all nodes, center the selected node, and a menu for the wheel's behavior and the flow animation |
-| Bottom bar | One low line. At the left, the mark and the name of the open workflow, a menu to rename, duplicate or discard its changes, "Save", the next step ("Apply this route", or "Speech recognition → Start" once it is applied), and the state in words where there is room. At the right, [notices and warnings](#notices-and-warnings), the icons of [what is live](#what-is-live), the bell with the notices so far, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
+| Bottom bar | One low line. At the left, the mark and the name of the open workflow, a menu to rename, duplicate or discard its changes, "Save", "Apply this route" while the workflow on the screen is not the applied one, and the state in words where there is room. At the right, [notices and warnings](#notices-and-warnings), the icons of [what is live](#what-is-live), the bell with the notices so far, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
 
 The settings open in the same window, on Appearance, beside the sidebar. A row of the list goes back to the graph from the log, Resources and the settings. Escape does the same on the log and on Resources. On the log it first closes an open entry.
 
@@ -201,7 +201,7 @@ The row's switch and "Apply this route" do the same (`Core::start_workflow`):
 2. The core stops what runs and waits until the stop is confirmed.
 3. The core checks that the workflow, its version and the translation engine are still the ones the user confirmed, and then applies the workflow. If anything changed, it applies nothing and says so.
 
-**Applying starts no input.** The microphone starts from "Start" on the speech recognition page, which "Speech recognition → Start" in the bottom bar opens, and each feature starts from its own switch in the control panel. The workflow only limits where the results may go.
+**Applying starts no input.** The bottom bar has no button for it either (decided on 2026-12-23). The microphone starts from "Start" on the speech recognition page of the settings or from its switch in the control panel, and each other feature from its own switch in the control panel. The workflow only limits where the results may go.
 
 Turning the row's switch off is [Stop all](#stop-all), with the same question.
 
@@ -304,7 +304,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | サイドバーのページのボタン | 「ログ」（[ユースケース](use-cases.md)のUC-27）、「リソース」、「設定」を開く。サイドバーを広げているときはアイコンの横に名前を出し、畳んだときはアイコンだけにする。アイコンの位置は変わらない（2026-12-23の決定）。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く。広げたサイドバーでは、一覧の見出しの左端に同じアイコンと印を出す。こちらは絵だけで、押せない（2026-12-23の決定） |
 | キャンバスの上のコマンド | 独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索（2026-12-23の決定）。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
 | キャンバスの左下のコマンド（2026-12-23の決定） | 拡大と縮小、そのあいだの倍率（押すと100%に戻る）、すべてのノードを表示、選んだノードを中央に表示、ホイールの働きと流れの表示を選ぶメニュー |
-| ボトムバー | 低い1行の帯。左に、開いているワークフローの状態の印と名前、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」と、次にすること（「この経路を適用」。適用したあとは「音声認識 → 開始」）、入りきるときは状態の言葉。右に、[通知と警告](#通知と警告)、[いま生きている入出力](#いま生きている入出力)のアイコン、これまでの通知を出すベル、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |
+| ボトムバー | 低い1行の帯。左に、開いているワークフローの状態の印と名前、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」、表示中のワークフローを適用していない間は「この経路を適用」、入りきるときは状態の言葉。右に、[通知と警告](#通知と警告)、[いま生きている入出力](#いま生きている入出力)のアイコン、これまでの通知を出すベル、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |
 
 設定は同じウィンドウで、サイドバーの横に開き、最初に「デザイン」を表示する。「ログ」、「リソース」、設定からは、一覧の行を押すとグラフへ戻る。「ログ」と「リソース」ではEscでも戻る。「ログ」で行を開いているときは、先にその行を閉じる。
 
@@ -474,7 +474,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 2. 中核が、動いているものを止め、停止を確認できるまで待つ。
 3. ワークフローとその版、翻訳エンジンが、利用者が確かめたときと同じかを中核が調べてから適用する。どれかが変わっていれば適用せず、そのことを知らせる。
 
-**適用しても入力は始まらない。** マイクは音声認識のページの「開始」で始める。このページはボトムバーの「音声認識 → 開始」から開ける。ほかの機能は操作パネルのそれぞれのスイッチで始める。ワークフローが決めるのは、結果を流してよい先だけである。
+**適用しても入力は始まらない。** ボトムバーにも、入力を始めるボタンは置かない（2026-12-23の決定）。マイクは、設定の音声認識のページの「開始」か、操作パネルのスイッチで始める。ほかの機能は操作パネルのそれぞれのスイッチで始める。ワークフローが決めるのは、結果を流してよい先だけである。
 
 行のスイッチをオフにすると、[すべて停止](#すべて停止)と同じ確認を出し、同じように止める。
 
