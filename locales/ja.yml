@@ -1149,6 +1149,10 @@ config_page:
         right_hand: "右手"
         overlay_show_only_translated_messages:
             label: "翻訳後のメッセージのみ表示する"
+        section_label_launcher: "VRの中での操作"
+        launcher:
+            label: "手首にランチャーを表示する"
+            desc: "左手首を見ると、入力と出力の状態が出ます。右手のコントローラーでボタンを指してトリガーを引くと、入力をオンやオフにしたり、ワークフローやログのパネルを開いたりできます。SteamVRで使います。"
         section_label_steamvr: "SteamVR"
         steamvr_auto_launch:
             label: "SteamVRと一緒に起動する"
@@ -4986,6 +4990,34 @@ cpui:
         preview_clear: "試算を解除"
         search_graph_label: "メモリ使用量と安全モードのグラフ"
         search_graph_desc: "VRAMとRAMの実測使用量、安全モードの予算上限、機能ごとの見込み、制限中の機能を確認します。"
+# The pages inside VR: the launcher on the wrist and the panel it opens.
+vr_pages:
+  state_on: "オン"
+  state_off: "オフ"
+  chat_first: "先にデスクトップで確認してください。設定の「{{page}}」で「{{setting}}」をオンにすると、ここでも切り替えられます。"
+  chat_node_first: "先にデスクトップで確認してください。ノードグラフで「{{name}}」をオンにして保存し、ワークフローを開始し直します。"
+  chat_not_used: "このワークフローはVRChatへ送りません。送るには、デスクトップのノードグラフで変えてください。"
+  captions_shown: "表示中"
+  captions_hidden: "一時的に隠しています"
+  captions_off: "字幕の表示はオフです"
+  settings:
+    captions: "字幕"
+    show: "表示する"
+    place: "付ける場所"
+    head: "頭"
+    height: "高さ"
+    lower: "下げる"
+    raise: "上げる"
+    distance: "距離"
+    nearer: "近づける"
+    farther: "遠ざける"
+    size: "大きさ"
+    smaller: "小さくする"
+    larger: "大きくする"
+    reset: "位置を元に戻す"
+    volume: "読み上げの音量"
+    preset: "翻訳の言語プリセット"
+    preset_fixed: "「{{name}}」の言語プリセットは、デスクトップのノードグラフで変えられます。"
 node_graph:
     # サイドバーのリソースの画面（native/ui/src/node_graph/resources.rs）。
     resources:
@@ -5053,6 +5085,15 @@ node_graph:
         starting: "準備中"
         failed: "開始できないノードがあります"
         held: "安全モードで停止中のノードがあります"
+        # ワークフローの行の、アイコンの列の後ろに出す短い言葉。全文はツールチップに出る。
+        failed_short: "一部が失敗"
+        held_short: "一部を制限中"
+        different_short: "別の版が動作中"
+        missing_source_short: "読み込めません"
+        # 名前の下のアイコンが示す入力と出力。ツールチップと読み上げで使う。
+        parts_live: "動作中: {{list}}"
+        parts_failed: "開始できない: {{list}}"
+        parts_idle: "止まっている: {{list}}"
         selected: "表示中"
         unknown: "状態が分かりません。相手に聞こえているかもしれません。"
         unconfirmed: "停止を確認できません。まだ聞こえているかもしれません。"

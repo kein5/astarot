@@ -837,7 +837,7 @@ fn a_late_stop_neither_cancels_a_new_download_nor_reports_it_stopped() {
     let world = World::default();
     let ui = world.start();
     let core = ui.backend.core();
-    let targets = core.workflow_stop_targets(None);
+    let targets = core.workflow_stop_targets(core.delivery_epoch(), None);
     let mut report = core.stop_workflow_targets(targets);
     assert_eq!(report.downloads, StopState::Stopped);
     let mut delayed = report;

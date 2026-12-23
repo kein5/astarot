@@ -8,6 +8,8 @@
 //!   pushes it away or pulls it in, the trigger held with the grip scales it. Letting go saves
 //!   where it is ([`Event::Position`](super::Event::Position)). A window on a hand cannot be
 //!   grabbed with that hand.
+//! - On a page of the app ([`super::panes`]) the trigger presses what the laser is on. A page is
+//!   not grabbed, and covers the windows behind it.
 //!
 //! Nothing here logs user text; the log lines name hands, windows and states.
 //!
@@ -15,7 +17,8 @@
 
 use super::{Overlay, State, Surface};
 use crate::layout;
-use crate::math::{self, Mat34, Mat4, Vec3};
+use crate::math::{self, Mat34, Mat4, Tracker, Vec3};
+use crate::panes::{Pane, place_on};
 use crate::pose::{self, GrabSmoother, ScaleIcon};
 use crate::runtime::{ControllerState, Device, HMD, Hand, Handle, INVALID_DEVICE, Intersection, VrError};
 use crate::timing;
@@ -70,8 +73,38 @@ pub(super) struct Interaction {
     /// The subtitles' last pictures' alpha, for what can be pointed at.
     images: [Option<(u32, u32, Vec<u8>)>; 2],
     /// (grip, what is hit) per hand, logged when it changes.
-    debug: HashMap<Device, (bool, Option<Surface>)>,
+    debug: HashMap<Device, (bool, Option<Target>)>,
     error: Option<String>,
+}
+
+/// What a laser is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Log(Surface),
+    Page(Pane),
+}
+
+impl Target {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Log(surface) => surface.key(),
+            Self::Page(pane) => pane.overlay_key(),
+        }
+    }
+}
+
+/// A hand whose laser is on a page of the app.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Aim {
+    pub(super) hand: Device,
+    pub(super) pane: Pane,
+    /// Where on the page, as [`PaneInput`](crate::panes::PaneInput) has it.
+    pub(super) place: (f64, f64),
+    pub(super) trigger: bool,
+    pub(super) pressed_now: bool,
+    pub(super) stick: (f64, f64),
+    /// The same place in the room, and the way the page faces.
+    pub(super) hit: (Vec3, Vec3),
 }
 
 /// Keeps a subtitle's alpha for the laser (`self.images`).
@@ -112,7 +145,7 @@ fn pointer_image(icon: ScaleIcon) -> Vec<u8> {
     rgba
 }
 
-type PoseOf<'a> = &'a dyn Fn(Option<Device>) -> Option<Mat4>;
+pub(super) type PoseOf<'a> = &'a dyn Fn(Option<Device>) -> Option<Mat4>;
 
 impl Overlay {
     // ---- the overlays the controllers use ---------------------------------------------
@@ -223,12 +256,12 @@ impl Overlay {
         settings.opacity > 0.0 && timing::subtitle_visible(settings.fadeout_duration, state.fade[surface.index()])
     }
 
-    /// The nearest window the hand can point at. A window fixed to that hand cannot take its
-    /// input, and should not block another window behind it.
-    fn pointing_overlay(&self, state: &mut State, ray: &Mat4, hand: Device) -> Option<(Surface, Intersection)> {
-        let mut best: Option<(Surface, Intersection)> = None;
+    /// The nearest window or page the hand can point at. One fixed to that hand cannot take its
+    /// input, and should not block another one behind it.
+    fn pointing_overlay(&self, state: &mut State, ray: &Mat4, hand: Device) -> Option<(Target, Intersection)> {
+        let mut best: Option<(Target, Intersection)> = None;
         for surface in Surface::ALL {
-            if state.settings[surface.index()].opacity <= 0.0 {
+            if state.captions_hidden || state.settings[surface.index()].opacity <= 0.0 {
                 continue;
             }
             let tracker = state.settings[surface.index()].tracker.clone();
@@ -241,14 +274,24 @@ impl Overlay {
                 continue;
             }
             if best.as_ref().is_none_or(|(_, b)| hit.distance < b.distance) {
-                best = Some((surface, hit));
+                best = Some((Target::Log(surface), hit));
+            }
+        }
+        for pane in Pane::ALL {
+            let Some(handle) = state.panes.handle(pane).filter(|_| state.panes.shows(pane)) else { continue };
+            if pane == Pane::Launcher && Self::tracker(state, "LeftHand") == (Tracker::LeftHand, Some(hand)) {
+                continue;
+            }
+            let Some(hit) = Self::intersect_handle(state, handle, ray) else { continue };
+            if best.as_ref().is_none_or(|(_, b)| hit.distance < b.distance) {
+                best = Some((Target::Page(pane), hit));
             }
         }
         best
     }
 
     /// Lifts a faded subtitle back (`wakeOverlay`).
-    fn wake(&self, state: &mut State, surface: Surface) {
+    pub(super) fn wake(&self, state: &mut State, surface: Surface) {
         let index = surface.index();
         state.last_update[index] = std::time::Instant::now();
         state.fade[index] = 1.0;
@@ -278,6 +321,10 @@ impl Overlay {
     pub(super) fn update_input(&self, state: &mut State, pose_of: PoseOf, now: f64) -> Result<(), VrError> {
         let mut controllers: HashMap<Device, Option<ControllerState>> = HashMap::new();
         if state.input.grabbing.is_some() {
+            // The trigger scales the held window: it is no press on a page, also once let go of.
+            let hands = [Hand::Left, Hand::Right].map(|side| state.session.as_mut().map_or(INVALID_DEVICE, |s| s.hand(side)));
+            state.panes.leave();
+            state.panes.forget_triggers(hands);
             return self.update_grab(state, pose_of, now, &mut controllers);
         }
         self.update_pointing(state, pose_of, now, &mut controllers)
@@ -413,22 +460,43 @@ impl Overlay {
     /// Nothing held: each hand points or grabs (`updateGrab`'s last part).
     fn update_pointing(&self, state: &mut State, pose_of: PoseOf, now: f64, controllers: &mut HashMap<Device, Option<ControllerState>>) -> Result<(), VrError> {
         let mut pointer: Option<(Vec3, Vec3)> = None;
+        let mut aims = Vec::new();
         for side in [Hand::Left, Hand::Right] {
             let hand = state.session.as_mut().map_or(INVALID_DEVICE, |s| s.hand(side));
             let ray = if hand == INVALID_DEVICE { None } else { self.ray_of(state, pose_of, hand, now) };
             let controller = if ray.is_some() { Self::controller(state, controllers, hand) } else { None };
             let grip = ray.is_some() && controller.is_some_and(|c| c.grip());
             let found = ray.as_ref().and_then(|ray| self.pointing_overlay(state, ray, hand));
-            let target = found.map(|(surface, _)| surface);
+            let target = found.map(|(target, _)| target);
+            let pressed_now = state.panes.trigger_pressed(hand, controller.map(|c| c.trigger()));
             let debug = (grip, target);
             if state.input.debug.get(&hand) != Some(&debug) {
                 state.input.debug.insert(hand, debug);
-                self.log(&format!("overlay grab: hand {hand} grip {grip} hit {}", target.map_or("none", Surface::key)));
+                self.log(&format!("overlay grab: hand {hand} grip {grip} hit {}", target.map_or("none", Target::key)));
             }
             let grip_prev = state.input.grip_prev.get(&hand).copied().unwrap_or(false);
             let grip_pressed_now = grip && !grip_prev;
             state.input.grip_prev.insert(hand, grip);
-            let Some((surface, hit)) = found else { continue };
+            let Some((target, hit)) = found else { continue };
+            let surface = match target {
+                Target::Log(surface) => surface,
+                Target::Page(pane) => {
+                    // Buttons that cannot be read are not let go of: the hand has left the page.
+                    if let Some(controller) = controller {
+                        let (width, height) = state.panes.size(pane);
+                        aims.push(Aim {
+                            hand,
+                            pane,
+                            place: place_on(hit.uv, width, height),
+                            trigger: controller.trigger(),
+                            pressed_now,
+                            stick: controller.axis,
+                            hit: (hit.point, hit.normal),
+                        });
+                    }
+                    continue;
+                }
+            };
             if !grip_pressed_now {
                 if !grip && Self::is_visible(state, surface) {
                     pointer.get_or_insert((hit.point, hit.normal));
@@ -457,8 +525,11 @@ impl Overlay {
             self.log(&format!("overlay: controller {hand} grabbed the {}", surface.key()));
             self.show_pointer(state, Some((hit.point, hit.normal)), COLOR_POINTER, 1.0, ScaleIcon::Dot);
             self.set_highlight(state, Some(surface));
+            state.panes.leave();
             return Ok(());
         }
+        // The hand that has a page has the pointer's one mark too.
+        let pointer = self.point_at_panes(state, &aims, now).or(pointer);
         self.show_pointer(state, pointer, if pointer.is_some() { COLOR_POINTER } else { COLOR_NORMAL }, 1.0, ScaleIcon::Dot);
         Ok(())
     }

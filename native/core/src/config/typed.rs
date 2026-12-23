@@ -514,6 +514,9 @@ groups! {
         auto_clear_message_box: bool = AUTO_CLEAR_MESSAGE_BOX,
         send_only_translated: bool = SEND_ONLY_TRANSLATED_MESSAGES,
         send_to_vrc: bool = SEND_MESSAGE_TO_VRC,
+        /// Sending to VRChat was on once, turned on by the user on the desktop. The launcher in VR
+        /// turns it on again only then.
+        send_to_vrc_confirmed: bool = SEND_MESSAGE_TO_VRC_CONFIRMED,
         send_received_to_vrc: bool = SEND_RECEIVED_MESSAGE_TO_VRC,
         /// The route switches (#1077): which outputs take their input, and whether with the translation.
         routes: RouteSwitches = ROUTE_SWITCHES,
@@ -549,6 +552,8 @@ groups! {
         large_log: bool = OVERLAY_LARGE_LOG,
         large_log_settings: Value = OVERLAY_LARGE_LOG_SETTINGS,
         desktop: bool = OVERLAY_DESKTOP,
+        /// The launcher on the left wrist inside VR, and the panel it opens.
+        vr_launcher: bool = VR_LAUNCHER,
         desktop_settings: Value = OVERLAY_DESKTOP_SETTINGS,
         desktop_placement: Value = OVERLAY_DESKTOP_PLACEMENT,
         io_flow: Value = IO_FLOW_OVERLAY_SETTINGS,

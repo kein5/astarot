@@ -123,6 +123,7 @@ fn typing_reaches_vrchat_and_turning_sending_off_ends_it() {
     assert_eq!(received(&socket, Duration::from_secs(2)), Some(typing(true)));
     assert_eq!(ui.ok("/set/disable/send_message_to_vrc", None), false);
     assert_eq!(received(&socket, Duration::from_secs(2)), Some(typing(false)), "turning sending off ends typing");
+    assert_eq!(ui.backend.core().config().get("SEND_MESSAGE_TO_VRC_CONFIRMED"), true, "that it was on is remembered");
     ui.ok("/run/typing_message_box", None);
     assert_eq!(received(&socket, Duration::from_millis(300)), None, "nothing goes out while off");
     assert_eq!(ui.ok("/set/enable/send_message_to_vrc", None), true);
@@ -218,9 +219,12 @@ fn only_an_indicator_the_app_turned_on_is_turned_off() {
     assert_eq!(ui.ok("/run/stop_typing_message_box", None), true);
     assert_eq!(ui.ok("/set/disable/send_message_to_vrc", None), false);
     assert_eq!(received(&socket, Duration::from_millis(300)), None, "the indicator was not the app's");
+    let confirmed = || ui.backend.core().config().get("SEND_MESSAGE_TO_VRC_CONFIRMED");
+    assert_eq!(confirmed(), false, "it was never on");
 
     // Turning sending on does not start typing by itself.
     assert_eq!(ui.ok("/set/enable/send_message_to_vrc", None), true);
+    assert_eq!(confirmed(), true);
     assert_eq!(received(&socket, Duration::from_millis(300)), None);
     // An indicator the app turned on is turned off even if sending went off in between.
     ui.ok("/run/typing_message_box", None);
@@ -512,7 +516,7 @@ fn workflow_reopen_never_reuses_a_stopped_sender_or_publishes_a_rejected_activat
     assert!(core.activate_workflow(saved, core.revoke_delivery()));
     assert!(!Arc::ptr_eq(&rejected, &opened.last()));
     report.connections = StopState::Stopped;
-    core.recheck_workflow_stop(core.workflow_stop_targets(None), &mut report);
+    core.recheck_workflow_stop(core.workflow_stop_targets(core.delivery_epoch(), None), &mut report);
     assert_ne!(report.connections, StopState::Stopped);
     let live = opened.last();
     assert!(!live.stopped.load(Ordering::SeqCst));

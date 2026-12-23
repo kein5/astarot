@@ -445,6 +445,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/overlay_small_log_settings", OPEN, keys::OVERLAY_SMALL_LOG_SETTINGS);
     b.get("/get/data/overlay_large_log", OPEN, keys::OVERLAY_LARGE_LOG);
     b.get("/get/data/overlay_large_log_settings", OPEN, keys::OVERLAY_LARGE_LOG_SETTINGS);
+    b.get("/get/data/vr_launcher", OPEN, keys::VR_LAUNCHER);
 
     // Captions over the desktop (drawn by the UI in its own window)
     b.switch("overlay_desktop", keys::OVERLAY_DESKTOP, true);

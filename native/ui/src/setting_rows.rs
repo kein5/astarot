@@ -198,7 +198,12 @@ impl Writes {
         self.take_ended(id);
         let mut request = Pending::new(endpoint);
         request.slot.send(link, endpoint, data);
-        if matches!(endpoint, "/set/data/direct_voice_settings" | "/set/data/voice_settings") { request.draft = data.cloned(); }
+        if matches!(
+            endpoint,
+            "/set/data/direct_voice_settings" | "/set/data/voice_settings" | "/set/data/overlay_small_log_settings" | "/set/data/overlay_large_log_settings"
+        ) {
+            request.draft = data.cloned();
+        }
         self.pending.insert(id, request);
         true
     }

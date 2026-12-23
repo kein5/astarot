@@ -1,6 +1,7 @@
 //! What a press asks for, from a hotkey, a switch or the tray: the hotkeys' actions, the main
 //! switches and the presses that wait for the core.
 use super::*;
+use crate::realtime::CaptureHold;
 
 impl SettingsApp {
     /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
@@ -182,6 +183,14 @@ impl SettingsApp {
         true
     }
 
+    /// What holds the inputs now, for a switch that is not of this window.
+    pub(super) fn capture_hold(&mut self) -> CaptureHold {
+        CaptureHold {
+            log_folder: self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE)),
+            mic_model: self.mic_model_changing(),
+        }
+    }
+
     pub(super) fn mic_model_changing(&mut self) -> bool {
         self.transcription_page.downloads_mut().mic_model_changing()
             || self.downloads.mic_model_changing()
@@ -209,10 +218,16 @@ impl SettingsApp {
     /// Advance a project change without drawing a window. Returns the next timer delay.
     pub fn poll_project_switch(&mut self) -> Option<Duration> {
         let controller = self.realtime.as_ref()?;
-        let had_stop_result = self.io_flow.last_stop().is_some();
         let switching = self.io_flow.finish_switch(controller);
-        if had_stop_result && self.io_flow.last_stop().is_none() {
+        if self.io_flow.take_overtaken() {
+            self.node_graph.stop_overtaken();
+            self.recovery = None;
+        }
+        // Something was started or stopped since, here or inside VR. That is what there is to tell.
+        let last = controller.last_stop().get().map(|(stop, _)| stop);
+        if self.node_graph.told_stop().is_some_and(|told| last != Some(told)) {
             self.node_graph.retire_stop_result();
+            self.io_flow.stop_report = None;
         }
         self.poll_recovery();
         if switching {
@@ -240,7 +255,15 @@ impl SettingsApp {
     /// are in. Returns how long until there is something to do again, or nothing without a core.
     pub fn sync_voice(&mut self) -> Option<Duration> {
         self.check_project_stop();
+        let hold = self.capture_hold();
+        if let Some(realtime) = &self.realtime {
+            realtime.hold_capture(hold);
+        }
         let wait = self.read_voice();
+        // A stop from inside VR comes before this check or after the presses, never between them.
+        let realtime = self.realtime.clone();
+        let _no_stop = realtime.as_ref().map(|realtime| realtime.hold_stops());
+        self.check_project_stop();
         self.press_waiting();
         wait
     }

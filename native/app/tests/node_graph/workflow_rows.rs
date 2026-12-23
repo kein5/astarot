@@ -1,9 +1,9 @@
-//! The rows of the workflow list in the whole window: the mark before the name is all a row shows
-//! of its state, and the words stay in what a reader hears and in the tooltip.
+//! The rows of the workflow list in the whole window: a row shows its state with the mark before
+//! the name and the icons under it, and the words stay in what a reader hears and in the tooltip.
 
 use super::*;
 use cpui::accesskit::Rect;
-use segal_cpui::ItemMark;
+use segal_cpui::{ItemMark, node_card::PORT_AUDIO_COLOR};
 
 const NAME: &str = "字幕だけ";
 const NODES: [&str; 4] = ["tpl.mic", "tpl.asr", "tpl.tx", "tpl.caption"];
@@ -18,6 +18,8 @@ struct Row {
     mark: ItemMark,
     /// The pixels of the mark, from the left edge of the row to the gap before the name.
     ink: Vec<(u32, u32, u32)>,
+    /// The colors of what is drawn under the name.
+    line: std::collections::BTreeSet<u32>,
 }
 
 /// The default workflow and one other, which is open and applied.
@@ -30,6 +32,12 @@ struct Stage {
 }
 
 impl Row {
+    /// Whether an icon under the name has this color.
+    fn lit(&self, color: cpui::Color) -> bool {
+        self.line.iter().any(|drawn| [(16, color.r), (8, color.g), (0, color.b)].iter()
+            .all(|(shift, v)| (((drawn >> shift) & 0xff) as f32 - v * 255.).abs() < 40.))
+    }
+
     /// Where the row, and the mark in it, stand: the first and the last column and line of its pixels.
     fn stand(&self) -> (Rect, [u32; 4]) {
         let (x, y) = (|| self.ink.iter().map(|p| p.0), || self.ink.iter().map(|p| p.1));
@@ -87,9 +95,8 @@ impl Stage {
         let ink: Vec<_> = (from..).map(column).take_while(|ink| !ink.is_empty()).flatten().collect();
         let to = ink.last().unwrap().0;
 
-        // The row writes no second line: under the name there is only its ground.
         let below = place.y1 as u32 - 8 - (8. * self.scale) as u32..place.y1 as u32 - 8;
-        assert!(below.clone().all(|y| (to + 1..to + 1 + (80. * self.scale) as u32).all(|x| pixel(x, y) == ground)), "{said}");
+        let line = below.flat_map(|y| (to + 1..to + 1 + (80. * self.scale) as u32).map(move |x| pixel(x, y))).filter(|color| *color != ground).collect();
 
         // A ring in one of the colors, and whether something stands inside it.
         let near = |a: u32, b: cpui::Color| [(16, b.r), (8, b.g), (0, b.b)].iter()
@@ -106,7 +113,7 @@ impl Stage {
             (false, false, true, true) => ItemMark::Failed,
             other => panic!("no mark of a state: {other:?}, {said}"),
         };
-        Row { said, hint, place, mark, ink }
+        Row { said, hint, place, mark, ink, line }
     }
 
     /// The row of the applied workflow.
@@ -141,7 +148,8 @@ impl Stage {
 }
 
 fn starts(row: &Row, detail: &str) {
-    assert!(row.said.starts_with(&format!("2 / 2  {NAME}  {detail}  ")), "{detail}: {}", row.said);
+    let rest = row.said.strip_prefix(&format!("2 / 2  {NAME}  {detail}")).unwrap_or_else(|| panic!("{detail}: {}", row.said));
+    assert!(rest.starts_with("  ") || rest.starts_with('\n'), "{detail}: {}", row.said);
     assert!(row.hint.starts_with(&format!("{NAME}\n{detail}\n")), "{detail}: {}", row.hint);
 }
 
@@ -177,6 +185,12 @@ fn a_mark_alone_tells_the_state_and_the_words_stay_for_a_reader_and_the_tooltip(
             let row = stage.applied();
             starts(&row, detail);
             assert_eq!(row.mark, *mark, "{state} at {scale}%");
+            // Under the name: the icon of a microphone that captures, gray ones for what is on and
+            // does not run, and words where the state is not known.
+            let (mic, named) = (row.lit(PORT_AUDIO_COLOR), |words: &dyn std::fmt::Display| row.said.contains(&words.to_string()));
+            assert_eq!((mic, named(&astarot_i18n::tr!(ng::sidebar::PARTS_LIVE, list = ""))), (audience.mic_live, audience.mic_live), "{state} at {scale}%");
+            assert_eq!(named(&astarot_i18n::tr!(ng::sidebar::PARTS_IDLE, list = "")), *state == "capturing", "{state} at {scale}%");
+            assert_eq!(row.line.is_empty(), !audience.mic_live && *state != "unknown", "{state} at {scale}%");
             // Neither the row, its switch nor its mark moves with the state.
             let (disabled, switch) = stage.switch();
             assert!(!disabled, "{state} at {scale}%");
@@ -208,6 +222,7 @@ fn a_mark_alone_tells_the_state_and_the_words_stay_for_a_reader_and_the_tooltip(
         let row = stage.applied();
         starts(&row, &ng::STATE_READ_ONLY.to_string());
         assert_eq!((row.mark, row.stand(), stage.switch()), (ItemMark::Attention, place.0, (true, place.1)), "{scale}%");
+        assert!(!row.line.is_empty() && !row.lit(PORT_AUDIO_COLOR), "its few words: {scale}%");
         assert_eq!(stage.pointed(&row), row.hint, "{scale}%");
 
         // The Tab key opens the tooltip as the pointer does.
@@ -247,12 +262,13 @@ fn a_capture_neither_moves_nor_changes_the_mark() {
     let before = stage.applied();
     assert!(before.said.contains(&ng::MIC_IDLE.to_string()), "{}", before.said);
     assert_eq!(before.mark, ItemMark::Running);
+    assert!(!before.line.is_empty() && !before.lit(PORT_AUDIO_COLOR));
     let switch = stage.switch();
     stage.host.audience = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
     for step in 0..12 {
         stage.frames(1, 40);
         let row = stage.applied();
-        assert!(row.said.contains(&ng::CAPTURING.to_string()), "{}", row.said);
+        assert!(row.said.contains(&ng::CAPTURING.to_string()) && row.lit(PORT_AUDIO_COLOR), "{}", row.said);
         assert_eq!((row.place, stage.switch(), row.ink), (before.place, switch, before.ink.clone()), "frame {step}");
     }
     stage.host.audience = idle;

@@ -53,6 +53,7 @@ pub mod updates;
 pub mod voice;
 
 pub use adapters::Osc;
+pub use overlay::VrPages;
 pub use astarot_speech_server::server::PreviewMemoryRefusal;
 pub use realtime_asr::{CaptionPermission, RealtimeLimits};
 pub use routes::routes;

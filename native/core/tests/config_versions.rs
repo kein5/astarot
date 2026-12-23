@@ -132,6 +132,7 @@ fn the_settings_of_removed_features_are_not_written_back() {
             for key in RETIRED_KEYS {
                 assert!(!file.contains_key(key), "{older} {check}: {key} is still written");
             }
+            assert_eq!(file.get("VR_LAUNCHER"), Some(&json!(true)), "{older} {check}: the launcher starts on, whatever the earlier VR UI had");
             assert_eq!(file["SETTING_OF_A_NEWER_VERSION"], true, "{older} {check}: the unknown key is kept");
             config.set("UI_LANGUAGE", json!("en")).unwrap();
             config.save_now();

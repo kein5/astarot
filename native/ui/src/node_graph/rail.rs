@@ -182,7 +182,7 @@ fn paint_ground(painter: &mut Painter<'_>, theme: &SegalTheme, radius: f32) {
 
 /// Paints the icon all workflows share, with the mark of the one that is on and how far it has
 /// turned. The mark stands on a patch of `ground`.
-pub(super) fn paint_workflows(painter: &mut Painter<'_>, theme: &SegalTheme, mark: (ItemMark, f32), ink: Color, ground: Color) {
+pub(crate) fn paint_workflows(painter: &mut Painter<'_>, theme: &SegalTheme, mark: (ItemMark, f32), ink: Color, ground: Color) {
     let at = icon_box(painter, super::sidebar::icon_side(theme));
     painter.icon(IconName::List, at, ink);
     paint_mark(painter, theme, mark, ground);
@@ -377,7 +377,7 @@ pub(super) mod tests {
             if let Some(state) = state {
                 let (name, detail) = hint.split_once('\n').expect("two lines");
                 assert_eq!(name, "Plan A", "{mark:?}");
-                assert!(detail.contains(state) && !detail.contains('\n'), "{mark:?}: {hint}");
+                assert!(detail.lines().next().unwrap().contains(state), "{mark:?}: {hint}");
                 assert_eq!(says, format!("{}\n{hint}", words::SELECTED), "{mark:?}");
             } else {
                 assert_eq!(hint, words::WORKFLOWS.to_string());
@@ -400,7 +400,7 @@ pub(super) mod tests {
             assert!(near(shown.pixel(x - 5.5, y), ground), "{mark:?}: {:?}", shown.pixel(x - 5.5, y));
 
             // The row in the open list has the same mark in the column of the icons, and says the
-            // same words without drawing them.
+            // same words. Under its name it draws a line, unless it is off.
             shown.0.view.sidebar.collapsed = false;
             shown.frames(3);
             let nodes = shown.1.accessibility().nodes;
@@ -415,11 +415,10 @@ pub(super) mod tests {
                 _ => (6.5, 0.),
             };
             assert!(near(shown.pixel(cx + dx, cy + dy), color), "{mark:?}: {:?}, not {color:?}", shown.pixel(cx + dx, cy + dy));
-            for y in (row.y0 as u32 + 1..row.y1 as u32).filter(|&y| (y as f32 + 0.5 - cy).abs() > 10.) {
-                for x in row.x0 as u32 + 1..row.x1 as u32 {
-                    assert!(near(shown.pixel(x as f32, y as f32), ground), "{mark:?} draws a second line at {x}, {y}");
-                }
-            }
+            let drawn = |mut lines: std::ops::Range<u32>| lines.any(|y| (row.x0 as u32 + 1..row.x1 as u32).any(|x| !near(shown.pixel(x as f32, y as f32), ground)));
+            let (top, middle, bottom) = (row.y0 as u32 + 1, cy as u32, row.y1 as u32);
+            assert!(!drawn(top..top + 8) && !drawn(bottom - 8..bottom), "{mark:?}");
+            assert_eq!([drawn(top..middle - 10), drawn(middle + 11..bottom)], [mark != ItemMark::Off; 2], "{mark:?}");
         }
     }
 

@@ -62,8 +62,8 @@ If you still use 0.8.0, read [this page as it was in the 0.8.0 release](https://
 
 - **Other people's words are not in the captions on the desktop.** Those captions show only what your own microphone heard, in 0.9.0 and in the beta. What other people say appears in the captions in VR and in the OBS browser source.
 - There is no list of earlier messages on the desktop. A line is gone when its caption disappears.
-- Screen readers cannot read what the app shows in VR (the captions and, up to 0.9.0, the VR UI). It is sent to SteamVR as images.
-- The VR UI, which the app has up to 0.9.0, shows the latest caption of your own voice. Feature switches and typing are not available in VR.
+- Screen readers cannot read what the app shows in VR (the captions and the VR UI). It is sent to SteamVR as images.
+- The VR UI of 0.9.0 shows the latest caption of your own voice and has no switches. In the beta after 0.10.0-beta.2, you can turn workflows on and off in VR instead. Opening its panel takes a controller in each hand. You cannot type in VR.
 - In 0.9.0, leave "Check recognized lines before sending" off. A line it holds back does not appear in the message box, so you cannot send it.
 - How accurate the captions and chat reading are depends on the microphone, the noise around you, how you speak, the language, and the engine and model you choose. Mistakes happen. Check anything important with the other person.
 - There is no light or high-contrast theme, and the app does not follow the operating system's high-contrast (forced colors) mode.
@@ -140,8 +140,8 @@ ASTAROTは字幕と読み上げとチャットの読み取りを1つにまとめ
 
 - デスクトップの字幕に相手の発言は出ません。0.9.0でもベータ版でも、出るのは自分のマイクで認識した文だけです。相手の発言はVRの字幕とOBSブラウザソースに出ます。
 - デスクトップで過去の発言の一覧は見られません。字幕が消えた文は読み返せません。
-- VRの中の表示（字幕と0.9.0までのVR UI）は、スクリーンリーダーでは読めません。SteamVRに画像として渡しているためです。
-- 0.9.0までのVR UIに出るのは、自分の声の最新の字幕です。VRの中では、機能のオンとオフの切り替えと文の入力はできません。
+- VRの中の表示（字幕とVR UI）は、スクリーンリーダーでは読めません。SteamVRに画像として渡しているためです。
+- 0.9.0のVR UIに出るのは自分の声の最新の字幕で、スイッチはありません。0.10.0-beta.2の次のベータ版では、代わりにVRの中でワークフローをオンやオフにできます。パネルを開くには、両手にコントローラーが要ります。VRの中で文は入力できません。
 - 0.9.0では、「認識した文を送る前に確かめる」をオフのままにしてください。オンにすると、止めた文が入力欄に入らないので、送れません。
 - 字幕とチャット読み取りの精度は、マイク、周りの音、話し方、言語、選んだエンジンとモデルで変わります。誤りが出ることがあります。大事な内容は相手に確かめてください。
 - 明るいテーマとハイコントラストのテーマはありません。OSのハイコントラスト（強制カラー）の表示にも対応していません。

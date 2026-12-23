@@ -6,6 +6,8 @@
 mod support;
 #[path = "node_graph/card_settings.rs"]
 mod card_settings;
+#[path = "node_graph/two_screens.rs"]
+mod two_screens;
 #[path = "node_graph/setup_card.rs"]
 mod setup_card;
 #[path = "node_graph/workflow_rows.rs"]
@@ -5093,7 +5095,8 @@ fn workflow_row_names_a_capture_outside_its_nodes_as_the_cards_do() {
         };
         let row = tree.nodes.iter().find_map(|(_, n)| n.label().filter(|label| label.starts_with("2 / 2  ")))
             .expect("the applied workflow has a row");
-        assert!(row.starts_with(&format!("2 / 2  字幕だけ  {detail}  ")), "{state}: {row}");
+        let rest = row.strip_prefix(&format!("2 / 2  字幕だけ  {detail}")).unwrap_or_else(|| panic!("{state}: {row}"));
+        assert!(rest.starts_with("  ") || rest.starts_with('\n'), "{state}: {row}");
         assert_eq!(row.contains("ノードが動作中"), state != "outside", "{state}: {row}");
         // The microphone and speech recognition cards carry the same words before their summary.
         let cards = tree.nodes.iter()

@@ -67,16 +67,25 @@ pub struct ItemRow<'a, Id, Action> {
 }
 
 /// How one row shows its state. The mark keeps its place whether or not a second line is
-/// drawn, and its words stay in the row's accessible name and tooltip. A row with a mark draws a second line only for the note. It keeps its other words in
-/// the tooltip and the accessible name: the detail, the reason of a switch that cannot be used
+/// drawn, and its words stay in the row's accessible name and tooltip. A row with a mark draws a
+/// second line only for the note, or for the line that takes its place. It keeps its other words
+/// in the tooltip and the accessible name: the detail, the reason of a switch that cannot be used
 /// and the notice of a pending request. Without a mark the row keeps no room for one, and
 /// writes a pending request on its second line.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ItemFace<'a> {
     pub mark: Option<ItemMark>,
     pub note: Option<&'a str>,
+    /// Drawn in place of the note. What it shows belongs in the detail too, in words.
+    pub line: Option<&'a dyn ItemLine>,
     /// The item has changes that no file holds: a dot follows its name.
     pub unsaved: bool,
+}
+
+/// What a row draws under its name in place of words, such as a line of small icons.
+pub trait ItemLine: std::fmt::Debug {
+    /// Paint in `at`, which is as high as a line of words of `size`.
+    fn paint(&self, p: &mut Painter<'_>, theme: &SegalTheme, at: Rect, size: f32);
 }
 
 /// Labels for the list trigger, accessible states and reorder instructions.
@@ -490,6 +499,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                     face: RowFace {
                         picked: picked || dragging,
                         visible,
+                        line: face.line,
                         mark: mark.map(|mark| (mark, mark_left(scale, self.mark_center))),
                         unsaved: face.unsaved,
                         slide: slides[i],
@@ -655,6 +665,8 @@ struct RowFace<'a> {
     picked: bool,
     /// The second line.
     visible: Option<&'a str>,
+    /// What takes the place of its words.
+    line: Option<&'a dyn ItemLine>,
     /// The mark and its left edge.
     mark: Option<(ItemMark, f32)>,
     unsaved: bool,
@@ -849,7 +861,7 @@ fn name_width(p: &Painter<'_>, s: f32, start: f32, position: &str) -> f32 {
 }
 
 fn paint_name(p: &mut Painter<'_>, theme: &SegalTheme, i: usize, name: &str, face: RowFace<'_>, turn: f32) {
-    let RowFace { picked, visible: detail, mark, unsaved, .. } = face;
+    let RowFace { picked, visible: detail, line, mark, unsaved, .. } = face;
     let s = scale(theme);
     let (w, h) = p.size();
     let c = theme.palette;
@@ -868,7 +880,7 @@ fn paint_name(p: &mut Painter<'_>, theme: &SegalTheme, i: usize, name: &str, fac
         paint_item_mark(p, theme, mark, (left, ((h - size) / 2.).round()), size, turn);
     }
     // Paint the leading inset inside the canvas to keep the full name target.
-    let y = if detail.is_some() { ROW_INSET_Y } else { (h - TITLE_HEIGHT * s) / 2. };
+    let y = if detail.is_some() || line.is_some() { ROW_INSET_Y } else { (h - TITLE_HEIGHT * s) / 2. };
     let x = name_start(s, mark.map(|(_, left)| left));
     let width = name_width(p, s, x, &position);
     let dot = if unsaved { (UNSAVED_GAP + UNSAVED_SIZE) * mark_scale(s) } else { 0. };
@@ -879,7 +891,9 @@ fn paint_name(p: &mut Painter<'_>, theme: &SegalTheme, i: usize, name: &str, fac
         let left = x + p.measure(title, &shown) + UNSAVED_GAP * mark_scale(s);
         p.rounded(Rect::new(left, y + (TITLE_HEIGHT * s - size) / 2., size, size), size / 2., c.secondary_text);
     }
-    if let Some(text) = detail {
+    if let Some(line) = line {
+        line.paint(p, theme, Rect::new(x, second, width, DETAIL_HEIGHT * s), 12. * s);
+    } else if let Some(text) = detail {
         let line = crate::sentence_prefix(text, width, |v| p.measure(small, v));
         p.text(small, (x, second), line, c.secondary_text);
     }
@@ -1314,6 +1328,33 @@ mod tests {
         for words in [&noted.2, &noted.3] {
             assert!(words.contains("読み取り専用") && words.contains("処理中"), "{words}");
         }
+
+        // What is drawn in place of a note takes its line, and the row stays as high.
+        #[derive(Debug)]
+        struct Bar;
+        impl ItemLine for Bar {
+            fn paint(&self, p: &mut Painter<'_>, theme: &SegalTheme, at: Rect, size: f32) {
+                assert_eq!((at.h, size), (16., 12.));
+                p.rect(at, theme.palette.state_failed);
+            }
+        }
+        let mut lined = |line: Option<&'static dyn ItemLine>| {
+            let mut app = Marked::new(theme, ItemMark::Running);
+            app.face.line = line;
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let row = seen(&ctx).1[1].1;
+            let shot = target.snapshot();
+            let bar = rgb(theme.palette.state_failed);
+            let lines: Vec<_> = (0..shot.height).filter(|y| (0..shot.width).any(|x| shot.pixels[(y * shot.width + x) as usize] & 0x00ff_ffff == bar)).collect();
+            (name_ink(&ctx, &target, 12 + mark_box(1) + 2).1, row, lines)
+        };
+        let (bare, drawn) = (lined(None), lined(Some(&Bar)));
+        assert_eq!((bare.0, drawn.0), (alone.0, noted.0));
+        assert_eq!(bare.1, drawn.1);
+        let top = drawn.1.y0 as u32 + 28;
+        assert_eq!((bare.2, drawn.2), (Vec::new(), (top..top + 16).collect()));
 
         // Without marks, a row says on its second line why its switch cannot be used: a reason
         // on the second row, a request in flight on the first.
