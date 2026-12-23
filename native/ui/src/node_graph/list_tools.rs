@@ -11,7 +11,7 @@ use ng::sidebar as words;
 pub(super) fn tool_buttons(ui: &Ui<'_>, theme: &SegalTheme, column: Column) -> cpui::Theme {
     let base = icon_buttons(ui.theme(), icon_side(theme));
     // One that is not pressed is as plain to see as the others.
-    cpui::Theme { control_height_sm: column.heading_side(ui), muted_foreground: base.foreground, ..base }
+    cpui::Theme { control_height_sm: column.tool_side(ui), muted_foreground: base.foreground, ..base }
 }
 
 /// The room left of the text in the search field.
@@ -61,7 +61,7 @@ impl ListTools {
     pub fn search(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, blocked: bool) {
         let name = words::FIND.to_string();
         let focus = if blocked { None } else { self.focus.take() };
-        let side = column.heading_side(ui);
+        let side = column.tool_side(ui);
         let motion = cpui::Motion::new(if theme.motion.reduced { 0. } else { theme.motion.normal });
         let grown = ui.animate_with("find-workflows", f32::from(self.query.is_some()), motion);
         let lit = ui.animate("find-workflows-focus", f32::from(self.typing));
@@ -345,9 +345,11 @@ mod tests {
         let _language = astarot_i18n::testing::use_language("ja");
         for (scale, most, side) in [(100, 16., 32.), (125, 20., 40.), (200, 20., 40.)] {
             let mut shown = open_sidebar((1280., 900.), scale);
-            // What is drawn on a button without a ground: its left and right end, and its height.
+            // What is drawn on a button without a ground: its left and right end, and its height. The
+            // edge is left out, as the last button stands in the rounded end of the heading's ground.
             let ink = |shown: &Shown, key: astarot_i18n::Key| {
                 let at = shown.place(key);
+                let at = Rect::new(at.x + 4., at.y + 4., at.w - 8., at.h - 8.);
                 let ground = shown.pixel(at.x + 1., at.y + 1.);
                 let spots = (at.y as u32..(at.y + at.h) as u32).flat_map(|y| (at.x as u32..(at.x + at.w) as u32).map(move |x| (x, y)));
                 let drawn: Vec<_> = spots.filter(|&(x, y)| shown.pixel(x as f32, y as f32) != ground).collect();

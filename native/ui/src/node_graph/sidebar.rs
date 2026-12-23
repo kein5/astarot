@@ -168,8 +168,11 @@ const BAR_ICON_SIDE: f32 = 20.;
 /// The room CPUI keeps for the scrollbar of the list.
 const LIST_GUTTER: f32 = 14.;
 
-/// The room between the icon of the workflows and their heading.
+/// The least room between two things in the rows over the list.
 const HEADING_GAP: f32 = 8.;
+
+/// How far the ground of the heading goes over and under its row.
+const HEADING_OVER: f32 = 2.;
 
 /// The room right of the last button over the list, which puts its icon over the switches.
 const TOOLS_INSET: f32 = 15.;
@@ -347,26 +350,38 @@ impl NodeGraphViewState {
                             ui.column().h_fill().children(|_| {});
                         }
                     } else {
-                        // The icon stands in the column, as in the rail, and the last button over the
-                        // switches of the rows.
-                        ui.row().w_fill().pr(TOOLS_INSET).gap(HEADING_GAP).items_center().children(|ui| {
-                            column.heading_icon(ui, t, self.sidebar.page.shows_workflows(), shown.mark);
-                            // As large as the names under it: its weight makes it their heading.
-                            let font = cpui::Font::ui(rail::NAME_SIZE * scale).weight(FontWeight::SEMIBOLD);
-                            let name = words::WORKFLOWS.to_string();
-                            let taken = column.heading_icon_end(ui) + 2. * HEADING_GAP + 2. * column.heading_side(ui) + TOOLS_GAP + TOOLS_INSET;
-                            let fits = ui.font_system().measure(font, &name).ceil() <= width - padding - taken;
-                            ui.text(if scale > 1.4 || !fits { words::LIST.to_string() } else { name })
-                                .text_size(font.size)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .w_fill();
-                            if self.sidebar.refocus {
-                                self.sidebar.rows.0.focus_row(self.current_plan_id);
-                                self.sidebar.refocus = false;
-                            }
-                            ui.row().gap(TOOLS_GAP).children(|ui| {
-                                self.plus(ui, cx, column, blocked);
-                                self.sidebar.tools.fold(ui, t, column, blocked);
+                        // The heading is one thing: its icon, its words and its buttons stand on one
+                        // ground, as wide as those of the rows. While the graph is shown, it is the
+                        // ground the icon has in the rail, as that of the other screens' buttons.
+                        let on = self.sidebar.page.shows_workflows();
+                        let tools = column.tool_side(ui);
+                        // Over the list it is as far from the first row as the rows are from each other.
+                        let over = if tight { 0. } else { HEADING_OVER };
+                        ui.row().w_fill().pr(LIST_GUTTER).children(|ui| {
+                            let ground = ui.row().w_fill().h(tools + 2. * over).my(-over).rounded(t.radii.control);
+                            let ground = ground.bg(t.palette.selected.alpha(if on { 1. } else { 0. }));
+                            ground.pr(TOOLS_INSET - LIST_GUTTER).gap(rail::HEADING_GAP).items_center().children(|ui| {
+                                column.heading_icon(ui, t, on, shown.mark);
+                                // As large as the names under it: its weight makes it their heading.
+                                let font = cpui::Font::ui(rail::NAME_SIZE * scale).weight(FontWeight::SEMIBOLD);
+                                let name = words::WORKFLOWS.to_string();
+                                let taken = column.names(t) + HEADING_GAP + 2. * tools + TOOLS_GAP + TOOLS_INSET;
+                                let fits = ui.font_system().measure(font, &name).ceil() <= width - padding - taken;
+                                ui.text(if scale > 1.4 || !fits { words::LIST.to_string() } else { name })
+                                    .text_size(font.size)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .w_fill();
+                                if self.sidebar.refocus {
+                                    self.sidebar.rows.0.focus_row(self.current_plan_id);
+                                    self.sidebar.refocus = false;
+                                }
+                                // Under the pointer a button is a lighter spot of the ground it is on.
+                                let base = ui.theme();
+                                let muted = if on { t.palette.text.alpha(0.16) } else { base.muted };
+                                ui.with_theme(cpui::Theme { muted, ..base }, |ui| ui.row().gap(TOOLS_GAP).children(|ui| {
+                                    self.plus(ui, cx, column, blocked);
+                                    self.sidebar.tools.fold(ui, t, column, blocked);
+                                }));
                             });
                         });
                         if self.sidebar.tools.folded() {
@@ -894,7 +909,7 @@ impl NodeGraphViewState {
         let hint = if shown.hint.is_empty() { &name } else { &shown.hint };
         let say = Words { name: &name, description: &says.join("\n"), hint };
         let turn = segal_cpui::mark_turn(ui, theme, shown.mark);
-        let open = column.button(ui, theme, say, current, true, |p, ink| rail::paint_workflows(p, theme, shown.mark, turn, ink));
+        let open = column.button(ui, theme, say, current, true, |p, ink| rail::paint_workflows(p, theme, (shown.mark, turn), ink, theme.palette.rail));
         // While the list is open, it stands on a page of its own and keeps its own focus.
         let asked = if listed { open.clicked() } else { self.sidebar.rows.0.folded(ui, &open, Some(self.current_plan_id)) };
         if asked && !blocked {

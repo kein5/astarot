@@ -3609,7 +3609,9 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
         // The icon of a button with its name stands in the middle of the rail.
         let x = if r.width() > 200. { 47. } else { (r.x0 + r.x1) / 2. };
         let y = (r.y0 + r.y1) / 2.;
-        let (w, h) = (r.width().min(if r.width() > 200. { 32. } else { 48. }) / 2., r.height().min(48.) / 2.);
+        // The last button of the heading stands in the rounded end of the ground under it.
+        let most = if name == ng::sidebar::FOLD_LIST.to_string() { 28. } else { 48. };
+        let (w, h) = (r.width().min(if r.width() > 200. { 32. } else { most }) / 2., r.height().min(most) / 2.);
         let (drawn, wanted) = (drawn_size(target, cpui::accesskit::Rect::new(x - w, y - h, x + w, y + h)), icon_size(icon, side));
         // The place of an icon in its button may round either edge.
         let close = (drawn.0 - wanted.0).abs() <= 1 && (drawn.1 - wanted.1).abs() <= 1;
