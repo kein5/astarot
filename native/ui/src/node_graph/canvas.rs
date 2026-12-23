@@ -10,7 +10,7 @@ use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
     GraphEdge, GraphNode, PortKind, ports_for_kind,
 };
-use astarot_core::controller::messages::plan::view_state::{PAN_LIMIT, ZOOM_MAX, ZOOM_MIN};
+use astarot_core::controller::messages::plan::view_state::{PAN_LIMIT, ZOOM_FIT_MIN, ZOOM_MAX, ZOOM_MIN};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
@@ -21,8 +21,8 @@ use segal_cpui::{ItemMark, SegalTheme};
 
 use super::card_frame::{
     CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, CardSettingsLayout,
-    CARD_RADIUS, DRAWER_BAR_HEIGHT, DRAWER_SECONDS, DrawerWords, PORT_OVERHANG, PortDirection, PortVisualState, STATUS_TEXT_X, TITLE_W, TITLE_X, TITLE_Y,
-    card_drawer_bar, card_height,
+    CARD_FOOT_HEIGHT, CARD_HEADER_HEIGHT, CARD_RADIUS, DRAWER_SECONDS, PORT_OVERHANG, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
+    card_drawer_handle, card_height, card_settings_top,
     hit_test_at, paint_card_frame, paint_ghost_card, port_center_at,
 };
 use super::catalog::{
@@ -35,6 +35,14 @@ use super::search::{NodeLane, NodeMeta};
 
 /// Share of the free canvas that Fit View fills, as in ComfyUI.
 const FIT_SHARE: f32 = 0.75;
+/// The share it fills before it goes under [`ZOOM_MIN`].
+const FIT_SHARE_MOST: f32 = 0.94;
+/// The least room it fits the graph into beside what stands over the canvas.
+pub(super) const FIT_LEAST: f32 = 64.0;
+
+/// The smallest a card is drawn: CPUI scales nothing further down. Under this zoom only the places of
+/// the cards draw together.
+const CARD_ZOOM_MIN: f32 = 0.05;
 
 /// Smallest side of the area Fit View frames, in graph px, so that one node keeps some space around it.
 const FIT_MIN_SPAN: f32 = 300.0;
@@ -51,6 +59,9 @@ pub const VERTICAL_BREAKPOINT: f32 = 620.0;
 /// Level-of-detail threshold below which port text is omitted for legibility
 /// and CPU rasterization budget (re-calibrated for variable-height 284 px cards on 50-node / 80-edge bench).
 pub const LOD_DETAIL_THRESHOLD: f32 = 0.55;
+/// How long a second press belongs to the one before it, and how far from it, in px of the window.
+const SECOND_PRESS: Duration = Duration::from_millis(500);
+const SHIELD: f32 = 24.0;
 
 /// Magnetic snap radius (graph px) when releasing a dragged wire near a compatible port.
 pub const WIRE_SNAP_RADIUS: f32 = 44.0;
@@ -141,8 +152,9 @@ impl Default for Camera {
 }
 
 impl Camera {
+    /// At least 1%, which stands for all a large graph is shown smaller at.
     pub fn zoom_percent(self) -> i32 {
-        (self.zoom * 100.0).round() as i32
+        (self.zoom * 100.0).round().max(1.0) as i32
     }
 
     pub fn graph_to_local(self, gx: f32, gy: f32) -> (f32, f32) {
@@ -155,7 +167,8 @@ impl Camera {
 
     /// Zooms around a viewport-local point `(lx, ly)`, keeping that graph point fixed on screen.
     pub fn zoom_at(&mut self, lx: f32, ly: f32, new_zoom: f32) {
-        let clamped = new_zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        // From a graph that Fit View shows smaller than that, the way back is as even as any.
+        let clamped = new_zoom.clamp(ZOOM_MIN.min(self.zoom), ZOOM_MAX);
         if (clamped - self.zoom).abs() < f32::EPSILON {
             return;
         }
@@ -176,28 +189,39 @@ impl Camera {
         Self::fitting_cards(nodes.iter().map(|node| card_rect(node, 0.0)), view)
     }
 
+    /// Every card shows whole, however far apart they are: where three quarters of `view` do not
+    /// hold them at [`ZOOM_MIN`], they take more of it, and then the zoom goes on down.
     fn fitting_cards(cards: impl ExactSizeIterator<Item = Rect>, view: Rect) -> Self {
         if cards.len() == 0 || view.w <= 1.0 || view.h <= 1.0 {
             return Self::default();
         }
-        let mut min_x = f32::INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
+        let (mut low, mut high) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+        // Where the last card begins, and the largest card.
+        let (mut last, mut size) = (high, [0.0_f32; 2]);
         for card in cards {
-            min_x = min_x.min(card.x);
-            min_y = min_y.min(card.y);
-            max_x = max_x.max(card.x + card.w);
-            max_y = max_y.max(card.y + card.h);
+            for (axis, (at, length)) in [(card.x, card.w), (card.y, card.h)].into_iter().enumerate() {
+                low[axis] = low[axis].min(at);
+                high[axis] = high[axis].max(at + length);
+                last[axis] = last[axis].max(at);
+                size[axis] = size[axis].max(length);
+            }
         }
-        let fit_w = FIT_SHARE * view.w / (max_x - min_x).max(FIT_MIN_SPAN);
-        let fit_h = FIT_SHARE * view.h / (max_y - min_y).max(FIT_MIN_SPAN);
-        let zoom = fit_w.min(fit_h).clamp(ZOOM_MIN, ZOOM_MAX);
-        Self::looking_at(
-            ((min_x + max_x) * 0.5, (min_y + max_y) * 0.5),
-            zoom,
-            (view.x + view.w * 0.5, view.y + view.h * 0.5),
-        )
+        let room = [view.w, view.h];
+        let fill = |share: f32| {
+            let along = |axis: usize| share * room[axis] / (high[axis] - low[axis]).max(FIT_MIN_SPAN);
+            along(0).min(along(1))
+        };
+        let middle = (view.x + view.w * 0.5, view.y + view.h * 0.5);
+        let zoom = fill(FIT_SHARE).min(ZOOM_MAX).max(fill(FIT_SHARE_MOST).min(ZOOM_MIN));
+        if zoom >= CARD_ZOOM_MIN {
+            return Self::looking_at(((low[0] + high[0]) * 0.5, (low[1] + high[1]) * 0.5), zoom, middle);
+        }
+        // The cards keep their size from here on, and what is left is for the way between them.
+        let drawn = size.map(|length| length * CARD_ZOOM_MIN);
+        let along = |axis: usize| (FIT_SHARE_MOST * room[axis] - drawn[axis]).max(0.0) / (last[axis] - low[axis]).max(1.0);
+        let zoom = along(0).min(along(1)).clamp(ZOOM_FIT_MIN, CARD_ZOOM_MIN);
+        let corner = (middle.0 - drawn[0] * 0.5, middle.1 - drawn[1] * 0.5);
+        Self::looking_at(((low[0] + last[0]) * 0.5, (low[1] + last[1]) * 0.5), zoom, corner)
     }
 
     /// The camera that shows the graph point `at` in the viewport-local place `local`.
@@ -413,9 +437,10 @@ pub struct GraphCanvas {
     pub(super) input_blocked: bool,
     /// The menu of the open workflow or of the view commands is open over the canvas, as of the last frame.
     pub(super) menu_open: bool,
-    /// How much taller each card with settings is, for their bar and the rows it shows, by the id
-    /// of its node.
+    /// How much taller the settings make each opened card, by the id of its node.
     pub(super) taller: HashMap<String, f32>,
+    /// Where in the window, and when, a press last opened or closed the settings of a card.
+    handle_pressed: Option<((f32, f32), Duration)>,
     drag: Option<DragGesture>,
     /// Node that should receive CPUI keyboard focus on the next frame.
     pending_focus: Option<String>,
@@ -423,6 +448,8 @@ pub struct GraphCanvas {
     pending_canvas_focus: bool,
     /// Last node focused or navigated to, used as the single roving Tab stop.
     pub roving_focus_id: Option<String>,
+    /// That node as it was drawn last: where F6 brings the keyboard into the graph.
+    pub(super) entry: Option<Response>,
     /// Currently selected edge (shows thick stroke + red × midpoint button).
     pub selected_edge: Option<EdgeKey>,
     /// Active placement mode kind (`Some("core.asr")` -> crosshair + translucent 10 px ghost card).
@@ -447,7 +474,7 @@ impl GraphCanvas {
         }
     }
 
-    pub(super) fn card(&self, node: &GraphNode) -> Rect {
+    pub fn card(&self, node: &GraphNode) -> Rect {
         card_rect(node, self.taller.get(&node.id).copied().unwrap_or(0.0))
     }
 
@@ -456,9 +483,19 @@ impl GraphCanvas {
         Camera::fitting_cards(nodes.iter().map(|node| self.card(node)), view)
     }
 
-    /// Fits every card in the viewport.
-    pub(super) fn fit(&mut self, nodes: &[GraphNode]) {
-        self.camera = self.fitting(nodes, Rect::new(0.0, 0.0, self.viewport.w, self.viewport.h));
+    /// The part of `free` that the view commands leave to the graph, `free` being what a panel
+    /// leaves of the viewport. Both are in viewport-local coordinates.
+    pub(super) fn beside_tools(&self, free: Rect) -> Rect {
+        let Some(tools) = self.tools_rect else { return free };
+        let (right, top) = (tools.x + tools.w - self.viewport.x, tools.y - self.viewport.y);
+        // They stand in a column at the left, or lie in a row at the foot.
+        let beside = if tools.h > tools.w {
+            Rect { x: right, w: free.x + free.w - right, ..free }
+        } else {
+            Rect { h: top - free.y, ..free }
+        };
+        // A small canvas is better used whole.
+        if beside.w.min(beside.h) < FIT_LEAST { free } else { beside }
     }
 
     /// Centers the card of `node` at a readable zoom in `(w, h)`.
@@ -656,6 +693,7 @@ impl GraphCanvas {
         mut settings: CardSettings<'_>,
     ) -> Vec<CanvasEvent> {
         let mut events = Vec::new();
+        self.entry = None;
         // Ensure roving Tab stop always points to an existing node.
         if self
             .roving_focus_id
@@ -707,14 +745,6 @@ impl GraphCanvas {
             project.graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
         let meta_by_id: HashMap<&str, &NodeMeta> =
             catalog.iter().map(|m| (m.id.as_str(), m)).collect();
-
-        // Precompute connected ports so connected ports fill and unconnected ports show rings.
-        let mut connected_in: BTreeSet<(&str, &str)> = BTreeSet::new();
-        let mut connected_out: BTreeSet<(&str, &str)> = BTreeSet::new();
-        for e in &project.graph.edges {
-            connected_out.insert((e.from[0].as_str(), e.from[1].as_str()));
-            connected_in.insert((e.to[0].as_str(), e.to[1].as_str()));
-        }
 
         // Compute discrete flow phase ONLY when at least one edge is actively flowing.
         let edges_snapshot: Vec<PaintedEdge> = project
@@ -807,7 +837,7 @@ impl GraphCanvas {
             .stack()
             .fill()
             .overflow_hidden()
-            .bg(palette.canvas)
+            .bg(super::graph_ground(theme))
             .rounded(super::PANE_RADIUS)
             .children_with_response(|ui| {
                 // Layer 1: Background grid + viewport-culled cubic Bezier edges + temporary wire + marquee.
@@ -861,7 +891,7 @@ impl GraphCanvas {
                 ui.stack()
                     .fill()
                     .overflow_hidden()
-                    .scale(camera.zoom)
+                    .scale(camera.zoom.max(CARD_ZOOM_MIN))
                     .translate(camera.pan_x, camera.pan_y)
                     .children(|ui| {
                         for meta in cards {
@@ -902,8 +932,6 @@ impl GraphCanvas {
                                     is_multi,
                                     is_roving,
                                     camera.zoom,
-                                    &connected_in,
-                                    &connected_out,
                                     active_wire.as_ref(),
                                     kb_wire.as_ref(),
                                 )
@@ -911,6 +939,9 @@ impl GraphCanvas {
                             if is_pending_focus {
                                 ui.focus(&resp);
                                 self.pending_focus = None;
+                            }
+                            if is_roving {
+                                self.entry = Some(resp);
                             }
                             events.extend(actions.into_iter().map(CanvasEvent::Setting));
                             used.hovered |= rows.hovered;
@@ -926,6 +957,7 @@ impl GraphCanvas {
                             }
                             if toggled {
                                 self.roving_focus_id = Some(meta.id.clone());
+                                self.handle_pressed = ui.input().pointer.filter(|_| !rows.keyed).map(|at| (at, ui.elapsed()));
                                 let opened = settings.state.toggle_open(&meta.id);
                                 self.taller = settings.state.heights(catalog, theme);
                                 // The view stays as it is. The keyboard goes on into the settings,
@@ -973,6 +1005,8 @@ impl GraphCanvas {
                     });
                 }
 
+                self.shield_from_second_press(ui);
+
                 // Layer 3: Inline rename text_input overlay positioned over the edited card's title.
                 self.render_inline_rename(ui, &nodes_by_id, can_edit_graph, &mut events);
 
@@ -998,6 +1032,24 @@ impl GraphCanvas {
 
         self.viewport = outer_resp.rect();
         events
+    }
+
+    /// The handle of the settings goes down and up with them. A second press at once was meant for it,
+    /// and not for what has come to stand in its place: a field, or the canvas, where two presses add
+    /// a node.
+    fn shield_from_second_press(&mut self, ui: &mut Ui<'_>) {
+        let Some(((x, y), at)) = self.handle_pressed else {
+            return;
+        };
+        let Some(left) = SECOND_PRESS.checked_sub(ui.elapsed().saturating_sub(at)).filter(|left| !left.is_zero()) else {
+            self.handle_pressed = None;
+            return;
+        };
+        let (left_edge, top) = (x - self.viewport.x - SHIELD * 0.5, y - self.viewport.y - SHIELD * 0.5);
+        ui.column().absolute().left(left_edge).top(top).children(|ui| {
+            ui.canvas(SHIELD, SHIELD).paint(|_| {});
+        });
+        ui.request_repaint_after(left);
     }
 
     fn render_inline_rename(
@@ -1098,8 +1150,9 @@ impl GraphCanvas {
         let (_, area) = ui
             .scroll()
             .fill()
-            .p(theme.spacing.small)
-            .bg(theme.palette.canvas)
+            .px(theme.spacing.small - super::GRAPH_LINE)
+            .py(theme.spacing.small)
+            .bg(super::graph_ground(theme))
             .rounded(theme.radii.control)
             .children_with_response(|ui| {
                 ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
@@ -1145,6 +1198,9 @@ impl GraphCanvas {
                                 ui.focus(&resp);
                                 self.pending_focus = None;
                             }
+                            if is_roving {
+                                self.entry = Some(resp);
+                            }
                             if resp.clicked() {
                                 self.roving_focus_id = Some(meta.id.clone());
                                 events.push(CanvasEvent::SelectNode {
@@ -1170,6 +1226,19 @@ impl GraphCanvas {
             }
         }
         self.viewport = area.rect();
+    }
+
+    /// Whether the pointer, `at` in the window, is where a card is taken hold of: on its header, but
+    /// for the switch and the edge that changes its width.
+    fn over_name(&self, at: (f32, f32), node_resps: &[(String, Response)], nodes_by_id: &HashMap<&str, &GraphNode>) -> bool {
+        let Some(node) = node_resps.iter().find(|(_, resp)| resp.hovered()).and_then(|(id, _)| nodes_by_id.get(id.as_str())) else {
+            return false;
+        };
+        let (gx, gy) = self.camera.local_to_graph(at.0 - self.viewport.x, at.1 - self.viewport.y);
+        let (x, y) = (gx - node.xy[0] as f32, gy - node.xy[1] as f32);
+        let width = node.card_width() as f32;
+        (0.0..width - 9.0).contains(&x) && (0.0..CARD_HEADER_HEIGHT).contains(&y)
+            && matches!(hit_test_at(width, x, y, 0, 0), CardHitZone::Title | CardHitZone::Body)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1221,8 +1290,10 @@ impl GraphCanvas {
         if pointer_in_viewport {
             if self.placing_kind.is_some() {
                 ui.set_cursor(CursorIcon::Crosshair);
-            } else if matches!(self.drag, Some(DragGesture::Pan { .. })) {
+            } else if matches!(self.drag, Some(DragGesture::Pan { .. } | DragGesture::Node { moved: true, .. })) {
                 ui.set_cursor(CursorIcon::Grabbing);
+            } else if self.drag.is_none() && can_edit_graph && pointer.is_some_and(|at| self.over_name(at, node_resps, nodes_by_id)) {
+                ui.set_cursor(CursorIcon::Grab);
             }
         }
 
@@ -1416,11 +1487,12 @@ impl GraphCanvas {
                     let card_y = gy - node.xy[1] as f32;
                     let (in_ports, out_ports) = ports_for_kind(&node.kind);
                     let start = node.card_width();
-                    if can_edit_graph && (card_x - start as f32).abs() <= 9. && card_y < 78. {
+                    let zone = hit_test_at(start as f32, card_x, card_y, in_ports.len(), out_ports.len());
+                    if can_edit_graph && (card_x - start as f32).abs() <= 9. && !matches!(zone, CardHitZone::Port { .. }) {
                         self.drag = Some(DragGesture::Resize { id: id.clone(), origin: ptr.0, start, width: start });
                         return;
                     }
-                    match hit_test_at(start as f32, card_x, card_y, in_ports.len(), out_ports.len()) {
+                    match zone {
                         CardHitZone::Port { dir, index } if can_edit_graph => {
                             let port_spec = match dir {
                                 PortDirection::In => &in_ports[index],
@@ -1790,9 +1862,9 @@ pub fn node_aria_label(meta: &NodeMeta, selected: bool) -> String {
     .to_string()
 }
 
-/// Draws a single variable-height 3-tier node as its own focusable CPUI widget inside the
-/// transformed graph container, and its settings while it is open. Answers the response of the
-/// card, how its settings were used, and whether the bar that opens and closes them was pressed.
+/// Draws the card of a node as its own focusable CPUI widget inside the transformed graph
+/// container, and its settings while it is open. Answers the response of the card, how its settings
+/// were used, and whether the handle that opens and closes them was pressed.
 #[allow(clippy::too_many_arguments)]
 fn render_node_widget(
     ui: &mut Ui<'_>,
@@ -1806,8 +1878,6 @@ fn render_node_widget(
     multi_selected: bool,
     roving_tab_stop: bool,
     zoom: f32,
-    connected_in: &BTreeSet<(&str, &str)>,
-    connected_out: &BTreeSet<(&str, &str)>,
     active_wire: Option<&WireDragState>,
     kb_wire: Option<&KeyboardWireState>,
 ) -> (Response, RowsUse, bool) {
@@ -1845,26 +1915,24 @@ fn render_node_widget(
         PortVisualState::Normal
     };
 
-    let in_owned: Vec<(String, String, Color, bool, PortVisualState)> = in_specs
+    let in_owned: Vec<(String, String, Color, PortVisualState)> = in_specs
         .iter()
         .map(|p| {
             (
                 p.id.to_owned(),
                 port_display_label(&node.kind, PortDirection::In, p.id, p.kind),
                 port_kind_color(p.kind, theme),
-                connected_in.contains(&(node.id.as_str(), p.id)),
                 build_port_visual(PortDirection::In, p.id, p.kind),
             )
         })
         .collect();
-    let out_owned: Vec<(String, String, Color, bool, PortVisualState)> = out_specs
+    let out_owned: Vec<(String, String, Color, PortVisualState)> = out_specs
         .iter()
         .map(|p| {
             (
                 p.id.to_owned(),
                 port_display_label(&node.kind, PortDirection::Out, p.id, p.kind),
                 port_kind_color(p.kind, theme),
-                connected_out.contains(&(node.id.as_str(), p.id)),
                 build_port_visual(PortDirection::Out, p.id, p.kind),
             )
         })
@@ -1879,8 +1947,8 @@ fn render_node_widget(
         None
     };
     let level = meta.level;
-    let count = settings.state.ids(meta).len();
-    let has_settings = count > 0;
+    let fields = settings.state.fields(meta);
+    let has_settings = !fields.is_empty();
     let open = has_settings && settings.state.is_open(&meta.id);
     // The settings take a moment to open and to close. Where the cards stand, and what a fit shows,
     // goes by their full height at once.
@@ -1890,8 +1958,8 @@ fn render_node_widget(
     let problem = if open { settings.state.first_problem(&rows) } else { None };
     let show_detail = zoom >= LOD_DETAIL_THRESHOLD;
     let (mark, status_line) = match &problem {
-        Some(problem) => (ItemMark::Attention, problem.as_str()),
-        None => meta.face(show_detail),
+        Some(problem) => (ItemMark::Attention, problem.clone()),
+        None => meta.face(),
     };
     let toggle_on = meta.enabled;
     let turn = segal_cpui::mark_turn(ui, theme, mark);
@@ -1901,22 +1969,24 @@ fn render_node_widget(
     // Keep the status line readable as port labels appear at 55%.
     let size = theme.typography.description.max((10. / zoom).min(20.));
     theme_copy.typography.description = size;
-    // The 54 px header has more room than the 24 px status line. Keep
-    // names legible at Fit without changing the card or its hit targets.
+    // Keep names legible at Fit without changing the card or its hit targets.
     if !show_detail {
-        theme_copy.typography.subheading = theme.typography.subheading.max((10. / zoom).min(34.));
+        theme_copy.typography.subheading = theme.typography.subheading.max((10. / zoom).min(30.));
     }
 
-    let settings_full = layout.height(&settings.state.fields(meta));
+    let settings_full = layout.height(&fields);
     let settings_h = settings_full * grown;
-    let full_h = if has_settings { card_h + DRAWER_BAR_HEIGHT + settings_h } else { card_h };
+    let settings_top = card_settings_top(in_specs.len(), out_specs.len());
+    let full_h = card_h + settings_h;
     let mut result = None;
     let mut used = RowsUse::default();
     let mut toggled = false;
+    // The place goes on with the zoom where the card no longer does.
+    let nearer = zoom / zoom.max(CARD_ZOOM_MIN);
     ui.stack()
         .absolute()
-        .left(node.xy[0] as f32 - PORT_OVERHANG)
-        .top(node.xy[1] as f32)
+        .left(node.xy[0] as f32 * nearer - PORT_OVERHANG)
+        .top(node.xy[1] as f32 * nearer)
         .children(|ui| {
             let shadow = cpui::BoxShadow::new(14, theme.palette.shadow).offset(0, 4);
             ui.column().absolute().left(PORT_OVERHANG).top(0).w(width).h(full_h).rounded(CARD_RADIUS).box_shadow(shadow).children(|_| {});
@@ -1935,21 +2005,19 @@ fn render_node_widget(
                 let focused = p.response().focused();
                 let in_ports: Vec<CardPortSpec<'_>> = in_owned
                     .iter()
-                    .map(|(id, label, color, connected, state)| CardPortSpec {
+                    .map(|(id, label, color, state)| CardPortSpec {
                         id: id.as_str(),
                         label: label.as_str(),
                         color: *color,
-                        connected: *connected,
                         state: *state,
                     })
                     .collect();
                 let out_ports: Vec<CardPortSpec<'_>> = out_owned
                     .iter()
-                    .map(|(id, label, color, connected, state)| CardPortSpec {
+                    .map(|(id, label, color, state)| CardPortSpec {
                         id: id.as_str(),
                         label: label.as_str(),
                         color: *color,
-                        connected: *connected,
                         state: *state,
                     })
                     .collect();
@@ -1975,28 +2043,17 @@ fn render_node_widget(
                     show_detail,
                     mark,
                     turn,
-                    status_text: status_line,
+                    status_text: &status_line,
                     level_meter: level,
                     in_ports: &in_ports,
                     out_ports: &out_ports,
                     settings: has_settings.then_some(settings_h),
                 };
-                // Drawn small, the glyph fills its tile, so that the kind can still be told.
-                let glyph = if show_detail { 1.15 } else { 1.7 };
+                // Drawn small, the glyph fills the header, so that the kind can still be told.
+                let glyph = if show_detail { 1.1 } else { 1.5 };
                 paint_card_frame(p, &theme_copy, &spec, feedback, |p, center, color| {
                     super::card_frame::draw_kind_icon_zoomed(p, icon_glyph, center, glyph, color);
                 });
-                // The 24 px middle tier can carry one line even when port labels
-                // no longer fit. Fit the text before applying the camera transform.
-                if !show_detail && !status_line.is_empty() {
-                    let font = cpui::Font::ui(size.min(20.));
-                    let text = super::card_frame::fit_text_width(p, font, status_line, width - STATUS_TEXT_X - 12.);
-                    let color = match mark {
-                        ItemMark::Attention | ItemMark::Failed => mark.color(&theme_copy),
-                        _ => theme_copy.palette.secondary_text,
-                    };
-                    p.text(font, (PORT_OVERHANG + STATUS_TEXT_X, 56.), &text, color);
-                }
             });
             if active_wire.is_none() && !resp.pressed() && (resp.focused() || resp.hovered()) {
                 ui.tooltip(&resp, format!("{aria}\n{}", ng::RESIZE_HINT));
@@ -2005,24 +2062,23 @@ fn render_node_widget(
             if has_settings {
                 let name = if open { ng::settings::HIDE } else { ng::settings::SHOW };
                 let name = name.message().arg("name", meta.title.as_str()).to_string();
-                let (title, count) = (ng::settings::BAR.to_string(), tr!(ng::settings::COUNT, count = count).to_string());
-                let words = DrawerWords { name: &name, title: &title, count: &count };
-                ui.column().absolute().left(PORT_OVERHANG).top(card_h).children(|ui| {
-                    let (bar, pressed) = card_drawer_bar(ui, &theme_copy, width, grown, words, show_detail, roving_tab_stop);
+                // Declared before the settings, so that Tab goes from the handle into what it opened.
+                ui.column().absolute().left(PORT_OVERHANG).top(full_h - CARD_FOOT_HEIGHT).children(|ui| {
+                    let (handle, pressed) = card_drawer_handle(ui, &theme_copy, width, grown, &name, show_detail, roving_tab_stop);
                     toggled = pressed;
-                    used.keyed = pressed && !bar.clicked();
-                    used.hovered = bar.hovered();
-                    used.focused = bar.focused();
-                    if active_wire.is_none() && !bar.pressed() && (bar.hovered() || bar.focused()) {
-                        ui.tooltip(&bar, &name);
+                    used.keyed = pressed && !handle.clicked();
+                    used.hovered = handle.hovered();
+                    used.focused = handle.focused();
+                    if active_wire.is_none() && !handle.pressed() && (handle.hovered() || handle.focused()) {
+                        ui.tooltip(&handle, &name);
                     }
                 });
             }
             if grown > 0.0 {
-                let area = ui.stack().absolute().left(PORT_OVERHANG).top(card_h + DRAWER_BAR_HEIGHT).w(width).h(settings_h);
+                let area = ui.stack().absolute().left(PORT_OVERHANG).top(settings_top).w(width).h(settings_h);
                 // Settings on their way out take nothing more.
                 area.overflow_hidden().disabled(!open).children(|ui| {
-                    ui.column().w(width).h(settings_full).pl(CardSettingsLayout::INSET).children(|ui| {
+                    ui.column().w(width).h(settings_full).pl(CardSettingsLayout::INSET).pt(CardSettingsLayout::TOP_PAD).children(|ui| {
                         ui.with_theme(layout.field_theme(ui.theme()), |ui| {
                             let seen = settings.state.show_on_card(ui, theme, meta, layout, width, &rows, roving_tab_stop && open, actions);
                             used.hovered |= seen.hovered;
@@ -2178,7 +2234,7 @@ const GRID_CLOSEST: f32 = 15.;
 
 /// Where the marks of the grid stand on a canvas this large, and whether each is a cross.
 fn grid_points(vw: f32, vh: f32, camera: Camera) -> impl Iterator<Item = (f32, f32, bool)> {
-    let mut step = GRID_SPACING * camera.zoom.max(ZOOM_MIN);
+    let mut step = GRID_SPACING * camera.zoom.max(ZOOM_FIT_MIN);
     while step < GRID_CLOSEST {
         step *= 2.;
     }
@@ -2399,10 +2455,14 @@ mod tests {
                 let [l, t, r, b] = shown_area(camera, &nodes);
                 near((l + r) / 2., view.w / 2.);
                 near((t + b) / 2., view.h / 2.);
+                let share = [(r - l) / view.w, (b - t) / view.h];
                 if camera.zoom > ZOOM_MIN {
-                    let share = [(r - l) / view.w, (b - t) / view.h];
                     near(share[axis], 0.75);
                     assert!(share[1 - axis] <= 0.75, "{share:?}");
+                } else {
+                    // At the smallest zoom of the user's they take more of the room, and then get smaller.
+                    assert!((0.75..=0.941).contains(&share[axis]) && share[1 - axis] <= 0.94, "{share:?}");
+                    assert!(camera.zoom == ZOOM_MIN || share[axis] > 0.939, "{} {share:?}", camera.zoom);
                 }
             }
         }
@@ -2410,13 +2470,71 @@ mod tests {
         let one = [node("a", [900, 700])];
         near(Camera::fitting(&one, Rect::new(0., 0., 480., 400.)).zoom, 1.);
         near(Camera::fitting(&one, Rect::new(0., 0., 2000., 1600.)).zoom, ZOOM_MAX);
-        // A graph too large for the smallest zoom still stands in the middle.
-        let far = [node("a", [-20_000, 0]), node("b", [20_000, 0])];
-        let camera = Camera::fitting(&far, Rect::new(0., 0., 800., 600.));
-        near(camera.zoom, ZOOM_MIN);
-        near(camera.local_to_graph(400., 300.).0, card_rect(&far[0], 0.0).w / 2.);
         assert_eq!(Camera::fitting(&[], Rect::new(0., 0., 800., 600.)), Camera::default());
         assert_eq!(Camera::fitting(&one, Rect::new(0., 0., 1., 600.)), Camera::default());
+    }
+
+    #[test]
+    fn fit_shows_every_card_whole_however_large_the_graph_and_small_the_canvas() {
+        // As the canvas draws them: no smaller than 5%, each at its place.
+        let drawn = |camera: Camera, node: &GraphNode| {
+            let (card, zoom) = (card_rect(node, 0.0), camera.zoom.max(0.05));
+            let (x, y) = camera.graph_to_local(card.x, card.y);
+            [x, y, x + card.w * zoom, y + card.h * zoom]
+        };
+        // Places without a pattern, the same in every run.
+        let mut seed = 7_u32;
+        let mut place = |reach: i32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as i32 % (2 * reach + 1) - reach
+        };
+        let mut smallest = 1.0_f32;
+        for reach in [50, 900, 1_500, 4_000, 9_000, 20_000, 50_000] {
+            for count in [1, 2, 5, 40] {
+                let nodes: Vec<_> = (0..count).map(|_| node("a", [place(reach), place(reach)])).collect();
+                for view in [Rect::new(0., 0., 64., 64.), Rect::new(60., 0., 530., 540.), Rect::new(0., 0., 700., 80.), Rect::new(76., 0., 1100., 640.)] {
+                    let camera = Camera::fitting(&nodes, view);
+                    for node in &nodes {
+                        let [l, t, r, b] = drawn(camera, node);
+                        assert!(l >= view.x && t >= view.y && r <= view.x + view.w && b <= view.y + view.h, "{reach} {count} {view:?}: {camera:?} {:?}", node.xy);
+                    }
+                    smallest = smallest.min(camera.zoom);
+                }
+            }
+        }
+        assert!(smallest < 0.002, "{smallest}");
+        // The corners of what a graph may hold, in the smallest canvas the graph is fitted into.
+        let far = [node("a", [-50_000, -50_000]), node("b", [50_000, 50_000])];
+        let camera = Camera::fitting(&far, Rect::new(0., 0., 128., 128.));
+        assert!(drawn(camera, &far[0])[0] >= 0. && drawn(camera, &far[1])[2] <= 128. && camera.zoom_percent() == 1, "{camera:?}");
+    }
+
+    #[test]
+    fn a_zoom_under_the_smallest_only_goes_up() {
+        let mut camera = Camera { zoom: 0.1, pan_x: 0., pan_y: 0. };
+        camera.zoom_at(0., 0., 0.09);
+        assert_eq!(camera.zoom, 0.1);
+        camera.zoom_at(0., 0., 0.12);
+        assert_eq!(camera.zoom, 0.12);
+        camera.zoom_at(0., 0., 0.3);
+        camera.zoom_at(0., 0., 0.01);
+        assert_eq!(camera.zoom, ZOOM_MIN);
+    }
+
+    #[test]
+    fn the_graph_is_fitted_beside_the_view_commands_unless_little_room_is_left() {
+        let free = Rect::new(0., 0., 600., 400.);
+        let beside = |tools: Option<Rect>, free: Rect| {
+            GraphCanvas { viewport: Rect::new(250., 60., 600., 400.), tools_rect: tools, ..Default::default() }.beside_tools(free)
+        };
+        assert_eq!(beside(None, free), free);
+        // A column at the left, and a row at the foot.
+        assert_eq!(beside(Some(Rect::new(262., 200., 44., 248.)), free), Rect::new(56., 0., 544., 400.));
+        assert_eq!(beside(Some(Rect::new(262., 404., 248., 44.)), free), Rect::new(0., 0., 600., 344.));
+        let small = Rect::new(0., 0., 119., 400.);
+        assert_eq!(beside(Some(Rect::new(262., 200., 44., 248.)), small), small);
+        let wide = Rect::new(0., 0., 120., 400.);
+        assert_eq!(beside(Some(Rect::new(262., 200., 44., 248.)), wide), Rect::new(56., 0., 64., 400.));
     }
 
     #[test]
@@ -2485,7 +2603,7 @@ mod tests {
             (canvas.camera.graph_to_local(card.x, card.y).1, canvas.camera.graph_to_local(card.x, card.y + card.h).1)
         };
         canvas.taller.insert(node.id.clone(), 2_000.0);
-        canvas.fit(&project.graph.nodes);
+        canvas.camera = canvas.fitting(&project.graph.nodes, canvas.viewport);
         assert!(ends(&canvas).0 >= 0.0 && ends(&canvas).1 <= 600.0, "{:?}", ends(&canvas));
         canvas.taller.insert(node.id.clone(), 72.0);
         canvas.camera = Camera::default();

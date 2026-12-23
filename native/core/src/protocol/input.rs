@@ -1518,6 +1518,25 @@ mod tests {
         assert_eq!(device_only["mic"], json!({ "language": "ja", "endpoint": endpoint, "follow_default": true, "follow_devices": true }));
         let kept = change(json!({ "mic": { "language": "en" } })).unwrap().settings(&pinned).unwrap();
         assert_eq!(kept["mic"], json!({ "language": "en", "endpoint": endpoint, "follow_default": false }), "a pinned device stays the override");
+        // A language is chosen, or the preset's is taken again. The language each source is saved
+        // with while it follows its preset is a choice only where the change says so, so that the
+        // settings sent back as they were read change nothing.
+        let mic = |data: Value, saved: &Value| change(json!({ "mic": data })).unwrap().settings(saved).unwrap();
+        let language = |settings: &Value| (settings["mic"]["language"].as_str().unwrap().to_owned(), settings["mic"].get("follow_preset").cloned());
+        let (preset, japanese) = (("ja".to_owned(), None), ("ja".to_owned(), Some(json!(false))));
+        let english = mic(json!({ "language": "en", "follow_preset": false }), &saved);
+        assert_eq!(language(&english), ("en".to_owned(), None));
+        let chosen = mic(json!({ "language": "ja", "follow_preset": false }), &english);
+        assert_eq!(language(&chosen), japanese);
+        assert_eq!(mic(chosen["mic"].clone(), &chosen), chosen);
+        assert_eq!(language(&mic(json!({ "follow_default": false }), &chosen)), japanese, "a change of the device keeps the choice");
+        assert_eq!(language(&mic(json!({ "language": "en" }), &chosen)), ("en".to_owned(), None));
+        assert_eq!(mic(json!({ "language": "ja" }), &chosen), chosen);
+        for followed in [mic(json!({ "follow_preset": true }), &chosen), mic(json!({ "follow_preset": true }), &english), mic(json!({ "language": "ja" }), &english)] {
+            assert_eq!(language(&followed), preset);
+            assert_eq!(mic(followed["mic"].clone(), &followed), followed);
+        }
+        assert!(change(json!({ "mic": { "follow_preset": "yes" } })).is_none());
         // Null resets it: the device decides.
         let reset = change(json!({ "mic": { "endpoint": endpoint, "follow_devices": null } })).unwrap().settings(&device_only).unwrap();
         assert_eq!(reset["mic"], json!({ "language": "ja", "endpoint": endpoint, "follow_default": true }));

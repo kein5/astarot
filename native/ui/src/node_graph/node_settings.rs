@@ -30,7 +30,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_r
 use serde_json::Value;
 
 use super::edit_session::UNSAVED_ID;
-use super::card_frame::{CardField, CardSettingsLayout, DRAWER_BAR_HEIGHT, card_setting_row, card_settings_foot};
+use super::card_frame::{CardField, CardSettingsLayout, card_setting_row, card_settings_foot, card_stepper, card_value_row};
 use super::inspector::{InspectorAction, InspectorRowLayout};
 use super::search::NodeMeta;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -168,7 +168,7 @@ pub(super) struct RowsUse {
     pub focused: bool,
     /// Escape in a field with nothing to drop: the keyboard goes back to the card.
     pub leave: bool,
-    /// The keyboard pressed the bar that opens and closes the settings.
+    /// The keyboard pressed the handle that opens and closes the settings.
     pub keyed: bool,
     /// The way to all settings of the node was pressed.
     pub all: bool,
@@ -339,24 +339,22 @@ impl NodeSettings {
         self.lists[2].asked = false;
     }
 
-    /// How much taller the settings make each card that has any.
+    /// How much taller the settings make each opened card.
     pub(super) fn heights(&self, catalog: &[NodeMeta], theme: &SegalTheme) -> HashMap<String, f32> {
         let layout = CardSettingsLayout::new(theme);
         catalog.iter().map(|meta| (meta.id.clone(), self.added_height(meta, layout)))
             .filter(|(_, added)| *added > 0.0).collect()
     }
 
-    /// How much taller the settings make the card of a node: the bar that opens and closes them,
-    /// and their rows while they are open.
+    /// How much taller the settings make the card of a node now.
     pub(super) fn added_height(&self, meta: &NodeMeta, layout: CardSettingsLayout) -> f32 {
-        let fields = self.fields(meta);
-        let rows = if self.is_open(&meta.id) { layout.height(&fields) } else { 0.0 };
-        if fields.is_empty() { 0.0 } else { DRAWER_BAR_HEIGHT + rows }
+        if self.is_open(&meta.id) { layout.height(&self.fields(meta)) } else { 0.0 }
     }
 
-    /// The fields on the card of a node, for the space they take.
+    /// The rows on the card of a node, for the space they take: the settings that are changed there,
+    /// then what is only shown. A card without any has nothing to open.
     pub(super) fn fields(&self, meta: &NodeMeta) -> Vec<CardField> {
-        self.ids(meta).iter().map(|id| id.card_field()).collect()
+        self.ids(meta).iter().map(|id| id.card_field()).chain(meta.values.iter().map(|_| CardField::Value)).collect()
     }
 
     /// The order to draw the cards in: the opened ones last, over the cards they reach, and the
@@ -688,9 +686,8 @@ impl NodeSettings {
         }
     }
 
-    /// Draws the rows of an opened card under its bar, in the card's own coordinates, and the way to
-    /// all settings of the node. `keyboard`
-    /// makes the fields stops of Tab.
+    /// Draws the rows of an opened card, in the card's own coordinates, and the way to all settings of
+    /// the node. `keyboard` makes the fields stops of Tab.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn show_on_card(
         &mut self,
@@ -719,6 +716,9 @@ impl NodeSettings {
             seen.hovered |= response.hovered() || ground.hovered();
             seen.focused |= response.focused();
             seen.leave |= leave;
+        }
+        for (name, value) in &meta.values {
+            card_value_row(ui, theme, layout, width, name, value);
         }
         let words = ng::settings::ALL.to_string();
         let foot = card_settings_foot(ui, layout, width, &words, &format!("{}: {words}", meta.title), keyboard);
@@ -912,12 +912,15 @@ impl NodeSettings {
                         Some(SettingValue::Number(number)) => number,
                         _ => *value,
                     };
-                    let mut input = ui.number_input(&mut number, *min..=*max).step(*step).decimals(*decimals).steppers_around()
-                        .small().w_fill().disabled(row.disabled).tab_stop(keyboard).aria_label(name);
-                    if let Some(told) = &told {
-                        input = input.aria_description(told);
-                    }
-                    let input = input.response();
+                    let mut show = |ui: &mut Ui<'_>| {
+                        let mut input = ui.number_input(&mut number, *min..=*max).step(*step).decimals(*decimals).steppers_around()
+                            .small().w_fill().disabled(row.disabled).tab_stop(keyboard).aria_label(name);
+                        if let Some(told) = &told {
+                            input = input.aria_description(told);
+                        }
+                        input.response()
+                    };
+                    let input = if panel { show(ui) } else { card_stepper(ui, show) };
                     if input.changed() {
                         self.draft = Some(Draft { place: place.clone(), value: SettingValue::Number(number), at: ui.elapsed(), problem: None });
                     }

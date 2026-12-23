@@ -130,17 +130,21 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // hotkeys of its slots: the Python backend had no saved phrases. AVATAR_PARAMETERS (#382) too: the Python backend sent no avatar
 // parameter. VRCHAT_PRESENCE_CHECK (#1662) too: the Python backend had no switch for its check
 // of VRChat's presence. MIC_CONFIRM_BEFORE_SEND (#1622) too: the Python backend sent every line
-// it recognized. ROUTE_SWITCHES (#1077) too: the Python backend had no route switches. SAFE_MODE
+// it recognized. ROUTE_SWITCHES (#1077) too: the Python backend had no route switches. SEND_MESSAGE_TO_VRC_CONFIRMED
+// too: the Python backend had no launcher in VR to ask it. SAFE_MODE
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
-const CORE_ONLY_KEYS: [&str; 50] = [
+const CORE_ONLY_KEYS: [&str; 53] = [
+    "SEND_MESSAGE_TO_VRC_CONFIRMED",
     "WORKFLOW_CARD_DISMISSED",
     "WORKFLOW_SIDEBAR_COLLAPSED",
+    "WORKFLOW_SIDEBAR_WIDTH",
     "QUICK_CHAT_HOTKEY_MIGRATED",
     "OLLAMA_URL",
     "SAFE_MODE",
     "RESOURCE_BUDGET_DEDUCTION_GIB",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
+    "VR_LAUNCHER",
     "USAGE_PRESETS",
     "USAGE_ENVIRONMENT",
     "FIRST_RUN_SETUP_AUTO_OPEN",

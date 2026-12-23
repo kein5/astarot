@@ -22,8 +22,14 @@ pub(crate) enum StopProgress {
 
 impl CoreLink {
     /// Some of these stops answer inside send. Do not hold the realtime state lock.
-    pub(crate) fn stop_project_outputs(&self) -> ProjectStop {
-        let epoch = self.backend().core().revoke_delivery();
+    ///
+    /// With `since`, nothing stops once something was started or stopped after that epoch.
+    pub(crate) fn stop_project_outputs(&self, since: Option<u64>) -> Option<ProjectStop> {
+        let core = self.backend().core();
+        let epoch = match since {
+            Some(since) => core.revoke_delivery_since(since)?,
+            None => core.revoke_delivery(),
+        };
         let mut pending = Vec::new();
         let mut stop = |endpoint| {
             let mut slot = RequestSlot::new();
@@ -41,16 +47,21 @@ impl CoreLink {
         stop("/run/stop_direct_voice");
         stop("/run/disable_tts");
         stop("/set/disable/translation");
-        ProjectStop {
+        Some(ProjectStop {
             origin: Arc::downgrade(&self.shared),
             epoch,
             pending,
-        }
+        })
     }
 }
 
 impl ProjectStop {
     pub(crate) const TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// The epoch it began. A later stop has a larger one.
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
 
     pub(crate) fn poll(
         &mut self,

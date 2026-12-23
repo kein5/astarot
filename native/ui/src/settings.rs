@@ -11,7 +11,7 @@ mod presses;
 mod quick_chat_window;
 mod recovery;
 mod saving;
-mod stop_question;
+pub(crate) mod stop_question;
 pub(crate) mod talk_ai;
 
 use std::path::{Path, PathBuf};
@@ -50,7 +50,7 @@ use serde_json::{Value, json};
 use self::stop_question::AskedIn;
 use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
-use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
+use crate::feature_switches::{Block, Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
 use crate::model_downloads::ModelDownloads;
 use crate::io_flow::{IoFlow, ProjectAction, Projects};
@@ -278,6 +278,8 @@ pub struct SettingsApp {
     /// Whether the pointer holds the UI size slider. The size chosen while it does is saved and
     /// applied once the slider is let go, so the screen does not change size under the pointer.
     ui_scaling_held: bool,
+    /// The row of the UI size has just applied a new size, which moves the row on the page.
+    ui_scaling_applied: bool,
     foreground: bool,
     auto_clear_message_box: bool,
     show_resend_button: bool,
@@ -659,6 +661,7 @@ impl SettingsApp {
             ui_scaling: 100,
             persisted_ui_scaling: 100,
             ui_scaling_held: false,
+            ui_scaling_applied: false,
             foreground: false,
             auto_clear_message_box: true,
             show_resend_button: false,
@@ -1362,7 +1365,8 @@ impl SettingsApp {
     }
 
     fn progress_for(&self, found: &first_run::Found) -> SetupProgress {
-        let inputs = self.setup_monitor.inputs(&self.config, found);
+        let mut inputs = self.setup_monitor.inputs(&self.config, found);
+        inputs.recognition_coming = [self.transcription_page.downloads(), &self.downloads].iter().any(|downloads| downloads.complete_recognition(&self.config));
         let active = self.realtime.as_ref().and_then(|rt| rt.backend().core().active_project());
         crate::setup_progress::for_workflow(inputs, active.as_ref())
     }
@@ -1461,10 +1465,10 @@ impl SettingsApp {
                 let readiness = self.setup_monitor.readiness();
                 let mic_input = readiness.recognition_block();
                 if let Some(block) = &mic_input {
-                    status_readout(ui, theme, ReadoutTone::Warning, &block.words());
+                    status_readout(ui, theme, ReadoutTone::Warning, &recognition_words(block));
                 }
                 if let Some(block) = readiness.block(Feature::Listening).filter(|block| mic_input.as_ref() != Some(block)) {
-                    status_readout(ui, theme, ReadoutTone::Warning, &format!("{}: {}", Feature::Listening.label(), block.words()));
+                    status_readout(ui, theme, ReadoutTone::Warning, &format!("{}: {}", Feature::Listening.label(), recognition_words(&block)));
                 }
                 let mic_missing = matches!(progress.step(SetupStepId::Device).detail, StepDetail::Device { mic: None, mic_required: true, .. })
                     && !self.recognition_has_own_input(crate::device_page::Source::Mic);
@@ -1588,6 +1592,9 @@ impl App for SettingsApp {
         // A replacement screen may return without drawing a band.
         self.main_focused = ui.window_focused();
         self.talk_indicator.begin_main_frame();
+        // While a hotkey is recorded, F6 is a key of it. The recording ends as its row is drawn.
+        let keeps_keys = self.hotkeys_page.recording().is_some() || self.graph_workspace && self.node_graph.own_dialog_open();
+        let to_area = crate::areas::asked(ui).filter(|_| !keeps_keys);
         let render_start = Instant::now();
         let (is_new_frame, should_quit) = self.bench.begin_frame(ui);
         self.poll_persistence_status();
@@ -1613,6 +1620,7 @@ impl App for SettingsApp {
             let cpui_theme = self.theme.to_cpui_theme();
             ui.set_themes(cpui_theme, cpui_theme);
             ui.set_appearance(Appearance::Dark);
+            ui.set_keymap(crate::areas::keymap());
             // A window made anew (the settings shown again from the tray) has not been told
             // yet, whatever the one before it was told.
             self.main_on_top = None;
@@ -1850,7 +1858,8 @@ impl App for SettingsApp {
             width: win_w,
             height: (win_h - EDGE - FOOT).max(1.0),
         };
-        let settings_width = self.node_graph.width_beside_sidebar(&theme, win_w, workspace_cx.height);
+        self.node_graph.measure_sidebar(ui, &projects);
+        let settings_width = self.node_graph.width_beside_sidebar(&theme, &ui.theme(), win_w, workspace_cx.height);
         let frame_cx = FrameContext {
             theme: &theme,
             config: &frame_config,
@@ -2075,6 +2084,16 @@ impl App for SettingsApp {
         };
         self.title_bar = title_bar;
         self.frame = frame;
+        if let Some(way) = to_area {
+            let sidebar = self.node_graph.sidebar_area();
+            let [menu, page] = self.frame.areas();
+            let graph = [sidebar, self.node_graph.screen_area()];
+            let settings = [sidebar, menu, page];
+            if let Some(entry) = crate::areas::entry(if graph_workspace { &graph } else { &settings }, way) {
+                // While the key is there, so that the ring shows.
+                ui.focus(&entry);
+            }
+        }
         if open_graph_clicked {
             self.graph_workspace = true;
             ui.request_repaint();
@@ -2096,7 +2115,7 @@ impl App for SettingsApp {
                 NodeGraphAction::SetupCard(dismissed) => {
                     self.set_setup_card_dismissed(ui, dismissed);
                 }
-                NodeGraphAction::AutoWidth | NodeGraphAction::StartWorkflow(..) | NodeGraphAction::Reorder(_) | NodeGraphAction::DeleteWorkflow(_) | NodeGraphAction::UndoDelete | NodeGraphAction::Collapse(_) => {
+                NodeGraphAction::AutoWidth | NodeGraphAction::SidebarWidth(_) | NodeGraphAction::StartWorkflow(..) | NodeGraphAction::Reorder(_) | NodeGraphAction::DeleteWorkflow(_) | NodeGraphAction::UndoDelete | NodeGraphAction::Collapse(_) => {
                     if let Some(controller) = &self.realtime {
                         self.node_graph.run_workflow_action(ui, action, controller, &mut self.io_flow);
                     }
@@ -2227,9 +2246,11 @@ impl App for SettingsApp {
         self.commit_font_family();
         // A slider saves when it is let go (DESIGN.md): a step by the keyboard or by assistive
         // technology holds nothing, and is saved at once.
+        let size = self.persisted_ui_scaling;
         if !self.ui_scaling_held {
             self.commit_ui_scaling(ui);
         }
+        self.ui_scaling_applied = self.persisted_ui_scaling != size;
 
         if foreground_changed {
             match self.config.write(keys::ENABLE_FOREGROUND, self.foreground) {
@@ -3226,11 +3247,7 @@ impl SettingsApp {
         }
         // The refusal of a press comes first: it is the newest.
         summary.failed.extend(self.switches.refusal().map(|refusal| (refusal.feature, refusal.words())));
-        summary.failed.extend(snap.tts_start_error.map(|why| (Feature::Tts, why.to_string())));
-        if snap.phase == crate::RealtimePhase::Error {
-            let why = snap.last_error.clone().unwrap_or_else(|| astarot_i18n::keys::realtime::SWITCH_FAILED.to_string());
-            summary.failed.push((Feature::MicInput, why));
-        }
+        summary.tell_failures(&snap);
         summary.speaker_level = self.switches.speaker_meter();
         summary
     }
@@ -3542,7 +3559,7 @@ impl SettingsApp {
                     } else if !known {
                         text::translation::LOADING.to_string()
                     } else if let Some(block) = &mic.block {
-                        block.words()
+                        recognition_words(block)
                     } else if waiting_for_logs && !snap.mic_active {
                         astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string()
                     } else {
@@ -3872,7 +3889,7 @@ impl SettingsApp {
                 // A sibling can overflow on the first layout pass. Bound the row by the page too.
                 let room = page.width() - 2.0 * theme.spacing.medium;
                 let row = Style::row().w_fill().max_w(room.max(min_track_with_value)).flex_wrap().gap(theme.spacing.small).items_center();
-                ui.container(row).children(|ui| {
+                let (_, controls) = ui.container(row).children_with_response(|ui| {
                     // Keep the track and its value together. Wrap Reset before it squeezes out the track.
                     let track = Style::row().w_fill().min_w(min_track_with_value).gap(theme.spacing.small).items_center();
                     ui.container(track).children(|ui| {
@@ -3923,6 +3940,9 @@ impl SettingsApp {
                     }
                     focused |= reset_resp.focused();
                 });
+                if self.ui_scaling_applied {
+                    page.keep_in_view(&controls);
+                }
                 focused
             });
 
@@ -4535,6 +4555,15 @@ impl SettingsApp {
             });
         *list_response = Some(resp);
     }
+}
+
+/// Why speech recognition cannot start, for its own page: the engine is chosen there, so the words
+/// do not send the user to the page they are on.
+fn recognition_words(block: &Block) -> String {
+    if block.reason == "asr_engine" {
+        return astarot_i18n::keys::cpui::first_run::REASON_ASR_ENGINE.to_string();
+    }
+    block.words()
 }
 
 /// Under a row's control while its change waits for the app to start again: the badge and the
@@ -5202,6 +5231,7 @@ mod tests {
             notices.iter().any(|n| n.key == "log_folder_capture_pending"),
             "expected log_folder_capture_pending notice, got {notices:?}"
         );
+        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: true, mic_model: false });
         let _ = link.shutdown(Duration::from_secs(5));
     }
 
@@ -5269,6 +5299,7 @@ mod tests {
         assert!(app.user_models.apply(&link, &asr_id, &serde_json::json!({ "model": "" }), Instant::now()));
         assert!(app.user_models.is_busy());
         assert!(app.mic_model_changing());
+        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: false, mic_model: true });
         assert!(!app.user_models.bundled_proposal().is_switching());
 
         // Navigate away from Advanced settings: only `poll_background_user_models` runs.
@@ -5281,6 +5312,7 @@ mod tests {
         }
         assert!(!app.user_models.is_busy(), "background poll must drain in-flight apply reply");
         assert!(!app.mic_model_changing());
+        assert_eq!(app.capture_hold(), Default::default());
         assert_eq!(
             app.user_models.bundled_proposal().phase(),
             Some(&crate::bundled_asr_proposal::Phase::Ask),

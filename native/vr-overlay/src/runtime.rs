@@ -182,7 +182,11 @@ pub mod fake {
     pub struct State {
         pub running: bool,
         pub refuse_connect: bool,
+        /// Whether no more overlays are made.
+        pub refuse_overlays: bool,
         pub fail_raw: bool,
+        /// Refuses the next picture only.
+        pub fail_raw_once: bool,
         /// Like `fail_raw`, but only for pictures larger than the 1×1 clear on the windows
         /// (`ASTAROT0`…, not the pointer's `ASTAROT_pointer_*` marks): connecting still works, showing
         /// a message does not.
@@ -223,6 +227,8 @@ pub mod fake {
         pub alphas: HashMap<Handle, f64>,
         pub colors: HashMap<Handle, [f32; 3]>,
         pub captions: Vec<(Handle, u32, u32)>,
+        /// The pixels of what each overlay shows. Set it to an empty map to keep them.
+        pub pictures: Option<HashMap<Handle, Vec<u8>>>,
         /// The manifests in SteamVR's list (`AddApplicationManifest`), in the order added.
         pub manifests: Vec<std::path::PathBuf>,
         /// The applications read from them: key → (its manifest, the binary it names, made
@@ -389,6 +395,9 @@ pub mod fake {
     impl Session for FakeSession {
         fn create_overlay(&mut self, key: &str, _name: &str) -> Result<Handle, VrError> {
             let mut s = self.state.lock().unwrap();
+            if s.refuse_overlays {
+                return Err(VrError("CreateOverlay: refused".into()));
+            }
             s.next_handle += 1;
             let handle = s.next_handle;
             s.created.push((key.to_string(), handle));
@@ -406,9 +415,9 @@ pub mod fake {
         }
         fn set_raw(&mut self, overlay: Handle, rgba: &[u8], width: u32, height: u32) -> Result<(), VrError> {
             let slow = {
-                let s = self.state.lock().unwrap();
+                let mut s = self.state.lock().unwrap();
                 let window = s.created.iter().rev().find(|(_, h)| *h == overlay).is_some_and(|(key, _)| !key.contains('_'));
-                if s.fail_raw || (s.fail_pictures && window && width * height > 1) {
+                if std::mem::take(&mut s.fail_raw_once) || s.fail_raw || (s.fail_pictures && window && width * height > 1) {
                     return Err(VrError("VROverlayError_RequestFailed".into()));
                 }
                 s.slow_pictures.filter(|_| window && width * height > 1)
@@ -418,6 +427,9 @@ pub mod fake {
             }
             let mut s = self.state.lock().unwrap();
             assert_eq!(rgba.len(), (width * height * 4) as usize);
+            if let Some(pictures) = &mut s.pictures {
+                pictures.insert(overlay, rgba.to_vec());
+            }
             s.raw.insert(overlay, (width, height));
             s.calls.push(format!("raw {overlay} {width}x{height}"));
             Ok(())

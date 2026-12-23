@@ -1091,6 +1091,9 @@ pub fn keys() -> Vec<Key> {
         key("OVERLAY_SMALL_LOG", b()),
         key("OVERLAY_LARGE_LOG", b()),
         key("OVERLAY_DESKTOP", b()),
+        // Core only: the launcher on the wrist inside VR and the panel it opens. A key of its own:
+        // the settings of the VR UI up to 0.9.0 (OVERLAY_VR_*) are not taken over (ADR-027).
+        key("VR_LAUNCHER", b()),
         // Core only: the subtitles' font family on this system; "" is automatic (no font is bundled).
         key("OVERLAY_FONT_FAMILY", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|s| s.is_empty() || astarot_vr_overlay::fonts::valid_family_name(s)))),
         key("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", b()),
@@ -1098,6 +1101,9 @@ pub fn keys() -> Vec<Key> {
         // nothing leaves for VRChat from settings that say nothing about it. A saved value is
         // read as it is, so someone who had it on keeps it on.
         key("SEND_MESSAGE_TO_VRC", b()),
+        // The user has turned that on themselves once, on the desktop. The launcher in VR turns it
+        // on again only then.
+        key("SEND_MESSAGE_TO_VRC_CONFIRMED", b()),
         // The route switches (#1077): which outputs take their input, and whether with
         // the translation. Every route starts on and translated, as before it had a switch.
         key("ROUTE_SWITCHES", route_switches()),
@@ -1152,6 +1158,8 @@ pub fn keys() -> Vec<Key> {
         key("FIRST_RUN_SETUP_AUTO_OPEN", b()),
         key("WORKFLOW_CARD_DISMISSED", b()),
         key("WORKFLOW_SIDEBAR_COLLAPSED", b()),
+        // The width of the open sidebar in logical pixels at a UI size of 100%. 0: the app picks it.
+        key("WORKFLOW_SIDEBAR_WIDTH", int_in(0, 2000)),
         key("SELECTED_PLAMO_MODEL", in_populated("SELECTABLE_PLAMO_MODEL_LIST")),
         key("SELECTED_GEMINI_MODEL", in_populated("SELECTABLE_GEMINI_MODEL_LIST")),
         key("SELECTED_OPENAI_MODEL", in_populated("SELECTABLE_OPENAI_MODEL_LIST")),
@@ -1381,9 +1389,11 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("OVERLAY_SMALL_LOG", json!(false)),
         ("OVERLAY_LARGE_LOG", json!(false)),
         ("OVERLAY_DESKTOP", json!(false)),
+        ("VR_LAUNCHER", json!(true)),
         ("OVERLAY_FONT_FAMILY", json!("")),
         ("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", json!(false)),
         ("SEND_MESSAGE_TO_VRC", json!(false)),
+        ("SEND_MESSAGE_TO_VRC_CONFIRMED", json!(false)),
         ("ROUTE_SWITCHES", route_switches_default()),
         ("SEND_RECEIVED_MESSAGE_TO_VRC", json!(false)),
         ("LOGGER_FEATURE", json!(false)),
@@ -1422,6 +1432,7 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("FIRST_RUN_SETUP_AUTO_OPEN", json!(true)),
         ("WORKFLOW_CARD_DISMISSED", json!(false)),
         ("WORKFLOW_SIDEBAR_COLLAPSED", json!(false)),
+        ("WORKFLOW_SIDEBAR_WIDTH", json!(0)),
         ("SELECTED_PLAMO_MODEL", Value::Null),
         ("SELECTED_GEMINI_MODEL", Value::Null),
         ("SELECTED_OPENAI_MODEL", Value::Null),

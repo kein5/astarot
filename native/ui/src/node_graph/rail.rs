@@ -18,10 +18,6 @@ pub(super) const PAGES: f32 = 3.;
 pub(super) const NAME_SIZE: f32 = 14.;
 /// The room between the icon and the name, which then starts where those of the workflows do.
 const NAME_GAP: f32 = 9.;
-/// The room around the icon of the heading, which its mark takes at the lower right.
-const MARK_ROOM: f32 = 6.;
-/// The room between that and the words of the heading, which start where the names do.
-pub(super) const HEADING_GAP: f32 = NAME_GAP - MARK_ROOM;
 
 /// The column of square buttons in the sidebar. Its middle is the rail's, with the sidebar folded
 /// or open, so that folding moves none of the buttons.
@@ -94,19 +90,25 @@ impl Column {
         response
     }
 
-    /// The icon the workflows share in the rail, as a picture at the start of their heading in the
-    /// open sidebar. It stands in the column, over the marks of the rows. The ground it has in the
-    /// rail is that of the whole heading here. The rows say all it shows, so assistive technology
-    /// skips it.
-    pub fn heading_icon(self, ui: &mut Ui<'_>, theme: &SegalTheme, current: bool, mark: ItemMark) {
-        let side = super::sidebar::icon_side(theme) + 2. * MARK_ROOM;
-        let ink = if current { theme.palette.text } else { theme.palette.secondary_text };
-        let turn = segal_cpui::mark_turn(ui, theme, mark);
-        let left = self.center() - side / 2.;
-        ui.column().ml(left.max(0.)).offset(left.min(0.), 0.).children(|ui| {
-            let ground = if current { theme.palette.selected } else { theme.palette.rail };
-            ui.canvas(side, side).pointer_events_none().paint(|painter| paint_workflows(painter, theme, (mark, turn), ink, ground));
-        });
+    /// The words over the list, `height` high, which lead to the graph as the buttons of the other
+    /// screens do to theirs. As large as the names under them: their weight makes them a heading.
+    pub fn heading(self, ui: &mut Ui<'_>, theme: &SegalTheme, current: bool, height: f32) -> Response {
+        let words = ng::sidebar::WORKFLOWS.to_string();
+        let selected = if current { ng::sidebar::SELECTED.to_string() } else { String::new() };
+        let font = cpui::Font::ui(NAME_SIZE * (theme.ui_scaling_percent as f32 / 100.).max(1.)).weight(FontWeight::SEMIBOLD);
+        let base = ui.theme();
+        let mut colors = *theme;
+        colors.palette.secondary_hover = base.muted;
+        ui.with_theme(cpui::Theme { control_height_sm: height, ..base }, |ui| {
+            let face = |p: &mut Painter<'_>| {
+                let (_, h) = p.size();
+                p.text(font, (0., ((h - font.size * 1.35) / 2.).round()), &words, theme.palette.text);
+            };
+            drawn_button(ui, &colors, (cpui::Sizing::FILL, height), face, |ui| {
+                let button = ui.button("").small().ghost().w_fill().aria_label(&words);
+                if selected.is_empty() { button.response() } else { button.aria_description(&selected).response() }
+            })
+        })
     }
 
     /// The side of the small buttons over the list.
@@ -182,7 +184,7 @@ fn paint_ground(painter: &mut Painter<'_>, theme: &SegalTheme, radius: f32) {
 
 /// Paints the icon all workflows share, with the mark of the one that is on and how far it has
 /// turned. The mark stands on a patch of `ground`.
-pub(super) fn paint_workflows(painter: &mut Painter<'_>, theme: &SegalTheme, mark: (ItemMark, f32), ink: Color, ground: Color) {
+pub(crate) fn paint_workflows(painter: &mut Painter<'_>, theme: &SegalTheme, mark: (ItemMark, f32), ink: Color, ground: Color) {
     let at = icon_box(painter, super::sidebar::icon_side(theme));
     painter.icon(IconName::List, at, ink);
     paint_mark(painter, theme, mark, ground);
@@ -296,6 +298,13 @@ pub(super) mod tests {
             }
         }
 
+        /// Opens the sidebar with its button, which makes it wide enough for the names.
+        pub fn open(&mut self) {
+            self.click(words::EXPAND);
+            self.0.view.sidebar.collapsed = false;
+            self.frames(3);
+        }
+
         pub fn button(&self, key: astarot_i18n::Key) -> Option<Node> {
             let name = key.to_string();
             let nodes = self.1.accessibility().nodes;
@@ -377,7 +386,7 @@ pub(super) mod tests {
             if let Some(state) = state {
                 let (name, detail) = hint.split_once('\n').expect("two lines");
                 assert_eq!(name, "Plan A", "{mark:?}");
-                assert!(detail.contains(state) && !detail.contains('\n'), "{mark:?}: {hint}");
+                assert!(detail.lines().next().unwrap().contains(state), "{mark:?}: {hint}");
                 assert_eq!(says, format!("{}\n{hint}", words::SELECTED), "{mark:?}");
             } else {
                 assert_eq!(hint, words::WORKFLOWS.to_string());
@@ -400,7 +409,7 @@ pub(super) mod tests {
             assert!(near(shown.pixel(x - 5.5, y), ground), "{mark:?}: {:?}", shown.pixel(x - 5.5, y));
 
             // The row in the open list has the same mark in the column of the icons, and says the
-            // same words without drawing them.
+            // same words. Under its name it draws a line, unless it is off.
             shown.0.view.sidebar.collapsed = false;
             shown.frames(3);
             let nodes = shown.1.accessibility().nodes;
@@ -415,79 +424,88 @@ pub(super) mod tests {
                 _ => (6.5, 0.),
             };
             assert!(near(shown.pixel(cx + dx, cy + dy), color), "{mark:?}: {:?}, not {color:?}", shown.pixel(cx + dx, cy + dy));
-            for y in (row.y0 as u32 + 1..row.y1 as u32).filter(|&y| (y as f32 + 0.5 - cy).abs() > 10.) {
-                for x in row.x0 as u32 + 1..row.x1 as u32 {
-                    assert!(near(shown.pixel(x as f32, y as f32), ground), "{mark:?} draws a second line at {x}, {y}");
-                }
-            }
+            let drawn = |mut lines: std::ops::Range<u32>| lines.any(|y| (row.x0 as u32 + 1..row.x1 as u32).any(|x| !near(shown.pixel(x as f32, y as f32), ground)));
+            let (top, middle, bottom) = (row.y0 as u32 + 1, cy as u32, row.y1 as u32);
+            assert!(!drawn(top..top + 8) && !drawn(bottom - 8..bottom), "{mark:?}");
+            assert_eq!([drawn(top..middle - 10), drawn(middle + 11..bottom)], [mark != ItemMark::Off; 2], "{mark:?}");
         }
     }
 
     #[test]
-    fn the_heading_of_the_open_list_has_the_icon_of_the_rail() {
-        let _language = astarot_i18n::testing::use_language("ja");
-        let theme = SegalTheme::lilac();
-        let away = |a: [u8; 3], b: Color| a.iter().zip([b.r, b.g, b.b]).map(|(a, b)| (f32::from(*a) - b * 255.).abs()).fold(0., f32::max);
-        for (on, live, scale) in [(false, false, 100), (true, false, 100), (true, true, 100), (true, true, 150)] {
-            let mut shown = Shown::new((1280., 720.), scale);
-            let plan = shown.0.projects.saved[0].clone();
-            shown.0.projects.active = Some(plan.clone());
-            shown.0.view.sidebar.running = on.then_some(plan);
-            shown.0.audience.mic_live = live;
-            shown.frames(2);
-            let pixels = |shown: &Shown, x: f32, y: f32| -> Vec<[u8; 3]> {
-                (0..100).map(|n| shown.pixel(x + (n % 10) as f32, y + (n / 10) as f32)).collect()
-            };
-            for page in [None, Some(words::RESOURCES)] {
-                if let Some(page) = page {
+    fn the_heading_leads_to_the_graph_with_the_same_word_at_every_width() {
+        for (language, word) in [("ja", "ワークフロー"), ("en", "Workflows")] {
+            let _language = astarot_i18n::testing::use_language(language);
+            for (size, scale) in [((1280., 720.), 75), ((1280., 720.), 100), ((800., 600.), 100), ((1920., 1080.), 200), ((1280., 440.), 100)] {
+                let mut shown = open_wide(size, scale);
+                assert_eq!(words::WORKFLOWS.to_string(), word);
+                let heading = shown.place(words::WORKFLOWS);
+                // Its word is not cut: there is ink up to its end, and room after that.
+                let font = cpui::Font::ui(NAME_SIZE * (scale as f32 / 100.).max(1.)).weight(FontWeight::SEMIBOLD);
+                let long = shown.0.view.sidebar.width.needs.heading * font.size / NAME_SIZE;
+                assert!(heading.w >= long, "{language} {size:?} {scale}%: {} px for {long}", heading.w);
+                let ground = shown.pixel(heading.x + heading.w - 1., heading.y + 4.);
+                let inked = |x: f32| (heading.y as u32 + 2..(heading.y + heading.h) as u32 - 2).any(|y| shown.pixel(x, y as f32) != ground);
+                let columns: Vec<u32> = (heading.x as u32..(heading.x + heading.w) as u32).filter(|&x| inked(x as f32)).collect();
+                let (first, last) = (columns[0] as f32 - heading.x, columns[columns.len() - 1] as f32 - heading.x);
+                assert!(first <= 4. && (last - long).abs() <= 4., "{language} {size:?} {scale}%: {first} to {last} of {long}");
+                // And it stands in the middle of its height.
+                let lines: Vec<u32> = (heading.y as u32..(heading.y + heading.h) as u32)
+                    .filter(|&y| columns.iter().any(|&x| shown.pixel(x as f32, y as f32) != ground))
+                    .collect();
+                let middle = (lines[0] + lines[lines.len() - 1] + 1) as f32 / 2.;
+                assert!((middle - heading.y - heading.h / 2.).abs() <= font.size / 7., "{language} {size:?} {scale}%: {lines:?} in {heading:?}");
+                let selected = |shown: &Shown| shown.button(words::WORKFLOWS).unwrap().description() == Some(&words::SELECTED.to_string());
+                assert!(selected(&shown));
+                for page in [words::RESOURCES, words::LOG] {
                     shown.click(page);
+                    assert!(!selected(&shown));
+                    shown.click(words::WORKFLOWS);
+                    assert!(selected(&shown) && !shown.0.view.sidebar.shows_resources(), "{language} {size:?} {scale}% {page}");
                 }
-                // The upper left of the icon, which its mark leaves free, and the color of the mark.
-                let look = |shown: &Shown, (x, y): (f32, f32), mark: f32, ground: Color| {
-                    let drawn = pixels(shown, x + mark - 5., y + mark - 5.);
-                    let color = drawn.into_iter().max_by(|a, b| away(*a, ground).total_cmp(&away(*b, ground))).unwrap();
-                    (pixels(shown, x - 10., y - 10.), color)
-                };
-                shown.0.view.sidebar.collapsed = true;
-                shown.frames(3);
-                let button = shown.place(words::WORKFLOWS);
-                let corner = button.w / 2. - 7. * button.w / 36.;
-                let folded = look(&shown, (button.x + button.w / 2., button.y + button.h / 2.), corner, theme.palette.rail);
-                shown.0.view.sidebar.collapsed = false;
-                shown.frames(3);
-                let plus = shown.place(ng::stage2::NEW_WORKFLOW);
-                let ground = if page.is_none() { theme.palette.selected } else { theme.palette.rail };
-                let corner = if scale == 100 { 7. } else { 9. };
-                let open = look(&shown, (WIDTH / 2., plus.y + plus.h / 2.), corner, ground);
-                assert_eq!(open.0, folded.0, "{on} {live} {scale}% {page:?}");
-                let apart = open.1.iter().zip(folded.1).map(|(a, b)| a.abs_diff(b)).max().unwrap();
-                // The thin ring of one that is off takes on some of what is under it.
-                assert!(apart <= if on { 24 } else { 48 }, "{on} {live} {scale}% {page:?}: a mark in {:?}, not {:?}", open.1, folded.1);
-                // A picture, not a second button to the list.
-                assert!(shown.button(words::WORKFLOWS).is_none());
             }
         }
     }
 
-    /// The icon, the words and the buttons of the heading stand on one ground with the edges of the
-    /// rows, and the icon and the words where the rows have theirs.
+    fn open_wide(size: (f32, f32), scale: i64) -> Shown {
+        let mut shown = Shown::new(size, scale);
+        shown.open();
+        shown
+    }
+
+    #[test]
+    fn the_folded_sidebar_has_the_icon_of_the_list_alone_where_the_heading_is() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut shown = open_wide((1280., 720.), 100);
+        let open = [words::FOLD_LIST, words::WORKFLOWS, ng::stage2::NEW_WORKFLOW].map(|key| shown.place(key));
+        shown.click(words::COLLAPSE);
+        shown.0.view.sidebar.collapsed = true;
+        shown.frames(3);
+        let icon = shown.place(words::WORKFLOWS);
+        // One square button in the column, in the line of the heading.
+        assert_eq!((icon.x + icon.w / 2., icon.w), (WIDTH / 2., icon.h));
+        assert!((icon.y + icon.h / 2. - (open[0].y + open[0].h / 2.)).abs() <= 4., "{icon:?} for {:?}", open[0]);
+        let keys = [words::FOLD_LIST, words::UNFOLD_LIST, words::FIND];
+        assert!(keys.iter().all(|&key| shown.button(key).is_none()));
+        assert!(shown.place(ng::stage2::NEW_WORKFLOW).y >= icon.y + icon.h, "nothing else is in its line");
+    }
+
+    /// The button that folds the list, the words and the plus stand on one ground with the edges of
+    /// the rows. The words start left of the names under them.
     #[test]
     fn the_heading_is_one_thing_in_line_with_the_rows() {
         let _language = astarot_i18n::testing::use_language("ja");
         let theme = SegalTheme::lilac();
         let near = |a: [u8; 3], b: Color| a.iter().zip([b.r, b.g, b.b]).all(|(a, b)| (f32::from(*a) - b * 255.).abs() < 4.);
         for (size, scale) in [((1280., 720.), 100), ((1280., 720.), 125), ((1280., 720.), 150), ((1280., 720.), 200), ((1280., 440.), 200)] {
-            let mut shown = Shown::new(size, scale);
-            shown.0.view.sidebar.collapsed = false;
-            shown.frames(3);
+            let shown = &mut open_wide(size, scale);
             let nodes = shown.1.accessibility().nodes;
             let row = nodes.iter().find_map(|(_, n)| n.label()?.starts_with("1 / 3  ").then(|| n.bounds()).flatten()).expect("the first row");
             let switch = nodes.iter().find(|(_, n)| n.role() == Role::Switch).and_then(|(_, n)| n.bounds()).expect("its switch");
-            let tools = [ng::stage2::NEW_WORKFLOW, words::FOLD_LIST].map(|key| shown.place(key));
-            let middle = tools[0].y + tools[0].h / 2.;
+            let [fold, heading, plus] = [words::FOLD_LIST, words::WORKFLOWS, ng::stage2::NEW_WORKFLOW].map(|key| shown.place(key));
+            let middle = plus.y + plus.h / 2.;
             // Along the top of the heading, over all that stands on it.
-            let top = tools[0].y + 1.;
-            let (left, right) = (row.x0 as f32, tools[1].x + tools[1].w);
+            let top = plus.y + 1.;
+            let (left, right) = (row.x0 as f32, plus.x + plus.w);
             for x in left as u32 + 10..right as u32 - 10 {
                 assert!(near(shown.pixel(x as f32, top), theme.palette.selected), "{size:?} {scale}%: at {x}");
             }
@@ -496,11 +514,11 @@ pub(super) mod tests {
             let last = |y: f32| (left as u32..switch.x1 as u32 + 30).take_while(|&x| !near(shown.pixel(x as f32, y), theme.palette.rail)).last().unwrap();
             let line = (row.y0 + row.y1) as f32 / 2.;
             assert_eq!((first(middle), last(middle)), (first(line), last(line)), "{size:?} {scale}%");
-            // The words start where the names do.
-            let heading = [words::WORKFLOWS, words::LIST].map(|key| key.to_string());
-            let heading = nodes.iter().find_map(|(_, n)| heading.iter().any(|word| n.value() == Some(word)).then(|| n.bounds()).flatten()).expect("its words");
-            let names = Column::new(&shown.0.theme, pane_inset(&shown.0.theme)).names(&shown.0.theme) + row.x0 as f32;
-            assert!((heading.x0 as f32 - names).abs() <= 1., "{size:?} {scale}%: {} for {names}", heading.x0);
+            // From the left end: the button, the words right after it, and the plus.
+            assert!((fold.x - left).abs() <= 1. && (heading.x - fold.x - fold.w).abs() <= 1., "{size:?} {scale}%: {fold:?} {heading:?} from {left}");
+            assert!((heading.x + heading.w - plus.x).abs() <= 1., "{size:?} {scale}%: {heading:?} {plus:?}");
+            let names = Column::new(&shown.0.theme, pane_inset(&shown.0.theme)).names(&shown.0.theme) + left;
+            assert!(heading.x <= names - 6., "{size:?} {scale}%: {} left of {names}", heading.x);
             // On another screen it is plain, as the buttons of the screens are.
             shown.0.view.sidebar.show_resources();
             shown.frames(3);
@@ -510,24 +528,22 @@ pub(super) mod tests {
 
     /// All but the one that is off, which is dim everywhere.
     #[test]
-    fn every_mark_of_a_workflow_that_is_on_can_be_seen_on_the_ground_of_the_heading() {
+    fn every_mark_of_a_workflow_that_is_on_can_be_seen_on_the_rail() {
         let theme = SegalTheme::lilac();
         for mark in [ItemMark::Stopped, ItemMark::Attention, ItemMark::Starting, ItemMark::Running, ItemMark::Failed] {
-            let ground = theme.palette.selected;
+            let ground = theme.palette.rail;
             let contrast = segal_cpui::contrast_ratio(mark.color(&theme), ground);
             assert!(contrast >= 3., "{mark:?}: {contrast}");
         }
     }
 
     #[test]
-    fn the_heading_with_its_icon_stays_on_one_line_over_the_list() {
+    fn the_heading_stays_on_one_line_over_the_list() {
         for language in ["ja", "en"] {
             let _language = astarot_i18n::testing::use_language(language);
             for size in [(700., 600.), (800., 600.), (1000., 700.), (1280., 720.), (1920., 1080.)] {
                 for scale in [100, 125, 140, 150, 200] {
-                    let mut shown = Shown::new(size, scale);
-                    shown.0.view.sidebar.collapsed = false;
-                    shown.frames(3);
+                    let shown = open_wide(size, scale);
                     let plus = shown.place(ng::stage2::NEW_WORKFLOW);
                     let row = shown.1.accessibility().nodes.iter()
                         .find_map(|(_, n)| n.label()?.starts_with("1 / 3  ").then(|| n.bounds()).flatten())
@@ -688,8 +704,7 @@ pub(super) mod tests {
                 let side = if scale == 100 { 36. } else { 40. };
                 assert_eq!((r.x + r.w / 2., r.w, r.h), (WIDTH / 2., side, side), "{scale}%: {order:?}");
             }
-            shown.0.view.sidebar.collapsed = false;
-            shown.frames(3);
+            shown.open();
             // The setup's row is as high as the disc, and stands in its place.
             let row = shown.1.accessibility().nodes.iter().find_map(|(_, n)| (n.role() == Role::ProgressIndicator).then(|| n.bounds()).flatten()).expect("the setup's bar");
             assert!(((row.y0 + row.y1) as f32 / 2. - folded[0].y - folded[0].h / 2.).abs() <= 0.5, "{scale}%: {row:?} {folded:?}");

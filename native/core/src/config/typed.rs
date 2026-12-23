@@ -514,6 +514,9 @@ groups! {
         auto_clear_message_box: bool = AUTO_CLEAR_MESSAGE_BOX,
         send_only_translated: bool = SEND_ONLY_TRANSLATED_MESSAGES,
         send_to_vrc: bool = SEND_MESSAGE_TO_VRC,
+        /// Sending to VRChat was on once, turned on by the user on the desktop. The launcher in VR
+        /// turns it on again only then.
+        send_to_vrc_confirmed: bool = SEND_MESSAGE_TO_VRC_CONFIRMED,
         send_received_to_vrc: bool = SEND_RECEIVED_MESSAGE_TO_VRC,
         /// The route switches (#1077): which outputs take their input, and whether with the translation.
         routes: RouteSwitches = ROUTE_SWITCHES,
@@ -549,6 +552,8 @@ groups! {
         large_log: bool = OVERLAY_LARGE_LOG,
         large_log_settings: Value = OVERLAY_LARGE_LOG_SETTINGS,
         desktop: bool = OVERLAY_DESKTOP,
+        /// The launcher on the left wrist inside VR, and the panel it opens.
+        vr_launcher: bool = VR_LAUNCHER,
         desktop_settings: Value = OVERLAY_DESKTOP_SETTINGS,
         desktop_placement: Value = OVERLAY_DESKTOP_PLACEMENT,
         io_flow: Value = IO_FLOW_OVERLAY_SETTINGS,
@@ -677,6 +682,8 @@ groups! {
         first_run_setup_auto_open: bool = FIRST_RUN_SETUP_AUTO_OPEN,
         workflow_card_dismissed: bool = WORKFLOW_CARD_DISMISSED,
         workflow_sidebar_collapsed: bool = WORKFLOW_SIDEBAR_COLLAPSED,
+        /// The width the user gave the open sidebar, in logical pixels at 100%. 0: the app picks it.
+        workflow_sidebar_width: i64 = WORKFLOW_SIDEBAR_WIDTH,
     }
 
     /// The main switches of this run: they start off at every launch.
@@ -1178,7 +1185,7 @@ mod tests {
 
     #[test]
     fn the_realtime_settings_read_field_by_field_and_write_the_form_their_check_keeps() {
-        use crate::config::voice_settings::{RealtimeServer, normalize_realtime};
+        use crate::config::voice_settings::{InputLanguage, RealtimeServer, normalize_realtime};
         let dir = tempfile::tempdir().unwrap();
         let config = opened(dir.path());
 
@@ -1188,7 +1195,7 @@ mod tests {
         let settings = config.read(keys::REALTIME_ASR_SETTINGS);
         assert_eq!(settings.to_stored().to_string(), stored.to_string());
         assert!(settings.bundled());
-        assert_eq!((settings.mic.language.as_str(), settings.speaker.language.as_str()), ("ja", "auto"));
+        assert_eq!((&settings.mic.language, &settings.speaker.language), (&InputLanguage::Preset, &InputLanguage::Preset));
         assert!(settings.mic.follow_devices && settings.mic.endpoint.is_none() && settings.vocabulary.builtin);
         // The defaults are those of a value that chose nothing, the external server among them.
         assert_eq!(RealtimeAsrSettings::default().to_stored().to_string(), normalize_realtime(&json!({})).unwrap().to_string());
@@ -1234,11 +1241,13 @@ mod tests {
         changed.silence_duration_ms = None;
         changed.vocabulary.removed.clear();
         changed.speaker.follow_devices = true;
+        changed.mic.language = InputLanguage::Chosen("ja".into());
         assert_eq!(config.write(keys::REALTIME_ASR_SETTINGS, changed.clone()), Ok(changed.clone()));
         let written = config.read_json(keys::REALTIME_ASR_SETTINGS);
         assert_eq!(written.to_string(), changed.to_stored().to_string());
         assert_eq!((written["vad_threshold"].to_string(), written["vocabulary"].get("removed")), ("0.05".to_owned(), None));
         assert_eq!(written["speaker"]["follow_devices"], true, "kept where it says otherwise than the pinned device");
+        assert_eq!(written["mic"]["follow_preset"], false, "kept where the language alone would follow the preset");
         assert_eq!(config.transcription().realtime, changed);
         // A value the check refuses is not written.
         let mut refused = changed.clone();

@@ -1061,6 +1061,7 @@ fn listening_on_auto_is_refused_with_the_models_languages() {
     let run = start(Platform::Linux, json!({}), true);
     let mut value = settings(&run.asr);
     value["speaker"]["language"] = json!("auto");
+    value["speaker"]["follow_preset"] = json!(false);
     run.ui.ok("/set/data/realtime_asr_settings", Some(value));
     let endpoint = "/set/enable/transcription_receive";
     let mark = run.ui.send(endpoint, None);
@@ -2620,5 +2621,210 @@ fn the_first_mic_start_after_switching_models_uses_the_new_languages() {
     select("qwen3-asr", &["ja", "en"]);
     assert_eq!(run.ui.ok(endpoint, None), true);
     eventually("the first start opens the microphone", || run.capture.running(Source::Mic) == 1);
+    run.ui.stop();
+}
+
+/// A start on the settings that a version before wrote for inputs whose language nobody chose, on
+/// a model that recognizes Japanese, English and Korean and `detects` which is spoken, or not.
+fn start_following_the_preset(detects: bool) -> Run {
+    let run = start(Platform::Linux, json!({ "REALTIME_ASR_SETTINGS": {
+        "version": 1, "server": "external", "base_url": "http://127.0.0.1:8080", "model": "haas-ja", "vocabulary": { "builtin": true, "terms": [] },
+        "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+        "speaker": { "language": "auto", "endpoint": null, "follow_default": true },
+    } }), false);
+    *run.asr.behaviour.models.lock().unwrap() = json!({ "data": [recognition_model("haas-ja", &["ja", "en", "ko"], detects, &[])] });
+    run.ui.ok("/set/data/realtime_asr_settings", Some(json!({ "base_url": run.asr.base() })));
+    run
+}
+
+/// The user's choice of `language` in `slot` of a language setting of the first preset.
+fn choose_language(run: &Run, setting: &str, slot: &str, (language, country): (&str, &str)) {
+    let mut saved = run.ui.ok(&format!("/get/data/{setting}"), None);
+    saved["1"][slot] = json!({ "language": language, "country": country, "enable": true });
+    run.ui.ok(&format!("/set/data/{setting}"), Some(saved));
+}
+
+const ENGLISH: (&str, &str) = ("English", "United States");
+const KOREAN: (&str, &str) = ("Korean", "South Korea");
+
+#[test]
+fn the_microphone_is_recognized_in_your_language_and_moves_with_it() {
+    let run = start_following_the_preset(true);
+    choose_language(&run, "selected_your_languages", "1", ENGLISH);
+    let on = "/set/enable/transcription_send";
+    assert_eq!(run.ui.ok(on, None), true);
+    let asked = || run.asr.languages.lock().unwrap().clone();
+    eventually("the session listens for English", || asked() == ["en"] && run.capture.running(Source::Mic) == 1);
+
+    // Another language of yours while Mic input is on: it goes on in that one, and stays on.
+    let mark = run.ui.lines().len();
+    choose_language(&run, "selected_your_languages", "1", KOREAN);
+    eventually("the session listens for Korean", || asked() == ["en", "ko"] && run.capture.running(Source::Mic) == 1);
+    // What others speak is not what the microphone hears.
+    choose_language(&run, "selected_target_languages", "1", ("French", "France"));
+    // One that the model does not recognize turns it off, with the reason.
+    choose_language(&run, "selected_your_languages", "1", ("Thai", "Thailand"));
+    assert_eq!(switch_failure(&run, mark), "realtime_language_unsupported");
+    assert!(run.ui.on(mark, "/set/disable/transcription_send").is_empty(), "the switch stayed on until then");
+    eventually("the capture stopped", || run.capture.running(Source::Mic) == 0);
+    assert_eq!(asked(), ["en", "ko"]);
+    assert_eq!(run.ui.request(on, None)["result"]["details"], json!({ "reason": "realtime_language_unsupported", "languages": ["ja", "en", "ko"] }));
+
+    // A language chosen for the input is heard whatever the preset says: Japanese too, which the
+    // settings are saved with while nothing is chosen.
+    let chosen = run.ui.ok("/set/data/realtime_asr_settings", Some(json!({ "mic": { "language": "ja", "follow_preset": false } })));
+    assert_eq!(chosen["mic"], json!({ "language": "ja", "endpoint": null, "follow_default": true, "follow_preset": false }));
+    assert_eq!(run.ui.ok(on, None), true);
+    eventually("the session listens for Japanese", || asked() == ["en", "ko", "ja"] && run.capture.running(Source::Mic) == 1);
+    let mark = run.ui.lines().len();
+    choose_language(&run, "selected_your_languages", "1", KOREAN);
+    run.ui.ok("/set/disable/transcription_send", None);
+    eventually("the capture stopped", || run.capture.running(Source::Mic) == 0);
+    assert!(run.ui.on(mark, on).is_empty());
+    assert_eq!(asked(), ["en", "ko", "ja"]);
+    run.ui.ok("/run/shutdown", None);
+    assert_eq!(run.ui.saved()["REALTIME_ASR_SETTINGS"]["mic"], chosen["mic"]);
+    run.ui.stop();
+}
+
+#[test]
+fn a_line_heard_from_the_preset_has_the_presets_language_and_not_another_of_the_same_code() {
+    let providers = FakeProviders::start();
+    let run = start_translating(&providers);
+    *run.asr.behaviour.models.lock().unwrap() = json!({ "data": [recognition_model("haas-ja", &["zh"], false, &[])] });
+    run.ui.ok("/set/data/realtime_asr_settings", Some(json!({ "mic": { "follow_preset": true } })));
+    // Both are `zh` to the model. A line that is taken for the target's is not translated.
+    let (traditional, simplified) = (("Chinese Traditional", "Taiwan"), ("Chinese Simplified", "China"));
+    for (your, target) in [(traditional, simplified), (simplified, traditional)] {
+        // Not the same language on both sides on the way: that takes the translator away.
+        choose_language(&run, "selected_target_languages", "1", ENGLISH);
+        choose_language(&run, "selected_your_languages", "1", your);
+        choose_language(&run, "selected_target_languages", "1", target);
+        assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+        eventually("the microphone opened", || run.capture.running(Source::Mic) == 1);
+        assert_eq!(run.asr.languages.lock().unwrap().last().unwrap(), "zh");
+        let before = providers.seen_under(TRANSLATE).len();
+        run.capture.hear(Source::Mic, &[speech(2000)]);
+        eventually("the line is translated", || providers.seen_under(TRANSLATE).len() > before);
+        run.ui.ok("/set/disable/transcription_send", None);
+        eventually("the microphone closed", || run.capture.running(Source::Mic) == 0);
+    }
+    run.ui.stop();
+}
+
+#[test]
+fn listening_hears_the_languages_of_the_others_and_lets_the_model_tell_several_apart() {
+    for (detects, both) in [(true, "auto"), (false, "en")] {
+        let run = start_following_the_preset(detects);
+        let on = "/set/enable/transcription_receive";
+        assert_eq!(run.ui.ok(on, None), true);
+        let asked = || run.asr.languages.lock().unwrap().clone();
+        eventually("the session listens for English", || asked() == ["en"]);
+        run.ui.ok("/set/disable/transcription_receive", None);
+        choose_language(&run, "selected_target_languages", "2", KOREAN);
+        assert_eq!(run.ui.ok(on, None), true);
+        eventually("the session listens for both", || asked() == ["en", both]);
+        run.ui.ok("/set/disable/transcription_receive", None);
+        run.ui.stop();
+    }
+}
+
+#[test]
+fn the_applied_workflow_is_heard_in_its_own_languages_whatever_the_settings_have() {
+    let run = start_following_the_preset(true);
+    choose_language(&run, "selected_your_languages", "1", KOREAN);
+    let core = run.ui.backend.core();
+    let own = core.save_project(core.default_project().duplicate("Korean".into())).unwrap();
+    choose_language(&run, "selected_your_languages", "1", ENGLISH);
+    let on = "/set/enable/transcription_send";
+    let asked = || run.asr.languages.lock().unwrap().clone();
+    for (project, languages) in [(own, &["ko"][..]), (core.default_project(), &["ko", "en"])] {
+        assert!(core.select_project(project, core.delivery_epoch()));
+        assert_eq!(run.ui.ok(on, None), true);
+        eventually("the session listens for the workflow's language", || asked() == languages && run.capture.running(Source::Mic) == 1);
+        if languages.len() == 1 {
+            choose_language(&run, "selected_your_languages", "1", ("Japanese", "Japan"));
+            choose_language(&run, "selected_your_languages", "1", ENGLISH);
+        }
+        run.ui.ok("/set/disable/transcription_send", None);
+        eventually("the capture stopped", || run.capture.running(Source::Mic) == 0);
+        assert_eq!(asked(), languages);
+    }
+    run.ui.stop();
+}
+
+/// Another node came up under the name of the one recorded, and the app has not been told yet that
+/// the devices changed. The language alone changes: the session does not go on with that node.
+#[test]
+fn a_change_of_language_does_not_record_another_device_under_the_same_name() {
+    use astarot_audio_routing::{graph::{self, Endpoint}, snapshot::{DefaultMic, Host, RawLists}};
+    let usb = "alsa_input.usb-Test_Mic-00.analog-stereo";
+    let endpoint = |serial| Endpoint { cookie: 7, serial, name: usb.into(), media_class: "Audio/Source".into() };
+    let lists = |serial: u64| {
+        let (mics, default) = graph::microphone_devices(&[
+            json!({"type": graph::CORE, "info": {"cookie": 7}}),
+            json!({"id": 10, "type": graph::NODE, "info": {"props": {
+                "node.name": usb, "node.description": "USB Mic", "media.class": "Audio/Source",
+                "object.serial": serial, "device.api": "alsa", "factory.name": "api.alsa.pcm.source"
+            }}}),
+        ]);
+        RawLists {
+            mic_devices: vec![("PipeWire".into(), mics)],
+            default_mic_device: DefaultMic {
+                host: Host { index: 0, name: "PipeWire".into() },
+                device: default.unwrap_or_else(astarot_audio_routing::identity::Device::no_device),
+            },
+            ..RawLists::none()
+        }
+    };
+    for auto in [false, true] {
+        let fake = FakeAudio::with(lists(70));
+        let saved = json!({ "AUTO_MIC_SELECT": auto, "SELECTED_MIC_HOST": "PipeWire", "SELECTED_MIC_DEVICE": "USB Mic",
+            "SELECTED_MIC_DEVICE_ID": format!("pipewire:{usb}") });
+        let run = start_changed(Platform::Linux, saved, true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
+        *run.asr.behaviour.models.lock().unwrap() = json!({ "data": [recognition_model("haas-ja", &["ja", "en", "ko"], true, &[])] });
+        run.ui.ok("/set/data/realtime_asr_settings", Some(json!({ "mic": { "follow_preset": true } })));
+        run.capture.replace_endpoint(Source::Mic, endpoint(70), "USB Mic");
+        run.capture.set_default(Source::Mic, Some(usb));
+        choose_language(&run, "selected_your_languages", "1", ENGLISH);
+        assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+        eventually("the microphone opened", || run.capture.running(Source::Mic) == 1);
+
+        // The same node: it goes on in the other language.
+        choose_language(&run, "selected_your_languages", "1", KOREAN);
+        eventually("the session listens for Korean", || run.asr.languages.lock().unwrap().as_slice() == ["en", "ko"] && run.capture.running(Source::Mic) == 1);
+
+        let mark = run.ui.lines().len();
+        run.capture.replace_endpoint(Source::Mic, endpoint(478), "USB Mic");
+        fake.set(lists(478));
+        choose_language(&run, "selected_your_languages", "1", ENGLISH);
+        assert_eq!(switch_failure(&run, mark), "realtime_device_missing");
+        eventually("the capture stopped", || run.capture.running(Source::Mic) == 0);
+        assert!(run.capture.opened_endpoints().iter().all(|(_, endpoint)| endpoint.serial == 70), "auto {auto}: {:?}", run.capture.opened_endpoints());
+
+        // Turned on again, it records the node that is there now.
+        assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+        eventually("the new node opened", || run.capture.running(Source::Mic) == 1);
+        assert_eq!(run.capture.opened_endpoints().last().unwrap().1.serial, 478);
+        run.ui.stop();
+    }
+}
+
+#[test]
+fn a_language_chosen_while_the_microphone_starts_is_the_one_it_listens_for() {
+    let run = start_following_the_preset(true);
+    let (listing, resume) = run.capture.hold_next_listing();
+    let mark = run.ui.send("/set/enable/transcription_send", None);
+    listing.recv_timeout(Duration::from_secs(5)).expect("the start looks its microphone up");
+    // The language was read with the model's list, and no session is placed yet.
+    assert_eq!(run.asr.requested("GET /v1/models"), 1);
+    choose_language(&run, "selected_your_languages", "1", KOREAN);
+    resume.send(()).unwrap();
+    assert_eq!(run.ui.wait_endpoint(mark, "/set/enable/transcription_send")["result"], true);
+    eventually("the session listens for Korean", || {
+        run.asr.languages.lock().unwrap().last().is_some_and(|language| language == "ko") && run.capture.running(Source::Mic) == 1
+    });
+    assert!(run.ui.on(mark, "/set/disable/transcription_send").is_empty());
+    run.ui.ok("/set/disable/transcription_send", None);
     run.ui.stop();
 }

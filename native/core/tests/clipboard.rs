@@ -79,8 +79,9 @@ fn start(fake: FakeVr, windows_style: bool, focus: Focus) -> Run {
             Arc::new(move || Box::new(desktop.clone()) as Box<dyn Desktop>),
         );
     });
-    // The overlays stay off, so only the clipboard connects to the stand-in SteamVR.
-    let saved = json!({ "ENABLE_CLIPBOARD": true, "OVERLAY_SMALL_LOG": false, "OVERLAY_LARGE_LOG": false });
+    // The overlays and the launcher stay off, so only the clipboard connects to the stand-in SteamVR.
+    let saved =
+        json!({ "ENABLE_CLIPBOARD": true, "OVERLAY_SMALL_LOG": false, "OVERLAY_LARGE_LOG": false, "VR_LAUNCHER": false });
     let ui = Ui::with(Setup { saved: Some(saved), services, ..Setup::default() });
     ui.ready();
     ui.backend.core().config().set("ENABLE_TRANSCRIPTION_SEND", json!(true)).unwrap();

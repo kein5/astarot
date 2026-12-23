@@ -66,7 +66,8 @@
 //! # Keyboard
 //!
 //! Tab goes through the search, the menu and the page in that order; the button of the uses stands
-//! in the menu, above the groups it chooses pages of. In the search,
+//! in the menu, above the groups it chooses pages of. F6 goes past them, between the
+//! menu and the page. In the search,
 //! Down and Up move through the results, Enter opens the one marked (the first when none is) and
 //! Escape puts the results away and stays in the field. A result opens its page with the folds
 //! around the setting opened, brings the setting's section into view, marks it for a moment and
@@ -95,6 +96,7 @@ pub(crate) const PANE_RADIUS: f32 = 10.0;
 
 use crate::core_link::{CoreLink, Watch};
 use crate::scroll_anchor::{AnchorKind, ScrollAnchor};
+use crate::areas::Area;
 use crate::tab_stops::TabStops;
 use menu_row::{MenuRow, ROW_PADDING, menu_row, words_scale};
 
@@ -191,8 +193,11 @@ struct Reveal {
     scroll: bool,
     /// The keyboard is still to be moved.
     focus: bool,
-    /// Whether the section declares the place the keyboard lands on.
+    /// Whether the section, or the setting's row, declares the place the keyboard lands on.
     landing: bool,
+    /// Whether that place is at the head of the row: the row is drawn, and its control takes no
+    /// keyboard yet ([`PageUi::row`]).
+    at_row: bool,
     /// Whether the section is still marked.
     marked: bool,
     /// When the mark goes away, as [`Ui::elapsed`] counts.
@@ -239,9 +244,12 @@ pub struct SettingsFrame {
     to_top: bool,
     /// The controls of the page open now, so that Tab goes through them where the page scrolls.
     page_stops: TabStops,
+    /// The list of pages with the search, as it was drawn last. The keyboard comes in at the page
+    /// that is open.
+    menu_area: Area,
     /// Keeps the visible section or card pinned when banners above it change height.
     page_anchor: ScrollAnchor,
-    /// Set when the page's scroll position was explicitly moved (page switch or search reveal).
+    /// Set when the page's scroll position was explicitly moved by a page switch.
     anchor_reset: bool,
     /// The page whose row the menu last brought into view.
     menu_page: Option<PageId>,
@@ -249,6 +257,11 @@ pub struct SettingsFrame {
     focus_open_row: bool,
     watch: Watch,
     layout: FrameLayout,
+    /// [`FrameContext::in_scroll`] of the last frame.
+    was_in_scroll: Option<bool>,
+    /// The page and the search went into the host's scroll area in this frame, or out of it.
+    /// Their controls then have other ids, and the one with the keyboard hands it over.
+    moved: bool,
 }
 
 impl SettingsFrame {
@@ -315,7 +328,7 @@ impl SettingsFrame {
         if entry.advanced {
             self.advanced_open.insert(entry.page);
         }
-        self.reveal = Some(Reveal { entry, scroll: true, focus: true, landing: true, marked: true, until: None });
+        self.reveal = Some(Reveal { entry, scroll: true, focus: true, landing: true, at_row: false, marked: true, until: None });
     }
 
     fn open_result(&mut self, result: SearchResult) {
@@ -364,6 +377,11 @@ impl SettingsFrame {
     /// Whether "More pages" shows the pages the uses leave out.
     pub fn shows_more_pages(&self) -> bool {
         self.more_pages
+    }
+
+    /// The list of pages and the page for F6, as they were drawn in this frame.
+    pub(crate) fn areas(&self) -> [Area; 2] {
+        [self.menu_area, Area { keys: false, entry: self.page_stops.entry() }]
     }
 
     /// Where the parts were laid out in the last frame.
@@ -422,6 +440,8 @@ impl SettingsFrame {
             self.reveal = None;
         }
         self.expire_reveal(ui);
+        self.menu_area = Area::default();
+        self.moved = self.was_in_scroll.replace(cx.in_scroll).is_some_and(|was| was != cx.in_scroll);
 
         let narrow = is_narrow(theme, cx.width);
         self.menu_open &= narrow;
@@ -437,30 +457,47 @@ impl SettingsFrame {
         let pane = ui.column().w(cx.width);
         let pane = if cx.in_scroll { pane } else { pane.h_fill() };
         let (_, pane) = pane.bg(theme.palette.canvas).rounded(PANE_RADIUS).children_with_response(|ui| {
-            if narrow {
+            // The search and the page each have one parent in both layouts: a control's id comes from
+            // its parent, and its focus from its id.
+            let body = if narrow { ui.column() } else { ui.row().items_start() };
+            let body = if cx.in_scroll { body.w_fill() } else { body.fill() };
+            body.children(|ui| {
                 let side = page_side(theme, cx.width);
-                ui.row().w_fill().px(side).pt(TOP).pb(theme.spacing.medium).gap(theme.spacing.medium).items_center().children(|ui| {
-                    let half = ((cx.width - 2.0 * side - theme.spacing.medium) * 0.5).max(0.0);
-                    self.page_field(ui, cx, half);
-                    ui.column().w(half).children(|ui| (layout.search, results) = self.search_field(ui, cx, &usage));
-                });
-                ui.column().w_fill().h(1.0).bg(theme.palette.border).children(|_| {});
-                (layout.page, layout.menu) = self.page_area(ui, cx, &usage, actions, notices, content);
-                return;
-            }
-            let row = if cx.in_scroll { ui.row().w_fill().items_start() } else { ui.row().fill() };
-            row.children(|ui| {
-                let side = ui.column().w(menu_width(theme, cx.width)).pt(TOP).gap(gap);
-                let side = if cx.in_scroll { side } else { side.h_fill() };
-                side.children(|ui| {
-                    ui.column().w_fill().px(MENU_SIDE + ROW_PADDING).pb(gap).gap(theme.spacing.medium).children(|ui| {
-                        lead(ui);
-                        (layout.search, results) = self.search_field(ui, cx, &usage);
+                let half = ((cx.width - 2.0 * side - theme.spacing.medium) * 0.5).max(0.0);
+                let head = if narrow {
+                    ui.row().w_fill().px(side).pt(TOP).pb(theme.spacing.medium).gap(theme.spacing.medium).items_center()
+                } else {
+                    let head = ui.column().w(menu_width(theme, cx.width)).pt(TOP).gap(gap);
+                    if cx.in_scroll { head } else { head.h_fill() }
+                };
+                head.children(|ui| {
+                    if narrow {
+                        self.page_field(ui, cx, half);
+                    }
+                    ui.key("settings-search", |ui| {
+                        let column = if narrow {
+                            ui.column().w(half)
+                        } else {
+                            ui.column().w_fill().px(MENU_SIDE + ROW_PADDING).pb(gap).gap(theme.spacing.medium)
+                        };
+                        column.children(|ui| {
+                            if !narrow {
+                                lead(ui);
+                            }
+                            (layout.search, results) = self.search_field(ui, cx, &usage);
+                        });
                     });
-                    layout.menu = self.menu(ui, cx, &usage);
+                    if !narrow {
+                        layout.menu = self.menu(ui, cx, &usage);
+                    }
                 });
-                ui.column().w(1.0).h_fill().bg(theme.palette.border).children(|_| {});
-                (layout.page, _) = self.page_area(ui, cx, &usage, actions, notices, content);
+                let line = if narrow { ui.column().w_fill().h(1.0) } else { ui.column().w(1.0).h_fill() };
+                line.bg(theme.palette.border).children(|_| {});
+                let (page, open_menu) = self.page_area(ui, cx, &usage, actions, notices, content);
+                layout.page = page;
+                if narrow {
+                    layout.menu = open_menu;
+                }
             });
         });
         layout.pane = pane.rect();
@@ -507,7 +544,12 @@ impl SettingsFrame {
                 .aria_label(&label)
                 .response()
         });
-        let focused = response.focused();
+        let handed = self.moved && self.search_was_focused;
+        if handed {
+            ui.focus(&response);
+            ui.request_repaint();
+        }
+        let focused = handed || response.focused();
         let listed = self.results_open && !self.query.trim().is_empty();
         if listed && response.lost_focus() && ui.input().keys.contains(&Key::Escape) {
             // CPUI takes the keyboard out of the field on Escape. The results go away and the
@@ -525,6 +567,7 @@ impl SettingsFrame {
             self.results_open = true;
         }
         self.search_was_focused = focused;
+        self.menu_area.keys |= focused;
         let over_results = ui.pointer().is_some_and(|at| contains(self.results_rect, at));
         let clicking_results = over_results && (ui.input().pressed || ui.input().down || ui.input().released);
         if !focused && !clicking_results {
@@ -698,6 +741,8 @@ impl SettingsFrame {
         if std::mem::take(&mut self.focus_menu_button) {
             ui.focus(&button);
         }
+        self.menu_area.keys |= button.focused();
+        self.menu_area.entry = Some(button);
         let escaped = button.focused() && self.menu_open && ui.input().preedit.is_empty() && ui.take_key(Key::Escape);
         if button.changed() || escaped {
             self.menu_open = !self.menu_open;
@@ -716,16 +761,14 @@ impl SettingsFrame {
         let gap = theme.spacing.small;
         let column = ui.column().w_fill();
         let column = if cx.in_scroll { column } else { column.h_fill() };
-        let (_, response) = column.children_with_response(|ui| {
-            if cx.in_scroll {
-                ui.column().w_fill().px(MENU_SIDE).children(|ui| self.menu_items(ui, cx, usage, false));
-            } else {
-                ui.scroll().fill().px(MENU_SIDE).pb(gap).children(|ui| self.menu_items(ui, cx, usage, false));
-            }
+        let (focused, response) = column.children_with_response(|ui| {
+            let items = if cx.in_scroll { ui.column().w_fill() } else { ui.scroll().fill().pb(gap) };
+            let focused = items.px(MENU_SIDE).children(|ui| self.menu_items(ui, cx, usage, false));
             // The line says that the rows above it scroll on.
             separator(ui, theme);
-            ui.column().w_fill().px(MENU_SIDE).py(gap).children(|ui| self.setup_entry(ui, theme));
+            focused | ui.column().w_fill().px(MENU_SIDE).py(gap).children(|ui| self.setup_entry(ui, theme))
         });
+        self.menu_area.keys |= focused;
         response.rect()
     }
 
@@ -740,6 +783,7 @@ impl SettingsFrame {
             separator(ui, theme);
             focused |= self.setup_entry(ui, theme);
         });
+        self.menu_area.keys |= focused;
         if focused && self.menu_open && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
             self.menu_open = false;
             self.to_top = true;
@@ -852,6 +896,9 @@ impl SettingsFrame {
             self.open_page(current);
             self.menu_page = Some(current);
             ui.request_repaint();
+        }
+        if open_row.is_some() {
+            self.menu_area.entry = open_row;
         }
         stops.iter().any(Response::focused)
     }
@@ -1016,6 +1063,9 @@ impl SettingsFrame {
         if self.shown_page != Some(page) {
             self.shown_page = Some(page);
             self.watch = Watch::new();
+            self.page_stops.forget();
+        } else if self.moved {
+            self.page_stops.moved();
         }
         let changed = cx.core.map_or(Changed::NOTHING, |link| self.watch.poll(link));
         let to_top = std::mem::take(&mut self.to_top);
@@ -1064,9 +1114,9 @@ impl SettingsFrame {
                     reveal: &mut this.reveal,
                     stops: &mut this.page_stops,
                     anchors: &mut this.page_anchor,
-                    anchor_reset: &mut this.anchor_reset,
                     has_content: false,
                     waiting_for_content: false,
+                    in_row: false,
                 };
                 page_ui.stops.begin();
                 page_ui.anchors.begin();
@@ -1138,9 +1188,15 @@ pub struct PageUi<'f> {
     reveal: &'f mut Option<Reveal>,
     stops: &'f mut TabStops,
     anchors: &'f mut ScrollAnchor,
-    anchor_reset: &'f mut bool,
     has_content: bool,
     waiting_for_content: bool,
+    /// Whether a [row](Self::row) is being drawn: a row in it is part of it.
+    in_row: bool,
+}
+
+/// A place of its own for the keyboard, which reads the name of the setting a result led to.
+fn landing_place(ui: &mut Ui<'_>, entry: &SettingEntry) -> Response {
+    ui.canvas(Sizing::FILL, 1.0).focusable().aria_role(Role::Group).aria_label(entry.label_text()).paint(|_| {})
 }
 
 impl<'f> PageUi<'f> {
@@ -1192,12 +1248,8 @@ impl<'f> PageUi<'f> {
         let marked = self.reveal.as_ref().is_some_and(|reveal| led_here(reveal) && reveal.marked);
         // Where the keyboard lands: a place of its own before the part, declared only while a
         // result leads here, which reads the setting's name.
-        let landing = self.reveal.as_ref().filter(|reveal| led_here(reveal) && reveal.landing).map(|reveal| {
-            let label = reveal.entry.label_text();
-            ui.key(("settings-landing", name), |ui| {
-                ui.canvas(Sizing::FILL, 1.0).focusable().aria_role(Role::Group).aria_label(&label).paint(|_| {})
-            })
-        });
+        let landing = self.reveal.as_ref().filter(|reveal| led_here(reveal) && reveal.landing && !reveal.at_row)
+            .map(|reveal| ui.key(("settings-landing", name), |ui| landing_place(ui, reveal.entry)));
         // The section body may reveal a newly loaded item in this very frame.
         // Observe focus loss first, except when the initial focus is still pending.
         if let (Some(landing), Some(reveal)) = (&landing, self.reveal.as_mut()) {
@@ -1219,17 +1271,22 @@ impl<'f> PageUi<'f> {
         self.anchors.add(&response, AnchorKind::Section);
         if let Some(reveal) = self.reveal.as_mut().filter(|reveal| led_here(reveal)) {
             if !self.waiting_for_content && std::mem::take(&mut reveal.scroll) {
-                *self.anchor_reset = true;
-                ui.scroll_into_view(&response);
+                self.anchors.reveal(&response);
             }
             // Unless a control of the part took the keyboard itself ([`PageUi::reveal_target`]).
-            if let Some(landing) = landing.filter(|_| reveal.landing) {
+            if let Some(landing) = landing.filter(|_| reveal.landing && !reveal.at_row) {
                 if std::mem::take(&mut reveal.focus) {
                     ui.focus(&landing);
                 }
             }
         }
         result
+    }
+
+    /// Whether the user is led to `setting` in this frame, by a search result or a shortcut: the
+    /// moment to open what it is behind. True until its section comes into view.
+    pub(crate) fn arrives_at(&self, setting: &str) -> bool {
+        self.reveal.is_some_and(|reveal| reveal.entry.id == setting && reveal.scroll)
     }
 
     /// A loading placeholder has no useful scroll destination. Reveal the first
@@ -1239,12 +1296,50 @@ impl<'f> PageUi<'f> {
         if !reveal.landing || ui.input().scroll != 0.0 {
             reveal.scroll = false;
         } else if let Some(item) = first {
-            *self.anchor_reset = true;
-            ui.scroll_into_view(item);
+            self.anchors.reveal(item);
             reveal.scroll = false;
         } else {
             self.waiting_for_content = loading;
         }
+    }
+
+    /// A setting's row, or its parts with `gap` between them. A search result that leads to the
+    /// setting while its control takes no keyboard ([`PageUi::reveal_target`]) shows the row, with
+    /// what it says of that, and not the head of its section, which can be a page away. The
+    /// keyboard waits at the head of the row, so that Tab goes on from there.
+    pub fn row<R>(
+        &mut self,
+        ui: &mut Ui<'_>,
+        setting: &str,
+        gap: f32,
+        body: impl FnOnce(&mut Ui<'_>, &mut PageUi<'f>) -> R,
+    ) -> R {
+        let outer = !std::mem::replace(&mut self.in_row, true);
+        let led_here = |reveal: &&mut Reveal| outer && reveal.entry.id == setting && reveal.landing;
+        // The name keeps the row the same one while rows over it come and go as the page is read.
+        // CPUI scrolls to no control that is disabled, so what is shown is what holds it.
+        let ((result, landing), response) = ui.key(("settings-row", setting), |ui| {
+            ui.column().w_fill().children_with_response(|ui| {
+                let landing = self.reveal.as_mut().filter(led_here).map(|reveal| {
+                    let landing = ui.key("settings-landing", |ui| landing_place(ui, reveal.entry));
+                    reveal.landing = !reveal.at_row || landing.focused();
+                    landing
+                });
+                (ui.column().w_fill().gap(gap).children(|ui| body(ui, self)), landing)
+            })
+        });
+        self.in_row = !outer;
+        // Unless the control took the keyboard itself.
+        if let (Some(landing), Some(reveal)) = (landing, self.reveal.as_mut().filter(led_here)) {
+            if !std::mem::replace(&mut reveal.at_row, true) {
+                reveal.focus = false;
+                ui.focus(&landing);
+            }
+            if std::mem::take(&mut reveal.scroll) {
+                self.anchors.reveal(&response);
+            }
+        }
+        result
     }
 
     /// Tells the frame of a control of the page that takes the keyboard, in Tab order, so that
@@ -1253,6 +1348,12 @@ impl<'f> PageUi<'f> {
     /// for controls no setting names. Leave a disabled control out.
     pub fn tab_stop(&mut self, control: &Response) {
         self.stops.add(control);
+    }
+
+    /// Keeps `part` in view through a change that lays the page out again while the user works
+    /// on it, such as the UI size.
+    pub(crate) fn keep_in_view(&mut self, part: &Response) {
+        self.anchors.reveal(part);
     }
 
     /// Registers a stable item container inside the page as a scroll anchor so banners or status
@@ -1266,19 +1367,20 @@ impl<'f> PageUi<'f> {
     /// to the setting, this control takes the keyboard and comes into view, as the first field
     /// of a setting does in the Tauri UI. Call it inside the setting's [section](Self::section),
     /// right after the control is declared. The control is a [Tab stop](Self::tab_stop) too.
+    /// A control that could not be changed when the result led here takes the keyboard once it
+    /// can, unless the user has moved it since.
     pub fn reveal_target(&mut self, ui: &mut Ui<'_>, setting: &str, control: &Response) {
         self.stops.add(control);
         let Some(reveal) = self.reveal.as_mut().filter(|reveal| reveal.entry.id == setting) else {
             return;
         };
-        if std::mem::take(&mut reveal.focus) {
+        let waits_at_the_head = std::mem::take(&mut reveal.landing);
+        if std::mem::take(&mut reveal.focus) || waits_at_the_head {
             ui.focus(control);
         }
         if std::mem::take(&mut reveal.scroll) {
-            *self.anchor_reset = true;
-            ui.scroll_into_view(control);
+            self.anchors.reveal(control);
         }
-        reveal.landing = false;
     }
 
     /// The settings a page keeps for later, set once for a way of using the app and then left
@@ -1542,6 +1644,10 @@ mod tests {
             frame: SettingsFrame,
             loaded: bool,
             move_focus: bool,
+            /// The passes since the models were loaded.
+            passes: usize,
+            offset: f32,
+            card_y: f32,
         }
         impl App for Catalog {
             fn ui(&mut self, ui: &mut Ui<'_>) {
@@ -1565,29 +1671,40 @@ mod tests {
                     reveal: &mut frame.reveal,
                     stops: &mut frame.page_stops,
                     anchors: &mut frame.page_anchor,
-                    anchor_reset: &mut frame.anchor_reset,
                     has_content: false,
                     waiting_for_content: false,
+                    in_row: false,
                 };
-                page.section(ui, sections::MODEL_DOWNLOADS, |ui, page| {
-                    let card = self.loaded.then(|| ui.button("First card").response());
-                    page.reveal_item(ui, "models.catalog", card.as_ref(), !self.loaded);
+                let (_, area) = ui.scroll().fill().children_with_response(|ui| {
+                    // A row over the card takes two lines a pass after the models were loaded.
+                    self.passes += usize::from(self.loaded);
+                    ui.column().h(if self.passes > 1 && !self.move_focus { 800 } else { 600 }).children(|_| {});
+                    page.section(ui, sections::MODEL_DOWNLOADS, |ui, page| {
+                        let card = self.loaded.then(|| ui.button("First card").response());
+                        self.card_y = card.map_or(0.0, |card| card.rect().y);
+                        page.reveal_item(ui, "models.catalog", card.as_ref(), !self.loaded);
+                    });
                 });
+                frame.page_anchor.end_in(ui, &area, false);
+                self.offset = ui.scroll_offset(&area);
             }
         }
 
         for move_focus in [false, true] {
-            let mut app = Catalog { frame: SettingsFrame::new(), loaded: false, move_focus: false };
+            let mut app = Catalog { frame: SettingsFrame::new(), loaded: false, move_focus: false, passes: 0, offset: 0.0, card_y: 0.0 };
             assert!(app.frame.open_setting("models.catalog"));
             let mut ctx = Context::new(cpui::Theme::dark());
             ctx.set_window_focused(true);
             let mut target = Offscreen::new(400., 300., 1.).unwrap();
             let _ = ctx.frame(&mut target, &mut app);
             assert!(app.frame.reveal.unwrap().scroll);
+            let before = app.offset;
             app.loaded = true;
             app.move_focus = move_focus;
             let _ = ctx.frame(&mut target, &mut app);
-            assert_eq!(app.frame.anchor_reset, !move_focus, "focus moved: {move_focus}");
+            let _ = ctx.frame(&mut target, &mut app);
+            assert_eq!(app.offset > before, !move_focus, "focus moved: {move_focus}");
+            assert!(move_focus || (0.0..300.0).contains(&app.card_y), "the card is in view: y={}", app.card_y);
             assert!(!app.frame.reveal.unwrap().scroll);
         }
     }

@@ -17,7 +17,8 @@ use astarot_i18n::keys::voice as voice_text;
 use astarot_ui::node_graph::canvas::Camera;
 use astarot_ui::settings_frame::PageId;
 use cpui::accesskit::{Node, Toggled};
-use cpui::Shortcut;
+use cpui::{CursorIcon, Shortcut};
+use segal_cpui::node_card::{CARD_HEADER_HEIGHT, CARD_WIDTH};
 use serde_json::Value;
 
 /// Two microphones, two speakers and two outputs. None can be opened.
@@ -152,7 +153,24 @@ impl Desk {
     /// Opens the settings of the first card of this name, at the zoom the graph has.
     fn open_as_it_is(&mut self, card: &str) {
         self.click_on(Role::Button, &show(card));
-        self.frames(12);
+        self.past_a_second_press();
+    }
+
+    /// Two presses, each begun and ended between two frames.
+    fn tap_twice(&mut self, at: (f32, f32)) {
+        self.ctx.input.pointer = Some(at);
+        self.frame();
+        for _ in 0..2 {
+            (self.ctx.input.pressed, self.ctx.input.released) = (true, true);
+            self.frame();
+            (self.ctx.input.pressed, self.ctx.input.released) = (false, false);
+            self.frame();
+        }
+    }
+
+    /// Until a press where the handle was is no longer taken for a second one on it.
+    fn past_a_second_press(&mut self) {
+        self.frames(33);
     }
 
     /// Brings the control of this name into the middle of the graph at 100%.
@@ -277,11 +295,20 @@ fn a_chevron_opens_only_its_own_card_and_leaves_the_view_as_it_is() {
     let before = desk.camera();
     save_offscreen_png(&desk.target, "accordion-closed-fit.png");
     let chevron = Desk::center(&desk.get(Role::Button, &show(MIC)));
+    let height = |desk: &Desk| {
+        let project = desk.project();
+        let node = project.graph.nodes.iter().find(|n| n.id == "in.mic").unwrap();
+        desk.app.node_graph().canvas.card(node).h
+    };
+    let closed = height(&desk);
 
     desk.open_as_it_is(MIC);
     save_offscreen_png(&desk.target, "accordion-open-fit.png");
     assert_eq!(desk.camera(), before);
-    assert_eq!(Desk::center(&desk.get(Role::Button, &hide(MIC))), chevron, "a second press there closes it again");
+    // The handle stays in the lower right corner of the card, which has grown by its settings.
+    let handle = Desk::center(&desk.get(Role::Button, &hide(MIC)));
+    let grown = (height(&desk) - closed) * before.zoom;
+    assert!(grown > 20.0 && (handle.0 - chevron.0).abs() < 0.1 && (handle.1 - chevron.1 - grown).abs() < 0.6, "{chevron:?} to {handle:?} by {grown}");
     assert!(on(&desk, &field(MIC, device_text::LABEL_AUTO_SELECT)));
     assert!(desk.find(Role::Button, &show("スピーカー聞き取り")).is_some(), "the other cards stay closed");
     // Opening is not an edit, does not select the node and does not open the panel.
@@ -332,7 +359,7 @@ fn the_list_of_a_field_opens_over_the_panel_and_the_view_commands() {
         desk.open(OUTPUT);
         let device = field(OUTPUT, voice_text::OUTPUT_DEVICE);
         desk.until("the outputs are listed", |desk| !desk.get(Role::ComboBox, &device).is_disabled());
-        let body = desk.on_card("out.audio", 100.0, 62.0);
+        let body = desk.on_card("out.audio", 142.0, 62.0);
         desk.click(body);
         desk.frames(20);
         let metrics = desk.app.node_graph().metrics;
@@ -362,7 +389,7 @@ fn escape_closes_a_menu_or_a_list_before_the_panel() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::sized(1280.0, 720.0, 100);
     desk.edit_a_copy();
-    let body = desk.on_card("tx.mic", 100.0, 62.0);
+    let body = desk.on_card("tx.mic", 142.0, 62.0);
     desk.click(body);
     let panel = DetailDrawer::Node("tx.mic".into());
     let entries = |desk: &Desk| {
@@ -384,13 +411,16 @@ fn escape_closes_a_menu_or_a_list_before_the_panel() {
 }
 
 #[test]
-fn only_nodes_with_main_settings_have_a_chevron() {
+fn only_a_node_with_nothing_to_show_has_no_chevron() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let desk = Desk::new();
     let mut names: Vec<String> = desk.labels().into_iter().filter(|label| label.ends_with("の設定を開く")).collect();
     names.dedup();
-    let expected = [MIC, TRANSLATE, TTS, RVC, OUTPUT, "スピーカー聞き取り", TRANSLATE].map(show);
-    assert_eq!(names, expected);
+    let expected = [
+        MIC, "音声認識", TRANSLATE, "テキスト入力", TRANSLATE, "VRChatチャット送信", TTS, RVC, OUTPUT,
+        "スピーカー聞き取り", "音声認識", TRANSLATE, "字幕オーバーレイ",
+    ].map(show);
+    assert_eq!(names, expected, "chat reading has no setting of its own");
     desk.done();
 }
 
@@ -731,7 +761,7 @@ fn each_translation_holds_a_language_preset_that_the_card_the_panel_and_the_file
     // Another translation keeps its own beside it.
     desk.app.node_graph_mut().canvas.camera.pan_y -= 300.0;
     desk.frames(2);
-    let body = desk.on_card("tx.speaker", 100.0, 100.0);
+    let body = desk.on_card("tx.speaker", 142.0, 61.0);
     desk.click(body);
     assert_eq!(shown(&desk, Role::ComboBox, &in_panel), heard(&desk, "1"));
     assert_ne!(heard(&desk, "1"), option(&desk, "1"));
@@ -829,17 +859,89 @@ fn tab_goes_through_one_opened_card_at_a_time() {
 }
 
 #[test]
-fn a_second_press_on_a_chevron_closes_the_card_again() {
+fn the_pointer_is_a_hand_only_where_a_card_is_taken_hold_of() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::new();
-    let chevron = Desk::center(&desk.get(Role::Button, &show(OUTPUT)));
-    desk.click(chevron);
-    assert!(desk.find(Role::Button, &hide(OUTPUT)).is_some());
-    desk.click(chevron);
-    assert!(desk.find(Role::Button, &show(OUTPUT)).is_some());
-    let graph = desk.app.node_graph();
-    assert_eq!((graph.selected_node_id(), &graph.drawer), (None, &DetailDrawer::Closed));
-    assert!(graph.canvas.inline_rename.is_none(), "the name of the card is not the one pressed");
+    let hand = |desk: &mut Desk, (x, y): (f32, f32)| {
+        desk.ctx.input.pointer = Some(desk.on_card("rvc.self", x, y));
+        desk.frame();
+        desk.now += Duration::from_millis(16);
+        desk.ctx.input.time = Some(desk.now);
+        let shape = desk.ctx.frame(&mut desk.target, &mut desk.app).cursor;
+        matches!(shape, CursorIcon::Grab | CursorIcon::Grabbing)
+    };
+    desk.go_to(&show(RVC));
+    let (switch, right) = (CARD_WIDTH - 33., CARD_WIDTH - 12.);
+    for (at, holds) in [
+        ((3., 2.), true), ((100., 20.), true), ((100., 38.), true), ((200., 3.), true), ((right, 3.), true),
+        ((switch, 20.), false), ((100., 44.), false), ((100., 90.), false), ((CARD_WIDTH - 4., 3.), false), ((-20., 20.), false), ((100., -6.), false),
+    ] {
+        assert_eq!(hand(&mut desk, at), holds, "{at:?}");
+    }
+    // While it is moved the hand is closed, and nothing else has it.
+    let name = desk.on_card("rvc.self", 100., 20.);
+    desk.ctx.input.pointer = Some(name);
+    (desk.ctx.input.pressed, desk.ctx.input.down) = (true, true);
+    desk.frame();
+    desk.ctx.input.pressed = false;
+    desk.ctx.input.pointer = Some((name.0 + 40., name.1 + 40.));
+    desk.frame();
+    assert_eq!(desk.ctx.frame(&mut desk.target, &mut desk.app).cursor, CursorIcon::Grabbing);
+    desk.done();
+}
+
+#[test]
+fn an_opened_card_shows_what_can_only_be_read_there() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    let rows = |desk: &Desk| {
+        let words: Vec<_> = desk.ctx.accessibility().nodes.iter().filter(|(_, n)| n.role() == Role::Label).filter_map(|(_, n)| Some((n.label().or(n.value())?.to_owned(), n.bounds()?))).collect();
+        [("モデル", "モデル未選択"), ("処理デバイス", "GPU/Auto")].map(|row| [row.0, row.1].map(|text| words.iter().find(|(word, _)| word == text).map(|(_, place)| *place)))
+    };
+    desk.go_to(&show("音声認識"));
+    assert_eq!(rows(&desk), [[None; 2]; 2], "a closed card keeps them to itself");
+    desk.open_as_it_is("音声認識");
+    let rows = rows(&desk).map(|row| row.map(|place| place.expect("each has its name and its value")));
+    let (left, top) = desk.on_card("asr.mic", 0., CARD_HEADER_HEIGHT);
+    for [name, value] in rows {
+        // The name starts every row and the value ends it, on one line inside the card.
+        assert!((name.x0 as f32 - left - 14.).abs() < 1. && (left + CARD_WIDTH - 14. - value.x1 as f32).abs() < 1., "{name:?} {value:?}");
+        assert!(name.x1 < value.x0 && name.y0 < value.y1 && value.y0 < name.y1 && name.y0 as f32 > top, "{name:?} {value:?}");
+    }
+    assert!(rows[0][0].y1 <= rows[1][0].y0, "{rows:?}");
+    desk.done();
+}
+
+#[test]
+fn two_presses_in_a_row_on_the_handle_change_nothing_under_it() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    desk.edit_a_copy();
+    desk.go_to(&show(RVC));
+    let untouched = |desk: &Desk, what: &str| {
+        let graph = desk.app.node_graph();
+        assert_eq!((graph.selected_node_id(), &graph.drawer), (None, &DetailDrawer::Closed), "{what}");
+        assert!(!graph.add_dialog.is_open() && graph.canvas.inline_rename.is_none(), "{what}");
+        assert_eq!(desk.node("rvc.self").own_pitch(), None, "{what}");
+    };
+    // The step up of the pitch comes to stand where the handle was.
+    let handle = Desk::center(&desk.get(Role::Button, &show(RVC)));
+    desk.click(handle);
+    desk.click(handle);
+    desk.past_a_second_press();
+    assert!(desk.find(Role::Button, &hide(RVC)).is_some(), "one press of the two opened it");
+    untouched(&desk, "the second press while it opened");
+    desk.click(handle);
+    desk.until("a later press there is one on the setting", |desk| desk.node("rvc.self").own_pitch() == Some(1));
+    desk.click_on(Role::Button, &ng::UNDO.to_string());
+    // Under a closed card is the canvas, where two presses add a node.
+    let handle = Desk::center(&desk.get(Role::Button, &hide(RVC)));
+    desk.tap_twice(handle);
+    desk.past_a_second_press();
+    assert!(desk.find(Role::Button, &show(RVC)).is_some());
+    untouched(&desk, "the second press while it closed");
+    desk.tap_twice(handle);
+    assert!(desk.app.node_graph().add_dialog.is_open(), "later presses there are what they always were");
     desk.done();
 }
 
@@ -859,7 +961,9 @@ fn the_settings_slide_open_and_take_nothing_more_once_they_are_closing() {
         let at = Desk::center(&desk.get(Role::Switch, &auto));
         desk.click_on(Role::Button, &hide(MIC));
         assert_eq!(closing(&desk), moves.then_some(true), "without motion the settings are gone at once");
-        desk.click(at);
+        if moves {
+            desk.click(at);
+        }
         desk.frames(14);
         assert_eq!(closing(&desk), None);
         desk.open_as_it_is(MIC);
@@ -903,9 +1007,9 @@ fn a_card_opened_with_the_keyboard_comes_into_view() {
         let mut desk = Desk::new();
         desk.open(RVC);
         desk.click_on(Role::Button, &hide(RVC));
-        // The card stands at the lower edge, with room for no setting under it.
+        // The card stands at the lower edge, with room for no setting.
         let view = desk.app.node_graph().canvas.viewport;
-        let below = view.y + view.h - desk.on_card("rvc.self", 0.0, 142.0).1;
+        let below = view.y + view.h - desk.on_card("rvc.self", 0.0, 106.0).1;
         desk.app.node_graph_mut().canvas.camera.pan_y += below - 2.0;
         desk.frames(2);
         let before = desk.camera();
@@ -946,14 +1050,14 @@ fn a_switch_of_the_route_on_the_card_is_the_one_in_the_panel() {
     let mut desk = Desk::new();
     desk.edit_a_copy();
     // The copy leaves the microphone's route off, as its text waits for a consent. The speaker's is on.
-    let chevron = desk.on_card("tx.speaker", 142.0, 124.0);
+    let chevron = desk.on_card("tx.speaker", 262.0, 90.0);
     desk.click(chevron);
-    desk.frames(12);
+    desk.past_a_second_press();
     let on_card = field(TRANSLATE, ng::settings::TRANSLATE);
     let first = on(&desk, &on_card);
     desk.click_on(Role::Switch, &on_card);
     assert_eq!((on(&desk, &on_card), desk.project().routes.get("speaker_caption").translate), (!first, !first));
-    let body = desk.on_card("tx.speaker", 100.0, 100.0);
+    let body = desk.on_card("tx.speaker", 142.0, 61.0);
     desk.click(body);
     let in_panel = ng::ROUTE_TRANSLATE.to_string();
     assert_eq!(on(&desk, &in_panel), !first);
@@ -967,7 +1071,7 @@ fn the_foot_of_the_details_starts_a_wire_from_the_node_without_a_drag() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::new();
     desk.edit_a_copy();
-    let body = desk.on_card("in.mic", 100.0, 62.0);
+    let body = desk.on_card("in.mic", 142.0, 62.0);
     desk.click(body);
     assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Node("in.mic".into()));
     // The details hold more than the window shows: the button comes into view with the keyboard.
@@ -1000,7 +1104,7 @@ fn large_text_and_a_narrow_window_keep_every_field_in_its_card() {
         let fields: Vec<_> = desk.ctx.accessibility().nodes.iter()
             .filter(|(_, node)| node.role() == Role::SpinButton).filter_map(|(_, node)| node.bounds()).collect();
         assert_eq!(fields.len(), 2, "{width} at {scaling}%");
-        let (left, top) = desk.on_card("rvc.self", 0.0, 142.0);
+        let (left, top) = desk.on_card("rvc.self", 0.0, 74.0);
         let viewport = desk.app.node_graph().canvas.viewport;
         let mut above = f64::from(top);
         for bounds in fields {
@@ -1116,6 +1220,7 @@ fn the_setup_leads_from_a_missing_device_to_the_node_that_chose_it() {
 fn a_long_node_name_stays_inside_the_setup_and_is_read_whole() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::over(Arc::new(Devices), 870.0, 720.0, 150, false);
+    desk.click_on(Role::Button, &ng::sidebar::EXPAND.to_string());
     let name = "会議のときにヘッドセットと一緒に使っているほうのマイク（二本目）";
     apply_with_devices(&mut desk, vec![("in.mic", name, Saved { name: "Mic C".into(), id: "mic:Windows WASAPI:gone".into(), ..Saved::default() })]);
     desk.app.first_run_mut().open_checklist();

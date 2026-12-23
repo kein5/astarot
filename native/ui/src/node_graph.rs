@@ -9,6 +9,7 @@ mod edit_session;
 pub mod inspector;
 mod leave;
 mod list_tools;
+mod list_width;
 mod log_page;
 mod log_times;
 pub mod node_models;
@@ -17,12 +18,16 @@ mod bar_notices;
 mod plugin;
 mod rail;
 mod resources;
+pub(crate) mod run_line;
+pub(crate) mod run_state;
 pub mod search;
 mod sidebar;
 mod lights;
 mod workflow_island;
 mod workflow_name;
 mod workflow_preset;
+#[cfg(test)]
+mod ground_tests;
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -40,6 +45,7 @@ use astarot_i18n::tr;
 use cpui::{Align, FontWeight, IconName, Key, Place, Rect, Side, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, ToolStrip, danger_theme, island_command, status_readout, tool_island};
 
+use crate::areas::Area;
 use crate::io_flow::Projects;
 use crate::settings_frame::{PANE_RADIUS, PageId};
 use crate::tab_stops::TabStops;
@@ -56,6 +62,8 @@ pub use self::edit_session::is_unsaved_plan_id;
 use self::inspector::{InspectorAction, show_inspector};
 use self::leave::Leaving;
 use self::node_settings::{CardSettings, NodeSettings};
+pub(crate) use self::rail::paint_workflows;
+pub(crate) use self::sidebar::route_enabled;
 use self::search::{NodeMeta, SearchAction, SearchPanel, build_node_catalog_with_state};
 
 /// App-width breakpoint (logical px) switching the overlay panel from bottom (< 960) to right (>= 960).
@@ -169,6 +177,8 @@ pub enum NodeGraphAction {
     ReloadWorkflows,
     Collapse(bool),
     AutoWidth,
+    /// The width of the open sidebar at 100%, or 0 for the one it has by itself.
+    SidebarWidth(i64),
     SetupCard(bool),
     Checklist,
     OpenSetting(&'static str),
@@ -310,9 +320,11 @@ pub struct NodeGraphViewState {
     focus_inspector_next: bool,
     /// True after the user clicks Emergency Stop (`StopAll`) until core confirms stopped or failed.
     pub stop_pending: bool,
-    /// Sequence number of `Projects::last_stop` observed when `StopAll` was requested.
+    /// The stop `Projects::last_stop` told when `StopAll` was requested.
     stop_pending_after: u64,
-    /// Sequence of the last successful stop shown in the UI. Never gates a start.
+    /// The last stop whose end was taken.
+    told_stop: Option<u64>,
+    /// The last successful stop shown in the UI. Never gates a start.
     confirmed_stop: Option<u64>,
     pub(crate) recovery: RecoveryDisplay,
     /// Where the words of a stop stand over the graph.
@@ -362,6 +374,7 @@ impl Default for NodeGraphViewState {
             focus_inspector_next: false,
             stop_pending: false,
             stop_pending_after: 0,
+            told_stop: None,
             confirmed_stop: None,
             recovery: RecoveryDisplay::default(),
             stopped_rect: None,
@@ -378,6 +391,11 @@ impl Default for NodeGraphViewState {
 }
 
 impl NodeGraphViewState {
+    /// Whether one of the dialogs that the graph draws itself is open. CPUI does not know these.
+    pub(crate) fn own_dialog_open(&self) -> bool {
+        self.pending_consent.is_some() || self.add_dialog.is_open() || self.template_dialog.open
+    }
+
 
     /// Loads persisted revisit state (`lastPlanId`, zoom, pan, wheel mode) once on entry.
     pub fn restore_view_state(&mut self, state: GraphViewState, projects: &Projects) {
@@ -550,10 +568,23 @@ impl NodeGraphViewState {
         self.say_stopped(false);
     }
 
+    /// The stop that is still told here, confirmed or not.
+    pub(crate) fn told_stop(&self) -> Option<u64> {
+        self.told_stop.filter(|_| self.sidebar.unconfirmed || self.confirmed_stop.is_some())
+    }
+
     pub(crate) fn retire_stop_result(&mut self) {
         self.sidebar.unconfirmed = false;
         self.confirmed_stop = None;
         self.say_stopped(false);
+    }
+
+    /// The stop that was waited for has nothing to tell: a later start or stop from elsewhere took
+    /// its place.
+    pub(crate) fn stop_overtaken(&mut self) {
+        self.stop_pending = false;
+        self.pending_stop_snapshot = None;
+        self.retire_stop_result();
     }
 
     pub(crate) fn observe_stop(&mut self, stopping: bool, result: Option<(u64, bool)>, audience: &LiveAudienceSummary) {
@@ -564,6 +595,7 @@ impl NodeGraphViewState {
                 && seq > self.stop_pending_after
             {
                 self.stop_pending = false;
+                self.told_stop = Some(seq);
                 self.sidebar.unconfirmed = !ok || any_live;
                 if ok {
                     self.confirmed_stop = (!any_live).then_some(seq);
@@ -814,7 +846,8 @@ impl NodeGraphViewState {
 
         // Switching widths follow app width directly (< 960 narrow, < 680 compact).
         let vertical_mode = cx.width <= VERTICAL_BREAKPOINT;
-        let compact = self.sidebar_folds(cx.width, cx.height);
+        self.measure_sidebar(ui, cx.projects);
+        let compact = self.sidebar_folds(theme, &ui.theme(), cx.width, cx.height);
         let right_drawer = cx.width >= RIGHT_DRAWER_BREAKPOINT;
         let drawer_open = !matches!(self.drawer, DetailDrawer::Closed);
 
@@ -822,8 +855,7 @@ impl NodeGraphViewState {
         // plus Ctrl+Z / Ctrl+Shift+Z Undo/Redo when not editing text.
         let discard_open = ui.is_dialog_open(DISCARD_DIALOG) || self.workflow_dialog_open() || self.leaving.is_some()
             || ui.is_dialog_open(crate::confirm::STOP_ALL) || self.models.dialog_open;
-        let modal_open =
-            self.pending_consent.is_some() || self.add_dialog.is_open() || self.template_dialog.open;
+        let modal_open = self.own_dialog_open();
         self.canvas.input_blocked = modal_open || discard_open;
         if !self.canvas.input_blocked && self.sidebar.notifications_open && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
             self.sidebar.notifications_open = false;
@@ -924,7 +956,7 @@ impl NodeGraphViewState {
 
         // Initial Fit View once viewport dimensions are known.
         if self.needs_initial_fit && self.canvas.viewport.w > 1.0 && self.canvas.viewport.h > 1.0 {
-            self.canvas.fit(&project_snapshot.graph.nodes);
+            self.canvas.camera = self.canvas.fitting(&project_snapshot.graph.nodes, self.fit_area(right_drawer));
             self.needs_initial_fit = false;
             self.record_viewport_dirty();
         }
@@ -944,12 +976,15 @@ impl NodeGraphViewState {
                     return;
                 }
                 // The graph runs to the edges of its pane. Only what stands in rows keeps clear of them.
+                // The line around the graph takes its room from the space that is left there.
                 let inset = if cx.height < 380. { theme.spacing.xsmall }
                     else if vertical_mode { theme.spacing.small }
                     else { pane_inset(theme) };
+                let inset = inset - GRAPH_LINE;
                 ui.column()
                 .fill()
-                .bg(theme.palette.canvas).rounded(PANE_RADIUS)
+                .bg(graph_ground(theme)).rounded(PANE_RADIUS)
+                .border(GRAPH_LINE, theme.palette.border).p(GRAPH_LINE)
                 .children(|ui| {
                     // In a shallow window, let the open drawer own the workspace.
                     // Escape or Close restores the same toolbar and edits.
@@ -963,7 +998,7 @@ impl NodeGraphViewState {
                     let stopped_floats = !vertical_mode && !shallow;
                     // A long name in the rows makes the pane wider than a narrow window. The tools go to
                     // another line there.
-                    let beside = self.width_beside_sidebar(theme, full.width, full.height);
+                    let beside = self.width_beside_sidebar(theme, &ui.theme(), full.width, full.height) - 2. * GRAPH_LINE;
                     if !focus_drawer {
                         ui.column().w_fill().max_w(beside).px(inset).pt(inset).pb(theme.spacing.xsmall).gap(theme.spacing.xsmall).children(|ui| {
                         let mut controls = |ui: &mut Ui<'_>| {
@@ -1892,14 +1927,8 @@ impl NodeGraphViewState {
             // Approve against the copy so a first edit cannot restore other default routes.
             self.ensure_editable(projects);
             let mut candidate = self.current_project(projects);
-            if pending.node_kind == "core.plugin" {
-                if let (Some(core), Some(grant)) = (self.plugins.core.upgrade(), pending.plugin)
-                    && core.approve_plugin(&mut candidate, &grant).is_ok()
-                {
-                    self.commit_candidate_edit(candidate, projects);
-                } else {
-                    self.plugin_warning(ng::stage2::PLUGIN_CHANGED.to_string());
-                }
+            if let Some(plugin) = pending.plugin {
+                self.allow_plugin(&node_id, plugin, projects);
                 return;
             }
             match pending.approve(&mut candidate) {
@@ -2037,7 +2066,7 @@ impl NodeGraphViewState {
 
         // First-time enabling of a consent-requiring kind opens the confirmation modal.
         if target_on && requires_consent_kind(&node.kind) {
-            if node.kind == "core.plugin" || !node.consent_confirmed() {
+            if node.kind != "core.plugin" && !node.consent_confirmed() {
                 let node_name = node
                     .custom_name()
                     .map(str::to_owned)
@@ -2047,36 +2076,29 @@ impl NodeGraphViewState {
                 } else {
                     snap.name.clone()
                 };
-                let plugin = if node.kind == "core.plugin" {
-                    let Some(core) = self.plugins.core.upgrade() else { return };
-                    match core.plugin_proposal(&snap, node_id) {
-                        Ok(grant) => Some(grant),
-                        Err(error) => {
-                            let label = match error.kind() {
-                                std::io::ErrorKind::InvalidData => ng::stage2::PLUGIN_CHANGED,
-                                std::io::ErrorKind::NotFound => ng::stage2::PLUGIN_UNAVAILABLE,
-                                _ => ng::stage2::PLUGIN_WIRE,
-                            };
-                            self.plugin_warning(label.to_string());
-                            return;
-                        }
-                    }
-                } else { None };
                 self.pending_consent = Some(PendingConsent {
-                    plugin,
+                    plugin: None,
                     node_id: node.id,
                     route: None,
                     node_kind: node.kind,
                     node_name,
                     plan_name,
-                    checks: [false; 3],
+                    checks: Vec::new(),
                 });
                 return;
             }
         }
 
         let mut candidate = snap;
-        match candidate.graph.set_node_enabled(node_id, target_on) {
+        let switched = if target_on && node.kind == "core.plugin" {
+            if !self.turn_plugin_on(&mut candidate, node_id) {
+                return;
+            }
+            Ok(true)
+        } else {
+            candidate.graph.set_node_enabled(node_id, target_on)
+        };
+        match switched {
             Ok(true) => {
                 self.commit_candidate_edit(candidate, projects);
                 // Emergency stop Fix 1: manually toggling a node ON while emergency-stopped
@@ -2242,9 +2264,6 @@ impl NodeGraphViewState {
             }
             GraphEditError::PrivateSourceToPublicSink { .. } => {
                 (ReadoutTone::Warning, ng::stage2::TOAST_PRIVATE_TO_PUBLIC.to_string())
-            }
-            GraphEditError::SafetyGuardBypass(ref code) if code == "plugin_consent_required" => {
-                (ReadoutTone::Warning, ng::stage2::PLUGIN_MISSING.to_string())
             }
             GraphEditError::SafetyGuardBypass(_) | GraphEditError::AutoFallbackForbidden => {
                 (ReadoutTone::Warning, ng::stage2::TOAST_GUARD_BYPASS.to_string())
@@ -2532,15 +2551,20 @@ impl NodeGraphViewState {
         command
     }
 
-    /// Moves the camera until every node shows beside the open panel.
-    fn fit_view(&mut self, project: &Project, right_drawer: bool) {
+    /// Where the whole graph is shown, in viewport-local coordinates: beside the open panel and
+    /// the view commands.
+    fn fit_area(&self, right_drawer: bool) -> Rect {
         let mut free = self.free_canvas(right_drawer, self.canvas.overlay_rect);
-        if free.w.min(free.h) < 64. {
+        if free.w.min(free.h) < canvas::FIT_LEAST {
             // A panel over the whole canvas leaves no room to fit into.
             free = self.canvas.viewport;
         }
-        let view = Rect::new(0., 0., free.w, free.h);
-        self.canvas.glide_to(self.canvas.fitting(&project.graph.nodes, view));
+        self.canvas.beside_tools(Rect::new(0., 0., free.w, free.h))
+    }
+
+    /// Moves the camera until every node shows beside what stands over the canvas.
+    fn fit_view(&mut self, project: &Project, right_drawer: bool) {
+        self.canvas.glide_to(self.canvas.fitting(&project.graph.nodes, self.fit_area(right_drawer)));
         self.record_viewport_dirty();
     }
 
@@ -2661,22 +2685,19 @@ pub(crate) fn pane_inset(theme: &SegalTheme) -> f32 {
     (theme.spacing.small + theme.spacing.xsmall).min(16.)
 }
 
+/// The ground the graph stands on: the darkest step of the theme's base color, under the rail that
+/// surrounds it. A shadow has the same color, so none on it looks lighter than it.
+fn graph_ground(theme: &SegalTheme) -> cpui::Color {
+    theme.palette.neutral.get(segal_cpui::Step::S900)
+}
+
+/// The line around the graph, which tells its edge where two dark grounds meet.
+const GRAPH_LINE: f32 = 1.;
+
 /// The room the host leaves around the sidebar and what stands beside it.
 pub(crate) const EDGE: f32 = 12.;
 /// The room under the bottom bar, which has its own around its buttons.
 pub(crate) const FOOT: f32 = 4.;
-
-/// The width of the sidebar in a window `width` wide, while it is not folded.
-fn sidebar_width(theme: &SegalTheme, width: f32) -> f32 {
-    if width < RIGHT_DRAWER_BREAKPOINT {
-        return 230.;
-    }
-    // Reserve the original 250 px of content, excluding the two insets.
-    let base = 250. + 2. * pane_inset(theme);
-    let available = (width * 0.25).max(base);
-    // Make room for scaled row controls without crowding the canvas.
-    (base * (theme.ui_scaling_percent as f32 / 100.).max(1.)).min(available)
-}
 
 fn has_mic_recognition(project: &Project) -> bool {
     !project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], false).is_empty()
@@ -2695,7 +2716,7 @@ fn mark_independent_capture(project: &Project, cards: &mut [NodeMeta], audience:
     let captions = project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], false);
     for card in cards {
         if path.contains(&card.id) && matches!(card.card_state, catalog::NodeCardState::SelfOff | catalog::NodeCardState::StoppedByWorkflow) {
-            card.attention = Some(format!("{}  {}", ng::OUTSIDE_CAPTURE, card.summary));
+            card.attention = Some(ng::OUTSIDE_CAPTURE.to_string());
             card.status_line = format!("{}  {}", ng::OUTSIDE_CAPTURE, card.status_line);
         } else if card.kind == "core.caption" && audience.mic_captions_live && captions.contains(&card.id)
             && matches!(card.card_state, catalog::NodeCardState::SelfOff | catalog::NodeCardState::StoppedByWorkflow) {
@@ -3059,9 +3080,10 @@ pub(crate) mod tests {
             view.settings.toggle_open(node);
         }
         view.canvas.taller = view.settings.heights(&catalog, &SegalTheme::lilac());
-        // An opened card is taller by its rows, the others with settings by the bar that opens them.
-        let bar = |node: &str| view.canvas.taller[node] == card_frame::DRAWER_BAR_HEIGHT;
-        assert!(["in.mic", "rvc.self", "out.audio"].iter().all(|node| !bar(node)) && bar("tts.self"), "{:?}", view.canvas.taller);
+        // An opened card is taller by its rows, and the others stay as they are.
+        let mut taller: Vec<&str> = view.canvas.taller.keys().map(String::as_str).collect();
+        taller.sort_unstable();
+        assert_eq!(taller, ["in.mic", "out.audio", "rvc.self"]);
         view.fit_view(&project, true);
         let cards = |canvas: &GraphCanvas| project.graph.nodes.iter().map(|node| {
             let (card, camera) = (canvas.card(node), canvas.resting_camera());
@@ -3403,7 +3425,7 @@ pub(crate) mod tests {
         assert!(live.contains("in.mic") && !live.contains(&second));
         let cards = build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
         let other = cards.iter().find(|card| card.id == second).unwrap();
-        assert!(other.face(true).1.contains(&told), "{:?}", other.face(true));
+        assert_eq!(other.face(), (segal_cpui::ItemMark::Attention, told));
         // A copy with nothing connected to it says that first, with what it holds.
         let copy = project.graph.duplicate_node("rvc.self", [40, 40]).unwrap();
         hold(&mut project, &copy, NodeValue::Pitch(7));
@@ -3714,7 +3736,7 @@ pub(crate) mod tests {
         for id in ["tpl.mic", "tpl.asr"] {
             let card = cards.iter().find(|c| c.id == id).unwrap();
             assert!(!card.enabled);
-            assert!(card.face(true).1.starts_with(&ng::OUTSIDE_CAPTURE.to_string()));
+            assert_eq!(card.face(), (segal_cpui::ItemMark::Attention, ng::OUTSIDE_CAPTURE.to_string()));
         }
         for id in ["tpl.mic", "tpl.asr", "tpl.caption"] {
             project.graph.set_node_enabled(id, true).unwrap();
@@ -4207,9 +4229,9 @@ pub(crate) mod tests {
         // The card is too small to read at 50%, so it also comes up to 100%.
         assert_eq!(canvas.camera.zoom, 1.0);
         // The rows of its opened settings are part of the card, so its middle lies lower than while
-        // only the bar that opens them is there.
+        // it is closed.
         let card = canvas.card(node);
-        let closed = canvas::node_card_size(&node.kind).1 + card_frame::DRAWER_BAR_HEIGHT;
+        let closed = canvas::node_card_size(&node.kind).1;
         assert!(card.h > closed, "{card:?} for {closed} px while closed");
         let (left, top) = canvas.camera.graph_to_local(card.x, card.y);
         let middle = (left + card.w / 2.0, top + card.h / 2.0);
@@ -4334,7 +4356,7 @@ pub(crate) mod tests {
         };
         assert_eq!(card(&view).status_line, "オフ ・ オンにするには同意が必要です");
         view.toggle_node_with_consent("out.chatbox", Some(true), &projects);
-        assert_eq!(view.pending_consent.as_ref().unwrap().checks, [false; 3]);
+        assert!(!view.pending_consent.as_ref().unwrap().checks.contains(&true));
         view.apply_consent_action(ConsentAction::Cancelled, &projects);
         assert!(!card(&view).enabled);
         assert!(!view.current_project(&projects).routes.get("mic_chatbox").on);
@@ -4397,7 +4419,7 @@ pub(crate) mod tests {
         view.connect_ports_in_draft("in.chat", "text", "out.chatbox", "text", &projects);
         let pending = view.pending_consent.as_ref().expect("wiring must prompt for consent");
         assert_eq!(pending.node_id, "out.chatbox");
-        assert_eq!(pending.checks, [false; 3]);
+        assert!(!pending.checks.contains(&true));
         struct Host(NodeGraphView, Projects);
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {

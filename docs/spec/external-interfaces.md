@@ -8,15 +8,19 @@ The points where ASTAROT exchanges data with other programs. The interface betwe
 
 ## Final text plugins
 
-In a schema 3 workflow, connect a single source to a `core.plugin` node and connect that node directly to one SRT, TXT, translated SRT or approved Chatbox output. Each source and output format has one worker. Ambiguous routes stay off. Registration reads only the selected folder's `plugin.json` (64 KiB) and the named executable (8 MiB). For example, a manifest for Linux on x86-64 reads as follows.
+Plugins came in 0.10.0-beta.2, and 0.9.0 does not have them. The permission at registration and the working directory of each node come in a version after 0.10.0-beta.2.
+
+In a schema 3 workflow, connect a single source to a `core.plugin` node and connect that node directly to one SRT, TXT, translated SRT or approved Chatbox output. Each source and output format has one worker. Ambiguous routes stay off. Registration reads only the selected folder's `plugin.json` (64 KiB) and the named executable (8 MiB), and asks the user for permission before it copies anything. The permission covers that copy at every node and with every destination ([Plugins](workflows.md#plugins)). For example, a manifest for Linux on x86-64 reads as follows.
 
 ```json
 {"id":"org.example.prefix","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"prefix","protocol":1,"kind":"text.final"}
 ```
 
-Use the target OS and architecture names from Rust. Windows requires an `.exe` file. The executable runs with the user's permissions and can access files and the network. ASTAROT stores a copy under `state_dir/plugins` and checks its SHA-256 before launch. Each installation has its own working directory. The child inherits no environment variables except SystemRoot on Windows.
+Use the target OS and architecture names from Rust. Windows requires an `.exe` file. The executable runs with the user's permissions and can access files and the network. ASTAROT stores a copy under `state_dir/plugins` and checks its SHA-256 before launch. Each node has its own working directory, so what a program keeps at one node does not mix with another's. A node that receives speech from others or text from the screen uses a different directory from the one it uses with the microphone or typed text, so a node that takes the user's own text does not find text from others there, even when it has the ID of a deleted node. The child inherits no environment variables except SystemRoot on Windows.
 
 The host starts one process per final message. It writes one UTF-8 JSON object such as `{"text":"abc"}` and a newline to stdin, then closes it. Return one JSON object with the same single string field on stdout and exit successfully within two seconds. Each direction allows 65,536 bytes including whitespace. A failure stops the branch until the user reapplies the workflow. The host discards stderr and never retries or sends the original in place of a failed result.
+
+A plugin holds back only its own output. On the way to the chatbox it runs beside the other outputs of the same message: the voices, the VR logs, the clipboard and the WebSocket do not wait for it. The line goes to VRChat when the plugin has answered, in the order the messages came in. The next sentence recognized from the same source starts after that.
 
 The host checks transformed text against the current word filter before sending or recording it. Blank or filtered results trigger an output failure. Saving a disconnection, replacing the program or removing its registration cancels pending Chatbox and recording output from that installation. Before publishing a recording, the host checks the registration and permission again. If either check fails, the recording stays unfinished. Previously published files remain available. On normal shutdown, recording workers have up to two seconds to finish queued files. Stop All stops plugins immediately. After verifying the temporary file, the host checks the installation, stop state and workflow generation under the same lock used by Stop All. Passing this check commits the recording for publication. If Stop All or a workflow change wins, the recording stays unfinished. The host releases the lock before creating the final name. Stop All never waits for that operation, so a recording committed earlier may first appear after Stop All returns. Windows uses a job to stop helpers. On Linux, ASTAROT starts a new process group and uses no_new_privs and seccomp in the child before execution. The filter denies setsid and setpgid. The Linux x64 build requires the native syscall ABI. If the filter cannot be installed, the program does not start. The host stops the group on stop or when the parent exits. This does not isolate programs from other services running as the same user or cancel work they have already handed off.
 
@@ -560,15 +564,19 @@ ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[I
 
 ## 確定文のプラグイン
 
-スキーマ3のワークフローで、1つの入力から`core.plugin`に文を渡します。出力はSRT、TXT、翻訳後のSRT、許可済みのVRChatチャットから1つ選んで直接つなぎます。入力と出力形式の組み合わせごとに処理を1つ割り当てます。経路を特定できない場合はオフのままです。登録時には選んだフォルダーの`plugin.json`（64 KiBまで）と指定の実行ファイル（8 MiBまで）だけを読みます。次はLinuxのx86-64向けの例です。
+プラグインは0.10.0-beta.2で加わった機能で、0.9.0にはありません。登録するときの許可と、ノードごとの作業フォルダーは、0.10.0-beta.2より後の版で加わります。
+
+スキーマ3のワークフローで、1つの入力から`core.plugin`に文を渡します。出力はSRT、TXT、翻訳後のSRT、許可済みのVRChatチャットから1つ選んで直接つなぎます。入力と出力形式の組み合わせごとに処理を1つ割り当てます。経路を特定できない場合はオフのままです。登録時には選んだフォルダーの`plugin.json`（64 KiBまで）と指定の実行ファイル（8 MiBまで）だけを読み、コピーする前に利用者の許可を求めます。許可はそのコピーに対するもので、どのノードでもどの出力先でも使えます（[プラグイン](workflows.md#プラグイン)）。次はLinuxのx86-64向けの例です。
 
 ```json
 {"id":"org.example.prefix","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"prefix","protocol":1,"kind":"text.final"}
 ```
 
-OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必要です。プラグインは利用者の権限で動き、ファイルやネットワークにアクセスできます。ASTAROTは`state_dir/plugins`にコピーを保存し、起動前にSHA-256を照合します。登録ごとに作業フォルダーを分けます。子プロセスに引き継ぐ環境変数はWindowsのSystemRootだけです。
+OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必要です。プラグインは利用者の権限で動き、ファイルやネットワークにアクセスできます。ASTAROTは`state_dir/plugins`にコピーを保存し、起動前にSHA-256を照合します。作業フォルダーはノードごとに分け、あるノードで残したファイルがほかのノードの分と混ざらないようにします。同じノードでも、聞き取った声や画面の文を受け取るときと、マイクや入力した文を受け取るときでは、別のフォルダーを使います。自分の文を受け取るノードは、削除したノードと同じIDになっても、ほかの人の文が入ったフォルダーを引き継ぎません。子プロセスに引き継ぐ環境変数はWindowsのSystemRootだけです。
 
 確定文ごとに子プロセスを1つ起動します。標準入力にUTF-8のJSONオブジェクト（例は`{"text":"abc"}`）と改行を書いて閉じます。同じ形式で文字列のフィールドを1つだけ持つJSONオブジェクトを標準出力に返し、2秒以内に正常終了してください。入出力は空白を含めてそれぞれ65,536バイトまでです。失敗した枝は利用者がワークフローを再び適用するまで止まります。標準エラー出力は破棄します。自動での再試行や元の文の代送はしません。
+
+プラグインの処理を待つのは、そのプラグインを通る出力だけです。VRChatチャットの手前のプラグインは、同じ文のほかの出力と並べて動かします。読み上げ、VRのログ、クリップボード、WebSocketはプラグインを待ちません。文はプラグインが返したあとに、届いた順番を守ってVRChatへ送ります。同じ入力で認識した次の文は、そのあとに処理します。
 
 送信や録音の前に変換後の文を現在の禁止語リストと照合します。空白だけの文や禁止語を含む文は出力せず、失敗を知らせます。配線を外して保存した場合やプログラムの登録を更新、解除した場合は、変換を終えて送信や録音を待っている文も出力しません。録音を完成ファイルにする直前にも登録と許可を確認します。どちらかを確認できない場合は録音を未完成のまま残します。完成済みのファイルは残ります。通常の終了時は、受け付けた録音をファイルに書き終えるまで最長2秒間待ちます。「すべて停止」ではプラグインをすぐに止めます。一時ファイルを確認した後、「すべて停止」と同じロックを取って登録の失効、停止状態、ワークフローの世代を確認します。この確認を通った時点で録音の公開が確定します。停止や切り替えが先なら録音は未完成のまま残ります。完成ファイル名を付ける前にロックを解放するため、「すべて停止」はこの処理を待ちません。停止前に公開が確定したファイルが、停止の完了後に初めて見えることがあります。Windowsではジョブを使って補助プロセスを停止します。Linuxでは新しいプロセスグループを作り、子プロセスで実行前にno_new_privsとseccompを設定します。setsidとsetpgidを拒否し、Linux x64版ではネイティブのシステムコールABIだけを許可します。設定に失敗した場合は起動しません。停止時と親の終了時にグループを終了します。同じ利用者の権限で動く別のサービスとの通信は制限しません。すでに別のサービスに依頼した処理は取り消せません。
 

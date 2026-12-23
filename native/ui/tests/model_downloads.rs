@@ -722,7 +722,7 @@ fn clicking_review_near_viewport_bottom_opens_review_in_grid_and_list() {
 
 #[test]
 fn download_start_progress_and_apply_keep_viewed_card_pinned_in_grid_and_list() {
-    use astarot_ui::settings_frame::{PageId, SettingsFrame};
+    use astarot_ui::settings_frame::SettingsFrame;
     use astarot_ui::transcription_page::TranscriptionPage;
 
     let _language = astarot_i18n::testing::use_language("ja");
@@ -741,7 +741,8 @@ fn download_start_progress_and_apply_keep_viewed_card_pinned_in_grid_and_list() 
         config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
         let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
-        frame.open_page(PageId::Transcription);
+        // Led to the models, the page has their list open.
+        assert!(frame.open_setting("transcription.downloads"));
         let mut page = TranscriptionPage::new();
         page.downloads_mut().set_for_test(&full_catalog, &json!({}));
         let mut app = TxHost { frame, config: Arc::clone(&config), theme, page, urls: RecordingUrlOpener::default() };
@@ -768,11 +769,10 @@ fn download_start_progress_and_apply_keep_viewed_card_pinned_in_grid_and_list() 
         };
 
         step(&mut ctx, &mut app, 4);
-        for _ in 0..8 {
-            ctx.input.pointer = Some((500.0, 300.0));
-            ctx.input.scroll = 60.0;
-            step(&mut ctx, &mut app, 2);
-        }
+        // The page opens at the head of the list. A scroll of the user's ends the hold on that place.
+        ctx.input.pointer = Some((500.0, 300.0));
+        ctx.input.scroll = 60.0;
+        step(&mut ctx, &mut app, 2);
         let initial_vad_y = label_y(&ctx, vad_name);
 
         // Download start -> progress -> ready -> applied (removes VAD_MISSING_NOTE above the catalog).

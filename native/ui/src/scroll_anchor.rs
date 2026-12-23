@@ -44,6 +44,8 @@ pub struct ScrollAnchor {
     /// Scroll offset we just requested (or observed changing), waiting one pass for `Response::rect`
     /// to reflect the new drawn scroll position.
     awaiting_draw: Option<f32>,
+    /// What [`Self::reveal`] brings into view, and the height of the content when it last did.
+    revealing: Option<(Response, Option<f32>)>,
 }
 
 impl ScrollAnchor {
@@ -61,11 +63,19 @@ impl ScrollAnchor {
         self.anchors.push((*item, kind));
     }
 
+    /// Scrolls the area just enough to show `target`, and again until the content keeps its
+    /// height: a row learns its width a pass late, and may then take two lines and push `target`
+    /// out of view. Call it before [`Self::end_in`].
+    pub fn reveal(&mut self, target: &Response) {
+        self.revealing = Some((*target, None));
+    }
+
     /// Compensates for layout height changes above the anchored item, then picks the anchor for
     /// the next pass. Pass `reset = true` when the host intentionally moved the scroll position
-    /// (page switch, scroll-to-top, search reveal, or Tab navigation).
+    /// (page switch or scroll-to-top).
     pub fn end_in(&mut self, ui: &mut Ui<'_>, area: &Response, reset: bool) {
         let anchors = std::mem::take(&mut self.anchors);
+        let reset = self.reveal_until_settled(ui, area) || reset;
         let Some(metrics) = ui.scroll_metrics(area) else {
             self.clear();
             return;
@@ -102,11 +112,7 @@ impl ScrollAnchor {
             return;
         }
 
-        let input = ui.input();
-        let user_scroll_input = input.scroll != 0.0
-            || input.touch_scroll
-            || input.down
-            || input.keys.iter().any(|k| matches!(k, Key::Tab | Key::PageUp | Key::PageDown | Key::Home | Key::End));
+        let user_scroll_input = user_scrolls(ui);
         // On first layout a reveal can already have moved the offset while rects
         // still describe the unscrolled page. Do not pin a row from that stale layout.
         let offset_changed = (metrics.offset - self.last.map_or(0.0, |l| l.offset)).abs() > 0.01;
@@ -162,11 +168,35 @@ impl ScrollAnchor {
         self.last = Some(LastArea { offset: metrics.offset, extent: metrics.extent, frame: cur_frame });
     }
 
+    /// Whether the area was scrolled to what [`Self::reveal`] named.
+    fn reveal_until_settled(&mut self, ui: &mut Ui<'_>, area: &Response) -> bool {
+        let Some((target, before)) = self.revealing.take() else {
+            return false;
+        };
+        let extent = ui.scroll_metrics(area).map_or(0.0, |metrics| metrics.extent);
+        if before.is_some_and(|before| before == extent || user_scrolls(ui)) {
+            return false;
+        }
+        self.revealing = Some((target, Some(extent)));
+        ui.scroll_into_view(&target);
+        ui.request_repaint();
+        true
+    }
+
     fn clear(&mut self) {
         self.tracked = None;
         self.last = None;
         self.awaiting_draw = None;
     }
+}
+
+/// Whether the user scrolls in this pass, or presses what may scroll.
+fn user_scrolls(ui: &Ui<'_>) -> bool {
+    let input = ui.input();
+    input.scroll != 0.0
+        || input.touch_scroll
+        || input.down
+        || input.keys.iter().any(|k| matches!(k, Key::Tab | Key::PageUp | Key::PageDown | Key::Home | Key::End))
 }
 
 /// Picks the best visible anchor in `area_rect`: highest [`AnchorKind`] first, then preferring an
@@ -243,22 +273,72 @@ mod tests {
                         self.0.add(&row, AnchorKind::Section);
                         if i == 8 {
                             self.2 = row.rect().y;
-                            if self.1 {
-                                ui.scroll_into_view(&row);
+                            if std::mem::take(&mut self.1) {
+                                self.0.reveal(&row);
                             }
                         }
                     }
                 });
-                self.0.end_in(ui, &area, std::mem::take(&mut self.1));
+                self.0.end_in(ui, &area, false);
             }
         }
-        let mut app = Reveal(ScrollAnchor::new(), true, 0.);
-        let mut ctx = Context::new(cpui::Theme::dark());
-        let mut target = Offscreen::new(400., 300., 1.).unwrap();
-        for _ in 0..7 {
-            let _ = ctx.frame(&mut target, &mut app);
+        // Also when the frame that asks for it still holds the end of a scroll.
+        for scroll in [0., -1.] {
+            let mut app = Reveal(ScrollAnchor::new(), true, 0.);
+            let mut ctx = Context::new(cpui::Theme::dark());
+            let mut target = Offscreen::new(400., 300., 1.).unwrap();
+            ctx.input.scroll = scroll;
+            for _ in 0..7 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            assert!((0.0..=200.).contains(&app.2), "scroll {scroll}: target y={}", app.2);
         }
-        assert!((0.0..=200.).contains(&app.2), "target y={}", app.2);
+    }
+
+    #[test]
+    fn a_reveal_holds_until_the_content_keeps_its_height_and_never_against_the_user() {
+        /// Rows over the target that take two lines from their second pass on, as a settings row
+        /// does once it knows its width, and content under it that may grow on every pass.
+        #[derive(Default)]
+        struct Rows {
+            anchor: ScrollAnchor,
+            grows: bool,
+            passes: usize,
+            target_y: f32,
+        }
+        impl App for Rows {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.passes += 1;
+                self.anchor.begin();
+                let (_, area) = ui.scroll().fill().children_with_response(|ui| {
+                    ui.column().w_fill().h(if self.passes == 1 { 400.0 } else { 600.0 }).children(|_| {});
+                    let (_, target) = ui.column().w_fill().h(50.0).children_with_response(|_| {});
+                    if self.passes == 1 {
+                        self.anchor.reveal(&target);
+                    }
+                    self.target_y = target.rect().y;
+                    let more = if self.grows { self.passes as f32 } else { 0.0 };
+                    ui.column().w_fill().h(800.0 + more).children(|_| {});
+                });
+                self.anchor.end_in(ui, &area, false);
+            }
+        }
+        for grows in [false, true] {
+            let mut page = Rows { grows, ..Rows::default() };
+            let mut ctx = Context::new(cpui::Theme::dark());
+            let mut target = Offscreen::new(400.0, 300.0, 1.0).unwrap();
+            // As a window does, draw again only when asked to.
+            let frames = (1..=10).take_while(|_| ctx.frame(&mut target, &mut page).repaint).count();
+            assert_eq!(frames == 10, grows, "frames until the area rests: {frames}");
+            assert!((0.0..=250.0).contains(&page.target_y), "in view: y={}", page.target_y);
+
+            ctx.input.pointer = Some((200.0, 150.0));
+            ctx.input.scroll = 400.0;
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, &mut page);
+            }
+            assert!(page.target_y < -50.0, "the wheel takes it out of view: y={}", page.target_y);
+        }
     }
 
     #[test]
@@ -383,5 +463,64 @@ mod tests {
         let _ = ctx.frame(&mut target, &mut page);
         assert!((page.bottom_card_y - before_y).abs() < 1.0, "expected {before_y}, got {}", page.bottom_card_y);
         assert!((page.scroll_offset - (before_offset - 120.0)).abs() < 1.0, "offset={}", page.scroll_offset);
+    }
+
+    #[test]
+    fn a_reveal_wins_over_the_row_held_in_place() {
+        /// A row the anchor holds, content over it that grows, and a target further down that is
+        /// asked for in the pass after that, when the anchor makes up for the growth.
+        #[derive(Default)]
+        struct Rows {
+            anchor: ScrollAnchor,
+            passes: usize,
+            grown_at: Option<usize>,
+            reveals: bool,
+            held_y: f32,
+            target_y: f32,
+        }
+        impl App for Rows {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.passes += 1;
+                self.anchor.begin();
+                let (_, area) = ui.scroll().fill().children_with_response(|ui| {
+                    ui.column().w_fill().h(if self.grown_at.is_some() { 260.0 } else { 200.0 }).children(|_| {});
+                    let (_, held) = ui.column().w_fill().h(50.0).children_with_response(|_| {});
+                    self.anchor.add(&held, AnchorKind::Item);
+                    self.held_y = held.rect().y;
+                    ui.column().w_fill().h(600.0).children(|_| {});
+                    let (_, target) = ui.column().w_fill().h(50.0).children_with_response(|_| {});
+                    if self.reveals && self.grown_at.is_some_and(|at| self.passes == at + 1) {
+                        self.anchor.reveal(&target);
+                    }
+                    self.target_y = target.rect().y;
+                    ui.column().w_fill().h(400.0).children(|_| {});
+                });
+                self.anchor.end_in(ui, &area, false);
+            }
+        }
+        for reveals in [false, true] {
+            let mut page = Rows { reveals, ..Rows::default() };
+            let mut ctx = Context::new(cpui::Theme::dark());
+            let mut target = Offscreen::new(400.0, 300.0, 1.0).unwrap();
+            let _ = ctx.frame(&mut target, &mut page);
+            ctx.input.pointer = Some((200.0, 150.0));
+            ctx.input.scroll = 100.0;
+            for _ in 0..6 {
+                let _ = ctx.frame(&mut target, &mut page);
+                ctx.input.scroll = 0.0;
+            }
+            let held_y = page.held_y;
+            assert!((0.0..=250.0).contains(&held_y) && held_y < 200.0, "scrolled, and in view: y={held_y}");
+
+            page.grown_at = Some(page.passes + 1);
+            for _ in 0..6 {
+                let _ = ctx.frame(&mut target, &mut page);
+            }
+            if reveals {
+                assert!((0.0..=250.0).contains(&page.target_y), "the target is in view: y={}", page.target_y);
+            } else {
+                assert!((page.held_y - held_y).abs() < 1.0, "the row stays: {held_y} -> {}", page.held_y);
+            }
+        }
     }
 }

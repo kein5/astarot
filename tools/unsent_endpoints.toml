@@ -222,13 +222,11 @@ reason_ja = "取得済みのモデルのカードの「ファイルを確かめ�
 [[group]]
 class = "planned"
 endpoints = [
-    "/get/data/tts_output_volume",
-    "/set/data/tts_output_volume",
     "/get/data/rvc_output_volume",
     "/set/data/rvc_output_volume",
 ]
-reason = "The volumes of speech and the converted voice (#1837). Speech plays at the saved values, which no screen changes"
-reason_ja = "読み上げと変換した声の音量（#1837）。再生は保存した値を使うが、変える画面がない"
+reason = "The volume of the converted voice (#1837). It plays at the saved value, which no screen changes. The panel inside VR changes the volume of speech"
+reason_ja = "変換した声の音量（#1837）。再生は保存した値を使うが、変える画面がない。読み上げの音量はVRの中のパネルで変える"
 
 [[group]]
 class = "planned"

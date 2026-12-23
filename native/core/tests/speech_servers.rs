@@ -711,7 +711,7 @@ fn a_new_owned_server_invalidates_the_stop_result_and_survives_a_late_stop() {
     ui.ready();
     let core = ui.backend.core();
     ui.ok("/set/data/speech_server_settings", Some(models.settings("tts_gate", "asr")));
-    let targets = core.workflow_stop_targets(None);
+    let targets = core.workflow_stop_targets(core.delivery_epoch(), None);
     let mut report = core.stop_workflow_targets(targets);
     assert_eq!(report.speech_servers, StopState::Stopped);
     let generation = state(&ui)["japanese"]["generation"].clone();

@@ -20,6 +20,7 @@ use astarot_adapters::osc::{decode_packet, OscArg};
 use astarot_core::controller::messages::{OverlayLog, OverlayMessage, Recognized, Source, SpeechStage, SpokenMessage};
 use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
 use astarot_core::controller::Services;
+use astarot_core::plugin::{Candidate, Refusal};
 use astarot_translation::fake::FakeProviders;
 use astarot_translation::http;
 use astarot_translation::providers::Endpoints;
@@ -1581,17 +1582,16 @@ fn plugin_chatbox_with(folder: Option<&std::path::Path>) -> (Run, astarot_core::
     let sink = p.graph.add_node("core.chatbox", [600, 0]).unwrap();
     p.graph.connect_ports(&input, "text", &plugin, "text").unwrap();
     p.graph.connect_ports(&plugin, "text", &sink, "text").unwrap();
-    core.install_plugin(folder, None).unwrap().bind(&mut p, &plugin).unwrap();
-    let mut p = core.save_project(p).unwrap();
-    assert!(core.plugin_proposal(&p, &plugin).is_err());
+    let program = folder.map_or_else(|| Ok(Candidate::example()), Candidate::read).unwrap();
+    core.install_plugin(&program, None).unwrap().entry.bind(&mut p, &plugin).unwrap();
+    assert_eq!(core.enable_plugin(&mut p, &plugin), Err(Refusal::Chatbox));
     let target = p.graph.nodes.iter_mut().find(|n| n.id == sink).unwrap();
     target.settings.insert("consentConfirmed".into(), json!(true));
     assert!(p.graph.set_node_enabled(&sink, true).is_err());
-    assert!(core.plugin_proposal(&p, &plugin).is_err());
+    assert_eq!(core.enable_plugin(&mut p, &plugin), Err(Refusal::Chatbox));
     p.graph.nodes.iter_mut().find(|n| n.id == sink).unwrap().confirm_consent();
     p.graph.set_node_enabled(&sink, true).unwrap();
-    let shown = core.plugin_proposal(&p, &plugin).unwrap();
-    core.approve_plugin(&mut p, &shown).unwrap();
+    core.enable_plugin(&mut p, &plugin).unwrap();
     let p = core.save_project(p).unwrap();
     assert!(core.select_project(p.clone(), core.revoke_delivery()));
     (run, p, plugin, sink)
@@ -1648,7 +1648,7 @@ fn plugin_retired_installation_cannot_send_pending_chatbox_output() {
         osc.hold_sends(true);
         let mark = run.ui.send("/run/send_message_box", Some(json!({"id":"held", "message":"pending"})));
         eventually("plugin output waiting for OSC", || osc.sends_waiting.load(std::sync::atomic::Ordering::SeqCst) == 1);
-        let changed = if replace { core.install_plugin(None, Some(&entry)).map(drop) } else { core.remove_plugin(&entry) };
+        let changed = if replace { core.install_plugin(&Candidate::example(), Some(&entry)).map(drop) } else { core.remove_plugin(&entry) };
         osc.hold_sends(false);
         changed.unwrap();
         let answer = run.ui.wait_endpoint(mark, "/run/send_message_box");
@@ -1671,6 +1671,26 @@ fn plugin_filtered_chatbox_result_reports_output_failure() {
 
 #[cfg(unix)]
 #[test]
+fn plugin_failure_names_the_node_and_the_plugin_in_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = json!({"id":"broken","version":"1","license":"MIT","os":std::env::consts::OS,
+        "arch":std::env::consts::ARCH,"program":"child","protocol":1,"kind":"text.final"});
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(dir.path().join("child"), "#!/bin/sh\n/bin/cat >/dev/null\nexit 9\n").unwrap();
+    let (run, _, plugin, _) = plugin_chatbox_with(Some(dir.path()));
+    run.chat("one", "private words");
+    run.ui.flush_log();
+    let log = run.process_log();
+    let line = log.lines().find(|line| line.contains("Final text plugin stopped")).expect("the failure is in the log");
+    for part in ["\"broken\"", &format!("\"{plugin}\""), "\"Exit\""] {
+        assert!(line.contains(part), "{part} is not in {line}");
+    }
+    assert!(!log.contains("private words"));
+    run.ui.stop();
+}
+
+#[cfg(unix)]
+#[test]
 fn plugin_blank_chatbox_result_reports_output_failure() {
     let dir = tempfile::tempdir().unwrap();
     let manifest = json!({"id":"blank","version":"1","license":"MIT","os":std::env::consts::OS,
@@ -1686,4 +1706,51 @@ echo '{"text":"   "}'
     assert_eq!(run.ui.backend.core().plugin_fault(p.id, &plugin), None);
     assert_eq!(answer["result"]["output_failures"], json!([{"output":"osc", "error_code":"MESSAGE_OUTPUT_FAILED"}]));
     assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+}
+
+/// A plugin that holds its answer keeps back its own chatbox line alone. The child answers only
+/// after every other output has arrived, so an output that waited for it would never come.
+#[cfg(unix)]
+#[test]
+fn plugin_at_work_holds_back_only_its_own_chatbox_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = json!({"id":"held","version":"1","license":"MIT","os":std::env::consts::OS,
+        "arch":std::env::consts::ARCH,"program":"child","protocol":1,"kind":"text.final"});
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    let answer = dir.path().join("answer");
+    std::fs::write(dir.path().join("child"), format!(r#"#!/bin/sh
+/bin/cat >/dev/null
+while [ ! -e '{}' ]; do /bin/sleep 0.01; done
+echo '{{"text":"changed"}}'
+"#, answer.display())).unwrap();
+    let (run, p, plugin, _) = plugin_chatbox_with(Some(dir.path()));
+    let core = run.ui.backend.core();
+    core.config().set("OVERLAY_LARGE_LOG", json!(true)).unwrap();
+    let (seen, arrived) = std::sync::mpsc::channel();
+    let spoken = seen.clone();
+    core.set_message_hooks(
+        Some(Arc::new(move |event: &OverlayMessage| {
+            seen.send(format!("{:?}", event.log)).unwrap();
+            Ok(())
+        })),
+        Some(Arc::new(move |event: &SpokenMessage| {
+            spoken.send(format!("{:?}", event.stage)).unwrap();
+            Ok(())
+        })),
+    );
+    let (_, stream) = websocket("127.0.0.1", run.websocket_port, Some("test-token"));
+    let mut stream = stream.unwrap();
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id":"one","message":"hello"})));
+    let outputs: Vec<String> = (0..3).map_while(|_| arrived.recv_timeout(Duration::from_secs(10)).ok()).collect();
+    let event = read_text(&mut stream, Duration::from_secs(10));
+    let fault = core.plugin_fault(p.id, &plugin);
+    let sent = run.chatbox_text(Duration::from_millis(50));
+    std::fs::write(&answer, "").unwrap();
+    assert_eq!(outputs, ["Original", "Translated", "Large"]);
+    assert_eq!(serde_json::from_str::<Value>(&event.unwrap()).unwrap()["message"], "hello");
+    assert_eq!((fault, sent), (None, None), "the outputs came while the plugin was at work");
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("changed"));
+    run.ui.stop();
 }

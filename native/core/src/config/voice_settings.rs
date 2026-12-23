@@ -268,7 +268,8 @@ pub fn vad_threshold_percent(value: &Value) -> Option<u8> {
 /// The external server's address when none is saved.
 const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080";
 
-/// The sources of the realtime settings, in their order, and each one's language when none is saved.
+/// The sources of the realtime settings, in their order, and the language each one is saved with
+/// while it follows its language preset ([`follows_preset`]).
 const SOURCE_LANGUAGES: [(&str, &str); 2] = [("mic", "ja"), ("speaker", "auto")];
 
 /// `realtime_settings.normalize_settings`, with `silence_duration_ms` of the core's own (#556).
@@ -334,7 +335,7 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, Invalid> {
             Some(Value::Object(row)) => row,
             Some(_) => return Err(Invalid::SourceSettings),
         };
-        if row.keys().any(|k| !matches!(k.as_str(), "language" | "endpoint" | "follow_default" | "follow_devices")) {
+        if row.keys().any(|k| !matches!(k.as_str(), "language" | "endpoint" | "follow_default" | "follow_devices" | "follow_preset")) {
             return Err(Invalid::SourceSettings);
         }
         let follow = match row.get("follow_default") {
@@ -359,9 +360,19 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, Invalid> {
             Some(Value::Bool(b)) => *b,
             Some(_) => return Err(Invalid::SourceSettings),
         };
+        // Whether the source listens for the languages of its preset (`follows_preset`). Written,
+        // as `follow_devices` is, only where it says otherwise than the language does.
+        if !matches!(row.get("follow_preset"), None | Some(Value::Null | Value::Bool(_))) {
+            return Err(Invalid::SourceSettings);
+        }
+        let preset = follows_preset(row, default_language);
+        let language = if preset { default_language } else { language.as_str() };
         let mut normalized = json!({ "language": language, "endpoint": endpoint, "follow_default": follow });
         if devices != endpoint.is_null() {
             normalized["follow_devices"] = json!(devices);
+        }
+        if !preset && language == default_language {
+            normalized["follow_preset"] = json!(false);
         }
         result.insert(source.into(), normalized);
     }
@@ -372,6 +383,17 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, Invalid> {
 /// `follow_devices`, or without it, whether no device is pinned here.
 pub fn follows_devices(row: &Value) -> bool {
     row.get("follow_devices").and_then(Value::as_bool).unwrap_or_else(|| row["endpoint"].is_null())
+}
+
+/// Whether a source of the realtime settings listens for the languages of its preset, rather than
+/// for a language chosen for it: `follow_preset`, or without it, whether its language is
+/// `default_language`, the one every version before wrote for a source whose language nobody had
+/// chosen. Those versions wrote the same for one that was chosen again after another, which cannot
+/// be told apart. A choice of that language made since is written with `follow_preset: false`,
+/// which a version before refuses with the rest of the realtime settings; every other choice stays
+/// as those versions read it.
+fn follows_preset(row: &Map<String, Value>, default_language: &str) -> bool {
+    row.get("follow_preset").and_then(Value::as_bool).unwrap_or_else(|| row.get("language").and_then(Value::as_str).is_none_or(|language| language == default_language))
 }
 
 /// Which server realtime recognition listens through.
@@ -448,11 +470,19 @@ fn read_endpoint(value: &Value) -> Option<Endpoint> {
     })
 }
 
+/// The language one source of realtime recognition listens for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InputLanguage {
+    /// The languages of the preset the source is translated by, as they are when it starts.
+    Preset,
+    /// The one chosen for the source: a speech.cpp language code, or `auto`.
+    Chosen(String),
+}
+
 /// What one source of realtime recognition (`mic`, `speaker`) listens to, and in which language.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RealtimeInput {
-    /// A speech.cpp language code, or `auto`.
-    pub language: String,
+    pub language: InputLanguage,
     /// The device chosen here, or none.
     pub endpoint: Option<Endpoint>,
     /// Without a device chosen here, the system's default device; with neither, a start is refused.
@@ -464,18 +494,26 @@ pub struct RealtimeInput {
 
 impl RealtimeInput {
     fn read(row: &Value, default_language: &str) -> Self {
+        let chosen = row.as_object().filter(|row| !follows_preset(row, default_language));
         Self {
-            language: row.get("language").and_then(Value::as_str).unwrap_or(default_language).to_owned(),
+            language: chosen.map_or(InputLanguage::Preset, |row| InputLanguage::Chosen(row.get("language").and_then(Value::as_str).unwrap_or(default_language).to_owned())),
             endpoint: row.get("endpoint").and_then(read_endpoint),
             follow_default: row.get("follow_default").and_then(Value::as_bool).unwrap_or(true),
             follow_devices: follows_devices(row),
         }
     }
 
-    fn to_value(&self) -> Value {
-        let mut row = json!({ "language": self.language, "endpoint": self.endpoint.as_ref().map_or(Value::Null, endpoint_value), "follow_default": self.follow_default });
+    fn to_value(&self, default_language: &str) -> Value {
+        let (language, chosen) = match &self.language {
+            InputLanguage::Preset => (default_language, false),
+            InputLanguage::Chosen(language) => (language.as_str(), true),
+        };
+        let mut row = json!({ "language": language, "endpoint": self.endpoint.as_ref().map_or(Value::Null, endpoint_value), "follow_default": self.follow_default });
         if self.follow_devices != self.endpoint.is_none() {
             row["follow_devices"] = json!(self.follow_devices);
+        }
+        if chosen && language == default_language {
+            row["follow_preset"] = json!(false);
         }
         row
     }
@@ -550,9 +588,9 @@ impl SettingValue for RealtimeAsrSettings {
         if let Some(percent) = self.vad_threshold_percent {
             result.insert("vad_threshold".into(), json!(f64::from(percent) / 100.0));
         }
-        let [(mic, _), (speaker, _)] = SOURCE_LANGUAGES;
-        result.insert(mic.into(), self.mic.to_value());
-        result.insert(speaker.into(), self.speaker.to_value());
+        let [(mic, mic_language), (speaker, speaker_language)] = SOURCE_LANGUAGES;
+        result.insert(mic.into(), self.mic.to_value(mic_language));
+        result.insert(speaker.into(), self.speaker.to_value(speaker_language));
         Value::Object(result)
     }
     fn holds(value: &Value) -> bool {
@@ -1179,6 +1217,7 @@ mod tests {
                 ]),
                 follow in any::<bool>(),
                 devices in prop::option::of(any::<bool>()),
+                preset in prop::option::of(any::<bool>()),
                 threshold in prop::option::of(VAD_THRESHOLD_PERCENT),
             ) {
                 let mut value = json!({
@@ -1192,6 +1231,9 @@ mod tests {
                 if let Some(devices) = devices {
                     value["mic"]["follow_devices"] = json!(devices);
                 }
+                if let Some(preset) = preset {
+                    value["mic"]["follow_preset"] = json!(preset);
+                }
                 if let Some(ms) = silence {
                     value["silence_duration_ms"] = json!(ms);
                 }
@@ -1203,7 +1245,11 @@ mod tests {
                         prop_assert_eq!(normalize_realtime(&settings), Ok(settings.clone()));
                         // The switches always start the bundled servers (#1396): a saved choice is left out.
                         prop_assert!(settings.get("start_server").is_none());
-                        prop_assert_eq!(&settings["mic"]["language"], &json!(mic_language));
+                        // A row whose language nobody chose follows its preset, and is saved as the
+                        // versions before saved it. A choice of that same language is marked.
+                        let follows_preset = preset.unwrap_or(mic_language == "ja");
+                        prop_assert_eq!(&settings["mic"]["language"], &json!(if follows_preset { "ja" } else { mic_language }));
+                        prop_assert_eq!(settings["mic"].get("follow_preset"), (!follows_preset && mic_language == "ja").then_some(&json!(false)));
                         prop_assert_eq!(&settings["speaker"]["language"], &json!("auto"));
                         prop_assert_eq!(settings.get("silence_duration_ms").and_then(Value::as_u64), silence);
                         // Without a device pinned here, a row follows the Device page unless it says not
@@ -1215,6 +1261,8 @@ mod tests {
                         let typed = RealtimeAsrSettings::from_stored(&settings);
                         prop_assert_eq!(typed.to_stored().to_string(), settings.to_string());
                         prop_assert_eq!(typed.mic.follow_devices, devices.unwrap_or(true));
+                        prop_assert_eq!(&typed.mic.language, &if follows_preset { InputLanguage::Preset } else { InputLanguage::Chosen(mic_language.into()) });
+                        prop_assert_eq!(&typed.speaker.language, &InputLanguage::Preset);
                         prop_assert_eq!(typed.vad_threshold_percent, threshold);
                     }
                     Err(code) => prop_assert!(bad_silence || bad_language, "{code:?}"),

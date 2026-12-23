@@ -146,7 +146,7 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-026: Draw the AI's avatar with Bevy in a separate process](adr-026-bevy-avatar-renderer.md) — The avatar runs in its own process and shows on the PC screen only.
 
-[ADR-027: Remove the VR UI until it is rebuilt to fit the node graph](adr-027-remove-vr-ui-until-rebuilt.md) — The app has no VR UI for now. The captions in SteamVR stay.
+[ADR-027: Remove the VR UI until it is rebuilt to fit the node graph](adr-027-remove-vr-ui-until-rebuilt.md) — The earlier VR UI is gone. The rebuild has started with a launcher and a panel of workflows. The captions in SteamVR stay.
 
 ## Relocation (2026-11-18)
 
@@ -209,7 +209,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [020](adr-020-trunk-based-development.md) | Adopt trunk-based development on main and ship releases from release/X.Y branches | 2026-12-05 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [021](adr-021-native-ui-on-cpui.md) | Move the desktop and VR UI from React in a WebView to native Rust on CPUI | 2026-12-09 | 採用 | 一部 | 有効 | Rust の中核 |
 | [022](adr-022-route-graph-main-window.md) | Make a graph of the routes the main window of the desktop app | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
-| [023](adr-023-final-text-plugins.md) | Run programs the user registers as plugins, and give them only final text | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
+| [023](adr-023-final-text-plugins.md) | Run programs the user registers as plugins, and give them only final text | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
 | [024](adr-024-offline-graph-cli.md) | Edit saved workflows from the command line with a developer tool that works on files and is not shipped | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [025](adr-025-chatbox-sending-starts-off.md) | Start a new install with sending to VRChat's chatbox off | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [026](adr-026-bevy-avatar-renderer.md) | Draw the AI's avatar with Bevy in a separate process | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
@@ -354,7 +354,7 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 
 [ADR-026: AIの姿は、別のプロセスのBevyで描く](adr-026-bevy-avatar-renderer.md) — 姿は専用のプロセスで動き、PCの画面にだけ出ます。
 
-[ADR-027: VR UIを、ノードグラフに合わせて作り直すまで取り除く](adr-027-remove-vr-ui-until-rebuilt.md) — いまのアプリにVR UIはありません。SteamVRの字幕は残ります。
+[ADR-027: VR UIを、ノードグラフに合わせて作り直すまで取り除く](adr-027-remove-vr-ui-until-rebuilt.md) — 前のVR UIは取り除きました。作り直しは、ランチャーとワークフローのパネルから始めています。SteamVRの字幕は残ります。
 
 ## 配置の移行（2026-11-18）
 

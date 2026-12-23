@@ -341,7 +341,7 @@ impl IoLog {
     }
 
     /// Takes the core's lines and the notices in the order they came.
-    fn take_all(&mut self, pushes: &[Push], notices: &[(u64, Notice)]) {
+    pub(crate) fn take_all(&mut self, pushes: &[Push], notices: &[(u64, Notice)]) {
         if pushes.is_empty() && notices.is_empty() {
             return;
         }

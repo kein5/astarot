@@ -597,25 +597,26 @@ impl Project {
         self.engines.engine(tab)
     }
 
-    /// A new plan with the same contents and none of the grants.
+    /// A new plan with the same contents, and with what needs consent off.
     pub fn duplicate(&self, name: String) -> Self {
         let mut copy = Self { name, id: 0, revision: 0, ..self.clone() };
         copy.enforce_consent(true);
         copy
     }
 
-    /// Run after legacy reconciliation. Wires and co-written route bits are not grants.
+    /// Run after legacy reconciliation. Wires and co-written route bits are not consent.
     fn enforce_consent(&mut self, reset: bool) {
         let mut changed = false;
         if reset {
-            self.graph.pending_plugins.clear();
-            self.graph.grants.clear();
+            self.graph.programs.clear();
         } else {
-            self.graph.drop_stale_grants();
+            // Turned on, but with connections it cannot run with: it is off in the file.
+            let running: Vec<_> = self.graph.plugin_routes().map(|route| route.node().to_owned()).collect();
+            self.graph.programs.retain(|id, _| running.contains(id));
         }
         for node in &mut self.graph.nodes {
             let confirmed = if node.kind == "core.plugin" {
-                self.graph.grants.get(&node.id).is_some_and(|grant| grant.plan() == self.id)
+                self.graph.programs.contains_key(&node.id)
             } else {
                 node.consent_confirmed()
             };
@@ -834,9 +835,7 @@ impl Project {
                 Ok(g) => g,
                 Err(_) => return Self::unresolved_stub(data, collect_node_kinds()),
             };
-            let disabled = root.is_some_and(|root| {
-                parsed_graph.restore_plugins(data["projectId"].as_u64().unwrap_or(0), root)
-            });
+            let disabled = root.is_some_and(|root| parsed_graph.restore_plugins(root));
             match parsed_graph.validate() {
                 Ok(()) => {}
                 Err(free_graph::GraphValidationError::UnknownKinds(kinds)) => {
@@ -1029,6 +1028,16 @@ impl Core {
         epoch
     }
 
+    /// As [`Self::revoke_delivery`], but only while nothing was started or stopped since `epoch`.
+    /// What an answer allowed to stop is what ran then, not what another screen started meanwhile.
+    pub fn revoke_delivery_since(&self, epoch: u64) -> Option<u64> {
+        let next = epoch.wrapping_add(1);
+        self.delivery.epoch.compare_exchange(epoch, next, Ordering::AcqRel, Ordering::Acquire).ok()?;
+        self.stop_plugins();
+        self.stop_files();
+        Some(next)
+    }
+
     pub fn delivery_epoch(&self) -> u64 {
         self.delivery.epoch.load(Ordering::Acquire)
     }
@@ -1112,18 +1121,8 @@ impl Core {
             Some(saved_raw)
         };
         draft.sync_graph();
-        for (id, grant) in &draft.graph.grants {
-            if grant.plan() != draft.id {
-                return Err(ErrorKind::PermissionDenied.into());
-            }
-            if draft.graph.pending_plugins.contains(id) {
-                if self.plugin_proposal(&draft, id)? != *grant {
-                    return Err(ErrorKind::PermissionDenied.into());
-                }
-            } else {
-                grant.check(&self.plugin_root())?;
-            }
-        }
+        // A plugin removed since its node was turned on leaves the node off.
+        draft.graph.programs.retain(|_, program| self.check_plugin(program).is_ok());
         draft.enforce_consent(false);
         if draft.graph.validate().is_err() || !draft.is_runtime_in_sync_with_graph() {
             return Err(ErrorKind::InvalidInput.into());
@@ -1134,13 +1133,10 @@ impl Core {
             return Err(ErrorKind::FileTooLarge.into());
         }
         let path = self.project_path(draft.id);
-        if let Some(saved) = previous.filter(|p| !p.graph.grants.is_empty() || !draft.graph.pending_plugins.is_empty()) {
-            self.plugins.save_permissions(&self.plugin_root(), &saved, &draft, || {
-                crate::config::write_project(&path, expected.as_ref(), &data)
-            })?;
-            draft.graph.pending_plugins.clear();
-        } else {
-            crate::config::write_project(&path, expected.as_ref(), &data)?;
+        let write = || crate::config::write_project(&path, expected.as_ref(), &data);
+        match previous {
+            Some(saved) => self.plugins.save_routes(&saved, &draft, write)?,
+            None => write()?,
         }
         Ok(draft)
     }

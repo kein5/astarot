@@ -16,9 +16,10 @@ use astarot_core::config::{Config, Environment as CoreEnvironment, Platform as C
 use astarot_i18n::Key as I18nKey;
 use astarot_platform::{Platform, UpdateChannel, UpdateCheckResult, UpdateMode, UpdateService};
 use astarot_ui::SettingsApp;
+use astarot_ui::setting_rows::land;
 use astarot_ui::settings_frame::usage::{self, Purpose};
 use astarot_ui::settings_frame::{
-    FrameContext, MENU, MenuNews, PAGES, PageGroup, PageId, PageUi, SettingsFrame, is_narrow, sections,
+    FrameContext, MENU, MenuNews, PAGES, PageGroup, PageId, PageUi, SETTINGS, SettingsFrame, is_narrow, sections,
 };
 use cpui::accesskit::{AriaCurrent, Node, NodeId, Role};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
@@ -82,6 +83,10 @@ struct Host {
     /// The display button says that it sets the font, so a result leads to it and not to the
     /// head of its section.
     targets_the_control: bool,
+    /// The display button takes no press yet, as a row whose value is still being read.
+    held: bool,
+    /// The lines between the head of the display button's section and the button.
+    lines_above: usize,
     field: String,
     advanced_switch: bool,
     /// The pages the frame asked to be drawn, in order, one entry per change.
@@ -96,8 +101,9 @@ impl Host {
         }
         match page.id() {
             PageId::Translation => {
-                page.section(ui, sections::TRANSLATION, |ui, _| {
-                    ui.text_input(&mut self.field).w_fill().aria_label(FIELD);
+                page.section(ui, sections::TRANSLATION, |ui, page| {
+                    let field = ui.text_input(&mut self.field).w_fill().aria_label(FIELD).response();
+                    page.tab_stop(&field);
                 });
                 page.advanced(ui, |ui, _| {
                     ui.switch(&mut self.advanced_switch, ADVANCED_SWITCH);
@@ -109,10 +115,15 @@ impl Host {
                     ui.text(format_args!("line {line}"));
                 }
                 page.section(ui, sections::DISPLAY, |ui, page| {
-                    let button = ui.button(DISPLAY_BUTTON).response();
-                    if self.targets_the_control {
-                        page.reveal_target(ui, "display.font", &button);
+                    for line in 0..self.lines_above {
+                        ui.text(format_args!("line {line} of the section"));
                     }
+                    page.row(ui, "display.font", 0.0, |ui, page| {
+                        let button = ui.button(DISPLAY_BUTTON).disabled(self.held).response();
+                        if self.targets_the_control {
+                            land(ui, page, "display.font", &button, self.held);
+                        }
+                    });
                 });
                 page.fold(ui, "extra", EXTRA_FOLD, |ui, _| {
                     ui.text(EXTRA_TEXT);
@@ -186,6 +197,8 @@ impl Stage {
             theme,
             in_scroll,
             targets_the_control: false,
+            held: false,
+            lines_above: 0,
             field: String::new(),
             advanced_switch: false,
             drawn: Vec::new(),
@@ -571,6 +584,36 @@ fn a_result_leads_to_the_control_that_names_its_setting() {
     assert!(!stage.app.frame.open_setting("voice_route.microphone"));
     assert_eq!(stage.frame().page(), before);
     assert!(stage.frame().revealed_setting().is_none());
+}
+
+/// A row takes no keyboard while its value is read, or while another setting rules it out. The
+/// result still shows it, however far it is from the head of its section.
+#[test]
+fn a_result_shows_a_row_that_cannot_be_changed_yet_and_gives_it_the_keyboard_once_it_can() {
+    let _language = astarot_i18n::testing::use_language("en");
+    for moved_on in [false, true] {
+        let mut stage = Stage::new();
+        (stage.app.targets_the_control, stage.app.held, stage.app.lines_above) = (true, true, 60);
+        assert!(stage.app.frame.open_setting("display.font"));
+        stage.frames(4);
+        assert!(stage.is_focused(Role::Group, "Font family"), "a place that says the setting's name: {:?}", stage.focused());
+        let page = stage.frame().layout().page;
+        for shown in [stage.rect(Role::Button, DISPLAY_BUTTON), stage.rect(Role::Group, "Font family")] {
+            assert!(shown.y >= page.y && shown.y + shown.h <= page.y + page.h, "{shown:?} in {page:?}");
+        }
+        if moved_on {
+            stage.key(Key::Tab);
+            assert!(stage.is_focused(Role::Button, EXTRA_FOLD), "Tab goes on from the row: {:?}", stage.focused());
+        }
+        let before = stage.focused();
+        stage.app.held = false;
+        stage.frames(3);
+        if moved_on {
+            assert_eq!(stage.focused(), before, "the keyboard stays where the user took it");
+        } else {
+            assert!(stage.is_focused(Role::Button, DISPLAY_BUTTON), "{:?}", stage.focused());
+        }
+    }
 }
 
 #[test]
@@ -1018,6 +1061,29 @@ fn the_keyboard_goes_into_the_menu_of_a_narrow_frame_and_back_to_its_button() {
 }
 
 #[test]
+fn the_keyboard_stays_in_its_field_while_the_window_changes_its_layout() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    for name in ["設定を検索", FIELD] {
+        let mut stage = Stage::new();
+        stage.open(PageId::Translation);
+        stage.click(Role::TextInput, name);
+        stage.type_text("a");
+        // Narrow, then too low for the frame to scroll on its own, wide again, and high again.
+        for (typed, width, height) in [("b", 500.0, 654.0), ("c", 500.0, 380.0), ("d", 870.0, 380.0), ("e", 870.0, 654.0)] {
+            stage.target = Offscreen::new(width, height, 1.0).expect("offscreen");
+            stage.app.in_scroll = too_low(height, 1.0);
+            stage.frames(3);
+            assert!(stage.is_focused(Role::TextInput, name), "{name} at {width}×{height}: {:?}", stage.focused());
+            let place = stage.rect(Role::TextInput, name);
+            assert!(place.y >= 0.0 && place.y + place.h <= height, "{name} at {width}×{height} is in view: {place:?}");
+            stage.type_text(typed);
+        }
+        let written = if name == FIELD { stage.app.field.as_str() } else { stage.frame().query() };
+        assert_eq!(written, "abcde", "{name}: the words go on where they were");
+    }
+}
+
+#[test]
 fn a_menu_left_open_goes_away_with_the_width_and_with_a_result() {
     let _language = astarot_i18n::testing::use_language("en");
     let theme = SegalTheme::lilac().with_reduced_motion(true);
@@ -1206,6 +1272,47 @@ fn the_settings_window_never_leaves_its_page_without_height() {
             assert!(frame.page.h > 0.0 && frame.page.w >= 100.0 && (frame.narrow || frame.menu.h > 0.0), "{at}: {frame:?}");
             assert!(frame.page.x + frame.page.w <= width + 0.5, "{at}: {frame:?}");
         }
+    }
+    config.close();
+}
+
+/// A row of a page may take two lines once it knows its width, a pass after the page was opened,
+/// and push what the search led to down.
+#[test]
+fn a_setting_opened_from_the_search_is_in_view_once_its_page_has_settled() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_config(dir.path());
+    show_every_page(&config);
+    // 120% is the size "Larger text" of First-run setup gives.
+    for percent in [100, 120] {
+        config.write(keys::UI_SCALING, percent).expect("scaling");
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        let mut target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut sections = std::collections::HashSet::new();
+        let mut opened = 0;
+        // The catalog of models comes into view once a core has answered with it.
+        for entry in SETTINGS.iter().filter(|entry| entry.id != "models.catalog" && sections.insert((entry.page, entry.section))) {
+            // From another page, so that the page of the setting is laid out anew.
+            app.settings_frame_mut().open_page(if entry.page == PageId::Hotkeys { PageId::Translation } else { PageId::Hotkeys });
+            let _ = ctx.frame(&mut target, &mut app);
+            if !app.settings_frame_mut().open_setting(entry.id) {
+                continue;
+            }
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let tree = ctx.accessibility();
+            let at = tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, node)| rect_of(node)).expect("the keyboard's place");
+            let body = app.last_layout().expect("a settled layout").body_rect;
+            assert!(at.y >= body.y && at.y + at.h <= body.y + body.h, "{} at {percent}%: {at:?} in {body:?}", entry.id);
+            opened += 1;
+        }
+        assert!(opened > 20, "the settings that opened: {opened}");
     }
     config.close();
 }

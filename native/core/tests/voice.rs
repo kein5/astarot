@@ -3102,7 +3102,8 @@ fn assert_realtime_mic_original(translation_on: bool, chat_mode: &str) {
     });
     if !translation_on {
         assert_eq!(run.ui.ok("/set/disable/translation", None), false);
-        // The recognizer is set to Japanese even when the selected tab says English.
+        // Japanese is chosen for the recognizer even when the selected tab says English.
+        run.ui.ok("/set/data/realtime_asr_settings", Some(json!({ "mic": { "language": "ja", "follow_preset": false } })));
         let mut your = run.ui.ok("/get/data/selected_your_languages", None);
         your["1"]["1"] = json!({ "language": "English", "country": "United States", "enable": true });
         assert_eq!(run.ui.ok("/set/data/selected_your_languages", Some(your))["1"]["1"]["language"], "English");

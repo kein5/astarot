@@ -178,7 +178,8 @@ impl LogPage {
         Kind::ALL.into_iter().filter(move |kind| talk || *kind != Kind::Talk)
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, blocked: bool) {
+    /// Returns its first control.
+    pub(super) fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, blocked: bool) -> Option<Response> {
         let inset = pane_inset(theme);
         // A kind without a button could not be left again.
         let offered: Vec<_> = self.offered().collect();
@@ -187,11 +188,12 @@ impl LogPage {
         if self.log.waits(now) {
             ui.request_repaint_after(LOOK_AGAIN);
         }
+        let mut first = None;
         ui.column().fill().p(inset).bg(theme.palette.canvas).rounded(10.).items_center().children(|ui| {
             // The times stand beside what the other pages have in this width.
             let widest = setting_content_max_width(theme) + Took::new(ui, theme, 0).width();
             ui.column().fill().max_w(widest).gap(theme.spacing.small).children(|ui| {
-                self.header(ui, theme, blocked);
+                first = Some(self.header(ui, theme, blocked));
                 let shown: Vec<usize> =
                     self.log.entries().iter().enumerate().filter(|(_, entry)| self.lists(entry)).map(|(i, _)| i).collect();
                 if shown.is_empty() {
@@ -201,9 +203,11 @@ impl LogPage {
                 }
             });
         });
+        first
     }
 
-    fn header(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, blocked: bool) {
+    /// Returns the button that lists every kind.
+    fn header(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, blocked: bool) -> Response {
         let mut controls = ui.theme();
         controls.control_height_sm = controls.control_height_sm.min(48.);
         let count_of_kinds = (self.offered().count() + 1) as f32;
@@ -233,27 +237,26 @@ impl LogPage {
         controls.font_size_sm = icon.min((0.6 * controls.control_height_sm).round());
         // One hint is open at a time, in the text size of the other hints.
         let mut tools = IconTools::default();
-        ui.row().w_fill().pl(INSET).gap(GAP).items_center().children(|ui| {
+        let all = ui.row().w_fill().pl(INSET).gap(GAP).items_center().children(|ui| {
             ui.row().w_fill().children(title);
             count(ui);
             ui.with_theme(controls, |ui| {
-                if wide {
-                    self.kind_tools(ui, theme, &mut tools, blocked);
-                }
+                let all = wide.then(|| self.kind_tools(ui, theme, &mut tools, blocked));
                 self.latest_tool(ui, theme, &mut tools, blocked);
-            });
+                all
+            })
         });
-        if !wide {
-            ui.with_theme(controls, |ui| self.kind_tools(ui, theme, &mut tools, blocked));
-        }
+        let all = all.unwrap_or_else(|| ui.with_theme(controls, |ui| self.kind_tools(ui, theme, &mut tools, blocked)));
         tools.finish(ui);
+        all
     }
 
-    /// The kinds to list.
-    fn kind_tools(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, tools: &mut IconTools, blocked: bool) {
+    /// The kinds to list. Returns the button of all of them.
+    fn kind_tools(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, tools: &mut IconTools, blocked: bool) -> Response {
         ui.flow().gap(TOOL_GAP).items_center().children(|ui| {
             let mut all = self.kinds.is_empty();
-            let mut chosen = tools.toggle(ui, theme, IconName::List, &words::ALL.to_string(), &mut all).changed().then(Vec::new);
+            let first = tools.toggle(ui, theme, IconName::List, &words::ALL.to_string(), &mut all);
+            let mut chosen = first.changed().then(Vec::new);
             for kind in self.offered() {
                 let mut on = self.kinds.contains(&kind);
                 if tools.toggle(ui, theme, kind.icon(), &kind.name().to_string(), &mut on).changed() {
@@ -268,7 +271,8 @@ impl LogPage {
                 self.to_end = true;
                 ui.request_repaint();
             }
-        });
+            first
+        })
     }
 
     /// The way back to the newest entry, which says when there are new ones below. It is at the end

@@ -713,7 +713,7 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
         secret_store: Arc::new(|_| MemoryStore::new()),
         audio: Arc::new(audio_for_service),
         voice: Arc::new(voice_for_service),
-        ..Services::default()
+        ..without_steamvr()
     };
     // This test draws the settings: the one-time notice about usage data would stand over them.
     // The notice has its own tests (`telemetry_notice.rs`).
@@ -1235,7 +1235,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
     let mut services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
         audio: Arc::new(fake_audio),
-        ..Services::default()
+        ..without_steamvr()
     };
     // This test draws the settings: the one-time notice about usage data would stand over them.
     services.ops.telemetry_forced_off = Arc::new(|| true);
@@ -1346,7 +1346,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
             .expect("offscreen");
         let mut ctx = Context::new(theme.to_cpui_theme());
         let mut start_disabled = false;
-        let expected_block = astarot_i18n::keys::main_page::switch_blocked::ASR_ENGINE.to_string();
+        let expected_block = astarot_i18n::keys::cpui::first_run::REASON_ASR_ENGINE.to_string();
         let mut nodes = Vec::new();
         wait_until(Duration::from_secs(5), "start blocked by core feature_readiness", || {
             let _ = ctx.frame(&mut target, &mut app);
@@ -1429,12 +1429,12 @@ fn check_host_audio(required: Option<&str>) {
         websocket_token: None,
     };
 
-    // Uses real host `Services::default()` (real OS audio device enumeration) without starting
+    // Uses the host's own services (real OS audio device enumeration) but SteamVR, without starting
     // capture, so no hardware stream is opened and no permission prompt is triggered.
     let realtime = start_realtime_controller(
         env,
         true,
-        None,
+        Some(without_steamvr()),
         Err(OverlayError::Unsupported("headless test")),
     );
     assert!(
@@ -1531,7 +1531,7 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
     let mut services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
         audio: Arc::new(fake_audio),
-        ..Services::default()
+        ..without_steamvr()
     };
     services.transcription.capture = Arc::new(move |_| {
         Arc::new(capture_for_service.clone()) as Arc<dyn CapturePlatform>
@@ -1835,7 +1835,7 @@ fn stop_cancels_inflight_speechcpp_start_without_error() {
     let mut services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
         audio: Arc::new(fake_audio),
-        ..Services::default()
+        ..without_steamvr()
     };
     services.transcription.capture = Arc::new(move |_| {
         Arc::new(capture_for_service.clone()) as Arc<dyn CapturePlatform>
@@ -1921,7 +1921,7 @@ fn caption_overlay_switch_initializes_from_config_and_persists_toggles() {
         let services = Services {
             secret_store: Arc::new(|_| MemoryStore::new()),
             audio: Arc::new(FakeAudio::with_mics(&[("Mic A", "{a}")], Some("{a}"), &[])),
-            ..Services::default()
+            ..without_steamvr()
         };
         let env = Environment {
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -1986,7 +1986,7 @@ fn caption_overlay_switch_initializes_from_config_and_persists_toggles() {
         let services2 = Services {
             secret_store: Arc::new(|_| MemoryStore::new()),
             audio: Arc::new(FakeAudio::with_mics(&[("Mic A", "{a}")], Some("{a}"), &[])),
-            ..Services::default()
+            ..without_steamvr()
         };
         let env2 = Environment {
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -2053,7 +2053,7 @@ fn shutdown_immediately_after_caption_overlay_disable_still_persists_false() {
     let services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
         audio: Arc::new(FakeAudio::with_mics(&[("Mic A", "{a}")], Some("{a}"), &[])),
-        ..Services::default()
+        ..without_steamvr()
     };
     let env = Environment {
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -2085,6 +2085,12 @@ fn shutdown_immediately_after_caption_overlay_disable_still_persists_false() {
 }
 
 mod support;
+
+/// The host's services but SteamVR: the launcher is on from the start, so a test would show it in
+/// the headset of whoever runs SteamVR on this PC.
+fn without_steamvr() -> Services {
+    Services::default().with(|s| s.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default()))
+}
 #[path = "support/talk_page.rs"]
 mod talk_page;
 
@@ -2319,7 +2325,7 @@ fn tray_and_hotkey_surface_localized_recognition_guidance_on_block_and_runtime_r
 
     let mut services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
-        ..Services::default()
+        ..without_steamvr()
     };
     services.transcription.capture = Arc::new(move |_| {
         Arc::new(capture_for_service.clone()) as Arc<dyn CapturePlatform>

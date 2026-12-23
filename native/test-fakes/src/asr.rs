@@ -99,6 +99,8 @@ pub struct FakeAsr {
     pub turn_detection: Arc<Mutex<Vec<Value>>>,
     /// The `diarization` each `session.update` asked for (null when it asked for none).
     pub diarization: Arc<Mutex<Vec<Value>>>,
+    /// The language each `session.update` that transcribes asked for.
+    pub languages: Arc<Mutex<Vec<String>>>,
 }
 
 /// A speaker diarization model as `/v1/models` lists it, on `device`.
@@ -137,6 +139,7 @@ impl FakeAsr {
             appends: Arc::default(),
             turn_detection: Arc::default(),
             diarization: Arc::default(),
+            languages: Arc::default(),
         };
         let serving = fake.clone();
         std::thread::spawn(move || {
@@ -355,6 +358,9 @@ impl FakeAsr {
                 Some("session.update") => {
                     self.turn_detection.lock().unwrap().push(value["session"]["audio"]["input"]["turn_detection"].clone());
                     self.diarization.lock().unwrap().push(value["session"]["audio"]["input"]["diarization"].clone());
+                    if let Some(language) = value["session"]["audio"]["input"]["transcription"]["language"].as_str() {
+                        self.languages.lock().unwrap().push(language.to_owned());
+                    }
                     let mut session = value["session"].clone();
                     if session["audio"]["input"].get("diarization").is_none() {
                         session["audio"]["input"]["diarization"] = Value::Null;

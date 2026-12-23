@@ -59,6 +59,19 @@ OSV_LOCKFILES = ("uv.lock", "tools/updater-sign/Cargo.lock", "site/package-lock.
 # Without --base, as on pushes and the daily run, a finding fails.
 DEPENDENCY_FILES = ("Cargo.toml", "Cargo.lock", "package.json", "package-lock.json", "pyproject.toml", "uv.lock")
 OSV_CONFIG = "osv-scanner.toml"
+# The helper programs in native/ that are C and no Cargo package.
+C_HELPERS = ("native/screen-capture/", "native/source-bridge/", "native/voice-gate/")
+# The files outside native/ that the crates and their tests read, so a change to one is a change to
+# them. tests/devtools/test_dev_changed.py fails when a path in the Rust sources is missing here.
+RUST_READS = ("NOTICE.md", "config/pipewire/", "distribution/icons/", "distribution/nsis/", "distribution/product.json",
+              "distribution/steamvr/", "docs/brand/astarot/", "docs/records/core-integration.md",
+              "docs/records/rvc-base-artifacts.proposal.json",
+              "docs/spec/reference/error-codes.md", "docs/spec/reference/ipc-endpoints.md", "fonts/", "locales/",
+              "tests/contracts/", "tools/appimage/astarot.desktop", "tools/spec_core_catalog.json", "tools/state_machines/")
+# What check --changed runs for any change. These scopes finish in seconds, and they read files all
+# over the repository (tests/voice reads Rust sources, lock files and pages of the guide), so a list
+# of what they read would fall behind.
+FOR_ANY_CHANGE = ("voice", "links", "refs")
 # osv-scanner's exit code when it finds a known vulnerability; its other failures are errors (127).
 OSV_FOUND = 1
 # What a Git hook sets to point git at its repository. No child gets them, so that git, cog and
@@ -79,7 +92,7 @@ LINT_PATHS = [
     "tools/prepare_release.py", "tools/release_automation.py", "tools/changelog.py", "tools/dev.py", "tools/build_linux.py",
     "tools/check_python_lock.py", "tools/rust_licenses.py", "tools/rust_coverage.py", "tools/rust_coverage_ledger.py",
     "tools/app_resources.py", "tools/adr_catalog.py", "tools/bilingual_docs.py", "tools/component_map.py", "tools/spec_diagrams.py",
-    "tools/rvc_worker_bench.py", "tools/pipeline_latency_real.py", "tools/update_channels.py", "tools/mutation_changed.py",
+    "tools/rvc_worker_bench.py", "tools/pipeline_latency_real.py", "tools/update_channels.py", "tools/mutation_changed.py", "tools/merge_ready.py",
     "tests/devtools",
 ]
 
@@ -208,7 +221,63 @@ def setup_resources(args, root):
 
 
 def scopes(args):
-    return GROUPS.get(args.scope, (args.scope,))
+    return getattr(args, "selected", None) or GROUPS.get(args.scope, (args.scope,))
+
+
+def scopes_for(path):
+    """The scopes besides the light checks and FOR_ANY_CHANGE that a change to `path` can fail
+    (check --changed). Two are left out because they are no part of `all` either: vulns asks osv.dev
+    over the network, and CI runs secrets on every pull request. integration is a test of native/app,
+    which rust runs."""
+    if path in ("mise.toml", "mise.lock"):
+        # They pin the tool of every scope.
+        return set(GROUPS["all"]) - set(GROUPS["quick"]) - set(FOR_ANY_CHANGE) - {"integration"}
+    name, found = PurePosixPath(path).name, set()
+    if path.startswith("native/") and not path.startswith(C_HELPERS) and not path.endswith(".md"):
+        found.add("rust")
+    if path.startswith(RUST_READS) or path in ("Cargo.toml", "Cargo.lock", ".config/nextest.toml"):
+        found.add("rust")
+    if name.endswith(".rs") or name in ("Cargo.toml", "Cargo.lock"):
+        found.add("rustdoc")
+    if name.endswith(".mjs") or path == "biome.json":
+        found.add("ui")
+    if path.startswith((".github/workflows/", ".github/actions/")) or path in (".github/dependabot.yml", ".github/zizmor.yml"):
+        found.add("workflows")
+    if name in ("Cargo.toml", "Cargo.lock") or path == "deny.toml":
+        found.add("crates")
+    if path == "hk.pkl":
+        found.add("hooks")
+    return found
+
+
+def select_changed(args, root):
+    """Sets `args.selected` to the light checks, FOR_ANY_CHANGE and the scopes of the files that differ
+    from the merge base of --base (origin/HEAD without it), and says which file brought each scope in."""
+    args.base = args.base or "origin/HEAD"
+    base, changed = changed_files(args, root, "--changed")
+    reasons = {}
+    for path in changed:
+        for scope in scopes_for(path):
+            reasons.setdefault(scope, []).append(path)
+    commits = probe(["git", "rev-list", "--count", f"{base}..HEAD"], root)
+    if commits.returncode:
+        raise DevError("Cannot count the commits since --base.")
+    always = GROUPS["quick"] + (FOR_ANY_CHANGE if changed else ())
+    selected = [scope for scope in GROUPS["all"] if scope in always or scope in reasons]
+    print(f"{len(changed)} changed files since {args.base}. In any case: {', '.join(always)}")
+    for scope in selected:
+        if paths := reasons.get(scope):
+            print(f"  {scope}: {printable(paths[0])}" + (f" and {len(paths) - 1} more" if len(paths) > 1 else ""))
+    if int(commits.stdout):
+        selected.append("commits")
+        print(f"  commits: {commits.stdout.strip()} new")
+    args.selected = tuple(selected)
+
+
+def printable(path):
+    """A path from Git without control characters: a line break in one would start a line of its own
+    in CI's log, where GitHub reads workflow commands."""
+    return re.sub(r"[\x00-\x1f\x7f]", lambda c: f"\\x{ord(c[0]):02x}", path)
 
 
 def feature_binaries(root, crate):
@@ -321,9 +390,7 @@ def checks_plan(args, root):
             elif args.dry_run:
                 steps.append(Step(f"osv-scanner, failing only if a dependency file changed since {args.base}", argv))
             elif changed := dependency_changes(args, root):
-                # The paths come from the commits: a control character in one (a line break) would
-                # start a line of its own in CI's log, where GitHub reads workflow commands.
-                shown = ", ".join(re.sub(r"[\x00-\x1f\x7f]", lambda c: f"\\x{ord(c[0]):02x}", path) for path in changed)
+                shown = ", ".join(map(printable, changed))
                 steps.append(Step(f"osv-scanner, dependency files changed: {shown}", argv))
             else:
                 steps.append(Step("osv-scanner, no dependency file changed", argv, warn_on=(OSV_FOUND,),
@@ -342,16 +409,20 @@ def checks_plan(args, root):
 
 
 def dependency_changes(args, root):
-    """The dependency files (DEPENDENCY_FILES, by name) and osv-scanner.toml that differ from the
-    merge base of --base: in the commits after it, not yet committed, or new and not yet added
-    (files .gitignore leaves out, such as node_modules/, are not)."""
-    base = commit_base(args, root, "vulns")
+    """The dependency files (DEPENDENCY_FILES, by name) and osv-scanner.toml among the changed files."""
+    return [path for path in changed_files(args, root, "vulns")[1]
+            if PurePosixPath(path).name in DEPENDENCY_FILES or path == OSV_CONFIG]
+
+
+def changed_files(args, root, purpose):
+    """The merge base of --base, and the files that differ from it: in the commits after it, not yet
+    committed, or new and not yet added (files .gitignore leaves out, such as node_modules/, are not)."""
+    base = commit_base(argparse.Namespace(base=args.base, dry_run=False), root, purpose)
     changed = probe(["git", "diff", "--name-only", "--no-renames", "-z", base, "--"], root)
     untracked = probe(["git", "ls-files", "--others", "--exclude-standard", "-z"], root)
     if changed.returncode or untracked.returncode:
         raise DevError("Cannot list the files changed since --base.")
-    return sorted({path for path in (changed.stdout + "\0" + untracked.stdout).split("\0")
-                   if path and (PurePosixPath(path).name in DEPENDENCY_FILES or path == OSV_CONFIG)})
+    return base, sorted({path for path in (changed.stdout + "\0" + untracked.stdout).split("\0") if path})
 
 
 def commit_base(args, root, scope):
@@ -593,17 +664,20 @@ def setup(args, root):
 
 def parser():
     result = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Examples:\n  python tools/dev.py doctor\n  python tools/dev.py setup --scope headless\n  python tools/dev.py check --scope voice --python .venv/bin/python\n  python tools/dev.py check --scope commits --base origin/main")
+        epilog="Examples:\n  python tools/dev.py doctor\n  python tools/dev.py setup --scope headless\n  python tools/dev.py check --scope voice --python .venv/bin/python\n  python tools/dev.py check --scope commits --base origin/main\n  python tools/dev.py check --changed --base origin/main")
     commands = result.add_subparsers(dest="command", required=True)
     for command in ("doctor", "check"):
         sub = commands.add_parser(command, help="Inspect local prerequisites" if command == "doctor" else "Run selected model-free checks")
-        sub.add_argument("--scope", choices=SCOPES,
+        which = sub.add_mutually_exclusive_group()
+        which.add_argument("--scope", choices=SCOPES,
                          default="quick", help="quick = tooling + text + lint; all also runs ui, voice, Rust, integration, workflows, crates, links, refs and hooks (default: quick)")
         sub.add_argument("--python", help="Existing environment's Python executable; never installs packages")
         if command == "doctor":
             sub.add_argument("--json", action="store_true", help="Machine-readable diagnostics; missing prerequisites exit 2")
         else:
-            sub.add_argument("--base", help="Local Git ref for the commits, secrets and vulns scopes; uses its merge base "
+            which.add_argument("--changed", action="store_true", help="The light checks and the scopes that the files "
+                             "changed since --base (default: origin/HEAD) can fail, committed or not")
+            sub.add_argument("--base", help="Local Git ref for --changed and the commits, secrets and vulns scopes; uses its merge base "
                              "with HEAD. With vulns, a finding fails only if a lock file, a dependency manifest or "
                              "osv-scanner.toml changed since then, and warns otherwise")
             sub.add_argument("--dry-run", action="store_true", help="Print commands without executing them")
@@ -621,6 +695,8 @@ def main(argv=None, *, root=ROOT):
             return doctor(args, root)
         if args.command == "setup":
             return setup(args, root)
+        if args.changed:
+            select_changed(args, root)
         steps = checks_plan(args, root)
         if not args.dry_run and doctor(args, root, preflight=True):
             return 2
