@@ -299,13 +299,13 @@ impl NodeGraphViewState {
             Leaving::Duplicate(None) => {
                 let rescued = self.session.as_ref().filter(|session| session.has_lost_its_file());
                 self.begin_copy(rescued.map_or_else(
-                    || EditSession::new(Self::copy_of(&self.current_project(projects))),
-                    |session| session.copy_with_history(Self::copy_of),
+                    || EditSession::new(Self::copy_of(&self.current_project(projects), projects)),
+                    |session| session.copy_with_history(|step| Self::copy_of(step, projects)),
                 ));
             }
             Leaving::Duplicate(Some(id)) => {
                 self.open_plan(id, projects);
-                self.open_copy(&self.current_project(projects));
+                self.open_copy(&self.current_project(projects), projects);
             }
             Leaving::Rename { id, name } => {
                 self.open_plan(id, projects);
@@ -678,7 +678,7 @@ mod tests {
                 let mut desk = Desk::new();
                 desk.host.view.open_plan(0, &desk.host.projects);
                 if asked_for {
-                    desk.host.view.open_copy(&desk.host.projects.default);
+                    desk.host.view.open_copy(&desk.host.projects.default, &desk.host.projects);
                 }
                 desk.host.view.delete_node_in_draft("in.mic", &desk.host.projects);
                 assert!(is_unsaved_plan_id(desk.open().0) && desk.host.view.has_unsaved_changes());

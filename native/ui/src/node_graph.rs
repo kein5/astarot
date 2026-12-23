@@ -21,6 +21,7 @@ pub mod search;
 mod sidebar;
 mod lights;
 mod workflow_island;
+mod workflow_name;
 mod workflow_preset;
 
 use std::collections::BTreeSet;
@@ -738,23 +739,23 @@ impl NodeGraphViewState {
     }
 
     /// Opens a copy of `source` as a new workflow, under the same camera.
-    fn open_copy(&mut self, source: &Project) {
-        self.begin_visit(Some(EditSession::new(Self::copy_of(source))));
+    fn open_copy(&mut self, source: &Project, projects: &Projects) {
+        self.begin_visit(Some(EditSession::new(Self::copy_of(source, projects))));
     }
 
-    fn copy_of(source: &Project) -> Project {
+    fn copy_of(source: &Project, projects: &Projects) -> Project {
         let base_name = if source.name.is_empty() {
             ng::sidebar::DEFAULT_NAME.to_string()
         } else {
             source.name.clone()
         };
-        source.duplicate(tr!(flow_text::COPY_NAME, name = base_name).to_string())
+        source.duplicate(workflow_name::of_copy(&base_name, &projects.saved))
     }
 
     /// The default cannot be edited: its first edit goes to a copy.
     fn ensure_editable(&mut self, projects: &Projects) {
         if self.session.is_none() {
-            self.show_session(Some(EditSession::copy_for_an_edit(Self::copy_of(&projects.default))));
+            self.show_session(Some(EditSession::copy_for_an_edit(Self::copy_of(&projects.default, projects))));
             self.settings.plan_copied(0, self.current_plan_id());
         }
     }
@@ -1237,8 +1238,7 @@ impl NodeGraphViewState {
                         }
                         if self.template_dialog.open {
                             template_dialog_action = self.template_dialog.show(ui, theme, &mut self.dialog_stops, |name| {
-                                cx.projects.saved.iter().any(|p| p.name.trim() == name)
-                                    || self.session.as_ref().is_some_and(|open| open.project.name.trim() == name)
+                                workflow_name::is_taken(name, &cx.projects.saved, self.session.as_ref(), None)
                             });
                         }
                         if let Some(pending) = self.pending_consent.as_mut() {
@@ -2718,7 +2718,7 @@ pub(crate) mod tests {
         }
 
         fn duplicate_open(&mut self, projects: &Projects) {
-            self.open_copy(&self.current_project(projects));
+            self.open_copy(&self.current_project(projects), projects);
         }
     }
 
@@ -3479,10 +3479,10 @@ pub(crate) mod tests {
         assert_eq!((view.current_plan_id(), own(&view).0), (9, Some(4)));
 
         // Another new workflow is not the one before: its cards are closed, and nothing is changed.
-        view.open_copy(&projects.default);
+        view.open_copy(&projects.default, &projects);
         view.settings.toggle_open("rvc.self");
         view.settings.hold_edits([edit(u64::MAX, NodeValue::Pitch(9))]);
-        view.open_copy(&projects.default);
+        view.open_copy(&projects.default, &projects);
         let open = view.current_plan_id();
         view.settings.show_plan(open);
         view.apply_node_edits(&projects);

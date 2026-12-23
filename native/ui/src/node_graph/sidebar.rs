@@ -1318,21 +1318,15 @@ impl NodeGraphViewState {
                     .aria_label(tr!(words::RENAME))
                     .w_fill()
                     .response();
-                let repeated =
-                    cx.projects
-                        .saved
-                        .iter()
-                        .any(|p| p.id != id && p.name == name.trim())
-                        || self.session.as_ref().is_some_and(|open| {
-                            open.id() != id && open.project.name == name.trim()
-                        });
-                if repeated {
-                    ui.text(tr!(words::DUPLICATE));
+                let taken = workflow_name::is_taken(&name, &cx.projects.saved, self.session.as_ref(), Some(id));
+                let refusal = workflow_name::refusal(&name, taken);
+                if let Some(refusal) = refusal {
+                    ui.text(refusal.to_string());
                 }
                 done = ui.button(tr!(words::CANCEL)).ghost().clicked();
                 if ui
                     .button(tr!(words::RENAME))
-                    .disabled(name.trim().is_empty() || repeated)
+                    .disabled(refusal.is_some())
                     .clicked()
                 {
                     let name = name.trim().to_owned();

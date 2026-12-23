@@ -79,13 +79,13 @@ While a dialog is open, the switches of the rows are disabled.
 
 ## Creating a workflow
 
-"+" in the sidebar opens the templates (`WorkflowTemplate` in `free_graph.rs`), including an empty one. The user gives a name of up to 64 characters without control characters and presses "Create (starts off)".
+"+" in the sidebar opens the templates (`WorkflowTemplate` in `free_graph.rs`), including an empty one. The user gives a name and presses "Create (starts off)". A name has up to 64 characters, no control characters, and is not the name of another workflow. Renaming a workflow has the same rules (`workflow_name.rs`).
 
 - Every node of the new workflow is off.
 - No device is chosen for the user, and no consent is filled in.
 - The new workflow opens unsaved.
 
-Duplicating a workflow also opens an unsaved one. The copy keeps the nodes, wires and widths, and drops every consent. The default workflow cannot be edited, so its first edit opens a copy and goes into that. Above the canvas it has "Edit a copy" where the other workflows have "Save workflow", and no menu. When the open workflow has unsaved edits, creating or duplicating a workflow [asks about them](#editing-and-saving) first.
+Duplicating a workflow also opens an unsaved one. The copy keeps the nodes, wires and widths, and drops every consent. It is called "Copy of" and the name of the original, with a number from 2 when another workflow has that name. A name that would be longer than 64 characters loses the end of the original's name. The default workflow cannot be edited, so its first edit opens a copy and goes into that. Above the canvas it has "Edit a copy" where the other workflows have "Save workflow", and no menu. When the open workflow has unsaved edits, creating or duplicating a workflow [asks about them](#editing-and-saving) first.
 
 ## Editing on the canvas
 
@@ -360,13 +360,13 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 ## ワークフローの作成
 
-サイドバーの「+」でテンプレート（`free_graph.rs`の`WorkflowTemplate`）を選ぶ。空のワークフローも選べる。64文字以内で制御文字のない名前を入力し、「オフで作成」を押す。
+サイドバーの「+」でテンプレート（`free_graph.rs`の`WorkflowTemplate`）を選ぶ。空のワークフローも選べる。名前を入力し、「オフで作成」を押す。名前は64文字以内で、制御文字と、ほかのワークフローと同じ名前は使えない。名前を変えるときの決まりも同じである（`workflow_name.rs`）。
 
 - 新しいワークフローのノードはすべてオフである。
 - 機器は代わりに選ばず、同意も済ませない。
 - 新しいワークフローは未保存の状態で開く。
 
-複製も未保存の状態で開く。ノード、線、幅は引き継ぎ、同意はすべて外す。既定のワークフローは編集できないので、最初の編集でコピーを開き、編集はそのコピーに入れる。キャンバスの上では、ほかのワークフローの「ワークフローを保存」の所に「複製して編集」を出し、メニューは出さない。開いているワークフローに未保存の編集があるときは、作成や複製の前に[確認する](#編集と保存)。
+複製も未保存の状態で開く。ノード、線、幅は引き継ぎ、同意はすべて外す。名前は元の名前に「のコピー」を付けたもので、同じ名前のワークフローがあれば2からの番号を足す。64文字を超えるときは、元の名前の終わりを省く。既定のワークフローは編集できないので、最初の編集でコピーを開き、編集はそのコピーに入れる。キャンバスの上では、ほかのワークフローの「ワークフローを保存」の所に「複製して編集」を出し、メニューは出さない。開いているワークフローに未保存の編集があるときは、作成や複製の前に[確認する](#編集と保存)。
 
 ## キャンバスでの編集
 
