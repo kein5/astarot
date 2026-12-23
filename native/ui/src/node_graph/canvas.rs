@@ -21,8 +21,8 @@ use segal_cpui::{ItemMark, SegalTheme};
 
 use super::card_frame::{
     CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, CardSettingsLayout,
-    CARD_RADIUS, DRAWER_BAR_HEIGHT, DRAWER_SECONDS, DrawerWords, PORT_OVERHANG, PortDirection, PortVisualState, STATUS_TEXT_X, TITLE_W, TITLE_X, TITLE_Y,
-    card_drawer_bar, card_height,
+    CARD_FOOT_HEIGHT, CARD_HEADER_HEIGHT, CARD_RADIUS, DRAWER_SECONDS, PORT_OVERHANG, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
+    card_drawer_handle, card_height, card_settings_top,
     hit_test_at, paint_card_frame, paint_ghost_card, port_center_at,
 };
 use super::catalog::{
@@ -51,6 +51,9 @@ pub const VERTICAL_BREAKPOINT: f32 = 620.0;
 /// Level-of-detail threshold below which port text is omitted for legibility
 /// and CPU rasterization budget (re-calibrated for variable-height 284 px cards on 50-node / 80-edge bench).
 pub const LOD_DETAIL_THRESHOLD: f32 = 0.55;
+/// How long a second press belongs to the one before it, and how far from it, in px of the window.
+const SECOND_PRESS: Duration = Duration::from_millis(500);
+const SHIELD: f32 = 24.0;
 
 /// Magnetic snap radius (graph px) when releasing a dragged wire near a compatible port.
 pub const WIRE_SNAP_RADIUS: f32 = 44.0;
@@ -413,9 +416,10 @@ pub struct GraphCanvas {
     pub(super) input_blocked: bool,
     /// The menu of the open workflow or of the view commands is open over the canvas, as of the last frame.
     pub(super) menu_open: bool,
-    /// How much taller each card with settings is, for their bar and the rows it shows, by the id
-    /// of its node.
+    /// How much taller the settings make each opened card, by the id of its node.
     pub(super) taller: HashMap<String, f32>,
+    /// Where in the window, and when, a press last opened or closed the settings of a card.
+    handle_pressed: Option<((f32, f32), Duration)>,
     drag: Option<DragGesture>,
     /// Node that should receive CPUI keyboard focus on the next frame.
     pending_focus: Option<String>,
@@ -447,7 +451,7 @@ impl GraphCanvas {
         }
     }
 
-    pub(super) fn card(&self, node: &GraphNode) -> Rect {
+    pub fn card(&self, node: &GraphNode) -> Rect {
         card_rect(node, self.taller.get(&node.id).copied().unwrap_or(0.0))
     }
 
@@ -708,14 +712,6 @@ impl GraphCanvas {
         let meta_by_id: HashMap<&str, &NodeMeta> =
             catalog.iter().map(|m| (m.id.as_str(), m)).collect();
 
-        // Precompute connected ports so connected ports fill and unconnected ports show rings.
-        let mut connected_in: BTreeSet<(&str, &str)> = BTreeSet::new();
-        let mut connected_out: BTreeSet<(&str, &str)> = BTreeSet::new();
-        for e in &project.graph.edges {
-            connected_out.insert((e.from[0].as_str(), e.from[1].as_str()));
-            connected_in.insert((e.to[0].as_str(), e.to[1].as_str()));
-        }
-
         // Compute discrete flow phase ONLY when at least one edge is actively flowing.
         let edges_snapshot: Vec<PaintedEdge> = project
             .graph
@@ -902,8 +898,6 @@ impl GraphCanvas {
                                     is_multi,
                                     is_roving,
                                     camera.zoom,
-                                    &connected_in,
-                                    &connected_out,
                                     active_wire.as_ref(),
                                     kb_wire.as_ref(),
                                 )
@@ -926,6 +920,7 @@ impl GraphCanvas {
                             }
                             if toggled {
                                 self.roving_focus_id = Some(meta.id.clone());
+                                self.handle_pressed = ui.input().pointer.filter(|_| !rows.keyed).map(|at| (at, ui.elapsed()));
                                 let opened = settings.state.toggle_open(&meta.id);
                                 self.taller = settings.state.heights(catalog, theme);
                                 // The view stays as it is. The keyboard goes on into the settings,
@@ -973,6 +968,8 @@ impl GraphCanvas {
                     });
                 }
 
+                self.shield_from_second_press(ui);
+
                 // Layer 3: Inline rename text_input overlay positioned over the edited card's title.
                 self.render_inline_rename(ui, &nodes_by_id, can_edit_graph, &mut events);
 
@@ -998,6 +995,24 @@ impl GraphCanvas {
 
         self.viewport = outer_resp.rect();
         events
+    }
+
+    /// The handle of the settings goes down and up with them. A second press at once was meant for it,
+    /// and not for what has come to stand in its place: a field, or the canvas, where two presses add
+    /// a node.
+    fn shield_from_second_press(&mut self, ui: &mut Ui<'_>) {
+        let Some(((x, y), at)) = self.handle_pressed else {
+            return;
+        };
+        let Some(left) = SECOND_PRESS.checked_sub(ui.elapsed().saturating_sub(at)).filter(|left| !left.is_zero()) else {
+            self.handle_pressed = None;
+            return;
+        };
+        let (left_edge, top) = (x - self.viewport.x - SHIELD * 0.5, y - self.viewport.y - SHIELD * 0.5);
+        ui.column().absolute().left(left_edge).top(top).children(|ui| {
+            ui.canvas(SHIELD, SHIELD).paint(|_| {});
+        });
+        ui.request_repaint_after(left);
     }
 
     fn render_inline_rename(
@@ -1173,6 +1188,19 @@ impl GraphCanvas {
         self.viewport = area.rect();
     }
 
+    /// Whether the pointer, `at` in the window, is where a card is taken hold of: on its header, but
+    /// for the switch and the edge that changes its width.
+    fn over_name(&self, at: (f32, f32), node_resps: &[(String, Response)], nodes_by_id: &HashMap<&str, &GraphNode>) -> bool {
+        let Some(node) = node_resps.iter().find(|(_, resp)| resp.hovered()).and_then(|(id, _)| nodes_by_id.get(id.as_str())) else {
+            return false;
+        };
+        let (gx, gy) = self.camera.local_to_graph(at.0 - self.viewport.x, at.1 - self.viewport.y);
+        let (x, y) = (gx - node.xy[0] as f32, gy - node.xy[1] as f32);
+        let width = node.card_width() as f32;
+        (0.0..width - 9.0).contains(&x) && (0.0..CARD_HEADER_HEIGHT).contains(&y)
+            && matches!(hit_test_at(width, x, y, 0, 0), CardHitZone::Title | CardHitZone::Body)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn handle_interactions(
         &mut self,
@@ -1222,8 +1250,10 @@ impl GraphCanvas {
         if pointer_in_viewport {
             if self.placing_kind.is_some() {
                 ui.set_cursor(CursorIcon::Crosshair);
-            } else if matches!(self.drag, Some(DragGesture::Pan { .. })) {
+            } else if matches!(self.drag, Some(DragGesture::Pan { .. } | DragGesture::Node { moved: true, .. })) {
                 ui.set_cursor(CursorIcon::Grabbing);
+            } else if self.drag.is_none() && can_edit_graph && pointer.is_some_and(|at| self.over_name(at, node_resps, nodes_by_id)) {
+                ui.set_cursor(CursorIcon::Grab);
             }
         }
 
@@ -1417,11 +1447,12 @@ impl GraphCanvas {
                     let card_y = gy - node.xy[1] as f32;
                     let (in_ports, out_ports) = ports_for_kind(&node.kind);
                     let start = node.card_width();
-                    if can_edit_graph && (card_x - start as f32).abs() <= 9. && card_y < 78. {
+                    let zone = hit_test_at(start as f32, card_x, card_y, in_ports.len(), out_ports.len());
+                    if can_edit_graph && (card_x - start as f32).abs() <= 9. && !matches!(zone, CardHitZone::Port { .. }) {
                         self.drag = Some(DragGesture::Resize { id: id.clone(), origin: ptr.0, start, width: start });
                         return;
                     }
-                    match hit_test_at(start as f32, card_x, card_y, in_ports.len(), out_ports.len()) {
+                    match zone {
                         CardHitZone::Port { dir, index } if can_edit_graph => {
                             let port_spec = match dir {
                                 PortDirection::In => &in_ports[index],
@@ -1791,9 +1822,9 @@ pub fn node_aria_label(meta: &NodeMeta, selected: bool) -> String {
     .to_string()
 }
 
-/// Draws a single variable-height 3-tier node as its own focusable CPUI widget inside the
-/// transformed graph container, and its settings while it is open. Answers the response of the
-/// card, how its settings were used, and whether the bar that opens and closes them was pressed.
+/// Draws the card of a node as its own focusable CPUI widget inside the transformed graph
+/// container, and its settings while it is open. Answers the response of the card, how its settings
+/// were used, and whether the handle that opens and closes them was pressed.
 #[allow(clippy::too_many_arguments)]
 fn render_node_widget(
     ui: &mut Ui<'_>,
@@ -1807,8 +1838,6 @@ fn render_node_widget(
     multi_selected: bool,
     roving_tab_stop: bool,
     zoom: f32,
-    connected_in: &BTreeSet<(&str, &str)>,
-    connected_out: &BTreeSet<(&str, &str)>,
     active_wire: Option<&WireDragState>,
     kb_wire: Option<&KeyboardWireState>,
 ) -> (Response, RowsUse, bool) {
@@ -1846,26 +1875,24 @@ fn render_node_widget(
         PortVisualState::Normal
     };
 
-    let in_owned: Vec<(String, String, Color, bool, PortVisualState)> = in_specs
+    let in_owned: Vec<(String, String, Color, PortVisualState)> = in_specs
         .iter()
         .map(|p| {
             (
                 p.id.to_owned(),
                 port_display_label(&node.kind, PortDirection::In, p.id, p.kind),
                 port_kind_color(p.kind, theme),
-                connected_in.contains(&(node.id.as_str(), p.id)),
                 build_port_visual(PortDirection::In, p.id, p.kind),
             )
         })
         .collect();
-    let out_owned: Vec<(String, String, Color, bool, PortVisualState)> = out_specs
+    let out_owned: Vec<(String, String, Color, PortVisualState)> = out_specs
         .iter()
         .map(|p| {
             (
                 p.id.to_owned(),
                 port_display_label(&node.kind, PortDirection::Out, p.id, p.kind),
                 port_kind_color(p.kind, theme),
-                connected_out.contains(&(node.id.as_str(), p.id)),
                 build_port_visual(PortDirection::Out, p.id, p.kind),
             )
         })
@@ -1880,8 +1907,8 @@ fn render_node_widget(
         None
     };
     let level = meta.level;
-    let count = settings.state.ids(meta).len();
-    let has_settings = count > 0;
+    let fields = settings.state.fields(meta);
+    let has_settings = !fields.is_empty();
     let open = has_settings && settings.state.is_open(&meta.id);
     // The settings take a moment to open and to close. Where the cards stand, and what a fit shows,
     // goes by their full height at once.
@@ -1891,8 +1918,8 @@ fn render_node_widget(
     let problem = if open { settings.state.first_problem(&rows) } else { None };
     let show_detail = zoom >= LOD_DETAIL_THRESHOLD;
     let (mark, status_line) = match &problem {
-        Some(problem) => (ItemMark::Attention, problem.as_str()),
-        None => meta.face(show_detail),
+        Some(problem) => (ItemMark::Attention, problem.clone()),
+        None => meta.face(),
     };
     let toggle_on = meta.enabled;
     let turn = segal_cpui::mark_turn(ui, theme, mark);
@@ -1902,15 +1929,15 @@ fn render_node_widget(
     // Keep the status line readable as port labels appear at 55%.
     let size = theme.typography.description.max((10. / zoom).min(20.));
     theme_copy.typography.description = size;
-    // The 54 px header has more room than the 24 px status line. Keep
-    // names legible at Fit without changing the card or its hit targets.
+    // Keep names legible at Fit without changing the card or its hit targets.
     if !show_detail {
-        theme_copy.typography.subheading = theme.typography.subheading.max((10. / zoom).min(34.));
+        theme_copy.typography.subheading = theme.typography.subheading.max((10. / zoom).min(30.));
     }
 
-    let settings_full = layout.height(&settings.state.fields(meta));
+    let settings_full = layout.height(&fields);
     let settings_h = settings_full * grown;
-    let full_h = if has_settings { card_h + DRAWER_BAR_HEIGHT + settings_h } else { card_h };
+    let settings_top = card_settings_top(in_specs.len(), out_specs.len());
+    let full_h = card_h + settings_h;
     let mut result = None;
     let mut used = RowsUse::default();
     let mut toggled = false;
@@ -1936,21 +1963,19 @@ fn render_node_widget(
                 let focused = p.response().focused();
                 let in_ports: Vec<CardPortSpec<'_>> = in_owned
                     .iter()
-                    .map(|(id, label, color, connected, state)| CardPortSpec {
+                    .map(|(id, label, color, state)| CardPortSpec {
                         id: id.as_str(),
                         label: label.as_str(),
                         color: *color,
-                        connected: *connected,
                         state: *state,
                     })
                     .collect();
                 let out_ports: Vec<CardPortSpec<'_>> = out_owned
                     .iter()
-                    .map(|(id, label, color, connected, state)| CardPortSpec {
+                    .map(|(id, label, color, state)| CardPortSpec {
                         id: id.as_str(),
                         label: label.as_str(),
                         color: *color,
-                        connected: *connected,
                         state: *state,
                     })
                     .collect();
@@ -1976,28 +2001,17 @@ fn render_node_widget(
                     show_detail,
                     mark,
                     turn,
-                    status_text: status_line,
+                    status_text: &status_line,
                     level_meter: level,
                     in_ports: &in_ports,
                     out_ports: &out_ports,
                     settings: has_settings.then_some(settings_h),
                 };
-                // Drawn small, the glyph fills its tile, so that the kind can still be told.
-                let glyph = if show_detail { 1.15 } else { 1.7 };
+                // Drawn small, the glyph fills the header, so that the kind can still be told.
+                let glyph = if show_detail { 1.1 } else { 1.5 };
                 paint_card_frame(p, &theme_copy, &spec, feedback, |p, center, color| {
                     super::card_frame::draw_kind_icon_zoomed(p, icon_glyph, center, glyph, color);
                 });
-                // The 24 px middle tier can carry one line even when port labels
-                // no longer fit. Fit the text before applying the camera transform.
-                if !show_detail && !status_line.is_empty() {
-                    let font = cpui::Font::ui(size.min(20.));
-                    let text = super::card_frame::fit_text_width(p, font, status_line, width - STATUS_TEXT_X - 12.);
-                    let color = match mark {
-                        ItemMark::Attention | ItemMark::Failed => mark.color(&theme_copy),
-                        _ => theme_copy.palette.secondary_text,
-                    };
-                    p.text(font, (PORT_OVERHANG + STATUS_TEXT_X, 56.), &text, color);
-                }
             });
             if active_wire.is_none() && !resp.pressed() && (resp.focused() || resp.hovered()) {
                 ui.tooltip(&resp, format!("{aria}\n{}", ng::RESIZE_HINT));
@@ -2006,24 +2020,23 @@ fn render_node_widget(
             if has_settings {
                 let name = if open { ng::settings::HIDE } else { ng::settings::SHOW };
                 let name = name.message().arg("name", meta.title.as_str()).to_string();
-                let (title, count) = (ng::settings::BAR.to_string(), tr!(ng::settings::COUNT, count = count).to_string());
-                let words = DrawerWords { name: &name, title: &title, count: &count };
-                ui.column().absolute().left(PORT_OVERHANG).top(card_h).children(|ui| {
-                    let (bar, pressed) = card_drawer_bar(ui, &theme_copy, width, grown, words, show_detail, roving_tab_stop);
+                // Declared before the settings, so that Tab goes from the handle into what it opened.
+                ui.column().absolute().left(PORT_OVERHANG).top(full_h - CARD_FOOT_HEIGHT).children(|ui| {
+                    let (handle, pressed) = card_drawer_handle(ui, &theme_copy, width, grown, &name, show_detail, roving_tab_stop);
                     toggled = pressed;
-                    used.keyed = pressed && !bar.clicked();
-                    used.hovered = bar.hovered();
-                    used.focused = bar.focused();
-                    if active_wire.is_none() && !bar.pressed() && (bar.hovered() || bar.focused()) {
-                        ui.tooltip(&bar, &name);
+                    used.keyed = pressed && !handle.clicked();
+                    used.hovered = handle.hovered();
+                    used.focused = handle.focused();
+                    if active_wire.is_none() && !handle.pressed() && (handle.hovered() || handle.focused()) {
+                        ui.tooltip(&handle, &name);
                     }
                 });
             }
             if grown > 0.0 {
-                let area = ui.stack().absolute().left(PORT_OVERHANG).top(card_h + DRAWER_BAR_HEIGHT).w(width).h(settings_h);
+                let area = ui.stack().absolute().left(PORT_OVERHANG).top(settings_top).w(width).h(settings_h);
                 // Settings on their way out take nothing more.
                 area.overflow_hidden().disabled(!open).children(|ui| {
-                    ui.column().w(width).h(settings_full).pl(CardSettingsLayout::INSET).children(|ui| {
+                    ui.column().w(width).h(settings_full).pl(CardSettingsLayout::INSET).pt(CardSettingsLayout::TOP_PAD).children(|ui| {
                         ui.with_theme(layout.field_theme(ui.theme()), |ui| {
                             let seen = settings.state.show_on_card(ui, theme, meta, layout, width, &rows, roving_tab_stop && open, actions);
                             used.hovered |= seen.hovered;

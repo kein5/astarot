@@ -94,16 +94,27 @@ Duplicating a workflow also opens an unsaved one. The copy keeps the nodes, wire
 
 ## Editing on the canvas
 
+### The card of a node
+
+A card has the same parts on every kind of node (decided on 2026-12-23 and 2026-12-24). `native/segal-cpui/src/node_card.rs` draws them.
+
+- **Header.** A darker band holds the icon of the kind of node, its name and its switch at the right.
+- **Ports.** Under it, inputs are on the left edge and outputs on the right one. Each is a filled circle in the color of its type with its name beside it. It looks the same with and without a wire.
+- **Foot.** The mark of the state is at the left. Words follow it only when there is something to say: what is missing or holds the node back, a failure, a start in progress, recording outside the node, or who gets what a running output sends. A card at rest has no words, and never says what is chosen for it. The tooltip and screen readers have the state and the choices of every card in words.
+- **Settings.** The arrow in the lower right corner opens them between the ports and the foot, one row for each: what can be changed as a field, and the choices that are only shown, such as the model, as a value. "v" opens and "^" closes, and the arrow stays in the lower right corner as the card grows. A second press within half a second (`SECOND_PRESS`) at the same place does nothing, as another control has come to stand there. A node with nothing to show has no arrow.
+
+A card starts closed, and its height then depends only on the number of its ports.
+
 ### With the pointer
 
 | Operation | Result |
 |---|---|
 | Press a card | Selects the node and opens its [details](#node-details) |
 | Press the name on a card | Renames the node in place |
+| Drag the name on a card | Moves the card, as a drag of any other part without a control does. The pointer is a hand over the name of a card that can be moved |
 | Press the switch on a card | Turns the node on or off in the open workflow |
-| Press "Quick settings" at the foot of a card | Shows or hides the main settings of the node in the card. Only the kinds that have some carry it |
-| Press "All settings" under the quick settings | Opens the [details](#node-details) of the node |
-| Drag a card | Moves it |
+| Press the arrow in the lower right corner of a card | Shows or hides the settings of the node in the card |
+| Press "All settings" under the settings in a card | Opens the [details](#node-details) of the node |
 | Drag the right edge of a card | Changes its width |
 | Drag from a port to another port | Connects them. The wire snaps to a port that can take it |
 | Drag from a port and release over empty space | Opens "Add a node" with the kinds that fit the port |
@@ -139,7 +150,7 @@ The details stand at the right of the graph, or at the bottom in a window narrow
 
 - The state: whether the node runs, what makes a stopped one run or why it cannot, and the memory it is predicted to use. A node stopped by safe mode also has a button to "Resources".
 - "Model", for a speech recognition or text to speech node: the models to choose from, described below.
-- "Main settings": the same rows as "Quick settings" in the card, for the kinds that have some. A translation node has its language preset (1 to 3) here.
+- "Main settings": the same fields as in the card, for the kinds that have some. A translation node has its language preset (1 to 3) here.
 - "Route & behavior": the destination of the output, and whether the route is on. A translation node also has whether it translates.
 - "File outputs": which files the input is saved to.
 - "Layout & settings": the position, and links to the model catalog and to the settings page of the feature.
@@ -389,16 +400,27 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 ## キャンバスでの編集
 
+### ノードのカード
+
+カードの構成は、どの種類のノードでも同じである（2026-12-23と2026-12-24の決定）。描くのは`native/segal-cpui/src/node_card.rs`である。
+
+- **見出し。** 暗い帯に、左からノードの種類のアイコンと名前を、右端にスイッチを置く。
+- **ポート。** 見出しの下で、入力を左の縁に、出力を右の縁に並べる。型の色で塗った丸の横に名前を出す。線がつながっていてもいなくても、見た目は同じである。
+- **下端。** 左に状態の印を置く。言葉を添えるのは、伝えることがあるときだけである。足りないものや止めている理由、失敗、開始の準備中、ノード外での収音、動いている出力が誰に届くかがこれにあたる。何もないカードには言葉を出さず、選んである内容も書かない。ツールチップと読み上げでは、どのカードの状態と選んである内容も言葉で伝える。
+- **設定。** 右下の矢印で、ポートと下端の間に開く。1項目を1行で出し、変えられるものは欄に、モデルのように表示だけのものは値にする。「v」で開き、「^」で閉じる。カードが伸びても、矢印はいつも右下にある。開閉すると同じ場所に別の操作が来るので、0.5秒以内（`SECOND_PRESS`）に同じ場所をもう一度押しても何も起きない。出すもののないノードに矢印はない。
+
+カードは初め閉じている。閉じたカードの高さは、ポートの数だけで決まる。
+
 ### ポインターでの操作
 
 | 操作 | 結果 |
 |---|---|
 | カードを押す | ノードを選び、[詳細](#ノードの詳細)を開く |
 | カードの名前を押す | その場で名前を変える |
+| カードの名前をドラッグする | カードを動かす。操作のないほかの部分をドラッグしても動く。動かせるカードの名前の上では、ポインターが手の形になる |
 | カードのスイッチを押す | 開いているワークフローのノードをオンかオフにする |
-| カードの下端の「簡易設定」を押す | ノードの主な設定をカードの中に出す、しまう。設定のある種類にだけ付く |
-| 簡易設定の下の「すべての設定」を押す | ノードの[詳細](#ノードの詳細)を開く |
-| カードをドラッグする | 動かす |
+| カードの右下の矢印を押す | ノードの設定をカードの中に出す、しまう |
+| カードの中の設定の下にある「すべての設定」を押す | ノードの[詳細](#ノードの詳細)を開く |
 | カードの右端をドラッグする | 幅を変える |
 | ポートから別のポートへドラッグする | つなぐ。線は、つなげるポートに吸い付く |
 | ポートからドラッグして何もない所で離す | そのポートに合う種類だけを並べた「ノードを追加」を開く |
@@ -434,7 +456,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 - 状態：動いているか、止まっているノードを動かすのに要ること、または動かせない理由と、使う見込みのメモリ。安全モードで止まったノードには「リソース」を開くボタンも出る。
 - 「モデル」：音声認識と読み上げのノードで、使うモデルを選ぶ一覧。下で説明する。
-- 「主な設定」：カードの「簡易設定」と同じ項目。設定のある種類にだけ出る。翻訳のノードの言語プリセット（1〜3）はここで選ぶ。
+- 「主な設定」：カードの中の欄と同じ項目。設定のある種類にだけ出る。翻訳のノードの言語プリセット（1〜3）はここで選ぶ。
 - 「経路と動作」：出力先と、経路を使うか。翻訳のノードでは、翻訳するかも選ぶ。
 - 「ファイル出力」：その入力をどのファイルに保存するか。
 - 「配置と共通設定」：位置と、モデルカタログ、その機能の設定ページへのリンク。

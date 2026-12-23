@@ -2722,7 +2722,7 @@ fn mark_independent_capture(project: &Project, cards: &mut [NodeMeta], audience:
     let captions = project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], false);
     for card in cards {
         if path.contains(&card.id) && matches!(card.card_state, catalog::NodeCardState::SelfOff | catalog::NodeCardState::StoppedByWorkflow) {
-            card.attention = Some(format!("{}  {}", ng::OUTSIDE_CAPTURE, card.summary));
+            card.attention = Some(ng::OUTSIDE_CAPTURE.to_string());
             card.status_line = format!("{}  {}", ng::OUTSIDE_CAPTURE, card.status_line);
         } else if card.kind == "core.caption" && audience.mic_captions_live && captions.contains(&card.id)
             && matches!(card.card_state, catalog::NodeCardState::SelfOff | catalog::NodeCardState::StoppedByWorkflow) {
@@ -3086,9 +3086,10 @@ pub(crate) mod tests {
             view.settings.toggle_open(node);
         }
         view.canvas.taller = view.settings.heights(&catalog, &SegalTheme::lilac());
-        // An opened card is taller by its rows, the others with settings by the bar that opens them.
-        let bar = |node: &str| view.canvas.taller[node] == card_frame::DRAWER_BAR_HEIGHT;
-        assert!(["in.mic", "rvc.self", "out.audio"].iter().all(|node| !bar(node)) && bar("tts.self"), "{:?}", view.canvas.taller);
+        // An opened card is taller by its rows, and the others stay as they are.
+        let mut taller: Vec<&str> = view.canvas.taller.keys().map(String::as_str).collect();
+        taller.sort_unstable();
+        assert_eq!(taller, ["in.mic", "out.audio", "rvc.self"]);
         view.fit_view(&project, true);
         let cards = |canvas: &GraphCanvas| project.graph.nodes.iter().map(|node| {
             let (card, camera) = (canvas.card(node), canvas.resting_camera());
@@ -3430,7 +3431,7 @@ pub(crate) mod tests {
         assert!(live.contains("in.mic") && !live.contains(&second));
         let cards = build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
         let other = cards.iter().find(|card| card.id == second).unwrap();
-        assert!(other.face(true).1.contains(&told), "{:?}", other.face(true));
+        assert_eq!(other.face(), (segal_cpui::ItemMark::Attention, told));
         // A copy with nothing connected to it says that first, with what it holds.
         let copy = project.graph.duplicate_node("rvc.self", [40, 40]).unwrap();
         hold(&mut project, &copy, NodeValue::Pitch(7));
@@ -3741,7 +3742,7 @@ pub(crate) mod tests {
         for id in ["tpl.mic", "tpl.asr"] {
             let card = cards.iter().find(|c| c.id == id).unwrap();
             assert!(!card.enabled);
-            assert!(card.face(true).1.starts_with(&ng::OUTSIDE_CAPTURE.to_string()));
+            assert_eq!(card.face(), (segal_cpui::ItemMark::Attention, ng::OUTSIDE_CAPTURE.to_string()));
         }
         for id in ["tpl.mic", "tpl.asr", "tpl.caption"] {
             project.graph.set_node_enabled(id, true).unwrap();
@@ -4234,9 +4235,9 @@ pub(crate) mod tests {
         // The card is too small to read at 50%, so it also comes up to 100%.
         assert_eq!(canvas.camera.zoom, 1.0);
         // The rows of its opened settings are part of the card, so its middle lies lower than while
-        // only the bar that opens them is there.
+        // it is closed.
         let card = canvas.card(node);
-        let closed = canvas::node_card_size(&node.kind).1 + card_frame::DRAWER_BAR_HEIGHT;
+        let closed = canvas::node_card_size(&node.kind).1;
         assert!(card.h > closed, "{card:?} for {closed} px while closed");
         let (left, top) = canvas.camera.graph_to_local(card.x, card.y);
         let middle = (left + card.w / 2.0, top + card.h / 2.0);
