@@ -74,7 +74,7 @@ impl Stage {
     fn with_height(found: Found, height: f32) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = open_config(dir.path());
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut first_run = FirstRun::new();
         first_run.set_for_test(true, false);
         first_run.open();
@@ -348,7 +348,7 @@ fn step1_checkboxes_wrap_within_default_window_and_label_click_toggles() {
         for scaling in [100, 120] {
             let dir = tempfile::tempdir().expect("tempdir");
             let config = open_config(dir.path());
-            let theme = SegalTheme::dark_studio().with_reduced_motion(true).with_ui_scaling(scaling);
+            let theme = SegalTheme::lilac().with_reduced_motion(true).with_ui_scaling(scaling);
             let mut first_run = FirstRun::new();
             first_run.set_for_test(true, false);
             first_run.open();
@@ -430,7 +430,7 @@ fn step2_initial_focus_keeps_what_was_found_visible() {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = open_config(dir.path());
         config.write(keys::USAGE_PRESETS, vec!["all".to_owned()]).expect("all uses");
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut first_run = FirstRun::new();
         first_run.set_for_test(true, false);
         first_run.open();

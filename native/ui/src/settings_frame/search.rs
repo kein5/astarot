@@ -1138,12 +1138,12 @@ pub const SETTINGS: &[SettingEntry] = &[
         config_page::appearance::theme::LABEL,
         Some(config_page::appearance::theme::DESC),
         &[
+            config_page::appearance::theme::presets::GRAPHITE,
             config_page::appearance::theme::presets::DARK_PLUM,
             config_page::appearance::theme::presets::MIDNIGHT,
             config_page::appearance::theme::presets::LAGOON,
             config_page::appearance::theme::presets::FOREST,
             config_page::appearance::theme::presets::ROSE,
-            config_page::appearance::theme::presets::GRAPHITE,
             config_page::appearance::theme::CUSTOM,
         ],
     ),

@@ -139,7 +139,7 @@ mod tests {
 
     impl App for Host {
         fn ui(&mut self, ui: &mut Ui<'_>) {
-            self.cleared |= actions(ui, &SegalTheme::dark_studio(), &self.lines, 1, |_| {});
+            self.cleared |= actions(ui, &SegalTheme::lilac(), &self.lines, 1, |_| {});
         }
     }
 
@@ -147,7 +147,7 @@ mod tests {
     fn proxy_copy_and_clear_are_separate_keyboard_actions() {
         for language in ["en", "ja"] {
             let _language = astarot_i18n::testing::use_language(language);
-            let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+            let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
             ctx.set_window_focused(true);
             let mut target = Offscreen::new(320., 160., 1.).unwrap();
             let mut host = Host {

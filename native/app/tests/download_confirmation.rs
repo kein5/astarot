@@ -32,7 +32,7 @@ impl App for Host {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.list.after_rows(
             ui,
-            &SegalTheme::dark_studio(),
+            &SegalTheme::lilac(),
             None,
             Some(&self.link),
             &RecordingUrlOpener::default(),
@@ -49,7 +49,7 @@ fn only_confirming_the_same_job_sends_one_cancellation() {
     run.ready();
     let mut host = Host { link: Arc::clone(&run.link), list: ModelDownloads::new(), pressed: RowAction::default() };
     host.job("one");
-    let mut stage = Stage::new(host, SegalTheme::dark_studio().with_reduced_motion(true).to_cpui_theme(), 560., 400.);
+    let mut stage = Stage::new(host, SegalTheme::lilac().with_reduced_motion(true).to_cpui_theme(), 560., 400.);
     let count = || run.received().iter().filter(|e| e.as_str() == "/run/cancel_model_download").count();
     for attempt in 0..3 {
         stage.app.pressed.cancel = Some("voice".into());

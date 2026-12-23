@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn a_held_command_repeats_until_the_press_ends_or_leaves_it() {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(200., 120., 1.).unwrap();
@@ -346,7 +346,7 @@ mod tests {
     #[test]
     fn tab_reaches_the_reason_but_cannot_activate_a_disabled_command() {
         for (scale, width) in [(100, 300.), (200, 360.), (100, 186.)] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(scale).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(scale).with_reduced_motion(true);
             let mut app = Tools(theme, true, 0);
             let mut ctx = Context::new(theme.to_cpui_theme());
             ctx.set_window_focused(true);
@@ -413,7 +413,7 @@ mod tests {
     #[test]
     fn keyboard_changes_the_readout_without_moving_the_bell() {
         for scale in [100, 200] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+            let theme = SegalTheme::lilac().with_ui_scaling(scale);
             let mut ctx = Context::new(theme.to_cpui_theme());
             ctx.set_window_focused(true);
             let mut target = Offscreen::new(300., 100., 1.).unwrap();

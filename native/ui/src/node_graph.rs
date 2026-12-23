@@ -2777,7 +2777,7 @@ pub(crate) mod tests {
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {
                 self.0.show(ui, &NodeGraphContext {
-                    theme: &SegalTheme::dark_studio(),
+                    theme: &SegalTheme::lilac(),
                     projects: &self.1,
                     voice: &VoiceState::default(),
                     voice_ready: true,
@@ -2787,7 +2787,7 @@ pub(crate) mod tests {
                 });
             }
         }
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
         let mut host = Host(view, projects);
@@ -2829,7 +2829,7 @@ pub(crate) mod tests {
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {
                 self.0.show(ui, &NodeGraphContext {
-                    theme: &SegalTheme::dark_studio(), projects: &self.1,
+                    theme: &SegalTheme::lilac(), projects: &self.1,
                     voice: &VoiceState::default(), voice_ready: true,
                     audience: &LiveAudienceSummary { mic_live: true, ..Default::default() },
                     width: 1280., height: 720.,
@@ -2840,7 +2840,7 @@ pub(crate) mod tests {
         host.1.active = Some(host.1.saved[0].clone());
         host.1.saved[0].revision += 1;
         host.1.saved[0].name = "New version".into();
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         let mut target = Offscreen::new(1280., 720., 1.).unwrap();
         for name in ["New version", "Draft version"] {
             if name == "Draft version" {
@@ -3013,7 +3013,7 @@ pub(crate) mod tests {
 
         // Once viewport dimensions are known and show() runs initial fit, Plan B's fitted camera is saved.
         view.canvas.viewport = Rect::new(0.0, 0.0, 1200.0, 600.0);
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         let voice = VoiceState::default();
         let audience = LiveAudienceSummary::default();
         struct Host {
@@ -3038,7 +3038,7 @@ pub(crate) mod tests {
             }
         }
         let mut host = Host { view, projects, theme, voice, audience };
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
         let _ = ctx.frame(&mut target, &mut host);
         let fitted = host.view.view_state.viewport_for(2).expect("fitted viewport persisted");
@@ -3054,7 +3054,7 @@ pub(crate) mod tests {
         for node in ["in.mic", "rvc.self", "out.audio"] {
             view.settings.toggle_open(node);
         }
-        view.canvas.taller = view.settings.heights(&catalog, &SegalTheme::dark_studio());
+        view.canvas.taller = view.settings.heights(&catalog, &SegalTheme::lilac());
         // An opened card is taller by its rows, the others with settings by the bar that opens them.
         let bar = |node: &str| view.canvas.taller[node] == card_frame::DRAWER_BAR_HEIGHT;
         assert!(["in.mic", "rvc.self", "out.audio"].iter().all(|node| !bar(node)) && bar("tts.self"), "{:?}", view.canvas.taller);
@@ -3074,7 +3074,7 @@ pub(crate) mod tests {
         // File preparation sets `busy = true` while `stopping = false`.
         projects.busy = true;
         projects.stopping = false;
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         let voice = VoiceState::default();
         let audience = LiveAudienceSummary {
             active_routes: vec![ng::sidebar::CHAT.to_string()],
@@ -3109,7 +3109,7 @@ pub(crate) mod tests {
             }
         }
         let mut host = Host { view: NodeGraphView::new(), projects, theme, voice, audience, last_actions: Vec::new() };
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
         for _ in 0..3 {
@@ -3181,7 +3181,7 @@ pub(crate) mod tests {
             fn ui(&mut self, ui: &mut Ui<'_>) {
                 if std::mem::take(&mut self.2) { ui.open_dialog(DISCARD_DIALOG); }
                 self.0.show(ui, &NodeGraphContext {
-                    theme: &SegalTheme::dark_studio(), projects: &self.1,
+                    theme: &SegalTheme::lilac(), projects: &self.1,
                     voice: &VoiceState::default(), voice_ready: true,
                     audience: &LiveAudienceSummary::default(), width: 1280., height: 720.,
                 });
@@ -3191,7 +3191,7 @@ pub(crate) mod tests {
         host.0.open_plan(1, &host.1);
         host.0.rename_current_plan("Edited".into());
         let question = astarot_i18n::keys::cpui::safeguard::DISCARD.to_string();
-        let mut ctx = Context::new(SegalTheme::dark_studio().with_reduced_motion(true).to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().with_reduced_motion(true).to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(1280., 720., 1.).unwrap();
         for gone in [false, true] {
@@ -3209,7 +3209,7 @@ pub(crate) mod tests {
         let mut view = NodeGraphView::new();
         view.duplicate_open(&projects);
         let draft_id = view.current_plan_id();
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         let voice = VoiceState::default();
         let audience = LiveAudienceSummary::default();
         struct Host {
@@ -3234,7 +3234,7 @@ pub(crate) mod tests {
             }
         }
         let mut host = Host { view, projects, theme, voice, audience };
-        let mut ctx = Context::new(SegalTheme::dark_studio().with_reduced_motion(true).to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().with_reduced_motion(true).to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
         for _ in 0..3 {
@@ -3554,11 +3554,11 @@ pub(crate) mod tests {
         let mut host = Host {
             view,
             projects,
-            theme: SegalTheme::dark_studio().with_reduced_motion(true),
+            theme: SegalTheme::lilac().with_reduced_motion(true),
             voice: VoiceState::default(),
             audience: LiveAudienceSummary::default(),
         };
-        let mut ctx = cpui::Context::new(SegalTheme::dark_studio().with_reduced_motion(true).to_cpui_theme());
+        let mut ctx = cpui::Context::new(SegalTheme::lilac().with_reduced_motion(true).to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = cpui::Offscreen::new(1200.0, 700.0, 1.0).unwrap();
 
@@ -3853,7 +3853,7 @@ pub(crate) mod tests {
     impl App for EditPage {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             self.view.show(ui, &NodeGraphContext {
-                theme: &SegalTheme::dark_studio(),
+                theme: &SegalTheme::lilac(),
                 projects: &self.projects,
                 voice: &VoiceState::default(),
                 voice_ready: true,
@@ -3875,7 +3875,7 @@ pub(crate) mod tests {
             let mut visit = GraphViewState { last_plan_id: 1, ..Default::default() };
             visit.set_viewport(1, camera);
             view.restore_view_state(visit, &projects);
-            let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+            let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
             ctx.set_window_focused(true);
             let target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
             let mut stage = Self { ctx, target, page: EditPage { view, projects, width: 1200.0 } };
@@ -4398,7 +4398,7 @@ pub(crate) mod tests {
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {
                 self.0.show(ui, &NodeGraphContext {
-                    theme: &SegalTheme::dark_studio(),
+                    theme: &SegalTheme::lilac(),
                     projects: &self.1,
                     voice: &VoiceState::default(),
                     voice_ready: true,
@@ -4408,7 +4408,7 @@ pub(crate) mod tests {
                 });
             }
         }
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(420.0, 700.0, 1.0).unwrap();
         let mut host = Host(view, projects);
@@ -4563,12 +4563,12 @@ pub(crate) mod tests {
         let mut host = Host {
             view: NodeGraphView::new(),
             projects,
-            theme: SegalTheme::dark_studio().with_reduced_motion(true),
+            theme: SegalTheme::lilac().with_reduced_motion(true),
             voice: VoiceState::default(),
             audience,
             last_actions: Vec::new(),
         };
-        let mut ctx = Context::new(SegalTheme::dark_studio().with_reduced_motion(true).to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().with_reduced_motion(true).to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
         let click_stop = |ctx: &mut Context, target: &mut Offscreen, host: &mut Host| {

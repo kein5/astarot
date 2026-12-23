@@ -1146,14 +1146,14 @@ mod tests {
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {
                 self.0.show(ui, &NodeGraphContext {
-                    theme: &SegalTheme::dark_studio(), projects: &self.1,
+                    theme: &SegalTheme::lilac(), projects: &self.1,
                     voice: &VoiceState::default(), voice_ready: true,
                     audience: &LiveAudienceSummary::default(), width: 1280., height: 720.,
                 });
             }
         }
         let mut host = Host(NodeGraphView::new(), super::super::tests::sample_projects());
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         let mut target = Offscreen::new(1280., 720., 1.).unwrap();
         let unknown = astarot_i18n::keys::resource_usage::state::MEASURING.to_string();
         for (page, refusal, missing, low) in [
@@ -1643,7 +1643,7 @@ mod stop_results {
         impl App for Details {
             fn ui(&mut self, ui: &mut Ui<'_>) {
                 let cx = NodeGraphContext {
-                    theme: &SegalTheme::dark_studio(),
+                    theme: &SegalTheme::lilac(),
                     projects: &self.1,
                     voice: &VoiceState::default(),
                     voice_ready: true,
@@ -1655,7 +1655,7 @@ mod stop_results {
             }
         }
         let mut app = Details(NodeGraphView::new(), super::super::tests::sample_projects(), LiveAudienceSummary::default());
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         let mut target = Offscreen::new(800., 600., 1.).unwrap();
         let has = |ctx: &Context, key: astarot_i18n::Key| {
             ctx.accessibility().nodes.iter().any(|(_, n)| n.label().or_else(|| n.value()) == Some(&key.to_string()))
@@ -1730,7 +1730,7 @@ mod stop_results {
             let mut host = Bar {
                 view: NodeGraphView::new(),
                 projects: super::super::tests::sample_projects(),
-                theme: SegalTheme::dark_studio().with_ui_scaling(200),
+                theme: SegalTheme::lilac().with_ui_scaling(200),
                 width,
                 stops: 0,
             };

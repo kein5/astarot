@@ -99,7 +99,7 @@ fn ime_preedit_clause_commit_and_ime_area_work_with_real_core_config() {
         fallback_os: false,
     });
     let font_set = font_config.to_cpui_font_set();
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
 
     let mut target =
         Offscreen::with_fonts(860.0, 640.0, 1.25, &font_set).expect("offscreen target");
@@ -628,7 +628,7 @@ fn bundled_noto_sans_jp_renders_settings_screen_and_distinguishes_heading_bold_f
     );
 
     // 1. Render SettingsApp with bundled Noto Sans JP under the exact Phase 2 sample conditions
-    //    (860x640 logical px, 1.25 scale, Dark Studio, reduced motion).
+    //    (860x640 logical px, 1.25 scale, reduced motion).
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     let platform = Platform::noop("0.8.0-cpui-test", true);
@@ -639,7 +639,7 @@ fn bundled_noto_sans_jp_renders_settings_screen_and_distinguishes_heading_bold_f
         "summary must report bundled font: {}",
         font_summary(&font_config)
     );
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
 
     let mut bundled_target =
         Offscreen::with_fonts(860.0, 640.0, 1.25, &font_set).expect("offscreen with bundled font");
@@ -841,7 +841,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
     let nodes = ctx.accessibility().nodes;
     assert_eq!(named(&nodes, Role::ComboBox), ["UIの言語", "使用フォント"]);
-    let trigger = nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("テーマ  Dark Plum")).expect("current theme").0;
+    let trigger = nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("テーマ  Graphite")).expect("current theme").0;
     assert!(!named(&nodes, Role::Button).iter().any(|name| name == "Midnight"));
     assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
         action: cpui::accesskit::Action::Click,
@@ -852,7 +852,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     for _ in 0..3 { let _ = ctx.frame(&mut target, &mut app); }
     let nodes = ctx.accessibility().nodes;
     let buttons = named(&nodes, Role::Button);
-    for preset in ["Dark Plum", "Midnight", "Lagoon", "Forest", "Rose", "Graphite", "Custom"] {
+    for preset in ["Graphite", "Lilac", "Midnight", "Lagoon", "Forest", "Rose", "Custom"] {
         assert!(buttons.iter().any(|name| name == preset), "{preset}: {buttons:?}");
     }
 
@@ -1592,7 +1592,7 @@ fn saved_theme_colors_the_screen_and_a_reload_applies_a_changed_one() {
         .expect("midnight preset")
         .colors;
     assert_eq!(app.theme().palette, SegalPalette::from_colors(midnight));
-    assert_ne!(app.theme().palette, SegalPalette::dark_studio());
+    assert_ne!(app.theme().palette, SegalTheme::default().palette);
     // The theme's colors come with the saved size and the reduced-motion preference.
     assert_eq!(app.theme().ui_scaling_percent, 125);
     assert!(app.theme().motion.reduced);
@@ -1600,7 +1600,7 @@ fn saved_theme_colors_the_screen_and_a_reload_applies_a_changed_one() {
 
     // The window starts on another theme: the first frame puts the saved one in place.
     let mut target = Offscreen::new(860.0, 640.0, 1.0).expect("offscreen");
-    let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+    let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
     assert!(ctx.frame(&mut target, &mut app).drawn);
     let _ = ctx.frame(&mut target, &mut app);
     let argb = |color: Color| {
@@ -1613,7 +1613,7 @@ fn saved_theme_colors_the_screen_and_a_reload_applies_a_changed_one() {
         count(&pixels, app.theme().palette.canvas) > pixels.len() / 20,
         "the saved theme's canvas must fill part of the window"
     );
-    assert_eq!(count(&pixels, SegalPalette::dark_studio().canvas), 0);
+    assert_eq!(count(&pixels, SegalPalette::lilac().canvas), 0);
 
     // The user's own two colors, picked up when the settings are read again.
     config
@@ -1636,7 +1636,7 @@ fn saved_theme_colors_the_screen_and_a_reload_applies_a_changed_one() {
         )
         .expect("write unknown preset");
     app.sync_from_config();
-    assert_eq!(app.theme().palette, SegalPalette::dark_studio());
+    assert_eq!(app.theme().palette, SegalTheme::default().palette);
     assert_eq!(app.theme().ui_scaling_percent, 125);
 
     config.close();

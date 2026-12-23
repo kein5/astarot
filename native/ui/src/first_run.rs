@@ -803,7 +803,7 @@ mod tests {
                 self.2 = row.rect().h;
             }
         }
-        let mut app = Review(SegalTheme::dark_studio().with_ui_scaling(200), false, 0.);
+        let mut app = Review(SegalTheme::lilac().with_ui_scaling(200), false, 0.);
         let mut ctx = cpui::Context::new(app.0.to_cpui_theme());
         let mut target = cpui::Offscreen::new(320., 500., 1.).unwrap();
         for _ in 0..3 {

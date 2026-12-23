@@ -89,7 +89,7 @@ impl Stage {
     }
 
     fn sized(voice: VoiceState, width: f32, height: f32, scaling: i64) -> Self {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true).with_ui_scaling(scaling);
+        let theme = SegalTheme::lilac().with_reduced_motion(true).with_ui_scaling(scaling);
         let app = Host {
             panel: ControlPanel::new(),
             theme,
@@ -1242,7 +1242,7 @@ fn default_panel_size_shows_all_six_switches_without_clipping() {
     let font_set = FontConfig::default().to_cpui_font_set();
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut app = Host {
             panel: ControlPanel::new(),
             theme,

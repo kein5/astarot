@@ -4651,10 +4651,10 @@
       "key": "THEME",
       "kind": "saved",
       "default": {
-        "preset": "dark_plum",
+        "preset": "graphite",
         "custom": {
-          "base": "#261633",
-          "accent": "#a47af5"
+          "base": "#1f1f22",
+          "accent": "#9aa8f0"
         }
       }
     },

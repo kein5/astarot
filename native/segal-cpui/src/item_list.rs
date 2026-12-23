@@ -1083,7 +1083,7 @@ mod tests {
     fn every_mark_is_one_ring_in_one_box_and_a_second_line_moves_neither_it_nor_the_row() {
         let green = rgb(STATUS_ACTIVE_GREEN);
         for (step, scale) in [1u32, 2].into_iter().enumerate() {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(100 * i64::from(scale)).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(100 * i64::from(scale)).with_reduced_motion(true);
             let (amber, red, violet) = (rgb(theme.palette.state_warning), rgb(theme.palette.state_failed), rgb(theme.palette.state_active));
             // Each mark with whether something stands inside its ring, and its color. The pale
             // ring is a blend.
@@ -1170,7 +1170,7 @@ mod tests {
     fn a_marked_row_writes_only_its_note_and_a_row_without_a_mark_says_why_it_waits() {
         use std::time::{Duration, Instant};
         const DETAIL: &str = "収音中  2/2 ノードが動作中";
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(320.0, 240.0, 1.0).expect("offscreen");
@@ -1281,7 +1281,7 @@ mod tests {
         let mut counts = Vec::new();
         for scale in [1., 2.] {
             let mut probe = Probe(scale, Vec::new(), Vec::new());
-            let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+            let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
             let mut target = Offscreen::new(400.0, 120.0, 1.0).expect("offscreen");
             for _ in 0..2 {
                 let _ = ctx.frame(&mut target, &mut probe);
@@ -1315,7 +1315,7 @@ mod tests {
     #[test]
     fn each_row_has_one_ground_from_its_mark_to_its_switch_and_the_gap_belongs_to_the_name() {
         for scale in [1u32, 2] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(100 * i64::from(scale)).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(100 * i64::from(scale)).with_reduced_motion(true);
             let mut app = Marked::new(theme, ItemMark::Off);
             let mut ctx = Context::new(theme.to_cpui_theme());
             let mut target = Offscreen::new(320.0, 240.0, 1.0).expect("offscreen");
@@ -1362,7 +1362,7 @@ mod tests {
     #[test]
     fn a_dot_follows_the_name_of_an_unsaved_item_and_marks_can_line_up_with_the_caller() {
         for scale in [1u32, 2] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(100 * i64::from(scale)).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(100 * i64::from(scale)).with_reduced_motion(true);
             let mut app = Marked::new(theme, ItemMark::Off);
             let mut ctx = Context::new(theme.to_cpui_theme());
             let mut target = Offscreen::new(320.0 * scale as f32, 240.0, 1.0).expect("offscreen");
@@ -1401,7 +1401,7 @@ mod tests {
         use std::time::{Duration, Instant};
         let start = Instant::now();
         for reduced in [false, true] {
-            let theme = SegalTheme::dark_studio().with_reduced_motion(reduced);
+            let theme = SegalTheme::lilac().with_reduced_motion(reduced);
             let mut app = Marked::new(theme, ItemMark::Off);
             let mut ctx = Context::new(theme.to_cpui_theme());
             let mut target = Offscreen::new(320.0, 240.0, 1.0).expect("offscreen");
@@ -1432,7 +1432,7 @@ mod tests {
 
     #[test]
     fn locked_switches_are_disabled_and_the_rows_stay_as_they_were() {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut app = Rows::new(theme);
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
@@ -1474,7 +1474,7 @@ mod tests {
 
     #[test]
     fn a_busy_row_or_a_reason_disables_only_its_own_switch_without_the_lock() {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut ctx = Context::new(theme.to_cpui_theme());
         let mut target = Offscreen::new(320.0, 240.0, 1.0).expect("offscreen");
         let mut disabled = |app: &mut Rows| {

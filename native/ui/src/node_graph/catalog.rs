@@ -48,7 +48,7 @@ impl NodeCardState {
     }
 }
 
-/// Visual kind styling: vector glyph + accent color (from semantic roles, readable on Dark Plum).
+/// Visual kind styling: vector glyph + accent color (from semantic roles, readable on the canvas).
 pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
     let teal = PORT_AUDIO_COLOR;
     let purple = PORT_TEXT_COLOR;
@@ -1141,7 +1141,7 @@ mod tests {
     impl Names {
         /// Also at the largest size they are drawn in, in a small view of the graph.
         fn fit(mut self) {
-            let mut context = cpui::Context::new(SegalTheme::dark_studio().to_cpui_theme());
+            let mut context = cpui::Context::new(SegalTheme::lilac().to_cpui_theme());
             let mut screen = cpui::Offscreen::new(400., 300., 1.).unwrap();
             let _ = context.frame(&mut screen, &mut self);
         }

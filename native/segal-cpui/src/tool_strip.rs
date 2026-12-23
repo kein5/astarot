@@ -160,7 +160,7 @@ mod tests {
     const NAMES: [&str; 3] = ["More", "180% · Reset", "Less"];
 
     fn theme(scale: i64) -> SegalTheme {
-        SegalTheme::dark_studio().with_ui_scaling(scale).with_reduced_motion(true)
+        SegalTheme::lilac().with_ui_scaling(scale).with_reduced_motion(true)
     }
 
     #[test]

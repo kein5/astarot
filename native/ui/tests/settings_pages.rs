@@ -215,7 +215,7 @@ impl Stage {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = open_config(dir.path());
         config.write(keys::USAGE_PRESETS, vec!["all".to_string()]).expect("uses");
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
         let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), rvc: RvcPage::new(), experimental: ExperimentalPage::new(), user_models: astarot_ui::user_models::UserModels::new(), uses: Vec::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
@@ -1527,11 +1527,11 @@ fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() 
     assert!(stage.find(Role::Button, "Midnight").is_none());
     // The theme opens from the whole width of its field, which lines up with the choice above it.
     let span = |stage: &Stage, role, name| stage.node(role, name).bounds().map(|at| (at.x0.round(), at.x1.round()));
-    assert_eq!(span(&stage, Role::Button, "Theme  Dark Plum"), span(&stage, Role::ComboBox, "UI language"));
-    stage.click(Role::Button, "Theme  Dark Plum");
+    assert_eq!(span(&stage, Role::Button, "Theme  Graphite"), span(&stage, Role::ComboBox, "UI language"));
+    stage.click(Role::Button, "Theme  Graphite");
     // The language of the screen and the theme preview cards, as they are saved.
     assert_eq!(stage.node(Role::ComboBox, "UI language").value(), Some("English"));
-    assert_eq!(stage.node(Role::Button, "Dark Plum").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::True));
     assert_eq!(stage.node(Role::Button, "Midnight").toggled(), Some(Toggled::False));
     assert_eq!(stage.node(Role::Button, "Custom").toggled(), Some(Toggled::False));
     assert!(stage.find(Role::TextInput, "Base").is_none(), "the user's own colors are shown with the custom theme only");
@@ -1549,13 +1549,18 @@ fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() 
     stage.app.config.write(keys::THEME, serde_json::json!({ "preset": "custom", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })).expect("saved");
     stage.frames(3);
     assert_eq!(stage.node(Role::Button, "Custom").toggled(), Some(Toggled::True));
-    assert_eq!(stage.node(Role::Button, "Dark Plum").toggled(), Some(Toggled::False));
+    assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::False));
     assert_eq!(stage.node(Role::TextInput, "Base").value(), Some("#14203a"));
     assert_eq!(stage.node(Role::TextInput, "Accent").value(), Some("#6ea8fe"));
+    // A theme saved while Lilac was the default shows as Lilac.
+    stage.app.config.write(keys::THEME, serde_json::json!({ "preset": "dark_plum", "custom": { "base": "#261633", "accent": "#a47af5" } })).expect("saved");
+    stage.frames(3);
+    assert_eq!(stage.node(Role::Button, "Lilac").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::False));
     // A preset this version does not know shows as the default one.
     stage.app.config.write(keys::THEME, serde_json::json!({ "preset": "neon", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })).expect("saved");
     stage.frames(3);
-    assert_eq!(stage.node(Role::Button, "Dark Plum").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::True));
     assert_eq!(stage.node(Role::Button, "Custom").toggled(), Some(Toggled::False));
 
     // Behind "More settings": how the message box sends, and the reading aids.
@@ -1565,7 +1570,7 @@ fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() 
     assert_eq!(stage.node(Role::Switch, "Show hiragana").toggled(), Some(Toggled::False));
     assert_eq!(stage.node(Role::Switch, "Show romaji").toggled(), Some(Toggled::False));
     // Without a core nothing takes a change.
-    for (role, name) in [(Role::ComboBox, "UI language"), (Role::Button, "Dark Plum"), (Role::Button, "Midnight"), (Role::Button, "Custom"), (Role::ComboBox, "Send message button"), (Role::Switch, "Show hiragana"), (Role::Switch, "Show romaji")] {
+    for (role, name) in [(Role::ComboBox, "UI language"), (Role::Button, "Graphite"), (Role::Button, "Midnight"), (Role::Button, "Custom"), (Role::ComboBox, "Send message button"), (Role::Switch, "Show hiragana"), (Role::Switch, "Show romaji")] {
         assert!(stage.node(role, name).is_disabled(), "{name}");
     }
     for id in ["appearance.ui_language", "appearance.theme", "appearance.theme_base", "appearance.theme_accent", "appearance.send_message_button_type", "appearance.convert_message_to_hiragana", "appearance.convert_message_to_romaji"] {
@@ -2263,7 +2268,7 @@ fn the_search_catalog_lists_every_experimental_switch() {
 #[test]
 fn experimental_feature_headings_and_leads_stay_single_line_and_keep_talk_ai_consent_details() {
     use astarot_i18n::keys::config_page::experimental_features as text;
-    let theme = SegalTheme::dark_studio();
+    let theme = SegalTheme::lilac();
     let strategy = segal_cpui::FontStrategy::discover_bundled_in(&[std::path::Path::new("../.."), std::path::Path::new(".")]);
     let font_set = segal_cpui::FontConfig::default().with_strategy(strategy).to_cpui_font_set();
     for language in ["ja", "en"] {

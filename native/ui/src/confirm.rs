@@ -74,13 +74,13 @@ mod tests {
             if std::mem::take(&mut self.open) {
                 ui.open_dialog("test");
             }
-            let (theme, title, scope) = (SegalTheme::dark_studio(), safeguard::QUIT.to_string(), safeguard::QUIT_SCOPE.to_string());
+            let (theme, title, scope) = (SegalTheme::lilac(), safeguard::QUIT.to_string(), safeguard::QUIT_SCOPE.to_string());
             self.accepted += usize::from(ask(ui, &theme, "test", &title, Some(&scope), "OK"));
         }
     }
 
     fn asked() -> (Prompt, Context, Offscreen) {
-        let mut ctx = Context::new(SegalTheme::dark_studio().with_reduced_motion(true).to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().with_reduced_motion(true).to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(640., 480., 1.).unwrap();
         let mut app = Prompt { open: true, accepted: 0 };

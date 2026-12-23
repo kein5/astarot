@@ -10148,17 +10148,17 @@
       "saved_phrase_8": null
     },
     "/get/data/theme": {
-      "preset": "dark_plum",
+      "preset": "graphite",
       "custom": {
-        "base": "#261633",
-        "accent": "#a47af5"
+        "base": "#1f1f22",
+        "accent": "#9aa8f0"
       }
     },
     "/set/data/theme": {
-      "preset": "dark_plum",
+      "preset": "graphite",
       "custom": {
-        "base": "#261633",
-        "accent": "#a47af5"
+        "base": "#1f1f22",
+        "accent": "#9aa8f0"
       }
     },
     "/get/data/saved_phrases": {

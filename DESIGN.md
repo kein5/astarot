@@ -1,6 +1,6 @@
 ---
 name: ASTAROT Dark Studio
-description: A quiet dark plum workspace for connecting speech, translation and voice nodes.
+description: A quiet dark workspace for connecting speech, translation and voice nodes.
 colors:
   primary: "#a47af5"
   primary-hover: "#b897f7"
@@ -95,7 +95,7 @@ components:
 
 **Creative North Star: "Dark Studio"**
 
-Conversation and audio control take precedence over visual effects. Keep familiar settings and native window controls. The maintainer chose the redesign on 2026-10-30 and its dark plum and lilac colors on 2026-11-18. Since 0.9.0, ASTAROT ships only the CPUI app, for desktop and VR (ADR-021).
+Conversation and audio control take precedence over visual effects. Keep familiar settings and native window controls. The maintainer chose the redesign on 2026-10-30 and its dark plum and lilac colors on 2026-11-18. On 2026-12-23 Graphite became the default theme, and those colors stay as the theme Lilac. Dark Studio names the direction that every theme shares, not a theme. Since 0.9.0, ASTAROT ships only the CPUI app, for desktop and VR (ADR-021).
 
 **What every screen keeps.** A screen keeps the policy, the colors, the roles, the names and the way settings save (ADR-021, section 2, item 3):
 
@@ -108,7 +108,7 @@ Conversation and audio control take precedence over visual effects. Keep familia
 **Key Characteristics:**
 
 - The node graph fills the main window. A deeper background separates it from the sidebar.
-- Lilac identifies primary actions, selected navigation and keyboard focus.
+- The theme's accent color identifies primary actions, selected navigation and keyboard focus.
 - Shared rows and controls make TTS, RVC and model downloads feel part of the same application.
 
 ## Principles
@@ -138,7 +138,9 @@ A row takes the name of the thing it holds. The button's own name and tooltip sa
 
 ## Colors
 
-The palette comes from the three ASTAROT brand colors (`docs/brand/astarot/`): Dark Plum `#261633`, Lilac `#A47AF5` and Off-White `#FAFAFC`. Where the brand has a color that fits a role, the token takes that color as it is. Where it has none, the token is Dark Plum or Lilac with only its lightness changed. Its OKLCH hue stays within 3° of that brand color's (Dark Plum 308°, Lilac 297°), and its chroma does not exceed the brand color's. So no derived color leans toward another hue or is more vivid than its source.
+The default theme is Graphite, made from the base color `#1F1F22` and the accent color `#9AA8F0`. Every theme but Lilac is derived from the palette of Lilac, so this section describes that palette and names the colors as they are in Lilac.
+
+The palette of Lilac comes from the three ASTAROT brand colors (`docs/brand/astarot/`): Dark Plum `#261633`, Lilac `#A47AF5` and Off-White `#FAFAFC`. Where the brand has a color that fits a role, the token takes that color as it is. Where it has none, the token is Dark Plum or Lilac with only its lightness changed. Its OKLCH hue stays within 3° of that brand color's (Dark Plum 308°, Lilac 297°), and its chroma does not exceed the brand color's. So no derived color leans toward another hue or is more vivid than its source.
 
 | Token | From the brand |
 |---|---|
@@ -155,9 +157,9 @@ The palette comes from the three ASTAROT brand colors (`docs/brand/astarot/`): D
 
 ### Steps and themes
 
-The app takes its colors from two scales of ten steps, one from Lilac and one from Dark Plum. Each role takes one step. Another preset or the user's own two colors derive the steps in the same way. [Segal theme for CPUI](docs/design/components/segal-theme.md) lists the steps, the roles and the tests. There is no light theme.
+The app takes its colors from two scales of ten steps, one from the theme's accent color and one from its base color. Each role takes one step. In the theme Lilac the two colors are Lilac and Dark Plum. The other presets, Graphite among them, and the user's own two colors derive their steps from Lilac's: each step keeps its lightness and takes the hue of the new color. [Segal theme for CPUI](docs/design/components/segal-theme.md) lists the steps, the roles and the tests. There is no light theme.
 
-The front matter holds the default theme's values. One differs in the app: the primary fill under the pointer is `state-active` (`#b797f8`). The user guide takes `primary-hover` from here.
+The front matter holds the values of the theme Lilac, which are also those of the user guide. One differs in the app: the primary fill under the pointer is `state-active` (`#b797f8`). The user guide takes `primary-hover` from here.
 
 Use the canvas for the graph and the settings, the deeper rail for navigation, and raised surfaces for fields and groups. Do not build heavy cards. Labels and the switch's position also say whether something is on.
 
@@ -382,7 +384,7 @@ Settings pages use five roles, and each must be recognizable without reading it.
 
 A group's rows share one rounded ground with no frame and no lines between them. Frames are kept for real units, such as one model.
 
-A readout states its condition in words. Its color repeats the words (active lilac, warning amber, failed red) and never replaces them.
+A readout states its condition in words. Its color repeats the words (active in the accent color, warning amber, failed red) and never replaces them.
 
 ### Order of a page
 
@@ -452,10 +454,10 @@ One control per job (#436):
 
 ### Buttons
 
-- The lilac button is the step a dialog or form exists for, such as start or consent. Other actions are outlined or plain.
+- The button filled with the accent color is the step a dialog or form exists for, such as start or consent. Other actions are outlined or plain.
 - A button that stops or removes something has red words and no fill. It is drawn at half strength while there is nothing to stop, and keeps its place, its focus and its tooltip.
 - Stop all in the bottom bar is the one filled red control.
-- A button that opens a review before a download is "Review download" and is not lilac, since nothing downloads until the review's own button is pressed.
+- A button that opens a review before a download is "Review download" and is not filled, since nothing downloads until the review's own button is pressed.
 - The graph's commands are icons with no frame. The name is in the tooltip and the accessible name.
 
 ### Room for what changes
@@ -503,11 +505,11 @@ A pressed control changes color at once. An action that waits on the core shows 
 
 ## The user guide (site/)
 
-The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). The app's look is kept to the frame, and the reading column stays calm: about 40 Japanese characters a line, the reader's own fonts (no web font), real contrast.
+The guide is a reading surface in the same Dark Studio direction (chosen on 2026-11-15). The app's look is kept to the frame, and the reading column stays calm: about 40 Japanese characters a line, the reader's own fonts (no web font), real contrast.
 
 ### Palette
 
-- It uses the app's palette in a light and a dark scheme: Dark Plum, Lilac and Off-White ([site redesign](docs/design/site-redesign/README.md), 3). The dark values are this file's colors. `tools/site_tokens.mjs` writes them, with the light values made by the rule under "Colors", into `site/theme/tokens.css`. The Pages workflow checks that file, the hue and chroma rule and the contrast. The guide's parts use only those role tokens. The reader's OS picks the scheme, and the top bar has a switch.
+- It uses the brand's palette, which is also the app's theme Lilac, in a light and a dark scheme: Dark Plum, Lilac and Off-White ([site redesign](docs/design/site-redesign/README.md), 3). The dark values are this file's colors. `tools/site_tokens.mjs` writes them, with the light values made by the rule under "Colors", into `site/theme/tokens.css`. The Pages workflow checks that file, the hue and chroma rule and the contrast. The guide's parts use only those role tokens. The reader's OS picks the scheme, and the top bar has a switch.
 - Rspress draws its brand color as text (the page you are on, a hover, a search match), so it takes `state-active`, the Lilac that reads as text in both schemes. The Lilac fill of a button is `primary`.
 
 ### Parts of a page
@@ -543,7 +545,9 @@ The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). T
 
 見た目の演出より会話と音声の操作を優先します。使い慣れた設定とウィンドウの操作は保ちます。
 
-保守担当者は2026-10-30に作り直しを決め、2026-11-18に濃い紫とライラックの配色を選びました。0.9.0からはデスクトップもVRもCPUI版だけを配布しています（ADR-021）。
+保守担当者は2026-10-30に作り直しを決め、2026-11-18に濃い紫とライラックの配色を選びました。2026-12-23に既定のテーマをGraphiteに変え、それまでの配色はテーマ「Lilac」として残しました。「Dark Studio」はどのテーマにも共通する方向の名前で、テーマの名前ではありません。
+
+0.9.0からはデスクトップもVRもCPUI版だけを配布しています（ADR-021）。
 
 **どの画面でも守ること。** 画面を作るときは方針、色、役割、名前、設定の保存の仕方を守ります（ADR-021の2の決定3）。
 
@@ -556,7 +560,7 @@ The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). T
 **主な特徴:**
 
 - メインウィンドウにはノードグラフを広げます。サイドバーとのあいだは濃い地の色で分けます。
-- ライラックは主な操作、選択中の項目、キーボードのフォーカスを示します。
+- テーマのアクセントの色は主な操作、選択中の項目、キーボードのフォーカスを示します。
 - TTS、RVC、モデルの取得は同じ行と操作部品で作り、1つのアプリとして感じられるようにします。
 
 ## 原則
@@ -592,7 +596,9 @@ The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). T
 
 ## 色
 
-配色はASTAROTのブランドの3色（`docs/brand/astarot/`）から作ります。Dark Plum `#261633`、Lilac `#A47AF5`、Off-White `#FAFAFC`です。役割に合う色がブランドにあれば、そのまま使います。
+既定のテーマはGraphiteで、ベースの色`#1F1F22`とアクセントの色`#9AA8F0`から作ります。Lilac以外のテーマはどれもLilacの配色から導きます。そのため、この章ではLilacの配色を説明し、色の名前もLilacでのものを使います。
+
+Lilacの配色はASTAROTのブランドの3色（`docs/brand/astarot/`）から作ります。Dark Plum `#261633`、Lilac `#A47AF5`、Off-White `#FAFAFC`です。役割に合う色がブランドにあれば、そのまま使います。
 
 なければDark PlumかLilacの明るさだけを変えて作ります。OKLCHの色相は元の色から3°以内に収め（Dark Plumは308°、Lilacは297°）、彩度は元の色を超えません。そのため、作った色が別の色相に寄ることも元の色より鮮やかになることもありません。
 
@@ -611,11 +617,13 @@ The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). T
 
 ### 段とテーマ
 
-アプリの色は10段の目盛り2本から取ります。1本はLilacから、もう1本はDark Plumから作り、どの役割も1つの段を使います。ほかのプリセットや利用者が決めた2色でも、同じ作り方で段を出します。
+アプリの色は10段の目盛り2本から取ります。1本はテーマのアクセントの色から、もう1本はベースの色から作り、どの役割も1つの段を使います。テーマ「Lilac」では、この2色がLilacとDark Plumです。
+
+Graphiteを含むほかのプリセットと利用者が決めた2色では、Lilacの段をもとに段を作ります。それぞれの段の明るさを保ち、色相を新しい色に合わせます。
 
 段と役割と試験の一覧は[CPUI版Segalのテーマ](docs/design/components/segal-theme.md)にあります。明るいテーマはありません。
 
-front matterの値は既定のテーマのものです。アプリで違うのは1つだけで、ポインターを載せた主なボタンの塗りは`state-active`（`#b797f8`）です。`primary-hover`は利用者向けマニュアルがここから読みます。
+front matterの値はテーマ「Lilac」のもので、利用者向けマニュアルの配色も同じ値です。アプリで違うのは1つだけで、ポインターを載せた主なボタンの塗りは`state-active`（`#b797f8`）です。`primary-hover`は利用者向けマニュアルがここから読みます。
 
 グラフと設定の地には`canvas`、移動のための列には濃い`rail`、欄と群には持ち上げた`surface`を使います。重いカードは作りません。オンかどうかはラベルとスイッチの位置でも示します。
 
@@ -878,7 +886,7 @@ Quick Chatは5秒たっても応答がなければ、編集に戻れることを
 
 群の行は角を丸めた1つの地に載せ、枠も行のあいだの線も引きません。枠は1つのモデルのような実体のあるまとまりにだけ付けます。
 
-読み出しは状態を言葉で書きます。色はその言葉を繰り返すだけで（稼働中はライラック、警告は琥珀色、失敗は赤）、言葉の代わりにはしません。
+読み出しは状態を言葉で書きます。色はその言葉を繰り返すだけで（稼働中はアクセントの色、警告は琥珀色、失敗は赤）、言葉の代わりにはしません。
 
 ### ページの並び
 
@@ -958,10 +966,10 @@ Quick Chatは5秒たっても応答がなければ、編集に戻れることを
 
 ### ボタン
 
-- ライラックのボタンは開始や同意のようにダイアログやフォームの目的になる操作に使います。ほかの操作は輪郭だけか地のないボタンにします。
+- アクセントの色で塗ったボタンは開始や同意のようにダイアログやフォームの目的になる操作に使います。ほかの操作は輪郭だけか地のないボタンにします。
 - 何かを止めるボタンと取り除くボタンは、塗りのない赤い文字です。止めるものがないあいだは半分の濃さで描き、場所とフォーカスとツールチップは残します。
 - 塗りのある赤い操作部品は下部バーの「すべて停止」だけです。
-- 取得の前に確認の画面を開くボタンは「取得内容を確認」です。ライラックにはしません。その画面のボタンを押すまで何も取得しないためです。
+- 取得の前に確認の画面を開くボタンは「取得内容を確認」です。アクセントの色では塗りません。その画面のボタンを押すまで何も取得しないためです。
 - グラフの操作は枠のないアイコンです。名前はツールチップと読み上げ名に入れます。
 
 ### 変わる部分の場所
@@ -1017,13 +1025,13 @@ PCにあるモデルはカードから使えます。PCにないモデルは取�
 
 ## 利用者向けマニュアル（site/）
 
-マニュアルは同じDark Studioで作った読むための場所です（2026-11-15に選びました）。アプリの見た目は外枠だけに使い、読む列は落ち着かせます。
+マニュアルは同じDark Studioの方向で作った読むための場所です（2026-11-15に選びました）。アプリの見た目は外枠だけに使い、読む列は落ち着かせます。
 
 1行は日本語で約40文字です。フォントは読む人のものを使い（ウェブフォントは使いません）、コントラストを十分に取ります。
 
 ### 配色
 
-- マニュアルはアプリの配色を明るい配色と暗い配色の両方で使います。Dark Plum、Lilac、Off-Whiteです（[サイトの作り直し](docs/design/site-redesign/README.md)の3）。暗い配色の値はこのファイルの色です。`tools/site_tokens.mjs`が、その値と「色」の決まりで作った明るい配色の値を、`--a-`の役割のトークンとして`site/theme/tokens.css`に書き出します。Pagesのワークフローがそのファイル、色相と彩度の決まり、コントラストを確かめます。マニュアルの部品は役割のトークンだけを使います。配色は読み手のOSが選び、上部のバーには切り替えのスイッチがあります。
+- マニュアルはブランドの配色を明るい配色と暗い配色の両方で使います。アプリのテーマ「Lilac」と同じ、Dark Plum、Lilac、Off-Whiteです（[サイトの作り直し](docs/design/site-redesign/README.md)の3）。暗い配色の値はこのファイルの色です。`tools/site_tokens.mjs`が、その値と「色」の決まりで作った明るい配色の値を、`--a-`の役割のトークンとして`site/theme/tokens.css`に書き出します。Pagesのワークフローがそのファイル、色相と彩度の決まり、コントラストを確かめます。マニュアルの部品は役割のトークンだけを使います。配色は読み手のOSが選び、上部のバーには切り替えのスイッチがあります。
 - Rspressはブランドの色を文字として描く（いまいるページ、ホバー、検索で一致したところ）ので、どちらの配色でも文字として読めるLilacの`state-active`を使います。ボタンのLilacの塗りは`primary`です。
 
 ### ページの部品

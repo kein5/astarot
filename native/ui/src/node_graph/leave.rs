@@ -405,7 +405,7 @@ mod tests {
     impl App for Host {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             let actions = self.view.show(ui, &NodeGraphContext {
-                theme: &SegalTheme::dark_studio(), projects: &self.projects,
+                theme: &SegalTheme::lilac(), projects: &self.projects,
                 voice: &VoiceState::default(), voice_ready: true,
                 audience: &LiveAudienceSummary::default(), width: 1280., height: 720.,
             });
@@ -439,7 +439,7 @@ mod tests {
         /// Plan A is open with one edit to keep and one undone.
         fn new() -> Self {
             let language = astarot_i18n::testing::use_language("en");
-            let mut ctx = Context::new(SegalTheme::dark_studio().with_reduced_motion(true).to_cpui_theme());
+            let mut ctx = Context::new(SegalTheme::lilac().with_reduced_motion(true).to_cpui_theme());
             ctx.set_window_focused(true);
             let host = Host {
                 view: NodeGraphView::new(),

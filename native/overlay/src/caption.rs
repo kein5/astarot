@@ -118,7 +118,7 @@ pub struct CaptionStyle {
 impl Default for CaptionStyle {
     fn default() -> Self {
         Self {
-            // ASTAROT Dark Studio translucent slate backdrop.
+            // A translucent slate backdrop.
             background_rgba: [18, 20, 26, 224],
             border_rgba: [92, 104, 128, 180],
             text_rgba: [248, 250, 252, 255],

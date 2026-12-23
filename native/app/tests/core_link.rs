@@ -1482,7 +1482,7 @@ fn the_settings_frame_gives_its_pages_the_link_and_asks_nothing_of_the_core() {
     run.ready();
     assert!(run.received().is_empty(), "start-up sent no requests: {:?}", run.received());
 
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut app = FramedPage { frame: SettingsFrame::new(), link: Arc::clone(&run.link), theme, given: Vec::new(), scaling: None };
     let mut target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
     let mut ctx = Context::new(theme.to_cpui_theme());

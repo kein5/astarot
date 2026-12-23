@@ -208,7 +208,7 @@ mod tests {
         }) {
             let _language = astarot_i18n::testing::use_language(language);
             for &(w, h, scale) in sizes {
-                let theme = SegalTheme::dark_studio().with_ui_scaling(scale).with_reduced_motion(true);
+                let theme = SegalTheme::lilac().with_ui_scaling(scale).with_reduced_motion(true);
                 let mut ctx = Context::new(theme.to_cpui_theme());
                 ctx.set_window_focused(true);
                 let mut target = Offscreen::with_fonts(w, h, 1., &fonts).unwrap();

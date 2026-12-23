@@ -129,7 +129,7 @@ mod tests {
     fn a_light_is_lit_only_for_what_is_live() {
         let _lang = astarot_i18n::testing::use_language("ja");
         let quiet = Lights::of(&LiveAudienceSummary { translation_live: true, ..Default::default() });
-        assert_eq!((quiet.width(&SegalTheme::dark_studio()), quiet.words()), (0., Vec::new()));
+        assert_eq!((quiet.width(&SegalTheme::lilac()), quiet.words()), (0., Vec::new()));
 
         let all = Lights::of(&LiveAudienceSummary {
             mic_live: true,
@@ -149,7 +149,7 @@ mod tests {
         assert_eq!(kinds(&all.outputs), ["core.chatbox", "core.output", "core.speaker_output", "core.caption", "core.file.srt"]);
         assert!(all.inputs.iter().chain(&all.outputs).all(|light| light.mark == ItemMark::Running));
         // Each has an icon of its own, not the one of an unknown kind.
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         let icons: std::collections::BTreeSet<_> = all.inputs.iter().chain(&all.outputs)
             .map(|light| format!("{:?}", kind_visual(light.kind, &theme).0)).collect();
         assert_eq!(icons.len(), 9);

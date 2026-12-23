@@ -58,7 +58,7 @@ fn found(output_on_cable: bool) -> MicStatus {
 impl Stage {
     /// The guide opened from its row.
     fn open(status: MicStatus, check: Check) -> Self {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut guide = VirtualMic::new();
         guide.set_for_test(status, check);
         let app = Host { guide, theme, urls: RecordingUrlOpener::default(), actions: Vec::new() };

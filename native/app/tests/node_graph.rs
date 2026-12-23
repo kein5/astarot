@@ -1208,7 +1208,7 @@ fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
         ("3840x2160@2x zoom=1.00 flowing-anim", 1920.0, 1080.0, 2.0, 1.00, true, false),
         ("3840x2160@2x zoom=0.45 LOD", 1920.0, 1080.0, 2.0, 0.45, false, false),
     ] {
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         let mut view = NodeGraphView::new();
         let mut vs = GraphViewState::default();
         vs.last_plan_id = 99;
@@ -1488,7 +1488,7 @@ fn overlay_geometry_open_close_minimal_pan_compact_680_and_emergency_stop() {
 fn measure_inspector_japanese_label_widths_at_398px_and_compact() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut target = offscreen_with_jp_fonts(398.0, 400.0, 1.0);
-    let theme = SegalTheme::dark_studio();
+    let theme = SegalTheme::lilac();
     let body_size = theme.typography.body;
     let labels = [
         ("出力先", ng::DESTINATION_LABEL.to_string()),
@@ -1618,7 +1618,7 @@ fn sidebar_host(run: &TestRealtime) -> LargeGraphHost {
     LargeGraphHost {
         mute_requests: 0,
         stops: 0,
-        theme: SegalTheme::dark_studio(),
+        theme: SegalTheme::lilac(),
         view: NodeGraphView::new(),
         projects,
         voice: VoiceState::default(),
@@ -1646,7 +1646,7 @@ fn the_status_bar_lights_what_is_live_and_keeps_its_controls_in_place() {
     for (width, scale) in [(1280., 100), (1280., 200), (860., 100), (860., 200), (640., 100), (640., 200)] {
         let mut host = sidebar_host(&run);
         host.width = width;
-        host.theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+        host.theme = SegalTheme::lilac().with_ui_scaling(scale);
         let mut ctx = Context::new(host.theme.to_cpui_theme());
         let mut target = offscreen_with_jp_fonts(width, host.height, 1.);
         let mut baseline = None;
@@ -1877,7 +1877,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         host.width = w;
         host.height = h;
-        host.theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+        host.theme = SegalTheme::lilac().with_ui_scaling(scale);
         host.projects.last_stop = failed.then_some((1, false));
         let short_search = matches!(shot, "short-search" | "low-recording");
         host.projects.notice = short_search.then_some(flow_text::STOP_FAILED);
@@ -3627,7 +3627,7 @@ fn icon_size(icon: cpui::IconName, side: f32) -> (i32, i32) {
         }
     }
     let mut target = Offscreen::new(48., 48., 1.).unwrap();
-    let _ = Context::new(SegalTheme::dark_studio().to_cpui_theme()).frame(&mut target, &mut Icon(icon, side));
+    let _ = Context::new(SegalTheme::lilac().to_cpui_theme()).frame(&mut target, &mut Icon(icon, side));
     drawn_size(&target, cpui::accesskit::Rect::new(0., 0., 48., 48.))
 }
 
@@ -4291,7 +4291,7 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
         for scale in [40, 100, 125, 150, 200] {
             let mut host = sidebar_host(&run);
             (host.width, host.height) = (width, height);
-            host.theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+            host.theme = SegalTheme::lilac().with_ui_scaling(scale);
             let mut ctx = Context::new(host.theme.to_cpui_theme());
             ctx.set_window_focused(true);
             let mut target = offscreen_with_jp_fonts(width, height, 1.);
