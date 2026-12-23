@@ -66,7 +66,7 @@ Notices and warnings appear in the bottom bar, one at a time on one line (decide
 
 The default workflow is always first. The saved workflows follow in the order the user gave them, then the drafts that have no saved file.
 
-- **Row.** A row holds a mark, the name and the switch, and nothing else (decided on 2026-12-23). They stand on one ground, so that the row reads as one thing. A press in the gap between two rows still reaches a name. Pressing the name opens the workflow. The switch starts or stops it. The [mark](#what-the-graph-shows-while-it-runs) shows the state. A dot follows the name while there are unsaved edits. The tooltip and screen readers give the state in words: the number of nodes, how many of them run, and the state of the microphone.
+- **Row.** A row holds a mark, the name and the switch, and nothing else (decided on 2026-12-23). They stand on one ground, so that the row reads as one thing. A press in the gap between two rows still reaches a name. The switch is drawn smaller than those of the settings up to a UI size of 100%, and grows to their size at 125%. The area that takes a press is no smaller than theirs. Pressing the name opens the workflow. The switch starts or stops it. The [mark](#what-the-graph-shows-while-it-runs) shows the state. A dot follows the name while there are unsaved edits. The tooltip and screen readers give the state in words: the number of nodes, how many of them run, and the state of the microphone.
 - **Commands of a row.** A right click or Shift+F10 opens Duplicate, Rename and Delete. The default workflow offers only Duplicate. A draft that was never saved cannot be deleted from the list.
 - **Order.** The user drags a row, or chooses the move command and uses the arrow keys, Enter and Escape. Only saved workflows move.
 - **Search.** The magnifier opens to its left into a field and is the right end of it while it is open. The magnifier keeps its place, and nothing below it moves. The list then shows only the names that hold every word typed, whatever their case and width, and one line in words when there are none. Escape in the field, or the magnifier again, closes it and shows every row. A row moved while the list is narrowed goes beside the rows it was dropped between, past the ones that are left out.
@@ -341,7 +341,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 先頭は必ず既定のワークフローである。その下に、保存したワークフローを利用者が決めた順で並べ、最後に保存先のファイルがない下書きを並べる。
 
-- **行。** 状態の印、名前、スイッチだけを置く（2026-12-23の決定）。3つは1枚の地に載せ、行を1つのまとまりに見せる。行と行の隙間を押しても、名前を押したことになる。名前を押すと開く。スイッチは開始と停止である。[印](#動作中の表示)が状態を示す。未保存の変更がある間は、名前の後ろに点を付ける。ツールチップと読み上げでは、ノードの数、動作中の数、マイクの状態を言葉で伝える。
+- **行。** 状態の印、名前、スイッチだけを置く（2026-12-23の決定）。3つは1枚の地に載せ、行を1つのまとまりに見せる。行と行の隙間を押しても、名前を押したことになる。スイッチは、表示100%までは設定のスイッチより小さく描き、125%で同じ大きさになる。押せる範囲は設定のスイッチより狭くしない。名前を押すと開く。スイッチは開始と停止である。[印](#動作中の表示)が状態を示す。未保存の変更がある間は、名前の後ろに点を付ける。ツールチップと読み上げでは、ノードの数、動作中の数、マイクの状態を言葉で伝える。
 - **行の操作。** 右クリックかShift+F10で「複製」「名前を変更」「ワークフローを削除」を開く。既定のワークフローで選べるのは複製だけである。一度も保存していない下書きは一覧から削除できない。
 - **並べ替え。** 行をドラッグするか、「並べ替え」を選んで矢印キー、Enter、Escで動かす。動かせるのは保存したワークフローだけである。
 - **検索。** 虫眼鏡を押すと左へ広がって入力欄になり、開いている間は虫眼鏡がその右端になる。虫眼鏡の位置と、下の表示は動かない。一覧には、入力した語をすべて名前に含むワークフローだけを出す。大文字と小文字、全角と半角は区別しない。1つもないときは、その旨を1行で出す。欄でEscを押すか、もう一度虫眼鏡を押すと欄を閉じ、すべての行に戻る。絞り込んでいる間に動かした行は、隠れた行を越えて、置いた場所の前後の行の隣に入る。

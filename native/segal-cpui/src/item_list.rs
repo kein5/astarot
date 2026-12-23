@@ -641,7 +641,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
             .h(height - ROW_GAP)
             .items_center()
             .gap(4. * scale)
-            .pr(ROW_INSET_X - 8.) // CPUI 0.4.2 adds an 8 px gap after an unlabeled switch.
+            .pr(ROW_INSET_X - 8. * crate::widgets::small_switch(theme)) // CPUI 0.4.2 adds an 8 px gap after an unlabeled switch.
             .rounded(theme.radii.control)
             .bg(rest)
             .when(picked, |r| r.bg(theme.palette.surface_elevated).ring(2., theme.palette.focus))
@@ -695,6 +695,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
                             name: Some(row.name),
                             description: Some(row.toggle_disabled_reason.unwrap_or(detail)),
                             at_row_end: true,
+                            small: true,
                             ..SwitchOptions::default()
                         },
                     );
