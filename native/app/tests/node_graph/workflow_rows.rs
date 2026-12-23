@@ -29,6 +29,14 @@ struct Stage {
     scale: f32,
 }
 
+impl Row {
+    /// Where the row, and the mark in it, stand: the first and the last column and line of its pixels.
+    fn stand(&self) -> (Rect, [u32; 4]) {
+        let (x, y) = (|| self.ink.iter().map(|p| p.0), || self.ink.iter().map(|p| p.1));
+        (self.place, [x().min().unwrap(), x().max().unwrap(), y().min().unwrap(), y().max().unwrap()])
+    }
+}
+
 impl Stage {
     fn new(run: &TestRealtime, template: WorkflowTemplate, scale: i64, still: bool) -> Self {
         let mut host = sidebar_host(run);
@@ -172,7 +180,7 @@ fn a_mark_alone_tells_the_state_and_the_words_stay_for_a_reader_and_the_tooltip(
             // Neither the row, its switch nor its mark moves with the state.
             let (disabled, switch) = stage.switch();
             assert!(!disabled, "{state} at {scale}%");
-            assert_eq!(place.get_or_insert((row.place, switch)), &(row.place, switch), "{state} at {scale}%");
+            assert_eq!(place.get_or_insert((row.stand(), switch)), &(row.stand(), switch), "{state} at {scale}%");
             assert_eq!(marks.entry(format!("{mark:?}")).or_insert_with(|| row.ink.clone()), &row.ink, "{state} at {scale}%");
             // The state of the applied workflow marks no other row.
             assert_eq!(stage.row("1 / 2  ").mark, ItemMark::Off, "{state} at {scale}%");
@@ -199,7 +207,7 @@ fn a_mark_alone_tells_the_state_and_the_words_stay_for_a_reader_and_the_tooltip(
         stage.frames(4, 60);
         let row = stage.applied();
         starts(&row, &ng::STATE_READ_ONLY.to_string());
-        assert_eq!((row.mark, row.place, stage.switch()), (ItemMark::Attention, place.0, (true, place.1)), "{scale}%");
+        assert_eq!((row.mark, row.stand(), stage.switch()), (ItemMark::Attention, place.0, (true, place.1)), "{scale}%");
         assert_eq!(stage.pointed(&row), row.hint, "{scale}%");
 
         // The Tab key opens the tooltip as the pointer does.
