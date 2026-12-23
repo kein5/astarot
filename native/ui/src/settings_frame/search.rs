@@ -435,12 +435,28 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[config_page::transcription::speechcpp_section::LABEL],
     ),
     entry(
+        "transcription.mic_language",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_LOCAL,
+        realtime::MIC_LANGUAGE,
+        Some(text::transcription::MIC_LANGUAGE_DESC),
+        &[realtime::AUTO_LANGUAGE, config_page::transcription::speechcpp_section::LABEL],
+    ),
+    entry(
         "transcription.listening_model",
         PageId::Transcription,
         sections::TRANSCRIPTION_LOCAL,
         realtime::LISTENING_MODEL,
         Some(realtime::LISTENING_MODEL_HELP),
         &[realtime::LISTENING_SAME, config_page::transcription::speechcpp_section::LABEL],
+    ),
+    entry(
+        "transcription.listening_language",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_LOCAL,
+        realtime::SPEAKER_LANGUAGE,
+        Some(text::transcription::LISTENING_LANGUAGE_DESC),
+        &[realtime::AUTO_LANGUAGE, config_page::transcription::speechcpp_section::LABEL],
     ),
     SettingEntry {
         names: &["speech.cpp", "Silero VAD", "VAD"],

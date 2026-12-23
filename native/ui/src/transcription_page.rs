@@ -40,6 +40,7 @@ use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, endpoint};
 use crate::model_downloads::{ModelDownloads, RowAction};
+use crate::recognition_language;
 use crate::setting_rows::{
     Destination, ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, key_row, said_under, slider_row, switch_row, text_field,
 };
@@ -52,7 +53,9 @@ pub mod rows {
     pub const CAPTION_MODEL: &str = "transcription.caption_model";
     pub const SERVER: &str = "transcription.server";
     pub const MIC_MODEL: &str = "transcription.mic_model";
+    pub const MIC_LANGUAGE: &str = "transcription.mic_language";
     pub const LISTENING_MODEL: &str = "transcription.listening_model";
+    pub const LISTENING_LANGUAGE: &str = "transcription.listening_language";
     pub const DOWNLOADS: &str = "transcription.downloads";
     pub const GROQ_KEY: &str = "transcription.groq_whisper_auth_key";
     pub const GROQ_MODEL: &str = "transcription.select_groq_whisper_model";
@@ -388,7 +391,7 @@ impl TranscriptionPage {
             self.engine_not_chosen = self.writes.refusal(rows::ENGINE).is_none() && config.transcription().engine.as_deref() != Some(asked.as_str());
         }
         let wait = self.downloads.poll_with(link, Some(config), now);
-        let waiting = [rows::ENGINE, rows::MIC_WORD_FILTER, rows::LISTENING_MODEL, rows::SERVER].iter().any(|row| self.writes.is_pending(row));
+        let waiting = [rows::ENGINE, rows::MIC_WORD_FILTER, rows::MIC_LANGUAGE, rows::LISTENING_MODEL, rows::LISTENING_LANGUAGE, rows::SERVER].iter().any(|row| self.writes.is_pending(row));
         match (wait, waiting) {
             (Some(wait), _) => Some(wait),
             (None, true) => Some(Duration::from_millis(100)),
@@ -708,6 +711,7 @@ impl TranscriptionPage {
             self.downloads.use_model(link, &chosen, false, config, now);
             ui.request_repaint();
         }
+        self.show_language(ui, theme, page, &realtime, link, ready, false, &mic_path);
 
         // Listening's model: same as Mic input, own file, and downloaded catalog models.
         let same_label = match &mic_match {
@@ -781,6 +785,8 @@ impl TranscriptionPage {
             }
             ui.request_repaint();
         }
+        let in_use = if listening_path.is_empty() { &mic_path } else { &listening_path };
+        self.show_language(ui, theme, page, &realtime, link, ready, true, in_use);
 
         if missing_mic && listening_refusal.is_none() {
             status_readout(ui, theme, ReadoutTone::Info, &source_models::MIC_REQUIRED.to_string());
@@ -790,6 +796,33 @@ impl TranscriptionPage {
         }
         if vad_path.is_empty() {
             status_readout(ui, theme, ReadoutTone::Warning, &own_text::VAD_MISSING_NOTE.to_string());
+        }
+    }
+
+    /// The language an input listens for. `model_path` is the file it uses on the bundled server:
+    /// an external one says what it takes only when an input starts.
+    #[allow(clippy::too_many_arguments)]
+    fn show_language(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, realtime: &Value, link: Option<&CoreLink>, ready: bool, listening: bool, model_path: &str) {
+        let (id, input, label, description) = if listening {
+            (rows::LISTENING_LANGUAGE, "speaker", realtime_text::SPEAKER_LANGUAGE, own_text::LISTENING_LANGUAGE_DESC)
+        } else {
+            (rows::MIC_LANGUAGE, "mic", realtime_text::MIC_LANGUAGE, own_text::MIC_LANGUAGE_DESC)
+        };
+        let saved = realtime[input]["language"].as_str().unwrap_or_default();
+        let bundled = realtime["server"] == "bundled";
+        let model = self.downloads.find_by_path("asr", model_path).filter(|model| bundled && !model.languages.is_empty());
+        let options = recognition_language::options(model, self.downloads.models(), saved);
+        let unusable = model.and_then(|model| recognition_language::refusal(model, saved));
+        let row = ChoiceRow { blocked: None, id, label, description: Some(description), value: saved, options: &options, disabled: !ready, refusal: self.writes.refusal(id) };
+        let chosen = choice_row(ui, theme, page, row);
+        if let Some(unusable) = unusable {
+            status_readout(ui, theme, ReadoutTone::Warning, &unusable);
+        }
+        if let Some(chosen) = chosen
+            && let Some(link) = link
+        {
+            self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ (input): { "language": chosen } })));
+            ui.request_repaint();
         }
     }
 
