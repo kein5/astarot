@@ -2745,6 +2745,7 @@ pub(crate) mod tests {
         Projects {
             default,
             active: None,
+            local_stands_in: false,
             saved: vec![p1, p2],
             forecast: Vec::new(),
             recording: false,

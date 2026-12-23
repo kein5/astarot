@@ -291,8 +291,8 @@ impl NodeGraphViewState {
             Some(warning(sidebar::preview_notice(reason)))
         } else if graph && self.session.as_ref().is_some_and(|open| open.file() == Some(SavedFile::Changed)) {
             Some(warning(ng::CHANGED_ELSEWHERE.to_string()))
-        } else if graph && !self.current_project(cx.projects).provider_matches(&cx.projects.default) {
-            Some(warning(flow_text::PROVIDER_CHANGED.to_string()))
+        } else if graph && let Some(words) = cx.projects.translator_words(&self.current_project(cx.projects)) {
+            Some(warning(words.to_string()))
         } else if !cx.audience.mic_live && self.sidebar.running.as_ref().is_some_and(has_mic_recognition) {
             Some(quiet(ng::MIC_IDLE))
         } else {

@@ -247,9 +247,7 @@ impl Core {
         let _guard = self.language_lock.lock().unwrap();
         let config = self.config();
         let tab = config.read(keys::SELECTED_TAB_NO);
-        let saved = config.read(keys::SELECTED_TRANSLATION_ENGINES);
-        let mut engines = saved.clone();
-        let mut engine = engines.engine(&tab).to_owned();
+        let mut engine = config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(&tab).to_owned();
         let mut selectable = self.selectable_translation_engines();
         if !selectable.contains(&engine) {
             engine = LOCAL_ENGINE.to_string();
@@ -258,9 +256,8 @@ impl Core {
         if same_language(your.tab(&tab), target.tab(&tab)) {
             engine = LOCAL_ENGINE.to_string();
         }
-        engines.set(&tab, &engine);
-        if engines != saved {
-            let _ = config.write(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        if engine == LOCAL_ENGINE {
+            self.put_local_in_place(&tab);
         }
         if self.fallback_unsupported_languages(&tab, &engine) {
             selectable = self.selectable_translation_engines();
@@ -409,7 +406,12 @@ pub fn set_engines(core: &Core, engines: Option<EnginesChoice>) -> Reply {
     let key = keys::SELECTED_TRANSLATION_ENGINES;
     // The saved value is read as the new one is written, under the language lock that the core's
     // own engine choices take too: a tab the request leaves keeps what is saved.
-    language_write(core, key, |config| engines.and_then(|engines| config.write_json_from(key, |saved| engines.setting(saved)).ok()))
+    language_write(core, key, |config| {
+        let choice = engines?;
+        let stored = config.write_json_from(key, |saved| choice.setting(saved)).ok()?;
+        core.keep_chosen_translators(&config.read(key));
+        Some(stored)
+    })
 }
 
 /// The tabs' own or target languages from the UI ([`LanguagesChoice`]): the value the input makes

@@ -1689,6 +1689,7 @@ impl App for SettingsApp {
                 let p = Projects {
                     default,
                     active: None,
+                    local_stands_in: false,
                     saved: Vec::new(),
                     forecast: Vec::new(),
                     recording: false,
