@@ -871,24 +871,30 @@ fn the_page_shows_no_explanations_and_keeps_them_behind_their_marks() {
     let forecast = "斜線は見込みで、実測ではありません。";
     for (name, snap, words, hints) in [
         ("within", snap_multi_models(), vec!["余裕あり"], vec![forecast]),
-        ("over", snap_over_budget(), vec!["VRChatの分まで使用中", "VRAM見込み", "制限中"], vec![forecast]),
+        (
+            "over",
+            snap_over_budget(),
+            vec!["VRChatの分まで使用中", "VRAM見込み", "制限中", "を超過", "この機能 +", "モデルを変更", "たった今", "を制限しました"],
+            vec![forecast, "どれかをオフにするか、軽いモデルに変えてください。", "残す分 4 GiB", "制限時の実測：ASTAROT"],
+        ),
         ("off", off, vec!["安全モードはオフです"], vec![forecast, "予算上限による制限はかかりません"]),
         ("integrated", integrated, vec!["専用GPUが見つかりません", "有効な機能はありません"], vec![forecast, "空き容量は不明です"]),
     ] {
         let stage = Stage::new(PageId::Resources, 1280., 1400., 1., Some(snap));
         let nodes = stage.ctx.accessibility().nodes;
         let drawn: Vec<_> = nodes.iter().filter_map(|(_, n)| n.value()).collect();
+        let buttons = nodes.iter().filter(|(_, n)| n.role() == cpui::accesskit::Role::Button).filter_map(|(_, n)| n.label());
+        let seen: Vec<_> = drawn.iter().copied().chain(buttons).collect();
         for word in words {
-            assert!(drawn.iter().any(|said| said.contains(word)), "{name} {word}: {drawn:?}");
+            assert!(seen.iter().any(|said| said.contains(word)), "{name} {word}: {seen:?}");
         }
         for hint in hints {
             assert!(nodes.iter().any(|(_, n)| n.role() == cpui::accesskit::Role::Button && n.description().is_some_and(|said| said.contains(hint))), "{name}: {hint}");
             assert!(!drawn.iter().any(|said| said.contains(hint)), "{name}: {hint}");
         }
-        // The sentences left: that nothing is held, and what lets a held feature start.
+        // The one sentence left says that nothing is held.
         let sentences: Vec<_> = drawn.iter().filter(|said| said.ends_with('。')).collect();
-        let kept = |said: &str| said.contains("止めている機能はありません") || said.contains("どれかをオフにするか");
-        assert!(sentences.iter().all(|said| kept(said)), "{name}: {sentences:?}");
+        assert!(sentences.iter().all(|said| said.contains("止めている機能はありません")), "{name}: {sentences:?}");
     }
 }
 

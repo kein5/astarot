@@ -481,7 +481,7 @@ impl ResourcesPage {
                 } else {
                     show_holds(ui, theme, page, &snap, &mut action);
                 }
-                show_hold_history(ui, theme, &snap.hold_history);
+                show_hold_history(ui, theme, page, &snap.hold_history);
             });
         });
 
@@ -595,8 +595,13 @@ fn info(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: &str) -> cpui::R
 
 /// A quiet line that says how things are, with the rest of it behind its "i", which is answered.
 pub(crate) fn quiet_line_with_hint(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: &str) -> cpui::Response {
+    line_with_hint(ui, theme, |ui| quiet_line(ui, theme, words), words, hint)
+}
+
+/// The line `words` as `draw` draws it, with `hint` behind the "i" after it, which is answered.
+fn line_with_hint(ui: &mut Ui<'_>, theme: &SegalTheme, draw: impl FnOnce(&mut Ui<'_>), words: &str, hint: &str) -> cpui::Response {
     ui.row().w_fill().items_center().gap(theme.spacing.xsmall + 2.0).children(|ui| {
-        quiet_line(ui, theme, words);
+        draw(ui);
         info(ui, theme, words, hint)
     })
 }
@@ -924,7 +929,8 @@ fn ago(moment: Instant) -> String {
     }
 }
 
-/// The features safe mode holds off now: why, and what would let them start.
+/// The features safe mode holds off now and why. What would let one start is behind the "i" of its
+/// row (decided on 2026-12-23).
 fn show_holds(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &ResourcesSnapshot, action: &mut Option<ResourcesAction>) {
     if !snap.safe_mode {
         page.tab_stop(&quiet_line_with_hint(ui, theme, &text::HOLDS_OFF.to_string(), &text::HOLDS_OFF_HINT.to_string()));
@@ -951,11 +957,9 @@ fn show_holds(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: 
                         .text_size(theme.typography.description)
                         .text_color(theme.palette.state_warning);
                 });
-                ui.text(&reason).w_fill().text_size(theme.typography.description);
-                ui.text(&next)
-                    .w_fill()
-                    .text_size(theme.typography.description)
-                    .text_color(theme.palette.secondary_text);
+                let small = theme.typography.description;
+                let mark = line_with_hint(ui, theme, |ui| { ui.text(&reason).text_size(small); }, &reason, &next);
+                page.tab_stop(&mark);
             });
             let open = ui.key(("hold-open", held.feature.id()), |ui| {
                 ui.button(text::HOLD_OPEN_SETTINGS.to_string()).outline().small().response()
@@ -976,8 +980,9 @@ fn hold_reason(resource: Resource, predicted: u64, limit: u64) -> String {
     }
 }
 
-/// What safe mode held off since the app started, the latest first: the core keeps eight.
-fn show_hold_history(ui: &mut Ui<'_>, theme: &SegalTheme, history: &[SafeModeHoldRecord]) {
+/// What safe mode held off since the app started, the latest first: the core keeps eight. The
+/// figures of the time are behind the "i" of the row (decided on 2026-12-23).
+fn show_hold_history(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, history: &[SafeModeHoldRecord]) {
     if history.is_empty() {
         return;
     }
@@ -1005,16 +1010,11 @@ fn show_hold_history(ui: &mut Ui<'_>, theme: &SegalTheme, history: &[SafeModeHol
         };
         list_row(ui, theme).children(|ui| {
             ui.column().w((72.0 * factor(theme)).round()).children(|ui| quiet_line(ui, theme, &ago(record.recorded_at)));
-            ui.column().w_fill().gap(2.0).children(|ui| {
-                ui.text(tr!(text::HISTORY_ITEM, feature = feature)).w_fill();
-                // i18n-exempt: only joins sentences that are translated apart
-                for words in [format!("{reason} · {left}"), measured] {
-                    ui.text(words)
-                        .w_fill()
-                        .text_size(theme.typography.description)
-                        .text_color(theme.palette.secondary_text);
-                }
-            });
+            let item = tr!(text::HISTORY_ITEM, feature = feature).to_string();
+            // i18n-exempt: only puts sentences that are translated apart on lines of their own
+            let figures = format!("{reason}\n{left}\n{measured}");
+            let mark = line_with_hint(ui, theme, |ui| { ui.text(&item); }, &item, &figures);
+            page.tab_stop(&mark);
         });
     }
 }
