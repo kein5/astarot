@@ -262,29 +262,31 @@ impl PcmStream {
         if !valid_style_tag(&options.style_tag) {
             return Err(SpeechError::new(Code::InvalidStyleTag));
         }
-        let instructions = (!is_blank(&options.instructions)).then_some(options.instructions.as_str());
+        let mut seed = options.seed;
+        let mut instructions = (!is_blank(&options.instructions)).then_some(options.instructions.as_str());
         let mut codec_decoder = options.codec_decoder.as_deref();
         let mut voice_caption = (!is_blank(&options.voice_caption)).then_some(options.voice_caption.as_str());
-        let style_tag = (!is_blank(&options.style_tag)).then(|| options.style_tag.trim());
-        let capability = if codec_decoder.is_some() || options.seed.is_some() || instructions.is_some() || voice_caption.is_some() || style_tag.is_some() {
+        let mut style_tag = (!is_blank(&options.style_tag)).then(|| options.style_tag.trim());
+        let capability = if codec_decoder.is_some() || seed.is_some() || instructions.is_some() || voice_caption.is_some() || style_tag.is_some() {
             Some(client.get_model_options(Some(token))?)
         } else {
             None
         };
         if let Some(capability) = &capability {
-            if let Some(seed) = options.seed {
-                let limits = capability.seed.ok_or(SpeechError::new(Code::TtsSeedUnsupported))?;
-                if !(limits.minimum..=limits.maximum).contains(&seed) {
-                    return Err(SpeechError::new(Code::TtsSeedOutOfRange));
+            let leave_out = |refusal: Code| if options.saved { Ok(()) } else { Err(SpeechError::new(refusal)) };
+            if let Some(value) = seed {
+                let in_range = capability.seed.map(|limits| (limits.minimum..=limits.maximum).contains(&value));
+                if in_range != Some(true) {
+                    leave_out(if in_range.is_none() { Code::TtsSeedUnsupported } else { Code::TtsSeedOutOfRange })?;
+                    seed = None;
                 }
             }
             if instructions.is_some() && !capability.instructions {
-                return Err(SpeechError::new(Code::TtsInstructionsUnsupported));
+                leave_out(Code::TtsInstructionsUnsupported)?;
+                instructions = None;
             }
             if voice_caption.is_some() && !capability.voice_caption {
-                if !options.saved_caption {
-                    return Err(SpeechError::new(Code::TtsVoiceCaptionUnsupported));
-                }
+                leave_out(Code::TtsVoiceCaptionUnsupported)?;
                 voice_caption = None;
             }
             // Only send a decoder the running model offers. PDD fixes its sampling
@@ -294,7 +296,8 @@ impl PcmStream {
             }
             // A model that does not read tags would read the tag aloud (Irodori-TTS v4 does).
             if style_tag.is_some() && !capability.tags {
-                return Err(SpeechError::new(Code::TtsTagsUnsupported));
+                leave_out(Code::TtsTagsUnsupported)?;
+                style_tag = None;
             }
         }
         let input = match style_tag {
@@ -325,7 +328,7 @@ impl PcmStream {
         // Shutting down wakes the reader; the stream owns the final close.
         token.register(move || interrupter.interrupt());
         token.check()?;
-        let body = serde_json::to_vec(&SpeechBody { model, input: &input, voice: &voice, language: &language, response_format: "pcm", seed: options.seed, instructions, voice_caption, codec_decoder })
+        let body = serde_json::to_vec(&SpeechBody { model, input: &input, voice: &voice, language: &language, response_format: "pcm", seed, instructions, voice_caption, codec_decoder })
             .expect("strings and integers always serialize");
         connection.send("POST", "/v1/audio/speech", Some(("application/json", &body))).map_err(|e| transport(e, false))?;
         let requested_at = Instant::now();

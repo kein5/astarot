@@ -2002,7 +2002,6 @@ speech_servers:
         speech_server_model_too_new: "A model file of this server needs a newer version of ASTAROT. Update ASTAROT in Settings → Updater, or choose another file."
         speech_server_model_unsupported: "A model file of this server is a kind of model this version of ASTAROT cannot use. Choose another file."
         speech_server_protocol: "The server answered in an unexpected way. Try again."
-        speech_server_low_latency_requires_gpu_irodori: "Low-latency standby needs an Irodori-TTS model on the GPU. Turn standby off or choose the GPU."
         speech_server_cleanup_unconfirmed: "Stopping the previous server could not be confirmed. Restart ASTAROT."
         speech_server_notification_failed: "The app was not told that the server stopped. Restart ASTAROT."
         speech_server_model_invalid: "This server has no usable model. Enter an existing GGUF file as its model file, then try again."
@@ -2238,7 +2237,6 @@ voice_ui:
         speech_server_device_failed: "Your PC's GPU could not run the TTS model. Update your GPU driver, or choose another model in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
         speech_server_out_of_memory: "Not enough memory to load the TTS model. Stop other GPU applications, or choose a smaller model in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
         speech_server_start_timeout: "The TTS model took too long to load. Choose a smaller model in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
-        speech_server_low_latency_requires_gpu_irodori: "Low-latency standby was turned on in an earlier version, and it needs an Irodori-TTS model running on the GPU. Choose an Irodori-TTS model in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again. If it still does not turn on, the model is not running on the GPU. Choose another \"Engine that reads Japanese\" on the same page."
         speech_server_busy: "The TTS server is still stopping. Wait a moment, then turn on Text to speech (TTS) again."
         speech_server_or_settings_not_ready: "The Text to speech (TTS) settings are incomplete. Check Settings → Text to speech (TTS) and the voice route."
         tts_state_changed: "The TTS state changed while switching. Try again."
@@ -2248,13 +2246,6 @@ voice_ui:
         tts_engine_query_failed: "The engine did not accept the text. Restart the engine and send again."
         tts_engine_synthesis_failed: "The engine could not make the voice. Restart the engine and send again."
         tts_engine_url_invalid: "Enter the engine URL in the form http://127.0.0.1:PORT."
-        # #1998: a voice description or a tag set for Irodori-TTS v5, with a model that does not take it.
-        tts_voice_caption_unsupported: "This model does not accept voice descriptions. Use a model that accepts Voice Caption, such as Irodori-TTS v5 Small, PDD4 or PDD2."
-        tts_tags_unsupported: "The TTS model does not read tags, and would read aloud the tag that was set in an earlier version. Choose an Irodori-TTS v5 model in Settings → \"Text to speech (TTS)\"."
-        # A seed or instructions set for speech.cpp, with a model that does not take it or this seed.
-        tts_seed_unsupported: "The TTS model does not take a seed, and one was set in an earlier version. Choose another model in Settings → \"Text to speech (TTS)\"."
-        tts_seed_out_of_range: "The TTS model does not take the seed that was set in an earlier version. Choose another model in Settings → \"Text to speech (TTS)\"."
-        tts_instructions_unsupported: "The TTS model does not take instructions, and one was set in an earlier version. Choose another model in Settings → \"Text to speech (TTS)\"."
         # #1998: speech.cpp refused the voice description, the instructions or the text, as longer than the
         # model takes. Irodori-TTS v5 counts tokens, and a text with many kanji has more of them.
         tts_voice_caption_refused: "The voice description is too long. Shorten \"Voice Caption\" under Settings → \"Text to speech (TTS)\". Even a description under 500 characters can be too long."

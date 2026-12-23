@@ -255,16 +255,13 @@ fn a_bundle_that_fails_its_check_is_logged_for_each_folder() {
 fn a_server_that_does_not_get_ready_is_logged_with_why() {
     let _turn = turn();
     let folder = Folder::new();
-    for (mode, low_latency, timeout, code, line) in [
-        ("wait", false, Duration::from_millis(500), Code::SpeechServerStartTimeout, "speech_server_start_timeout: speech_server.ready: not_listening"),
-        ("overflow", false, SECOND, Code::SpeechServerProtocol, "speech_server_protocol: speech_server.output: line_too_long"),
-        ("badhealth", false, SECOND, Code::SpeechServerReadiness, "speech_server_readiness: speech_server.ready: status (http 500)"),
-        ("wrong", false, SECOND, Code::SpeechServerModelTasks, "speech_server_model_tasks: speech_server.ready: tasks_mismatch"),
-        // The low-latency standby needs Irodori-TTS on a GPU.
-        ("tts", true, SECOND, Code::SpeechServerLowLatencyRequiresGpuIrodori, "speech_server_low_latency_requires_gpu_irodori: speech_server.ready: model_unsupported"),
-        ("irodori_cpu", true, SECOND, Code::SpeechServerLowLatencyRequiresGpuIrodori, "speech_server_low_latency_requires_gpu_irodori: speech_server.ready: on_cpu"),
+    for (mode, timeout, code, line) in [
+        ("wait", Duration::from_millis(500), Code::SpeechServerStartTimeout, "speech_server_start_timeout: speech_server.ready: not_listening"),
+        ("overflow", SECOND, Code::SpeechServerProtocol, "speech_server_protocol: speech_server.output: line_too_long"),
+        ("badhealth", SECOND, Code::SpeechServerReadiness, "speech_server_readiness: speech_server.ready: status (http 500)"),
+        ("wrong", SECOND, Code::SpeechServerModelTasks, "speech_server_model_tasks: speech_server.ready: tasks_mismatch"),
     ] {
-        let told = failed(folder.options(mode, low_latency), launch(FAKE, timeout), Hooks::default());
+        let told = failed(folder.options(mode, false), launch(FAKE, timeout), Hooks::default());
         assert_eq!(told, (Some(code), vec![line.to_owned()]), "{mode}");
     }
 }
