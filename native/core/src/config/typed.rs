@@ -1185,7 +1185,7 @@ mod tests {
 
     #[test]
     fn the_realtime_settings_read_field_by_field_and_write_the_form_their_check_keeps() {
-        use crate::config::voice_settings::{RealtimeServer, normalize_realtime};
+        use crate::config::voice_settings::{InputLanguage, RealtimeServer, normalize_realtime};
         let dir = tempfile::tempdir().unwrap();
         let config = opened(dir.path());
 
@@ -1195,7 +1195,7 @@ mod tests {
         let settings = config.read(keys::REALTIME_ASR_SETTINGS);
         assert_eq!(settings.to_stored().to_string(), stored.to_string());
         assert!(settings.bundled());
-        assert_eq!((settings.mic.language.as_str(), settings.speaker.language.as_str()), ("ja", "auto"));
+        assert_eq!((&settings.mic.language, &settings.speaker.language), (&InputLanguage::Preset, &InputLanguage::Preset));
         assert!(settings.mic.follow_devices && settings.mic.endpoint.is_none() && settings.vocabulary.builtin);
         // The defaults are those of a value that chose nothing, the external server among them.
         assert_eq!(RealtimeAsrSettings::default().to_stored().to_string(), normalize_realtime(&json!({})).unwrap().to_string());
@@ -1241,11 +1241,13 @@ mod tests {
         changed.silence_duration_ms = None;
         changed.vocabulary.removed.clear();
         changed.speaker.follow_devices = true;
+        changed.mic.language = InputLanguage::Chosen("ja".into());
         assert_eq!(config.write(keys::REALTIME_ASR_SETTINGS, changed.clone()), Ok(changed.clone()));
         let written = config.read_json(keys::REALTIME_ASR_SETTINGS);
         assert_eq!(written.to_string(), changed.to_stored().to_string());
         assert_eq!((written["vad_threshold"].to_string(), written["vocabulary"].get("removed")), ("0.05".to_owned(), None));
         assert_eq!(written["speaker"]["follow_devices"], true, "kept where it says otherwise than the pinned device");
+        assert_eq!(written["mic"]["follow_preset"], false, "kept where the language alone would follow the preset");
         assert_eq!(config.transcription().realtime, changed);
         // A value the check refuses is not written.
         let mut refused = changed.clone();

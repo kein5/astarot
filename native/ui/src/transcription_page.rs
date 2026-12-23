@@ -26,7 +26,8 @@
 use astarot_i18n::keys::cpui::settings::translation as feedback;
 use std::time::{Duration, Instant};
 
-use astarot_core::config::Config;
+use astarot_core::config::{Config, keys};
+use astarot_core::controller::audio_devices::Source;
 use astarot_i18n::keys::config_page::common as common_text;
 use astarot_i18n::keys::config_page::transcription as text;
 use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
@@ -728,7 +729,7 @@ impl TranscriptionPage {
             self.downloads.use_model(link, &chosen, false, config, now);
             ui.request_repaint();
         }
-        self.show_language(ui, theme, page, &realtime, link, ready, false, &mic_path);
+        self.show_language(ui, theme, page, config, link, ready, false, &mic_path);
 
         // Listening's model: same as Mic input, own file, and downloaded catalog models.
         let same_label = match &mic_match {
@@ -806,7 +807,7 @@ impl TranscriptionPage {
             ui.request_repaint();
         }
         let in_use = if listening_path.is_empty() { &mic_path } else { &listening_path };
-        self.show_language(ui, theme, page, &realtime, link, ready, true, in_use);
+        self.show_language(ui, theme, page, config, link, ready, true, in_use);
 
         if missing_mic && listening_refusal.is_none() {
             status_readout(ui, theme, ReadoutTone::Info, &source_models::MIC_REQUIRED.to_string());
@@ -819,21 +820,25 @@ impl TranscriptionPage {
         }
     }
 
-    /// The language an input listens for. `model_path` is the file it uses on the bundled server:
-    /// an external one says what it takes only when an input starts.
+    /// The language an input listens for: that of its preset, unless another is chosen here.
+    /// `model_path` is the file it uses on the bundled server: an external one says what it takes
+    /// only when an input starts.
     #[allow(clippy::too_many_arguments)]
-    fn show_language(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, realtime: &Value, link: Option<&CoreLink>, ready: bool, listening: bool, model_path: &str) {
-        let (id, input, label, description) = if listening {
-            (rows::LISTENING_LANGUAGE, "speaker", realtime_text::SPEAKER_LANGUAGE, own_text::LISTENING_LANGUAGE_DESC)
+    fn show_language(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, listening: bool, model_path: &str) {
+        let realtime = config.read(keys::REALTIME_ASR_SETTINGS);
+        let (id, input, source, saved, label, description) = if listening {
+            (rows::LISTENING_LANGUAGE, "speaker", Source::Speaker, &realtime.speaker.language, realtime_text::SPEAKER_LANGUAGE, own_text::LISTENING_LANGUAGE_DESC)
         } else {
-            (rows::MIC_LANGUAGE, "mic", realtime_text::MIC_LANGUAGE, own_text::MIC_LANGUAGE_DESC)
+            (rows::MIC_LANGUAGE, "mic", Source::Mic, &realtime.mic.language, realtime_text::MIC_LANGUAGE, own_text::MIC_LANGUAGE_DESC)
         };
-        let saved = realtime[input]["language"].as_str().unwrap_or_default();
-        let bundled = realtime["server"] == "bundled";
-        let model = self.downloads.find_by_path("asr", model_path).filter(|model| bundled && !model.languages.is_empty());
-        let options = recognition_language::options(model, self.downloads.models(), saved);
-        let unusable = model.and_then(|model| recognition_language::refusal(model, saved));
-        let row = ChoiceRow { blocked: None, id, label, description: Some(description), value: saved, options: &options, disabled: !ready, refusal: self.writes.refusal(id) };
+        // Until the core runs, no workflow is applied and the settings' own preset counts.
+        let preset = link.map_or_else(|| recognition_language::settings_preset(config, source), |link| link.backend().core().preset_languages(source));
+        let model = self.downloads.find_by_path("asr", model_path).filter(|model| realtime.bundled() && !model.languages.is_empty());
+        let catalog = self.downloads.models();
+        let options = recognition_language::options(model, catalog, &preset, saved);
+        let unusable = model.and_then(|model| recognition_language::refusal(model, catalog, &preset, saved));
+        let value = recognition_language::option_of(saved);
+        let row = ChoiceRow { blocked: None, id, label, description: Some(description), value, options: &options, disabled: !ready, refusal: self.writes.refusal(id) };
         let chosen = choice_row(ui, theme, page, row);
         if let Some(unusable) = unusable {
             status_readout(ui, theme, ReadoutTone::Warning, &unusable);
@@ -841,7 +846,8 @@ impl TranscriptionPage {
         if let Some(chosen) = chosen
             && let Some(link) = link
         {
-            self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ (input): { "language": chosen } })));
+            let change = if chosen == recognition_language::PRESET { json!({ "follow_preset": true }) } else { json!({ "language": chosen, "follow_preset": false }) };
+            self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ (input): change })));
             ui.request_repaint();
         }
     }

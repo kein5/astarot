@@ -3389,24 +3389,30 @@ fn the_language_of_each_input_is_chosen_on_the_page_and_saved_alone() {
     run.ready();
     let before = run.read("realtime_asr_settings");
     let mut stage = stage_on(&run, PageId::Transcription);
-    for (setting, label, input, first, next, code) in [
-        ("transcription.mic_language", "Mic input language", "mic", "Japanese", "Korean", "ko"),
-        ("transcription.listening_language", "Listening language", "speaker", "Detect automatically (auto)", "Arabic", "ar"),
+    for (setting, label, input, preset, first, next, code) in [
+        ("transcription.mic_language", "Mic input language", "mic", "Japanese (language preset)", "Detect automatically (auto)", "Arabic", "ar"),
+        ("transcription.listening_language", "Listening language", "speaker", "English (language preset)", "Detect automatically (auto)", "Arabic", "ar"),
     ] {
         assert!(stage.app.frame.open_setting(setting), "{setting}");
         stage.frames_until("the choice has the keyboard and the catalog's languages", |stage| {
             stage.focused() == Some((Role::ComboBox, label.to_owned())) && !stage.app.transcription.downloads_mut().models().is_empty()
         });
-        assert_eq!(stage.node(Role::ComboBox, label).value(), Some(first));
-        stage.key(Key::Down);
-        stage.frames_until("the page shows the language the core saved", |stage| {
-            run.read("realtime_asr_settings")[input]["language"] == code && stage.node(Role::ComboBox, label).value() == Some(next)
-        });
+        assert_eq!(stage.node(Role::ComboBox, label).value(), Some(preset));
+        let saved = |language: &str| run.read("realtime_asr_settings")[input]["language"] == language;
+        for (key, shown, language) in [(Key::Down, first, "auto"), (Key::Down, next, code), (Key::Up, first, "auto"), (Key::Down, next, code)] {
+            stage.key(key);
+            stage.frames_until("the page shows the language the core saved", |stage| saved(language) && stage.node(Role::ComboBox, label).value() == Some(shown));
+        }
+        let mut expected = before.clone();
+        expected[input]["language"] = serde_json::json!(code);
+        assert_eq!(run.read("realtime_asr_settings"), expected, "the other input keeps its preset");
+        // Back to the preset: the settings are as they were.
+        for shown in [first, preset] {
+            stage.key(Key::Up);
+            stage.frames_until("the page shows the choice before", |stage| stage.node(Role::ComboBox, label).value() == Some(shown));
+        }
+        assert_eq!(run.read("realtime_asr_settings"), before);
     }
-    let mut expected = before;
-    expected["mic"]["language"] = serde_json::json!("ko");
-    expected["speaker"]["language"] = serde_json::json!("ar");
-    assert_eq!(run.read("realtime_asr_settings"), expected);
     assert!(run.link.shutdown(TIMEOUT));
 }
 

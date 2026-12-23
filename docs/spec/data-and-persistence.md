@@ -190,6 +190,20 @@ The optional microphone caption worker keeps consent beside `config.json` in `mi
 
 When saved settings exist and their `REALTIME_ASR_SETTINGS` does not choose `bundled` itself, `server` is set to `external` (the core's `Config::migrate_realtime_server`). This covers a missing `REALTIME_ASR_SETTINGS`, one without `server`, and one the core cannot read. It keeps people who used an external server with the earlier default from being moved to the bundled server by an update. The rest of the saved value is not changed. Settings with nothing saved, and files that cannot be read, are treated like a new install and stay `bundled`. No step is recorded. With the bundled server and no models yet, `/get/data/vad_available` is `false` until the recognition and VAD models are set, and the settings screen opens the models' setup.
 
+### Language of each input
+
+Each source of `REALTIME_ASR_SETTINGS` (`mic`, `speaker`) listens for the languages of its language preset, or for one language chosen for it (decision of 2026-12-23). `follow_preset` tells which:
+
+- `true`: the source follows the preset. `language` is then saved as its default, `ja` for `mic` and `auto` for `speaker`, whatever it was sent as.
+- `false`: `language` is the user's choice: a code of speech.cpp, or `auto`.
+- Absent or `null`: a source whose `language` is that default, or that has none, follows the preset. Any other language is a choice.
+- The core writes the field only for a choice of the default itself, as `false`. Everything else is saved as before.
+- A change leaves the fields it does not have as they were saved, and the result is read by the same rules. So a change of the device keeps the choice, and settings that are read and sent back as they are change nothing.
+
+The rule for an absent field reads the settings of versions before the field. They wrote the default for every source, also where nobody had chosen a language, so the default says nothing about a choice. A user who had taken another language and then the default again cannot be told apart and follows the preset too. That user chooses the language again on the Speech recognition (ASR) page. Settings with a choice of the default cannot be read by versions that do not know the field: they reject all of `REALTIME_ASR_SETTINGS`, as with `removed`.
+
+[Consent and sending data out](cross-cutting.md#consent-and-sending-data-out) says which language of a preset a session listens for.
+
 ### Compute devices and compute types
 
 Only translation (CTranslate2) has a choice of compute device and compute type. Speech recognition's `SELECTED_TRANSCRIPTION_COMPUTE_DEVICE` and `SELECTED_TRANSCRIPTION_COMPUTE_TYPE` were removed together with local Whisper, and are not loaded even if an old `config.json` has them.
@@ -834,6 +848,20 @@ RVCの変換でマイクの音声を区切る長さは、`DIRECT_VOICE_SETTINGS`
 `REALTIME_ASR_SETTINGS`の`server`は、ローカルの音声認識（speech.cpp）が同梱サーバー（`bundled`）を使うか、外部サーバー（`external`）を使うかを表す。新しい設定の既定は、読み上げのサーバーと同じく`bundled`である（#1266）。それまでの既定は`external`で、既定の`base_url`の`http://127.0.0.1:8080`へつないでいた。`server`のない保存値も`external`として読んでいた。
 
 保存した設定があり、その`REALTIME_ASR_SETTINGS`が自分で`bundled`を選んでいないときは、`server`を`external`にする（中核の`Config::migrate_realtime_server`）。`REALTIME_ASR_SETTINGS`がない設定、`server`のない設定、中核が読めない設定がこれに当たる。前の版の既定のまま外部サーバーを使っていた人が、更新で同梱サーバーに移らないようにするためである。保存してある値のほかの項目は変えない。何も保存していない設定と読めないファイルは新しく入れたときと同じで、`bundled`のままになる。段階は記録しない。同梱サーバーでモデルがまだないときは、認識モデルとVADモデルを設定するまで`/get/data/vad_available`は`false`で、設定画面はモデルの準備を開く。
+
+### 入力ごとの言語
+
+`REALTIME_ASR_SETTINGS`の各入力（`mic`、`speaker`）は、言語プリセットの言語か、その入力に選んだ1つの言語を聞き取る（2026-12-23 の決定）。どちらかは`follow_preset`で決まる。
+
+- `true`：プリセットに合わせる。`language`は、送られた値にかかわらず既定の値で保存する。既定は`mic`が`ja`、`speaker`が`auto`である。
+- `false`：`language`は利用者が選んだ値である。speech.cpp の言語コードか`auto`になる。
+- ないとき、または`null`：`language`が既定の値か、`language`がない入力は、プリセットに合わせる。ほかの言語なら、選んだ値とみなす。
+- 中核がこの項目を書くのは、既定と同じ値を選んだときだけで、値は`false`である。ほかの設定は前と同じ形で保存する。
+- 変更に含まれない項目は保存したときのまま残し、重ねた結果を同じ決まりで読む。そのため、機器だけの変更では選択を保ち、読んだ設定をそのまま送り返しても何も変わらない。
+
+項目がないときの決まりは、この項目がなかった版の設定を読むためにある。前の版は、だれも言語を選んでいない入力にも必ず既定の値を書いた。そのため、既定の値からは選んだかどうかが分からない。ほかの言語を選んだあとで既定の値に戻した人も見分けられず、プリセットに合わせる。その人は「音声認識（ASR）」のページで言語を選び直す。既定と同じ値を選んだ設定は、この項目を知らない版では読めない。`removed`と同じく`REALTIME_ASR_SETTINGS`全体を受け付けない。
+
+プリセットのどの言語を聞き取るかは[同意と外部への送信](cross-cutting.md#同意と外部への送信)にある。
 
 ### 計算デバイスと計算型
 
