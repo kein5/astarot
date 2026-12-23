@@ -45,7 +45,7 @@ impl DeviceWatch for NoWatch {}
 
 /// A PC with no audio device.
 #[derive(Clone)]
-struct NoAudio;
+pub struct NoAudio;
 
 impl DeviceBackend for NoAudio {
     fn enumerate(&self) -> RawLists {

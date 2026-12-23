@@ -23,6 +23,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_adapters::osc::{OscArg, decode_packet};
 use astarot_core::config::Platform;
+use astarot_core::controller::messages::plan::Project;
+use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved};
 use astarot_core::controller::{RealtimeLimits, Services};
 use astarot_core::vr_overlay::runtime::fake::FakeVr;
 use astarot_translation::fake::FakeProviders;
@@ -2379,6 +2381,69 @@ fn captions_refuse_a_missing_manual_mic_even_with_a_working_default() {
     let mark = run.ui.send("/set/enable/transcription_send", None);
     assert_eq!(switch_failure(&run, mark), "realtime_device_missing");
     assert!(run.capture.opened().is_empty());
+}
+
+/// A saved workflow whose microphone node holds `device`.
+fn workflow_with_microphone(core: &astarot_core::controller::Core, device: Saved) -> Project {
+    let mut plan = core.default_project().duplicate("Headset".into());
+    assert!(plan.graph.nodes.iter_mut().find(|node| node.id == "in.mic").unwrap().set_own(&NodeValue::Capture(device)));
+    core.save_project(plan).unwrap()
+}
+
+#[test]
+fn a_missing_microphone_says_whether_a_workflows_node_or_the_device_page_chose_it() {
+    let gone = "mic:Windows WASAPI:{gone}";
+    let fake = FakeAudio::with(windows(&[("USB Mic", "{other}")], Some("{other}"), &[], None));
+    let saved = json!({"AUTO_MIC_SELECT":false, "SELECTED_MIC_HOST":"Windows WASAPI",
+        "SELECTED_MIC_DEVICE":"Desk Mic", "SELECTED_MIC_DEVICE_ID":gone});
+    let run = start_changed(Platform::Linux, saved, true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
+    let core = run.ui.backend.core();
+    let own = workflow_with_microphone(core, Saved { host: "Windows WASAPI".into(), name: "Headset Mic".into(), id: gone.into(), auto: false });
+    for (project, reason) in [(own, "realtime_node_device_missing"), (core.default_project(), "realtime_device_missing")] {
+        assert!(core.select_project(project, core.delivery_epoch()));
+        let mark = run.ui.send("/set/enable/transcription_send", None);
+        assert_eq!(switch_failure(&run, mark), reason);
+    }
+    assert!(run.capture.opened().is_empty());
+}
+
+#[test]
+fn a_nodes_microphone_replaced_while_it_runs_is_told_as_the_nodes() {
+    use astarot_audio_routing::{graph::{self, Endpoint}, manager::Topology, snapshot::{DefaultMic, Host, RawLists}};
+    let usb = "alsa_input.usb-Test_Mic-00.analog-stereo";
+    let endpoint = |serial| Endpoint { cookie: 7, serial, name: usb.into(), media_class: "Audio/Source".into() };
+    let lists = |serial: u64| {
+        let (mics, default) = graph::microphone_devices(&[
+            json!({"type": graph::CORE, "info": {"cookie": 7}}),
+            json!({"id": 10, "type": graph::NODE, "info": {"props": {
+                "node.name": usb, "node.description": "USB Mic", "media.class": "Audio/Source",
+                "object.serial": serial, "device.api": "alsa", "factory.name": "api.alsa.pcm.source"
+            }}}),
+        ]);
+        RawLists {
+            mic_devices: vec![("PipeWire".into(), mics)],
+            default_mic_device: DefaultMic {
+                host: Host { index: 0, name: "PipeWire".into() },
+                device: default.unwrap_or_else(astarot_audio_routing::identity::Device::no_device),
+            },
+            ..RawLists::none()
+        }
+    };
+    let fake = FakeAudio::with(lists(70));
+    let run = start_changed(Platform::Linux, json!({}), true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
+    run.capture.replace_endpoint(Source::Mic, endpoint(70), "USB Mic");
+    let core = run.ui.backend.core();
+    let own = workflow_with_microphone(core, Saved { host: "PipeWire".into(), name: "USB Mic".into(), id: format!("pipewire:{usb}"), auto: false });
+    assert!(core.select_project(own, core.delivery_epoch()));
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the node's microphone opened", || run.capture.running(Source::Mic) == 1);
+
+    let mark = run.ui.lines().len();
+    run.capture.replace_endpoint(Source::Mic, endpoint(478), "USB Mic");
+    fake.set(lists(478));
+    fake.event(Topology::DeviceChanged);
+    assert_eq!(switch_failure(&run, mark), "realtime_node_device_missing");
+    eventually("the capture stopped", || run.capture.running(Source::Mic) == 0);
 }
 
 #[test]

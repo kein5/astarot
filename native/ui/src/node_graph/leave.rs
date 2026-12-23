@@ -139,6 +139,11 @@ impl NodeGraphViewState {
         }
     }
 
+    /// Opens the workflow `id` at one of its nodes, asked about as [`Self::open_workflow`] is.
+    pub(crate) fn open_node(&mut self, id: u64, node: String) {
+        self.ask_to_leave(Leaving::OpenNode { id, node });
+    }
+
     /// Takes the question back from outside it: the user goes on with the edits as they are.
     pub(crate) fn keep_editing(&mut self) {
         if let Some(question) = &mut self.leaving {
@@ -348,8 +353,8 @@ impl NodeGraphViewState {
                         ui.text(tr!(ng::leave::COPY)).w_fill().text_size(theme.typography.description);
                     }
                 });
-                ui.flow().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
-                    let stay = ui.button(tr!(ng::leave::STAY)).ghost().response();
+                crate::confirm::answers(ui, theme, |ui| {
+                    let stay = ui.button(tr!(ng::leave::STAY)).outline().response();
                     focus_when_shown(ui, &stay);
                     if stay.clicked() {
                         answer = Some(Answer::Stay);
