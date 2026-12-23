@@ -5333,6 +5333,7 @@ node_graph:
         one_translates: "Each input is translated by one node. If several are connected to it, ASTAROT uses the language preset of the first one you placed that leads to an output."
         page_notice: "The applied workflow \"{{name}}\" sets these in its nodes: {{items}}. Changing them here does not affect that workflow."
         mic_missing: "The microphone chosen in a node of the applied workflow \"{{name}}\" was not found. Reconnect it, or choose another one in that node."
+        speaker_missing: "The speaker chosen in a node of the applied workflow \"{{name}}\" was not found. Reconnect it, or choose another one in that node."
         open_node: "Open the node \"{{name}}\""
         item_separator: ", "
         translate: "Translate"

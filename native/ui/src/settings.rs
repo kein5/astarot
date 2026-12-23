@@ -1294,6 +1294,8 @@ impl SettingsApp {
         first_run::Found {
             mic: mic.filter(|name| names_mic(name)),
             speaker: self.listening_speaker(),
+            mic_node: None,
+            speaker_node: None,
             virtual_mic: (self.virtual_mic.is_supported() && self.virtual_mic.status().is_some()).then(|| self.virtual_mic.cable().is_some()),
             desktop_captions,
         }
@@ -1316,10 +1318,11 @@ impl SettingsApp {
         })
     }
 
-    /// The node of the applied workflow that chose the microphone, with its workflow.
-    fn mic_of_node(&self) -> Option<(Project, GraphNode)> {
+    /// The node of the applied workflow that chose the device of `kind`, "core.mic" or
+    /// "core.speaker", with its workflow.
+    fn node_that_chose(&self, kind: &str) -> Option<(Project, GraphNode)> {
         let project = self.core_link.as_ref()?.backend().core().active_project()?;
-        let node = project.graph.node_in_use("core.mic").filter(|node| node.capture_choice().is_some_and(|device| !device.auto))?.clone();
+        let node = project.graph.node_in_use(kind).filter(|node| node.capture_choice().is_some_and(|device| !device.auto))?.clone();
         Some((project, node))
     }
 
@@ -1374,7 +1377,10 @@ impl SettingsApp {
     /// "Next" turned on here (the desktop captions through the realtime controller, the window's
     /// size).
     fn show_first_run(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
-        let found = self.first_run_found();
+        let mut found = self.first_run_found();
+        if self.first_run.is_open() {
+            (found.mic_node, found.speaker_node) = (self.node_that_chose("core.mic"), self.node_that_chose("core.speaker"));
+        }
         let progress = self.progress_for(&found);
         let link = self.core_link.clone();
         let outcome = self.first_run.show(ui, theme, &self.config, link.as_deref(), &found, &progress);
@@ -1395,6 +1401,9 @@ impl SettingsApp {
         }
         if let Some(page) = outcome.open_page {
             self.leave_graph_for(Some(page));
+        }
+        if let Some((workflow, node)) = outcome.open_node {
+            self.node_graph.open_node(workflow, node);
         }
         if outcome.open_virtual_mic_guide {
             self.virtual_mic.open_guide(ui);
@@ -1456,7 +1465,7 @@ impl SettingsApp {
                 let vrchat_missing = suggested && !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
                 let captions_missing = suggested && progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
                 if mic_missing || vrchat_missing || captions_missing {
-                    let of_node = if mic_missing { self.mic_of_node() } else { None };
+                    let of_node = if mic_missing { self.node_that_chose("core.mic") } else { None };
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                         if mic_missing {
                             let words = match &of_node {
@@ -1468,8 +1477,7 @@ impl SettingsApp {
                         }
                         ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
                             if let Some((project, node)) = &of_node {
-                                let label = tr!(node_text::OPEN_NODE, name = crate::node_graph::search::node_title(node)).to_string();
-                                let open = ui.button(&label).outline().response();
+                                let open = crate::node_graph::search::open_node_button(ui, node);
                                 page.tab_stop(&open);
                                 if open.clicked() {
                                     self.node_graph.open_node(project.id, node.id.clone());

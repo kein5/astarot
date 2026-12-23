@@ -16,10 +16,13 @@
 //!   menu, or via the return button after visiting a setup page.
 
 use astarot_core::config::{Config, keys};
+use astarot_core::controller::messages::plan::Project;
+use astarot_core::controller::messages::plan::free_graph::GraphNode;
 use astarot_i18n::keys::config_page::page_link;
 use astarot_i18n::keys::cpui::first_run as own_text;
 use astarot_i18n::keys::cpui::safeguard;
 use astarot_i18n::keys::first_run_setup as text;
+use astarot_i18n::keys::node_graph::settings as node_text;
 use astarot_i18n::tr;
 use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, status_readout};
@@ -28,6 +31,7 @@ use serde_json::{Value, json};
 use crate::appearance_page::LANGUAGES;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::feature_switches::Feature;
+use crate::node_graph::search::open_node_button;
 use crate::settings_frame::PageId;
 use crate::settings_frame::usage::{Environment, Purpose, picked_purposes, save_environment, save_purposes, toggle_purpose};
 pub use crate::setup_progress::{Focus, focus_of};
@@ -115,6 +119,10 @@ pub struct Found {
     /// The microphone the settings name; none when there is none.
     pub mic: Option<String>,
     pub speaker: Speaker,
+    /// The nodes of the applied workflow that chose the microphone and the speaker, with it: one
+    /// that is missing is chosen again there, not on the Device page.
+    pub mic_node: Option<(Project, GraphNode)>,
+    pub speaker_node: Option<(Project, GraphNode)>,
     /// Whether a virtual cable was found, where the virtual microphone can be looked for and its
     /// list was read.
     pub virtual_mic: Option<bool>,
@@ -130,6 +138,8 @@ pub struct Outcome {
     pub create_workflow: bool,
     /// Open this page: the setup was closed for it.
     pub open_page: Option<PageId>,
+    /// Open this node of this workflow: the setup was closed for it.
+    pub open_node: Option<(u64, String)>,
     /// Open the virtual microphone's guide: the setup was closed for it.
     pub open_virtual_mic_guide: bool,
     /// Open the control panel so the user can toggle Mic input / Listening / Translation.
@@ -311,11 +321,12 @@ impl FirstRun {
         dialog(ui, theme, SETUP_DIALOG, &title, |ui| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| match self.step {
                 Step::Uses => self.show_uses(ui, theme, config, link, found, &mut outcome, &mut close),
-                Step::Prepare => self.show_prepare(ui, theme, link, progress, &mut outcome, &mut close),
+                Step::Prepare => self.show_prepare(ui, theme, link, found, progress, &mut outcome, &mut close),
             });
         });
-        if close || outcome.restore_setup_card || outcome.open_page.is_some() || outcome.open_virtual_mic_guide || outcome.open_control_panel {
-            self.returning = outcome.open_page.is_some() || outcome.open_virtual_mic_guide;
+        let detour = outcome.open_page.is_some() || outcome.open_node.is_some() || outcome.open_virtual_mic_guide;
+        if close || outcome.restore_setup_card || detour || outcome.open_control_panel {
+            self.returning = detour;
             self.close();
             ui.close_dialog(SETUP_DIALOG);
         }
@@ -458,11 +469,13 @@ impl FirstRun {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn show_prepare(
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
         link: Option<&CoreLink>,
+        found: &Found,
         progress: &SetupProgress,
         outcome: &mut Outcome,
         close: &mut bool,
@@ -523,14 +536,20 @@ impl FirstRun {
             if *mic_required || mic.is_some() {
                 let (tone, words) = match mic {
                     Some(name) => (ReadoutTone::Active, name.clone()),
-                    None => (ReadoutTone::Failed, tr!(text::found::MIC_MISSING).to_string()),
+                    None => (ReadoutTone::Failed, match &found.mic_node {
+                        Some((project, _)) => tr!(node_text::MIC_MISSING, name = project.name.as_str()),
+                        None => tr!(text::found::MIC_MISSING),
+                    }.to_string()),
                 };
                 status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::MIC)));
             }
             let heard = match speaker {
                 Speaker::Unknown => None,
                 Speaker::Named(name) => Some((ReadoutTone::Active, name.clone())),
-                Speaker::Missing => Some((ReadoutTone::Failed, tr!(text::found::SPEAKER_MISSING).to_string())),
+                Speaker::Missing => Some((ReadoutTone::Failed, match &found.speaker_node {
+                    Some((project, _)) => tr!(node_text::SPEAKER_MISSING, name = project.name.as_str()),
+                    None => tr!(text::found::SPEAKER_MISSING),
+                }.to_string())),
             };
             if let Some((tone, words)) = heard {
                 status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::SPEAKER)));
@@ -545,7 +564,18 @@ impl FirstRun {
                 };
                 status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::VIRTUAL_MIC)));
             }
+            let to_choose_again = [
+                found.mic_node.as_ref().filter(|_| *mic_required && mic.is_none()),
+                found.speaker_node.as_ref().filter(|_| *speaker == Speaker::Missing),
+            ];
             ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                for (project, node) in to_choose_again.into_iter().flatten() {
+                    let open_node = open_node_button(ui, node);
+                    first_focus.get_or_insert(open_node);
+                    if open_node.clicked() {
+                        outcome.open_node = Some((project.id, node.id.clone()));
+                    }
+                }
                 let open_device = open_page_button(ui, PageId::Device, None);
                 first_focus.get_or_insert(open_device);
                 if open_device.clicked() {
