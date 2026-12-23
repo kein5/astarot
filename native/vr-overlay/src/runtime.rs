@@ -182,6 +182,8 @@ pub mod fake {
     pub struct State {
         pub running: bool,
         pub refuse_connect: bool,
+        /// Whether no more overlays are made.
+        pub refuse_overlays: bool,
         pub fail_raw: bool,
         /// Like `fail_raw`, but only for pictures larger than the 1×1 clear on the windows
         /// (`ASTAROT0`…, not the pointer's `ASTAROT_pointer_*` marks): connecting still works, showing
@@ -391,6 +393,9 @@ pub mod fake {
     impl Session for FakeSession {
         fn create_overlay(&mut self, key: &str, _name: &str) -> Result<Handle, VrError> {
             let mut s = self.state.lock().unwrap();
+            if s.refuse_overlays {
+                return Err(VrError("CreateOverlay: refused".into()));
+            }
             s.next_handle += 1;
             let handle = s.next_handle;
             s.created.push((key.to_string(), handle));

@@ -481,16 +481,19 @@ impl Overlay {
             let surface = match target {
                 Target::Log(surface) => surface,
                 Target::Page(pane) => {
-                    let (width, height) = state.panes.size(pane);
-                    aims.push(Aim {
-                        hand,
-                        pane,
-                        place: place_on(hit.uv, width, height),
-                        trigger: controller.is_some_and(|c| c.trigger()),
-                        pressed_now,
-                        stick: controller.map_or((0.0, 0.0), |c| c.axis),
-                        hit: (hit.point, hit.normal),
-                    });
+                    // Buttons that cannot be read are not let go of: the hand has left the page.
+                    if let Some(controller) = controller {
+                        let (width, height) = state.panes.size(pane);
+                        aims.push(Aim {
+                            hand,
+                            pane,
+                            place: place_on(hit.uv, width, height),
+                            trigger: controller.trigger(),
+                            pressed_now,
+                            stick: controller.axis,
+                            hit: (hit.point, hit.normal),
+                        });
+                    }
                     continue;
                 }
             };

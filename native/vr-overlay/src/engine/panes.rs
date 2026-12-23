@@ -58,6 +58,8 @@ pub(super) struct Panes {
     /// The view [`Overlay::pane_events`] told last.
     told: PaneView,
     error: Option<String>,
+    /// When overlays that SteamVR refused are asked for again.
+    retry_at: Option<f64>,
 }
 
 impl Panes {
@@ -144,6 +146,7 @@ impl Panes {
         self.sight = LauncherSight::default();
         self.close();
         self.triggers.clear();
+        self.retry_at = None;
     }
 }
 
@@ -183,6 +186,11 @@ impl Overlay {
             let made = self.drop_pane(&mut state, pane).and_then(|()| self.make_pane(&mut state, pane));
             if let Err(error) = made {
                 self.pane_failed(&mut state, &error);
+                if state.panes.handle(pane).is_none() {
+                    // One page without the other is no use. The loop asks for both again.
+                    self.drop_panes(&mut state);
+                    self.shared.panes_changed.notify_all();
+                }
             }
         }
     }
@@ -250,8 +258,11 @@ impl Overlay {
         let handle = self.create(state, pane.overlay_key())?;
         state.panes.handles[pane.index()] = Some(handle);
         let session = state.session.as_mut().expect("connected");
-        session.set_sort_order(handle, pane.sort_order())?;
-        session.set_width(handle, pane.width_m() as f32)?;
+        let placed = session.set_sort_order(handle, pane.sort_order()).and_then(|()| session.set_width(handle, pane.width_m() as f32));
+        if let Err(error) = placed {
+            let _ = self.drop_pane(state, pane);
+            return Err(error);
+        }
         if let Some(picture) = state.panes.pictures[pane.index()].clone() {
             self.upload_pane(state, pane, &picture)?;
         }
@@ -304,8 +315,14 @@ impl Overlay {
     /// they show.
     pub(super) fn update_panes(&self, state: &mut State, pose_of: super::input::PoseOf, now: f64) {
         if state.panes.handles.iter().any(Option::is_none) {
+            // Refused for the moment, such as while SteamVR is busy. The captions go on meanwhile.
+            let retry_at = *state.panes.retry_at.get_or_insert(now + self.shared.options.steamvr_poll.as_secs_f64());
+            if state.panes.on && now >= retry_at {
+                self.make_panes(state);
+            }
             return;
         }
+        state.panes.retry_at = None;
         let before = state.panes.view();
         let head = pose_of(Some(HMD));
         let result = self.update_launcher(state, pose_of, head.as_ref(), now).and_then(|()| self.update_panel(state, head.as_ref()));

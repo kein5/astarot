@@ -218,6 +218,7 @@ fn the_launcher_comes_with_a_look_at_the_wrist_and_goes_with_it() {
     rig.overlay.shutdown();
 }
 
+// CT-24 (docs/spec/contracts.md): the trigger presses the page inside VR where the laser meets it.
 #[test]
 fn a_trigger_presses_where_the_laser_is() {
     let rig = Rig::start(true);
@@ -289,6 +290,30 @@ fn a_trigger_held_before_and_a_laser_that_slips_off_are_no_click() {
     rig.hold(0, (0.0, 0.0));
     rig.ticks();
     assert!(!rig.any(|e| matches!(e.input, PaneInput::Up { .. })), "let go of outside");
+    rig.overlay.shutdown();
+}
+
+#[test]
+fn a_press_is_given_up_when_the_buttons_can_no_longer_be_read() {
+    let rig = Rig::start(true);
+    rig.open();
+    rig.aim(PANEL, (0.5, 0.5));
+    rig.ticks();
+    rig.press();
+    rig.wait("pressed", || rig.any(|e| is_down(&e.input)));
+    rig.vr.set_controller(RIGHT, None);
+    rig.wait("given up", || rig.any(|e| e.input == PaneInput::Leave));
+    // Answering again with the trigger still held, and then let go: neither is a press.
+    rig.events.borrow_mut().clear();
+    rig.press();
+    rig.wait("pointed at", || rig.any(|e| e.pane == Pane::Panel));
+    rig.hold(0, (0.0, 0.0));
+    rig.ticks();
+    assert!(rig.events.borrow().iter().all(|e| matches!(e.input, PaneInput::Move { .. })), "{:?}", rig.events.borrow());
+    rig.press();
+    rig.wait("a new press counts", || rig.any(|e| is_down(&e.input)));
+    rig.hold(0, (0.0, 0.0));
+    rig.wait("let go", || rig.any(|e| matches!(e.input, PaneInput::Up { .. })));
     rig.overlay.shutdown();
 }
 
@@ -483,6 +508,41 @@ fn a_page_steamvr_refuses_is_logged_once_and_its_overlay_is_gone_once() {
     assert_eq!(gone.iter().filter(|handle| **handle == first).count(), 1);
     let logs = ["ASTAROT0", "ASTAROT1"].map(|key| rig.vr.handle(key).unwrap());
     assert!(logs.iter().all(|log| gone.contains(log)), "the captions' own go with SteamVR");
+}
+
+#[test]
+fn pages_steamvr_has_no_overlay_for_are_asked_for_again() {
+    let rig = Rig::start(false);
+    let refuse = |refuse| rig.vr.with(|s| s.refuse_overlays = refuse);
+    let refused = || rig.log.lock().unwrap().iter().filter(|line| line.contains("a page inside VR failed")).count();
+    // From the start.
+    refuse(true);
+    rig.overlay.set_panes(true);
+    rig.overlay.show_pane(Pane::Launcher, picture(LAUNCHER_PX));
+    let until = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < until {
+        rig.ticks();
+    }
+    assert!(!rig.view.borrow().connected && rig.vr.handle(LAUNCHER).is_none());
+    assert_eq!(refused(), 1, "it is said once");
+    assert!(rig.overlay.initialized() && rig.visible("ASTAROT0"), "the logs go on");
+    refuse(false);
+    rig.wait("the launcher shows", || rig.view.borrow().connected && rig.visible(LAUNCHER));
+
+    // And when one is lost later: neither is of use alone.
+    rig.open();
+    let lost = [LAUNCHER, PANEL].map(|key| rig.vr.handle(key).unwrap());
+    refuse(true);
+    rig.vr.with(|s| s.fail_raw = true);
+    rig.overlay.show_pane(Pane::Panel, picture((64, 16)));
+    assert!(rig.vr.with(|s| lost.iter().all(|handle| s.destroyed.contains(handle))), "both at once");
+    rig.wait("told", || !rig.view.borrow().connected && rig.view.borrow().panel == PanelView::Closed);
+    refuse(false);
+    rig.vr.with(|s| s.fail_raw = false);
+    rig.wait("the launcher is back", || rig.view.borrow().connected && rig.visible(LAUNCHER) && rig.vr.handle(LAUNCHER) != Some(lost[0]));
+    assert_eq!(rig.shown(LAUNCHER), Some(LAUNCHER_PX), "with the picture it had");
+    rig.open();
+    rig.overlay.shutdown();
 }
 
 #[test]
