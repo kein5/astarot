@@ -214,8 +214,8 @@ The approval record [rvc-base-artifacts.proposal.json](../records/rvc-base-artif
 `files` holds the three files the app downloads now (`hubert_base/config.json`, `hubert_base/pytorch_model.bin`, `rmvpe.onnx`),
 and `earlier_files` the two that the earlier PyTorch runtime downloaded and that are now recognized only so they can be deleted (`rmvpe.pt`,
 `hubert_base/preprocessor_config.json`). On 2026-11-15, the size and SHA-256 of `rmvpe.onnx` were confirmed through the Hugging Face API
-to match the values at the pinned revision. A test (`tests/voice/test_vc_runtime_setup.py`) checks that the pinned download values and
-the record match exactly, with nothing missing or extra.
+to match the values at the pinned revision. A test (`the_setup_fetches_exactly_the_rvc_files_the_approval_record_lists` in
+`native/voice-conversion/src/runtime.rs`) checks that the pinned download values and the record match exactly, with nothing missing or extra.
 
 The upstream conditions are as follows (checked on 2026-11-15).
 
@@ -278,7 +278,7 @@ By the owner's decision on the open items of #322, `rmvpe.onnx` stays in use. In
 
 On 2026-11-16, the Hugging Face API confirmed that the sizes and blob IDs of the five files in the record (the three downloaded now and the two earlier ones) match the record. For the LFS files, the SHA-256 matched as well.
 
-The files are downloaded by the Python sidecar on the default path (`src-python/models/voice_conversion/runtime_setup.py`) and by the Rust core (`native/voice-conversion/src/runtime.rs`; item 6 of the decisions needed in [core-integration.md](../records/core-integration.md)). The core downloads with the same pinned values as Python and writes the same version string to `receipt.json` (a unit test of `native/voice-conversion` checks that it matches the four versions computed in Python). A test (`tests/voice/test_vc_runtime_setup.py`) checks that the pinned values in Python match the record.
+The Rust core downloads the files (`native/voice-conversion/src/runtime.rs`). At the time of the approval, the Python sidecar downloaded them too, with the same pinned values; it was removed in 0.6.0. The core keeps writing the version string Python wrote to `receipt.json`, and a unit test of `native/voice-conversion` checks it against the four versions computed in Python. The test named in [RVC base models](#rvc-base-models) checks that the pinned values match the record.
 
 ## RVC additions (2026-10-29, no models downloaded)
 
@@ -1204,8 +1204,8 @@ Mozillaが公開しているMPL-2.0の本文を使った。補いのないクレ
 `files`は今アプリが取得する3つ（`hubert_base/config.json`、`hubert_base/pytorch_model.bin`、`rmvpe.onnx`）、
 `earlier_files`は以前のPyTorch実行環境が取得し、今は削除のためだけに見分ける2つ（`rmvpe.pt`、
 `hubert_base/preprocessor_config.json`）。`rmvpe.onnx`のサイズとSHA-256は、2026-11-15にHugging FaceのAPIで
-固定revisionの値と一致することを確かめた。試験（`tests/voice/test_vc_runtime_setup.py`）は、取得の固定値と
-記録が過不足なく一致することを確かめる。
+固定revisionの値と一致することを確かめた。試験（`native/voice-conversion/src/runtime.rs`の
+`the_setup_fetches_exactly_the_rvc_files_the_approval_record_lists`）は、取得の固定値と記録が過不足なく一致することを確かめる。
 
 上流の条件は次のとおり（2026-11-15確認）。
 
@@ -1267,7 +1267,7 @@ NOTICEに「RVC base models」の節を足して、出所を示した。
 
 2026-11-16にHugging FaceのAPIで、記録の5ファイル（今取得する3つと以前の2つ）のサイズとblob IDが記録と一致することを確かめた。LFSのファイルはSHA-256も一致した。
 
-取得するのは、既定の経路のPythonのサイドカー（`src-python/models/voice_conversion/runtime_setup.py`）と、Rustの中核（`native/voice-conversion/src/runtime.rs`、[core-integration.md](../records/core-integration.md)の「判断が要ること」の6）。中核はPythonと同じ固定値で取得し、`receipt.json`の版も同じ文字列にする（`native/voice-conversion`の単体の試験が、Pythonで計算した4通りの版と一致することを確かめる）。Pythonの固定値と記録の一致は、試験（`tests/voice/test_vc_runtime_setup.py`）が確かめている。
+取得するのはRustの中核（`native/voice-conversion/src/runtime.rs`）。承認の時点では、Pythonのサイドカーも同じ固定値で取得していた（0.6.0で削除）。中核は今も、`receipt.json`の版をPythonが書いていた文字列にする。`native/voice-conversion`の単体の試験が、Pythonで計算した4通りの版と一致することを確かめる。固定値と記録の一致は、[RVCの基礎モデル](#rvcの基礎モデル)に挙げた試験が確かめる。
 
 ## RVC追加分（2026-10-29、モデル未取得）
 
