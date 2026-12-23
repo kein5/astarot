@@ -2176,6 +2176,64 @@ mod tests {
         assert!(!graph.preview_over_limit);
     }
 
+    /// What pointing `x` px into an 800 px bar for the first 8 of 16 GiB says of `segments`.
+    fn pointed_at(x: f32, segments: &[(&str, u64)]) -> Option<String> {
+        let segments: Vec<_> = segments
+            .iter()
+            .map(|&(label, bytes)| BarSegment {
+                label: label.into(),
+                bytes,
+                color: SegalTheme::default().palette.primary,
+                style: SegmentStyle::Solid,
+            })
+            .collect();
+        let ruler = Ruler { resource: Resource::Vram, end: 8 * GIB, limit: None, whole: false };
+        hit_test_segment(x, 800.0, &ruler, &segments, 16 * GIB)
+    }
+
+    #[test]
+    fn pointing_at_a_bar_names_the_segment_there_with_its_amount_and_share() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        // 200, 100 and 50 px, and nothing after them.
+        let bar = [("Speech", 2 * GIB), ("App", GIB), ("Other", 512 * MIB)];
+        for (from, to, said) in [
+            (1.0, 199.0, Some("Speech: 2.0 GiB (13% of 16.0 GiB)")),
+            (201.0, 299.0, Some("App: 1.0 GiB (6% of 16.0 GiB)")),
+            (301.0, 349.0, Some("Other: 512 MiB (3% of 16.0 GiB)")),
+            (351.0, 799.0, None),
+        ] {
+            for x in [from, to] {
+                assert_eq!(pointed_at(x, &bar).as_deref(), said, "{x} px");
+            }
+        }
+        assert_eq!(pointed_at(1.0, &[]), None);
+    }
+
+    #[test]
+    fn a_thin_segment_can_be_pointed_at_and_one_past_the_end_is_cut_there() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        // 1 MiB is a tenth of a pixel. It takes up 4 px, and the next one starts after it.
+        let thin = [("Thin", MIB), ("App", GIB)];
+        for (x, said) in [
+            (3.5, Some("Thin: 1 MiB (0% of 16.0 GiB)")),
+            (4.5, Some("App: 1.0 GiB (6% of 16.0 GiB)")),
+            (103.5, Some("App: 1.0 GiB (6% of 16.0 GiB)")),
+            (104.5, None),
+        ] {
+            assert_eq!(pointed_at(x, &thin).as_deref(), said, "{x} px");
+        }
+        // An estimate can add up to more than the bar holds. The words keep the full amount.
+        let over = [("Speech", 6 * GIB), ("App", 4 * GIB)];
+        for (x, said) in [
+            (599.0, Some("Speech: 6.0 GiB (38% of 16.0 GiB)")),
+            (601.0, Some("App: 4.0 GiB (25% of 16.0 GiB)")),
+            (799.0, Some("App: 4.0 GiB (25% of 16.0 GiB)")),
+            (803.0, None),
+        ] {
+            assert_eq!(pointed_at(x, &over).as_deref(), said, "{x} px");
+        }
+    }
+
     #[test]
     fn a_full_bar_is_a_full_budget_until_something_passes_the_limit() {
         let theme = SegalTheme::default();

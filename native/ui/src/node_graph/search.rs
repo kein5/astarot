@@ -102,7 +102,7 @@ pub fn normalize_search(text: &str) -> String {
     text.nfkc().collect::<String>().to_lowercase()
 }
 
-/// Localized display name for a [`PortKind`].
+/// The name of a type of port. Every port's own name starts with it.
 pub fn port_label(kind: PortKind) -> Key {
     match kind {
         PortKind::Audio => ng::PORT_AUDIO,
