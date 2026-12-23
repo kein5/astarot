@@ -424,6 +424,50 @@ fn a_new_workflow_takes_no_name_that_a_saved_one_has() {
 }
 
 #[test]
+fn a_new_workflow_opens_with_the_name_of_its_template_and_the_first_free_number() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::with_saved(&["Captions only", "Listening"]);
+    let field = ng::stage2::TEMPLATE_NAME_LABEL.to_string();
+    let name = |desk: &Desk| desk.stage.node(Role::TextInput, &field).value().unwrap_or_default().to_owned();
+    let choose = |desk: &mut Desk, template: astarot_i18n::Key| {
+        desk.stage.click(Role::Button, &template.to_string());
+        desk.stage.frames(2);
+        name(desk)
+    };
+    desk.press(&ng::stage2::NEW_WORKFLOW.to_string());
+    assert_eq!(name(&desk), "Captions only 2");
+    assert!(!desk.stage.says(&ng::sidebar::DUPLICATE.to_string()));
+    desk.press(&ng::stage2::TEMPLATE_CREATE_BUTTON.to_string());
+
+    // The open one, saved nowhere yet, has its name too.
+    desk.press(&ng::stage2::NEW_WORKFLOW.to_string());
+    assert_eq!(name(&desk), "Captions only 3");
+    assert_eq!(choose(&mut desk, ng::stage2::TEMPLATE_STREAMING_NAME), "Streaming");
+    assert_eq!(choose(&mut desk, ng::stage2::TEMPLATE_LISTENING_NAME), "Listening 2");
+
+    // A name the user wrote stays, until the field is empty again.
+    desk.stage.click(Role::TextInput, &field);
+    desk.stage.type_text("!");
+    let written = name(&desk);
+    assert!(written.contains('!'), "{written}");
+    assert_eq!(choose(&mut desk, ng::stage2::TEMPLATE_STREAMING_NAME), written);
+    desk.stage.click(Role::TextInput, &field);
+    for _ in written.chars() {
+        desk.stage.key(Key::Backspace);
+    }
+    assert!(name(&desk).is_empty() && desk.stage.says(&ng::sidebar::MISSING.to_string()));
+    assert_eq!(choose(&mut desk, ng::stage2::TEMPLATE_CAPTION_ONLY_NAME), "Captions only 3");
+
+    // Nor does the next one start from it.
+    desk.stage.click(Role::TextInput, &field);
+    desk.stage.type_text("!");
+    desk.stage.key(Key::Escape);
+    desk.press(&ng::stage2::NEW_WORKFLOW.to_string());
+    assert_eq!(name(&desk), "Captions only 3");
+    desk.end();
+}
+
+#[test]
 fn a_new_name_too_long_to_save_is_refused_while_it_is_typed() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut desk = Desk::with_saved(&["Talk"]);

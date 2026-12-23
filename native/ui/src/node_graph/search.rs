@@ -859,7 +859,7 @@ mod tests {
         let _lang = astarot_i18n::testing::use_language("ja");
         let project = sample_project();
         let catalog = build_node_catalog(&project);
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         struct Host {
             panel: SearchPanel,
             catalog: Vec<NodeMeta>,
@@ -875,7 +875,7 @@ mod tests {
         }
         let mut host = Host { panel: SearchPanel::default(), catalog, theme, last_action: None };
         host.panel.request_focus();
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(420.0, 400.0, 1.0).unwrap();
         for _ in 0..3 {
@@ -919,7 +919,7 @@ mod tests {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             let rect = cpui::Rect::new(0., 0., self.width, self.height);
             ui.column().w(rect.w).h(rect.h).children(|ui| {
-                if let Some(action) = self.panel.show_in_rect(ui, &SegalTheme::dark_studio(), &self.catalog, None, rect) {
+                if let Some(action) = self.panel.show_in_rect(ui, &SegalTheme::lilac(), &self.catalog, None, rect) {
                     self.action = Some(action);
                 }
             });
@@ -935,7 +935,7 @@ mod tests {
             action: None,
         };
         host.panel.request_focus();
-        let mut ctx = cpui::Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = cpui::Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = cpui::Offscreen::new(540., 360., 1.).unwrap();
         for _ in 0..3 {
@@ -1053,7 +1053,7 @@ mod tests {
             width: 540., height: 320., action: None,
         };
         host.panel.request_focus();
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(540., 360., 1.).unwrap();
         for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
@@ -1085,7 +1085,7 @@ mod tests {
             width: 540., height: 128., action: None,
         };
         host.panel.request_focus();
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(540., 360., 1.).unwrap();
         for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }

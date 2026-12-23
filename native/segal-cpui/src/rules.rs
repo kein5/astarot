@@ -278,10 +278,10 @@ fn every_scale_has_ten_steps_from_light_to_dark() {
         }
     }
     found.assert_none();
-    // The default theme's brand colors stand where `DESIGN.md` names them.
-    let p = SegalPalette::dark_studio();
-    assert_eq!(p.neutral.get(Step::S700), ThemeColors::DEFAULT.base(), "Dark Plum");
-    assert_eq!(p.brand.get(Step::S500), ThemeColors::DEFAULT.accent(), "Lilac");
+    // Lilac's brand colors stand where `DESIGN.md` names them.
+    let p = SegalPalette::lilac();
+    assert_eq!(p.neutral.get(Step::S700), ThemeColors::LILAC.base(), "Dark Plum");
+    assert_eq!(p.brand.get(Step::S500), ThemeColors::LILAC.accent(), "Lilac");
     assert_eq!(p.neutral.get(Step::S50), Color::hex(0xfafafc), "Off-White");
     assert_eq!(Step::ALL.map(Step::number), [50, 100, 200, 300, 400, 500, 600, 700, 800, 900]);
 }
@@ -311,7 +311,7 @@ fn every_role_is_a_step_of_a_scale_or_a_kept_color() {
         }
         // The warning, failed and destructive colors are the same in every theme; a speaker's
         // color keeps its hue, and only its lightness moves.
-        let same = KeptColors::DARK_STUDIO;
+        let same = KeptColors::LILAC;
         let fixed = [p.state_warning, p.state_failed, p.danger, p.danger_active];
         found.expect(fixed == [same.state_warning, same.state_failed, same.danger, same.danger_active], || {
             format!("{}: a kept color moved", case.name)
@@ -407,7 +407,7 @@ fn every_role_is_named_for_what_it_does() {
         "lilac", "plum", "white", "black", "red", "green", "blue", "amber", "purple", "violet", "pink", "grey", "gray", "salmon",
         "dark", "light",
     ];
-    let names: Vec<&str> = roles(&SegalPalette::dark_studio()).into_iter().map(|(name, ..)| name).collect();
+    let names: Vec<&str> = roles(&SegalPalette::lilac()).into_iter().map(|(name, ..)| name).collect();
     for name in &names {
         for look in LOOKS {
             assert!(!name.split('_').any(|word| word == look), "{name} is named for its look");
@@ -488,7 +488,7 @@ fn every_theme_is_dark_and_its_layers_rise_toward_the_light() {
 
 /// Rule 8: text reaches 4.5:1 on every ground CPUI and the kit draw it on.
 ///
-/// One pair is left out on purpose: `muted_foreground` on `muted` (3.9:1 in the default theme).
+/// One pair is left out on purpose: `muted_foreground` on `muted` (3.9:1 in Lilac).
 /// CPUI draws it only for a menu item's description and shortcut and for a chosen value of a
 /// combobox that takes several, which ASTAROT does not use; a fold and the sidebar scope `muted`
 /// and `muted_foreground` to a pair that reaches it.
@@ -591,7 +591,7 @@ fn the_greys_and_the_shadows_carry_the_base_hue() {
         if case.preset {
             let base = oklch(case.colors.base());
             for (at, step) in p.neutral.steps().map(oklch).into_iter().enumerate() {
-                // The default theme's steps are the stylesheet's own, within 5 degrees.
+                // Lilac's steps are the stylesheet's own, within 5 degrees.
                 found.expect(step.chroma <= 0.02 || hue_apart(step.hue, base.hue) <= 6.0, || {
                     format!("{}: neutral {} hue {:.0} beside {:.0}", case.name, Step::ALL[at].number(), step.hue, base.hue)
                 });

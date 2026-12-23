@@ -163,7 +163,7 @@ fn the_ticked_display_settings_and_done_are_saved_by_the_core() {
         settings["OVERLAY_SMALL_LOG"] = json!(false);
     });
     run.ready();
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut first_run = FirstRun::new();
     first_run.open();
     let applied_language = run.link.backend().core().config().read(keys::UI_LANGUAGE);
@@ -192,7 +192,7 @@ fn choosing_a_language_in_first_run_switches_the_screen_at_once() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut first_run = FirstRun::new();
     first_run.open();
     let applied_language = run.link.backend().core().config().read(keys::UI_LANGUAGE);

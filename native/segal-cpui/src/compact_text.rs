@@ -137,7 +137,7 @@ mod tests {
             }
         }
         let mut app = Sample;
-        let mut ctx = Context::new(crate::SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(crate::SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(180., 180., 1.).unwrap();
         let mut now = std::time::Instant::now();

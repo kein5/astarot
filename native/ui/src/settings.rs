@@ -1,7 +1,7 @@
 //! Representative Settings screen built on CPUI and `segal-cpui`.
 //!
 //! Reads and writes real settings directly through `astarot_core::config::Config` in-process
-//! (no WebView IPC or JSON line protocol). Layout is based on the 860×640 Dark Studio PoC
+//! (no WebView IPC or JSON line protocol). Layout is based on the 860×640 PoC
 //! settings prototype while keeping every control backed by real persisted settings.
 
 mod avatar;
@@ -4742,7 +4742,7 @@ mod tests {
                 render_voice_actions(ui, &self.0, true, &self.1, false, &mut self.2, &mut self.3);
             }
         }
-        let mut host = Host(SegalTheme::dark_studio().with_ui_scaling(200), VoiceState::default(), false, false);
+        let mut host = Host(SegalTheme::lilac().with_ui_scaling(200), VoiceState::default(), false, false);
         let mut ctx = cpui::Context::new(host.0.to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = cpui::Offscreen::new(400., 300., 1.).unwrap();

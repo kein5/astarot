@@ -71,7 +71,7 @@ impl Stage {
     }
 
     fn sized(shown: Shown, enter_sends: bool, width: f32, height: f32, scaling: i64) -> Self {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true).with_ui_scaling(scaling);
+        let theme = SegalTheme::lilac().with_reduced_motion(true).with_ui_scaling(scaling);
         let mut screen = QuickChat::new();
         // The window has just opened: the field takes the keyboard.
         screen.opened();

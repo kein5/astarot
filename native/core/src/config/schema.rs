@@ -1337,8 +1337,8 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("USAGE_PRESETS", json!(["translation"])),
         ("USAGE_ENVIRONMENT", json!("both")),
         ("CATALOG_LAYOUT", json!("grid")),
-        // The default theme is the brand's Dark Plum and Lilac, also as the user's own colours.
-        ("THEME", json!({ "preset": "dark_plum", "custom": { "base": "#261633", "accent": "#a47af5" } })),
+        // The default theme is Graphite, also as the user's own colours.
+        ("THEME", json!({ "preset": "graphite", "custom": { "base": "#1f1f22", "accent": "#9aa8f0" } })),
         ("SPEAKER_THRESHOLD", json!(300)),
         ("SPEAKER_AUTOMATIC_THRESHOLD", json!(false)),
         ("SPEAKER_RECORD_TIMEOUT", json!(3)),

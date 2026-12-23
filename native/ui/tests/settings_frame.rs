@@ -168,7 +168,7 @@ struct Stage {
 impl Stage {
     /// The frame in a window of the default size, without motion, with every page in the menu.
     fn new() -> Self {
-        Self::with(SegalTheme::dark_studio().with_reduced_motion(true), 870.0, 654.0, false)
+        Self::with(SegalTheme::lilac().with_reduced_motion(true), 870.0, 654.0, false)
     }
 
     fn with(theme: SegalTheme, width: f32, height: f32, in_scroll: bool) -> Self {
@@ -310,7 +310,7 @@ impl Stage {
 
     /// The frame in a window high enough for the whole menu, so a press reaches any of its rows.
     fn tall() -> Self {
-        Self::with(SegalTheme::dark_studio().with_reduced_motion(true), 870.0, 1500.0, false)
+        Self::with(SegalTheme::lilac().with_reduced_motion(true), 870.0, 1500.0, false)
     }
 
     /// Opens a page without the menu.
@@ -696,7 +696,7 @@ fn a_page_with_a_setting_the_user_changed_stays_in_the_menu() {
     config.write(keys::USAGE_PRESETS, vec!["voice_changer".to_string()]).expect("uses");
     config.write(keys::OSC_PORT, 9100).expect("port");
     let target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
-    let mut stage = Stage::on(target, SegalTheme::dark_studio().with_reduced_motion(true), config, dir, false);
+    let mut stage = Stage::on(target, SegalTheme::lilac().with_reduced_motion(true), config, dir, false);
     let pages = stage.labels(Role::Link);
     // VRChat's port was changed on Advanced: the page stays, and one page waits behind "More pages".
     assert!(pages.contains(&label(PageId::AdvancedSettings)), "{pages:?}");
@@ -756,7 +756,7 @@ fn a_fold_opens_at_once_under_reduced_motion_and_over_some_frames_without_it() {
     let _language = astarot_i18n::testing::use_language("en");
     let more = "More settings";
     let opened_after_one_frame = |reduced: bool| -> (bool, bool) {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(reduced);
+        let theme = SegalTheme::lilac().with_reduced_motion(reduced);
         let mut stage = Stage::with(theme, 870.0, 654.0, false);
         stage.open(PageId::Translation);
         let r = stage.rect(Role::Button, more);
@@ -909,7 +909,7 @@ fn the_menu_and_the_page_stay_inside_the_window_at_every_size_and_scale() {
     let sizes = [(400.0, 200.0), (870.0, 654.0), (1280.0, 900.0), (1280.0, 300.0), (400.0, 900.0), (640.0, 480.0)];
     for percent in [40, 70, 100, 150, 200] {
         for (width, height) in sizes {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
             let scale = percent as f32 / 100.0;
             let in_scroll = too_low(height, scale);
             let mut stage = Stage::with(theme, width, height, in_scroll);
@@ -955,7 +955,7 @@ fn the_menu_and_the_page_stay_inside_the_window_at_every_size_and_scale() {
 #[test]
 fn a_narrow_frame_opens_its_menu_from_a_button_and_closes_it_on_the_page_picked() {
     let _language = astarot_i18n::testing::use_language("ja");
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut stage = Stage::with(theme, 640.0, 654.0, false);
     stage.open(PageId::Appearance);
     let content = |stage: &Stage| stage.rect(Role::Button, DISPLAY_BUTTON).y;
@@ -988,7 +988,7 @@ fn a_narrow_frame_opens_its_menu_from_a_button_and_closes_it_on_the_page_picked(
 #[test]
 fn the_keyboard_goes_into_the_menu_of_a_narrow_frame_and_back_to_its_button() {
     let _language = astarot_i18n::testing::use_language("ja");
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut stage = Stage::with(theme, 640.0, 654.0, false);
     stage.open(PageId::Hotkeys);
     stage.tab_to(Role::Button, MENU_BUTTON);
@@ -1020,7 +1020,7 @@ fn the_keyboard_goes_into_the_menu_of_a_narrow_frame_and_back_to_its_button() {
 #[test]
 fn a_menu_left_open_goes_away_with_the_width_and_with_a_result() {
     let _language = astarot_i18n::testing::use_language("en");
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut stage = Stage::with(theme, 640.0, 654.0, false);
     stage.click(Role::Button, "Settings pages");
     stage.click(Role::TextInput, "Search settings");
@@ -1049,11 +1049,11 @@ fn a_row_of_the_menu_says_what_its_page_is_set_to_now() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::tall();
     let said = |stage: &Stage, page: PageId| stage.node(Role::Link, &label(page)).description().unwrap_or_default().to_owned();
-    assert_eq!(said(&stage, PageId::Appearance), "Dark Plum, English, 100%");
+    assert_eq!(said(&stage, PageId::Appearance), "Graphite, English, 100%");
     assert_eq!(stage.rect(Role::Link, &label(PageId::Appearance)).h, 52.0);
     stage.app.config.write(keys::UI_SCALING, 125).expect("scaling");
     stage.frames(2);
-    assert_eq!(said(&stage, PageId::Appearance), "Dark Plum, English, 125%");
+    assert_eq!(said(&stage, PageId::Appearance), "Graphite, English, 125%");
 
     // What the host knows takes the place of the setting, and moves no row.
     let before = stage.rect(Role::Link, &label(PageId::Resources));
@@ -1086,7 +1086,7 @@ fn a_row_whose_words_do_not_fit_has_them_all_in_its_tooltip() {
 #[test]
 fn the_field_of_a_narrow_frame_shows_the_page_open() {
     let _language = astarot_i18n::testing::use_language("en");
-    let mut stage = Stage::with(SegalTheme::dark_studio().with_reduced_motion(true), 640.0, 654.0, false);
+    let mut stage = Stage::with(SegalTheme::lilac().with_reduced_motion(true), 640.0, 654.0, false);
     let shown = |stage: &Stage| stage.node(Role::Button, "Settings pages").value().unwrap_or_default().to_owned();
     for page in [PageId::Hotkeys, PageId::Tts] {
         stage.open(page);
@@ -1101,7 +1101,7 @@ fn the_field_of_a_narrow_frame_shows_the_page_open() {
 fn long_japanese_names_stay_on_one_line_inside_the_menu() {
     let _language = astarot_i18n::testing::use_language("ja");
     for percent in [100, 200] {
-        let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
         let scale = percent as f32 / 100.0;
         let mut stage = Stage::with(theme, 1000.0 * scale, 700.0 * scale, false);
         let menu = stage.frame().layout().menu;
@@ -1700,7 +1700,7 @@ fn resting_the_pointer_over_a_result_does_not_pull_keyboard_selection_back() {
 #[test]
 fn narrow_short_window_can_still_open_and_change_the_uses() {
     let _language = astarot_i18n::testing::use_language("en");
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     // Narrow and inside the host's scroll area, as in the smallest window.
     let mut stage = Stage::with(theme, 400.0, 300.0, true);
     stage.click(Role::Button, "Settings pages");

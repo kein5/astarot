@@ -1,6 +1,6 @@
 //! Segal design system redesigned for CPUI.
 //!
-//! This crate maps ASTAROT's Dark Studio visual language (`DESIGN.md`) onto CPUI's
+//! This crate maps ASTAROT's visual language (`DESIGN.md`) onto CPUI's
 //! immediate-mode primitives using a two-layer design:
 //!
 //! 1. [`SegalTheme`] holds ASTAROT's full palette, typography scale, spacing, radii, and

@@ -283,7 +283,7 @@ fn page_opened(_: PageId) {}
 fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let config = run.link.backend().core().config();
     config.write(keys::USAGE_PRESETS, vec!["all".to_string()]).expect("uses");
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
     let applied_language = config.read(keys::UI_LANGUAGE);
@@ -1797,14 +1797,14 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     run.ready();
     let mut stage = stage_on(&run, PageId::Appearance);
     let theme_of = |stage: &Stage<Host>| stage.app.config().read(keys::THEME);
-    stage.tab_to(Role::Button, "Theme  Dark Plum");
+    stage.tab_to(Role::Button, "Theme  Graphite");
     stage.key(Key::Space);
-    stage.frames_until("the rows take a change", |stage| !stage.node(Role::Button, "Dark Plum").is_disabled());
+    stage.frames_until("the rows take a change", |stage| !stage.node(Role::Button, "Graphite").is_disabled());
 
     // A preset, with the keyboard: the user's own colors stay as they are.
     let own = theme_of(&stage)["custom"].clone();
-    assert_eq!(theme_of(&stage)["preset"], "dark_plum");
-    assert_eq!(stage.node(Role::Button, "Dark Plum").toggled(), Some(Toggled::True));
+    assert_eq!(theme_of(&stage)["preset"], "graphite");
+    assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::True));
     stage.tab_to(Role::Button, "Midnight");
     stage.key(Key::Space);
     stage.frames_until("the core saves the theme", |stage| theme_of(stage)["preset"] == "midnight");

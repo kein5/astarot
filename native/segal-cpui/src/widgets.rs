@@ -862,7 +862,7 @@ mod tests {
         }
 
         for reduced in [false, true] {
-            let theme = SegalTheme::dark_studio().with_reduced_motion(reduced);
+            let theme = SegalTheme::lilac().with_reduced_motion(reduced);
             let mut ctx = Context::new(theme.to_cpui_theme());
             let mut target = Offscreen::new(240., 48., 1.).unwrap();
             let mut app = Bar(Some(theme));
@@ -976,7 +976,7 @@ mod tests {
     impl Stage {
         /// The gallery in the default theme, without motion, in a window wide enough for all of it.
         fn new() -> Self {
-            Self::with(SegalTheme::dark_studio().with_reduced_motion(true), 900.0, 600.0, false)
+            Self::with(SegalTheme::lilac().with_reduced_motion(true), 900.0, 600.0, false)
         }
 
         fn with(theme: SegalTheme, width: f32, height: f32, long: bool) -> Self {
@@ -1227,7 +1227,7 @@ mod tests {
 
     #[test]
     fn the_keyboard_moves_through_the_tabs() {
-        let mut stage = Stage::with(SegalTheme::dark_studio().with_reduced_motion(true), 900.0, 600.0, true);
+        let mut stage = Stage::with(SegalTheme::lilac().with_reduced_motion(true), 900.0, 600.0, true);
         stage.tab_to(Role::TabList, TABS_LABEL);
         stage.key(Key::Right);
         assert_eq!(stage.app.page, 1);
@@ -1252,7 +1252,7 @@ mod tests {
 
     #[test]
     fn tabs_too_wide_for_their_container_scroll_sideways() {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut stage = Stage::with(theme, 480.0, 600.0, true);
         let p = stage.palette();
         // The page is 480 - 192 (the rail) - 2 × 16 (its padding) wide.
@@ -1352,7 +1352,7 @@ mod tests {
     #[test]
     fn the_combobox_takes_a_press_anywhere_on_its_field_at_any_ui_scaling() {
         for percent in [100, 150, 200] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
             let mut stage = Stage::with(theme, 900.0, 600.0, false);
             let field = stage.app.field;
             assert_eq!(field.h, theme.to_cpui_theme().control_height, "{percent}%: the field's height");
@@ -1550,7 +1550,7 @@ mod tests {
 
     #[test]
     fn a_notice_slides_over_the_rail_only_in_a_window_too_narrow_for_it() {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         // Room for a readable notice beside the rail: it stays clear of the rail.
         let mut stage = Stage::with(theme, 600.0, 400.0, false);
         stage.app.rail = 200.0;
@@ -1673,7 +1673,7 @@ mod tests {
         for percent in [40, 70, 100, 150, 200] {
             for width in [320.0_f32, 480.0, 900.0] {
                 for long in [false, true] {
-                    let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+                    let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
                     let mut stage = Stage::with(theme, width, 600.0, long);
                     let at = format!("{percent}% at {width} px, long labels: {long}");
                     let (pages, nav) = (stage.app.pages(), stage.app.nav());
@@ -1731,7 +1731,7 @@ mod tests {
                 assert!(stage.shot() == first, "{what}: frame {frame} after it differs");
             }
         };
-        let still = SegalTheme::dark_studio().with_reduced_motion(true);
+        let still = SegalTheme::lilac().with_reduced_motion(true);
         assert_eq!(still.to_cpui_theme().motion, 0.0);
         let mut stage = Stage::with(still, 900.0, 600.0, false);
         settled(&mut stage, "the bar of work of unknown length");
@@ -1760,7 +1760,7 @@ mod tests {
         stage.frames(1);
         settled(&mut stage, "the tabs' mark");
 
-        let mut stage = Stage::with(SegalTheme::dark_studio(), 900.0, 600.0, false);
+        let mut stage = Stage::with(SegalTheme::lilac(), 900.0, 600.0, false);
         let first = stage.shot();
         assert!((0..12).any(|_| {
             stage.frames(1);
@@ -1806,7 +1806,7 @@ mod tests {
             dump(&stage, &format!("{name}-question"));
         }
         for (percent, width) in [(40, 480.0), (200, 480.0), (150, 900.0)] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
             let mut stage = Stage::with(theme, width, 600.0, true);
             stage.click(Role::Button, NOTIFY);
             dump(&stage, &format!("long-{percent}-{width}"));
@@ -1957,7 +1957,7 @@ mod tests {
     }
 
     fn rail_and_fold(compact: bool, reduced_motion: bool) -> Bench<RailAndFold> {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(reduced_motion);
+        let theme = SegalTheme::lilac().with_reduced_motion(reduced_motion);
         Bench::new(theme, RailAndFold { theme, compact, page: 1, pressed: 0, open: false, fold_returned: None })
     }
 
@@ -1981,10 +1981,10 @@ mod tests {
         assert_eq!((wide.y, wide.h), (narrow.y, narrow.h));
         assert_eq!(wide.w, sidebar_width(&full.app.theme) - 16.0);
         assert_eq!(narrow.w, sidebar_compact_width(&icons.app.theme) - 16.0);
-        assert_eq!(sidebar_compact_width(&SegalTheme::dark_studio().with_ui_scaling(100)), 56.0);
-        assert_eq!(sidebar_compact_width(&SegalTheme::dark_studio().with_ui_scaling(200)), 112.0);
+        assert_eq!(sidebar_compact_width(&SegalTheme::lilac().with_ui_scaling(100)), 56.0);
+        assert_eq!(sidebar_compact_width(&SegalTheme::lilac().with_ui_scaling(200)), 112.0);
         // At 40% scale the rail keeps room for its padding plus CPUI's item padding and 13 px icon.
-        let low = SegalTheme::dark_studio().with_ui_scaling(40);
+        let low = SegalTheme::lilac().with_ui_scaling(40);
         assert!(sidebar_compact_width(&low) >= 2.0 * low.spacing.small + 29.0);
     }
 
@@ -2112,7 +2112,7 @@ mod tests {
     }
 
     fn switch_bench(percent: i64, disabled: bool) -> Bench<ScaledSwitch> {
-        let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
         Bench::new(theme, ScaledSwitch { theme, on: false, changed: 0, disabled, off_while_saving: false })
     }
 
@@ -2276,7 +2276,7 @@ mod tests {
     #[test]
     fn up_to_100_percent_the_switch_takes_the_room_of_cpuis_own() {
         for (percent, drawn) in DRAWN.into_iter().filter(|(percent, _)| *percent <= 100) {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
             let bench = Bench::new(theme, BesideBare { theme, values: [false; 2] });
             let (bare, segal) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
             let (after_bare, after) = (rect_of(&bench.node(Role::Button, AFTER_BARE)), rect_of(&bench.node(Role::Button, CLOSE)));
@@ -2299,7 +2299,7 @@ mod tests {
             }
         }
         for (percent, drawn) in DRAWN {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
             let mut bench = Bench::new(theme, Words(theme, [false; 2]));
             let (bare, segal) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
             // Only the track and the room after it are smaller. The text may be a pixel wider.
@@ -2330,7 +2330,7 @@ mod tests {
             }
         }
         for (percent, drawn) in DRAWN {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
             let mut bench = Bench::new(theme, AtRowEnd(theme, [false; 2]));
             let (bare, own) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
             // The track and the room after it, at the size they are drawn.
@@ -2403,7 +2403,7 @@ mod tests {
 
     #[test]
     fn an_idle_danger_button_keeps_the_keyboard_and_its_press() {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut bench = Bench::new(theme, IdleStop { theme, idle: true, pressed: 0 });
         // Unlike a disabled button it stays in the Tab order and is not read as disabled: what
         // a press does is the caller's.

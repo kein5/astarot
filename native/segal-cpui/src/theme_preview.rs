@@ -1,6 +1,6 @@
 //! Visual theme preview cards painted dynamically from real [`SegalPalette`] tokens.
 //!
-//! Each card draws a miniature ASTAROT Dark Studio interface (navigation rail, active nav pill,
+//! Each card draws a miniature app interface (navigation rail, active nav pill,
 //! setting row with accent switch) using the target theme's
 //! derived palette so new presets and custom color pairs preview accurately without static assets.
 
@@ -37,7 +37,7 @@ pub struct ThemeCardResponse {
     pub button: Response,
 }
 
-/// Paints a miniature ASTAROT Dark Studio interface inside `bounds` strictly from `preview`.
+/// Paints a miniature app interface inside `bounds` strictly from `preview`.
 ///
 /// The label carries the host selection check, leaving the preview colors unchanged.
 pub fn paint_theme_preview(
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn every_preset_and_custom_theme_renders_a_distinct_preview_card() {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         struct PreviewApp {
             theme: SegalTheme,
             active: &'static str,

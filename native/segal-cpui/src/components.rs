@@ -109,7 +109,7 @@ fn two_column_label_width(available_width: f32, theme: &SegalTheme) -> Option<f3
     // A control's words do not get as small as the scaling does, and nor does its column. The
     // room is that of a settings page: `available_width` is the last frame's, and a name that
     // took all of a wider one would hold the page wider than its pane, more so every frame.
-    let words = scale.max(theme.typography.body / SegalTheme::dark_studio().with_ui_scaling(100).typography.body);
+    let words = scale.max(theme.typography.body / SegalTheme::lilac().with_ui_scaling(100).typography.body);
     let spare = available_width.min(setting_content_max_width(theme)) - gap - (CONTROL_COLUMN_WIDTH_AT_100 * words).round();
     Some(
         (available_width * LABEL_WIDTH_RATIO)
@@ -911,7 +911,7 @@ mod tests {
 
     #[test]
     fn components_render_at_wide_and_narrow_widths() {
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         for width in [860.0_f32, 480.0_f32] {
             let mut target = Offscreen::new(width, 400.0, 1.0).expect("offscreen");
             let mut ctx = Context::new(theme.to_cpui_theme());
@@ -932,7 +932,7 @@ mod tests {
 
     #[test]
     fn the_window_decides_whether_a_row_stacks_and_the_row_whether_two_columns_fit() {
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         // Beside a 208 px rail in the default window, a row has some 600 px: two columns.
         assert_eq!(row_label_width(870.0, 606.0, &theme), Some(291.0));
         // The same row in a window under the breakpoint stacks.
@@ -940,7 +940,7 @@ mod tests {
         // A wide window does not help a row too narrow for a label and a usable control.
         assert_eq!(row_label_width(1280.0, 480.0, &theme), None);
         // At a larger UI size the columns need more room.
-        let large = SegalTheme::dark_studio().with_ui_scaling(200);
+        let large = SegalTheme::lilac().with_ui_scaling(200);
         assert_eq!(row_label_width(1280.0, 900.0, &large), None);
         assert!(row_label_width(1280.0, 1000.0, &large).is_some());
         // A row as wide as its window is judged as before.
@@ -949,7 +949,7 @@ mod tests {
 
     #[test]
     fn setting_row_label_width_scales_and_stacks_cleanly() {
-        let normal = SegalTheme::dark_studio();
+        let normal = SegalTheme::lilac();
         assert_eq!(setting_row_label_width(480.0, &normal), None);
         assert_eq!(setting_row_label_width(699.0, &normal), None);
         // 860 logical px window (1077 physical px at 125% DPI) has ~802 px inside the group card.
@@ -961,11 +961,11 @@ mod tests {
         assert_eq!(setting_row_label_width(1400.0, &normal), Some((1400.0 * LABEL_WIDTH_RATIO).round()));
         // At a small UI size the words are cut no smaller than they are readable, and the
         // control column keeps the room for them.
-        let small = SegalTheme::dark_studio().with_ui_scaling(40);
+        let small = SegalTheme::lilac().with_ui_scaling(40);
         let label = setting_row_label_width(701.0, &small).expect("two columns");
         assert!(label < 0.5 * 701.0, "{label}");
         // High UI scaling on a compact window stacks rather than crushing label/control.
-        let high_scale = SegalTheme::dark_studio().with_ui_scaling(150);
+        let high_scale = SegalTheme::lilac().with_ui_scaling(150);
         assert_eq!(setting_row_label_width(720.0, &high_scale), None);
         assert!(setting_row_label_width(1280.0, &high_scale).is_some());
         // Trailing switch rows stay two-column on narrow windows where label + switch comfortably
@@ -1079,7 +1079,7 @@ mod tests {
             })
         };
 
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         let font_set = crate::FontConfig::default().to_cpui_font_set();
         let mut target = Offscreen::with_fonts(860.0, 400.0, 1.0, &font_set).expect("offscreen");
         let mut ctx = Context::new(theme.to_cpui_theme());
@@ -1267,7 +1267,7 @@ mod tests {
             ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == role && find(n)).and_then(|(_, n)| n.bounds())
         };
         let font_set = crate::FontConfig::default().to_cpui_font_set();
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         for width in [860.0_f32, 480.0] {
             let mut target = Offscreen::with_fonts(width, 400.0, 1.0, &font_set).expect("offscreen");
             let mut ctx = Context::new(theme.to_cpui_theme());
@@ -1397,7 +1397,7 @@ mod tests {
 
         let font_set = crate::FontConfig::default().to_cpui_font_set();
         for &scale in &[100_i64, 150, 200] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+            let theme = SegalTheme::lilac().with_ui_scaling(scale);
             // Stacked, the default window (at 100% and at 125% DPI) and a wide one.
             for &(width, dpi) in &[(600.0_f32, 1.0_f32), (860.0, 1.0), (860.0, 1.25), (1440.0, 1.0)] {
                 let mut target = Offscreen::with_fonts(width, 700.0, dpi, &font_set).expect("offscreen");
@@ -1542,7 +1542,7 @@ mod tests {
         let font_set = crate::FontConfig::default().to_cpui_font_set();
         for &(label, desc, expect_wrap_in_two_col) in &cases {
             for &scale in &[100_i64, 125, 150] {
-                let theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+                let theme = SegalTheme::lilac().with_ui_scaling(scale);
                 for &(width, dpi) in &[
                     (480.0_f32, 1.0_f32),
                     (699.0, 1.0),
@@ -1723,7 +1723,7 @@ mod tests {
                 .and_then(|(_, n)| n.bounds())
         };
         let font_set = crate::FontConfig::default().to_cpui_font_set();
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         for &(width, expect_stacked) in &[(870.0_f32, false), (600.0, false), (280.0, true)] {
             let mut target = Offscreen::with_fonts(width, 400.0, 1.0, &font_set).expect("offscreen");
             let mut ctx = Context::new(theme.to_cpui_theme());
@@ -1777,7 +1777,7 @@ mod tests {
 
         // Below 75% UI scaling, CPUI's unscaled switch must still stay inside the row's right edge.
         for scale in [40_i64, 60, 75, 100, 150] {
-            let scaled = SegalTheme::dark_studio().with_ui_scaling(scale);
+            let scaled = SegalTheme::lilac().with_ui_scaling(scale);
             assert!(compact_control_slot_width(&scaled) >= COMPACT_CONTROL_MIN_WIDTH);
             let mut target = Offscreen::with_fonts(870.0, 400.0, 1.0, &font_set).expect("offscreen");
             let mut ctx = Context::new(scaled.to_cpui_theme());

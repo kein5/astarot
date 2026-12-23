@@ -276,7 +276,7 @@ pub(super) mod tests {
 
     impl Shown {
         pub fn new(size: (f32, f32), scale: i64) -> Self {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(scale).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(scale).with_reduced_motion(true);
             let mut view = NodeGraphView::new();
             view.sidebar.collapsed = true;
             let projects = super::super::tests::sample_projects();
@@ -343,7 +343,7 @@ pub(super) mod tests {
     #[test]
     fn the_one_icon_and_the_row_tell_how_the_workflow_that_is_on_does() {
         let _language = astarot_i18n::testing::use_language("ja");
-        let ground = SegalTheme::dark_studio().palette.rail;
+        let ground = SegalTheme::lilac().palette.rail;
         for (mark, state) in [
             (ItemMark::Off, None),
             (ItemMark::Stopped, Some("  0/")),
@@ -426,7 +426,7 @@ pub(super) mod tests {
     #[test]
     fn the_heading_of_the_open_list_has_the_icon_of_the_rail() {
         let _language = astarot_i18n::testing::use_language("ja");
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         let away = |a: [u8; 3], b: Color| a.iter().zip([b.r, b.g, b.b]).map(|(a, b)| (f32::from(*a) - b * 255.).abs()).fold(0., f32::max);
         for (on, live, scale) in [(false, false, 100), (true, false, 100), (true, true, 100), (true, true, 150)] {
             let mut shown = Shown::new((1280., 720.), scale);
@@ -474,7 +474,7 @@ pub(super) mod tests {
     #[test]
     fn the_heading_is_one_thing_in_line_with_the_rows() {
         let _language = astarot_i18n::testing::use_language("ja");
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         let near = |a: [u8; 3], b: Color| a.iter().zip([b.r, b.g, b.b]).all(|(a, b)| (f32::from(*a) - b * 255.).abs() < 4.);
         for (size, scale) in [((1280., 720.), 100), ((1280., 720.), 125), ((1280., 720.), 150), ((1280., 720.), 200), ((1280., 440.), 200)] {
             let mut shown = Shown::new(size, scale);
@@ -511,7 +511,7 @@ pub(super) mod tests {
     /// All but the one that is off, which is dim everywhere.
     #[test]
     fn every_mark_of_a_workflow_that_is_on_can_be_seen_on_the_ground_of_the_heading() {
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         for mark in [ItemMark::Stopped, ItemMark::Attention, ItemMark::Starting, ItemMark::Running, ItemMark::Failed] {
             let ground = theme.palette.selected;
             let contrast = segal_cpui::contrast_ratio(mark.color(&theme), ground);
@@ -577,7 +577,7 @@ pub(super) mod tests {
     fn output_cards_say_who_gets_it_and_go_on_saying_it_while_other_changes_are_unsaved() {
         let _language = astarot_i18n::testing::use_language("ja");
         let mut shown = Shown::new((1280., 720.), 100);
-        shown.0.theme = SegalTheme::dark_studio();
+        shown.0.theme = SegalTheme::lilac();
         // The sample keeps the chatbox off until its sending is allowed.
         let graph = &mut shown.0.projects.saved[0].graph;
         graph.nodes.iter_mut().find(|node| node.kind == "core.chatbox").unwrap().confirm_consent();

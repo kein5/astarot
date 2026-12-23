@@ -1552,7 +1552,7 @@ mod tests {
                 let frame = &mut self.frame;
                 let mut page = PageUi {
                     id: PageId::AdvancedSettings,
-                    theme: SegalTheme::dark_studio(),
+                    theme: SegalTheme::lilac(),
                     width: 800.0,
                     usage: &Usage {
                         purposes: None, environment: Environment::Both,

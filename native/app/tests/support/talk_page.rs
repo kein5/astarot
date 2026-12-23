@@ -39,7 +39,7 @@ impl App for Host {
 
 pub fn mount(run: &Run, width: f32) -> Stage<Host> {
     run.ready();
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let config = run.link.backend().core().config();
     config.write_json(keys::EXPERIMENTAL_FEATURES, serde_json::json!({"talk_ai_conversation": true})).unwrap();
     let mut host = Host { dialogs: astarot_platform::QueuedDialogs::new(), frame: SettingsFrame::new(), open: None, theme, page: TalkAiPage::default(), link: run.link.clone() };

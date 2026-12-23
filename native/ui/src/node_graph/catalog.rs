@@ -48,7 +48,7 @@ impl NodeCardState {
     }
 }
 
-/// Visual kind styling: vector glyph + accent color (from semantic roles, readable on Dark Plum).
+/// Visual kind styling: vector glyph + accent color (from semantic roles, readable on the canvas).
 pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
     let teal = PORT_AUDIO_COLOR;
     let purple = PORT_TEXT_COLOR;
@@ -898,6 +898,8 @@ pub struct TemplateDialog {
     pub open: bool,
     pub name: String,
     pub selected: WorkflowTemplate,
+    /// The last name the dialog filled in itself. While `name` is still this one, it follows the template.
+    suggested: String,
     focus_name: bool,
 }
 
@@ -907,6 +909,7 @@ impl Default for TemplateDialog {
             open: false,
             name: String::new(),
             selected: WorkflowTemplate::CaptionOnly,
+            suggested: String::new(),
             focus_name: false,
         }
     }
@@ -922,8 +925,17 @@ impl TemplateDialog {
     pub fn open_dialog(&mut self) {
         self.open = true;
         self.selected = WorkflowTemplate::CaptionOnly;
-        self.name = template_name(self.selected);
+        self.name.clear();
+        self.suggested.clear();
         self.focus_name = true;
+    }
+
+    /// Names the workflow after the template, unless the user has written a name.
+    fn suggest(&mut self, taken: impl Fn(&str) -> bool) {
+        if self.name == self.suggested {
+            self.suggested = workflow_name::first_free(&template_name(self.selected), taken);
+            self.name.clone_from(&self.suggested);
+        }
     }
 
     pub fn close(&mut self) {
@@ -935,6 +947,7 @@ impl TemplateDialog {
         if !self.open {
             return None;
         }
+        self.suggest(&taken);
         let mut action = None;
 
         ui.column()
@@ -1020,10 +1033,9 @@ impl TemplateDialog {
                                             && ui.input().preedit.is_empty()
                                             && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)));
                                     if activated {
-                                        let prev_default = template_name(self.selected);
                                         self.selected = tpl;
-                                        if self.name.trim().is_empty() || self.name == prev_default {
-                                            self.name = template_name(tpl);
+                                        if self.name.trim().is_empty() {
+                                            self.name.clone_from(&self.suggested);
                                         }
                                     }
                                 }
@@ -1129,7 +1141,7 @@ mod tests {
     impl Names {
         /// Also at the largest size they are drawn in, in a small view of the graph.
         fn fit(mut self) {
-            let mut context = cpui::Context::new(SegalTheme::dark_studio().to_cpui_theme());
+            let mut context = cpui::Context::new(SegalTheme::lilac().to_cpui_theme());
             let mut screen = cpui::Offscreen::new(400., 300., 1.).unwrap();
             let _ = context.frame(&mut screen, &mut self);
         }

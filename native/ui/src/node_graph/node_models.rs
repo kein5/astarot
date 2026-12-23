@@ -489,7 +489,7 @@ mod tests {
             // There is no core to be ready.
             lists.iter_mut().for_each(|list| list.choices.locked = None);
             let meta = build_node_catalog(&project).into_iter().find(|it| it.id == node).unwrap();
-            let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_reduced_motion(true);
             let panel = Panel { models: NodeModels::default(), lists, meta, theme, pressed: RowAction::default(), action: None };
             let mut ctx = Context::new(theme.to_cpui_theme());
             ctx.set_window_focused(true);

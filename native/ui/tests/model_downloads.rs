@@ -103,7 +103,7 @@ fn voices(count: usize) -> Value {
 
 impl Stage {
     fn new(state: Value) -> Self {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut downloads = ModelDownloads::new();
         downloads.set_for_test(&catalog(), &state);
         let app = Host { config: None, downloads, theme, urls: RecordingUrlOpener::default(), stops: TabStops::new(), group: None };
@@ -658,7 +658,7 @@ fn clicking_review_near_viewport_bottom_opens_review_in_grid_and_list() {
         config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
 
         for extra_steps in [0, 1, 2, 4] {
-            let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_reduced_motion(true);
             let mut frame = SettingsFrame::new();
             frame.open_page(PageId::Transcription);
             let mut page = TranscriptionPage::new();
@@ -739,7 +739,7 @@ fn download_start_progress_and_apply_keep_viewed_card_pinned_in_grid_and_list() 
         let config = open_config(dir.path());
         config.write(keys::CATALOG_LAYOUT, layout.to_owned()).unwrap();
         config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(PageId::Transcription);
         let mut page = TranscriptionPage::new();
@@ -831,7 +831,7 @@ fn other_catalog_buttons_fire_on_first_click_near_viewport_bottom() {
     config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
 
     // 1. Layout switch button ("グリッド") near viewport bottom on TranscriptionPage fires on first click.
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(PageId::Transcription);
     let mut page = TranscriptionPage::new();
