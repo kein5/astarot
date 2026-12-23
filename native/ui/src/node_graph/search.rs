@@ -39,11 +39,12 @@ pub struct NodeMeta {
     pub kind_name: String,
     pub destination: String,
     pub summary: String,
+    /// What is chosen, each with its name, as the card shows it under its settings.
+    pub(super) values: Vec<(String, String)>,
     pub status_line: String,
     /// A stopped node can still need attention. Never infer this from localized text.
     pub(super) attention: Option<String>,
-    /// Where a running output goes, then its summary. The card says it in place of "running",
-    /// which its mark tells.
+    /// Where a running output goes, then its summary, for the details.
     pub(super) outlet: Option<String>,
     /// The number and the name of the node whose settings run in place of this one's.
     pub(super) replaced_by: Option<String>,
@@ -61,20 +62,26 @@ pub struct NodeMeta {
 }
 
 impl NodeMeta {
-    /// The mark and the words of the card's status line. Without `detail` the graph is drawn small,
-    /// and a stopped node gives only what is chosen: the mark says that it does not run.
-    pub(super) fn face(&self, detail: bool) -> (ItemMark, &str) {
-        match self.card_state {
-            NodeCardState::SelfOff | NodeCardState::StoppedByWorkflow | NodeCardState::EmergencyStopped => {
-                if let Some(reason) = &self.attention {
-                    (ItemMark::Attention, reason)
-                } else {
-                    (ItemMark::Off, if detail { &self.status_line } else { &self.summary })
-                }
-            }
-            NodeCardState::Running => (ItemMark::Running, self.outlet.as_ref().unwrap_or(&self.status_line)),
-            state => (state.mark(), &self.status_line),
-        }
+    /// The mark at the foot of the card and the words beside it. There are words only when something
+    /// is to be done or awaited, or when others get what the node sends: the mark and the switch tell
+    /// the rest, and what is chosen stands under the settings.
+    pub(super) fn face(&self) -> (ItemMark, String) {
+        let words = match self.card_state {
+            NodeCardState::SelfOff | NodeCardState::StoppedByWorkflow | NodeCardState::EmergencyStopped => match &self.attention {
+                Some(reason) => return (ItemMark::Attention, reason.clone()),
+                None => return (ItemMark::Off, String::new()),
+            },
+            NodeCardState::Running => super::catalog::outlet_words(&self.kind),
+            NodeCardState::Starting => Some(ng::stage2::STATUS_PREFIX_STARTING),
+            NodeCardState::Failed => match &self.attention {
+                Some(why) => return (ItemMark::Failed, why.clone()),
+                None => Some(ng::stage2::STATUS_PREFIX_FAILED),
+            },
+            NodeCardState::ConsentRequired => Some(ng::RESTORE_CARD),
+            NodeCardState::StoppedBySafeMode => Some(ng::stage2::STATUS_PREFIX_SAFE_MODE),
+            NodeCardState::InputDisconnected => Some(ng::stage2::STATUS_PREFIX_DISCONNECTED),
+        };
+        (self.card_state.mark(), words.map(|words| words.to_string()).unwrap_or_default())
     }
 
     /// A node that is on and stands still in the applied workflow says when its feature is on its
@@ -297,8 +304,8 @@ fn describe_node(
     let pending = needs_confirm && node.kind != "core.plugin" && !node.consent_confirmed();
     let attention = if pending {
         Some(ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
-    } else if super::catalog::missing_setup(&node.kind, config_summary) {
-        Some(summary.clone())
+    } else if let Some(missing) = super::catalog::missing_setup(&node.kind, config_summary) {
+        Some(missing.to_string())
     } else {
         replaced_by.as_ref().map(|name| tr!(ng::settings::USES_OTHER, name = name.as_str()).to_string())
     };
@@ -339,6 +346,7 @@ fn describe_node(
         kind_name,
         destination,
         summary,
+        values: super::catalog::node_values(node, project, config_summary).into_iter().map(|(name, value)| (name.to_string(), value)).collect(),
         status_line,
         attention,
         outlet,
@@ -816,31 +824,60 @@ mod tests {
     }
 
     #[test]
-    fn a_card_tells_what_is_chosen_unless_something_needs_attention() {
+    fn a_card_has_words_only_for_what_is_to_be_done_awaited_or_sent_to_others() {
         let _lang = astarot_i18n::testing::use_language("en");
         let project = sample_project();
         let mut cards = build_node_catalog(&project);
-        let chat = cards.iter().find(|m| m.kind == "core.chatbox").unwrap();
-        assert!(chat.attention.is_some());
+        let chat = cards.iter().position(|m| m.kind == "core.chatbox").unwrap();
+        assert!(cards[chat].attention.is_some());
         let m = &mut cards[0];
         m.attention = None;
         for state in [NodeCardState::SelfOff, NodeCardState::StoppedByWorkflow, NodeCardState::EmergencyStopped] {
             m.card_state = state;
-            assert_eq!(m.face(true), (ItemMark::Off, m.status_line.as_str()));
-            assert_eq!(m.face(false), (ItemMark::Off, m.summary.as_str()), "a graph drawn small leaves the state to the mark");
-            assert!(super::super::canvas::node_aria_label(m, false).contains(&m.status_line));
+            assert_eq!(m.face(), (ItemMark::Off, String::new()), "the switch and the mark tell it");
+            assert!(super::super::canvas::node_aria_label(m, false).contains(&m.status_line), "assistive technology has it in words");
         }
         m.attention = Some("reason".into());
-        assert_eq!(m.face(true), (ItemMark::Attention, "reason"));
+        assert_eq!(m.face(), (ItemMark::Attention, "reason".into()));
+        m.card_state = NodeCardState::Failed;
+        assert_eq!(m.face(), (ItemMark::Failed, "reason".into()));
         m.attention = None;
-        for state in [NodeCardState::Running, NodeCardState::ConsentRequired, NodeCardState::InputDisconnected, NodeCardState::StoppedBySafeMode] {
+        for (state, words) in [
+            (NodeCardState::Starting, ng::stage2::STATUS_PREFIX_STARTING),
+            (NodeCardState::Failed, ng::stage2::STATUS_PREFIX_FAILED),
+            (NodeCardState::ConsentRequired, ng::RESTORE_CARD),
+            (NodeCardState::InputDisconnected, ng::stage2::STATUS_PREFIX_DISCONNECTED),
+            (NodeCardState::StoppedBySafeMode, ng::stage2::STATUS_PREFIX_SAFE_MODE),
+        ] {
             m.card_state = state;
-            assert_eq!(m.face(true), (state.mark(), m.status_line.as_str()));
+            assert_eq!(m.face(), (state.mark(), words.to_string()));
         }
+        m.card_state = NodeCardState::Running;
+        assert_eq!(m.face(), (ItemMark::Running, String::new()));
+        cards[chat].card_state = NodeCardState::Running;
+        assert_eq!(cards[chat].face(), (ItemMark::Running, ng::sidebar::CHAT.to_string()), "who gets it");
+
         let mut cfg = NodeConfigSummary { populated: true, ..Default::default() };
-        assert!(super::super::catalog::missing_setup("core.asr", &cfg));
+        assert_eq!(super::super::catalog::missing_setup("core.asr", &cfg), Some(ng::stage2::SUMMARY_MODEL_UNSET));
         cfg.asr_engine = Some("local".into());
-        assert!(!super::super::catalog::missing_setup("core.asr", &cfg));
+        assert_eq!(super::super::catalog::missing_setup("core.asr", &cfg), None);
+    }
+
+    #[test]
+    fn a_card_never_says_what_is_chosen_outside_its_settings() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let project = sample_project();
+        let empty = BTreeSet::new();
+        let all: BTreeSet<String> = project.graph.nodes.iter().map(|node| node.id.clone()).collect();
+        for live in [&empty, &all] {
+            for card in build_node_catalog_with_state(&project, &project.config_summary, false, &empty, live) {
+                let (_, words) = card.face();
+                for (name, value) in &card.values {
+                    let missing = super::super::catalog::missing_setup(&card.kind, &project.config_summary).map(|key| key.to_string());
+                    assert!(missing.as_ref() == Some(value) || !words.contains(value.as_str()), "{}: {name} in {words:?}", card.kind);
+                }
+            }
+        }
     }
 
     #[test]

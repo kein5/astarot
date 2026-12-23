@@ -18,6 +18,7 @@ use super::card_frame::{
 };
 use super::search::normalize_search;
 use super::workflow_name;
+use crate::language_settings::engine_label;
 use crate::tab_stops::TabStops;
 
 /// Resolved runtime state for a node card's Tier 2 status row.
@@ -194,20 +195,22 @@ pub fn port_display_label(kind: &str, dir: PortDirection, port_id: &str, port_ki
     .to_string()
 }
 
-pub(super) fn missing_setup(kind: &str, cfg: &NodeConfigSummary) -> bool {
+/// What a node still has to be given before it can run.
+pub(super) fn missing_setup(kind: &str, cfg: &NodeConfigSummary) -> Option<astarot_i18n::Key> {
     if !cfg.populated {
-        return false;
+        return None;
     }
     let unset = |device: &str| device.trim().is_empty() || device == "NoDevice";
-    match kind {
-        "core.mic" => !cfg.auto_mic_select && unset(&cfg.mic_device),
-        "core.speaker" => !cfg.auto_speaker_select && unset(&cfg.speaker_device),
-        "core.asr" => short_model_label(&cfg.asr_model).is_empty() && cfg.asr_engine.as_deref().is_none_or(str::is_empty),
-        "core.tts.voicevox" => cfg.voicevox_speaker.trim().is_empty(),
-        "core.tts" if cfg.tts_engine.starts_with("voicevox") => cfg.voicevox_speaker.trim().is_empty(),
-        "core.tts" | "core.tts.irodori" => short_model_label(&cfg.irodori_model).is_empty(),
-        _ => false,
-    }
+    let (missing, words) = match kind {
+        "core.mic" => (!cfg.auto_mic_select && unset(&cfg.mic_device), ng::stage2::SUMMARY_DEVICE_UNSET),
+        "core.speaker" => (!cfg.auto_speaker_select && unset(&cfg.speaker_device), ng::stage2::SUMMARY_DEVICE_UNSET),
+        "core.asr" => (short_model_label(&cfg.asr_model).is_empty() && cfg.asr_engine.as_deref().is_none_or(str::is_empty), ng::stage2::SUMMARY_MODEL_UNSET),
+        "core.tts.voicevox" => (cfg.voicevox_speaker.trim().is_empty(), ng::stage2::SUMMARY_VOICE_UNSET),
+        "core.tts" if cfg.tts_engine.starts_with("voicevox") => (cfg.voicevox_speaker.trim().is_empty(), ng::stage2::SUMMARY_VOICE_UNSET),
+        "core.tts" | "core.tts.irodori" => (short_model_label(&cfg.irodori_model).is_empty(), ng::stage2::SUMMARY_MODEL_UNSET),
+        _ => return None,
+    };
+    missing.then_some(words)
 }
 
 /// Shortens a model path or catalog filename for display.
@@ -243,47 +246,90 @@ pub(super) fn translation_enabled(node: &GraphNode, project: &Project) -> bool {
         .unwrap_or(true)
 }
 
-/// Builds the real configuration summary (1 line, no fabricated values) for one node.
-pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfigSummary) -> String {
+/// What is chosen for a node that has no field of its own on the card, each with its name. The card
+/// shows them under its settings.
+pub(super) fn node_values(node: &GraphNode, project: &Project, cfg: &NodeConfigSummary) -> Vec<(astarot_i18n::Key, String)> {
+    use ng::{settings::value, stage2};
+    let or = |text: &str, otherwise: astarot_i18n::Key| if text.trim().is_empty() { otherwise.to_string() } else { text.to_owned() };
+    let voicevox = || {
+        let device = if cfg.voicevox_device.is_empty() { "CPU".to_owned() } else { cfg.voicevox_device.clone() };
+        vec![(value::SPEAKER, or(&cfg.voicevox_speaker, stage2::SUMMARY_VOICE_UNSET)), (value::PROCESSOR, device)]
+    };
     match node.kind.as_str() {
-        "core.mic" => {
-            if !cfg.mic_device.trim().is_empty() && cfg.mic_device != "NoDevice" {
-                cfg.mic_device.clone()
-            } else if cfg.auto_mic_select {
-                ng::stage2::SUMMARY_AUTO_DEVICE.to_string()
-            } else if cfg.populated {
-                ng::stage2::SUMMARY_DEVICE_UNSET.to_string()
-            } else {
-                ng::summary::DEVICE_DEFAULT.to_string()
-            }
+        "core.chat" => vec![(value::HOTKEY, cfg.quick_chat_hotkey.clone().unwrap_or_else(|| stage2::SUMMARY_HOTKEY_UNSET.to_string()))],
+        "core.asr" => {
+            let model = short_model_label(&cfg.asr_model);
+            let model = if model.is_empty() { cfg.asr_engine.clone().unwrap_or_default() } else { model };
+            vec![(value::MODEL, or(&model, stage2::SUMMARY_MODEL_UNSET)), (value::PROCESSOR, format_compute_device(&cfg.asr_device))]
         }
-        "core.speaker" => {
-            if !cfg.speaker_device.trim().is_empty() && cfg.speaker_device != "NoDevice" {
-                cfg.speaker_device.clone()
-            } else if cfg.auto_speaker_select {
-                ng::stage2::SUMMARY_AUTO_DEVICE.to_string()
-            } else if cfg.populated {
-                ng::stage2::SUMMARY_DEVICE_UNSET.to_string()
-            } else {
-                ng::summary::DEVICE_DEFAULT.to_string()
-            }
+        "core.translate" => vec![(value::TRANSLATOR, engine_label(project.engine_of(project.preset_of_node(node))))],
+        "core.glossary" => {
+            let counts = tr!(stage2::SUMMARY_GLOSSARY_COUNTS, builtin = cfg.vocabulary_builtin_count, user = cfg.vocabulary_user_count);
+            vec![(value::TERMS, counts.to_string())]
         }
+        "core.rvc" => vec![(value::PROCESSOR, format_compute_device(&cfg.rvc_device))],
+        "core.talk_ai" => {
+            let partner = match cfg.talk_ai_provider.as_str() {
+                "gemini" => stage2::SUMMARY_TALK_AI_GEMINI,
+                "vllm_omni" => stage2::SUMMARY_TALK_AI_LOCAL,
+                _ => stage2::SUMMARY_TALK_AI_OPENAI,
+            };
+            let avatar = cfg.talk_ai_avatar_model.rsplit(['/', '\\']).next().map(str::trim).filter(|name| !name.is_empty());
+            let avatar = avatar.map(|name| (value::AVATAR, name.to_owned()));
+            [(value::PARTNER, partner.to_string())].into_iter().chain(avatar).collect()
+        }
+        "core.tts.voicevox" => voicevox(),
+        "core.tts" if cfg.tts_engine.starts_with("voicevox") => voicevox(),
+        "core.tts.irodori" | "core.tts" => vec![
+            (value::MODEL, or(&short_model_label(&cfg.irodori_model), stage2::SUMMARY_MODEL_UNSET)),
+            (value::PROCESSOR, format_compute_device(&cfg.irodori_device)),
+        ],
+        "core.caption" => {
+            let place = match (cfg.caption_vr, cfg.caption_desktop) {
+                (true, true) => stage2::SUMMARY_CAPTION_VR_DESKTOP,
+                (true, false) => stage2::SUMMARY_CAPTION_VR_ONLY,
+                (false, true) => stage2::SUMMARY_CAPTION_DESKTOP_ONLY,
+                (false, false) => stage2::SUMMARY_CAPTION_OFF,
+            };
+            let lines = if cfg.caption_multiline { stage2::SUMMARY_CAPTION_MULTILINE } else { stage2::SUMMARY_CAPTION_SINGLE };
+            vec![(value::SHOWN_ON, place.to_string()), (value::LINES, lines.to_string())]
+        }
+        "core.chatbox" => vec![(value::SENT_BY, stage2::SUMMARY_CHATBOX_OSC.to_string())],
+        "core.speaker_output" => vec![(value::OUTPUT, or(&cfg.speaker_output_device, stage2::SUMMARY_SYSTEM_DEFAULT))],
+        "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => {
+            let folder = cfg.srt_log_dir.as_deref().map(str::trim).filter(|dir| !dir.is_empty()).map(|dir| dir.rsplit(['/', '\\']).next().unwrap_or(dir));
+            vec![(value::FOLDER, folder.map_or_else(|| stage2::SUMMARY_DEFAULT_FOLDER.to_string(), str::to_owned))]
+        }
+        "core.plugin" => {
+            let command = node.settings.get("command").and_then(|command| command.as_str()).map(str::trim);
+            vec![(value::COMMAND, or(command.unwrap_or_default(), stage2::SUMMARY_PLUGIN_UNSET))]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// What is chosen for one node, in one line without any made-up value: for the details, the search
+/// and assistive technology.
+pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfigSummary) -> String {
+    let capture = |device: &str, auto: bool| {
+        if !device.trim().is_empty() && device != "NoDevice" {
+            device.to_owned()
+        } else if auto {
+            ng::stage2::SUMMARY_AUTO_DEVICE.to_string()
+        } else if cfg.populated {
+            ng::stage2::SUMMARY_DEVICE_UNSET.to_string()
+        } else {
+            ng::summary::DEVICE_DEFAULT.to_string()
+        }
+    };
+    match node.kind.as_str() {
+        "core.mic" => capture(&cfg.mic_device, cfg.auto_mic_select),
+        "core.speaker" => capture(&cfg.speaker_device, cfg.auto_speaker_select),
         "core.chat" => match &cfg.quick_chat_hotkey {
             Some(keys) => tr!(ng::stage2::SUMMARY_HOTKEY_OPEN, keys = keys.as_str()).to_string(),
             None => ng::stage2::SUMMARY_HOTKEY_UNSET.to_string(),
         },
         "core.ocr" => ng::node_kind::OCR.to_string(),
-        "core.asr" => {
-            let model = short_model_label(&cfg.asr_model);
-            let dev = format_compute_device(&cfg.asr_device);
-            if !model.is_empty() {
-                format!("{model} ・ {dev}")
-            } else if let Some(engine) = cfg.asr_engine.as_deref().filter(|s| !s.is_empty()) {
-                format!("{engine} ・ {dev}")
-            } else {
-                format!("{} ・ {dev}", ng::stage2::SUMMARY_MODEL_UNSET)
-            }
-        }
         "core.translate" => {
             let tab = project.preset_of_node(node);
             if !translation_enabled(node, project) {
@@ -297,12 +343,6 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
                 format!("{langs} ・ {engine}")
             }
         }
-        "core.glossary" => tr!(
-            ng::stage2::SUMMARY_GLOSSARY_COUNTS,
-            builtin = cfg.vocabulary_builtin_count,
-            user = cfg.vocabulary_user_count
-        )
-        .to_string(),
         "core.rvc" => {
             let pitch = if cfg.rvc_pitch >= 0 {
                 format!("+{}", cfg.rvc_pitch)
@@ -312,73 +352,6 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
             let dev = format_compute_device(&cfg.rvc_device);
             tr!(ng::stage2::SUMMARY_RVC_PITCH, pitch = pitch, device = dev).to_string()
         }
-        "core.talk_ai" => {
-            let provider = match cfg.talk_ai_provider.as_str() {
-                "gemini" => ng::stage2::SUMMARY_TALK_AI_GEMINI.to_string(),
-                "vllm_omni" => ng::stage2::SUMMARY_TALK_AI_LOCAL.to_string(),
-                _ => ng::stage2::SUMMARY_TALK_AI_OPENAI.to_string(),
-            };
-            let avatar = cfg
-                .talk_ai_avatar_model
-                .rsplit(['/', '\\'])
-                .next()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            match avatar {
-                Some(vrm) => format!("{provider} ・ {vrm}"),
-                None => provider,
-            }
-        }
-        "core.tts.voicevox" => {
-            let voice = if !cfg.voicevox_speaker.trim().is_empty() {
-                cfg.voicevox_speaker.clone()
-            } else {
-                ng::stage2::SUMMARY_VOICE_UNSET.to_string()
-            };
-            let dev = if cfg.voicevox_device.is_empty() {
-                "CPU".to_owned()
-            } else {
-                cfg.voicevox_device.clone()
-            };
-            format!("{voice} ・ {dev}")
-        }
-        "core.tts.irodori" | "core.tts" => {
-            if node.kind == "core.tts" && cfg.tts_engine.starts_with("voicevox") {
-                let voice = if !cfg.voicevox_speaker.trim().is_empty() {
-                    cfg.voicevox_speaker.clone()
-                } else {
-                    ng::stage2::SUMMARY_VOICE_UNSET.to_string()
-                };
-                let dev = if cfg.voicevox_device.is_empty() {
-                    "CPU".to_owned()
-                } else {
-                    cfg.voicevox_device.clone()
-                };
-                return format!("{voice} ・ {dev}");
-            }
-            let model = short_model_label(&cfg.irodori_model);
-            let dev = format_compute_device(&cfg.irodori_device);
-            if !model.is_empty() {
-                format!("{model} ・ {dev}")
-            } else {
-                format!("{} ・ {dev}", ng::stage2::SUMMARY_MODEL_UNSET)
-            }
-        }
-        "core.caption" => {
-            let target = match (cfg.caption_vr, cfg.caption_desktop) {
-                (true, true) => ng::stage2::SUMMARY_CAPTION_VR_DESKTOP.to_string(),
-                (true, false) => ng::stage2::SUMMARY_CAPTION_VR_ONLY.to_string(),
-                (false, true) => ng::stage2::SUMMARY_CAPTION_DESKTOP_ONLY.to_string(),
-                (false, false) => ng::stage2::SUMMARY_CAPTION_OFF.to_string(),
-            };
-            let lines = if cfg.caption_multiline {
-                ng::stage2::SUMMARY_CAPTION_MULTILINE.to_string()
-            } else {
-                ng::stage2::SUMMARY_CAPTION_SINGLE.to_string()
-            };
-            format!("{target} ・ {lines}")
-        }
-        "core.chatbox" => ng::stage2::SUMMARY_CHATBOX_OSC.to_string(),
         "core.output" => {
             if !cfg.virtual_mic_device.trim().is_empty() {
                 cfg.virtual_mic_device.clone()
@@ -388,28 +361,10 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
                 ng::stage2::SUMMARY_SYSTEM_DEFAULT.to_string()
             }
         }
-        "core.speaker_output" => {
-            if !cfg.speaker_output_device.trim().is_empty() {
-                cfg.speaker_output_device.clone()
-            } else {
-                ng::stage2::SUMMARY_SYSTEM_DEFAULT.to_string()
-            }
+        _ => {
+            let values: Vec<String> = node_values(node, project, cfg).into_iter().map(|(_, value)| value).collect();
+            if values.is_empty() { ng::STATUS_ON.to_string() } else { values.join(" ・ ") }
         }
-        "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => {
-            if let Some(dir) = cfg.srt_log_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                dir.rsplit(['/', '\\']).next().unwrap_or(dir).to_owned()
-            } else {
-                ng::stage2::SUMMARY_DEFAULT_FOLDER.to_string()
-            }
-        }
-        "core.plugin" => node
-            .settings
-            .get("command")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map_or_else(|| ng::stage2::SUMMARY_PLUGIN_UNSET.to_string(), str::to_owned),
-        _ => ng::STATUS_ON.to_string(),
     }
 }
 
@@ -426,7 +381,8 @@ pub(super) fn outlet_words(kind: &str) -> Option<astarot_i18n::Key> {
     })
 }
 
-/// Formats the final Tier 2 single-line status string according to screen rules:
+/// The state of a node and what is chosen for it, in one line for assistive technology, the tooltip
+/// of the card and the list of a narrow window:
 /// - Running: summary only
 /// - StoppedBySafeMode: `安全モードで停止中 ・ <summary>`
 /// - InputDisconnected: `入力が未接続 ・ <summary>`

@@ -2602,7 +2602,7 @@ fn resize_keeps_both_ends_and_commits_once() {
     let initial = bounds(&ctx);
     assert_eq!(initial.width(),300.);
     save_offscreen_png(&target, "width-default100.png");
-    let grip = |ctx:&Context| { let r = bounds(ctx); ((r.x1-10.) as f32, (r.y0+60.) as f32) };
+    let grip = |ctx:&Context| { let r = bounds(ctx); ((r.x1-10.) as f32, (r.y0+20.) as f32) };
     let start = grip(&ctx);
     drag_between(&mut ctx,&mut target,&mut app,start,(start.0+470.,start.1));
     assert_eq!(bounds(&ctx).width(),736.);

@@ -5384,9 +5384,7 @@ node_graph:
         panel_notice: "The applied workflow uses {{languages}}. To use the languages set here, choose \"Use current language settings\" in \"Workflow language preset\", then save and apply the workflow."
     # The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
     settings:
-        bar: "Quick settings"
         all: "All settings"
-        count: "{{count}}"
         show: "Show settings of {{name}}"
         hide: "Hide settings of {{name}}"
         section: "Main settings"
@@ -5416,6 +5414,22 @@ node_graph:
         voice: "Japanese voice"
         managed: "The audio route \"Managed virtual microphone (Linux)\" sets the output device."
         read_only: "Duplicate the default workflow to change this."
+        # What is chosen for a node and only shown on its card, under its settings.
+        value:
+            hotkey: "Shortcut"
+            model: "Model"
+            processor: "Processing device"
+            translator: "Translation engine"
+            terms: "Terms"
+            partner: "Conversation service"
+            avatar: "Avatar"
+            speaker: "Speaker"
+            shown_on: "Shown on"
+            lines: "Lines"
+            sent_by: "Sent by"
+            output: "Output device"
+            folder: "Folder"
+            command: "Command"
     node_kind:
         mic: "Microphone"
         chat: "Typed chat"

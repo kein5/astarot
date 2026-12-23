@@ -5370,9 +5370,7 @@ node_graph:
         panel_notice: "適用中のワークフローは「{{languages}}」を使います。ここで選んだ言語で使うには「ワークフローの言語プリセット」の「いまの言語設定に合わせる」を押し、保存して適用してください。"
     # The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
     settings:
-        bar: "簡易設定"
         all: "すべての設定"
-        count: "{{count}}項目"
         show: "「{{name}}」の設定を開く"
         hide: "「{{name}}」の設定を閉じる"
         section: "主な設定"
@@ -5402,6 +5400,22 @@ node_graph:
         voice: "日本語の声"
         managed: "音声経路が「管理対象の仮想マイク（Linux）」のため、出力デバイスは変更できません。"
         read_only: "既定のワークフローを複製すると変更できます。"
+        # What is chosen for a node and only shown on its card, under its settings.
+        value:
+            hotkey: "ショートカット"
+            model: "モデル"
+            processor: "処理デバイス"
+            translator: "翻訳エンジン"
+            terms: "用語"
+            partner: "対話の相手"
+            avatar: "アバター"
+            speaker: "話者"
+            shown_on: "表示先"
+            lines: "行数"
+            sent_by: "送信"
+            output: "出力デバイス"
+            folder: "保存先"
+            command: "コマンド"
     node_kind:
         mic: "マイク"
         chat: "手入力"

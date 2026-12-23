@@ -444,7 +444,7 @@ mod tests {
             assert!(card.enabled);
             assert_eq!(card.card_state, expected);
             assert_eq!(card.attention, None);
-            assert_eq!(card.face(true), (segal_cpui::ItemMark::Off, card.status_line.as_str()));
+            assert_eq!(card.face(), (segal_cpui::ItemMark::Off, String::new()));
             let stopped = format!("{} ・ {}", t::STATUS_PREFIX_STOPPED, card.summary);
             assert_eq!(card.status_line, stopped);
             assert!(super::super::canvas::node_aria_label(card, false).contains(&stopped));
