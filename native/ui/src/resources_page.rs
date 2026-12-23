@@ -678,19 +678,31 @@ fn show_standing(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) 
     })
 }
 
+/// The large figure of a card and what stands beside it: the unit, once where both have the same,
+/// and the limit.
+fn figure_words(used: Option<u64>, limit: Option<u64>) -> (String, String) {
+    // i18n-exempt: figures and units, written the same in every language
+    let limit = limit.map(|limit| format_bytes(Some(limit)));
+    let Some(used) = used else {
+        return ("—".to_owned(), limit.map_or_else(String::new, |limit| format!("/ {limit}")));
+    };
+    let used = format_bytes(Some(used));
+    let (figure, unit) = used.split_once(' ').unwrap_or((&used, ""));
+    let rest = match limit {
+        Some(limit) if limit.ends_with(unit) => format!("/ {limit}"),
+        Some(limit) => format!("{unit} / {limit}"),
+        None => unit.to_owned(),
+    };
+    (figure.to_owned(), rest)
+}
+
 /// What ASTAROT uses, as the one large figure of a card, and the limit beside it, quieter.
 fn show_figure(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, size: f32) {
     let p = theme.palette;
     let used = data.actual_available.then_some(data.actual_app_total);
     let over = used.zip(data.limit).is_some_and(|(used, limit)| used > limit);
     ui.row().items_baseline().gap_x(theme.spacing.small).children(|ui| {
-        // i18n-exempt: figures and units, written the same in every language
-        let (figure, rest) = match (used, data.limit) {
-            (Some(used), Some(limit)) => (format!("{:.1}", in_gib(used)), format!("/ {:.1} GiB", in_gib(limit))),
-            (Some(used), None) => (format!("{:.1}", in_gib(used)), "GiB".to_owned()),
-            (None, Some(limit)) => ("—".to_owned(), format!("/ {:.1} GiB", in_gib(limit))),
-            (None, None) => ("—".to_owned(), String::new()),
-        };
+        let (figure, rest) = figure_words(used, data.limit);
         ui.text(figure)
             .mono()
             .text_size(size)
@@ -703,10 +715,6 @@ fn show_figure(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, size
 /// The size of the figure of the memory a page is about, beside the headings around it.
 fn large(theme: &SegalTheme) -> f32 {
     theme.typography.display * 1.4
-}
-
-fn in_gib(bytes: u64) -> f64 {
-    bytes as f64 / (1_u64 << 30) as f64
 }
 
 /// The GPU memory: the figure, the bars and what they are made of.
@@ -1990,6 +1998,22 @@ mod tests {
     use astarot_core::controller::resource_budget::{Budget, Machine, Prediction};
 
     const MIB: u64 = 1 << 20;
+
+    #[test]
+    fn a_figure_below_a_gibibyte_is_in_mebibytes_and_names_a_unit_once() {
+        for (used, limit, figure, rest) in [
+            (Some(42 * MIB), None, "42", "MiB"),
+            (Some(42 * MIB), Some(12 * GIB), "42", "MiB / 12.0 GiB"),
+            (Some(42 * MIB), Some(512 * MIB), "42", "/ 512 MiB"),
+            (Some(3 * GIB / 2), Some(12 * GIB), "1.5", "/ 12.0 GiB"),
+            (Some(GIB), None, "1.0", "GiB"),
+            (Some(0), None, "0", "MiB"),
+            (None, Some(12 * GIB), "—", "/ 12.0 GiB"),
+            (None, None, "—", ""),
+        ] {
+            assert_eq!(figure_words(used, limit), (figure.to_owned(), rest.to_owned()), "{used:?} of {limit:?}");
+        }
+    }
 
     #[test]
     fn the_ruler_keeps_its_figures_apart_in_a_narrow_card() {

@@ -1346,7 +1346,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
             .expect("offscreen");
         let mut ctx = Context::new(theme.to_cpui_theme());
         let mut start_disabled = false;
-        let expected_block = astarot_i18n::keys::main_page::switch_blocked::ASR_ENGINE.to_string();
+        let expected_block = astarot_i18n::keys::cpui::first_run::REASON_ASR_ENGINE.to_string();
         let mut nodes = Vec::new();
         wait_until(Duration::from_secs(5), "start blocked by core feature_readiness", || {
             let _ = ctx.frame(&mut target, &mut app);
