@@ -11,16 +11,19 @@
 #
 # The branch rulesets hold a pull request from another account until a code owner approves it. They
 # do not hold one opened from a code owner's own account: GitHub takes the rule as met without an
-# approval, and the merge button works. For those pull requests, the skill's check before a merge
-# is what keeps anyone but a code owner from merging. Keep the skill in step when this list changes.
+# approval. For this reason the rulesets also require the check code-owner-label, which fails a pull
+# request that changes these files until a code owner adds the label code-owner-approved (decision
+# of 2026-12-23). Keep the skill in step when this list changes.
 #
 # Each entry is a plain path from the repository root, a folder ending in "/", with no wildcards:
-# the skill matches a branch's files against these paths as they are written, and
+# the check and the skill match a branch's files against these paths as they are written, and
 # tests/devtools/test_codeowners.py checks that each one exists.
 # https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
 
-# This list.
+# This list, and the check that holds a pull request that changes a file in it.
 /.github/CODEOWNERS @kein5
+/.github/workflows/code-owner-label.yml @kein5
+/tools/ci/code_owner_label.py @kein5
 
 # Building the candidates, then signing and publishing the release.
 /.github/workflows/build-linux.yml @kein5

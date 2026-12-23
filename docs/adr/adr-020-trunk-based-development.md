@@ -31,6 +31,8 @@ This ADR applies to the `kein5/astarot` repository. The premises at the time of 
 
 > **Decision note** (2026-12-23): The exception to D5 above also covered the stable 0.9.0. It shipped on 2026-12-13 as the CPUI app only, before that app could do everything the Tauri app did. The decision was not written down at the time, and this note records it. What 0.9.0 lacked is in the notes at the top of [ADR-021](adr-021-native-ui-on-cpui.md). D5 itself does not change.
 
+> **Decision note** (2026-12-23, recorded on #2595): The maintainers added a required check, `code-owner-label`, to both rulesets of D3 (section 2, item 3). A pull request that changes a file in `.github/CODEOWNERS` fails it until the code owner adds the label `code-owner-approved`. GitHub takes the code-owner review of D3 as met for a pull request opened from the code owner's own account, so the review alone did not stop such a pull request from being merged by mistake. The ruleset of `main` also requires `checks`, the repository checks, since 2026-12-14. The current lists are in [CONTRIBUTING.md](../../CONTRIBUTING.md#branch-rulesets).
+
 ## 1. Context
 
 Up to 0.8.0, ASTAROT used a two-branch Git Flow model: `develop` was the default branch where daily pull requests merged and where beta pre-releases were built, while `main` held only published stable releases. Each stable release cut a `release/X.Y.Z` branch, merged it into `main` through a pull request, and then opened a back-merge pull request from `main` back into `develop`.
@@ -114,6 +116,8 @@ Status: 採用（2026-12-03、Issue #1792に記録）。2026-12-05の0.8.0公開
 > **決定の注記**（2026-12-22）：保守担当者は、D2（2節の2）のうち、変更を`release/X.Y`へ入れる方法を変えました。修正だけをcherry-pickしてほかの変更を凍結する代わりに、ベータ版と正式版`X.Y.0`を出す前には毎回、`main`の全体を`release/X.Y`へマージします。0.9.0の各リリースと0.10.0の2つ目のベータ版は、すでにこの方法で出しています（PR #2161、#2187、#2199、#2535）。`git cherry-pick -x`は、公開済みの版へのパッチと、`main`の一部を外して出す版で使い続けます。D2のほかの点は変わりません。`main`の開発は止めず、ベータ版、正式版、パッチ版は`release/X.Y`から出します。いまの決まりと例外の条件は[配布候補とリリース下書き](../internals/release-candidates.md#mainをリリースブランチへ取り込む)にあります。4節のうち、ベータ期間中の修正をcherry-pickするという段落は、前の決まりの説明です。
 
 > **決定の注記**（2026-12-23）：上のD5の例外は、0.9.0の正式版にも当てはまりました。正式版は2026-12-13にCPUIのアプリだけで公開し、その時点のCPUIのアプリは、Tauriのアプリでできたことをすべてはできませんでした。この決定は当時書き残していなかったので、この注記で記録します。0.9.0に欠けていたものは、[ADR-021](adr-021-native-ui-on-cpui.md)の冒頭の注記にあります。D5そのものは変えません。
+
+> **決定の注記**（2026-12-23、#2595に記録）：保守担当者は、D3（2節の3）の両方のルールセットに、必須の検査`code-owner-label`を足しました。`.github/CODEOWNERS`にあるファイルを変えるPRは、コードオーナーがラベル`code-owner-approved`を付けるまで、この検査に失敗します。コードオーナー自身のアカウントから出したPRでは、GitHubがD3のコードオーナーのレビューを満たしたものとして扱うので、レビューだけでは間違ったマージを止められませんでした。`main`のルールセットは、2026-12-14からリポジトリの検査`checks`も必須にしています。いまの一覧は[CONTRIBUTING.md](../../CONTRIBUTING.md#ブランチのルールセット)にあります。
 
 ## 1. Context（背景）
 

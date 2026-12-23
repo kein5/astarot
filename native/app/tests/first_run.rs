@@ -758,6 +758,7 @@ mod walkthrough {
         assert_eq!(realtime.config().read(keys::SELECTED_MIC_DEVICE), "Mic C", "the core keeps the choice");
         assert_eq!(stage.app.setup_progress().step(SetupStepId::Device).status, StepStatus::NeedsSetup);
 
+        stage.click(Role::Button, &menu_button());
         stage.click(Role::Button, &text::TITLE.to_string());
         stage.click(Role::Button, &text::uses::NEXT.to_string());
         assert!(stage.says(&text::found::MIC_MISSING.to_string()));
