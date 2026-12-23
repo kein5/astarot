@@ -521,6 +521,36 @@ fn a_new_start_waits_until_the_last_process_is_found_gone() {
     assert!(hub.close(SECOND));
 }
 
+/// Decided on 2026-12-23: a profile says Stopped only once its last server has fully ended, its
+/// owner's notice of the end included. A start before that is refused, so a user who saw Stopped
+/// and pressed Start was told to wait.
+#[test]
+fn a_profile_says_stopped_only_once_a_new_start_is_taken() {
+    let folder = Folder::new();
+    let profile = Profile::Japanese;
+    let (telling, held) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(true)));
+    let (told, hold) = (telling.clone(), held.clone());
+    let on_end = move |_: Profile, _: u64| {
+        told.store(true, Ordering::SeqCst);
+        wait_for(|| !hold.load(Ordering::SeqCst));
+    };
+    let hub = SpeechServers::new(launch(SECOND), Some(Box::new(on_end)));
+    let state = || hub.profile_state(profile);
+    let opts = options(&folder, "tts", profile, None);
+    hub.start(profile, opts.clone(), state().generation).unwrap();
+    wait_for(|| state().health.state == State::Ready);
+    assert!(hub.stop(profile, None, None));
+    // The process is gone, and its owner is being told.
+    wait_for(|| telling.load(Ordering::SeqCst));
+    assert_eq!(state().health.state, State::Stopping);
+    assert_eq!(hub.start(profile, opts.clone(), state().generation).err(), Some(Code::SpeechServerBusy));
+    held.store(false, Ordering::SeqCst);
+    wait_for(|| state().health.state == State::Stopped);
+    hub.start(profile, opts, state().generation).unwrap();
+    wait_for(|| state().health.state == State::Ready);
+    assert!(hub.close(SECOND));
+}
+
 /// #1786: a start that fails while its process runs says its failure at once, as when the end is
 /// confirmed; only the check of the end comes later, and a new start waits for it.
 #[test]
