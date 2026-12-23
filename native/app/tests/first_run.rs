@@ -568,6 +568,9 @@ mod walkthrough {
         assert!(!stage.app.first_run_mut().is_open());
         assert_eq!(stage.app.settings_frame_mut().page(), PageId::Transcription);
         stage.frames(3);
+        // The page says so too, without sending the user to the page they are on.
+        assert!(stage.says(&own_text::REASON_ASR_ENGINE.to_string()));
+        assert!(!stage.says(&astarot_i18n::keys::main_page::switch_blocked::ASR_ENGINE.to_string()));
         // Contextual bridges to VRChat / Captions, Back to setup, and the permanent menu entry exist.
         assert!(stage.find(Role::Button, "Open the Captions and VR page").is_some());
         assert!(stage.find(Role::Button, &safeguard::RETURN_SETUP.to_string()).is_some());

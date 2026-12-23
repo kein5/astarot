@@ -50,7 +50,7 @@ use serde_json::{Value, json};
 use self::stop_question::AskedIn;
 use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
-use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
+use crate::feature_switches::{Block, Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
 use crate::model_downloads::ModelDownloads;
 use crate::io_flow::{IoFlow, ProjectAction, Projects};
@@ -1464,10 +1464,10 @@ impl SettingsApp {
                 let readiness = self.setup_monitor.readiness();
                 let mic_input = readiness.recognition_block();
                 if let Some(block) = &mic_input {
-                    status_readout(ui, theme, ReadoutTone::Warning, &block.words());
+                    status_readout(ui, theme, ReadoutTone::Warning, &recognition_words(block));
                 }
                 if let Some(block) = readiness.block(Feature::Listening).filter(|block| mic_input.as_ref() != Some(block)) {
-                    status_readout(ui, theme, ReadoutTone::Warning, &format!("{}: {}", Feature::Listening.label(), block.words()));
+                    status_readout(ui, theme, ReadoutTone::Warning, &format!("{}: {}", Feature::Listening.label(), recognition_words(&block)));
                 }
                 let mic_missing = matches!(progress.step(SetupStepId::Device).detail, StepDetail::Device { mic: None, mic_required: true, .. })
                     && !self.recognition_has_own_input(crate::device_page::Source::Mic);
@@ -3544,7 +3544,7 @@ impl SettingsApp {
                     } else if !known {
                         text::translation::LOADING.to_string()
                     } else if let Some(block) = &mic.block {
-                        block.words()
+                        recognition_words(block)
                     } else if waiting_for_logs && !snap.mic_active {
                         astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string()
                     } else {
@@ -4540,6 +4540,15 @@ impl SettingsApp {
             });
         *list_response = Some(resp);
     }
+}
+
+/// Why speech recognition cannot start, for its own page: the engine is chosen there, so the words
+/// do not send the user to the page they are on.
+fn recognition_words(block: &Block) -> String {
+    if block.reason == "asr_engine" {
+        return astarot_i18n::keys::cpui::first_run::REASON_ASR_ENGINE.to_string();
+    }
+    block.words()
 }
 
 /// Under a row's control while its change waits for the app to start again: the badge and the

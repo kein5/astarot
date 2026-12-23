@@ -408,7 +408,7 @@ mod tests {
             }
             let tree = ctx.accessibility();
             let texts: Vec<_> = tree.nodes.iter().flat_map(|(_, node)| [node.label(), node.value()]).flatten().map(str::to_owned).collect();
-            for words in [words::OFF.to_string(), words::NO_GPU.to_string(), "/ 8.0 GiB".to_owned(), "0.1".to_owned()] {
+            for words in [words::OFF.to_string(), words::NO_GPU.to_string(), "92".to_owned(), "MiB / 8.0 GiB".to_owned()] {
                 assert!(texts.iter().any(|said| *said == words), "{width} {words}: {texts:?}");
             }
             // The explanations are in the tooltip of the "i" beside the words, and not on the screen.

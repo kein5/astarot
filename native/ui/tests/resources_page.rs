@@ -1265,5 +1265,5 @@ fn the_card_makes_up_no_amount_that_was_not_measured_or_set() {
     snap.outlook.as_mut().unwrap().machine.gpu = None;
     // The driver does not say what the whole PC uses, so what is free is not known either.
     snap.usage.vram.as_mut().unwrap().used = None;
-    check(snap, ["0.1", "GiB"], &["本体（翻訳・OCR含む）", "92 MiB"]);
+    check(snap, ["92", "MiB"], &["本体（翻訳・OCR含む）", "92 MiB"]);
 }
