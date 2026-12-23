@@ -17,6 +17,7 @@ mod bar_notices;
 mod plugin;
 mod rail;
 mod resources;
+pub(crate) mod run_state;
 pub mod search;
 mod sidebar;
 mod lights;
@@ -56,6 +57,7 @@ pub use self::edit_session::is_unsaved_plan_id;
 use self::inspector::{InspectorAction, show_inspector};
 use self::leave::Leaving;
 use self::node_settings::{CardSettings, NodeSettings};
+pub(crate) use self::rail::paint_workflows;
 use self::search::{NodeMeta, SearchAction, SearchPanel, build_node_catalog_with_state};
 
 /// App-width breakpoint (logical px) switching the overlay panel from bottom (< 960) to right (>= 960).
@@ -548,6 +550,11 @@ impl NodeGraphViewState {
         self.stop_pending = true;
         self.confirmed_stop = None;
         self.say_stopped(false);
+    }
+
+    /// Whether the last stop is still told, confirmed or not.
+    pub(crate) fn has_stop_result(&self) -> bool {
+        self.sidebar.unconfirmed || self.confirmed_stop.is_some()
     }
 
     pub(crate) fn retire_stop_result(&mut self) {

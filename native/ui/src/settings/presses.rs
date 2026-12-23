@@ -209,9 +209,9 @@ impl SettingsApp {
     /// Advance a project change without drawing a window. Returns the next timer delay.
     pub fn poll_project_switch(&mut self) -> Option<Duration> {
         let controller = self.realtime.as_ref()?;
-        let had_stop_result = self.io_flow.last_stop().is_some();
         let switching = self.io_flow.finish_switch(controller);
-        if had_stop_result && self.io_flow.last_stop().is_none() {
+        // A workflow was started since, here or inside VR.
+        if self.node_graph.has_stop_result() && controller.last_stop().get().is_none() {
             self.node_graph.retire_stop_result();
         }
         self.poll_recovery();

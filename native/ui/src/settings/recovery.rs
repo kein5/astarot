@@ -273,7 +273,7 @@ impl SettingsApp {
         // The sidebar says what runs beside every screen.
         self.switches.poll(controller.link(), now, &inputs);
         if self.node_graph.stop_pending
-            && let Some(result) = self.io_flow.last_stop()
+            && let Some(result) = controller.last_stop().get()
         {
             // A panel-only frame can receive the acknowledgement before the graph reopens.
             let projects = self.io_flow.projects(controller, false, false);
@@ -284,7 +284,7 @@ impl SettingsApp {
             return;
         };
         if !saved.confirmed {
-            let Some((seq, ok)) = self.io_flow.last_stop() else {
+            let Some((seq, ok)) = controller.last_stop().get() else {
                 return;
             };
             if seq <= saved.after {

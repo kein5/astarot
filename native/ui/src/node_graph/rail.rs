@@ -182,7 +182,7 @@ fn paint_ground(painter: &mut Painter<'_>, theme: &SegalTheme, radius: f32) {
 
 /// Paints the icon all workflows share, with the mark of the one that is on and how far it has
 /// turned. The mark stands on a patch of `ground`.
-pub(super) fn paint_workflows(painter: &mut Painter<'_>, theme: &SegalTheme, mark: (ItemMark, f32), ink: Color, ground: Color) {
+pub(crate) fn paint_workflows(painter: &mut Painter<'_>, theme: &SegalTheme, mark: (ItemMark, f32), ink: Color, ground: Color) {
     let at = icon_box(painter, super::sidebar::icon_side(theme));
     painter.icon(IconName::List, at, ink);
     paint_mark(painter, theme, mark, ground);

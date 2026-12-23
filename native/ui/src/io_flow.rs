@@ -693,8 +693,6 @@ pub struct IoFlow {
     confirmation: u64,
     file_job: Option<std::sync::mpsc::Receiver<FileResult>>,
     file_notice: Option<astarot_i18n::Key>,
-    stop_seq: u64,
-    last_stop: Option<(u64, bool)>,
     estimates: Vec<String>,
     switching: Option<Switching>,
     prompt: Option<Box<StartPrompt>>,
@@ -711,6 +709,33 @@ pub struct IoFlow {
     traces: Vec<Trace>,
     /// The last line of the core read ([`CoreLink::pushes_since`]).
     seq: u64,
+}
+
+/// How the last Stop all ended, for every surface that can ask for one: the desktop's windows and
+/// the panel inside VR each have an [`IoFlow`] of their own. A stop that one of them could not
+/// confirm is no less unsure on the others.
+#[derive(Debug, Default)]
+pub(crate) struct LastStop(std::sync::Mutex<(u64, Option<bool>)>);
+
+impl LastStop {
+    fn state(&self) -> std::sync::MutexGuard<'_, (u64, Option<bool>)> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `(seq, confirmed)`, until a workflow was started since.
+    pub fn get(&self) -> Option<(u64, bool)> {
+        let state = self.state();
+        state.1.map(|confirmed| (state.0, confirmed))
+    }
+
+    pub fn ended(&self, confirmed: bool) {
+        let mut state = self.state();
+        *state = (state.0.wrapping_add(1), Some(confirmed));
+    }
+
+    fn superseded(&self) {
+        self.state().1 = None;
+    }
 }
 
 fn file_gap_warnings(status: &files::FileStatus) -> Vec<String> {
@@ -935,8 +960,23 @@ impl IoFlow {
         self.notice.filter(|key| *key == text::STOPPING || *key == text::STOP_FAILED)
     }
 
-    pub(crate) fn last_stop(&self) -> Option<(u64, bool)> {
-        self.last_stop
+    /// Whether a workflow is on its way on or off.
+    pub(crate) fn switching(&self) -> bool {
+        self.switching.is_some()
+    }
+
+    /// Why the last start or stop did not come to its end.
+    pub(crate) fn trouble(&self) -> Option<astarot_i18n::Key> {
+        self.notice.filter(|key| *key == text::INVALID_PROJECT || *key == text::STOP_FAILED)
+    }
+
+    /// Takes back the question before a start that was not answered, and what was said of the last
+    /// start or stop.
+    pub(crate) fn forget_question(&mut self) {
+        self.prompt = None;
+        if self.switching.is_none() {
+            self.notice = None;
+        }
     }
 
     pub fn finish_switch(&mut self, controller: &RealtimeController) -> bool {
@@ -968,8 +1008,7 @@ impl IoFlow {
                 {
                     self.stop_report.get_or_insert_default().routes = StopState::StillRunning;
                 }
-                self.stop_seq = self.stop_seq.wrapping_add(1);
-                self.last_stop = Some((self.stop_seq, false));
+                controller.last_stop().ended(false);
                 text::STOP_FAILED
             }
             // Stop all also ends file saving, and the core confirms it only once the files are closed.
@@ -992,17 +1031,15 @@ impl IoFlow {
                     report.complete()
                 } else { stopped };
                 if !complete {
-                    self.stop_seq = self.stop_seq.wrapping_add(1);
-                    self.last_stop = Some((self.stop_seq, false));
+                    controller.last_stop().ended(false);
                     text::STOP_FAILED
                 } else if let ProjectAction::Apply(candidate) = change.action {
                     // A confirmed switch supersedes the old warning. It must not
                     // acknowledge a StopAll or authorize recovery.
-                    self.last_stop = None;
+                    controller.last_stop().superseded();
                     if core.activate_workflow(*candidate, epoch) { text::APPLIED } else { text::INVALID_PROJECT }
                 } else {
-                    self.stop_seq = self.stop_seq.wrapping_add(1);
-                    self.last_stop = Some((self.stop_seq, true));
+                    controller.last_stop().ended(true);
                     text::STOPPED
                 }
             }
@@ -1078,7 +1115,7 @@ impl IoFlow {
             recording: core.recording_phrase(),
             busy: status.stopping || self.switching.is_some() || self.files_pending(),
             stopping: status.stopping || self.switching.is_some(),
-            last_stop: self.last_stop,
+            last_stop: controller.last_stop().get(),
             notice: self.stop_notice().or(self.file_notice).or(self.notice),
             setup: self.setup.clone(),
         }
@@ -1304,7 +1341,7 @@ mod tests {
         flow.switching.as_mut().unwrap().deadline = Instant::now();
         assert!(!flow.finish_switch(&controller));
         assert!(flow.stop_notice() == Some(text::STOP_FAILED));
-        assert_eq!(flow.last_stop, Some((1, false)));
+        assert_eq!(controller.last_stop().get(), Some((1, false)));
         assert!(flow.switching.is_none());
 
         // Switching only stops routes. Never reuse a previous five-target report,
@@ -1315,7 +1352,7 @@ mod tests {
         assert!(flow.stop_report.is_none());
         flow.switching.as_mut().unwrap().deadline = Instant::now();
         assert!(!flow.finish_switch(&controller));
-        assert_eq!(flow.last_stop, Some((2, false)));
+        assert_eq!(controller.last_stop().get(), Some((2, false)));
         assert!(flow.stop_report.is_none());
 
         flow.begin_switch(&controller, apply());
@@ -1323,9 +1360,9 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(flow.notice == Some(text::APPLIED));
-        assert_eq!(flow.last_stop, None);
+        assert_eq!(controller.last_stop().get(), None);
         assert!(flow.stop_report.is_none());
-        assert_eq!(flow.stop_seq, 2, "Apply cannot acknowledge StopAll");
+        assert_eq!(controller.last_stop().state().0, 2, "Apply cannot acknowledge StopAll");
         controller.shutdown();
     }
 

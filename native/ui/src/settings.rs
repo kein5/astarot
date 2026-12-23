@@ -11,7 +11,7 @@ mod presses;
 mod quick_chat_window;
 mod recovery;
 mod saving;
-mod stop_question;
+pub(crate) mod stop_question;
 pub(crate) mod talk_ai;
 
 use std::path::{Path, PathBuf};
@@ -3219,11 +3219,7 @@ impl SettingsApp {
         }
         // The refusal of a press comes first: it is the newest.
         summary.failed.extend(self.switches.refusal().map(|refusal| (refusal.feature, refusal.words())));
-        summary.failed.extend(snap.tts_start_error.map(|why| (Feature::Tts, why.to_string())));
-        if snap.phase == crate::RealtimePhase::Error {
-            let why = snap.last_error.clone().unwrap_or_else(|| astarot_i18n::keys::realtime::SWITCH_FAILED.to_string());
-            summary.failed.push((Feature::MicInput, why));
-        }
+        summary.tell_failures(&snap);
         summary.speaker_level = self.switches.speaker_meter();
         summary
     }

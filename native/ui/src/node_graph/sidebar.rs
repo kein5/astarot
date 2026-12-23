@@ -44,18 +44,11 @@ struct RowState {
     read_only: bool,
 }
 
-/// What a workflow does now, for its row and for the tools over the graph.
-pub(super) struct RunState {
-    on: bool,
-    pub(super) mark: ItemMark,
-    /// The words of its row.
-    detail: String,
-    /// How much of it runs, or what keeps a part of it from running. None while it is off.
-    pub(super) short: Option<String>,
-}
-
 use super::list_tools::{ListTools, place_among_all, tool_buttons};
 use super::rail::{self, Column, Shown, Words};
+use super::run_state::{Observed, RunState};
+#[cfg(test)]
+use super::run_state::capture_detail;
 use crate::drawn_button::drawn_button;
 use ng::sidebar as words;
 
@@ -657,60 +650,16 @@ impl NodeGraphViewState {
     /// whether its file cannot be read.
     pub(super) fn run_state(&self, cx: &NodeGraphContext<'_>, id: u64, item: &Project, missing: bool) -> RunState {
         let projects = cx.projects;
-        let active = projects.active.as_ref().unwrap_or(&projects.default);
-        let applied = id == projects.active.as_ref().map_or(0, |p| p.id);
-        // A runtime snapshot takes precedence over the applied workflow fallback.
-        let current = self.sidebar.running.as_ref()
-            .or_else(|| cx.audience.any_live().then_some(active))
-            .filter(|current| current.id == id);
-        let on = !self.sidebar.offline && current.is_some();
-        let unsure = self.sidebar.offline
-            || (applied && !on && (self.sidebar.unconfirmed || projects.last_stop.is_some_and(|(_, ok)| !ok)));
-        let problem = if missing {
-            Some((words::MISSING_SOURCE, ItemMark::Attention))
-        } else if on && current.is_some_and(|current| current != item) {
-            Some((words::DIFFERENT, ItemMark::Attention))
-        } else if !item.unresolved.is_empty() {
-            Some((ng::STATE_READ_ONLY, ItemMark::Attention))
-        } else {
-            unsure.then_some((words::UNKNOWN_SHORT, ItemMark::Failed))
+        let observed = Observed {
+            default: &projects.default,
+            applied: projects.active.as_ref(),
+            running: self.sidebar.running.as_ref(),
+            audience: cx.audience,
+            offline: self.sidebar.offline,
+            stop_failed: self.sidebar.unconfirmed || projects.last_stop.is_some_and(|(_, ok)| !ok),
+            just_stopped: self.has_stop_receipt(),
         };
-        let has = |feature: Feature| item.graph.nodes.iter().any(|node| super::feature_kinds(feature).contains(&node.kind.as_str()));
-        // Just after a stop the reasons of the last start are over.
-        let told = applied && !self.sidebar.offline && !self.has_stop_receipt();
-        let trouble = if on && told && cx.audience.failed.iter().any(|(feature, _)| has(*feature)) {
-            Some((words::FAILED, ItemMark::Failed))
-        } else if told && cx.audience.starting.iter().any(|feature| has(*feature)) {
-            Some((words::STARTING, ItemMark::Starting))
-        } else if on && cx.audience.budget_holds.iter().any(|feature| has(*feature)) {
-            Some((words::HELD, ItemMark::Attention))
-        } else {
-            None
-        };
-        let count = active.graph.nodes.len();
-        let live = if on { compute_live_node_ids(active, cx.audience).len() } else { 0 };
-        let mark = match problem.or(trouble) {
-            Some((_, mark)) => mark,
-            None if !on => ItemMark::Off,
-            None if live == 0 => ItemMark::Stopped,
-            None => ItemMark::Running,
-        };
-        let short = trouble.map(|(words, _)| words.to_string())
-            .or_else(|| (on && live > 0).then(|| tr!(ng::bar::LIVE, live = live, count = count).to_string()));
-        let detail = match problem {
-            Some((words, _)) => words.to_string(),
-            None => {
-                let runs = if !on {
-                    tr!(words::OFF, count = item.graph.nodes.len()).to_string()
-                } else if applied && super::has_mic_recognition(active) {
-                    capture_detail(active, cx.audience, live)
-                } else {
-                    tr!(words::LIVE, live = live, count = count).to_string()
-                };
-                trouble.map_or(runs.clone(), |(words, _)| format!("{words} · {runs}"))
-            }
-        };
-        RunState { on, mark, detail, short }
+        observed.run_state(id, item, missing)
     }
 
     /// What the row of each workflow says, in the order of the list.
@@ -986,22 +935,6 @@ impl NodeGraphViewState {
     }
 }
 
-/// The second line of a running workflow that has a microphone path. `live` is the number of
-/// cards the canvas shows as running. A capture that no switched-on microphone path accounts
-/// for is named as on the cards, and a count of zero is left out beside it.
-fn capture_detail(project: &Project, audience: &LiveAudienceSummary, live: usize) -> String {
-    let nodes = tr!(words::LIVE, live = live, count = project.graph.nodes.len()).to_string();
-    if !audience.mic_live {
-        format!("{}  {nodes}", ng::MIC_IDLE)
-    } else if super::mic_recognition_on(project) {
-        format!("{}  {nodes}", ng::CAPTURING)
-    } else if live == 0 {
-        words::OUTSIDE_CAPTURE.to_string()
-    } else {
-        format!("{}  {nodes}", words::OUTSIDE_CAPTURE)
-    }
-}
-
 fn route_enabled(default: &Project, project: &Project, id: &str) -> bool {
     default.routes.get(id).on && project.routes.get(id).on
 }
@@ -1012,6 +945,15 @@ fn captions_live(default: &Project, project: &Project, listening: bool, ocr: boo
 }
 
 impl LiveAudienceSummary {
+    /// Adds what could not start or stopped with an error, as the voice pipeline has it.
+    pub(crate) fn tell_failures(&mut self, snap: &crate::RealtimeSnapshot) {
+        self.failed.extend(snap.tts_start_error.map(|why| (Feature::Tts, why.to_string())));
+        if snap.phase == crate::RealtimePhase::Error {
+            let why = snap.last_error.clone().unwrap_or_else(|| astarot_i18n::keys::realtime::SWITCH_FAILED.to_string());
+            self.failed.push((Feature::MicInput, why));
+        }
+    }
+
     /// Always pass the applied project, never an editor draft.
     pub fn read(
         controller: &crate::RealtimeController,

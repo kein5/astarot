@@ -944,6 +944,7 @@ pub struct RealtimeController {
     shutting_down: Arc<AtomicBool>,
     /// Whether a shutdown saw the core stop.
     shutdown_completed: AtomicBool,
+    last_stop: crate::io_flow::LastStop,
 }
 
 impl RealtimeController {
@@ -1147,7 +1148,21 @@ impl RealtimeController {
             caption_overlay,
             shutting_down,
             shutdown_completed: AtomicBool::new(false),
+            last_stop: Default::default(),
         })
+    }
+
+    /// How the last Stop all ended, wherever it was asked for.
+    pub(crate) fn last_stop(&self) -> &crate::io_flow::LastStop {
+        &self.last_stop
+    }
+
+    /// Draws the desktop's windows again: something changed that none of them did.
+    pub(crate) fn wake_windows(&self) {
+        let waker = self.state.lock().unwrap_or_else(|e| e.into_inner()).waker.clone();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
     }
 
     /// Underlying `astarot_core::Backend`.
