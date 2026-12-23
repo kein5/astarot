@@ -396,7 +396,8 @@ impl NodeGraphViewState {
                         }
                     }
                     ui.column().w_fill().pr(edge).gap(4.).children(|ui| {
-                        self.setup_card(ui, t, column, compact, !(compact && by_hand), created, blocked, actions);
+                        let room = width - 2. * padding;
+                        self.setup_card(ui, t, column, compact, !(compact && by_hand), room, created, blocked, actions);
                     });
                     if low {
                         ui.column().w_fill().pr(end).children(|ui| self.page_buttons(ui, t, column, compact, blocked, actions));
@@ -1490,7 +1491,8 @@ impl NodeGraphViewState {
     }
 
     /// How far the setup is: a disc in the column with the next step in its hint. `closes` adds the
-    /// way to put the card away, which a rail leaves to the open sidebar if there is one.
+    /// way to put the card away, which a rail leaves to the open sidebar if there is one. The open
+    /// card is `room` wide.
     #[allow(clippy::too_many_arguments)]
     fn setup_card(
         &self,
@@ -1499,6 +1501,7 @@ impl NodeGraphViewState {
         column: Column,
         compact: bool,
         closes: bool,
+        room: f32,
         created: bool,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
@@ -1538,7 +1541,7 @@ impl NodeGraphViewState {
         if compact && closes {
             column.show(ui, |ui| close(ui, actions));
         } else if !compact && created {
-            self.setup_shortcut(ui, theme, progress, blocked, actions);
+            self.setup_shortcut(ui, theme, progress, room, blocked, actions);
         }
         column.show(ui, |ui| {
             ui.row().w_fill().gap(4.).items_center().children(|ui| {
@@ -1558,12 +1561,14 @@ impl NodeGraphViewState {
         });
     }
 
-    /// The way to the setting the first feature that is not ready waits for.
+    /// The way to the setting the first feature that is not ready waits for. It says what to do
+    /// there, or only names the thing where `room` is too little for that.
     fn setup_shortcut(
         &self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
         progress: &crate::setup_progress::SetupProgress,
+        room: f32,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
@@ -1571,26 +1576,35 @@ impl NodeGraphViewState {
             return;
         };
         let why = crate::first_run::feature_status_words(item).unwrap_or_else(|| crate::first_run::step_status_label(item.status));
-        let (label, target) = match item.block.as_ref().map(|b| b.reason.as_str()) {
-            Some("asr_engine") => (ng::SETUP_ENGINE, NodeGraphAction::OpenSetting("transcription.engine")),
-            Some("asr_models") => (ng::SETUP_ASR_MODELS, NodeGraphAction::OpenSetting("transcription.downloads")),
-            Some("translation_model" | "translation_downloading") =>
-                (ng::SETUP_TRANSLATION_MODEL, NodeGraphAction::OpenSetting("translation.downloads")),
-            _ => (item.target.label(), NodeGraphAction::OpenCommonSettings(Some(item.target))),
+        let downloads = NodeGraphAction::OpenSetting("translation.downloads");
+        let (label, name, target) = match item.block.as_ref().map(|b| b.reason.as_str()) {
+            Some("asr_engine") => (ng::SETUP_ENGINE, ng::SETUP_ENGINE_NAME, NodeGraphAction::OpenSetting("transcription.engine")),
+            Some("asr_models") =>
+                (ng::SETUP_ASR_MODELS, ng::SETUP_ASR_MODELS_NAME, NodeGraphAction::OpenSetting("transcription.downloads")),
+            Some("translation_model") => (ng::SETUP_TRANSLATION_MODEL, ng::SETUP_TRANSLATION_MODEL_NAME, downloads),
+            // There is nothing to do while it downloads.
+            Some("translation_downloading") => (ng::SETUP_TRANSLATION_MODEL_NAME, ng::SETUP_TRANSLATION_MODEL_NAME, downloads),
+            _ => (item.target.label(), item.target.label(), NodeGraphAction::OpenCommonSettings(Some(item.target))),
         };
         let label = label.to_string();
         let mut link = ui.theme();
         link.control_height_sm = link.control_height_sm.min(36.);
         link.font_size_sm = link.font_size_sm.min(18.);
         ui.with_theme(link, |ui| {
-            let words = ui.font_system().measure(cpui::Font::ui(link.font_size_sm), &label);
             // As wide as CPUI's small button: the words, the gap, the icon and two paddings.
-            let width = (words + icon_side(theme) + 3.25 * link.spacing).ceil();
+            let mut width_of = |words: &str| {
+                (ui.font_system().measure(cpui::Font::ui(link.font_size_sm), words) + icon_side(theme) + 3.25 * link.spacing).ceil()
+            };
+            let (mut shown, mut width) = (label.clone(), width_of(&label));
+            if width > room {
+                shown = name.to_string();
+                width = width_of(&shown);
+            }
             let open = drawn_button(
                 ui,
                 theme,
                 (width.into(), link.control_height_sm),
-                |p| icon_and_words(p, theme, IconName::ChevronRight, false, &label),
+                |p| icon_and_words(p, theme, IconName::ChevronRight, false, &shown),
                 |ui| {
                     ui.button("").small().ghost().w_fill()
                         .aria_label(&label).aria_description(&why).tooltip(format!("{label}\n{why}")).response()

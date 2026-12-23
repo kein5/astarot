@@ -5039,9 +5039,14 @@ node_graph:
     center_selection: "選択したノードを中央に表示"
     zoom_in: "拡大"
     resize_hint: "右端のドラッグかShiftと左右の矢印で幅を変えます。Shiftと下矢印で元の幅に戻せます。"
-    setup_engine: "音声認識エンジン"
-    setup_asr_models: "音声認識モデル"
-    setup_translation_model: "翻訳モデル"
+    # What the setup card's shortcut says to do where it leads. The names alone stand where the
+    # sidebar has no room for that, and the translation model's while it downloads.
+    setup_engine: "音声認識エンジンを選ぶ"
+    setup_asr_models: "音声認識モデルを取得する"
+    setup_translation_model: "翻訳モデルを取得する"
+    setup_engine_name: "音声認識エンジン"
+    setup_asr_models_name: "音声認識モデル"
+    setup_translation_model_name: "翻訳モデル"
     setup_short: "準備"
     zoom_at_max: "これ以上は拡大できません"
     zoom_at_min: "これ以上は縮小できません"
