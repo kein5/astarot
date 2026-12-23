@@ -307,7 +307,12 @@ mod tests {
             let words = shown.0.view.sidebar.width.needs.heading * scale as f32 / 100.;
             let (heading, plus) = (shown.place(words::WORKFLOWS), shown.place(ng::stage2::NEW_WORKFLOW));
             assert!(heading.x + heading.w <= plus.x + 0.5, "{language} {scale}%: {heading:?} {plus:?}");
-            assert!((0. ..=HEADING_OVER_NAMES + 1.).contains(&(heading.w - words)), "{language} {scale}%: {words} in {heading:?}");
+            assert!(heading.w >= words, "{language} {scale}%: {words} in {heading:?}");
+            // Nor is there more room than that where the heading is what the narrowest width is for.
+            let base = theme.to_cpui_theme();
+            if shown.0.view.sidebar.width.fit(&theme, &base, 870.).shown == heading_width(&theme, &base, words * 100. / scale as f32) {
+                assert!(heading.w - words <= HEADING_OVER_NAMES + 1., "{language} {scale}%: {words} in {heading:?}");
+            }
         }
     }
 
