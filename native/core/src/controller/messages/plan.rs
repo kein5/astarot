@@ -652,6 +652,19 @@ impl Project {
         format!("{yours} → {theirs}")
     }
 
+    /// Whether each preset uses the same languages here as in `other`.
+    pub fn has_languages_of(&self, other: &Self) -> bool {
+        TABS.iter().all(|tab| {
+            self.own.tab(tab) == other.own.tab(tab) && self.targets.tab(tab).enabled().eq(other.targets.tab(tab).enabled())
+        })
+    }
+
+    /// Takes the languages of every preset from `other`. The translators stay.
+    pub fn take_languages_of(&mut self, other: &Self) {
+        self.own.clone_from(&other.own);
+        self.targets.clone_from(&other.targets);
+    }
+
     /// Your language and the others' languages in the language preset `tab`.
     fn sides_of(&self, tab: &str) -> (&str, String) {
         let yours = self.own.tab(tab).first().map_or("", |v| v.language.as_str());

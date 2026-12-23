@@ -5320,9 +5320,15 @@ node_graph:
         name: "Workflow language preset"
         nodes_keep: "Nodes with their own language preset keep it."
         makes_copy: "Changing it makes a copy of this workflow."
-        made_with: "The languages are those the workflow was made with."
+        # Takes the languages that the settings have now into the open workflow.
+        match: "Use current language settings"
+        match_effect: "Changes only the languages of presets 1 to 3."
+        # Why it is off.
+        matched: "This workflow already uses these languages."
+        other_translator: "The settings use another translator."
+        settings_leave: "The settings do not change these languages."
         # In the control panel, over the languages, while a saved workflow is applied.
-        panel_notice: "The applied workflow keeps the languages it was made with: {{languages}}. To use other languages, change them here, then create a new workflow from a template."
+        panel_notice: "The applied workflow uses {{languages}}. To use the languages set here, choose \"Use current language settings\" in \"Workflow language preset\", then save and apply the workflow."
     # The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
     settings:
         bar: "Quick settings"

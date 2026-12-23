@@ -5306,9 +5306,15 @@ node_graph:
         name: "ワークフローの言語プリセット"
         nodes_keep: "ノードだけの言語プリセットは変わりません。"
         makes_copy: "変えると、このワークフローのコピーができます。"
-        made_with: "言語は、ワークフローを作ったときのものです。"
+        # Takes the languages that the settings have now into the open workflow.
+        match: "いまの言語設定に合わせる"
+        match_effect: "プリセット1から3の言語だけが変わります。"
+        # Why it is off.
+        matched: "すでに同じ言語です。"
+        other_translator: "翻訳エンジンが設定と違うため、合わせられません。"
+        settings_leave: "設定の言語を変えても、ここの言語は変わりません。"
         # In the control panel, over the languages, while a saved workflow is applied.
-        panel_notice: "適用中のワークフローは、作ったときの言語（{{languages}}）のままです。ほかの言語で使うには、ここで変えてから、テンプレートから新しいワークフローを作ってください。"
+        panel_notice: "適用中のワークフローは「{{languages}}」を使います。ここで選んだ言語で使うには「ワークフローの言語プリセット」の「いまの言語設定に合わせる」を押し、保存して適用してください。"
     # The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
     settings:
         bar: "簡易設定"

@@ -161,8 +161,10 @@ Translation, chat reading, VOICEVOX and the voice changer have no list here. The
 
 "Workflow language preset", at the right end of the bar above the canvas, sets the preset of the whole workflow (`Project::tab`). It is the value for every translation node without a preset of its own, and for speech recognition whose text goes through no translation node.
 
-- Pressing it opens a menu with the three presets, their languages and their translators. The languages of a preset are those the workflow was made with, and the menu says so for a saved or new workflow.
-- Changing the languages in the settings does not change those of a saved workflow. While one is applied, the language settings of the control panel say which languages it uses, and that other languages need a new workflow made after the change.
+- Pressing it opens a menu with the three presets, their languages and their translators. A workflow takes the languages of the settings when it is made. Changing the settings later does not change them, and the menu says so for a saved or new workflow.
+- "Use current language settings", below the presets, gives the workflow the languages that the settings have now, in all three presets (decided on 2026-12-23). The chosen preset, the presets of the nodes and the translators stay. The default workflow follows the settings and does not have this command.
+- The command is off, and says why, when the workflow already has these languages. It is also off when a preset the workflow uses has another translator in the settings: such a workflow cannot be applied. That is so when its translator does not support the new languages, because the settings then change to local translation. ASTAROT never changes the translator of the workflow here.
+- While a saved workflow is applied, the language settings of the control panel say which languages it uses and name this command.
 - A choice is an edit of the workflow like any other: it can be undone, and it takes effect once the workflow is saved and applied. Choosing the preset in use changes nothing. On the default workflow, a choice makes a copy and changes the copy, and the menu says so.
 - Nodes with their own preset keep it. The menu says so when the workflow has one. "Use workflow's preset" in the details of such a node returns it to this value.
 - The field is off while the workflow cannot be edited.
@@ -448,8 +450,10 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 キャンバスの上の右端にある「ワークフローの言語プリセット」は、ワークフロー全体のプリセット（`Project::tab`）を決める。自分のプリセットを持たない翻訳のノードと、翻訳のノードを通らない入力の音声認識が、この値を使う。
 
-- 押すとメニューが開き、3つのプリセットの言語と翻訳エンジンが並ぶ。各プリセットの言語は、ワークフローを作ったときのものである。保存したワークフローと新しいワークフローでは、メニューにもそのことを書く。
-- 設定の言語を変えても、保存したワークフローの言語は変わらない。適用している間は、コントロールパネルの言語設定に、そのワークフローが使う言語を出す。ほかの言語で使うには、言語を変えてから新しいワークフローを作る必要があることも書く。
+- 押すとメニューが開き、3つのプリセットの言語と翻訳エンジンが並ぶ。ワークフローは作ったときに設定の言語を写す。あとから設定を変えても、ワークフローの言語は変わらない。保存したワークフローと新しいワークフローでは、メニューにもそのことを書く。
+- プリセットの下の「いまの言語設定に合わせる」を押すと、3つのプリセットの言語が、いまの設定の言語に変わる（2026-12-23に決定）。選んでいるプリセット、ノードごとのプリセット、翻訳エンジンは変わらない。既定のワークフローは設定に従うので、この項目を出さない。
+- すでに同じ言語のときは押せず、その理由を出す。ワークフローが使うプリセットの翻訳エンジンが設定と違うときも、同じように押せない。そのワークフローは適用できないためである。新しい言語に翻訳エンジンが対応していないと、設定のほうがローカル翻訳に変わるので、この状態になる。ワークフローの翻訳エンジンを、ここで代わりに変えることはしない。
+- 保存したワークフローを適用している間は、コントロールパネルの言語設定に、そのワークフローが使う言語とこの項目の名前を出す。
 - 選ぶとワークフローの編集になる。ほかの編集と同じく元に戻せて、保存して適用すると使われる。今のプリセットを選んでも何も変わらない。既定のワークフローで選ぶとコピーができ、コピーのほうが変わる。メニューにもそのことを書く。
 - 自分のプリセットを持つノードは変わらない。そういうノードがあるときは、メニューにもそのことを書く。ノードの詳細の「ワークフローに合わせる」を押すと、この値に戻る。
 - ワークフローを編集できない間は押せない。
