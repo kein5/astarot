@@ -3296,6 +3296,8 @@ network_privacy:
     save_notice: "URLは保存時に確認します。APIキーを入力して保存するとこのURLに送信して認証します。"
     disconnected: "ネットワークにつながっていません。つながるまで、インターネットを使う機能は使えません。"
 io_flow:
+    # The core itself put the local translation in the place of the translator, which could not be used.
+    local_stands_in: "翻訳エンジンを使えなかったため、AI翻訳（ローカル）に切り替えました。既定の設定で元のエンジンに戻せます。"
     provider_changed: "翻訳エンジンが変わりました。このワークフローで翻訳するには、既定の設定で元のエンジンに戻してください。"
     measured: "現在の実測　RAM {{ram}}、VRAM {{vram}}"
     recording_now: "録音中"

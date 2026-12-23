@@ -215,7 +215,7 @@ The row's switch and "Apply this route" do the same (`Core::start_workflow`):
 
 Turning the row's switch off is [Stop all](#stop-all), with the same question.
 
-The default workflow follows the settings also after it was applied (`Core::delivery_inputs`). A message takes the language preset, the languages and the translator that the settings have when it is accepted. Only the routes stay as they were: turning a route off in the settings counts at once, and one that was off when the workflow was applied stays off until it is applied again. A saved workflow keeps its own languages. When the settings give one of its presets another translator, [the translations with that preset stop](cross-cutting.md#accepting-and-outputting-messages).
+The default workflow follows the settings also after it was applied (`Core::delivery_inputs`). A message takes the language preset, the languages and the translator that the settings have when it is accepted. Only the routes stay as they were: turning a route off in the settings counts at once, and one that was off when the workflow was applied stays off until it is applied again. A saved workflow keeps its own languages. When the user gives one of its presets another translator in the settings, [the translations with that preset stop](cross-cutting.md#accepting-and-outputting-messages). When the core itself puts local translation in the place of a translator that it cannot use, the workflow goes on with local translation.
 
 The applied workflow is not remembered. After a launch, the default workflow is applied, and the window opens the workflow that was open last.
 
@@ -500,7 +500,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 行のスイッチをオフにすると、[すべて停止](#すべて停止)と同じ確認を出し、同じように止める。
 
-既定のワークフローは、適用したあとも設定に従う（`Core::delivery_inputs`）。メッセージには、受け付けたときの設定にある言語プリセット、言語、翻訳エンジンを使う。適用したときのまま残るのは経路だけである。設定で経路をオフにするとすぐ効くが、適用したときにオフだった経路は、もう一度適用するまでオフのままになる。保存したワークフローは自分の言語を使い続ける。設定でそのプリセットの翻訳エンジンを変えると、[そのプリセットでの翻訳は止まる](cross-cutting.md#メッセージの受付と出力)。
+既定のワークフローは、適用したあとも設定に従う（`Core::delivery_inputs`）。メッセージには、受け付けたときの設定にある言語プリセット、言語、翻訳エンジンを使う。適用したときのまま残るのは経路だけである。設定で経路をオフにするとすぐ効くが、適用したときにオフだった経路は、もう一度適用するまでオフのままになる。保存したワークフローは自分の言語を使い続ける。利用者が設定でそのプリセットの翻訳エンジンを変えると、[そのプリセットでの翻訳は止まる](cross-cutting.md#メッセージの受付と出力)。翻訳エンジンを使えず、中核がローカル翻訳に切り替えたときは、ローカル翻訳で続ける。
 
 適用中のワークフローは記録しない。次に起動すると既定のワークフローを適用し、画面には最後に開いていたワークフローを出す。
 

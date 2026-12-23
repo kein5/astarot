@@ -269,3 +269,43 @@ fn a_workflow_that_takes_no_edit_keeps_the_field_off() {
     drop(host);
     run.shutdown();
 }
+
+/// The user put another translator in the settings, or the core did because it could not use the
+/// one there. Only the first stops the translations of the workflow that is on.
+#[test]
+fn the_bar_tells_the_local_translator_the_core_chose_from_a_change_of_the_users() {
+    use astarot_core::config::keys::SELECTED_TRANSLATION_ENGINES as ENGINES;
+    use astarot_ui::language_settings::LOCAL_ENGINE;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    let core = Arc::clone(desk.run.realtime.backend().core());
+    let config = core.config();
+    // DeepL with no key, as it is once the key is gone.
+    let deepl = || {
+        let mut engines = config.read(ENGINES);
+        engines.set("1", "DeepL_API");
+        config.store_computed(ENGINES, engines);
+    };
+    deepl();
+    let saved = core.save_project(core.default_project().duplicate("配信用".into())).unwrap();
+    assert!(core.activate_workflow(saved.clone(), core.revoke_delivery()));
+    desk.until("the workflow is listed", |desk| desk.workflow("配信用").is_some());
+    desk.show_workflow("配信用");
+    assert_eq!(desk.app.node_graph().current_plan_id(), saved.id);
+    let said = |desk: &mut Desk| {
+        desk.frames(4);
+        [flow_text::PROVIDER_CHANGED, flow_text::LOCAL_STANDS_IN].map(|words| desk.says(words))
+    };
+    assert_eq!(said(&mut desk), [false, false]);
+
+    desk.run.realtime.send_request("/set/data/selected_translation_engines", Some(&json!({ "1": LOCAL_ENGINE })));
+    desk.until("the user's change", |_| config.read(ENGINES).engine("1") == LOCAL_ENGINE);
+    assert_eq!(said(&mut desk), [true, false]);
+
+    deepl();
+    core.update_translation_engine_and_list();
+    assert_eq!(config.read(ENGINES).engine("1"), LOCAL_ENGINE);
+    assert_eq!(said(&mut desk), [false, true]);
+    save_offscreen_png(&desk.target, "local-stands-in.png");
+    desk.done();
+}

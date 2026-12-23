@@ -3306,6 +3306,8 @@ network_privacy:
     save_notice: "The URL is checked when you save. If you enter an API key, it is sent to this address for verification."
     disconnected: "There is no network connection. Features that use the internet will not work until it is back."
 io_flow:
+    # The core itself put the local translation in the place of the translator, which could not be used.
+    local_stands_in: "The translator could not be used. AI translation (local) replaces it until you choose it again in the default settings."
     provider_changed: "The translator changed. Restore it in the default settings to use this workflow's translations."
     measured: "Measured now · RAM {{ram}} · VRAM {{vram}}"
     recording_now: "Recording"

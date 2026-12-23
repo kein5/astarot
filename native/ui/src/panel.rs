@@ -581,7 +581,8 @@ impl ControlPanel {
         if !editable { return; }
         ui.text(item.languages()).w_fill();
         ui.text(tr!(words::PLAN_IMPACT)).w_fill();
-        if !item.provider_matches(&view.default) || view.active.as_ref().is_some_and(|p| !p.provider_matches(&view.default)) { ui.text(tr!(words::PROVIDER_CHANGED)).w_fill(); }
+        let translator = view.translator_words(item).or_else(|| view.active.as_ref().and_then(|running| view.translator_words(running)));
+        if let Some(words) = translator { ui.text(words).w_fill(); }
         plans::outputs(ui, theme, item);
         if item.has_files() && view.active.as_ref() == Some(item) && view.saving.is_none() {
             let field = ui

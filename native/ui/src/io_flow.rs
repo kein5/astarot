@@ -583,6 +583,8 @@ fn gpu_row(gpu: &Value) -> Option<GpuRow> {
 pub struct Projects {
     pub default: Project,
     pub active: Option<Project>,
+    /// The applied workflow goes on with the local translator in the place of its own.
+    pub local_stands_in: bool,
     pub saved: Vec<Project>,
     pub forecast: Vec<String>,
     pub recording: bool,
@@ -600,6 +602,19 @@ pub struct Projects {
     pub last_stop: Option<(u64, bool)>,
     pub notice: Option<astarot_i18n::Key>,
     pub setup: Vec<String>,
+}
+
+impl Projects {
+    /// What to say while the settings have another translator than `item` was saved with.
+    pub(crate) fn translator_words(&self, item: &Project) -> Option<astarot_i18n::Key> {
+        if item.provider_matches(&self.default) {
+            None
+        } else if self.local_stands_in && self.active.as_ref().is_some_and(|active| active.id == item.id) {
+            Some(text::LOCAL_STANDS_IN)
+        } else {
+            Some(text::PROVIDER_CHANGED)
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1090,6 +1105,7 @@ impl IoFlow {
             }),
             default: core.default_project(),
             active: core.active_project(),
+            local_stands_in: core.local_stands_in(),
             saved: self.library.clone().unwrap_or_default(),
             forecast: self.estimates.clone(),
             recording: core.recording_phrase(),
