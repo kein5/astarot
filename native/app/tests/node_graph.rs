@@ -6,6 +6,8 @@
 mod support;
 #[path = "node_graph/card_settings.rs"]
 mod card_settings;
+#[path = "node_graph/workflow_rows.rs"]
+mod workflow_rows;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
