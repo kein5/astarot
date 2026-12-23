@@ -23,6 +23,8 @@ mod lights;
 mod workflow_island;
 mod workflow_name;
 mod workflow_preset;
+#[cfg(test)]
+mod ground_tests;
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -944,12 +946,15 @@ impl NodeGraphViewState {
                     return;
                 }
                 // The graph runs to the edges of its pane. Only what stands in rows keeps clear of them.
+                // The line around the graph takes its room from the space that is left there.
                 let inset = if cx.height < 380. { theme.spacing.xsmall }
                     else if vertical_mode { theme.spacing.small }
                     else { pane_inset(theme) };
+                let inset = inset - GRAPH_LINE;
                 ui.column()
                 .fill()
-                .bg(theme.palette.canvas).rounded(PANE_RADIUS)
+                .bg(graph_ground(theme)).rounded(PANE_RADIUS)
+                .border(GRAPH_LINE, theme.palette.border).p(GRAPH_LINE)
                 .children(|ui| {
                     // In a shallow window, let the open drawer own the workspace.
                     // Escape or Close restores the same toolbar and edits.
@@ -963,7 +968,7 @@ impl NodeGraphViewState {
                     let stopped_floats = !vertical_mode && !shallow;
                     // A long name in the rows makes the pane wider than a narrow window. The tools go to
                     // another line there.
-                    let beside = self.width_beside_sidebar(theme, full.width, full.height);
+                    let beside = self.width_beside_sidebar(theme, full.width, full.height) - 2. * GRAPH_LINE;
                     if !focus_drawer {
                         ui.column().w_fill().max_w(beside).px(inset).pt(inset).pb(theme.spacing.xsmall).gap(theme.spacing.xsmall).children(|ui| {
                         let mut controls = |ui: &mut Ui<'_>| {
@@ -2660,6 +2665,15 @@ fn runs_as_shown(id: &str, running: &Project, shown: &Project, config: &astarot_
 pub(crate) fn pane_inset(theme: &SegalTheme) -> f32 {
     (theme.spacing.small + theme.spacing.xsmall).min(16.)
 }
+
+/// The ground the graph stands on: the darkest step of the theme's base color, under the rail that
+/// surrounds it. A shadow has the same color, so none on it looks lighter than it.
+fn graph_ground(theme: &SegalTheme) -> cpui::Color {
+    theme.palette.neutral.get(segal_cpui::Step::S900)
+}
+
+/// The line around the graph, which tells its edge where two dark grounds meet.
+const GRAPH_LINE: f32 = 1.;
 
 /// The room the host leaves around the sidebar and what stands beside it.
 pub(crate) const EDGE: f32 = 12.;
