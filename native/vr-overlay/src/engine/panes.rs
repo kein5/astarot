@@ -109,7 +109,9 @@ impl Panes {
             return;
         }
         if self.events.len() == EVENTS_KEPT {
-            self.events.remove(0);
+            // Without the end of a press the page would hold it on: what it knows of one is given up.
+            self.events.clear();
+            self.events.extend(Pane::ALL.map(|pane| PaneEvent { pane, input: PaneInput::Leave }));
         }
         self.events.push(PaneEvent { pane, input });
     }
@@ -191,11 +193,9 @@ impl Overlay {
             let made = self.drop_pane(&mut state, pane).and_then(|()| self.make_pane(&mut state, pane));
             if let Err(error) = made {
                 self.pane_failed(&mut state, &error);
-                if state.panes.handle(pane).is_none() {
-                    // One page without the other is no use. The loop asks for both again.
-                    self.drop_panes(&mut state);
-                    self.shared.panes_changed.notify_all();
-                }
+                // One page without the other is no use. The loop asks for both again.
+                self.drop_panes(&mut state);
+                self.shared.panes_changed.notify_all();
             }
         }
     }
@@ -259,19 +259,19 @@ impl Overlay {
         self.shared.panes_changed.notify_all();
     }
 
+    /// Makes the overlay of a page with the picture it had. When it fails, the caller drops both
+    /// pages, also the one just made: without its picture it would stay empty, because the app
+    /// gives a picture only when the page changes.
     fn make_pane(&self, state: &mut State, pane: Pane) -> Result<(), VrError> {
         let handle = self.create(state, pane.overlay_key())?;
         state.panes.handles[pane.index()] = Some(handle);
         let session = state.session.as_mut().expect("connected");
-        let placed = session.set_sort_order(handle, pane.sort_order()).and_then(|()| session.set_width(handle, pane.width_m() as f32));
-        if let Err(error) = placed {
-            let _ = self.drop_pane(state, pane);
-            return Err(error);
+        session.set_sort_order(handle, pane.sort_order())?;
+        session.set_width(handle, pane.width_m() as f32)?;
+        match state.panes.pictures[pane.index()].clone() {
+            Some(picture) => self.upload_pane(state, pane, &picture),
+            None => Ok(()),
         }
-        if let Some(picture) = state.panes.pictures[pane.index()].clone() {
-            self.upload_pane(state, pane, &picture)?;
-        }
-        Ok(())
     }
 
     /// As the captions do it: on Windows through a texture each overlay keeps, because
@@ -358,16 +358,16 @@ impl Overlay {
     fn update_panel(&self, state: &mut State, head: Option<&Mat4>) -> Result<(), VrError> {
         let Some(handle) = state.panes.handles[Pane::Panel.index()] else { return Ok(()) };
         match (state.panes.panel, head) {
-            (Panel::Opening, Some(head)) => {
-                let pose = pose::before_the_eyes(head);
-                self.set_transform(state, handle, None, &math::to_mat34(&pose))?;
-                state.panes.panel = Panel::Open { pose, out_of_sight: false };
-            }
+            (Panel::Opening, Some(head)) => state.panes.panel = Panel::Open { pose: pose::before_the_eyes(head), out_of_sight: false },
             (Panel::Open { pose, out_of_sight }, Some(head)) => {
                 let out_of_sight = pose::is_out_of_sight(head, math::translation(&pose), out_of_sight);
                 state.panes.panel = Panel::Open { pose, out_of_sight };
             }
             _ => {}
+        }
+        if let Panel::Open { pose, .. } = state.panes.panel {
+            // SteamVR is told only once, and again for an overlay that took the place of a lost one.
+            self.set_transform(state, handle, None, &math::to_mat34(&pose))?;
         }
         self.show_or_hide(state, Pane::Panel)
     }
@@ -441,5 +441,21 @@ mod tests {
         }
         let kept: Vec<_> = panes.events.iter().map(|event| (event.pane, event.input)).collect();
         assert_eq!(kept, [(Pane::Launcher, from), (Pane::Panel, to), (Pane::Panel, down), (Pane::Panel, to)]);
+    }
+
+    #[test]
+    fn a_press_whose_end_the_app_did_not_come_for_in_time_is_given_up() {
+        let (x, y) = (0.2, 0.2);
+        let mut panes = Panes::default();
+        // The app knows of the press. Its end is among what is too much to keep.
+        panes.push(Pane::Panel, PaneInput::Up { x, y });
+        for _ in 0..EVENTS_KEPT {
+            panes.push(Pane::Panel, PaneInput::Move { x, y });
+            panes.push(Pane::Panel, PaneInput::Scroll { x, y, by: 0.1 });
+        }
+        let kept: Vec<_> = panes.events.iter().map(|event| (event.pane, event.input)).collect();
+        assert!(kept.len() <= EVENTS_KEPT);
+        assert_eq!(kept[..2], [(Pane::Launcher, PaneInput::Leave), (Pane::Panel, PaneInput::Leave)]);
+        assert_eq!(kept.last(), Some(&(Pane::Panel, PaneInput::Scroll { x, y, by: 0.1 })), "what it does now goes on");
     }
 }

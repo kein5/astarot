@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -946,6 +946,9 @@ pub struct RealtimeController {
     shutdown_completed: AtomicBool,
     last_stop: crate::io_flow::LastStop,
     capture_hold: Mutex<CaptureHold>,
+    /// Held while a stop asks for all it stops, and while something starts on the word that no
+    /// stop came. The desktop and the panel inside VR stop and start on threads of their own.
+    stops: Mutex<()>,
 }
 
 /// What keeps the inputs from being turned on for a moment, as the settings know it: whoever has a
@@ -1161,6 +1164,7 @@ impl RealtimeController {
             shutdown_completed: AtomicBool::new(false),
             last_stop: Default::default(),
             capture_hold: Mutex::default(),
+            stops: Mutex::new(()),
         })
     }
 
@@ -1421,10 +1425,20 @@ impl RealtimeController {
     /// accidentally start an idle input. VR uses this path even with the panel closed.
     ///
     /// With `since`, it stops nothing once something was started or stopped after that epoch.
+    ///
+    /// Another stop, which a workflow may follow, begins only once this one has asked for all of
+    /// it: none of it is sent late, to what was started afterwards.
     pub fn stop_project(&self, since: Option<u64>) -> Option<crate::core_link::project::ProjectStop> {
+        let _asking = self.hold_stops();
         let stop = self.link.stop_project_outputs(since)?;
         self.stop_mic_pipeline();
         Some(stop)
+    }
+
+    /// No stop begins while this is held. For a check of the epoch and the start that relies on
+    /// it, and not across a stop.
+    pub(crate) fn hold_stops(&self) -> MutexGuard<'_, ()> {
+        self.stops.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn mic_stopped(&self) -> bool {

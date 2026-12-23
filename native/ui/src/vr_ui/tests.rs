@@ -285,7 +285,7 @@ fn a_start_that_ended_shows_in_the_same_turn() {
     let mut stage = Stage::open(&["配信用"]);
     let turn = stage.press_row("配信用");
     assert!(stage.ui.panel.shown.busy, "nothing else can be pressed meanwhile");
-    assert_eq!(stage.ui.panel.shown.notice, Some(flow_text::STOPPING));
+    assert_eq!(stage.ui.panel.shown.notices, [flow_text::STOPPING]);
     assert!(turn.wait <= SWITCH_EVERY);
     let deadline = Instant::now() + TIMEOUT;
     while stage.ui.panel.flow.switching() {
@@ -410,24 +410,26 @@ fn what_the_desktop_starts_and_stops_shows_on_the_open_panel() {
 #[test]
 fn a_stop_the_desktop_could_not_confirm_is_unsure_here_too() {
     let mut stage = Stage::open(&["配信用"]);
-    let failed = Some(flow_text::STOP_FAILED);
+    let failed = [flow_text::STOP_FAILED];
     stage.fail_a_stop();
     stage.turn(&[]);
     let lead = stage.ui.launcher.shown.lead().cloned().expect("the applied one stands for all");
     assert_eq!((lead.id, lead.run.on, lead.run.mark), (0, false, ItemMark::Failed));
-    assert_eq!(stage.ui.panel.shown.notice, failed);
+    assert_eq!(stage.ui.panel.shown.notices, failed);
     // The desktop tries again, and it is over here as well.
     stage.on_the_desktop(ProjectAction::StopAll);
     stage.turn(&[]);
-    assert_eq!((stage.ui.launcher.shown.lead(), stage.ui.panel.shown.notice), (None, None));
+    assert_eq!(stage.ui.launcher.shown.lead(), None);
+    assert!(stage.ui.panel.shown.notices.is_empty());
 
     stage.fail_a_stop();
     stage.turn(&[]);
-    assert_eq!(stage.ui.panel.shown.notice, failed);
+    assert_eq!(stage.ui.panel.shown.notices, failed);
     // A start from here settles it, on the desktop as well.
     stage.press_row("配信用");
     stage.settle();
-    assert_eq!((stage.controller.last_stop().get(), stage.ui.panel.shown.notice), (None, None));
+    assert_eq!(stage.controller.last_stop().get(), None);
+    assert!(stage.ui.panel.shown.notices.is_empty());
 
     // Whether it still runs is as unsure when the core has it as running and none of it is seen to.
     stage.fail_a_stop();
@@ -446,11 +448,34 @@ fn a_refused_start_is_told_until_the_next_press() {
     core.save_project(newer).unwrap();
     stage.ui.files_read_at = Some(stage.now + TIMEOUT);
     stage.press_row("配信用");
-    assert_eq!((stage.ui.panel.shown.notice, stage.running()), (Some(flow_text::INVALID_PROJECT), None));
+    assert_eq!(stage.running(), None);
+    assert_eq!(stage.ui.panel.shown.notices, [flow_text::INVALID_PROJECT]);
     stage.settle();
+    // It does not hide a stop that nothing confirmed.
+    stage.fail_a_stop();
+    stage.turn(&[]);
+    assert_eq!(stage.ui.panel.shown.notices, [flow_text::INVALID_PROJECT, flow_text::STOP_FAILED]);
     stage.press_row("配信用2");
     stage.settle();
-    assert_eq!((stage.ui.panel.shown.notice, stage.running().as_deref()), (None, Some("配信用2")));
+    assert_eq!(stage.running().as_deref(), Some("配信用2"));
+    assert!(stage.ui.panel.shown.notices.is_empty());
+}
+
+#[test]
+fn no_stop_comes_between_a_check_of_the_epoch_and_the_start_that_relies_on_it() {
+    let stage = Stage::new(&[]);
+    let controller = Arc::clone(&stage.controller);
+    let epoch = || controller.backend().core().delivery_epoch();
+    let checked = epoch();
+    let held = controller.hold_stops();
+    std::thread::scope(|scope| {
+        let stop = scope.spawn(|| controller.stop_project(None).is_some());
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(epoch(), checked, "the stop waits");
+        drop(held);
+        assert!(stop.join().unwrap(), "and is not lost");
+    });
+    assert!(epoch() > checked);
 }
 
 #[test]
@@ -512,6 +537,18 @@ fn nothing_is_drawn_while_nobody_looks() {
     for _ in 0..4 {
         assert!(stage.turn(&[]).pictures.is_empty(), "and drawn once");
     }
+}
+
+#[test]
+fn the_launcher_catches_up_with_what_changed_while_only_the_panel_was_looked_at() {
+    let mut stage = Stage::open(&["配信用"]);
+    stage.view.launcher = false;
+    let apply = ProjectAction::Apply(stage.saved("配信用"));
+    stage.on_the_desktop(apply);
+    let turn = stage.turn(&[]);
+    assert!(drew(&turn, Pane::Panel) && !drew(&turn, Pane::Launcher));
+    stage.view.launcher = true;
+    assert!(drew(&stage.turn(&[]), Pane::Launcher));
 }
 
 #[test]

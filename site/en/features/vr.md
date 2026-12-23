@@ -62,7 +62,7 @@ The background is a drawing for this page. In use, the captions sit above whatev
 
 > **Beta** This comes in a version after 0.10.0-beta.2. It is not in 0.9.0 or 0.10.0-beta.2, and it has not been tried with a real headset.
 
-1. Start SteamVR. The launcher is on from the start.
+1. Start ASTAROT and SteamVR. The launcher is on from the start. If you turned it off, turn on "Show a launcher on your wrist" under Settings → "Captions and VR".
 2. In VR, look at your left wrist. The launcher has two rows of icons. Point at one with the right controller to see its name and state.
 3. Pull the trigger on the first icon of the upper row. A panel with your workflows opens in front of you.
 4. Point at a workflow and pull the trigger to turn it on or off. Tilt the stick to scroll a long list.

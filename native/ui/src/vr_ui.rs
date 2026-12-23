@@ -124,7 +124,8 @@ struct Shown {
     rows: Vec<Row>,
     /// A start or a stop is on its way, from here or from the desktop.
     busy: bool,
-    notice: Option<Key>,
+    /// What there is to say under the rows.
+    notices: Vec<Key>,
     applied: u64,
     /// The inputs, and then the outputs.
     ios: Vec<IoView>,
@@ -339,18 +340,18 @@ impl VrUi {
             can_switch: !offline && project.unresolved.is_empty(),
         }).collect();
         let busy = files.stopping || self.panel.flow.switching();
-        let notice = if busy {
-            Some(flow_text::STOPPING)
-        } else if self.panel.flow.refused() {
-            Some(flow_text::INVALID_PROJECT)
+        // A press that was refused does not hide that something may still be running.
+        let notices = if busy {
+            vec![flow_text::STOPPING]
         } else {
-            stop_failed.then_some(flow_text::STOP_FAILED)
+            let refused = self.panel.flow.refused().then_some(flow_text::INVALID_PROJECT);
+            refused.into_iter().chain(stop_failed.then_some(flow_text::STOP_FAILED)).collect()
         };
         let shown = Shown {
             language: astarot_i18n::language(),
             rows,
             busy,
-            notice,
+            notices,
             applied: observed.applied_id(),
             ios,
             offline,
