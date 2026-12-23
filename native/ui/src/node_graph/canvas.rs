@@ -10,7 +10,7 @@ use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
     GraphEdge, GraphNode, PortKind, ports_for_kind,
 };
-use astarot_core::controller::messages::plan::view_state::{PAN_LIMIT, ZOOM_MAX, ZOOM_MIN};
+use astarot_core::controller::messages::plan::view_state::{PAN_LIMIT, ZOOM_FIT_MIN, ZOOM_MAX, ZOOM_MIN};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
@@ -35,6 +35,14 @@ use super::search::{NodeLane, NodeMeta};
 
 /// Share of the free canvas that Fit View fills, as in ComfyUI.
 const FIT_SHARE: f32 = 0.75;
+/// The share it fills before it goes under [`ZOOM_MIN`].
+const FIT_SHARE_MOST: f32 = 0.94;
+/// The least room it fits the graph into beside what stands over the canvas.
+pub(super) const FIT_LEAST: f32 = 64.0;
+
+/// The smallest a card is drawn: CPUI scales nothing further down. Under this zoom only the places of
+/// the cards draw together.
+const CARD_ZOOM_MIN: f32 = 0.05;
 
 /// Smallest side of the area Fit View frames, in graph px, so that one node keeps some space around it.
 const FIT_MIN_SPAN: f32 = 300.0;
@@ -144,8 +152,9 @@ impl Default for Camera {
 }
 
 impl Camera {
+    /// At least 1%, which stands for all a large graph is shown smaller at.
     pub fn zoom_percent(self) -> i32 {
-        (self.zoom * 100.0).round() as i32
+        (self.zoom * 100.0).round().max(1.0) as i32
     }
 
     pub fn graph_to_local(self, gx: f32, gy: f32) -> (f32, f32) {
@@ -158,7 +167,8 @@ impl Camera {
 
     /// Zooms around a viewport-local point `(lx, ly)`, keeping that graph point fixed on screen.
     pub fn zoom_at(&mut self, lx: f32, ly: f32, new_zoom: f32) {
-        let clamped = new_zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        // From a graph that Fit View shows smaller than that, the way back is as even as any.
+        let clamped = new_zoom.clamp(ZOOM_MIN.min(self.zoom), ZOOM_MAX);
         if (clamped - self.zoom).abs() < f32::EPSILON {
             return;
         }
@@ -179,28 +189,39 @@ impl Camera {
         Self::fitting_cards(nodes.iter().map(|node| card_rect(node, 0.0)), view)
     }
 
+    /// Every card shows whole, however far apart they are: where three quarters of `view` do not
+    /// hold them at [`ZOOM_MIN`], they take more of it, and then the zoom goes on down.
     fn fitting_cards(cards: impl ExactSizeIterator<Item = Rect>, view: Rect) -> Self {
         if cards.len() == 0 || view.w <= 1.0 || view.h <= 1.0 {
             return Self::default();
         }
-        let mut min_x = f32::INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
+        let (mut low, mut high) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+        // Where the last card begins, and the largest card.
+        let (mut last, mut size) = (high, [0.0_f32; 2]);
         for card in cards {
-            min_x = min_x.min(card.x);
-            min_y = min_y.min(card.y);
-            max_x = max_x.max(card.x + card.w);
-            max_y = max_y.max(card.y + card.h);
+            for (axis, (at, length)) in [(card.x, card.w), (card.y, card.h)].into_iter().enumerate() {
+                low[axis] = low[axis].min(at);
+                high[axis] = high[axis].max(at + length);
+                last[axis] = last[axis].max(at);
+                size[axis] = size[axis].max(length);
+            }
         }
-        let fit_w = FIT_SHARE * view.w / (max_x - min_x).max(FIT_MIN_SPAN);
-        let fit_h = FIT_SHARE * view.h / (max_y - min_y).max(FIT_MIN_SPAN);
-        let zoom = fit_w.min(fit_h).clamp(ZOOM_MIN, ZOOM_MAX);
-        Self::looking_at(
-            ((min_x + max_x) * 0.5, (min_y + max_y) * 0.5),
-            zoom,
-            (view.x + view.w * 0.5, view.y + view.h * 0.5),
-        )
+        let room = [view.w, view.h];
+        let fill = |share: f32| {
+            let along = |axis: usize| share * room[axis] / (high[axis] - low[axis]).max(FIT_MIN_SPAN);
+            along(0).min(along(1))
+        };
+        let middle = (view.x + view.w * 0.5, view.y + view.h * 0.5);
+        let zoom = fill(FIT_SHARE).min(ZOOM_MAX).max(fill(FIT_SHARE_MOST).min(ZOOM_MIN));
+        if zoom >= CARD_ZOOM_MIN {
+            return Self::looking_at(((low[0] + high[0]) * 0.5, (low[1] + high[1]) * 0.5), zoom, middle);
+        }
+        // The cards keep their size from here on, and what is left is for the way between them.
+        let drawn = size.map(|length| length * CARD_ZOOM_MIN);
+        let along = |axis: usize| (FIT_SHARE_MOST * room[axis] - drawn[axis]).max(0.0) / (last[axis] - low[axis]).max(1.0);
+        let zoom = along(0).min(along(1)).clamp(ZOOM_FIT_MIN, CARD_ZOOM_MIN);
+        let corner = (middle.0 - drawn[0] * 0.5, middle.1 - drawn[1] * 0.5);
+        Self::looking_at(((low[0] + last[0]) * 0.5, (low[1] + last[1]) * 0.5), zoom, corner)
     }
 
     /// The camera that shows the graph point `at` in the viewport-local place `local`.
@@ -462,9 +483,19 @@ impl GraphCanvas {
         Camera::fitting_cards(nodes.iter().map(|node| self.card(node)), view)
     }
 
-    /// Fits every card in the viewport.
-    pub(super) fn fit(&mut self, nodes: &[GraphNode]) {
-        self.camera = self.fitting(nodes, Rect::new(0.0, 0.0, self.viewport.w, self.viewport.h));
+    /// The part of `free` that the view commands leave to the graph, `free` being what a panel
+    /// leaves of the viewport. Both are in viewport-local coordinates.
+    pub(super) fn beside_tools(&self, free: Rect) -> Rect {
+        let Some(tools) = self.tools_rect else { return free };
+        let (right, top) = (tools.x + tools.w - self.viewport.x, tools.y - self.viewport.y);
+        // They stand in a column at the left, or lie in a row at the foot.
+        let beside = if tools.h > tools.w {
+            Rect { x: right, w: free.x + free.w - right, ..free }
+        } else {
+            Rect { h: top - free.y, ..free }
+        };
+        // A small canvas is better used whole.
+        if beside.w.min(beside.h) < FIT_LEAST { free } else { beside }
     }
 
     /// Centers the card of `node` at a readable zoom in `(w, h)`.
@@ -860,7 +891,7 @@ impl GraphCanvas {
                 ui.stack()
                     .fill()
                     .overflow_hidden()
-                    .scale(camera.zoom)
+                    .scale(camera.zoom.max(CARD_ZOOM_MIN))
                     .translate(camera.pan_x, camera.pan_y)
                     .children(|ui| {
                         for meta in cards {
@@ -1950,10 +1981,12 @@ fn render_node_widget(
     let mut result = None;
     let mut used = RowsUse::default();
     let mut toggled = false;
+    // The place goes on with the zoom where the card no longer does.
+    let nearer = zoom / zoom.max(CARD_ZOOM_MIN);
     ui.stack()
         .absolute()
-        .left(node.xy[0] as f32 - PORT_OVERHANG)
-        .top(node.xy[1] as f32)
+        .left(node.xy[0] as f32 * nearer - PORT_OVERHANG)
+        .top(node.xy[1] as f32 * nearer)
         .children(|ui| {
             let shadow = cpui::BoxShadow::new(14, theme.palette.shadow).offset(0, 4);
             ui.column().absolute().left(PORT_OVERHANG).top(0).w(width).h(full_h).rounded(CARD_RADIUS).box_shadow(shadow).children(|_| {});
@@ -2201,7 +2234,7 @@ const GRID_CLOSEST: f32 = 15.;
 
 /// Where the marks of the grid stand on a canvas this large, and whether each is a cross.
 fn grid_points(vw: f32, vh: f32, camera: Camera) -> impl Iterator<Item = (f32, f32, bool)> {
-    let mut step = GRID_SPACING * camera.zoom.max(ZOOM_MIN);
+    let mut step = GRID_SPACING * camera.zoom.max(ZOOM_FIT_MIN);
     while step < GRID_CLOSEST {
         step *= 2.;
     }
@@ -2422,10 +2455,14 @@ mod tests {
                 let [l, t, r, b] = shown_area(camera, &nodes);
                 near((l + r) / 2., view.w / 2.);
                 near((t + b) / 2., view.h / 2.);
+                let share = [(r - l) / view.w, (b - t) / view.h];
                 if camera.zoom > ZOOM_MIN {
-                    let share = [(r - l) / view.w, (b - t) / view.h];
                     near(share[axis], 0.75);
                     assert!(share[1 - axis] <= 0.75, "{share:?}");
+                } else {
+                    // At the smallest zoom of the user's they take more of the room, and then get smaller.
+                    assert!((0.75..=0.941).contains(&share[axis]) && share[1 - axis] <= 0.94, "{share:?}");
+                    assert!(camera.zoom == ZOOM_MIN || share[axis] > 0.939, "{} {share:?}", camera.zoom);
                 }
             }
         }
@@ -2433,13 +2470,71 @@ mod tests {
         let one = [node("a", [900, 700])];
         near(Camera::fitting(&one, Rect::new(0., 0., 480., 400.)).zoom, 1.);
         near(Camera::fitting(&one, Rect::new(0., 0., 2000., 1600.)).zoom, ZOOM_MAX);
-        // A graph too large for the smallest zoom still stands in the middle.
-        let far = [node("a", [-20_000, 0]), node("b", [20_000, 0])];
-        let camera = Camera::fitting(&far, Rect::new(0., 0., 800., 600.));
-        near(camera.zoom, ZOOM_MIN);
-        near(camera.local_to_graph(400., 300.).0, card_rect(&far[0], 0.0).w / 2.);
         assert_eq!(Camera::fitting(&[], Rect::new(0., 0., 800., 600.)), Camera::default());
         assert_eq!(Camera::fitting(&one, Rect::new(0., 0., 1., 600.)), Camera::default());
+    }
+
+    #[test]
+    fn fit_shows_every_card_whole_however_large_the_graph_and_small_the_canvas() {
+        // As the canvas draws them: no smaller than 5%, each at its place.
+        let drawn = |camera: Camera, node: &GraphNode| {
+            let (card, zoom) = (card_rect(node, 0.0), camera.zoom.max(0.05));
+            let (x, y) = camera.graph_to_local(card.x, card.y);
+            [x, y, x + card.w * zoom, y + card.h * zoom]
+        };
+        // Places without a pattern, the same in every run.
+        let mut seed = 7_u32;
+        let mut place = |reach: i32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as i32 % (2 * reach + 1) - reach
+        };
+        let mut smallest = 1.0_f32;
+        for reach in [50, 900, 1_500, 4_000, 9_000, 20_000, 50_000] {
+            for count in [1, 2, 5, 40] {
+                let nodes: Vec<_> = (0..count).map(|_| node("a", [place(reach), place(reach)])).collect();
+                for view in [Rect::new(0., 0., 64., 64.), Rect::new(60., 0., 530., 540.), Rect::new(0., 0., 700., 80.), Rect::new(76., 0., 1100., 640.)] {
+                    let camera = Camera::fitting(&nodes, view);
+                    for node in &nodes {
+                        let [l, t, r, b] = drawn(camera, node);
+                        assert!(l >= view.x && t >= view.y && r <= view.x + view.w && b <= view.y + view.h, "{reach} {count} {view:?}: {camera:?} {:?}", node.xy);
+                    }
+                    smallest = smallest.min(camera.zoom);
+                }
+            }
+        }
+        assert!(smallest < 0.002, "{smallest}");
+        // The corners of what a graph may hold, in the smallest canvas the graph is fitted into.
+        let far = [node("a", [-50_000, -50_000]), node("b", [50_000, 50_000])];
+        let camera = Camera::fitting(&far, Rect::new(0., 0., 128., 128.));
+        assert!(drawn(camera, &far[0])[0] >= 0. && drawn(camera, &far[1])[2] <= 128. && camera.zoom_percent() == 1, "{camera:?}");
+    }
+
+    #[test]
+    fn a_zoom_under_the_smallest_only_goes_up() {
+        let mut camera = Camera { zoom: 0.1, pan_x: 0., pan_y: 0. };
+        camera.zoom_at(0., 0., 0.09);
+        assert_eq!(camera.zoom, 0.1);
+        camera.zoom_at(0., 0., 0.12);
+        assert_eq!(camera.zoom, 0.12);
+        camera.zoom_at(0., 0., 0.3);
+        camera.zoom_at(0., 0., 0.01);
+        assert_eq!(camera.zoom, ZOOM_MIN);
+    }
+
+    #[test]
+    fn the_graph_is_fitted_beside_the_view_commands_unless_little_room_is_left() {
+        let free = Rect::new(0., 0., 600., 400.);
+        let beside = |tools: Option<Rect>, free: Rect| {
+            GraphCanvas { viewport: Rect::new(250., 60., 600., 400.), tools_rect: tools, ..Default::default() }.beside_tools(free)
+        };
+        assert_eq!(beside(None, free), free);
+        // A column at the left, and a row at the foot.
+        assert_eq!(beside(Some(Rect::new(262., 200., 44., 248.)), free), Rect::new(56., 0., 544., 400.));
+        assert_eq!(beside(Some(Rect::new(262., 404., 248., 44.)), free), Rect::new(0., 0., 600., 344.));
+        let small = Rect::new(0., 0., 119., 400.);
+        assert_eq!(beside(Some(Rect::new(262., 200., 44., 248.)), small), small);
+        let wide = Rect::new(0., 0., 120., 400.);
+        assert_eq!(beside(Some(Rect::new(262., 200., 44., 248.)), wide), Rect::new(56., 0., 64., 400.));
     }
 
     #[test]
@@ -2508,7 +2603,7 @@ mod tests {
             (canvas.camera.graph_to_local(card.x, card.y).1, canvas.camera.graph_to_local(card.x, card.y + card.h).1)
         };
         canvas.taller.insert(node.id.clone(), 2_000.0);
-        canvas.fit(&project.graph.nodes);
+        canvas.camera = canvas.fitting(&project.graph.nodes, canvas.viewport);
         assert!(ends(&canvas).0 >= 0.0 && ends(&canvas).1 <= 600.0, "{:?}", ends(&canvas));
         canvas.taller.insert(node.id.clone(), 72.0);
         canvas.camera = Camera::default();

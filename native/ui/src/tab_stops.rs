@@ -154,10 +154,14 @@ impl TabStops {
                 at = Some(target);
             }
         }
+        let measured = |i: usize| self.stops[i].rect().h > 0.0;
+        // CPUI finds the next control itself, however far it is scrolled away, and also one that is
+        // no stop, such as the bar of a fold between two of them. It does not know one without a
+        // layout, nor that the stops of a dialog follow each other.
+        let unseen = |from: usize, to: usize| viewport.is_none() || !measured(from) || !measured(to);
         // When the other download buttons become disabled, the stop after Cancel can
         // be several screens away. Never scroll Cancel away to prepare for a possible
-        // Tab. Cross that gap only on Tab itself, even if CPUI cannot see the target.
-        let measured = |i: usize| self.stops[i].rect().h > 0.0;
+        // Tab.
         let far = |from: usize, to: usize| {
             let Some(viewport) = viewport else { return true };
             let a = self.stops[from].rect();
@@ -179,7 +183,7 @@ impl TabStops {
                 Some(from) => step(from, back, count, round)
                     // The first measured rectangle can still be outside the viewport:
                     // CPUI has not yet applied the reveal requested below.
-                    .filter(|to| far(from, *to) || self.last.is_some_and(|last| {
+                    .filter(|to| unseen(from, *to) || self.last.is_some_and(|last| {
                         last.awaiting_layout && last.stop == self.stops[from].id() && last.neighbour == Some(self.stops[*to].id())
                     })),
                 None if round && back => count.checked_sub(1),

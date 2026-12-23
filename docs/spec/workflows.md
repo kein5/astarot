@@ -133,7 +133,9 @@ A card starts closed, and its height then depends only on the number of its port
 | Drag empty space, or drag with the middle button | Moves the view |
 | Wheel | Zooms, or moves the view when the user has switched the wheel to that. Ctrl and the wheel, and a pinch, always zoom |
 
-Zoom goes from 22% to 180% (`ZOOM_MIN` and `ZOOM_MAX`).
+The user zooms from 22% to 180% (`ZOOM_MIN` and `ZOOM_MAX`).
+
+"Fit all nodes in view" always shows the whole graph (decided on 2026-12-24). It fits every card, with its open settings, into the canvas beside the view commands and an open panel, and leaves a quarter of that room free. A graph that does not fit there at 22% takes more of the room, and then goes below 22% until all of it shows. From there the user can only zoom in. Below 5% the cards stay at that size and only stand closer together. The view of a workflow opened for the first time is this one too, and the view is kept with its zoom.
 
 In a window 620 px wide or narrower, the nodes stand in one column in three groups: outgoing, incoming and file outputs. In each group, the built-in nodes of the default workflow and its copies follow the flow, and nodes from a template and added nodes come after them in the order of their IDs (`FreeGraph::logical_order`). The view commands are not shown.
 
@@ -447,7 +449,9 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 | 何もない所をドラッグする、中ボタンでドラッグする | 表示する位置を動かす |
 | ホイール | 拡大と縮小。利用者が切り替えていれば表示する位置を動かす。Ctrlを押しながらのホイールとピンチは、いつも拡大と縮小である |
 
-倍率は22%から180%まで（`ZOOM_MIN`と`ZOOM_MAX`）。
+手で変えられる倍率は22%から180%まで（`ZOOM_MIN`と`ZOOM_MAX`）。
+
+「すべてのノードを表示」は、必ずグラフ全体を見せる（2026-12-24の決定）。左下のコマンドと開いたパネルを避けた範囲に、開いた設定も含めてすべてのカードを収め、その範囲の4分の1を余白に残す。22%で収まらないグラフでは、まず余白を減らし、それでも足りなければ全体が見えるまで22%より小さくする。そこからは拡大だけができる。5%より小さい倍率ではカードをそれ以上小さくせず、間隔だけを詰める。初めて開いたワークフローもこの表示で始まり、倍率も含めて保存する。
 
 ウィンドウの幅が620px以下のとき、ノードは送信、受信、ファイル出力の3つに分かれて縦1列に並ぶ。それぞれの中では、既定のワークフローとその複製にある組み込みのノードが流れの順に並び、テンプレートのノードと追加したノードがそのあとにIDの順で並ぶ（`FreeGraph::logical_order`）。左下のコマンドは出ない。
 
