@@ -66,7 +66,7 @@ pub use dialogs::DialogPump;
 pub use feature_switches::{Feature, FeatureSwitches, SwitchInputs, SwitchView};
 pub use node_graph::{DetailDrawer, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
 pub use panel::{ControlPanel, PanelAction, PanelContext};
-pub use realtime::{MicDeviceOption, RealtimeController, RealtimePhase, RealtimeSnapshot};
+pub use realtime::{CaptionWindowTrouble, MicDeviceOption, RealtimeController, RealtimePhase, RealtimeSnapshot};
 pub use settings::{LayoutMetrics, SettingsApp, SettingsSnapshot};
 pub use settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
 pub use setup_progress::{SetupAction, SetupInputs, SetupMonitor, SetupProgress, SetupStep, SetupStepId, StepStatus};
