@@ -85,7 +85,11 @@ impl Headset {
         assert!(controller.wait_ready(TIMEOUT), "the core starts");
         let core = controller.backend().core();
         for name in names {
-            core.save_project(core.default_project().duplicate((*name).into())).expect("save");
+            // The core may be saving its settings, and a save waits only half a second for that.
+            wait("the workflow is saved", || match core.save_project(core.default_project().duplicate((*name).into())) {
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => false,
+                saved => saved.map(|_| true).expect("save"),
+            });
         }
         let pages = Some(VrUiThread::start(&controller, FontConfig::default()));
         let headset = Self { vr, controller, pages, _dir: dir };

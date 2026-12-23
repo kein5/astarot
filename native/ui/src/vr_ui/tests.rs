@@ -89,7 +89,11 @@ impl Stage {
         let core = self.controller.backend().core();
         let mut project = core.default_project().duplicate(name.into());
         project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
-        core.save_project(project).unwrap();
+        // The core may be saving its settings, and a save waits only half a second for that.
+        let deadline = Instant::now() + TIMEOUT;
+        while let Err(error) = core.save_project(project.clone()) {
+            assert!(error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline, "{error}");
+        }
     }
 
     fn nodes(&mut self) -> Vec<Node> {
