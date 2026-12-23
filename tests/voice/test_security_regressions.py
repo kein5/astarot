@@ -105,6 +105,18 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         assert "python3 -m tools.test_badges publish" in commands
         assert all(step.get("with", {}).get("persist-credentials") == "false"
                    for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+    elif workflow.name == "code-owner-label.yml":
+        # Fails a pull request that changes a code owner's file until it has the label (#2595).
+        # It reads the pull request's labels and files, and writes nothing: only the code owner adds
+        # the label. It runs the pull request's own copy of the script, so it gets no secret.
+        assert set(document["on"]) == {"pull_request", "merge_group"}
+        assert document["permissions"] == {"contents": "read"}
+        assert set(document["jobs"]) == {"code-owner-label"}
+        job = document["jobs"]["code-owner-label"]
+        assert job["permissions"] == {"contents": "read", "pull-requests": "read"}
+        assert "secrets." not in json.dumps(job)
+        assert all(step.get("with", {}).get("persist-credentials") == "false"
+                   for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
     elif workflow.name == "ci-failures.yml":
         # The weekly count of CI failures (the CI audit of 2026-11-22, item 7) and the list of
         # flaky tests (#1073): it reads the runs, their jobs and logs and the earlier weekly runs'

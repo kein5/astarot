@@ -1,0 +1,51 @@
+name: "CI: code owner label"
+# Fails a pull request that changes a file listed in .github/CODEOWNERS until a code owner adds the
+# label code-owner-approved (tools/ci/code_owner_label.py). GitHub lets a pull request opened from
+# the code owner's own account merge without an approval, and this check stops such a merge by
+# mistake (decision of 2026-12-23 on #2595).
+#
+# The rulesets of main and release/* require it. pull_request reads this file from the pull request
+# merged into its base, so a release/X.Y branch cut before this file existed has to take it from
+# main first. pull_request_target would read main's copy for every base, but GitHub blocks that
+# event in public repositories by default since 2026-12-02.
+on:
+  pull_request:
+    # labeled and unlabeled because the label decides the result, and edited because a new base
+    # branch changes which files differ.
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+  # A required check, so the merge queue needs a result for it too.
+  merge_group:
+permissions:
+  contents: read
+# A pull request keeps only its newest run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  code-owner-label:
+    # A skipped job counts as passed. That is right for the merge queue, whose pull requests passed
+    # before they joined it. Do not skip a pull request's run here, for example for another label:
+    # it would pass without the label.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # Reads the labels the pull request has now. The event's own copy would be out of date when
+      # an old run is run again.
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The changes are compared from the commit where the branch left its base.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Look for the label when a code owner's file changed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '[.labels[].name]')
+          python3 tools/ci/code_owner_label.py --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$labels"
