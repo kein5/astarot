@@ -1354,6 +1354,83 @@ fn a_workflow_translates_each_source_by_the_language_preset_of_its_translation()
     run.ui.stop();
 }
 
+/// The built-in workflow is made from the settings, so what the user changes in them counts while
+/// it is on. A saved workflow keeps the languages it was saved with, and its text goes to no
+/// other translator.
+#[test]
+fn a_change_in_the_settings_reaches_messages_in_the_built_in_workflow_and_not_in_a_saved_one() {
+    let slot = |language: &str, country: &str| json!({ "language": language, "country": country, "enable": true });
+    for saved in [false, true] {
+        let run = start(json!({}), None);
+        let key = format!("gsk{}", "q".repeat(40));
+        run.fake.key("/groq/v1", &key).models("/groq/v1", &["llama"]);
+        run.ui.ok("/set/data/groq_auth_key", Some(json!(key)));
+        // Preset 1 is Japanese to English by DeepL, and preset 2 Japanese to Korean by Groq.
+        let mut engines = run.ui.ok("/get/data/selected_translation_engines", None);
+        (engines["1"], engines["2"]) = (json!("DeepL_API"), json!("Groq_API"));
+        run.ui.ok("/set/data/selected_translation_engines", Some(engines.clone()));
+        let mut targets = run.ui.ok("/get/data/selected_target_languages", None);
+        targets["2"]["1"] = slot("Korean", "South Korea");
+        run.ui.ok("/set/data/selected_target_languages", Some(targets.clone()));
+        let core = run.ui.backend.core();
+        let plan = if saved {
+            core.save_project(core.default_project().duplicate("Copy".into())).unwrap()
+        } else {
+            core.default_project()
+        };
+        assert!(core.activate_workflow(plan, core.revoke_delivery()));
+        assert_eq!(run.ui.ok("/set/enable/translation", None), true);
+        let translated = |text: &str| {
+            let result = run.chat(text, text);
+            result["translations"].as_array().unwrap().iter().map(|t| t["message"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let expected = |built_in: &str, kept: &[&str]| if saved { kept.iter().map(|text| text.to_string()).collect() } else { vec![built_in.to_owned()] };
+        assert_eq!(translated("朝"), ["deepl-free:EN-US:朝"]);
+
+        targets["1"]["1"] = slot("French", "France");
+        run.ui.ok("/set/data/selected_target_languages", Some(targets));
+        assert_eq!(translated("昼"), expected("deepl-free:FR:昼", &["deepl-free:EN-US:昼"]), "another language, saved: {saved}");
+
+        run.ui.ok("/set/data/selected_tab_no", Some(json!("2")));
+        assert_eq!(translated("夕"), expected("groq/v1:Korean:夕", &["deepl-free:EN-US:夕"]), "another preset, saved: {saved}");
+        assert_eq!(translated("夜"), expected("groq/v1:Korean:夜", &["deepl-free:EN-US:夜"]), "another preset, saved: {saved}");
+        if !saved {
+            // The new translator also gets the conversation it has had so far.
+            let sent = run.fake.seen_under("/groq/v1/chat").pop().unwrap();
+            let system = sent.body["messages"][0]["content"].as_str().unwrap();
+            assert!(system.contains("][chat] 夕\n"), "{system}");
+        }
+
+        run.ui.ok("/set/data/selected_tab_no", Some(json!("1")));
+        engines["1"] = json!("Groq_API");
+        run.ui.ok("/set/data/selected_translation_engines", Some(engines));
+        assert_eq!(translated("星"), expected("groq/v1:French:星", &[]), "another translator, saved: {saved}");
+        // Neither workflow has the consent for the chatbox, and a change in the settings gives none.
+        assert_eq!(run.ui.ok("/get/data/io_flow", None)["chat"]["outputs"][0]["on"], false);
+        assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+        run.ui.stop();
+    }
+}
+
+#[test]
+fn a_provider_that_fails_leaves_the_translation_of_the_built_in_workflow_on() {
+    let run = start(json!({}), None);
+    let mut engines = run.ui.ok("/get/data/selected_translation_engines", None);
+    engines["1"] = json!("DeepL_API");
+    run.ui.ok("/set/data/selected_translation_engines", Some(engines));
+    let core = run.ui.backend.core();
+    assert!(core.activate_workflow(core.default_project(), core.revoke_delivery()));
+    assert_eq!(run.ui.ok("/set/enable/translation", None), true);
+    run.fake.fail("/deepl-free", 503);
+    let mark = run.ui.lines().len();
+    run.chat("m-1", "こんにちは");
+    assert_eq!(run.ui.wait_endpoint(mark, "/run/selected_translation_engines")["result"]["1"], "CTranslate2");
+    // The local model takes over. It is not there in this test, so the original stands in.
+    assert_eq!(run.chat("m-2", "またね")["translations"][0]["message"], "またね");
+    assert_eq!(run.ui.ok("/get/data/io_flow", None)["chat"]["translation"]["on"], true);
+    run.ui.stop();
+}
+
 #[test]
 fn imported_outputs_do_not_grant_public_delivery_or_record_unconfirmed_lines() {
     use astarot_core::controller::messages::plan::files::TXT;
