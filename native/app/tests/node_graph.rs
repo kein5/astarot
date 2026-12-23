@@ -5173,36 +5173,76 @@ fn tab_stays_in_a_graph_dialog_and_on_stop_all() {
 }
 
 #[test]
-fn tab_reaches_every_check_of_the_consent_dialog() {
+fn tab_stays_in_the_consent_dialog_and_on_stop_all() {
     let _lang = astarot_i18n::testing::use_language("en");
     let run = TestRealtime::start();
     let mut app = run.build_app();
-    let mut ctx = Context::new(app.theme().to_cpui_theme());
-    ctx.set_window_focused(true);
-    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
-    app.node_graph_mut().pending_consent = Some(PendingConsent {
-        plugin: None,
-        route: None,
-        node_id: "talk".into(),
-        node_kind: "core.talk_ai".into(),
-        node_name: "Talk AI".into(),
-        plan_name: "Stream".into(),
-        checks: [false; 3],
-    });
-    step_frames(&mut ctx, &mut target, &mut app, 4);
-    let mut reached = std::collections::BTreeSet::new();
-    for _ in 0..40 {
-        ctx.input.push_key(Key::Tab);
-        step_frames(&mut ctx, &mut target, &mut app, 1);
-        reached.insert(focused_label(&ctx));
-    }
-    for control in [
-        ng::stage2::CONSENT_TALK_AI_C1,
-        ng::stage2::CONSENT_TALK_AI_C2,
-        ng::stage2::CONSENT_TALK_AI_C3,
-        ng::stage2::CONSENT_CANCEL,
+    let stop = flow_text::STOP_ALL.to_string();
+    let cancel = ng::stage2::CONSENT_CANCEL.to_string();
+    let confirm = ng::stage2::CONSENT_CONFIRM.to_string();
+    let talk_ai = [ng::stage2::CONSENT_TALK_AI_C1, ng::stage2::CONSENT_TALK_AI_C2, ng::stage2::CONSENT_TALK_AI_C3];
+    let chatbox = [ng::stage2::CONSENT_CHATBOX_C1, ng::stage2::CONSENT_CHATBOX_C2, ng::stage2::CONSENT_CHATBOX_C3];
+    // In the low window the dialog is taller than the window and scrolls.
+    for (kind, checks, (width, height)) in [
+        ("core.talk_ai", talk_ai, (1280., 720.)),
+        ("core.chatbox", chatbox, (1280., 720.)),
+        ("core.talk_ai", talk_ai, (480., 240.)),
     ] {
-        assert!(reached.contains(&control.to_string()), "{control}: {reached:?}");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(width, height, 1.);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        app.node_graph_mut().pending_consent = Some(PendingConsent {
+            plugin: None,
+            route: None,
+            node_id: "asked".into(),
+            node_kind: kind.into(),
+            node_name: "Asked".into(),
+            plan_name: "Stream".into(),
+            checks: [false; 3],
+        });
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        let mut press = |ctx: &mut Context, key: Key, shift: bool| {
+            ctx.input.shift = shift;
+            ctx.input.push_key(key);
+            step_frames(ctx, &mut target, &mut app, 1);
+            ctx.input.shift = false;
+            step_frames(ctx, &mut target, &mut app, 1);
+            let nodes = ctx.accessibility();
+            let seen = nodes.nodes.iter().find(|(id, _)| *id == nodes.focus).and_then(|(_, n)| n.bounds()).expect("the control with the keyboard");
+            assert!(seen.y0 >= -0.5 && seen.y1 <= f64::from(height) + 0.5, "{kind} at {height}: {} is out of view at {seen:?}", focused_label(ctx));
+            focused_label(ctx)
+        };
+
+        // Turning it on takes no press before every check has its mark, and Tab goes past it.
+        let mut round: Vec<_> = checks.iter().map(ToString::to_string).chain([cancel.clone(), stop.clone()]).collect();
+        let forward: Vec<_> = (0..round.len() * 2).map(|_| press(&mut ctx, Key::Tab, false)).collect();
+        let expected: Vec<_> = round.iter().cycle().take(forward.len()).cloned().collect();
+        assert_eq!(forward, expected, "{kind} at {height}");
+        let back: Vec<_> = (0..round.len()).map(|_| press(&mut ctx, Key::Tab, true)).collect();
+        let expected: Vec<_> = round.iter().rev().cycle().skip(1).take(round.len()).cloned().collect();
+        assert_eq!(back, expected, "{kind} at {height}");
+
+        // Stop answers the keyboard over the dialog, and its question has Tab to itself.
+        assert_eq!(press(&mut ctx, Key::Enter, false), astarot_i18n::keys::cpui::safeguard::BACK.to_string());
+        let asked: std::collections::BTreeSet<_> = (0..6).map(|_| press(&mut ctx, Key::Tab, false)).collect();
+        assert!(asked.iter().all(|label| !round.contains(label) || *label == stop), "{asked:?}");
+        press(&mut ctx, Key::Escape, false);
+        assert_eq!(focused_label(&ctx), stop);
+
+        for check in &checks {
+            assert_eq!(press(&mut ctx, Key::Tab, false), check.to_string());
+            press(&mut ctx, Key::Space, false);
+        }
+        round.insert(4, confirm.clone());
+        for label in round.iter().cycle().skip(3).take(round.len()) {
+            assert_eq!(press(&mut ctx, Key::Tab, false), *label, "{kind} at {height}");
+        }
+        // Going round neither approved the node nor changed a check.
+        assert_eq!(app.node_graph().pending_consent.as_ref().expect("the question is still open").checks, [true; 3]);
+        ctx.input.push_key(Key::Escape);
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+        assert!(app.node_graph().pending_consent.is_none());
     }
     run.shutdown();
 }

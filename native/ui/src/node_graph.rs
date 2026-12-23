@@ -1234,7 +1234,7 @@ impl NodeGraphViewState {
                             });
                         }
                         if let Some(pending) = self.pending_consent.as_mut() {
-                            consent_action = show_consent_dialog(ui, theme, pending);
+                            consent_action = show_consent_dialog(ui, theme, &mut self.dialog_stops, pending);
                         }
                     });
             }
@@ -1242,7 +1242,7 @@ impl NodeGraphViewState {
 
         let stop = self.status_bar(ui, full, true, modal_open || discard_open, &mut actions);
         // A dialog of the graph keeps Tab among its own controls and Stop, which works over it.
-        if modal_open && self.pending_consent.is_none() && !discard_open {
+        if modal_open && !discard_open {
             if let Some(stop) = &stop {
                 self.dialog_stops.add(stop);
             }
