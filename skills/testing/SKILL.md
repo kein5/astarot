@@ -45,15 +45,7 @@ For CPUI integration coverage, see `native/app/tests/settings_pages.rs`.
 
 ## 3. Run
 
-1. Run the scopes that match what you changed. Which scope goes with which change is in the table in "Entry points for development and verification" in [AGENTS.md](../../AGENTS.md).
-
-   ```sh
-   python tools/dev.py check                  # tooling, text, lint
-   python tools/dev.py check --scope ui       # text gates and Biome
-   python tools/dev.py check --scope rust     # Rust crates (NATIVE_CRATES)
-   python tools/dev.py check --scope voice    # release package and audio contracts
-   python tools/dev.py check --scope integration
-   ```
+1. Run `python tools/dev.py check --changed --base origin/main`. It picks the scopes from the files you changed. While you work, run the tests of one crate or one file on their own.
 
 2. When you write a new test, confirm once that it fails on the code before the fix. Running it with the fix taken out shows whether the test looks at what you fixed.
 3. Check a test you suspect of flaking by running it many times in a row with a workflow on a temporary branch (the record in #861). Do not merge the temporary branch.

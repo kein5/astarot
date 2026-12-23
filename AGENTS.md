@@ -72,16 +72,7 @@ python tools/dev.py check                   # light checks (tooling, text, lint)
 
 The tools for UI audits, revising text, checking screens on a real machine, drawing diagrams and similar work are collected in `docs/agent-tools.md`.
 
-After a change, run the light checks and the scope that matches what you changed. When the impact is wide, add more verification.
-
-| What you changed | Also run |
-|---|---|
-| Python tools and their tests (`tools/`, `tests/voice/`), checks of the packages | `check --scope voice` (on Linux it needs a C compiler, pkg-config and the PipeWire development files) |
-| The native UI or its text | `check --scope ui` and `check --scope rust` |
-| The Rust backend core (`native/core`) and the crates in `native/` | `check --scope rust` (the crates it covers are `NATIVE_CRATES` in `tools/dev.py`; for other crates, `cargo test --manifest-path native/<crate>/Cargo.toml`) |
-| CPUI settings through the core (`native/app/tests/settings_pages.rs`) | `check --scope integration` |
-| Several areas, or before a merge | `check --scope all` |
-| Commits | `check --scope commits --base origin/main` |
+After a change, run `python tools/dev.py check --changed --base origin/main`. It runs the light checks and the scopes that the changed files can fail. `--scope all` runs every scope.
 
 - Run native GUI tests and checks of audio and model inference on a real machine explicitly, by their own procedures. The steps are in the sections of the documents above. The usual `check` does not include them.
 - If the display turns off while you test the GUI on a real machine, rendering stops and the cause of the failure is misread. On a Linux desktop, run the tests under `tools/display_power_guard.py` (`docs/internals/linux-build-pipeline.md`).
