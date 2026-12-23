@@ -1001,18 +1001,48 @@ fn missing_usage_does_not_imply_spare_capacity_even_with_a_known_gpu() {
             .iter()
             .any(|t| t.contains("余裕あり") || t.contains("専用GPUが見つかりません"))
     );
-    assert!(texts.iter().any(|t| t.contains("使用中の機能は止めません")));
 }
 
+/// Figures, states and warnings stay on the page. What explains them is in the tooltip of the "i"
+/// beside them, which the keyboard reaches and assistive technology reads as its description.
 #[test]
-fn the_budget_rule_only_applies_when_safe_mode_is_on() {
+fn the_page_shows_no_explanations_and_keeps_them_behind_their_marks() {
     let _lang = astarot_i18n::testing::use_language("ja");
-    let mut snap = snap_multi_models();
-    snap.safe_mode = false;
-    let stage = Stage::new(PageId::Resources, 1280., 720., 1., Some(snap));
-    let texts = stage.all_texts();
-    assert!(texts.iter().any(|t| t.contains("余裕あり")));
-    assert!(!texts.iter().any(|t| t.contains("使用中の機能は止めません")));
+    let mut off = snap_multi_models();
+    off.safe_mode = false;
+    let mut integrated = snap_no_models();
+    integrated.usage.vram = None;
+    integrated.usage.gpu_name = None;
+    integrated.outlook.as_mut().unwrap().machine.gpu = None;
+    integrated.outlook.as_mut().unwrap().vram_limit = None;
+    let forecast = "斜線は見込みで、実測ではありません。";
+    for (name, snap, words, hints) in [
+        ("within", snap_multi_models(), vec!["余裕あり"], vec![forecast, "上限より下に収まっています。", "2秒ごとに更新します。"]),
+        (
+            "over",
+            snap_over_budget(),
+            vec!["VRChatの分まで使用中", "VRAM見込み", "制限中", "を超過", "この機能 +", "モデルを変更", "たった今", "を制限しました"],
+            vec![forecast, "VRChatのために残したいメモリまで使っています。", "どれかをオフにするか、軽いモデルに変えてください。", "残す分 4 GiB", "制限時の実測：ASTAROT"],
+        ),
+        ("off", off, vec!["安全モードはオフです"], vec![forecast, "予算上限による制限はかかりません"]),
+        ("integrated", integrated, vec!["専用GPUが見つかりません", "有効な機能はありません"], vec![forecast, "空き容量は不明です"]),
+    ] {
+        let stage = Stage::new(PageId::Resources, 1280., 1400., 1., Some(snap));
+        let nodes = stage.ctx.accessibility().nodes;
+        let drawn: Vec<_> = nodes.iter().filter_map(|(_, n)| n.value()).collect();
+        let buttons = nodes.iter().filter(|(_, n)| n.role() == cpui::accesskit::Role::Button).filter_map(|(_, n)| n.label());
+        let seen: Vec<_> = drawn.iter().copied().chain(buttons).collect();
+        for word in words {
+            assert!(seen.iter().any(|said| said.contains(word)), "{name} {word}: {seen:?}");
+        }
+        for hint in hints {
+            assert!(nodes.iter().any(|(_, n)| n.role() == cpui::accesskit::Role::Button && n.description().is_some_and(|said| said.contains(hint))), "{name}: {hint}");
+            assert!(!drawn.iter().any(|said| said.contains(hint)), "{name}: {hint}");
+        }
+        // The one sentence left says that nothing is held.
+        let sentences: Vec<_> = drawn.iter().filter(|said| said.ends_with('。')).collect();
+        assert!(sentences.iter().all(|said| said.contains("止めている機能はありません")), "{name}: {sentences:?}");
+    }
 }
 
 #[test]

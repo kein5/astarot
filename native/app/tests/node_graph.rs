@@ -3121,6 +3121,23 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     press!(Up);
     press!(Enter);
     save_offscreen_png(&target,"delete.png");
+    // The question starts on the way back, and a press outside does not answer it.
+    let question = astarot_i18n::tr!(ng::sidebar::DELETE_QUESTION, name = "字幕B").to_string();
+    let asked = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&question));
+    let back = astarot_i18n::keys::cpui::safeguard::BACK.to_string();
+    assert!(asked(&ctx));
+    assert_eq!(focused_label(&ctx), back);
+    click_at(&mut ctx, &mut target, &mut app, 4., 4.);
+    assert!(asked(&ctx));
+    press!(Escape);
+    assert!(!asked(&ctx));
+    assert_eq!(core.saved_projects().len(), 2);
+    tab!("2 / 3  字幕B");
+    ctx.input.shift = true;
+    press!(F10);
+    ctx.input.shift = false;
+    press!(Up);
+    press!(Enter);
     tab!(ng::sidebar::REMOVE);
     press!(Enter);
     assert_eq!(core.saved_projects(),[a.clone()]);

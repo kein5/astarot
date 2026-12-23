@@ -118,7 +118,7 @@ impl SettingsApp {
             asked.downloading = !idle;
         }
         let detail = Running::read(core, asked.downloading).words();
-        if crate::confirm::ask_with_edges(ui, theme, STOP_ALL, &words::STOP_QUESTION.to_string(), &detail, &words::STOP_ALL.to_string()) {
+        if crate::confirm::ask(ui, theme, STOP_ALL, &words::STOP_QUESTION.to_string(), Some(&detail), &words::STOP_ALL.to_string()) {
             self.stop_from_desktop();
             // Start background polling even if this was the window's last frame.
             ui.waker().wake();
@@ -189,7 +189,7 @@ mod tests {
                 ui.open_dialog(STOP_ALL);
             }
             let (question, confirm) = (words::STOP_QUESTION.to_string(), words::STOP_ALL.to_string());
-            self.confirmed += usize::from(crate::confirm::ask_with_edges(ui, &self.theme, STOP_ALL, &question, &self.detail, &confirm));
+            self.confirmed += usize::from(crate::confirm::ask(ui, &self.theme, STOP_ALL, &question, Some(&self.detail), &confirm));
         }
     }
 

@@ -1177,6 +1177,12 @@ impl Core {
         input.follow_devices || self.audio_devices().node_choice(source).is_some()
     }
 
+    /// What a chosen device that is not among the inputs is told as: a choice of the running
+    /// workflow's node is not changed on the Device page.
+    fn device_missing(&self, source: Source) -> UiErrorCode {
+        if self.audio_devices().node_choice(source).is_some() { UiErrorCode::RealtimeNodeDeviceMissing } else { UiErrorCode::RealtimeDeviceMissing }
+    }
+
     fn capture_endpoint_for(
         &self,
         input: &RealtimeInput,
@@ -1185,14 +1191,15 @@ impl Core {
         choice: Option<&Saved>,
     ) -> Result<Endpoint, String> {
         let reason = |error: CaptureError| error.code().to_owned();
+        let missing = || self.device_missing(source).to_string();
         if let Some(saved) = choice {
             if saved.auto {
                 return platform.default_endpoint(source).map_err(reason);
             }
             return match selection::target(&self.audio_devices().snapshot(), source, saved, true) {
                 Some(device) if !device.is_no_device() => endpoint_of_device(&platform.endpoints(source).map_err(reason)?, &device)
-                    .ok_or_else(|| UiErrorCode::RealtimeDeviceMissing.to_string()),
-                _ if source == Source::Mic || saved.pinned_monitor() => Err(UiErrorCode::RealtimeDeviceMissing.to_string()),
+                    .ok_or_else(missing),
+                _ if source == Source::Mic || saved.pinned_monitor() => Err(missing()),
                 _ => platform.default_endpoint(source).map_err(reason),
             };
         }
@@ -1512,7 +1519,7 @@ impl Core {
         let switched_to_other_node = selection::pipewire_node_name(source, &saved.id)
             .is_some_and(|node| node != recorded.name);
         let stop_reason = match &wanted {
-            Ok(endpoint) if endpoint.name == recorded.name => Some(UiErrorCode::RealtimeDeviceMissing.as_str()),
+            Ok(endpoint) if endpoint.name == recorded.name => Some(self.device_missing(source).as_str()),
             Err(code)
                 if !saved.auto
                     && self.config().environment().platform == Platform::Linux

@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 use astarot_core::config::secrets::SECRET_SETTINGS;
 use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
 use astarot_core::controller::audio_devices::Source as MicSource;
+use astarot_core::controller::messages::plan::Project;
+use astarot_core::controller::messages::plan::free_graph::GraphNode;
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
 use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
@@ -62,7 +64,7 @@ use crate::quick_settings::QuickSettings;
 use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
 use crate::appearance_page::AppearancePage;
-use crate::device_page::DevicePage;
+use crate::device_page::{DevicePage, realtime_input_words};
 use crate::avatar_controls::{AvatarControls, SwitchNow, Target};
 use crate::experimental_page::ExperimentalPage;
 use crate::hotkeys_page::HotkeysPage;
@@ -82,7 +84,7 @@ use crate::settings_frame::{self, FrameContext, FrameParts, MenuNews, PageId, Pa
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::first_run::{self, FirstRun};
-use crate::setup_progress::{SetupMonitor, SetupProgress, SetupStepId, StepStatus};
+use crate::setup_progress::{SetupMonitor, SetupProgress, SetupStepId, Speaker, StepStatus};
 use crate::voice_controls::{POLL_EVERY, StopPhase, VoiceControls, VoiceRefusal, VoiceState};
 
 pub use labels::{
@@ -1291,9 +1293,19 @@ impl SettingsApp {
             .map(|snap| snap.caption_overlay_enabled);
         first_run::Found {
             mic: mic.filter(|name| names_mic(name)),
+            speaker: self.listening_speaker(),
             virtual_mic: (self.virtual_mic.is_supported() && self.virtual_mic.status().is_some()).then(|| self.virtual_mic.cable().is_some()),
             desktop_captions,
         }
+    }
+
+    /// The speaker Listening would hear. Speech recognition may have an input of its own in place of
+    /// the Device page's, which is not looked for here.
+    fn listening_speaker(&self) -> Speaker {
+        let own_input = realtime_input_words(&self.config, crate::device_page::Source::Speaker, None).is_some();
+        let Some(link) = self.core_link.as_ref().filter(|link| link.is_ready() && !own_input) else { return Speaker::Unknown };
+        let device = link.backend().core().audio_devices().target(MicSource::Speaker, true);
+        device.map_or(Speaker::Missing, |device| Speaker::Named(device.name))
     }
 
     /// Whether a microphone was chosen by hand, connected or not.
@@ -1302,6 +1314,13 @@ impl SettingsApp {
             let saved = link.backend().core().audio_devices().saved(MicSource::Mic);
             !saved.auto && names_mic(&saved.name)
         })
+    }
+
+    /// The node of the applied workflow that chose the microphone, with its workflow.
+    fn mic_of_node(&self) -> Option<(Project, GraphNode)> {
+        let project = self.core_link.as_ref()?.backend().core().active_project()?;
+        let node = project.graph.node_in_use("core.mic").filter(|node| node.capture_choice().is_some_and(|device| !device.auto))?.clone();
+        Some((project, node))
     }
 
     /// Says on a page of the common settings that the applied workflow does not take its values,
@@ -1335,7 +1354,7 @@ impl SettingsApp {
     }
 
     fn progress_for(&self, found: &first_run::Found) -> SetupProgress {
-        let inputs = self.setup_monitor.inputs(&self.config, found.mic.clone(), found.virtual_mic, found.desktop_captions);
+        let inputs = self.setup_monitor.inputs(&self.config, found);
         let active = self.realtime.as_ref().and_then(|rt| rt.backend().core().active_project());
         crate::setup_progress::for_workflow(inputs, active.as_ref())
     }
@@ -1407,6 +1426,7 @@ impl SettingsApp {
         use astarot_i18n::keys::config_page::device::mic_host_device as device_text;
         use astarot_i18n::keys::config_page::page_link;
         use astarot_i18n::keys::cpui::first_run as fr_text;
+        use astarot_i18n::keys::node_graph::settings as node_text;
         use crate::setup_progress::StepDetail;
 
         let core_ready = self.core_link.as_ref().is_some_and(|link| link.is_ready());
@@ -1436,13 +1456,25 @@ impl SettingsApp {
                 let vrchat_missing = suggested && !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
                 let captions_missing = suggested && progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
                 if mic_missing || vrchat_missing || captions_missing {
+                    let of_node = if mic_missing { self.mic_of_node() } else { None };
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                         if mic_missing {
-                            let words = if self.mic_is_chosen() { device_text::DISCONNECTED } else { fr_text::BRIDGE_MIC_MISSING };
-                            status_readout(ui, theme, ReadoutTone::Warning, &words.to_string());
+                            let words = match &of_node {
+                                Some((project, _)) => tr!(node_text::MIC_MISSING, name = project.name.as_str()).to_string(),
+                                None if self.mic_is_chosen() => device_text::DISCONNECTED.to_string(),
+                                None => fr_text::BRIDGE_MIC_MISSING.to_string(),
+                            };
+                            status_readout(ui, theme, ReadoutTone::Warning, &words);
                         }
                         ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                            if mic_missing && page_bridge(ui, page, PageId::Device) {
+                            if let Some((project, node)) = &of_node {
+                                let label = tr!(node_text::OPEN_NODE, name = crate::node_graph::search::node_title(node)).to_string();
+                                let open = ui.button(&label).outline().response();
+                                page.tab_stop(&open);
+                                if open.clicked() {
+                                    self.node_graph.open_node(project.id, node.id.clone());
+                                }
+                            } else if mic_missing && page_bridge(ui, page, PageId::Device) {
                                 self.page_to_open = Some(PageId::Device);
                             }
                             if vrchat_missing && page_bridge(ui, page, PageId::Vrchat) {

@@ -31,7 +31,7 @@ use crate::feature_switches::Feature;
 use crate::settings_frame::PageId;
 use crate::settings_frame::usage::{Environment, Purpose, picked_purposes, save_environment, save_purposes, toggle_purpose};
 pub use crate::setup_progress::{Focus, focus_of};
-use crate::setup_progress::{FeatureProgress, SetupProgress, SetupStepId, StepDetail, StepStatus};
+use crate::setup_progress::{FeatureProgress, SetupProgress, SetupStepId, Speaker, StepDetail, StepStatus};
 
 const SETUP_DIALOG: &str = "first-run-setup";
 /// What "larger text" sets, at least: the desktop captions' size and opacity, the window's size.
@@ -114,6 +114,7 @@ pub fn larger_desktop_change(saved: &Value) -> Value {
 pub struct Found {
     /// The microphone the settings name; none when there is none.
     pub mic: Option<String>,
+    pub speaker: Speaker,
     /// Whether a virtual cable was found, where the virtual microphone can be looked for and its
     /// list was read.
     pub virtual_mic: Option<bool>,
@@ -518,13 +519,21 @@ impl FirstRun {
         // Step 2: Device (microphone and virtual microphone).
         let device = progress.step(SetupStepId::Device);
         step_heading(ui, theme, &tr!(own_text::STEP_DEVICE).to_string(), device.status);
-        if let StepDetail::Device { mic, mic_required, virtual_mic, virtual_mic_required } = &device.detail {
+        if let StepDetail::Device { mic, mic_required, speaker, virtual_mic, virtual_mic_required } = &device.detail {
             if *mic_required || mic.is_some() {
                 let (tone, words) = match mic {
                     Some(name) => (ReadoutTone::Active, name.clone()),
                     None => (ReadoutTone::Failed, tr!(text::found::MIC_MISSING).to_string()),
                 };
                 status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::MIC)));
+            }
+            let heard = match speaker {
+                Speaker::Unknown => None,
+                Speaker::Named(name) => Some((ReadoutTone::Active, name.clone())),
+                Speaker::Missing => Some((ReadoutTone::Failed, tr!(text::found::SPEAKER_MISSING).to_string())),
+            };
+            if let Some((tone, words)) = heard {
+                status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::SPEAKER)));
             }
             if *virtual_mic_required
                 && let Some(cable) = virtual_mic

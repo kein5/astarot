@@ -57,7 +57,6 @@ pub(super) struct RunState {
 use super::list_tools::{ListTools, place_among_all, tool_buttons};
 use super::rail::{self, Column, Shown, Words};
 use crate::drawn_button::drawn_button;
-use cpui::accesskit::Role;
 use ng::sidebar as words;
 
 /// How much the bottom bar grows with the UI: a little, so that it stays a line under the screen.
@@ -1261,127 +1260,118 @@ impl NodeGraphViewState {
         cx: &NodeGraphContext<'_>,
         actions: &mut Vec<NodeGraphAction>,
     ) {
-        let Some(mut prompt) = self.sidebar.prompt.take() else {
-            return;
+        match self.sidebar.prompt.take() {
+            Some(Prompt::Start(id, request)) => self.ask_to_start(ui, cx, id, request, actions),
+            Some(Prompt::Rename(id, name)) => self.ask_for_name(ui, cx, id, name),
+            Some(Prompt::Delete(project)) => self.ask_to_delete(ui, cx, project, actions),
+            None => {}
+        }
+    }
+
+    fn ask_to_start(
+        &mut self,
+        ui: &mut Ui<'_>,
+        cx: &NodeGraphContext<'_>,
+        id: u64,
+        request: Box<StartPrompt>,
+        actions: &mut Vec<NodeGraphAction>,
+    ) {
+        let name = |p: &Project| if p.name.is_empty() { words::DEFAULT_NAME.to_string() } else { p.name.clone() };
+        let after = name(&request.starting);
+        let question = match &request.stopping {
+            Some(before) => tr!(flow_text::SWITCH_WORKFLOW, before = name(before), after = after).to_string(),
+            None => after,
         };
-        let mut done = false;
-        let mut accepted = None;
-        let mut focus = None;
-        ui.dialog(DIALOG).children(|ui| {
-            ui.column()
-                .w_fill()
-                .gap(cx.theme.spacing.small)
-                .children(|ui| {
-                    let cancel =
-                        |ui: &mut Ui<'_>| ui.button(tr!(words::CANCEL)).ghost().clicked();
-                    match &mut prompt {
-                        Prompt::Start(id, request) => {
-                            let name = |p: &Project| {
-                                if p.name.is_empty() {
-                                    words::DEFAULT_NAME.to_string()
-                                } else {
-                                    p.name.clone()
-                                }
-                            };
-                            let after = name(&request.starting);
-                            let question = if let Some(before) = &request.stopping {
-                                tr!(
-                                    flow_text::SWITCH_WORKFLOW,
-                                    before = name(before),
-                                    after = after
-                                )
-                                .to_string()
-                            } else {
-                                after
-                            };
-                            ui.text(&question)
-                                .aria_role(Role::Heading)
-                                .aria_label(&question)
-                                .w_fill();
-                            if request.dirty {
-                                ui.text(tr!(words::UNSAVED)).w_fill();
-                            }
-                            done = cancel(ui);
-                            if request.dirty && ui.button(tr!(words::SAVE_START)).w_fill().clicked()
-                            {
-                                accepted = Some(StartChoice::SaveAndStart);
-                            }
-                            let label = if request.dirty {
-                                words::USE_SAVED
-                            } else {
-                                words::START
-                            };
-                            if ui
-                                .button(label.to_string())
-                                .w_fill()
-                                .disabled(request.saved.is_none())
-                                .clicked()
-                            {
-                                accepted = Some(StartChoice::UseSaved);
-                            }
-                            focus = Some(*id);
-                        }
-                        Prompt::Rename(id, name) => {
-                            ui.text_input(name)
-                                .aria_label(tr!(words::RENAME))
-                                .w_fill()
-                                .response();
-                            let repeated =
-                                cx.projects
-                                    .saved
-                                    .iter()
-                                    .any(|p| p.id != *id && p.name == name.trim())
-                                    || self.session.as_ref().is_some_and(|open| {
-                                        open.id() != *id && open.project.name == name.trim()
-                                    });
-                            if repeated {
-                                ui.text(tr!(words::DUPLICATE));
-                            }
-                            done = cancel(ui);
-                            if ui
-                                .button(tr!(words::RENAME))
-                                .disabled(name.trim().is_empty() || repeated)
-                                .clicked()
-                            {
-                                let name = name.trim().to_owned();
-                                if *id == self.current_plan_id() {
-                                    self.rename_current_plan(name);
-                                    self.sidebar.page = Page::Graph;
-                                } else {
-                                    self.ask_to_leave(Leaving::Rename { id: *id, name });
-                                }
-                                done = true;
-                            }
-                            focus = Some(*id);
-                        }
-                        Prompt::Delete(p) => {
-                            ui.text(p.name.clone()).w_fill();
-                            ui.text(tr!(words::DELETED)).w_fill();
-                            done = cancel(ui);
-                            if ui.button(tr!(words::REMOVE)).clicked() {
-                                actions.push(NodeGraphAction::DeleteWorkflow(p.clone()));
-                                done = true;
-                            }
-                            focus = Some(p.id);
-                        }
-                    }
-                });
-        });
-        if done || accepted.is_some() || !ui.is_dialog_open(DIALOG) {
-            ui.close_dialog(DIALOG);
-            if let Prompt::Start(id, request) = prompt {
-                actions.push(NodeGraphAction::StartWorkflow(
-                    id,
-                    Box::new(request.starting.clone()),
-                    Some((request, accepted.unwrap_or(StartChoice::Cancel))),
-                ));
-            } else if let Some(id) = focus {
-                self.sidebar.rows.0.focus_row(id);
+        let mut choice = None;
+        segal_cpui::dialog(ui, cx.theme, DIALOG, &question, |ui| {
+            if request.dirty {
+                ui.text(tr!(words::UNSAVED)).w_fill();
             }
+            crate::confirm::answers(ui, cx.theme, |ui| {
+                if ui.button(tr!(words::CANCEL)).outline().clicked() {
+                    choice = Some(StartChoice::Cancel);
+                }
+                if request.dirty && ui.button(tr!(words::SAVE_START)).outline().clicked() {
+                    choice = Some(StartChoice::SaveAndStart);
+                }
+                let start = if request.dirty { words::USE_SAVED } else { words::START };
+                if ui.button(start.to_string()).outline().disabled(request.saved.is_none()).clicked() {
+                    choice = Some(StartChoice::UseSaved);
+                }
+            });
+        });
+        if choice.is_some() || !ui.is_dialog_open(DIALOG) {
+            ui.close_dialog(DIALOG);
+            let starting = Box::new(request.starting.clone());
+            actions.push(NodeGraphAction::StartWorkflow(id, starting, Some((request, choice.unwrap_or(StartChoice::Cancel)))));
             ui.request_repaint();
         } else {
-            self.sidebar.prompt = Some(prompt);
+            self.sidebar.prompt = Some(Prompt::Start(id, request));
         }
+    }
+
+    fn ask_for_name(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, id: u64, mut name: String) {
+        let mut done = false;
+        ui.dialog(DIALOG).children(|ui| {
+            ui.column().w_fill().gap(cx.theme.spacing.small).children(|ui| {
+                ui.text_input(&mut name)
+                    .aria_label(tr!(words::RENAME))
+                    .w_fill()
+                    .response();
+                let repeated =
+                    cx.projects
+                        .saved
+                        .iter()
+                        .any(|p| p.id != id && p.name == name.trim())
+                        || self.session.as_ref().is_some_and(|open| {
+                            open.id() != id && open.project.name == name.trim()
+                        });
+                if repeated {
+                    ui.text(tr!(words::DUPLICATE));
+                }
+                done = ui.button(tr!(words::CANCEL)).ghost().clicked();
+                if ui
+                    .button(tr!(words::RENAME))
+                    .disabled(name.trim().is_empty() || repeated)
+                    .clicked()
+                {
+                    let name = name.trim().to_owned();
+                    if id == self.current_plan_id() {
+                        self.rename_current_plan(name);
+                        self.sidebar.page = Page::Graph;
+                    } else {
+                        self.ask_to_leave(Leaving::Rename { id, name });
+                    }
+                    done = true;
+                }
+            });
+        });
+        if done || !ui.is_dialog_open(DIALOG) {
+            ui.close_dialog(DIALOG);
+            self.sidebar.rows.0.focus_row(id);
+            ui.request_repaint();
+        } else {
+            self.sidebar.prompt = Some(Prompt::Rename(id, name));
+        }
+    }
+
+    fn ask_to_delete(
+        &mut self,
+        ui: &mut Ui<'_>,
+        cx: &NodeGraphContext<'_>,
+        project: Box<Project>,
+        actions: &mut Vec<NodeGraphAction>,
+    ) {
+        let question = tr!(words::DELETE_QUESTION, name = &project.name).to_string();
+        let id = project.id;
+        if crate::confirm::ask(ui, cx.theme, DIALOG, &question, Some(&words::DELETED.to_string()), &words::REMOVE.to_string()) {
+            actions.push(NodeGraphAction::DeleteWorkflow(project));
+        } else if ui.is_dialog_open(DIALOG) {
+            self.sidebar.prompt = Some(Prompt::Delete(project));
+            return;
+        }
+        self.sidebar.rows.0.focus_row(id);
+        ui.request_repaint();
     }
 
     pub(crate) fn sync_workflows(&mut self, controller: &crate::RealtimeController) {
