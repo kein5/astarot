@@ -1609,6 +1609,28 @@ mod tests {
     }
 
     #[test]
+    fn the_room_for_a_name_is_what_its_row_leaves_beside_the_mark_and_the_switch() {
+        // The sizes at which the gaps in the row have grown too.
+        for scale in [1.5, 2.] {
+            let theme = SegalTheme::lilac().with_ui_scaling((100. * scale) as i64).with_reduced_motion(true);
+            let mut app = Marked::new(theme, ItemMark::Off);
+            let center = 23. * scale;
+            app.list.align_marks(Some(center));
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            let mut target = Offscreen::new(320. * scale, 240., 1.).expect("offscreen");
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let (switches, names) = seen(&ctx);
+            let (switch, name) = (switches[1].1, names[1].1);
+            let row = (switch.x1 - name.x0) as f32 + ROW_END;
+            let room = item_name_room(&theme, row, center);
+            let start = name_start(scale, Some(mark_left(scale, Some(center))));
+            assert!((name.width() as f32 - start - room).abs() <= 0.5, "at {scale}x: {} and {room}", name.width() as f32 - start);
+        }
+    }
+
+    #[test]
     fn a_dot_follows_the_name_of_an_unsaved_item_and_marks_can_line_up_with_the_caller() {
         for scale in [1u32, 2] {
             let theme = SegalTheme::lilac().with_ui_scaling(100 * i64::from(scale)).with_reduced_motion(true);

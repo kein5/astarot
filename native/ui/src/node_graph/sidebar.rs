@@ -1065,6 +1065,29 @@ mod tests {
     }
 
     #[test]
+    fn the_sidebar_folds_below_a_window_size_and_by_hand() {
+        let shown = super::rail::tests::Shown::new((1280., 720.), 100);
+        let (theme, mut view) = (shown.0.theme, shown.0.view);
+        let folds = |view: &NodeGraphView, width, height| view.sidebar_folds(&theme, &theme.to_cpui_theme(), width, height);
+        assert!(folds(&view, 1280., 720.));
+        view.sidebar.collapsed = false;
+        for (width, height, folded) in [(680., 380., false), (679., 380., true), (680., 379., true), (1280., 720., false)] {
+            assert_eq!(folds(&view, width, height), folded, "{width}x{height}");
+        }
+    }
+
+    #[test]
+    fn the_name_of_an_open_workflow_that_is_not_saved_counts_for_the_width() {
+        let mut shown = super::rail::tests::Shown::new((1280., 720.), 100);
+        let saved = shown.0.view.sidebar.width.needs.name;
+        let mut project = shown.0.projects.default.duplicate("A new workflow with a much longer name".into());
+        project.id = 9;
+        shown.0.view.session = Some(super::super::EditSession::open(project));
+        shown.frames(2);
+        assert!(shown.0.view.sidebar.width.needs.name > saved, "{saved}");
+    }
+
+    #[test]
     fn captions_require_a_running_source_and_both_route_switches() {
         let mut default = super::super::tests::sample_projects().default;
         let mut project = default.clone();

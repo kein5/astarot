@@ -276,6 +276,79 @@ mod tests {
     }
 
     #[test]
+    fn its_own_width_and_its_limits_grow_with_the_text() {
+        // In a wide window the width grows with the text up to a quarter of it. A name that is as
+        // long as its room at 100% is what the sidebar has to show.
+        assert_eq!([100, 125, 150, 200].map(|scale| at(scale, 1920., None, NEEDS).shown), [274., 350., 423., 480.]);
+        assert_eq!([100, 150].map(|scale| at(scale, 1920., None, NEEDS).least), [LEAST, 1.5 * LEAST]);
+        assert_eq!([100, 150].map(|scale| at(scale, 1920., None, NEEDS).most), [MOST, 1.5 * MOST]);
+    }
+
+    #[test]
+    fn a_saved_width_is_taken_over_and_none_is_its_own() {
+        let mut width = ListWidth::default();
+        for (saved, by_hand) in [(260, Some(260.)), (1, Some(1.)), (0, None), (-1, None)] {
+            width.sync(saved);
+            assert_eq!(width.by_hand(), by_hand, "{saved}");
+        }
+    }
+
+    #[test]
+    fn the_heading_and_its_buttons_just_fit_in_the_narrowest_sidebar() {
+        for (language, scale) in [("ja", 200), ("en", 200), ("ja", 175)] {
+            let _language = astarot_i18n::testing::use_language(language);
+            // By hand it can be made as narrow as the words over the list let it.
+            let mut shown = Shown::new((870., 720.), scale);
+            shown.open();
+            shown.0.view.sidebar.width.sync(1);
+            shown.0.view.sidebar.width.needs = Needs::default();
+            shown.frames(2);
+            let theme = shown.0.theme;
+            let words = shown.0.view.sidebar.width.needs.heading * scale as f32 / 100.;
+            let (heading, plus) = (shown.place(words::WORKFLOWS), shown.place(ng::stage2::NEW_WORKFLOW));
+            assert!(heading.x + heading.w <= plus.x + 0.5, "{language} {scale}%: {heading:?} {plus:?}");
+            assert!((0. ..=HEADING_OVER_NAMES + 1.).contains(&(heading.w - words)), "{language} {scale}%: {words} in {heading:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_down_the_middle_of_the_edge_shows_it_under_the_pointer() {
+        let mut shown = Shown::new((1280., 720.), 100);
+        shown.open();
+        let r = edge(&shown).unwrap().1;
+        let y = r.y + r.h / 2.;
+        let across = |shown: &Shown| (r.x as u32..(r.x + r.w) as u32).map(|x| shown.pixel(x as f32, y)).collect::<Vec<_>>();
+        let rest = across(&shown);
+        shown.1.input.pointer = Some((r.x + 1., y));
+        shown.frames(2);
+        let lit = across(&shown);
+        let line: Vec<usize> = (0..lit.len()).filter(|&x| lit[x] != rest[x]).collect();
+        let middle = (r.w / 2. - 1.).round() as usize;
+        assert_eq!(line, [middle, middle + 1], "{r:?}: {rest:?} and {lit:?}");
+        let accent = shown.0.theme.to_cpui_theme().accent;
+        let accent = [accent.r, accent.g, accent.b].map(|part| (part * 255.).round() as i32);
+        for x in line {
+            assert!((0..3).all(|i| (i32::from(lit[x][i]) - accent[i]).abs() <= 3), "{:?}, not {accent:?}", lit[x]);
+        }
+    }
+
+    #[test]
+    fn a_press_on_the_edge_that_does_not_move_it_saves_nothing() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut shown = Shown::new((1280., 720.), 100);
+        shown.open();
+        let before = width(&shown);
+        drag(&mut shown, 0.);
+        assert_eq!(width(&shown), before);
+        // Down sets it back only with Shift.
+        shown.0.view.sidebar.width.sync(300);
+        shown.frames(2);
+        shown.1.input.push_key(Key::Down);
+        shown.frames(2);
+        assert_eq!(width(&shown).0, 300.);
+    }
+
+    #[test]
     fn a_sidebar_opened_by_hand_is_wide_enough_for_the_names() {
         for scale in [100, 125, 150, 175, 200] {
             let theme = SegalTheme::lilac().with_ui_scaling(scale);

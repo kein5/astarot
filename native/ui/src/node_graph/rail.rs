@@ -448,6 +448,12 @@ pub(super) mod tests {
                 let columns: Vec<u32> = (heading.x as u32..(heading.x + heading.w) as u32).filter(|&x| inked(x as f32)).collect();
                 let (first, last) = (columns[0] as f32 - heading.x, columns[columns.len() - 1] as f32 - heading.x);
                 assert!(first <= 4. && (last - long).abs() <= 4., "{language} {size:?} {scale}%: {first} to {last} of {long}");
+                // And it stands in the middle of its height.
+                let lines: Vec<u32> = (heading.y as u32..(heading.y + heading.h) as u32)
+                    .filter(|&y| columns.iter().any(|&x| shown.pixel(x as f32, y as f32) != ground))
+                    .collect();
+                let middle = (lines[0] + lines[lines.len() - 1] + 1) as f32 / 2.;
+                assert!((middle - heading.y - heading.h / 2.).abs() <= font.size / 7., "{language} {size:?} {scale}%: {lines:?} in {heading:?}");
                 let selected = |shown: &Shown| shown.button(words::WORKFLOWS).unwrap().description() == Some(&words::SELECTED.to_string());
                 assert!(selected(&shown));
                 for page in [words::RESOURCES, words::LOG] {
