@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (565: get 252, set 144, delete 13, enable 49, disable 52, run 55)
+## Requests (568: get 253, set 144, delete 13, enable 50, disable 53, run 55)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -189,6 +189,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/overlay_small_log_settings` | get | accepted |  |
 | `/get/data/overlay_large_log` | get | accepted |  |
 | `/get/data/overlay_large_log_settings` | get | accepted |  |
+| `/get/data/vr_launcher` | get | accepted |  |
 | `/get/data/overlay_desktop` | get | accepted |  |
 | `/set/enable/overlay_desktop` | enable | accepted |  |
 | `/set/disable/overlay_desktop` | disable | accepted |  |
@@ -447,6 +448,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/enable/overlay_large_log` | enable | accepted |  |
 | `/set/disable/overlay_large_log` | disable | accepted |  |
 | `/set/data/overlay_large_log_settings` | set | accepted |  |
+| `/set/enable/vr_launcher` | enable | accepted |  |
+| `/set/disable/vr_launcher` | disable | accepted |  |
 | `/get/data/overlay_font_family` | get | accepted |  |
 | `/set/data/overlay_font_family` | set | accepted |  |
 | `/get/data/overlay_font_missing_languages` | get | accepted |  |
@@ -728,7 +731,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（565件: 取得 252、設定 144、削除 13、有効化 49、無効化 52、実行 55）
+## 要求（568件: 取得 253、設定 144、削除 13、有効化 50、無効化 53、実行 55）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -905,6 +908,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/overlay_small_log_settings` | 取得 | 可 |  |
 | `/get/data/overlay_large_log` | 取得 | 可 |  |
 | `/get/data/overlay_large_log_settings` | 取得 | 可 |  |
+| `/get/data/vr_launcher` | 取得 | 可 |  |
 | `/get/data/overlay_desktop` | 取得 | 可 |  |
 | `/set/enable/overlay_desktop` | 有効化 | 可 |  |
 | `/set/disable/overlay_desktop` | 無効化 | 可 |  |
@@ -1163,6 +1167,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/enable/overlay_large_log` | 有効化 | 可 |  |
 | `/set/disable/overlay_large_log` | 無効化 | 可 |  |
 | `/set/data/overlay_large_log_settings` | 設定 | 可 |  |
+| `/set/enable/vr_launcher` | 有効化 | 可 |  |
+| `/set/disable/vr_launcher` | 無効化 | 可 |  |
 | `/get/data/overlay_font_family` | 取得 | 可 |  |
 | `/set/data/overlay_font_family` | 設定 | 可 |  |
 | `/get/data/overlay_font_missing_languages` | 取得 | 可 |  |

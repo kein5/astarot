@@ -3,8 +3,11 @@
 //! and the overlay's callbacks; [`model.py`]'s overlay part).
 //!
 //! The overlay itself is `native/vr-overlay`. It is made with the routes, as Python made it
-//! with the model, and runs while a subtitle log is on. Its thread waits for
-//! SteamVR: turning an overlay on without SteamVR answers on and connects once SteamVR runs.
+//! with the model, and runs while a subtitle log or the launcher inside VR is on. Its thread waits
+//! for SteamVR: turning an overlay on without SteamVR answers on and connects once SteamVR runs.
+//!
+//! The app draws the launcher and its panel, and hears what is pressed on them, through
+//! [`VrPages`]. What a press does goes the way of the desktop's: no request comes from VR.
 //!
 //! The message pipeline shows a message on each log through [`Core::show_overlay_log`], and the
 //! realtime captions go through [`Core::show_overlay_caption`] and
@@ -25,8 +28,10 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::time::Duration;
 use astarot_vr_overlay::engine::{self, Event, Options, Overlay, Surface, WindowSettings};
 use astarot_vr_overlay::fonts::{FontLibrary, valid_family_name};
+use astarot_vr_overlay::panes::{Pane, PaneEvent, PaneView, Picture};
 use astarot_vr_overlay::subtitle::{CaptionId, CaptionState, Direction, LargePicture, Reading, Renderer, Subtitle, Subtitles, Translation};
 use crate::config::{Setting, keys};
 
@@ -48,6 +53,30 @@ pub(crate) struct VrOverlay {
     /// Draws the realtime captions on the large log.
     captions: CaptionWorker,
     partial_epoch: AtomicU64,
+}
+
+/// The app's pages inside VR: the launcher on the wrist and the panel it opens. The core turns
+/// them on and off with the setting, and leaves what they show and do to the app. Cheap to clone.
+#[derive(Clone)]
+pub struct VrPages(Overlay);
+
+impl VrPages {
+    pub fn show(&self, pane: Pane, picture: Picture) {
+        self.0.show_pane(pane, picture);
+    }
+
+    pub fn open_panel(&self) {
+        self.0.open_panel();
+    }
+
+    pub fn close_panel(&self) {
+        self.0.close_panel();
+    }
+
+    /// See [`Overlay::pane_events`].
+    pub fn events(&self, wait: Duration) -> (PaneView, Vec<PaneEvent>) {
+        self.0.pane_events(wait)
+    }
 }
 
 /// A realtime caption waiting to be drawn on the large log.
@@ -309,13 +338,23 @@ impl Core {
         json!(missing)
     }
 
-    /// Runs the overlay while a log is on and stops it otherwise (`syncOverlayRunning`).
+    /// The app's pages inside VR. `None` until the routes are made.
+    pub fn vr_pages(&self) -> Option<VrPages> {
+        self.vr().map(|vr| VrPages(vr.engine.clone()))
+    }
+
+    /// Runs the overlay while a log or the launcher is on and stops it otherwise
+    /// (`syncOverlayRunning`).
     pub(crate) fn sync_overlay_running(&self) -> bool {
         let Some(vr) = self.vr() else { return true };
         let config = self.config();
         let logs = config.read(keys::OVERLAY_SMALL_LOG) || config.read(keys::OVERLAY_LARGE_LOG);
+        let launcher = config.read(keys::VR_LAUNCHER);
+        vr.engine.set_panes(launcher);
         if logs {
             warm_subtitle_fonts(vr);
+        }
+        if logs || launcher {
             vr.engine.start()
         } else {
             vr.engine.shutdown();
@@ -329,7 +368,8 @@ impl Core {
         }
     }
 
-    fn enable_log(&self, key: Setting<bool>) -> Reply {
+    /// Turns a log or the launcher on.
+    fn enable_in_vr(&self, key: Setting<bool>) -> Reply {
         if !self.config().read(key) {
             let _ = self.config().write(key, true);
             if !self.sync_overlay_running() || !self.config().read(key) {
@@ -359,6 +399,14 @@ impl Core {
             self.sync_overlay_running();
         }
         ok(self.config().read_json(key))
+    }
+
+    fn disable_launcher(&self) -> Reply {
+        if self.config().read(keys::VR_LAUNCHER) {
+            let _ = self.config().write(keys::VR_LAUNCHER, false);
+            self.sync_overlay_running();
+        }
+        ok(self.config().read_json(keys::VR_LAUNCHER))
     }
 
     /// Hands a log's stored settings to the running overlay (`updateOverlay*LogSettings`).
@@ -616,6 +664,7 @@ impl Core {
                 let config = self.config();
                 let _ = config.write(keys::OVERLAY_SMALL_LOG, false);
                 let _ = config.write(keys::OVERLAY_LARGE_LOG, false);
+                let _ = config.write(keys::VR_LAUNCHER, false);
                 if let Some(vr) = self.vr() {
                     vr.engine.shutdown();
                 }
@@ -658,16 +707,18 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     let core = b.core;
     Core::make_overlay(core);
     b.with("/run/send_text_overlay", OPEN, |core, data| core.send_text_overlay(data));
-    b.with("/set/enable/overlay_small_log", OPEN, |core, _| core.enable_log(keys::OVERLAY_SMALL_LOG));
+    b.with("/set/enable/overlay_small_log", OPEN, |core, _| core.enable_in_vr(keys::OVERLAY_SMALL_LOG));
     b.with("/set/disable/overlay_small_log", OPEN, |core, _| core.disable_log(keys::OVERLAY_SMALL_LOG, Surface::Small));
     b.command("/set/data/overlay_small_log_settings", OPEN, |core, settings| {
         core.set_log_settings(keys::OVERLAY_SMALL_LOG_SETTINGS, Surface::Small, settings)
     });
-    b.with("/set/enable/overlay_large_log", OPEN, |core, _| core.enable_log(keys::OVERLAY_LARGE_LOG));
+    b.with("/set/enable/overlay_large_log", OPEN, |core, _| core.enable_in_vr(keys::OVERLAY_LARGE_LOG));
     b.with("/set/disable/overlay_large_log", OPEN, |core, _| core.disable_log(keys::OVERLAY_LARGE_LOG, Surface::Large));
     b.command("/set/data/overlay_large_log_settings", OPEN, |core, settings| {
         core.set_log_settings(keys::OVERLAY_LARGE_LOG_SETTINGS, Surface::Large, settings)
     });
+    b.with("/set/enable/vr_launcher", OPEN, |core, _| core.enable_in_vr(keys::VR_LAUNCHER));
+    b.with("/set/disable/vr_launcher", OPEN, |core, _| core.disable_launcher());
     b.get("/get/data/overlay_font_family", OPEN, keys::OVERLAY_FONT_FAMILY);
     b.with("/set/data/overlay_font_family", OPEN, |core, data| core.set_overlay_font_family(data));
     b.with("/get/data/overlay_font_missing_languages", OPEN, |core, _| ok(core.overlay_font_missing_languages()));
@@ -706,8 +757,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = super::super::test_support::core(dir.path(), services);
         let _ = super::super::routes(&core);
-        core.enable_log(super::keys::OVERLAY_SMALL_LOG);
-        core.enable_log(super::keys::OVERLAY_LARGE_LOG);
+        core.enable_in_vr(super::keys::OVERLAY_SMALL_LOG);
+        core.enable_in_vr(super::keys::OVERLAY_LARGE_LOG);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !fake.built() {
             assert!(std::time::Instant::now() < deadline);
@@ -729,7 +780,7 @@ mod tests {
             }
             core.disable_log(super::keys::OVERLAY_LARGE_LOG, super::Surface::Large);
         });
-        core.enable_log(super::keys::OVERLAY_LARGE_LOG);
+        core.enable_in_vr(super::keys::OVERLAY_LARGE_LOG);
         let after = super::super::messages::Snapshot::capture(&core, spec, None).partial_log_epoch;
         assert_ne!(before, after);
         assert_eq!(after, Some(core.partial_log_epoch()));
@@ -770,7 +821,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = super::super::test_support::core(dir.path(), services);
         let _ = super::super::routes(&core);
-        core.enable_log(if small { super::keys::OVERLAY_SMALL_LOG } else { super::keys::OVERLAY_LARGE_LOG });
+        core.enable_in_vr(if small { super::keys::OVERLAY_SMALL_LOG } else { super::keys::OVERLAY_LARGE_LOG });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !fake.built() {
             assert!(std::time::Instant::now() < deadline);

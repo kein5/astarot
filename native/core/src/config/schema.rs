@@ -1091,6 +1091,9 @@ pub fn keys() -> Vec<Key> {
         key("OVERLAY_SMALL_LOG", b()),
         key("OVERLAY_LARGE_LOG", b()),
         key("OVERLAY_DESKTOP", b()),
+        // Core only: the launcher on the wrist inside VR and the panel it opens. A key of its own:
+        // the settings of the VR UI up to 0.9.0 (OVERLAY_VR_*) are not taken over (ADR-027).
+        key("VR_LAUNCHER", b()),
         // Core only: the subtitles' font family on this system; "" is automatic (no font is bundled).
         key("OVERLAY_FONT_FAMILY", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|s| s.is_empty() || astarot_vr_overlay::fonts::valid_family_name(s)))),
         key("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", b()),
@@ -1381,6 +1384,7 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("OVERLAY_SMALL_LOG", json!(false)),
         ("OVERLAY_LARGE_LOG", json!(false)),
         ("OVERLAY_DESKTOP", json!(false)),
+        ("VR_LAUNCHER", json!(false)),
         ("OVERLAY_FONT_FAMILY", json!("")),
         ("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", json!(false)),
         ("SEND_MESSAGE_TO_VRC", json!(false)),

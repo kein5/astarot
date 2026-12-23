@@ -132,7 +132,7 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // of VRChat's presence. MIC_CONFIRM_BEFORE_SEND (#1622) too: the Python backend sent every line
 // it recognized. ROUTE_SWITCHES (#1077) too: the Python backend had no route switches. SAFE_MODE
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
-const CORE_ONLY_KEYS: [&str; 50] = [
+const CORE_ONLY_KEYS: [&str; 51] = [
     "WORKFLOW_CARD_DISMISSED",
     "WORKFLOW_SIDEBAR_COLLAPSED",
     "QUICK_CHAT_HOTKEY_MIGRATED",
@@ -141,6 +141,7 @@ const CORE_ONLY_KEYS: [&str; 50] = [
     "RESOURCE_BUDGET_DEDUCTION_GIB",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
+    "VR_LAUNCHER",
     "USAGE_PRESETS",
     "USAGE_ENVIRONMENT",
     "FIRST_RUN_SETUP_AUTO_OPEN",
