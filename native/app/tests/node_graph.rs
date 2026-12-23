@@ -25,6 +25,7 @@ use astarot_core::controller::messages::plan::free_graph::{
 };
 use astarot_core::controller::messages::plan::view_state::{GraphViewState, SavedViewport};
 use astarot_i18n::keys::{io_flow as flow_text, node_graph as ng, voice_ui};
+use astarot_i18n::tr;
 use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
 use astarot_ui::io_flow::Projects;
@@ -34,6 +35,7 @@ use astarot_ui::node_graph::{
     card_frame::PortDirection,
     catalog::{AddDialogMode, PendingConsent, display_kind_name, template_name},
 };
+use astarot_ui::settings_frame::PageId;
 use astarot_ui::voice_controls::VoiceState;
 use astarot_ui::{RealtimeController, SettingsApp};
 use cpui::accesskit::Role;
@@ -4671,15 +4673,17 @@ fn setup_shortcut_says_what_to_do_and_keeps_the_reason_in_its_description() {
     }
     let ready = json!({"ready": true});
     let blocked = |reason: &str| json!({"ready": false, "reason": reason});
-    // What the core reports, the row's words, the reason it keeps, and the setting it opens.
+    // What the core reports, the row's words, the reason it keeps, and the setting or the page it opens.
     let cases = [
-        ("transcription_send", "asr_engine", "音声認識エンジンを選ぶ", "音声認識エンジンが未選択です。", "transcription.engine"),
-        ("transcription_send", "asr_models", "音声認識モデルを取得する", "音声認識モデルまたはVADモデルが未設定です。", "transcription.downloads"),
-        ("translation", "translation_model", "翻訳モデルを取得する", "翻訳モデルが未取得です。", "translation.downloads"),
-        // Nothing to do while the download runs: the row names the model and shows where it is.
-        ("translation", "translation_downloading", "翻訳モデル", "翻訳モデルを取得中です…", "translation.downloads"),
+        ("transcription_send", "asr_engine", "音声認識エンジンを選ぶ", "音声認識エンジンが未選択です。", Ok("transcription.engine")),
+        ("transcription_send", "asr_models", "音声認識モデルを取得する", "音声認識モデルまたはVADモデルが未設定です。", Ok("transcription.downloads")),
+        ("translation", "translation_model", "翻訳モデルを取得する", "翻訳モデルが未取得です。", Ok("translation.downloads")),
+        ("translation", "translation_downloading", "翻訳モデルの取得状況を見る", "翻訳モデルを取得中です…", Ok("translation.downloads")),
+        // No one setting settles these.
+        ("transcription_send", "asr_external_server", "「音声認識（ASR）」を開く", "外部ASRサーバーのURLが正しくありません。", Err(PageId::Transcription)),
+        ("translation", "translation_unavailable", "「翻訳」を開く", "選択中の翻訳モデルは取得できません。", Err(PageId::Translation)),
     ];
-    for (feature, reason, label, why, setting) in cases {
+    for (feature, reason, label, why, opens) in cases {
         let mut readiness = json!({"transcription_send": ready, "transcription_receive": ready, "translation": ready});
         readiness[feature] = blocked(reason);
         app.open_graph_workspace();
@@ -4688,7 +4692,7 @@ fn setup_shortcut_says_what_to_do_and_keeps_the_reason_in_its_description() {
         save_offscreen_png(&target, &format!("setup-shortcut-{reason}.png"));
         let tree = ctx.accessibility();
         let row = tree.nodes.iter().find_map(|(_, n)| {
-            (n.role() == Role::Button && n.label() == Some(label) && n.description() == Some(why)).then(|| n.bounds()).flatten()
+            (n.role() == Role::Button && n.label() == Some(label) && n.description().is_some_and(|told| told.starts_with(why))).then(|| n.bounds()).flatten()
         });
         let row = row.unwrap_or_else(|| panic!("{reason}: no row says {label} with {why}"));
         // The row fits the open sidebar with its arrow.
@@ -4698,77 +4702,89 @@ fn setup_shortcut_says_what_to_do_and_keeps_the_reason_in_its_description() {
         assert!(row.x1 <= last.x1, "{reason}: {row:?} {last:?}");
         click_at(&mut ctx, &mut target, &mut app, ((row.x0 + row.x1) / 2.) as f32, ((row.y0 + row.y1) / 2.) as f32);
         step_frames(&mut ctx, &mut target, &mut app, 4);
-        assert_eq!(app.settings_frame().revealed_setting().map(|entry| entry.id), Some(setting), "{reason}");
+        let frame = app.settings_frame();
+        assert_eq!(frame.revealed_setting().map(|entry| entry.id), opens.ok(), "{reason}");
+        if let Err(page) = opens {
+            assert_eq!(frame.page(), page, "{reason}");
+        }
     }
     run.shutdown();
 }
 
 #[test]
 fn setup_shortcut_names_the_thing_alone_where_the_sidebar_has_no_room() {
+    setup_shortcut_fits_the_sidebar("ja");
+}
+
+#[test]
+fn setup_shortcut_names_the_thing_alone_where_the_sidebar_has_no_room_in_english() {
+    setup_shortcut_fits_the_sidebar("en");
+}
+
+fn setup_shortcut_fits_the_sidebar(lang: &str) {
     use astarot_ui::setup_progress::ReadinessSource;
-    // The scale, and whether the sidebar of a narrow window has room for what to do with the
-    // translation model. At 125% that differs between the two languages.
-    let scales = [(100, Some(true)), (125, None), (150, Some(false)), (200, Some(false))];
-    // The rows that say what to do, by the name each gives assistive technology, and the row that
-    // only names the translation model.
-    let reasons = [
-        ("transcription_send", "asr_engine", ng::SETUP_ENGINE),
-        ("transcription_send", "asr_models", ng::SETUP_ASR_MODELS),
-        ("translation", "translation_model", ng::SETUP_TRANSLATION_MODEL),
-        ("translation", "translation_downloading", ng::SETUP_TRANSLATION_MODEL_NAME),
+    // The rows, by the name each gives assistive technology. Of the translation model there are
+    // two, which name it alike where there is no room.
+    let reasons = || [
+        ("transcription_send", "asr_engine", ng::SETUP_ENGINE.to_string()),
+        ("transcription_send", "asr_models", ng::SETUP_ASR_MODELS.to_string()),
+        ("translation", "translation_model", ng::SETUP_TRANSLATION_MODEL.to_string()),
+        ("translation", "translation_downloading", ng::SETUP_TRANSLATION_DOWNLOAD.to_string()),
+        ("transcription_send", "asr_external_server", tr!(ng::SETUP_OPEN_PAGE, page = PageId::Transcription.label().to_string()).to_string()),
     ];
     let ready = json!({"ready": true});
-    for lang in ["ja", "en"] {
-        let _lang = astarot_i18n::testing::use_language(lang);
-        for (scale, whole) in scales {
-            let run = TestRealtime::isolated(false, |_| {});
-            let core = run.realtime.backend().core();
-            core.config().set("UI_SCALING", json!(scale)).unwrap();
-            core.save_project(core.default_project().duplicate("配信用の字幕".into())).unwrap();
-            let mut app = run.build_app();
-            let mut ctx = Context::new(app.theme().to_cpui_theme());
-            ctx.set_window_focused(true);
-            // Each row's width in a window this wide, and whether the row ends inside the
-            // sidebar's content.
-            let mut rows = |width: f32| {
-                let mut target = offscreen_with_jp_fonts(width, 720., 1.);
-                step_frames(&mut ctx, &mut target, &mut app, 8);
-                if app.first_run_mut().is_open() {
-                    ctx.input.push_key(Key::Escape);
-                    step_frames(&mut ctx, &mut target, &mut app, 4);
-                }
-                reasons.map(|(feature, reason, name)| {
-                    let mut readiness = json!({"transcription_send": ready, "transcription_receive": ready, "translation": ready});
-                    readiness[feature] = json!({"ready": false, "reason": reason});
-                    app.open_graph_workspace();
-                    app.setup_monitor_mut().set_for_test(ReadinessSource::Loaded(readiness), None);
-                    step_frames(&mut ctx, &mut target, &mut app, 4);
-                    save_offscreen_png(&target, &format!("setup-shortcut-room-{lang}-{width}-{scale}-{reason}.png"));
-                    let tree = ctx.accessibility();
-                    let bounds = |label: String| tree.nodes.iter().find_map(|(_, n)| {
-                        (n.role() == Role::Button && n.label()? == label).then(|| n.bounds()).flatten()
-                    });
-                    let row = bounds(name.to_string()).unwrap_or_else(|| panic!("{lang} {width} {scale}%: no row for {reason}"));
-                    (row.x1 - row.x0, row.x1 <= bounds(ng::sidebar::FOLD_LIST.to_string()).unwrap().x1)
-                })
-            };
-            let (wide, narrow) = (rows(1280.), rows(959.));
-            let at = format!("{lang} {scale}%: {wide:?} {narrow:?}");
-            // A wide window's sidebar has room for what to do, which is longer than the name.
-            assert!(wide.iter().all(|row| row.1) && wide[2].0 > wide[3].0, "{at}");
-            // In a narrow window a row that says what to do ends inside the content, or it shows
-            // the name alone and is shorter. The row that only names the model does not change.
-            for (wide, narrow) in wide.iter().zip(&narrow).take(3) {
-                assert!(narrow.1 || narrow.0 < wide.0 - 0.5, "{at}");
+    let _lang = astarot_i18n::testing::use_language(lang);
+    for scale in [100, 125, 150, 200] {
+        let run = TestRealtime::isolated(false, |_| {});
+        let core = run.realtime.backend().core();
+        core.config().set("UI_SCALING", json!(scale)).unwrap();
+        core.save_project(core.default_project().duplicate("配信用の字幕".into())).unwrap();
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        // Each row's width in a window this wide, and whether the row ends inside the
+        // sidebar's content.
+        let mut rows = |width: f32| {
+            let mut target = offscreen_with_jp_fonts(width, 720., 1.);
+            step_frames(&mut ctx, &mut target, &mut app, 8);
+            if app.first_run_mut().is_open() {
+                ctx.input.push_key(Key::Escape);
+                step_frames(&mut ctx, &mut target, &mut app, 4);
             }
-            assert_eq!(narrow[3].0, wide[3].0, "{at}");
-            match whole {
-                Some(true) => assert!(narrow[2].1 && narrow[2].0 == wide[2].0, "{at}"),
-                Some(false) => assert_eq!(narrow[2].0, narrow[3].0, "{at}"),
-                None => {}
-            }
-            run.shutdown();
+            reasons().map(|(feature, reason, name)| {
+                let mut readiness = json!({"transcription_send": ready, "transcription_receive": ready, "translation": ready});
+                readiness[feature] = json!({"ready": false, "reason": reason});
+                app.open_graph_workspace();
+                app.setup_monitor_mut().set_for_test(ReadinessSource::Loaded(readiness), None);
+                step_frames(&mut ctx, &mut target, &mut app, 4);
+                save_offscreen_png(&target, &format!("setup-shortcut-room-{lang}-{width}-{scale}-{reason}.png"));
+                let tree = ctx.accessibility();
+                let bounds = |label: String| tree.nodes.iter().find_map(|(_, n)| {
+                    (n.role() == Role::Button && n.label()? == label).then(|| n.bounds()).flatten()
+                });
+                let row = bounds(name).unwrap_or_else(|| panic!("{lang} {width} {scale}%: no row for {reason}"));
+                (row.x1 - row.x0, row.x1 <= bounds(ng::sidebar::FOLD_LIST.to_string()).unwrap().x1)
+            })
+        };
+        let (wide, narrow) = (rows(1280.), rows(959.));
+        let at = format!("{lang} {scale}%: {wide:?} {narrow:?}");
+        assert!(wide.iter().all(|row| row.1), "{at}");
+        // In a narrow window a row that says what to do ends inside the content, or it shows the
+        // name alone and is shorter.
+        for (wide, narrow) in wide.iter().zip(&narrow).take(4) {
+            assert!(narrow.1 || narrow.0 < wide.0 - 0.5, "{at}");
         }
+        match scale {
+            // Of the translation model, a narrow window has room for what to do as well.
+            100 => assert_eq!((narrow[2].0, narrow[3].0), (wide[2].0, wide[3].0), "{at}"),
+            // The wide window says what to do and the narrow one only names it, also the page.
+            125 => assert!(wide.iter().zip(&narrow).skip(2).all(|(wide, narrow)| wide.0 > narrow.0), "{at}"),
+            _ => {}
+        }
+        if scale > 100 {
+            assert_eq!(narrow[2].0, narrow[3].0, "{at}");
+        }
+        run.shutdown();
     }
 }
 

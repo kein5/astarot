@@ -5040,10 +5040,12 @@ node_graph:
     zoom_in: "拡大"
     resize_hint: "右端のドラッグかShiftと左右の矢印で幅を変えます。Shiftと下矢印で元の幅に戻せます。"
     # What the setup card's shortcut says to do where it leads. The names alone stand where the
-    # sidebar has no room for that, and the translation model's while it downloads.
+    # sidebar has no room for that.
     setup_engine: "音声認識エンジンを選ぶ"
     setup_asr_models: "音声認識モデルを取得する"
     setup_translation_model: "翻訳モデルを取得する"
+    setup_translation_download: "翻訳モデルの取得状況を見る"
+    setup_open_page: "「{{page}}」を開く"
     setup_engine_name: "音声認識エンジン"
     setup_asr_models_name: "音声認識モデル"
     setup_translation_model_name: "翻訳モデル"

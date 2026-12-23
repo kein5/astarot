@@ -1576,17 +1576,19 @@ impl NodeGraphViewState {
             return;
         };
         let why = crate::first_run::feature_status_words(item).unwrap_or_else(|| crate::first_run::step_status_label(item.status));
-        let downloads = NodeGraphAction::OpenSetting("translation.downloads");
+        let setting = |label: astarot_i18n::Key, name: astarot_i18n::Key, id| (label.to_string(), name.to_string(), NodeGraphAction::OpenSetting(id));
         let (label, name, target) = match item.block.as_ref().map(|b| b.reason.as_str()) {
-            Some("asr_engine") => (ng::SETUP_ENGINE, ng::SETUP_ENGINE_NAME, NodeGraphAction::OpenSetting("transcription.engine")),
-            Some("asr_models") =>
-                (ng::SETUP_ASR_MODELS, ng::SETUP_ASR_MODELS_NAME, NodeGraphAction::OpenSetting("transcription.downloads")),
-            Some("translation_model") => (ng::SETUP_TRANSLATION_MODEL, ng::SETUP_TRANSLATION_MODEL_NAME, downloads),
-            // There is nothing to do while it downloads.
-            Some("translation_downloading") => (ng::SETUP_TRANSLATION_MODEL_NAME, ng::SETUP_TRANSLATION_MODEL_NAME, downloads),
-            _ => (item.target.label(), item.target.label(), NodeGraphAction::OpenCommonSettings(Some(item.target))),
+            Some("asr_engine") => setting(ng::SETUP_ENGINE, ng::SETUP_ENGINE_NAME, "transcription.engine"),
+            Some("asr_models") => setting(ng::SETUP_ASR_MODELS, ng::SETUP_ASR_MODELS_NAME, "transcription.downloads"),
+            Some("translation_model") => setting(ng::SETUP_TRANSLATION_MODEL, ng::SETUP_TRANSLATION_MODEL_NAME, "translation.downloads"),
+            Some("translation_downloading") =>
+                setting(ng::SETUP_TRANSLATION_DOWNLOAD, ng::SETUP_TRANSLATION_MODEL_NAME, "translation.downloads"),
+            // The page as a whole is what is left to name.
+            _ => {
+                let page = item.target.label().to_string();
+                (tr!(ng::SETUP_OPEN_PAGE, page = &page).to_string(), page, NodeGraphAction::OpenCommonSettings(Some(item.target)))
+            }
         };
-        let label = label.to_string();
         let mut link = ui.theme();
         link.control_height_sm = link.control_height_sm.min(36.);
         link.font_size_sm = link.font_size_sm.min(18.);
@@ -1597,7 +1599,7 @@ impl NodeGraphViewState {
             };
             let (mut shown, mut width) = (label.clone(), width_of(&label));
             if width > room {
-                shown = name.to_string();
+                shown = name;
                 width = width_of(&shown);
             }
             let open = drawn_button(

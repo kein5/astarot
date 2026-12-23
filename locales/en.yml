@@ -5054,10 +5054,12 @@ node_graph:
     zoom_in: "Zoom in"
     resize_hint: "Drag the right edge or press Shift+Left or Shift+Right to resize. Shift+Down resets the width."
     # What the setup card's shortcut says to do where it leads. The names alone stand where the
-    # sidebar has no room for that, and the translation model's while it downloads.
+    # sidebar has no room for that.
     setup_engine: "Choose an ASR engine"
     setup_asr_models: "Get ASR models"
     setup_translation_model: "Get the translation model"
+    setup_translation_download: "See download progress"
+    setup_open_page: "Open {{page}}"
     setup_engine_name: "ASR engine"
     setup_asr_models_name: "ASR models"
     setup_translation_model_name: "Translation model"
