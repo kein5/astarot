@@ -41,7 +41,8 @@ struct State {
     stopped: bool,
     closing: bool,
     retired: BTreeSet<String>,
-    children: BTreeMap<String, (Route, Child)>,
+    /// Each running program, by workflow and node.
+    children: BTreeMap<(u64, String), (Route, Child)>,
     busy: BTreeSet<String>,
     failures: BTreeMap<(u64, String), Fault>,
 }
@@ -152,19 +153,15 @@ impl Host {
         let _recording = self.recording.write().unwrap();
         let mut state = self.state.lock().unwrap();
         save()?;
-        // A child can already have exited while its result is still waiting for OSC.
         for route in &rewired {
-            state
-                .failures
-                .insert((previous.id, route.node().into()), Fault::Rewired);
-        }
-        state.children.retain(|_, (route, child)| {
-            if !rewired.contains(route) {
-                return true;
+            let key = (previous.id, route.node().into());
+            // A copy of this workflow has the same routes. It keeps running.
+            if let Some((_, mut child)) = state.children.remove(&key) {
+                terminate(&mut child);
             }
-            terminate(child);
-            false
-        });
+            // A child can already have exited while its result is still waiting for OSC.
+            state.failures.insert(key, Fault::Rewired);
+        }
         Ok(())
     }
 
@@ -415,14 +412,14 @@ impl Branch {
         if let Some(hook) = &self.before_spawn {
             hook();
         }
-        let node = self.route.node();
+        let key = self.key();
         let deadline = Instant::now() + TIMEOUT;
         let (mut stdin, stdout) = {
             let mut s = self.host.state.lock().unwrap();
             if self.stopped(&s) {
                 return Err(Fault::Stopped);
             }
-            if let Some(f) = s.failures.get(&self.key()) {
+            if let Some(f) = s.failures.get(&key) {
                 return Err(*f);
             }
             // Serialize final admission with revocation. Never hold this lock over pipe I/O.
@@ -443,7 +440,7 @@ impl Branch {
                 let pipes = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
                 (child, pipes)
             };
-            s.children.insert(node.into(), (self.route.clone(), child));
+            s.children.insert(key.clone(), (self.route.clone(), child));
             pipes
         };
         // Neither a blocked write nor a child holding stdout open can prevent stop.
@@ -486,7 +483,7 @@ impl Branch {
                 if s.generation != self.generation {
                     return Err(Fault::Stopped);
                 }
-                let (_, child) = s.children.get_mut(node).ok_or(Fault::Stopped)?;
+                let (_, child) = s.children.get_mut(&key).ok_or(Fault::Stopped)?;
                 if let Some(status) = child.try_wait().map_err(|_| Fault::Exit)? {
                     // try_wait reaped the leader. Helpers may still own files in the group.
                     #[cfg(unix)]
@@ -494,7 +491,7 @@ impl Branch {
                     unsafe {
                         libc::kill(-(child.id() as i32), libc::SIGKILL);
                     }
-                    s.children.remove(node);
+                    s.children.remove(&key);
                     break status;
                 }
                 drop(s);
@@ -522,7 +519,7 @@ impl Branch {
         })();
         let mut s = self.host.state.lock().unwrap();
         if s.generation == self.generation
-            && let Some((_, mut child)) = s.children.remove(node)
+            && let Some((_, mut child)) = s.children.remove(&key)
         {
             terminate(&mut child)
         }

@@ -5593,6 +5593,7 @@ node_graph:
         plugin_cleanup_pending: "Program updated. Reopen the list to resume cleanup of the old copy."
         plugin_invalid: "Check plugin.json and the program for your OS."
         plugin_selection_changed: "The selection changed. The plugin was not registered. Choose the folder again."
+        plugin_damaged: "The registered copy cannot be confirmed. In the plugin's panel, select \"Remove\" and register a program you trust again."
         plugin_changed: "The registered program differs from the one this workflow names. Select \"Use\" in the plugin's panel."
         plugin_wire: "Connect one input and one output (SRT, TXT, translated SRT or a confirmed Chatbox)."
         plugin_one_wire: "Connect one wire to the plugin's input and one to its output."

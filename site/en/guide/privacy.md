@@ -10,9 +10,9 @@ The stable release is 0.9.0 (CPUI). The notes about WebView2 and Wayland window 
 
 Only run programs you trust. A plugin receives final text and runs with your permissions. It can read files and use the network. ASTAROT can't stop a malicious plugin.
 
-ASTAROT asks for your permission once, before it registers a plugin. Registration copies the executable without running it. After that you can move the plugin, change where it sends or use it in another workflow without being asked again. ASTAROT asks again when you update the program. A plugin you registered in 0.10.0-beta.2 is asked about once more.
+ASTAROT asks for your permission once, before it registers a plugin. Registration copies the executable without running it. After that you can move the plugin, change where it sends or use it in another workflow without being asked again. ASTAROT asks again when you update the program. After an update, the plugin is off in your other workflows. To use the new version there, select **Use** in the plugin panel and turn on the node. A plugin you registered in 0.10.0-beta.2 is asked about once more.
 
-If you use one plugin both where it receives speech from others or text from the screen and where it sends to VRChat, other people in VRChat might see that text. ASTAROT shows a warning when a workflow does this. It also gives each node its own working folder, so that text does not mix by accident.
+If you use one plugin both where it receives speech from others or text from the screen and where it sends to VRChat, other people in VRChat might see that text. In a version after 0.10.0-beta.2, ASTAROT shows a warning when a workflow does this. That version also gives each node its own working folder, so that text does not mix by accident.
 
 To try the example, add a Plugin node to a saved workflow. Connect typed chat to it and connect its output to a new SRT node. In the plugin panel, register the prefix example, check each point and select **Allow**. Turn on the node. Save and apply the workflow. Start file recording in an empty folder and type a test line with VRChat sending off. Quit ASTAROT to finish the recording, then look for `[ASTAROT]` in the SRT file. If you press **Stop all** instead, a recording of plugin output stays unfinished.
 

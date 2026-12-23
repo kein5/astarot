@@ -16,7 +16,9 @@ pub enum Refusal {
     Missing,
     /// The program was registered before registering asked for permission (0.10.0-beta.2).
     NotAllowed(Box<Entry>),
-    /// The program's copy, or what the workflow says of it, is not what was registered.
+    /// The registered copy is gone or is not what was registered. It has to be registered again.
+    Damaged,
+    /// What the workflow says of the program is not what was registered.
     Program,
     NoInput,
     NoOutput,
@@ -62,8 +64,9 @@ impl Core {
         let _edit = self.plugins.registry.lock().unwrap();
         entry.allow(&self.plugin_root())
     }
-    pub fn plugin_is_allowed(&self, entry: &Entry) -> bool {
-        entry.permitted(&self.plugin_root()).is_ok()
+    /// Whether a registered program can run on this device.
+    pub fn check_plugin(&self, entry: &Entry) -> Result<(), Refusal> {
+        entry.check(&self.plugin_root())
     }
     pub fn remove_plugin(&self, entry: &Entry) -> io::Result<()> {
         let _edit = self.plugins.registry.lock().unwrap();

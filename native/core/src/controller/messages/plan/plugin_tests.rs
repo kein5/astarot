@@ -134,6 +134,12 @@ fn plugin_tamper_corrupt_consent_and_reinstall_stop_the_branch() {
         }
         assert!(!c.can_select_project(&p));
         assert!(branch.run("test").is_err());
+        let refused = match mode {
+            0 => Err(Refusal::Damaged),
+            1 => Err(Refusal::NotAllowed(Box::new(entry.clone()))),
+            _ => Ok(()),
+        };
+        assert_eq!(c.enable_plugin(&mut p.clone(), &id), refused);
         // The new copy of the same program was allowed when it was registered.
         assert_eq!(c.saved_projects()[0].graph.node_is_enabled_in_graph(&id), mode == 2);
     }
@@ -386,6 +392,13 @@ fn native_child(c: &Core, dir: &Path) -> Entry {
                 None
             };
             std::fs::write("started", std::process::id().to_string()).unwrap();
+            if input.contains("wait") {
+                while !std::path::Path::new("go").exists() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                println!("{{\"text\":\"ok\"}}");
+                return;
+            }
             if input.contains("hold") {
                 std::thread::sleep(std::time::Duration::from_secs(60));
             }
@@ -599,6 +612,37 @@ fn plugin_disconnect_between_verification_and_spawn_blocks_input() {
 }
 
 #[test]
+fn plugin_disconnect_stops_the_child_of_that_workflow_only() {
+    for own in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let entry = native_child(&c, dir.path());
+        let (p, id, out) = turned_on(&c, &entry);
+        // A copy has the same nodes and wires, so its routes are equal to those of the original.
+        let mut copy = p.duplicate("Copy".into());
+        c.enable_plugin(&mut copy, &id).unwrap();
+        let copy = c.save_project(copy).unwrap();
+        assert_eq!(copy.graph.plugin_route(&id), p.graph.plugin_route(&id));
+        let running = if own { &p } else { &copy };
+        let branch = c.plugin_branch(running, "chat", "core.file.srt").unwrap();
+        let work = work(&c, running, &id);
+        let mut draft = p.clone();
+        draft.graph.disconnect_edge(&id, "text", &out, "text").unwrap();
+        draft.sync_runtime_from_graph();
+        let child = std::thread::spawn(move || branch.run("wait"));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !work.join("started").exists() {
+            assert!(Instant::now() < deadline && !child.is_finished());
+            std::thread::yield_now();
+        }
+        c.save_project(draft).unwrap();
+        fs::write(work.join("go"), "").unwrap();
+        assert_eq!(child.join().unwrap(), if own { Err(Fault::Rewired) } else { Ok("ok".into()) });
+        assert_eq!(c.plugin_fault(copy.id, &id), None);
+    }
+}
+
+#[test]
 fn plugin_file_uses_default_translation_input_with_chatbox_off() {
     let dir = tempfile::tempdir().unwrap();
     let c = core(dir.path(), Services::default());
@@ -799,6 +843,26 @@ fn plugin_nodes_of_one_program_run_in_folders_of_their_own() {
     }
     c.remove_plugin(&entry).unwrap();
     assert!(folders.iter().all(|folder| !folder.exists()));
+}
+
+#[test]
+fn plugin_node_that_takes_the_id_of_a_receiving_one_does_not_get_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = example(&c);
+    let (mut p, ids) = routed(&c, &entry, &[("core.ocr", "core.file.srt")]);
+    c.enable_plugin(&mut p, &ids[0]).unwrap();
+    let received = work(&c, &p, &ids[0]);
+    p.graph = Default::default();
+    let [chat, id, out] = ["core.chat", "core.plugin", "core.chatbox"].map(|kind| p.graph.add_node(kind, [0, 0]).unwrap());
+    assert_eq!(id, ids[0], "the ID of a deleted node is used again");
+    p.graph.connect_ports(&chat, "text", &id, "text").unwrap();
+    p.graph.connect_ports(&id, "text", &out, "text").unwrap();
+    p.graph.nodes.iter_mut().find(|n| n.id == out).unwrap().confirm_consent();
+    p.graph.set_node_enabled(&out, true).unwrap();
+    entry.bind(&mut p, &id).unwrap();
+    c.enable_plugin(&mut p, &id).unwrap();
+    assert_ne!(work(&c, &p, &id), received);
 }
 
 #[test]

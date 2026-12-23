@@ -825,11 +825,12 @@ pub fn show_consent_dialog(
                     {
                         let (items, note) = if let Some(plugin) = pending.plugin.as_ref().filter(|_| is_plugin) {
                             let (info, sha256) = plugin.program();
+                            let (first, rest) = sha256.split_at_checked(32).unwrap_or((sha256, ""));
                             for line in [
                                 format!("{} {} · {}", info.id, info.version, info.license),
                                 info.program.clone(),
-                                format!("SHA-256   {}", &sha256[..32]),
-                                sha256[32..].to_owned(),
+                                format!("SHA-256   {first}"),
+                                rest.to_owned(),
                             ] {
                                 ui.text(&line).w_fill().text_size(theme.typography.description);
                             }

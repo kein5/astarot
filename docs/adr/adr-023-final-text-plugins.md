@@ -3,8 +3,9 @@ date: 2026-12-23
 status: accepted
 era: rust-core
 validity: current
-implementation_status: implemented
+implementation_status: partial
 implementation_checked: 2026-12-24
+implementation_note: プラグインを管理する設定の専用ページは未実装で、ノードのパネルで管理する。登録時の許可は、Windowsの実機では確かめていない。
 evidence:
   - docs/adr/adr-023-final-text-plugins.md
   - docs/spec/external-interfaces.md
@@ -31,7 +32,7 @@ Status: Accepted. The decision entered `main` on 2026-12-20 (PR #2481) and first
 > **Decision note** (2026-12-24): The maintainers decided these points.
 >
 > - **Permission is given once, when a program is registered.** Decision 4 asked again for each workflow, node and destination, and 0.10.0-beta.2 shipped in that form. The app now asks before it copies the program, and the permission belongs to that copy. Moving the plugin, changing its wires or its destination, and using it in another workflow ask nothing more. An update of the program asks again, because its contents are new. The permission still stays on this PC, apart from the workflow file. A plugin node in a copied or imported workflow is off, and a program that is not registered and allowed on the PC does not run.
-> - **One program may stand on both sides, and the app keeps text from mixing by accident.** One program can receive speech from others or text from the screen at one node, and send to VRChat at another. It could then carry that text to VRChat, which decision 4 of [ADR-022](adr-022-route-graph-main-window.md) rules out for the routes of the graph. The decision asked for a warning, one more confirmation, and a working folder for each node. With a permission that is given once, there is no question at the second node to add the confirmation to, so it takes this form. The user confirms the risk when they register a program. A warning appears when an edit puts one program on both sides of a workflow, can undo that edit, and stays on the nodes. It does not stop the edit. Each node has a working folder of its own. None of this stops a malicious plugin, and the app says so.
+> - **One program may stand on both sides, and the app keeps text from mixing by accident.** One program can receive speech from others or text from the screen at one node, and send to VRChat at another. It could then carry that text to VRChat, which decision 4 of [ADR-022](adr-022-route-graph-main-window.md) rules out for the routes of the graph. The decision asked for a warning, one more confirmation, and a working folder for each node. With a permission that is given once, there is no question at the second node to add the confirmation to, so it takes this form. The user confirms the risk when they register a program. A warning appears when an edit puts one program on both sides of a workflow, can undo that edit, and stays on the nodes. It does not stop the edit. Each node has a working folder of its own, and text from others or the screen is kept apart there from what the user says or types, even when a node gets the ID of a deleted one. None of this stops a malicious plugin, and the app says so.
 > - **ASTAROT bundles one example**, to show how a plugin works. It is copied only when the user registers and allows it. ASTAROT still offers no plugin for download and does not look for any.
 > - **Plugins are managed on a page of their own in Settings**, as Issue #1926 decided on 2026-12-07. Adding a plugin to a workflow and using it stay in the graph. At the time of this note the page is not built yet. Until it is, the plugin node's panel does this.
 
@@ -102,7 +103,7 @@ Status: 採用。この決定は2026-12-20に`main`に入り（PR #2481）、0.1
 > **決定の注記**（2026-12-24）：保守担当者が次のことを決めた。
 >
 > - **許可は、プログラムを登録するときに1回だけ求める。** 2章の4では、ワークフロー、ノード、出力先ごとに聞いていて、0.10.0-beta.2はその形で配布した。これからは、プログラムをコピーする前に聞き、許可はそのコピーに対するものとする。置く場所、つなぎ方、出力先を変えても、別のワークフローで使っても、もう一度は聞かない。プログラムを更新するときは、中身が変わるので、もう一度聞く。許可をワークフローのファイルとは別にこのPCに置くことは変わらない。複製や取り込みでできたワークフローのプラグインのノードはオフで、そのPCで登録して許可していないプログラムは動かない。
-> - **1つのプログラムを両側に置くことは認め、うっかり混ざることを防ぐ。** 1つのプログラムが、あるノードで聞き取った声や画面の文を受け取り、別のノードからVRChatへ送ることができる。そのプログラムが受け取った文をVRChatへ運ぶと、[ADR-022](adr-022-route-graph-main-window.md) の決定4がグラフの経路について禁じたことが起きる。決めたのは、警告すること、確認を1つ増やすこと、作業フォルダーをノードごとに分けることである。許可が1回だけになり、2つ目のノードをオンにするときには聞かなくなったので、次の形にする。利用者は、プログラムを登録するときに、このおそれを確認する。編集で1つのプログラムがワークフローの両側に置かれると警告を出し、その編集を元に戻せるようにして、ノードにも警告を出し続ける。編集は止めない。作業フォルダーはノードごとに分ける。どれも悪意のあるプラグインは防げず、アプリはそのことを利用者に伝える。
+> - **1つのプログラムを両側に置くことは認め、うっかり混ざることを防ぐ。** 1つのプログラムが、あるノードで聞き取った声や画面の文を受け取り、別のノードからVRChatへ送ることができる。そのプログラムが受け取った文をVRChatへ運ぶと、[ADR-022](adr-022-route-graph-main-window.md) の決定4がグラフの経路について禁じたことが起きる。決めたのは、警告すること、確認を1つ増やすこと、作業フォルダーをノードごとに分けることである。許可が1回だけになり、2つ目のノードをオンにするときには聞かなくなったので、次の形にする。利用者は、プログラムを登録するときに、このおそれを確認する。編集で1つのプログラムがワークフローの両側に置かれると警告を出し、その編集を元に戻せるようにして、ノードにも警告を出し続ける。編集は止めない。作業フォルダーはノードごとに分ける。ほかの人の声や画面の文を受け取るときのフォルダーは、自分の声や入力した文のときと分ける。削除したノードと同じIDのノードが自分の文を受け取っても、このフォルダーは引き継がない。どれも悪意のあるプラグインは防げず、アプリはそのことを利用者に伝える。
 > - **ASTAROTは、使い方を示す見本を1つだけ同梱する。** 見本も、利用者が登録して許可するまでコピーしない。プラグインの配布や検索をしないことは変わらない。
 > - **プラグインの管理は、設定の専用のページで行う。** 2026-12-07のIssue #1926の決定のとおりである。ワークフローへの追加と使用は、これまでどおりグラフで行う。この注記の時点で、このページはまだない。できるまでは、プラグインのノードのパネルで管理する。
 

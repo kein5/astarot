@@ -1112,7 +1112,7 @@ impl Core {
         };
         draft.sync_graph();
         // A plugin removed since its node was turned on leaves the node off.
-        draft.graph.programs.retain(|_, program| self.plugin_is_allowed(program));
+        draft.graph.programs.retain(|_, program| self.check_plugin(program).is_ok());
         draft.enforce_consent(false);
         if draft.graph.validate().is_err() || !draft.is_runtime_in_sync_with_graph() {
             return Err(ErrorKind::InvalidInput.into());

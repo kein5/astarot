@@ -43,11 +43,14 @@ impl Route {
     /// the screen and send to VRChat. What came from others must not reach VRChat (ADR-022), and
     /// the app cannot see what a program carries from one of its nodes to the other.
     fn crosses(&self, other: &Self) -> bool {
-        let received = |r: &Self| matches!(r.source, "speaker" | "ocr");
         let sends = |r: &Self| r.sink == "core.chatbox";
         (self.entry.manifest.id == other.entry.manifest.id
             || self.entry.sha256 == other.entry.sha256)
-            && ((received(self) && sends(other)) || (sends(self) && received(other)))
+            && ((self.receives() && sends(other)) || (sends(self) && other.receives()))
+    }
+    /// Whether its text is what the user hears or reads on the screen.
+    fn receives(&self) -> bool {
+        matches!(self.source, "speaker" | "ocr")
     }
     pub(crate) fn node(&self) -> &str {
         &self.node
@@ -56,13 +59,15 @@ impl Route {
         &self.sink
     }
     /// The folder the program runs in, one for each node of each workflow: what it keeps at one
-    /// node does not mix with another's. A node's ID can come from a file, so it is not used as
-    /// a name.
+    /// node does not mix with another's. A new node can get the ID of a deleted one, and a node can
+    /// get another input, so what came from others is apart from what the user said and typed. A
+    /// node's ID can come from a file, so it is not used as a name.
     pub(crate) fn work(&self, root: &Path, plan: u64) -> PathBuf {
         let node = &registry::digest(self.node.as_bytes())[..16];
+        let side = if self.receives() { "received" } else { "own" };
         root.join(&self.entry.installation)
             .join("work")
-            .join(format!("{plan}-{node}"))
+            .join(format!("{plan}-{node}-{side}"))
     }
     // Each recording worker owns one (source, format) slot. Never substitute
     // transformed text for a sibling or accept a sink with no executor.
@@ -152,6 +157,14 @@ impl Route {
     }
 }
 impl Entry {
+    /// Whether the program can run on this device, apart from the workflow that uses it.
+    pub(super) fn check(&self, root: &Path) -> Result<(), Refusal> {
+        match self.permitted(root) {
+            Ok(_) => Ok(()),
+            Err(e) if e.kind() == PermissionDenied => Err(Refusal::NotAllowed(Box::new(self.clone()))),
+            Err(_) => Err(Refusal::Damaged),
+        }
+    }
     fn requirement(&self) -> PluginRequirement {
         PluginRequirement {
             id: self.manifest.id.clone(),
@@ -257,9 +270,6 @@ fn registered(root: &Path, g: &FreeGraph, id: &str) -> Result<Entry, Refusal> {
         .and_then(|v| v.as_str())
         .and_then(|key| registry::entries(root).ok()?.remove(key))
         .ok_or(Refusal::Missing)?;
-    match entry.permitted(root) {
-        Ok(_) => Ok(entry),
-        Err(e) if e.kind() == PermissionDenied => Err(Refusal::NotAllowed(Box::new(entry))),
-        Err(_) => Err(Refusal::Program),
-    }
+    entry.check(root)?;
+    Ok(entry)
 }

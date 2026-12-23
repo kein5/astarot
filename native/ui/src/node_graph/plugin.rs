@@ -59,6 +59,7 @@ fn refusal(why: &Refusal) -> astarot_i18n::Key {
     match why {
         Refusal::Missing => t::PLUGIN_UNAVAILABLE,
         Refusal::NotAllowed(_) => t::PLUGIN_MISSING,
+        Refusal::Damaged => t::PLUGIN_DAMAGED,
         Refusal::Program => t::PLUGIN_CHANGED,
         Refusal::NoInput | Refusal::NoOutput | Refusal::ManyInputs | Refusal::ManyOutputs => t::PLUGIN_ONE_WIRE,
         Refusal::Input => t::PLUGIN_INPUT_KIND,
@@ -355,12 +356,19 @@ impl NodeGraphViewState {
                 let asked = PluginConsent::Register { program: Candidate::example(), replace: None };
                 self.ask_about_plugin(&id, asked, &self.current_project(projects));
             }
-            Some(Command::Bind(entry)) if !core.plugin_is_allowed(&entry) => {
-                self.ask_about_plugin(&id, PluginConsent::Allow { entry, turn_on: false }, &self.current_project(projects));
-            }
-            Some(Command::Bind(entry)) => {
-                self.finish_plugin_command(&id, projects, Ok(Some(Installation { entry, cleanup_error: None })));
-            }
+            Some(Command::Bind(entry)) => match core.check_plugin(&entry) {
+                Err(Refusal::NotAllowed(entry)) => {
+                    let asked = PluginConsent::Allow { entry: *entry, turn_on: false };
+                    self.ask_about_plugin(&id, asked, &self.current_project(projects));
+                }
+                checked => {
+                    self.finish_plugin_command(&id, projects, Ok(Some(Installation { entry, cleanup_error: None })));
+                    // The panel offers to remove a copy only at the node it is chosen for.
+                    if let Err(why) = checked {
+                        self.plugin_warning(refusal(&why).to_string());
+                    }
+                }
+            },
             Some(Command::Delete(e)) => {
                 self.finish_plugin_command(&id, projects, core.remove_plugin(&e).map(|_| None));
             }
@@ -401,7 +409,7 @@ impl NodeGraphViewState {
                     let allowed = Installation { entry, cleanup_error: None };
                     self.finish_plugin_command(id, projects, Ok(Some(allowed)));
                 }
-                Err(_) => self.plugin_warning(t::PLUGIN_CHANGED.to_string()),
+                Err(_) => self.plugin_warning(t::PLUGIN_DAMAGED.to_string()),
             },
         }
     }
@@ -441,23 +449,30 @@ impl NodeGraphViewState {
         let mut p = self.current_project(projects);
         match result {
             Ok(Some(installed)) => {
-                // An update of the program leaves the nodes that ran it on.
-                let ran: Vec<_> = p.graph.nodes.iter()
-                    .filter(|n| n.settings.get("pluginId").is_some_and(|v| *v == installed.entry.manifest.id))
-                    .filter(|n| p.graph.node_is_enabled_in_graph(&n.id))
-                    .map(|n| n.id.clone())
+                let entry = &installed.entry;
+                let users: Vec<_> = p.graph.nodes.iter()
+                    .filter(|n| n.settings.get("pluginId").is_some_and(|v| *v == entry.manifest.id))
+                    .map(|n| (n.id.clone(), n.explicit_enabled() == Some(true)))
                     .collect();
-                if installed.entry.bind(&mut p, id).is_err() {
+                if entry.bind(&mut p, id).is_err() {
                     self.plugin_warning(t::PLUGIN_INVALID.to_string());
                     return;
                 }
-                if let Some(core) = self.plugins.core.upgrade() {
-                    for node in ran {
-                        let _ = core.enable_plugin(&mut p, &node);
+                // An update leaves the nodes of this workflow that ran the program on. Each of its
+                // nodes names the program's file, which the update can change.
+                let mut refused = None;
+                for (node, on) in users {
+                    let bound = entry.bind(&mut p, &node).is_ok();
+                    if on && bound && let Some(core) = self.plugins.core.upgrade()
+                        && let Err(why) = core.enable_plugin(&mut p, &node)
+                    {
+                        refused = Some(why);
                     }
                 }
                 self.commit_candidate_edit(p, projects);
-                if installed.cleanup_error.is_some() {
+                if let Some(why) = refused {
+                    self.plugin_warning(refusal(&why).to_string());
+                } else if installed.cleanup_error.is_some() {
                     self.plugin_warning(t::PLUGIN_CLEANUP_PENDING.to_string());
                 }
             }
@@ -648,6 +663,7 @@ mod tests {
 
     #[test]
     fn an_update_leaves_the_nodes_that_ran_the_program_on() {
+        let _lang = astarot_i18n::testing::use_language("en");
         let (_dir, link) = setup();
         let core = link.backend().core();
         let dialogs = QueuedDialogs::new();
@@ -658,13 +674,67 @@ mod tests {
         view.open_plan(1, &projects);
         view.plugin_frame(core, &dialogs, &projects);
         view.toggle_node_with_consent(&ids[0], Some(true), &projects);
-        let asked = PluginConsent::Register { program: Candidate::example(), replace: Some(entry.clone()) };
-        view.allow_plugin(&ids[1], asked, &projects);
-        assert_ne!(core.plugins().unwrap(), [entry]);
+        // The new version's file has another name, which every node of the program names.
+        let mut program = Candidate::example();
+        program.manifest.version = "2".into();
+        program.manifest.program = "renamed.exe".into();
+        view.toast = None;
+        view.allow_plugin(&ids[1], PluginConsent::Register { program, replace: Some(entry) }, &projects);
+        let updated = core.plugins().unwrap().remove(0);
+        assert_eq!(updated.manifest.version, "2");
+        assert_eq!(view.toast, None);
         let p = view.current_project(&projects);
         assert!(p.graph.node_is_enabled_in_graph(&ids[0]));
         assert!(!p.graph.node_is_enabled_in_graph(&ids[1]), "it was off");
         assert!(core.plugin_status(&p).is_empty());
+        for id in &ids {
+            let node = p.graph.nodes.iter().find(|n| n.id == *id).unwrap();
+            assert_eq!(node.settings["command"], "renamed.exe");
+        }
+
+        // One that can't go on is off afterwards, and the user hears why.
+        let mut unwired = p;
+        unwired.graph.edges.retain(|edge| edge.from[0] != ids[0]);
+        view.commit_candidate_edit(unwired, &projects);
+        let asked = PluginConsent::Register { program: Candidate::example(), replace: Some(updated) };
+        view.allow_plugin(&ids[1], asked, &projects);
+        assert_eq!(view.toast.as_ref().unwrap().message, t::PLUGIN_ONE_WIRE.to_string());
+        let p = view.current_project(&projects);
+        let node = p.graph.nodes.iter().find(|n| n.id == ids[0]).unwrap();
+        assert_eq!(node.explicit_enabled(), Some(false));
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_damaged_copy_is_chosen_without_a_question_and_can_be_removed() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let (dir, link) = setup();
+        let core = link.backend().core();
+        let dialogs = QueuedDialogs::new();
+        let entry = core.install_plugin(&Candidate::example(), None).unwrap().entry;
+        let registry = dir.path().join("plugins/registry.json");
+        let text = std::fs::read_to_string(&registry).unwrap();
+        std::fs::write(&registry, text.replace(&entry.sha256, "")).unwrap();
+        let entry = core.plugins().unwrap().remove(0);
+        assert_eq!(entry.sha256, "");
+
+        let mut projects = super::super::tests::sample_projects();
+        let id = projects.saved[0].graph.add_node("core.plugin", [300, 400]).unwrap();
+        let mut view = super::super::NodeGraphView::new();
+        view.open_plan(1, &projects);
+        view.selected_node = Some(id.clone());
+        view.plugins.command = Some(Command::Bind(entry.clone()));
+        view.plugin_frame(core, &dialogs, &projects);
+        assert!(view.pending_consent.is_none());
+        assert_eq!(view.toast.as_ref().unwrap().message, t::PLUGIN_DAMAGED.to_string());
+        let p = view.current_project(&projects);
+        let node = p.graph.nodes.iter().find(|n| n.id == id).unwrap();
+        assert_eq!(node.settings["pluginId"], "org.astarot.prefix");
+        assert_eq!(node.explicit_enabled(), Some(false));
+
+        view.plugins.command = Some(Command::Delete(entry));
+        view.plugin_frame(core, &dialogs, &projects);
+        assert!(core.plugins().unwrap().is_empty());
         let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 
