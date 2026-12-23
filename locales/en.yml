@@ -3646,6 +3646,8 @@ first_run_setup:
         heading: "What was found"
         mic: "Microphone"
         mic_missing: "None found. Connect a microphone. You can also choose one in Settings → Device."
+        speaker: "Speaker"
+        speaker_missing: "None found. Connect speakers or headphones. You can also choose them in Settings → Device."
         vrchat: "VRChat"
         virtual_mic: "Virtual microphone"
         virtual_mic_found: "Found."

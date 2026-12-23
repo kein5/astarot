@@ -48,12 +48,7 @@ impl App for Host {
             self.first_run.return_button(ui);
             ui.button("behind the setup");
         });
-        let progress = self.monitor.evaluate(
-            &self.config,
-            self.found.mic.clone(),
-            self.found.virtual_mic,
-            self.found.desktop_captions,
-        );
+        let progress = self.monitor.evaluate(&self.config, &self.found);
         let outcome = self.first_run.show(ui, &theme, &self.config, None, &self.found, &progress);
         if outcome != Outcome::default() {
             self.outcomes.push(outcome);
@@ -277,7 +272,7 @@ fn the_display_settings_are_offered_behind_one_unticked_checkbox() {
 #[test]
 fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     let _language = astarot_i18n::testing::use_language("en");
-    let mut stage = Stage::new(Found { mic: Some("USB Mic".into()), virtual_mic: Some(false), desktop_captions: None });
+    let mut stage = Stage::new(Found { mic: Some("USB Mic".into()), virtual_mic: Some(false), ..Found::default() });
     stage.app.config.write(keys::USAGE_PRESETS, vec!["voice_changer".to_owned()]).expect("uses");
     stage.click(Role::Button, &text::uses::NEXT.to_string());
     assert!(stage.says(&astarot_i18n::keys::cpui::first_run::STEP_DEVICE.to_string()));
@@ -312,7 +307,7 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     assert!(stage.app.outcomes.last().is_some_and(|o| o.open_control_panel));
 
     // The virtual microphone's guide, from its row.
-    let mut stage = Stage::new(Found { mic: None, virtual_mic: Some(false), desktop_captions: None });
+    let mut stage = Stage::new(Found { virtual_mic: Some(false), ..Found::default() });
     stage.app.config.write(keys::USAGE_PRESETS, vec!["voice_changer".to_owned()]).expect("uses");
     stage.click(Role::Button, &text::uses::NEXT.to_string());
     assert!(stage.says(&text::found::MIC_MISSING.to_string()));
@@ -456,7 +451,7 @@ fn step2_initial_focus_keeps_what_was_found_visible() {
             monitor,
             config,
             theme,
-            found: Found { mic: None, virtual_mic: Some(false), desktop_captions: Some(false) },
+            found: Found { virtual_mic: Some(false), desktop_captions: Some(false), ..Found::default() },
             outcomes: Vec::new(),
         };
         let mut ctx = Context::new(theme.to_cpui_theme());
@@ -520,7 +515,7 @@ fn step2_renders_waiting_and_failed_readiness_states_with_retry() {
     stage.app.monitor.set_for_test(ReadinessSource::Waiting, None);
     stage.click(Role::Button, &text::uses::NEXT.to_string());
     assert!(stage.says(&astarot_i18n::keys::cpui::first_run::READINESS_WAITING.to_string()));
-    let waiting_progress = stage.app.monitor.evaluate(&stage.app.config, None, None, None);
+    let waiting_progress = stage.app.monitor.evaluate(&stage.app.config, &Found::default());
     assert_eq!(waiting_progress.readiness_status, StepStatus::Waiting);
 
     // Failed state with retry button.
