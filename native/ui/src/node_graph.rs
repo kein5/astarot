@@ -38,6 +38,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, ToolStrip, danger_theme, island_comman
 
 use crate::io_flow::Projects;
 use crate::settings_frame::{PANE_RADIUS, PageId};
+use crate::tab_stops::TabStops;
 use crate::voice_controls::VoiceState;
 
 use self::canvas::{CanvasEvent, EdgeKey, GraphCanvas, VERTICAL_BREAKPOINT, ZOOM_STEP};
@@ -392,6 +393,8 @@ pub struct NodeGraphViewState {
     pub add_dialog: AddNodeDialog,
     /// New Workflow from Template modal dialog (5 bundled templates + Empty workflow).
     pub template_dialog: TemplateDialog,
+    /// The controls Tab goes round among while one of those two dialogs is open.
+    dialog_stops: TabStops,
     /// First-time confirmation modal for consent-requiring nodes (`core.talk_ai`, `core.chatbox`, `core.plugin`).
     pub pending_consent: Option<PendingConsent>,
     /// Workspace toast (single-input replacement, delete+Undo, safety boundary refusal).
@@ -436,6 +439,7 @@ impl Default for NodeGraphViewState {
             metrics: GraphLayoutMetrics::default(),
             add_dialog: AddNodeDialog::default(),
             template_dialog: TemplateDialog::default(),
+            dialog_stops: TabStops::new().closed(),
             pending_consent: None,
             toast: None,
             pending_stop_snapshot: None,
@@ -1363,16 +1367,17 @@ impl NodeGraphViewState {
 
             // Modal overlays (Add Node / Link Release, New Workflow from Template, Consent confirmation).
             // Mounted via `ui.overlay` AFTER the inspector overlay so modals and their scrim always sit on top.
+            self.dialog_stops.begin();
             if modal_open {
                 ui.overlay(Place::At(0.0, 0.0))
                     .w(cx.width)
                     .h(cx.height)
                     .children(|ui| {
                         if self.add_dialog.is_open() {
-                            add_dialog_action = self.add_dialog.show(ui, theme);
+                            add_dialog_action = self.add_dialog.show(ui, theme, &mut self.dialog_stops);
                         }
                         if self.template_dialog.open {
-                            template_dialog_action = self.template_dialog.show(ui, theme, |name| {
+                            template_dialog_action = self.template_dialog.show(ui, theme, &mut self.dialog_stops, |name| {
                                 cx.projects.saved.iter().any(|p| p.name.trim() == name)
                                     || self.drafts.values().any(|d| d.project.name.trim() == name)
                             });
@@ -1384,7 +1389,16 @@ impl NodeGraphViewState {
             }
         });
 
-        self.status_bar(ui, full, true, modal_open || discard_open, &mut actions);
+        let stop = self.status_bar(ui, full, true, modal_open || discard_open, &mut actions);
+        // A dialog of the graph keeps Tab among its own controls and Stop, which works over it.
+        if modal_open && self.pending_consent.is_none() && !discard_open {
+            if let Some(stop) = &stop {
+                self.dialog_stops.add(stop);
+            }
+            self.dialog_stops.end_apart(ui);
+        } else {
+            self.dialog_stops = TabStops::new().closed();
+        }
         });
         self.workflow_dialog(ui, cx, &mut actions);
         if let Some(id) = self.sidebar.open.take() {
