@@ -4958,6 +4958,7 @@ node_graph:
         menu: "操作"
         rename: "名前を変更"
         remove: "ワークフローを削除"
+        delete_question: "「{{name}}」を削除しますか？"
         undo_delete: "直前の削除を取り消す"
         deleted: "次の削除かアプリの終了まで取り消せます。"
         expired: "取り消せません。保存先を確認してください。"

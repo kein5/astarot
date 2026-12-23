@@ -348,8 +348,8 @@ impl NodeGraphViewState {
                         ui.text(tr!(ng::leave::COPY)).w_fill().text_size(theme.typography.description);
                     }
                 });
-                ui.flow().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
-                    let stay = ui.button(tr!(ng::leave::STAY)).ghost().response();
+                crate::confirm::answers(ui, theme, |ui| {
+                    let stay = ui.button(tr!(ng::leave::STAY)).outline().response();
                     focus_when_shown(ui, &stay);
                     if stay.clicked() {
                         answer = Some(Answer::Stay);
