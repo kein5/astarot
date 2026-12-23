@@ -1670,14 +1670,15 @@ impl NodeGraphViewState {
         }
     }
 
-    /// The way to the setting the first feature that is not ready waits for.
+    /// The way to the setting the feature to prepare next waits for.
     fn setup_shortcut(progress: &crate::setup_progress::SetupProgress) -> Option<(CardLink, NodeGraphAction)> {
-        let item = progress.features.iter().find(|item| item.status != crate::setup_progress::StepStatus::Ready)?;
+        let item = progress.next_feature()?;
         let why = crate::first_run::feature_status_words(item).unwrap_or_else(|| crate::first_run::step_status_label(item.status));
         let setting = |label: astarot_i18n::Key, name: astarot_i18n::Key, id| (label.to_string(), name.to_string(), NodeGraphAction::OpenSetting(id));
         let (label, name, target) = match item.block.as_ref().map(|b| b.reason.as_str()) {
             Some("asr_engine") => setting(ng::SETUP_ENGINE, ng::SETUP_ENGINE_NAME, "transcription.engine"),
             Some("asr_models") => setting(ng::SETUP_ASR_MODELS, ng::SETUP_ASR_MODELS_NAME, "transcription.downloads"),
+            Some(crate::setup_progress::ASR_DOWNLOADING) => setting(ng::SETUP_ASR_DOWNLOAD, ng::SETUP_ASR_MODELS_NAME, "transcription.downloads"),
             Some("translation_model") => setting(ng::SETUP_TRANSLATION_MODEL, ng::SETUP_TRANSLATION_MODEL_NAME, "translation.downloads"),
             Some("translation_downloading") =>
                 setting(ng::SETUP_TRANSLATION_DOWNLOAD, ng::SETUP_TRANSLATION_MODEL_NAME, "translation.downloads"),

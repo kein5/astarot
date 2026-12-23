@@ -24,6 +24,10 @@ use crate::vrchat_page::{PRESENCE_EVERY, Presence};
 /// Core endpoint that reports readiness for the six feature switches.
 pub const FEATURE_READINESS_ENDPOINT: &str = "/get/data/feature_readiness";
 
+/// The reason the setup gives in place of the core's while [`SetupInputs::recognition_coming`]. The
+/// core does not know that a download is applied, and the engine chosen, when it ends.
+pub(crate) const ASR_DOWNLOADING: &str = "asr_downloading";
+
 /// What the user's selected uses ask onboarding to prepare (`setupFocus`).
 /// Everything, or uses not known yet, includes every feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +232,8 @@ pub struct SetupStep {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupInputs {
     pub readiness: ReadinessSource,
+    /// The downloads the user agreed to bring all that local speech recognition lacks.
+    pub recognition_coming: bool,
     pub focus: Focus,
     pub environment: Environment,
     /// The Device page's microphone, or the one a node of the applied workflow holds.
@@ -246,6 +252,7 @@ impl Default for SetupInputs {
     fn default() -> Self {
         Self {
             readiness: ReadinessSource::Waiting,
+            recognition_coming: false,
             focus: Focus::default(),
             environment: Environment::Both,
             mic: None,
@@ -299,6 +306,12 @@ impl SetupProgress {
         self.completed == self.total
     }
 
+    /// The feature to prepare next: one that waits for the user comes before one that is only on
+    /// its way, such as a model being downloaded.
+    pub fn next_feature(&self) -> Option<&FeatureProgress> {
+        next_feature(&self.features)
+    }
+
     /// Looks up one evaluated feature entry.
     pub fn feature(&self, feature: Feature) -> Option<&FeatureProgress> {
         self.features.iter().find(|item| item.feature == feature)
@@ -315,8 +328,11 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
             ReadinessSource::Failed => (StepStatus::Failed, None, feature.page()),
             ReadinessSource::Loaded(value) => {
                 let entry = &value[feature.id()];
-                if let Some(block) = Block::parse(entry) {
-                    let status = if block.reason == "translation_downloading" {
+                if let Some(mut block) = Block::parse(entry) {
+                    if inputs.recognition_coming && matches!(block.reason.as_str(), "asr_engine" | "asr_models") {
+                        block.reason = ASR_DOWNLOADING.to_owned();
+                    }
+                    let status = if matches!(block.reason.as_str(), "translation_downloading" | ASR_DOWNLOADING) {
                         StepStatus::Waiting
                     } else {
                         StepStatus::NeedsSetup
@@ -332,10 +348,15 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
         };
         let item = FeatureProgress { feature, status, block, target };
         match features.last_mut() {
-            // Mic input and Listening share the row of speech recognition. The first that is not
-            // ready speaks for it.
+            // Mic input and Listening share the row of speech recognition. The first that needs the
+            // user speaks for it, or else the first that is not ready.
             Some(row) if row.feature == Feature::MicInput && feature == Feature::Listening => {
-                if row.status == StepStatus::Ready && item.status != StepStatus::Ready {
+                let speaks = match row.status {
+                    StepStatus::Ready => item.status != StepStatus::Ready,
+                    StepStatus::Waiting => item.status == StepStatus::NeedsSetup,
+                    StepStatus::NeedsSetup | StepStatus::Failed => false,
+                };
+                if speaks {
                     *row = item;
                 }
             }
@@ -344,19 +365,9 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
     }
 
     let ready_features = features.iter().filter(|item| item.status == StepStatus::Ready).count();
-    let models_status = if features.iter().any(|item| item.status == StepStatus::Failed) {
-        StepStatus::Failed
-    } else if features.iter().any(|item| item.status == StepStatus::NeedsSetup) {
-        StepStatus::NeedsSetup
-    } else if features.iter().any(|item| item.status == StepStatus::Waiting) {
-        StepStatus::Waiting
-    } else {
-        StepStatus::Ready
-    };
-    let models_target = features
-        .iter()
-        .find(|item| item.status != StepStatus::Ready)
-        .map_or(PageId::Transcription, |item| item.target);
+    let next = next_feature(&features);
+    let models_status = next.map_or(StepStatus::Ready, |item| item.status);
+    let models_target = next.map_or(PageId::Transcription, |item| item.target);
     let models_step = SetupStep {
         id: SetupStepId::Models,
         needed: true,
@@ -448,6 +459,13 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
         completed,
         total,
     }
+}
+
+/// [`SetupProgress::next_feature`].
+fn next_feature(features: &[FeatureProgress]) -> Option<&FeatureProgress> {
+    [StepStatus::Failed, StepStatus::NeedsSetup, StepStatus::Waiting]
+        .into_iter()
+        .find_map(|status| features.iter().find(|item| item.status == status))
 }
 
 /// Only the direct mic → ASR → caption route. An edited copy with additional
@@ -629,6 +647,7 @@ impl SetupMonitor {
         let environment = Environment::from_saved(&config.read(keys::USAGE_ENVIRONMENT));
         SetupInputs {
             readiness: self.readiness.clone(),
+            recognition_coming: false,
             focus: focus_of(picked.as_deref()),
             environment,
             mic: found.mic.clone(),
@@ -722,6 +741,7 @@ mod tests {
                 "tts": { "ready": false, "reason": "tts_source", "action": "tts" },
                 "rvc": { "ready": false, "reason": "rvc_model", "action": "rvc" },
             })),
+            recognition_coming: false,
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: None,
@@ -746,6 +766,7 @@ mod tests {
         // Ready once models, mic, VRChat, and captions are configured.
         let ready = evaluate(&SetupInputs {
             readiness: ReadinessSource::Loaded(all_ready_payload()),
+            recognition_coming: false,
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: Some("USB Mic".into()),
@@ -760,6 +781,28 @@ mod tests {
         assert!(ready.all_ready());
         assert_eq!(ready.completed, 4);
         assert_eq!(ready.next_step(), None);
+    }
+
+    #[test]
+    fn the_input_that_needs_the_user_speaks_for_speech_recognition() {
+        let input = |reason: &str| json!({ "ready": false, "reason": reason, "action": "transcription" });
+        let row = |mic: &Value, listening: &Value| {
+            let progress = evaluate(&SetupInputs {
+                readiness: ReadinessSource::Loaded(json!({ "transcription_send": mic, "transcription_receive": listening })),
+                recognition_coming: true,
+                focus: focus_of(Some(&[Purpose::Translation])),
+                ..SetupInputs::default()
+            });
+            let row = progress.feature(Feature::MicInput).or(progress.feature(Feature::Listening)).unwrap();
+            (row.feature, row.status, row.block.as_ref().unwrap().reason.clone())
+        };
+        let (coming, asks) = (input("asr_models"), input("asr_endpoint"));
+        let downloading = || ASR_DOWNLOADING.to_owned();
+        assert_eq!(row(&coming, &coming), (Feature::MicInput, StepStatus::Waiting, downloading()));
+        assert_eq!(row(&asks, &coming), (Feature::MicInput, StepStatus::NeedsSetup, "asr_endpoint".to_owned()));
+        // The models on their way do not choose the device of Listening.
+        assert_eq!(row(&coming, &asks), (Feature::Listening, StepStatus::NeedsSetup, "asr_endpoint".to_owned()));
+        assert_eq!(row(&json!({ "ready": true }), &coming), (Feature::Listening, StepStatus::Waiting, downloading()));
     }
 
     #[test]

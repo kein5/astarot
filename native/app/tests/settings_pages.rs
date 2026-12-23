@@ -3389,24 +3389,30 @@ fn the_language_of_each_input_is_chosen_on_the_page_and_saved_alone() {
     run.ready();
     let before = run.read("realtime_asr_settings");
     let mut stage = stage_on(&run, PageId::Transcription);
-    for (setting, label, input, first, next, code) in [
-        ("transcription.mic_language", "Mic input language", "mic", "Japanese", "Korean", "ko"),
-        ("transcription.listening_language", "Listening language", "speaker", "Detect automatically (auto)", "Arabic", "ar"),
+    for (setting, label, input, preset, first, next, code) in [
+        ("transcription.mic_language", "Mic input language", "mic", "Japanese (language preset)", "Detect automatically (auto)", "Arabic", "ar"),
+        ("transcription.listening_language", "Listening language", "speaker", "English (language preset)", "Detect automatically (auto)", "Arabic", "ar"),
     ] {
         assert!(stage.app.frame.open_setting(setting), "{setting}");
         stage.frames_until("the choice has the keyboard and the catalog's languages", |stage| {
             stage.focused() == Some((Role::ComboBox, label.to_owned())) && !stage.app.transcription.downloads_mut().models().is_empty()
         });
-        assert_eq!(stage.node(Role::ComboBox, label).value(), Some(first));
-        stage.key(Key::Down);
-        stage.frames_until("the page shows the language the core saved", |stage| {
-            run.read("realtime_asr_settings")[input]["language"] == code && stage.node(Role::ComboBox, label).value() == Some(next)
-        });
+        assert_eq!(stage.node(Role::ComboBox, label).value(), Some(preset));
+        let saved = |language: &str| run.read("realtime_asr_settings")[input]["language"] == language;
+        for (key, shown, language) in [(Key::Down, first, "auto"), (Key::Down, next, code), (Key::Up, first, "auto"), (Key::Down, next, code)] {
+            stage.key(key);
+            stage.frames_until("the page shows the language the core saved", |stage| saved(language) && stage.node(Role::ComboBox, label).value() == Some(shown));
+        }
+        let mut expected = before.clone();
+        expected[input]["language"] = serde_json::json!(code);
+        assert_eq!(run.read("realtime_asr_settings"), expected, "the other input keeps its preset");
+        // Back to the preset: the settings are as they were.
+        for shown in [first, preset] {
+            stage.key(Key::Up);
+            stage.frames_until("the page shows the choice before", |stage| stage.node(Role::ComboBox, label).value() == Some(shown));
+        }
+        assert_eq!(run.read("realtime_asr_settings"), before);
     }
-    let mut expected = before;
-    expected["mic"]["language"] = serde_json::json!("ko");
-    expected["speaker"]["language"] = serde_json::json!("ar");
-    assert_eq!(run.read("realtime_asr_settings"), expected);
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -3660,4 +3666,107 @@ fn cancelled_destinations_never_receive_a_key_even_on_blur_or_page_exit() {
         assert!(if page == PageId::Translation { stage.app.config().read(keys::AUTH_KEYS).has(service) }
             else { stage.app.config().read(keys::TRANSCRIPTION_AUTH_KEYS).has(service) });
     }
+}
+
+// ------------------------------------------------------------------------- where a result leads
+
+/// The settings over the core of `run`, in a window of the default size: a long page scrolls.
+fn stage_in_the_default_window(run: &Run) -> Stage<Host> {
+    let mut stage = stage_on(run, PageId::Translation);
+    stage.target = cpui::Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+    stage
+}
+
+/// Opens a setting from another page, as a search result or the setup card does, and draws until
+/// its page has what it asks the core.
+fn open_from_another_page(run: &Run, stage: &mut Stage<Host>, id: &str, page: PageId) {
+    stage.app.frame.open_page(if page == PageId::Appearance { PageId::Translation } else { PageId::Appearance });
+    stage.frames(2);
+    assert!(stage.app.frame.open_setting(id), "{id}");
+    for _ in 0..2 {
+        stage.frames(2);
+        assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    }
+    stage.frames(3);
+}
+
+/// What is in view of the page open: from under its name to its end.
+fn view(stage: &Stage<Host>) -> std::ops::RangeInclusive<f64> {
+    let page = stage.app.frame.layout().page;
+    let name = stage.node(Role::Heading, &stage.app.frame.page().label().to_string());
+    name.bounds().expect("bounds").y1..=f64::from(page.y + page.h) + 0.5
+}
+
+/// The setup card leads to these settings when a model is missing. The list of the models stands
+/// under other rows of its part of the page.
+#[test]
+fn a_setting_that_names_a_list_of_models_opens_on_what_can_be_downloaded() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["SELECTED_TRANSCRIPTION_ENGINE"] = serde_json::json!("SpeechCpp"));
+    run.ready();
+    let mut stage = stage_in_the_default_window(&run);
+    for (id, page) in [("transcription.downloads", PageId::Transcription), ("translation.downloads", PageId::Translation), ("tts.downloads", PageId::Tts)] {
+        open_from_another_page(&run, &mut stage, id, page);
+        let view = view(&stage);
+        let tree = stage.ctx.accessibility();
+        let in_view = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|label| label.starts_with("Review download")))
+            .filter_map(|(_, n)| n.bounds()).filter(|b| view.contains(&b.y0) && view.contains(&b.y1)).count();
+        // Two: the first of the Speech recognition page is the voice activity detector's.
+        assert!(in_view >= 2, "{id}: {in_view} models can be downloaded from what is in view");
+        // The keyboard starts at the list too, and not at the rows over it.
+        stage.key(Key::Tab);
+        assert_eq!(stage.focused(), Some((Role::Button, "Grid".to_owned())), "{id}");
+    }
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// Whatever keeps a setting from being changed now, what a result leads to is the setting: it is
+/// in view, and so is the place of the keyboard.
+#[test]
+fn every_setting_the_page_draws_is_in_view_when_a_result_leads_to_it() {
+    use astarot_ui::settings_frame::SETTINGS;
+    let _language = astarot_i18n::testing::use_language("ja");
+    let run = Run::start_with(|settings, services| {
+        settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "saved_phrases": true, "talk_ai_conversation": true, "talk_ai_proxy": true, "avatar_parameters": true });
+        services.audio = Arc::new(support::TwoOfEach);
+    });
+    run.ready();
+    let mut stage = stage_in_the_default_window(&run);
+    stage.app.desktop = Some(true);
+    let (mut drawn, mut hidden, mut lost) = (0, Vec::new(), Vec::new());
+    for entry in SETTINGS {
+        open_from_another_page(&run, &mut stage, entry.id, entry.page);
+        let (name, view) = (entry.label_text(), view(&stage));
+        let tree = stage.ctx.accessibility();
+        // The place at the head of a section, 1 px high, is named as the setting too.
+        let row = |n: &cpui::accesskit::Node| n.bounds().filter(|b| b.y1 - b.y0 > 1.5 && b.y0 >= *view.start());
+        let named: Vec<_> = tree.nodes.iter().filter(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|said| said.contains(&name)))
+            .filter_map(|(_, n)| row(n)).collect();
+        if named.is_empty() || stage.app.frame.revealed_setting().is_none() {
+            continue;
+        }
+        drawn += 1;
+        // The control with the keyboard is the setting's, by whatever name.
+        let focused = tree.nodes.iter().find(|(id, n)| *id == tree.focus && n.role() != Role::Window).map(|(_, n)| n);
+        if focused.and_then(cpui::accesskit::Node::bounds).is_none_or(|b| !view.contains(&b.y0) || !view.contains(&b.y1)) {
+            lost.push(entry.id);
+        }
+        let focused = focused.and_then(row);
+        if !named.into_iter().chain(focused).any(|b| view.contains(&b.y1)) {
+            hidden.push(entry.id);
+        }
+    }
+    assert!(hidden.is_empty() && lost.is_empty(), "out of view: {hidden:?}, keyboard lost or out of view: {lost:?}");
+    assert!(drawn >= 150, "only {drawn} settings were found on their pages");
+
+    // What has to be done first is said under the control: it is in view with it.
+    open_from_another_page(&run, &mut stage, "translation.select_openai_model", PageId::Translation);
+    let view = view(&stage);
+    let model = stage.node(Role::ComboBox, "OpenAIモデルを選択").bounds().expect("bounds");
+    let why = astarot_i18n::keys::config_page::common::CORRECT_AUTH_KEY_REQUIRED.to_string();
+    let tree = stage.ctx.accessibility();
+    let said = tree.nodes.iter().filter(|(_, n)| n.value() == Some(&why) || n.label() == Some(&why)).filter_map(|(_, n)| n.bounds())
+        .find(|b| b.y0 >= model.y1).expect("the reason under the control");
+    assert!(view.contains(&said.y1), "{said:?} in {view:?}");
+    assert!(run.link.shutdown(TIMEOUT));
 }

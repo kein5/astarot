@@ -881,21 +881,26 @@ impl TtsPage {
                     let on = config.get("START_SPEECH_SERVERS_AT_LAUNCH").as_bool() == Some(true);
                     let row = SwitchRow { id: rows::START_AT_LAUNCH, label: speech_servers::START_AT_LAUNCH, description: Some(speech_servers::START_AT_LAUNCH_HELP), on, name: "start_speech_servers_at_launch", blocked: None };
                     switch_row(ui, theme, page, &mut self.writes, link, row);
-                    describe(ui, theme, &download_text::HELP.to_string());
-                    if let Some(refusal) = self.downloads.refusal() {
-                        status_readout(ui, theme, ReadoutTone::Failed, &refusal);
-                    }
-                    self.downloads.use_devices(config);
-                    let mut action = RowAction::default();
-                    if self.downloads.models().is_empty() {
-                        action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
-                    } else {
-                        ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
-                        action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "japanese", &mut self.japanese_open));
-                        action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "multilingual", &mut self.multilingual_open));
-                    }
-                    self.downloads.register_scroll_anchors(page);
-                    self.pressed.merge(action);
+                    page.section(ui, sections::TTS_DOWNLOADS, |ui, page| {
+                        self.downloads.wait_for_list(ui, page, rows::DOWNLOADS, ready);
+                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                            describe(ui, theme, &download_text::HELP.to_string());
+                            if let Some(refusal) = self.downloads.refusal() {
+                                status_readout(ui, theme, ReadoutTone::Failed, &refusal);
+                            }
+                            self.downloads.use_devices(config);
+                            let mut action = RowAction::default();
+                            if self.downloads.models().is_empty() {
+                                action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
+                            } else {
+                                ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
+                                action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "japanese", &mut self.japanese_open));
+                                action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "multilingual", &mut self.multilingual_open));
+                            }
+                            self.downloads.register_scroll_anchors(page);
+                            self.pressed.merge(action);
+                        });
+                    });
                 });
             });
             if in_app_offered && engine != VOICEVOX_CORE {

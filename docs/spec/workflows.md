@@ -227,9 +227,9 @@ Removing a node also removes its wires and does not join the nodes on its two si
 
 ### Consent
 
-Talk AI, the chatbox and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns one on, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off. For a plugin it asks every time, because turning the node off drops its permission. The icon on the card of such a node has a shield: amber until the user has confirmed, and a quiet one with a check after that.
+Talk AI, the chatbox and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns on Talk AI or the chatbox, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off. For a plugin the question comes when its program is registered ([Plugins](#plugins)), and the node then turns on without one. The icon on the card of such a node has a shield: amber until the user has confirmed, and a quiet one with a check after that.
 
-The consent for Talk AI and the chatbox is saved in the workflow. A copy, an import or a version of the text the user has not seen asks again. The permission for a plugin is saved on the PC, apart from the workflow. Turning on a Talk AI node does not start a conversation, which has [its own consent](cross-cutting.md#consent-and-sending-data-out).
+The consent for Talk AI and the chatbox is saved in the workflow. A copy, an import or a version of the text the user has not seen asks again. The permission for a plugin is saved on the PC with the registered program, apart from the workflow. The plugin nodes of a copy or an import are off, and turning one on does not ask again on a PC where its program is registered and allowed. Turning on a Talk AI node does not start a conversation, which has [its own consent](cross-cutting.md#consent-and-sending-data-out).
 
 ## Applying and starting
 
@@ -292,10 +292,14 @@ After a confirmed stop, the upper left of the graph says that everything is stop
 
 A plugin node runs a program that the user registered on this PC. The protocol, the limits and how the program is kept are in [Final text plugins](external-interfaces.md#final-text-plugins). On the screen:
 
-- "Choose folder" and "Register" copy the program. Registering does not run it. "Update" replaces the copy, "Remove" deletes it, and "Use" chooses a registered program for the node.
-- A plugin node takes one input and one output: SRT, TXT, translated SRT or a confirmed chatbox. The workflow has to be saved.
-- Turning the node on asks for permission for that program, node and destination. It tells the user that the plugin receives only final text, and that it runs with the user's permissions and can reach files and the network.
-- After an update of the program or a change of the destination, the node stays off until the user gives permission again.
+- "Choose folder", "Register" (for the example) and "Update" ask "Allow this plugin?" before they copy the program. The dialog shows the program's ID, version, license, file name and SHA-256, and has a check for each of four points: the plugin receives only final text; it runs with the user's permissions and can reach files and the network; text it receives might be seen in VRChat if it is used on both sides; and the user is asked only once. It warns that ASTAROT can't stop a malicious plugin. "Don't allow" copies nothing and changes nothing.
+- Registering does not run the program. "Update" replaces the copy, "Remove" deletes it, and "Use" chooses a registered program for the node.
+- The permission belongs to the registered copy. Adding the plugin to another node or workflow, and changing its wires or its destination, does not ask again. An update of the program does. After it, the nodes of the open workflow that were on stay on, and a node whose connections do not allow the plugin goes off and the app says why. Other saved workflows still name the previous copy, so their nodes for that plugin are off the next time they are read. "Use" at the node chooses the new copy, and nothing is asked.
+- A copy registered in 0.10.0-beta.2 has no such permission, because that version asked for each node. The app asks once for the copy, at "Use" or at the node's switch.
+- A plugin node takes one input and one output: SRT, TXT, translated SRT or a confirmed chatbox. If the connections do not allow the plugin, turning the node on shows what to change. If the registered copy is gone or was changed, the app says to remove it and register the program again.
+- A plugin can be used both where it receives speech from others or text from the screen and where it sends to VRChat. Such a plugin could carry that text to VRChat. When an edit puts one program on both sides of a workflow, a warning with "Undo" says so. The edit stands, and the cards and the panels of those nodes keep the warning for as long as it is the case. The warning does not look at other workflows. The check at registration covers those too. Each node has its own working folder, and what a node receives from others or the screen is apart from what the user says or types there. This keeps text from mixing by accident. It does not stop a malicious plugin, and the warning says so.
+- After a failure the plugin stays stopped, and its panel says how to run it again: apply the workflow. The command is available for this even when nothing in the workflow has changed. The log names the node, the plugin and the reason.
+- A running plugin keeps the wires of the saved workflow while the user edits. After a save that changes its wires or its destination, it stops until the workflow is applied again.
 
 ## What is remembered
 
@@ -305,7 +309,7 @@ A plugin node runs a program that the user registered on this PC. The protocol, 
 | Order of the list | `workflow-order.json`, and `workflow-reserved.json` for deleted IDs | No |
 | Workflow opened last, zoom and position of each workflow, wheel behavior, flow animation | `graph-view-state.json` in the state folder | No |
 | Whether the sidebar is collapsed and the setup card closed | `config.json` | No |
-| Registered plugins and permissions | `plugins/registry.json`, `plugins/consent.json` | No |
+| Registered plugins and permissions | `plugins/registry.json`, and `allowed` in the folder of each copy | No |
 
 When `graph-view-state.json` cannot be read, the view starts from the defaults. Nothing that runs depends on it.
 
@@ -542,9 +546,9 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 ### 同意
 
-おしゃべりAI、チャットボックス、プラグイン（`requires_consent_kind`）は、追加したときはオフである。初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。プラグインは、オフにすると許可が消えるので、オンにするたびに聞く。このノードのカードでは、アイコンに盾の印が付く。確認するまでは琥珀色で、確認したあとはチェックの入った目立たない印になる。
+おしゃべりAI、チャットボックス、プラグイン（`requires_consent_kind`）は、追加したときはオフである。おしゃべりAIとチャットボックスは、初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。プラグインはプログラムを登録するときに聞き（[プラグイン](#プラグイン)）、そのあとノードをオンにするときには聞かない。このノードのカードでは、アイコンに盾の印が付く。確認するまでは琥珀色で、確認したあとはチェックの入った目立たない印になる。
 
-おしゃべりAIとチャットボックスの同意はワークフローに保存する。複製したとき、取り込んだとき、同意の文が利用者の見ていない版に変わったときは、もう一度聞く。プラグインの許可はワークフローとは別にそのPCに保存する。おしゃべりAIのノードをオンにしても会話は始まらない。会話の開始には[別の同意](cross-cutting.md#同意と外部への送信)が要る。
+おしゃべりAIとチャットボックスの同意はワークフローに保存する。複製したとき、取り込んだとき、同意の文が利用者の見ていない版に変わったときは、もう一度聞く。プラグインの許可は、ワークフローとは別に、登録したプログラムと一緒にそのPCに保存する。複製や取り込みでできたプラグインのノードはオフである。そのPCでプログラムを登録して許可してあれば、オンにするときにもう一度聞くことはない。おしゃべりAIのノードをオンにしても会話は始まらない。会話の開始には[別の同意](cross-cutting.md#同意と外部への送信)が要る。
 
 ## 適用と開始
 
@@ -607,10 +611,14 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 プラグインのノードは、利用者がそのPCに登録したプログラムを動かす。やり取りの形、制限、プログラムの保管は[確定文のプラグイン](external-interfaces.md#確定文のプラグイン)にある。画面での操作は次のとおり。
 
-- 「フォルダーを選ぶ」と「登録」でプログラムをコピーする。登録しただけでは動かない。「更新」でコピーを入れ替え、「削除」で消し、「選択」で登録済みのプログラムをノードに割り当てる。
-- プラグインのノードには入力と出力を1つずつつなぐ。出力はSRT、TXT、訳文のSRT、同意済みのチャットボックスのどれかである。ワークフローは保存してある必要がある。
-- ノードをオンにするときに、そのプログラム、ノード、出力先への許可を求める。確定した文だけをプラグインに渡すことと、プラグインが利用者の権限で動き、ファイルとネットワークを使えることを伝える。
-- プログラムを更新したときと出力先を変えたときは、もう一度許可するまでノードをオフにする。
+- 「フォルダーを選ぶ」、「登録」（見本のとき）、「更新」を押すと、プログラムをコピーする前に「このプラグインを許可しますか」と聞く。確認の画面にはプログラムのID、版、ライセンス、ファイル名、SHA-256を出し、4つの項目にチェックを付けてもらう。渡すのは確定した文だけであること、プラグインが利用者の権限で動き、ファイルとネットワークを使えること、両側で使うと受け取った文がVRChatで見えるおそれがあること、確認は1回だけであることの4つである。悪意のあるプラグインは防げないという警告も出す。「許可しない」を選ぶと、何もコピーせず、何も変えない。
+- 登録しただけでは動かない。「更新」でコピーを入れ替え、「削除」で消し、「選択」で登録済みのプログラムをノードに割り当てる。
+- 許可は登録したコピーに対するものである。別のノードやワークフローに置いたときも、つなぎ方や出力先を変えたときも、もう一度は聞かない。プログラムを更新するときは聞く。更新のあとも、開いているワークフローでオンだったノードはオンのままにする。つなぎ方が合わないノードはオフにし、理由を伝える。ほかの保存済みのワークフローは前のコピーを指しているので、次に読み込むと、そのプラグインのノードはオフになる。ノードで「選択」を押すと新しいコピーに替わり、このときは何も聞かない。
+- 0.10.0-beta.2で登録したコピーには、この許可がない。その版ではノードごとに聞いていたからである。「選択」かノードのスイッチを押したときに、そのコピーについて1回だけ聞く。
+- プラグインのノードには入力と出力を1つずつつなぐ。出力はSRT、TXT、訳文のSRT、同意済みのチャットボックスのどれかである。使えないつなぎ方のときは、ノードをオンにしようとしたときに、何を変えればよいかを伝える。登録したコピーがなくなったか、書き換えられていたときは、削除して登録し直すように伝える。
+- 同じプラグインを、聞き取った声や画面の文を受け取る場所と、VRChatへ送る場所の両方で使うことができる。そのプラグインが、受け取った文をVRChatへ運ぶおそれがある。編集で1つのプログラムがワークフローの両側に置かれたときは、「元に戻す」の付いた警告で知らせる。編集はそのまま残り、両側にあるあいだは、ノードのカードとパネルにも警告を出し続ける。ほかのワークフローは、この警告では調べない。登録するときの確認は、ほかのワークフローで使う場合も含む。作業フォルダーはノードごとに分け、同じノードでも、ほかの人の声や画面の文を受け取るときと、自分の声や入力した文を受け取るときで分ける。うっかり混ざることを防ぐためである。悪意のあるプラグインは防げず、警告にもそう書く。
+- 失敗したプラグインは止まったままになり、パネルに動かし直す方法（ワークフローの適用）を出す。ワークフローに変更がなくても、このときは適用できる。ログにはノード、プラグイン、理由を残す。
+- 編集しているあいだ、動いているプラグインは保存したワークフローのつなぎ方のまま動く。つなぎ方や出力先を変えて保存すると、もう一度適用するまで止まる。
 
 ## 記録するもの
 
@@ -620,7 +628,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 | 一覧の並び順 | `workflow-order.json`。削除した番号は`workflow-reserved.json` | 含めない |
 | 最後に開いたワークフロー、ワークフローごとの倍率と表示位置、ホイールの働き、流れの表示 | 状態のフォルダーの`graph-view-state.json` | 含めない |
 | サイドバーを畳んだか、初回設定のカードを閉じたか | `config.json` | 含めない |
-| 登録したプラグインと許可 | `plugins/registry.json`、`plugins/consent.json` | 含めない |
+| 登録したプラグインと許可 | `plugins/registry.json`と、コピーごとのフォルダーにある`allowed` | 含めない |
 
 `graph-view-state.json`を読めないとき、表示は既定から始まる。動作しているものは、このファイルに左右されない。
 

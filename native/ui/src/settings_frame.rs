@@ -193,8 +193,11 @@ struct Reveal {
     scroll: bool,
     /// The keyboard is still to be moved.
     focus: bool,
-    /// Whether the section declares the place the keyboard lands on.
+    /// Whether the section, or the setting's row, declares the place the keyboard lands on.
     landing: bool,
+    /// Whether that place is at the head of the row: the row is drawn, and its control takes no
+    /// keyboard yet ([`PageUi::row`]).
+    at_row: bool,
     /// Whether the section is still marked.
     marked: bool,
     /// When the mark goes away, as [`Ui::elapsed`] counts.
@@ -325,7 +328,7 @@ impl SettingsFrame {
         if entry.advanced {
             self.advanced_open.insert(entry.page);
         }
-        self.reveal = Some(Reveal { entry, scroll: true, focus: true, landing: true, marked: true, until: None });
+        self.reveal = Some(Reveal { entry, scroll: true, focus: true, landing: true, at_row: false, marked: true, until: None });
     }
 
     fn open_result(&mut self, result: SearchResult) {
@@ -1113,6 +1116,7 @@ impl SettingsFrame {
                     anchors: &mut this.page_anchor,
                     has_content: false,
                     waiting_for_content: false,
+                    in_row: false,
                 };
                 page_ui.stops.begin();
                 page_ui.anchors.begin();
@@ -1186,6 +1190,13 @@ pub struct PageUi<'f> {
     anchors: &'f mut ScrollAnchor,
     has_content: bool,
     waiting_for_content: bool,
+    /// Whether a [row](Self::row) is being drawn: a row in it is part of it.
+    in_row: bool,
+}
+
+/// A place of its own for the keyboard, which reads the name of the setting a result led to.
+fn landing_place(ui: &mut Ui<'_>, entry: &SettingEntry) -> Response {
+    ui.canvas(Sizing::FILL, 1.0).focusable().aria_role(Role::Group).aria_label(entry.label_text()).paint(|_| {})
 }
 
 impl<'f> PageUi<'f> {
@@ -1237,12 +1248,8 @@ impl<'f> PageUi<'f> {
         let marked = self.reveal.as_ref().is_some_and(|reveal| led_here(reveal) && reveal.marked);
         // Where the keyboard lands: a place of its own before the part, declared only while a
         // result leads here, which reads the setting's name.
-        let landing = self.reveal.as_ref().filter(|reveal| led_here(reveal) && reveal.landing).map(|reveal| {
-            let label = reveal.entry.label_text();
-            ui.key(("settings-landing", name), |ui| {
-                ui.canvas(Sizing::FILL, 1.0).focusable().aria_role(Role::Group).aria_label(&label).paint(|_| {})
-            })
-        });
+        let landing = self.reveal.as_ref().filter(|reveal| led_here(reveal) && reveal.landing && !reveal.at_row)
+            .map(|reveal| ui.key(("settings-landing", name), |ui| landing_place(ui, reveal.entry)));
         // The section body may reveal a newly loaded item in this very frame.
         // Observe focus loss first, except when the initial focus is still pending.
         if let (Some(landing), Some(reveal)) = (&landing, self.reveal.as_mut()) {
@@ -1267,7 +1274,7 @@ impl<'f> PageUi<'f> {
                 self.anchors.reveal(&response);
             }
             // Unless a control of the part took the keyboard itself ([`PageUi::reveal_target`]).
-            if let Some(landing) = landing.filter(|_| reveal.landing) {
+            if let Some(landing) = landing.filter(|_| reveal.landing && !reveal.at_row) {
                 if std::mem::take(&mut reveal.focus) {
                     ui.focus(&landing);
                 }
@@ -1296,6 +1303,45 @@ impl<'f> PageUi<'f> {
         }
     }
 
+    /// A setting's row, or its parts with `gap` between them. A search result that leads to the
+    /// setting while its control takes no keyboard ([`PageUi::reveal_target`]) shows the row, with
+    /// what it says of that, and not the head of its section, which can be a page away. The
+    /// keyboard waits at the head of the row, so that Tab goes on from there.
+    pub fn row<R>(
+        &mut self,
+        ui: &mut Ui<'_>,
+        setting: &str,
+        gap: f32,
+        body: impl FnOnce(&mut Ui<'_>, &mut PageUi<'f>) -> R,
+    ) -> R {
+        let outer = !std::mem::replace(&mut self.in_row, true);
+        let led_here = |reveal: &&mut Reveal| outer && reveal.entry.id == setting && reveal.landing;
+        // The name keeps the row the same one while rows over it come and go as the page is read.
+        // CPUI scrolls to no control that is disabled, so what is shown is what holds it.
+        let ((result, landing), response) = ui.key(("settings-row", setting), |ui| {
+            ui.column().w_fill().children_with_response(|ui| {
+                let landing = self.reveal.as_mut().filter(led_here).map(|reveal| {
+                    let landing = ui.key("settings-landing", |ui| landing_place(ui, reveal.entry));
+                    reveal.landing = !reveal.at_row || landing.focused();
+                    landing
+                });
+                (ui.column().w_fill().gap(gap).children(|ui| body(ui, self)), landing)
+            })
+        });
+        self.in_row = !outer;
+        // Unless the control took the keyboard itself.
+        if let (Some(landing), Some(reveal)) = (landing, self.reveal.as_mut().filter(led_here)) {
+            if !std::mem::replace(&mut reveal.at_row, true) {
+                reveal.focus = false;
+                ui.focus(&landing);
+            }
+            if std::mem::take(&mut reveal.scroll) {
+                self.anchors.reveal(&response);
+            }
+        }
+        result
+    }
+
     /// Tells the frame of a control of the page that takes the keyboard, in Tab order, so that
     /// Tab reaches it also while it is scrolled out of view ([`TabStops`]). A control named
     /// with [`Self::reveal_target`] is told already; this is for the others of its row, and
@@ -1321,18 +1367,20 @@ impl<'f> PageUi<'f> {
     /// to the setting, this control takes the keyboard and comes into view, as the first field
     /// of a setting does in the Tauri UI. Call it inside the setting's [section](Self::section),
     /// right after the control is declared. The control is a [Tab stop](Self::tab_stop) too.
+    /// A control that could not be changed when the result led here takes the keyboard once it
+    /// can, unless the user has moved it since.
     pub fn reveal_target(&mut self, ui: &mut Ui<'_>, setting: &str, control: &Response) {
         self.stops.add(control);
         let Some(reveal) = self.reveal.as_mut().filter(|reveal| reveal.entry.id == setting) else {
             return;
         };
-        if std::mem::take(&mut reveal.focus) {
+        let waits_at_the_head = std::mem::take(&mut reveal.landing);
+        if std::mem::take(&mut reveal.focus) || waits_at_the_head {
             ui.focus(control);
         }
         if std::mem::take(&mut reveal.scroll) {
             self.anchors.reveal(control);
         }
-        reveal.landing = false;
     }
 
     /// The settings a page keeps for later, set once for a way of using the app and then left
@@ -1625,6 +1673,7 @@ mod tests {
                     anchors: &mut frame.page_anchor,
                     has_content: false,
                     waiting_for_content: false,
+                    in_row: false,
                 };
                 let (_, area) = ui.scroll().fill().children_with_response(|ui| {
                     // A row over the card takes two lines a pass after the models were loaded.

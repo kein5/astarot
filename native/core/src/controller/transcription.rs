@@ -258,7 +258,7 @@ impl Transcription {
         super::MicMuteHooks { held_back, sync_lost }
     }
 
-    fn core(&self) -> Option<Arc<Core>> {
+    pub(super) fn core(&self) -> Option<Arc<Core>> {
         self.core.get().and_then(Weak::upgrade)
     }
 

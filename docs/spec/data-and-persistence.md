@@ -190,6 +190,20 @@ The optional microphone caption worker keeps consent beside `config.json` in `mi
 
 When saved settings exist and their `REALTIME_ASR_SETTINGS` does not choose `bundled` itself, `server` is set to `external` (the core's `Config::migrate_realtime_server`). This covers a missing `REALTIME_ASR_SETTINGS`, one without `server`, and one the core cannot read. It keeps people who used an external server with the earlier default from being moved to the bundled server by an update. The rest of the saved value is not changed. Settings with nothing saved, and files that cannot be read, are treated like a new install and stay `bundled`. No step is recorded. With the bundled server and no models yet, `/get/data/vad_available` is `false` until the recognition and VAD models are set, and the settings screen opens the models' setup.
 
+### Language of each input
+
+Each source of `REALTIME_ASR_SETTINGS` (`mic`, `speaker`) listens for the languages of its language preset, or for one language chosen for it (decision of 2026-12-23). `follow_preset` tells which:
+
+- `true`: the source follows the preset. `language` is then saved as its default, `ja` for `mic` and `auto` for `speaker`, whatever it was sent as.
+- `false`: `language` is the user's choice: a code of speech.cpp, or `auto`.
+- Absent or `null`: a source whose `language` is that default, or that has none, follows the preset. Any other language is a choice.
+- The core writes the field only for a choice of the default itself, as `false`. Everything else is saved as before.
+- A change leaves the fields it does not have as they were saved, and the result is read by the same rules. So a change of the device keeps the choice, and settings that are read and sent back as they are change nothing.
+
+The rule for an absent field reads the settings of versions before the field. They wrote the default for every source, also where nobody had chosen a language, so the default says nothing about a choice. A user who had taken another language and then the default again cannot be told apart and follows the preset too. That user chooses the language again on the Speech recognition (ASR) page. Settings with a choice of the default cannot be read by versions that do not know the field: they reject all of `REALTIME_ASR_SETTINGS`, as with `removed`.
+
+[Consent and sending data out](cross-cutting.md#consent-and-sending-data-out) says which language of a preset a session listens for.
+
 ### Compute devices and compute types
 
 Only translation (CTranslate2) has a choice of compute device and compute type. Speech recognition's `SELECTED_TRANSCRIPTION_COMPUTE_DEVICE` and `SELECTED_TRANSCRIPTION_COMPUTE_TYPE` were removed together with local Whisper, and are not loaded even if an old `config.json` has them.
@@ -529,7 +543,7 @@ In `config.json`, `WORKFLOW_SIDEBAR_COLLAPSED` defaults to `false`. Only a manua
 
 Beside the configuration, `workflow-order.json` stores `{"schema":1,"ids":[2,1]}` for two saved rows in that order. IDs are unsigned 64-bit integers. The built-in row stays first. Unlisted rows follow in ID order. New rows and copies go last. Renaming keeps the ID. Reordering keeps every deleted ID in its slot. Before deletion and on reorder, the core also writes the same list to `workflow-reserved.json` so a missing or unreadable order file cannot free a deleted ID. The copy contains no workflow content. With neither file, saved rows appear in ID order. The core never overwrites an unreadable file or an unknown schema. The core keeps only the last deleted document in memory until undo, another deletion or exit. Undo never overwrites a file.
 
-In `<id>.astarot-graph.json`, a Chatbox or Talk AI node needs both `consentConfirmed: true` and `consentVersion: 1` in its settings. A missing or malformed record or any other version turns it off, including on older graphs. A copy or import drops permission. Replacing a plugin records the verified new installation and the pending removal of the previous copy together in `plugins/registry.json`. If only cleanup fails, the editor warns the user and binds the new program to the selected node. The node stays off until the user approves the program again. If cleanup fails or the app exits, opening the list resumes cleanup. A pending removal never supplies an executable or a grant. Saving a workflow commits plugin approvals to the local `plugins/consent.json`. The plan contains no grant. A plugin can run only when the saved permission matches the workflow, node, input path, destination, installation, manifest and executable hash. The graph schema is unchanged. Versions without plugin support open a plan with an enabled plugin as unresolved and read-only. Turn off plugins and save before downgrading.
+In `<id>.astarot-graph.json`, a Chatbox or Talk AI node needs both `consentConfirmed: true` and `consentVersion: 1` in its settings. A missing or malformed record or any other version turns it off, including on older graphs. A copy or import drops this consent and turns off the plugin nodes. Replacing a plugin records the verified new installation and the pending removal of the previous copy together in `plugins/registry.json`. If only cleanup fails, the editor warns the user and binds the new program to the selected node. If cleanup fails or the app exits, opening the list resumes cleanup. A pending removal never supplies an executable or a permission. When the user allows a plugin, `allowed` in the folder of its copy records the SHA-256 of the executable. The plan contains no permission. A plugin can run only when that record and the executable both match the hash in `plugins/registry.json`, and the program is the one the plan names. A running workflow also stops a plugin whose input path or destination differs from the saved plan, until the workflow is applied again. 0.10.0-beta.2 recorded its permissions for each node in `plugins/consent.json`. Later versions do not read or change that file, so going back to 0.10.0-beta.2 finds its permissions as they were. The graph schema is unchanged. Versions without plugin support open a plan with an enabled plugin as unresolved and read-only. Turn off plugins and save before downgrading.
 
 ## Other files
 
@@ -553,7 +567,7 @@ In `<id>.astarot-graph.json`, a Chatbox or Talk AI node needs both `consentConfi
 | `secrets.json` | The same folder as `config.json` | API keys ([Where API keys are stored](#where-api-keys-are-stored)). Encrypted on Windows, permissions 0600 on Linux |
 | `exports/` | The same folder as `config.json` | Term dictionaries the user exported (`vocabulary-YYYYMMDD-HHMMSS.txt`, [Exporting to and importing from a file](#exporting-to-and-importing-from-a-file)). The app does not read them |
 | `saved_phrases/` | The same folder as `config.json` | The saved phrases' audio (#1746): a copy of each WAV file the user chose for a slot, as 16-bit PCM at the file's own rate and channels, and each phrase's recorded voice, named as `SAVED_PHRASES` names them. Written to a `.part` file first and then renamed. After each change of a slot's audio, the files of such names that no slot names are deleted; nothing else in the folder is touched. The app reads only the files the slots name |
-| `plugins/` | The same folder as `config.json` | The plugins registered for the node graph. `registry.json` lists them, and `consent.json` records what the user allowed each of them. Each plugin has a folder named by its installation ID, with the app's copy of the program (`plugin.exe`) and the folder it runs in (`work/`). The lock and the temporary files of a save in `plugins/` are named as those of `config.json` are. Removing a plugin in the app deletes its folder. The folder the user registered it from is not changed |
+| `plugins/` | The same folder as `config.json` | The plugins registered for the node graph. `registry.json` lists them. Each plugin has a folder named by its installation ID, with the app's copy of the program (`plugin.exe`), the record that the user allowed it (`allowed`) and the folders it runs in, under `work/`: for each node, one for what it receives from others or the screen and one for what the user says or types. A `consent.json` from 0.10.0-beta.2 stays and is not read. The lock and the temporary files of a save in `plugins/` are named as those of `config.json` are. Removing a plugin in the app deletes its folder. The folder the user registered it from is not changed |
 | `mic-caption-worker.json` | The same folder as `config.json` | Whether the user allows the microphone captions to run in a separate process, and for which server and model ([Speech recognition server](#speech-recognition-server)). When the file is not valid JSON and the user decides again, its earlier content is kept in `mic-caption-worker.json.unreadable-*` |
 | `graph-view-state.json` | The same folder as `config.json` | How the user last saw the node graph: the ID of the workflow opened last, the zoom and position in each workflow, and whether the wheel zooms and the flow animation is on. Written to `graph-view-state.json.tmp-<process ID>` first and then renamed. When it cannot be read, the app starts with the defaults |
 | `updates/` | The same folder as `config.json` | An update the app fetched, in a folder for each run (`run-<process ID>-<number>/`). A later start deletes the folders of the runs that ended and keeps `updates/` itself |
@@ -574,7 +588,7 @@ On Windows, the folder that holds `config.json` is the install folder, so the it
 - API keys: the keys of this folder in Credential Manager ([Where API keys are stored](#where-api-keys-are-stored)), `secrets.json`, `secrets.json.*`
 - `user_models.json`, `transcription_catalog.json`, `translation_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, and the temporary files from writes of each of them that stopped midway
 - `downloaded_models/`, `vc_runtimes/`, `logs/`, `weights/`, and `saved_phrases/`, the copies of the saved phrases' audio the app made (#1746; the files the user chose stay where they are)
-- `plugins/`: the list of the plugins, the record of what the user allowed them (`consent.json`), and the app's copies with the folders they run in. The folders the user registered them from stay. If a plugin left a link or a junction in its folder, the uninstaller deletes the link and not what it leads to
+- `plugins/`: the list of the plugins, and the app's copies with the record that the user allowed them and the folders they run in. The folders the user registered them from stay. If a plugin left a link or a junction in its folder, the uninstaller deletes the link and not what it leads to
 - `mic-caption-worker.json`, the record of whether the user allows the microphone captions in a separate process, and `mic-caption-worker.json.*` (`unreadable-*`)
 - `graph-view-state.json`, how the user last saw the node graph, and `graph-view-state.json.*` (the temporary file from a save that stopped midway)
 - `updates/`: the updates the app fetched. If `updates/` or a folder in it is a link or a junction, the uninstaller deletes the link and not what it leads to
@@ -834,6 +848,20 @@ RVCの変換でマイクの音声を区切る長さは、`DIRECT_VOICE_SETTINGS`
 `REALTIME_ASR_SETTINGS`の`server`は、ローカルの音声認識（speech.cpp）が同梱サーバー（`bundled`）を使うか、外部サーバー（`external`）を使うかを表す。新しい設定の既定は、読み上げのサーバーと同じく`bundled`である（#1266）。それまでの既定は`external`で、既定の`base_url`の`http://127.0.0.1:8080`へつないでいた。`server`のない保存値も`external`として読んでいた。
 
 保存した設定があり、その`REALTIME_ASR_SETTINGS`が自分で`bundled`を選んでいないときは、`server`を`external`にする（中核の`Config::migrate_realtime_server`）。`REALTIME_ASR_SETTINGS`がない設定、`server`のない設定、中核が読めない設定がこれに当たる。前の版の既定のまま外部サーバーを使っていた人が、更新で同梱サーバーに移らないようにするためである。保存してある値のほかの項目は変えない。何も保存していない設定と読めないファイルは新しく入れたときと同じで、`bundled`のままになる。段階は記録しない。同梱サーバーでモデルがまだないときは、認識モデルとVADモデルを設定するまで`/get/data/vad_available`は`false`で、設定画面はモデルの準備を開く。
+
+### 入力ごとの言語
+
+`REALTIME_ASR_SETTINGS`の各入力（`mic`、`speaker`）は、言語プリセットの言語か、その入力に選んだ1つの言語を聞き取る（2026-12-23 の決定）。どちらかは`follow_preset`で決まる。
+
+- `true`：プリセットに合わせる。`language`は、送られた値にかかわらず既定の値で保存する。既定は`mic`が`ja`、`speaker`が`auto`である。
+- `false`：`language`は利用者が選んだ値である。speech.cpp の言語コードか`auto`になる。
+- ないとき、または`null`：`language`が既定の値か、`language`がない入力は、プリセットに合わせる。ほかの言語なら、選んだ値とみなす。
+- 中核がこの項目を書くのは、既定と同じ値を選んだときだけで、値は`false`である。ほかの設定は前と同じ形で保存する。
+- 変更に含まれない項目は保存したときのまま残し、重ねた結果を同じ決まりで読む。そのため、機器だけの変更では選択を保ち、読んだ設定をそのまま送り返しても何も変わらない。
+
+項目がないときの決まりは、この項目がなかった版の設定を読むためにある。前の版は、だれも言語を選んでいない入力にも必ず既定の値を書いた。そのため、既定の値からは選んだかどうかが分からない。ほかの言語を選んだあとで既定の値に戻した人も見分けられず、プリセットに合わせる。その人は「音声認識（ASR）」のページで言語を選び直す。既定と同じ値を選んだ設定は、この項目を知らない版では読めない。`removed`と同じく`REALTIME_ASR_SETTINGS`全体を受け付けない。
+
+プリセットのどの言語を聞き取るかは[同意と外部への送信](cross-cutting.md#同意と外部への送信)にある。
 
 ### 計算デバイスと計算型
 
@@ -1173,7 +1201,7 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 
 設定と同じ場所に置く `workflow-order.json` に、保存した行の順番を記録します。たとえば `{"schema":1,"ids":[2,1]}` は2番、1番の順です。番号は符号なし64ビット整数です。既定の行は先頭に固定します。記録がない行は末尾に番号順で並びます。新規と複製は末尾に加え、改名では位置を変えません。並べ替えても、削除した行の番号はすべて元の位置に残します。削除の前と並べ替えのときに、同じ一覧を `workflow-reserved.json` にも書きます。順番のファイルがないか読めないときは、この控えを使って削除済みの番号の再利用を防ぎます。控えにワークフローの内容は含めません。両方のファイルがなければ番号順で表示します。読めないファイルや未知の版は上書きしません。最後に削除した内容を、取り消し、次の削除、終了のいずれかまでメモリに保持します。取り消すときに既存のファイルは上書きしません。
 
-`<id>.astarot-graph.json` のチャットボックスとおしゃべりAIのノードでは、設定に `consentConfirmed: true` と `consentVersion: 1` の両方が必要です。古い形式を含め、記録の欠落、形式の誤り、版の違いがあればオフにします。複製と取り込みでは同意を引き継ぎません。プラグインの更新時は、検証済みの新しい登録と旧コピーの削除予定を `plugins/registry.json` にまとめて記録します。旧コピーの削除だけに失敗した場合は、画面に警告を表示し、選択中のノードに新しいプログラムを設定します。もう一度許可するまでノードはオフのままです。削除に失敗した場合や途中で終了した場合は、登録一覧を開くと削除を再開します。削除予定のコピーは実行にも許可にも使いません。ワークフローを保存すると、端末の `plugins/consent.json` にプラグインの許可を記録します。計画には許可を含めません。計画、ノード、入力経路、出力先、登録番号、マニフェスト、実行ファイルのハッシュが許可の内容と一致したときだけ実行できます。グラフの形式の版は変わりません。プラグインに対応していない旧版では、オンのプラグインを含む計画全体が未解決となり、読み取り専用で開きます。旧版に戻す前にプラグインをオフにして保存してください。
+`<id>.astarot-graph.json` のチャットボックスとおしゃべりAIのノードでは、設定に `consentConfirmed: true` と `consentVersion: 1` の両方が必要です。古い形式を含め、記録の欠落、形式の誤り、版の違いがあればオフにします。複製と取り込みではこの同意を引き継がず、プラグインのノードもオフにします。プラグインの更新時は、検証済みの新しい登録と旧コピーの削除予定を `plugins/registry.json` にまとめて記録します。旧コピーの削除だけに失敗した場合は、画面に警告を表示し、選択中のノードに新しいプログラムを設定します。削除に失敗した場合や途中で終了した場合は、登録一覧を開くと削除を再開します。削除予定のコピーは実行にも許可にも使いません。利用者がプラグインを許可すると、そのコピーのフォルダーにある `allowed` に実行ファイルのSHA-256を記録します。計画には許可を含めません。この記録と実行ファイルがどちらも `plugins/registry.json` のハッシュと一致し、計画が指定したプログラムであるときだけ実行できます。動いているワークフローでは、入力経路か出力先が保存した計画と違うプラグインも、もう一度適用するまで止めます。0.10.0-beta.2は、ノードごとの許可を `plugins/consent.json` に記録していました。その後の版はこのファイルを読まず、変えません。0.10.0-beta.2に戻すと、以前の許可がそのまま使えます。グラフの形式の版は変わりません。プラグインに対応していない旧版では、オンのプラグインを含む計画全体が未解決となり、読み取り専用で開きます。旧版に戻す前にプラグインをオフにして保存してください。
 
 ## そのほかのファイル
 
@@ -1197,7 +1225,7 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 | `secrets.json` | `config.json`と同じフォルダ | APIキー（[APIキーの保存先](#apiキーの保存先)）。Windowsでは暗号化、Linuxでは権限0600 |
 | `exports/` | `config.json`と同じフォルダー | 利用者が書き出した用語辞書（`vocabulary-年月日-時分秒.txt`、[ファイルへの書き出しと読み込み](#ファイルへの書き出しと読み込み)）。アプリは読まない |
 | `saved_phrases/` | `config.json`と同じフォルダー | 定型文の音声（#1746）。利用者が枠に選んだWAVファイルの写しを、元のサンプリング周波数とチャンネル数のまま16ビットのPCMで置き、文を録音した声も置く。名前は`SAVED_PHRASES`が呼ぶもの。先に`.part`のファイルに書いてから名前を変える。枠の音声を変えるたびに、そうした名前のファイルのうち、どの枠も呼ばないものを消す。フォルダーのほかのものには触れない。アプリが読むのは、枠が呼ぶファイルだけである |
-| `plugins/` | `config.json`と同じフォルダー | ノードグラフに登録したプラグイン。`registry.json`が登録の一覧で、`consent.json`は利用者がそれぞれに許可した内容の記録。プラグインごとに登録番号の名前のフォルダーがあり、アプリが作ったプログラムのコピー（`plugin.exe`）と、それを実行するフォルダー（`work/`）が入る。`plugins/`の中で保存に使うロックと一時ファイルの名前は、`config.json`のものと同じである。アプリでプラグインを削除すると、そのフォルダーを消す。利用者が登録に使った元のフォルダーは変えない |
+| `plugins/` | `config.json`と同じフォルダー | ノードグラフに登録したプラグイン。`registry.json`が登録の一覧。プラグインごとに登録番号の名前のフォルダーがあり、アプリが作ったプログラムのコピー（`plugin.exe`）、利用者が許可した記録（`allowed`）、プログラムを実行するフォルダーが入る。実行するフォルダーは`work/`の中でノードごとに分け、ノードごとに、ほかの人の声や画面の文を受け取るときのものと、自分の声や入力した文を受け取るときのものがある。0.10.0-beta.2が残した`consent.json`は、消さず、読まない。`plugins/`の中で保存に使うロックと一時ファイルの名前は、`config.json`のものと同じである。アプリでプラグインを削除すると、そのフォルダーを消す。利用者が登録に使った元のフォルダーは変えない |
 | `mic-caption-worker.json` | `config.json`と同じフォルダー | マイクの字幕を別プロセスで処理することを利用者が許可したかどうかと、対象のサーバーとモデル（[音声認識のサーバー](#音声認識のサーバー)）。ファイルがJSONとして読めないときに利用者が選び直すと、元の内容を`mic-caption-worker.json.unreadable-*`に残す |
 | `graph-view-state.json` | `config.json`と同じフォルダー | ノードグラフを最後に見たときの表示。最後に開いたワークフローのID、ワークフローごとの拡大率と位置、ホイールで拡大縮小するかどうか、流れの表示がオンかどうかを記録する。先に`graph-view-state.json.tmp-<プロセスID>`に書いてから名前を変える。読めないときは既定の表示で始める |
 | `updates/` | `config.json`と同じフォルダー | アプリが取得した更新。実行ごとのフォルダー（`run-<プロセスID>-<番号>/`）に置く。後の起動で、終わった実行のフォルダーを消す。`updates/`自体は残す |
@@ -1218,7 +1246,7 @@ Windowsでは`config.json`を置くフォルダーがインストール先なの
 - APIキー: 資格情報マネージャーにあるこのフォルダーのキー（[APIキーの保存先](#apiキーの保存先)）、`secrets.json`、`secrets.json.*`
 - `user_models.json`、`transcription_catalog.json`、`translation_catalog.json`、`voice_mute_state.json`、`telemetry_state.json`と、それぞれを書く途中で止まったときの一時ファイル
 - `downloaded_models/`、`vc_runtimes/`、`logs/`、`weights/`と、アプリが作った定型文の音声の写しの`saved_phrases/`（#1746。利用者が選んだファイルは元の場所に残る）
-- `plugins/`: プラグインの登録の一覧、利用者が許可した内容の記録（`consent.json`）、アプリが作ったコピーと、それを実行するフォルダー。利用者が登録に使った元のフォルダーは残る。プラグインが自分のフォルダーにリンクやジャンクションを残していれば、リンクだけを消し、リンク先は消さない
+- `plugins/`: プラグインの登録の一覧と、アプリが作ったコピー、利用者が許可した記録、コピーを実行するフォルダー。利用者が登録に使った元のフォルダーは残る。プラグインが自分のフォルダーにリンクやジャンクションを残していれば、リンクだけを消し、リンク先は消さない
 - `mic-caption-worker.json`（マイクの字幕を別プロセスで処理することを利用者が許可したかどうかの記録）と`mic-caption-worker.json.*`（`unreadable-*`）
 - `graph-view-state.json`（ノードグラフを最後に見たときの表示）と`graph-view-state.json.*`（保存の途中で止まったときの一時ファイル）
 - `updates/`: アプリが取得した更新。`updates/`かその中のフォルダーがリンクやジャンクションなら、リンクだけを消し、リンク先は消さない

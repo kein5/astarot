@@ -357,7 +357,7 @@ enum SwitchWords {
 /// Draws a row with a switch. A press asks the core for the other value.
 pub fn switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &mut Writes, link: Option<&CoreLink>, row: SwitchRow<'_>) {
     let words = SwitchWords::Hint(row.description.map(|key| key.to_string()));
-    draw_switch_row(ui, theme, page, writes, link, row, words);
+    page.row(ui, row.id, 0.0, |ui, page| draw_switch_row(ui, theme, page, writes, link, row, words));
 }
 
 /// Draws a row with a switch and a sentence under its name ([`setting_row_trailing_with_lead`]). The
@@ -366,7 +366,7 @@ pub fn switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, wr
 pub fn switch_row_with_lead(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &mut Writes, link: Option<&CoreLink>, row: LeadSwitchRow<'_>) {
     let words = SwitchWords::Lead { lead: row.lead.to_string(), details: row.details.to_string() };
     let row = SwitchRow { id: row.id, label: row.label, description: None, on: row.on, name: row.name, blocked: row.blocked };
-    draw_switch_row(ui, theme, page, writes, link, row, words);
+    page.row(ui, row.id, 0.0, |ui, page| draw_switch_row(ui, theme, page, writes, link, row, words));
 }
 
 /// Draws a row with a switch that says `words` beside it; the row's own description is not read.
@@ -463,25 +463,27 @@ pub fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, wr
     let label = row.label.to_string();
     let disabled = !ready || writes.is_pending(row.id) || row.blocked.is_some();
     let mut pressed = false;
-    setting_row_trailing(
-        ui,
-        theme,
-        &label,
-        row.description,
-        TrailingControl::Button,
-        |ui| {
-            // The button's own words say what it does; its name adds what it does it to.
-            let words = row.button.to_string();
-            let said = [label.as_str(), words.as_str()].join(": ");
-            let response = ui.button(&words).small().ghost().disabled(disabled).aria_label(&said).row_description(row.description).response();
-            land(ui, page, row.id, &response, disabled);
-            pressed = response.clicked() && !disabled;
-            response.focused()
-        },
-        |ui| {
-            said_under(ui, theme, row.blocked, writes.refusal(row.id));
-        },
-    );
+    page.row(ui, row.id, 0.0, |ui, page| {
+        setting_row_trailing(
+            ui,
+            theme,
+            &label,
+            row.description,
+            TrailingControl::Button,
+            |ui| {
+                // The button's own words say what it does; its name adds what it does it to.
+                let words = row.button.to_string();
+                let said = [label.as_str(), words.as_str()].join(": ");
+                let response = ui.button(&words).small().ghost().disabled(disabled).aria_label(&said).row_description(row.description).response();
+                land(ui, page, row.id, &response, disabled);
+                pressed = response.clicked() && !disabled;
+                response.focused()
+            },
+            |ui| {
+                said_under(ui, theme, row.blocked, writes.refusal(row.id));
+            },
+        );
+    });
     pressed
 }
 
@@ -566,19 +568,21 @@ pub fn slider_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, sl
     let label = row.label.to_string();
     let description = row.description.map(|key| key.to_string());
     let mut save = None;
-    setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
-        let mut focused = false;
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                let spec = SliderSpec { blocked: row.blocked, id: row.id, name: &label, description: description.as_deref(), value: row.value, min: row.min, max: row.max, step: row.step, said: row.said, disabled: row.disabled };
-                let slid = slider_field(ui, page, sliders, spec);
-                focused = slid.focused;
-                save = slid.save;
-                ui.text((row.said)(slid.shown)).text_color(theme.palette.secondary_text);
+    page.row(ui, row.id, 0.0, |ui, page| {
+        setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+            let mut focused = false;
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                    let spec = SliderSpec { blocked: row.blocked, id: row.id, name: &label, description: description.as_deref(), value: row.value, min: row.min, max: row.max, step: row.step, said: row.said, disabled: row.disabled };
+                    let slid = slider_field(ui, page, sliders, spec);
+                    focused = slid.focused;
+                    save = slid.save;
+                    ui.text((row.said)(slid.shown)).text_color(theme.palette.secondary_text);
+                });
+                said_under(ui, theme, row.blocked.map(|key| key.to_string()).as_deref(), row.refusal);
             });
-            said_under(ui, theme, row.blocked.map(|key| key.to_string()).as_deref(), row.refusal);
+            focused
         });
-        focused
     });
     save
 }
@@ -660,17 +664,19 @@ pub fn choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, ro
     let label = row.label.to_string();
     let description = row.description.map(|key| key.to_string());
     let mut chosen = row.value.to_owned();
-    setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
-        let mut focused = false;
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let reason = row.blocked.map(|key| key.to_string());
-            let hint = [description.as_deref(), reason.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
-            let response = ui.select(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).row_description((!hint.is_empty()).then_some(hint.as_str())).response();
-            land(ui, page, row.id, &response, row.disabled);
-            focused = response.focused();
-            said_under(ui, theme, row.blocked.map(|key| key.to_string()).as_deref(), row.refusal);
+    page.row(ui, row.id, 0.0, |ui, page| {
+        setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+            let mut focused = false;
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                let reason = row.blocked.map(|key| key.to_string());
+                let hint = [description.as_deref(), reason.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+                let response = ui.select(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).row_description((!hint.is_empty()).then_some(hint.as_str())).response();
+                land(ui, page, row.id, &response, row.disabled);
+                focused = response.focused();
+                said_under(ui, theme, row.blocked.map(|key| key.to_string()).as_deref(), row.refusal);
+            });
+            focused
         });
-        focused
     });
     (chosen != row.value && !row.disabled).then_some(chosen)
 }
@@ -993,13 +999,15 @@ pub fn text_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, text
     let label = row.label.to_string();
     let description = row.description.map(|key| key.to_string());
     let (mut focused, mut submitted) = (false, false);
-    setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let spec = TextSpec { blocked: row.blocked, range: row.range, id: row.id, name: &label, description: description.as_deref(), saved: row.saved, placeholder: row.placeholder.as_deref(), width: Some(row.width), disabled: row.disabled, pending: row.pending };
-            (focused, submitted) = text_field(ui, page, texts, spec);
-            said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
+    page.row(ui, row.id, 0.0, |ui, page| {
+        setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                let spec = TextSpec { blocked: row.blocked, range: row.range, id: row.id, name: &label, description: description.as_deref(), saved: row.saved, placeholder: row.placeholder.as_deref(), width: Some(row.width), disabled: row.disabled, pending: row.pending };
+                (focused, submitted) = text_field(ui, page, texts, spec);
+                said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
+            });
+            focused
         });
-        focused
     });
     texts.settle(row.id, row.saved, focused, submitted)
 }

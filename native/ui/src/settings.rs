@@ -1365,7 +1365,8 @@ impl SettingsApp {
     }
 
     fn progress_for(&self, found: &first_run::Found) -> SetupProgress {
-        let inputs = self.setup_monitor.inputs(&self.config, found);
+        let mut inputs = self.setup_monitor.inputs(&self.config, found);
+        inputs.recognition_coming = [self.transcription_page.downloads(), &self.downloads].iter().any(|downloads| downloads.complete_recognition(&self.config));
         let active = self.realtime.as_ref().and_then(|rt| rt.backend().core().active_project());
         crate::setup_progress::for_workflow(inputs, active.as_ref())
     }
