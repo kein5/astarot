@@ -17,7 +17,8 @@ use astarot_i18n::keys::voice as voice_text;
 use astarot_ui::node_graph::canvas::Camera;
 use astarot_ui::settings_frame::PageId;
 use cpui::accesskit::{Node, Toggled};
-use cpui::Shortcut;
+use cpui::{CursorIcon, Shortcut};
+use segal_cpui::node_card::{CARD_HEADER_HEIGHT, CARD_WIDTH};
 use serde_json::Value;
 
 /// Two microphones, two speakers and two outputs. None can be opened.
@@ -854,6 +855,60 @@ fn tab_goes_through_one_opened_card_at_a_time() {
     assert!(stops.contains(&field(RVC, ng::settings::PITCH)), "{stops:#?}");
     let mic = [hide(MIC), field(MIC, device_text::LABEL_AUTO_SELECT)];
     assert!(!stops.iter().any(|stop| mic.contains(stop)), "{stops:#?}");
+    desk.done();
+}
+
+#[test]
+fn the_pointer_is_a_hand_only_where_a_card_is_taken_hold_of() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    let hand = |desk: &mut Desk, (x, y): (f32, f32)| {
+        desk.ctx.input.pointer = Some(desk.on_card("rvc.self", x, y));
+        desk.frame();
+        desk.now += Duration::from_millis(16);
+        desk.ctx.input.time = Some(desk.now);
+        let shape = desk.ctx.frame(&mut desk.target, &mut desk.app).cursor;
+        matches!(shape, CursorIcon::Grab | CursorIcon::Grabbing)
+    };
+    desk.go_to(&show(RVC));
+    let (switch, right) = (CARD_WIDTH - 33., CARD_WIDTH - 12.);
+    for (at, holds) in [
+        ((3., 2.), true), ((100., 20.), true), ((100., 38.), true), ((200., 3.), true), ((right, 3.), true),
+        ((switch, 20.), false), ((100., 44.), false), ((100., 90.), false), ((CARD_WIDTH - 4., 3.), false), ((-20., 20.), false), ((100., -6.), false),
+    ] {
+        assert_eq!(hand(&mut desk, at), holds, "{at:?}");
+    }
+    // While it is moved the hand is closed, and nothing else has it.
+    let name = desk.on_card("rvc.self", 100., 20.);
+    desk.ctx.input.pointer = Some(name);
+    (desk.ctx.input.pressed, desk.ctx.input.down) = (true, true);
+    desk.frame();
+    desk.ctx.input.pressed = false;
+    desk.ctx.input.pointer = Some((name.0 + 40., name.1 + 40.));
+    desk.frame();
+    assert_eq!(desk.ctx.frame(&mut desk.target, &mut desk.app).cursor, CursorIcon::Grabbing);
+    desk.done();
+}
+
+#[test]
+fn an_opened_card_shows_what_can_only_be_read_there() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    let rows = |desk: &Desk| {
+        let words: Vec<_> = desk.ctx.accessibility().nodes.iter().filter(|(_, n)| n.role() == Role::Label).filter_map(|(_, n)| Some((n.label().or(n.value())?.to_owned(), n.bounds()?))).collect();
+        [("モデル", "モデル未選択"), ("処理デバイス", "GPU/Auto")].map(|row| [row.0, row.1].map(|text| words.iter().find(|(word, _)| word == text).map(|(_, place)| *place)))
+    };
+    desk.go_to(&show("音声認識"));
+    assert_eq!(rows(&desk), [[None; 2]; 2], "a closed card keeps them to itself");
+    desk.open_as_it_is("音声認識");
+    let rows = rows(&desk).map(|row| row.map(|place| place.expect("each has its name and its value")));
+    let (left, top) = desk.on_card("asr.mic", 0., CARD_HEADER_HEIGHT);
+    for [name, value] in rows {
+        // The name starts every row and the value ends it, on one line inside the card.
+        assert!((name.x0 as f32 - left - 14.).abs() < 1. && (left + CARD_WIDTH - 14. - value.x1 as f32).abs() < 1., "{name:?} {value:?}");
+        assert!(name.x1 < value.x0 && name.y0 < value.y1 && value.y0 < name.y1 && name.y0 as f32 > top, "{name:?} {value:?}");
+    }
+    assert!(rows[0][0].y1 <= rows[1][0].y0, "{rows:?}");
     desk.done();
 }
 
