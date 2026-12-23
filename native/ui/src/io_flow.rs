@@ -662,6 +662,23 @@ fn forecast(outlook: Option<Outlook>) -> Vec<String> {
     ]
 }
 
+/// What a save that failed asks of the user.
+fn save_failure(error: &std::io::Error) -> astarot_i18n::Key {
+    use std::io::ErrorKind::{QuotaExceeded, StorageFull, WouldBlock};
+    match error.kind() {
+        // Another write in the settings folder took longer than a save waits for it.
+        WouldBlock => text::SAVE_BUSY,
+        StorageFull | QuotaExceeded => text::SAVE_FULL,
+        _ => text::SAVE_FAILED,
+    }
+}
+
+/// Whether the answer to a command says that it failed.
+pub(crate) fn is_failure(answer: astarot_i18n::Key) -> bool {
+    matches!(answer, text::STOP_FAILED | text::SAVE_FAILED | text::SAVE_BUSY | text::SAVE_FULL | text::INVALID_PROJECT
+        | text::FILE_ERROR | text::SHARE_FAILED | text::IMPORT_FAILED | text::RECOVERY_FAILED)
+}
+
 fn prepare_destination(action: FileAction) -> FileResult {
     let parent = match &action {
         FileAction::Start(_, path, _) => std::path::Path::new(path),
@@ -843,7 +860,7 @@ impl IoFlow {
         self.file_notice = None;
         let result = controller.backend().core().save_project(project);
         self.library = None;
-        self.notice = Some(if result.is_ok() { text::SAVED } else { text::SAVE_FAILED });
+        self.notice = Some(result.as_ref().map_or_else(save_failure, |_| text::SAVED));
         result.ok()
     }
 
@@ -1187,6 +1204,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_save_that_found_no_room_asks_for_space() {
+        // The system's codes for a full disk and for a quota used up.
+        for code in if cfg!(windows) { [112, 1295] } else { [28, 122] } {
+            assert_eq!(save_failure(&std::io::Error::from_raw_os_error(code)), text::SAVE_FULL, "{code}");
+        }
+    }
 
     #[test]
     fn recording_warnings_distinguish_playable_absent_and_unfinished_files() {

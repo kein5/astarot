@@ -1,6 +1,7 @@
 //! What the bottom bar says: one thing at a time on one line, the most pressing first. What was said before stays under the bell.
 use super::sidebar::{report_items, report_text, state_label};
 use super::*;
+use crate::io_flow::is_failure;
 use crate::notices::{Notice, NoticeTone};
 use astarot_core::controller::messages::plan::workflow::{StopReport, StopState};
 use cpui::{Color, Font, accesskit::Role};
@@ -212,8 +213,7 @@ impl NodeGraphViewState {
         }
         self.sidebar.said.answer = answer;
         let Some(key) = answer else { return self.unsay(ANSWER) };
-        let failed = matches!(key, flow_text::SAVE_FAILED | flow_text::INVALID_PROJECT | flow_text::FILE_ERROR
-            | flow_text::SHARE_FAILED | flow_text::IMPORT_FAILED | flow_text::RECOVERY_FAILED);
+        let failed = is_failure(key);
         let text = if key == flow_text::SAVE_FAILED { words::SAVE_FAILED } else { key }.to_string();
         let tone = match key {
             _ if failed => NoticeTone::Failed,
@@ -657,8 +657,10 @@ mod tests {
         hear(&mut view, Some(flow_text::SAVED));
         assert_eq!((says(&view), view.sidebar.notices.len()), (Some(flow_text::SAVED.to_string()), 2));
         // A failure stays, and the bar itself has what a stop comes to.
-        hear(&mut view, Some(flow_text::SAVE_FAILED));
-        assert!(view.sidebar.said.items[0].notice.sticky);
+        for failure in [flow_text::SAVE_BUSY, flow_text::SAVE_FULL, flow_text::SAVE_FAILED] {
+            hear(&mut view, Some(failure));
+            assert!(view.sidebar.said.items[0].notice.sticky, "{failure}");
+        }
         hear(&mut view, Some(flow_text::STOPPING));
         assert_eq!(says(&view), None);
     }
