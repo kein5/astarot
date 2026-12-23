@@ -6,11 +6,13 @@
 //! SteamVR quits, the thread waits for it again. [`Overlay::shutdown`] stops the thread and closes
 //! the connection.
 //!
-//! The controllers ([`input`]) point with a laser and grab, move and scale the subtitles.
+//! The controllers ([`input`]) point with a laser and grab, move and scale the subtitles. They
+//! press what is on the app's pages inside VR ([`panes`]), which have overlays only while they are on.
 //!
 //! [`overlay.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay.py
 
 mod input;
+mod panes;
 
 use crate::layout;
 use crate::math::{self, Mat34, Mat4, Tracker};
@@ -135,12 +137,16 @@ struct State {
     events: Vec<Event>,
     /// The controllers: pointing and grabbing.
     input: input::Interaction,
+    /// The app's pages inside VR.
+    panes: panes::Panes,
 }
 
 struct Shared {
     options: Options,
     state: Mutex<State>,
     wake: Condvar,
+    /// Something happened on the app's pages, or they came or went.
+    panes_changed: Condvar,
     thread: Mutex<Option<JoinHandle<()>>>,
     epoch_start: Instant,
 }
@@ -176,8 +182,10 @@ impl Overlay {
             position_pending: HashSet::new(),
             events: Vec::new(),
             input: input::Interaction::default(),
+            panes: panes::Panes::default(),
         };
-        Self { shared: Arc::new(Shared { options, state: Mutex::new(state), wake: Condvar::new(), thread: Mutex::new(None), epoch_start: now }) }
+        let (wake, panes_changed) = (Condvar::new(), Condvar::new());
+        Self { shared: Arc::new(Shared { options, state: Mutex::new(state), wake, panes_changed, thread: Mutex::new(None), epoch_start: now }) }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -412,6 +420,7 @@ impl Overlay {
             self.apply_width(state, surface)?;
             self.update_position(state, surface)?;
         }
+        self.make_panes(state);
         Ok(())
     }
 
@@ -531,8 +540,9 @@ impl Overlay {
             if let Err(error) = self.tick(&mut state) {
                 self.log(&format!("overlay: {error}"));
             }
-            // Quicker while a window is held.
-            let interval = Duration::from_secs_f64(timing::loop_interval(state.input.grabbing.is_some()));
+            // Quicker while a window is held or a page is pointed at.
+            let quick = state.input.grabbing.is_some() || state.panes.wants_quick_ticks();
+            let interval = Duration::from_secs_f64(timing::loop_interval(quick));
             self.flush(state);
             let mut state = self.lock();
             let deadline = started + interval;
@@ -562,6 +572,7 @@ impl Overlay {
             }
         };
         let seconds = self.seconds(now);
+        self.update_panes(state, &pose_of, seconds);
         if let Err(error) = self.update_input(state, &pose_of, seconds) {
             self.on_input_error(state, &error);
         }
@@ -596,6 +607,8 @@ impl Overlay {
         state.submitted.clear();
         state.position_pending.clear();
         state.input = input::Interaction::default();
+        state.panes.disconnected();
+        self.shared.panes_changed.notify_all();
         state.session = None;
         self.flush(state);
         self.log("overlay: stopped");

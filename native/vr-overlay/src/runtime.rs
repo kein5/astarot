@@ -223,6 +223,8 @@ pub mod fake {
         pub alphas: HashMap<Handle, f64>,
         pub colors: HashMap<Handle, [f32; 3]>,
         pub captions: Vec<(Handle, u32, u32)>,
+        /// The pixels of what each overlay shows. Set it to an empty map to keep them.
+        pub pictures: Option<HashMap<Handle, Vec<u8>>>,
         /// The manifests in SteamVR's list (`AddApplicationManifest`), in the order added.
         pub manifests: Vec<std::path::PathBuf>,
         /// The applications read from them: key → (its manifest, the binary it names, made
@@ -418,6 +420,9 @@ pub mod fake {
             }
             let mut s = self.state.lock().unwrap();
             assert_eq!(rgba.len(), (width * height * 4) as usize);
+            if let Some(pictures) = &mut s.pictures {
+                pictures.insert(overlay, rgba.to_vec());
+            }
             s.raw.insert(overlay, (width, height));
             s.calls.push(format!("raw {overlay} {width}x{height}"));
             Ok(())

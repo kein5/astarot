@@ -20,6 +20,16 @@ pub const GRAB_SMOOTH_TAU_SEC: f64 = 0.06;
 pub const GRAB_SMOOTH_MAX_SPEED_M: f64 = 0.3;
 /// How far the laser points up from the controller tip.
 pub const LASER_PITCH_UP_DEG: f64 = 12.0;
+/// Where a page opens before the eyes: this far away, a little below them.
+pub const OPEN_DISTANCE_M: f64 = 0.75;
+pub const OPEN_BELOW_EYE_M: f64 = 0.1;
+/// How far down and up it follows the gaze (up positive), so that a look at the wrist opens it
+/// above the hands.
+pub const OPEN_PITCH_RANGE_DEG: (f64, f64) = (-25.0, 20.0);
+/// A page is out of sight past these (leaving, coming back), so that a head that sways at the
+/// border does not change it again and again.
+pub const OUT_OF_SIGHT_DEG: (f64, f64) = (60.0, 50.0);
+pub const OUT_OF_SIGHT_DISTANCE_M: (f64, f64) = (3.0, 2.7);
 
 /// Rotation about the tip's x axis that points the laser `degrees` up (`laserTilt`).
 pub fn laser_tilt(degrees: f64) -> Mat4 {
@@ -59,6 +69,52 @@ pub fn pose_facing(position: Vec3, target: Vec3, up: Option<Vec3>) -> Mat4 {
 /// At `position`, facing the head and upright for the person looking (`faceHead`).
 pub fn face_head(position: Vec3, head: &Mat4) -> Mat4 {
     pose_facing(position, math::translation(head), Some(math::axis(head, 1)))
+}
+
+/// Before the eyes, its pitch kept in [`OPEN_PITCH_RANGE_DEG`], facing the head: where a page
+/// opens.
+pub fn before_the_eyes(head: &Mat4) -> Mat4 {
+    let eyes = math::translation(head);
+    let gaze = math::neg(math::axis(head, 2));
+    let mut forward = [gaze[0], 0.0, gaze[2]];
+    if math::norm(forward) < 1e-6 {
+        // Straight up or down: the top of the head says which way the body faces.
+        let up = math::scale(math::axis(head, 1), -gaze[1].signum());
+        forward = [up[0], 0.0, up[2]];
+    }
+    let forward = normalized_or_self(forward);
+    let (low, high) = OPEN_PITCH_RANGE_DEG;
+    let pitch = gaze[1].clamp(-1.0, 1.0).asin().to_degrees().clamp(low, high).to_radians();
+    let direction = math::add(math::scale(forward, pitch.cos()), [0.0, pitch.sin(), 0.0]);
+    let ahead = math::add(eyes, math::scale(direction, OPEN_DISTANCE_M));
+    pose_facing(math::sub(ahead, [0.0, OPEN_BELOW_EYE_M, 0.0]), eyes, None)
+}
+
+/// Whether something at `position` is away from where the head looks, or far from it. `was_out`
+/// is what this said the last time.
+pub fn is_out_of_sight(head: &Mat4, position: Vec3, was_out: bool) -> bool {
+    let (leaving, back) = (OUT_OF_SIGHT_DEG, OUT_OF_SIGHT_DISTANCE_M);
+    let (degrees, limit) = if was_out { (leaving.1, back.1) } else { (leaving.0, back.0) };
+    let way = math::sub(position, math::translation(head));
+    let distance = math::norm(way);
+    if distance < 1e-6 {
+        return false;
+    }
+    distance > limit || math::dot(math::scale(way, 1.0 / distance), math::neg(math::axis(head, 2))) < degrees.to_radians().cos()
+}
+
+/// Whether the face (+Z) of `page` turns to the head within `face_deg` and it is within
+/// `gaze_deg` of the gaze. Controllers differ in their axes, so the page's own pose decides, not
+/// the hand's.
+pub fn is_looked_at(page: &Mat4, head: &Mat4, face_deg: f64, gaze_deg: f64) -> bool {
+    let to_head = math::sub(math::translation(head), math::translation(page));
+    let distance = math::norm(to_head);
+    if distance < 1e-6 {
+        return false;
+    }
+    let to_head = math::scale(to_head, 1.0 / distance);
+    math::dot(math::axis(page, 2), to_head) >= face_deg.to_radians().cos()
+        && math::dot(math::axis(head, 2), to_head) >= gaze_deg.to_radians().cos()
 }
 
 /// On the sphere of `radius` around the eyes, in the direction of `point`, facing the head
@@ -200,6 +256,56 @@ mod tests {
         let pose = face_head([0.3, 1.0, -0.2], &head);
         let to_head = math::sub(math::translation(&head), math::translation(&pose));
         assert!((math::dot(math::axis(&pose, 2), to_head) - math::norm(to_head)).abs() < 1e-9);
+    }
+
+    /// A head at eye height that looks `pitch` degrees up, towards -Z.
+    fn looking(pitch: f64) -> Mat4 {
+        let mut head = laser_tilt(pitch);
+        math::set_axis(&mut head, 3, [0.0, 1.6, 0.0]);
+        head
+    }
+
+    #[test]
+    fn a_page_opens_upright_before_the_eyes_whatever_the_head_looks_at() {
+        for pitch in [0.0, 15.0, -20.0, -60.0, -90.0, 80.0, 90.0] {
+            let head = looking(pitch);
+            let page = before_the_eyes(&head);
+            let at = math::translation(&page);
+            let way = math::sub(math::add(at, [0.0, OPEN_BELOW_EYE_M, 0.0]), [0.0, 1.6, 0.0]);
+            assert!((math::norm(way) - OPEN_DISTANCE_M).abs() < 1e-9, "{pitch}: {at:?}");
+            assert!(way[2] < 0.0 && way[0].abs() < 1e-9, "{pitch}: ahead of the body, {way:?}");
+            let up = (way[1] / OPEN_DISTANCE_M).asin().to_degrees();
+            assert!((up - pitch.clamp(OPEN_PITCH_RANGE_DEG.0, OPEN_PITCH_RANGE_DEG.1)).abs() < 1e-6, "{pitch}: {up}");
+            assert!(math::axis(&page, 0)[1].abs() < 1e-9, "{pitch}: it does not lean");
+            assert!(is_looked_at(&page, &before_the_eyes_look(at), 1.0, 1.0), "{pitch}: it faces the eyes");
+        }
+    }
+
+    #[test]
+    fn a_page_opens_ahead_of_the_body_under_a_gaze_straight_down() {
+        // Exactly down: the gaze has no way ahead, and the top of the head has.
+        let mut head = math::IDENTITY;
+        math::set_axis(&mut head, 1, [0.0, 0.0, -1.0]);
+        math::set_axis(&mut head, 2, [0.0, 1.0, 0.0]);
+        assert!(math::translation(&before_the_eyes(&head))[2] < -0.1);
+    }
+
+    /// The head of [`looking`], turned to look at `at`.
+    fn before_the_eyes_look(at: Vec3) -> Mat4 {
+        let eyes = [0.0, 1.6, 0.0];
+        pose_facing(eyes, math::sub(math::scale(eyes, 2.0), at), None)
+    }
+
+    #[test]
+    fn a_page_out_of_sight_comes_back_only_when_clearly_in_sight() {
+        let head = head_at([0.0; 3]);
+        let at = |degrees: f64| [degrees.to_radians().sin(), 0.0, -degrees.to_radians().cos()];
+        assert!(!is_out_of_sight(&head, at(55.0), false) && is_out_of_sight(&head, at(55.0), true));
+        assert!(is_out_of_sight(&head, at(65.0), false) && !is_out_of_sight(&head, at(45.0), true));
+        // The angle alone counts, not how near it is.
+        assert!(!is_out_of_sight(&head, math::scale(at(55.0), 0.5), false) && is_out_of_sight(&head, math::scale(at(65.0), 2.0), false));
+        assert!(is_out_of_sight(&head, [0.0, 0.0, -3.1], false));
+        assert!(is_out_of_sight(&head, [0.0, 0.0, -2.8], true) && !is_out_of_sight(&head, [0.0, 0.0, -2.8], false));
     }
 
     #[test]

@@ -19,9 +19,10 @@ pub fn subtitle_visible(fadeout_duration: f64, ratio: f64) -> bool {
     fadeout_duration == 0.0 || ratio > 0.0
 }
 
-/// The overlay loop's period (`mainloop`): fast while a window is held.
-pub fn loop_interval(holding: bool) -> f64 {
-    if holding { 1.0 / 60.0 } else { 1.0 / 16.0 }
+/// The overlay loop's period (`mainloop`): fast while a window is held or a page of the app is
+/// pointed at.
+pub fn loop_interval(quick: bool) -> f64 {
+    if quick { 1.0 / 60.0 } else { 1.0 / 16.0 }
 }
 
 #[cfg(test)]
@@ -38,7 +39,7 @@ mod tests {
     }
 
     #[test]
-    fn the_loop_is_fast_while_a_window_is_held() {
+    fn the_loop_is_fast_while_it_is_used() {
         assert_eq!(loop_interval(true), 1.0 / 60.0);
         assert_eq!(loop_interval(false), 1.0 / 16.0);
     }
