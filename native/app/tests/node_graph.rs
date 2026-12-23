@@ -4765,6 +4765,52 @@ fn setup_shortcut_says_what_to_do_and_keeps_the_reason_in_its_description() {
 }
 
 #[test]
+fn setup_shortcut_leads_to_what_waits_for_the_user_before_a_model_on_its_way() {
+    use astarot_core::config::keys;
+    use astarot_ui::setup_progress::ReadinessSource;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::isolated(false, |_| {});
+    let core = run.realtime.backend().core();
+    core.config().write(keys::USAGE_PRESETS, vec!["all".to_string()]).unwrap();
+    core.save_project(core.default_project().duplicate("配信用の字幕".into())).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 8);
+    if app.first_run_mut().is_open() {
+        ctx.input.push_key(Key::Escape);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+    }
+    let missing = json!({"ready": false, "reason": "ocr_models", "action": "ocr_models"});
+    // The translation model is on its way throughout: first with chat reading's still to get, then
+    // with nothing left to do but wait.
+    for (chat_reading, opens, page) in [
+        (missing, "「チャット読み取り（OCR）」を開く", PageId::Ocr),
+        (json!({"ready": true}), "翻訳モデルの取得状況を見る", PageId::Translation),
+    ] {
+        let mut readiness = json!({"translation": {"ready": false, "reason": "translation_downloading", "action": null}, "ocr": chat_reading});
+        for feature in ["transcription_send", "transcription_receive", "rvc", "tts"] {
+            readiness[feature] = json!({"ready": true});
+        }
+        app.open_graph_workspace();
+        app.setup_monitor_mut().set_for_test(ReadinessSource::Loaded(readiness), None);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        setup_card::unfold(&mut ctx, &mut target, &mut app);
+        save_offscreen_png(&target, &format!("setup-shortcut-past-download-{page:?}.png"));
+        let checklist = ng::sidebar::CHECKLIST.to_string();
+        let shortcuts: Vec<_> = ctx.accessibility().nodes.iter().filter_map(|(_, n)| {
+            let label = n.label().filter(|label| n.role() == Role::Button && [opens, "翻訳モデルの取得状況を見る", &checklist].contains(label))?;
+            Some(label.to_owned())
+        }).collect();
+        assert_eq!(shortcuts, [opens, checklist.as_str()]);
+        click_access_node(&mut ctx, &mut target, &mut app, opens);
+        assert_eq!(app.settings_frame().page(), page);
+    }
+    run.shutdown();
+}
+
+#[test]
 fn setup_shortcut_names_the_thing_alone_where_the_sidebar_has_no_room() {
     setup_shortcut_fits_the_sidebar("ja");
 }

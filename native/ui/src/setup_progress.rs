@@ -299,6 +299,12 @@ impl SetupProgress {
         self.completed == self.total
     }
 
+    /// The feature to prepare next: one that waits for the user comes before one that is only on
+    /// its way, such as a model being downloaded.
+    pub fn next_feature(&self) -> Option<&FeatureProgress> {
+        next_feature(&self.features)
+    }
+
     /// Looks up one evaluated feature entry.
     pub fn feature(&self, feature: Feature) -> Option<&FeatureProgress> {
         self.features.iter().find(|item| item.feature == feature)
@@ -344,19 +350,9 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
     }
 
     let ready_features = features.iter().filter(|item| item.status == StepStatus::Ready).count();
-    let models_status = if features.iter().any(|item| item.status == StepStatus::Failed) {
-        StepStatus::Failed
-    } else if features.iter().any(|item| item.status == StepStatus::NeedsSetup) {
-        StepStatus::NeedsSetup
-    } else if features.iter().any(|item| item.status == StepStatus::Waiting) {
-        StepStatus::Waiting
-    } else {
-        StepStatus::Ready
-    };
-    let models_target = features
-        .iter()
-        .find(|item| item.status != StepStatus::Ready)
-        .map_or(PageId::Transcription, |item| item.target);
+    let next = next_feature(&features);
+    let models_status = next.map_or(StepStatus::Ready, |item| item.status);
+    let models_target = next.map_or(PageId::Transcription, |item| item.target);
     let models_step = SetupStep {
         id: SetupStepId::Models,
         needed: true,
@@ -448,6 +444,13 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
         completed,
         total,
     }
+}
+
+/// [`SetupProgress::next_feature`].
+fn next_feature(features: &[FeatureProgress]) -> Option<&FeatureProgress> {
+    [StepStatus::Failed, StepStatus::NeedsSetup, StepStatus::Waiting]
+        .into_iter()
+        .find_map(|status| features.iter().find(|item| item.status == status))
 }
 
 /// Only the direct mic → ASR → caption route. An edited copy with additional
