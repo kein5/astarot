@@ -192,6 +192,31 @@ fn the_pages_have_overlays_only_while_they_are_on() {
 }
 
 #[test]
+fn the_app_is_told_that_the_pages_were_gone_also_when_they_are_back_by_then() {
+    let rig = Rig::start(true);
+    rig.ticks();
+    // Off and on between two looks of the app: the launcher has lost its picture, and what the app
+    // knows of a press has no end.
+    rig.overlay.set_panes(false);
+    rig.overlay.set_panes(true);
+    let long = Duration::from_secs(60);
+    let start = Instant::now();
+    assert!(!rig.overlay.pane_events(long).0.connected, "so that it draws anew and gives the press up");
+    assert!(rig.overlay.pane_events(long).0.connected);
+    rig.overlay.show_pane(Pane::Launcher, picture(LAUNCHER_PX));
+    rig.wait("the launcher shows", || rig.visible(LAUNCHER));
+    assert!(start.elapsed() < long, "neither waited for the time to run out");
+    // Pages the app never saw have nothing to give up.
+    rig.overlay.set_panes(false);
+    assert!(!rig.overlay.pane_events(long).0.connected);
+    rig.overlay.set_panes(true);
+    rig.overlay.set_panes(false);
+    rig.overlay.set_panes(true);
+    assert!(rig.overlay.pane_events(long).0.connected);
+    rig.overlay.shutdown();
+}
+
+#[test]
 fn a_page_has_its_width_and_lies_over_the_captions_and_under_the_pointer() {
     let rig = Rig::start(true);
     let order = |key: &str| -> u32 {

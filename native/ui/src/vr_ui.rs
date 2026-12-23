@@ -223,6 +223,10 @@ impl VrUi {
         }
         let mut turn = Turn::default();
         self.listen();
+        // Also while nobody looks at the settings: a change that was answered is no longer waited for.
+        if self.writes.poll(self.controller.link()) {
+            self.look_again();
+        }
         self.press_waiting(now, &mut turn);
         let before = std::mem::replace(&mut self.view, view);
         if (before.panel == PanelView::Closed) != (view.panel == PanelView::Closed) {
@@ -375,7 +379,6 @@ impl VrUi {
     fn content(&mut self, now: Instant) -> Content {
         let looked_at = self.view.panel == PanelView::Open { in_sight: true };
         let link = Arc::clone(self.controller.link());
-        self.writes.poll(&link);
         match self.page {
             Page::Workflows => Content::Workflows,
             Page::Log => Content::Log(readouts::log_rows(&self.log, now)),
@@ -449,7 +452,11 @@ impl VrUi {
     /// Makes the presses that waited for the core's first answers, unless everything was stopped
     /// since.
     fn press_waiting(&mut self, now: Instant, turn: &mut Turn) {
-        let epoch = self.controller.backend().core().delivery_epoch();
+        // A stop from the desktop comes before this check or after what is started below, never
+        // between them.
+        let controller = Arc::clone(&self.controller);
+        let _no_stop = controller.hold_stops();
+        let epoch = controller.backend().core().delivery_epoch();
         if self.epoch != epoch {
             self.epoch = epoch;
             self.switches.cancel_project_starts();

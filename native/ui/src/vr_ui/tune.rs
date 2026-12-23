@@ -70,11 +70,33 @@ fn is_on(config: &Config, log: Log) -> bool {
     })
 }
 
-fn look_of(config: &Config, log: Log) -> Value {
-    config.read(match log {
+/// The look as it will be once the core took the changes that are on their way. The next step goes
+/// on from there.
+fn look_of(config: &Config, log: Log, writes: &Writes) -> Value {
+    let mut look = config.read(match log {
         Log::Small => keys::OVERLAY_SMALL_LOG_SETTINGS,
         Log::Large => keys::OVERLAY_LARGE_LOG_SETTINGS,
-    })
+    });
+    if let Some(waiting) = writes.latest(log.write_id()) {
+        lay_over(&mut look, waiting);
+    }
+    look
+}
+
+/// Lays the parts that `change` names over `look`. The others are null ([`change_of`]).
+fn lay_over(look: &mut Value, change: &Value) {
+    for (part, value) in change.as_object().into_iter().flatten().filter(|(_, value)| !value.is_null()) {
+        look[part] = value.clone();
+    }
+}
+
+/// The row that turns a caption on. Its look is another one, so that neither takes the place of the
+/// other while both wait for the core.
+fn show_id(log: Log) -> &'static str {
+    match log {
+        Log::Small => "vr.pages.show_small",
+        Log::Large => "vr.pages.show_large",
+    }
 }
 
 impl Tune {
@@ -86,20 +108,25 @@ impl Tune {
         let refusal = |id: &str| writes.refusal(id).map(str::to_owned);
         Self {
             log,
-            on: is_on(config, log),
-            look: look_of(config, log),
+            on: writes.switch_value(show_id(log), is_on(config, log)),
+            look: look_of(config, log, writes),
             volume: config.read(keys::TTS_OUTPUT_VOLUME),
             preset: project.tab.clone(),
             languages: TABS.iter().map(|tab| project.languages_of(tab)).collect(),
             fixed,
-            refusals: [refusal(log.write_id()), refusal(VOLUME), refusal(PRESET)],
+            refusals: [refusal(show_id(log)).or_else(|| refusal(log.write_id())), refusal(VOLUME), refusal(PRESET)],
         }
     }
 
     /// Asks the core for `change`. Returns whether the look of the captions changed, which they
     /// show at once with a sample.
     pub fn send(change: Change, link: &CoreLink, writes: &mut Writes) -> bool {
-        let look = |writes: &mut Writes, log: Log, data: &Value| writes.send(link, log.write_id(), &endpoint::set_data(log.name()), Some(data));
+        // Of the requests that wait only the last is sent, so it has the parts of those before it.
+        let look = |writes: &mut Writes, log: Log, change: Value| {
+            let mut request = writes.latest(log.write_id()).cloned().unwrap_or_else(|| change.clone());
+            lay_over(&mut request, &change);
+            writes.send(link, log.write_id(), &endpoint::set_data(log.name()), Some(&request))
+        };
         let sent = match change {
             Change::Edit(_) => return false,
             Change::Show(log, on) => {
@@ -107,15 +134,15 @@ impl Tune {
                     Log::Small => "overlay_small_log",
                     Log::Large => "overlay_large_log",
                 };
-                writes.send(link, log.write_id(), &format!("/set/{}/{name}", if on { "enable" } else { "disable" }), None) && on
+                writes.send(link, show_id(log), &format!("/set/{}/{name}", if on { "enable" } else { "disable" }), None) && on
             }
             Change::Step(log, step) => {
-                let saved = look_of(link.backend().core().config(), log);
-                let Some(value) = step.of(&saved) else { return false };
-                look(writes, log, &change_of(step.field, value))
+                let look_now = look_of(link.backend().core().config(), log, writes);
+                let Some(value) = step.of(&look_now) else { return false };
+                look(writes, log, change_of(step.field, value))
             }
-            Change::Attach(log, tracker) => look(writes, log, &placed(change_of("tracker", json!(tracker)))),
-            Change::ResetPlace(log) => look(writes, log, &placed(change_of("tracker", Value::Null))),
+            Change::Attach(log, tracker) => look(writes, log, placed(change_of("tracker", json!(tracker)))),
+            Change::ResetPlace(log) => look(writes, log, placed(change_of("tracker", Value::Null))),
             Change::Volume(volume) => {
                 writes.send(link, VOLUME, &endpoint::set_data("tts_output_volume"), Some(&json!(volume)));
                 return false;
@@ -126,8 +153,8 @@ impl Tune {
             }
         };
         if sent {
-            // Nothing is done with its answer, which echoes the text.
-            link.request(&endpoint::run("send_text_overlay"), Some(&json!(sample_text(0))));
+            // Its answer echoes the text, and nobody waits for it.
+            link.send(&endpoint::run("send_text_overlay"), Some(&json!(sample_text(0))));
         }
         sent
     }
@@ -147,10 +174,10 @@ fn is_moved(look: &Value) -> bool {
 }
 
 impl Step {
-    /// The value one step from the saved one. `None`: it is as far as it goes.
-    fn of(self, saved: &Value) -> Option<Value> {
+    /// The value one step from that of `look`. `None`: it is as far as it goes.
+    fn of(self, look: &Value) -> Option<Value> {
         let part = PARTS.iter().find(|part| part.field == self.field)?;
-        let before = part.unit.of_saved(&saved[part.field]);
+        let before = part.unit.of_saved(&look[part.field]);
         let after = (before + if self.up { part.step } else { -part.step }).clamp(part.min, part.max);
         (after != before).then(|| part.unit.to_saved(after))
     }

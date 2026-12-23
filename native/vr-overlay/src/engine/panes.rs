@@ -57,6 +57,9 @@ pub(super) struct Panes {
     events: Vec<PaneEvent>,
     /// The view [`Overlay::pane_events`] told last.
     told: PaneView,
+    /// The pages were turned off since. The app is told so once, also when they are on again by
+    /// then: its pictures and what it knows of a press went with them.
+    gone: bool,
     error: Option<String>,
     /// When overlays that SteamVR refused are asked for again.
     retry_at: Option<f64>,
@@ -170,7 +173,8 @@ impl Overlay {
         state.panes.on = on;
         if !on {
             self.drop_panes(&mut state);
-            state.panes = Panes { told: state.panes.told, ..Panes::default() };
+            let told = state.panes.told;
+            state.panes = Panes { told, gone: told.connected, ..Panes::default() };
         } else if state.initialized {
             self.make_panes(&mut state);
         }
@@ -232,10 +236,11 @@ impl Overlay {
         let deadline = Instant::now() + wait;
         let mut state = self.lock();
         loop {
-            let view = view(&state);
+            let mut view = view(&state);
+            view.connected &= !state.panes.gone;
             let now = Instant::now();
             if !state.panes.events.is_empty() || view != state.panes.told || now >= deadline {
-                state.panes.told = view;
+                (state.panes.told, state.panes.gone) = (view, false);
                 return (view, std::mem::take(&mut state.panes.events));
             }
             state = self.shared.panes_changed.wait_timeout(state, deadline - now).unwrap_or_else(|e| e.into_inner()).0;

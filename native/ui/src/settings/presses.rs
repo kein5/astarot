@@ -260,6 +260,10 @@ impl SettingsApp {
             realtime.hold_capture(hold);
         }
         let wait = self.read_voice();
+        // A stop from inside VR comes before this check or after the presses, never between them.
+        let realtime = self.realtime.clone();
+        let _no_stop = realtime.as_ref().map(|realtime| realtime.hold_stops());
+        self.check_project_stop();
         self.press_waiting();
         wait
     }

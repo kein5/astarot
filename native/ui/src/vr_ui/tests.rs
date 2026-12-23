@@ -843,6 +843,48 @@ fn a_press_that_waited_is_made_unless_everything_was_stopped_since() {
     assert_eq!(stage.notices(), []);
 }
 
+/// Runs `turn` while a stop from another thread is under way, which began before it.
+fn during_a_stop(controller: &RealtimeController, turn: impl FnOnce()) {
+    let (began, begins) = std::sync::mpsc::channel();
+    let ended = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _stop = controller.hold_stops();
+            began.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            controller.backend().core().revoke_delivery();
+            ended.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        begins.recv().unwrap();
+        turn();
+        assert!(ended.load(std::sync::atomic::Ordering::SeqCst), "it waits for the stop");
+    });
+}
+
+#[test]
+fn a_press_that_waited_is_not_made_after_a_stop_that_was_under_way() {
+    let mut stage = Stage::new(&[]);
+    stage.turn(&[]);
+    let controller = Arc::clone(&stage.controller);
+    // The core may answer in between, so it is asked until the press is one that waits.
+    for _ in 0..1000 {
+        stage.ui.switches = FeatureSwitches::new();
+        stage.ui.press_switch(Feature::MicInput, stage.now, &mut Turn::default());
+        if stage.ui.switches.is_queued(Feature::MicInput) {
+            break;
+        }
+    }
+    stage.ui.notices = NoticeList::default();
+    assert!(stage.ui.switches.is_queued(Feature::MicInput));
+    during_a_stop(&controller, || drop(stage.turn(&[])));
+    assert_eq!((stage.ui.switches.is_queued(Feature::MicInput), stage.notices()), (false, Vec::new()));
+
+    // The desktop's own presses that waited, when the stop is one from here.
+    let mut settings = crate::settings::SettingsApp::new(controller.config().clone(), astarot_platform::Platform::noop("test", false), FontConfig::default())
+        .with_realtime(Arc::clone(&controller));
+    during_a_stop(&controller, || drop(settings.sync_voice()));
+}
+
 #[test]
 fn the_captions_go_out_of_sight_and_come_back_with_their_button() {
     let mut stage = Stage::new(&[]);
@@ -980,7 +1022,9 @@ fn what_the_laser_is_on_is_named_over_the_launcher() {
         nodes(stage).iter().filter_map(|(_, node)| node.value().map(str::to_owned)).collect()
     };
     let page = |page: Page| page.name().to_string();
-    assert_eq!(said(&mut stage, &page(Page::Notices)), [page(Page::Notices)], "there is nothing more to say");
+    // On a busy PC the core may have had something to tell by now.
+    stage.ui.notices = NoticeList::default();
+    assert_eq!(said(&mut stage, &page(Page::Notices)), [page(Page::Notices)], "there is nothing more to say: {:?}", stage.notices());
     stage.ui.notices.add([Notice { tone: NoticeTone::Info, text: "a".into(), key: "a".into(), sticky: false, replaces: None }]);
     assert_eq!(said(&mut stage, &page(Page::Notices)), [page(Page::Notices), UNREAD_NOTIFICATIONS.to_string()]);
     assert_eq!(said(&mut stage, &page(Page::Log)), [page(Page::Log)]);
@@ -1082,6 +1126,38 @@ fn the_settings_change_the_captions_and_show_what_they_changed() {
     stage.until("it is on", |stage| stage.controller.config().read(keys::OVERLAY_SMALL_LOG));
     stage.turn(&[]);
     assert!(!stage.find(Role::Button, "大きくする").unwrap().is_disabled());
+}
+
+#[test]
+fn changes_made_faster_than_the_core_answers_are_all_kept() {
+    let mut stage = Stage::new(&[]);
+    stage.captions(true, false);
+    stage.press(Page::Settings.name());
+    stage.turn(&[]);
+    let look = |stage: &Stage, part: &str| stage.controller.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)[part].as_f64().unwrap();
+    let parts = ["ui_scaling", "y_pos", "z_pos"];
+    let before = parts.map(|part| look(&stage, part));
+    let place = |stage: &mut Stage, role, name| {
+        let (x, y) = stage.place(role, name);
+        [PaneInput::Move { x, y }, PaneInput::Down { x, y }, PaneInput::Up { x, y }].map(|input| PaneEvent { pane: Pane::Panel, input })
+    };
+    // Within one turn no answer is taken. The caption is off at the end and on again.
+    let pressed: Vec<_> = [
+        (Role::Button, "大きくする"), (Role::Button, "上げる"), (Role::Button, "大きくする"), (Role::Button, "遠ざける"),
+        (Role::Switch, "表示する"), (Role::Switch, "表示する"), (Role::Button, "大きくする"),
+    ].into_iter().flat_map(|(role, name)| place(&mut stage, role, name)).collect();
+    stage.turn(&pressed);
+    assert!(stage.ui.writes.has_pending());
+    assert!(stage.reads("130%") && stage.is_on("表示する"), "what was pressed shows before it is saved");
+    // Nobody looks at the page any more. The answers are taken all the same.
+    stage.view.panel = PanelView::Open { in_sight: false };
+    stage.view.launcher = false;
+    stage.until("the core took them", |stage| !stage.ui.writes.has_pending());
+    assert_eq!(stage.turn(&[]).wait, REST);
+    let changed: Vec<_> = std::iter::zip(parts, before).map(|(part, before)| ((look(&stage, part) - before) * 1000.).round()).collect();
+    assert_eq!(changed[0], 300., "three steps of the size");
+    assert!(changed[1] > 0. && changed[2] != 0., "and one of the height and of the distance: {changed:?}");
+    assert!(stage.controller.config().read(keys::OVERLAY_SMALL_LOG));
 }
 
 #[test]
