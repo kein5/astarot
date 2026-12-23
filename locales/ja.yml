@@ -713,11 +713,11 @@ config_page:
         section_label_mic_sensitivity: "マイクの感度"
         section_label_speaker_sensitivity: "スピーカーの感度"
         mute_sync_pointer: "VRChatでミュートしている間は、マイクの音声認識を止めます。"
-        # The rows to the realtime captions' microphone and game audio on the speech recognition page (#1266 ★3).
+        # An input of the realtime captions' own, kept from 0.8 and earlier (#1266 ★3). No page offers the choice now.
         realtime_mic_pointer:
             label: "リアルタイム字幕のマイク"
-            desc: "お使いのPCで動かす音声認識（speech.cpp）は、ここのマイクの代わりに、「音声認識（ASR）」の「リアルタイム字幕」で選んだマイクを聞きます。ここのマイクを使うには、そちらで「デバイスのページと同じ」を選びます。"
-            action: "マイクを変更"
+            desc: "お使いのPCで動かす音声認識（speech.cpp）は、ここのマイクの代わりに、以前の版で字幕用に選んだマイクを聞きます。「ここのマイクを使う」を押すと、マイク入力はオフになり、次にオンにしたときからここのマイクを聞きます。"
+            action: "ここのマイクを使う"
             # What speech recognition on your PC listens to now (#1510).
             in_use: "音声認識が聞くマイク: {{device}}"
             default: "システムの既定の入力"
@@ -725,8 +725,8 @@ config_page:
             unset: "まだ選んでいません"
         realtime_speaker_pointer:
             label: "リアルタイム字幕の聞き取り"
-            desc: "お使いのPCで動かす音声認識（speech.cpp）は、ここのスピーカーの代わりに、「音声認識（ASR）」の「リアルタイム字幕」で選んだ出力先の音を聞きます。ここのスピーカーを使うには、そちらで「デバイスのページと同じ」を選びます。"
-            action: "出力先を変更"
+            desc: "お使いのPCで動かす音声認識（speech.cpp）は、ここのスピーカーの代わりに、以前の版で字幕用に選んだ出力先の音を聞きます。「ここのスピーカーを使う」を押すと、聞き取りはオフになり、次にオンにしたときからここのスピーカーの音を聞きます。"
+            action: "ここのスピーカーを使う"
             # What speech recognition on your PC listens to now (#1510).
             in_use: "音声認識が聞く出力先: {{device}}"
             default: "システムの既定の出力"
@@ -739,7 +739,7 @@ config_page:
         label_device: "デバイス"
         mic_host_device:
             label: "マイク（デバイス）"
-            desc: "どのエンジンの音声認識も、ここで選んだマイクを聞きます。「音声認識（ASR）」の「リアルタイム字幕」で別のマイクを選んでいるときは、お使いのPCで動かす音声認識（speech.cpp）はそちらを聞きます。選んだマイクはRVCの入力の初期値にもなります（RVCはコントロールパネルの「ボイスチェンジャー（RVC）」スイッチで開始）。"
+            desc: "どのエンジンの音声認識も、ここで選んだマイクを聞きます。以前の版で字幕用に別のマイクを選んでいたときは、お使いのPCで動かす音声認識（speech.cpp）はそちらを聞き、下の「リアルタイム字幕のマイク」で変えられます。選んだマイクはRVCの入力の初期値にもなります（RVCはコントロールパネルの「ボイスチェンジャー（RVC）」スイッチで開始）。"
             desc_pipewire: "LinuxではPipeWireの入力デバイスを表示します。選んだマイクがRVCの入力の初期値になります（RVCはコントロールパネルの「ボイスチェンジャー（RVC）」スイッチで開始）。"
             disconnected: "選んだマイクが切断されているか特定できません。マイクをつなぎ直すか、別のマイクを選ぶか、「自動選択」をオンにしてください。"
         mic_dynamic_energy_threshold:

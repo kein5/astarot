@@ -1574,6 +1574,44 @@ fn refreshing_devices_keeps_the_missing_speaker_until_reselected_without_startin
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+/// Versions up to 0.8 let the realtime captions listen to an input of their own. No page offers
+/// that choice any more, so a saved one is given up on the Device page.
+#[test]
+fn an_input_chosen_for_the_captions_alone_gives_way_to_the_device_page() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let own = |name: &str, media_class: &str| {
+        serde_json::json!({ "endpoint": { "cookie": "7", "serial": "100", "name": name, "media_class": media_class }, "follow_default": false })
+    };
+    let run = Run::start_with(|config, services| {
+        services.audio = Arc::new(support::TwoOfEach);
+        config["REALTIME_ASR_SETTINGS"] = serde_json::json!({ "mic": own("alsa.mic", "Audio/Source"), "speaker": own("alsa.out", "Audio/Sink") });
+    });
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Device);
+    let own_inputs = |stage: &Stage<Host>| {
+        let saved = stage.app.config().read(keys::REALTIME_ASR_SETTINGS);
+        [saved.mic, saved.speaker].map(|input| (!input.follow_devices, input.endpoint.is_some()))
+    };
+    assert_eq!(own_inputs(&stage), [(true, true); 2], "what an earlier version saved is kept until it is given up");
+    let microphone = "Realtime captions microphone: Use this page's microphone";
+    let speaker = "Realtime captions listening: Use this page's speaker";
+
+    assert!(stage.says("Speech recognition listens to: alsa.mic"));
+    stage.tab_to(Role::Button, microphone);
+    stage.key(Key::Space);
+    stage.frames_until("the microphone's row is gone", |stage| stage.find(Role::Button, microphone).is_none());
+    stage.frames(1);
+    assert_eq!(stage.focused(), Some((Role::Switch, "Microphone device: Auto select".into())), "the keyboard goes on from the choice above");
+    assert_eq!(own_inputs(&stage), [(false, false), (true, true)], "the other input is untouched");
+
+    stage.click(Role::Button, speaker);
+    stage.frames_until("the speaker's row is gone", |stage| stage.find(Role::Button, speaker).is_none());
+    assert_eq!(own_inputs(&stage), [(false, false); 2]);
+    assert!(!stage.says("Speech recognition listens to:"));
+    assert!(!run.received().iter().any(|name| name.starts_with("/set/enable/transcription")), "nothing starts to listen");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
 #[test]
 fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_press() {
     let _language = astarot_i18n::testing::use_language("en");

@@ -445,7 +445,7 @@ pub struct ButtonRow<'a> {
     /// The row's id among the settings the search finds.
     pub id: &'static str,
     pub label: Key,
-    pub description: Option<Key>,
+    pub description: Option<&'a str>,
     /// What the button says.
     pub button: Key,
     /// Why it cannot be pressed now, in words.
@@ -456,20 +456,19 @@ pub struct ButtonRow<'a> {
 /// [`Writes::send`] under the row's id, so that the row waits for the answer and says a refusal.
 pub fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &Writes, ready: bool, row: ButtonRow<'_>) -> bool {
     let label = row.label.to_string();
-    let description = row.description.map(|key| key.to_string());
     let disabled = !ready || writes.is_pending(row.id) || row.blocked.is_some();
     let mut pressed = false;
     setting_row_trailing(
         ui,
         theme,
         &label,
-        description.as_deref(),
+        row.description,
         TrailingControl::Button,
         |ui| {
             // The button's own words say what it does; its name adds what it does it to.
             let words = row.button.to_string();
             let said = [label.as_str(), words.as_str()].join(": ");
-            let response = ui.button(&words).small().ghost().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
+            let response = ui.button(&words).small().ghost().disabled(disabled).aria_label(&said).row_description(row.description).response();
             land(ui, page, row.id, &response, disabled);
             pressed = response.clicked() && !disabled;
             response.focused()

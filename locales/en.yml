@@ -713,11 +713,11 @@ config_page:
         section_label_mic_sensitivity: "Microphone sensitivity"
         section_label_speaker_sensitivity: "Speaker sensitivity"
         mute_sync_pointer: "Pauses speech recognition from the microphone while you are muted in VRChat."
-        # The rows to the realtime captions' microphone and game audio on the speech recognition page (#1266 ★3).
+        # An input of the realtime captions' own, kept from 0.8 and earlier (#1266 ★3). No page offers the choice now.
         realtime_mic_pointer:
             label: "Realtime captions microphone"
-            desc: "Speech recognition on your PC (speech.cpp) listens to the microphone chosen under \"Realtime captions\" in \"Speech recognition (ASR)\" instead of this one. Choose \"Same as the Device page\" there to use this one."
-            action: "Change the microphone"
+            desc: "Speech recognition on your PC (speech.cpp) listens to the microphone chosen for captions in an earlier version, not to the one above. \"Use this page's microphone\" turns Mic input off. The next time you turn it on, it listens to the microphone above."
+            action: "Use this page's microphone"
             # What speech recognition on your PC listens to now (#1510).
             in_use: "Speech recognition listens to: {{device}}"
             default: "the system default input"
@@ -725,8 +725,8 @@ config_page:
             unset: "no microphone chosen yet"
         realtime_speaker_pointer:
             label: "Realtime captions listening"
-            desc: "Speech recognition on your PC (speech.cpp) listens to the output chosen under \"Realtime captions\" in \"Speech recognition (ASR)\" instead of this speaker. Choose \"Same as the Device page\" there to use this one."
-            action: "Change the output"
+            desc: "Speech recognition on your PC (speech.cpp) listens to the output chosen for captions in an earlier version, not to the speaker above. \"Use this page's speaker\" turns Listening off. The next time you turn it on, it listens to the speaker above."
+            action: "Use this page's speaker"
             # What speech recognition on your PC listens to now (#1510).
             in_use: "Speech recognition listens to: {{device}}"
             default: "the system default output"
@@ -739,7 +739,7 @@ config_page:
         label_device: "Device"
         mic_host_device:
             label: "Microphone device"
-            desc: "Speech recognition listens to this mic, whichever engine you use. If another mic is chosen under \"Realtime captions\" in \"Speech recognition (ASR)\", speech recognition on your PC (speech.cpp) listens to that one instead. The selected mic is also the default RVC input (Start RVC from the Voice changer (RVC) switch in the control panel)."
+            desc: "Speech recognition listens to this mic, whichever engine you use. If you chose another mic for captions in an earlier version, speech recognition on your PC (speech.cpp) listens to that one until you change it under \"Realtime captions microphone\" below. The selected mic is also the default RVC input (Start RVC from the Voice changer (RVC) switch in the control panel)."
             desc_pipewire: "On Linux this list shows PipeWire inputs. The selected mic is the default RVC input (Start RVC from the Voice changer (RVC) switch in the control panel)."
             disconnected: "The selected microphone is not connected or could not be identified. Reconnect it, choose another microphone, or turn on Auto select."
         mic_dynamic_energy_threshold:
