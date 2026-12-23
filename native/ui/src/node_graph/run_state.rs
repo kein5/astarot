@@ -46,7 +46,10 @@ impl Observed<'_> {
             .or_else(|| self.audience.any_live().then_some(active))
             .filter(|current| current.id == id);
         let on = !self.offline && current.is_some();
-        let unsure = self.offline || (applied && !on && self.stop_failed);
+        let live = if on { compute_live_node_ids(active, self.audience).len() } else { 0 };
+        // A stop that nothing confirmed leaves open whether it still runs, unless parts of it are
+        // seen to run.
+        let unsure = self.offline || (applied && live == 0 && self.stop_failed);
         let problem = if missing {
             Some((words::MISSING_SOURCE, ItemMark::Attention))
         } else if on && current.is_some_and(|current| current != item) {
@@ -69,7 +72,6 @@ impl Observed<'_> {
             None
         };
         let count = active.graph.nodes.len();
-        let live = if on { compute_live_node_ids(active, self.audience).len() } else { 0 };
         let mark = match problem.or(trouble) {
             Some((_, mark)) => mark,
             None if !on => ItemMark::Off,

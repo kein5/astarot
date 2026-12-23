@@ -278,12 +278,16 @@ impl SettingsApp {
             // A panel-only frame can receive the acknowledgement before the graph reopens.
             let projects = self.io_flow.projects(controller, false, false);
             let audience = self.build_live_audience(Some(&projects));
-            self.node_graph.observe_stop(projects.stopping, Some(result), &audience);
+            self.node_graph.observe_stop(self.io_flow.stopping_all(), Some(result), &audience);
         }
         let Some(saved) = &mut self.recovery else {
             return;
         };
         if !saved.confirmed {
+            // The end of a stop inside VR meanwhile is not the answer to this one.
+            if self.io_flow.stopping_all() {
+                return;
+            }
             let Some((seq, ok)) = controller.last_stop().get() else {
                 return;
             };

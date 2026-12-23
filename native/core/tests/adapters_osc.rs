@@ -512,7 +512,7 @@ fn workflow_reopen_never_reuses_a_stopped_sender_or_publishes_a_rejected_activat
     assert!(core.activate_workflow(saved, core.revoke_delivery()));
     assert!(!Arc::ptr_eq(&rejected, &opened.last()));
     report.connections = StopState::Stopped;
-    core.recheck_workflow_stop(core.workflow_stop_targets(None), &mut report);
+    core.recheck_workflow_stop(core.workflow_stop_targets(core.delivery_epoch(), None), &mut report);
     assert_ne!(report.connections, StopState::Stopped);
     let live = opened.last();
     assert!(!live.stopped.load(Ordering::SeqCst));

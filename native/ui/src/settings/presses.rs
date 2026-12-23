@@ -210,9 +210,15 @@ impl SettingsApp {
     pub fn poll_project_switch(&mut self) -> Option<Duration> {
         let controller = self.realtime.as_ref()?;
         let switching = self.io_flow.finish_switch(controller);
-        // A workflow was started since, here or inside VR.
-        if self.node_graph.has_stop_result() && controller.last_stop().get().is_none() {
+        if self.io_flow.take_overtaken() {
+            self.node_graph.stop_overtaken();
+            self.recovery = None;
+        }
+        // Something was started or stopped since, here or inside VR. That is what there is to tell.
+        let last = controller.last_stop().get().map(|(stop, _)| stop);
+        if self.node_graph.told_stop().is_some_and(|told| last != Some(told)) {
             self.node_graph.retire_stop_result();
+            self.io_flow.stop_report = None;
         }
         self.poll_recovery();
         if switching {

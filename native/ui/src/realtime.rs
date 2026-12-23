@@ -1399,10 +1399,12 @@ impl RealtimeController {
 
     /// Stop through the same numbered requests as the switches. No toggle can
     /// accidentally start an idle input. VR uses this path even with the panel closed.
-    pub fn stop_project(&self) -> crate::core_link::project::ProjectStop {
-        let stop = self.link.stop_project_outputs();
+    ///
+    /// With `since`, it stops nothing once something was started or stopped after that epoch.
+    pub fn stop_project(&self, since: Option<u64>) -> Option<crate::core_link::project::ProjectStop> {
+        let stop = self.link.stop_project_outputs(since)?;
         self.stop_mic_pipeline();
-        stop
+        Some(stop)
     }
 
     pub(crate) fn mic_stopped(&self) -> bool {

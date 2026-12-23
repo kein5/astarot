@@ -68,6 +68,8 @@ impl Shown {
 struct Ask {
     stop: bool,
     switch: bool,
+    /// The question before Stop all is on the panel. The one before a start is in the flow.
+    stop_open: bool,
     /// Kept from the last look: the downloads cannot be read while they change.
     downloading: bool,
 }
@@ -138,7 +140,9 @@ impl VrUi {
             self.draw_launcher(events, now, &mut turn);
             self.draw_panel(events, now, &mut turn);
             turn.wait = if looked_at(view) { LOOK_EVERY } else { REST };
-            for wake in [&self.launcher_canvas, &self.panel_canvas].into_iter().flatten().filter_map(Canvas::wake) {
+            // A page that nobody looks at is not drawn, so its time does not count.
+            let pages = [(view.launcher, &self.launcher_canvas), (view.panel == PanelView::Open { in_sight: true }, &self.panel_canvas)];
+            for wake in pages.into_iter().filter(|(looked_at, _)| *looked_at).filter_map(|(_, canvas)| canvas.as_ref()?.wake()) {
                 turn.wait = turn.wait.min(wake.saturating_duration_since(now));
             }
         } else {
@@ -164,6 +168,14 @@ impl VrUi {
         }
     }
 
+    /// The panel is to be drawn on a new canvas, which knows no question that stood on the last.
+    fn renew_panel(&mut self) {
+        let page = &mut self.panel;
+        page.ask.stop |= page.ask.stop_open;
+        page.ask.switch |= page.flow.asks();
+        self.panel_canvas = None;
+    }
+
     // ---- what is so --------------------------------------------------------------------
 
     fn read(&mut self, now: Instant) {
@@ -186,13 +198,14 @@ impl VrUi {
         (audience.starting, audience.budget_holds) = not_running(active, running, &self.held);
         let offline = snap.backend_exit_code.is_some();
         let last_stop = controller.last_stop().get();
+        let stop_failed = last_stop.is_some_and(|(_, confirmed)| !confirmed);
         let observed = Observed {
             default: &default,
             applied: applied.as_ref(),
             running: runs.as_ref(),
             audience: &audience,
             offline,
-            stop_failed: last_stop.is_some_and(|(_, confirmed)| !confirmed),
+            stop_failed,
             just_stopped: last_stop.is_some_and(|(_, confirmed)| confirmed) && !audience.any_live(),
         };
         let rows = std::iter::once(&default).chain(&self.saved).map(|project| Row {
@@ -202,17 +215,25 @@ impl VrUi {
             can_switch: !offline && project.unresolved.is_empty(),
         }).collect();
         let busy = files.stopping || self.panel.flow.switching();
+        let notice = if busy {
+            Some(flow_text::STOPPING)
+        } else if self.panel.flow.refused() {
+            Some(flow_text::INVALID_PROJECT)
+        } else {
+            stop_failed.then_some(flow_text::STOP_FAILED)
+        };
         let shown = Shown {
             language: astarot_i18n::language(),
             rows,
             busy,
-            notice: if busy { Some(flow_text::STOPPING) } else { self.panel.flow.trouble() },
+            notice,
             applied: observed.applied_id(),
         };
         let theme = theme_of(&controller);
         if theme != self.panel.theme {
             (self.launcher.theme, self.panel.theme) = (theme, theme);
-            (self.launcher_canvas, self.panel_canvas) = (None, None);
+            self.launcher_canvas = None;
+            self.renew_panel();
         }
         if shown != *self.panel.shown {
             self.panel.shown = Arc::new(shown);
@@ -248,6 +269,7 @@ impl VrUi {
         let PanelView::Open { in_sight } = self.view.panel else { return };
         let size = (PANEL_WIDTH, panel_height(self.panel.shown.rows.len()));
         if self.panel_canvas.as_ref().is_none_or(|canvas| canvas.size() != size) {
+            self.renew_panel();
             self.panel_canvas = Canvas::new(size, PANEL_RADIUS, &self.panel.theme, &self.fonts).ok();
         }
         let due = self.panel_canvas.as_ref().is_some_and(|canvas| canvas.is_due(self.revision, in_sight, now));

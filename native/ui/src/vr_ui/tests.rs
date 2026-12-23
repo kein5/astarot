@@ -154,6 +154,18 @@ impl Stage {
         }
     }
 
+    /// A stop on the desktop that nothing confirmed in time.
+    fn fail_a_stop(&self) {
+        let epoch = self.controller.backend().core().revoke_delivery();
+        let stops = self.controller.last_stop();
+        stops.began(epoch);
+        assert!(stops.ended(epoch, false));
+    }
+
+    fn asks(&mut self, question: Key) -> bool {
+        self.nodes().iter().any(|node| node.role() == Role::Dialog && node.label() == Some(&question.to_string()))
+    }
+
     fn saved(&self, name: &str) -> Box<Project> {
         Box::new(self.controller.backend().core().saved_projects().into_iter().find(|p| p.name == name).unwrap())
     }
@@ -188,6 +200,7 @@ fn the_launcher_opens_the_panel_closes_it_and_calls_it_back() {
     assert!(stage.ui.panel_canvas.is_none(), "a closed panel takes no memory");
 }
 
+// CT-24 (docs/spec/contracts.md): a press on the panel inside VR turns a workflow on.
 #[test]
 fn a_press_anywhere_on_a_row_starts_the_workflow_and_the_core_agrees() {
     let mut stage = Stage::open(&["字幕だけ", "配信用"]);
@@ -280,6 +293,7 @@ fn a_feature_that_is_on_starts_until_it_runs_and_is_held_only_while_off() {
     assert_eq!(not_running(active, running, &[first, third]), (vec![second], vec![third]));
 }
 
+// CT-24 (docs/spec/contracts.md): the panel inside VR asks before it stops everything.
 #[test]
 fn turning_a_workflow_off_asks_first_and_then_stops_everything() {
     let mut stage = Stage::open(&["配信用"]);
@@ -332,14 +346,47 @@ fn what_the_desktop_starts_and_stops_shows_on_the_open_panel() {
 #[test]
 fn a_stop_the_desktop_could_not_confirm_is_unsure_here_too() {
     let mut stage = Stage::open(&["配信用"]);
-    stage.controller.last_stop().ended(false);
+    let failed = Some(flow_text::STOP_FAILED);
+    stage.fail_a_stop();
     stage.turn(&[]);
     let lead = stage.ui.launcher.shown.lead().cloned().expect("the applied one stands for all");
     assert_eq!((lead.id, lead.run.on, lead.run.mark), (0, false, ItemMark::Failed));
+    assert_eq!(stage.ui.panel.shown.notice, failed);
+    // The desktop tries again, and it is over here as well.
+    stage.on_the_desktop(ProjectAction::StopAll);
+    stage.turn(&[]);
+    assert_eq!((stage.ui.launcher.shown.lead(), stage.ui.panel.shown.notice), (None, None));
+
+    stage.fail_a_stop();
+    stage.turn(&[]);
+    assert_eq!(stage.ui.panel.shown.notice, failed);
     // A start from here settles it, on the desktop as well.
     stage.press_row("配信用");
     stage.settle();
-    assert_eq!(stage.controller.last_stop().get(), None);
+    assert_eq!((stage.controller.last_stop().get(), stage.ui.panel.shown.notice), (None, None));
+
+    // Whether it still runs is as unsure when the core has it as running and none of it is seen to.
+    stage.fail_a_stop();
+    stage.turn(&[]);
+    let lead = stage.ui.launcher.shown.lead().cloned().expect("it is on");
+    assert_eq!((lead.name.as_str(), lead.run.on, lead.run.mark), ("配信用", true, ItemMark::Failed));
+}
+
+#[test]
+fn a_refused_start_is_told_until_the_next_press() {
+    let mut stage = Stage::open(&["配信用"]);
+    // Its file changed after the panel read it.
+    let core = stage.controller.backend().core().clone();
+    let mut newer = *stage.saved("配信用");
+    newer.name = "配信用2".into();
+    core.save_project(newer).unwrap();
+    stage.ui.files_read_at = Some(stage.now + TIMEOUT);
+    stage.press_row("配信用");
+    assert_eq!((stage.ui.panel.shown.notice, stage.running()), (Some(flow_text::INVALID_PROJECT), None));
+    stage.settle();
+    stage.press_row("配信用2");
+    stage.settle();
+    assert_eq!((stage.ui.panel.shown.notice, stage.running().as_deref()), (None, Some("配信用2")));
 }
 
 #[test]
@@ -396,4 +443,62 @@ fn nothing_is_drawn_while_nobody_looks() {
     stage.view.launcher = true;
     assert!(drew(&stage.turn(&[]), Pane::Launcher), "it is up to date once it is looked at");
     assert!(stage.turn(&[]).pictures.is_empty(), "and drawn once");
+}
+
+#[test]
+fn a_question_nobody_looks_at_costs_nothing_and_is_still_there_after() {
+    let mut stage = Stage::open(&["配信用"]);
+    stage.press_row("配信用");
+    stage.settle();
+    stage.press_row("配信用");
+    assert!(stage.asks(flow_text::STOP_QUESTION));
+    // It would be drawn anew now and then to say what stops.
+    assert!(stage.ui.panel_canvas.as_ref().unwrap().wake().is_some());
+    stage.view = PaneView { launcher: false, panel: PanelView::Open { in_sight: false }, ..stage.view };
+    for _ in 0..5 {
+        let turn = stage.turn(&[]);
+        assert_eq!((turn.wait, turn.pictures.len()), (REST, 0));
+    }
+    stage.view.launcher = true;
+    for _ in 0..5 {
+        assert_eq!(stage.turn(&[]).wait, LOOK_EVERY, "the launcher alone");
+    }
+    stage.view.panel = PanelView::Open { in_sight: true };
+    stage.turn(&[]);
+    assert!(stage.asks(flow_text::STOP_QUESTION));
+}
+
+#[test]
+fn a_question_stays_when_the_panel_changes_its_colors_or_its_size() {
+    let back = safeguard::BACK;
+    for (row, question, answer, runs) in [("字幕だけ", flow_text::STOP_QUESTION, back, "字幕だけ"), ("配信用", flow_text::APPLY_PLAN, flow_text::APPLY_PLAN, "配信用")] {
+        let mut stage = Stage::open(&["字幕だけ", "配信用"]);
+        let paint = |stage: &mut Stage, preset: &str| {
+            let theme = serde_json::json!({ "preset": preset, "custom": { "base": "#261633", "accent": "#a47af5" } });
+            stage.controller.backend().core().config().set("THEME", theme).unwrap();
+            let before = stage.ui.panel.theme;
+            stage.turn(&[]);
+            assert!(stage.ui.panel.theme != before, "{preset}");
+        };
+        stage.press_row("字幕だけ");
+        stage.settle();
+        stage.press_row(row);
+        assert!(stage.asks(question));
+        paint(&mut stage, "graphite");
+        assert!(stage.asks(question), "{row}: other colors");
+        let size = stage.ui.panel_canvas.as_ref().unwrap().size();
+        for more in ["1", "2", "3"] {
+            stage.save(more);
+        }
+        for _ in 0..8 {
+            stage.turn(&[]);
+        }
+        assert_ne!(stage.ui.panel_canvas.as_ref().unwrap().size(), size);
+        assert!(stage.asks(question), "{row}: more rows");
+        stage.click(Role::Button, &answer.to_string());
+        stage.settle();
+        assert_eq!(stage.running().as_deref(), Some(runs));
+        paint(&mut stage, "dark_plum");
+        assert!(!stage.asks(question), "{row}: once answered it does not come back");
+    }
 }

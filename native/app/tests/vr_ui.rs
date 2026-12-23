@@ -177,6 +177,8 @@ fn light(picture: &[u8]) -> usize {
     picture.as_chunks::<4>().0.iter().filter(|pixel| pixel[3] == 255 && pixel[..3].iter().all(|channel| *channel > 160)).count()
 }
 
+// CT-24 (docs/spec/contracts.md): the launcher opens the panel, whose switches turn workflows on
+// and off, and both follow the desktop.
 #[test]
 fn a_workflow_is_turned_on_and_off_from_inside_vr_and_the_desktop_is_followed() {
     let _language = astarot_i18n::testing::use_language("ja");

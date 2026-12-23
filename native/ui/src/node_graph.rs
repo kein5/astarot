@@ -312,9 +312,11 @@ pub struct NodeGraphViewState {
     focus_inspector_next: bool,
     /// True after the user clicks Emergency Stop (`StopAll`) until core confirms stopped or failed.
     pub stop_pending: bool,
-    /// Sequence number of `Projects::last_stop` observed when `StopAll` was requested.
+    /// The stop `Projects::last_stop` told when `StopAll` was requested.
     stop_pending_after: u64,
-    /// Sequence of the last successful stop shown in the UI. Never gates a start.
+    /// The last stop whose end was taken.
+    told_stop: Option<u64>,
+    /// The last successful stop shown in the UI. Never gates a start.
     confirmed_stop: Option<u64>,
     pub(crate) recovery: RecoveryDisplay,
     /// Where the words of a stop stand over the graph.
@@ -364,6 +366,7 @@ impl Default for NodeGraphViewState {
             focus_inspector_next: false,
             stop_pending: false,
             stop_pending_after: 0,
+            told_stop: None,
             confirmed_stop: None,
             recovery: RecoveryDisplay::default(),
             stopped_rect: None,
@@ -552,15 +555,23 @@ impl NodeGraphViewState {
         self.say_stopped(false);
     }
 
-    /// Whether the last stop is still told, confirmed or not.
-    pub(crate) fn has_stop_result(&self) -> bool {
-        self.sidebar.unconfirmed || self.confirmed_stop.is_some()
+    /// The stop that is still told here, confirmed or not.
+    pub(crate) fn told_stop(&self) -> Option<u64> {
+        self.told_stop.filter(|_| self.sidebar.unconfirmed || self.confirmed_stop.is_some())
     }
 
     pub(crate) fn retire_stop_result(&mut self) {
         self.sidebar.unconfirmed = false;
         self.confirmed_stop = None;
         self.say_stopped(false);
+    }
+
+    /// The stop that was waited for has nothing to tell: a later start or stop from elsewhere took
+    /// its place.
+    pub(crate) fn stop_overtaken(&mut self) {
+        self.stop_pending = false;
+        self.pending_stop_snapshot = None;
+        self.retire_stop_result();
     }
 
     pub(crate) fn observe_stop(&mut self, stopping: bool, result: Option<(u64, bool)>, audience: &LiveAudienceSummary) {
@@ -571,6 +582,7 @@ impl NodeGraphViewState {
                 && seq > self.stop_pending_after
             {
                 self.stop_pending = false;
+                self.told_stop = Some(seq);
                 self.sidebar.unconfirmed = !ok || any_live;
                 if ok {
                     self.confirmed_stop = (!any_live).then_some(seq);

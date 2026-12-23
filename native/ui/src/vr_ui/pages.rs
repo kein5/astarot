@@ -159,7 +159,8 @@ impl PanelPage {
         if std::mem::take(&mut self.ask.stop) {
             ui.open_dialog(STOP_ALL);
         }
-        if !ui.is_dialog_open(STOP_ALL) {
+        self.ask.stop_open = ui.is_dialog_open(STOP_ALL);
+        if !self.ask.stop_open {
             return;
         }
         ui.request_repaint_after(LOOK_AGAIN);
@@ -171,6 +172,7 @@ impl PanelPage {
         if crate::confirm::ask(ui, &self.theme, STOP_ALL, &flow_text::STOP_QUESTION.to_string(), Some(&detail), &flow_text::STOP_ALL.to_string()) {
             self.pressed = Some(Press::StopAll);
         }
+        self.ask.stop_open = ui.is_dialog_open(STOP_ALL);
     }
 }
 
