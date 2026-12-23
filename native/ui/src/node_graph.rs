@@ -4071,6 +4071,386 @@ pub(crate) mod tests {
         assert_eq!(view.current_project(&projects), before);
     }
 
+    /// The graph page on the saved "Plan A", driven by the pointer and the keyboard. It opens the
+    /// workflow and reads it back only through what the page does on every visit.
+    struct EditStage {
+        ctx: Context,
+        target: Offscreen,
+        page: EditPage,
+    }
+
+    struct EditPage {
+        view: NodeGraphView,
+        projects: Projects,
+        width: f32,
+    }
+
+    impl App for EditPage {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.view.show(ui, &NodeGraphContext {
+                theme: &SegalTheme::dark_studio(),
+                projects: &self.projects,
+                voice: &VoiceState::default(),
+                voice_ready: true,
+                audience: &LiveAudienceSummary::default(),
+                width: self.width,
+                height: 700.0,
+            });
+        }
+    }
+
+    impl EditStage {
+        /// Opens "Plan A" as `prepare` leaves it, at a scale where all of it is in the window.
+        fn open(prepare: impl FnOnce(&mut Project)) -> Self {
+            let mut projects = sample_projects();
+            prepare(&mut projects.saved[0]);
+            projects.saved[0].sync_runtime_from_graph();
+            let mut view = NodeGraphView::new();
+            let camera = SavedViewport { zoom: 0.5, pan: [20.0, 20.0] };
+            let mut visit = GraphViewState { last_plan_id: 1, ..Default::default() };
+            visit.set_viewport(1, camera);
+            view.restore_view_state(visit, &projects);
+            let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+            ctx.set_window_focused(true);
+            let target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
+            let mut stage = Self { ctx, target, page: EditPage { view, projects, width: 1200.0 } };
+            stage.frames(3);
+            stage
+        }
+
+        fn frames(&mut self, count: usize) {
+            for _ in 0..count {
+                let _ = self.ctx.frame(&mut self.target, &mut self.page);
+            }
+        }
+
+        fn plan(&self) -> Project {
+            self.page.view.current_project(&self.page.projects)
+        }
+
+        fn toast(&self) -> Option<&str> {
+            self.page.view.toast_message()
+        }
+
+        fn select(&mut self, ids: &[&str]) {
+            self.page.view.canvas.multi_selected = ids.iter().map(|id| (*id).to_owned()).collect();
+            self.frames(2);
+        }
+
+        fn selection(&self) -> Vec<&str> {
+            self.page.view.canvas.multi_selected.iter().map(String::as_str).collect()
+        }
+
+        fn key(&mut self, key: Key) {
+            self.ctx.input.push_key(key);
+            self.frames(2);
+        }
+
+        fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+            self.ctx.input.pointer = Some(from);
+            self.frames(1);
+            (self.ctx.input.pressed, self.ctx.input.down) = (true, true);
+            self.frames(1);
+            self.ctx.input.pressed = false;
+            self.ctx.input.pointer = Some(to);
+            self.frames(1);
+            (self.ctx.input.down, self.ctx.input.released) = (false, true);
+            self.frames(1);
+            self.ctx.input.released = false;
+            self.ctx.input.pointer = None;
+            self.frames(2);
+        }
+
+        /// Presses a button of the selection's toolbox. The page has another one named
+        /// "Duplicate", so the row that counts the selected nodes tells them apart.
+        fn press_in_toolbox(&mut self, label: astarot_i18n::Key) {
+            let count = tr!(ng::stage2::SELECTION_COUNT, count = self.selection().len()).to_string();
+            let nodes = self.ctx.accessibility().nodes;
+            let row = nodes.iter()
+                .find(|(_, n)| n.value() == Some(&count) || n.label() == Some(&count))
+                .and_then(|(_, n)| n.bounds()).expect("the toolbox");
+            let button = nodes.iter()
+                .filter(|(_, n)| n.role() == Role::Button && n.label() == Some(&label.to_string()))
+                .filter_map(|(_, n)| n.bounds())
+                .find(|b| b.y0 < row.y1 && row.y0 < b.y1)
+                .unwrap_or_else(|| panic!("no {label} in the toolbox"));
+            let at = (((button.x0 + button.x1) / 2.0) as f32, ((button.y0 + button.y1) / 2.0) as f32);
+            self.drag(at, at);
+        }
+
+        /// Where a point of the graph shows in the window.
+        fn on_screen(&self, (x, y): (f32, f32)) -> (f32, f32) {
+            let canvas = &self.page.view.canvas;
+            let (x, y) = canvas.camera.graph_to_local(x, y);
+            (canvas.viewport.x + x, canvas.viewport.y + y)
+        }
+    }
+
+    /// Lets the workflow send to the chatbox, as after its consent dialog.
+    fn agree_to_chatbox(plan: &mut Project) {
+        let chatbox = plan.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap();
+        chatbox.confirm_consent();
+        chatbox.settings.insert("enabled".into(), true.into());
+    }
+
+    /// `plan` without the nodes `ids` and every wire on them.
+    fn without_nodes(plan: &Project, ids: &[&str]) -> Project {
+        let mut left = plan.clone();
+        left.graph.nodes.retain(|n| !ids.contains(&n.id.as_str()));
+        left.graph.edges.retain(|e| !ids.contains(&e.from[0].as_str()) && !ids.contains(&e.to[0].as_str()));
+        assert_eq!(left.graph.nodes.len(), plan.graph.nodes.len() - ids.len());
+        left
+    }
+
+    #[test]
+    fn aligning_a_selection_moves_only_its_nodes_along_one_axis_in_one_undo_step() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        // Neither the leftmost nor the topmost node comes first or last in the selection.
+        let start = [("asr.mic", [400, 300]), ("in.chat", [90, 260]), ("in.mic", [700, 40]), ("tx.mic", [500, 520])];
+        let ids = start.map(|(id, _)| id);
+        for (button, aligned) in [
+            (ng::stage2::SELECTION_ALIGN_LEFT, [[90, 300], [90, 260], [90, 40], [90, 520]]),
+            (ng::stage2::SELECTION_ALIGN_TOP, [[400, 40], [90, 40], [700, 40], [500, 40]]),
+        ] {
+            let mut stage = EditStage::open(|plan| {
+                for (id, xy) in start {
+                    assert!(plan.set_node_xy(id, xy));
+                }
+            });
+            let before = stage.plan();
+            stage.select(&ids);
+            stage.press_in_toolbox(button);
+            let mut expected = before.clone();
+            for (id, xy) in ids.into_iter().zip(aligned) {
+                expected.set_node_xy(id, xy);
+            }
+            assert_eq!(stage.plan(), expected, "{button}");
+            assert_eq!(stage.selection(), ids);
+
+            // They are in line already, so a second press leaves nothing to undo.
+            stage.press_in_toolbox(button);
+            assert_eq!(stage.plan(), expected, "{button}");
+            stage.key(Key::Undo);
+            assert_eq!(stage.plan(), before, "{button}");
+        }
+    }
+
+    #[test]
+    fn duplicating_a_selection_adds_copies_that_are_off_and_carry_no_consent_or_wires() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut stage = EditStage::open(|plan| {
+            agree_to_chatbox(plan);
+            assert_eq!(plan.graph.rename_node("asr.mic", "Main microphone"), Ok(true));
+        });
+        let before = stage.plan();
+        assert!(before.routes.get("mic_chatbox").on);
+        stage.select(&["asr.mic", "out.chatbox"]);
+        stage.press_in_toolbox(ng::stage2::SELECTION_DUPLICATE);
+
+        let after = stage.plan();
+        let (kept, copies) = after.graph.nodes.split_at(before.graph.nodes.len());
+        assert_eq!(kept, before.graph.nodes);
+        assert_eq!(after.graph.edges, before.graph.edges);
+        assert_eq!((&after.routes, after.files), (&before.routes, before.files));
+        assert_eq!(copies.len(), 2);
+        for (copy, source) in copies.iter().zip(["asr.mic", "out.chatbox"]) {
+            let source = before.graph.nodes.iter().find(|n| n.id == source).unwrap();
+            assert_eq!(copy.kind, source.kind);
+            assert_eq!(copy.xy, [source.xy[0] + 36, source.xy[1] + 36]);
+            assert_eq!(copy.custom_name(), source.custom_name());
+            assert_eq!(copy.explicit_enabled(), Some(false));
+            assert!(!copy.consent_confirmed());
+            assert_eq!(copy.settings.get("guard"), source.settings.get("guard"));
+        }
+        // The copies are what is selected now, so the next drag or press works on them.
+        assert_eq!(stage.selection(), [copies[0].id.as_str(), copies[1].id.as_str()]);
+        stage.key(Key::Undo);
+        assert_eq!(stage.plan(), before);
+    }
+
+    #[test]
+    fn deleting_a_selection_takes_its_wires_and_switches_off_the_route_through_it() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let gone = ["asr.mic", "tx.mic"];
+        // The details of a node that stays remain open. Those of a node that goes close.
+        for (inspected, stays) in [("tx.mic", false), ("tx.chat", true)] {
+            let mut stage = EditStage::open(agree_to_chatbox);
+            let before = stage.plan();
+            assert!(before.routes.get("mic_chatbox").on && before.routes.get("chat_chatbox").on);
+            stage.page.view.selected_node = Some(inspected.into());
+            stage.page.view.drawer = DetailDrawer::Node(inspected.into());
+            stage.select(&gone);
+            stage.press_in_toolbox(ng::stage2::SELECTION_DELETE);
+
+            let mut expected = without_nodes(&before, &gone);
+            expected.routes.get_mut("mic_chatbox").unwrap().on = false;
+            assert_eq!(stage.plan(), expected);
+            assert!(stage.selection().is_empty());
+            assert_eq!(stage.toast(), Some("Removed 2 nodes."));
+            assert!(stage.page.view.toast.as_ref().unwrap().can_undo);
+            assert_eq!(stage.page.view.selected_node_id(), stays.then_some(inspected));
+            assert_eq!(stage.page.view.drawer, if stays {
+                DetailDrawer::Node(inspected.into())
+            } else {
+                DetailDrawer::Closed
+            });
+            stage.key(Key::Undo);
+            assert_eq!(stage.plan(), before);
+        }
+    }
+
+    #[test]
+    fn deleting_a_selection_leaves_required_guards_in_place() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut stage = EditStage::open(|plan| {
+            for node in &mut plan.graph.nodes {
+                if matches!(node.id.as_str(), "tx.mic" | "tx.chat") {
+                    node.settings.insert("requiredGuard".into(), true.into());
+                }
+            }
+        });
+        let before = stage.plan();
+        stage.select(&["out.audio", "tx.mic"]);
+        stage.press_in_toolbox(ng::stage2::SELECTION_DELETE);
+        let expected = without_nodes(&before, &["out.audio"]);
+        assert_eq!(stage.plan(), expected);
+        let removed = tr!(ng::stage2::TOAST_NODES_DELETED, count = 1).to_string();
+        assert_eq!(stage.toast(), Some(removed.as_str()));
+
+        stage.select(&["tx.chat", "tx.mic"]);
+        stage.press_in_toolbox(ng::stage2::SELECTION_DELETE);
+        assert_eq!(stage.plan(), expected);
+        assert_eq!(stage.toast(), Some(ng::stage2::TOAST_GUARD_BYPASS.to_string().as_str()));
+        assert!(!stage.page.view.toast.as_ref().unwrap().can_undo);
+        assert_eq!(stage.selection(), ["tx.chat", "tx.mic"]);
+        // The refusal is no edit: one Undo goes back to before the first press.
+        stage.key(Key::Undo);
+        assert_eq!(stage.plan(), before);
+    }
+
+    #[test]
+    fn the_delete_key_removes_the_nodes_a_marquee_selected_unless_editing_is_locked() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut stage = EditStage::open(|_| {});
+        let before = stage.plan();
+        assert!(before.routes.get("speaker_caption").on);
+        let (from, to) = (stage.on_screen((8.0, 410.0)), stage.on_screen((500.0, 580.0)));
+        stage.ctx.input.shift = true;
+        stage.drag(from, to);
+        stage.ctx.input.shift = false;
+        assert_eq!(stage.selection(), ["asr.speaker", "in.speaker"]);
+
+        stage.page.projects.busy = true;
+        stage.key(Key::Delete);
+        assert_eq!(stage.plan(), before);
+        stage.page.projects.busy = false;
+        stage.key(Key::Delete);
+        let mut expected = without_nodes(&before, &["asr.speaker", "in.speaker"]);
+        expected.routes.get_mut("speaker_caption").unwrap().on = false;
+        assert_eq!(stage.plan(), expected);
+    }
+
+    #[test]
+    fn deleting_a_wire_takes_only_that_wire_and_the_route_over_it() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut stage = EditStage::open(agree_to_chatbox);
+        let before = stage.plan();
+        let wire = EdgeKey {
+            from_node: "tx.mic".into(),
+            from_port: "text".into(),
+            to_node: "out.chatbox".into(),
+            to_port: "text".into(),
+        };
+        let end = |id: &str, dir| {
+            let node = before.graph.nodes.iter().find(|n| n.id == id).unwrap();
+            canvas::port_graph_position(node, dir, "text").unwrap()
+        };
+        let (from, to) = (end("tx.mic", PortDirection::Out), end("out.chatbox", PortDirection::In));
+        let middle = stage.on_screen(((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0));
+        stage.drag(middle, middle);
+        assert_eq!(stage.page.view.canvas.selected_edge.as_ref(), Some(&wire));
+        stage.key(Key::Delete);
+
+        let mut expected = before.clone();
+        expected.graph.edges.retain(|e| EdgeKey::from_edge(e) != wire);
+        assert_eq!(expected.graph.edges.len(), before.graph.edges.len() - 1);
+        expected.routes.get_mut("mic_chatbox").unwrap().on = false;
+        assert_eq!(stage.plan(), expected);
+        assert_eq!(stage.toast(), Some("Removed connection."));
+        assert!(stage.page.view.toast.as_ref().unwrap().can_undo);
+
+        // A wire that is gone already is no edit, so one Undo still brings it back.
+        let EditPage { view, projects, .. } = &mut stage.page;
+        view.toast = None;
+        view.delete_edge_in_draft(&wire, projects);
+        assert!(view.toast.is_none());
+        stage.key(Key::Undo);
+        assert_eq!(stage.plan(), before);
+    }
+
+    #[test]
+    fn a_node_added_in_a_narrow_window_goes_below_the_lowest_one() {
+        for (lowest, below) in [(1000, 1168), (49_990, 50_000)] {
+            let mut stage = EditStage::open(|plan| assert!(plan.set_node_xy("in.ocr", [380, lowest])));
+            let before = stage.plan();
+            stage.page.width = 420.0;
+            stage.frames(2);
+            let vertical_mode = stage.page.view.metrics.vertical_mode;
+            assert!(vertical_mode);
+            stage.page.view.apply_add_dialog_action(
+                AddDialogAction::ChooseKind { kind: "core.glossary".into(), mode: AddDialogMode::Palette },
+                &stage.page.projects,
+                vertical_mode,
+                true,
+            );
+            let after = stage.plan();
+            let (added, kept) = after.graph.nodes.split_last().unwrap();
+            assert_eq!(kept, before.graph.nodes);
+            assert_eq!((added.kind.as_str(), added.xy), ("core.glossary", [40, below]));
+            // There is no canvas to place it on, so no placement waits for a click.
+            assert_eq!(stage.page.view.canvas.placing_kind, None);
+        }
+    }
+
+    #[test]
+    fn centering_the_selected_node_moves_the_camera_and_not_the_workflow() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut stage = EditStage::open(|_| {});
+        let before = stage.plan();
+        let camera = stage.page.view.canvas.camera;
+        let press = |stage: &mut EditStage| {
+            let nodes = stage.ctx.accessibility().nodes;
+            let button = nodes.iter()
+                .find(|(_, n)| n.role() == Role::Button && n.label() == Some(&ng::CENTER_SELECTION.to_string()))
+                .and_then(|(_, n)| n.bounds()).expect("the Center button");
+            let at = (((button.x0 + button.x1) / 2.0) as f32, ((button.y0 + button.y1) / 2.0) as f32);
+            stage.drag(at, at);
+        };
+        press(&mut stage);
+        assert_eq!(stage.page.view.canvas.camera, camera, "nothing is selected");
+
+        stage.page.view.selected_node = Some("out.audio".into());
+        stage.page.view.settings.toggle_open("out.audio");
+        stage.frames(1);
+        press(&mut stage);
+        let node = before.graph.nodes.iter().find(|n| n.id == "out.audio").unwrap();
+        let canvas = &stage.page.view.canvas;
+        // The card is too small to read at 50%, so it also comes up to 100%.
+        assert_eq!(canvas.camera.zoom, 1.0);
+        // The rows of its opened settings are part of the card, so its middle lies lower than while
+        // only the bar that opens them is there.
+        let card = canvas.card(node);
+        let closed = canvas::node_card_size(&node.kind).1 + card_frame::DRAWER_BAR_HEIGHT;
+        assert!(card.h > closed, "{card:?} for {closed} px while closed");
+        let (left, top) = canvas.camera.graph_to_local(card.x, card.y);
+        let middle = (left + card.w / 2.0, top + card.h / 2.0);
+        let expected = (canvas.viewport.w / 2.0, canvas.viewport.h / 2.0);
+        assert!((middle.0 - expected.0).abs() < 1.0 && (middle.1 - expected.1).abs() < 1.0, "{middle:?} for {expected:?}");
+        let kept = stage.page.view.view_state.viewport_for(1).unwrap();
+        assert_eq!((kept.zoom, kept.pan), (canvas.camera.zoom, [canvas.camera.pan_x, canvas.camera.pan_y]));
+        assert_eq!(stage.plan(), before);
+    }
+
     #[test]
     fn tts_does_not_mark_stopped_rvc_live() {
         let project = sample_projects().default;
