@@ -16,7 +16,7 @@ use astarot_ui::settings::{
     PAGE_HEADING, TITLE_BAR_CLOSE, TITLE_BAR_CLOSE_TO_TRAY, TITLE_BAR_MAXIMIZE, TITLE_BAR_MINIMIZE,
 };
 use cpui::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
-use cpui::{App, Context, FrameOutput, Key, Offscreen, Window};
+use cpui::{App, Color, Context, FrameOutput, Key, Offscreen, Window};
 use segal_cpui::{FontConfig, SegalTheme};
 use serde_json::json;
 
@@ -296,7 +296,12 @@ fn chrome_learns_where_the_title_bar_is() {
         (physical(metrics.frame_inset), physical(metrics.bar_bottom), physical(metrics.button_width)),
         (1.0, 44.0, 55.0)
     );
-    assert_eq!(metrics.frame_color, 0x4e3d5d);
+    let palette = SegalTheme::default().palette;
+    let rgb = |color: Color| {
+        let byte = |v: f32| (v * 255.0).round() as u32;
+        (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b)
+    };
+    assert_eq!(metrics.frame_color, rgb(palette.border));
     stage.ctx.set_window_maximized(true);
     stage.frame();
     let metrics = chrome.metrics.lock().unwrap().expect("synced each frame");
@@ -304,7 +309,7 @@ fn chrome_learns_where_the_title_bar_is() {
     stage.ctx.set_window_focused(false);
     stage.frame();
     let metrics = chrome.metrics.lock().unwrap().expect("synced each frame");
-    assert_eq!(metrics.frame_color, 0x332341, "the quieter border of a window that is not active");
+    assert_eq!(metrics.frame_color, rgb(palette.surface), "the quieter border of a window that is not active");
 }
 
 #[test]

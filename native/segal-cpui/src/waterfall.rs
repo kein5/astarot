@@ -802,7 +802,11 @@ mod tests {
         assert_eq!(bottom, (500, 500), "a line goes down from the pointer's time");
         let lit = tint_of(&stage.2.0.palette);
         assert!(stage.run(60., lit).is_some(), "the lane under the pointer");
-        assert!(stage.run(bounds.y1 as f32 - 20., lit).is_none(), "and no other");
+        // Compare with the row as it was: a letter's edge can have the color of the lit lane.
+        let y = bounds.y1 as usize - 20;
+        let now = stage.pixels();
+        let moved: Vec<_> = (0..800).filter(|x| now[y * 800 + x] != still[y * 800 + x]).collect();
+        assert_eq!(moved, [500], "and no other: only the line crosses it");
         stage.0.input.pointer = None;
         stage.frame();
         assert!(stage.pixels() == still, "nothing of it stays");

@@ -841,7 +841,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
     let nodes = ctx.accessibility().nodes;
     assert_eq!(named(&nodes, Role::ComboBox), ["UIの言語", "使用フォント"]);
-    let trigger = nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("テーマ  Lilac")).expect("current theme").0;
+    let trigger = nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("テーマ  Graphite")).expect("current theme").0;
     assert!(!named(&nodes, Role::Button).iter().any(|name| name == "Midnight"));
     assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
         action: cpui::accesskit::Action::Click,
@@ -852,7 +852,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     for _ in 0..3 { let _ = ctx.frame(&mut target, &mut app); }
     let nodes = ctx.accessibility().nodes;
     let buttons = named(&nodes, Role::Button);
-    for preset in ["Lilac", "Midnight", "Lagoon", "Forest", "Rose", "Graphite", "Custom"] {
+    for preset in ["Graphite", "Lilac", "Midnight", "Lagoon", "Forest", "Rose", "Custom"] {
         assert!(buttons.iter().any(|name| name == preset), "{preset}: {buttons:?}");
     }
 
@@ -1592,7 +1592,7 @@ fn saved_theme_colors_the_screen_and_a_reload_applies_a_changed_one() {
         .expect("midnight preset")
         .colors;
     assert_eq!(app.theme().palette, SegalPalette::from_colors(midnight));
-    assert_ne!(app.theme().palette, SegalPalette::lilac());
+    assert_ne!(app.theme().palette, SegalTheme::default().palette);
     // The theme's colors come with the saved size and the reduced-motion preference.
     assert_eq!(app.theme().ui_scaling_percent, 125);
     assert!(app.theme().motion.reduced);
@@ -1636,7 +1636,7 @@ fn saved_theme_colors_the_screen_and_a_reload_applies_a_changed_one() {
         )
         .expect("write unknown preset");
     app.sync_from_config();
-    assert_eq!(app.theme().palette, SegalPalette::lilac());
+    assert_eq!(app.theme().palette, SegalTheme::default().palette);
     assert_eq!(app.theme().ui_scaling_percent, 125);
 
     config.close();

@@ -48,7 +48,7 @@ impl NodeCardState {
     }
 }
 
-/// Visual kind styling: vector glyph + accent color (from semantic roles, readable on Dark Plum).
+/// Visual kind styling: vector glyph + accent color (from semantic roles, readable on the canvas).
 pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
     let teal = PORT_AUDIO_COLOR;
     let purple = PORT_TEXT_COLOR;

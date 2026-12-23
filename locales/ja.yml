@@ -797,12 +797,12 @@ config_page:
             # The presets' names are the same English names in every language. `dark_plum` is the id
             # under which saved settings know Lilac.
             presets:
+                graphite: "Graphite"
                 dark_plum: "Lilac"
                 midnight: "Midnight"
                 lagoon: "Lagoon"
                 forest: "Forest"
                 rose: "Rose"
-                graphite: "Graphite"
             custom: "Custom"
             base:
                 label: "Base"

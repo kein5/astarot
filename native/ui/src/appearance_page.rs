@@ -471,6 +471,8 @@ mod tests {
         // A preset this version does not know shows as the default one; the user's own stays.
         assert_eq!(preset_choice("neon"), DEFAULT_PRESET);
         assert_eq!(preset_choice("rose"), "rose");
+        // Lilac's id is the one it had as the default, so a theme saved then is still a choice.
+        assert_eq!(preset_choice("dark_plum"), "dark_plum");
         assert_eq!(preset_choice(CUSTOM_PRESET), CUSTOM_PRESET);
     }
 

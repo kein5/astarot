@@ -68,7 +68,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `USAGE_PRESETS` | `Vec<String>` | validated by `usage_presets` | `["translation"]` | immediately | What the settings menu and the main switches show (#554): what the app is used for. |
 | `USAGE_ENVIRONMENT` | `String` | str, custom validation | `"both"` | immediately | Where the app is used: `vr`, `desktop` or `both` (#1569). |
 | `CATALOG_LAYOUT` | `String` | str, custom validation | `"grid"` | batched after 2 seconds | `grid` or `list`. |
-| `THEME` | `Value` | validated by `theme` | `{"preset": "dark_plum", "custom": {"base": "#261633", "accent": "#a47af5"}}` | batched after 2 seconds | `preset` and the `custom` colors (#965). |
+| `THEME` | `Value` | validated by `theme` | `{"preset": "graphite", "custom": {"base": "#1f1f22", "accent": "#9aa8f0"}}` | batched after 2 seconds | `preset` and the `custom` colors (#965). |
 | `SPEAKER_THRESHOLD` | `i64` | int, custom validation | `300` | batched after 2 seconds |  |
 | `SPEAKER_AUTOMATIC_THRESHOLD` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `SPEAKER_RECORD_TIMEOUT` | `i64` | validated by `asr_timeout` | `3` | batched after 2 seconds | In seconds. |
@@ -318,7 +318,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `USAGE_PRESETS` | `Vec<String>` | 検証 `usage_presets` | `["translation"]` | 即時 | What the settings menu and the main switches show (#554): what the app is used for. |
 | `USAGE_ENVIRONMENT` | `String` | str、独自の検証 | `"both"` | 即時 | Where the app is used: `vr`, `desktop` or `both` (#1569). |
 | `CATALOG_LAYOUT` | `String` | str、独自の検証 | `"grid"` | 2秒後にまとめて | `grid` or `list`. |
-| `THEME` | `Value` | 検証 `theme` | `{"preset": "dark_plum", "custom": {"base": "#261633", "accent": "#a47af5"}}` | 2秒後にまとめて | `preset` and the `custom` colors (#965). |
+| `THEME` | `Value` | 検証 `theme` | `{"preset": "graphite", "custom": {"base": "#1f1f22", "accent": "#9aa8f0"}}` | 2秒後にまとめて | `preset` and the `custom` colors (#965). |
 | `SPEAKER_THRESHOLD` | `i64` | int、独自の検証 | `300` | 2秒後にまとめて |  |
 | `SPEAKER_AUTOMATIC_THRESHOLD` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `SPEAKER_RECORD_TIMEOUT` | `i64` | 検証 `asr_timeout` | `3` | 2秒後にまとめて | In seconds. |

@@ -739,13 +739,13 @@ fn the_catalogs_start_as_a_grid_and_keep_the_layout_chosen() {
 }
 
 #[test]
-fn the_theme_starts_as_dark_plum_and_keeps_the_preset_and_the_own_colours_chosen() {
-    // The app's theme (#965): the brand's Dark Plum at first, with its colours as the user's own;
+fn the_theme_starts_as_graphite_and_keeps_the_preset_and_the_own_colours_chosen() {
+    // The app's theme (#965): Graphite at first, with its colours as the user's own;
     // a preset and the user's own colours when chosen, kept for the next start. The colours are
     // saved in lower case; the core checks the preset's form, not the UI's list of presets.
     let ui = Ui::with(Setup::default());
     let snapshot = ui.ready();
-    let default = json!({ "preset": "dark_plum", "custom": { "base": "#261633", "accent": "#a47af5" } });
+    let default = json!({ "preset": "graphite", "custom": { "base": "#1f1f22", "accent": "#9aa8f0" } });
     assert_eq!(snapshot["/get/data/theme"], default);
     let chosen = json!({ "preset": "custom", "custom": { "base": "#10272B", "accent": "#3fc8c2" } });
     let saved = json!({ "preset": "custom", "custom": { "base": "#10272b", "accent": "#3fc8c2" } });
@@ -774,9 +774,15 @@ fn the_theme_starts_as_dark_plum_and_keeps_the_preset_and_the_own_colours_chosen
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["THEME"], saved);
     ui.stop();
-    let ui = Ui::with(Setup { saved: Some(json!({ "UI_LANGUAGE": "ja", "THEME": saved })), ..Setup::default() });
-    assert_eq!(ui.ready()["/get/data/theme"], saved);
-    ui.stop();
+    // What a version with another default saved stays too: that default's id and its colours.
+    let former = json!({ "preset": "dark_plum", "custom": { "base": "#261633", "accent": "#a47af5" } });
+    for saved in [saved, former] {
+        let ui = Ui::with(Setup { saved: Some(json!({ "UI_LANGUAGE": "ja", "THEME": saved })), ..Setup::default() });
+        assert_eq!(ui.ready()["/get/data/theme"], saved);
+        ui.ok("/run/shutdown", None);
+        assert_eq!(ui.saved()["THEME"], saved);
+        ui.stop();
+    }
 }
 
 #[test]

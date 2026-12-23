@@ -1,8 +1,10 @@
 //! Segal's tokens for CPUI.
 //!
-//! Values derive from `DESIGN.md` and 0.8.x's `src-ui/views/app/_index_css/variables.css`:
+//! The values of the Lilac theme are those of `DESIGN.md` and of 0.8.x's
+//! `src-ui/views/app/_index_css/variables.css`:
 //! Dark Plum (`#261633`), Lilac (`#a47af5`), and Off-White (`#fafafc`). The palettes of the
-//! other themes are derived from two colors in [`crate::themes`].
+//! other themes, the default Graphite among them, are derived from two colors in
+//! [`crate::themes`].
 //!
 //! A theme's colors come in three layers. Two scales of ten steps hold every color the theme
 //! has: [`SegalPalette::brand`], from its accent color, and [`SegalPalette::neutral`], from its
@@ -14,6 +16,8 @@
 //! each color of CPUI's theme one of these roles, except for the fixed white off switch knob.
 
 use cpui::{Color, Theme};
+
+use crate::themes::ThemeColors;
 
 /// The fixed off thumb shared by the native switch and the zoomable node card.
 pub(crate) const SWITCH_THUMB_OFF: Color = Color::hex(0xffffff);
@@ -84,8 +88,8 @@ impl SegalScale {
 }
 
 /// The colors of a theme: its two scales, and the role each color plays.
-/// [`SegalPalette::lilac`] for the default theme, [`SegalPalette::from_colors`] for any
-/// other.
+/// [`SegalPalette::from_colors`] derives it from two colors, and [`SegalPalette::lilac`] has the
+/// brand's own.
 ///
 /// Every role names what the color is for, not how it looks, and takes a step of
 /// [`SegalPalette::brand`] or [`SegalPalette::neutral`]; the comment of each role says which.
@@ -95,10 +99,10 @@ impl SegalScale {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SegalPalette {
     /// The ten steps of the accent color: the primary action, the selection, the active state
-    /// and the keyboard focus. Step 500 is the accent color of the default theme (Lilac).
+    /// and the keyboard focus. Step 500 is the accent color of the Lilac theme.
     pub brand: SegalScale,
     /// The ten steps of the base color: the grounds, the edges, the text and the shadows.
-    /// Step 700 is the base color of the default theme (Dark Plum).
+    /// Step 700 is the base color of the Lilac theme (Dark Plum).
     pub neutral: SegalScale,
     /// Main workspace background (neutral 700, `--vox_canvas`, Dark Plum).
     pub canvas: Color,
@@ -199,7 +203,7 @@ pub(crate) struct KeptColors {
 }
 
 impl KeptColors {
-    /// Their values in the default theme, which the warning, failed and destructive colors keep
+    /// Their values in the Lilac theme, which the warning, failed and destructive colors keep
     /// in every theme.
     pub(crate) const LILAC: Self = Self {
         state_warning: Color::hex(0xd4a162),
@@ -231,7 +235,7 @@ pub fn tint_over(tint: Color, ground: Color) -> Color {
 }
 
 impl SegalPalette {
-    /// The brand scale of the default theme: the Lilac steps of `variables.css`.
+    /// The brand scale of the Lilac theme: the Lilac steps of `variables.css`.
     pub const LILAC_BRAND: SegalScale = SegalScale::new([
         Color::hex(0xeee8fe), // --primary_100_color
         Color::hex(0xe2d9fe), // --primary_150_color
@@ -245,7 +249,7 @@ impl SegalPalette {
         Color::hex(0x4e2888), // --primary_900_color
     ]);
 
-    /// The neutral scale of the default theme: the Dark Plum steps of `variables.css`.
+    /// The neutral scale of the Lilac theme: the Dark Plum steps of `variables.css`.
     pub const LILAC_NEUTRAL: SegalScale = SegalScale::new([
         Color::hex(0xfafafc), // --dark_basic_text_color: Off-White
         Color::hex(0xcfc4d6), // --vox_secondary_text
@@ -444,8 +448,9 @@ pub struct SegalTheme {
 }
 
 impl Default for SegalTheme {
+    /// The theme of [`ThemeColors::DEFAULT`], Graphite, at 100% UI scaling.
     fn default() -> Self {
-        Self::lilac()
+        Self::from_colors(ThemeColors::DEFAULT)
     }
 }
 
