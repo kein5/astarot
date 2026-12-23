@@ -42,6 +42,7 @@ use astarot_core::controller::speech::usable_gguf;
 
 use crate::bundled_asr_proposal::{BundledAsrProposal, is_external_asr_server};
 use crate::core_link::{CoreLink, RequestId, RequestSlot, endpoint};
+use crate::feature_switches::Feature;
 use crate::model_hardware::{self, Hardware, Needs, Reason, Warning};
 use crate::fetch_flow::{self, Fetch, review_buttons, review_in};
 pub use crate::fetch_flow::{POLL_EVERY, REQUEST_WAIT};
@@ -783,25 +784,36 @@ impl ModelDownloads {
     /// Whether a step the user already agreed to fills the settings field of `target`. Silero VAD's
     /// also comes with a recognizer, until its own download starts.
     pub(crate) fn coming(&self, target: &str) -> bool {
+        // Another list can cancel the job. The step that waits for it here goes once the job has ended.
+        let kept = |id: &str| self.jobs.get(id).is_none_or(|job| job.phase != "cancelling");
         let applies = self.applying.iter().filter(|apply| !apply.expired).map(|apply| (apply.destination.as_str(), &apply.companion));
         let retries = self.apply_retries.iter().chain(&self.apply_read).map(|retry| (retry.target.as_str(), &retry.companion));
-        let vad_alone = self.companion_vad.is_some() || self.starting_companion.is_some()
+        let vad_alone = self.companion_vad.as_ref().is_some_and(|cv| kept(&cv.after_model) && kept(&cv.vad_id))
+            || self.starting_companion.is_some()
             || self.followups.iter().any(|step| step.companion.is_some());
-        self.pending_apply.as_ref().is_some_and(|pending| pending.destination() == target)
+        self.pending_apply.as_ref().is_some_and(|pending| pending.destination() == target && kept(&pending.id))
             || (target == "vad" && vad_alone)
             || applies.chain(retries).any(|(field, companion)| field == target || (target == "vad" && companion.is_some()))
     }
 
-    /// Whether what the user already agreed to brings all that local speech recognition lacks. Both
-    /// of its models are applied once they are here, and the engine is chosen with them. A server of
-    /// the user's own takes neither.
-    pub(crate) fn complete_recognition(&self, config: &Config) -> bool {
+    /// Whether what the user already agreed to brings all that local speech recognition lacks for
+    /// `feature`, Mic input or Listening. Both of its models are applied once they are here, and the
+    /// engine is chosen with them. A server of the user's own takes neither.
+    pub(crate) fn complete_recognition(&self, config: &Config, feature: Feature) -> bool {
         let (recognizer, vad) = (self.coming("asr"), self.coming("vad"));
-        let saved = |field: &str| {
-            let settings = config.get("SPEECH_SERVER_SETTINGS");
-            settings["profiles"]["asr"][field].as_str().is_some_and(usable_gguf)
-        };
-        (recognizer || vad) && !is_external_asr_server(Some(config)) && (recognizer || saved("model")) && (vad || saved("vad_model"))
+        if !(recognizer || vad) || is_external_asr_server(Some(config)) {
+            return false;
+        }
+        let settings = config.get("SPEECH_SERVER_SETTINGS");
+        let saved = |field: &str| settings["profiles"]["asr"][field].as_str().unwrap_or_default();
+        let (model, own, speakers) = (saved("model"), saved("listening_model"), saved("diarization_model"));
+        // Listening's own model has a server of its own, which also takes the model that tells
+        // speakers apart. No download brings these two by itself.
+        let apart = !own.is_empty() && own != model;
+        let listening = feature == Feature::Listening;
+        (vad || usable_gguf(saved("vad_model")))
+            && if apart && listening { usable_gguf(own) } else { recognizer || usable_gguf(model) }
+            && (speakers.is_empty() || (apart && !listening) || usable_gguf(speakers))
     }
 
     /// The model whose review is open.
@@ -2648,12 +2660,14 @@ mod tests {
                 saved
             });
             let mut list = ModelDownloads::default();
-            assert!(!list.complete_recognition(&config));
+            assert!(!list.complete_recognition(&config, Feature::MicInput));
             list.pending_apply = Some(PendingApply {
                 explicit: true, id: "new".into(), target: target.into(), speaker, retry_if_busy: false,
                 job_id: Some("check".into()), expected: json!({"model":""}),
             });
-            assert_eq!(list.complete_recognition(&config), completes, "{target} for Listening alone: {speaker}, with {model:?} and {vad_model:?} on the {server} server");
+            for feature in [Feature::MicInput, Feature::Listening] {
+                assert_eq!(list.complete_recognition(&config, feature), completes, "{feature:?}: {target} for Listening alone: {speaker}, with {model:?} and {vad_model:?} on the {server} server");
+            }
         }
     }
 
@@ -2675,13 +2689,13 @@ mod tests {
 
         // The core was busy with another model.
         list.reject_apply(apply(), "download_busy");
-        assert!(list.complete_recognition(&config), "the apply waits for its turn");
+        assert!(list.complete_recognition(&config, Feature::MicInput), "the apply waits for its turn");
         assert!(list.restore_followup(now));
         assert!(list.apply_read.is_some());
-        assert!(list.complete_recognition(&config), "the job is read again before the apply");
+        assert!(list.complete_recognition(&config, Feature::MicInput), "the job is read again before the apply");
         let retry = list.apply_read.take().unwrap();
         list.resume_auto_apply(retry);
-        assert!(list.complete_recognition(&config), "the apply is about to be sent again");
+        assert!(list.complete_recognition(&config, Feature::MicInput), "the apply is about to be sent again");
 
         // The recognizer is applied. The VAD model of the same consent waits for its turn.
         config.update("SPEECH_SERVER_SETTINGS", |saved| {
@@ -2694,14 +2708,81 @@ mod tests {
         let mut list = ModelDownloads::default();
         list.finish_apply(apply(), &json!({"jobs":{"asr":{"job_id":"first","phase":"applied"}}}));
         assert!(list.companion_vad.is_none());
-        assert!(list.complete_recognition(&config), "the VAD model has yet to start");
+        assert!(list.complete_recognition(&config, Feature::MicInput), "the VAD model has yet to start");
 
         // An apply without an answer in time is not waited for.
         let mut list = ModelDownloads::default();
         list.applying.push(apply());
-        assert!(list.complete_recognition(&config));
+        assert!(list.complete_recognition(&config, Feature::MicInput));
         assert!(list.applying[0].expire(now + REQUEST_WAIT));
-        assert!(!list.complete_recognition(&config));
+        assert!(!list.complete_recognition(&config, Feature::MicInput));
+    }
+
+    #[test]
+    fn a_download_completes_an_input_only_with_the_models_that_it_loads() {
+        let (dir, config) = choices::tests::memory_config();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+        let (asr, own, gone) = (path("asr.gguf"), path("own.gguf"), path("gone.gguf"));
+        for there in [&asr, &own] {
+            std::fs::write(there, b"GGUF").unwrap();
+        }
+        let (asr, own, gone) = (asr.as_str(), own.as_str(), gone.as_str());
+        for (target, model, listening_model, diarization_model, completes) in [
+            ("vad", asr, "", "", [true, true]),
+            ("vad", asr, own, "", [true, true]),
+            ("vad", asr, gone, "", [true, false]),
+            ("vad", gone, own, "", [false, true]),
+            ("asr", "", own, "", [true, true]),
+            ("asr", "", gone, "", [true, false]),
+            // One server hears both inputs, and tells speakers apart.
+            ("vad", asr, "", gone, [false, false]),
+            ("vad", asr, asr, gone, [false, false]),
+            // Listening's own server does.
+            ("vad", asr, own, gone, [true, false]),
+            ("vad", asr, own, asr, [true, true]),
+        ] {
+            config.update("SPEECH_SERVER_SETTINGS", |saved| {
+                let mut saved = saved.clone();
+                let row = &mut saved["profiles"]["asr"];
+                row["model"] = json!(model);
+                row["listening_model"] = json!(listening_model);
+                row["diarization_model"] = json!(diarization_model);
+                row["vad_model"] = json!(if target == "vad" { "" } else { asr });
+                saved
+            });
+            let pending = PendingApply {
+                explicit: true, id: "new".into(), target: target.into(), speaker: false, retry_if_busy: false,
+                job_id: Some("check".into()), expected: json!({"model":""}),
+            };
+            let list = ModelDownloads { pending_apply: Some(pending), ..ModelDownloads::default() };
+            let told = [Feature::MicInput, Feature::Listening].map(|feature| list.complete_recognition(&config, feature));
+            assert_eq!(told, completes, "{target} with {model:?}, {listening_model:?} for Listening and {diarization_model:?} for the speakers");
+        }
+    }
+
+    #[test]
+    fn a_download_that_another_list_cancels_is_no_longer_on_its_way() {
+        let mut list = ModelDownloads::default();
+        let coming = |list: &ModelDownloads| ["asr", "vad"].map(|target| list.coming(target));
+        list.pending_apply = Some(PendingApply {
+            explicit: false, id: "asr".into(), target: "asr".into(), speaker: false, retry_if_busy: false,
+            job_id: Some("first".into()), expected: json!({"model":""}),
+        });
+        list.companion_vad = Some(CompanionVad {
+            after_model: "asr".into(), asr_settled: false, vad_id: "vad".into(),
+            check_only: false, attempts: 0, catalog_version: "v1".into(), job_id: Some("first".into()),
+        });
+        list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"downloading"}, "voice":{"job_id":"other","phase":"cancelling"}}}));
+        assert_eq!(coming(&list), [true, true]);
+        list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"cancelling"}}}));
+        assert_eq!(coming(&list), [false, false]);
+
+        list.pending_apply = None;
+        list.companion_vad.as_mut().unwrap().asr_settled = true;
+        list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"applied"}, "vad":{"job_id":"second","phase":"downloading"}}}));
+        assert_eq!(coming(&list), [false, true]);
+        list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"applied"}, "vad":{"job_id":"second","phase":"cancelling"}}}));
+        assert_eq!(coming(&list), [false, false]);
     }
 
     #[test]

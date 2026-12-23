@@ -237,8 +237,9 @@ pub struct SetupStep {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupInputs {
     pub readiness: ReadinessSource,
-    /// The downloads the user agreed to bring all that local speech recognition lacks.
-    pub recognition_coming: bool,
+    /// The downloads the user agreed to bring all that local speech recognition lacks for
+    /// `[Mic input, Listening]`.
+    pub recognition_coming: [bool; 2],
     pub focus: Focus,
     pub environment: Environment,
     /// The Device page's microphone, or the one a node of the applied workflow holds.
@@ -257,7 +258,7 @@ impl Default for SetupInputs {
     fn default() -> Self {
         Self {
             readiness: ReadinessSource::Waiting,
-            recognition_coming: false,
+            recognition_coming: [false; 2],
             focus: Focus::default(),
             environment: Environment::Both,
             mic: None,
@@ -334,7 +335,7 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
             ReadinessSource::Loaded(value) => {
                 let entry = &value[feature.id()];
                 if let Some(mut block) = Block::parse(entry) {
-                    if inputs.recognition_coming && asks_for_recognition(&block) {
+                    if inputs.recognition_coming[usize::from(feature == Feature::Listening)] && asks_for_recognition(&block) {
                         block.reason = ASR_DOWNLOADING.to_owned();
                     }
                     let status = if matches!(block.reason.as_str(), "translation_downloading" | ASR_DOWNLOADING) {
@@ -652,7 +653,7 @@ impl SetupMonitor {
         let environment = Environment::from_saved(&config.read(keys::USAGE_ENVIRONMENT));
         SetupInputs {
             readiness: self.readiness.clone(),
-            recognition_coming: false,
+            recognition_coming: [false; 2],
             focus: focus_of(picked.as_deref()),
             environment,
             mic: found.mic.clone(),
@@ -746,7 +747,7 @@ mod tests {
                 "tts": { "ready": false, "reason": "tts_source", "action": "tts" },
                 "rvc": { "ready": false, "reason": "rvc_model", "action": "rvc" },
             })),
-            recognition_coming: false,
+            recognition_coming: [false; 2],
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: None,
@@ -771,7 +772,7 @@ mod tests {
         // Ready once models, mic, VRChat, and captions are configured.
         let ready = evaluate(&SetupInputs {
             readiness: ReadinessSource::Loaded(all_ready_payload()),
-            recognition_coming: false,
+            recognition_coming: [false; 2],
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: Some("USB Mic".into()),
@@ -791,16 +792,17 @@ mod tests {
     #[test]
     fn the_input_that_needs_the_user_speaks_for_speech_recognition() {
         let input = |reason: &str| json!({ "ready": false, "reason": reason, "action": "transcription" });
-        let row = |mic: &Value, listening: &Value| {
+        let row_while = |recognition_coming: [bool; 2], mic: &Value, listening: &Value| {
             let progress = evaluate(&SetupInputs {
                 readiness: ReadinessSource::Loaded(json!({ "transcription_send": mic, "transcription_receive": listening })),
-                recognition_coming: true,
+                recognition_coming,
                 focus: focus_of(Some(&[Purpose::Translation])),
                 ..SetupInputs::default()
             });
             let row = progress.feature(Feature::MicInput).or(progress.feature(Feature::Listening)).unwrap();
             (row.feature, row.status, row.block.as_ref().unwrap().reason.clone())
         };
+        let row = |mic: &Value, listening: &Value| row_while([true; 2], mic, listening);
         let (coming, asks) = (input("asr_models"), input("asr_endpoint"));
         let downloading = || ASR_DOWNLOADING.to_owned();
         assert_eq!(row(&coming, &coming), (Feature::MicInput, StepStatus::Waiting, downloading()));
@@ -808,6 +810,9 @@ mod tests {
         // The models on their way do not choose the device of Listening.
         assert_eq!(row(&coming, &asks), (Feature::Listening, StepStatus::NeedsSetup, "asr_endpoint".to_owned()));
         assert_eq!(row(&json!({ "ready": true }), &coming), (Feature::Listening, StepStatus::Waiting, downloading()));
+        // Nor do they bring back a model that Listening has for itself.
+        assert_eq!(row_while([true, false], &coming, &coming), (Feature::Listening, StepStatus::NeedsSetup, "asr_models".to_owned()));
+        assert_eq!(row_while([false, true], &coming, &coming), (Feature::MicInput, StepStatus::NeedsSetup, "asr_models".to_owned()));
     }
 
     #[test]
