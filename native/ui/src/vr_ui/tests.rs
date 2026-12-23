@@ -793,9 +793,9 @@ fn a_press_on_an_input_turns_it_on_through_the_core() {
 
 #[test]
 fn what_holds_the_inputs_on_the_desktop_holds_them_here() {
-    use astarot_i18n::keys::cpui::{LOG_FOLDER_CAPTURE_PENDING, settings::translation::APPLYING};
+    use astarot_i18n::keys::{cpui::LOG_FOLDER_CAPTURE_PENDING, model_downloads::PHASE_DOWNLOADING};
     let none = CaptureHold::default();
-    for (hold, words) in [(CaptureHold { log_folder: true, ..none }, LOG_FOLDER_CAPTURE_PENDING), (CaptureHold { mic_model: true, ..none }, APPLYING)] {
+    for (hold, words) in [(CaptureHold { log_folder: true, ..none }, LOG_FOLDER_CAPTURE_PENDING), (CaptureHold { mic_model: Some(PHASE_DOWNLOADING), ..none }, PHASE_DOWNLOADING)] {
         let mut stage = ready_to_listen();
         stage.controller.hold_capture(hold);
         assert_eq!(stage.press(Io::Mic.name()).panel, Some(true));
@@ -810,7 +810,7 @@ fn the_settings_say_what_holds_the_inputs() {
     let stage = Stage::new(&[]);
     let mut settings = crate::settings::SettingsApp::new(stage.controller.config().clone(), astarot_platform::Platform::noop("test", false), FontConfig::default())
         .with_realtime(Arc::clone(&stage.controller));
-    stage.controller.hold_capture(CaptureHold { log_folder: true, mic_model: true });
+    stage.controller.hold_capture(CaptureHold { log_folder: true, mic_model: Some(astarot_i18n::keys::model_downloads::PHASE_DOWNLOADING) });
     settings.sync_voice();
     assert_eq!(stage.controller.capture_hold(), CaptureHold::default(), "nothing is being changed");
 }

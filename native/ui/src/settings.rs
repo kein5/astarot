@@ -3490,10 +3490,10 @@ impl SettingsApp {
                     status_readout(ui, theme, phase_tone, &summary);
 
                     let changing = self.mic_model_changing();
-                    if changing {
-                        status_readout(ui, theme, ReadoutTone::Info, &text::translation::APPLYING.to_string());
+                    if let Some(wait) = changing {
+                        status_readout(ui, theme, ReadoutTone::Info, &wait.to_string());
                     }
-                    if !changing && let Some(ref err) = snap.last_error {
+                    if changing.is_none() && let Some(ref err) = snap.last_error {
                         status_readout(
                             ui,
                             theme,
@@ -3554,8 +3554,8 @@ impl SettingsApp {
                     let mic = self.switches.view(Feature::MicInput, &inputs, now);
                     let known = self.core_link.is_none() || self.switches.is_known();
                     let waiting_for_logs = self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE));
-                    let desc: &str = &if changing {
-                        text::translation::APPLYING.to_string()
+                    let desc: &str = &if let Some(wait) = changing {
+                        wait.to_string()
                     } else if !known {
                         text::translation::LOADING.to_string()
                     } else if let Some(block) = &mic.block {
@@ -3573,7 +3573,7 @@ impl SettingsApp {
                         |ui| {
                             let mut focused = false;
                             ui.row().gap(6.0).items_center().children(|ui| {
-                                let can_start = !changing && snap.ready && known && mic.block.is_none() && !mic.pending
+                                let can_start = changing.is_none() && snap.ready && known && mic.block.is_none() && !mic.pending
                                     && !waiting_for_logs
                                     && !snap.mic_active
                                     && !matches!(
@@ -5231,7 +5231,7 @@ mod tests {
             notices.iter().any(|n| n.key == "log_folder_capture_pending"),
             "expected log_folder_capture_pending notice, got {notices:?}"
         );
-        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: true, mic_model: false });
+        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: true, mic_model: None });
         let _ = link.shutdown(Duration::from_secs(5));
     }
 
@@ -5298,8 +5298,7 @@ mod tests {
         assert!(!app.user_models.models().is_empty(), "user models list loaded");
         assert!(app.user_models.apply(&link, &asr_id, &serde_json::json!({ "model": "" }), Instant::now()));
         assert!(app.user_models.is_busy());
-        assert!(app.mic_model_changing());
-        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: false, mic_model: true });
+        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: false, mic_model: Some(text::translation::APPLYING) });
         assert!(!app.user_models.bundled_proposal().is_switching());
 
         // Navigate away from Advanced settings: only `poll_background_user_models` runs.
@@ -5311,7 +5310,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(!app.user_models.is_busy(), "background poll must drain in-flight apply reply");
-        assert!(!app.mic_model_changing());
         assert_eq!(app.capture_hold(), Default::default());
         assert_eq!(
             app.user_models.bundled_proposal().phase(),
