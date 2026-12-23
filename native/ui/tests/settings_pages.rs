@@ -1790,6 +1790,57 @@ fn recognition_models(stage: &mut Stage, count: usize, state: &serde_json::Value
 }
 
 #[test]
+fn the_recognition_models_are_listed_once_they_are_asked_for() {
+    use serde_json::json;
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Transcription);
+    recognition_models(&mut stage, 3, &json!({"downloaded":{"asr1":{"model":"one.gguf"}}}));
+    let (vad, model) = ("Review download (Silero VAD)", "Review download (Model 0)");
+    let heading = "Speech recognition (3 models · 1 downloaded)";
+    assert!(stage.find(Role::Button, vad).is_some(), "{:?}", stage.labels(Role::Button));
+    // Closed, the list says how many there are. The model that is downloaded is chosen above it.
+    assert!(stage.find(Role::Button, model).is_none());
+    assert_eq!(stage.node(Role::Button, heading).is_expanded(), Some(false));
+    stage.click(Role::Button, heading);
+    assert!(stage.find(Role::Button, model).is_some());
+    stage.click(Role::Button, heading);
+    assert!(stage.find(Role::Button, model).is_none());
+
+    // Whoever is led to the models finds them listed, and can still close the list.
+    assert!(stage.app.frame.open_setting("transcription.mic_model"));
+    stage.frames(4);
+    assert!(stage.find(Role::Button, model).is_none(), "another setting of the same part");
+    assert!(stage.app.frame.open_setting("transcription.downloads"));
+    stage.frames(4);
+    assert!(stage.find(Role::Button, model).is_some());
+    stage.key(Key::Tab);
+    stage.click(Role::Button, heading);
+    assert!(stage.find(Role::Button, model).is_none());
+}
+
+#[test]
+fn a_download_of_a_recognition_model_opens_the_list_once() {
+    use serde_json::json;
+    let _language = astarot_i18n::testing::use_language("en");
+    let job = |phase: &str| json!({"jobs":{"asr2":{"job_id":"j1","action":"download","phase":phase,"received_bytes":10,"total_bytes":1000}}});
+    let heading = "Speech recognition (3 models · 0 downloaded)";
+    let cancel = "Cancel download (Model 2)";
+    let mut stage = Stage::on(PageId::Transcription);
+    recognition_models(&mut stage, 3, &json!({"jobs":{"silero":{"job_id":"j0","action":"download","phase":"downloading"}}}));
+    assert_eq!(stage.node(Role::Button, heading).is_expanded(), Some(false), "another group's download");
+    // One that was started elsewhere shows its row, with the way to stop it.
+    recognition_models(&mut stage, 3, &job("downloading"));
+    assert!(stage.find(Role::Button, cancel).is_some(), "{:?}", stage.labels(Role::Button));
+    // The user closes it, and it stays closed until something else happens to a model.
+    stage.click(Role::Button, heading);
+    recognition_models(&mut stage, 3, &job("verifying"));
+    assert_eq!(stage.node(Role::Button, heading).is_expanded(), Some(false));
+    recognition_models(&mut stage, 3, &json!({"jobs":{}}));
+    recognition_models(&mut stage, 3, &job("failed"));
+    assert_eq!(stage.node(Role::Button, heading).is_expanded(), Some(true), "one that failed before the page was open");
+}
+
+#[test]
 fn tab_stops_at_the_bar_of_every_fold_also_where_the_text_is_large() {
     use serde_json::json;
     // The disclaimer has its original under a fold in Japanese only.
@@ -1948,6 +1999,7 @@ fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
     stage.frames(2);
     assert!(stage.says("Silero VAD"));
     assert!(stage.find(Role::Button, "Review download (Silero VAD)").is_some());
+    stage.click(Role::Button, "Speech recognition (1 model · 1 downloaded)");
     assert!(stage.find(Role::Button, "Use for Mic input (Whisper small)").is_some());
     assert!(stage.find(Role::Button, "Use for Listening (Whisper small)").is_some());
     assert!(stage.find(Role::ComboBox, "Mic input's model").is_some());
