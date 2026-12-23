@@ -2667,48 +2667,98 @@ mod tests {
         }
     }
 
+    /// A download of `bytes` whose first read waits until the sender is used or dropped. The
+    /// downloads after it answer at once. The receiver tells of each one that opens.
+    fn held_download(bytes: Vec<u8>) -> (OpenDownload, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (go, wait) = std::sync::mpsc::channel();
+        let (open, opened) = std::sync::mpsc::channel();
+        let wait = Mutex::new(Some(wait));
+        let download: OpenDownload = Arc::new(move |_, _| {
+            let _ = open.send(());
+            let body: Box<dyn Read + Send> = Box::new(WaitsToStart { bytes: std::io::Cursor::new(bytes.clone()), go: wait.lock().unwrap().take() });
+            Ok((body, None))
+        });
+        (download, opened, go)
+    }
+
+    /// Asks `ask` while `updater` fetches 9.9.9 through a [`held_download`], and gives what the
+    /// fetch and `ask` answered. Fails if `ask` answers, or downloads, before the fetch has ended.
+    fn asked_during_a_fetch<T: Send>(updater: &AppUpdater, opened: &std::sync::mpsc::Receiver<()>, go: std::sync::mpsc::Sender<()>, ask: impl FnOnce() -> T + Send) -> (UpdateFetchResult, T) {
+        std::thread::scope(|scope| {
+            // Dropped with this closure, also when a check below fails: the download then goes
+            // on, and the scope, which waits for its threads, ends.
+            let go = go;
+            let fetch = scope.spawn(|| updater.fetch(Some("stable"), Some("9.9.9"), &quiet, &AtomicBool::new(false)));
+            opened.recv_timeout(Duration::from_secs(10)).expect("the fetch opens its download");
+            let (send, answer) = std::sync::mpsc::channel();
+            scope.spawn(move || send.send(ask()));
+            assert!(answer.recv_timeout(Duration::from_millis(200)).is_err(), "it answered while the fetch was under way");
+            assert!(opened.try_recv().is_err(), "it downloaded while the fetch was under way");
+            go.send(()).unwrap();
+            (fetch.join().unwrap(), answer.recv().unwrap())
+        })
+    }
+
     #[test]
     fn a_second_fetch_into_the_folder_waits_for_the_first() {
         let signed = signed();
         let folder = tempfile::tempdir().unwrap();
-        let (go, wait) = std::sync::mpsc::channel();
-        let (opened, first_opened) = std::sync::mpsc::channel();
-        let wait = Arc::new(Mutex::new(Some(wait)));
-        let asked = Arc::new(Mutex::new(0));
-        let (bytes, count) = (signed.payload.clone(), Arc::clone(&asked));
-        // The first download waits to be let go; the ones after it answer at once.
-        let open: OpenDownload = Arc::new(move |_, _| {
-            *count.lock().unwrap() += 1;
-            let _ = opened.send(());
-            let body: Box<dyn Read + Send> = Box::new(WaitsToStart { bytes: std::io::Cursor::new(bytes.clone()), go: wait.lock().unwrap().take() });
-            Ok((body, None))
-        });
         let installer = if cfg!(windows) { InstallKind::WindowsInstaller } else { InstallKind::AppImage };
         let (updater, _) = updater("0.8.0", installer, Ok(signed_manifest(&signed.for_9_9_9)));
         let updates = folder.path().join("updates");
+        let (open, opened, go) = held_download(signed.payload.clone());
         let updater = updater.with_download(open, &signed.key).with_folder(updates.clone());
 
-        let (first, second) = std::thread::scope(|scope| {
-            // Dropped with this closure, also when a check below fails: the first download then
-            // goes on, and the scope, which waits for its threads, ends.
-            let go = go;
-            let fetch = || updater.fetch(Some("stable"), Some("9.9.9"), &quiet, &AtomicBool::new(false));
-            let first = scope.spawn(fetch);
-            first_opened.recv_timeout(Duration::from_secs(10)).expect("the first fetch opens its download");
-            let second = scope.spawn(fetch);
-            // The second has not opened its download while the first reads.
-            std::thread::sleep(Duration::from_millis(200));
-            assert_eq!(*asked.lock().unwrap(), 1);
-            go.send(()).unwrap();
-            (first.join().unwrap(), second.join().unwrap())
-        });
+        let (first, second) = asked_during_a_fetch(&updater, &opened, go, || updater.fetch(Some("stable"), Some("9.9.9"), &quiet, &AtomicBool::new(false)));
         for fetched in [first, second] {
             assert!(kept_in(&fetched, &updates, "ASTAROT_setup.exe"), "{fetched:?}");
         }
-        assert_eq!(*asked.lock().unwrap(), 2);
+        assert_eq!(opened.try_iter().count(), 1, "the second fetch downloads once");
         let file = fetched_file(&updater);
         assert_eq!(files_in(file.parent().unwrap()), [FOLDER_MARK, "ASTAROT_setup.exe"]);
         assert_eq!(std::fs::read(&file).unwrap(), signed.payload);
+    }
+
+    #[test]
+    fn an_install_takes_its_turn_with_the_fetches() {
+        let release = release("installer");
+        let folder = tempfile::tempdir().unwrap();
+        let (launch, _) = recording_launch();
+        let updater = fetched(InstallKind::WindowsInstaller, InstallPlace::default(), &release, "ASTAROT_9.9.9_x64-setup.exe", &folder.path().join("updates"))
+            .with_installer_launch(launch, folder.path().to_path_buf());
+        // The test stands in for a fetch. A real one removes the file an install reads.
+        let fetching = lock(&updater.fetching);
+        let installed = std::thread::scope(|scope| {
+            // Dropped with this closure, also when the check below fails: the install then ends.
+            let fetching = fetching;
+            let (send, answer) = std::sync::mpsc::channel();
+            let updater = &updater;
+            scope.spawn(move || send.send(updater.install_fetched("9.9.9")));
+            assert!(answer.recv_timeout(Duration::from_millis(200)).is_err(), "it installed while a fetch was under way");
+            drop(fetching);
+            answer.recv().unwrap()
+        });
+        assert_eq!(installed, Ok(()));
+        assert_eq!(updater.finish_install(&[]), Finish::InstallerStarted);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_clean_up_waits_for_a_fetch_and_removes_nothing_of_it() {
+        let release = release("archive");
+        let root = tempfile::tempdir().unwrap();
+        let (app, place) = archive_copy(root.path());
+        let file = "ASTAROT-9.9.9-linux-x86_64.tar.gz";
+        let (updater, _) = installing(InstallKind::LinuxArchive, place, &release, release_manifest(&release, file), &root.path().join("updates"));
+        let (open, opened, go) = held_download(release.payload.clone());
+        let updater = updater.with_download(open, &release.key);
+        // A fetch makes such a folder to look at the drive. Its name, with this run's number, is
+        // also one that an earlier run of the same number would have left.
+        let probe = new_folder_in(app.parent().unwrap(), PROBE_PREFIX, "test").unwrap();
+
+        let (fetched, ()) = asked_during_a_fetch(&updater, &opened, go, || updater.clean_up());
+        assert!(matches!(fetched, UpdateFetchResult::Verified { .. }), "{fetched:?}");
+        assert!(probe.is_dir(), "the clean-up removed a folder of the run's own fetch");
     }
 
     #[test]
