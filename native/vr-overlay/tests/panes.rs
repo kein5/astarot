@@ -505,13 +505,30 @@ fn a_page_steamvr_refuses_is_logged_once_and_its_overlay_is_gone_once() {
     }
     assert_eq!(rig.log.lock().unwrap().iter().filter(|line| line.contains("a page inside VR failed")).count(), 1);
     rig.vr.with(|s| s.fail_raw = false);
-    rig.overlay.show_pane(Pane::Launcher, picture((64, 16)));
-    assert_eq!(rig.shown(LAUNCHER), Some((64, 16)), "the next one that it takes shows");
+    // The app has nothing new to show, so the picture it gave is the one that is tried again.
+    rig.wait("the last picture shows", || rig.visible(LAUNCHER) && rig.shown(LAUNCHER) == Some((64, 16)));
     rig.overlay.shutdown();
     let gone = rig.vr.with(|s| s.destroyed.clone());
     assert_eq!(gone.iter().filter(|handle| **handle == first).count(), 1);
     let logs = ["ASTAROT0", "ASTAROT1"].map(|key| rig.vr.handle(key).unwrap());
     assert!(logs.iter().all(|log| gone.contains(log)), "the captions' own go with SteamVR");
+}
+
+#[test]
+fn a_panel_on_a_new_overlay_hangs_where_it_was() {
+    let rig = Rig::start(true);
+    rig.open();
+    let (first, place) = (rig.vr.handle(PANEL).unwrap(), rig.world(PANEL));
+    // The user went on: it does not follow the head.
+    let mut head = math::IDENTITY;
+    math::set_axis(&mut head, 3, [0.3, 1.6, 0.2]);
+    rig.vr.set_pose(HMD, Some(head));
+    rig.ticks();
+    rig.vr.with(|s| s.fail_raw_once = true);
+    rig.overlay.show_pane(Pane::Panel, picture((64, 16)));
+    rig.wait("it is on a new one", || rig.vr.handle(PANEL).is_some_and(|handle| handle != first) && rig.visible(PANEL));
+    assert_eq!((rig.world(PANEL), rig.shown(PANEL)), (place, Some((64, 16))));
+    rig.overlay.shutdown();
 }
 
 #[test]

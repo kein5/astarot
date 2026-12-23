@@ -185,6 +185,8 @@ pub mod fake {
         /// Whether no more overlays are made.
         pub refuse_overlays: bool,
         pub fail_raw: bool,
+        /// Refuses the next picture only.
+        pub fail_raw_once: bool,
         /// Like `fail_raw`, but only for pictures larger than the 1×1 clear on the windows
         /// (`ASTAROT0`…, not the pointer's `ASTAROT_pointer_*` marks): connecting still works, showing
         /// a message does not.
@@ -413,9 +415,9 @@ pub mod fake {
         }
         fn set_raw(&mut self, overlay: Handle, rgba: &[u8], width: u32, height: u32) -> Result<(), VrError> {
             let slow = {
-                let s = self.state.lock().unwrap();
+                let mut s = self.state.lock().unwrap();
                 let window = s.created.iter().rev().find(|(_, h)| *h == overlay).is_some_and(|(key, _)| !key.contains('_'));
-                if s.fail_raw || (s.fail_pictures && window && width * height > 1) {
+                if std::mem::take(&mut s.fail_raw_once) || s.fail_raw || (s.fail_pictures && window && width * height > 1) {
                     return Err(VrError("VROverlayError_RequestFailed".into()));
                 }
                 s.slow_pictures.filter(|_| window && width * height > 1)
