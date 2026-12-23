@@ -271,6 +271,26 @@ fn hidden_captions_are_out_of_sight_and_of_reach_until_they_are_shown_again() {
 }
 
 #[test]
+fn captions_hidden_before_there_is_a_headset_show_in_it() {
+    let vr = FakeVr::running();
+    let overlay = Overlay::new(Options {
+        vr: Arc::new(vr.clone()),
+        settings: [window("HMD", AHEAD, 1.0), window("HMD", AHEAD, LARGE_WIDTH_M)],
+        events: Arc::new(|_| {}),
+        log: Arc::new(|_| {}),
+        steamvr_poll: Duration::from_millis(20),
+    });
+    let rig = Rig { vr, overlay, events: Arc::default() };
+    rig.overlay.hide_captions(true);
+    assert!(!rig.overlay.pane_events(Duration::ZERO).0.captions_hidden);
+    rig.overlay.start();
+    rig.wait("the overlays are made", || rig.overlay.initialized());
+    rig.show(Surface::Large, |_| true);
+    assert_eq!(rig.alpha(LARGE), 1.0);
+    rig.stop();
+}
+
+#[test]
 fn a_log_in_the_hand_is_not_hidden_from_under_it() {
     let rig = Rig::start();
     rig.grab();
