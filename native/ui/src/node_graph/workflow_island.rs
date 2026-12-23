@@ -116,7 +116,7 @@ impl NodeGraphViewState {
         };
         let waits = if read_only { Some(ng::STATE_READ_ONLY) }
             else if dirty { Some(ng::SAVE_FIRST) }
-            else if applied { Some(ng::bar::APPLIED) }
+            else if applied && !self.plugins.failed(&project) { Some(ng::bar::APPLIED) }
             else if !unlocked { Some(ng::WAIT_OPERATION) }
             else if missing || project.id != self.current_plan_id() { Some(ng::RELOAD_MISSING) }
             else if !project.provider_matches(&projects.default) { Some(flow_text::PROVIDER_CHANGED) }

@@ -794,8 +794,8 @@ mod tests {
     fn plugin_disconnect_before_file_write_withholds_the_cue() {
         let dir = tempfile::tempdir().unwrap();
         let c = core(dir.path(), Services::default());
-        let entry = c.install_plugin(None, None).unwrap();
-        let (p, id, out) = super::super::plugin_tests::approved(&c, &entry);
+        let entry = super::super::plugin_tests::example(&c);
+        let (p, id, out) = super::super::plugin_tests::turned_on(&c, &entry);
         let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
         branch.before_file_write = Some(Box::new(move || {
             let mut draft = p.clone();
@@ -817,13 +817,13 @@ mod tests {
     fn plugin_recording_case(action: &str) {
         let dir = tempfile::tempdir().unwrap();
         let c = core(dir.path(), Services::default());
-        let entry = c.install_plugin(None, None).unwrap();
-        let (p, _, _) = super::super::plugin_tests::approved(&c, &entry);
+        let entry = super::super::plugin_tests::example(&c);
+        let (p, _, _) = super::super::plugin_tests::turned_on(&c, &entry);
         assert!(c.select_project(p.clone(), c.delivery_epoch()));
         let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
         match action {
             "remove" => branch.before_file_write = Some(Box::new(move || c.remove_plugin(&entry).unwrap())),
-            "replace" => branch.before_file_write = Some(Box::new(move || { c.install_plugin(None, Some(&entry)).unwrap(); })),
+            "replace" => branch.before_file_write = Some(Box::new(move || { c.install_plugin(&crate::plugin::Candidate::example(), Some(&entry)).unwrap(); })),
             "filter" => c.config().set("MIC_WORD_FILTER", serde_json::json!(["ASTAROT"])).map(drop).unwrap(),
             "stop" => branch.after_file_guard = Some(Box::new(move || { c.revoke_delivery(); })),
             _ => unreachable!(),
@@ -859,8 +859,8 @@ mod tests {
     fn stop_during_publication(when: StopAt, switch: bool) {
         let dir = tempfile::tempdir().unwrap();
         let c = core(dir.path(), Services::default());
-        let entry = c.install_plugin(None, None).unwrap();
-        let (p, _, _) = super::super::plugin_tests::approved(&c, &entry);
+        let entry = super::super::plugin_tests::example(&c);
+        let (p, _, _) = super::super::plugin_tests::turned_on(&c, &entry);
         assert!(c.select_project(p.clone(), c.delivery_epoch()));
         let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
         let (done, stopped) = sync_channel(1);
@@ -917,12 +917,12 @@ mod tests {
         for action in ["remove", "replace", "disconnect"] {
             let dir = tempfile::tempdir().unwrap();
             let c = core(dir.path(), Services::default());
-            let entry = c.install_plugin(None, None).unwrap();
-            let (p, id, out) = super::super::plugin_tests::approved(&c, &entry);
+            let entry = super::super::plugin_tests::example(&c);
+            let (p, id, out) = super::super::plugin_tests::turned_on(&c, &entry);
             let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
             branch.before_publish = Some(Box::new(move || match action {
                 "remove" => c.remove_plugin(&entry).unwrap(),
-                "replace" => { c.install_plugin(None, Some(&entry)).unwrap(); }
+                "replace" => { c.install_plugin(&crate::plugin::Candidate::example(), Some(&entry)).unwrap(); }
                 _ => {
                     let mut draft = p.clone();
                     draft.graph.disconnect_edge(&id, "text", &out, "text").unwrap();
@@ -948,8 +948,8 @@ mod tests {
     fn plugin_switch_never_delivers_a_pending_cue_to_the_new_workflow() {
         let dir = tempfile::tempdir().unwrap();
         let c = core(dir.path(), Services::default());
-        let entry = c.install_plugin(None, None).unwrap();
-        let (p, _, _) = super::super::plugin_tests::approved(&c, &entry);
+        let entry = super::super::plugin_tests::example(&c);
+        let (p, _, _) = super::super::plugin_tests::turned_on(&c, &entry);
         assert!(c.select_project(p.clone(), c.delivery_epoch()));
         let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
         let calls = std::sync::atomic::AtomicUsize::new(0);

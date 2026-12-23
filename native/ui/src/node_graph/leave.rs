@@ -711,7 +711,7 @@ mod tests {
                 node_kind: "core.chatbox".into(),
                 node_name: "VRChat".into(),
                 plan_name: "Plan A".into(),
-                checks: [true; 3],
+                checks: vec![true; 3],
             };
             desk.host.view.pending_consent = Some(consent);
             // The open one is there already, and so is its consent.

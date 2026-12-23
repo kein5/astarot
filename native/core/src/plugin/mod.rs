@@ -1,21 +1,42 @@
 //! Device-local final-text extensions.
-mod consent;
 mod registry;
+mod route;
 mod text_runner;
 use crate::controller::{Core, messages::plan::Project};
-pub use consent::Grant;
-pub use registry::{Entry, Installation, Manifest};
-use std::{
-    io,
-    path::{Path, PathBuf},
-};
+pub use registry::{Candidate, Entry, Installation, Manifest};
+pub(crate) use route::Route;
+use std::{collections::HashMap, io, path::PathBuf};
 pub use text_runner::Fault;
 pub(crate) use text_runner::{Branch, Host};
 
-#[derive(Debug, Default)]
-pub struct PluginStatus {
-    pub invalid: Vec<String>,
-    pub unavailable: std::collections::HashMap<String, io::ErrorKind>,
+/// Why a plugin node cannot run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// No registered program is chosen.
+    Missing,
+    /// The program was registered before registering asked for permission (0.10.0-beta.2).
+    NotAllowed(Box<Entry>),
+    /// The program's copy, or what the workflow says of it, is not what was registered.
+    Program,
+    NoInput,
+    NoOutput,
+    /// The node, or one before it, takes more than one input.
+    ManyInputs,
+    ManyOutputs,
+    /// The text comes from a kind of node that gives no final text of a source.
+    Input,
+    /// The output goes to a kind of node that takes no text from a plugin.
+    Output,
+    /// The output takes text from another node too.
+    SharedOutput,
+    /// Another output of the same kind takes text from the same source.
+    SameOutput,
+    /// The chatbox still needs the user's confirmation.
+    Chatbox,
+    /// What the user hears or reads on the screen would go to VRChat (ADR-022).
+    Received,
+    /// A node or a connection on the way is off.
+    Off,
 }
 
 impl Core {
@@ -26,90 +47,49 @@ impl Core {
         let _edit = self.plugins.registry.lock().unwrap();
         registry::list(&self.plugin_root())
     }
+    /// Registers a program that the user was shown and allowed. The permission is for this copy
+    /// of it, at every node and with every destination (ADR-023).
     pub fn install_plugin(
         &self,
-        folder: Option<&Path>,
-        replace: Option<&Entry>,
-    ) -> io::Result<Entry> {
-        Ok(self.install_plugin_with_status(folder, replace)?.entry)
-    }
-    pub fn install_plugin_with_status(
-        &self,
-        folder: Option<&Path>,
+        program: &Candidate,
         replace: Option<&Entry>,
     ) -> io::Result<Installation> {
         let _edit = self.plugins.registry.lock().unwrap();
-        registry::install(&self.plugin_root(), folder, replace, &self.plugins)
+        registry::install(&self.plugin_root(), program, replace, &self.plugins)
+    }
+    /// The user's permission for a program registered before registering asked for it.
+    pub fn allow_plugin(&self, entry: &Entry) -> io::Result<()> {
+        let _edit = self.plugins.registry.lock().unwrap();
+        entry.allow(&self.plugin_root())
+    }
+    pub fn plugin_is_allowed(&self, entry: &Entry) -> bool {
+        entry.permitted(&self.plugin_root()).is_ok()
     }
     pub fn remove_plugin(&self, entry: &Entry) -> io::Result<()> {
         let _edit = self.plugins.registry.lock().unwrap();
         registry::remove(&self.plugin_root(), entry, &self.plugins)
     }
-    pub fn plugin_proposal(&self, p: &Project, node: &str) -> io::Result<Grant> {
-        if p.revision == 0 || !p.unresolved.is_empty() {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        consent::proposal(&self.plugin_root(), p.id, &p.graph, node)
+    /// Turns a plugin node on in a draft.
+    pub fn enable_plugin(&self, p: &mut Project, node: &str) -> Result<(), Refusal> {
+        p.enable_plugin(&self.plugin_root(), node)
     }
-    pub fn approve_plugin(&self, p: &mut Project, shown: &Grant) -> io::Result<()> {
-        let id = shown.node();
-        if &self.plugin_proposal(p, id)? != shown {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        let mut candidate = p.clone();
-        candidate.graph.grants.insert(id.into(), shown.clone());
-        candidate
-            .graph
-            .nodes
-            .iter_mut()
-            .find(|n| n.id == id)
-            .unwrap()
-            .settings
-            .insert("enabled".into(), true.into());
-        candidate.sync_runtime_from_graph();
-        candidate
-            .graph
-            .validate()
-            .map_err(|_| io::ErrorKind::InvalidData)?;
-        // Only a successful save may replace the running workflow's permission.
-        candidate.graph.pending_plugins.insert(id.into());
-        *p = candidate;
-        Ok(())
-    }
-    /// Display-only check. Admission always verifies the copy and the grant again.
-    pub fn plugin_status(&self, p: &Project) -> PluginStatus {
+    /// The plugin nodes whose program cannot run on this device, and why. For display only:
+    /// each launch checks the copy and its permission again.
+    pub fn plugin_status(&self, p: &Project) -> HashMap<String, io::ErrorKind> {
         let root = self.plugin_root();
         let entries = registry::entries(&root).unwrap_or_default();
-        let stored = registry::load::<Vec<Grant>>(&root.join("consent.json"))
-            .map(|(_, grants)| grants)
-            .unwrap_or_default();
-        let mut status = PluginStatus::default();
-        let mut copies = std::collections::HashMap::new();
-        for node in p.graph.nodes.iter().filter(|n| n.kind == "core.plugin") {
-            let Some(key) = node.settings.get("pluginId").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let Some(entry) = entries.get(key) else {
-                status
-                    .unavailable
-                    .insert(node.id.clone(), io::ErrorKind::NotFound);
-                continue;
-            };
-            let checked = copies
-                .entry(key)
-                .or_insert_with(|| entry.verify(&root).map_err(|e| e.kind()));
-            if let Err(kind) = checked {
-                status.unavailable.insert(node.id.clone(), *kind);
-            } else if let Some(grant) = p.graph.grants.get(&node.id)
-                && (grant.plan() != p.id
-                    || grant.entry() != entry
-                    || !grant.matches(&p.graph)
-                    || !(p.graph.pending_plugins.contains(&node.id) || stored.contains(grant)))
-            {
-                status.invalid.push(node.id.clone());
-            }
-        }
-        status
+        let mut copies = HashMap::new();
+        let nodes = p.graph.nodes.iter().filter(|n| n.kind == "core.plugin");
+        nodes
+            .filter_map(|node| {
+                let key = node.settings.get("pluginId")?.as_str()?;
+                let checked = copies.entry(key).or_insert_with(|| {
+                    let entry = entries.get(key).ok_or(io::ErrorKind::NotFound)?;
+                    entry.permitted(&root).map(drop).map_err(|e| e.kind())
+                });
+                Some((node.id.clone(), checked.err()?))
+            })
+            .collect()
     }
     pub fn stop_plugins(&self) {
         self.plugins.reset_if(true, || true);
@@ -118,15 +98,15 @@ impl Core {
         self.plugins.fault(plan, node)
     }
     pub(crate) fn plugin_branch(&self, p: &Project, source: &str, sink: &str) -> Option<Branch> {
-        let grant = p.graph.grants.values().find(|g| {
-            g.source() == source
-                && g.sink() == sink
-                && p.graph.node_is_enabled_in_graph(g.node())
-                && p.graph.node_is_enabled_in_graph(g.destination())
+        let route = p.graph.plugin_routes().find(|r| {
+            r.source() == source
+                && r.sink() == sink
+                && p.graph.node_is_enabled_in_graph(r.destination())
         })?;
         Some(self.plugins.branch(
             self.plugin_root(),
-            grant.clone(),
+            p.id,
+            route,
             self.log().clone(),
             self.config().clone(),
         ))

@@ -414,10 +414,10 @@ pub struct TemplateOrigin {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct FreeGraph {
+    /// The program of each plugin node that the user turned on, checked against the registration
+    /// on this device. Never read from a file.
     #[serde(skip)]
-    pub(crate) pending_plugins: std::collections::BTreeSet<String>,
-    #[serde(skip)]
-    pub(crate) grants: BTreeMap<String, crate::plugin::Grant>,
+    pub(crate) programs: BTreeMap<String, crate::plugin::Entry>,
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
     #[serde(default)]
@@ -752,8 +752,7 @@ impl FreeGraph {
         Self {
             nodes,
             edges,
-            pending_plugins: Default::default(),
-            grants: BTreeMap::new(),
+            programs: BTreeMap::new(),
             requires: GraphRequires::default(),
             template_origin: None,
         }
@@ -858,7 +857,7 @@ impl FreeGraph {
 
     /// Sets a node's own on/off switch in the draft.
     ///
-    /// Only Core::approve_plugin may turn a plugin on.
+    /// Only Core::enable_plugin may turn a plugin on.
     pub fn set_node_enabled(&mut self, id: &str, enabled: bool) -> Result<bool, GraphEditError> {
         let node = self
             .nodes
@@ -875,8 +874,7 @@ impl FreeGraph {
             return Err(GraphEditError::SafetyGuardBypass("chatbox_consent_required".into()));
         }
         if node.kind == "core.plugin" {
-            self.pending_plugins.remove(id);
-            self.grants.remove(id);
+            self.programs.remove(id);
         }
         let prev = node.explicit_enabled();
         node.settings.insert("enabled".into(), json!(enabled));
@@ -1049,7 +1047,6 @@ impl FreeGraph {
             }
         }
         self.edges = candidate.edges;
-        self.drop_stale_grants();
         // Once an incoming wire is explicitly connected to a standalone file output node, clear
         // the `standalone` marker so a subsequent disconnect clears the file bit normally.
         if let Some(dst_mut) = self.nodes.iter_mut().find(|n| n.id == to_node) {
@@ -1077,7 +1074,6 @@ impl FreeGraph {
                 && e.to[1] == to_port
         })?;
         let edge = self.edges.remove(pos);
-        self.drop_stale_grants();
         Some(edge)
     }
 
@@ -1101,7 +1097,6 @@ impl FreeGraph {
             }
             !incident
         });
-        self.drop_stale_grants();
         Ok(RemovedNode { node, removed_edges })
     }
 
@@ -1208,7 +1203,7 @@ impl FreeGraph {
 
     /// Resolves whether a node is enabled purely from the graph itself (no circular dependency
     /// on legacy `RouteSwitches`):
-    /// - `core.plugin` requires a device-local grant matching the wiring.
+    /// - `core.plugin` requires a program registered on this device and connections it can run with.
     /// - Explicit `settings["enabled"]` always wins when present.
     /// - Canonical nodes without an explicit `enabled` flag derive from their own graph edges:
     ///   route chain nodes stay enabled whenever at least one incident edge is enabled (or when
@@ -1220,7 +1215,7 @@ impl FreeGraph {
             return false;
         };
         if node.kind == "core.plugin" {
-            return node.explicit_enabled() == Some(true) && self.grants.get(node_id).is_some_and(|g| g.matches(self));
+            return self.plugin_route(node_id).is_some_and(|route| route.is_ok());
         }
         if let Some(explicit) = node.explicit_enabled() {
             return explicit;
@@ -1483,10 +1478,9 @@ impl FreeGraph {
     // Only the authorized path to this particular file can use the recording
     // exception. Disabled edges elsewhere, including Chatbox, stay disabled.
     fn plugin_recording_nodes(&self, target: &str, slot: usize) -> Option<BTreeSet<String>> {
-        let (id, grant) = self.grants.iter().find(|(_, g)| {
-            g.destination() == target && files::SOURCES.get(slot) == Some(&g.source())
-        })?;
-        self.node_is_enabled_in_graph(id).then(|| grant.recording_nodes())
+        self.plugin_routes()
+            .find(|r| r.destination() == target && files::SOURCES.get(slot) == Some(&r.source()))
+            .map(|r| r.recording_nodes())
     }
 
     fn visit_recordings(&self, mut visit: impl FnMut(usize, u8, BTreeSet<String>)) {
@@ -1818,13 +1812,13 @@ impl FreeGraph {
             {
                 return Err(GraphValidationError::Invalid("chatbox guard cannot be disabled".into()));
             }
-            // A plugin grant can never be represented by a plan's consent fields.
+            // Permission for a plugin can never be represented by a plan's consent fields.
             if node.kind == "core.plugin"
                 && (node.settings.contains_key("consentConfirmed") || node.settings.contains_key("consentVersion"))
             {
                 return Err(GraphValidationError::Invalid("plugin consent must be device-local".into()));
             }
-            if node.kind == "core.plugin" && node.explicit_enabled() == Some(true) && !self.node_is_enabled_in_graph(&node.id) {
+            if node.kind == "core.plugin" && node.explicit_enabled() == Some(true) && !self.programs.contains_key(&node.id) {
                 return Err(GraphValidationError::Invalid(
                     "plugin node cannot be enabled without plugin registry and consent store".into(),
                 ));

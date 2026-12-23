@@ -4,11 +4,18 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    io::{self, ErrorKind::InvalidData, Read, Write},
+    io::{
+        self,
+        ErrorKind::{InvalidData, NotFound, PermissionDenied},
+        Read, Write,
+    },
     path::{Path, PathBuf},
 };
 
 const MAX: u64 = 8 << 20;
+const EXAMPLE: &str = "org.astarot.prefix";
+/// In a copy's folder, the SHA-256 of the program that the user allowed.
+const ALLOWED: &str = "allowed";
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -27,6 +34,60 @@ pub struct Entry {
     pub manifest: Manifest,
     pub sha256: String,
     pub(crate) installation: String,
+}
+/// A program the user chose, read once: what the user is shown and allows is what is registered.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub manifest: Manifest,
+    pub sha256: String,
+    program: Vec<u8>,
+}
+impl std::fmt::Debug for Candidate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Candidate")
+            .field("manifest", &self.manifest)
+            .field("sha256", &self.sha256)
+            .finish_non_exhaustive()
+    }
+}
+impl Candidate {
+    fn new(manifest: Manifest, program: Vec<u8>) -> Self {
+        let sha256 = digest(&program);
+        Self {
+            manifest,
+            sha256,
+            program,
+        }
+    }
+    /// Reads a folder's `plugin.json` and the program it names. Nothing is copied or run.
+    pub fn read(folder: &Path) -> io::Result<Self> {
+        let raw = project_file::read(&folder.join("plugin.json"))?;
+        if !raw.is_object() {
+            return Err(InvalidData.into());
+        }
+        let m: Manifest = serde_json::from_value(raw)?;
+        m.check()?;
+        if m.id == EXAMPLE {
+            return Err(InvalidData.into());
+        }
+        let program = read(&folder.join(&m.program))?;
+        Ok(Self::new(m, program))
+    }
+    /// The one example in the app, which puts a prefix before the text.
+    pub fn example() -> Self {
+        let manifest = Manifest {
+            id: EXAMPLE.into(),
+            version: "1".into(),
+            program: "prefix.exe".into(),
+            license: "MIT".into(),
+            os: std::env::consts::OS.into(),
+            arch: std::env::consts::ARCH.into(),
+            protocol: 1,
+            kind: "text.final".into(),
+        };
+        let program = include_bytes!(concat!(env!("OUT_DIR"), "/sample.bin"));
+        Self::new(manifest, program.to_vec())
+    }
 }
 fn token(s: &str) -> bool {
     (1..=64).contains(&s.len())
@@ -50,7 +111,7 @@ impl Manifest {
         Ok(())
     }
 }
-fn digest(bytes: &[u8]) -> String {
+pub(super) fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -124,6 +185,27 @@ impl Entry {
         }
         Ok(exe)
     }
+    /// The program, if it is still the registered copy and the user allowed it. The permission
+    /// is for this copy at every node, so it goes with the copy when that is replaced or removed.
+    pub(super) fn permitted(&self, root: &Path) -> io::Result<PathBuf> {
+        if entries(root)?.get(&self.manifest.id) != Some(self) {
+            return Err(NotFound.into());
+        }
+        let exe = self.verify(root)?;
+        let allowed = read(&self.dir(root)?.join(ALLOWED));
+        if allowed.is_ok_and(|sha256| sha256 == self.sha256.as_bytes()) {
+            Ok(exe)
+        } else {
+            Err(PermissionDenied.into())
+        }
+    }
+    /// Records that the user allowed this copy.
+    pub(super) fn allow(&self, root: &Path) -> io::Result<()> {
+        self.verify(root)?;
+        let mut file = fs::File::create(self.dir(root)?.join(ALLOWED))?;
+        file.write_all(self.sha256.as_bytes())?;
+        file.sync_all()
+    }
 }
 // Manifest IDs must start with an alphanumeric character. Cleanup records
 // share the atomic index update but must never be offered as programs.
@@ -165,46 +247,20 @@ pub struct Installation {
 }
 pub(super) fn install(
     root: &Path,
-    folder: Option<&Path>,
+    program: &Candidate,
     replace: Option<&Entry>,
     host: &super::Host,
 ) -> io::Result<Installation> {
-    install_with_cleanup(root, folder, replace, host, remove_copy)
+    install_with_cleanup(root, program, replace, host, remove_copy)
 }
 fn install_with_cleanup(
     root: &Path,
-    folder: Option<&Path>,
+    program: &Candidate,
     replace: Option<&Entry>,
     host: &super::Host,
     cleanup: impl FnOnce(&Path, &Entry) -> io::Result<()>,
 ) -> io::Result<Installation> {
-    let (manifest, bytes) = if let Some(folder) = folder {
-        let raw = project_file::read(&folder.join("plugin.json"))?;
-        if !raw.is_object() {
-            return Err(InvalidData.into());
-        }
-        let m: Manifest = serde_json::from_value(raw)?;
-        m.check()?;
-        if m.id == "org.astarot.prefix" {
-            return Err(InvalidData.into());
-        }
-        let data = read(&folder.join(&m.program))?;
-        (m, data)
-    } else {
-        (
-            Manifest {
-                id: "org.astarot.prefix".into(),
-                version: "1".into(),
-                program: "prefix.exe".into(),
-                license: "MIT".into(),
-                os: std::env::consts::OS.into(),
-                arch: std::env::consts::ARCH.into(),
-                protocol: 1,
-                kind: "text.final".into(),
-            },
-            include_bytes!(concat!(env!("OUT_DIR"), "/sample.bin")).to_vec(),
-        )
-    };
+    let manifest = program.manifest.clone();
     directory(root)?;
     let path = root.join("registry.json");
     let (old, mut index) = load::<Index>(&path)?;
@@ -225,7 +281,7 @@ fn install_with_cleanup(
     let installation = format!("{:032x}", u128::from_le_bytes(nonce));
     let entry = Entry {
         manifest,
-        sha256: digest(&bytes),
+        sha256: program.sha256.clone(),
         installation,
     };
     let dir = entry.dir(root)?;
@@ -239,10 +295,10 @@ fn install_with_cleanup(
             options.mode(0o700);
         }
         let mut file = options.open(dir.join("plugin.exe"))?;
-        file.write_all(&bytes)?;
+        file.write_all(&program.program)?;
         file.sync_all()?;
         drop(file);
-        entry.verify(root)?;
+        entry.allow(root)?;
         index.insert(entry.manifest.id.clone(), entry.clone());
         save(&path, old.as_ref(), &index)
     })();
@@ -297,7 +353,7 @@ mod tests {
     fn plugin_cleanup_record_cannot_delete_an_active_installation() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let live = install(root, None, None, &Host::default()).unwrap().entry;
+        let live = install(root, &Candidate::example(), None, &Host::default()).unwrap().entry;
         let path = root.join("registry.json");
         let (old, mut index) = load::<Index>(&path).unwrap();
         index.insert(cleanup_key(&live), live.clone());
@@ -311,8 +367,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let host = Host::default();
         let root = dir.path();
-        let old = install(root, None, None, &host).unwrap().entry;
-        let installed = install_with_cleanup(root, None, Some(&old), &host, |_, _| {
+        let old = install(root, &Candidate::example(), None, &host).unwrap().entry;
+        let installed = install_with_cleanup(root, &Candidate::example(), Some(&old), &host, |_, _| {
             Err(io::ErrorKind::PermissionDenied.into())
         })
         .unwrap();
@@ -329,10 +385,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let host = Host::default();
         let root = dir.path().join("plugins");
-        let old = install(&root, None, None, &host).unwrap().entry;
+        let old = install(&root, &Candidate::example(), None, &host).unwrap().entry;
         let path = old.dir(&root).unwrap();
         fs::create_dir(path.join("work")).unwrap();
-        let result = install_with_cleanup(&root, None, Some(&old), &host, |_, _| {
+        let result = install_with_cleanup(&root, &Candidate::example(), Some(&old), &host, |_, _| {
             fs::remove_file(path.join("plugin.exe"))?;
             Err(io::ErrorKind::PermissionDenied.into())
         });
@@ -355,12 +411,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let host = Host::default();
         let root = dir.path().join("plugins");
-        let old = install(&root, None, None, &host).unwrap().entry;
+        let old = install(&root, &Candidate::example(), None, &host).unwrap().entry;
         let path = old.dir(&root).unwrap();
         fs::create_dir(path.join("work")).unwrap();
         fs::write(path.join("work/old"), "fixture").unwrap();
         let mut interrupted = None;
-        let new = install_with_cleanup(&root, None, Some(&old), &host, |root, _| {
+        let new = install_with_cleanup(&root, &Candidate::example(), Some(&old), &host, |root, _| {
             interrupted = Some(fs::read(root.join("registry.json"))?);
             Ok(())
         })

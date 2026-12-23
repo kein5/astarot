@@ -202,13 +202,12 @@ fn check_case(case: Case, mode: PreviewMode) {
         p.graph.connect_ports(&plugin, "text", &sink, "text").unwrap();
         p.graph.nodes.iter_mut().find(|n| n.id == sink).unwrap().confirm_consent();
         p.graph.set_node_enabled(&sink, true).unwrap();
-        core.install_plugin(None, None).unwrap().bind(&mut p, &plugin).unwrap();
-        let mut p = core.save_project(p).unwrap();
-        let grant = core.plugin_proposal(&p, &plugin).unwrap();
+        let example = crate::plugin::Candidate::example();
+        core.install_plugin(&example, None).unwrap().entry.bind(&mut p, &plugin).unwrap();
         if case == PluginApproved {
-            core.approve_plugin(&mut p, &grant).unwrap();
-            p = core.save_project(p).unwrap();
+            core.enable_plugin(&mut p, &plugin).unwrap();
         }
+        let p = core.save_project(p).unwrap();
         assert!(core.select_project(p, core.revoke_delivery()));
     }
     let endpoint = if listening { "/set/enable/transcription_receive" } else { "/set/enable/transcription_send" };

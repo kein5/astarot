@@ -1,4 +1,4 @@
-use super::{Grant, registry};
+use super::{Route, registry};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,6 +20,8 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     Permission,
+    /// The workflow was saved with other connections for the node.
+    Rewired,
     Size,
     Timeout,
     Exit,
@@ -39,7 +41,7 @@ struct State {
     stopped: bool,
     closing: bool,
     retired: BTreeSet<String>,
-    children: BTreeMap<String, (Grant, Child)>,
+    children: BTreeMap<String, (Route, Child)>,
     busy: BTreeSet<String>,
     failures: BTreeMap<(u64, String), Fault>,
 }
@@ -131,52 +133,33 @@ pub(crate) struct Host {
     pub(super) registry: Arc<Mutex<()>>,
 }
 impl Host {
-    pub(crate) fn save_permissions(
+    /// Saves a workflow. What its plugins had on the way with connections it no longer has is
+    /// not delivered, and the nodes stay stopped until the workflow is applied again.
+    pub(crate) fn save_routes(
         &self,
-        root: &std::path::Path,
         previous: &super::Project,
         draft: &super::Project,
         save: impl FnOnce() -> std::io::Result<()>,
     ) -> std::io::Result<()> {
-        let removed = |g: &Grant| {
-            previous.graph.grants.get(g.node()) == Some(g)
-                && draft.graph.grants.get(g.node()) != Some(g)
-        };
-        if draft.graph.pending_plugins.is_empty() && !previous.graph.grants.values().any(removed) {
+        let rewired: Vec<_> = previous
+            .graph
+            .plugin_routes()
+            .filter(|old| draft.graph.plugin_route(old.node()) != Some(Ok(old.clone())))
+            .collect();
+        if rewired.is_empty() {
             return save();
         }
         let _recording = self.recording.write().unwrap();
         let mut state = self.state.lock().unwrap();
-        let file = root.join("consent.json");
-        let (old, before) = registry::load::<Vec<Grant>>(&file)?;
-        let mut grants = before.clone();
-        grants.retain(|g| {
-            !removed(g) && !(g.plan() == draft.id && draft.graph.pending_plugins.contains(g.node()))
-        });
-        for id in &draft.graph.pending_plugins {
-            grants.push(
-                draft
-                    .graph
-                    .grants
-                    .get(id)
-                    .ok_or(std::io::ErrorKind::PermissionDenied)?
-                    .clone(),
-            );
-        }
-        registry::save(&file, old.as_ref(), &grants)?;
-        if let Err(error) = save() {
-            // Compare before restoring so a concurrent permission update wins.
-            registry::save(&file, Some(&serde_json::to_value(&grants)?), &before)?;
-            return Err(error);
-        }
+        save()?;
         // A child can already have exited while its result is still waiting for OSC.
-        for grant in previous.graph.grants.values().filter(|g| removed(g)) {
+        for route in &rewired {
             state
                 .failures
-                .insert((grant.plan(), grant.node().into()), Fault::Permission);
+                .insert((previous.id, route.node().into()), Fault::Rewired);
         }
-        state.children.retain(|_, (grant, child)| {
-            if !removed(grant) {
+        state.children.retain(|_, (route, child)| {
+            if !rewired.contains(route) {
                 return true;
             }
             terminate(child);
@@ -188,8 +171,8 @@ impl Host {
     pub(crate) fn begin_shutdown(&self) {
         let mut state = self.state.lock().unwrap();
         state.closing = true;
-        state.children.retain(|_, (grant, child)| {
-            if grant.sink() != "core.chatbox" {
+        state.children.retain(|_, (route, child)| {
+            if route.sink() != "core.chatbox" {
                 return true;
             }
             terminate(child);
@@ -245,13 +228,15 @@ impl Host {
     pub(super) fn branch(
         &self,
         root: PathBuf,
-        grant: Grant,
+        plan: u64,
+        route: Route,
         log: Arc<crate::log::Log>,
         config: Arc<crate::config::Config>,
     ) -> Branch {
         Branch {
             root,
-            grant,
+            plan,
+            route,
             log,
             config,
             host: self.clone(),
@@ -283,16 +268,20 @@ pub(crate) struct Branch {
     log: Arc<crate::log::Log>,
     config: Arc<crate::config::Config>,
     root: PathBuf,
-    grant: Grant,
+    plan: u64,
+    route: Route,
     host: Host,
     generation: u64,
 }
 impl Branch {
+    fn key(&self) -> (u64, String) {
+        (self.plan, self.route.node().into())
+    }
     fn stopped(&self, state: &State) -> bool {
         state.generation != self.generation
             || state.stopped
-            || state.retired.contains(&self.grant.entry().installation)
-            || (state.closing && self.grant.sink() == "core.chatbox")
+            || state.retired.contains(&self.route.entry().installation)
+            || (state.closing && self.route.sink() == "core.chatbox")
     }
     pub(crate) fn accepts_output(&self, text: &str) -> bool {
         !text.trim().is_empty()
@@ -305,11 +294,7 @@ impl Branch {
     // Keep the guard through dispatch so saving a disconnect cannot overtake it.
     pub(crate) fn delivery_guard(&self) -> Option<impl Drop + '_> {
         let state = self.host.state.lock().unwrap();
-        if self.stopped(&state)
-            || state
-                .failures
-                .contains_key(&(self.grant.plan(), self.grant.node().into()))
-        {
+        if self.stopped(&state) || state.failures.contains_key(&self.key()) {
             return None;
         }
         Some(state)
@@ -319,7 +304,11 @@ impl Branch {
     pub(crate) fn publication_guard(&self) -> std::io::Result<impl Drop + '_> {
         let recording = self.host.recording.read().unwrap();
         self.check_publication()?;
-        if self.grant.check(&self.root).is_err() {
+        let rewired = {
+            let state = self.host.state.lock().unwrap();
+            state.failures.get(&self.key()) == Some(&Fault::Rewired)
+        };
+        if rewired || self.route.entry().permitted(&self.root).is_err() {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
         Ok(recording)
@@ -339,7 +328,7 @@ impl Branch {
         Some(recording)
     }
     pub(crate) fn run(&self, text: &str) -> Result<String, Fault> {
-        let key = (self.grant.plan(), self.grant.node().to_owned());
+        let key = self.key();
         {
             let mut state = self.host.state.lock().unwrap();
             if self.stopped(&state) {
@@ -366,7 +355,12 @@ impl Branch {
         if let Err(fault) = result {
             self.log.step(
                 "Final text plugin stopped",
-                Some(&serde_json::json!({"plan":key.0,"reason":format!("{fault:?}")})),
+                Some(&serde_json::json!({
+                    "plan": key.0,
+                    "node": key.1,
+                    "plugin": self.route.entry().manifest.id,
+                    "reason": format!("{fault:?}"),
+                })),
             );
             state.failures.entry(key.clone()).or_insert(fault);
         }
@@ -385,15 +379,12 @@ impl Branch {
         if input.len() > LIMIT {
             return Err(Fault::Size);
         }
-        let work = self
-            .root
-            .join(&self.grant.entry().installation)
-            .join("work");
-        let exe = self
-            .grant
-            .check(&self.root)
-            .map_err(|_| Fault::Permission)?;
-        registry::directory(&work).map_err(|_| Fault::Permission)?;
+        let work = self.route.work(&self.root, self.plan);
+        let entry = self.route.entry();
+        let exe = entry.permitted(&self.root).map_err(|_| Fault::Permission)?;
+        for folder in work.parent().into_iter().chain([work.as_path()]) {
+            registry::directory(folder).map_err(|_| Fault::Permission)?;
+        }
         #[cfg(windows)]
         let (exe, work) = windows_paths(exe, work)?;
         let mut command = Command::new(&exe);
@@ -424,20 +415,18 @@ impl Branch {
         if let Some(hook) = &self.before_spawn {
             hook();
         }
-        let node = self.grant.node();
+        let node = self.route.node();
         let deadline = Instant::now() + TIMEOUT;
         let (mut stdin, stdout) = {
             let mut s = self.host.state.lock().unwrap();
             if self.stopped(&s) {
                 return Err(Fault::Stopped);
             }
-            if let Some(f) = s.failures.get(&(self.grant.plan(), node.into())) {
+            if let Some(f) = s.failures.get(&self.key()) {
                 return Err(*f);
             }
             // Serialize final admission with revocation. Never hold this lock over pipe I/O.
-            self.grant
-                .check(&self.root)
-                .map_err(|_| Fault::Permission)?;
+            entry.permitted(&self.root).map_err(|_| Fault::Permission)?;
             if !exe.is_file() {
                 return Err(Fault::Permission);
             }
@@ -454,7 +443,7 @@ impl Branch {
                 let pipes = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
                 (child, pipes)
             };
-            s.children.insert(node.into(), (self.grant.clone(), child));
+            s.children.insert(node.into(), (self.route.clone(), child));
             pipes
         };
         // Neither a blocked write nor a child holding stdout open can prevent stop.
@@ -528,9 +517,7 @@ impl Branch {
                 return Err(Fault::Output);
             }
             let frame: Frame = serde_json::from_slice(&output).map_err(|_| Fault::Output)?;
-            self.grant
-                .check(&self.root)
-                .map_err(|_| Fault::Permission)?;
+            entry.permitted(&self.root).map_err(|_| Fault::Permission)?;
             Ok(frame.text)
         })();
         let mut s = self.host.state.lock().unwrap();
