@@ -1396,6 +1396,14 @@ fn a_ready_voice_waits_for_an_unrelated_cancel_reply_before_applying() {
     let (run, held, release) = hold_reply("/run/cancel_model_download", 1);
     let mut downloads = check_voice_again(&run, Duration::ZERO);
     assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    let id = "test-japanese";
+    // The core refuses an apply until its own check of the files has ended. A second list watches
+    // for that: this one would apply the voice as soon as it saw the end.
+    let mut watcher = read_catalog(&run);
+    eventually("the core has checked the voice", || {
+        watcher.poll(&run.link, Instant::now());
+        watcher.job(id).is_some_and(|job| job.action == "check" && job.phase == "ready")
+    });
     // A different job was still active when the user pressed Cancel.
     downloads.set_for_test(&json!({}), &json!({
         "jobs":{"test-asr":{"job_id":"other","phase":"downloading"}}
@@ -1403,7 +1411,6 @@ fn a_ready_voice_waits_for_an_unrelated_cancel_reply_before_applying() {
     assert!(downloads.cancel(&run.link, "test-asr", Instant::now()));
     held.recv_timeout(TIMEOUT).unwrap();
     downloads.poll(&run.link, Instant::now());
-    let id = "test-japanese";
     let job = downloads.job(id).unwrap().job_id.clone();
     // Progress reaches ready before the cancellation has answered.
     downloads.set_for_test(&json!({}), &json!({
