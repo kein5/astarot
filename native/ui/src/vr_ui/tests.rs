@@ -379,6 +379,24 @@ fn turning_a_workflow_off_asks_first_and_then_stops_everything() {
 }
 
 #[test]
+fn the_answer_stops_what_was_started_while_it_was_asked_too() {
+    let mut stage = Stage::open(&["字幕だけ", "配信用"]);
+    stage.press_row("字幕だけ");
+    stage.settle();
+    stage.press_row("字幕だけ");
+    // The desktop puts another one in its place.
+    let apply = ProjectAction::Apply(stage.saved("配信用"));
+    stage.on_the_desktop(ProjectAction::StopAll);
+    stage.on_the_desktop(apply);
+    stage.turn(&[]);
+    assert!(stage.asks(flow_text::STOP_QUESTION));
+    assert_eq!(stage.running().as_deref(), Some("配信用"));
+    stage.click(Role::Button, &flow_text::STOP_ALL.to_string());
+    stage.settle();
+    assert_eq!(stage.running(), None);
+}
+
+#[test]
 fn another_workflow_that_runs_is_named_before_it_is_stopped() {
     let mut stage = Stage::open(&["字幕だけ", "配信用"]);
     stage.press_row("字幕だけ");
