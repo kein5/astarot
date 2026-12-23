@@ -48,10 +48,10 @@ For skills installed separately, the links below identify reference versions. Co
 - When to use them: when you finish writing text that people read, such as documents, UI text, release notes and pull request descriptions.
 - Source: [docs/writing/english-guideline.md](writing/english-guideline.md) for English and [docs/writing/japanese-guideline.md](writing/japanese-guideline.md) for Japanese. When a tool's findings and the writing rules disagree, follow the writing rules.
 
-### touten-gate and breaks-gate for user-facing Japanese
+### touten-gate and breaks-gate for published Japanese
 
 - What they do: count the places in a Japanese text that are worth a second look, without changing the text. touten-gate lists the sentences with three or more commas (「、」). breaks-gate lists the paragraphs with more than 250 characters or with four or more sentences, the sentences with more than 120 characters, and the stretches of more than 1,200 characters without a heading.
-- When to use them: on Japanese text that users read, such as the user guide, announcements and UI text, after you revise it with yomiyasu and before it is published. They are not for internal documents such as the specification, ADRs and verification records.
+- When to use them: on Japanese text that users read, such as the user guide, announcements and UI text, and on the Japanese text of pull requests and issues (decided on 2026-12-23), after you revise it with yomiyasu and before it is published. They are not for internal documents such as the specification, ADRs and verification records.
 - How to read the results: a finding marks a place to look at, and the text there may be fine as it is. Commas between listed items and inside parentheses may stay. Both scripts exit with 1 when they list anything, so that exit code does not mean the check failed. In your report, say which findings you left and why.
 - Source: [docs/writing/japanese-guideline.md](writing/japanese-guideline.md). When a finding and the guideline disagree, follow the guideline.
 - Version: neither tool is published or has a version number. A maintainer provides the files, and this document identifies them by SHA-256. Compare the files with the table before you run them. When a file changes, read the diff and update its hash here in a pull request.
@@ -74,12 +74,6 @@ For skills installed separately, the links below identify reference versions. Co
 - What it is: diagrams written inside Markdown. GitHub shows them as they are.
 - When to use it: when you present a proposed or actual change to the architecture as the connections between components or as the flow of processing.
 - Source: follow the style of the diagrams in the developer specification ([docs/spec/overview.md](spec/overview.md), [docs/spec/sequences.md](spec/sequences.md)). How to choose a diagram for the specification is in [docs/spec/README.md](spec/README.md).
-
-### Mutation testing
-
-- Use cargo-mutants to check which changes to Rust code the tests catch.
-- Run `mise run mutation:changed` for changes to Rust crates.
-- See [Mutation testing for changed code](development.md#mutation-testing-for-changed-code).
 
 ### Before updating an external skill pin
 
