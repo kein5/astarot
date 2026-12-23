@@ -40,7 +40,7 @@ impl Row {
 impl Stage {
     fn new(run: &TestRealtime, template: WorkflowTemplate, scale: i64, still: bool) -> Self {
         let mut host = sidebar_host(run);
-        host.theme = SegalTheme::dark_studio().with_ui_scaling(scale).with_reduced_motion(still);
+        host.theme = SegalTheme::lilac().with_ui_scaling(scale).with_reduced_motion(still);
         host.audience = LiveAudienceSummary::default();
         host.projects.saved.truncate(1);
         let project = &mut host.projects.saved[0];

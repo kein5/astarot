@@ -354,7 +354,7 @@ mod tests {
         assert!(kinds(&shared).contains(&("core.translate", translate, State::Running)));
         assert!(kinds(&shared).contains(&("core.rvc", 1, State::Held)));
         assert!(kinds(&shared).iter().any(|(kind, _, state)| kind.starts_with("core.tts") && *state == State::Stopped));
-        let vram: u64 = parts(&shared, Resource::Vram, &SegalTheme::dark_studio()).iter().map(|part| part.bytes).sum();
+        let vram: u64 = parts(&shared, Resource::Vram, &SegalTheme::lilac()).iter().map(|part| part.bytes).sum();
         assert_eq!(vram, (1007 + 2888 + 1341) * MIB, "translation and chat reading stay out of the GPU's bar");
         assert!(shared.iter().find(|each| each.kind == "core.translate").unwrap().title().contains(&translate.to_string()));
 
@@ -372,7 +372,7 @@ mod tests {
     impl App for Host {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             self.0.show(ui, &NodeGraphContext {
-                theme: &SegalTheme::dark_studio(),
+                theme: &SegalTheme::lilac(),
                 projects: &self.1,
                 voice: &VoiceState::default(),
                 voice_ready: true,
@@ -400,7 +400,7 @@ mod tests {
                 deduction_gib: 4,
                 ..Default::default()
             };
-            let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+            let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
             ctx.set_window_focused(true);
             let mut target = Offscreen::new(width, 900., 1.).unwrap();
             for _ in 0..4 {
@@ -445,7 +445,7 @@ mod tests {
         host.0.sidebar.running = Some(host.1.saved[1].clone());
         host.0.sidebar.show_resources();
         host.0.resources.outlook = Some(outlook([false; 6]));
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(1280., 900., 1.).unwrap();
         let mut press = |host: &mut Host, label: Option<String>| {

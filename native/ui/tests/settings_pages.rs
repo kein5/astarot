@@ -215,7 +215,7 @@ impl Stage {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = open_config(dir.path());
         config.write(keys::USAGE_PRESETS, vec!["all".to_string()]).expect("uses");
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
         let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), rvc: RvcPage::new(), experimental: ExperimentalPage::new(), user_models: astarot_ui::user_models::UserModels::new(), uses: Vec::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
@@ -2172,7 +2172,7 @@ fn the_search_catalog_lists_every_experimental_switch() {
 #[test]
 fn experimental_feature_headings_and_leads_stay_single_line_and_keep_talk_ai_consent_details() {
     use astarot_i18n::keys::config_page::experimental_features as text;
-    let theme = SegalTheme::dark_studio();
+    let theme = SegalTheme::lilac();
     let strategy = segal_cpui::FontStrategy::discover_bundled_in(&[std::path::Path::new("../.."), std::path::Path::new(".")]);
     let font_set = segal_cpui::FontConfig::default().with_strategy(strategy).to_cpui_font_set();
     for language in ["ja", "en"] {

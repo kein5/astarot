@@ -1,4 +1,4 @@
-//! ASTAROT Dark Studio tokens for CPUI.
+//! Segal's tokens for CPUI.
 //!
 //! Values derive from `DESIGN.md` and 0.8.x's `src-ui/views/app/_index_css/variables.css`:
 //! Dark Plum (`#261633`), Lilac (`#a47af5`), and Off-White (`#fafafc`). The palettes of the
@@ -84,7 +84,7 @@ impl SegalScale {
 }
 
 /// The colors of a theme: its two scales, and the role each color plays.
-/// [`SegalPalette::dark_studio`] for the default theme, [`SegalPalette::from_colors`] for any
+/// [`SegalPalette::lilac`] for the default theme, [`SegalPalette::from_colors`] for any
 /// other.
 ///
 /// Every role names what the color is for, not how it looks, and takes a step of
@@ -201,7 +201,7 @@ pub(crate) struct KeptColors {
 impl KeptColors {
     /// Their values in the default theme, which the warning, failed and destructive colors keep
     /// in every theme.
-    pub(crate) const DARK_STUDIO: Self = Self {
+    pub(crate) const LILAC: Self = Self {
         state_warning: Color::hex(0xd4a162),
         state_failed: Color::hex(0xe4938e),
         danger: Color::hex(0xbb4448),
@@ -232,7 +232,7 @@ pub fn tint_over(tint: Color, ground: Color) -> Color {
 
 impl SegalPalette {
     /// The brand scale of the default theme: the Lilac steps of `variables.css`.
-    pub const DARK_STUDIO_BRAND: SegalScale = SegalScale::new([
+    pub const LILAC_BRAND: SegalScale = SegalScale::new([
         Color::hex(0xeee8fe), // --primary_100_color
         Color::hex(0xe2d9fe), // --primary_150_color
         Color::hex(0xd9c8fc), // --vox_focus
@@ -246,7 +246,7 @@ impl SegalPalette {
     ]);
 
     /// The neutral scale of the default theme: the Dark Plum steps of `variables.css`.
-    pub const DARK_STUDIO_NEUTRAL: SegalScale = SegalScale::new([
+    pub const LILAC_NEUTRAL: SegalScale = SegalScale::new([
         Color::hex(0xfafafc), // --dark_basic_text_color: Off-White
         Color::hex(0xcfc4d6), // --vox_secondary_text
         Color::hex(0xaba0b5), // --vox_description_text
@@ -259,10 +259,10 @@ impl SegalPalette {
         Color::hex(0x12081a), // --dark_1000_color
     ]);
 
-    /// The canonical ASTAROT Dark Studio palette from `DESIGN.md`.
-    pub const fn dark_studio() -> Self {
-        let neutral = Self::DARK_STUDIO_NEUTRAL;
-        Self::from_scales(Self::DARK_STUDIO_BRAND, neutral, neutral.get(Step::S700), KeptColors::DARK_STUDIO)
+    /// The palette of the Lilac theme, from `DESIGN.md`.
+    pub const fn lilac() -> Self {
+        let neutral = Self::LILAC_NEUTRAL;
+        Self::from_scales(Self::LILAC_BRAND, neutral, neutral.get(Step::S700), KeptColors::LILAC)
     }
 
     /// Gives every role its step. `on_primary` is the text on the brand fills, neutral 700 unless
@@ -445,15 +445,15 @@ pub struct SegalTheme {
 
 impl Default for SegalTheme {
     fn default() -> Self {
-        Self::dark_studio()
+        Self::lilac()
     }
 }
 
 impl SegalTheme {
-    /// Creates the canonical ASTAROT Dark Studio theme at 100% UI scaling.
-    pub const fn dark_studio() -> Self {
+    /// The Lilac theme at 100% UI scaling.
+    pub const fn lilac() -> Self {
         Self {
-            palette: SegalPalette::dark_studio(),
+            palette: SegalPalette::lilac(),
             spacing: SegalSpacing::default_scale(),
             radii: SegalRadii::default_scale(),
             typography: SegalTypography::default_scale(),
@@ -591,8 +591,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dark_studio_palette_meets_design_md_contrast_targets() {
-        let p = SegalPalette::dark_studio();
+    fn lilac_palette_meets_design_md_contrast_targets() {
+        let p = SegalPalette::lilac();
         // Text tiers >= 4.5:1 against canvas, surface, and rail.
         for ground in [p.canvas, p.surface, p.rail] {
             assert!(contrast_ratio(p.text, ground) >= 4.5);
@@ -616,22 +616,22 @@ mod tests {
 
     #[test]
     fn cpui_theme_projection_preserves_brand_colors_and_scaling() {
-        let segal = SegalTheme::dark_studio().with_ui_scaling(125).with_reduced_motion(true);
+        let segal = SegalTheme::lilac().with_ui_scaling(125).with_reduced_motion(true);
         let cpui = segal.to_cpui_theme();
         assert!(cpui.is_dark());
-        assert_eq!(cpui.background, SegalPalette::dark_studio().canvas);
-        assert_eq!(cpui.accent, SegalPalette::dark_studio().primary);
-        assert_eq!(cpui.accent_foreground, SegalPalette::dark_studio().on_primary);
+        assert_eq!(cpui.background, SegalPalette::lilac().canvas);
+        assert_eq!(cpui.accent, SegalPalette::lilac().primary);
+        assert_eq!(cpui.accent_foreground, SegalPalette::lilac().on_primary);
         assert_eq!(cpui.motion, 0.0);
         assert!(!cpui.motion_enabled(cpui::MotionEffect::Feedback));
-        assert!(SegalTheme::dark_studio().to_cpui_theme().motion_enabled(cpui::MotionEffect::Feedback));
+        assert!(SegalTheme::lilac().to_cpui_theme().motion_enabled(cpui::MotionEffect::Feedback));
         assert!(cpui.font_size > SegalTypography::default_scale().body);
         assert!(cpui.spacing > SegalSpacing::default_scale().small);
     }
 
     #[test]
     fn controls_and_panels_take_the_sizes_of_design_md() {
-        let at = |percent: i64| SegalTheme::dark_studio().with_ui_scaling(percent).to_cpui_theme();
+        let at = |percent: i64| SegalTheme::lilac().with_ui_scaling(percent).to_cpui_theme();
         let normal = at(100);
         // A button and a field are 40 px high, and the compact ones beside a field 32 px.
         assert_eq!((normal.control_height_sm, normal.control_height, normal.control_height_lg), (32.0, 40.0, 40.0));
@@ -652,9 +652,9 @@ mod tests {
 
     #[test]
     fn ui_scaling_clamps_to_safe_bounds() {
-        let low = SegalTheme::dark_studio().with_ui_scaling(5);
+        let low = SegalTheme::lilac().with_ui_scaling(5);
         assert_eq!(low.ui_scaling_percent, UI_SCALING_MIN);
-        let high = SegalTheme::dark_studio().with_ui_scaling(999);
+        let high = SegalTheme::lilac().with_ui_scaling(999);
         assert_eq!(high.ui_scaling_percent, UI_SCALING_MAX);
     }
 }

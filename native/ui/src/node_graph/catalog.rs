@@ -1129,7 +1129,7 @@ mod tests {
     impl Names {
         /// Also at the largest size they are drawn in, in a small view of the graph.
         fn fit(mut self) {
-            let mut context = cpui::Context::new(SegalTheme::dark_studio().to_cpui_theme());
+            let mut context = cpui::Context::new(SegalTheme::lilac().to_cpui_theme());
             let mut screen = cpui::Offscreen::new(400., 300., 1.).unwrap();
             let _ = context.frame(&mut screen, &mut self);
         }

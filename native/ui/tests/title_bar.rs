@@ -111,7 +111,7 @@ impl Stage {
         let config = open_temp_config(dir.path());
         let font_config = FontConfig::default();
         let font_set = font_config.to_cpui_font_set();
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut app = SettingsApp::new(Arc::clone(&config), platform, font_config)
             .with_close_config_on_exit(false)
             .with_bench_disabled();

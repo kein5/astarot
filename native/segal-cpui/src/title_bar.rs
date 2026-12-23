@@ -553,7 +553,7 @@ mod tests {
     impl Harness {
         fn new() -> Self {
             Self {
-                theme: SegalTheme::dark_studio().with_reduced_motion(true),
+                theme: SegalTheme::lilac().with_reduced_motion(true),
                 state: TitleBarState::default(),
                 native_pointer: None,
                 corner_radius: 0.0,
@@ -671,7 +671,7 @@ mod tests {
     #[test]
     fn sizes_follow_the_scaling_within_bounds() {
         let at = |percent: i64, width: f32| {
-            TitleBarMetrics::new(&SegalTheme::dark_studio().with_ui_scaling(percent), width, false, 1.0)
+            TitleBarMetrics::new(&SegalTheme::lilac().with_ui_scaling(percent), width, false, 1.0)
         };
         let normal = at(100, 860.0);
         assert_eq!((normal.bar_height, normal.button_width, normal.frame_inset), (34.0, 44.0, 1.0));
@@ -682,19 +682,19 @@ mod tests {
         assert_eq!(at(100, 400.0).button_width, 44.0);
         assert_eq!(at(200, 200.0).button_width, 40.0);
         assert_eq!(at(200, 120.0).button_width, 32.0);
-        let maximized = TitleBarMetrics::new(&SegalTheme::dark_studio(), 860.0, true, 1.0);
+        let maximized = TitleBarMetrics::new(&SegalTheme::lilac(), 860.0, true, 1.0);
         assert_eq!((maximized.frame_inset, maximized.bar_bottom()), (0.0, 34.0));
 
         // On a display that is not at 100%, each size is a whole number of physical pixels.
         for pixels in [1.25_f32, 1.5, 1.75, 2.0, 2.25] {
-            let m = TitleBarMetrics::new(&SegalTheme::dark_studio(), 860.0, false, pixels);
+            let m = TitleBarMetrics::new(&SegalTheme::lilac(), 860.0, false, pixels);
             for size in [m.bar_height, m.button_width, m.frame_inset, m.hairline, m.bar_bottom(), m.content_top()] {
                 let physical = size * pixels;
                 assert!((physical - physical.round()).abs() < 1e-3, "{size} at {pixels}: {physical} px");
             }
             assert!((m.bar_height - 34.0).abs() <= 0.5 && (m.button_width - 44.0).abs() <= 0.5, "{m:?}");
         }
-        let m = TitleBarMetrics::new(&SegalTheme::dark_studio(), 860.0, false, 1.25);
+        let m = TitleBarMetrics::new(&SegalTheme::lilac(), 860.0, false, 1.25);
         assert_eq!((m.frame_inset * 1.25, m.bar_height * 1.25, m.button_width * 1.25), (1.0, 43.0, 55.0));
     }
 
@@ -908,8 +908,8 @@ mod tests {
     fn tooltip_names_the_focused_button_while_the_last_ring_fades() {
         // With motion on, the ring of the button focus has left is still fading.
         let mut stage = Stage::new(860.0, 640.0);
-        let moving = SegalTheme::dark_studio().to_cpui_theme();
-        stage.app.theme = SegalTheme::dark_studio();
+        let moving = SegalTheme::lilac().to_cpui_theme();
+        stage.app.theme = SegalTheme::lilac();
         stage.ctx.set_themes(moving, moving);
         stage.frames(2);
         stage.key(Key::Tab);

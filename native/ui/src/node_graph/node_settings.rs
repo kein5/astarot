@@ -1121,7 +1121,7 @@ mod tests {
     #[test]
     fn the_panel_puts_a_control_under_its_words_once_large_text_leaves_no_room_beside_it() {
         let stacks = |percent: i64, width: f32| {
-            InspectorRowLayout::new(&SegalTheme::dark_studio().with_ui_scaling(percent), false).stacks_in(width)
+            InspectorRowLayout::new(&SegalTheme::lilac().with_ui_scaling(percent), false).stacks_in(width)
         };
         let side = super::super::OVERLAY_RIGHT_WIDTH;
         assert_eq!([100, 125, 150, 200].map(|percent| stacks(percent, side)), [false, true, true, true]);

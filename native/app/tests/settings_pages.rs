@@ -283,7 +283,7 @@ fn page_opened(_: PageId) {}
 fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let config = run.link.backend().core().config();
     config.write(keys::USAGE_PRESETS, vec!["all".to_string()]).expect("uses");
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
     let applied_language = config.read(keys::UI_LANGUAGE);

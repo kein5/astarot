@@ -588,7 +588,7 @@ mod tests {
     }
 
     fn says(view: &NodeGraphView) -> Option<String> {
-        view.newest(&SegalTheme::dark_studio()).map(|line| line.text)
+        view.newest(&SegalTheme::lilac()).map(|line| line.text)
     }
 
     #[test]
@@ -640,7 +640,7 @@ mod tests {
     fn the_same_answer_to_a_second_command_is_said_again() {
         let _lang = astarot_i18n::testing::use_language("ja");
         let mut projects = super::super::tests::sample_projects();
-        let (theme, voice, audience) = (SegalTheme::dark_studio(), VoiceState::default(), LiveAudienceSummary::default());
+        let (theme, voice, audience) = (SegalTheme::lilac(), VoiceState::default(), LiveAudienceSummary::default());
         let mut view = NodeGraphView::new();
         let mut hear = |view: &mut NodeGraphView, answer| {
             projects.notice = answer;
@@ -667,7 +667,7 @@ mod tests {
     fn a_workflow_tells_a_start_a_failure_and_a_hold_from_one_that_runs() {
         let _lang = astarot_i18n::testing::use_language("ja");
         let projects = super::super::tests::sample_projects();
-        let (theme, voice) = (SegalTheme::dark_studio(), VoiceState::default());
+        let (theme, voice) = (SegalTheme::lilac(), VoiceState::default());
         let view = NodeGraphView::new();
         let state = |audience: LiveAudienceSummary| {
             let cx = NodeGraphContext {

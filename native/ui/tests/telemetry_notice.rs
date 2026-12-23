@@ -38,7 +38,7 @@ struct Stage {
 
 impl Stage {
     fn new(state: NoticeState) -> Self {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut telemetry = Telemetry::new();
         let preview = json!({
             "endpoint": "https://telemetry.example/v1/events",

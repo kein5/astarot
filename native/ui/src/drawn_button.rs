@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn the_caps_of_a_hotkey_have_the_size_of_the_apps_other_caps() {
         for scale in [100, 125, 150, 200] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+            let theme = SegalTheme::lilac().with_ui_scaling(scale);
             let factor = scale as f32 / 100.;
             let keys = ["Ctrl", "Shift", "Q"].map(str::to_owned).to_vec();
             let mut caps = Caps { theme, factor, keys, face: 0. };

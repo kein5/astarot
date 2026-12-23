@@ -50,7 +50,7 @@ struct Stage {
 
 impl Stage {
     fn new(width: f32, height: f32, phase: Option<Phase>, outcome: Option<Outcome>, offer_open_page: bool) -> Self {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut proposal = BundledAsrProposal::default();
         proposal.set_ready_for_test(true);
         proposal.set_state_for_test(phase, outcome);
@@ -68,7 +68,7 @@ impl Stage {
         assert!(font.is_file(), "packaged font missing: {}", font.display());
         let font_config = FontConfig::default().with_strategy(FontStrategy::FontFile { path: font, fallback_os: false });
         let font_set = font_config.to_cpui_font_set();
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut proposal = BundledAsrProposal::default();
         proposal.set_ready_for_test(true);
         proposal.set_state_for_test(phase, outcome);
@@ -332,7 +332,7 @@ fn sibling_proposal_owners_in_same_window_do_not_close_each_other() {
 
     let _language = astarot_i18n::testing::use_language("en");
     let font_set = FontConfig::default().to_cpui_font_set();
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
 
     // Direction 1: downloads opens proposal, user_models is idle on the same frame.
     {

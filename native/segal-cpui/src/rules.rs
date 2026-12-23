@@ -279,7 +279,7 @@ fn every_scale_has_ten_steps_from_light_to_dark() {
     }
     found.assert_none();
     // The default theme's brand colors stand where `DESIGN.md` names them.
-    let p = SegalPalette::dark_studio();
+    let p = SegalPalette::lilac();
     assert_eq!(p.neutral.get(Step::S700), ThemeColors::DEFAULT.base(), "Dark Plum");
     assert_eq!(p.brand.get(Step::S500), ThemeColors::DEFAULT.accent(), "Lilac");
     assert_eq!(p.neutral.get(Step::S50), Color::hex(0xfafafc), "Off-White");
@@ -311,7 +311,7 @@ fn every_role_is_a_step_of_a_scale_or_a_kept_color() {
         }
         // The warning, failed and destructive colors are the same in every theme; a speaker's
         // color keeps its hue, and only its lightness moves.
-        let same = KeptColors::DARK_STUDIO;
+        let same = KeptColors::LILAC;
         let fixed = [p.state_warning, p.state_failed, p.danger, p.danger_active];
         found.expect(fixed == [same.state_warning, same.state_failed, same.danger, same.danger_active], || {
             format!("{}: a kept color moved", case.name)
@@ -407,7 +407,7 @@ fn every_role_is_named_for_what_it_does() {
         "lilac", "plum", "white", "black", "red", "green", "blue", "amber", "purple", "violet", "pink", "grey", "gray", "salmon",
         "dark", "light",
     ];
-    let names: Vec<&str> = roles(&SegalPalette::dark_studio()).into_iter().map(|(name, ..)| name).collect();
+    let names: Vec<&str> = roles(&SegalPalette::lilac()).into_iter().map(|(name, ..)| name).collect();
     for name in &names {
         for look in LOOKS {
             assert!(!name.split('_').any(|word| word == look), "{name} is named for its look");

@@ -323,7 +323,7 @@ fn derive(value: Rgb, source: Source, colors: ThemeColors) -> Rgb {
 
 impl SegalPalette {
     /// The palette of a theme's two colors. The default theme's colors give
-    /// [`SegalPalette::dark_studio`].
+    /// [`SegalPalette::lilac`].
     pub fn from_colors(colors: ThemeColors) -> Self {
         Self::from_tokens(&ThemeTokens::of(colors))
     }
@@ -338,7 +338,7 @@ impl SegalPalette {
             speaker_c: tokens.color("--vox_speaker_c"),
             speaker_d: tokens.color("--vox_speaker_d"),
             // Warning, failed and the destructive fills are the same in every theme.
-            ..KeptColors::DARK_STUDIO
+            ..KeptColors::LILAC
         };
         Self::from_scales(brand, neutral, tokens.color("--vox_on_primary"), kept)
     }
@@ -376,7 +376,7 @@ const NEUTRAL_STEPS: [&str; 10] = [
 impl SegalTheme {
     /// The theme of two colors at 100% UI scaling.
     pub fn from_colors(colors: ThemeColors) -> Self {
-        Self { palette: SegalPalette::from_colors(colors), ..Self::dark_studio() }
+        Self { palette: SegalPalette::from_colors(colors), ..Self::lilac() }
     }
 
     /// The theme a saved `THEME` setting names, at 100% UI scaling; see
@@ -442,7 +442,7 @@ mod tests {
     }
 
     /// The contrasts of the palette that `DESIGN.md` "Colors" asks for: those of
-    /// `dark_studio_palette_meets_design_md_contrast_targets`, and the rest of the ones a theme
+    /// `lilac_palette_meets_design_md_contrast_targets`, and the rest of the ones a theme
     /// reaches.
     fn assert_design_md_contrasts(p: &SegalPalette, theme: &str) {
         let reaches = |a: Color, b: Color, min: f32, what: &str| {
@@ -540,14 +540,14 @@ mod tests {
     }
 
     #[test]
-    fn the_default_theme_is_dark_studio_as_it_was() {
-        let dark_studio = SegalPalette::dark_studio();
-        assert_eq!(SegalPalette::from_colors(ThemeColors::DEFAULT), dark_studio);
-        assert_eq!(SegalPalette::from_colors(PRESETS[0].colors), dark_studio);
-        assert_eq!(SegalTheme::from_colors(ThemeColors::DEFAULT), SegalTheme::dark_studio());
-        assert_eq!(SegalTheme::for_setting(DEFAULT_PRESET, "#261633", "#a47af5"), SegalTheme::dark_studio());
+    fn the_default_theme_is_lilac_as_it_was() {
+        let lilac = SegalPalette::lilac();
+        assert_eq!(SegalPalette::from_colors(ThemeColors::DEFAULT), lilac);
+        assert_eq!(SegalPalette::from_colors(PRESETS[0].colors), lilac);
+        assert_eq!(SegalTheme::from_colors(ThemeColors::DEFAULT), SegalTheme::lilac());
+        assert_eq!(SegalTheme::for_setting(DEFAULT_PRESET, "#261633", "#a47af5"), SegalTheme::lilac());
         // The user's own colors set to the brand's are the default too.
-        assert_eq!(SegalTheme::for_setting(CUSTOM_PRESET, "#261633", "#A47AF5"), SegalTheme::dark_studio());
+        assert_eq!(SegalTheme::for_setting(CUSTOM_PRESET, "#261633", "#A47AF5"), SegalTheme::lilac());
         assert_eq!(ThemeColors::default(), ThemeColors::DEFAULT);
     }
 
@@ -619,7 +619,7 @@ mod tests {
             let palette = SegalPalette::from_tokens(&tokens);
             assert_design_md_contrasts(&palette, &name);
             // No theme is a light one: CPUI keeps its dark appearance.
-            assert!(SegalTheme { palette, ..SegalTheme::dark_studio() }.to_cpui_theme().is_dark(), "{name}");
+            assert!(SegalTheme { palette, ..SegalTheme::lilac() }.to_cpui_theme().is_dark(), "{name}");
         }
     }
 

@@ -2503,7 +2503,7 @@ mod tests {
         let mut project = sample_project();
         project.set_node_xy("in.mic", [140, 120]);
         let catalog = super::super::search::build_node_catalog(&project);
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         struct Host {
             canvas: GraphCanvas,
             project: Project,
@@ -2528,7 +2528,7 @@ mod tests {
         });
         host.canvas.request_focus_node("in.mic".into());
 
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(540.0, 620.0, 1.0).unwrap();
         let _ = ctx.frame(&mut target, &mut host);
@@ -2558,7 +2558,7 @@ mod tests {
         let _lang = astarot_i18n::testing::use_language("ja");
         let project = sample_project();
         let catalog = super::super::search::build_node_catalog(&project);
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         struct Host {
             canvas: GraphCanvas,
             project: Project,
@@ -2576,7 +2576,7 @@ mod tests {
             }
         }
         let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme, settings: NodeSettings::default() };
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(900.0, 640.0, 1.0).unwrap();
         for _ in 0..3 {
@@ -2610,12 +2610,12 @@ mod tests {
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {
                 let settings = CardSettings { state: &mut self.settings, can_edit: true, unlocked: true };
-                self.events.extend(self.canvas.show(ui, &SegalTheme::dark_studio(), &self.project, &self.catalog, None, true, true, false, false, settings));
+                self.events.extend(self.canvas.show(ui, &SegalTheme::lilac(), &self.project, &self.catalog, None, true, true, false, false, settings));
             }
         }
         let catalog = super::super::search::build_node_catalog(&project);
         let mut host = Host { canvas: GraphCanvas::default(), project, catalog, settings: NodeSettings::default(), events: Vec::new() };
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
         for _ in 0..3 {

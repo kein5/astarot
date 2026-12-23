@@ -291,7 +291,7 @@ mod tests {
             }
             Self {
                 view, projects, size,
-                theme: SegalTheme::dark_studio().with_ui_scaling(scale),
+                theme: SegalTheme::lilac().with_ui_scaling(scale),
                 voice: VoiceState::default(),
                 audience: LiveAudienceSummary { mic_live: state == "capturing", ..Default::default() },
                 actions: Vec::new(),
