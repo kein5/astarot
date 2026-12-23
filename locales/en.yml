@@ -4978,7 +4978,6 @@ vr_pages:
     volume: "Speech volume"
     preset: "Translation language preset"
     preset_fixed: "Change the language preset of \"{{name}}\" in the node graph on the desktop."
-    preset_later: "Used from the next time the default workflow is turned on."
 node_graph:
     # The Resources screen of the sidebar (native/ui/src/node_graph/resources.rs).
     resources:

@@ -42,15 +42,6 @@ pub(super) enum Change {
     Preset(&'static str),
 }
 
-/// Why the language preset is not simply the one chosen here.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum PresetNote {
-    /// The workflow that is on keeps the preset it was saved with.
-    Fixed(String),
-    /// The default workflow took its preset when it was turned on.
-    Later,
-}
-
 /// The settings as they are now.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Tune {
@@ -61,7 +52,8 @@ pub(super) struct Tune {
     preset: String,
     /// The languages of each preset.
     languages: Vec<String>,
-    note: Option<PresetNote>,
+    /// The saved workflow that is on, which keeps the preset it was saved with.
+    fixed: Option<String>,
     /// What the core refused of the last change of the captions, the volume and the preset.
     refusals: [Option<String>; 3],
 }
@@ -88,12 +80,9 @@ fn look_of(config: &Config, log: Log) -> Value {
 impl Tune {
     pub fn read(core: &Core, log: Log, writes: &Writes) -> Self {
         let config = core.config();
-        let (default, applied) = (core.default_project(), core.active_project());
-        let note = applied.as_ref().and_then(|project| match project.id {
-            0 => (project.tab != default.tab).then_some(PresetNote::Later),
-            _ => Some(PresetNote::Fixed(project.name.clone())),
-        });
-        let project = applied.as_ref().filter(|project| project.id != 0).unwrap_or(&default);
+        let saved = core.active_project();
+        let fixed = saved.as_ref().map(|project| project.name.clone());
+        let project = saved.unwrap_or_else(|| core.default_project());
         let refusal = |id: &str| writes.refusal(id).map(str::to_owned);
         Self {
             log,
@@ -102,7 +91,7 @@ impl Tune {
             volume: config.read(keys::TTS_OUTPUT_VOLUME),
             preset: project.tab.clone(),
             languages: TABS.iter().map(|tab| project.languages_of(tab)).collect(),
-            note,
+            fixed,
             refusals: [refusal(log.write_id()), refusal(VOLUME), refusal(PRESET)],
         }
     }
@@ -235,19 +224,13 @@ pub(super) fn show(ui: &mut Ui<'_>, theme: &SegalTheme, tune: &Tune) -> Option<C
             });
         });
         group(ui, theme, words::PRESET, |_| {}, tune.refusals[2].as_deref(), |ui| {
-            let fixed = matches!(tune.note, Some(PresetNote::Fixed(_)));
             for (tab, languages) in TABS.into_iter().zip(&tune.languages) {
-                if preset(ui, theme, tab, languages, tune.preset == tab, !fixed) {
+                if preset(ui, theme, tab, languages, tune.preset == tab, tune.fixed.is_none()) {
                     change.set(Some(Change::Preset(tab)));
                 }
             }
-            let note = match &tune.note {
-                Some(PresetNote::Fixed(name)) => Some(tr!(words::PRESET_FIXED, name = name).to_string()),
-                Some(PresetNote::Later) => Some(words::PRESET_LATER.to_string()),
-                None => None,
-            };
-            if let Some(note) = note {
-                ui.text(note).w_fill().text_size(12.).text_color(theme.palette.secondary_text);
+            if let Some(name) = &tune.fixed {
+                ui.text(tr!(words::PRESET_FIXED, name = name).to_string()).w_fill().text_size(12.).text_color(theme.palette.secondary_text);
             }
         });
     });

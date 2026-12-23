@@ -4964,7 +4964,6 @@ vr_pages:
     volume: "読み上げの音量"
     preset: "翻訳の言語プリセット"
     preset_fixed: "「{{name}}」の言語プリセットは、デスクトップのノードグラフで変えられます。"
-    preset_later: "次に既定のワークフローをオンにしたときから使います。"
 node_graph:
     # サイドバーのリソースの画面（native/ui/src/node_graph/resources.rs）。
     resources:
