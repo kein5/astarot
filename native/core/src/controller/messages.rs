@@ -6,6 +6,9 @@
 //! readings → chatbox → speech of the translation → VR overlay → clipboard (microphone only) →
 //! the UI → WebSocket → the conversation log → translation history.
 //!
+//! A chatbox line that goes through a plugin leaves its place: the plugin runs beside the steps
+//! after it, and the line is sent, and the UI told how that went, before the translation history.
+//!
 //! Only a typed message and the microphone's text are spoken. The translation is spoken before
 //! the VR overlay because drawing the overlay's picture takes tens of milliseconds (#556).
 //!
@@ -24,6 +27,7 @@ pub mod plan;
 use super::routes::{Builder, WAIT};
 use super::{ok, Core};
 use crate::errors::{ErrorReply, UiErrorCode};
+use crate::plugin::{Branch, Fault};
 use crate::protocol::Reply;
 use serde_json::{json, Map, Value};
 use std::fs::{File, OpenOptions};
@@ -378,8 +382,8 @@ pub(crate) struct MicVoice {
 pub enum SpeechStage {
     /// Before translation: the original only ("original" voice mode).
     Original,
-    /// After translation, right after the chatbox and before the other outputs ("translated"
-    /// voice mode).
+    /// After translation and before the other outputs ("translated" voice mode). The chatbox goes
+    /// before it, unless a plugin has yet to answer.
     Translated,
 }
 
@@ -498,6 +502,27 @@ impl ChatboxOrder {
             return Ok(Chatbox::Sent);
         }
         Ok(Chatbox::Withheld)
+    }
+}
+
+/// A plugin at work on a chatbox line, beside the message's other outputs.
+struct Transform {
+    branch: Arc<Branch>,
+    answer: std::io::Result<std::thread::JoinHandle<Result<String, Fault>>>,
+}
+
+impl Transform {
+    fn start(branch: Branch, line: String) -> Self {
+        let branch = Arc::new(branch);
+        let worker = Arc::clone(&branch);
+        Self { branch, answer: std::thread::Builder::new().name("chatbox-plugin".into()).spawn(move || worker.run(&line)) }
+    }
+
+    /// Waits for the answer, for as long as [`Branch::run`] does. Without a thread there is none,
+    /// and the line is not sent, as when the plugin fails.
+    fn finish(self) -> (Arc<Branch>, Result<String, Fault>) {
+        let answer = self.answer.map_err(|_| Fault::Exit).and_then(|worker| worker.join().unwrap_or(Err(Fault::Exit)));
+        (self.branch, answer)
     }
 }
 
@@ -1163,8 +1188,113 @@ impl Core {
             payload.insert("source".into(), json!(source));
         }
 
+        // Sends the line to the chatbox: `transformed` is what the plugin on this route made of it.
+        let send_chatbox = |gate: Setting<bool>,
+                            sequence: u64,
+                            route: crate::config::RouteSwitch,
+                            transformed: Option<(Arc<Branch>, Result<String, Fault>)>,
+                            payload: &mut Map<String, Value>,
+                            failures: &mut Vec<Value>| {
+            let rejected = std::cell::Cell::new(false);
+            let switched_off = std::cell::Cell::new(false);
+            let live_route = || {
+                if !current() {
+                    return None;
+                }
+                let live = self.output_route(spec.chatbox_route());
+                let enabled = self.config().read(gate) && live.on;
+                if !enabled {
+                    switched_off.set(true);
+                }
+                enabled.then_some(live)
+            };
+            let send = || self.messages().chatbox.lock().unwrap().send(sequence, || {
+                if live_route().is_none() {
+                    return Ok(false);
+                }
+                // Translation may have been switched off while waiting for the OSC lock.
+                let delivery = std::cell::Cell::new(None);
+                self.chatbox_send(&|| {
+                    let live = live_route()?;
+                    if let Some((branch, result)) = &transformed {
+                        let text = result.as_ref().ok()?;
+                        if route.translate != live.translate {
+                            return None;
+                        }
+                        if !branch.accepts_output(text) {
+                            rejected.set(true);
+                            return None;
+                        }
+                        let Some(guard) = branch.delivery_guard() else {
+                            rejected.set(true);
+                            return None;
+                        };
+                        delivery.set(Some(guard));
+                        return Some(text.clone());
+                    }
+                    let translated = snapshot.translation_enabled && live.translate;
+                    let original = if snapshot.send_only_translated && translated { "" } else { message };
+                    let sent: &[String] = if translated { &translations } else { &[] };
+                    Some(format_message(&snapshot.format_parts, sent, original))
+                })
+            });
+            // A realtime final that reached the chatbox is delivered even if it expires
+            // after (`output_progress`, decision 15).
+            let sent = match output {
+                Some(output) => {
+                    let mut sent = Ok(Chatbox::Withheld);
+                    output(&mut || {
+                        sent = send();
+                        matches!(sent, Ok(Chatbox::Sent))
+                    });
+                    sent
+                }
+                None => send(),
+            };
+            if let Ok(sent) = &sent {
+                // Switched off while it waited is off, as before the first check.
+                let off = *sent == Chatbox::Withheld && switched_off.get();
+                Self::io_trace_chatbox(trace.as_ref(), (!off).then_some(*sent == Chatbox::Sent));
+            }
+            match sent {
+                Ok(Chatbox::Sent) => {}
+                Ok(Chatbox::Withheld) if switched_off.get() => {
+                    // Same outcome as a route disabled before the first check.
+                    if spec.format == "SEND" {
+                        payload.insert("delivery_reason".into(), json!("vrchat_off"));
+                    }
+                }
+                Ok(Chatbox::Withheld) if (rejected.get() || matches!(transformed, Some((_, Err(_))))) && current() => {
+                    self.output_failed("osc", spec, id.as_ref(), &current, failures);
+                    if spec.realtime && spec.kind == "mic" {
+                        payload.insert("delivery_outcome".into(), json!("not_delivered"));
+                    }
+                }
+                Ok(skipped) => {
+                    // A message the order skips is one the user would not otherwise know
+                    // was not sent (RR-10, #1999): the log says so, without the text, and a
+                    // row of the user's own says why.
+                    if let Chatbox::Superseded { newer } = skipped {
+                        self.step_with(
+                            "Chatbox: not sent because a later message went out first",
+                            &json!({ "source": spec.kind, "sequence": sequence, "sent": newer }),
+                        );
+                        if spec.format == "SEND" {
+                            payload.insert("delivery_reason".into(), json!("superseded"));
+                        }
+                    }
+
+                    if spec.realtime && spec.kind == "mic" {
+                        payload.insert("delivery_outcome".into(), json!("not_delivered"));
+                    }
+                }
+                Err(_) => self.output_failed("osc", spec, id.as_ref(), &current, failures),
+            }
+        };
+        // The chatbox. A line that goes through a plugin is sent once the plugin has answered,
+        // which can take two seconds: the outputs that do not depend on the answer go first.
+        let mut transforming = None;
         if feature_enabled {
-            // The chatbox
             let destination = plan.map_or(spec.chatbox, |p| p.chatbox);
             if let (Some(gate), Some(sequence)) = (destination, sequence) {
                 let route = self.output_route(spec.chatbox_route());
@@ -1176,113 +1306,19 @@ impl Core {
                         payload.insert("delivery_reason".into(), json!("vrchat_off"));
                     }
                 } else if current() {
-                    // Only the final text for this sink goes to the child. Run
-                    // outside the order and OSC locks, then recheck live gates.
                     let plugin = self.active_project().and_then(|p| self.plugin_branch(&p, spec.kind, "core.chatbox"));
-                    let transformed = plugin.as_ref().map(|branch| {
-                        if !current() { return Err(crate::plugin::Fault::Stopped); }
+                    if let Some(branch) = plugin {
+                        // Only the final text for this sink goes to the child. Run
+                        // outside the order and OSC locks, then recheck live gates.
                         let translated = snapshot.translation_enabled && route.translate;
                         let original = if snapshot.send_only_translated && translated { "" } else { message };
                         let sent: &[String] = if translated { &translations } else { &[] };
                         #[cfg(test)]
                         self.received_by("plugin");
-                        branch.run(&format_message(&snapshot.format_parts, sent, original))
-                    });
-                    let rejected = std::cell::Cell::new(false);
-                    let switched_off = std::cell::Cell::new(false);
-                    let live_route = || {
-                        if !current() {
-                            return None;
-                        }
-                        let live = self.output_route(spec.chatbox_route());
-                        let enabled = self.config().read(gate) && live.on;
-                        if !enabled {
-                            switched_off.set(true);
-                        }
-                        enabled.then_some(live)
-                    };
-                    let send = || self.messages().chatbox.lock().unwrap().send(sequence, || {
-                        if live_route().is_none() {
-                            return Ok(false);
-                        }
-                        // Translation may have been switched off while waiting for the OSC lock.
-                        let delivery = std::cell::Cell::new(None);
-                        self.chatbox_send(&|| {
-                            let live = live_route()?;
-                            if let Some(result) = &transformed {
-                                let text = result.as_ref().ok()?;
-                                if route.translate != live.translate {
-                                    return None;
-                                }
-                                let branch = plugin.as_ref()?;
-                                if !branch.accepts_output(text) {
-                                    rejected.set(true);
-                                    return None;
-                                }
-                                let Some(guard) = branch.delivery_guard() else {
-                                    rejected.set(true);
-                                    return None;
-                                };
-                                delivery.set(Some(guard));
-                                return Some(text.clone());
-                            }
-                            let translated = snapshot.translation_enabled && live.translate;
-                            let original = if snapshot.send_only_translated && translated { "" } else { message };
-                            let sent: &[String] = if translated { &translations } else { &[] };
-                            Some(format_message(&snapshot.format_parts, sent, original))
-                        })
-                    });
-                    // A realtime final that reached the chatbox is delivered even if it expires
-                    // after (`output_progress`, decision 15).
-                    let sent = match output {
-                        Some(output) => {
-                            let mut sent = Ok(Chatbox::Withheld);
-                            output(&mut || {
-                                sent = send();
-                                matches!(sent, Ok(Chatbox::Sent))
-                            });
-                            sent
-                        }
-                        None => send(),
-                    };
-                    if let Ok(sent) = &sent {
-                        // Switched off while it waited is off, as before the first check.
-                        let off = *sent == Chatbox::Withheld && switched_off.get();
-                        Self::io_trace_chatbox(trace.as_ref(), (!off).then_some(*sent == Chatbox::Sent));
-                    }
-                    match sent {
-                        Ok(Chatbox::Sent) => {}
-                        Ok(Chatbox::Withheld) if switched_off.get() => {
-                            // Same outcome as a route disabled before the first check.
-                            if spec.format == "SEND" {
-                                payload.insert("delivery_reason".into(), json!("vrchat_off"));
-                            }
-                        }
-                        Ok(Chatbox::Withheld) if (rejected.get() || matches!(transformed, Some(Err(_)))) && current() => {
-                            self.output_failed("osc", spec, id.as_ref(), &current, &mut failures);
-                            if spec.realtime && spec.kind == "mic" {
-                                payload.insert("delivery_outcome".into(), json!("not_delivered"));
-                            }
-                        }
-                        Ok(skipped) => {
-                            // A message the order skips is one the user would not otherwise know
-                            // was not sent (RR-10, #1999): the log says so, without the text, and a
-                            // row of the user's own says why.
-                            if let Chatbox::Superseded { newer } = skipped {
-                                self.step_with(
-                                    "Chatbox: not sent because a later message went out first",
-                                    &json!({ "source": spec.kind, "sequence": sequence, "sent": newer }),
-                                );
-                                if spec.format == "SEND" {
-                                    payload.insert("delivery_reason".into(), json!("superseded"));
-                                }
-                            }
-
-                            if spec.realtime && spec.kind == "mic" {
-                                payload.insert("delivery_outcome".into(), json!("not_delivered"));
-                            }
-                        }
-                        Err(_) => self.output_failed("osc", spec, id.as_ref(), &current, &mut failures),
+                        let running = Transform::start(branch, format_message(&snapshot.format_parts, sent, original));
+                        transforming = Some((gate, sequence, route, running));
+                    } else {
+                        send_chatbox(gate, sequence, route, None, &mut payload, &mut failures);
                     }
                 }
             }
@@ -1313,6 +1349,11 @@ impl Core {
             );
         }
 
+        let push_row = |payload: &Map<String, Value>| {
+            if let Some(name) = spec.push.filter(|_| current()) {
+                self.notify(name, Value::Object(payload.clone()));
+            }
+        };
         if feature_enabled {
             // The VR overlay
             // The VR overlay area shows it unless a hook replaces it.
@@ -1380,9 +1421,9 @@ impl Core {
                 }
             }
 
-            // The UI
-            if let Some(name) = spec.push.filter(|_| current()) {
-                self.notify(name, Value::Object(payload.clone()));
+            // The UI. Its row says how the chatbox went.
+            if transforming.is_none() {
+                push_row(&payload);
             }
 
             // WebSocket (and the OBS page, which reads it)
@@ -1417,6 +1458,10 @@ impl Core {
                     self.output_failed("logger", spec, id.as_ref(), &current, &mut failures);
                 }
             }
+        }
+        if let Some((gate, sequence, route, running)) = transforming {
+            send_chatbox(gate, sequence, route, Some(running.finish()), &mut payload, &mut failures);
+            push_row(&payload);
         }
 
         if !current() {
