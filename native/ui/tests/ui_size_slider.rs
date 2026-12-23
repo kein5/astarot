@@ -268,12 +268,13 @@ fn the_slider_and_reset_stay_in_view_when_the_size_changes() {
     use cpui::accesskit::Role;
 
     let _language = astarot_i18n::testing::use_language("ja");
-    for (from, to) in [(100, 150), (100, 200), (200, 120)] {
+    // With a smaller size the slider is further down than the lower window is high.
+    for (from, to, height) in [(100, 150, 654.0), (100, 200, 654.0), (200, 120, 480.0)] {
         let dir = tempfile::tempdir().unwrap();
         let config = open_temp_config(dir.path());
         config.write(keys::UI_SCALING, from).unwrap();
         let fonts = FontConfig::default();
-        let mut target = Offscreen::with_fonts(870.0, 654.0, 1.0, &fonts.to_cpui_font_set()).unwrap();
+        let mut target = Offscreen::with_fonts(870.0, height, 1.0, &fonts.to_cpui_font_set()).unwrap();
         let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("test", true), fonts).with_bench_disabled();
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         assert!(app.settings_frame_mut().open_setting("display.scaling"));
