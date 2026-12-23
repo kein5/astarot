@@ -369,6 +369,80 @@ fn the_sidebar_beside_the_settings_opens_a_workflow_on_the_graph_without_a_quest
     desk.end();
 }
 
+/// A list with one name twice does not say which is which, and a file takes no name over 64 characters.
+#[test]
+fn every_copy_gets_a_name_of_its_own_that_a_file_can_hold() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let long = "w".repeat(64);
+    let mut desk = Desk::with_saved(&["Talk", &long]);
+    let short = |kept: usize, number: &str| format!("Copy of {}…{number}", "w".repeat(kept));
+    let copies = [
+        ("Talk", "Copy of Talk".to_owned()),
+        ("Talk", "Copy of Talk 2".to_owned()),
+        ("Talk", "Copy of Talk 3".to_owned()),
+        (&long, short(55, "")),
+        (&long, short(53, " 2")),
+    ];
+    for (row, name) in copies {
+        let before = desk.realtime.backend().core().saved_projects();
+        desk.row_command(row, ng::DUPLICATE_PLAN);
+        desk.press(&flow_text::SAVE_PLAN.to_string());
+        desk.stage.frames(3);
+        let after = desk.realtime.backend().core().saved_projects();
+        let made: Vec<_> = after.iter().filter(|p| before.iter().all(|b| b.id != p.id)).map(|p| p.name.as_str()).collect();
+        assert_eq!(made, [name.as_str()], "{:?}", desk.stage.labels(Role::Label));
+    }
+    desk.end();
+}
+
+#[test]
+fn the_copies_made_for_edits_of_the_default_workflow_have_names_of_their_own() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::with_saved(&[]);
+    for name in ["Copy of Default workflow", "Copy of Default workflow 2"] {
+        desk.press(&ng::sidebar::DEFAULT_NAME.to_string());
+        desk.edit();
+        desk.press(&flow_text::SAVE_PLAN.to_string());
+        desk.stage.frames(3);
+        assert_eq!(desk.saved(name).id, desk.open());
+    }
+    desk.end();
+}
+
+#[test]
+fn a_new_workflow_takes_no_name_that_a_saved_one_has() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::with_saved(&["Talk"]);
+    assert_eq!(desk.open(), 0, "the saved one is not open");
+    desk.press(&ng::stage2::NEW_WORKFLOW.to_string());
+    let create = |desk: &Desk| !desk.stage.node(Role::Button, &ng::stage2::TEMPLATE_CREATE_BUTTON.to_string()).is_disabled();
+    assert!(create(&desk));
+    desk.stage.app.node_graph_mut().template_dialog.name = "Talk".to_owned();
+    desk.stage.frames(2);
+    assert!(desk.stage.says(&ng::sidebar::DUPLICATE.to_string()) && !create(&desk));
+    desk.end();
+}
+
+#[test]
+fn a_new_name_too_long_to_save_is_refused_while_it_is_typed() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::with_saved(&["Talk"]);
+    desk.press("Talk");
+    desk.row_command("Talk", ng::sidebar::RENAME);
+    desk.stage.click(Role::TextInput, &ng::sidebar::RENAME.to_string());
+    desk.stage.type_text(&"w".repeat(61));
+    let too_long = ng::stage2::TEMPLATE_NAME_TOO_LONG.to_string();
+    let rename = |desk: &Desk| !desk.stage.node(Role::Button, &ng::sidebar::RENAME.to_string()).is_disabled();
+    assert!(desk.stage.says(&too_long) && !rename(&desk));
+    desk.stage.key(Key::Backspace);
+    assert!(!desk.stage.says(&too_long) && rename(&desk));
+    desk.stage.click(Role::Button, &ng::sidebar::RENAME.to_string());
+    desk.press(&flow_text::SAVE_PLAN.to_string());
+    desk.stage.frames(3);
+    assert_eq!(desk.saved(&format!("Talk{}", "w".repeat(60))).revision, 2);
+    desk.end();
+}
+
 #[test]
 fn closing_the_app_asks_about_the_edits_and_ends_with_the_answer() {
     let _language = astarot_i18n::testing::use_language("en");

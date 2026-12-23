@@ -17,6 +17,7 @@ use super::card_frame::{
     fit_text_width,
 };
 use super::search::normalize_search;
+use super::workflow_name;
 use crate::tab_stops::TabStops;
 
 /// Resolved runtime state for a node card's Tier 2 status row.
@@ -1030,22 +1031,11 @@ impl TemplateDialog {
                         });
 
                         let trimmed_name = self.name.trim();
-                        let name_error = if trimmed_name.is_empty() {
-                            Some(ng::sidebar::MISSING.to_string())
-                        } else if taken(trimmed_name) {
-                            Some(ng::sidebar::DUPLICATE.to_string())
-                        } else if trimmed_name.chars().count() > 64 {
-                            Some(ng::stage2::TEMPLATE_NAME_TOO_LONG.to_string())
-                        } else if trimmed_name.chars().any(char::is_control) {
-                            Some(ng::stage2::TEMPLATE_NAME_INVALID.to_string())
-                        } else {
-                            None
-                        };
-                        if let Some(err) = &name_error {
-                            status_readout(ui, theme, ReadoutTone::Failed, err);
+                        let name_error = workflow_name::refusal(trimmed_name, taken(trimmed_name));
+                        if let Some(err) = name_error {
+                            status_readout(ui, theme, ReadoutTone::Failed, &err.to_string());
                         }
-                        let can_create =
-                            !trimmed_name.is_empty() && name_error.is_none() && ui.input().preedit.is_empty();
+                        let can_create = name_error.is_none() && ui.input().preedit.is_empty();
                         // Keep a second press away from the setup and workflow switches underneath.
                         ui.row().w_fill().justify_center().gap(theme.spacing.small).children(|ui| {
                             let create = ui

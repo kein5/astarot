@@ -90,6 +90,9 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+/// The most characters the name of a workflow can have.
+pub const MAX_NAME_CHARS: usize = 64;
+
 /// The editable edges target built-in text, speech and file outputs. No provider,
 /// executable or permission is resolved from a project file. A device is: the one a node holds
 /// ([`node_values`]) is opened when the workflow runs and the user starts its capture or speech.
@@ -657,7 +660,7 @@ impl Project {
     }
 
     fn valid_name(&self) -> bool {
-        !self.name.trim().is_empty() && self.name.chars().count() <= 64 && !self.name.chars().any(char::is_control)
+        !self.name.trim().is_empty() && self.name.chars().count() <= MAX_NAME_CHARS && !self.name.chars().any(char::is_control)
     }
 
     pub fn has_files(&self) -> bool {
