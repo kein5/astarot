@@ -1395,10 +1395,11 @@ fn a_change_in_the_settings_reaches_messages_in_the_built_in_workflow_and_not_in
         assert_eq!(translated("夕"), expected("groq/v1:Korean:夕", &["deepl-free:EN-US:夕"]), "another preset, saved: {saved}");
         assert_eq!(translated("夜"), expected("groq/v1:Korean:夜", &["deepl-free:EN-US:夜"]), "another preset, saved: {saved}");
         if !saved {
-            // The new translator also gets the conversation it has had so far.
+            // Another preset starts the conversation again: the new translator gets nothing said before.
             let sent = run.fake.seen_under("/groq/v1/chat").pop().unwrap();
             let system = sent.body["messages"][0]["content"].as_str().unwrap();
             assert!(system.contains("][chat] 夕\n"), "{system}");
+            assert!(!system.contains("朝") && !system.contains("昼"), "{system}");
         }
 
         run.ui.ok("/set/data/selected_tab_no", Some(json!("1")));
@@ -1425,8 +1426,11 @@ fn a_provider_that_fails_leaves_the_translation_of_the_built_in_workflow_on() {
     let mark = run.ui.lines().len();
     run.chat("m-1", "こんにちは");
     assert_eq!(run.ui.wait_endpoint(mark, "/run/selected_translation_engines")["result"]["1"], "CTranslate2");
-    // The local model takes over. It is not there in this test, so the original stands in.
+    // The local model takes over. It is not there in this test, so the original stands in and the
+    // user is told again.
+    let mark = run.ui.lines().len();
     assert_eq!(run.chat("m-2", "またね")["translations"][0]["message"], "またね");
+    assert_eq!(error_code(&run.ui.wait_endpoint(mark, "/run/error_translation_engine")), "TRANSLATION_ENGINE_LIMIT");
     assert_eq!(run.ui.ok("/get/data/io_flow", None)["chat"]["translation"]["on"], true);
     run.ui.stop();
 }
