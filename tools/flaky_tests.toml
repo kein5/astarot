@@ -293,6 +293,17 @@ state = "fixed"
 fixed = 2026-12-22
 pull_request = 2578
 
+# It waited 5 s for the end of a 3 s stand-in speech and failed six times on Windows from
+# 2026-12-13 to 2026-12-23. In 110 CI jobs that passed it took 3.4 to 7.2 s there, and 3.0 to 3.4 s
+# on Linux. Each 20 ms of speech costs three short sleeps. On Linux, with every sleep rounded up to
+# a 20 ms tick, 6 of 6 runs failed the same way. With #2650 the test ends the speech itself: 0 of 6
+# runs failed. Nothing was run repeatedly on Windows.
+[[tests]]
+test = "native/core/tests/voice.rs::turning_the_conversion_off_leaves_tts_on_and_its_speech_playing"
+state = "fixed"
+fixed = 2026-12-23
+pull_request = 2650
+
 # Two tests waited up to 5 s for a setting to reach `config.json`, though the core saves most
 # settings 2 s after the last change. Each failed at that wait twice on Windows, from 2026-12-09 to
 # 2026-12-13. The logs do not show what held the save up; in three of the four jobs, tests that
