@@ -1,9 +1,7 @@
-//! What stands over the list of workflows in the open sidebar: the search that narrows the list to
-//! the names it finds, and the button that folds the list under its heading. The rail and the
-//! page it opens always have every workflow.
+//! The search over the list of workflows in the open sidebar, which narrows the list to the names it
+//! finds. The rail and the page it opens always have every workflow.
 use super::rail::Column;
 use super::sidebar::{icon_buttons, icon_side};
-use crate::drawn_button::drawn_button;
 use super::*;
 use ng::sidebar as words;
 
@@ -15,12 +13,6 @@ pub(super) fn tool_buttons(ui: &Ui<'_>, theme: &SegalTheme, column: Column) -> c
     cpui::Theme { control_height_sm: column.tool_side(ui), muted_foreground: base.foreground, ..base }
 }
 
-/// How wide the button that folds the list is: narrower than the others, so that the words after it
-/// start near the edge.
-pub(super) fn fold_width(theme: &SegalTheme) -> f32 {
-    icon_side(theme) + 12.
-}
-
 /// The room left of the text in the search field.
 const FIELD_INSET: f32 = 10.;
 
@@ -28,7 +20,6 @@ const FIELD_INSET: f32 = 10.;
 pub(super) struct ListTools {
     /// What the list is narrowed to, while the search is open.
     query: Option<String>,
-    folded: bool,
     focus: Option<Focus>,
     /// Whether the search field had the keyboard when it was last drawn.
     typing: bool,
@@ -42,10 +33,6 @@ enum Focus {
 }
 
 impl ListTools {
-    pub fn folded(&self) -> bool {
-        self.folded
-    }
-
     /// Whether the search field is open.
     pub fn searches(&self) -> bool {
         self.query.is_some()
@@ -130,8 +117,7 @@ impl ListTools {
                 if self.query.is_some() {
                     close = true;
                 } else {
-                    // What it finds is seen at once, also in a list that was folded.
-                    *self = Self { query: Some(String::new()), focus: Some(Focus::Field), ..Self::default() };
+                    (self.query, self.focus) = (Some(String::new()), Some(Focus::Field));
                     ui.request_repaint();
                 }
             }
@@ -139,29 +125,6 @@ impl ListTools {
         if close {
             (self.query, self.focus) = (None, Some(Focus::Button));
             ui.take_key(Key::Escape);
-            ui.request_repaint();
-        }
-    }
-
-    /// The button at the start of the heading that folds the list, `height` high, with the way it
-    /// goes: up to fold it, down to open it.
-    pub fn fold(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, height: f32, blocked: bool) {
-        let (icon, name) = if self.folded { (IconName::ChevronDown, words::UNFOLD_LIST) } else { (IconName::ChevronUp, words::FOLD_LIST) };
-        let name = name.to_string();
-        let (base, side) = (ui.theme(), icon_side(theme));
-        let mut colors = *theme;
-        colors.palette.secondary_hover = base.muted;
-        // The key keeps the keyboard on the button when its name changes.
-        let button = ui.with_theme(cpui::Theme { control_height_sm: height, ..base }, |ui| ui.key("fold-workflows", |ui| {
-            let face = |p: &mut cpui::Painter<'_>| p.icon(icon, super::rail::icon_box(p, side), base.foreground);
-            drawn_button(ui, &colors, (fold_width(theme).into(), height), face, |ui| {
-                ui.button("").small().ghost().w_fill().aria_label(&name).response()
-            })
-        }));
-        ui.tooltip(&button, &name);
-        let pressed = button.clicked();
-        if pressed && !blocked {
-            *self = Self { folded: !self.folded, ..Self::default() };
             ui.request_repaint();
         }
     }
@@ -310,14 +273,13 @@ mod tests {
         for (language, scale) in [("ja", 100), ("en", 100), ("ja", 150), ("ja", 200)] {
             let _language = astarot_i18n::testing::use_language(language);
             let mut shown = open_sidebar((1280., 900.), scale);
-            let keys = [words::COLLAPSE, words::FIND, ng::stage2::NEW_WORKFLOW, words::FOLD_LIST, words::SETTINGS];
+            let keys = [words::COLLAPSE, words::FIND, ng::stage2::NEW_WORKFLOW, words::SETTINGS];
             let places = |shown: &Shown| keys.map(|key| shown.place(key));
             let before = places(&shown);
             let default = words::DEFAULT_NAME.to_string();
             assert_eq!(listed(&shown), [default.as_str(), "Plan A", "Stream", "Ｐｌａｎ C"]);
-            // Both last buttons end over the switches, and the one that folds the list is the first.
+            // Both buttons over the list end over the switches.
             assert_eq!((before[1].x, before[1].w), (before[2].x, before[2].w), "{language} {scale}%");
-            assert!(before[3].x < before[0].x + before[0].w && before[3].x + before[3].w < before[2].x, "{language} {scale}%");
 
             shown.click(words::FIND);
             assert_eq!(places(&shown), before, "{language} {scale}%: the field moves nothing");
@@ -350,32 +312,14 @@ mod tests {
     }
 
     #[test]
-    fn the_list_folds_under_its_heading_and_opens_for_a_search_and_for_a_new_workflow() {
-        let _language = astarot_i18n::testing::use_language("ja");
+    fn a_new_workflow_ends_the_search() {
         for size in [(1280., 720.), (1280., 440.)] {
             let mut shown = open_sidebar(size, 100);
-            let keys = [words::FIND, ng::stage2::NEW_WORKFLOW, words::SETTINGS];
-            let before = keys.map(|key| shown.place(key));
-            let at = shown.place(words::FOLD_LIST);
-            shown.click(words::FOLD_LIST);
-            assert!(listed(&shown).is_empty(), "{size:?}");
-            assert_eq!(shown.place(words::UNFOLD_LIST), at);
-            assert_eq!(keys.map(|key| shown.place(key)), before, "{size:?}");
-            assert!(shown.button(words::FOLD_LIST).is_none());
-            press(&mut shown, Key::Enter);
-            assert_eq!(listed(&shown).len(), 4, "the keyboard stays on the button");
-
-            shown.click(words::FOLD_LIST);
             shown.click(words::FIND);
-            assert_eq!(listed(&shown).len(), 4);
             write(&mut shown, "stream");
-            // Folding ends the search, so that opening the list again shows all of it.
-            shown.click(words::FOLD_LIST);
-            shown.click(words::UNFOLD_LIST);
-            assert_eq!(listed(&shown).len(), 4);
-            shown.click(words::FOLD_LIST);
+            assert_eq!(listed(&shown), ["Stream"], "{size:?}");
             shown.click(ng::stage2::NEW_WORKFLOW);
-            assert!(!shown.0.view.sidebar.tools.folded());
+            assert!(!shown.0.view.sidebar.tools.searches(), "{size:?}");
         }
     }
 
@@ -385,8 +329,8 @@ mod tests {
         let mut shown = open_sidebar((1280., 720.), 100);
         shown.click(words::FIND);
         write(&mut shown, "plan");
-        // From the search button on, Tab leads over the heading and its two buttons to the rows.
-        for _ in 0..5 {
+        // From the search button on, Tab leads over the heading and its button to the rows.
+        for _ in 0..4 {
             press(&mut shown, Key::Tab);
         }
         assert!(focused(&shown).is_some_and(|name| name.contains("Plan A")), "{:?}", focused(&shown));
@@ -413,12 +357,11 @@ mod tests {
                 let (xs, ys) = (drawn.iter().map(|p| p.0), drawn.iter().map(|p| p.1));
                 (xs.clone().min().unwrap() as f32, xs.max().unwrap() as f32 + 1., (ys.clone().max().unwrap() - ys.min().unwrap()) as f32 + 1.)
             };
-            for key in [words::FIND, ng::stage2::NEW_WORKFLOW, words::FOLD_LIST] {
+            for key in [words::FIND, ng::stage2::NEW_WORKFLOW] {
                 let (left, right, height) = ink(&shown, key);
                 assert!(right - left <= most && height <= most, "{scale}% {key}: {left} to {right}, {height} high");
                 let at = shown.place(key);
-                let wide = if key == words::FOLD_LIST { most + 12. } else { side };
-                assert!((at.w, at.h) == (wide, side), "{scale}% {key}: {at:?}");
+                assert!((at.w, at.h) == (side, side), "{scale}% {key}: {at:?}");
             }
             let nodes = shown.1.accessibility().nodes;
             let switch = nodes.iter().find(|(_, n)| n.role() == Role::Switch).and_then(|(_, n)| n.bounds()).expect("a switch");
@@ -455,7 +398,8 @@ mod tests {
                     let inked = |x: u32| (top as u32..bottom as u32).any(|y| shown.pixel(x as f32, y as f32) != ground);
                     (from as u32..to as u32).filter(|&x| inked(x)).collect::<Vec<_>>()
                 };
-                let title = ink(at.x0 - 1., f64::from(shown.place(ng::stage2::NEW_WORKFLOW).x), (at.y0 + 4., at.y1 - 4.));
+                // Past the rounded end of the ground.
+                let title = ink(at.x0 + 8., f64::from(shown.place(ng::stage2::NEW_WORKFLOW).x), (at.y0 + 4., at.y1 - 4.));
                 let mut name = ink(row.x0 + 4., row.x1, (row.y0 + 4., row.y1 - 4.));
                 // The mark comes first, as one run of columns.
                 let mark = name.windows(2).position(|pair| pair[1] > pair[0] + 1).expect("the name after the mark");

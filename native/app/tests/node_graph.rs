@@ -3666,9 +3666,8 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
         // The icon of a button with its name stands in the middle of the rail.
         let x = if r.width() > 200. { 47. } else { (r.x0 + r.x1) / 2. };
         let y = (r.y0 + r.y1) / 2.;
-        // The buttons of the heading stand in the rounded ends of the ground under it.
-        let ends = [ng::sidebar::FOLD_LIST, ng::stage2::NEW_WORKFLOW].map(|key| key.to_string());
-        let most = if ends.iter().any(|end| name == end) { 26. } else { 48. };
+        // The button of the heading stands in the rounded end of the ground under it.
+        let most = if name == ng::stage2::NEW_WORKFLOW.to_string() { 26. } else { 48. };
         let (w, h) = (r.width().min(if r.width() > 200. { 32. } else { most }) / 2., r.height().min(most) / 2.);
         let (drawn, wanted) = (drawn_size(target, cpui::accesskit::Rect::new(x - w, y - h, x + w, y + h)), icon_size(icon, side));
         // The place of an icon in its button may round either edge.
@@ -3707,7 +3706,6 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
         let open = [
             (ng::sidebar::COLLAPSE, IconName::Sidebar, side),
             (ng::sidebar::FIND, IconName::Search, side),
-            (ng::sidebar::FOLD_LIST, IconName::ChevronUp, side),
         ];
         for (key, icon, side) in both.into_iter().chain(open) {
             check(&target, &ctx, key, icon, side, &format!("{percent}% open"));

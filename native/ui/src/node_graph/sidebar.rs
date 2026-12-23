@@ -361,7 +361,7 @@ impl NodeGraphViewState {
                             ui.column().h_fill().children(|_| {});
                         }
                     } else {
-                        // The heading is one thing: its words and its buttons stand on one ground, as
+                        // The heading is one thing: its words and its button stand on one ground, as
                         // wide as those of the rows. While the graph is shown, it is the ground the
                         // icon has in the rail, as that of the other screens' buttons.
                         let on = self.sidebar.page.shows_workflows();
@@ -380,7 +380,6 @@ impl NodeGraphViewState {
                                 let base = ui.theme();
                                 let muted = if on { t.palette.text.alpha(0.16) } else { base.muted };
                                 ui.with_theme(cpui::Theme { muted, ..base }, |ui| {
-                                    self.sidebar.tools.fold(ui, t, tools, blocked);
                                     if column.heading(ui, t, on, tools).clicked() && !blocked {
                                         self.sidebar.page = Page::Graph;
                                         ui.request_repaint();
@@ -389,12 +388,7 @@ impl NodeGraphViewState {
                                 });
                             });
                         });
-                        if self.sidebar.tools.folded() {
-                            if !tight {
-                                ui.column().h_fill().children(|_| {});
-                            }
-                            self.list_notes(ui, cx, blocked, actions);
-                        } else if tight {
+                        if tight {
                             ui.column()
                                 .w_fill()
                                 .h(if guides && scale >= 1.5 { 84. } else { 104. } * scale)
