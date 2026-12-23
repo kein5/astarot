@@ -53,7 +53,7 @@ The betas (`X.Y.0-beta.N`) and the stable release (`X.Y.0`) ship what is on `mai
    Version bumps and other release preparation may stay in the list. So may a change that went to `main` in a pull request of its own before an earlier merge of `main`; compare its contents. Take anything else back to `main` first (exception 1).
 2. Cut a working branch from `origin/release/X.Y`, for example `chore/merge-main-into-release-X.Y`, and run `git merge --no-ff origin/main` on it. When files conflict, take `main`'s version, but keep the version number and the release preparation of `release/X.Y`.
 3. Run `git diff origin/main HEAD` and check that only the version number and release preparation differ.
-4. Open a pull request into `release/X.Y`. In its description, list the pull requests it brings in (`git log --first-parent --merges --format=%s origin/release/X.Y..origin/main`) and the files that need a code owner review. Merge it with a merge commit, then bump the version in a separate pull request ([Build the candidates](#build-the-candidates)).
+4. Open a pull request into `release/X.Y`. In its description, list the pull requests it brings in (`git log --first-parent --merges --format=%s origin/release/X.Y..origin/main`) and the files that need a code owner review. The check `code-owner-label` fails until the code owner adds the label `code-owner-approved` ([CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests)). Merge it with a merge commit, then bump the version in a separate pull request ([Build the candidates](#build-the-candidates)).
 
 The merge before the stable release can bring in changes that no beta has carried. List those pull requests separately in its description, and check them on a real PC before publishing ([Decide whether to publish](#decide-whether-to-publish)). If one of them needs a wider check than that, publish another beta first.
 
@@ -579,7 +579,7 @@ flowchart TD
    版上げなどのリリース準備のコミットは残っていて構いません。前に`main`を取り込むより先に、別のPRで`main`へ入れた変更も残ることがあるので、中身を見比べます。それ以外のコミットがあれば、先に`main`へ戻します（例外の1）。
 2. `origin/release/X.Y`から作業ブランチ（例：`chore/merge-main-into-release-X.Y`）を切り、そこで`git merge --no-ff origin/main`を実行します。競合したファイルは`main`の内容にします。ただし、版番号とリリース準備の変更は`release/X.Y`のものを残します。
 3. `git diff origin/main HEAD`で、違いが版番号とリリース準備の変更だけであることを確かめます。
-4. `release/X.Y`へのPRを出します。本文には、取り込むPRの一覧（`git log --first-parent --merges --format=%s origin/release/X.Y..origin/main`）と、コードオーナーのレビューが要るファイルを書きます。マージコミットで統合したあと、版上げは別のPRで行います（[候補を作る](#候補を作る)）。
+4. `release/X.Y`へのPRを出します。本文には、取り込むPRの一覧（`git log --first-parent --merges --format=%s origin/release/X.Y..origin/main`）と、コードオーナーのレビューが要るファイルを書きます。検査`code-owner-label`は、コードオーナーがラベル`code-owner-approved`を付けるまで失敗します（[CONTRIBUTING.md](../../CONTRIBUTING.md#プルリクエスト)）。マージコミットで統合したあと、版上げは別のPRで行います（[候補を作る](#候補を作る)）。
 
 正式版の前の取り込みには、どのベータ版にも入っていない変更が含まれることがあります。そのPRは本文で分けて挙げ、公開の前に実機で確かめます（[公開の条件](#公開の条件)）。それより広く確かめる必要がある変更があれば、先にもう1つベータ版を出します。
 
