@@ -66,7 +66,7 @@ By default the core uses a built-in plan. It shares one realtime microphone sess
 ## UC-04 Listen to the other person's voice and read the translation
 
 - Trigger: The user turns on "Listening".
-- First choice and start failures: The same consent and stop conditions as UC-03 apply. After the choice is saved successfully, only the action that turns on Listening continues, and microphone input is not turned on. Cancelling leaves Listening off too.
+- First choice and start failures: The same consent and stop conditions as UC-03 apply. After the choice is saved successfully, only the action that turns on Listening continues, and microphone input is not turned on. Cancelling leaves Listening off too. When the speaker's sound cannot be captured, the message names the speaker, not the microphone.
 - Main flow: The same flow as UC-03 runs on the speaker audio and the other person's language. The translation is into your own language. It appears in the log as received. It is sent to VRChat only while "Send received message to VRChat" is on.
 - Related: `/set/enable/transcription_receive`, `/run/transcription_receive_speaker_message`.
 - In real time, "Processing…" is shown after recognition is finalized, and the delivery result changes it to "Received" or to a cancelled or failed display. Real-time captions from the speaker are not sent to the chatbox.
@@ -370,7 +370,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 ## UC-04 相手の声を聞き取って訳を読む
 
 - きっかけ: 「聞き取り」をオンにする。
-- 初回の選択と開始失敗: UC-03と同じ同意と停止の条件を使う。選択の保存成功後に続けるのは聞き取りのオン操作だけで、マイク入力はオンにしない。キャンセルでは聞き取りもオフのままにする。
+- 初回の選択と開始失敗: UC-03と同じ同意と停止の条件を使う。選択の保存成功後に続けるのは聞き取りのオン操作だけで、マイク入力はオンにしない。キャンセルでは聞き取りもオフのままにする。スピーカーの音を取り込めないときの文は、マイクではなくスピーカーのことを伝える。
 - 主な流れ: UC-03と同じ流れを、スピーカーの音と相手の言語で行う。訳は自分の言語にする。ログに受信として出す。「受信したメッセージをVRChatに送信する」がオンのときだけVRChatへ送る。
 - 関係: `/set/enable/transcription_receive`、`/run/transcription_receive_speaker_message`。
 - リアルタイムでは認識の確定後に「処理中…」を表示し、配送結果で「受信」か中止・失敗の表示に変える。スピーカーのリアルタイム字幕はチャットボックスへ送らない。

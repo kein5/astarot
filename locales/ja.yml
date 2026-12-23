@@ -1861,6 +1861,11 @@ realtime_toggle:
   realtime_default_endpoint_feedback: "システムの既定が仮想デバイスのため、ASTAROT自身の音声を拾ってしまいます。設定 → デバイスで実際のデバイスを選ぶか、システムの既定を変えてから、もう一度オンにしてください。"
   asr_capture_stream_create_failed: "マイクを開けませんでした。ほかのアプリが占有していないか確かめてください。Windowsでは設定の「プライバシーとセキュリティ」→「マイク」で、ASTAROTが許可されているかも確かめてください。Windowsの許可の確認に答えなかったときは、拒否の扱いになります。"
   asr_capture_start_timeout: "マイクから音が届きません。Windowsが許可を確認していたら、許可してからもう一度開始してください。確認が出ていなければ、デバイスの接続と、設定の「プライバシーとセキュリティ」→「マイク」を確かめてください。"
+  # Listening captures a speaker: its own words for the codes whose general words name the microphone.
+  listening:
+    asr_capture_stream_create_failed: "スピーカーの音を取り込めませんでした。スピーカーがつながっていて、ほかのアプリが占有していないことを確かめてから、もう一度オンにしてください。"
+    asr_capture_start_timeout: "スピーカーの音が届きません。スピーカーがつながっていて使えることを確かめてから、もう一度オンにしてください。"
+    realtime_capture_stop_failed: "聞き取りが止まったことを確認できませんでした。"
   realtime_endpoint_feedback: "選んだデバイスにはASTAROTの声の出力先の音が流れます。自分の声を字幕にしてしまうので、設定 → デバイスで別のデバイスを選んでください。適用中のワークフローのノードで選んでいるときは、そのノードで選び直してください。"
   realtime_asr_model_missing: "同梱ASRサーバーに認識モデルがありません。設定 → 音声認識（ASR）の「お使いのPCで動かす（speech.cpp）」で音声認識モデルを取得して適用し、もう一度オンにしてください。"
   realtime_vad_model_missing: "同梱ASRサーバーにVADモデルがありません。設定 → 音声認識（ASR）の「発話区間の検出（VAD）」でSilero VADを取得して適用し、もう一度オンにしてください。"
@@ -1890,8 +1895,8 @@ realtime_toggle:
   realtime_language_unsupported: "選んだ言語に対応していません。音声認識（ASR）で、マイク入力か聞き取りに使うモデルを変更してください。"
   realtime_language_auto_unsupported: "言語を自動判定するには、音声認識（ASR）でQwen3-ASRを選んでください。"
   realtime_capture_failed: "音声の取り込みが止まりました。デバイスが外れたか変わった可能性があります。確認してからもう一度オンにしてください。"
-  realtime_session_failed: "リアルタイム音声認識が予期せず止まりました。設定の「音声認識（ASR）」でマイクとサーバーの状態を確かめてからもう一度オンにしてください。"
-  realtime_start_failed: "リアルタイム音声認識を開始できませんでした。設定の「音声認識（ASR）」でマイクとサーバーの設定を確かめてからもう一度試してください。"
+  realtime_session_failed: "リアルタイム音声認識が予期せず止まりました。設定の「音声認識（ASR）」でサーバーの状態を確かめてから、もう一度オンにしてください。"
+  realtime_start_failed: "リアルタイム音声認識を開始できませんでした。設定の「音声認識（ASR）」でサーバーの設定を確かめてから、もう一度試してください。"
   realtime_asr_timeout: "音声認識サーバーから結果が時間内に返りませんでした。もう一度オンにしてください。続くときは、ほかのGPUアプリを止めるか、設定 → 音声認識（ASR）で小さいモデルを選んでください。"
 
 # A Mic input or Listening switch that cannot turn on because speech recognition misses something:

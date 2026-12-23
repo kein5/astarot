@@ -1863,6 +1863,11 @@ realtime_toggle:
   realtime_default_endpoint_feedback: "The system default is a virtual device, which would capture ASTAROT's own speech. Choose your real device in Settings → Device or change the system default, then turn this on again."
   asr_capture_stream_create_failed: "The microphone could not be opened. Check that no other app holds it. On Windows, also check that ASTAROT is allowed under Settings → Privacy & security → Microphone. Leaving Windows' permission question unanswered counts as a refusal."
   asr_capture_start_timeout: "No audio arrived from the microphone. If Windows is asking for permission, allow it and start again. Otherwise check the device, and Settings → Privacy & security → Microphone."
+  # Listening captures a speaker: its own words for the codes whose general words name the microphone.
+  listening:
+    asr_capture_stream_create_failed: "The speaker's sound could not be captured. Check that the speaker is connected and that no other app holds it, then turn this on again."
+    asr_capture_start_timeout: "No sound arrived from the speaker. Check that the speaker is connected and working, then turn this on again."
+    realtime_capture_stop_failed: "Could not confirm that Listening stopped."
   realtime_endpoint_feedback: "The chosen device carries what ASTAROT sends to its voice output, so it would caption your own voice. Choose another device in Settings → Device. If a node of the applied workflow chose it, choose another one in that node."
   realtime_asr_model_missing: "The bundled ASR server has no recognition model. Download and apply a speech recognition model in Settings → Speech recognition (ASR) → On your PC (speech.cpp), then turn this on again."
   realtime_vad_model_missing: "The bundled ASR server has no VAD model. Download and apply Silero VAD under \"Voice activity detection (VAD)\" in Settings → Speech recognition (ASR), then turn this on again."
@@ -1892,8 +1897,8 @@ realtime_toggle:
   realtime_language_unsupported: "The selected language is unsupported. In Speech recognition (ASR), choose a compatible model for the microphone or listening."
   realtime_language_auto_unsupported: "For automatic language detection, select Qwen3-ASR in Speech recognition (ASR)."
   realtime_capture_failed: "Audio capture stopped. The device may have been unplugged or changed; check it and turn this on again."
-  realtime_session_failed: "Realtime recognition stopped unexpectedly. Check your microphone and ASR settings in Settings → Speech recognition (ASR), then turn it on again."
-  realtime_start_failed: "Realtime recognition could not start. Check your microphone and server settings in Settings → Speech recognition (ASR), then try again."
+  realtime_session_failed: "Realtime recognition stopped unexpectedly. Check the server in Settings → Speech recognition (ASR), then turn this on again."
+  realtime_start_failed: "Realtime recognition could not start. Check the server in Settings → Speech recognition (ASR), then try again."
   realtime_asr_timeout: "The speech recognition server did not return a result in time. Turn this on again. If it keeps happening, close other GPU apps or choose a smaller model in Settings → Speech recognition (ASR)."
 
 # A Mic input or Listening switch that cannot turn on because speech recognition misses something:
