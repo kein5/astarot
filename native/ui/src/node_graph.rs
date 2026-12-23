@@ -4430,15 +4430,18 @@ pub(crate) mod tests {
         assert_eq!(stage.page.view.canvas.camera, camera, "nothing is selected");
 
         stage.page.view.selected_node = Some("out.audio".into());
+        stage.page.view.settings.toggle_open("out.audio");
         stage.frames(1);
         press(&mut stage);
         let node = before.graph.nodes.iter().find(|n| n.id == "out.audio").unwrap();
         let canvas = &stage.page.view.canvas;
         // The card is too small to read at 50%, so it also comes up to 100%.
         assert_eq!(canvas.camera.zoom, 1.0);
-        // The selected card has its settings open, so its middle lies lower than the closed card's.
+        // The rows of its opened settings are part of the card, so its middle lies lower than while
+        // only the bar that opens them is there.
         let card = canvas.card(node);
-        assert!(card.h > canvas::node_card_size(&node.kind).1, "{card:?}");
+        let closed = canvas::node_card_size(&node.kind).1 + card_frame::DRAWER_BAR_HEIGHT;
+        assert!(card.h > closed, "{card:?} for {closed} px while closed");
         let (left, top) = canvas.camera.graph_to_local(card.x, card.y);
         let middle = (left + card.w / 2.0, top + card.h / 2.0);
         let expected = (canvas.viewport.w / 2.0, canvas.viewport.h / 2.0);
