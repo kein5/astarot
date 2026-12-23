@@ -5,6 +5,7 @@
     python tools/changelog.py check           # a stable version needs its CHANGELOG.md section
     python tools/changelog.py release-notes --output notes.md
     python tools/changelog.py scaffold-notes  # start docs/release-notes/<version>.md; never overwrites
+    python tools/changelog.py check-notes [FILE ...]  # the form of the notes; every version's without a file
 
 Only stable releases go into CHANGELOG.md. A stable section covers every commit since the
 previous stable release, its betas included. A beta (X.Y.Z-beta.N) gets no section; its release
@@ -22,6 +23,8 @@ entries labelled that way on stderr, for the writer to check first.
 scaffold-notes starts the hand-written notes of a stable release in the format of
 docs/release-notes/README.md. It reads the same commits as `print` and lists, under the internal
 changes, the pull requests that merged them, so that the writer can lift the user-facing ones.
+check-notes checks the part of that format a pattern can tell, for the versions after 0.9.0 and for
+the body of a beta (pass its file). `check` runs it too on the notes of the version, once they exist.
 
 The changelog and the release notes are in English only (decision of 2026-11-29); the notes up to
 0.6.0 keep their Japanese versions.
@@ -38,6 +41,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -543,6 +547,103 @@ def notes_pull_requests(entries, previous):
     return lines
 
 
+# The notes up to this version were published before check-notes and stay as they are.
+LAST_NOTES_WITHOUT_FORM = (0, 9, 0)
+NOTES_TITLE = re.compile(rf"# {PRODUCT} (\S+)")
+UPDATE_HEADING, KNOWN_HEADING, INTERNAL_HEADING = "⚠️ When you update", "🐞 Known issues", "🔧 Internal changes"
+_PULL_REQUESTS = r"(?:#\d+(?:〜#\d+)?|[0-9a-f]{7,40})"
+NUMBERED_ITEM = re.compile(rf"\({_PULL_REQUESTS}(?:, {_PULL_REQUESTS})*\)\.?$")
+
+
+def is_emoji(char):
+    """Emoji and pictographs. Signs that text uses (©, °, →) come before U+2600."""
+    return char == "\ufe0f" or (ord(char) >= 0x2600 and unicodedata.category(char) in ("So", "Cn"))
+
+
+def notes_problems(text, version):
+    """What in a version's notes is not in the form of docs/release-notes/README.md, as "line N: ..."
+    messages. It checks the form alone: whether the notes say the right things is for the reader."""
+    lines = [(number, line.rstrip()) for number, line in enumerate(text.splitlines(), 1) if line.strip()]
+    found = []
+
+    def problem(number, message):
+        found.append(f"line {number}: {message}")
+
+    last = lines[-1][0] if lines else 1
+    if not lines or lines[0][1] != f"# {PRODUCT} {version}":
+        problem(1, f'the first line is "# {PRODUCT} {version}"')
+    if len(lines) < 2 or re.match(r"#|[-*] |\d+\. |\||<!--", lines[1][1]):
+        problem(lines[1][0] if len(lines) > 1 else 1, "an opening paragraph follows the title, without a heading")
+    headings = []
+    for number, line in lines[1:]:
+        if line.startswith("## "):
+            emoji, _, title = line[3:].partition(" ")
+            # U+FE0F makes an emoji of a sign that is text without it, such as ℹ️.
+            if not title or not ("\ufe0f" in emoji or all(is_emoji(char) or char == "\u200d" for char in emoji)):
+                problem(number, 'a heading is one emoji and a short title ("## 🔄 Update in the app")')
+            headings.append((number, line[3:]))
+        elif re.match(r"#{1,6} ", line):
+            problem(number, 'every heading below the title is "##"')
+        elif any(is_emoji(char) for char in re.sub(r"`[^`]*`", "", line)):
+            problem(number, "emoji stand only at the start of a heading")
+        if re.search(r"[\u3041-\u3096\u30a1-\u30fa]", line):
+            problem(number, "the notes are in English only")
+
+    names = [name for _, name in headings]
+    tail = [name for name in (UPDATE_HEADING, KNOWN_HEADING, INTERNAL_HEADING) if name in names]
+    if INTERNAL_HEADING not in names:
+        problem(last, f'the notes end with the section "## {INTERNAL_HEADING}"')
+        return found
+    if names[-len(tail):] != tail or any(names.count(name) > 1 for name in tail):
+        problem(headings[-1][0], f'"{UPDATE_HEADING}", "{KNOWN_HEADING}" and "{INTERNAL_HEADING}" come last, in this '
+                                 "order and once each")
+    start = next(number for number, name in reversed(headings) if name == INTERNAL_HEADING)
+    internal = [(number, line) for number, line in lines if number > start]
+    for number, line in internal:
+        if line.startswith("- ") and not NUMBERED_ITEM.search(line):
+            problem(number, 'an internal change ends with its pull request number, such as "(#341)"')
+    beta = is_pre_release(version)
+    link = "/compare/" if beta else f"CHANGELOG.md#{version.replace('.', '')}---"
+    if not any(link in line for _, line in internal):
+        problem(last, "the internal changes link to the page that compares the beta with the previous release tag" if beta
+                else f"the internal changes link to the {version} section of CHANGELOG.md")
+    if not lines or lines[-1][1] != CODE_SIGNING_LINE:
+        problem(last, f'the last line is "{CODE_SIGNING_LINE}"')
+    return found
+
+
+def check_notes(path):
+    """The problems of one notes file, or None when it was published before the check. A file named
+    after a version (docs/release-notes/<version>.md) holds that version's notes; the body of a beta
+    may be in a file of any name, and its title gives the version."""
+    text = path.read_text(encoding="utf-8")
+    version = path.stem
+    if not VERSION.fullmatch(version):
+        title = NOTES_TITLE.match(text)
+        version = title[1] if title else ""
+        if not VERSION.fullmatch(version):
+            return [f'line 1: the first line is "# {PRODUCT} <version>"']
+    if tuple(int(part) for part in VERSION.fullmatch(version).groups()[:3]) <= LAST_NOTES_WITHOUT_FORM:
+        return None
+    return notes_problems(text, version)
+
+
+def report_notes(paths):
+    """Checks each file and prints its problems. Raises when any has one."""
+    bad = 0
+    for path in paths:
+        problems = check_notes(path)
+        if problems is None:
+            print(f"{path.name}: published before the check of the form")
+        elif problems:
+            bad += 1
+            print(f"{path}:", *(f"  {problem}" for problem in problems), sep="\n", file=sys.stderr)
+        else:
+            print(f"{path.name}: in the form of docs/release-notes/README.md")
+    if bad:
+        raise ChangelogError(f"{bad} notes file(s) do not follow docs/release-notes/README.md")
+
+
 def require_version(version):
     if not VERSION.fullmatch(version):
         raise ChangelogError(f"'{version}' is not a version like 0.2.0 or 0.2.0-beta.1")
@@ -765,7 +866,10 @@ def utf8_output():
 def main(argv=None):
     utf8_output()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("write", "print", "check", "release-notes", "scaffold-notes"))
+    parser.add_argument("command", choices=("write", "print", "check", "release-notes", "scaffold-notes",
+                                            "check-notes"))
+    parser.add_argument("files", nargs="*", type=Path, help="check-notes: the notes to check instead of every "
+                                                            "version's in docs/release-notes/")
     parser.add_argument("--version", help="defaults to native/app/Cargo.toml's version")
     parser.add_argument("--date", help="the date of a new section (YYYY-MM-DD); defaults to today")
     parser.add_argument("--force", action="store_true", help="replace a section that would come out differently")
@@ -784,6 +888,11 @@ def main(argv=None):
             else:
                 section_text(text, version)
                 print(f"CHANGELOG.md has a section for {version}")
+                notes_file = root / NOTES_DIR / f"{version}.md"
+                if notes_file.exists():
+                    report_notes([notes_file])
+        elif args.command == "check-notes":
+            report_notes(args.files or [path for path in sorted((root / NOTES_DIR).glob("*.md")) if VERSION.fullmatch(path.stem)])
         elif args.command == "release-notes":
             checklist = ""
             if TEMPLATE_CHECKLIST.exists():
