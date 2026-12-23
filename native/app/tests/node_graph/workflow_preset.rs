@@ -68,6 +68,7 @@ fn the_bar_sets_the_language_preset_of_the_nodes_that_hold_none() {
     assert_eq!(desk.preset_item("1").unwrap().toggled(), Some(Toggled::True));
     assert_eq!(desk.preset_item("2").unwrap().toggled(), Some(Toggled::False));
     assert!(desk.says(ng::workflow_preset::MAKES_COPY) && !desk.says(ng::workflow_preset::NODES_KEEP));
+    assert!(!desk.says(ng::workflow_preset::MADE_WITH), "the default workflow has the languages of the settings");
     assert!(!desk.get(Role::Button, &ng::bar::EDIT_COPY.to_string()).is_disabled(), "the next step does not dim under the menu");
     desk.key(Key::Escape);
     assert_eq!((desk.app.node_graph().current_plan_id(), desk.project().tab.as_str()), (0, "1"));
@@ -84,6 +85,7 @@ fn the_bar_sets_the_language_preset_of_the_nodes_that_hold_none() {
     assert_eq!(desk.own_presets(), [Some("3"), None, None, None]);
     desk.open_presets();
     assert!(desk.says(ng::workflow_preset::NODES_KEEP) && !desk.says(ng::workflow_preset::MAKES_COPY));
+    assert!(desk.says(ng::workflow_preset::MADE_WITH), "the languages cannot be changed here");
     save_offscreen_png(&desk.target, "workflow-preset-nodes-keep.png");
     desk.key(Key::Escape);
     desk.frames(20);
@@ -107,6 +109,47 @@ fn the_bar_sets_the_language_preset_of_the_nodes_that_hold_none() {
     desk.click_on(Role::Button, &ng::APPLY_ROUTE.to_string());
     desk.until("the workflow is applied", |_| core.active_project().as_ref() == Some(&saved));
     assert_eq!(desk.config("SELECTED_TAB_NO"), json!("1"));
+    desk.done();
+}
+
+#[test]
+fn the_control_panel_says_which_languages_the_applied_workflow_uses_where_the_languages_are_changed() {
+    use astarot_i18n::keys::main_page;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::sized(480.0, 960.0, 100);
+    let core = Arc::clone(desk.run.realtime.backend().core());
+    let panel = astarot_ui::settings::control_panel_window();
+    desk.ctx.set_windows(panel, &[cpui::Window::MAIN, panel]);
+    let row = main_page::LANGUAGE_SETTINGS.to_string();
+    let languages = |desk: &Desk| desk.ctx.accessibility().nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|label| label.starts_with(&row))).map(|(_, n)| n.clone());
+    desk.until("the languages are read", |desk| languages(desk).is_some());
+    let at = Desk::center(&languages(&desk).unwrap());
+    desk.click(at);
+    desk.until("the languages open", |desk| desk.find(Role::ComboBox, &main_page::YOUR_LANGUAGE.to_string()).is_some());
+
+    // The default workflow follows what is changed here, so nothing is said.
+    let notice = |languages: String| astarot_i18n::tr!(ng::workflow_preset::PANEL_NOTICE, languages = languages).to_string();
+    let start = notice(String::new()).split('（').next().unwrap().to_owned();
+    let told = |desk: &Desk| desk.labels().into_iter().find(|label| label.starts_with(&start));
+    assert_eq!(told(&desk), None);
+
+    let plan = core.save_project(core.default_project().duplicate("字幕のみ".into())).unwrap();
+    let words = notice(plan.languages());
+    assert!(core.select_project(plan.clone(), core.delivery_epoch()));
+    desk.until("the panel names the languages", |desk| told(desk).is_some());
+    assert_eq!(told(&desk).as_ref(), Some(&words));
+    save_offscreen_png(&desk.target, "workflow-languages-panel.png");
+
+    // Another language in the settings leaves the workflow, and what is said of it, as they were.
+    let mut yours = desk.config("SELECTED_YOUR_LANGUAGES");
+    (yours["1"]["1"]["language"], yours["1"]["1"]["country"]) = (json!("Korean"), json!("South Korea"));
+    core.config().set("SELECTED_YOUR_LANGUAGES", yours).unwrap();
+    desk.frames(20);
+    assert_ne!(core.default_project().languages(), plan.languages());
+    assert_eq!((core.active_project().as_ref(), told(&desk).as_ref()), (Some(&plan), Some(&words)));
+
+    assert!(core.select_project(core.default_project(), core.delivery_epoch()));
+    desk.until("the default workflow is applied again", |desk| told(desk).is_none());
     desk.done();
 }
 
