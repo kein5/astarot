@@ -4,8 +4,8 @@
 //!
 //! Workflows and inputs are turned on and off as on the desktop, with its questions and through the
 //! same [`IoFlow`] and [`FeatureSwitches`]: nothing here asks the core for more than a press on the
-//! desktop does. What only the desktop asks for, such as a consent, stays there, and so do the
-//! switches of what reaches other people ([`io::Io::switches`]).
+//! desktop does. What only the desktop asks for, such as a consent, stays there: what was not
+//! agreed to yet is not turned on from here ([`io::chat`]).
 mod canvas;
 mod io;
 mod launcher;
@@ -25,6 +25,7 @@ use cpui::{FontSet, IconName};
 use segal_cpui::{ItemMark, SegalTheme};
 
 use crate::caption_look::Log;
+use crate::core_link::endpoint;
 use crate::feature_switches::{Block, Feature, FeatureSwitches, SwitchInputs};
 use crate::io_flow::{FLOW_EVERY, IoFlow, ProjectAction};
 use crate::io_log::IoLog;
@@ -322,9 +323,13 @@ impl VrUi {
         let offline = snap.backend_exit_code.is_some();
         let ios = {
             let inputs = SwitchInputs { realtime: Some(&snap), muted: false };
-            self.switches.poll(controller.link(), now, &inputs);
-            let (switches, audience, captions_hidden) = (&self.switches, &audience, self.view.captions_hidden);
-            io::Reading { controller: &controller, switches, inputs: &inputs, audience, captions_hidden, offline, now }.all()
+            {
+                let _no_stop = controller.hold_stops();
+                self.poll_switches(&inputs, now);
+            }
+            let (switches, writes, audience, captions_hidden) = (&self.switches, &self.writes, &audience, self.view.captions_hidden);
+            let chat = io::chat(core.config(), &default, applied.as_ref().unwrap_or(&default));
+            io::Reading { controller: &controller, switches, inputs: &inputs, audience, writes, chat, captions_hidden, offline, now }.all()
         };
         let last_stop = controller.last_stop().get();
         let stop_failed = last_stop.is_some_and(|(_, confirmed)| !confirmed);
@@ -416,18 +421,52 @@ impl VrUi {
                 // There is nothing to hide: the settings turn them on.
                 self.open_page(Page::Settings, turn);
             }
-        } else if let Some(feature) = io.feature().filter(|_| io.switches()) {
+        } else if let Some(feature) = io.feature() {
+            let controller = Arc::clone(&self.controller);
+            let _no_stop = controller.hold_stops();
             self.press_switch(feature, now, turn);
+        } else {
+            self.press_chat(turn);
         }
     }
 
-    /// The same press as on the control panel's switch, with its rules. Why an input cannot be
-    /// turned on is told on the page of the notifications.
+    /// Whether messages go to VRChat is a setting, the same as on the desktop.
+    fn press_chat(&mut self, turn: &mut Turn) {
+        let core = self.controller.backend().core();
+        let (default, applied) = (core.default_project(), core.active_project());
+        match io::chat(core.config(), &default, applied.as_ref().unwrap_or(&default)) {
+            Ok(on) => {
+                let on = !self.writes.switch_value(io::CHAT, on);
+                self.writes.send(self.controller.link(), io::CHAT, &endpoint::set_enabled("send_message_to_vrc", on), None);
+            }
+            Err(why) => self.tell_why("switch_blocked:chatbox".to_owned(), why, turn),
+        }
+    }
+
+    /// Why a press did not turn something on, on the page of the notifications.
+    fn tell_why(&mut self, key: String, text: String, turn: &mut Turn) {
+        self.notices.add([Notice { tone: NoticeTone::Warning, text, key, sticky: false, replaces: None }]);
+        self.open_page(Page::Notices, turn);
+    }
+
+    /// Takes the core's answers. The voice changer starts in two steps, and the second goes out
+    /// here when the first is answered: the caller holds the stops, so that one from the desktop
+    /// comes before this and takes the start back, or after it.
+    fn poll_switches(&mut self, inputs: &SwitchInputs<'_>, now: Instant) {
+        let epoch = self.controller.backend().core().delivery_epoch();
+        if self.epoch != epoch {
+            self.epoch = epoch;
+            self.switches.cancel_project_starts();
+        }
+        self.switches.poll(self.controller.link(), now, inputs);
+    }
+
+    /// The same press as on the control panel's switch, with its rules. The caller holds the stops.
     fn press_switch(&mut self, feature: Feature, now: Instant, turn: &mut Turn) {
         let controller = Arc::clone(&self.controller);
         let snap = controller.snapshot();
         let inputs = SwitchInputs { realtime: Some(&snap), muted: false };
-        self.switches.poll(controller.link(), now, &inputs);
+        self.poll_switches(&inputs, now);
         let view = self.switches.view(feature, &inputs, now);
         let hold = controller.capture_hold();
         let why = if let Some(block) = view.block.as_ref().filter(|_| self.switches.is_known()) {
@@ -440,9 +479,7 @@ impl VrUi {
             hold.log_folder.then(|| astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string())
         };
         if let Some(text) = why {
-            let key = format!("switch_blocked:{}", feature.id());
-            self.notices.add([Notice { tone: NoticeTone::Warning, text, key, sticky: false, replaces: None }]);
-            self.open_page(Page::Notices, turn);
+            self.tell_why(format!("switch_blocked:{}", feature.id()), text, turn);
         } else {
             self.switches.press(feature, controller.link(), Some(&controller), &inputs, now);
             controller.wake_windows();
@@ -452,21 +489,16 @@ impl VrUi {
     /// Makes the presses that waited for the core's first answers, unless everything was stopped
     /// since.
     fn press_waiting(&mut self, now: Instant, turn: &mut Turn) {
-        // A stop from the desktop comes before this check or after what is started below, never
-        // between them.
+        // A stop from the desktop comes before what is read here or after what is started below,
+        // never between them.
         let controller = Arc::clone(&self.controller);
         let _no_stop = controller.hold_stops();
-        let epoch = controller.backend().core().delivery_epoch();
-        if self.epoch != epoch {
-            self.epoch = epoch;
-            self.switches.cancel_project_starts();
-        }
         if !self.switches.is_waiting() {
             return;
         }
-        let snap = self.controller.snapshot();
+        let snap = controller.snapshot();
         let inputs = SwitchInputs { realtime: Some(&snap), muted: false };
-        self.switches.poll(self.controller.link(), now, &inputs);
+        self.poll_switches(&inputs, now);
         for feature in self.switches.take_queued(&inputs, now) {
             self.press_switch(feature, now, turn);
         }

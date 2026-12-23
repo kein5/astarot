@@ -5008,7 +5008,9 @@ cpui:
 vr_pages:
   state_on: "On"
   state_off: "Off"
-  on_desktop: "Switched on the desktop"
+  chat_first: "Confirm this on the desktop first. Once you turn on \"{{setting}}\" under Settings → \"{{page}}\", you can also switch it here."
+  chat_node_first: "Confirm this on the desktop first. In the node graph, turn on \"{{name}}\", save, and start the workflow again."
+  chat_not_used: "This workflow sends nothing to VRChat. To send, change it in the node graph on the desktop."
   captions_shown: "Shown"
   captions_hidden: "Hidden for now"
   captions_off: "Captions are off"

@@ -945,7 +945,7 @@ impl NodeGraphViewState {
     }
 }
 
-fn route_enabled(default: &Project, project: &Project, id: &str) -> bool {
+pub(crate) fn route_enabled(default: &Project, project: &Project, id: &str) -> bool {
     default.routes.get(id).on && project.routes.get(id).on
 }
 

@@ -1,17 +1,27 @@
 //! The inputs and the outputs on the launcher. Each has one button, which shows whether it is on and
-//! turns it on or off where that stays with the user: the inputs, and the captions in the headset.
+//! turns it on or off.
 //!
-//! What reaches other people (the chat, the speech and the changed voice) only shows its state here
-//! and is turned on or off on the desktop.
-use astarot_core::config::keys;
+//! What the desktop asks before it is turned on for the first time is asked there alone, and a
+//! press here says so.
+use std::time::Instant;
+
+use astarot_core::config::{Config, keys};
+use astarot_core::controller::messages::plan::Project;
+use astarot_i18n::keys::config_page::others::send_message_to_vrc;
 use astarot_i18n::keys::cpui::safeguard;
 use astarot_i18n::keys::vr_pages as words;
+use astarot_i18n::tr;
 
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs, SwitchView};
 use crate::node_graph::LiveAudienceSummary;
 use crate::node_graph::catalog::display_kind_name;
+use crate::node_graph::route_enabled;
 use crate::realtime::RealtimeController;
-use std::time::Instant;
+use crate::setting_rows::Writes;
+use crate::settings_frame::PageId;
+
+/// The change of whether messages go to VRChat, among the [`Writes`].
+pub(super) const CHAT: &str = "vr.launcher.chat";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Io {
@@ -56,10 +66,22 @@ impl Io {
             Self::Chatbox | Self::Captions => return None,
         })
     }
+}
 
-    /// Whether a press here turns it on or off.
-    pub fn switches(self) -> bool {
-        !matches!(self, Self::Chatbox | Self::Speech | Self::VoiceChanger)
+/// Whether messages go to VRChat, or why a press here does not turn that on. `runs` is the workflow
+/// that is applied, and else the default one.
+///
+/// Only the desktop turns it on for the first time, and only there is the consent of a node given.
+pub(super) fn chat(config: &Config, default: &Project, runs: &Project) -> Result<bool, String> {
+    if !["mic_chatbox", "chat_chatbox"].iter().any(|route| route_enabled(default, runs, route)) {
+        let asks = runs.graph.nodes.iter().any(|node| node.kind == Io::Chatbox.kind() && !node.consent_confirmed());
+        return Err(if asks { tr!(words::CHAT_NODE_FIRST, name = Io::Chatbox.name()).to_string() } else { words::CHAT_NOT_USED.to_string() });
+    }
+    let on = config.read(keys::SEND_MESSAGE_TO_VRC);
+    if on || config.read(keys::SEND_MESSAGE_TO_VRC_CONFIRMED) {
+        Ok(on)
+    } else {
+        Err(tr!(words::CHAT_FIRST, page = PageId::Vrchat.label().to_string(), setting = send_message_to_vrc::LABEL.to_string()).to_string())
     }
 }
 
@@ -89,6 +111,9 @@ pub(super) struct Reading<'a> {
     pub switches: &'a FeatureSwitches,
     pub inputs: &'a SwitchInputs<'a>,
     pub audience: &'a LiveAudienceSummary,
+    pub writes: &'a Writes,
+    /// What [`chat`] says.
+    pub chat: Result<bool, String>,
     pub captions_hidden: bool,
     pub offline: bool,
     pub now: Instant,
@@ -107,9 +132,18 @@ impl Reading<'_> {
         } else if io == Io::Captions {
             self.captions()
         } else {
-            on_or_off(self.audience.mic_chatbox_live || self.audience.manual_chat_live)
+            self.chat()
         };
         IoView { io, state, words }
+    }
+
+    fn chat(&self) -> (IoState, String) {
+        match (&self.chat, self.writes.refusal(CHAT)) {
+            (Err(why), _) => (IoState::Blocked, why.clone()),
+            (Ok(_), Some(why)) => (IoState::Failed, why.to_owned()),
+            (Ok(on), None) if self.writes.is_pending(CHAT) => moving(self.writes.switch_value(CHAT, *on)),
+            (Ok(on), None) => on_or_off(*on),
+        }
     }
 
     fn feature(&self, feature: Feature) -> (IoState, String) {
@@ -136,15 +170,18 @@ fn on_or_off(on: bool) -> (IoState, String) {
     if on { (IoState::On, words::STATE_ON.to_string()) } else { (IoState::Off, words::STATE_OFF.to_string()) }
 }
 
+fn moving(starts: bool) -> (IoState, String) {
+    (IoState::Moving, if starts { safeguard::STARTING } else { safeguard::STOPPING }.to_string())
+}
+
 /// `starting`: it was turned on and does not run yet. `failed`: why it does not run.
 fn state_of(view: &SwitchView, starting: bool, failed: Option<String>) -> (IoState, String) {
     if view.pending {
-        let words = if view.starting { safeguard::STARTING } else { safeguard::STOPPING };
-        (IoState::Moving, words.to_string())
+        moving(view.starting)
     } else if let Some(why) = failed {
         (IoState::Failed, why)
     } else if view.on && starting {
-        (IoState::Moving, safeguard::STARTING.to_string())
+        moving(true)
     } else if let Some(block) = &view.block {
         (IoState::Blocked, block.words())
     } else {
@@ -156,13 +193,6 @@ fn state_of(view: &SwitchView, starting: bool, failed: Option<String>) -> (IoSta
 mod tests {
     use super::*;
     use crate::feature_switches::Block;
-
-    #[test]
-    fn what_reaches_other_people_has_no_switch_here() {
-        let switches = |ios: &[Io]| ios.iter().map(|io| io.switches()).collect::<Vec<_>>();
-        assert_eq!(switches(&Io::INPUTS), [true; 3]);
-        assert_eq!(switches(&Io::OUTPUTS), [false, false, false, true], "of the outputs, only the captions of one's own");
-    }
 
     #[test]
     fn a_state_says_what_the_user_can_do_about_it_first() {

@@ -5104,6 +5104,11 @@
       "default": false
     },
     {
+      "key": "SEND_MESSAGE_TO_VRC_CONFIRMED",
+      "kind": "saved",
+      "default": false
+    },
+    {
       "key": "ROUTE_SWITCHES",
       "kind": "saved",
       "default": {

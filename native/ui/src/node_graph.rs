@@ -59,6 +59,7 @@ use self::inspector::{InspectorAction, show_inspector};
 use self::leave::Leaving;
 use self::node_settings::{CardSettings, NodeSettings};
 pub(crate) use self::rail::paint_workflows;
+pub(crate) use self::sidebar::route_enabled;
 use self::search::{NodeMeta, SearchAction, SearchPanel, build_node_catalog_with_state};
 
 /// App-width breakpoint (logical px) switching the overlay panel from bottom (< 960) to right (>= 960).

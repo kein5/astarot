@@ -919,7 +919,9 @@ fn what_failed_shows_on_its_own_button_until_it_is_on() {
     let mut audience = LiveAudienceSummary::default();
     let failed = |switches: &FeatureSwitches, audience: &LiveAudienceSummary| -> Vec<Io> {
         let inputs = SwitchInputs { realtime: None, muted: false };
-        let reading = io::Reading { controller: &stage.controller, switches, inputs: &inputs, audience, captions_hidden: false, offline: false, now: stage.now };
+        let reading = io::Reading {
+            controller: &stage.controller, switches, inputs: &inputs, audience, writes: &Writes::new(), chat: Ok(false), captions_hidden: false, offline: false, now: stage.now,
+        };
         reading.all().into_iter().filter(|view| view.state == IoState::Failed).map(|view| view.io).collect()
     };
     assert_eq!(failed(&switches, &audience), []);
@@ -939,17 +941,99 @@ fn what_failed_shows_on_its_own_button_until_it_is_on() {
 }
 
 #[test]
-fn the_chat_is_on_for_either_way_to_it_and_nothing_is_known_without_the_core() {
+fn nothing_is_known_without_the_core_and_a_refused_change_of_the_chat_shows_on_its_button() {
     let stage = Stage::new(&[]);
-    let switches = FeatureSwitches::new();
-    let read = |mic: bool, typed: bool, offline: bool| {
-        let audience = LiveAudienceSummary { mic_chatbox_live: mic, manual_chat_live: typed, ..LiveAudienceSummary::default() };
+    let (switches, audience, mut writes) = (FeatureSwitches::new(), LiveAudienceSummary::default(), Writes::new());
+    let read = |writes: &Writes, chat: Result<bool, String>, offline: bool| {
         let inputs = SwitchInputs { realtime: None, muted: false };
-        io::Reading { controller: &stage.controller, switches: &switches, inputs: &inputs, audience: &audience, captions_hidden: false, offline, now: stage.now }.all()
+        io::Reading { controller: &stage.controller, switches: &switches, inputs: &inputs, audience: &audience, writes, chat, captions_hidden: false, offline, now: stage.now }.all()
     };
-    let chat = |mic, typed| read(mic, typed, false).into_iter().find(|view| view.io == Io::Chatbox).unwrap().state;
-    assert_eq!([chat(false, false), chat(true, false), chat(false, true)], [IoState::Off, IoState::On, IoState::On]);
-    assert!(read(true, true, true).iter().all(|view| view.state == IoState::Blocked));
+    let chat = |writes: &Writes, chat| read(writes, chat, false).into_iter().find(|view| view.io == Io::Chatbox).map(|view| (view.state, view.words)).unwrap();
+    assert!(read(&writes, Ok(true), true).iter().all(|view| view.state == IoState::Blocked));
+    assert_eq!([Ok(false), Ok(true)].map(|on| chat(&writes, on)), [(IoState::Off, "オフ".into()), (IoState::On, "オン".into())]);
+    writes.hold_for_test(io::CHAT);
+    assert_eq!(chat(&writes, Ok(true)).0, IoState::Moving);
+    writes.answer_for_test(io::CHAT, Some("保存できませんでした"));
+    assert_eq!(chat(&writes, Ok(false)), (IoState::Failed, "保存できませんでした".into()));
+    assert_eq!(chat(&writes, Err("先に".into())), (IoState::Blocked, "先に".into()), "what is to be done comes first");
+}
+
+#[test]
+fn the_chat_is_turned_on_here_only_after_the_desktop_did_once() {
+    let mut stage = Stage::new(&[]);
+    let chat = Io::Chatbox.name();
+    let sends = |stage: &mut Stage| stage.controller.config().read(keys::SEND_MESSAGE_TO_VRC);
+    assert_eq!(stage.press(&chat).panel, Some(true));
+    stage.turn(&[]);
+    assert_eq!((stage.page(), stage.io(Io::Chatbox).state), (Some(Page::Notices), IoState::Blocked));
+    let words = stage.io(Io::Chatbox).words.clone();
+    assert!(words.starts_with("先にデスクトップで確認してください。設定の「VRChat」で「VRChatにメッセージを送信する」を"), "{words}");
+    assert!(stage.notices()[0].says(&words));
+    assert!(!sends(&mut stage) && !stage.ui.writes.has_pending(), "the core was not asked");
+
+    stage.controller.set_send_to_chatbox(true);
+    stage.until("the desktop turned it on", |stage| stage.io(Io::Chatbox).state == IoState::On);
+    for on in [false, true, false] {
+        assert_eq!(stage.press(&chat).panel, None);
+        stage.until("it is switched", |stage| sends(stage) == on && stage.io(Io::Chatbox).state == if on { IoState::On } else { IoState::Off });
+    }
+    assert_eq!(stage.notices().len(), 1, "nothing more was in the way");
+}
+
+#[test]
+fn a_workflow_that_does_not_send_to_the_chat_says_what_to_do_about_it() {
+    let stage = Stage::new(&[]);
+    let (config, default) = (stage.controller.backend().core().config(), stage.controller.backend().core().default_project());
+    let chat = |project: &Project| io::chat(config, &default, project);
+    config.write(keys::SEND_MESSAGE_TO_VRC, true).unwrap();
+    assert_eq!(chat(&default), Ok(true));
+    let mut one_way = default.clone();
+    one_way.routes.get_mut("mic_chatbox").unwrap().on = false;
+    assert_eq!(chat(&one_way), Ok(true), "what is typed goes there");
+    let mut neither = one_way.clone();
+    neither.routes.get_mut("chat_chatbox").unwrap().on = false;
+    let why = chat(&neither).unwrap_err();
+    assert!(why.starts_with("先にデスクトップで確認してください。ノードグラフで「VRChatチャット送信」を"), "{why}");
+    // It was agreed to, and the node is off: that is how the workflow was made.
+    for node in &mut neither.graph.nodes {
+        node.confirm_consent();
+    }
+    let not_used = chat(&neither).unwrap_err();
+    assert!(not_used.starts_with("このワークフローはVRChatへ送りません。"), "{not_used}");
+    neither.graph.nodes.retain(|node| node.kind != "core.chatbox");
+    assert_eq!(chat(&neither), Err(not_used));
+}
+
+#[test]
+fn the_speech_and_the_voice_changer_are_switched_as_on_the_control_panel() {
+    let mut stage = Stage::new(&[]);
+    stage.know_the_inputs();
+    // Both miss something at first, and say what.
+    assert_eq!(stage.io(Io::Speech).state, IoState::Blocked);
+    assert_eq!(stage.press(Io::Speech.name()).panel, Some(true));
+    stage.turn(&[]);
+    assert!(stage.notices()[0].says(&stage.io(Io::Speech).words), "{:?}", stage.notices());
+    assert!(!stage.ui.switches.is_waiting() && stage.ui.switches.asked_of(Feature::Tts).is_none());
+
+    let none = serde_json::json!({});
+    let voice = serde_json::json!({
+        "observation_id": "99999999999999999999", "requested": false, "mode": "converted",
+        "settings": { "mode": "converted", "engine": "rvc", "rvc_runtime": "rvc", "rvc_model": "voice.pth" },
+    });
+    let mut turn = Turn::default();
+    let press = |stage: &mut Stage, io, turn: &mut Turn| {
+        stage.ui.switches.set_for_test(&none, &voice, &none);
+        stage.ui.press_io(io, stage.now, turn);
+    };
+    press(&mut stage, Io::Speech, &mut turn);
+    assert_eq!(stage.ui.switches.asked_of(Feature::Tts), Some(true));
+    press(&mut stage, Io::VoiceChanger, &mut turn);
+    assert!(stage.ui.switches.is_waiting(), "it asks which microphone to change");
+    assert_eq!(turn.panel, None);
+    // A stop from the desktop takes back the start that has not gone out.
+    stage.controller.backend().core().revoke_delivery();
+    stage.ui.read(stage.now);
+    assert!(!stage.ui.switches.is_waiting());
 }
 
 #[test]
@@ -958,7 +1042,7 @@ fn both_rows_of_buttons_fill_the_launcher_to_its_edges() {
     stage.view.launcher = true;
     stage.turn(&[]);
     let nodes = stage.ui.launcher_canvas.as_mut().expect("drawn").context().accessibility().nodes;
-    let places: Vec<_> = nodes.iter().filter(|(_, node)| matches!(node.role(), Role::Button | Role::Status)).filter_map(|(_, node)| node.bounds()).collect();
+    let places: Vec<_> = nodes.iter().filter(|(_, node)| node.role() == Role::Button).filter_map(|(_, node)| node.bounds()).collect();
     let (width, height) = (f64::from(launcher::SIZE.0), f64::from(launcher::SIZE.1));
     let (lower, upper): (Vec<_>, Vec<_>) = places.into_iter().partition(|place| place.y1 == height - 8.);
     assert_eq!((upper.len(), lower.len()), (Page::ALL.len() + 1, Io::INPUTS.len() + Io::OUTPUTS.len()));
@@ -1028,14 +1112,11 @@ fn what_the_laser_is_on_is_named_over_the_launcher() {
     stage.ui.notices.add([Notice { tone: NoticeTone::Info, text: "a".into(), key: "a".into(), sticky: false, replaces: None }]);
     assert_eq!(said(&mut stage, &page(Page::Notices)), [page(Page::Notices), UNREAD_NOTIFICATIONS.to_string()]);
     assert_eq!(said(&mut stage, &page(Page::Log)), [page(Page::Log)]);
-    // A press here turns the captions on or off, and what the speech misses needs the room.
-    for io in [Io::Mic, Io::Speech, Io::Captions] {
+    for io in [Io::Mic, Io::Chatbox, Io::Speech, Io::Captions] {
         let words = stage.io(io).words.clone();
         assert_eq!(said(&mut stage, &io.name()), [io.name(), words]);
     }
     assert_eq!([Io::Mic, Io::Speech, Io::Captions].map(|io| stage.io(io).state), [IoState::Blocked, IoState::Blocked, IoState::Off]);
-    let chat = stage.io(Io::Chatbox).words.clone();
-    assert_eq!(said(&mut stage, &Io::Chatbox.name()), [Io::Chatbox.name(), format!("{chat} ・ {}", astarot_i18n::keys::vr_pages::ON_DESKTOP)]);
     stage.press_row("配信用");
     stage.settle();
     let [name, state] = said(&mut stage, &page(Page::Workflows)).try_into().expect("a name and a state");
@@ -1074,22 +1155,6 @@ fn an_icon_stands_in_the_middle_of_its_button_and_what_is_on_has_a_bar_at_its_fo
     for (picture, name, on) in [(&first, Page::Log.name().to_string(), false), (&first, Page::Resources.name().to_string(), false), (&first, captions.clone(), false), (&lit, captions, true)] {
         let ((x, y), bar) = looks(picture, &name);
         assert!(x.abs() < 2.5 && y.abs() < 3. && bar == on, "{name} {x} {y} {bar}");
-    }
-}
-
-#[test]
-fn what_reaches_other_people_shows_its_state_and_takes_no_press() {
-    let mut stage = Stage::new(&[]);
-    stage.know_the_inputs();
-    for io in [Io::Chatbox, Io::Speech, Io::VoiceChanger] {
-        let nodes = stage.ui.launcher_canvas.as_mut().unwrap().context().accessibility().nodes;
-        let found = nodes.into_iter().map(|(_, node)| node).find(|node| node.label().is_some_and(|label| label.starts_with(&io.name()))).unwrap_or_else(|| panic!("no {io:?}"));
-        assert_eq!(found.role(), Role::Status, "{io:?}");
-        let before = stage.controller.backend().core().active_features();
-        let turn = stage.click_at(Pane::Launcher, middle(&found, launcher::SIZE));
-        assert_eq!((turn.panel, turn.captions_hidden), (None, None), "{io:?}");
-        stage.turn(&[]);
-        assert_eq!((stage.controller.backend().core().active_features(), stage.ui.switches.is_waiting()), (before, false), "{io:?}");
     }
 }
 

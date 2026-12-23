@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use astarot_i18n::keys::io_flow as flow_text;
-use astarot_i18n::keys::vr_pages as words;
 use cpui::{App, Color, Font, FontWeight, IconName, Painter, Rect, Response, Sizing, Ui};
 use segal_cpui::{ItemMark, SegalTheme, danger_theme, mark_turn, paint_item_mark};
 
@@ -108,7 +107,7 @@ impl App for LauncherPage {
                             });
                         }
                         let button = io_button(ui, &theme, view);
-                        look(&button, Some(LauncherPress::Io(view.io)), view.io.name(), io_words(view));
+                        look(&button, Some(LauncherPress::Io(view.io)), view.io.name(), view.words.clone());
                     }
                 });
             });
@@ -153,13 +152,6 @@ fn page_state(page: Page, shown: &Shown) -> String {
         Page::Notices if shown.unread => astarot_i18n::keys::node_graph::UNREAD_NOTIFICATIONS.to_string(),
         _ => String::new(),
     }
-}
-
-/// The state of an input or an output, and that the desktop turns it on or off where a press here
-/// does not. Why one failed needs the room.
-fn io_words(view: &IoView) -> String {
-    let settled = matches!(view.state, IoState::On | IoState::Off);
-    if view.io.switches() || !settled { view.words.clone() } else { format!("{} ・ {}", view.words, words::ON_DESKTOP) }
 }
 
 /// The middle of a button.
@@ -211,8 +203,7 @@ fn page_button(ui: &mut Ui<'_>, theme: &SegalTheme, page: Page, shown: &Shown, o
     square(ui, theme, ground, true, (name, state), |painter| paint_workflows(painter, &icon, (mark, turn), ink, ground.unwrap_or(p.rail)))
 }
 
-/// An input or an output. Lit, it has the color of its card and a bar at its foot. Only one that a
-/// press turns on or off lies on a button's ground.
+/// An input or an output. Lit, it has the color of its card and a bar at its foot.
 fn io_button(ui: &mut Ui<'_>, theme: &SegalTheme, view: &IoView) -> Response {
     let p = theme.palette;
     let (glyph, hue) = kind_visual(view.io.kind(), theme);
@@ -224,7 +215,7 @@ fn io_button(ui: &mut Ui<'_>, theme: &SegalTheme, view: &IoView) -> Response {
         IoState::Failed => (hue, Some(ItemMark::Failed)),
     };
     let on = view.state == IoState::On;
-    let ground = view.io.switches().then(|| if on { hue.alpha(0.16) } else { p.surface });
+    let ground = if on { hue.alpha(0.16) } else { p.surface };
     let turn = mark.map_or(0., |mark| mark_turn(ui, theme, mark));
     let colors = *theme;
     let face = move |painter: &mut Painter<'_>| {
@@ -238,10 +229,5 @@ fn io_button(ui: &mut Ui<'_>, theme: &SegalTheme, view: &IoView) -> Response {
             paint_item_mark(painter, &colors, mark, (at, at), side, turn);
         }
     };
-    let (name, state) = (view.io.name(), io_words(view));
-    if view.io.switches() {
-        square(ui, theme, ground, true, (&name, &state), face)
-    } else {
-        ui.canvas(SIDE, SIDE).aria_role(cpui::accesskit::Role::Status).aria_label(format!("{name} {state}")).paint(face)
-    }
+    square(ui, theme, Some(ground), true, (&view.io.name(), &view.words), face)
 }

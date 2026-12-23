@@ -14,7 +14,7 @@ You can read translations and captions inside VR or on top of your desktop. The 
 |---|---|---|
 | Caption overlay | show captions in your VR view | SteamVR |
 | Desktop caption overlay | show captions above VRChat when you play without a headset | Windows or Linux (AppImage) |
-| Launcher on your wrist (beta) | turn workflows and inputs on and off inside VR, adjust the captions, and read the log | SteamVR and two controllers |
+| Launcher on your wrist (beta) | turn workflows, inputs and outputs on and off inside VR, adjust the captions, and read the log | SteamVR and two controllers |
 | VR UI (0.9.0 and earlier) | control ASTAROT inside VR | SteamVR |
 
 ## What you need
@@ -75,11 +75,13 @@ The lower row has your inputs on the left and your outputs on the right. An icon
 | Icon | What the trigger does |
 |---|---|
 | Microphone, Speaker listening, Chat reading | Turns the input on or off. If something is missing, the notifications say what. |
-| VRChat chat send, Text to speech (TTS), Voice changer | Nothing: they show their state. Turn them on or off on the desktop. |
+| Text to speech (TTS), Voice changer | Turns the output on or off, in the same way. |
+| VRChat chat send | Turns "Send message to VRChat" on or off. The first time, turn it on under Settings → "VRChat" on the desktop. Until then, the notifications say so. |
 | Caption overlay | Hides the captions for now, or shows them again. If both captions are off, the settings open. |
 
 In the settings of the panel you can move the captions, change their size, set the volume of text to speech and choose the language preset. Changes to the captions show at once with a sample line.
 
+- People around you can see the chat, and they hear the speech and the changed voice when these go to your virtual microphone. The switches act at once, without asking.
 - Turning a workflow off, or turning one on while another is running, asks first, as on the desktop.
 - VR starts the workflow as you last saved it. Save your edits on the desktop first.
 - The game gets the trigger and the stick too, so what you hold in the game may react while you point at the panel.

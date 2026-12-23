@@ -4994,7 +4994,9 @@ cpui:
 vr_pages:
   state_on: "オン"
   state_off: "オフ"
-  on_desktop: "切り替えはデスクトップで"
+  chat_first: "先にデスクトップで確認してください。設定の「{{page}}」で「{{setting}}」をオンにすると、ここでも切り替えられます。"
+  chat_node_first: "先にデスクトップで確認してください。ノードグラフで「{{name}}」をオンにして保存し、ワークフローを開始し直します。"
+  chat_not_used: "このワークフローはVRChatへ送りません。送るには、デスクトップのノードグラフで変えてください。"
   captions_shown: "表示中"
   captions_hidden: "一時的に隠しています"
   captions_off: "字幕の表示はオフです"

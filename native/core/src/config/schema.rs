@@ -1101,6 +1101,9 @@ pub fn keys() -> Vec<Key> {
         // nothing leaves for VRChat from settings that say nothing about it. A saved value is
         // read as it is, so someone who had it on keeps it on.
         key("SEND_MESSAGE_TO_VRC", b()),
+        // The user has turned that on themselves once, on the desktop. The launcher in VR turns it
+        // on again only then.
+        key("SEND_MESSAGE_TO_VRC_CONFIRMED", b()),
         // The route switches (#1077): which outputs take their input, and whether with
         // the translation. Every route starts on and translated, as before it had a switch.
         key("ROUTE_SWITCHES", route_switches()),
@@ -1388,6 +1391,7 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("OVERLAY_FONT_FAMILY", json!("")),
         ("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", json!(false)),
         ("SEND_MESSAGE_TO_VRC", json!(false)),
+        ("SEND_MESSAGE_TO_VRC_CONFIRMED", json!(false)),
         ("ROUTE_SWITCHES", route_switches_default()),
         ("SEND_RECEIVED_MESSAGE_TO_VRC", json!(false)),
         ("LOGGER_FEATURE", json!(false)),
