@@ -145,7 +145,11 @@ fn name_plate(ui: &mut Ui<'_>, theme: &SegalTheme, said: &Said) {
 /// What there is to say of a page beside its name.
 fn page_state(page: Page, shown: &Shown) -> String {
     match page {
-        Page::Workflows => shown.lead().map(|row| format!("{} {}", row.name, row.run.detail)).unwrap_or_default(),
+        // The buttons under it show what runs, so only what needs the user is left to say.
+        Page::Workflows => shown.lead().map(|row| match row.run.line.alert {
+            Some(alert) => format!("{} ・ {}", row.name, alert.words),
+            None => row.name.clone(),
+        }).unwrap_or_default(),
         Page::Notices if shown.unread => astarot_i18n::keys::node_graph::UNREAD_NOTIFICATIONS.to_string(),
         _ => String::new(),
     }

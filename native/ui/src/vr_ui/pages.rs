@@ -11,8 +11,8 @@ use crate::settings::stop_question::{LOOK_AGAIN, what_stops};
 use std::sync::Arc;
 
 use astarot_i18n::keys::{common, io_flow as flow_text};
-use cpui::{App, FontWeight, IconName, Rect, Ui};
-use segal_cpui::{ItemMark, ReadoutTone, SegalTheme, SwitchOptions, mark_turn, paint_item_mark, scaled_switch, status_readout};
+use cpui::{App, FontWeight, IconName, Rect, Sizing, Ui};
+use segal_cpui::{ItemLine, ItemMark, ReadoutTone, SegalTheme, SwitchOptions, mark_turn, paint_item_mark, scaled_switch, status_readout};
 
 /// The panel's width. At its place it is about as large as a page on a monitor.
 pub(super) const PANEL_WIDTH: f32 = 480.;
@@ -22,6 +22,8 @@ const HEADER: f32 = 56.;
 /// it turns the workflow on or off.
 const ROW: f32 = 52.;
 const ROW_GAP: f32 = 4.;
+/// The height of the line of icons under a name.
+const LINE: f32 = 18.;
 const INSET: f32 = 12.;
 const MARK: f32 = 18.;
 const MARK_GAP: f32 = 12.;
@@ -168,8 +170,6 @@ impl PanelPage {
 fn workflow(ui: &mut Ui<'_>, theme: &SegalTheme, row: &Row, enabled: bool) -> Option<bool> {
     let p = theme.palette;
     let enabled = enabled && row.can_switch;
-    // A workflow that is off says so with its switch alone.
-    let detail = (row.run.mark != ItemMark::Off).then_some(row.run.detail.as_str());
     let turn = mark_turn(ui, theme, row.run.mark);
     let (colors, mark) = (*theme, row.run.mark);
     let mut on = row.run.on;
@@ -188,8 +188,12 @@ fn workflow(ui: &mut Ui<'_>, theme: &SegalTheme, row: &Row, enabled: bool) -> Op
             ui.canvas(MARK, MARK).pointer_events_none().paint(move |painter| paint_item_mark(painter, &colors, mark, (0., 0.), MARK, turn));
             ui.column().w_fill().children(|ui| {
                 ui.text(&row.name).w_fill().text_size(15.).text_color(p.text).truncate();
-                if let Some(detail) = detail {
-                    ui.text(detail).w_fill().text_size(12.).text_color(p.secondary_text).truncate();
+                // A workflow that is off says so with its switch alone.
+                if !row.run.line.is_empty() {
+                    ui.canvas(Sizing::FILL, LINE).pointer_events_none().paint(|painter| {
+                        let (w, h) = painter.size();
+                        row.run.line.paint(painter, theme, Rect::new(0., 1., w, h - 1.), 12.);
+                    });
                 }
             });
             let options = SwitchOptions { disabled: !enabled, name: Some(&row.name), description: Some(&row.run.detail), at_row_end: true, ..SwitchOptions::default() };

@@ -1,5 +1,6 @@
 //! What a workflow does now. The sidebar, the tools over the graph and the panel inside VR all
 //! say it from here, so that none of them tells another state than the rest.
+use super::run_line::{Alert, RunLine};
 use super::*;
 use crate::feature_switches::Feature;
 use ng::sidebar as words;
@@ -10,13 +11,16 @@ use segal_cpui::ItemMark;
 pub(crate) struct RunState {
     pub on: bool,
     pub mark: ItemMark,
-    /// The words of its row.
+    /// All there is to say of it, for the tooltip of its row and for a reader.
     pub detail: String,
+    /// What its row draws under the name.
+    pub line: RunLine,
     /// How much of it runs, or what keeps a part of it from running. None while it is off.
     pub short: Option<String>,
 }
 
 /// What is known of the core, for [`RunState`].
+#[derive(Clone, Copy)]
 pub(crate) struct Observed<'a> {
     pub default: &'a Project,
     pub applied: Option<&'a Project>,
@@ -51,37 +55,38 @@ impl Observed<'_> {
         // seen to run.
         let unsure = self.offline || (applied && live == 0 && self.stop_failed);
         let problem = if missing {
-            Some((words::MISSING_SOURCE, ItemMark::Attention))
+            Some((words::MISSING_SOURCE, words::MISSING_SOURCE_SHORT, ItemMark::Attention))
         } else if on && current.is_some_and(|current| current != item) {
-            Some((words::DIFFERENT, ItemMark::Attention))
+            Some((words::DIFFERENT, words::DIFFERENT_SHORT, ItemMark::Attention))
         } else if !item.unresolved.is_empty() {
-            Some((ng::STATE_READ_ONLY, ItemMark::Attention))
+            Some((ng::STATE_READ_ONLY, ng::STATE_READ_ONLY, ItemMark::Attention))
         } else {
-            unsure.then_some((words::UNKNOWN_SHORT, ItemMark::Failed))
+            unsure.then_some((words::UNKNOWN_SHORT, words::UNKNOWN_SHORT, ItemMark::Failed))
         };
         let has = |feature: Feature| item.graph.nodes.iter().any(|node| feature_kinds(feature).contains(&node.kind.as_str()));
         // Just after a stop the reasons of the last start are over.
         let told = applied && !self.offline && !self.just_stopped;
         let trouble = if on && told && self.audience.failed.iter().any(|(feature, _)| has(*feature)) {
-            Some((words::FAILED, ItemMark::Failed))
+            Some((words::FAILED, Some(words::FAILED_SHORT), ItemMark::Failed))
         } else if told && self.audience.starting.iter().any(|feature| has(*feature)) {
-            Some((words::STARTING, ItemMark::Starting))
+            // Its icons take their color one after another, which says as much.
+            Some((words::STARTING, None, ItemMark::Starting))
         } else if on && self.audience.budget_holds.iter().any(|feature| has(*feature)) {
-            Some((words::HELD, ItemMark::Attention))
+            Some((words::HELD, Some(words::HELD_SHORT), ItemMark::Attention))
         } else {
             None
         };
         let count = active.graph.nodes.len();
-        let mark = match problem.or(trouble) {
-            Some((_, mark)) => mark,
+        let mark = match problem.map(|(.., mark)| mark).or(trouble.map(|(.., mark)| mark)) {
+            Some(mark) => mark,
             None if !on => ItemMark::Off,
             None if live == 0 => ItemMark::Stopped,
             None => ItemMark::Running,
         };
-        let short = trouble.map(|(words, _)| words.to_string())
+        let short = trouble.map(|(words, ..)| words.to_string())
             .or_else(|| (on && live > 0).then(|| tr!(ng::bar::LIVE, live = live, count = count).to_string()));
         let detail = match problem {
-            Some((words, _)) => words.to_string(),
+            Some((words, ..)) => words.to_string(),
             None => {
                 let runs = if !on {
                     tr!(words::OFF, count = item.graph.nodes.len()).to_string()
@@ -90,10 +95,14 @@ impl Observed<'_> {
                 } else {
                     tr!(words::LIVE, live = live, count = count).to_string()
                 };
-                trouble.map_or(runs.clone(), |(words, _)| format!("{words} · {runs}"))
+                trouble.map_or(runs.clone(), |(words, ..)| format!("{words} · {runs}"))
             }
         };
-        RunState { on, mark, detail, short }
+        let alert = problem.map(|(_, words, _)| words).or(trouble.and_then(|(_, words, _)| words))
+            .map(|words| Alert { words, failed: mark == ItemMark::Failed });
+        let line = RunLine::of(current.filter(|_| on), self.audience, told, alert);
+        let detail = std::iter::once(detail).chain(line.words()).collect::<Vec<_>>().join("\n");
+        RunState { on, mark, detail, line, short }
     }
 }
 
@@ -110,5 +119,54 @@ pub(super) fn capture_detail(project: &Project, audience: &LiveAudienceSummary, 
         words::OUTSIDE_CAPTURE.to_string()
     } else {
         format!("{}  {nodes}", words::OUTSIDE_CAPTURE)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_has_the_icons_of_what_is_on_and_few_words_for_what_needs_the_user() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let projects = super::super::tests::sample_projects();
+        let (plan, other) = (&projects.saved[0], &projects.saved[1]);
+        let quiet = LiveAudienceSummary::default();
+        let live = LiveAudienceSummary { mic_live: true, ..quiet.clone() };
+        let observed = Observed {
+            default: &projects.default, applied: Some(plan), running: Some(plan), audience: &quiet,
+            offline: false, stop_failed: false, just_stopped: false,
+        };
+        let line = |observed: &Observed<'_>, item: &Project, missing: bool| {
+            let run = observed.run_state(item.id, item, missing);
+            // Whatever is drawn is also said.
+            for words in run.line.words() {
+                assert!(run.detail.contains(&words), "{}", run.detail);
+            }
+            (run.on, !run.line.parts.is_empty(), run.line.alert.map(|alert| (alert.words, alert.failed)))
+        };
+        assert_eq!(line(&observed, plan, false), (true, true, None), "all of it waits");
+        assert_eq!(line(&observed, other, false), (false, false, None));
+        assert_eq!(line(&Observed { audience: &live, ..observed }, plan, false), (true, true, None));
+
+        let mut edited = plan.clone();
+        edited.graph.nodes.pop();
+        assert_eq!(line(&observed, &edited, false), (true, true, Some((words::DIFFERENT_SHORT, false))));
+        assert_eq!(line(&observed, plan, true), (true, true, Some((words::MISSING_SOURCE_SHORT, false))));
+        let mut newer = other.clone();
+        newer.unresolved.push("external".into());
+        assert_eq!(line(&observed, &newer, false), (false, false, Some((ng::STATE_READ_ONLY, false))));
+        assert_eq!(line(&Observed { stop_failed: true, ..observed }, plan, false), (true, true, Some((words::UNKNOWN_SHORT, true))));
+        assert_eq!(line(&Observed { offline: true, ..observed }, plan, false), (false, false, Some((words::UNKNOWN_SHORT, true))));
+
+        let failed = LiveAudienceSummary { failed: vec![(Feature::MicInput, "なし".into())], ..quiet.clone() };
+        assert_eq!(line(&Observed { audience: &failed, ..observed }, plan, false), (true, true, Some((words::FAILED_SHORT, true))));
+        let starting = LiveAudienceSummary { starting: vec![Feature::MicInput], ..quiet.clone() };
+        assert_eq!(line(&Observed { audience: &starting, ..observed }, plan, false), (true, true, None), "the icons tell of a start");
+        let held = LiveAudienceSummary { budget_holds: vec![Feature::MicInput], ..quiet.clone() };
+        assert_eq!(line(&Observed { audience: &held, ..observed }, plan, false), (true, true, Some((words::HELD_SHORT, false))));
+        // What is not known goes before what failed.
+        let both = Observed { audience: &failed, ..observed };
+        assert_eq!(line(&both, &edited, false).2, Some((words::DIFFERENT_SHORT, false)));
     }
 }

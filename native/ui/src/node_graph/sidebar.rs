@@ -4,7 +4,7 @@ use astarot_core::controller::messages::plan::workflow::{
     SidebarChange, StartChoice, StartPrompt, StartResult, StopReport, StopState,
 };
 use crate::feature_switches::Feature;
-use segal_cpui::{ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemList, ItemMark, ItemRow};
+use segal_cpui::{ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemLine, ItemList, ItemMark, ItemRow};
 
 #[derive(Clone, Copy)]
 pub(super) enum Command {
@@ -29,12 +29,13 @@ enum Prompt {
 }
 const DIALOG: &str = "sidebar-confirm";
 
-/// What a workflow's row says. The words are its tooltip and its accessible name: only the name,
-/// the mark and a dot for unsaved changes are drawn.
+/// What a workflow's row says. The words are its tooltip and its accessible name: the name, the
+/// mark, a dot for unsaved changes and the line of its inputs and outputs are drawn.
 struct RowState {
     id: u64,
     name: String,
     detail: String,
+    line: RunLine,
     on: bool,
     mark: ItemMark,
     unsaved: bool,
@@ -46,6 +47,7 @@ struct RowState {
 
 use super::list_tools::{ListTools, place_among_all, tool_buttons};
 use super::rail::{self, Column, Shown, Words};
+use super::run_line::RunLine;
 use super::run_state::{Observed, RunState};
 #[cfg(test)]
 use super::run_state::capture_detail;
@@ -691,7 +693,7 @@ impl NodeGraphViewState {
                 if edited.is_some() {
                     detail = format!("{} · {detail}", ng::STATE_DRAFT);
                 }
-                RowState { id, name, detail, on: run.on, mark: run.mark, unsaved: edited.is_some(), missing, read_only: !p.unresolved.is_empty() }
+                RowState { id, name, detail, line: run.line, on: run.on, mark: run.mark, unsaved: edited.is_some(), missing, read_only: !p.unresolved.is_empty() }
             })
             .collect()
     }
@@ -795,7 +797,11 @@ impl NodeGraphViewState {
                 reorder: &words::REORDER.to_string(),
                 moving: &words::MOVING.to_string(),
             },
-            |index| ItemFace { mark: Some(data[index].mark), unsaved: data[index].unsaved, ..ItemFace::default() },
+            |index| {
+                let row = &data[index];
+                let line = (!row.line.is_empty()).then_some(&row.line as &dyn ItemLine);
+                ItemFace { mark: Some(row.mark), line, unsaved: row.unsaved, ..ItemFace::default() }
+            },
         );
         if !blocked && let Some(mut event) = event {
             if let ItemEvent::Move { id, to } = &mut event

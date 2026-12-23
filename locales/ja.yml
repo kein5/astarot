@@ -5083,6 +5083,15 @@ node_graph:
         starting: "準備中"
         failed: "開始できないノードがあります"
         held: "安全モードで停止中のノードがあります"
+        # ワークフローの行の、アイコンの列の後ろに出す短い言葉。全文はツールチップに出る。
+        failed_short: "一部が失敗"
+        held_short: "一部を制限中"
+        different_short: "別の版が動作中"
+        missing_source_short: "読み込めません"
+        # 名前の下のアイコンが示す入力と出力。ツールチップと読み上げで使う。
+        parts_live: "動作中: {{list}}"
+        parts_failed: "開始できない: {{list}}"
+        parts_idle: "止まっている: {{list}}"
         selected: "表示中"
         unknown: "状態が分かりません。相手に聞こえているかもしれません。"
         unconfirmed: "停止を確認できません。まだ聞こえているかもしれません。"

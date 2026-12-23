@@ -17,6 +17,7 @@ mod bar_notices;
 mod plugin;
 mod rail;
 mod resources;
+pub(crate) mod run_line;
 pub(crate) mod run_state;
 pub mod search;
 mod sidebar;

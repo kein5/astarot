@@ -65,7 +65,7 @@ The background is a drawing for this page. In use, the captions sit above whatev
 1. Start ASTAROT and SteamVR. The launcher is on from the start. If you turned it off, turn on "Show a launcher on your wrist" under Settings → "Captions and VR".
 2. In VR, look at your left wrist. The launcher has two rows of icons. Point at one with the right controller to see its name and state.
 3. Pull the trigger on the first icon of the upper row. A panel with your workflows opens in front of you.
-4. Point at a workflow and pull the trigger to turn it on or off. Tilt the stick to scroll a long list.
+4. Point at a workflow and pull the trigger to turn it on or off. Under the name of the one that is on are the icons of its inputs and outputs. An icon has its color while that part runs. Tilt the stick to scroll a long list.
 5. To close the panel, press the close button at its upper right or the same icon again. If the panel is behind you, the first press on the icon brings it back in front of you, and the next one closes it.
 
 The other icons of the upper row open the log, the memory in use, the settings and the notifications in the same panel. The red square is "Stop all", which asks first.

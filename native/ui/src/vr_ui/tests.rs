@@ -4,6 +4,7 @@ use astarot_core::config::{Environment, Platform, secrets::MemoryStore};
 use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
 use astarot_i18n::keys::{common, cpui::safeguard};
 use cpui::accesskit::{Node, Role, Toggled};
+use crate::node_graph::run_line::PartState;
 use crate::realtime::CaptureHold;
 use io::IoState;
 use segal_cpui::FontConfig;
@@ -278,6 +279,51 @@ fn a_press_anywhere_on_a_row_starts_the_workflow_and_the_core_agrees() {
     // The switch itself is a part of the row, not a second press.
     stage.click(Role::Switch, "配信用");
     assert!(stage.find(Role::Dialog, &flow_text::STOP_QUESTION.to_string()).is_some());
+}
+
+#[test]
+fn a_row_shows_what_its_workflow_uses_only_while_it_is_on() {
+    let mut stage = Stage::new(&["配信用"]);
+    let mut project = *stage.saved("配信用");
+    let kept = ["core.mic", "core.asr", "core.caption"];
+    for node in &mut project.graph.nodes {
+        node.settings.insert("enabled".into(), kept.contains(&node.kind.as_str()).into());
+    }
+    stage.controller.backend().core().save_project(project).unwrap();
+    stage.press_launcher();
+    stage.turn(&[]);
+    // The colors under the name of a row, where the middle of its switch is `y` down the panel.
+    let under = |stage: &mut Stage, name: &str| -> std::collections::BTreeSet<[u8; 3]> {
+        let (_, y) = stage.place(Role::Switch, name);
+        let picture = stage.ui.panel_canvas.as_mut().unwrap().again();
+        let high = picture.height as f64 / f64::from(stage.ui.panel_canvas.as_ref().unwrap().size().1);
+        let pixel = |x: u32, y: u32| std::array::from_fn(|at| picture.rgba[((y * picture.width + x) * 4) as usize + at]);
+        let middle = y * f64::from(picture.height);
+        // Under the letters of a name in the middle of its row.
+        let lines = (middle + 11. * high) as u32..(middle + 20. * high) as u32;
+        let (left, right) = ((60. * high) as u32, (200. * high) as u32);
+        let ground = pixel(left, (middle + 22. * high) as u32);
+        lines.flat_map(|y| (left..right).map(move |x| (x, y))).map(|(x, y)| pixel(x, y)).filter(|color| *color != ground).collect()
+    };
+    let said = |stage: &mut Stage| stage.find(Role::Switch, "配信用").unwrap().description().unwrap_or_default().to_owned();
+    assert!(under(&mut stage, "配信用").is_empty());
+    stage.press_row("配信用");
+    stage.settle();
+    // Nothing of it runs without a model, so its icons are gray.
+    let idle = under(&mut stage, "配信用");
+    let gray = |color: &[u8; 3]| color.iter().max().unwrap() - color.iter().min().unwrap() < 24;
+    assert!(!idle.is_empty() && idle.iter().all(gray), "{idle:?}");
+    let names = [Io::Mic, Io::Captions].map(Io::name).join("、");
+    assert_eq!(said(&mut stage).lines().last(), Some(format!("止まっている: {names}").as_str()));
+    assert!(under(&mut stage, "既定のワークフロー").is_empty(), "the other is off");
+    // The microphone runs.
+    let mut shown = (*stage.ui.panel.shown).clone();
+    let row = shown.rows.iter_mut().find(|row| row.name == "配信用").unwrap();
+    row.run.line.parts[0].state = PartState::Live;
+    stage.ui.panel.shown = Arc::new(shown);
+    stage.ui.panel_canvas.as_mut().unwrap().draw(&mut stage.ui.panel, stage.now);
+    let live = under(&mut stage, "配信用");
+    assert!(live.iter().any(|color| !gray(color)), "{live:?}");
 }
 
 #[test]
@@ -949,7 +995,11 @@ fn what_the_laser_is_on_is_named_over_the_launcher() {
     stage.press_row("配信用");
     stage.settle();
     let [name, state] = said(&mut stage, &page(Page::Workflows)).try_into().expect("a name and a state");
-    assert!(name == page(Page::Workflows) && state.starts_with("配信用 "), "{name} {state}");
+    assert_eq!((name, state), (page(Page::Workflows), "配信用".to_owned()), "what runs shows on the buttons");
+    // Only what needs the user follows the name.
+    stage.fail_a_stop();
+    let unsure = format!("配信用 ・ {}", astarot_i18n::keys::node_graph::sidebar::UNKNOWN_SHORT);
+    assert_eq!(said(&mut stage, &page(Page::Workflows)), [page(Page::Workflows), unsure]);
 }
 
 #[test]

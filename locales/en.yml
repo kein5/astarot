@@ -5097,6 +5097,15 @@ node_graph:
         starting: "Starting"
         failed: "Some nodes could not start"
         held: "Safe mode stopped some nodes"
+        # The few words after the icons in the row of a workflow. The tooltip has all of them.
+        failed_short: "Some failed"
+        held_short: "Some held"
+        different_short: "Other version"
+        missing_source_short: "Cannot read"
+        # The names of the inputs and outputs the icons under a row stand for, in its tooltip and for a reader.
+        parts_live: "Running: {{list}}"
+        parts_failed: "Could not start: {{list}}"
+        parts_idle: "Not running: {{list}}"
         selected: "Open"
         unknown: "Status unknown. Others may hear you."
         unconfirmed: "Could not confirm the stop. Others may still hear you."
