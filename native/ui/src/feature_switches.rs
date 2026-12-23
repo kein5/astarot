@@ -204,6 +204,11 @@ impl SwitchRefusal {
     /// The refusal in the UI language: the words of the code where it has some, otherwise the
     /// code and the settings page to check, as the shipping app's notice says it.
     pub fn words(&self) -> String {
+        if self.feature == Feature::Listening
+            && let Some(words) = crate::notices::listening_words(&self.code)
+        {
+            return words;
+        }
         // The bundled servers of speech recognition and of text to speech fail with the same codes:
         // a feature that recognizes speech looks in its own words first.
         let mut groups = ["voice_ui.errors", "voice.input_errors", "realtime_toggle", "voice_ui", "backend_errors"];

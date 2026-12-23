@@ -719,7 +719,7 @@ impl VoiceSettings {
             (&self.multilingual_voice, &self.multilingual_seed, &self.multilingual_instructions, &self.multilingual_voice_caption, &self.multilingual_style_tag)
         };
         Ok(SynthesisOptions {
-            saved_caption: role == "japanese" && voice == "none" && !is_blank(caption),
+            saved: true,
             codec_decoder: (role == "japanese" && self.japanese_server == "bundled" && self.japanese_codec_decoder != "original")
                 .then(|| self.japanese_codec_decoder.clone()),
             // Validated: at most 16 ASCII digits and not above SAFE_SEED_MAX.
@@ -1055,6 +1055,11 @@ mod tests {
         }
     }
 
+    /// The options of a role with nothing set.
+    fn saved() -> SynthesisOptions {
+        SynthesisOptions { saved: true, ..SynthesisOptions::default() }
+    }
+
     #[test]
     fn options_roundtrip_zero_maximum_and_language_selection() {
         let value = settings(json!({
@@ -1064,9 +1069,9 @@ mod tests {
             "multilingual_instructions": "Speak clearly.",
         }));
         assert_eq!(settings(value.to_value()), value);
-        assert_eq!(value.options_for("Japanese").unwrap(), SynthesisOptions { seed: Some(0), instructions: "やさしく\n落ち着いて。".into(), ..SynthesisOptions::default() });
-        assert_eq!(value.options_for("en").unwrap(), SynthesisOptions { seed: Some(9007199254740991), instructions: "Speak clearly.".into(), ..SynthesisOptions::default() });
-        assert_eq!(VoiceSettings::default().options_for("ja").unwrap(), SynthesisOptions::default());
+        assert_eq!(value.options_for("Japanese").unwrap(), SynthesisOptions { seed: Some(0), instructions: "やさしく\n落ち着いて。".into(), ..saved() });
+        assert_eq!(value.options_for("en").unwrap(), SynthesisOptions { seed: Some(9007199254740991), instructions: "Speak clearly.".into(), ..saved() });
+        assert_eq!(VoiceSettings::default().options_for("ja").unwrap(), saved());
         assert!(VoiceSettings::default().options_for("auto").is_err());
     }
 
@@ -1096,14 +1101,14 @@ mod tests {
         assert_eq!((japanese.voice_caption.as_str(), japanese.style_tag.as_str()), ("落ち着いた低い声の中年男性", "calm, measured narration"));
         // The multilingual voice is ryan, a voice of its own: the caption is kept, and not sent.
         assert_eq!(value.multilingual_voice_caption, "A bright young voice");
-        assert_eq!(value.options_for("English").unwrap(), SynthesisOptions::default());
+        assert_eq!(value.options_for("English").unwrap(), saved());
         let none = settings(json!({"multilingual_voice": "none", "multilingual_voice_caption": "A bright young voice"}));
         assert_eq!(none.options_for("en").unwrap().voice_caption, "A bright young voice");
         // A reference voice for Japanese leaves its caption out too; blanks are none.
         let reference = settings(json!({"japanese_voice": "me", "japanese_voice_caption": "低い声", "japanese_style_tag": "whispering"}));
-        assert_eq!(reference.options_for_role("japanese").unwrap(), SynthesisOptions { style_tag: "whispering".into(), ..SynthesisOptions::default() });
+        assert_eq!(reference.options_for_role("japanese").unwrap(), SynthesisOptions { style_tag: "whispering".into(), ..saved() });
         let blank = settings(json!({"japanese_voice_caption": " \n", "japanese_style_tag": " "}));
-        assert_eq!(blank.options_for("ja").unwrap(), SynthesisOptions::default());
+        assert_eq!(blank.options_for("ja").unwrap(), saved());
         // An installed engine reads Japanese: speech.cpp's options are not its.
         let engine = settings(json!({"japanese_engine": "voicevox", "japanese_voice_caption": "低い声", "japanese_style_tag": "calm"}));
         assert_eq!(engine.options_for("ja").unwrap(), SynthesisOptions::default());

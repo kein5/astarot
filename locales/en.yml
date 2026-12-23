@@ -1863,6 +1863,11 @@ realtime_toggle:
   realtime_default_endpoint_feedback: "The system default is a virtual device, which would capture ASTAROT's own speech. Choose your real device in Settings → Device or change the system default, then turn this on again."
   asr_capture_stream_create_failed: "The microphone could not be opened. Check that no other app holds it. On Windows, also check that ASTAROT is allowed under Settings → Privacy & security → Microphone. Leaving Windows' permission question unanswered counts as a refusal."
   asr_capture_start_timeout: "No audio arrived from the microphone. If Windows is asking for permission, allow it and start again. Otherwise check the device, and Settings → Privacy & security → Microphone."
+  # Listening captures a speaker: its own words for the codes whose general words name the microphone.
+  listening:
+    asr_capture_stream_create_failed: "The speaker's sound could not be captured. Check that the speaker is connected and that no other app holds it, then turn this on again."
+    asr_capture_start_timeout: "No sound arrived from the speaker. Check that the speaker is connected and working, then turn this on again."
+    realtime_capture_stop_failed: "Could not confirm that Listening stopped."
   realtime_endpoint_feedback: "The chosen device carries what ASTAROT sends to its voice output, so it would caption your own voice. Choose another device in Settings → Device. If a node of the applied workflow chose it, choose another one in that node."
   realtime_asr_model_missing: "The bundled ASR server has no recognition model. Download and apply a speech recognition model in Settings → Speech recognition (ASR) → On your PC (speech.cpp), then turn this on again."
   realtime_vad_model_missing: "The bundled ASR server has no VAD model. Download and apply Silero VAD under \"Voice activity detection (VAD)\" in Settings → Speech recognition (ASR), then turn this on again."
@@ -1892,8 +1897,8 @@ realtime_toggle:
   realtime_language_unsupported: "The selected language is unsupported. In Speech recognition (ASR), choose a compatible model for the microphone or listening."
   realtime_language_auto_unsupported: "For automatic language detection, select Qwen3-ASR in Speech recognition (ASR)."
   realtime_capture_failed: "Audio capture stopped. The device may have been unplugged or changed; check it and turn this on again."
-  realtime_session_failed: "Realtime recognition stopped unexpectedly. Check your microphone and ASR settings in Settings → Speech recognition (ASR), then turn it on again."
-  realtime_start_failed: "Realtime recognition could not start. Check your microphone and server settings in Settings → Speech recognition (ASR), then try again."
+  realtime_session_failed: "Realtime recognition stopped unexpectedly. Check the server in Settings → Speech recognition (ASR), then turn this on again."
+  realtime_start_failed: "Realtime recognition could not start. Check the server in Settings → Speech recognition (ASR), then try again."
   realtime_asr_timeout: "The speech recognition server did not return a result in time. Turn this on again. If it keeps happening, close other GPU apps or choose a smaller model in Settings → Speech recognition (ASR)."
 
 # A Mic input or Listening switch that cannot turn on because speech recognition misses something:
@@ -2002,7 +2007,6 @@ speech_servers:
         speech_server_model_too_new: "A model file of this server needs a newer version of ASTAROT. Update ASTAROT in Settings → Updater, or choose another file."
         speech_server_model_unsupported: "A model file of this server is a kind of model this version of ASTAROT cannot use. Choose another file."
         speech_server_protocol: "The server answered in an unexpected way. Try again."
-        speech_server_low_latency_requires_gpu_irodori: "Low-latency standby needs an Irodori-TTS model on the GPU. Turn standby off or choose the GPU."
         speech_server_cleanup_unconfirmed: "Stopping the previous server could not be confirmed. Restart ASTAROT."
         speech_server_notification_failed: "The app was not told that the server stopped. Restart ASTAROT."
         speech_server_model_invalid: "This server has no usable model. Enter an existing GGUF file as its model file, then try again."
@@ -2238,7 +2242,6 @@ voice_ui:
         speech_server_device_failed: "Your PC's GPU could not run the TTS model. Update your GPU driver, or choose another model in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
         speech_server_out_of_memory: "Not enough memory to load the TTS model. Stop other GPU applications, or choose a smaller model in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
         speech_server_start_timeout: "The TTS model took too long to load. Choose a smaller model in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
-        speech_server_low_latency_requires_gpu_irodori: "Low-latency standby was turned on in an earlier version, and it needs an Irodori-TTS model running on the GPU. Choose an Irodori-TTS model in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again. If it still does not turn on, the model is not running on the GPU. Choose another \"Engine that reads Japanese\" on the same page."
         speech_server_busy: "The TTS server is still stopping. Wait a moment, then turn on Text to speech (TTS) again."
         speech_server_or_settings_not_ready: "The Text to speech (TTS) settings are incomplete. Check Settings → Text to speech (TTS) and the voice route."
         tts_state_changed: "The TTS state changed while switching. Try again."
@@ -2248,13 +2251,6 @@ voice_ui:
         tts_engine_query_failed: "The engine did not accept the text. Restart the engine and send again."
         tts_engine_synthesis_failed: "The engine could not make the voice. Restart the engine and send again."
         tts_engine_url_invalid: "Enter the engine URL in the form http://127.0.0.1:PORT."
-        # #1998: a voice description or a tag set for Irodori-TTS v5, with a model that does not take it.
-        tts_voice_caption_unsupported: "This model does not accept voice descriptions. Use a model that accepts Voice Caption, such as Irodori-TTS v5 Small, PDD4 or PDD2."
-        tts_tags_unsupported: "The TTS model does not read tags, and would read aloud the tag that was set in an earlier version. Choose an Irodori-TTS v5 model in Settings → \"Text to speech (TTS)\"."
-        # A seed or instructions set for speech.cpp, with a model that does not take it or this seed.
-        tts_seed_unsupported: "The TTS model does not take a seed, and one was set in an earlier version. Choose another model in Settings → \"Text to speech (TTS)\"."
-        tts_seed_out_of_range: "The TTS model does not take the seed that was set in an earlier version. Choose another model in Settings → \"Text to speech (TTS)\"."
-        tts_instructions_unsupported: "The TTS model does not take instructions, and one was set in an earlier version. Choose another model in Settings → \"Text to speech (TTS)\"."
         # #1998: speech.cpp refused the voice description, the instructions or the text, as longer than the
         # model takes. Irodori-TTS v5 counts tokens, and a text with many kanji has more of them.
         tts_voice_caption_refused: "The voice description is too long. Shorten \"Voice Caption\" under Settings → \"Text to speech (TTS)\". Even a description under 500 characters can be too long."
@@ -3306,6 +3302,8 @@ network_privacy:
     save_notice: "The URL is checked when you save. If you enter an API key, it is sent to this address for verification."
     disconnected: "There is no network connection. Features that use the internet will not work until it is back."
 io_flow:
+    # The core itself put the local translation in the place of the translator, which could not be used.
+    local_stands_in: "The translator could not be used. AI translation (local) replaces it until you choose it again in the default settings."
     provider_changed: "The translator changed. Restore it in the default settings to use this workflow's translations."
     measured: "Measured now · RAM {{ram}} · VRAM {{vram}}"
     recording_now: "Recording"
@@ -4826,6 +4824,8 @@ cpui:
         step_device: "Device"
         step_vrchat: "VRChat"
         step_captions: "Captions and start"
+        # The last step's heading for uses without captions.
+        step_start: "Start"
         models_summary: "{{ready}}/{{total}} ready"
         captions_ready: "Captions are enabled."
         captions_off: "Captions are off. Turn on desktop or VR captions."
@@ -5321,6 +5321,9 @@ node_graph:
         name: "Workflow language preset"
         nodes_keep: "Nodes with their own language preset keep it."
         makes_copy: "Changing it makes a copy of this workflow."
+        made_with: "The languages are those the workflow was made with."
+        # In the control panel, over the languages, while a saved workflow is applied.
+        panel_notice: "The applied workflow keeps the languages it was made with: {{languages}}. To use other languages, change them here, then create a new workflow from a template."
     # The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
     settings:
         bar: "Quick settings"

@@ -56,9 +56,7 @@ astarot_error_codes::code_table! {
         SpeechServerCleanupUnconfirmed = "speech_server_cleanup_unconfirmed";
         SpeechServerNotificationFailed = "speech_server_notification_failed";
 
-        // Low latency speech: it needs Irodori on a GPU, its standby can fail, and a standby
-        // starts once.
-        SpeechServerLowLatencyRequiresGpuIrodori = "speech_server_low_latency_requires_gpu_irodori";
+        // Low latency speech: its standby can fail, and a standby starts once.
         SpeechServerLowLatencyFailed = "speech_server_low_latency_failed";
         LowLatencySingleUse = "low_latency_single_use";
 

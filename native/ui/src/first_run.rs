@@ -8,9 +8,9 @@
 //!   core is ready and the usage data notice is settled. Opening it turns that flag off.
 //! - Step 1 saves the UI language, environment, and uses as they are chosen. One unticked checkbox
 //!   offers display defaults; "Next" applies them only when ticked.
-//! - Step 2 renders the four checklist steps (Models, Device, VRChat, Captions and start) from
-//!   [`SetupProgress`], with direct buttons to each page and the control panel. It downloads
-//!   nothing itself; each page asks for consent with license and size.
+//! - Step 2 renders the checklist steps the uses need (of Models, Device, VRChat, Captions and
+//!   start) from [`SetupProgress`], with direct buttons to each page and the control panel. It
+//!   downloads nothing itself; each page asks for consent with license and size.
 //! - "Later" and Escape close it without ending the suggestion; "End setup guide" sets
 //!   `FIRST_RUN_SETUP_PENDING = false`. It can always be reopened from the foot of the settings
 //!   menu, or via the return button after visiting a setup page.
@@ -118,6 +118,8 @@ pub fn larger_desktop_change(saved: &Value) -> Value {
 pub struct Found {
     /// The microphone the settings name; none when there is none.
     pub mic: Option<String>,
+    /// Whether speech recognition hears a microphone of its own instead.
+    pub own_mic: bool,
     pub speaker: Speaker,
     /// The nodes of the applied workflow that chose the microphone and the speaker, with it: one
     /// that is missing is chosen again there, not on the Device page.
@@ -592,8 +594,8 @@ impl FirstRun {
         }
 
         // Step 3: VRChat integration (existing 5 s Presence check, never mixed into feature_readiness).
-        if !progress.original_captions {
-            let vrchat = progress.step(SetupStepId::Vrchat);
+        let vrchat = progress.step(SetupStepId::Vrchat);
+        if vrchat.needed {
             step_heading(ui, theme, &tr!(own_text::STEP_VRCHAT).to_string(), vrchat.status);
             if let StepDetail::Vrchat { presence } = vrchat.detail {
                 status_readout(ui, theme, presence.tone(), &format!("{}: {}", tr!(text::found::VRCHAT), presence.words()));
@@ -605,20 +607,26 @@ impl FirstRun {
             }
         }
 
-        // Step 4: Captions and starting switches via the control panel.
+        // Step 4: Captions, and starting via the control panel, which every use needs.
         let captions = progress.step(SetupStepId::Captions);
-        step_heading(ui, theme, &tr!(own_text::STEP_CAPTIONS).to_string(), captions.status);
-        let (caption_tone, caption_words) = if captions.status == StepStatus::Ready {
-            (ReadoutTone::Active, tr!(own_text::CAPTIONS_READY).to_string())
+        if captions.needed {
+            step_heading(ui, theme, &tr!(own_text::STEP_CAPTIONS).to_string(), captions.status);
+            let (caption_tone, caption_words) = if captions.status == StepStatus::Ready {
+                (ReadoutTone::Active, tr!(own_text::CAPTIONS_READY).to_string())
+            } else {
+                (ReadoutTone::Warning, tr!(own_text::CAPTIONS_OFF).to_string())
+            };
+            status_readout(ui, theme, caption_tone, &caption_words);
         } else {
-            (ReadoutTone::Warning, tr!(own_text::CAPTIONS_OFF).to_string())
-        };
-        status_readout(ui, theme, caption_tone, &caption_words);
+            ui.text(tr!(own_text::STEP_START)).text_size(theme.typography.subheading).font_weight(cpui::FontWeight::SEMIBOLD);
+        }
         ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-            let open_captions = open_page_button(ui, PageId::Vr, None);
-            first_focus.get_or_insert(open_captions);
-            if open_captions.clicked() {
-                outcome.open_page = Some(PageId::Vr);
+            if captions.needed {
+                let open_captions = open_page_button(ui, PageId::Vr, None);
+                first_focus.get_or_insert(open_captions);
+                if open_captions.clicked() {
+                    outcome.open_page = Some(PageId::Vr);
+                }
             }
             let open_panel = ui.button(tr!(own_text::OPEN_CONTROL_PANEL)).outline().response();
             first_focus.get_or_insert(open_panel);
@@ -844,23 +852,23 @@ mod tests {
     #[test]
     fn the_uses_say_what_the_second_step_looks_at() {
         let everything = focus_of(None);
-        assert!(everything.mic_input && everything.listening && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.mic && everything.virtual_mic);
+        assert!(everything.mic_input && everything.listening && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.virtual_mic);
         assert_eq!(focus_of(Some(&[Purpose::All])), everything);
 
         let translation = focus_of(Some(&[Purpose::Translation]));
-        assert!(translation.mic_input && translation.listening && translation.translation && translation.mic);
+        assert!(translation.mic_input && translation.listening && translation.translation);
         assert!(!translation.speech && !translation.rvc && !translation.ocr && !translation.virtual_mic);
 
         let nonverbal = focus_of(Some(&[Purpose::Nonverbal]));
         assert!(nonverbal.listening && nonverbal.speech && nonverbal.ocr && nonverbal.virtual_mic);
-        assert!(!nonverbal.mic_input && !nonverbal.translation && !nonverbal.rvc && !nonverbal.mic);
+        assert!(!nonverbal.mic_input && !nonverbal.translation && !nonverbal.rvc);
 
         let voice = focus_of(Some(&[Purpose::VoiceChanger]));
-        assert!(voice.rvc && voice.mic && voice.virtual_mic);
+        assert!(voice.rvc && voice.virtual_mic);
         assert!(!voice.recognition() && !voice.translation && !voice.speech && !voice.ocr);
 
         let accessibility = focus_of(Some(&[Purpose::Accessibility]));
         assert!(accessibility.listening && accessibility.ocr);
-        assert!(!accessibility.mic_input && !accessibility.translation && !accessibility.speech && !accessibility.rvc && !accessibility.mic && !accessibility.virtual_mic);
+        assert!(!accessibility.mic_input && !accessibility.translation && !accessibility.speech && !accessibility.rvc && !accessibility.virtual_mic);
     }
 }
