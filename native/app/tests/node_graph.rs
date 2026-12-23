@@ -3942,6 +3942,28 @@ fn can_save(ctx: &Context) -> bool {
     ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(&name) && !n.is_disabled())
 }
 
+/// Where Fit shows the graph in what a panel leaves of the canvas: beside the view commands.
+fn fit_area(graph: &NodeGraphView, (w, h): (f32, f32)) -> cpui::Rect {
+    let (vp, whole) = (graph.canvas.viewport, cpui::Rect::new(0., 0., w, h));
+    let beside = match graph.metrics.tools_rect {
+        Some(strip) if strip.h > strip.w => cpui::Rect { x: strip.x + strip.w - vp.x, w: w - (strip.x + strip.w - vp.x), ..whole },
+        Some(strip) => cpui::Rect { h: strip.y - vp.y, ..whole },
+        None => whole,
+    };
+    if beside.w.min(beside.h) < 64. { whole } else { beside }
+}
+
+/// Every card stands whole in `free` of the canvas, clear of the view commands.
+fn assert_all_cards_show(graph: &NodeGraphView, nodes: &[GraphNode], free: (f32, f32), case: &str) {
+    let camera = graph.canvas.camera;
+    let area = fit_area(graph, free);
+    for node in nodes {
+        let (x, y) = camera.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
+        let (w, h) = (node.card_width() as f32 * camera.zoom, astarot_ui::node_graph::canvas::node_card_size(&node.kind).1 * camera.zoom);
+        assert!(x >= area.x && y >= area.y && x + w <= area.x + area.w && y + h <= area.y + area.h, "{case}: {} at {x} {y} by {w} {h} in {area:?}", node.id);
+    }
+}
+
 /// The percentage on the reset command.
 fn shown_zoom(ctx: &Context) -> i32 {
     let [_, reset, ..] = view_tools(ctx);
@@ -4022,7 +4044,7 @@ fn view_commands_and_other_ways_to_zoom_share_the_camera() {
     // Fit glides until every node shows, with the number, and hands the keyboard to one, so the
     // arrow keys go on from there.
     let nodes = run.realtime.backend().core().default_project().graph.nodes;
-    let fitted = app.node_graph().canvas.fitting(&nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
+    let fitted = app.node_graph().canvas.fitting(&nodes, fit_area(app.node_graph(), (vp.w, vp.h)));
     click(&mut ctx, &mut target, &mut app, 3);
     let gliding = percent(&app);
     assert!(gliding < 73 && gliding > fitted.zoom_percent(), "{gliding} {fitted:?}");
@@ -4039,11 +4061,7 @@ fn view_commands_and_other_ways_to_zoom_share_the_camera() {
     assert_eq!(app.node_graph().canvas.camera, fitted);
     assert_eq!(shown_zoom(&ctx), fitted.zoom_percent());
     assert!(focused_label(&ctx).contains("マイク"), "{}", focused_label(&ctx));
-    let camera = app.node_graph().canvas.camera;
-    for node in &nodes {
-        let (x, y) = camera.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
-        assert!(x >= 0. && y >= 0. && x < vp.w && y < vp.h, "{} at {x} {y}", node.id);
-    }
+    assert_all_cards_show(app.node_graph(), &nodes, (vp.w, vp.h), "at 100%");
 
     // The wheel takes over a glide where it is.
     click(&mut ctx, &mut target, &mut app, 1);
@@ -4083,7 +4101,7 @@ fn a_press_or_the_wheel_stops_a_glide_even_where_the_camera_stays() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let core = run.realtime.backend().core();
-    // Too wide to fit: the camera is at the smallest zoom before and after.
+    // Too wide for the smallest zoom of the user's: Fit goes under it, before and after.
     let mut wide = core.default_project().duplicate("広い".into());
     wide.graph.nodes.iter_mut().find(|n| n.id == "out.audio").unwrap().xy = [6000, 0];
     core.save_project(wide).unwrap();
@@ -4097,7 +4115,7 @@ fn a_press_or_the_wheel_stops_a_glide_even_where_the_camera_stays() {
     let node = core.saved_projects().remove(0).graph.nodes.into_iter().find(|n| n.id == "in.mic").unwrap();
     let vp = app.node_graph().canvas.viewport;
     let fitted = app.node_graph().canvas.camera;
-    assert_eq!(fitted.zoom_percent(), 22);
+    assert!(fitted.zoom_percent() < 22, "{fitted:?}");
 
     for press in [false, true] {
         // The switch of the first node is on screen, and stays there while the view glides.
@@ -4269,7 +4287,7 @@ fn view_commands_work_by_keyboard_and_say_why_they_stop_at_the_limits() {
     ctx.input.push_key(Key::Enter);
     let _ = ctx.frame(&mut target, &mut app);
     let (nodes, vp) = (run.realtime.backend().core().default_project().graph.nodes, app.node_graph().canvas.viewport);
-    let fitted = app.node_graph().canvas.fitting(&nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
+    let fitted = app.node_graph().canvas.fitting(&nodes, fit_area(app.node_graph(), (vp.w, vp.h)));
     assert_eq!(app.node_graph().canvas.camera, fitted);
     // So does its key on the canvas.
     step_frames(&mut ctx, &mut target, &mut app, 2);
@@ -4358,8 +4376,9 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
                 ctx.input.time = None;
                 let free = if width >= 960. { (panel.x - vp.x, vp.h) } else { (vp.w, panel.y - vp.y) };
                 if free.0.min(free.1) >= 64. {
-                    let fitted = host.view.canvas.fitting(&host.projects.default.graph.nodes, cpui::Rect::new(0., 0., free.0, free.1));
-                    assert_eq!(host.view.canvas.camera, fitted, "{width}x{height} {scale}");
+                    let nodes = &host.projects.default.graph.nodes;
+                    assert_eq!(host.view.canvas.camera, host.view.canvas.fitting(nodes, fit_area(&host.view, free)), "{width}x{height} {scale}");
+                    assert_all_cards_show(&host.view, nodes, free, &format!("{width}x{height} {scale}"));
                 }
                 assert_eq!(host.view.drawer, DetailDrawer::Node("out.audio".into()));
             } else {
@@ -4376,7 +4395,7 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
                     ctx.input.time = Some(start + Duration::from_millis(ms));
                     let _ = ctx.frame(&mut target, &mut host);
                 }
-                let fitted = host.view.canvas.fitting(&host.projects.default.graph.nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
+                let fitted = host.view.canvas.fitting(&host.projects.default.graph.nodes, fit_area(&host.view, (vp.w, vp.h)));
                 assert_eq!(host.view.canvas.camera, fitted, "{width}x{height} {scale}");
             }
         }

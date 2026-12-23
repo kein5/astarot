@@ -926,7 +926,7 @@ impl NodeGraphViewState {
 
         // Initial Fit View once viewport dimensions are known.
         if self.needs_initial_fit && self.canvas.viewport.w > 1.0 && self.canvas.viewport.h > 1.0 {
-            self.canvas.fit(&project_snapshot.graph.nodes);
+            self.canvas.camera = self.canvas.fitting(&project_snapshot.graph.nodes, self.fit_area(right_drawer));
             self.needs_initial_fit = false;
             self.record_viewport_dirty();
         }
@@ -2537,15 +2537,20 @@ impl NodeGraphViewState {
         command
     }
 
-    /// Moves the camera until every node shows beside the open panel.
-    fn fit_view(&mut self, project: &Project, right_drawer: bool) {
+    /// Where the whole graph is shown, in viewport-local coordinates: beside the open panel and
+    /// the view commands.
+    fn fit_area(&self, right_drawer: bool) -> Rect {
         let mut free = self.free_canvas(right_drawer, self.canvas.overlay_rect);
-        if free.w.min(free.h) < 64. {
+        if free.w.min(free.h) < canvas::FIT_LEAST {
             // A panel over the whole canvas leaves no room to fit into.
             free = self.canvas.viewport;
         }
-        let view = Rect::new(0., 0., free.w, free.h);
-        self.canvas.glide_to(self.canvas.fitting(&project.graph.nodes, view));
+        self.canvas.beside_tools(Rect::new(0., 0., free.w, free.h))
+    }
+
+    /// Moves the camera until every node shows beside what stands over the canvas.
+    fn fit_view(&mut self, project: &Project, right_drawer: bool) {
+        self.canvas.glide_to(self.canvas.fitting(&project.graph.nodes, self.fit_area(right_drawer)));
         self.record_viewport_dirty();
     }
 
