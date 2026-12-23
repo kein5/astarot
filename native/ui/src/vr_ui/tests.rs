@@ -904,4 +904,9 @@ fn the_memory_is_drawn_when_its_reading_comes_after_the_page() {
     let title = astarot_i18n::keys::cpui::resources::SECTION_RAM.to_string();
     assert!(!stage.reads(&title), "nothing was read yet");
     stage.until("the main memory is on the page", |stage| stage.reads(&title));
+    // Come back to, it does not show what was so before.
+    stage.press(Page::Log.name());
+    stage.press(Page::Resources.name());
+    assert!(!stage.reads(&title), "the old reading is gone");
+    stage.until("it is read again", |stage| stage.reads(&title));
 }
