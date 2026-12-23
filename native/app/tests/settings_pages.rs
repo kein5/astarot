@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use astarot_core::config::{Config, keys};
+use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved};
 use astarot_platform::{DialogOutcome, DialogService, MAIN_WINDOW_SCOPE, QueuedDialogs, RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateMode, UpdateService};
 use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::appearance_page::AppearancePage;
@@ -1571,6 +1572,110 @@ fn refreshing_devices_keeps_the_missing_speaker_until_reselected_without_startin
     assert_eq!(stage.app.device.checks_sent(Source::Speaker), 0);
     assert!(!stage.app.device.is_checking(Source::Speaker));
     assert!(!run.received()[mark..].iter().any(|p| matches!(p.as_str(), "/set/enable/check_speaker_threshold" | "/set/enable/transcription_receive")));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// Versions up to 0.8 let the realtime captions listen to an input of their own. No page offers
+/// that choice any more, so a saved one is given up on the Device page.
+#[test]
+fn an_input_chosen_for_the_captions_alone_gives_way_to_the_device_page() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let own = |name: &str, media_class: &str| {
+        serde_json::json!({ "endpoint": { "cookie": "7", "serial": "100", "name": name, "media_class": media_class }, "follow_default": false })
+    };
+    let run = Run::start_with(|config, services| {
+        services.audio = Arc::new(support::TwoOfEach);
+        // The microphone is connected, the output is not; the computer's own devices are not read.
+        let capture = astarot_test_fakes::transcription_capture::FakeCapture::new();
+        capture.add_endpoint(astarot_transcription::capture::Source::Mic, "alsa.mic", "Headset");
+        services.transcription.capture = Arc::new(move |_| Arc::new(capture.clone()));
+        config["REALTIME_ASR_SETTINGS"] = serde_json::json!({ "mic": own("alsa.mic", "Audio/Source"), "speaker": own("alsa.out", "Audio/Sink") });
+    });
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Device);
+    let own_inputs = |stage: &Stage<Host>| {
+        let saved = stage.app.config().read(keys::REALTIME_ASR_SETTINGS);
+        [saved.mic, saved.speaker].map(|input| (!input.follow_devices, input.endpoint.is_some()))
+    };
+    assert_eq!(own_inputs(&stage), [(true, true); 2], "what an earlier version saved is kept until it is given up");
+    let microphone = "Realtime captions microphone: Use this page's microphone";
+    let speaker = "Realtime captions listening: Use this page's speaker";
+
+    stage.frames_until("both inputs are named from the list", |stage| {
+        ["Headset", "the output chosen, which is not connected"].iter().all(|device| stage.says(&format!("Speech recognition listens to: {device}")))
+    });
+    stage.tab_to(Role::Button, microphone);
+    stage.key(Key::Space);
+    stage.frames_until("the microphone's row is gone", |stage| stage.find(Role::Button, microphone).is_none());
+    stage.frames(1);
+    assert_eq!(stage.focused(), Some((Role::Switch, "Microphone device: Auto select".into())), "the keyboard goes on from the choice above");
+    assert_eq!(own_inputs(&stage), [(false, false), (true, true)], "the other input is untouched");
+
+    stage.click(Role::Button, speaker);
+    stage.frames_until("the speaker's row is gone", |stage| stage.find(Role::Button, speaker).is_none());
+    assert_eq!(own_inputs(&stage), [(false, false); 2]);
+    assert!(!stage.says("Speech recognition listens to:"));
+    assert!(!run.received().iter().any(|name| name.starts_with("/set/enable/transcription")), "nothing starts to listen");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// Only a change that was taken moves the keyboard on: not the refusal, nor the row going later for
+/// another reason.
+#[test]
+fn a_refused_change_of_the_captions_input_does_not_move_the_keyboard() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|config, services| {
+        services.audio = Arc::new(support::TwoOfEach);
+        config["REALTIME_ASR_SETTINGS"] = serde_json::json!({ "mic": { "follow_default": true, "follow_devices": false } });
+    });
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Device);
+    let button = "Realtime captions microphone: Use this page's microphone";
+    stage.tab_to(Role::Button, button);
+    let row = astarot_ui::device_page::rows::MIC_OF_CAPTIONS;
+    stage.app.device.writes_mut().hold_for_test(row);
+    stage.app.device.writes_mut().answer_for_test(row, Some("The change was refused"));
+    stage.frames(3);
+    assert!(stage.says("The change was refused"));
+    assert_eq!(stage.focused(), Some((Role::Button, button.into())), "it can be pressed again");
+    let speaker = "Speaker device: Auto select";
+    stage.tab_to(Role::Switch, speaker);
+
+    let mut realtime = stage.app.config().read(keys::REALTIME_ASR_SETTINGS);
+    realtime.mic.follow_devices = true;
+    stage.app.config().write(keys::REALTIME_ASR_SETTINGS, realtime).unwrap();
+    stage.frames(3);
+    assert!(stage.find(Role::Button, button).is_none());
+    assert_eq!(stage.focused(), Some((Role::Switch, speaker.into())));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// The core listens to the device a node of the applied workflow holds before the captions' own:
+/// neither what the row says nor what its button promises is true then.
+#[test]
+fn the_captions_own_input_is_not_shown_while_a_node_of_the_workflow_holds_the_device() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|config, services| {
+        services.audio = Arc::new(support::TwoOfEach);
+        let own = serde_json::json!({ "endpoint": null, "follow_default": true, "follow_devices": false });
+        config["REALTIME_ASR_SETTINGS"] = serde_json::json!({ "mic": own, "speaker": own });
+    });
+    run.ready();
+    let core = Arc::clone(run.link.backend().core());
+    let mut plan = core.default_project().duplicate("Headset".into());
+    let mic = Saved { host: support::AUDIO_SYSTEM.into(), name: "Mic B".into(), id: "endpoint-Mic B".into(), auto: false };
+    assert!(plan.graph.nodes.iter_mut().find(|node| node.id == "in.mic").unwrap().set_own(&NodeValue::Capture(mic)));
+    let plan = core.save_project(plan).unwrap();
+    let mut stage = stage_on(&run, PageId::Device);
+    let rows = |stage: &Stage<Host>| {
+        ["Realtime captions microphone: Use this page's microphone", "Realtime captions listening: Use this page's speaker"]
+            .map(|button| stage.find(Role::Button, button).is_some())
+    };
+    for (project, shown) in [(plan, [false, true]), (core.default_project(), [true, true])] {
+        assert!(core.select_project(project, core.delivery_epoch()));
+        stage.frames(3);
+        assert_eq!(rows(&stage), shown);
+    }
     assert!(run.link.shutdown(TIMEOUT));
 }
 

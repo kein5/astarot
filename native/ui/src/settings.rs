@@ -1302,7 +1302,7 @@ impl SettingsApp {
     /// The speaker Listening would hear. Speech recognition may have an input of its own in place of
     /// the Device page's, which is not looked for here.
     fn listening_speaker(&self) -> Speaker {
-        let own_input = realtime_input_words(&self.config, crate::device_page::Source::Speaker, None).is_some();
+        let own_input = realtime_input_words(&self.config, self.core_link.as_deref(), crate::device_page::Source::Speaker, None).is_some();
         let Some(link) = self.core_link.as_ref().filter(|link| link.is_ready() && !own_input) else { return Speaker::Unknown };
         let device = link.backend().core().audio_devices().target(MicSource::Speaker, true);
         device.map_or(Speaker::Missing, |device| Speaker::Named(device.name))

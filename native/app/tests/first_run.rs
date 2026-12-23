@@ -223,6 +223,7 @@ mod walkthrough {
     use astarot_core::config::{Environment, Platform as CorePlatform, keys};
     use astarot_core::controller::Services;
     use astarot_core::controller::messages::{Recognized, Source as Heard};
+    use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved};
     use astarot_audio_routing::graph::Endpoint;
     use astarot_audio_routing::platform::AudioPlatform;
     use astarot_transcription::capture::{
@@ -817,6 +818,25 @@ mod walkthrough {
             ],
             "a speaker, no speaker, the chosen one unplugged, an input of Listening's own, a use that does not listen"
         );
+    }
+
+    /// The core listens to a device a node of the applied workflow holds before Listening's own.
+    #[test]
+    fn the_setup_asks_for_the_speaker_of_the_workflows_node_and_not_for_listenings_own() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let dir = tempfile::tempdir().expect("config dir");
+        let saved = json!({ "USAGE_PRESETS": ["accessibility"], "REALTIME_ASR_SETTINGS": { "speaker": { "follow_devices": false } } });
+        let (realtime, stage) = returning_user(dir.path(), Arc::new(support::NoAudio), saved);
+        let core = realtime.backend().core();
+        let mut plan = core.default_project().duplicate("Headset".into());
+        let default_speaker = Saved { auto: true, ..Saved::default() };
+        assert!(plan.graph.nodes.iter_mut().find(|node| node.id == "in.speaker").unwrap().set_own(&NodeValue::Capture(default_speaker)));
+        let plan = core.save_project(plan).unwrap();
+        for (project, status) in [(plan, StepStatus::NeedsSetup), (core.default_project(), StepStatus::Ready)] {
+            assert!(core.select_project(project, core.delivery_epoch()));
+            assert_eq!(stage.app.setup_progress().step(SetupStepId::Device).status, status, "{status:?}");
+        }
+        realtime.shutdown();
     }
 
     #[test]

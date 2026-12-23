@@ -21,7 +21,8 @@
 use astarot_i18n::keys::cpui::settings::translation as feedback;
 use std::time::{Duration, Instant};
 
-use astarot_core::config::{Config, keys};
+use astarot_core::config::{Config, Platform, keys};
+use astarot_core::controller::audio_devices::Source as CoreSource;
 use astarot_core::controller::messages::plan::node_values::Saved;
 use astarot_i18n::keys::common as common_text;
 use astarot_i18n::keys::config_page::device as text;
@@ -41,7 +42,7 @@ use crate::core_link::output::OutputMute;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::core_link::voice_settings::Routing;
 use crate::setting_rows::{
-    ChoiceRow, SliderSpec, Sliders, TextSpec, Texts, Writes, choice_row, land, page_pointer, range_placeholder, refusal_words, said_under, slider_field, text_field,
+    ButtonRow, ChoiceRow, SliderSpec, Sliders, TextSpec, Texts, Writes, button_row, choice_row, land, page_pointer, range_placeholder, refusal_words, said_under, slider_field, text_field,
 };
 use crate::settings_frame::{PageId, PageUi, sections};
 
@@ -49,6 +50,8 @@ use crate::settings_frame::{PageId, PageUi, sections};
 pub mod rows {
     pub const MIC_DEVICE: &str = "device.mic_host_device";
     pub const SPEAKER_DEVICE: &str = "device.speaker_device";
+    pub const MIC_OF_CAPTIONS: &str = "device.mic_of_captions";
+    pub const SPEAKER_OF_CAPTIONS: &str = "device.speaker_of_captions";
     pub const MIC_MODE: &str = "device.mic_sensitivity_mode";
     pub const MIC_CHECK: &str = "device.mic_check_volume";
     pub const MIC_THRESHOLD: &str = "device.mic_threshold";
@@ -102,6 +105,20 @@ impl Source {
         match self {
             Self::Mic => rows::MIC_DEVICE,
             Self::Speaker => rows::SPEAKER_DEVICE,
+        }
+    }
+
+    fn in_core(self) -> CoreSource {
+        match self {
+            Self::Mic => CoreSource::Mic,
+            Self::Speaker => CoreSource::Speaker,
+        }
+    }
+
+    fn captions_row(self) -> &'static str {
+        match self {
+            Self::Mic => rows::MIC_OF_CAPTIONS,
+            Self::Speaker => rows::SPEAKER_OF_CAPTIONS,
         }
     }
 
@@ -218,12 +235,15 @@ pub fn threshold_of(typed: &str, max: i64) -> Option<i64> {
 }
 
 /// What the speech recognition on this PC listens to instead of the page's choice, in words; none
-/// while it listens to the page's choice, or runs elsewhere. A device chosen there is named as
+/// while it listens to the page's choice, or to the device a node of the applied workflow holds,
+/// or runs elsewhere (a cloud engine on Windows). A device chosen there is named as
 /// the list of `endpoints` (endpoint, label) names it, and is not connected while it is not in
 /// it, as the shipping app has it (`realtimeSourceInUse.ts`). Without the list, by its saved name.
-pub fn realtime_input_words(config: &Config, source: Source, endpoints: Option<&[(Value, String)]>) -> Option<String> {
+pub fn realtime_input_words(config: &Config, link: Option<&CoreLink>, source: Source, endpoints: Option<&[(Value, String)]>) -> Option<String> {
     let engine: Option<String> = config.read(keys::SELECTED_TRANSCRIPTION_ENGINE);
-    if engine.is_some_and(|engine| CLOUD_ENGINES.contains(&engine.as_str())) {
+    let recorder = config.environment().platform == Platform::Windows && engine.is_some_and(|engine| CLOUD_ENGINES.contains(&engine.as_str()));
+    let of_node = link.is_some_and(|link| link.backend().core().audio_devices().node_choice(source.in_core()).is_some());
+    if recorder || of_node {
         return None;
     }
     let settings = config.read(keys::REALTIME_ASR_SETTINGS);
@@ -743,21 +763,30 @@ impl DevicePage {
             };
             page.section(ui, section, |ui, page| {
                 setting_group(ui, theme, &heading.to_string(), |ui| {
-                    self.show_device(ui, theme, page, config, link, source);
-                    if let Some(device) = realtime_input_words(config, source, self.endpoints[source.at()].as_deref()) {
-                        let (label, status, desc, action) = match source {
+                    let own_input = realtime_input_words(config, link, source, self.endpoints[source.at()].as_deref());
+                    let id = source.captions_row();
+                    // The button that gave the own input up is gone: the keyboard goes on from the choice above it.
+                    let given_up = self.writes.take_ended(id) && self.writes.refusal(id).is_none();
+                    self.show_device(ui, theme, page, config, link, source, given_up);
+                    if let Some(device) = own_input {
+                        let (field, label, status, desc, button) = match source {
                             Source::Mic => {
-                                let own = (text::realtime_mic_pointer::LABEL, text::realtime_mic_pointer::DESC, text::realtime_mic_pointer::ACTION);
-                                (own.0, tr!(text::realtime_mic_pointer::IN_USE, device = device).to_string(), own.1, own.2)
+                                use text::realtime_mic_pointer::{ACTION, DESC, IN_USE, LABEL};
+                                ("mic", LABEL, tr!(IN_USE, device = device), DESC, ACTION)
                             }
                             Source::Speaker => {
-                                let own = (text::realtime_speaker_pointer::LABEL, text::realtime_speaker_pointer::DESC, text::realtime_speaker_pointer::ACTION);
-                                (own.0, tr!(text::realtime_speaker_pointer::IN_USE, device = device).to_string(), own.1, own.2)
+                                use text::realtime_speaker_pointer::{ACTION, DESC, IN_USE, LABEL};
+                                ("speaker", LABEL, tr!(IN_USE, device = device), DESC, ACTION)
                             }
                         };
-                        let said = [status, desc.to_string()].join(" ");
-                        if page_pointer(ui, theme, page, &label.to_string(), Some(&said), &action.to_string()) {
-                            open = Some(PageId::Transcription);
+                        let description = format!("{status}\n{desc}");
+                        let ready = link.is_some_and(CoreLink::is_ready);
+                        let row = ButtonRow { id, label, description: Some(&description), button, blocked: None };
+                        if button_row(ui, theme, page, &self.writes, ready, row)
+                            && let Some(link) = link
+                        {
+                            let change = json!({ field: { "endpoint": null, "follow_default": true, "follow_devices": true } });
+                            self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&change));
                         }
                     }
                 });
@@ -846,8 +875,10 @@ impl DevicePage {
         self.checks[source.at()].sent
     }
 
-    /// The device of a source: whether the core chooses it, and the choice.
-    fn show_device(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, source: Source) {
+    /// The device of a source: whether the core chooses it, and the choice. `focus` puts the
+    /// keyboard on the first of the two.
+    #[allow(clippy::too_many_arguments)]
+    fn show_device(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, source: Source, focus: bool) {
         let ready = link.is_some_and(CoreLink::is_ready);
         let (auto, host): (bool, String) = match source {
             Source::Mic => (config.read(keys::AUTO_MIC_SELECT), config.read(keys::SELECTED_MIC_HOST)),
@@ -893,6 +924,9 @@ impl DevicePage {
                 let mut shown = auto;
                 let response = scaled_switch(ui, theme, &mut shown, tr!(text::LABEL_AUTO_SELECT), SwitchOptions { disabled, name: Some(&named(text::LABEL_AUTO_SELECT)), description: description.as_deref(), ..SwitchOptions::default() });
                 land(ui, page, source.device_row(), &response, disabled);
+                if focus {
+                    ui.focus(&response);
+                }
                 auto_pressed = response.changed() && !disabled;
                 focused |= response.focused();
 
@@ -1291,7 +1325,7 @@ fn max_threshold(config: &Config, source: Source) -> i64 {
 
 /// Whether the choices of `source` are PipeWire's outputs, which leave out one without an id.
 pub(crate) fn lists_pipewire_outputs(config: &Config, source: Source) -> bool {
-    source == Source::Speaker && config.environment().platform == astarot_core::config::Platform::Linux
+    source == Source::Speaker && config.environment().platform == Platform::Linux
 }
 
 /// The devices the core listed for a source, and how far that list is.
@@ -1339,10 +1373,7 @@ pub(crate) fn device_choices(source: Source, saved: &Saved, list: DeviceList<'_>
     let (device_id, device_name) = (saved.id.clone(), saved.name.clone());
     let DeviceList { listed, loading, failed, asked } = list;
     let none_found = if loading { feedback::LOADING } else if failed { feedback::LIST_FAILED } else { text::NONE_FOUND }.to_string();
-    let routing_source = match source {
-        Source::Mic => astarot_core::controller::audio_devices::Source::Mic,
-        Source::Speaker => astarot_core::controller::audio_devices::Source::Speaker,
-    };
+    let routing_source = source.in_core();
     let mut options: Vec<(String, String)> = listed
         .iter()
         .filter(|(id, _)| !pipewire || !id.is_empty())

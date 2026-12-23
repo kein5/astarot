@@ -1501,21 +1501,22 @@ fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_t
     stage.click(Role::Button, "VRC mic mute sync: Set up mute sync");
     assert_eq!(stage.app.opened, [PageId::Vrchat]);
 
-    // The realtime captions listen to an input of their own: the page says which, and leads
-    // to where it is chosen.
+    // The realtime captions listen to an input of their own: the page says which, and offers its
+    // own instead once the core can take the change.
     let mut realtime = stage.app.config.read(keys::REALTIME_ASR_SETTINGS);
     realtime.mic.follow_devices = false;
     realtime.mic.follow_default = true;
     stage.app.config.write(keys::REALTIME_ASR_SETTINGS, realtime).expect("saved");
     stage.frames(3);
     assert!(stage.says("Speech recognition listens to: the system default input"));
-    stage.click(Role::Button, "Realtime captions microphone: Change the microphone");
-    assert_eq!(stage.app.opened, [PageId::Vrchat, PageId::Transcription]);
-    assert!(stage.find(Role::Button, "Realtime captions listening: Change the output").is_none(), "the speaker's follows this page");
-    // A speech recognition that runs elsewhere records this page's choice: no such row.
+    let own_microphone = "Realtime captions microphone: Use this page's microphone";
+    assert!(stage.node(Role::Button, own_microphone).is_disabled());
+    assert!(stage.find(Role::Button, "Realtime captions listening: Use this page's speaker").is_none(), "the speaker's follows this page");
+    // With a cloud engine, Windows records this page's choice: no such row. Linux still runs the
+    // realtime recognition, with its own input.
     stage.app.config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("Deepgram".to_string())).expect("saved");
     stage.frames(3);
-    assert!(stage.find(Role::Button, "Realtime captions microphone: Change the microphone").is_none());
+    assert_eq!(stage.find(Role::Button, own_microphone).is_some(), CorePlatform::current() == CorePlatform::Linux);
 }
 // ------------------------------------------------------------------------- the Appearance page
 
