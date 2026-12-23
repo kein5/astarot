@@ -12,7 +12,7 @@ This document describes how Segal for CPUI ([`segal-cpui`](../../../native/segal
 
 ## Three layers
 
-1. Two scales of ten steps, from 50 (the lightest) to 900 (the darkest). The brand scale comes from the theme's accent color, and the neutral scale from its base color, which gives the grounds, the greys, the text and the shadows their hue. In the default theme the steps are the stylesheet's tokens (`src-ui/views/app/_index_css/variables.css`). In any other theme they are the tokens the theme derivation gives, which is the Tauri app's derivation (`themes.rs`, tested against [`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt)), so the two apps have the same steps.
+1. Two scales of ten steps, from 50 (the lightest) to 900 (the darkest). The brand scale comes from the theme's accent color, and the neutral scale from its base color, which gives the grounds, the greys, the text and the shadows their hue. In the theme Lilac the steps are the stylesheet's tokens (`src-ui/views/app/_index_css/variables.css`). In any other theme, the default Graphite too, they are the tokens the theme derivation gives, which is the Tauri app's derivation (`themes.rs`, tested against [`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt)), so the two apps have the same steps.
 2. The roles of `SegalPalette`. A role names what a color is for, and takes one step of a scale, whole or at a fixed alpha. Only the colors that keep their meaning in every theme are outside the scales: warning, failed, the destructive fill, success and the four speakers.
 3. The projection, `SegalTheme::to_cpui_theme`. Every color of CPUI's theme takes a role. A theme scoped to one widget in `widgets.rs` narrows a color where CPUI uses one color for several jobs.
 
@@ -20,7 +20,7 @@ A role drawn with an alpha (a tint) shows over its ground as `tint_over(tint, gr
 
 ## The scales
 
-The default theme's steps, and the tokens they are:
+The steps of the theme Lilac, and the tokens they are:
 
 | Step | Brand | Token | Neutral | Token |
 |---|---|---|---|---|
@@ -115,7 +115,7 @@ The tests are in [`src/rules.rs`](../../../native/segal-cpui/src/rules.rs) unles
 | 9. Color is never the only sign | Edges, marks, the focus ring and a progress bar's value reach 3:1 on what is beside them. The screens say a state in words or a shape as well: a readout has words, a toast in a tone has the tone's icon, the restart offer's badge says what it means, a switch moves its knob, and mute says its state to assistive technology | `edges_marks_and_the_focus_reach_3_on_what_is_beside_them`; `mute_shows_the_reported_mute_and_asks_for_the_toggle` (`control_panel.rs`) |
 | 10. Greys and shadows carry the brand's hue | The neutral scale has the base color's hue, the shadow and the scrim are neutral 900 rather than black, and a preset's base color is within 20 degrees of its accent's hue | `the_greys_and_the_shadows_carry_the_base_hue` |
 
-One pair is left out of rule 8 on purpose: `muted_foreground` on `muted` (3.9:1 in the default theme). CPUI draws it only for a menu item's description or shortcut and for the chosen values of a combobox that takes several. ASTAROT uses neither, and the fold and the sidebar scope the pair to one that reaches 4.5:1.
+One pair is left out of rule 8 on purpose: `muted_foreground` on `muted` (3.9:1 in Lilac). CPUI draws it only for a menu item's description or shortcut and for the chosen values of a combobox that takes several. ASTAROT uses neither, and the fold and the sidebar scope the pair to one that reaches 4.5:1.
 
 ## The 60-30-10 shares on the screens
 
@@ -145,7 +145,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 | In CPUI 0.2.0 | Effect | What Segal does |
 |---|---|---|
-| The knob of a switch that is off is white in every theme; on, it takes the accent's text color (`paint.rs`) | The off knob reaches 3:1 on its track, but it is not a step and has no hue of the base (rule 10). The Tauri app's off knob is `--dark_300_color` (`#e0dbe6`). On, both apps draw the knob in the text color of the primary fill (Dark Plum in the default theme) | Nothing. The tests check both knobs on their tracks |
+| The knob of a switch that is off is white in every theme; on, it takes the accent's text color (`paint.rs`) | The off knob reaches 3:1 on its track, but it is not a step and has no hue of the base (rule 10). The Tauri app's off knob is `--dark_300_color` (`#e0dbe6`). On, both apps draw the knob in the text color of the primary fill (Dark Plum in the theme Lilac) | Nothing. The tests check both knobs on their tracks |
 | A switch's track is 36 × 20 px at any scaling, and only the track and its words take the pointer | At 200% the switch takes a quarter of the target it would if it scaled (impeccable critique P2 #13) | `scaled_switch` stands it in a box no smaller than the track would be at the scaling, and a press in the box toggles it |
 | A slider is 16 px tall at any scaling, its thumb too | Its target does not grow taller with the scaling | Nothing: a press beside the slider cannot give it a value. Recorded in the [inventory](segal-inventory.md) |
 | One color (`border_strong`) is the outline button's edge, a field's edge under the pointer and the track of a switch while off | A field's edge does not change under the pointer, except in the combobox, which scopes it | The color is the field border, which every one of those jobs can take |
@@ -168,7 +168,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 ## 3つの層
 
-1. 10段の階調が2つあります。段は 50（いちばん明るい）から 900（いちばん暗い）までです。brand の階調はテーマのアクセント色から、neutral の階調はベース色から作ります。地、灰色、文字、影の色相はベース色から来ます。既定のテーマでは、段はスタイルシートのトークン（`src-ui/views/app/_index_css/variables.css`）そのものです。ほかのテーマでは、テーマの導出が出すトークンを使います。この導出は Tauri 版のアプリと同じもので（`themes.rs`、[`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt) と照合）、2つのアプリの段は同じになります。
+1. 10段の階調が2つあります。段は 50（いちばん明るい）から 900（いちばん暗い）までです。brand の階調はテーマのアクセント色から、neutral の階調はベース色から作ります。地、灰色、文字、影の色相はベース色から来ます。テーマ「Lilac」では、段はスタイルシートのトークン（`src-ui/views/app/_index_css/variables.css`）そのものです。既定の Graphite を含むほかのテーマでは、テーマの導出が出すトークンを使います。この導出は Tauri 版のアプリと同じもので（`themes.rs`、[`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt) と照合）、2つのアプリの段は同じになります。
 2. `SegalPalette` の役割です。役割は色を何に使うかを名前にし、階調の1つの段を、そのままか決まった透明度で取ります。階調の外にあるのは、どのテーマでも意味を変えない色だけです。警告、失敗、破壊的な操作の塗り、成功、4人の話者の色がそれにあたります。
 3. 投影（`SegalTheme::to_cpui_theme`）です。CPUI のテーマの色は、どれも1つの役割を取ります。CPUI が1つの色をいくつもの仕事に使うところは、`widgets.rs` で1つの部品に絞ったテーマが色を狭めます。
 
@@ -176,7 +176,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 ## 階調
 
-既定のテーマの段と、そのもとのトークンです。
+テーマ「Lilac」の段と、そのもとのトークンです。
 
 | 段 | brand | トークン | neutral | トークン |
 |---|---|---|---|---|
@@ -271,7 +271,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | 9. 色だけで伝えない | 縁、印、フォーカスの輪、進捗バーの値は、隣の色に対して 3:1 に届きます。画面は状態を言葉か形でも伝えます。表示欄には言葉があり、状態の付いた通知にはその状態のアイコンがあり、再起動の案内のバッジは意味を言葉で言い、スイッチはつまみが動き、ミュートは状態を支援技術に伝えます | `edges_marks_and_the_focus_reach_3_on_what_is_beside_them`、`mute_shows_the_reported_mute_and_asks_for_the_toggle`（`control_panel.rs`） |
 | 10. グレーと影にはブランドの色味を含める | neutral の階調はベース色の色相を持ちます。影と暗幕は黒ではなく neutral 900 です。プリセットのベース色の色相は、アクセントの色相から 20 度以内です | `the_greys_and_the_shadows_carry_the_base_hue` |
 
-決まり8から、わざと1つの組を外しています。`muted` の上の `muted_foreground`（既定のテーマで 3.9:1）です。CPUI がこの組を描くのは、メニューの項目の説明とショートカット、いくつも選べるコンボボックスの選んだ値だけです。ASTAROT はどちらも使いません。折りたたみとサイドバーは、この組を 4.5:1 に届く組に絞っています。
+決まり8から、わざと1つの組を外しています。`muted` の上の `muted_foreground`（Lilac で 3.9:1）です。CPUI がこの組を描くのは、メニューの項目の説明とショートカット、いくつも選べるコンボボックスの選んだ値だけです。ASTAROT はどちらも使いません。折りたたみとサイドバーは、この組を 4.5:1 に届く組に絞っています。
 
 ## 画面での 60-30-10 の割合
 
@@ -301,7 +301,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 | CPUI 0.2.0 の挙動 | 影響 | Segal の対応 |
 |---|---|---|
-| オフのスイッチのつまみは、どのテーマでも白。オンのときはアクセントの上の文字の色を取る（`paint.rs`） | オフのつまみはトラックの上で 3:1 に届きますが、階調の段ではなく、ベースの色相も持ちません（決まり10）。Tauri 版のオフのつまみは `--dark_300_color`（`#e0dbe6`）です。オンのつまみは、どちらのアプリでも主な塗りの上の文字の色（既定のテーマでは Dark Plum）です | なし。試験は、オンとオフの両方のつまみをトラックの上で確かめます |
+| オフのスイッチのつまみは、どのテーマでも白。オンのときはアクセントの上の文字の色を取る（`paint.rs`） | オフのつまみはトラックの上で 3:1 に届きますが、階調の段ではなく、ベースの色相も持ちません（決まり10）。Tauri 版のオフのつまみは `--dark_300_color`（`#e0dbe6`）です。オンのつまみは、どちらのアプリでも主な塗りの上の文字の色（テーマ「Lilac」では Dark Plum）です | なし。試験は、オンとオフの両方のつまみをトラックの上で確かめます |
 | スイッチのトラックは UI の拡大率によらず 36 × 20 px で、ポインターを受けるのはトラックとその文字だけ | 200% では、拡大した場合の4分の1の範囲しか押せない（impeccable の批評の P2 #13） | `scaled_switch` が、その倍率でトラックが取るはずの大きさ以上の箱にスイッチを置き、箱の中を押せば切り替える |
 | スライダーは拡大率によらず高さ 16 px で、つまみも同じ | 押せる範囲が拡大率に合わせて高くならない | なし。スライダーの横を押しても値を決められないため。[棚卸し](segal-inventory.md)に記録済み |
 | 1つの色（`border_strong`）が、輪郭のボタンの縁、ポインターの下の入力欄の縁、オフのスイッチのトラックを兼ねる | 入力欄の縁はポインターの下で変わりません。コンボボックスだけは絞ったテーマで変えます | どの仕事にも使える入力欄の枠線の色にしています |
