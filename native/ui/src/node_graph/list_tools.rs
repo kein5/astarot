@@ -39,6 +39,16 @@ impl ListTools {
         self.folded
     }
 
+    /// Whether the search field is open.
+    pub fn searches(&self) -> bool {
+        self.query.is_some()
+    }
+
+    /// Whether the search field has the keyboard.
+    pub fn typing(&self) -> bool {
+        self.typing
+    }
+
     /// Whether the list leaves out what the search does not find.
     pub fn narrows(&self) -> bool {
         self.query.as_ref().is_some_and(|query| !query.trim().is_empty())
@@ -246,6 +256,40 @@ mod tests {
     fn press(shown: &mut Shown, key: Key) {
         shown.1.input.push_key(key);
         shown.frames(3);
+    }
+
+    #[test]
+    fn undo_and_redo_in_the_search_field_are_those_of_its_text() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut shown = open_sidebar((1280., 900.), 100);
+        let saved = shown.0.projects.saved[0].name.clone();
+        shown.0.view.switch_plan(1, &shown.0.projects);
+        shown.0.view.rename_current_plan("Edited".into());
+        shown.frames(3);
+        let name = |shown: &Shown| shown.0.view.current_project(&shown.0.projects).name.clone();
+        shown.click(words::FIND);
+        write(&mut shown, "stream");
+        for (key, rows) in [(Key::Undo, 4), (Key::Redo, 1), (Key::Undo, 4), (Key::Undo, 4)] {
+            press(&mut shown, key);
+            assert_eq!((listed(&shown).len(), name(&shown).as_str()), (rows, "Edited"));
+        }
+        // Tab leaves the field open and takes the keyboard to its button: the keys are the graph's.
+        press(&mut shown, Key::Tab);
+        assert!(field(&shown).is_some() && !shown.0.view.sidebar.tools.typing());
+        press(&mut shown, Key::Undo);
+        assert_eq!(name(&shown), saved);
+        press(&mut shown, Key::Redo);
+        assert_eq!(name(&shown), "Edited");
+        // Back in the field and undone in one go.
+        write(&mut shown, "");
+        shown.1.input.shift = true;
+        shown.1.input.push_key(Key::Tab);
+        shown.1.input.push_key(Key::Undo);
+        shown.frames(1);
+        shown.1.input.shift = false;
+        shown.frames(2);
+        assert!(shown.0.view.sidebar.tools.typing());
+        assert_eq!(name(&shown), "Edited");
     }
 
     #[test]

@@ -998,8 +998,8 @@ impl NodeGraphViewState {
                 }
             } else if !self.canvas.input_blocked && self.canvas.inline_rename.is_none() && self.current_plan_id != 0
             {
-                // Tab or a click can move focus to the query in this same input batch.
-                defer_history = matches!(self.drawer, DetailDrawer::Search) || typed_before;
+                // Tab or a click can move focus to a query in this same input batch.
+                defer_history = matches!(self.drawer, DetailDrawer::Search) || self.sidebar.tools.searches() || typed_before;
                 if !defer_history {
                     self.graph_history_keys(ui);
                 }
@@ -1294,7 +1294,7 @@ impl NodeGraphViewState {
                         }
                     }
 
-                    if defer_history && !self.search.editing_query() && !self.settings.typing() {
+                    if defer_history && !self.search.editing_query() && !self.sidebar.tools.typing() && !self.settings.typing() {
                         self.graph_history_keys(ui);
                     }
 
