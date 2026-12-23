@@ -358,6 +358,8 @@ fn the_second_step_asks_only_for_what_the_uses_have() {
         stage.app.monitor.set_for_test(ReadinessSource::Loaded(readiness), Some(vrchat));
         stage.app.config.write(keys::USAGE_PRESETS, uses.iter().map(|&id| id.to_owned()).collect()).expect("uses");
         stage.app.config.write(keys::SEND_MESSAGE_TO_VRC, true).expect("VRChat is looked for only while messages go to it");
+        // The uses change what the step offers, which moves "Next".
+        stage.frames(1);
         stage.click(Role::Button, &text::uses::NEXT.to_string());
         let progress = (0..=4).flat_map(|total| (0..=total).map(move |done| format!("{done}/{total}")))
             .find(|counted| stage.says(&format!("Setup progress: {counted}")));
