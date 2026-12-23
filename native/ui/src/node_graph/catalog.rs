@@ -1129,6 +1129,99 @@ mod tests {
     }
 
     #[test]
+    fn each_kind_says_what_it_still_has_to_be_given() {
+        use ng::stage2::{SUMMARY_DEVICE_UNSET as DEVICE, SUMMARY_MODEL_UNSET as MODEL, SUMMARY_VOICE_UNSET as VOICE};
+        let cfg = |change: fn(&mut NodeConfigSummary)| {
+            let mut cfg = NodeConfigSummary { populated: true, ..Default::default() };
+            change(&mut cfg);
+            cfg
+        };
+        for (kind, words, given) in [
+            ("core.mic", DEVICE, cfg(|cfg| cfg.mic_device = "Mic".into())),
+            ("core.mic", DEVICE, cfg(|cfg| cfg.auto_mic_select = true)),
+            ("core.speaker", DEVICE, cfg(|cfg| cfg.speaker_device = "Speaker".into())),
+            ("core.speaker", DEVICE, cfg(|cfg| cfg.auto_speaker_select = true)),
+            ("core.asr", MODEL, cfg(|cfg| cfg.asr_model = "a.gguf".into())),
+            ("core.tts.voicevox", VOICE, cfg(|cfg| cfg.voicevox_speaker = "A".into())),
+            ("core.tts.irodori", MODEL, cfg(|cfg| cfg.irodori_model = "a.gguf".into())),
+            ("core.tts", MODEL, cfg(|cfg| cfg.irodori_model = "a.gguf".into())),
+        ] {
+            assert_eq!(missing_setup(kind, &cfg(|_| ())), Some(words), "{kind}");
+            assert_eq!(missing_setup(kind, &given), None, "{kind}");
+            assert_eq!(missing_setup(kind, &NodeConfigSummary::default()), None, "{kind}: nothing is read yet");
+        }
+        // The speech node reads with the engine that is chosen.
+        let engine = cfg(|cfg| (cfg.tts_engine, cfg.irodori_model) = ("voicevox_core".into(), "a.gguf".into()));
+        assert_eq!(missing_setup("core.tts", &engine), Some(VOICE));
+        assert_eq!(missing_setup("core.mic", &cfg(|cfg| cfg.mic_device = "NoDevice".into())), Some(DEVICE));
+        assert_eq!(missing_setup("core.chatbox", &cfg(|_| ())), None);
+    }
+
+    #[test]
+    fn each_kind_shows_what_is_chosen_for_it_with_its_name() {
+        use ng::settings::value;
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut project = sample_project_with_config();
+        *project.config_summary = NodeConfigSummary {
+            populated: true,
+            quick_chat_hotkey: Some("Ctrl+Q".into()),
+            asr_model: "models/hear.gguf".into(),
+            asr_device: "cpu".into(),
+            vocabulary_builtin_count: 12,
+            vocabulary_user_count: 3,
+            rvc_device: "cuda".into(),
+            talk_ai_provider: "gemini".into(),
+            talk_ai_avatar_model: "avatars/friend.vrm".into(),
+            voicevox_speaker: "ずんだもん".into(),
+            voicevox_device: "GPU".into(),
+            irodori_model: "models/read.gguf".into(),
+            irodori_device: "auto".into(),
+            caption_vr: true,
+            caption_multiline: true,
+            speaker_output_device: "Headphones".into(),
+            srt_log_dir: Some("/home/me/captions".into()),
+            ..Default::default()
+        };
+        let shown = |kind: &str, project: &Project| -> Vec<String> {
+            let settings = [("command".to_owned(), "run.sh".into())].into_iter().collect();
+            let node = GraphNode { id: "a".into(), kind: kind.into(), version: 1, xy: [0, 0], settings };
+            node_values(&node, project, &project.config_summary).into_iter().map(|(name, value)| format!("{name}: {value}")).collect()
+        };
+        let named = |name: astarot_i18n::Key, value: &str| format!("{name}: {value}");
+        let voicevox = [named(value::SPEAKER, "ずんだもん"), named(value::PROCESSOR, "GPU")];
+        let irodori = [named(value::MODEL, "read"), named(value::PROCESSOR, "GPU/Auto")];
+        let folder = [named(value::FOLDER, "captions")];
+        let words = |key: astarot_i18n::Key| key.to_string();
+        for (kind, want) in [
+            ("core.mic", &[][..]),
+            ("core.chat", &[named(value::HOTKEY, "Ctrl+Q")]),
+            ("core.asr", &[named(value::MODEL, "hear"), named(value::PROCESSOR, "CPU")]),
+            ("core.translate", &[named(value::TRANSLATOR, &engine_label(project.engine_of("1")))]),
+            ("core.glossary", &[named(value::TERMS, &tr!(ng::stage2::SUMMARY_GLOSSARY_COUNTS, builtin = 12, user = 3).to_string())]),
+            ("core.rvc", &[named(value::PROCESSOR, "GPU")]),
+            ("core.talk_ai", &[named(value::PARTNER, &words(ng::stage2::SUMMARY_TALK_AI_GEMINI)), named(value::AVATAR, "friend.vrm")]),
+            ("core.tts.voicevox", &voicevox),
+            ("core.tts.irodori", &irodori),
+            ("core.tts", &irodori),
+            ("core.caption", &[named(value::SHOWN_ON, &words(ng::stage2::SUMMARY_CAPTION_VR_ONLY)), named(value::LINES, &words(ng::stage2::SUMMARY_CAPTION_MULTILINE))]),
+            ("core.chatbox", &[named(value::SENT_BY, &words(ng::stage2::SUMMARY_CHATBOX_OSC))]),
+            ("core.speaker_output", &[named(value::OUTPUT, "Headphones")]),
+            ("core.file.srt", &folder),
+            ("core.file.wav", &folder),
+            ("core.plugin", &[named(value::COMMAND, "run.sh")]),
+        ] {
+            assert_eq!(shown(kind, &project), want, "{kind}");
+        }
+        project.config_summary.tts_engine = "voicevox_core".into();
+        assert_eq!(shown("core.tts", &project), voicevox, "the engine that is chosen");
+        project.config_summary.talk_ai_provider = "vllm_omni".into();
+        project.config_summary.talk_ai_avatar_model.clear();
+        assert_eq!(shown("core.talk_ai", &project), [named(value::PARTNER, &words(ng::stage2::SUMMARY_TALK_AI_LOCAL))]);
+        project.config_summary.srt_log_dir = Some(" ".into());
+        assert_eq!(shown("core.file.txt", &project), [named(value::FOLDER, &words(ng::stage2::SUMMARY_DEFAULT_FOLDER))]);
+    }
+
+    #[test]
     fn all_16_kinds_produce_non_empty_real_status_lines_and_stop_reason_prefixes() {
         let _lang = astarot_i18n::testing::use_language("ja");
         let project = sample_project_with_config();
