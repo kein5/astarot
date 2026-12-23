@@ -594,17 +594,11 @@ impl Project {
         self.engines.engine(tab)
     }
 
+    /// A new plan with the same contents and none of the grants.
     pub fn duplicate(&self, name: String) -> Self {
-        let mut copy = Self { name, ..self.clone() };
-        copy.reset_as_unsaved_copy();
+        let mut copy = Self { name, id: 0, revision: 0, ..self.clone() };
+        copy.enforce_consent(true);
         copy
-    }
-
-    /// Transfer a history snapshot to a new draft without cloning its graph or its grants.
-    pub fn reset_as_unsaved_copy(&mut self) {
-        self.id = 0;
-        self.revision = 0;
-        self.enforce_consent(true);
     }
 
     /// Run after legacy reconciliation. Wires and co-written route bits are not grants.
@@ -632,18 +626,6 @@ impl Project {
         if changed {
             self.sync_runtime_from_graph();
         }
-    }
-
-    pub fn changed_presets(&self, other: &Self) -> Vec<&'static str> {
-        let (used, other_used) = (self.presets_in_use(), other.presets_in_use());
-        TABS.into_iter()
-            .filter(|tab| {
-                self.own.tab(tab) != other.own.tab(tab)
-                    || self.targets.tab(tab) != other.targets.tab(tab)
-                    || self.engines.engine(tab) != other.engines.engine(tab)
-                    || used.contains(tab) != other_used.contains(tab)
-            })
-            .collect()
     }
 
     /// Whether the presets this workflow uses have the translators the settings give them now.
@@ -1363,7 +1345,7 @@ mod tests {
             let mut targets = original.targets.clone();
             *targets.tab_mut("3").unwrap().get_mut("1").unwrap() = crate::config::LanguageChoice::new("French", "France", true);
             core.config().write(crate::config::keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
-            assert_eq!(original.changed_presets(&core.default_project()), ["3"]);
+            assert_ne!(core.default_project().targets, original.targets);
             assert_eq!(saved.targets, original.targets);
             core.config().write(crate::config::keys::SELECTED_TARGET_LANGUAGES, original.targets.clone()).unwrap();
             let mut changed = saved.clone();
@@ -1427,7 +1409,6 @@ mod tests {
         config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines);
         assert!(!saved.provider_matches(&core.default_project()) && !core.can_select_project(&saved));
         assert!(!core.delivery_inputs(TextSource::Speaker).available && core.delivery_inputs(TextSource::Mic).available);
-        assert_eq!(saved.changed_presets(&core.default_project()), ["2"]);
     }
 
     #[test]

@@ -68,7 +68,7 @@ fn the_bar_sets_the_language_preset_of_the_nodes_that_hold_none() {
     assert_eq!(desk.preset_item("1").unwrap().toggled(), Some(Toggled::True));
     assert_eq!(desk.preset_item("2").unwrap().toggled(), Some(Toggled::False));
     assert!(desk.says(ng::workflow_preset::MAKES_COPY) && !desk.says(ng::workflow_preset::NODES_KEEP));
-    assert!(!desk.get(Role::Button, &ng::OPEN_START.to_string()).is_disabled(), "the next step does not dim under the menu");
+    assert!(!desk.get(Role::Button, &ng::bar::EDIT_COPY.to_string()).is_disabled(), "the next step does not dim under the menu");
     desk.key(Key::Escape);
     assert_eq!((desk.app.node_graph().current_plan_id(), desk.project().tab.as_str()), (0, "1"));
     desk.choose_preset("2");

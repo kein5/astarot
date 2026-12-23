@@ -263,7 +263,7 @@ mod tests {
         let _language = astarot_i18n::testing::use_language("ja");
         let mut shown = open_sidebar((1280., 900.), 100);
         let saved = shown.0.projects.saved[0].name.clone();
-        shown.0.view.switch_plan(1, &shown.0.projects);
+        shown.0.view.open_plan(1, &shown.0.projects);
         shown.0.view.rename_current_plan("Edited".into());
         shown.frames(3);
         let name = |shown: &Shown| shown.0.view.current_project(&shown.0.projects).name.clone();

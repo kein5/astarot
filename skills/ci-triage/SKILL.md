@@ -26,6 +26,7 @@ Not every red mark or status other than completed is a CI failure.
 
 - **`cancelled` is not a failure**: it comes from the automatic cancellation by concurrency control, or from a manual cancellation. On a pull request, a new push cancels the run of the commit before it. On a branch such as `main`, the run in progress always finishes and only a waiting run for an older commit is dropped, so a cancelled `main` run means a newer push took its place rather than that `main` went unchecked. Check the result of the run on the latest commit (HEAD).
 - **Dependabot statuses are separate from whether CI passed**: do not confuse the state of Dependabot's dependency alerts or automatic update pull requests with whether the tests and builds passed. On the other hand, the `dependency-review` job is a required check on `main`. If it fails, check its log and job summary for newly introduced vulnerabilities.
+- **`code-owner-label` fails while a pull request waits for the code owner**: it fails when the pull request changes a file in `.github/CODEOWNERS` and does not have the label `code-owner-approved`. It is not a regression, and a rerun changes nothing until the label is on. The check runs again by itself when the code owner adds the label. Do not add it yourself ("Who decides to merge" in the pull-request skill). This holds for the error "Waiting for a code owner" only. With any other error, the check could not read the labels, the list or the changed files. The label does not help then, so find the cause in the log.
 
 ## 3. What the Bencher Report is and how to read its warnings
 
@@ -40,6 +41,11 @@ When the Bencher Report shows `failure` or a warning, check these three points i
 ### Example (pull request #1079, 2026-11-24)
 
 Pull request #1079 changed only the README shields, a CI workflow and the test overview document, and did not touch the code in `native/core` at all. Even so, `latency-p50` of `core: final to audible speech` on the `windows-latest` testbed came to `17.30 ms` (baseline `8.16 ms`, upper limit `16.19 ms`), and an alert was raised (a warning with no threshold also appeared for `latency-p95`). After checking the three points above (no performance code touched, a hosted runner and no p95 threshold by design), it was judged to be variation on the runner's side.
+
+That judgment was wrong. On 2026-12-23 the times of each stage showed that such a jump was the core waiting for a tick of the Windows timer when it connected to a server (#2555). The wait had reached `develop` the day before #1079, so the pull request was unrelated but the delay was real. Before you settle on the runner, check these two as well:
+
+- **The size of the jump**: on `windows-latest`, a jump of about 15.6 ms or a multiple of it points to a wait or a poll in the core that ends on a timer tick. The load of a virtual machine does not add a fixed amount.
+- **The history of `main` on Bencher**: values that change on one day and stay there come from a change to the code merged that day, whichever pull request gets the alert.
 
 Conversely, when a `latency-p50` alert recurs on a pull request that changed the audio pipeline or thread and queue control, do not blame the runner. Measure `pipeline_latency` locally and check whether there is a regression.
 

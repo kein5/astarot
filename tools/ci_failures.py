@@ -35,6 +35,9 @@ DEFAULT_BRANCH = "main"
 # The most runs the API gives for one query filtered by `created`: the pages after the 1,000th run come
 # back empty. `total_count` stops at 2,500, so it tells only whether a window is over the limit.
 API_LIMIT = 1000
+# Fails on every pull request that waits for the code owner's label, so its failures say nothing
+# about the CI. Its results after a label come from new runs, not from running the same run again.
+WAITS_FOR_A_LABEL = ".github/workflows/code-owner-label.yml"
 
 
 def api(path):
@@ -97,7 +100,10 @@ def run_jobs(run_id, fetch=None, repository=REPOSITORY):
 
 
 def counted(run, branch=DEFAULT_BRANCH):
-    """Pushes to the default branch (or branches) and pull requests; not scheduled, released or dispatched runs."""
+    """Pushes to the default branch (or branches) and pull requests; not scheduled, released or dispatched runs,
+    nor the check that waits for a label."""
+    if run.get("path") == WAITS_FOR_A_LABEL:
+        return False
     branches = {branch} if isinstance(branch, str) else set(branch)
     return (run["event"] == "push" and run["head_branch"] in branches) or run["event"] == "pull_request"
 

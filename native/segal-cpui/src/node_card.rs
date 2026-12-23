@@ -50,6 +50,8 @@ pub const CARD_BOTTOM_PAD: f32 = 8.0;
 /// Port circle diameter and radius (15 px diameter).
 pub const PORT_DIAMETER: f32 = 15.0;
 pub const PORT_RADIUS: f32 = PORT_DIAMETER * 0.5;
+/// The space between the edge of the card and the name of a port.
+const PORT_LABEL_INSET: f32 = 14.0;
 /// Enlarged radius for compatible target ports while dragging a wire.
 pub const PORT_RADIUS_COMPATIBLE: f32 = 9.0;
 
@@ -468,9 +470,9 @@ pub fn paint_card_frame(
                 PortVisualState::Compatible | PortVisualState::KeyboardTarget => 1.0,
                 PortVisualState::Normal => content_alpha,
             };
-            let max_w = width * 0.44;
+            let max_w = port_label_room(width, idx < spec.out_ports.len());
             let fitted = fit_identifier(p, port_font, port.label, max_w);
-            p.text(port_font, (ox + 14.0, cy - port_text_half), &fitted, palette.secondary_text.alpha(label_alpha));
+            p.text(port_font, (ox + PORT_LABEL_INSET, cy - port_text_half), &fitted, palette.secondary_text.alpha(label_alpha));
         }
     }
     for (idx, port) in spec.out_ports.iter().enumerate() {
@@ -483,17 +485,23 @@ pub fn paint_card_frame(
                 PortVisualState::Compatible | PortVisualState::KeyboardTarget => 1.0,
                 PortVisualState::Normal => content_alpha,
             };
-            let max_w = width * 0.44;
+            let max_w = port_label_room(width, idx < spec.in_ports.len());
             let fitted = fit_identifier(p, port_font, port.label, max_w);
             let tw = p.measure(port_font, &fitted);
             p.text(
                 port_font,
-                (ox + width - 14.0 - tw, cy - port_text_half),
+                (ox + width - PORT_LABEL_INSET - tw, cy - port_text_half),
                 &fitted,
                 palette.secondary_text.alpha(label_alpha),
             );
         }
     }
+}
+
+/// The room for the name of a port on a card that is `width` wide. A port on the other side of the
+/// row, `opposite`, has its own name there.
+pub fn port_label_room(width: f32, opposite: bool) -> f32 {
+    if opposite { width * 0.44 } else { width - 2. * PORT_LABEL_INSET }
 }
 
 /// The line between two parts of a card that is `width` wide.
@@ -748,6 +756,13 @@ mod tests {
         assert_eq!(toggle_colors(&theme, false), (list.border_strong, list.switch_thumb_off));
         assert_eq!(toggle_colors(&theme, true), (list.accent, list.accent_foreground));
         assert_eq!((TOGGLE_W, TOGGLE_H), (42., 24.));
+    }
+
+    #[test]
+    fn the_name_of_a_port_has_the_row_unless_another_port_is_in_it() {
+        assert_eq!(port_label_room(CARD_WIDTH, false), CARD_WIDTH - 28.);
+        let shared = port_label_room(CARD_WIDTH, true);
+        assert!(2. * (PORT_LABEL_INSET + shared) < CARD_WIDTH, "two names in one row stay apart: {shared}");
     }
 
     #[test]

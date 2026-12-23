@@ -17,6 +17,7 @@ use super::card_frame::{
     fit_text_width,
 };
 use super::search::normalize_search;
+use crate::tab_stops::TabStops;
 
 /// Resolved runtime state for a node card's Tier 2 status row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,21 +182,15 @@ pub fn category_label(cat: NodeCategory) -> String {
     }
 }
 
-/// Specific port label per node kind + direction + port ID, matching the screen-rules 16-kind table.
+/// The name of a port: the type of what goes through it, in the same word on every node. Two ports
+/// of one type on the same side add after it what each of them takes.
 pub fn port_display_label(kind: &str, dir: PortDirection, port_id: &str, port_kind: PortKind) -> String {
     match (kind, dir, port_id) {
-        ("core.asr", PortDirection::Out, "text") => ng::stage2::PORT_ORIGINAL.to_string(),
-        ("core.translate", PortDirection::Out, "text") => ng::stage2::PORT_TRANSLATED.to_string(),
-        ("core.talk_ai", PortDirection::Out, "audio") => ng::stage2::PORT_REPLY_VOICE.to_string(),
-        ("core.talk_ai", PortDirection::Out, "text") => ng::stage2::PORT_REPLY_TEXT.to_string(),
-        ("core.caption", PortDirection::In, "text") => ng::stage2::PORT_ORIGINAL.to_string(),
-        ("core.caption", PortDirection::In, "translated") => ng::stage2::PORT_TRANSLATED.to_string(),
-        _ => match port_kind {
-            PortKind::Audio => ng::PORT_AUDIO.to_string(),
-            PortKind::Text => ng::stage2::PORT_TEXT_SHORT.to_string(),
-            PortKind::Event => ng::PORT_EVENT.to_string(),
-        },
+        ("core.caption", PortDirection::In, "text") => ng::PORT_TEXT_ORIGINAL,
+        ("core.caption", PortDirection::In, "translated") => ng::PORT_TEXT_TRANSLATED,
+        _ => super::search::port_label(port_kind),
     }
+    .to_string()
 }
 
 pub(super) fn missing_setup(kind: &str, cfg: &NodeConfigSummary) -> bool {
@@ -557,7 +552,8 @@ impl AddNodeDialog {
             .collect()
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) -> Option<AddDialogAction> {
+    /// Draws the dialog and adds its controls to `stops`.
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut TabStops) -> Option<AddDialogAction> {
         let mode = self.mode.clone()?;
         let mut action = None;
         let heading = match &mode {
@@ -594,11 +590,13 @@ impl AddNodeDialog {
                     .children(segal_cpui::on_raised(theme, |ui| {
                         let close = segal_cpui::compact_controls::list_header(ui, theme, &heading,
                             &tr!(ng::LIST_COUNT, count = matching.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
+                        stops.add(&close);
                         if close.clicked() {
                             action = Some(AddDialogAction::Close);
                         }
                         let field = segal_cpui::compact_controls::list_input(ui, &mut self.query,
                             &heading, &ng::stage2::ADD_NODE_SEARCH_PLACEHOLDER.to_string());
+                        stops.add(&field);
                         if std::mem::take(&mut self.focus_search) {
                             ui.focus(&field);
                         }
@@ -639,7 +637,7 @@ impl AddNodeDialog {
                                             for pair in in_cat.chunks(2) {
                                                 ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
                                                     for &kind in pair {
-                                                        if render_palette_kind_tile(ui, theme, kind) {
+                                                        if render_palette_kind_tile(ui, theme, kind, stops) {
                                                             action = Some(AddDialogAction::ChooseKind {
                                                                 kind: kind.to_owned(),
                                                                 mode: mode.clone(),
@@ -663,7 +661,7 @@ impl AddNodeDialog {
     }
 }
 
-fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static str) -> bool {
+fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static str, stops: &mut TabStops) -> bool {
     let title = display_kind_name(kind);
     let desc = kind_description(kind);
     let (glyph, icon_color) = kind_visual(kind, theme);
@@ -721,6 +719,7 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
                 p.text(desc_font, (text_x, 31.0), &fitted_desc, palette.secondary_text);
             })
     });
+    stops.add(&resp);
     ui.tooltip(&resp, &hint);
     resp.clicked() || (resp.focused() && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
 }
@@ -924,7 +923,8 @@ impl TemplateDialog {
         self.open = false;
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, taken: impl Fn(&str) -> bool) -> Option<TemplateDialogAction> {
+    /// Draws the dialog and adds its controls to `stops`.
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut TabStops, taken: impl Fn(&str) -> bool) -> Option<TemplateDialogAction> {
         if !self.open {
             return None;
         }
@@ -950,6 +950,7 @@ impl TemplateDialog {
                     .children(segal_cpui::on_raised(theme, |ui| {
                         let close = segal_cpui::compact_controls::list_header(ui, theme, &ng::stage2::TEMPLATE_DIALOG_TITLE.to_string(),
                             &tr!(ng::LIST_COUNT, count = WorkflowTemplate::ALL.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
+                        stops.add(&close);
                         if close.clicked() {
                             action = Some(TemplateDialogAction::Close);
                         }
@@ -957,6 +958,7 @@ impl TemplateDialog {
                             .text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                         let field = segal_cpui::compact_controls::list_input(ui, &mut self.name,
                             &ng::stage2::TEMPLATE_NAME_LABEL.to_string(), &ng::stage2::TEMPLATE_NAME_PLACEHOLDER.to_string());
+                        stops.add(&field);
                         if std::mem::take(&mut self.focus_name) {
                             ui.focus(&field);
                         }
@@ -1004,6 +1006,7 @@ impl TemplateDialog {
                                                 p.text(ff, (12.0, flow_y), &f_fit, palette.secondary_text);
                                             })
                                     });
+                                    stops.add(&resp);
                                     ui.tooltip(&resp, &hint);
                                     let activated = resp.clicked()
                                         || (resp.focused()
@@ -1046,6 +1049,9 @@ impl TemplateDialog {
                                 .when(!can_create, |b| b.ghost())
                                 .disabled(!can_create)
                                 .response();
+                            if can_create {
+                                stops.add(&create);
+                            }
                             if (create.clicked() || (field.submitted() && can_create)) && can_create {
                                 action = Some(TemplateDialogAction::Create {
                                     name: trimmed_name.to_owned(),
@@ -1095,6 +1101,51 @@ mod tests {
         assert!(second >= 8. + 42.);
         assert!(height >= second + 36.);
         assert_eq!(template_layout(14., 12.), (29., 52.));
+    }
+
+    #[test]
+    fn a_port_has_the_name_of_its_type_and_adds_what_it_takes_only_beside_another_of_that_type() {
+        use astarot_core::controller::messages::plan::free_graph::{KNOWN_NODE_KINDS, ports_for_kind};
+        for language in ["ja", "en"] {
+            let _language = astarot_i18n::testing::use_language(language);
+            let mut drawn = Vec::new();
+            for kind in KNOWN_NODE_KINDS {
+                let (ins, outs) = ports_for_kind(kind);
+                for (dir, ports, others) in [(PortDirection::In, ins, outs), (PortDirection::Out, outs, ins)] {
+                    let mut names = std::collections::BTreeSet::new();
+                    for (row, port) in ports.iter().enumerate() {
+                        let name = port_display_label(kind, dir, port.id, port.kind);
+                        let of_type = super::super::search::port_label(port.kind).to_string();
+                        let alone = ports.iter().filter(|other| other.kind == port.kind).count() == 1;
+                        assert!(name.starts_with(&of_type) && (name == of_type) == alone, "{language} {kind}: {name}");
+                        drawn.push((name.clone(), segal_cpui::node_card::port_label_room(segal_cpui::node_card::CARD_WIDTH, row < others.len())));
+                        assert!(names.insert(name), "{language} {kind}: two ports of one name");
+                    }
+                }
+            }
+            Names(drawn).fit();
+        }
+    }
+
+    /// The names of ports, each with the room it has.
+    struct Names(Vec<(String, f32)>);
+
+    impl Names {
+        /// Also at the largest size they are drawn in, in a small view of the graph.
+        fn fit(mut self) {
+            let mut context = cpui::Context::new(SegalTheme::dark_studio().to_cpui_theme());
+            let mut screen = cpui::Offscreen::new(400., 300., 1.).unwrap();
+            let _ = context.frame(&mut screen, &mut self);
+        }
+    }
+
+    impl cpui::App for Names {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            for (name, room) in &self.0 {
+                let width = ui.font_system().measure(cpui::Font::ui(18.2), name);
+                assert!(width <= *room, "{name}: {width} in {room}");
+            }
+        }
     }
 
     fn sample_project_with_config() -> Project {

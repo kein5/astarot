@@ -13,6 +13,7 @@ use astarot_core::config::{Config, keys};
 use astarot_core::controller::audio_devices::Source;
 use astarot_core::dispatch::Dispatcher;
 use astarot_core::{Backend, Options};
+use astarot_i18n::keys::common_error::window;
 use astarot_i18n::keys::cpui::realtime as text;
 use astarot_i18n::{Key, tr};
 use astarot_overlay::caption::CaptionStyle;
@@ -188,6 +189,21 @@ pub struct MicDeviceOption {
     pub label: String,
 }
 
+/// What is wrong with the window of the desktop captions, until a caption shows or it closes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptionWindowTrouble {
+    pub words: Key,
+    /// What the window's backend said, in English.
+    pub detail: String,
+}
+
+impl CaptionWindowTrouble {
+    fn new(words: Key, err: &OverlayError) -> Self {
+        let words = if matches!(err, OverlayError::Unsupported(_)) { window::CAPTION_OVERLAY_UNSUPPORTED } else { words };
+        Self { words, detail: err.to_string() }
+    }
+}
+
 /// Point-in-time snapshot of the realtime audio pipeline for UI rendering and tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RealtimeSnapshot {
@@ -205,7 +221,7 @@ pub struct RealtimeSnapshot {
     pub caption_overlay_open: bool,
     pub caption_overlay_available: bool,
     pub caption_glyph_rendering: bool,
-    pub caption_overlay_note: Option<String>,
+    pub caption_overlay_note: Option<CaptionWindowTrouble>,
     pub caption_updates: u64,
     pub auto_mic_select: bool,
     pub mic_selection_pending: bool,
@@ -423,7 +439,7 @@ struct HideRequest {
     /// `displayed_epoch > epoch` is already on screen); `None` for unconditional hides
     /// (disable switch / shutdown).
     epoch: Option<u64>,
-    replies: Vec<mpsc::SyncSender<Result<(), String>>>,
+    replies: Vec<mpsc::SyncSender<Result<(), CaptionWindowTrouble>>>,
 }
 
 #[derive(Default)]
@@ -536,6 +552,7 @@ impl CaptionOverlayHandle {
                                                 .lock()
                                                 .unwrap_or_else(|e| e.into_inner());
                                             guard.snapshot.caption_overlay_open = false;
+                                            guard.snapshot.caption_overlay_note = None;
                                             guard.waker.clone()
                                         };
                                         if let Some(waker) = waker {
@@ -560,7 +577,7 @@ impl CaptionOverlayHandle {
                                     } else {
                                         let res = mgr
                                             .hide(OverlayKind::Caption)
-                                            .map_err(|err| err.to_string());
+                                            .map_err(|err| CaptionWindowTrouble::new(window::CAPTION_OVERLAY_CLOSE_FAILED, &err));
                                         match &res {
                                             Ok(()) => {
                                                 displayed_epoch = None;
@@ -572,13 +589,14 @@ impl CaptionOverlayHandle {
                                                         .lock()
                                                         .unwrap_or_else(|e| e.into_inner());
                                                     guard.snapshot.caption_overlay_open = false;
+                                                    guard.snapshot.caption_overlay_note = None;
                                                     guard.waker.clone()
                                                 };
                                                 if let Some(waker) = waker {
                                                     waker.wake();
                                                 }
                                             }
-                                            Err(err_msg) => {
+                                            Err(trouble) => {
                                                 let still_relevant = {
                                                     let g = worker_gate
                                                         .lock()
@@ -595,7 +613,7 @@ impl CaptionOverlayHandle {
                                                             .unwrap_or_else(|e| e.into_inner());
                                                         guard.snapshot.caption_overlay_open = false;
                                                         guard.snapshot.caption_overlay_note =
-                                                            Some(err_msg.clone());
+                                                            Some(trouble.clone());
                                                         guard.waker.clone()
                                                     };
                                                     if let Some(waker) = waker {
@@ -670,6 +688,14 @@ impl CaptionOverlayHandle {
                                                 break;
                                             }
                                         }
+                                        let res = res.map_err(|err| {
+                                            let words = if mgr.is_open(OverlayKind::Caption) {
+                                                window::CAPTION_OVERLAY_UPDATE_FAILED
+                                            } else {
+                                                window::CAPTION_OVERLAY_OPEN_FAILED
+                                            };
+                                            CaptionWindowTrouble::new(words, &err)
+                                        });
                                         let gate_still_valid = {
                                             let g = worker_gate
                                                 .lock()
@@ -700,10 +726,10 @@ impl CaptionOverlayHandle {
                                                         guard.snapshot.caption_overlay_note = None;
                                                         guard.snapshot.caption_updates += 1;
                                                     }
-                                                    Err(err) => {
+                                                    Err(trouble) => {
                                                         guard.snapshot.caption_overlay_open = false;
                                                         guard.snapshot.caption_overlay_note =
-                                                            Some(err.to_string());
+                                                            Some(trouble);
                                                     }
                                                 }
                                             } else {
@@ -805,7 +831,7 @@ impl CaptionOverlayHandle {
     fn close_epoch_and_enqueue_hide(
         &self,
         epoch: u64,
-    ) -> Option<mpsc::Receiver<Result<(), String>>> {
+    ) -> Option<mpsc::Receiver<Result<(), CaptionWindowTrouble>>> {
         {
             let mut gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
             if epoch >= gate.session_epoch {
@@ -819,11 +845,11 @@ impl CaptionOverlayHandle {
         self.enqueue_hide(Some(epoch))
     }
 
-    fn enqueue_hide(&self, epoch: Option<u64>) -> Option<mpsc::Receiver<Result<(), String>>> {
+    fn enqueue_hide(&self, epoch: Option<u64>) -> Option<mpsc::Receiver<Result<(), CaptionWindowTrouble>>> {
         self.queue_hide(epoch, 0)
     }
 
-    fn queue_hide(&self, epoch: Option<u64>, floor: u64) -> Option<mpsc::Receiver<Result<(), String>>> {
+    fn queue_hide(&self, epoch: Option<u64>, floor: u64) -> Option<mpsc::Receiver<Result<(), CaptionWindowTrouble>>> {
         let inbox = self.inbox.as_ref()?;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         let (lock, cv) = &**inbox;
@@ -867,8 +893,8 @@ impl CaptionOverlayHandle {
 
     fn wait_hide(
         &self,
-        rx: Option<mpsc::Receiver<Result<(), String>>>,
-    ) -> Option<Result<(), String>> {
+        rx: Option<mpsc::Receiver<Result<(), CaptionWindowTrouble>>>,
+    ) -> Option<Result<(), CaptionWindowTrouble>> {
         rx?.recv_timeout(self.op_timeout).ok()
     }
 
@@ -936,7 +962,7 @@ impl RealtimeController {
                     let glyphs = backend.supports_caption_glyph_rendering();
                     (Some(OverlayManager::new(backend)), true, glyphs, None)
                 }
-                Err(err) => (None, false, false, Some(err.to_string())),
+                Err(err) => (None, false, false, Some(CaptionWindowTrouble::new(window::CAPTION_OVERLAY_UNSUPPORTED, &err))),
             };
 
         let initial = RealtimeSnapshot {
@@ -4840,8 +4866,8 @@ mod tests {
                     .unwrap()
                     .snapshot
                     .caption_overlay_note
-                    .as_deref()
-                    .is_some_and(|n| n.contains("delayed hide failure")),
+                    .as_ref()
+                    .is_some_and(|trouble| trouble.detail.contains("delayed hide failure")),
                 "late close error while disabled must be recorded in caption_overlay_note"
             );
         }

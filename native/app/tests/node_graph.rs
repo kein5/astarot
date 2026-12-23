@@ -18,7 +18,8 @@ use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
-    GraphEdge, GraphNode, PortKind, WorkflowTemplate,
+    ADDABLE_NODE_KINDS, GraphEdge, GraphNode, NodeCategory, PortKind, WorkflowTemplate, category_for_kind,
+    requires_consent_kind,
 };
 use astarot_core::controller::messages::plan::view_state::{GraphViewState, SavedViewport};
 use astarot_i18n::keys::{io_flow as flow_text, node_graph as ng, voice_ui};
@@ -29,7 +30,7 @@ use astarot_ui::node_graph::{
     DetailDrawer, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView,
     canvas::{Camera, LOD_DETAIL_THRESHOLD, WireDragState, port_graph_position},
     card_frame::PortDirection,
-    catalog::AddDialogMode,
+    catalog::{AddDialogMode, PendingConsent, display_kind_name, template_name},
 };
 use astarot_ui::voice_controls::VoiceState;
 use astarot_ui::{RealtimeController, SettingsApp};
@@ -1433,8 +1434,10 @@ fn overlay_geometry_open_close_minimal_pan_compact_680_and_emergency_stop() {
     click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
     assert!(astarot_ui::node_graph::is_unsaved_plan_id(app.node_graph().current_plan_id()));
     assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::EMERGENCY_STOPPED_INSPECTOR.to_string())),
-        "the moved draft is not the stopped workflow");
+        "the moved copy is not the stopped workflow");
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::DEFAULT_NAME.to_string());
+    assert!(astarot_ui::node_graph::is_unsaved_plan_id(app.node_graph().current_plan_id()), "the move is unsaved, so the app asks first");
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::leave::discard::SWITCH.to_string());
     assert_eq!(app.node_graph().current_plan_id(), 0);
     click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::EMERGENCY_STOPPED_INSPECTOR);
@@ -2085,7 +2088,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 let label = n.label()?;
                 (label.starts_with("102 / 102  配信用の字幕") && label.contains(&ng::sidebar::SELECTED.to_string()))
                     .then(|| n.bounds()).flatten()
-            }).expect("new draft in the viewport");
+            }).expect("new workflow in the viewport");
             assert!(selected.y0 >= 0. && selected.y1 <= pages_top, "{selected:?}");
             save_offscreen_png(&target, "draft-102.png");
             host.view.create_workflow_from_template("二つ目の字幕".into(), WorkflowTemplate::CaptionOnly, &host.projects);
@@ -2093,7 +2096,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 let _ = ctx.frame(&mut target, &mut host);
             }
             assert!(ctx.accessibility().nodes.iter().any(|(_, n)| {
-                n.label().is_some_and(|s| s.starts_with("103 / 103  二つ目の字幕"))
+                n.label().is_some_and(|s| s.starts_with("102 / 102  二つ目の字幕"))
                     && n.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 <= pages_top)
             }));
         }
@@ -2159,7 +2162,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
 }
 
 #[test]
-fn sidebar_preserves_drafts_and_recovers_a_broken_workflow_without_applying() {
+fn sidebar_asks_before_replacing_an_unsaved_workflow_and_recovers_a_broken_one_without_applying() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let core = run.realtime.backend().core();
@@ -2225,12 +2228,18 @@ fn sidebar_preserves_drafts_and_recovers_a_broken_workflow_without_applying() {
         &mut app,
         &ng::stage2::TEMPLATE_CREATE_BUTTON.to_string(),
     );
-    let draft = app.node_graph().current_plan_id();
-    assert!(astarot_ui::node_graph::is_unsaved_plan_id(draft));
+    let new = app.node_graph().current_plan_id();
+    assert!(astarot_ui::node_graph::is_unsaved_plan_id(new));
+    let question = astarot_i18n::tr!(ng::leave::TITLE_NEW, name = "字幕用").to_string();
+    let asked = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&question));
     click_access_node(&mut ctx, &mut target, &mut app, "会話用");
-    assert_eq!(app.node_graph().current_plan_id(), saved.id);
-    click_access_node(&mut ctx, &mut target, &mut app, "字幕用");
-    assert_eq!(app.node_graph().current_plan_id(), draft);
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    assert!(asked(&ctx));
+    assert_eq!(app.node_graph().current_plan_id(), new);
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::leave::STAY.to_string());
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(!asked(&ctx));
+    assert_eq!(app.node_graph().current_plan_id(), new);
     let mut narrow = offscreen_with_jp_fonts(640., 560., 1.);
     step_frames(&mut ctx, &mut narrow, &mut app, 4);
     click_access_node(
@@ -2242,10 +2251,16 @@ fn sidebar_preserves_drafts_and_recovers_a_broken_workflow_without_applying() {
     save_offscreen_png(&narrow, "sidebar-list-640.png");
     ctx.input.push_key(Key::Up);
     step_frames(&mut ctx, &mut narrow, &mut app, 3);
-    assert_eq!(app.node_graph().current_plan_id(), draft);
+    assert_eq!(app.node_graph().current_plan_id(), new);
     ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut narrow, &mut app, 4);
+    assert!(asked(&ctx), "the list of a narrow window asks as well");
+    assert_eq!(app.node_graph().current_plan_id(), new);
+    save_offscreen_png(&narrow, "sidebar-leave-640.png");
+    click_access_node(&mut ctx, &mut narrow, &mut app, &ng::leave::discard::SWITCH.to_string());
     step_frames(&mut ctx, &mut narrow, &mut app, 3);
     assert_eq!(app.node_graph().current_plan_id(), saved.id);
+    assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|s| s.contains("字幕用"))), "nothing keeps the discarded workflow");
     assert!(core.active_project().is_none());
     assert_eq!(core.saved_projects().len(), 1);
     assert!(!core.active_features().contains(&true));
@@ -4582,7 +4597,7 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
 }
 
 #[test]
-fn the_bar_names_a_clean_workflow_and_offers_its_start() {
+fn the_bar_names_a_clean_workflow_and_what_became_of_it() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let mut host = sidebar_host(&run);
@@ -4602,7 +4617,6 @@ fn the_bar_names_a_clean_workflow_and_offers_its_start() {
         for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
         let tree = ctx.accessibility();
         assert_eq!(host.view.current_plan_id(), 1);
-        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::OPEN_START.to_string())));
         let bar = f64::from(host.height) - 52.;
         for words in [name.as_str(), ng::bar::APPLIED.to_string().as_str()] {
             assert_eq!(tree.nodes.iter().filter(|(_, n)| [n.label(), n.value()].contains(&Some(words))
@@ -4867,7 +4881,7 @@ fn setup_card_round_trips_without_a_realtime_controller() {
 }
 
 #[test]
-fn keyboard_guidance_opens_the_template_and_start_without_capturing() {
+fn keyboard_guidance_opens_the_template_and_applying_captures_nothing() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let core = run.realtime.backend().core();
@@ -4896,15 +4910,6 @@ fn keyboard_guidance_opens_the_template_and_start_without_capturing() {
     let applied = ng::bar::APPLIED.to_string();
     assert!(tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(applied.as_str()))));
     assert!(!tree.nodes.iter().any(|(_, n)| n.role() == Role::TextInput && n.label() == Some(&ng::sidebar::NAME.to_string())));
-    for _ in 0..70 {
-        if focused_label(&ctx) == ng::OPEN_START.to_string() { break; }
-        ctx.input.push_key(Key::Tab);
-        let _ = ctx.frame(&mut target, &mut app);
-    }
-    assert_eq!(focused_label(&ctx), ng::OPEN_START.to_string());
-    ctx.input.push_key(Key::Enter);
-    step_frames(&mut ctx, &mut target, &mut app, 4);
-    assert_eq!(app.settings_frame().revealed_setting().map(|e| e.id), Some("voice_route.start_stop"));
     assert!(!core.active_features().contains(&true));
     run.shutdown();
 }
@@ -5088,5 +5093,107 @@ fn the_details_of_a_recognition_list_its_models_and_a_download_asks_first() {
         assert_eq!(matches!(app.node_graph().drawer, DetailDrawer::Node(_)), open);
     }
     assert!(!app.downloads_mut().is_busy());
+    run.shutdown();
+}
+
+#[test]
+fn tab_stays_in_a_graph_dialog_and_on_stop_all() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let stop = flow_text::STOP_ALL.to_string();
+    let close = ng::INSPECTOR_CLOSE.to_string();
+    let mut template = vec![ng::stage2::TEMPLATE_NAME_LABEL.to_string()];
+    template.extend(WorkflowTemplate::ALL.map(template_name));
+    template.push(ng::stage2::TEMPLATE_CREATE_BUTTON.to_string());
+    let mut add = vec![ng::stage2::ADD_NODE_TITLE.to_string()];
+    for category in NodeCategory::ALL {
+        for kind in ADDABLE_NODE_KINDS.iter().filter(|kind| category_for_kind(kind) == category) {
+            let name = display_kind_name(kind);
+            add.push(if requires_consent_kind(kind) { format!("{name} ({})", ng::stage2::STATUS_CONFIRM_ARIA) } else { name });
+        }
+    }
+    for (opener, mut round) in [(ng::stage2::NEW_WORKFLOW, template), (ng::stage2::ADD_NODE, add)] {
+        round.extend([stop.clone(), close.clone()]);
+        click_access_node(&mut ctx, &mut target, &mut app, &opener.to_string());
+        let mut press = |ctx: &mut Context, key: Key, shift: bool| {
+            ctx.input.shift = shift;
+            ctx.input.push_key(key);
+            step_frames(ctx, &mut target, &mut app, 1);
+            ctx.input.shift = false;
+            focused_label(ctx)
+        };
+        // Twice round, so that Tab also goes on from the last control to the first.
+        let forward: Vec<_> = (0..round.len() * 2).map(|_| press(&mut ctx, Key::Tab, false)).collect();
+        let expected: Vec<_> = round.iter().cycle().skip(1).take(forward.len()).cloned().collect();
+        assert_eq!(forward, expected);
+        let back: Vec<_> = (0..round.len()).map(|_| press(&mut ctx, Key::Tab, true)).collect();
+        let expected: Vec<_> = round.iter().rev().cloned().collect();
+        assert_eq!(back, expected);
+
+        // Stop answers the keyboard over the dialog, and its question has Tab to itself.
+        assert_eq!(press(&mut ctx, Key::Tab, true), close);
+        assert_eq!(press(&mut ctx, Key::Tab, true), stop);
+        press(&mut ctx, Key::Enter, false);
+        let asked: std::collections::BTreeSet<_> = (0..6).map(|_| press(&mut ctx, Key::Tab, false)).collect();
+        assert!(asked.iter().all(|label| !round.contains(label) || *label == stop), "{asked:?}");
+        assert!(asked.contains(&astarot_i18n::keys::cpui::safeguard::BACK.to_string()), "{asked:?}");
+        press(&mut ctx, Key::Escape, false);
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+        assert_eq!(focused_label(&ctx), stop);
+
+        // Create takes no press without a name, and Tab goes on past it.
+        if app.node_graph().template_dialog.open {
+            app.node_graph_mut().template_dialog.name.clear();
+            round.retain(|label| *label != ng::stage2::TEMPLATE_CREATE_BUTTON.to_string());
+            for label in round.iter().cycle().skip(round.len() - 1).take(round.len()) {
+                ctx.input.push_key(Key::Tab);
+                step_frames(&mut ctx, &mut target, &mut app, 1);
+                assert_eq!(focused_label(&ctx), *label);
+            }
+        }
+        ctx.input.push_key(Key::Escape);
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+        assert!(!app.node_graph().template_dialog.open && !app.node_graph().add_dialog.is_open());
+    }
+    run.shutdown();
+}
+
+#[test]
+fn tab_reaches_every_check_of_the_consent_dialog() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    app.node_graph_mut().pending_consent = Some(PendingConsent {
+        plugin: None,
+        route: None,
+        node_id: "talk".into(),
+        node_kind: "core.talk_ai".into(),
+        node_name: "Talk AI".into(),
+        plan_name: "Stream".into(),
+        checks: [false; 3],
+    });
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let mut reached = std::collections::BTreeSet::new();
+    for _ in 0..40 {
+        ctx.input.push_key(Key::Tab);
+        step_frames(&mut ctx, &mut target, &mut app, 1);
+        reached.insert(focused_label(&ctx));
+    }
+    for control in [
+        ng::stage2::CONSENT_TALK_AI_C1,
+        ng::stage2::CONSENT_TALK_AI_C2,
+        ng::stage2::CONSENT_TALK_AI_C3,
+        ng::stage2::CONSENT_CANCEL,
+    ] {
+        assert!(reached.contains(&control.to_string()), "{control}: {reached:?}");
+    }
     run.shutdown();
 }
