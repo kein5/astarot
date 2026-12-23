@@ -271,7 +271,7 @@ Between a number and a unit symbol, follow the rules in [Numbers and units](#num
 | 押す ("press") | クリックする、タップする ("click", "tap") | It also makes sense to people who operate with a keyboard or a VR controller. |
 | 選ぶ ("choose") | 選択する ("select"; as the predicate of a sentence) | The noun 「選択」 is fine. |
 | 停止、ミュート ("stop", "mute") | | These words are tied to the product's commitments (`PRODUCT.md`), so do not paraphrase them. |
-| マイク、スピーカー ("microphone", "speaker") | | The feature that picks up the other person's voice is 「スピーカー」. |
+| マイク、スピーカー ("microphone", "speaker") | | 「スピーカー」 is the device. The feature that picks up the other person's voice is 「聞き取り」. |
 | 仮想マイク、仮想ケーブル ("virtual microphone", "virtual cable") | | |
 
 <!-- writing-exempt-end -->
@@ -645,7 +645,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 | 押す | クリックする、タップする | キーボードやVRのコントローラーで操作する人にも通じるからです。 |
 | 選ぶ | 選択する（文の述語として） | 名詞の「選択」は使います。 |
 | 停止、ミュート | | 製品の約束（`PRODUCT.md`）に関わる言葉なので言い換えません。 |
-| マイク、スピーカー | | 相手の声を聞き取る機能は「スピーカー」です。 |
+| マイク、スピーカー | | 「スピーカー」は機器のことです。相手の声を聞き取る機能は「聞き取り」です。 |
 | 仮想マイク、仮想ケーブル | | |
 
 <!-- writing-exempt-end -->

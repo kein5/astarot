@@ -2,7 +2,7 @@
 
 [日本語版](#音声認識の評価ツール旧-whisper-評価ツール日本語版)
 
-These tools make a reproducible evaluation set for speech recognition from the audio and transcripts of Common Voice Japanese, and compare the CER, the inference time and the real-time factor.
+These tools make a reproducible evaluation set for speech recognition from the audio and transcripts of Common Voice Japanese, and calculate the CER. They do not measure time.
 
 They were first made to evaluate local Whisper. Local Whisper was removed in #288, and local speech recognition now runs on speech.cpp alone. Making the evaluation set and calculating the CER do not depend on the engine, so they can be used as they are. The old integration test that used Google's speech recognition was removed in 0.6.0. speech.cpp is outside the scope of these tools.
 
@@ -62,14 +62,14 @@ Up to 0.5, `run_vrct_transcription_test.py` split the prepared audio with the Py
 
 ## Kept apart from the evaluation of VAD on real microphones
 
-These tools evaluate ASR with a public dataset. To find how many utterances VAD misses, record separately with two or more real microphones, then mark the start and end time of each utterance on the waveform. The recordings are not kept in Git. Only the annotation format and the evaluation script are shared.
+These tools evaluate ASR with a public dataset. To find how many utterances VAD misses, record separately with two or more real microphones, then mark the start and end time of each utterance on the waveform. The recordings are not kept in Git. This repository has no annotation format or script for that evaluation.
 
 ---
 
 # 音声認識の評価ツール（旧 Whisper 評価ツール）（日本語版）
 
 Common Voice日本語の音声と正解テキストから、再現可能な音声認識の評価セットを作成し、
-CER・推論時間・リアルタイム倍率を比較するためのツールです。
+CERを計算するためのツールです。時間は計りません。
 
 もとはローカルWhisperの評価用に作りました。ローカルWhisperは #288 で削除し、ローカルの
 音声認識は speech.cpp に一本化しました。評価セットの作成とCERの計算はエンジンに依らないので
@@ -138,4 +138,4 @@ tmp/whisper_eval/dataset/
 
 このツールは公開データセットを使ったASR評価用です。VADの取りこぼし率は、別途2種類以上の
 実機マイクで録音し、録音後に波形から発話開始・終了時刻をアノテーションして評価します。
-実機音声はGit管理せず、アノテーション形式と評価スクリプトだけを共有します。
+実機音声はGitで管理しません。その評価のためのアノテーション形式やスクリプトは、このリポジトリにはありません。

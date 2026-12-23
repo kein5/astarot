@@ -77,7 +77,7 @@ cargo nextest run --locked --manifest-path native/core/Cargo.toml
 
 As in `python tools/dev.py check --scope rust` and the `core-integration` job of CI, cargo-nextest runs each test in its own process.
 
-- `tests/config_reference.rs`: reads 50 settings files written by Python under the rules of Windows and Linux, and checks that the same content as Python's is written back. The reference is `tests/data/python_config_reference.json`, which [`native/core/reference/dump_reference.py`](https://github.com/kein5/astarot/blob/v0.5.2/native/core/reference/dump_reference.py) (in the v0.5.2 tag) made before 0.6.0 by running the Python backend (it cannot be made again, because the Python backend is gone).
+- `tests/config_reference.rs`: reads 49 settings files written by Python under the rules of Windows and Linux, and checks that the same content as Python's is written back. The reference is `tests/data/python_config_reference.json`, which [`native/core/reference/dump_reference.py`](https://github.com/kein5/astarot/blob/v0.5.2/native/core/reference/dump_reference.py) (in the v0.5.2 tag) made before 0.6.0 by running the Python backend (it cannot be made again, because the Python backend is gone).
 - `tests/error_codes.rs`: the error codes match the specification (`docs/spec/reference/error-codes.md`), and every upper-case code that the core's source uses is in the specification.
 - `tests/dispatch.rs`: locks, waiting before initialization, 423, 404, 500, requests handled at once, and the refusal of a request from an unknown origin.
 - `tests/lifecycle.rs`: the order of the notifications at startup, the completion of initialization, shutdown, shutdown when the input closes, migration of the settings and its notifications, and failure and recovery of saving.
@@ -178,7 +178,7 @@ cargo nextest run --locked --manifest-path native/core/Cargo.toml
 
 `python tools/dev.py check --scope rust` と CI の `core-integration` と同じく、cargo-nextest で試験を 1 つずつ別のプロセスで流します。
 
-- `tests/config_reference.rs`: Python が書いた設定ファイル 50 通りを、Windows と Linux の規則で読み、Python と同じ内容を書き戻すことを確かめます。基準は `tests/data/python_config_reference.json` で、0.6.0 より前に、v0.5.2 のタグにある [`native/core/reference/dump_reference.py`](https://github.com/kein5/astarot/blob/v0.5.2/native/core/reference/dump_reference.py) が Python のバックエンドを実際に動かして作りました（Python のバックエンドがないので、いまは作り直せません）。
+- `tests/config_reference.rs`: Python が書いた設定ファイル 49 通りを、Windows と Linux の規則で読み、Python と同じ内容を書き戻すことを確かめます。基準は `tests/data/python_config_reference.json` で、0.6.0 より前に、v0.5.2 のタグにある [`native/core/reference/dump_reference.py`](https://github.com/kein5/astarot/blob/v0.5.2/native/core/reference/dump_reference.py) が Python のバックエンドを実際に動かして作りました（Python のバックエンドがないので、いまは作り直せません）。
 - `tests/error_codes.rs`: エラーコードが仕様書（`docs/spec/reference/error-codes.md`）と一致すること。中核のソースが使う大文字のコードが、すべて仕様書にあること。
 - `tests/dispatch.rs`: ロック、初期化前の待機、423、404、500、即時処理、知らない出どころの要求の拒否。
 - `tests/lifecycle.rs`: 起動の通知の順序、初期化の完了、終了、入力が閉じたときの終了、設定の移行と通知、保存の失敗と回復。
