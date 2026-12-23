@@ -62,7 +62,7 @@ use crate::quick_settings::QuickSettings;
 use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
 use crate::appearance_page::AppearancePage;
-use crate::device_page::DevicePage;
+use crate::device_page::{DevicePage, realtime_input_words};
 use crate::avatar_controls::{AvatarControls, SwitchNow, Target};
 use crate::experimental_page::ExperimentalPage;
 use crate::hotkeys_page::HotkeysPage;
@@ -82,7 +82,7 @@ use crate::settings_frame::{self, FrameContext, FrameParts, MenuNews, PageId, Pa
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::first_run::{self, FirstRun};
-use crate::setup_progress::{SetupMonitor, SetupProgress, SetupStepId, StepStatus};
+use crate::setup_progress::{SetupMonitor, SetupProgress, SetupStepId, Speaker, StepStatus};
 use crate::voice_controls::{POLL_EVERY, StopPhase, VoiceControls, VoiceRefusal, VoiceState};
 
 pub use labels::{
@@ -1291,9 +1291,19 @@ impl SettingsApp {
             .map(|snap| snap.caption_overlay_enabled);
         first_run::Found {
             mic: mic.filter(|name| names_mic(name)),
+            speaker: self.listening_speaker(),
             virtual_mic: (self.virtual_mic.is_supported() && self.virtual_mic.status().is_some()).then(|| self.virtual_mic.cable().is_some()),
             desktop_captions,
         }
+    }
+
+    /// The speaker Listening would hear. Speech recognition may have an input of its own in place of
+    /// the Device page's, which is not looked for here.
+    fn listening_speaker(&self) -> Speaker {
+        let own_input = realtime_input_words(&self.config, crate::device_page::Source::Speaker, None).is_some();
+        let Some(link) = self.core_link.as_ref().filter(|link| link.is_ready() && !own_input) else { return Speaker::Unknown };
+        let device = link.backend().core().audio_devices().target(MicSource::Speaker, true);
+        device.map_or(Speaker::Missing, |device| Speaker::Named(device.name))
     }
 
     /// Whether a microphone was chosen by hand, connected or not.
@@ -1335,7 +1345,7 @@ impl SettingsApp {
     }
 
     fn progress_for(&self, found: &first_run::Found) -> SetupProgress {
-        let inputs = self.setup_monitor.inputs(&self.config, found.mic.clone(), found.virtual_mic, found.desktop_captions);
+        let inputs = self.setup_monitor.inputs(&self.config, found);
         let active = self.realtime.as_ref().and_then(|rt| rt.backend().core().active_project());
         crate::setup_progress::for_workflow(inputs, active.as_ref())
     }

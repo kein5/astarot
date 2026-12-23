@@ -3636,6 +3636,8 @@ first_run_setup:
         heading: "いまの状態"
         mic: "マイク"
         mic_missing: "見つかりません。マイクをつないでください。設定の「デバイス」でも選べます。"
+        speaker: "スピーカー"
+        speaker_missing: "見つかりません。スピーカーやヘッドホンをつないでください。設定の「デバイス」でも選べます。"
         vrchat: "VRChat"
         virtual_mic: "仮想マイク"
         virtual_mic_found: "見つかりました。"

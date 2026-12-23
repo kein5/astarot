@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::feature_switches::{Block, Feature};
+use crate::first_run::Found;
 use crate::settings_frame::PageId;
 use crate::settings_frame::usage::{Environment, Purpose, picked_purposes};
 use crate::vrchat_page::{PRESENCE_EVERY, Presence};
@@ -169,6 +170,16 @@ pub struct FeatureProgress {
     pub target: PageId,
 }
 
+/// The speaker Listening would hear.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Speaker {
+    /// The core has not listed the devices, or the choice of speaker does not matter.
+    #[default]
+    Unknown,
+    Missing,
+    Named(String),
+}
+
 /// Structured state detail for each checklist step, free of UI widgets or formatting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StepDetail {
@@ -179,6 +190,7 @@ pub enum StepDetail {
     Device {
         mic: Option<String>,
         mic_required: bool,
+        speaker: Speaker,
         virtual_mic: Option<bool>,
         virtual_mic_required: bool,
     },
@@ -210,6 +222,7 @@ pub struct SetupInputs {
     pub focus: Focus,
     pub environment: Environment,
     pub mic: Option<String>,
+    pub speaker: Speaker,
     pub virtual_mic: Option<bool>,
     pub vrchat: Presence,
     pub vr_small_captions: bool,
@@ -224,6 +237,7 @@ impl Default for SetupInputs {
             focus: Focus::default(),
             environment: Environment::Both,
             mic: None,
+            speaker: Speaker::Unknown,
             virtual_mic: None,
             vrchat: Presence::Checking,
             vr_small_captions: false,
@@ -327,8 +341,9 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
     };
 
     let mic_missing = inputs.focus.mic && inputs.mic.is_none();
+    let speaker = if inputs.focus.listening { inputs.speaker.clone() } else { Speaker::Unknown };
     let virtual_mic_missing = inputs.focus.virtual_mic && inputs.virtual_mic == Some(false);
-    let device_status = if mic_missing || virtual_mic_missing {
+    let device_status = if mic_missing || speaker == Speaker::Missing || virtual_mic_missing {
         StepStatus::NeedsSetup
     } else {
         StepStatus::Ready
@@ -341,6 +356,7 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
         detail: StepDetail::Device {
             mic: inputs.mic.clone(),
             mic_required: inputs.focus.mic,
+            speaker,
             virtual_mic: inputs.virtual_mic,
             virtual_mic_required: inputs.focus.virtual_mic,
         },
@@ -577,37 +593,26 @@ impl SetupMonitor {
     }
 
     /// Builds [`SetupInputs`] from saved config, host-supplied device/caption state, and this monitor.
-    pub fn inputs(
-        &self,
-        config: &Config,
-        mic: Option<String>,
-        virtual_mic: Option<bool>,
-        desktop_captions: Option<bool>,
-    ) -> SetupInputs {
+    pub fn inputs(&self, config: &Config, found: &Found) -> SetupInputs {
         let picked = picked_purposes(&config.read(keys::USAGE_PRESETS));
         let environment = Environment::from_saved(&config.read(keys::USAGE_ENVIRONMENT));
         SetupInputs {
             readiness: self.readiness.clone(),
             focus: focus_of(picked.as_deref()),
             environment,
-            mic,
-            virtual_mic,
+            mic: found.mic.clone(),
+            speaker: found.speaker.clone(),
+            virtual_mic: found.virtual_mic,
             vrchat: self.vrchat_presence(config),
             vr_small_captions: config.read(keys::OVERLAY_SMALL_LOG),
             vr_large_captions: config.read(keys::OVERLAY_LARGE_LOG),
-            desktop_captions,
+            desktop_captions: found.desktop_captions,
         }
     }
 
     /// Evaluates [`SetupProgress`] from saved config, host-supplied device/caption state, and this monitor.
-    pub fn evaluate(
-        &self,
-        config: &Config,
-        mic: Option<String>,
-        virtual_mic: Option<bool>,
-        desktop_captions: Option<bool>,
-    ) -> SetupProgress {
-        evaluate(&self.inputs(config, mic, virtual_mic, desktop_captions))
+    pub fn evaluate(&self, config: &Config, found: &Found) -> SetupProgress {
+        evaluate(&self.inputs(config, found))
     }
 
     /// Injects readiness and VRChat presence directly for offscreen tests and screenshots.
@@ -688,6 +693,7 @@ mod tests {
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: None,
+            speaker: Speaker::Missing,
             virtual_mic: None,
             vrchat: Presence::NotFound,
             vr_small_captions: false,
@@ -710,6 +716,7 @@ mod tests {
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: Some("USB Mic".into()),
+            speaker: Speaker::Named("Headset".into()),
             virtual_mic: None,
             vrchat: Presence::Found,
             vr_small_captions: true,
