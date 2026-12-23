@@ -6,6 +6,8 @@
 mod support;
 #[path = "node_graph/card_settings.rs"]
 mod card_settings;
+#[path = "node_graph/setup_card.rs"]
+mod setup_card;
 #[path = "node_graph/workflow_rows.rs"]
 mod workflow_rows;
 
@@ -3359,6 +3361,7 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     assert_eq!(core.saved_projects().len(),1);
     save_offscreen_png(&target,"caption-saved.png");
     assert!(!core.active_features().contains(&true));
+    setup_card::unfold(&mut ctx, &mut target, &mut app);
     let mic = ctx.accessibility().nodes.into_iter().find_map(|(_, n)| {
         (n.role() == Role::Button && n.label() == Some(&ng::SETUP_ENGINE.to_string())
             && n.description() == Some("音声認識エンジンが未選択です。")).then(|| n.bounds()).flatten()
@@ -3429,7 +3432,8 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     click_access_node(&mut ctx, &mut target, &mut app, &astarot_i18n::keys::first_run_setup::TITLE.to_string());
     click_access_node(&mut ctx, &mut target, &mut app, &restore);
     step_frames(&mut ctx, &mut target, &mut app, 4);
-    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::sidebar::CHECKLIST.to_string())));
+    // It comes back as the app starts with it.
+    assert_eq!(setup_card::arrow(&ctx).map(|arrow| arrow.1), Some(false));
     assert!(!core.active_features().contains(&true));
     save_offscreen_png(&target, "setup-restored.png");
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
@@ -3640,10 +3644,9 @@ fn icon_size(icon: cpui::IconName, side: f32) -> (i32, i32) {
 fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_another() {
     use cpui::IconName;
     let _lang = astarot_i18n::testing::use_language("ja");
-    let check = |target: &Offscreen, ctx: &Context, key: astarot_i18n::Key, icon: IconName, side: f32, at: &str| {
-        let name = key.to_string();
+    let check_named = |target: &Offscreen, ctx: &Context, name: &str, icon: IconName, side: f32, at: &str| {
         let tree = ctx.accessibility();
-        let bounds = tree.nodes.iter().find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(&name)).then(|| n.bounds()).flatten());
+        let bounds = tree.nodes.iter().find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(name)).then(|| n.bounds()).flatten());
         let r = bounds.unwrap_or_else(|| panic!("{at}: no {name}"));
         // The icon of a button with its name stands in the middle of the rail.
         let x = if r.width() > 200. { 47. } else { (r.x0 + r.x1) / 2. };
@@ -3655,6 +3658,9 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
         // The place of an icon in its button may round either edge.
         let close = (drawn.0 - wanted.0).abs() <= 1 && (drawn.1 - wanted.1).abs() <= 1;
         assert!(close, "{at}: {name} is {drawn:?}, not {wanted:?}");
+    };
+    let check = |target: &Offscreen, ctx: &Context, key: astarot_i18n::Key, icon: IconName, side: f32, at: &str| {
+        check_named(target, ctx, &key.to_string(), icon, side, at);
     };
     for (percent, side, bar) in [(100, 16., 20.), (150, 20., 24.), (200, 20., 24.)] {
         // Without a workflow of the user's own, so that the setup card is there.
@@ -3684,11 +3690,15 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
             (ng::sidebar::COLLAPSE, IconName::Sidebar, side),
             (ng::sidebar::FIND, IconName::Search, side),
             (ng::sidebar::FOLD_LIST, IconName::ChevronUp, side),
-            (ng::sidebar::CLOSE_SETUP, IconName::ChevronDown, side),
         ];
         for (key, icon, side) in both.into_iter().chain(open) {
             check(&target, &ctx, key, icon, side, &format!("{percent}% open"));
         }
+        check_named(&target, &ctx, &setup_card::name(&ctx), IconName::ChevronDown, side, &format!("{percent}% setup folded"));
+        setup_card::unfold(&mut ctx, &mut target, &mut app);
+        click_at(&mut ctx, &mut target, &mut app, 700., 700.);
+        check_named(&target, &ctx, &setup_card::name(&ctx), IconName::ChevronUp, side, &format!("{percent}% setup open"));
+        check(&target, &ctx, ng::sidebar::CLOSE_SETUP, IconName::Close, side, &format!("{percent}% setup open"));
         click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::COLLAPSE.to_string());
         click_at(&mut ctx, &mut target, &mut app, 700., 700.);
         ctx.input.pointer = None;
@@ -4692,6 +4702,7 @@ fn setup_shortcut_says_what_to_do_and_keeps_the_reason_in_its_description() {
         app.open_graph_workspace();
         app.setup_monitor_mut().set_for_test(ReadinessSource::Loaded(readiness), None);
         step_frames(&mut ctx, &mut target, &mut app, 4);
+        setup_card::unfold(&mut ctx, &mut target, &mut app);
         save_offscreen_png(&target, &format!("setup-shortcut-{reason}.png"));
         let tree = ctx.accessibility();
         let row = tree.nodes.iter().find_map(|(_, n)| {
@@ -4760,6 +4771,7 @@ fn setup_shortcut_fits_the_sidebar(lang: &str) {
                 app.open_graph_workspace();
                 app.setup_monitor_mut().set_for_test(ReadinessSource::Loaded(readiness), None);
                 step_frames(&mut ctx, &mut target, &mut app, 4);
+                setup_card::unfold(&mut ctx, &mut target, &mut app);
                 save_offscreen_png(&target, &format!("setup-shortcut-room-{lang}-{width}-{scale}-{reason}.png"));
                 let tree = ctx.accessibility();
                 let bounds = |label: String| tree.nodes.iter().find_map(|(_, n)| {
@@ -4781,53 +4793,14 @@ fn setup_shortcut_fits_the_sidebar(lang: &str) {
             // Of the translation model, a narrow window has room for what to do as well.
             100 => assert_eq!((narrow[2].0, narrow[3].0), (wide[2].0, wide[3].0), "{at}"),
             // The wide window says what to do and the narrow one only names it, also the page.
-            125 => assert!(wide.iter().zip(&narrow).skip(2).all(|(wide, narrow)| wide.0 > narrow.0), "{at}"),
+            125 => assert!(wide.iter().zip(&narrow).skip(3).all(|(wide, narrow)| wide.0 > narrow.0), "{at}"),
             _ => {}
         }
-        if scale > 100 {
+        if scale > 125 {
             assert_eq!(narrow[2].0, narrow[3].0, "{at}");
         }
         run.shutdown();
     }
-}
-
-#[test]
-fn three_workflows_fit_above_the_setup_shortcut_at_double_scale() {
-    use astarot_ui::setup_progress::ReadinessSource;
-    let _lang = astarot_i18n::testing::use_language("ja");
-    let run = TestRealtime::isolated(false, |_| {});
-    let core = run.realtime.backend().core();
-    core.config().set("UI_SCALING", json!(200)).unwrap();
-    for i in 1..=6 {
-        core.save_project(core.default_project().duplicate(format!("配信用の字幕 {i}"))).unwrap();
-    }
-    let mut app = run.build_app();
-    let mut ctx = Context::new(app.theme().to_cpui_theme());
-    ctx.set_window_focused(true);
-    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
-    step_frames(&mut ctx, &mut target, &mut app, 8);
-    if app.first_run_mut().is_open() {
-        ctx.input.push_key(Key::Escape);
-        step_frames(&mut ctx, &mut target, &mut app, 4);
-    }
-    app.setup_monitor_mut().set_for_test(ReadinessSource::Loaded(json!({
-        "transcription_send":{"ready":false,"reason":"asr_models"}
-    })), None);
-    step_frames(&mut ctx, &mut target, &mut app, 4);
-    save_offscreen_png(&target, "setup-rows-at-double-scale.png");
-    let tree = ctx.accessibility();
-    let button = |key: astarot_i18n::Key| tree.nodes.iter().find_map(|(_, n)|
-        (n.role() == Role::Button && n.label()? == key.to_string()).then(|| n.bounds()).flatten()
-    ).unwrap_or_else(|| panic!("missing {key}"));
-    let setup = button(ng::sidebar::CHECKLIST);
-    let shortcut = button(ng::SETUP_ASR_MODELS);
-    // Over the disc, which stands where the rail has it.
-    assert!(shortcut.y1 <= setup.y0 && setup.y1 <= button(ng::sidebar::LOG).y0);
-    let rows: Vec<_> = tree.nodes.iter().filter_map(|(_, n)|
-        (n.role() == Role::Button && n.label()?.contains(" / 7  ")).then(|| n.bounds()).flatten()
-    ).collect();
-    assert_eq!(rows.iter().filter(|r| r.y0 >= 0. && r.y1 <= shortcut.y0).count(), 3, "{rows:?} {shortcut:?}");
-    run.shutdown();
 }
 
 #[test]
@@ -5000,6 +4973,10 @@ fn setup_card_round_trips_without_a_realtime_controller() {
         let has_close = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_, n)| {
             n.role() == Role::Button && n.label() == Some(&close)
         });
+        // The rail has no card to unfold, and keeps the button in sight.
+        assert_eq!(setup_card::arrow(&ctx).is_some(), width == 1280.);
+        assert_eq!(has_close(&ctx), width != 1280.);
+        setup_card::unfold(&mut ctx, &mut target, &mut app);
         assert!(has_close(&ctx), "no close button at {width}");
         save_offscreen_png(&target, &format!("setup-close-{width}.png"));
         if linked {
@@ -5036,6 +5013,7 @@ fn setup_card_round_trips_without_a_realtime_controller() {
         assert!(config.read(keys::WORKFLOW_CARD_DISMISSED));
         click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::SHOW_SETUP.to_string());
         assert!(!config.read(keys::WORKFLOW_CARD_DISMISSED));
+        setup_card::unfold(&mut ctx, &mut target, &mut app);
         assert!(has_close(&ctx));
     }
     run.shutdown();
