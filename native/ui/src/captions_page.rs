@@ -80,9 +80,9 @@ impl SteamVr {
 }
 
 /// Whether what is used in the headset is at the head of the page: the app is used in VR, or one
-/// of these settings is on.
-pub fn vr_in_sight(environment: Environment, small_log: bool, large_log: bool, steamvr_on: bool) -> bool {
-    environment != Environment::Desktop || small_log || large_log || steamvr_on
+/// of these settings, given in `on`, is on.
+pub fn vr_in_sight(environment: Environment, on: [bool; 4]) -> bool {
+    environment != Environment::Desktop || on.contains(&true)
 }
 
 /// The row of the single-line captions' switch. An avatar's toggle sets the captions through it
@@ -259,7 +259,7 @@ impl CaptionsPage {
         let small_log: bool = config.read(keys::OVERLAY_SMALL_LOG);
         let large_log: bool = config.read(keys::OVERLAY_LARGE_LOG);
         let steamvr_on = self.steamvr.as_ref().is_some_and(SteamVr::is_on);
-        let in_sight = vr_in_sight(page.usage().environment, small_log, large_log, steamvr_on);
+        let in_sight = vr_in_sight(page.usage().environment, [small_log, large_log, config.read(keys::VR_LAUNCHER), steamvr_on]);
         if in_sight {
             self.headset(ui, theme, page, config, link);
         }
@@ -327,7 +327,7 @@ impl CaptionsPage {
         });
     }
 
-    /// What is used in the headset: the caption overlays, and starting with SteamVR.
+    /// What is used in the headset: the caption overlays, the launcher, and starting with SteamVR.
     fn headset(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) {
         let writes = &mut self.writes;
         page.section(ui, sections::VR_CAPTIONS, |ui, page| {
@@ -338,6 +338,26 @@ impl CaptionsPage {
                 ] {
                     switch_row(ui, theme, page, writes, link, SwitchRow { id, label, description: None, on: config.read(key), name, blocked: None });
                 }
+            });
+        });
+
+        page.section(ui, sections::VR_LAUNCHER, |ui, page| {
+            setting_group(ui, theme, &tr!(text::SECTION_LABEL_LAUNCHER).to_string(), |ui| {
+                switch_row(
+                    ui,
+                    theme,
+                    page,
+                    writes,
+                    link,
+                    SwitchRow {
+                        id: "vr.launcher",
+                        label: text::launcher::LABEL,
+                        description: Some(text::launcher::DESC),
+                        on: config.read(keys::VR_LAUNCHER),
+                        name: "vr_launcher",
+                        blocked: None,
+                    },
+                );
             });
         });
 
@@ -407,11 +427,11 @@ mod tests {
 
     #[test]
     fn the_headsets_settings_are_in_sight_in_vr_or_while_one_of_them_is_on() {
-        assert!(vr_in_sight(Environment::Vr, false, false, false));
-        assert!(vr_in_sight(Environment::Both, false, false, false));
-        assert!(!vr_in_sight(Environment::Desktop, false, false, false));
-        for on in 0..3 {
-            assert!(vr_in_sight(Environment::Desktop, on == 0, on == 1, on == 2), "{on}");
+        assert!(vr_in_sight(Environment::Vr, [false; 4]));
+        assert!(vr_in_sight(Environment::Both, [false; 4]));
+        assert!(!vr_in_sight(Environment::Desktop, [false; 4]));
+        for on in 0..4 {
+            assert!(vr_in_sight(Environment::Desktop, std::array::from_fn(|index| index == on)), "{on}");
         }
     }
 }

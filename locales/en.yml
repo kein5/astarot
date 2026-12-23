@@ -1148,6 +1148,10 @@ config_page:
         right_hand: "Right hand"
         overlay_show_only_translated_messages:
             label: "Show only translated messages"
+        section_label_launcher: "Controls in VR"
+        launcher:
+            label: "Show a launcher on your wrist"
+            desc: "Look at your left wrist to see which workflow is on and how it is doing. Point at it with the right controller and pull the trigger to open a panel where you can turn workflows on and off. Needs SteamVR."
         section_label_steamvr: "SteamVR"
         steamvr_auto_launch:
             label: "Start with SteamVR"

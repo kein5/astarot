@@ -60,6 +60,7 @@ pub mod user_models;
 pub mod virtual_mic;
 pub mod vrchat_page;
 pub mod voice_controls;
+pub mod vr_ui;
 
 pub use core_link::{CoreError, CoreLink, Push, Reply, RequestId, RequestSlot, Watch};
 pub use dialogs::DialogPump;
@@ -71,3 +72,4 @@ pub use settings::{LayoutMetrics, SettingsApp, SettingsSnapshot};
 pub use settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
 pub use setup_progress::{SetupAction, SetupInputs, SetupMonitor, SetupProgress, SetupStep, SetupStepId, StepStatus};
 pub use voice_controls::{StopPhase, VoiceControls, VoiceState};
+pub use vr_ui::VrUi;

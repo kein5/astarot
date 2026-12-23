@@ -101,6 +101,7 @@ pub mod sections {
     pub const VRCHAT_FORMATS: &str = "vrchat_formats";
     /// The caption overlays of the VR headset.
     pub const VR_CAPTIONS: &str = "vr_captions";
+    pub const VR_LAUNCHER: &str = "vr_launcher";
     /// Whether SteamVR starts the app.
     pub const VR_STEAMVR: &str = "vr_steamvr";
     /// What the captions show, and voice typing.
@@ -683,6 +684,17 @@ pub const SETTINGS: &[SettingEntry] = &[
     // desktop alone, so a result opens that fold; in VR the same rows are at the head of the page.
     SettingEntry { advanced: true, ..entry("vr.overlay_small_log", PageId::Vr, sections::VR_CAPTIONS, config_page::vr::OVERLAY_ENABLE_SINGLE, None, &[config_page::vr::SECTION_LABEL_OVERLAY]) },
     SettingEntry { advanced: true, ..entry("vr.overlay_large_log", PageId::Vr, sections::VR_CAPTIONS, config_page::vr::OVERLAY_ENABLE_MULTI, None, &[config_page::vr::SECTION_LABEL_OVERLAY]) },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vr.launcher",
+            PageId::Vr,
+            sections::VR_LAUNCHER,
+            config_page::vr::launcher::LABEL,
+            Some(config_page::vr::launcher::DESC),
+            &[config_page::vr::SECTION_LABEL_LAUNCHER, config_page::vr::SECTION_LABEL_STEAMVR],
+        )
+    },
     SettingEntry {
         advanced: true,
         ..entry(

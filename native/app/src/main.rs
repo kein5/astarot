@@ -18,6 +18,7 @@ use astarot_app::tray::{TrayError, command_for, default_labels, install_tray};
 use astarot_app::update::{AppUpdater, Finish, StartedFrom};
 use astarot_core::controller::Services;
 use astarot_core::controller::updates::SoftwareUpdates;
+use astarot_app::vr_ui::VrUiThread;
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
 use astarot_app::window_geometry::{open_at, startup_opening};
 use astarot_app::{
@@ -224,6 +225,8 @@ fn main() -> Result<(), cpui::Error> {
     platform.updater = updater;
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
     let options = open_at(options, opening);
+    // The pages inside VR, whether or not a window of the desktop is open.
+    let vr_ui = VrUiThread::start(&realtime, font_config.clone());
     let mut app = SettingsApp::new(config, platform, font_config)
         .with_graph_workspace(true)
         .with_avatar_renderer(std::env::current_exe().unwrap_or_default())
@@ -239,6 +242,7 @@ fn main() -> Result<(), cpui::Error> {
     }
     startup_log::line("Main window is ready");
     let run_result = cpui::run(options, app);
+    vr_ui.stop();
     realtime.shutdown();
     if run_result.is_err() {
         // Which kind of failure is in the process's exit; the text may name a file.
