@@ -1017,12 +1017,12 @@ fn the_page_shows_no_explanations_and_keeps_them_behind_their_marks() {
     integrated.outlook.as_mut().unwrap().vram_limit = None;
     let forecast = "斜線は見込みで、実測ではありません。";
     for (name, snap, words, hints) in [
-        ("within", snap_multi_models(), vec!["余裕あり"], vec![forecast]),
+        ("within", snap_multi_models(), vec!["余裕あり"], vec![forecast, "上限より下に収まっています。", "2秒ごとに更新します。"]),
         (
             "over",
             snap_over_budget(),
             vec!["VRChatの分まで使用中", "VRAM見込み", "制限中", "を超過", "この機能 +", "モデルを変更", "たった今", "を制限しました"],
-            vec![forecast, "どれかをオフにするか、軽いモデルに変えてください。", "残す分 4 GiB", "制限時の実測：ASTAROT"],
+            vec![forecast, "VRChatのために残したいメモリまで使っています。", "どれかをオフにするか、軽いモデルに変えてください。", "残す分 4 GiB", "制限時の実測：ASTAROT"],
         ),
         ("off", off, vec!["安全モードはオフです"], vec![forecast, "予算上限による制限はかかりません"]),
         ("integrated", integrated, vec!["専用GPUが見つかりません", "有効な機能はありません"], vec![forecast, "空き容量は不明です"]),

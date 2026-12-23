@@ -644,8 +644,8 @@ fn standing(snap: &ResourcesSnapshot) -> (ReadoutTone, String, Option<String>) {
     }
 }
 
-/// The words of [`standing`] on a tint of their tone, and the "i" that tells when the figures are
-/// read, which is answered.
+/// The words of [`standing`] on a tint of their tone, and the "i" that tells what they mean and
+/// when the figures are read, which is answered.
 fn show_standing(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) -> cpui::Response {
     let (tone, words, note) = standing(snap);
     let p = theme.palette;
@@ -672,7 +672,9 @@ fn show_standing(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) 
         if let Some(note) = &note {
             ui.tooltip(&badge, note);
         }
-        info(ui, theme, &words, &text::LIVE_HINT.to_string())
+        // The keyboard does not reach the words, so the mark has their meaning too.
+        let hint = note.into_iter().chain([text::LIVE_HINT.to_string()]).collect::<Vec<_>>().join("\n");
+        info(ui, theme, &words, &hint)
     })
 }
 
