@@ -29,6 +29,7 @@ use cpui::{Key, Response, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_readout};
 use serde_json::Value;
 
+use super::edit_session::UNSAVED_ID;
 use super::card_frame::{CardField, CardSettingsLayout, DRAWER_BAR_HEIGHT, card_setting_row, card_settings_foot};
 use super::inspector::{InspectorAction, InspectorRowLayout};
 use super::search::NodeMeta;
@@ -198,7 +199,7 @@ pub struct NodeSettings {
     draft: Option<Draft>,
     /// The field that takes the keyboard again in the next frame ([`Self::focus_again`]).
     refocus: Option<Place>,
-    /// Changes for the workflows, taken in the same frame ([`Self::take_edits`]).
+    /// Changes for the workflows, taken in the same frame ([`Self::next_edit`]).
     edits: Vec<NodeEdit>,
     /// The node whose settings the detail panel shows.
     panel: Option<String>,
@@ -255,10 +256,31 @@ impl NodeSettings {
     /// The workflow shown now. The opened cards are kept for each.
     pub(super) fn show_plan(&mut self, plan: u64) {
         if self.plan != plan {
-            self.leave_draft();
+            self.forget_changes();
             self.plan = plan;
             self.front = None;
         }
+    }
+
+    /// Another workflow takes the place of the open one. What was changed there and not taken yet
+    /// goes with its edits, and a new workflow starts with its cards closed.
+    pub(super) fn begin_visit(&mut self) {
+        self.forget_changes();
+        self.open.remove(&UNSAVED_ID);
+    }
+
+    /// A copy takes the place of the open workflow. What was changed there and not taken yet goes
+    /// into the copy, which starts with its cards closed.
+    pub(super) fn begin_copy(&mut self) {
+        self.draft = None;
+        self.open.remove(&UNSAVED_ID);
+        self.follow(self.plan, UNSAVED_ID);
+    }
+
+    /// Drops what the fields hold and the changes not taken yet, as the edits are discarded.
+    pub(super) fn forget_changes(&mut self) {
+        self.draft = None;
+        self.edits.clear();
     }
 
     /// An unsaved workflow took a number of its own as it was saved.
@@ -266,15 +288,22 @@ impl NodeSettings {
         if from != to && let Some(open) = self.open.remove(&from) {
             self.open.insert(to, open);
         }
+        self.follow(from, to);
     }
 
     /// An edit of the default workflow made a copy to hold it. The cards stay as they are.
     pub(super) fn plan_copied(&mut self, from: u64, to: u64) {
-        if let Some(open) = self.open.get(&from).cloned() {
-            self.open.insert(to, open);
-        }
+        self.open.insert(to, self.open.get(&from).cloned().unwrap_or_default());
+        self.follow(from, to);
+    }
+
+    /// The workflow shown goes by another number: so does what is typed or changed in it.
+    fn follow(&mut self, from: u64, to: u64) {
         if self.plan == from {
             self.plan = to;
+        }
+        for edit in self.edits.iter_mut().filter(|edit| edit.plan == from) {
+            edit.plan = to;
         }
     }
 
@@ -384,10 +413,21 @@ impl NodeSettings {
         !self.edits.is_empty()
     }
 
-    /// The changes of nodes since the last call, for their workflows.
-    #[doc(hidden)]
-    pub fn take_edits(&mut self) -> Vec<NodeEdit> {
+    /// The first change of a node that its workflow does not have yet.
+    pub(super) fn next_edit(&mut self) -> Option<NodeEdit> {
+        (!self.edits.is_empty()).then(|| self.edits.remove(0))
+    }
+
+    #[cfg(test)]
+    fn take_edits(&mut self) -> Vec<NodeEdit> {
         std::mem::take(&mut self.edits)
+    }
+
+    /// The field of a number holds `value`, still being typed.
+    #[cfg(test)]
+    pub(super) fn type_number(&mut self, node: &str, id: SettingId, value: f64) {
+        let place = Place { node: node.into(), id, panel: false };
+        self.draft = Some(Draft { place, value: SettingValue::Number(value), at: Duration::ZERO, problem: None });
     }
 
     #[cfg(test)]
@@ -1255,7 +1295,7 @@ mod tests {
         assert!(!settings.has_edits(), "a field that is still drawn keeps what it holds");
         settings.begin();
         assert_eq!(settings.take_edits(), taken(0));
-        // Its card closes, or another workflow is shown: the change is of the one it was made in.
+        // Its card closes.
         let mut settings = NodeSettings { draft: pitch(), ..Default::default() };
         assert!(settings.toggle_open("in.mic"));
         assert!(!settings.toggle_open("in.mic"));
@@ -1263,10 +1303,11 @@ mod tests {
         settings.toggle_open("rvc.self");
         settings.toggle_open("rvc.self");
         assert_eq!(settings.take_edits(), taken(0));
+        // Another workflow is shown: what was not taken before the user left goes with the edits.
         settings.show_plan(4);
         settings.draft = pitch();
         settings.show_plan(5);
-        assert_eq!(settings.take_edits(), taken(4));
+        assert!(!settings.has_draft() && !settings.has_edits());
         // Saving takes it too.
         settings.draft = pitch();
         assert!(settings.has_draft());
@@ -1302,6 +1343,20 @@ mod tests {
         assert!(settings.is_open("rvc.self"));
         settings.show_plan(0);
         assert!(settings.is_open("rvc.self"));
+    }
+
+    #[test]
+    fn a_new_workflow_takes_nothing_over_from_the_one_before_it() {
+        // Both are unsaved, and so go by the same number.
+        let mut settings = NodeSettings::default();
+        settings.begin_visit();
+        settings.show_plan(UNSAVED_ID);
+        settings.toggle_open("in.mic");
+        settings.hold_edits([NodeEdit { plan: UNSAVED_ID, node: "rvc.self".into(), value: Some(NodeValue::Pitch(3)) }]);
+        settings.draft = draft("rvc.self", SettingId::RvcPitch, SettingValue::Number(4.0));
+        settings.begin_visit();
+        settings.show_plan(UNSAVED_ID);
+        assert!(!settings.any_open() && !settings.has_draft() && !settings.has_edits());
     }
 
     #[test]

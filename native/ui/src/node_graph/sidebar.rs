@@ -93,7 +93,6 @@ impl Page {
 #[derive(Debug, Default)]
 pub(super) struct Sidebar {
     page: Page,
-    pub(super) open: Option<u64>,
     pub(super) unconfirmed: bool,
     pub(super) offline: bool,
     rows: Rows,
@@ -229,7 +228,7 @@ impl NodeGraphViewState {
     /// keeps its place and the keyboard its button from one screen to the next.
     pub(crate) fn settings_sidebar(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
         self.sidebar.page = Page::Settings;
-        self.ensure_draft(cx.projects);
+        self.follow_library(cx.projects);
         self.observe_stop(cx.projects.stopping, cx.projects.last_stop, cx.audience);
         let compact = self.sidebar_folds(cx.width, cx.height);
         let beside = NodeGraphContext { height: (cx.height - bar_height(cx.theme)).max(1.), ..*cx };
@@ -240,8 +239,10 @@ impl NodeGraphViewState {
     /// it. Returns whether the user went to another screen, which the host then shows.
     pub(crate) fn end_settings(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) -> bool {
         self.workflow_dialog(ui, cx, actions);
-        if let Some(id) = self.sidebar.open.take() {
-            self.switch_plan(id, cx.projects);
+        // The settings opened with nothing unsaved, so another workflow opens at once.
+        self.settle_leaving(ui, cx, !cx.projects.busy, actions);
+        if self.leaving.is_some() {
+            self.close_sidebar_page();
         }
         let left = self.sidebar.page != Page::Settings;
         if left {
@@ -270,7 +271,7 @@ impl NodeGraphViewState {
         let width = if compact { rail::WIDTH } else { super::sidebar_width(t, cx.width) };
         let short = cx.height < 380.;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
-        let created = !cx.projects.saved.is_empty() || !self.unsaved_order.is_empty();
+        let created = !cx.projects.saved.is_empty() || self.session.is_some();
         let setup = if self.sidebar.setup.is_some() { 48. } else { 0. };
         let padding = if compact { rail::INSET } else { inset };
         let column = Column::new(t, padding);
@@ -338,7 +339,7 @@ impl NodeGraphViewState {
                                 .w_fill()
                                 .text_color(t.palette.secondary_text);
                             if self.sidebar.refocus {
-                                self.sidebar.rows.0.focus_row(self.current_plan_id);
+                                self.sidebar.rows.0.focus_row(self.current_plan_id());
                                 self.sidebar.refocus = false;
                             }
                             self.plus(ui, cx, None, blocked);
@@ -583,8 +584,7 @@ impl NodeGraphViewState {
     }
 
     fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, rail: Option<Column>, blocked: bool) {
-        let empty = cx.projects.saved.is_empty() && self.unsaved_order.is_empty()
-            && self.missing_draft_ids(cx.projects).is_empty()
+        let empty = cx.projects.saved.is_empty() && self.session.is_none()
             && !self.sidebar.offline && cx.projects.problems.is_empty();
         let hint = if empty { words::EMPTY } else { ng::stage2::NEW_WORKFLOW }.to_string();
         let name = ng::stage2::NEW_WORKFLOW.to_string();
@@ -679,18 +679,15 @@ impl NodeGraphViewState {
         let projects = cx.projects;
         let mut rows = vec![(0, &projects.default)];
         rows.extend(projects.saved.iter().map(|p| (p.id, p)));
-        let missing = self.missing_draft_ids(projects);
-        rows.extend(missing.iter().map(|&id| (id, &self.drafts[&id].project)));
-        rows.extend(
-            self.unsaved_order
-                .iter()
-                .filter_map(|id| self.drafts.get(id).map(|d| (*id, &d.project))),
-        );
+        // The open workflow keeps its row while no file holds it.
+        let open = self.session.as_ref();
+        let missing = open.filter(|open| open.is_missing()).map(EditSession::id);
+        rows.extend(open.filter(|open| open.is_new() || open.is_missing()).map(|open| (open.id(), &open.project)));
         rows.iter()
             .map(|&(id, p)| {
-                let missing = missing.binary_search(&id).is_ok();
-                let draft = self.drafts.get(&id).filter(|d| d.is_dirty() || missing);
-                let item = draft.map_or(p, |d| &d.project);
+                let missing = missing == Some(id);
+                let edited = open.filter(|open| open.id() == id && open.has_unsaved_edits());
+                let item = edited.map_or(p, |open| &open.project);
                 let name = if id == 0 {
                     words::DEFAULT_NAME.to_string()
                 } else {
@@ -699,12 +696,10 @@ impl NodeGraphViewState {
                 let run = self.run_state(cx, id, item, missing);
                 let mut detail = run.detail;
                 // The row shows a dot for it.
-                if let Some(draft) = draft {
-                    let source = draft.recovered_from.as_ref()
-                        .map(|(_, source)| format!("{}  ", tr!(flow_text::RECOVERED_DRAFT, source = source)));
-                    detail = format!("{} · {}{detail}", ng::STATE_DRAFT, source.unwrap_or_default());
+                if edited.is_some() {
+                    detail = format!("{} · {detail}", ng::STATE_DRAFT);
                 }
-                RowState { id, name, detail, on: run.on, mark: run.mark, unsaved: draft.is_some(), missing, read_only: !p.unresolved.is_empty() }
+                RowState { id, name, detail, on: run.on, mark: run.mark, unsaved: edited.is_some(), missing, read_only: !p.unresolved.is_empty() }
             })
             .collect()
     }
@@ -794,7 +789,7 @@ impl NodeGraphViewState {
             ui,
             t,
             &items,
-            Some(self.current_plan_id),
+            Some(self.current_plan_id()),
             false,
             ItemLabels {
                 open: &words::WORKFLOWS.to_string(),
@@ -847,14 +842,14 @@ impl NodeGraphViewState {
         let turn = segal_cpui::mark_turn(ui, theme, shown.mark);
         let open = column.button(ui, theme, say, current, true, |p, ink| rail::paint_workflows(p, theme, shown.mark, turn, ink));
         // While the list is open, it stands on a page of its own and keeps its own focus.
-        let asked = if listed { open.clicked() } else { self.sidebar.rows.0.folded(ui, &open, Some(self.current_plan_id)) };
+        let asked = if listed { open.clicked() } else { self.sidebar.rows.0.folded(ui, &open, Some(self.current_plan_id())) };
         if asked && !blocked {
             self.sidebar.message = None;
             if listed {
                 self.sidebar.page = Page::Graph;
             } else {
                 self.sidebar.page = Page::List;
-                self.sidebar.rows.0.focus_row(self.current_plan_id);
+                self.sidebar.rows.0.focus_row(self.current_plan_id());
             }
             ui.request_repaint();
         }
@@ -1140,20 +1135,17 @@ impl NodeGraphViewState {
     ) {
         self.sidebar.message = None;
         let item = |id| {
-            self.drafts
-                .get(&id)
-                .map(|d| d.project.clone())
-                .unwrap_or_else(|| Self::base_project(id, projects))
+            if id == self.current_plan_id() {
+                return self.current_project(projects);
+            }
+            projects.saved.iter().find(|p| p.id == id).unwrap_or(&projects.default).clone()
         };
         match event {
             ItemEvent::Open => {
                 self.sidebar.page = Page::List;
-                self.sidebar.rows.0.focus_row(self.current_plan_id);
+                self.sidebar.rows.0.focus_row(self.current_plan_id());
             }
-            ItemEvent::Select(id) => {
-                self.sidebar.open = Some(id);
-                self.sidebar.page = Page::Graph;
-            }
+            ItemEvent::Select(id) => self.open_workflow(id),
             ItemEvent::Toggle { id, on } => {
                 if on {
                     actions.push(NodeGraphAction::StartWorkflow(id, Box::new(item(id)), None));
@@ -1178,15 +1170,13 @@ impl NodeGraphViewState {
                 let project = item(id);
                 match action {
                     Command::Duplicate => {
-                        self.switch_plan(id, projects);
-                        self.promote_default_to_draft(projects);
-                        self.sidebar.page = Page::Graph;
+                        let other = (id != self.current_plan_id()).then_some(id);
+                        self.ask_to_leave(Leaving::Duplicate(other));
                     }
                     Command::Rename => self.sidebar.prompt = Some(Prompt::Rename(id, project.name)),
                     Command::Delete => {
-                        if id == self.current_plan_id
+                        if id == self.current_plan_id()
                             || projects.active.as_ref().is_some_and(|p| p.id == id)
-                            || self.drafts.get(&id).is_some_and(PlanDraft::is_dirty)
                             || !project.unresolved.is_empty()
                         {
                             self.sidebar.message = Some(words::PROTECTED);
@@ -1282,8 +1272,8 @@ impl NodeGraphViewState {
                                     .saved
                                     .iter()
                                     .any(|p| p.id != *id && p.name == name.trim())
-                                    || self.drafts.iter().any(|(other, d)| {
-                                        other != id && d.project.name == name.trim()
+                                    || self.session.as_ref().is_some_and(|open| {
+                                        open.id() != *id && open.project.name == name.trim()
                                     });
                             if repeated {
                                 ui.text(tr!(words::DUPLICATE));
@@ -1294,9 +1284,13 @@ impl NodeGraphViewState {
                                 .disabled(name.trim().is_empty() || repeated)
                                 .clicked()
                             {
-                                self.switch_plan(*id, cx.projects);
-                                self.rename_current_plan(name.trim().into());
-                                self.sidebar.page = Page::Graph;
+                                let name = name.trim().to_owned();
+                                if *id == self.current_plan_id() {
+                                    self.rename_current_plan(name);
+                                    self.sidebar.page = Page::Graph;
+                                } else {
+                                    self.ask_to_leave(Leaving::Rename { id: *id, name });
+                                }
                                 done = true;
                             }
                             focus = Some(*id);
@@ -1368,10 +1362,9 @@ impl NodeGraphViewState {
             }
             NodeGraphAction::DeleteWorkflow(p) => {
                 if core.delete_workflow(&p).is_ok() {
-                    self.drafts.remove(&p.id);
                     self.sidebar.undo = true;
                     self.sidebar.message = Some(words::DELETED);
-                    self.sidebar.rows.0.focus_row(self.current_plan_id);
+                    self.sidebar.rows.0.focus_row(self.current_plan_id());
                 } else {
                     self.sidebar.message = Some(words::CHANGED);
                 }

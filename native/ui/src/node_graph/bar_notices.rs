@@ -260,9 +260,8 @@ impl NodeGraphViewState {
         let said = &self.sidebar.said;
         let item = said.items.first();
         if let Some(toast) = self.toast.as_ref().filter(|_| said.edit_first()) {
-            let undo = toast.can_undo && toast.undo_target.is_some_and(|(plan, seq)| {
-                plan == self.current_plan_id && self.drafts.get(&plan).is_some_and(|draft| draft.edit_seq == seq && !draft.undo.is_empty())
-            });
+            let undo = toast.can_undo && self.session.as_ref()
+                .is_some_and(|open| open.can_undo() && toast.undo_target == Some((open.id(), open.edit_seq())));
             return Some(Line {
                 act: undo.then(|| (tr!(ng::stage2::TOAST_UNDO_ACTION).to_string(), Act::Undo)),
                 close: Some(Act::CloseToast),
@@ -291,8 +290,8 @@ impl NodeGraphViewState {
             })
         } else if let Some(reason) = self.preview_refusal.filter(|_| graph) {
             Some(warning(sidebar::preview_notice(reason)))
-        } else if let Some(draft) = self.drafts.values().find(|draft| draft.recovery_full).filter(|_| graph) {
-            Some(warning(tr!(flow_text::RECOVERY_FULL, name = draft.project.name.clone()).to_string()))
+        } else if graph && self.session.as_ref().is_some_and(|open| open.file() == Some(SavedFile::Changed)) {
+            Some(warning(ng::CHANGED_ELSEWHERE.to_string()))
         } else if graph && !self.current_project(cx.projects).provider_matches(&cx.projects.default) {
             Some(warning(flow_text::PROVIDER_CHANGED.to_string()))
         } else if !cx.audience.mic_live && self.sidebar.running.as_ref().is_some_and(has_mic_recognition) {

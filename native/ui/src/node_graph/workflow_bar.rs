@@ -60,22 +60,17 @@ impl NodeGraphViewState {
     fn standing(&self, cx: &NodeGraphContext<'_>, ui: &Ui<'_>) -> Standing {
         let projects = cx.projects;
         let project = self.current_project(projects);
-        let (unlocked, base) = (!projects.busy, self.has_base(projects));
-        let default = self.current_plan_id == 0;
+        let (unlocked, missing) = (!projects.busy, self.file_missing());
+        let default = self.session.is_none();
         let read_only = !project.unresolved.is_empty();
         // What is typed into a node's setting is a change to save as well.
-        let dirty = self.is_dirty(projects) || (!default && self.settings.has_draft());
+        let dirty = self.has_unsaved_edits() || (!default && self.settings.has_draft());
         let applied = Self::is_applied(&project, projects);
-        let runs_older = projects.active.as_ref().map_or(0, |active| active.id) == self.current_plan_id;
+        let runs_older = projects.active.as_ref().map_or(0, |active| active.id) == self.current_plan_id();
 
-        let save_waits = if !unlocked { Some(ng::WAIT_OPERATION) }
-            else if !base { Some(ng::RELOAD_MISSING) }
-            else if read_only { Some(ng::STATE_READ_ONLY) }
-            else if project.name.trim().is_empty() { Some(ng::NAME_FIRST) }
-            else if !ui.input().preedit.is_empty() { Some(ng::FINISH_INPUT) }
-            else { None };
+        let save_waits = self.save_refusal(ui, unlocked);
         let apply_waits = if !unlocked { Some(ng::WAIT_OPERATION) }
-            else if !base || project.id != self.current_plan_id { Some(ng::RELOAD_MISSING) }
+            else if missing || project.id != self.current_plan_id() { Some(ng::RELOAD_MISSING) }
             else if read_only { Some(ng::STATE_READ_ONLY) }
             else if !project.provider_matches(&projects.default) { Some(flow_text::PROVIDER_CHANGED) }
             else { None };
@@ -83,8 +78,10 @@ impl NodeGraphViewState {
         let (words, warning) = if read_only {
             (ng::STATE_READ_ONLY, false)
         } else if dirty {
-            // An answer to come changes nothing about the workflow: the words stay.
-            (save_waits.filter(|_| unlocked && ui.input().preedit.is_empty()).unwrap_or(ng::bar::UNSAVED), true)
+            // An answer to come changes nothing about the workflow: the words stay. What the bar
+            // says beside them is why a file saved elsewhere cannot be saved over.
+            let said = |key: &_| unlocked && ui.input().preedit.is_empty() && *key != ng::CHANGED_ELSEWHERE;
+            (save_waits.filter(said).unwrap_or(ng::bar::UNSAVED), true)
         } else if applied {
             (ng::bar::APPLIED, false)
         } else if runs_older {
@@ -146,8 +143,8 @@ impl NodeGraphViewState {
         let standing = self.standing(cx, ui);
         let project = self.current_project(cx.projects);
         let name = if project.name.trim().is_empty() { ng::sidebar::DEFAULT_NAME.to_string() } else { project.name.clone() };
-        let default = self.current_plan_id == 0;
-        let run = self.run_state(cx, self.current_plan_id, &project, !self.has_base(cx.projects));
+        let default = self.session.is_none();
+        let run = self.run_state(cx, self.current_plan_id(), &project, self.file_missing());
         let words = [Some(standing.words.clone()), run.short].into_iter().flatten().collect::<Vec<_>>().join(" · ");
 
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
@@ -219,12 +216,12 @@ impl NodeGraphViewState {
             }
         });
         match pressed {
-            Some(Do::Copy) => self.promote_default_to_draft(cx.projects),
+            Some(Do::Copy) => self.ask_to_leave(Leaving::Duplicate(None)),
             Some(Do::Save) => {
                 self.settings.settle();
                 self.apply_node_edits(cx.projects);
                 actions.push(NodeGraphAction::SaveProject {
-                    draft_id: self.current_plan_id, project: Box::new(self.current_project(cx.projects)),
+                    draft_id: self.current_plan_id(), project: Box::new(self.current_project(cx.projects)),
                 });
             }
             Some(Do::Apply) => actions.push(NodeGraphAction::ApplyProject(Box::new(project))),
@@ -240,7 +237,7 @@ impl NodeGraphViewState {
         let more = ui.with_theme(icons, |ui| {
             ui.button("").icon(IconName::More).icon_only().small().ghost().aria_label(&label).tooltip(&label).response()
         });
-        let can_discard = dirty && !cx.projects.busy && self.has_base(cx.projects);
+        let can_discard = dirty && !cx.projects.busy && !self.file_missing();
         let mut command = None;
         let mut discard = false;
         let shown = ui.with_theme(cx.theme.to_cpui_theme(), |ui| {
@@ -261,7 +258,7 @@ impl NodeGraphViewState {
             return;
         }
         if let Some(action) = command {
-            let id = self.current_plan_id;
+            let id = self.current_plan_id();
             self.handle_row(ui, cx.projects, ItemEvent::Command { id, action }, actions);
             ui.request_repaint();
         }
@@ -337,11 +334,11 @@ mod tests {
                 }
                 projects.active = (state != "saved").then_some(running);
                 projects.saved = vec![named];
-                view.switch_plan(1, &projects);
+                view.open_plan(1, &projects);
             }
             if state == "dirty" {
                 view.toggle_node_with_consent(&node, None, &projects);
-                assert!(view.is_dirty(&projects));
+                assert!(view.has_unsaved_edits());
             }
             Self {
                 view, projects, size,

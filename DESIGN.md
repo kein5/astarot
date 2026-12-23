@@ -248,8 +248,9 @@ It stands at the right, 398px wide, in a window of 960px or more. In a narrower 
 An edited workflow has to be saved (decided on 2026-12-22). There are no drafts, and no recovery copies are made.
 
 - Leaving an edited workflow brings up a question on the spot: save it, discard the changes or stay. This applies to switching to another workflow, leaving the graph and quitting the app. Staying keeps the edits as they were.
-- Only the node graph saves a workflow. The control panel chooses and starts one, and does not edit or save it. Importing a preset always makes a new workflow.
-- When a saved workflow changes elsewhere, it never replaces the one being edited without the user knowing.
+- In that question, each button that goes on names the step, such as **Save and switch**. The first focus is on **Keep editing**, and Escape does the same. A copy of the open workflow takes the edits either way, so its button says **Duplicate without saving**. Closing the window to the tray asks nothing, because the edits stay open.
+- Only the node graph saves a workflow. The control panel chooses and starts one, and does not edit or save it. A button under the workflow it shows opens that one in the graph, which asks about unsaved edits first. Importing a preset always makes a new workflow.
+- When a saved workflow changes elsewhere, it never replaces the one being edited without the user knowing. The edits stay, and the graph says that the file changed and offers a copy.
 
 ### Graph commands and the bottom bar
 
@@ -725,8 +726,9 @@ UIの大きさに合わせて40%から200%まで変わります。あいだの�
 編集したワークフローは保存する必要があります（2026-12-22の決定）。下書きは持たず、復元用のコピーも作りません。
 
 - 編集したワークフローから離れるときは、保存と破棄と留まることのどれにするかをその場で尋ねます。別のワークフローへの切り替え、グラフから離れるとき、アプリの終了が対象です。留まれば編集はそのまま残ります。
-- 保存できるのはノードグラフだけです。コントロールパネルはワークフローを選んで開始しますが、編集と保存はしません。プリセットを取り込むと必ず新しいワークフローになります。
-- 保存済みのワークフローがほかの場所で変わっても、編集中の内容を利用者が知らないうちに入れ替えません。
+- この確認では、先へ進むボタンに「保存して切り替える」のように続く操作を書きます。最初のフォーカスは「編集に戻る」に置き、Escapeでも同じく戻ります。開いているワークフローの複製にはどちらを選んでも編集が入るので、ボタンは「保存せずに複製」とします。ウィンドウを閉じてトレイに残すときは編集も開いたままなので、何も尋ねません。
+- 保存できるのはノードグラフだけです。コントロールパネルはワークフローを選んで開始しますが、編集と保存はしません。表示中のワークフローの下のボタンでそれをグラフに開けます。未保存の編集があれば、グラフが先に確認します。プリセットを取り込むと必ず新しいワークフローになります。
+- 保存済みのワークフローがほかの場所で変わっても、編集中の内容を利用者が知らないうちに入れ替えません。編集は残し、ファイルが変わったことを示して複製を案内します。
 
 ### グラフの操作と下部バー
 

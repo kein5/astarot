@@ -75,6 +75,10 @@ impl SettingsApp {
         if self.realtime.is_none() || self.io_flow.stopping_all() {
             return false;
         }
+        if place == AskedIn::Main {
+            // One question at a time. The other one is about edits, which stay as they are.
+            self.node_graph.keep_editing();
+        }
         // Asked anew also while it is open: the window may have closed with its dialog since.
         self.stop_question = Some(StopQuestion { place, shown: false, downloading: false });
         true

@@ -406,7 +406,7 @@ pub struct GraphCanvas {
     /// Pointer events inside this rectangle belong to the overlay and never pan/zoom the canvas.
     pub overlay_rect: Option<Rect>,
     /// What stands over the graph and is not a part of it: the notifications, and the words of a stop.
-    pub(super) notice_rects: [Option<Rect>; 3],
+    pub(super) notice_rects: [Option<Rect>; 4],
     /// Window-space rectangle of the view commands floating over the canvas. A press or the end of
     /// a wire there never reaches the graph under them. The wheel and a pinch zoom as beside them.
     pub(super) tools_rect: Option<Rect>,
@@ -1598,7 +1598,7 @@ impl GraphCanvas {
                                 WIRE_SNAP_RADIUS,
                                 self.camera,
                                 viewport,
-                                &[self.notice_rects[0], self.notice_rects[1], self.notice_rects[2], self.overlay_rect, self.tools_rect],
+                                &[self.notice_rects[0], self.notice_rects[1], self.notice_rects[2], self.notice_rects[3], self.overlay_rect, self.tools_rect],
                             ) {
                                 let (from_node, from_port, to_node, to_port) = match wire.from_dir {
                                     PortDirection::Out => (wire.from_node, wire.from_port, target_node, target_port),

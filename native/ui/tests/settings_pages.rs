@@ -801,6 +801,56 @@ fn a_verified_update_is_installed_by_its_own_button_and_the_app_restarts() {
 }
 
 #[test]
+fn a_restart_put_off_is_offered_again_without_installing_twice() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Updater);
+    let installed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    stage.app.updater = Arc::new(FakeUpdater { installed: Arc::clone(&installed), ..FakeUpdater::installer() });
+    let install = "Update to 9.9.9 and restart";
+    stage.fetch_the_offer();
+    // Nothing to put off yet.
+    stage.app.updater_page.put_off_restart();
+    assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Verified);
+    stage.click(Role::Button, install);
+    assert!(stage.until_installed());
+    for _ in 0..2 {
+        // The user went back to unsaved edits instead: the page offers the restart again.
+        stage.app.updater_page.put_off_restart();
+        stage.frames(2);
+        assert!(!stage.app.updater_page.take_restart());
+        assert!(stage.says("Version 9.9.9 is ready. Restart with the button below to update. Quitting without a restart cancels this update."));
+        // Nothing newer is looked for: this version is in place, or goes there at the restart.
+        assert!(stage.node(Role::Button, "Check for updates").is_disabled());
+        let updater: Arc<dyn UpdateService> = Arc::clone(&stage.app.updater);
+        for asked_by_user in [true, false] {
+            assert!(!stage.app.updater_page.check(&updater, UpdateChannel::Stable, asked_by_user));
+        }
+        assert!(!stage.app.updater_page.fetch(&updater, UpdateChannel::Stable));
+        assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Verified);
+        stage.click(Role::Button, install);
+        assert!(stage.until_installed());
+    }
+    assert_eq!(*installed.lock().unwrap(), ["9.9.9"], "what was put aside is not replaced");
+}
+
+/// An AppImage was replaced already: any next start is the new version.
+#[test]
+fn a_restart_put_off_says_what_quitting_does_to_the_update() {
+    let _language = astarot_i18n::testing::use_language("en");
+    for (kind, kept) in [("windows_installer", false), ("linux_archive", false), ("appimage", true)] {
+        let mut stage = Stage::on(PageId::Updater);
+        stage.app.updater = Arc::new(FakeUpdater { kind, ..FakeUpdater::installer() });
+        stage.fetch_the_offer();
+        stage.click(Role::Button, "Update to 9.9.9 and restart");
+        assert!(stage.until_installed());
+        stage.app.updater_page.put_off_restart();
+        stage.frames(2);
+        assert_eq!(stage.says("Version 9.9.9 is ready. The next restart of ASTAROT updates to it."), kept, "{kind}");
+        assert_eq!(stage.says("Quitting without a restart cancels this update."), !kept, "{kind}");
+    }
+}
+
+#[test]
 fn nothing_is_fetched_or_installed_while_a_change_of_the_channel_is_being_saved() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Updater);
