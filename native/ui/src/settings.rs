@@ -84,7 +84,7 @@ use crate::settings_frame::{self, FrameContext, FrameParts, MenuNews, PageId, Pa
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::first_run::{self, FirstRun};
-use crate::setup_progress::{SetupMonitor, SetupProgress, SetupStepId, Speaker, StepStatus};
+use crate::setup_progress::{SetupMonitor, SetupProgress, SetupStepId, Speaker};
 use crate::voice_controls::{POLL_EVERY, StopPhase, VoiceControls, VoiceRefusal, VoiceState};
 
 pub use labels::{
@@ -1293,6 +1293,7 @@ impl SettingsApp {
             .map(|snap| snap.caption_overlay_enabled);
         first_run::Found {
             mic: mic.filter(|name| names_mic(name)),
+            own_mic: self.recognition_has_own_input(crate::device_page::Source::Mic),
             speaker: self.listening_speaker(),
             mic_node: None,
             speaker_node: None,
@@ -1301,10 +1302,14 @@ impl SettingsApp {
         }
     }
 
-    /// The speaker Listening would hear. Speech recognition may have an input of its own in place of
-    /// the Device page's, which is not looked for here.
+    /// Whether speech recognition hears an input of its own in place of the Device page's.
+    fn recognition_has_own_input(&self, source: crate::device_page::Source) -> bool {
+        realtime_input_words(&self.config, self.core_link.as_deref(), source, None).is_some()
+    }
+
+    /// The speaker Listening would hear. One of speech recognition's own is not looked for here.
     fn listening_speaker(&self) -> Speaker {
-        let own_input = realtime_input_words(&self.config, self.core_link.as_deref(), crate::device_page::Source::Speaker, None).is_some();
+        let own_input = self.recognition_has_own_input(crate::device_page::Source::Speaker);
         let Some(link) = self.core_link.as_ref().filter(|link| link.is_ready() && !own_input) else { return Speaker::Unknown };
         let device = link.backend().core().audio_devices().target(MicSource::Speaker, true);
         device.map_or(Speaker::Missing, |device| Speaker::Named(device.name))
@@ -1461,9 +1466,10 @@ impl SettingsApp {
                 if let Some(block) = readiness.block(Feature::Listening).filter(|block| mic_input.as_ref() != Some(block)) {
                     status_readout(ui, theme, ReadoutTone::Warning, &format!("{}: {}", Feature::Listening.label(), block.words()));
                 }
-                let mic_missing = matches!(progress.step(SetupStepId::Device).detail, StepDetail::Device { mic: None, mic_required: true, .. });
-                let vrchat_missing = suggested && !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
-                let captions_missing = suggested && progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
+                let mic_missing = matches!(progress.step(SetupStepId::Device).detail, StepDetail::Device { mic: None, mic_required: true, .. })
+                    && !self.recognition_has_own_input(crate::device_page::Source::Mic);
+                let vrchat_missing = suggested && progress.is_missing(SetupStepId::Vrchat);
+                let captions_missing = suggested && progress.is_missing(SetupStepId::Captions);
                 if mic_missing || vrchat_missing || captions_missing {
                     let of_node = if mic_missing { self.node_that_chose("core.mic") } else { None };
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
@@ -1496,8 +1502,8 @@ impl SettingsApp {
                 }
             }
             PageId::Device if suggested => {
-                let vrchat_missing = !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
-                let captions_missing = progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
+                let vrchat_missing = progress.is_missing(SetupStepId::Vrchat);
+                let captions_missing = progress.is_missing(SetupStepId::Captions);
                 if vrchat_missing || captions_missing {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                         if vrchat_missing {
@@ -1517,7 +1523,7 @@ impl SettingsApp {
                 }
             }
             PageId::Vrchat if suggested => {
-                if progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup {
+                if progress.is_missing(SetupStepId::Captions) {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                         status_readout(ui, theme, ReadoutTone::Info, &tr!(fr_text::BRIDGE_CAPTIONS_OFF).to_string());
                         if page_bridge(ui, page, PageId::Vr) {
@@ -1689,6 +1695,7 @@ impl App for SettingsApp {
                 let p = Projects {
                     default,
                     active: None,
+                    local_stands_in: false,
                     saved: Vec::new(),
                     forecast: Vec::new(),
                     recording: false,

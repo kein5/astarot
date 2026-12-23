@@ -243,7 +243,6 @@ codes! {
     /// #2006: a model file of a kind this speech.cpp does not run (a family it lacks, or another
     /// program's GGUF file).
     SpeechServerModelUnsupported = "speech_server_model_unsupported" => failure(SpeechServer),
-    SpeechServerLowLatencyRequiresGpuIrodori = "speech_server_low_latency_requires_gpu_irodori" => failure(SpeechServer),
     SpeechBundleMissingOrInvalid = "speech_bundle_missing_or_invalid" => failure(SpeechServer),
     SpeechServerCleanupUnconfirmed = "speech_server_cleanup_unconfirmed" => failure(SpeechServer),
     SpeechServerFailedOther = "speech_server_failed_other" => failure(SpeechServer),

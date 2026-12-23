@@ -698,6 +698,26 @@ fn speech_servers_the_switch_starts_are_its_own_and_go_with_it() {
     run.ui.stop();
 }
 
+// Decided on 2026-12-23: what 0.8 saved for one model, and the pages no longer offer, keeps no other
+// model silent. The stand-in is not Irodori-TTS, runs on the CPU and takes no options.
+#[test]
+fn values_saved_for_another_model_do_not_keep_tts_silent() {
+    let models = tempfile::tempdir().unwrap();
+    let model = models.path().join("tts.gguf");
+    std::fs::write(&model, b"GGUF\0\0\0\0\0\0\0\0").unwrap();
+    let model = model.canonicalize().unwrap();
+    let speech = json!({ "version": 1, "profiles": { "japanese": { "model": model.to_str().unwrap(), "low_latency": true } } });
+    let voice = json!({ "mode": "original", "output_device": OUTPUT, "japanese_server": "bundled", "japanese_seed": "7", "japanese_instructions": "slowly", "japanese_style_tag": "calm" });
+    let run = start_with(json!({ "SPEECH_SERVER_SETTINGS": speech, "VOICE_SETTINGS": voice }), Platform::Windows, FakeVoice::new(), FakeAudio::new(), true);
+    let on = run.enable();
+    assert_eq!(on["status"], 200, "{on}");
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "b-1", "message": "bundled" })));
+    eventually("the message is read", || run.played_on(OUTPUT) >= 9600);
+    let sent: Value = serde_json::from_slice(&std::fs::read(format!("{}.speech", model.display())).unwrap()).unwrap();
+    assert_eq!(sent, json!({ "input": "bundled", "voice": "none", "language": "ja", "response_format": "pcm" }));
+    run.ui.stop();
+}
+
 // #1971 (decided on 2026-12-11): a server TTS reads with that ends turns TTS off, and in-app
 // VOICEVOX's worker, which read Japanese beside it, ends with it, as at the switch's OFF.
 #[test]

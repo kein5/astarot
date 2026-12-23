@@ -141,7 +141,7 @@ fn listed_before(area: &str, code: &str) -> Option<&'static str> {
                 "speech_server_model_unreadable",
                 // #2006: a model file a later speech.cpp reads, or of a kind it does not run.
                 "speech_server_model_too_new", "speech_server_model_unsupported",
-                "speech_server_low_latency_requires_gpu_irodori", "speech_bundle_missing_or_invalid",
+                "speech_bundle_missing_or_invalid",
                 "speech_server_cleanup_unconfirmed",
             ],
             Some("speech_server_failed_other"),

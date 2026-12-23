@@ -81,7 +81,7 @@ impl Plan {
     }
 }
 
-use crate::config::{RouteSwitches, SettingValue, TABS, TabEngines, TabSlots, TargetLanguages, YourLanguages};
+use crate::config::{LOCAL_ENGINE, RouteSwitches, SettingValue, TABS, TabEngines, TabSlots, TargetLanguages, YourLanguages};
 use crate::controller::Core;
 use node_values::TextSource;
 use serde_json::{Value, json};
@@ -993,13 +993,20 @@ impl Delivery {
     }
 }
 
+/// The applied workflow when it holds a preset, languages and translators of its own. The built-in
+/// one is the settings themselves, also where they change after it was applied: only its routes stay
+/// as they were then.
+fn saved(selected: &Option<Project>) -> Option<&Project> {
+    selected.as_ref().filter(|project| project.id != 0)
+}
+
 impl Core {
     pub fn default_project(&self) -> Project {
         Project::from_config(self.config())
     }
 
     pub fn active_project(&self) -> Option<Project> {
-        self.delivery.selected.read().unwrap().clone().filter(|p| p.id != 0)
+        saved(&self.delivery.selected.read().unwrap()).cloned()
     }
 
     pub fn revoke_delivery(&self) -> u64 {
@@ -1242,22 +1249,45 @@ impl Core {
         let epoch = self.delivery_epoch();
         let (mut routes, mut tab, mut own, mut targets, engines) = self.config().delivery_settings();
         if let Some(project) = selected.as_ref() {
-            project.preset_of(source).clone_into(&mut tab);
-            own.clone_from(&project.own);
-            targets.clone_from(&project.targets);
             // A copy cannot override a live revocation on the device.
             routes.limit_to(&project.routes);
         }
+        let saved = saved(&selected);
+        if let Some(project) = saved {
+            project.preset_of(source).clone_into(&mut tab);
+            own.clone_from(&project.own);
+            targets.clone_from(&project.targets);
+        }
         let engine = engines.engine(&tab).to_owned();
-        let available = selected.as_ref().is_none_or(|p| p.engines.engine(&tab) == engine);
+        let available = saved.is_none_or(|project| self.translates_with(project, &tab, &engine));
         DeliveryInputs { epoch, routes, your: own.tab(&tab).clone(), target: targets.tab(&tab).clone(), tab, engine, available }
+    }
+
+    /// Whether the applied workflow goes on with the local translator that the core put in the
+    /// place of its own, and no preset it uses is stopped.
+    pub fn local_stands_in(&self) -> bool {
+        let selected = self.delivery.selected.read().unwrap();
+        let engines = self.config().read(crate::config::keys::SELECTED_TRANSLATION_ENGINES);
+        saved(&selected).is_some_and(|project| {
+            let tabs = project.presets_in_use();
+            tabs.iter().any(|tab| engines.engine(tab) != project.engines.engine(tab))
+                && tabs.iter().all(|tab| self.translates_with(project, tab, engines.engine(tab)))
+        })
+    }
+
+    /// Whether `engine`, the translator the settings give `tab` now, translates for a workflow: the
+    /// one it was saved with, or the local one that the core put in its place. Another choice of
+    /// the user's does not.
+    fn translates_with(&self, project: &Project, tab: &str, engine: &str) -> bool {
+        let own = project.engines.engine(tab);
+        engine == own || engine == LOCAL_ENGINE && self.local_in_place_of(tab, own)
     }
 
     /// The translators of the presets in use: of the applied workflow's, or of the chosen one.
     pub(crate) fn translators_in_use(&self) -> Vec<String> {
         let selected = self.delivery.selected.read().unwrap();
         let (_, tab, _, _, engines) = self.config().delivery_settings();
-        match selected.as_ref() {
+        match saved(&selected) {
             Some(project) => project.presets_in_use().into_iter().map(|tab| engines.engine(tab).to_owned()).collect(),
             None => vec![engines.engine(&tab).to_owned()],
         }
@@ -1268,8 +1298,7 @@ impl Core {
     pub(crate) fn heard_languages(&self, source: TextSource) -> TabSlots {
         let selected = self.delivery.selected.read().unwrap();
         let (_, tab, own, targets, _) = self.config().delivery_settings();
-        // The built-in workflow is the settings themselves, also where they change after it applied.
-        let (tab, own, targets) = match selected.as_ref().filter(|project| project.id != 0) {
+        let (tab, own, targets) = match saved(&selected) {
             Some(project) => (project.preset_of(source), &project.own, &project.targets),
             None => (tab.as_str(), &own, &targets),
         };
@@ -1408,10 +1437,33 @@ mod tests {
 
         // The settings change the translator of a preset that only a node uses: nothing goes to
         // another one than the workflow was saved with, and it is not applied again.
+        let translates = || ([TextSource::Mic, TextSource::Speaker].map(|source| core.delivery_inputs(source).available), core.local_stands_in());
         engines.set("2", "CTranslate2");
-        config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines.clone());
         assert!(!saved.provider_matches(&core.default_project()) && !core.can_select_project(&saved));
-        assert!(!core.delivery_inputs(TextSource::Speaker).available && core.delivery_inputs(TextSource::Mic).available);
+        assert_eq!(translates(), ([true, false], false));
+
+        // The core puts the local translator there itself, and then the user changes the other preset.
+        engines.set("2", "DeepL_API");
+        config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        core.put_local_in_place("2");
+        assert_eq!(translates(), ([true, true], true));
+        let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        engines.set("1", "DeepL_API");
+        config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        assert_eq!(translates(), ([false, true], false));
+    }
+
+    #[test]
+    fn the_built_in_workflow_listens_for_the_languages_the_settings_have_now() {
+        use crate::config::{LanguageChoice, keys};
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        assert!(core.activate_workflow(core.default_project(), core.revoke_delivery()));
+        let mut targets = core.config().read(keys::SELECTED_TARGET_LANGUAGES);
+        *targets.tab_mut("1").unwrap().first_mut().unwrap() = LanguageChoice::new("French", "France", true);
+        core.config().write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+        assert_eq!(core.heard_languages(TextSource::Speaker).first().unwrap().language, "French");
     }
 
     #[test]

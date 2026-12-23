@@ -494,6 +494,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     let base_projects = Projects {
         default: run.realtime.backend().core().default_project(),
         active: None,
+        local_stands_in: false,
         saved: vec![],
         forecast: vec![],
         recording: false,
@@ -1162,6 +1163,7 @@ fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
     let projects = Projects {
         default: big.clone(),
         active: Some(big.clone()),
+        local_stands_in: false,
         saved: vec![big],
         forecast: Vec::new(),
         recording: false,
@@ -1601,6 +1603,7 @@ fn sidebar_host(run: &TestRealtime) -> LargeGraphHost {
     let projects = Projects {
         default,
         active: None,
+        local_stands_in: false,
         saved,
         forecast: Vec::new(),
         recording: false,

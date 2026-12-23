@@ -1440,20 +1440,25 @@ fn plan_stage(width: f32, height: f32) -> Stage {
     plan_stage_at(width, height, 100)
 }
 
-fn plan_stage_at(width: f32, height: f32, scaling: i64) -> Stage {
+/// The default workflow of new settings, `change`d first.
+fn default_plan(change: impl FnOnce(&astarot_core::config::Config)) -> astarot_core::controller::messages::plan::Project {
     use astarot_core::config::{Config, Environment, Platform, secrets::MemoryStore};
-    use astarot_core::controller::messages::plan::Project;
-    use astarot_ui::io_flow::Projects;
     let dir = tempfile::tempdir().unwrap();
     let config = Config::open_with(Environment {
         version: "0.0.0".into(), state_dir: dir.path().into(), app_dir: dir.path().into(),
         data_dir: dir.path().into(), platform: Platform::current(), compute_devices: vec![Environment::cpu_device()],
         devices: None, websocket_token: None,
     }, MemoryStore::new());
+    change(&config);
+    astarot_core::controller::messages::plan::Project::from_config(&config)
+}
+
+fn plan_stage_at(width: f32, height: f32, scaling: i64) -> Stage {
+    use astarot_ui::io_flow::Projects;
     let mut stage = Stage::sized(VoiceState::default(), width, height, scaling);
     stage.app.switches = six();
     let mut flow = IoFlow::new().view();
-    flow.projects = Some(Projects { default: Project::from_config(&config), active: None, saved: vec![],
+    flow.projects = Some(Projects { default: default_plan(|_| ()), active: None, local_stands_in: false, saved: vec![],
         forecast: vec![], saving: None, file_updates: vec![], warning_ids: vec![], incomplete: false, epoch: 0, setup: vec![], problems: vec![], preview: None, prepared: None, recording: false, busy: false, stopping: false, last_stop: None, notice: None });
     stage.app.flow = Some(flow);
     stage.frames(3);
@@ -1479,6 +1484,38 @@ fn the_words_that_open_a_plan_in_the_graph_fit_their_button_at_every_scale() {
                     .collect();
                 assert!(column.len() > 8 && column.iter().all(|p| *p == column[0]), "{language} {scaling}% at {x}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_plan_says_why_its_translator_is_not_the_one_in_the_settings() {
+    use astarot_i18n::keys::io_flow as words;
+    let _language = astarot_i18n::testing::use_language("en");
+    use astarot_core::config::keys::SELECTED_TRANSLATION_ENGINES;
+    let with_deepl = default_plan(|config| {
+        let mut engines = config.read(SELECTED_TRANSLATION_ENGINES);
+        engines.set("1", "DeepL_API");
+        config.store_computed(SELECTED_TRANSLATION_ENGINES, engines);
+    });
+    let mut stage = plan_stage(340., 2400.);
+    let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
+    for (id, name) in [(1, "Running"), (2, "Other")] {
+        let mut plan = with_deepl.duplicate(name.into());
+        plan.id = id;
+        projects.saved.push(plan);
+    }
+    projects.active = Some(projects.saved[0].clone());
+    stage.click(Role::Button, &words::OPEN.to_string());
+    for stands_in in [false, true] {
+        stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap().local_stands_in = stands_in;
+        // The default workflow has the settings' translator, so it tells of the one that is on.
+        for (name, changed) in [(words::PROJECT_DEFAULT.to_string(), !stands_in), ("Running".into(), !stands_in), ("Other".into(), true)] {
+            stage.click(Role::Button, &name);
+            stage.frames(3);
+            let said = [words::PROVIDER_CHANGED, words::LOCAL_STANDS_IN].map(|words| stage.says(&words.to_string()));
+            assert_eq!(said, [changed, !changed], "{name}, the local one stands in: {stands_in}");
+            assert!(stage.node(Role::Button, &words::APPLY_PLAN.to_string()).is_disabled() || name == words::PROJECT_DEFAULT.to_string(), "{name}");
         }
     }
 }

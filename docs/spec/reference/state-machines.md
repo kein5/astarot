@@ -44,7 +44,7 @@ stateDiagram-v2
 | `Stopped` | No process runs: not started yet, or ended cleanly. It has no address. |
 | `Preparing` | The process is starting: its bundle is checked, it is launched and its answers are awaited, then the model is warmed up. |
 | `Ready` | The process answers on its loopback address, which is published as the server's address. |
-| `Stopping` | A stop was asked for: the address is withdrawn and the process is being ended and reaped. When the cleanup's waits cannot confirm the process gone, the server stays here while the process is looked for, up to 30 s from the start of the cleanup (#1786). |
+| `Stopping` | A stop was asked for: the address is withdrawn, the process is being ended and reaped, and the owner is told of the end. A new start of the profile is refused until this is over. When the cleanup's waits cannot confirm the process gone, the server stays here while the process is looked for, up to 30 s from the start of the cleanup (#1786). |
 | `Failed` | The start or the run failed, with an error code. No address is published. |
 
 ### Transitions
@@ -57,7 +57,7 @@ stateDiagram-v2
 | `Preparing` | start failed | No executable or bundle, the process exits, a wrong or missing answer, or the start timeout. | `Failed` | Ends the process and reports the error code at once. A process the cleanup's waits cannot confirm gone is looked for later, as in Stopping, and fails the server as unconfirmed when it is still there after 30 s. |
 | `Preparing`, `Ready` | stop() |  | `Stopping` | Withdraws the address and cancels the warm-up. |
 | `Ready` | process exited | The process ends without a stop. | `Failed` | Withdraws the address and reports that it exited. |
-| `Stopping` | process ended | The process and its standby are known to be gone: at the end of the cleanup's waits, or when a later look finds the process gone. The looks go on until 30 s after the start of the cleanup (#1786). | `Stopped` |  |
+| `Stopping` | process ended | The owner was told of the end, and the process and its standby are known to be gone: at the end of the cleanup's waits, or when a later look finds the process gone. The looks go on until 30 s after the start of the cleanup (#1786). | `Stopped` |  |
 | `Stopping` | end not confirmed | The standby does not end within the cleanup's waits, the last look, 30 s after the start of the cleanup, still finds the process there, or the owner's notice of the end fails. The test takes the last two paths. For the process, the stand-in's process is reported there past a shorter limit. | `Failed` |  |
 | `Stopped`, `Failed` | start() refused | The server has run once. A restart is a new `SpeechServer`. | (done) |  |
 
@@ -215,7 +215,7 @@ stateDiagram-v2
 | `Stopped` | プロセスは動いていない。まだ起動していないか、問題なく終わったところである。アドレスはない。 |
 | `Preparing` | プロセスを起動しているところである。同梱物を確かめて起動し、応答を待ってから、モデルを温める。 |
 | `Ready` | プロセスがループバックのアドレスで応答し、そのアドレスをサーバーのアドレスとして公開している。 |
-| `Stopping` | 停止を求められたところである。アドレスを取り下げ、プロセスを終わらせて回収している。後始末の待ちでプロセスがなくなったことを確かめられないときは、後始末を始めてから30秒まで、プロセスを探しながらこの状態にとどまる（#1786）。 |
+| `Stopping` | 停止を求められたところである。アドレスを取り下げ、プロセスを終わらせて回収し、終わったことを持ち主に伝える。これが済むまで、そのプロファイルの新しい起動は断られる。後始末の待ちでプロセスがなくなったことを確かめられないときは、後始末を始めてから30秒まで、プロセスを探しながらこの状態にとどまる（#1786）。 |
 | `Failed` | 起動か実行が、エラーコードとともに失敗した。アドレスは公開しない。 |
 
 ### 遷移
@@ -228,7 +228,7 @@ stateDiagram-v2
 | `Preparing` | 起動に失敗した | 実行ファイルか同梱物がない、プロセスが終わった、応答が違うかない、起動が時間切れになった、のどれかのとき。 | `Failed` | プロセスを終わらせ、エラーコードをすぐに伝える。後始末の待ちでなくなったことを確かめられないプロセスは、停止中と同じようにあとで探し、30秒たっても残っていれば、確かめられない終わりとしてサーバーを失敗にする。 |
 | `Preparing`、`Ready` | `stop()` |  | `Stopping` | アドレスを取り下げ、モデルを温める処理を取り消す。 |
 | `Ready` | プロセスが終わった | 停止を求めていないのにプロセスが終わったとき。 | `Failed` | アドレスを取り下げ、終わったことを伝える。 |
-| `Stopping` | プロセスが終わった | プロセスと待機の処理がなくなったことを確かめられたとき。後始末の待ちの終わりに確かめられたときと、あとで探してプロセスがなくなったのを見つけたときである。探すのは、後始末を始めてから30秒までである（#1786）。 | `Stopped` |  |
+| `Stopping` | プロセスが終わった | 終わったことを持ち主に伝え、プロセスと待機の処理がなくなったことを確かめられたとき。後始末の待ちの終わりに確かめられたときと、あとで探してプロセスがなくなったのを見つけたときである。探すのは、後始末を始めてから30秒までである（#1786）。 | `Stopped` |  |
 | `Stopping` | 終わりを確かめられない | 後始末の待ちのうちに待機の処理が終わらないとき、後始末を始めてから30秒たった最後の確認でもプロセスが残っているとき、持ち主への終了の通知が失敗したときである。試験はあとの2つの経路を通る。プロセスの経路では、代わりのサーバーのプロセスを、短くした上限を過ぎても残っていることにする。 | `Failed` |  |
 | `Stopped`、`Failed` | `start()`を断る | すでに一度動いたとき。再起動は新しい`SpeechServer`で行う。 | （終わり） |  |
 

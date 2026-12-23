@@ -198,7 +198,8 @@ type Hook<T> = Option<Box<dyn Fn(T) + Send + Sync>>;
 pub struct Hooks {
     /// The server ended, for any reason. Called once, after its child is gone, or after the stop's
     /// waits when they could not confirm that and the child is looked for later
-    /// ([`END_CHECK_LIMIT`]).
+    /// ([`END_CHECK_LIMIT`]). A server that was stopped says [`State::Stopping`] until this
+    /// returns.
     pub on_end: Hook<Profile>,
     /// The server failed with this code. For the usage events.
     pub on_failure: Hook<Code>,
@@ -627,14 +628,13 @@ impl Inner {
         if low_latency {
             let speech = &rows[0]["speech"];
             let device = speech.get("device").and_then(Value::as_str).unwrap_or("CPU");
-            // Only a profile that may have a standby, with the model it was made for, on a GPU.
+            // Only a profile that may have a standby, with the model it was made for, on a GPU. With
+            // another model or on the CPU the saved choice stays dormant.
             let architecture = speech.get("architecture").and_then(Value::as_str);
-            let unsupported = self.profile.spec().low_latency.is_none_or(|needed| architecture != Some(needed));
-            if unsupported || device.eq_ignore_ascii_case("cpu") {
-                let reason = if unsupported { "model_unsupported" } else { "on_cpu" };
-                return Err(Failure::new(Code::SpeechServerLowLatencyRequiresGpuIrodori, READY, reason));
+            let supported = self.profile.spec().low_latency.is_some_and(|needed| architecture == Some(needed));
+            if supported && !device.eq_ignore_ascii_case("cpu") {
+                self.shared.lock().unwrap().standby = Some(Arc::new(LowLatencyStandby::new(port)));
             }
-            self.shared.lock().unwrap().standby = Some(Arc::new(LowLatencyStandby::new(port)));
         }
         // This thread has to keep reading the child's output and watching for its exit
         // while the warm-up runs, and that can take many seconds.
@@ -927,12 +927,9 @@ impl Inner {
             } else {
                 watched.as_ref().map(|failed| failed.code)
             };
-            // A stop is still stopping while its child is looked for; a failure says itself at once.
-            shared.health.state = match failure {
-                Some(_) => State::Failed,
-                None if later.is_some() => State::Stopping,
-                None => State::Stopped,
-            };
+            // A failure says itself at once. A stop is still stopping until its end is told and the
+            // run is done.
+            shared.health.state = if failure.is_some() { State::Failed } else { State::Stopping };
             shared.health.base_url = None;
             shared.health.error_code = failure;
             failure
@@ -948,10 +945,19 @@ impl Inner {
                 causes.push(Failure::new(Code::SpeechServerNotificationFailed, HOOKS, "on_end_panicked"));
             }
         }
+        {
+            // Together: whoever reads Stopped can start the profile again at once, and a `close`
+            // that saw the run done reads Stopped.
+            let mut shared = self.shared.lock().unwrap();
+            if later.is_none() && shared.health.state == State::Stopping {
+                shared.health.state = State::Stopped;
+            }
+            self.done.finish();
+        }
+        // After `done`, for the same reason: this may find the child gone and say Stopped at once.
         if let Some(ending) = later {
             causes.extend(self.check_end_later(ending, cleanup + self.launch.end_check_limit));
         }
-        self.done.finish();
         // Release the run's handle outside the lock before writing diagnostics. An
         // unconfirmed preview retains its own handle for a later close.
         let child = self.shared.lock().unwrap().child.take();

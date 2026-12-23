@@ -49,8 +49,8 @@ pub struct SpeechProfileSpec {
     /// `asr` one, #1242).
     pub settings_row: Profile,
     pub warm_up: WarmUp,
-    /// The model architecture the low-latency standby needs (`speech_server_low_latency_requires_gpu_irodori`
-    /// otherwise), or None when the profile may not have one.
+    /// The model architecture the low-latency standby needs, or None when the profile may not have
+    /// one.
     pub low_latency: Option<&'static str>,
 }
 
