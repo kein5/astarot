@@ -1585,6 +1585,10 @@ fn an_input_chosen_for_the_captions_alone_gives_way_to_the_device_page() {
     };
     let run = Run::start_with(|config, services| {
         services.audio = Arc::new(support::TwoOfEach);
+        // The microphone is connected, the output is not; the computer's own devices are not read.
+        let capture = astarot_test_fakes::transcription_capture::FakeCapture::new();
+        capture.add_endpoint(astarot_transcription::capture::Source::Mic, "alsa.mic", "Headset");
+        services.transcription.capture = Arc::new(move |_| Arc::new(capture.clone()));
         config["REALTIME_ASR_SETTINGS"] = serde_json::json!({ "mic": own("alsa.mic", "Audio/Source"), "speaker": own("alsa.out", "Audio/Sink") });
     });
     run.ready();
@@ -1597,7 +1601,9 @@ fn an_input_chosen_for_the_captions_alone_gives_way_to_the_device_page() {
     let microphone = "Realtime captions microphone: Use this page's microphone";
     let speaker = "Realtime captions listening: Use this page's speaker";
 
-    assert!(stage.says("Speech recognition listens to: alsa.mic"));
+    stage.frames_until("both inputs are named from the list", |stage| {
+        ["Headset", "the output chosen, which is not connected"].iter().all(|device| stage.says(&format!("Speech recognition listens to: {device}")))
+    });
     stage.tab_to(Role::Button, microphone);
     stage.key(Key::Space);
     stage.frames_until("the microphone's row is gone", |stage| stage.find(Role::Button, microphone).is_none());
