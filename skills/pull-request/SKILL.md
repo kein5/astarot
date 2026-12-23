@@ -76,16 +76,13 @@ Before you post or update, search the text for people's names and local paths.
 
    Apart from the headings, only the key points at the top of the summary are in English. Write the other sections in Japanese only.
 
-4. Check whether the files you changed are in the list in `.github/CODEOWNERS`. The list gives only paths from the root, so the command below tells you. If it prints nothing, none of them are in the list.
+4. Check whether you changed a file of the code owner (`.github/CODEOWNERS`). This prints each one:
 
    ```sh
-   git diff --no-renames --name-only origin/main...HEAD | awk '
-     NR == FNR { if ($1 ~ /^\//) owned[substr($1, 2)]; next }
-     { for (p in owned) if ($0 == p || (p ~ /\/$/ && index($0, p) == 1)) { print; break } }
-   ' .github/CODEOWNERS -
+   python tools/ci/code_owner_label.py --base origin/main
    ```
 
-   If any are, start the English key points with "This PR requires a code owner review." and the Japanese summary with 「コードオーナーのレビューが要るPRです。」, and list the files the command printed. The required check `code-owner-label` fails on such a pull request until the code owner adds the label `code-owner-approved`. Leave it failing, and do not add the label yourself. For merging, follow "Who decides to merge" in 6.
+   If any are, start the English key points with "This PR requires a code owner review." and the Japanese summary with 「コードオーナーのレビューが要るPRです。」, and list those files. The required check `code-owner-label` fails on such a pull request until the code owner adds the label `code-owner-approved`. Leave it failing, and do not add the label yourself. For merging, follow "Who decides to merge" in 6.
 
 ## 5. Record what needs a decision
 
@@ -106,28 +103,15 @@ To refer to an item from elsewhere in the description, write its number, as in �
 - If a check fails, read the log (`gh run view <run-id> --log-failed`) and fix the cause. In the UI tests, the end of the log may be the output of another test. Find the name of the failed test in the check's annotations (`gh api repos/{owner}/{repo}/check-runs/<check-run-id>/annotations`). When the cause does not seem to lie in the pull request's changes, sort it out with the ci-triage skill. `code-owner-label` is the exception while its error is "Waiting for a code owner": it fails until the code owner adds the label ("Who decides to merge" below). Look for the cause of any other error, as with the other checks.
 - Read every CodeRabbit and human review comment. Fix what each one points out, or reply on its thread with why not, and resolve the conversation ("CodeRabbit, SonarCloud and Bencher" in `CONTRIBUTING.md`). The `main` and `release/*` rulesets require every conversation to be resolved before merging.
 
-Merge only after you have confirmed these five things (decision of 2026-12-02).
-
-1. The checks are for the latest head.
-2. Every check has finished. Take the newest result for each check name: a rerun lists several results with the same name, so do not judge by an old result. Do not merge while a check is queued or in progress. A `cancelled` result is not a result, so rerun the job and judge by the new one (the ci-triage skill).
-3. The required checks of the base branch's ruleset are all `success`. `gh pr checks <number> --required` lists them. On main they are the tests without models on Linux and Windows (`headless`), the commit message check, the dependency review, the repository checks (`checks`) and the code owner's label (`code-owner-label`), plus CodeQL. The ruleset is the authoritative list, and this skill does not copy it. A required check that is not `success` stops the merge, even when its failure looks unrelated to the pull request.
-4. Each of the other checks is `success`, `neutral` or `skipped`, or it failed for a reason unrelated to the pull request's changes and the description records it as given in "Unrelated check failures" below.
-5. `mergeable` is `MERGEABLE`, and `mergeStateStatus` is `CLEAN`. When the only checks that did not pass are the ones recorded under 4, `UNSTABLE` is also acceptable.
+Merge only when this says that the pull request meets the conditions (decision of 2026-12-02):
 
 ```sh
-sha=$(gh pr view <number> --json headRefOid --jq .headRefOid)
-gh api "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" --jq '
-  .check_runs | group_by(.name) | map(max_by(.started_at))
-  | .[] | "\(.conclusion // .status)\t\(.name)"'
-gh pr checks <number> --required
-gh pr view <number> --json headRefOid,mergeable,mergeStateStatus
+python tools/merge_ready.py <number>
 ```
 
-Also check that `headRefOid` from the last command is the same SHA as the one used in the first. If it differs, a push came in while you were checking, so start again from the beginning. `mergeable` and `mergeStateStatus` are `UNKNOWN` until GitHub has finished computing them, so in that case wait a while and read them again.
+It prints every condition that is not met, and what you still have to read yourself. Nothing merges while a check is queued, running or cancelled, or while a required check has not passed, whatever the cause. Run it right before you merge, on the head you are about to merge. When every condition is met it prints the command to merge with, which GitHub refuses if a push came in since.
 
-- Right before you merge, run the command in item 4 of section 4 again on the head you are about to merge. If it prints a file, stop: the code owner merges this pull request ("Who decides to merge" below). The check `code-owner-label` holds it only until the label is on, and a label from before the last push still counts for GitHub, so a merge button that works is not an approval.
-- Merge with a merge commit (`gh pr merge <number> --merge`). Do not use squash or rebase.
-- If main moved just before the merge, also check that the changes do not conflict in meaning (the same setting key, the same section of the spec).
+If main moved just before the merge, also check that the changes do not conflict in meaning (the same setting key, the same section of the spec).
 
 ### Unrelated check failures
 
