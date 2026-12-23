@@ -213,9 +213,8 @@ fn plugin_faults_are_latched_and_never_retry() {
         );
     }
 }
-#[cfg(unix)]
 #[test]
-// CT-35 (docs/spec/contracts.md): emergency stop reaps the child.
+// CT-35 (docs/spec/contracts.md): emergency stop reaps the child, on Windows too.
 fn plugin_emergency_stop_reaps_child_and_blocks_restart() {
     let dir = tempfile::tempdir().unwrap();
     let c = core(dir.path(), Services::default());
@@ -577,7 +576,6 @@ fn plugin_draft_rewiring_preserves_saved_route_until_save() {
     c.plugin_branch(&saved, "chat", "core.file.txt").unwrap().run("new").unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 // CT-35 (docs/spec/contracts.md): saving a disconnect prevents a pending launch.
 fn plugin_disconnect_between_verification_and_spawn_blocks_input() {
