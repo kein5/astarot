@@ -189,6 +189,17 @@ pub fn refusal_page(code: Option<&str>, reason: Option<&str>, fallback: Option<P
     fallback
 }
 
+/// The settings page that `why` text to speech could not start sends the user to.
+pub fn tts_start_page(why: Key) -> PageId {
+    if why == voice_ui::errors::VOICE_ROUTE_MUTED {
+        PageId::Device
+    } else if why == voice_ui::errors::SPEECH_SERVER_MODEL_TOO_NEW {
+        PageId::Updater
+    } else {
+        PageId::Tts
+    }
+}
+
 /// The notice of a line the core sent by itself, or none for a line that is no notice.
 pub fn notice_of(push: &Push) -> Option<Notice> {
     let result = &push.result;

@@ -2963,7 +2963,7 @@ impl SettingsApp {
             (Some(refusal.words()), Some(refusal.page()))
         } else if let Some(snap) = realtime_snap.as_ref() {
             if let Some(key) = snap.tts_start_error {
-                (Some(key.to_string()), Some(PageId::Tts))
+                (Some(key.to_string()), Some(crate::notices::tts_start_page(key)))
             } else if snap.last_error_code.as_deref() != Some("tts_enable_cancelled") {
                 (snap.last_error.clone(), snap.last_error_page)
             } else {
