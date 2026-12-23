@@ -32,18 +32,19 @@ class ScopesOfAPath(unittest.TestCase):
             "native/core/src/lib.rs": {"rust", "rustdoc"},
             "native/ops/data/translation_models.json": {"rust"},
             "native/ui/Cargo.toml": {"rust", "rustdoc", "crates"},
-            "native/source-bridge/main.c": {"voice"},
-            "Cargo.lock": {"rust", "crates"},
+            "native/source-bridge/main.c": set(),
+            # The light checks run its tests.
+            "tools/text-gates/src/main.rs": {"rustdoc"},
+            "Cargo.lock": {"rust", "rustdoc", "crates"},
             "deny.toml": {"crates"},
             "locales/ja.yml": {"rust"},
-            "tools/build_linux.py": {"voice"},
-            "tools/check_site_links.mjs": {"voice", "ui"},
-            "tests/voice/test_linux_package.py": {"voice"},
-            # tests/voice reads the workflows (test_security_regressions.py, test_required_checks.py).
-            ".github/workflows/release.yml": {"voice", "workflows"},
-            "NOTICE.md": {"rust", "voice", "links", "refs"},
-            "AGENTS.md": {"links", "refs"},
-            "native/core/README.md": {"links", "refs"},
+            "tools/build_linux.py": set(),
+            "tools/check_site_links.mjs": {"ui"},
+            ".github/workflows/release.yml": {"workflows"},
+            ".github/dependabot.yml": {"workflows"},
+            "mise.toml": {"ui", "rust", "rustdoc", "workflows", "crates", "hooks"},
+            "NOTICE.md": {"rust"},
+            "native/core/README.md": set(),
             "hk.pkl": {"hooks"},
             "site/ja/index.mdx": set(),
         }.items():
@@ -106,6 +107,14 @@ class ChangedFiles(unittest.TestCase):
         self.assertNotIn("[voice pytest]", output)
         self.assertNotIn("[new commits]", output)
 
+    def test_any_change_runs_the_scopes_that_read_files_all_over_the_repository(self):
+        # A page of the guide, which tests/voice (test_support_matrix.py) and the reference check read.
+        self.write("site/ja/guide/support.md")
+        output = self.plan()
+        for step in ("[Ruff]", "[voice pytest]", "[lychee]", "[Document references]"):
+            self.assertIn(step, output)
+        self.assertNotIn("[Cargo check]", output)
+
     def test_committed_changed_new_and_deleted_files_count(self):
         self.write("tools/b.py")
         self.commit("feat: b")
@@ -114,8 +123,7 @@ class ChangedFiles(unittest.TestCase):
         self.write("hk.pkl")
         output = self.plan()
         self.assertIn("4 changed files since base", output)
-        for line in ("  voice: tools/b.py", "  rust: native/core/src/old.rs", "  links: DESIGN.md", "  hooks: hk.pkl",
-                     "  commits: 1 new"):
+        for line in ("  rust: native/core/src/old.rs", "  hooks: hk.pkl", "  commits: 1 new"):
             self.assertIn(line, output)
         self.assertIn("[new commits] cog check", output)
 

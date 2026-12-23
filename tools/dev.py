@@ -59,7 +59,7 @@ OSV_LOCKFILES = ("uv.lock", "tools/updater-sign/Cargo.lock", "site/package-lock.
 # Without --base, as on pushes and the daily run, a finding fails.
 DEPENDENCY_FILES = ("Cargo.toml", "Cargo.lock", "package.json", "package-lock.json", "pyproject.toml", "uv.lock")
 OSV_CONFIG = "osv-scanner.toml"
-# The helper programs in native/ that are C and no Cargo package; tests/voice builds and tests them.
+# The helper programs in native/ that are C and no Cargo package.
 C_HELPERS = ("native/screen-capture/", "native/source-bridge/", "native/voice-gate/")
 # The files outside native/ that the crates and their tests read, so a change to one is a change to
 # them. tests/devtools/test_dev_changed.py fails when a path in the Rust sources is missing here.
@@ -68,9 +68,10 @@ RUST_READS = ("NOTICE.md", "config/pipewire/", "distribution/icons/", "distribut
               "docs/records/rvc-base-artifacts.proposal.json",
               "docs/spec/reference/error-codes.md", "docs/spec/reference/ipc-endpoints.md", "fonts/", "locales/",
               "tests/contracts/", "tools/appimage/astarot.desktop", "tools/spec_core_catalog.json", "tools/state_machines/")
-# What the packaging, release and workflow tests of the voice scope read, besides tools/ and tests/.
-VOICE_READS = (".github/", "NOTICE.md", "LICENSE", "config/", "distribution/", "fonts/", "licenses/", "mise.toml",
-               "pyproject.toml", "uv.lock")
+# What check --changed runs for any change. These scopes finish in seconds, and they read files all
+# over the repository (tests/voice reads Rust sources, lock files and pages of the guide), so a list
+# of what they read would fall behind.
+FOR_ANY_CHANGE = ("voice", "links", "refs")
 # osv-scanner's exit code when it finds a known vulnerability; its other failures are errors (127).
 OSV_FOUND = 1
 # What a Git hook sets to point git at its repository. No child gets them, so that git, cog and
@@ -224,34 +225,34 @@ def scopes(args):
 
 
 def scopes_for(path):
-    """The scopes besides the light checks that a change to `path` can fail (check --changed).
-    Two are left out because they are no part of `all` either: vulns asks osv.dev over the network,
-    and CI runs secrets on every pull request. integration is a test of native/app, which rust runs."""
+    """The scopes besides the light checks and FOR_ANY_CHANGE that a change to `path` can fail
+    (check --changed). Two are left out because they are no part of `all` either: vulns asks osv.dev
+    over the network, and CI runs secrets on every pull request. integration is a test of native/app,
+    which rust runs."""
+    if path in ("mise.toml", "mise.lock"):
+        # They pin the tool of every scope.
+        return set(GROUPS["all"]) - set(GROUPS["quick"]) - set(FOR_ANY_CHANGE) - {"integration"}
     name, found = PurePosixPath(path).name, set()
     if path.startswith("native/") and not path.startswith(C_HELPERS) and not path.endswith(".md"):
-        found.update(("rust", "rustdoc") if path.endswith((".rs", "Cargo.toml")) else ("rust",))
+        found.add("rust")
     if path.startswith(RUST_READS) or path in ("Cargo.toml", "Cargo.lock", ".config/nextest.toml"):
         found.add("rust")
-    if path.startswith(("tools/", "tests/", *C_HELPERS, *VOICE_READS)) and not path.endswith(".md") or path == "NOTICE.md":
-        found.add("voice")
+    if name.endswith(".rs") or name in ("Cargo.toml", "Cargo.lock"):
+        found.add("rustdoc")
     if name.endswith(".mjs") or path == "biome.json":
         found.add("ui")
-    if path.startswith((".github/workflows/", ".github/actions/")) or path == ".github/zizmor.yml":
+    if path.startswith((".github/workflows/", ".github/actions/")) or path in (".github/dependabot.yml", ".github/zizmor.yml"):
         found.add("workflows")
     if name in ("Cargo.toml", "Cargo.lock") or path == "deny.toml":
         found.add("crates")
-    if name.endswith(".md") or path == "lychee.toml":
-        found.add("links")
-    if name.endswith(".md") or path.startswith("tools/ref_gate/"):
-        found.add("refs")
     if path == "hk.pkl":
         found.add("hooks")
     return found
 
 
 def select_changed(args, root):
-    """Sets `args.selected` to the light checks and the scopes of the files that differ from the
-    merge base of --base (origin/HEAD without it), and says which file brought each scope in."""
+    """Sets `args.selected` to the light checks, FOR_ANY_CHANGE and the scopes of the files that differ
+    from the merge base of --base (origin/HEAD without it), and says which file brought each scope in."""
     args.base = args.base or "origin/HEAD"
     base, changed = changed_files(args, root, "--changed")
     reasons = {}
@@ -261,8 +262,9 @@ def select_changed(args, root):
     commits = probe(["git", "rev-list", "--count", f"{base}..HEAD"], root)
     if commits.returncode:
         raise DevError("Cannot count the commits since --base.")
-    selected = [scope for scope in GROUPS["all"] if scope in GROUPS["quick"] or scope in reasons]
-    print(f"{len(changed)} changed files since {args.base}. Light checks: {', '.join(GROUPS['quick'])}")
+    always = GROUPS["quick"] + (FOR_ANY_CHANGE if changed else ())
+    selected = [scope for scope in GROUPS["all"] if scope in always or scope in reasons]
+    print(f"{len(changed)} changed files since {args.base}. In any case: {', '.join(always)}")
     for scope in selected:
         if paths := reasons.get(scope):
             print(f"  {scope}: {printable(paths[0])}" + (f" and {len(paths) - 1} more" if len(paths) > 1 else ""))
