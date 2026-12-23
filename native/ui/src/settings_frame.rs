@@ -66,7 +66,8 @@
 //! # Keyboard
 //!
 //! Tab goes through the search, the menu and the page in that order; the button of the uses stands
-//! in the menu, above the groups it chooses pages of. In the search,
+//! in the menu, above the groups it chooses pages of. F6 goes past them, between the
+//! menu and the page. In the search,
 //! Down and Up move through the results, Enter opens the one marked (the first when none is) and
 //! Escape puts the results away and stays in the field. A result opens its page with the folds
 //! around the setting opened, brings the setting's section into view, marks it for a moment and
@@ -95,6 +96,7 @@ pub(crate) const PANE_RADIUS: f32 = 10.0;
 
 use crate::core_link::{CoreLink, Watch};
 use crate::scroll_anchor::{AnchorKind, ScrollAnchor};
+use crate::areas::Area;
 use crate::tab_stops::TabStops;
 use menu_row::{MenuRow, ROW_PADDING, menu_row, words_scale};
 
@@ -239,6 +241,9 @@ pub struct SettingsFrame {
     to_top: bool,
     /// The controls of the page open now, so that Tab goes through them where the page scrolls.
     page_stops: TabStops,
+    /// The list of pages with the search, as it was drawn last. The keyboard comes in at the page
+    /// that is open.
+    menu_area: Area,
     /// Keeps the visible section or card pinned when banners above it change height.
     page_anchor: ScrollAnchor,
     /// Set when the page's scroll position was explicitly moved by a page switch.
@@ -371,6 +376,11 @@ impl SettingsFrame {
         self.more_pages
     }
 
+    /// The list of pages and the page for F6, as they were drawn in this frame.
+    pub(crate) fn areas(&self) -> [Area; 2] {
+        [self.menu_area, Area { keys: false, entry: self.page_stops.entry() }]
+    }
+
     /// Where the parts were laid out in the last frame.
     pub fn layout(&self) -> FrameLayout {
         self.layout
@@ -427,6 +437,7 @@ impl SettingsFrame {
             self.reveal = None;
         }
         self.expire_reveal(ui);
+        self.menu_area = Area::default();
         self.moved = self.was_in_scroll.replace(cx.in_scroll).is_some_and(|was| was != cx.in_scroll);
 
         let narrow = is_narrow(theme, cx.width);
@@ -553,6 +564,7 @@ impl SettingsFrame {
             self.results_open = true;
         }
         self.search_was_focused = focused;
+        self.menu_area.keys |= focused;
         let over_results = ui.pointer().is_some_and(|at| contains(self.results_rect, at));
         let clicking_results = over_results && (ui.input().pressed || ui.input().down || ui.input().released);
         if !focused && !clicking_results {
@@ -726,6 +738,8 @@ impl SettingsFrame {
         if std::mem::take(&mut self.focus_menu_button) {
             ui.focus(&button);
         }
+        self.menu_area.keys |= button.focused();
+        self.menu_area.entry = Some(button);
         let escaped = button.focused() && self.menu_open && ui.input().preedit.is_empty() && ui.take_key(Key::Escape);
         if button.changed() || escaped {
             self.menu_open = !self.menu_open;
@@ -744,16 +758,14 @@ impl SettingsFrame {
         let gap = theme.spacing.small;
         let column = ui.column().w_fill();
         let column = if cx.in_scroll { column } else { column.h_fill() };
-        let (_, response) = column.children_with_response(|ui| {
-            if cx.in_scroll {
-                ui.column().w_fill().px(MENU_SIDE).children(|ui| self.menu_items(ui, cx, usage, false));
-            } else {
-                ui.scroll().fill().px(MENU_SIDE).pb(gap).children(|ui| self.menu_items(ui, cx, usage, false));
-            }
+        let (focused, response) = column.children_with_response(|ui| {
+            let items = if cx.in_scroll { ui.column().w_fill() } else { ui.scroll().fill().pb(gap) };
+            let focused = items.px(MENU_SIDE).children(|ui| self.menu_items(ui, cx, usage, false));
             // The line says that the rows above it scroll on.
             separator(ui, theme);
-            ui.column().w_fill().px(MENU_SIDE).py(gap).children(|ui| self.setup_entry(ui, theme));
+            focused | ui.column().w_fill().px(MENU_SIDE).py(gap).children(|ui| self.setup_entry(ui, theme))
         });
+        self.menu_area.keys |= focused;
         response.rect()
     }
 
@@ -768,6 +780,7 @@ impl SettingsFrame {
             separator(ui, theme);
             focused |= self.setup_entry(ui, theme);
         });
+        self.menu_area.keys |= focused;
         if focused && self.menu_open && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
             self.menu_open = false;
             self.to_top = true;
@@ -880,6 +893,9 @@ impl SettingsFrame {
             self.open_page(current);
             self.menu_page = Some(current);
             ui.request_repaint();
+        }
+        if open_row.is_some() {
+            self.menu_area.entry = open_row;
         }
         stops.iter().any(Response::focused)
     }
@@ -1044,6 +1060,7 @@ impl SettingsFrame {
         if self.shown_page != Some(page) {
             self.shown_page = Some(page);
             self.watch = Watch::new();
+            self.page_stops.forget();
         } else if self.moved {
             self.page_stops.moved();
         }

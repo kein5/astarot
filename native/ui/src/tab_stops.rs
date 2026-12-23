@@ -39,6 +39,8 @@ pub struct TabStops {
     /// The place of the stop that hands its keyboard over in this frame, and how many stops
     /// there were ([`TabStops::moved`]).
     handed: Option<(usize, usize)>,
+    /// The stop that had the keyboard last, also after it went elsewhere.
+    left: Option<Id>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +84,17 @@ impl TabStops {
     /// [`begin`](Self::begin).
     pub fn moved(&mut self) {
         self.handed = self.last.map(|last| (last.at, self.stops.len()));
+    }
+
+    /// Where the keyboard comes back to these stops: the one it was on last, or the first.
+    pub fn entry(&self) -> Option<Response> {
+        let left = self.stops.iter().find(|stop| Some(stop.id()) == self.left);
+        left.or(self.stops.first()).copied()
+    }
+
+    /// The stops are other ones from now on, such as those of another page.
+    pub fn forget(&mut self) {
+        self.left = None;
     }
 
     /// Starts a frame: the stops are declared again, in Tab order.
@@ -197,6 +210,7 @@ impl TabStops {
             return false;
         };
         let stop = self.stops[at].id();
+        self.left = Some(stop);
         let arrived = self.last.is_none_or(|last| last.stop != stop);
         let pointer_active = ui.input().pressed || ui.input().down;
         // Track whether focus arrived via keyboard/programmatic focus rather than a pointer press.

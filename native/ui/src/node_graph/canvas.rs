@@ -448,6 +448,8 @@ pub struct GraphCanvas {
     pending_canvas_focus: bool,
     /// Last node focused or navigated to, used as the single roving Tab stop.
     pub roving_focus_id: Option<String>,
+    /// That node as it was drawn last: where F6 brings the keyboard into the graph.
+    pub(super) entry: Option<Response>,
     /// Currently selected edge (shows thick stroke + red × midpoint button).
     pub selected_edge: Option<EdgeKey>,
     /// Active placement mode kind (`Some("core.asr")` -> crosshair + translucent 10 px ghost card).
@@ -691,6 +693,7 @@ impl GraphCanvas {
         mut settings: CardSettings<'_>,
     ) -> Vec<CanvasEvent> {
         let mut events = Vec::new();
+        self.entry = None;
         // Ensure roving Tab stop always points to an existing node.
         if self
             .roving_focus_id
@@ -936,6 +939,9 @@ impl GraphCanvas {
                             if is_pending_focus {
                                 ui.focus(&resp);
                                 self.pending_focus = None;
+                            }
+                            if is_roving {
+                                self.entry = Some(resp);
                             }
                             events.extend(actions.into_iter().map(CanvasEvent::Setting));
                             used.hovered |= rows.hovered;
@@ -1191,6 +1197,9 @@ impl GraphCanvas {
                             if self.pending_focus.as_deref() == Some(meta.id.as_str()) {
                                 ui.focus(&resp);
                                 self.pending_focus = None;
+                            }
+                            if is_roving {
+                                self.entry = Some(resp);
                             }
                             if resp.clicked() {
                                 self.roving_focus_id = Some(meta.id.clone());

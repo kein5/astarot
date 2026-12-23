@@ -61,8 +61,9 @@ impl ListTools {
 
     /// The search at the right end of the sidebar's first row: a button that opens to its left into
     /// a field of the same height, and is the end of that field while it is open. The button keeps
-    /// its place and the row its height, so that nothing else moves.
-    pub fn search(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, blocked: bool) {
+    /// its place and the row its height, so that nothing else moves. Returns whether the keyboard is
+    /// in it.
+    pub fn search(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, blocked: bool) -> bool {
         let name = words::FIND.to_string();
         let focus = if blocked { None } else { self.focus.take() };
         let side = column.tool_side(ui);
@@ -70,6 +71,7 @@ impl ListTools {
         let grown = ui.animate_with("find-workflows", f32::from(self.query.is_some()), motion);
         let lit = ui.animate("find-workflows-focus", f32::from(self.typing));
         let mut close = false;
+        let mut keys = false;
         ui.row().w_fill().justify_end().children(|ui| {
             let width = side + (ui.available_width() - side).max(0.) * grown;
             let base = ui.theme();
@@ -113,6 +115,7 @@ impl ListTools {
             if focus == Some(Focus::Button) {
                 ui.focus(&button);
             }
+            keys = self.typing || button.focused();
             if button.changed() && !blocked {
                 if self.query.is_some() {
                     close = true;
@@ -127,6 +130,7 @@ impl ListTools {
             ui.take_key(Key::Escape);
             ui.request_repaint();
         }
+        keys
     }
 
     /// The line in place of the rows when the search finds none.

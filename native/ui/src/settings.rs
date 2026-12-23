@@ -50,7 +50,7 @@ use serde_json::{Value, json};
 use self::stop_question::AskedIn;
 use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
-use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
+use crate::feature_switches::{Block, Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
 use crate::model_downloads::ModelDownloads;
 use crate::io_flow::{IoFlow, ProjectAction, Projects};
@@ -1464,10 +1464,10 @@ impl SettingsApp {
                 let readiness = self.setup_monitor.readiness();
                 let mic_input = readiness.recognition_block();
                 if let Some(block) = &mic_input {
-                    status_readout(ui, theme, ReadoutTone::Warning, &block.words());
+                    status_readout(ui, theme, ReadoutTone::Warning, &recognition_words(block));
                 }
                 if let Some(block) = readiness.block(Feature::Listening).filter(|block| mic_input.as_ref() != Some(block)) {
-                    status_readout(ui, theme, ReadoutTone::Warning, &format!("{}: {}", Feature::Listening.label(), block.words()));
+                    status_readout(ui, theme, ReadoutTone::Warning, &format!("{}: {}", Feature::Listening.label(), recognition_words(&block)));
                 }
                 let mic_missing = matches!(progress.step(SetupStepId::Device).detail, StepDetail::Device { mic: None, mic_required: true, .. })
                     && !self.recognition_has_own_input(crate::device_page::Source::Mic);
@@ -1591,6 +1591,9 @@ impl App for SettingsApp {
         // A replacement screen may return without drawing a band.
         self.main_focused = ui.window_focused();
         self.talk_indicator.begin_main_frame();
+        // While a hotkey is recorded, F6 is a key of it. The recording ends as its row is drawn.
+        let keeps_keys = self.hotkeys_page.recording().is_some() || self.graph_workspace && self.node_graph.own_dialog_open();
+        let to_area = crate::areas::asked(ui).filter(|_| !keeps_keys);
         let render_start = Instant::now();
         let (is_new_frame, should_quit) = self.bench.begin_frame(ui);
         self.poll_persistence_status();
@@ -1616,6 +1619,7 @@ impl App for SettingsApp {
             let cpui_theme = self.theme.to_cpui_theme();
             ui.set_themes(cpui_theme, cpui_theme);
             ui.set_appearance(Appearance::Dark);
+            ui.set_keymap(crate::areas::keymap());
             // A window made anew (the settings shown again from the tray) has not been told
             // yet, whatever the one before it was told.
             self.main_on_top = None;
@@ -2079,6 +2083,16 @@ impl App for SettingsApp {
         };
         self.title_bar = title_bar;
         self.frame = frame;
+        if let Some(way) = to_area {
+            let sidebar = self.node_graph.sidebar_area();
+            let [menu, page] = self.frame.areas();
+            let graph = [sidebar, self.node_graph.screen_area()];
+            let settings = [sidebar, menu, page];
+            if let Some(entry) = crate::areas::entry(if graph_workspace { &graph } else { &settings }, way) {
+                // While the key is there, so that the ring shows.
+                ui.focus(&entry);
+            }
+        }
         if open_graph_clicked {
             self.graph_workspace = true;
             ui.request_repaint();
@@ -3544,7 +3558,7 @@ impl SettingsApp {
                     } else if !known {
                         text::translation::LOADING.to_string()
                     } else if let Some(block) = &mic.block {
-                        block.words()
+                        recognition_words(block)
                     } else if waiting_for_logs && !snap.mic_active {
                         astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string()
                     } else {
@@ -4540,6 +4554,15 @@ impl SettingsApp {
             });
         *list_response = Some(resp);
     }
+}
+
+/// Why speech recognition cannot start, for its own page: the engine is chosen there, so the words
+/// do not send the user to the page they are on.
+fn recognition_words(block: &Block) -> String {
+    if block.reason == "asr_engine" {
+        return astarot_i18n::keys::cpui::first_run::REASON_ASR_ENGINE.to_string();
+    }
+    block.words()
 }
 
 /// Under a row's control while its change waits for the app to start again: the badge and the

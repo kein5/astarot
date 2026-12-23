@@ -389,6 +389,12 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         self.mark_center = x;
     }
 
+    /// Whether one of the controls of its rows, or the menu of a row, had the keyboard when it was
+    /// last drawn.
+    pub fn has_keyboard(&self) -> bool {
+        self.focus.is_some() || self.popup.is_some()
+    }
+
     /// Give each source row a face: a leading mark for its state, a note for its second line and
     /// a dot after the name for unsaved changes. Beside a mark, the note is all the second line
     /// shows. The whole detail stays in the accessible name and the tooltip, with the reason of a

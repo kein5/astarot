@@ -136,7 +136,8 @@ impl NodeGraphViewState {
         self.sidebar.shows_resources()
     }
 
-    pub(super) fn resource_cards(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
+    /// Returns the first of its buttons.
+    pub(super) fn resource_cards(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) -> Option<cpui::Response> {
         let theme = cx.theme;
         let snap = std::mem::take(&mut self.resources);
         // What runs is what uses the memory. With nothing on, the open workflow says what it would.
@@ -163,12 +164,12 @@ impl NodeGraphViewState {
                 status_readout(ui, theme, ReadoutTone::Warning, &preview_notice(reason));
             }
         });
-        let mut open = None;
+        let (mut open, mut first) = (None, None);
         if let Some(uses) = &uses {
             let name = if project.id == 0 || project.name.trim().is_empty() { sidebar::DEFAULT_NAME.to_string() } else { project.name.clone() };
             card(ui, theme, &tr!(words::BREAKDOWN, name = name).to_string(), |ui| {
                 let ruler = data.as_ref().map(|data| Ruler::own(data, resource));
-                open = breakdown(ui, theme, uses, ruler.as_ref());
+                (open, first) = breakdown(ui, theme, uses, ruler.as_ref());
                 if uses.is_empty() {
                     ui.text(words::NONE.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
                 } else if running.is_none() {
@@ -180,13 +181,16 @@ impl NodeGraphViewState {
             // Do not offer a dead link in builds without the resource page.
             if let Some(page) = PageId::from_id("resources") {
                 let label = sidebar::RESOURCE_SETTINGS.to_string();
-                let pressed = ui.button(&label).outline().small().icon(IconName::Settings).aria_label(&label).clicked();
-                if pressed && !blocked {
+                let button = ui.button(&label).outline().small().icon(IconName::Settings).aria_label(&label).response();
+                first.get_or_insert(button);
+                if button.clicked() && !blocked {
                     self.sidebar.leave_resources_for_settings();
                     actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
                 }
             }
-            if ui.button(sidebar::CATALOG.to_string()).outline().small().clicked() && !blocked {
+            let catalog = ui.button(sidebar::CATALOG.to_string()).outline().small().response();
+            first.get_or_insert(catalog);
+            if catalog.clicked() && !blocked {
                 actions.push(NodeGraphAction::OpenSetting("models.catalog"));
             }
         });
@@ -199,16 +203,18 @@ impl NodeGraphViewState {
                 self.ask_to_leave(Leaving::OpenNode { id: project.id, node });
             }
         }
+        first
     }
 }
 
-/// One line for each model, with a bar on the ruler of the card above. Answers the node to open.
-fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&Ruler>) -> Option<String> {
+/// One line for each model, with a bar on the ruler of the card above. Answers the node to open and
+/// the first button.
+fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&Ruler>) -> (Option<String>, Option<cpui::Response>) {
     let p = theme.palette;
     let scale = theme.ui_scaling_percent as f32 / 100.;
     let small = theme.typography.description;
     let wide = ui.available_width() >= ONE_LINE * scale;
-    let mut open = None;
+    let (mut open, mut first) = (None, None);
     let said = |state: State| match state {
         State::Running => words::RUNNING.to_string(),
         State::Held => words::HELD.to_string(),
@@ -276,7 +282,9 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
             };
             let mut button = |ui: &mut Ui<'_>| {
                 let label = tr!(words::OPEN_NODE, name = title.clone()).to_string();
-                if ui.button(words::OPEN.to_string()).ghost().small().aria_label(&label).clicked() {
+                let button = ui.button(words::OPEN.to_string()).ghost().small().aria_label(&label).response();
+                first.get_or_insert(button);
+                if button.clicked() {
                     open = Some(each.node.clone());
                 }
             };
@@ -305,7 +313,7 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
             });
         }
     });
-    open
+    (open, first)
 }
 
 #[cfg(test)]
@@ -408,7 +416,7 @@ mod tests {
             }
             let tree = ctx.accessibility();
             let texts: Vec<_> = tree.nodes.iter().flat_map(|(_, node)| [node.label(), node.value()]).flatten().map(str::to_owned).collect();
-            for words in [words::OFF.to_string(), words::NO_GPU.to_string(), "/ 8.0 GiB".to_owned(), "0.1".to_owned()] {
+            for words in [words::OFF.to_string(), words::NO_GPU.to_string(), "92".to_owned(), "MiB / 8.0 GiB".to_owned()] {
                 assert!(texts.iter().any(|said| *said == words), "{width} {words}: {texts:?}");
             }
             // The explanations are in the tooltip of the "i" beside the words, and not on the screen.

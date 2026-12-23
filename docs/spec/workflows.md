@@ -36,6 +36,14 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 
 The settings open in the same window, on Appearance, beside the sidebar. The heading of the list and its rows go back to the graph from the log, Resources and the settings. Escape does the same on the log and on Resources. On the log it first closes an open entry.
 
+F6 moves the keyboard from one area of the window to the next, and Shift+F6 to the one before (decided on 2026-12-24). After the last area comes the first. The areas, in their order, and where the keyboard goes in each:
+
+- **Sidebar.** The button of the screen that is open.
+- **List of pages**, while the settings are open. The page that is open.
+- **What the screen shows.** In the graph it is the node that Tab stops at, and in the log and Resources the first button. In a page of the settings it is the control that had the keyboard last, or the first one.
+
+An area without a control that takes the keyboard is passed over. The bottom bar counts as part of the last area, so F6 goes from there to the sidebar. The two keys do nothing while a dialog is open, while a hotkey is being recorded and while the input method has text that is not confirmed.
+
 Resources shows how much GPU memory is in use, how much running everything is expected to need, and a breakdown by node: one line for each node that needs memory, with its state, its amount and a button that opens its details. The breakdown is of the workflow that is on, or of the open one when none is on. Nodes that share one model share one line. Measuring separates the parts of the app but not the nodes, so the amounts in the breakdown are estimates. Below are links to the resource settings and the model catalog. Measuring and the memory budget are in [Cross-cutting behavior](cross-cutting.md#initialization-offline-use-and-missing-capabilities).
 
 In a window narrower than 680 px, or lower than 404 px without its title bar, the sidebar becomes a narrow strip by itself. This does not change the saved choice of the "Collapse workflows" button.
@@ -342,6 +350,14 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | ボトムバー | 低い1行の帯。アプリ全体に関わるものを右に並べる。[通知と警告](#通知と警告)、[いま生きている入出力](#いま生きている入出力)のアイコン、これまでの通知を出すベル、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定ではミュートを出さない |
 
 設定は同じウィンドウで、サイドバーの横に開き、最初に「デザイン」を表示する。「ログ」、「リソース」、設定からは、一覧の見出しか行を押すとグラフへ戻る。「ログ」と「リソース」ではEscでも戻る。「ログ」で行を開いているときは、先にその行を閉じる。
+
+F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領域へ、フォーカスが移る（2026-12-24の決定）。最後の領域の次は最初に戻る。領域の順番と、それぞれでフォーカスが移る先は次のとおり。
+
+- **サイドバー。** いま開いている画面のボタン。
+- **設定のページの一覧**（設定を開いている間だけ）。いま開いているページ。
+- **画面の中身。** グラフではTabが止まるノード、「ログ」と「リソース」では最初のボタン。設定のページでは最後にいた部品で、まだどこにもいなければ最初の部品。
+
+フォーカスを受ける部品がない領域は飛ばす。ボトムバーは最後の領域に含めるので、そこでF6を押すとサイドバーへ移る。ダイアログを開いている間、ホットキーの記録中、日本語入力の変換中は、どちらのキーも働かない。
 
 「リソース」は、使用中のGPUメモリ、全部を動かしたときに使う見込みの量、ノードごとの内訳を表示する。内訳はメモリを使うノードごとに1行で、状態、量、詳細を開くボタンを並べる。オンのワークフローの内訳を出し、オンのものがなければ開いているワークフローの内訳を出す。1つのモデルを共有するノードは1行にまとめる。測定で分けられるのはアプリの部分ごとまでで、ノードごとには分けられないため、内訳の量は見込みである。下にリソース設定とモデルカタログへのリンクを置く。測定とメモリの上限は[横断的な振る舞い](cross-cutting.md#初期化中オフライン能力の不足)にある。
 
