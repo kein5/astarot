@@ -3,7 +3,7 @@
 //! save, discard, or go back to the edits as they were.
 
 use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
-use astarot_i18n::keys::node_graph as ng;
+use astarot_i18n::keys::{io_flow as flow_text, node_graph as ng};
 use astarot_i18n::tr;
 use cpui::{IconName, Rect, Ui};
 use segal_cpui::{ReadoutTone, danger_theme, dialog, focus_when_shown, status_readout};
@@ -80,7 +80,8 @@ enum Stage {
 pub(super) struct Question {
     leaving: Leaving,
     stage: Stage,
-    save_failed: bool,
+    /// Why the last save failed.
+    save_failed: Option<astarot_i18n::Key>,
 }
 
 enum Answer {
@@ -156,7 +157,7 @@ impl NodeGraphViewState {
         if let Some(before) = self.leaving.take() {
             self.restart_put_off |= before.leaving.restarts() && !leaving.restarts();
         }
-        self.leaving = Some(Question { leaving, stage: Stage::Asked, save_failed: false });
+        self.leaving = Some(Question { leaving, stage: Stage::Asked, save_failed: None });
     }
 
     /// Takes a name or a setting still being typed as an edit. The canvas would drop the name once
@@ -215,7 +216,9 @@ impl NodeGraphViewState {
         if let Some(mut question) = self.leaving.take() {
             if question.stage == Stage::Saving {
                 question.stage = Stage::Open;
-                question.save_failed = true;
+                // Something else can have failed too, and be what the bar says.
+                let reason = cx.projects.notice.filter(|key| matches!(*key, flow_text::SAVE_BUSY | flow_text::SAVE_FULL));
+                question.save_failed = Some(reason.unwrap_or(ng::sidebar::SAVE_FAILED));
             }
             if question.stage == Stage::Withdrawn {
                 self.go_back(ui, &question.leaving);
@@ -342,8 +345,8 @@ impl NodeGraphViewState {
         dialog(ui, theme, LEAVE_DIALOG, &title.to_string(), |ui| {
             ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    if question.save_failed {
-                        status_readout(ui, theme, ReadoutTone::Failed, &ng::sidebar::SAVE_FAILED.to_string());
+                    if let Some(reason) = question.save_failed {
+                        status_readout(ui, theme, ReadoutTone::Failed, &reason.to_string());
                     }
                     if let Some(reason) = refusal {
                         status_readout(ui, theme, ReadoutTone::Warning, &reason.to_string());
@@ -731,6 +734,8 @@ mod tests {
     fn a_failed_save_stays_on_the_question_and_can_be_tried_again() {
         let mut desk = Desk::new();
         desk.host.saves = false;
+        // The bar still says that a stop failed.
+        desk.host.projects.notice = Some(flow_text::STOP_FAILED);
         desk.ask(Leaving::Open(2));
         assert!(!desk.says(&ng::sidebar::SAVE_FAILED.to_string()));
         desk.press(ng::leave::save::SWITCH);

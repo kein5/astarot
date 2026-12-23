@@ -3388,6 +3388,8 @@ io_flow:
     stop_files_end: "Saving to files ends here. The next save starts new files."
     saved: "Saved. The selected workflow has not changed."
     save_failed: "Check the name and reopen the latest saved version before saving again."
+    save_busy: "Not saved: another save is still running. Your edits are still open. Wait a moment, then save again."
+    save_full: "Not saved: the disk is full. Your edits are still open. Free some space, then save again."
     invalid_project: "Could not apply the workflow. Check the saved version, translators and running inputs."
     stopping: "Waiting for the inputs and outputs to stop"
     stopped: "Stopped the workflow."

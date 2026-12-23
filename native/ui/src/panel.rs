@@ -31,7 +31,7 @@ use crate::language_settings::LanguageView;
 use crate::message_box::{CHATBOX_MAX_LENGTH, SendRules, chatbox_length, is_too_long};
 use crate::notices::STARTUP_STEPS;
 use astarot_core::controller::messages::plan::Project;
-use crate::io_flow::{FileAction, Projects, FlowView, GpuView, LaneView};
+use crate::io_flow::{FileAction, Projects, FlowView, GpuView, LaneView, is_failure};
 use crate::quick_settings::QuickView;
 use crate::settings_frame::PageId;
 use crate::tab_stops::TabStops;
@@ -687,12 +687,7 @@ impl ControlPanel {
             if let Some(note) = projects.notice.filter(|key| {
                 !cx.switches.iter().any(|s| s.on) || !matches!(*key, flow_text::STOPPED | flow_text::APPLIED)
             }) {
-                let tone = match note {
-                    flow_text::STOP_FAILED | flow_text::SAVE_FAILED | flow_text::INVALID_PROJECT |
-                    flow_text::FILE_ERROR | flow_text::SHARE_FAILED | flow_text::IMPORT_FAILED |
-                    flow_text::RECOVERY_FAILED => ReadoutTone::Failed,
-                    _ => ReadoutTone::Info,
-                };
+                let tone = if is_failure(note) { ReadoutTone::Failed } else { ReadoutTone::Info };
                 status_readout(ui, theme, tone, &note.to_string());
                 if note != flow_text::STOPPING {
                     let dismiss = ui.button(flow_text::DISMISS_NOTICE).small().outline().self_stretch().response();
