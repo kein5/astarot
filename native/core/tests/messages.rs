@@ -1686,3 +1686,50 @@ echo '{"text":"   "}'
     assert_eq!(answer["result"]["output_failures"], json!([{"output":"osc", "error_code":"MESSAGE_OUTPUT_FAILED"}]));
     assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
 }
+
+/// A plugin that holds its answer keeps back its own chatbox line alone. The child answers only
+/// after every other output has arrived, so an output that waited for it would never come.
+#[cfg(unix)]
+#[test]
+fn plugin_at_work_holds_back_only_its_own_chatbox_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = json!({"id":"held","version":"1","license":"MIT","os":std::env::consts::OS,
+        "arch":std::env::consts::ARCH,"program":"child","protocol":1,"kind":"text.final"});
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    let answer = dir.path().join("answer");
+    std::fs::write(dir.path().join("child"), format!(r#"#!/bin/sh
+/bin/cat >/dev/null
+while [ ! -e '{}' ]; do /bin/sleep 0.01; done
+echo '{{"text":"changed"}}'
+"#, answer.display())).unwrap();
+    let (run, p, plugin, _) = plugin_chatbox_with(Some(dir.path()));
+    let core = run.ui.backend.core();
+    core.config().set("OVERLAY_LARGE_LOG", json!(true)).unwrap();
+    let (seen, arrived) = std::sync::mpsc::channel();
+    let spoken = seen.clone();
+    core.set_message_hooks(
+        Some(Arc::new(move |event: &OverlayMessage| {
+            seen.send(format!("{:?}", event.log)).unwrap();
+            Ok(())
+        })),
+        Some(Arc::new(move |event: &SpokenMessage| {
+            spoken.send(format!("{:?}", event.stage)).unwrap();
+            Ok(())
+        })),
+    );
+    let (_, stream) = websocket("127.0.0.1", run.websocket_port, Some("test-token"));
+    let mut stream = stream.unwrap();
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id":"one","message":"hello"})));
+    let outputs: Vec<String> = (0..3).map_while(|_| arrived.recv_timeout(Duration::from_secs(10)).ok()).collect();
+    let event = read_text(&mut stream, Duration::from_secs(10));
+    let fault = core.plugin_fault(p.id, &plugin);
+    let sent = run.chatbox_text(Duration::from_millis(50));
+    std::fs::write(&answer, "").unwrap();
+    assert_eq!(outputs, ["Original", "Translated", "Large"]);
+    assert_eq!(serde_json::from_str::<Value>(&event.unwrap()).unwrap()["message"], "hello");
+    assert_eq!((fault, sent), (None, None), "the outputs came while the plugin was at work");
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("changed"));
+    run.ui.stop();
+}
