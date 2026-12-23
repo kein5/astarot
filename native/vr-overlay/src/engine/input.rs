@@ -261,7 +261,7 @@ impl Overlay {
     fn pointing_overlay(&self, state: &mut State, ray: &Mat4, hand: Device) -> Option<(Target, Intersection)> {
         let mut best: Option<(Target, Intersection)> = None;
         for surface in Surface::ALL {
-            if state.settings[surface.index()].opacity <= 0.0 {
+            if state.captions_hidden || state.settings[surface.index()].opacity <= 0.0 {
                 continue;
             }
             let tracker = state.settings[surface.index()].tracker.clone();
@@ -291,7 +291,7 @@ impl Overlay {
     }
 
     /// Lifts a faded subtitle back (`wakeOverlay`).
-    fn wake(&self, state: &mut State, surface: Surface) {
+    pub(super) fn wake(&self, state: &mut State, surface: Surface) {
         let index = surface.index();
         state.last_update[index] = std::time::Instant::now();
         state.fade[index] = 1.0;

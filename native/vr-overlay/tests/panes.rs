@@ -206,7 +206,7 @@ fn a_page_has_its_width_and_lies_over_the_captions_and_under_the_pointer() {
         let handle = rig.vr.handle(key).unwrap();
         rig.vr.with(|s| s.widths[&handle])
     };
-    assert!((width(LAUNCHER) - 0.16).abs() < 1e-6 && (width(PANEL) - 0.5).abs() < 1e-6);
+    assert!((width(LAUNCHER) - 0.18).abs() < 1e-6 && (width(PANEL) - 0.5).abs() < 1e-6);
     rig.overlay.shutdown();
 }
 
@@ -607,5 +607,26 @@ fn steamvr_coming_back_shows_the_launcher_again_with_the_panel_closed() {
     rig.wait("told", || rig.view.borrow().panel == PanelView::Closed);
     assert!(!rig.visible(PANEL));
     assert_eq!(rig.shown(PANEL), None, "it waits for a new picture, not one from before");
+    rig.overlay.shutdown();
+}
+
+#[test]
+fn the_app_is_told_when_the_captions_are_hidden_and_when_they_are_back() {
+    let rig = Rig::start(true);
+    rig.overlay.pane_events(Duration::ZERO);
+    let started = Instant::now();
+    rig.overlay.hide_captions(true);
+    let (view, _) = rig.overlay.pane_events(Duration::from_secs(30));
+    assert!(view.captions_hidden && started.elapsed() < Duration::from_secs(10), "at once, not with the next event");
+    rig.overlay.hide_captions(false);
+    rig.wait("told", || !rig.view.borrow().captions_hidden);
+    // Hidden for this connection alone.
+    rig.overlay.hide_captions(true);
+    rig.wait("told", || rig.view.borrow().captions_hidden);
+    let first = rig.vr.handle(LAUNCHER);
+    rig.vr.with(|s| s.quit = true);
+    rig.wait("connected anew", || rig.vr.handle(LAUNCHER) != first && rig.overlay.initialized());
+    rig.wait("told", || !rig.view.borrow().captions_hidden);
+    rig.wait("the captions show", || rig.alpha("ASTAROT0") == 1.0 && rig.alpha("ASTAROT1") == 1.0);
     rig.overlay.shutdown();
 }

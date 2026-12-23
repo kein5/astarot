@@ -72,6 +72,7 @@ impl Panes {
                 Panel::Opening => PanelView::Open { in_sight: true },
                 Panel::Open { out_of_sight, .. } => PanelView::Open { in_sight: !out_of_sight },
             },
+            captions_hidden: false,
         }
     }
 
@@ -148,6 +149,10 @@ impl Panes {
         self.triggers.clear();
         self.retry_at = None;
     }
+}
+
+fn view(state: &State) -> PaneView {
+    PaneView { captions_hidden: state.captions_hidden, ..state.panes.view() }
 }
 
 impl Overlay {
@@ -227,7 +232,7 @@ impl Overlay {
         let deadline = Instant::now() + wait;
         let mut state = self.lock();
         loop {
-            let view = state.panes.view();
+            let view = view(&state);
             let now = Instant::now();
             if !state.panes.events.is_empty() || view != state.panes.told || now >= deadline {
                 state.panes.told = view;
@@ -323,14 +328,14 @@ impl Overlay {
             return;
         }
         state.panes.retry_at = None;
-        let before = state.panes.view();
+        let before = view(state);
         let head = pose_of(Some(HMD));
         let result = self.update_launcher(state, pose_of, head.as_ref(), now).and_then(|()| self.update_panel(state, head.as_ref()));
         match result {
             Ok(()) => state.panes.error = None,
             Err(error) => self.pane_failed(state, &error),
         }
-        if state.panes.view() != before {
+        if view(state) != before {
             self.shared.panes_changed.notify_all();
         }
     }

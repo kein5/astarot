@@ -122,6 +122,8 @@ struct State {
     settings: [WindowSettings; 2],
     last_update: [Instant; 2],
     fade: [f64; 2],
+    /// The captions are out of sight for now ([`Overlay::hide_captions`]).
+    captions_hidden: bool,
     initialized: bool,
     constructing: bool,
     start_cancelled: bool,
@@ -168,6 +170,7 @@ impl Overlay {
             settings: options.settings.clone(),
             last_update: [now; 2],
             fade: [1.0; 2],
+            captions_hidden: false,
             initialized: false,
             constructing: false,
             start_cancelled: false,
@@ -465,6 +468,7 @@ impl Overlay {
             return Ok(());
         }
         let handle = state.handles[&surface];
+        let alpha = if state.captions_hidden { 0.0 } else { alpha };
         self.submit(state, handle, "alpha", format!("{alpha}"), |s| s.set_alpha(handle, alpha as f32))
     }
 
@@ -606,6 +610,7 @@ impl Overlay {
         state.handles.clear();
         state.submitted.clear();
         state.position_pending.clear();
+        state.captions_hidden = false;
         state.input = input::Interaction::default();
         state.panes.disconnected();
         self.shared.panes_changed.notify_all();
@@ -706,6 +711,26 @@ impl Overlay {
         let mut state = self.lock();
         state.output_generations[surface.index()] += 1;
         let _ = self.blank_image(&mut state, surface);
+        self.flush(state);
+    }
+
+    /// Takes the captions out of sight for now, or shows them again. They go on being drawn, and
+    /// nothing is saved: the next connection to SteamVR shows them. While one is held, it stays.
+    pub fn hide_captions(&self, hidden: bool) {
+        let mut state = self.lock();
+        if !state.initialized || state.captions_hidden == hidden || state.input.grabbing.is_some() {
+            return;
+        }
+        state.captions_hidden = hidden;
+        for surface in Surface::ALL {
+            if hidden {
+                let _ = self.set_alpha(&mut state, surface, 0.0);
+            } else {
+                // The last caption has its whole time once more.
+                self.wake(&mut state, surface);
+            }
+        }
+        self.shared.panes_changed.notify_all();
         self.flush(state);
     }
 

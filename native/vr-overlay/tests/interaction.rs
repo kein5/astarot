@@ -121,6 +121,11 @@ impl Rig {
         self.vr.with(|s| s.visible.contains(&handle))
     }
 
+    fn alpha(&self, key: &str) -> f64 {
+        let handle = self.handle(key);
+        self.vr.with(|s| s.alphas[&handle])
+    }
+
     /// Whether a log has the colour of a held window.
     fn tinted(&self, key: &str) -> bool {
         let handle = self.handle(key);
@@ -144,12 +149,8 @@ fn a_log_takes_its_opacity() {
     let mut small = window("HMD", [0.0, 10.0, 1.0, 0.0, 0.0, 0.0], 1.0);
     small.opacity = 0.4;
     rig.overlay.set_window(Surface::Small, small);
-    let alpha = |key: &str| {
-        let handle = rig.handle(key);
-        rig.vr.with(|s| s.alphas[&handle])
-    };
-    rig.wait("the small log takes its opacity", || (alpha(SMALL) - 0.4).abs() < 1e-6);
-    assert_eq!(alpha(LARGE), 1.0);
+    rig.wait("the small log takes its opacity", || (rig.alpha(SMALL) - 0.4).abs() < 1e-6);
+    assert_eq!(rig.alpha(LARGE), 1.0);
     rig.stop();
 }
 
@@ -242,5 +243,42 @@ fn a_lost_controller_lets_go_where_the_log_was_last_shown() {
     rig.wait("let go", || !rig.positions().is_empty());
     assert!(rig.positions()[0].1["x_pos"].as_f64().unwrap() > 0.05);
     assert!(!rig.tinted(LARGE));
+    rig.stop();
+}
+
+#[test]
+fn hidden_captions_are_out_of_sight_and_of_reach_until_they_are_shown_again() {
+    let rig = Rig::start();
+    rig.aim(0.0, 0.0);
+    rig.wait("pointing", || rig.pointing());
+    rig.overlay.hide_captions(true);
+    assert_eq!((rig.alpha(SMALL), rig.alpha(LARGE)), (0.0, 0.0), "at once");
+    rig.wait("nothing to point at", || !rig.pointing());
+    rig.press(GRIP_MASK);
+    assert!(!rig.tinted(LARGE), "nothing to grab");
+    rig.press(0);
+    // A new caption and a new look stay out of sight too.
+    rig.show(Surface::Large, |_| true);
+    let mut look = window("HMD", AHEAD, LARGE_WIDTH_M);
+    look.opacity = 0.6;
+    rig.overlay.set_window(Surface::Large, look);
+    rig.press(0);
+    assert_eq!(rig.alpha(LARGE), 0.0);
+    rig.overlay.hide_captions(false);
+    assert!((rig.alpha(LARGE) - 0.6).abs() < 1e-6 && rig.alpha(SMALL) == 1.0, "with their own opacity");
+    rig.wait("pointing", || rig.pointing());
+    rig.stop();
+}
+
+#[test]
+fn a_log_in_the_hand_is_not_hidden_from_under_it() {
+    let rig = Rig::start();
+    rig.grab();
+    rig.overlay.hide_captions(true);
+    assert_eq!(rig.alpha(LARGE), 1.0);
+    rig.press(0);
+    rig.wait("let go", || !rig.positions().is_empty());
+    rig.overlay.hide_captions(true);
+    assert_eq!(rig.alpha(LARGE), 0.0);
     rig.stop();
 }
