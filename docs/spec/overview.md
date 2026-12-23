@@ -89,7 +89,7 @@ An item that concerns several pages is placed on every page it concerns (VRC mic
 | Talk AI | Service (OpenAI Realtime, Gemini Live, vLLM-Omni), API key or local URL, voice, screen sharing, 3D avatar overlay, and proxy conversation while enabled in Experimental | Choices at once, keys and URLs on Enter or when focus leaves them, starting a conversation through consent |
 | Saved phrases | Shown while the experimental feature `saved_phrases` is on; 8 slots with text, WAV audio or recorded voice, and each slot's hotkey | Text on Enter or when focus leaves it, hotkeys when entered |
 | Chat reading (OCR) | Source language, recognition models, area to read, capture target. Sharing a Wayland window is in 0.8.x only ([Window sharing](external-interfaces.md#window-sharing-linux)) | Choices at once, model downloads through the consent step |
-| Captions and VR | The caption overlay's position and look, the caption typeface, showing captions and inputs and outputs on the desktop, starting with SteamVR (Windows) | At once |
+| Captions and VR | The caption overlay's position and look, the caption typeface, showing captions and inputs and outputs on the desktop, the launcher on the wrist inside VR, starting with SteamVR (Windows) | At once |
 | VRChat | Sending to the chatbox (sending, translation only, notification sound, received messages, VRC mic mute sync, VRChat presence check), message formats, OSC, audio route, TTS output destination | Choices at once, text fields on Enter or when focus leaves them |
 | Hotkeys | Keys for Quick Chat, showing and hiding the window, the main switches, Stop speech and Mute, Talk AI, and a link to Saved phrases when enabled (only Quick Chat has a default in CPUI, Ctrl+Shift+Q) | When entered |
 | Advanced | Saving the conversation log, the settings file, GPU report, WebSocket, OBS browser source | Text fields on Enter or when focus leaves them, switches at once |
@@ -102,7 +102,8 @@ The theme (#965) is chosen from the presets or from "Custom", which the user def
 ### Other windows
 
 - Quick Chat: opens with a hotkey or with a button on the Hotkeys page. It is an input-only window, and it sends a message to the core as the control panel does. The window has no title bar: dragging it outside the text and the buttons moves it, and a close button or Esc closes it. The window grows with the text. Over 144 characters, it tints the part that VRChat does not show and says so below the text. When the core's answer says that an output did not get the message (`delivery_reason`, `output_failures`), it says which one and why.
-- VR panel: up to 0.9.0, the VR UI showed a wrist launcher and a log inside VR ([UC-13](use-cases.md#uc-13-view-and-operate-in-vr)). In 0.8.x it also had windows for the language, the routes, the inputs and outputs, and the settings.
+- VR UI: from the version after 0.10.0-beta.2, a launcher on the left wrist turns inputs and outputs on and off, and opens a panel with the workflows, the log, the notifications, the memory in use and a few settings ([UC-13](use-cases.md#uc-13-view-and-operate-in-vr)). It is on by default.
+- VR UI up to 0.9.0: it showed a wrist launcher and a log inside VR. In 0.8.x it also had windows for the language, the routes, the inputs and outputs, and the settings.
 
 In 0.8.x, the VR settings window arranges its tabs in the order Device, Appearance, Translation, Speech recognition (ASR), VRChat, VR (using the desktop names except for the last tab, which is labeled "VR" instead of "Captions and VR"). VRChat holds sending to the chatbox, sending the translation only, the notification sound, sending received messages, VRC mic mute sync and chat reading. VRC mic mute sync is also on Device, and the hiragana and romaji display is on Appearance. The chat reading controls are the source language, the reading interval, the minimum recognition score and the minimum text length. Settings such as destinations, keys and audio routes, and model downloads, are not added, so that [the range the VR panel relays](external-interfaces.md#tauri-commands) stays as it is.
 
@@ -199,7 +200,7 @@ flowchart LR
 | おしゃべりAI | 接続先（OpenAI Realtime、Gemini Live、vLLM-Omni）、APIキーまたはローカルURL、声、画面共有、3Dアバター表示、実験的機能で有効化した代理会話 | 選択は即時、キーとURLはEnterか欄を離れたとき、対話の開始は同意の操作 |
 | 定型文 | 実験的機能`saved_phrases`がオンの間だけ表示。文・WAV音声・録音音声を持つ8つの枠と枠ごとのホットキー | 文はEnterか欄を離れたとき、ホットキーは入力した時点 |
 | チャット読み取り（OCR） | 読み取り言語、認識モデル、読み取る範囲、キャプチャの対象。Waylandのウィンドウの共有は0.8.xだけにある（[ウィンドウの共有](external-interfaces.md#ウィンドウの共有linux)） | 選択は即時、モデルの取得は同意の操作 |
-| 字幕とVR | 字幕オーバーレイの位置と見た目、字幕の書体、デスクトップの字幕と入力と出力の表示、SteamVRと一緒の起動（Windows） | 即時 |
+| 字幕とVR | 字幕オーバーレイの位置と見た目、字幕の書体、デスクトップの字幕と入力と出力の表示、VRの中で手首に出るランチャー、SteamVRと一緒の起動（Windows） | 即時 |
 | VRChat | チャットボックスへの送信（送信、訳だけ、通知音、受信したメッセージ、VRCマイクミュート同期、VRChatの在席確認）、メッセージフォーマット、OSC、音声経路、読み上げの出力先 | 選択は即時、文字の欄はEnterか欄を離れたとき |
 | ホットキー | Quick Chat、ウィンドウの表示と非表示、メインスイッチ、読み上げ停止とミュート、おしゃべりAIのキー、有効化時の定型文への案内（CPUIでは既定でQuick ChatにだけCtrl+Shift+Qを割り当てる） | 入力した時点 |
 | 高度な設定 | 会話ログの保存、設定ファイル、GPUの動作の報告、WebSocket、OBSブラウザソース | 文字の欄はEnterか欄を離れたとき、スイッチは即時 |
@@ -212,7 +213,8 @@ flowchart LR
 ### そのほかのウィンドウ
 
 - チャット入力の小窓（Quick Chat）: ホットキーかホットキーのページのボタンで開く。入力だけの窓で、文はコントロールパネルと同じように中核へ送る。窓にタイトルバーはなく、文とボタンのほかの場所をドラッグすると動き、閉じるボタンかEscで閉じる。窓は文に合わせて伸びる。144文字を超えると、VRChatに表示されない部分に色を付け、文の下でそのことを知らせる。中核の応答が、メッセージの届かなかった出力先を示しているとき（`delivery_reason`、`output_failures`）は、出力先と理由を表示する。
-- VRパネル: 0.9.0までは、VR UIがVRの中に手首のランチャーとログを出していた（[UC-13](use-cases.md#uc-13-vrの中で見る操作する)）。0.8.xには言語、経路、入力と出力、設定のウィンドウもあった。
+- VR UI: 0.10.0-beta.2の次の版から、左手首のランチャーで入力と出力をオンやオフにし、ワークフロー、ログ、通知、メモリの使用量といくつかの設定を並べたパネルを開く（[UC-13](use-cases.md#uc-13-vrの中で見る操作する)）。既定はオンである。
+- 0.9.0までのVR UI: VRの中に手首のランチャーとログを出していた。0.8.xには言語、経路、入力と出力、設定のウィンドウもあった。
 
 0.8.xのVRの設定ウィンドウは、デバイス、デザイン、翻訳、音声認識（ASR）、VRChat、VRの順にタブを並べる（最後のタブだけデスクトップの「字幕とVR」ではなく「VR」と表示し、ほかはデスクトップと同じ名前を使う）。VRChatにはチャットボックスへの送信、訳だけの送信、通知音、受信したメッセージの送信、VRCマイクミュート同期とチャット読み取りを置く。VRCマイクミュート同期はデバイスにも置き、ひらがな・ローマ字の表示はデザインに置く。チャット読み取りで操作できるのは読み取り言語、読み取り間隔、認識スコアの下限、最小文字数である。接続先、キー、音声経路などの設定やモデル取得は追加せず、[VRパネルの中継範囲](external-interfaces.md#tauriのコマンド)を保つ。
 

@@ -1029,6 +1029,16 @@ impl Core {
         epoch
     }
 
+    /// As [`Self::revoke_delivery`], but only while nothing was started or stopped since `epoch`.
+    /// What an answer allowed to stop is what ran then, not what another screen started meanwhile.
+    pub fn revoke_delivery_since(&self, epoch: u64) -> Option<u64> {
+        let next = epoch.wrapping_add(1);
+        self.delivery.epoch.compare_exchange(epoch, next, Ordering::AcqRel, Ordering::Acquire).ok()?;
+        self.stop_plugins();
+        self.stop_files();
+        Some(next)
+    }
+
     pub fn delivery_epoch(&self) -> u64 {
         self.delivery.epoch.load(Ordering::Acquire)
     }

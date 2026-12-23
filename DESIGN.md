@@ -193,7 +193,7 @@ A path shown as text and a field for a path are in the monospace face. Its backs
 
 ### Main window
 
-The main window opens on the node graph. Settings, with Resources among its pages, opens in the same window and has a button back to the graph. The bottom bar stays in both.
+The main window opens on the node graph. Settings, with Resources among its pages, opens in the same window. A row of the workflow list leads back to the graph, so settings has no button for that (decided on 2026-12-23). The bottom bar stays in both.
 
 Where no decision says otherwise, the graph works as the one in ComfyUI does (decided on 2026-12-22).
 
@@ -207,14 +207,16 @@ Keep the sidebar toggle at the top left, above the workflow heading. Use the sam
 
 A workflow has a row of one line, 52px tall at 100%. It shows a mark for the state, the name and the switch. The row, the mark and the switch keep their size and place in every state. Show the grip and position only during a move.
 
-| State of the workflow | Mark |
+| State | Mark |
 |---|---|
-| Off | Pale ring |
-| On, with no node running | Yellow ring |
-| On, with a node running | Green ring |
-| State unknown | Red exclamation mark |
+| Off, or stopped with nothing to put right | Pale ring |
+| A workflow that is on and has nothing running | Orange ring |
+| On its way to run | Turning arc |
+| Running | Green ring with a dot |
+| Held back for a reason that can be put right | Orange ring with "!" |
+| Could not start, or state unknown | Red ring with "×" |
 
-The marks were decided on 2026-12-22. Yellow is the warning color and red the failed color. Capturing audio has no mark. The words of the state, the reason for a problem, a pending change and the node counts stay in the tooltip and accessible name.
+The rows, the node cards, the details of a node and the name above the canvas share these marks (decided on 2026-12-23). The shape tells the state and the color repeats it. Orange is the warning color and red the failed color. Capturing audio has no mark. The words of the state, the reason for a problem, a pending change and the node counts stay in the tooltip and accessible name.
 
 Keep workflow switches on the row at every scale. Extend the background through the switch for selection, hover, keyboard focus and press.
 
@@ -222,9 +224,9 @@ Keep workflow switches on the row at every scale. Extend the background through 
 
 A closed card already tells what is chosen, whether the node runs and, if it is stopped, why. Every kind of node has the same card: a header with its icon, name and switch, one line of status, and its ports. Only the words of the status line, the ports and the settings an open card lists differ.
 
-The status mark follows the workflow's: a pale ring when the node is off, a yellow ring when it is on but stopped, and a green ring when it runs. A fault, a missing connection or setup, and pending consent have an exclamation mark, and the status line gives the reason. Keep the full state in the card's accessible name and tooltip. The cards do not draw the yellow and the green ring yet ([#2593](https://github.com/kein5/astarot/issues/2593)).
+The status mark is one of the [marks of the sidebar](#sidebar). A missing connection or setup and pending consent have the "!", and the status line gives the reason. Keep the full state in the card's accessible name and tooltip.
 
-The header has a chevron that opens and closes the card as an accordion (decided on 2026-12-22). An open card grows downward and lists the node's main settings, whose values are changed in place:
+"Quick settings" at the foot of a card opens and closes it as an accordion (decided on 2026-12-23). An open card grows downward and lists the node's main settings, whose values are changed in place:
 
 - a text box for text
 - a combo box for a choice
@@ -241,7 +243,7 @@ Fit identifiers by measuring complete grapheme clusters at both ends. Keep the o
 
 ### Detail panel
 
-Pressing a card outside its name, chevron, switch, ports and settings opens the detail panel. The panel lies over the graph and moves neither the graph nor its nodes. The rest of the graph stays usable while it is open.
+Pressing a card outside its name, switch, ports, "Quick settings" and settings opens the detail panel. The panel lies over the graph and moves neither the graph nor its nodes. The rest of the graph stays usable while it is open.
 
 It stands at the right, 398px wide, in a window of 960px or more. In a narrower window it stands at the bottom, and takes 52% of the graph's height or 460px, whichever is smaller. Escape closes it and keeps the selection. Its controls share one column at the right edge. Notices about safety and consent stay visible in it.
 
@@ -256,18 +258,18 @@ An edited workflow has to be saved (decided on 2026-12-22). There are no drafts,
 
 ### Graph commands and the bottom bar
 
-Keep the graph commands in groups on one line above the canvas when they fit. Use a tinted surface for selection, a lighter hover and a visible keyboard focus ring. A disabled command says why in its tooltip. Keep Duplicate in this toolbar, and reserve no space there for speech controls.
+Keep the graph commands in groups on one line above the canvas when they fit. Use a tinted surface for selection, a lighter hover and a visible keyboard focus ring. A disabled command says why in its tooltip. Duplicate is in the menu of the open workflow, at the left end of the line, and in the right-click menu of a row (decided on 2026-12-23). Reserve no space on the line for speech controls.
 
 The language preset of the whole workflow stands at the right end of the line above the canvas (decided on 2026-12-23), so that it stays readable at every zoom and beside an open detail panel. It is a value of the workflow, so show it as a field with its name and its value. Where room runs out, drop the name first, then the languages, and keep the number.
 
-Commands that change only how the graph is seen stand in a vertical group over the canvas, at its lower right: zoom in, zoom out, fit the whole graph and return to 100% (decided on 2026-12-22). The group keeps its place at every UI size up to 200%.
+Commands that change only how the graph is seen stand in a group over the canvas, at its lower left: zoom in and out with the percentage between them, fit the whole graph, center the selected node, and a menu for the wheel and the flow animation (decided on 2026-12-23). Pressing the percentage returns to 100%. The group keeps its place at every UI size up to 200%.
 
 The bottom bar holds what concerns the whole app:
 
 - Stop all is a red square at the far right. Its scope is in its tooltip. It stays in reach over a dialog.
 - ASTAROT's output mute sits next to Stop all. It can affect the virtual microphone, and its setting persists separately from workflows.
 - Notifications open from a bell.
-- The outputs in use are shown as icons with words, so the user sees who can hear or read what goes out. Leave this area blank when nothing goes out, and keep its status accessible to screen readers.
+- The inputs and outputs in use are shown as icons alone, with their words in the tooltip and the accessible name (decided on 2026-12-23), so the user sees what is taken in and who can hear or read what goes out. Leave this area blank while nothing is live, and keep its status accessible to screen readers.
 
 Keep the controls in place when routes or warnings appear. Keep confirmation, immediate failure feedback and time-limited undo at the point of action.
 
@@ -289,20 +291,20 @@ The list follows new entries while its end is in view. It stays put while the us
 
 ### Settings menu
 
-The settings menu is a rail 208px wide. In a window of 800px or less, scaled with the UI size, it is a 56px rail of icons that widens over the page while the pointer or keyboard focus is on it. The icons do not move when it widens. Small windows scroll and drop no controls.
+The settings menu is a column 256px wide beside the page, or 220px in a narrower window. Where both do not fit, a field beside the search shows the page that is open. It opens the menu over the page, and picking a page closes it (decided on 2026-12-23). Small windows scroll and drop no controls.
 
-The menu groups its pages under four quiet headings (#554):
+The menu groups its pages under four quiet headings (#554). The pages about the whole app come first (decided on 2026-12-22):
 
 | Group | Pages |
 |---|---|
-| Conversation | Translation, Speech recognition, VRChat, Captions and VR, Talk AI, Saved phrases |
-| Voice and reading | Text to speech, Voice changer, Chat reading |
-| Ease of use | Device, Appearance, Hotkeys |
+| Ease of use | Appearance, Hotkeys |
 | App | Updater, Resources, Advanced, Experimental, About |
+| Conversation | Translation, Speech recognition, VRChat, Captions and VR, Talk AI, Saved phrases |
+| Voice and reading | Device, Text to speech, Voice changer, Chat reading |
 
 Talk AI and Saved phrases are in the menu while their experimental feature is on.
 
-"Used for" stands above the groups and shows where the app is used and for what. The place is one of three: VR, desktop or both. Any number of purposes can be picked, and the last one cannot be unpicked. The menu shows the pages those uses need. The choice turns no feature on or off.
+"Used for" stands between the pages about the whole app and the pages of the features, and shows where the app is used and for what. The place is one of three: VR, desktop or both. Any number of purposes can be picked, and the last one cannot be unpicked. The menu shows the pages those uses need. The choice turns no feature on or off.
 
 Pages the uses leave out wait behind "More pages (n)" at the menu's foot. Showing them is not saved and changes no setting. The search finds a setting on a page the menu leaves out, opens the folds around it and moves the focus to it.
 
@@ -314,7 +316,7 @@ Quick settings holds three settings worth changing during a conversation: VRChat
 
 A switch that misses something it needs says why when pressed, with a button to the page that provides it. A switch that is on can always be turned off. The panel names switches that are starting or stopping.
 
-The panel lists each input and output format of the files it saves. While saving is on, the panel shows it and keeps Stop saving beside Stop all. The sharing controls show the JSON before export.
+The panel lists each input and output format of the files it saves. While saving is on, the panel shows it. No control ends saving on its own: Stop all ends it with everything else (decided on 2026-12-23). The sharing controls show the JSON before export.
 
 At its foot, Open settings brings the main window forward on Settings, Close panel leaves ASTAROT in the tray, and Quit ASTAROT ends the app (#1538). The tray menu starts with the same Stop speech and Mute (#1521).
 
@@ -355,8 +357,7 @@ Where the name does not fit on one line, it breaks before the bracket and never 
 Notices do not cover controls.
 
 - In the control panel they appear at the top, under the stop controls.
-- In settings they appear at the bottom of the content column, beside the rail. Only a window too narrow for a readable notice lets one slide over the rail.
-- On the graph they appear over the canvas, with Undo where the action can be undone.
+- In the main window they appear in the bottom bar, one at a time on one line, with Undo where the action can be undone (decided on 2026-12-23). With too little room for one, it stands right over the bar with all its words.
 
 The same notice is not stacked. A failure that lasts stays until it is closed or over.
 
@@ -426,7 +427,7 @@ Stop has one name too: "Stop speech" (#476). It stops what is being read aloud a
 - In the control panel it keeps its place and is drawn at half strength while there is nothing to stop. Its words answer a press: "Stopping…", then "Stopped".
 - The node graph has no "Stop speech". It has "Stop all" in the bottom bar.
 
-"Stop all" acts on the first press, without a question, and ignores further presses until the answer arrives. The bottom bar then says the result.
+"Stop all" asks before it stops anything, because it also ends the recordings to files (decided on 2026-12-23). The question lists what would stop. Everything keeps running until the user confirms it, and Escape takes it back. The bottom bar then says the result.
 
 Talk AI's voice is stopped on its own band, not by "Stop speech" (decided on 2026-11-29). The band has "End conversation", "Stop the answer" and, for a service that waits for the user to finish, "Done speaking". A proxy conversation has "Stop the answer", "Resume" and "End proxy conversation".
 
@@ -456,7 +457,7 @@ One control per job (#436):
 
 - The button filled with the accent color is the step a dialog or form exists for, such as start or consent. Other actions are outlined or plain.
 - A button that stops or removes something has red words and no fill. It is drawn at half strength while there is nothing to stop, and keeps its place, its focus and its tooltip.
-- Stop all in the bottom bar is the one filled red control.
+- Stop all in the bottom bar is a red square with no fill behind it. The ground of the other buttons appears under the pointer.
 - A button that opens a review before a download is "Review download" and is not filled, since nothing downloads until the review's own button is pressed.
 - The graph's commands are icons with no frame. The name is in the tooltip and the accessible name.
 
@@ -518,8 +519,8 @@ The guide is a reading surface in the same Dark Studio direction (chosen on 2026
 
 - The signature is the route strip at the top of each voice and text feature page and each audio-route page: the steps voice or text passes through, with this page's step lit in Lilac, the color of what is chosen. The lanes are not colored by direction. The lane's name says whether it carries what you send or what comes back. A page names its route in front matter (`route: tts`); the routes are in `site/theme/lib/routes.ts`. The how-it-works diagram and the home page's loops keep the blue and purple of the earlier palette until they are drawn again (stage 8 of the redesign, [#2594](https://github.com/kein5/astarot/issues/2594)).
 - A section heading is the title with a hairline running to the right and no rule above.
-- Callouts, "what you need" lines (`{.needs}`) and folds sit on the raised surface with a hairline all round. State color is in the title and a tint of the border, amber for warnings and red for danger, with no thick side stripe.
-- A short list of features is `{.feature-rows}`: the name, which is the link, in its own column and one line of what it does.
+- Callouts, "what you need" lines (`<Needs>`) and folds sit on the raised surface with a hairline all round. State color is in the title and a tint of the border, amber for warnings and red for danger, with no thick side stripe.
+- A short list of features is `<FeatureRows>`: the name, which is the link, in its own column and one line of what it does.
 
 ### Home page
 
@@ -671,7 +672,7 @@ UIの大きさに合わせて40%から200%まで変わります。あいだの�
 
 メインウィンドウは最初にノードグラフを出します。設定は同じウィンドウで開き、リソースもそのページの1つです。
 
-設定にはグラフへ戻るボタンがあります。下部バーはどちらの画面にも残ります。
+グラフへはワークフローの一覧の行から戻ります。そのため、設定にはグラフへ戻るボタンを置きません（2026-12-23の決定）。下部バーはどちらの画面にも残ります。
 
 グラフの操作と動きは、別の決定がないかぎりComfyUIに合わせます（2026-12-22の決定）。
 
@@ -687,14 +688,16 @@ UIの大きさに合わせて40%から200%まで変わります。あいだの�
 
 状態が変わっても行と印とスイッチの大きさと位置は変えません。グリップと位置は並び替え中だけ示します。
 
-| ワークフローの状態 | 印 |
+| 状態 | 印 |
 |---|---|
-| オフ | 淡い輪 |
-| オンで、動いているノードがない | 黄色い輪 |
-| オンで、ノードが動いている | 緑の輪 |
-| 状態が分からない | 赤い感嘆符 |
+| オフ、または止まっていて直すものがない | 淡い輪 |
+| オンで、動いているものがないワークフロー | 橙の輪 |
+| 動き始めるところ | 回る弧 |
+| 動いている | 点の入った緑の輪 |
+| 直せる理由で止まっている | 「!」の入った橙の輪 |
+| 始められなかった、または状態が分からない | 「×」の入った赤い輪 |
 
-印の割り当ては2026-12-22に決めました。黄色は警告の色、赤は失敗の色で、収音中を示す印は置きません。状態の言葉、問題の理由、処理中の知らせ、ノード数はツールチップと読み上げ名に残します。
+一覧の行、ノードカード、ノードの詳細、キャンバスの上の名前は同じ印を使います（2026-12-23の決定）。形で状態を伝え、色はそれを重ねて示します。橙は警告の色、赤は失敗の色で、収音中を示す印は置きません。状態の言葉、問題の理由、処理中の知らせ、ノード数はツールチップと読み上げ名に残します。
 
 ワークフローのスイッチはどの倍率でも同じ行に置きます。選択、ホバー、フォーカス、押下の地はスイッチまで広げます。
 
@@ -704,11 +707,9 @@ UIの大きさに合わせて40%から200%まで変わります。あいだの�
 
 カードの形はどの種類のノードでも同じです。アイコンと名前とスイッチの見出し、状態の1行、ポートの順に並べます。種類によって変わるのは状態の言葉とポート、開いたときに並ぶ設定だけです。
 
-状態の印はワークフローの行に合わせます。ノードがオフなら淡い輪、オンでも止まっていれば黄色い輪、動いていれば緑の輪です。
+状態の印は[サイドバーの印](#サイドバー)と同じです。接続や準備の不足と同意待ちには「!」の印を使い、理由を状態の行に書きます。状態の全文は読み上げ名とツールチップに残します。
 
-異常、接続や準備の不足、同意待ちには感嘆符を置き、理由を状態の行に書きます。状態の全文は読み上げ名とツールチップに残します。黄色い輪と緑の輪はまだカードに描いていません（[#2593](https://github.com/kein5/astarot/issues/2593)）。
-
-見出しの山形の印で、カードをアコーディオンとして開け閉めします（2026-12-22の決定）。開いたカードは下へ伸び、そのノードの主な設定を並べます。値はその場で変えられます。
+カードの下端の「簡易設定」で、カードをアコーディオンとして開け閉めします（2026-12-23の決定）。開いたカードは下へ伸び、そのノードの主な設定を並べます。値はその場で変えられます。
 
 - 文字はテキストボックス
 - 選択肢はコンボボックス
@@ -725,7 +726,7 @@ UIの大きさに合わせて40%から200%まで変わります。あいだの�
 
 ### 詳細パネル
 
-カードの名前、山形の印、スイッチ、ポート、設定の欄のほかを押すと詳細パネルが開きます。パネルはグラフに重ねるだけで、グラフもノードも動かしません。開いているあいだもグラフの残りの部分は操作できます。
+カードの名前、スイッチ、ポート、「簡易設定」、設定の欄のほかを押すと詳細パネルが開きます。パネルはグラフに重ねるだけで、グラフもノードも動かしません。開いているあいだもグラフの残りの部分は操作できます。
 
 幅が960px以上のウィンドウでは右に398pxの幅で出します。それより狭いウィンドウでは下に出し、高さはグラフの52%と460pxの小さいほうにします。Escapeで閉じても選択は残ります。
 
@@ -742,20 +743,20 @@ UIの大きさに合わせて40%から200%まで変わります。あいだの�
 
 ### グラフの操作と下部バー
 
-グラフの操作は群に分け、収まるときはキャンバスの上の1行に並べます。複製はこのツールバーに置き、読み上げの操作のための場所は空けません。
+グラフの操作は群に分け、収まるときはキャンバスの上の1行に並べます。複製は行の左端にある、開いているワークフローのメニューと、一覧の行の右クリックメニューに置きます（2026-12-23の決定）。読み上げの操作のための場所は空けません。
 
 選択中の地には色を付け、ホバーでは明るくし、キーボードのフォーカスには輪を出します。使えない操作の理由はツールチップに書きます。
 
 ワークフロー全体の言語プリセットはキャンバスの上の行の右端に置きます（2026-12-23の決定）。グラフの倍率を変えても、詳細パネルを開いても読めるようにするためです。ワークフローの値なので、名前と値のある欄にします。場所が足りないときは名前、言語の順に省き、番号は残します。
 
-グラフの見え方だけを変える操作は、キャンバスの右下に重ねて縦に並べます。拡大、縮小、全体表示、100%へ戻す操作です（2026-12-22の決定）。UIの大きさを200%にしても置き場は変えません。
+グラフの見え方だけを変える操作は、キャンバスの左下に重ねて並べます（2026-12-23の決定）。縮小と拡大、そのあいだの倍率、全体表示、選んだノードを中央に出す操作、ホイールの働きと流れの動きを選ぶメニューを置きます。倍率を押すと100%に戻ります。UIの大きさを200%にしても置き場は変えません。
 
 下部バーにはアプリ全体に関わるものを置きます。
 
 - 「すべて停止」は右端の赤い四角です。止まる範囲はツールチップに書きます。ダイアログが出ていても押せます。
 - ASTAROTの音声出力のミュートは「すべて停止」の隣に置きます。仮想マイクにも影響することがあり、設定はワークフローとは別に保存します。
 - 通知はベルのアイコンから開きます。
-- 使っている出力先はアイコンと言葉で示し、誰に聞こえるか、誰が読めるかが分かるようにします。何も流れていないときは空白にし、状態は読み上げで分かるようにします。
+- 使っている入力と出力はアイコンだけで示し、言葉はツールチップと読み上げ名に入れます（2026-12-23の決定）。何を取り込んでいるか、誰に聞こえるか、誰が読めるかが分かるようにします。何も動いていないときは空白にし、状態は読み上げで分かるようにします。
 
 経路や警告が出ても操作部品の位置は変えません。確認、すぐに出す失敗の知らせ、時間を限った取り消しは操作した場所に出します。
 
@@ -779,22 +780,22 @@ GPUの計測値と上限はリソースのページに置きます。字幕の�
 
 ### 設定のメニュー
 
-設定のメニューは幅208pxの列です。小さいウィンドウではスクロールさせ、操作部品を省きません。
+設定のメニューはページの横の列です。幅は256pxで、狭めのウィンドウでは220pxにします。小さいウィンドウではスクロールさせ、操作部品を省きません。
 
-幅が800px以下（UIの大きさに比例）のウィンドウではアイコンだけの56pxの列になります。ポインターかキーボードのフォーカスがあるあいだはページの上に重ねて広げます。広げてもアイコンは動きません。
+両方が並ばないウィンドウでは、開いているページの名前を検索の横の欄に示します。欄を押すとメニューがページの上に重なって開き、ページを選ぶと閉じます（2026-12-23の決定）。
 
-ページは控えめな見出しの4つの群に分けます（#554）。
+ページは控えめな見出しの4つの群に分けます（#554）。アプリ全体に関わるページを先に並べます（2026-12-22の決定）。
 
 | 群 | ページ |
 |---|---|
-| 会話の基本 | 翻訳、音声認識、VRChat、字幕とVR、おしゃべりAI、定型文 |
-| 声と読み取り | テキスト読み上げ、ボイスチェンジャー、チャット読み取り |
-| 使い心地 | デバイス、デザイン、ホットキー |
+| 使い心地 | デザイン、ホットキー |
 | アプリ | アップデート、リソース、高度な設定、実験的機能、ASTAROTについて |
+| 会話の基本 | 翻訳、音声認識、VRChat、字幕とVR、おしゃべりAI、定型文 |
+| 声と読み取り | デバイス、テキスト読み上げ、ボイスチェンジャー、チャット読み取り |
 
 おしゃべりAIと定型文は、その実験的機能がオンのあいだだけメニューに出ます。
 
-群の上の「用途」には使う場所と何に使うかを示します。使う場所は「VR」「デスクトップ」「VRとデスクトップ」のどれか1つです。何に使うかはいくつでも選べ、最後の1つは外せません。
+「用途」はアプリ全体のページと機能のページのあいだに置き、使う場所と何に使うかを示します。使う場所は「VR」「デスクトップ」「VRとデスクトップ」のどれか1つです。何に使うかはいくつでも選べ、最後の1つは外せません。
 
 メニューにはその用途に要るページを出します。用途を選んでも機能のオンとオフは変わりません。
 
@@ -808,7 +809,7 @@ GPUの計測値と上限はリソースのページに置きます。字幕の�
 
 準備が足りないスイッチを押すと、その理由と、用意できるページを開くボタンを出します。オンのスイッチはいつでもオフにできます。開始中と停止中のスイッチには機能の名前も示します。
 
-ファイルへの出力は入力と形式ごとに並べます。保存しているあいだはパネルにそのことを示し、「保存を停止」を「すべて停止」の隣に置きます。ワークフローを共有する操作では書き出す前にJSONを見せます。
+ファイルへの出力は入力と形式ごとに並べます。保存しているあいだはパネルにそのことを示します。保存だけを終える操作はなく、「すべて停止」がほかのものと一緒に終えます（2026-12-23の決定）。ワークフローを共有する操作では書き出す前にJSONを見せます。
 
 いちばん下の「設定を開く」はメインウィンドウの設定を前に出します。「パネルを閉じる」ではASTAROTがトレイに残り、「ASTAROTを終了」でアプリを終えます（#1538）。トレイのメニューも先頭に「読み上げを停止」とミュートを置きます（#1521）。
 
@@ -855,8 +856,7 @@ Quick Chatは5秒たっても応答がなければ、編集に戻れることを
 通知は操作部品を覆いません。
 
 - コントロールパネルでは上の停止の操作の下に出します。
-- 設定では内容の列の下端に、メニューの列を避けて出します。読める幅の通知を置けないほど狭いウィンドウでだけ、メニューの列に重なることがあります。
-- グラフではキャンバスの上に出し、取り消せる操作には「元に戻す」を付けます。
+- メインウィンドウでは下部バーに1件ずつ1行で出し、取り消せる操作には「元に戻す」を付けます（2026-12-23の決定）。置く幅が足りないときは、バーのすぐ上に全文を出します。
 
 同じ通知は重ねません。続いている失敗の通知は、閉じるか失敗が終わるまで残します。
 
@@ -936,7 +936,7 @@ Quick Chatは5秒たっても応答がなければ、編集に戻れることを
 - コントロールパネルではいつも同じ場所に置き、止めるものがなければ半分の濃さで描きます。押すと「止めています…」「止めました」と言葉で答えます。
 - ノードグラフに「読み上げを停止」はなく、下部バーの「すべて停止」を使います。
 
-「すべて停止」は確認を挟まず、最初に押したときに止めます。返事が来るまで続けて押しても何もしません。結果は下部バーに書きます。
+「すべて停止」はファイルへの保存も終えるので、止める前に確認を出します（2026-12-23の決定）。確認には止まるものを並べます。止めると答えるまでは何も止めず、Escapeで取り消せます。結果は下部バーに書きます。
 
 おしゃべりAIの声は「読み上げを停止」ではなく専用の帯で止めます（2026-11-29の決定）。帯には「対話を終える」と「応答を止める」があり、話し終わりを待つサービスでは「話し終えた」も出します。代理会話では「答えを止める」「再開」「代理会話を終える」を出します。
 
@@ -970,7 +970,7 @@ Quick Chatは5秒たっても応答がなければ、編集に戻れることを
 
 - アクセントの色で塗ったボタンは開始や同意のようにダイアログやフォームの目的になる操作に使います。ほかの操作は輪郭だけか地のないボタンにします。
 - 何かを止めるボタンと取り除くボタンは、塗りのない赤い文字です。止めるものがないあいだは半分の濃さで描き、場所とフォーカスとツールチップは残します。
-- 塗りのある赤い操作部品は下部バーの「すべて停止」だけです。
+- 下部バーの「すべて停止」は赤い四角のアイコンで、ボタンの地は塗りません。ポインターを重ねるとほかのボタンと同じ地が出ます。
 - 取得の前に確認の画面を開くボタンは「取得内容を確認」です。アクセントの色では塗りません。その画面のボタンを押すまで何も取得しないためです。
 - グラフの操作は枠のないアイコンです。名前はツールチップと読み上げ名に入れます。
 
@@ -1042,8 +1042,8 @@ PCにあるモデルはカードから使えます。PCにないモデルは取�
 
 - マニュアルの特徴になる要素は、声と文字の機能のページと音声経路のページの上部にある経路の帯です。声や文字が通る段階を並べ、そのページの段階を、選んだものの色であるLilacで光らせます。レーンは向きで色分けしません。送るものを運ぶか、返ってくるものを運ぶかは、レーンの名前が伝えます。ページは自分の経路をfront matterで指定します（`route: tts`）。経路は`site/theme/lib/routes.ts`にあります。仕組みの図とホームページのループは、描き直すまで以前の配色の青と紫のままです（作り直しの段8、[#2594](https://github.com/kein5/astarot/issues/2594)）。
 - 区切りの見出しは題の右へ細い線を引いた形です。上には線を引きません。
-- 注意の枠、「必要なもの」の行（`{.needs}`）、折りたたみは、持ち上げた面の上に置き、周りを細い線で囲みます。状態の色は題と枠線の色合いに出し、警告は琥珀色、危険は赤にします。太い横の帯は使いません。
-- 機能の短い一覧は`{.feature-rows}`にします。リンクになる名前を独立した列に置き、何をするかを1行で書きます。
+- 注意の枠、「必要なもの」の行（`<Needs>`）、折りたたみは、持ち上げた面の上に置き、周りを細い線で囲みます。状態の色は題と枠線の色合いに出し、警告は琥珀色、危険は赤にします。太い横の帯は使いません。
+- 機能の短い一覧は`<FeatureRows>`にします。リンクになる名前を独立した列に置き、何をするかを1行で書きます。
 
 ### ホームページ
 

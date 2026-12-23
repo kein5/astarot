@@ -310,9 +310,11 @@ pub struct StopTargets {
 }
 
 impl Core {
-    pub fn workflow_stop_targets(&self, deadline: Option<Instant>) -> StopTargets {
+    /// `epoch` is that of the stop of the routes. Once something is started or stopped after it,
+    /// these owners are no longer what was to stop, and they stay as they are.
+    pub fn workflow_stop_targets(&self, epoch: u64, deadline: Option<Instant>) -> StopTargets {
         StopTargets {
-            epoch: self.delivery_epoch(),
+            epoch,
             deadline,
             speech: self.speech_servers().hub().next_owner(),
             models: self.download_generation(),
@@ -321,7 +323,7 @@ impl Core {
     }
 
     pub fn stop_workflow_resources(&self) -> StopReport {
-        self.stop_workflow_targets(self.workflow_stop_targets(None))
+        self.stop_workflow_targets(self.workflow_stop_targets(self.delivery_epoch(), None))
     }
 
     /// Runs off the UI thread. Check the same deadline as the receiving UI
@@ -801,6 +803,25 @@ mod tests {
         assert!(c.active_project().is_none());
     }
 
+    #[test]
+    fn an_answer_stops_nothing_that_started_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let [a, b] = ["A", "B"].map(|name| save(&c, name));
+        assert!(c.activate_workflow(a, c.revoke_delivery()));
+        let asked = c.delivery_epoch();
+        // Another screen switches to B before the stop that the answer allowed.
+        assert!(c.activate_workflow(b.clone(), c.revoke_delivery()));
+        let now = c.delivery_epoch();
+        assert_eq!(c.revoke_delivery_since(asked), None);
+        assert_eq!((c.delivery_epoch(), c.running_workflow()), (now, Some(b)));
+        assert_eq!(c.revoke_delivery_since(now), Some(now + 1));
+        assert_eq!(c.delivery_epoch(), now + 1);
+        // The resources of a stop that a later one overtook stay as they are too.
+        let overtaken = c.workflow_stop_targets(now, None);
+        assert_eq!(c.stop_workflow_targets(overtaken), StopReport::default());
+    }
+
     // CT-26
     #[test]
     fn stop_is_session_only_and_unknown_is_not_success() {
@@ -816,7 +837,7 @@ mod tests {
         drop(start);
         assert!(!c.finish_stop_generation(epoch, before));
         assert_eq!(c.running_workflow(), Some(p.clone()));
-        let expired = c.workflow_stop_targets(Some(Instant::now()));
+        let expired = c.workflow_stop_targets(c.delivery_epoch(), Some(Instant::now()));
         assert_eq!(c.stop_workflow_targets(expired), StopReport::default());
         let mut report = c.stop_workflow_resources();
         assert!(!report.complete());

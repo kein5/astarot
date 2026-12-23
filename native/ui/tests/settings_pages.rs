@@ -522,8 +522,8 @@ fn the_headsets_captions_are_at_the_head_of_the_page_in_vr() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Vr);
     // A new profile is used in VR and on the desktop: nothing is kept away.
-    for name in ["Show captions (single line)", "Show captions (multiple lines)"] {
-        assert_eq!(stage.node(Role::Switch, name).toggled(), Some(Toggled::False), "{name}");
+    for (name, on) in [("Show captions (single line)", false), ("Show captions (multiple lines)", false), ("Show a launcher on your wrist", true)] {
+        assert_eq!(stage.node(Role::Switch, name).toggled(), Some(if on { Toggled::True } else { Toggled::False }), "{name}");
     }
     // Where SteamVR cannot start the app, or before the core has said, its row is not shown.
     assert!(stage.find(Role::Switch, "Start with SteamVR").is_none());
@@ -598,6 +598,7 @@ fn the_search_leaves_out_start_with_steamvr_where_steamvr_cannot_start_the_app()
     for id in ["vr.desktop_overlay", "vr.desktop_overlay_position", "vr.desktop_overlay_opacity"] {
         assert!(!app.settings_frame_mut().open_setting(id), "{id}");
     }
+    assert!(app.settings_frame_mut().open_setting("vr.launcher"));
     assert!(app.settings_frame_mut().open_setting("vr.overlay_small_log"));
     assert_eq!(app.settings_frame().page(), PageId::Vr);
 }

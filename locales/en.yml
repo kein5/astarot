@@ -1149,6 +1149,10 @@ config_page:
         right_hand: "Right hand"
         overlay_show_only_translated_messages:
             label: "Show only translated messages"
+        section_label_launcher: "Controls in VR"
+        launcher:
+            label: "Show a launcher on your wrist"
+            desc: "Look at your left wrist to see your inputs and outputs. Point at a button with the right controller and pull the trigger to turn an input on or off, or to open a panel with your workflows, the log and more. Needs SteamVR."
         section_label_steamvr: "SteamVR"
         steamvr_auto_launch:
             label: "Start with SteamVR"
@@ -5000,6 +5004,34 @@ cpui:
         preview_clear: "Clear preview"
         search_graph_label: "Memory and safe mode graph"
         search_graph_desc: "View live VRAM and RAM usage, safe-mode budget limits, per-feature estimates, and features held by safe mode."
+# The pages inside VR: the launcher on the wrist and the panel it opens.
+vr_pages:
+  state_on: "On"
+  state_off: "Off"
+  chat_first: "Confirm this on the desktop first. Once you turn on \"{{setting}}\" under Settings → \"{{page}}\", you can also switch it here."
+  chat_node_first: "Confirm this on the desktop first. In the node graph, turn on \"{{name}}\", save, and start the workflow again."
+  chat_not_used: "This workflow sends nothing to VRChat. To send, change it in the node graph on the desktop."
+  captions_shown: "Shown"
+  captions_hidden: "Hidden for now"
+  captions_off: "Captions are off"
+  settings:
+    captions: "Captions"
+    show: "Show"
+    place: "Attached to"
+    head: "Head"
+    height: "Height"
+    lower: "Lower"
+    raise: "Raise"
+    distance: "Distance"
+    nearer: "Nearer"
+    farther: "Farther"
+    size: "Size"
+    smaller: "Smaller"
+    larger: "Larger"
+    reset: "Reset position"
+    volume: "Speech volume"
+    preset: "Translation language preset"
+    preset_fixed: "Change the language preset of \"{{name}}\" in the node graph on the desktop."
 node_graph:
     # The Resources screen of the sidebar (native/ui/src/node_graph/resources.rs).
     resources:
@@ -5067,6 +5099,15 @@ node_graph:
         starting: "Starting"
         failed: "Some nodes could not start"
         held: "Safe mode stopped some nodes"
+        # The few words after the icons in the row of a workflow. The tooltip has all of them.
+        failed_short: "Some failed"
+        held_short: "Some held"
+        different_short: "Other version"
+        missing_source_short: "Cannot read"
+        # The names of the inputs and outputs the icons under a row stand for, in its tooltip and for a reader.
+        parts_live: "Running: {{list}}"
+        parts_failed: "Could not start: {{list}}"
+        parts_idle: "Not running: {{list}}"
         selected: "Open"
         unknown: "Status unknown. Others may hear you."
         unconfirmed: "Could not confirm the stop. Others may still hear you."

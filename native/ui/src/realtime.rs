@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -944,6 +944,21 @@ pub struct RealtimeController {
     shutting_down: Arc<AtomicBool>,
     /// Whether a shutdown saw the core stop.
     shutdown_completed: AtomicBool,
+    last_stop: crate::io_flow::LastStop,
+    capture_hold: Mutex<CaptureHold>,
+    /// Held while a stop asks for all it stops, and while something starts on the word that no
+    /// stop came. The desktop and the panel inside VR stop and start on threads of their own.
+    stops: Mutex<()>,
+}
+
+/// What keeps the inputs from being turned on for a moment, as the settings know it: whoever has a
+/// switch for them looks here first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CaptureHold {
+    /// The folder of the logs is being changed.
+    pub log_folder: bool,
+    /// The model of the microphone is being changed. It holds the microphone alone.
+    pub mic_model: bool,
 }
 
 impl RealtimeController {
@@ -1147,7 +1162,31 @@ impl RealtimeController {
             caption_overlay,
             shutting_down,
             shutdown_completed: AtomicBool::new(false),
+            last_stop: Default::default(),
+            capture_hold: Mutex::default(),
+            stops: Mutex::new(()),
         })
+    }
+
+    pub(crate) fn capture_hold(&self) -> CaptureHold {
+        *self.capture_hold.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn hold_capture(&self, hold: CaptureHold) {
+        *self.capture_hold.lock().unwrap_or_else(|e| e.into_inner()) = hold;
+    }
+
+    /// How the last Stop all ended, wherever it was asked for.
+    pub(crate) fn last_stop(&self) -> &crate::io_flow::LastStop {
+        &self.last_stop
+    }
+
+    /// Draws the desktop's windows again: something changed that none of them did.
+    pub(crate) fn wake_windows(&self) {
+        let waker = self.state.lock().unwrap_or_else(|e| e.into_inner()).waker.clone();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
     }
 
     /// Underlying `astarot_core::Backend`.
@@ -1384,10 +1423,22 @@ impl RealtimeController {
 
     /// Stop through the same numbered requests as the switches. No toggle can
     /// accidentally start an idle input. VR uses this path even with the panel closed.
-    pub fn stop_project(&self) -> crate::core_link::project::ProjectStop {
-        let stop = self.link.stop_project_outputs();
+    ///
+    /// With `since`, it stops nothing once something was started or stopped after that epoch.
+    ///
+    /// Another stop, which a workflow may follow, begins only once this one has asked for all of
+    /// it: none of it is sent late, to what was started afterwards.
+    pub fn stop_project(&self, since: Option<u64>) -> Option<crate::core_link::project::ProjectStop> {
+        let _asking = self.hold_stops();
+        let stop = self.link.stop_project_outputs(since)?;
         self.stop_mic_pipeline();
-        stop
+        Some(stop)
+    }
+
+    /// No stop begins while this is held. For a check of the epoch and the start that relies on
+    /// it, and not across a stop.
+    pub(crate) fn hold_stops(&self) -> MutexGuard<'_, ()> {
+        self.stops.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn mic_stopped(&self) -> bool {

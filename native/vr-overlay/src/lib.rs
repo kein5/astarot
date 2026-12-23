@@ -4,6 +4,7 @@
 //!
 //! - [`engine`]: the overlay thread. It waits for SteamVR, makes the overlays, keeps their
 //!   positions, fades the subtitles out and takes the controllers (laser, grabbing, scaling).
+//! - [`panes`]: the pages the app draws inside VR, the launcher on the wrist and its panel.
 //! - [`subtitle`] and [`fonts`]: the pictures of the small and the large log.
 //! - [`runtime`]: what the engine asks of SteamVR, with the real one in [`openvr`] (the
 //!   `openvr_api` library is loaded when SteamVR runs) and stand-ins in tests. [`shared`]
@@ -21,6 +22,7 @@ pub mod fonts;
 pub mod layout;
 pub mod math;
 pub mod openvr;
+pub mod panes;
 pub mod pose;
 pub mod process;
 pub mod registration;

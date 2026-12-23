@@ -14,6 +14,7 @@ pub mod startup_log;
 pub mod talk_screen;
 pub mod tray;
 pub mod update;
+pub mod vr_ui;
 pub mod window_chrome;
 pub mod window_geometry;
 

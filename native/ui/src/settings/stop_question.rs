@@ -6,7 +6,7 @@ use astarot_core::controller::Core;
 use astarot_i18n::keys::{io_flow as words, node_graph::sidebar};
 
 /// How often the open question looks again at what runs.
-const LOOK_AGAIN: Duration = Duration::from_millis(500);
+pub(crate) const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
 /// The window that asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +68,12 @@ impl Running {
     }
 }
 
+/// What a stop would end now, for the question before it. `downloads` is whether a download is on
+/// its way.
+pub(crate) fn what_stops(core: &Core, downloads: bool) -> String {
+    Running::read(core, downloads).words()
+}
+
 impl SettingsApp {
     /// Asks in `place` whether to stop everything. Returns false where there is nothing to ask:
     /// no core, or a stop that is already on its way.
@@ -117,7 +123,7 @@ impl SettingsApp {
         if let Some(idle) = core.workflow_downloads_idle() {
             asked.downloading = !idle;
         }
-        let detail = Running::read(core, asked.downloading).words();
+        let detail = what_stops(core, asked.downloading);
         if crate::confirm::ask(ui, theme, STOP_ALL, &words::STOP_QUESTION.to_string(), Some(&detail), &words::STOP_ALL.to_string()) {
             self.stop_from_desktop();
             // Start background polling even if this was the window's last frame.

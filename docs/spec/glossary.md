@@ -30,7 +30,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | First-run setup | The dialog that prepares the models of the features chosen, with one consent for their downloads (#557). It opens by itself once on a new install and from "Open First-run setup" on the first screen. The UI and the user guide call it by this name in English (#1606, decided on 2026-11-30) | `first_run_setup`, `FirstRunSetupController` |
 | Mic input, Listening | What is captioned: your voice from the microphone, and the sound you hear. The main switches use these names, and so do the settings of each source (#1519) | `transcription_send`, `transcription_receive` |
 | Microphone, Speaker | The devices: chosen on the Device page, and for the realtime captions on the speech recognition page (#1519) | `mic_*`, `speaker_*` |
-| VR UI | Up to 0.9.0, the wrist launcher and windows you operated inside VR. It was removed to be rebuilt | `vr_panel` |
+| VR UI | The launcher on the wrist and the panel it opens, which the user operates inside VR. The one up to 0.9.0 was removed, and this one was built anew for the workflows | `VR_LAUNCHER`, `vr_ui`, `panes` (`vr_panel` up to 0.9.0) |
 | Quick Chat | An input-only window that opens with a hotkey | `quick_chat` |
 | Avatar parameters | An experimental feature: the values ASTAROT sends the user's own avatar over OSC and hears from its menu's toggles (#382) | `AVATAR_PARAMETERS`, `controller/avatar.rs` |
 | Saved phrases | An experimental feature: eight slots, each sent from its hotkey or the control panel (#445). A slot's text is sent as typed text. A slot may have audio, a WAV file that plays instead of reading the text aloud, and a slot with audio and no text only plays it (#1746) | `SAVED_PHRASES`, `saved_phrase_1` to `saved_phrase_8`, `saved_phrases/` |
@@ -80,7 +80,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | 初期設定 | 選んだ機能のモデルを、ダウンロードへの1回の同意で準備するダイアログ（#557）。新しく入れたときに1回だけ自分で開き、そのあとは最初の画面の「初期設定を開く」から開く。英語の画面とマニュアルでは「First-run setup」と呼ぶ（#1606、2026-11-30の決定） | `first_run_setup`、`FirstRunSetupController` |
 | マイク入力、聞き取り | 字幕にするもの。マイクからの自分の声と、聞こえている音。メイン画面のスイッチの名前で、入力ごとの設定もこの名前で呼ぶ（#1519） | `transcription_send`、`transcription_receive` |
 | マイク、スピーカー | 機器。「デバイス」のページと、音声認識のページのリアルタイム字幕で選ぶ（#1519） | `mic_*`、`speaker_*` |
-| VR UI | 0.9.0まであった、VRの中で操作する手首のランチャーとウィンドウ。作り直すために外した | `vr_panel` |
+| VR UI | VRの中で操作する、手首のランチャーと、それが開くパネル。0.9.0までのものは外し、ワークフローに合わせて作り直した | `VR_LAUNCHER`、`vr_ui`、`panes`（0.9.0までは`vr_panel`） |
 | チャット入力の小窓 | ホットキーで開く入力専用のウィンドウ | `quick_chat` |
 | アバターのパラメーター | 実験的機能。ASTAROTがOSCで自分のアバターに送り、そのメニューのトグルから受け取る値（#382） | `AVATAR_PARAMETERS`、`controller/avatar.rs` |
 | 定型文 | 実験的機能。8つの枠で、それぞれを、ホットキーかコントロールパネルから送る（#445）。枠の文は入力と同じように送る。枠には音声を付けられ、読み上げの代わりにそのWAVファイルを流す。文がなく音声だけの枠は、音声だけを流す（#1746） | `SAVED_PHRASES`、`saved_phrase_1`〜`saved_phrase_8`、`saved_phrases/` |

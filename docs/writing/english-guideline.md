@@ -223,7 +223,7 @@ UI names come from `locales/en.yml`. The mapping between UI words and code names
 | Voice changer (RVC) | voice conversion (user-facing) | UI name. Developer documents may say voice conversion. |
 | Chat reading (OCR) | | UI name. |
 | Quick Chat | chat input window | UI name. |
-| VR UI | VR panel | Glossary name, for text about 0.9.0 and earlier. |
+| VR UI | VR panel | Glossary name. |
 | hotkey | shortcut | Use "shortcut" only for the desktop's own feature (the GlobalShortcuts portal). |
 | your PC, the PC running ASTAROT, another PC | this PC, this machine, the host | User-facing text speaks to the reader's PC from the reader's side. |
 | turn on, turn off | enable, disable (for a switch) | Use "enable" when quoting a label that says so. |
@@ -532,7 +532,7 @@ ASTAROTや変更を説明するときに、情報を伝えず褒めるだけの�
 | Voice changer (RVC) | voice conversion（利用者向け文書で） | 画面の名前です。開発者向け文書ではvoice conversionと書いても構いません。 |
 | Chat reading (OCR) | | 画面の名前です。 |
 | Quick Chat | chat input window | 画面の名前です。 |
-| VR UI | VR panel | 用語集での名前です。0.9.0までの版について書くときに使います。 |
+| VR UI | VR panel | 用語集での名前です。 |
 | hotkey | shortcut | 「shortcut」はデスクトップ環境の機能（GlobalShortcuts portal）を指すときだけ使います。 |
 | your PC, the PC running ASTAROT, another PC | this PC, this machine, the host | 利用者向け文書では読み手のPCを読み手の側から呼びます。 |
 | turn on, turn off | enable, disable（スイッチに対して） | 「enable」と書いてあるラベルを引くときは「enable」を使います。 |
