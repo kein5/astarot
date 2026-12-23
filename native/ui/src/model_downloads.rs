@@ -779,6 +779,21 @@ impl ModelDownloads {
             || self.applying.iter().any(|a| !a.expired && affects_mic(&a.destination))
     }
 
+    /// Whether what the user already agreed to brings all that local speech recognition lacks. Both
+    /// of its models are applied once they are here, and the engine is chosen with them.
+    pub(crate) fn complete_recognition(&self, config: &Config) -> bool {
+        let applying = || self.applying.iter().filter(|apply| !apply.expired);
+        let coming = |target: &str| {
+            self.pending_apply.as_ref().is_some_and(|pending| pending.destination() == target)
+                || applying().any(|apply| apply.destination == target)
+        };
+        let recognizer = coming("asr");
+        let vad = coming("vad") || self.companion_vad.is_some() || self.starting_companion.is_some() || applying().any(|apply| apply.companion.is_some());
+        (recognizer || vad)
+            && (recognizer || !asr_field_empty(config, "model"))
+            && (vad || !asr_field_empty(config, "vad_model"))
+    }
+
     /// The model whose review is open.
     pub fn reviewed(&self) -> Option<&str> {
         self.review.as_ref().map(|review| review.model.as_str())
@@ -2584,6 +2599,33 @@ mod tests {
         let applied = list.applying.pop().unwrap();
         list.finish_apply(applied, &json!({"jobs":{"new":{"job_id":"check","phase":"applied"}}}));
         assert!(!list.mic_model_changing());
+    }
+
+    #[test]
+    fn a_download_completes_recognition_only_with_what_the_settings_already_have() {
+        let (_dir, config) = choices::tests::memory_config();
+        for (target, speaker, model, vad_model, completes) in [
+            ("asr", false, "", "/m/vad", true),
+            ("vad", false, "/m/asr", "", true),
+            ("asr", false, "", "", false),
+            ("vad", false, "", "", false),
+            // For Listening alone. Mic input still has no recognizer.
+            ("asr", true, "", "/m/vad", false),
+        ] {
+            config.update("SPEECH_SERVER_SETTINGS", |saved| {
+                let mut saved = saved.clone();
+                saved["profiles"]["asr"]["model"] = json!(model);
+                saved["profiles"]["asr"]["vad_model"] = json!(vad_model);
+                saved
+            });
+            let mut list = ModelDownloads::default();
+            assert!(!list.complete_recognition(&config));
+            list.pending_apply = Some(PendingApply {
+                explicit: true, id: "new".into(), target: target.into(), speaker, retry_if_busy: false,
+                job_id: Some("check".into()), expected: json!({"model":""}),
+            });
+            assert_eq!(list.complete_recognition(&config), completes, "{target} for Listening alone: {speaker}, with {model:?} and {vad_model:?}");
+        }
     }
 
     #[test]

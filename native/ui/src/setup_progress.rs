@@ -24,6 +24,10 @@ use crate::vrchat_page::{PRESENCE_EVERY, Presence};
 /// Core endpoint that reports readiness for the six feature switches.
 pub const FEATURE_READINESS_ENDPOINT: &str = "/get/data/feature_readiness";
 
+/// The reason the setup gives in place of the core's while [`SetupInputs::recognition_coming`]. The
+/// core does not know that a download is applied, and the engine chosen, when it ends.
+pub(crate) const ASR_DOWNLOADING: &str = "asr_downloading";
+
 /// What the user's selected uses ask onboarding to prepare (`setupFocus`).
 /// Everything, or uses not known yet, includes every feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +232,8 @@ pub struct SetupStep {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupInputs {
     pub readiness: ReadinessSource,
+    /// The downloads the user agreed to bring all that local speech recognition lacks.
+    pub recognition_coming: bool,
     pub focus: Focus,
     pub environment: Environment,
     /// The Device page's microphone, or the one a node of the applied workflow holds.
@@ -246,6 +252,7 @@ impl Default for SetupInputs {
     fn default() -> Self {
         Self {
             readiness: ReadinessSource::Waiting,
+            recognition_coming: false,
             focus: Focus::default(),
             environment: Environment::Both,
             mic: None,
@@ -321,8 +328,11 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
             ReadinessSource::Failed => (StepStatus::Failed, None, feature.page()),
             ReadinessSource::Loaded(value) => {
                 let entry = &value[feature.id()];
-                if let Some(block) = Block::parse(entry) {
-                    let status = if block.reason == "translation_downloading" {
+                if let Some(mut block) = Block::parse(entry) {
+                    if inputs.recognition_coming && matches!(block.reason.as_str(), "asr_engine" | "asr_models") {
+                        block.reason = ASR_DOWNLOADING.to_owned();
+                    }
+                    let status = if matches!(block.reason.as_str(), "translation_downloading" | ASR_DOWNLOADING) {
                         StepStatus::Waiting
                     } else {
                         StepStatus::NeedsSetup
@@ -632,6 +642,7 @@ impl SetupMonitor {
         let environment = Environment::from_saved(&config.read(keys::USAGE_ENVIRONMENT));
         SetupInputs {
             readiness: self.readiness.clone(),
+            recognition_coming: false,
             focus: focus_of(picked.as_deref()),
             environment,
             mic: found.mic.clone(),
@@ -725,6 +736,7 @@ mod tests {
                 "tts": { "ready": false, "reason": "tts_source", "action": "tts" },
                 "rvc": { "ready": false, "reason": "rvc_model", "action": "rvc" },
             })),
+            recognition_coming: false,
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: None,
@@ -749,6 +761,7 @@ mod tests {
         // Ready once models, mic, VRChat, and captions are configured.
         let ready = evaluate(&SetupInputs {
             readiness: ReadinessSource::Loaded(all_ready_payload()),
+            recognition_coming: false,
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: Some("USB Mic".into()),
