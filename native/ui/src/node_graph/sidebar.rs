@@ -1121,7 +1121,7 @@ mod tests {
             capture_detail(project, audience, compute_live_node_ids(project, audience).len())
         };
         // A template starts with every node off, and the speech recognition page can still capture.
-        assert_eq!(detail(&project, &idle), "収音停止中  0/4 ノードが動作中");
+        assert_eq!(detail(&project, &idle), "収音していません  0/4 ノードが動作中");
         assert_eq!(detail(&project, &capturing), "ノード外で収音中");
         // A microphone node alone does not recognize speech: its count stays beside the capture.
         project.graph.set_node_enabled("tpl.mic", true).unwrap();
@@ -1131,7 +1131,7 @@ mod tests {
             project.graph.set_node_enabled(id, true).unwrap();
         }
         assert_eq!(detail(&project, &capturing), "収音中  3/4 ノードが動作中");
-        assert_eq!(detail(&project, &idle), "収音停止中  0/4 ノードが動作中");
+        assert_eq!(detail(&project, &idle), "収音していません  0/4 ノードが動作中");
         let live = compute_live_node_ids(&project, &capturing);
         let cards = search::build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
         assert_eq!(cards.iter().filter(|card| card.card_state == catalog::NodeCardState::Running).count(), 3);

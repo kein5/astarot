@@ -4956,7 +4956,7 @@ fn workflow_row_names_a_capture_outside_its_nodes_as_the_cards_do() {
     // The workflow is applied in every state. A template starts with every node off, and the
     // speech recognition page can still start the capture.
     let states = [
-        ("mic-idle", LiveAudienceSummary { translation_live: true, ..Default::default() }, false, "収音停止中  0/4 ノードが動作中".to_string()),
+        ("mic-idle", LiveAudienceSummary { translation_live: true, ..Default::default() }, false, "収音していません  0/4 ノードが動作中".to_string()),
         ("outside", capturing.clone(), false, ng::sidebar::OUTSIDE_CAPTURE.to_string()),
         ("counted", capturing, true, "収音中  3/4 ノードが動作中".to_string()),
     ];
