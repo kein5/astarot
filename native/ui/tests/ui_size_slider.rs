@@ -259,3 +259,60 @@ fn the_slider_and_reset_fit_after_narrowing_at_double_size() {
         assert!(nodes.iter().any(|(_, n)| n.value() == Some("200%")));
     }
 }
+
+/// A new size lays the page out again, with the rows over the slider taller or shorter. The
+/// slider and the way back to 100% stay where the user can go on with them, also in a window that
+/// is too low for the page to scroll on its own at the new size.
+#[test]
+fn the_slider_and_reset_stay_in_view_when_the_size_changes() {
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    for (from, to) in [(100, 150), (100, 200), (200, 120)] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = open_temp_config(dir.path());
+        config.write(keys::UI_SCALING, from).unwrap();
+        let fonts = FontConfig::default();
+        let mut target = Offscreen::with_fonts(870.0, 654.0, 1.0, &fonts.to_cpui_font_set()).unwrap();
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("test", true), fonts).with_bench_disabled();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        assert!(app.settings_frame_mut().open_setting("display.scaling"));
+        for _ in 0..4 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let place = |ctx: &Context, role: Role| {
+            let nodes = ctx.accessibility().nodes;
+            let label = if role == Role::Slider { "UIサイズ" } else { "100%に戻す" };
+            nodes.iter().find(|(_, n)| n.role() == role && n.label() == Some(label)).unwrap().1.bounds().unwrap()
+        };
+        // The thumb is 16 px wide and stays inside the track.
+        let track = place(&ctx, Role::Slider);
+        let x = track.x0 + 8.0 + (track.width() - 16.0) * f64::from(to - 40) / 160.0;
+        ctx.input.pointer = Some((x as f32, ((track.y0 + track.y1) / 2.0) as f32));
+        for (pressed, down, released) in [(true, true, false), (false, false, true), (false, false, false)] {
+            (ctx.input.pressed, ctx.input.down, ctx.input.released) = (pressed, down, released);
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let saved: i64 = config.read(keys::UI_SCALING);
+        assert_eq!(saved, i64::from(to));
+        let body = app.last_layout().unwrap().body_rect;
+        for role in [Role::Slider, Role::Button] {
+            let at = place(&ctx, role);
+            let (top, bottom) = (f64::from(body.y), f64::from(body.y + body.h));
+            assert!(at.y0 >= top && at.y1 <= bottom, "{from}% to {to}%: {role:?} at {at:?} in {body:?}");
+        }
+        // Only the change brings it into view: the page scrolls on from there.
+        let kept = place(&ctx, Role::Slider);
+        ctx.input.pointer = Some((body.x + 8.0, body.y + body.h / 2.0));
+        ctx.input.scroll = -2000.0;
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let scrolled = place(&ctx, Role::Slider);
+        assert!(scrolled.y0 > kept.y0 + 1.0, "{from}% to {to}%: the wheel moves {kept:?} to {scrolled:?}");
+        config.close();
+    }
+}

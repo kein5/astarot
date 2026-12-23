@@ -241,7 +241,7 @@ pub struct SettingsFrame {
     page_stops: TabStops,
     /// Keeps the visible section or card pinned when banners above it change height.
     page_anchor: ScrollAnchor,
-    /// Set when the page's scroll position was explicitly moved (page switch or search reveal).
+    /// Set when the page's scroll position was explicitly moved by a page switch.
     anchor_reset: bool,
     /// The page whose row the menu last brought into view.
     menu_page: Option<PageId>,
@@ -1094,7 +1094,6 @@ impl SettingsFrame {
                     reveal: &mut this.reveal,
                     stops: &mut this.page_stops,
                     anchors: &mut this.page_anchor,
-                    anchor_reset: &mut this.anchor_reset,
                     has_content: false,
                     waiting_for_content: false,
                 };
@@ -1168,7 +1167,6 @@ pub struct PageUi<'f> {
     reveal: &'f mut Option<Reveal>,
     stops: &'f mut TabStops,
     anchors: &'f mut ScrollAnchor,
-    anchor_reset: &'f mut bool,
     has_content: bool,
     waiting_for_content: bool,
 }
@@ -1249,8 +1247,7 @@ impl<'f> PageUi<'f> {
         self.anchors.add(&response, AnchorKind::Section);
         if let Some(reveal) = self.reveal.as_mut().filter(|reveal| led_here(reveal)) {
             if !self.waiting_for_content && std::mem::take(&mut reveal.scroll) {
-                *self.anchor_reset = true;
-                ui.scroll_into_view(&response);
+                self.anchors.reveal(&response);
             }
             // Unless a control of the part took the keyboard itself ([`PageUi::reveal_target`]).
             if let Some(landing) = landing.filter(|_| reveal.landing) {
@@ -1269,8 +1266,7 @@ impl<'f> PageUi<'f> {
         if !reveal.landing || ui.input().scroll != 0.0 {
             reveal.scroll = false;
         } else if let Some(item) = first {
-            *self.anchor_reset = true;
-            ui.scroll_into_view(item);
+            self.anchors.reveal(item);
             reveal.scroll = false;
         } else {
             self.waiting_for_content = loading;
@@ -1283,6 +1279,12 @@ impl<'f> PageUi<'f> {
     /// for controls no setting names. Leave a disabled control out.
     pub fn tab_stop(&mut self, control: &Response) {
         self.stops.add(control);
+    }
+
+    /// Keeps `part` in view through a change that lays the page out again while the user works
+    /// on it, such as the UI size.
+    pub(crate) fn keep_in_view(&mut self, part: &Response) {
+        self.anchors.reveal(part);
     }
 
     /// Registers a stable item container inside the page as a scroll anchor so banners or status
@@ -1305,8 +1307,7 @@ impl<'f> PageUi<'f> {
             ui.focus(control);
         }
         if std::mem::take(&mut reveal.scroll) {
-            *self.anchor_reset = true;
-            ui.scroll_into_view(control);
+            self.anchors.reveal(control);
         }
         reveal.landing = false;
     }
@@ -1572,6 +1573,10 @@ mod tests {
             frame: SettingsFrame,
             loaded: bool,
             move_focus: bool,
+            /// The passes since the models were loaded.
+            passes: usize,
+            offset: f32,
+            card_y: f32,
         }
         impl App for Catalog {
             fn ui(&mut self, ui: &mut Ui<'_>) {
@@ -1595,29 +1600,39 @@ mod tests {
                     reveal: &mut frame.reveal,
                     stops: &mut frame.page_stops,
                     anchors: &mut frame.page_anchor,
-                    anchor_reset: &mut frame.anchor_reset,
                     has_content: false,
                     waiting_for_content: false,
                 };
-                page.section(ui, sections::MODEL_DOWNLOADS, |ui, page| {
-                    let card = self.loaded.then(|| ui.button("First card").response());
-                    page.reveal_item(ui, "models.catalog", card.as_ref(), !self.loaded);
+                let (_, area) = ui.scroll().fill().children_with_response(|ui| {
+                    // A row over the card takes two lines a pass after the models were loaded.
+                    self.passes += usize::from(self.loaded);
+                    ui.column().h(if self.passes > 1 && !self.move_focus { 800 } else { 600 }).children(|_| {});
+                    page.section(ui, sections::MODEL_DOWNLOADS, |ui, page| {
+                        let card = self.loaded.then(|| ui.button("First card").response());
+                        self.card_y = card.map_or(0.0, |card| card.rect().y);
+                        page.reveal_item(ui, "models.catalog", card.as_ref(), !self.loaded);
+                    });
                 });
+                frame.page_anchor.end_in(ui, &area, false);
+                self.offset = ui.scroll_offset(&area);
             }
         }
 
         for move_focus in [false, true] {
-            let mut app = Catalog { frame: SettingsFrame::new(), loaded: false, move_focus: false };
+            let mut app = Catalog { frame: SettingsFrame::new(), loaded: false, move_focus: false, passes: 0, offset: 0.0, card_y: 0.0 };
             assert!(app.frame.open_setting("models.catalog"));
             let mut ctx = Context::new(cpui::Theme::dark());
             ctx.set_window_focused(true);
             let mut target = Offscreen::new(400., 300., 1.).unwrap();
             let _ = ctx.frame(&mut target, &mut app);
             assert!(app.frame.reveal.unwrap().scroll);
+            let before = app.offset;
             app.loaded = true;
             app.move_focus = move_focus;
             let _ = ctx.frame(&mut target, &mut app);
-            assert_eq!(app.frame.anchor_reset, !move_focus, "focus moved: {move_focus}");
+            let _ = ctx.frame(&mut target, &mut app);
+            assert_eq!(app.offset > before, !move_focus, "focus moved: {move_focus}");
+            assert!(move_focus || (0.0..300.0).contains(&app.card_y), "the card is in view: y={}", app.card_y);
             assert!(!app.frame.reveal.unwrap().scroll);
         }
     }

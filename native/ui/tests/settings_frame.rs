@@ -18,7 +18,7 @@ use astarot_platform::{Platform, UpdateChannel, UpdateCheckResult, UpdateMode, U
 use astarot_ui::SettingsApp;
 use astarot_ui::settings_frame::usage::{self, Purpose};
 use astarot_ui::settings_frame::{
-    FrameContext, MENU, MenuNews, PAGES, PageGroup, PageId, PageUi, SettingsFrame, is_narrow, sections,
+    FrameContext, MENU, MenuNews, PAGES, PageGroup, PageId, PageUi, SETTINGS, SettingsFrame, is_narrow, sections,
 };
 use cpui::accesskit::{AriaCurrent, Node, NodeId, Role};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
@@ -1230,6 +1230,47 @@ fn the_settings_window_never_leaves_its_page_without_height() {
             assert!(frame.page.h > 0.0 && frame.page.w >= 100.0 && (frame.narrow || frame.menu.h > 0.0), "{at}: {frame:?}");
             assert!(frame.page.x + frame.page.w <= width + 0.5, "{at}: {frame:?}");
         }
+    }
+    config.close();
+}
+
+/// A row of a page may take two lines once it knows its width, a pass after the page was opened,
+/// and push what the search led to down.
+#[test]
+fn a_setting_opened_from_the_search_is_in_view_once_its_page_has_settled() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_config(dir.path());
+    show_every_page(&config);
+    // 120% is the size "Larger text" of First-run setup gives.
+    for percent in [100, 120] {
+        config.write(keys::UI_SCALING, percent).expect("scaling");
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        let mut target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut sections = std::collections::HashSet::new();
+        let mut opened = 0;
+        // The catalog of models comes into view once a core has answered with it.
+        for entry in SETTINGS.iter().filter(|entry| entry.id != "models.catalog" && sections.insert((entry.page, entry.section))) {
+            // From another page, so that the page of the setting is laid out anew.
+            app.settings_frame_mut().open_page(if entry.page == PageId::Hotkeys { PageId::Translation } else { PageId::Hotkeys });
+            let _ = ctx.frame(&mut target, &mut app);
+            if !app.settings_frame_mut().open_setting(entry.id) {
+                continue;
+            }
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let tree = ctx.accessibility();
+            let at = tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, node)| rect_of(node)).expect("the keyboard's place");
+            let body = app.last_layout().expect("a settled layout").body_rect;
+            assert!(at.y >= body.y && at.y + at.h <= body.y + body.h, "{} at {percent}%: {at:?} in {body:?}", entry.id);
+            opened += 1;
+        }
+        assert!(opened > 20, "the settings that opened: {opened}");
     }
     config.close();
 }
