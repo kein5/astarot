@@ -1858,6 +1858,7 @@ realtime_toggle:
   realtime_default_endpoint_missing: "The system default device was not found. Connect a device, or choose one in Settings → Speech recognition (ASR) → Realtime captions, then turn this on again."
   # #1510: the captions follow the Device page, whose device they could not find among their inputs.
   realtime_device_missing: "The device chosen in Settings → Device is not among the inputs realtime captions can use. Choose it again there, or choose another input in Settings → Speech recognition (ASR) → Realtime captions, then turn this on again."
+  realtime_node_device_missing: "The device chosen in a node of the applied workflow was not found. Reconnect it, or choose another one in that node, then turn this on again."
   realtime_default_endpoint_feedback: "The system default is a virtual device, which would capture ASTAROT's own speech. Choose your real device in Settings → Speech recognition (ASR) → Realtime captions or change the system default, then turn this on again."
   asr_capture_stream_create_failed: "The microphone could not be opened. Check that no other app holds it. On Windows, also check that ASTAROT is allowed under Settings → Privacy & security → Microphone. Leaving Windows' permission question unanswered counts as a refusal."
   asr_capture_start_timeout: "No audio arrived from the microphone. If Windows is asking for permission, allow it and start again. Otherwise check the device, and Settings → Privacy & security → Microphone."
@@ -5325,6 +5326,8 @@ node_graph:
         one_runs: "Only one node of each kind runs at a time. If several are on, ASTAROT uses the settings of the connected node you placed first."
         one_translates: "Each input is translated by one node. If several are connected to it, ASTAROT uses the language preset of the first one you placed that leads to an output."
         page_notice: "The applied workflow \"{{name}}\" sets these in its nodes: {{items}}. Changing them here does not affect that workflow."
+        mic_missing: "The microphone chosen in a node of the applied workflow \"{{name}}\" was not found. Reconnect it, or choose another one in that node."
+        open_node: "Open the node \"{{name}}\""
         item_separator: ", "
         translate: "Translate"
         pitch: "Pitch"

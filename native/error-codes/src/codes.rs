@@ -399,6 +399,8 @@ codes! {
     RealtimeAlreadyStarted = "realtime_already_started" => refusal(Conflict),
     /// The device the source follows on the Device page is not among the inputs (#1510).
     RealtimeDeviceMissing = "realtime_device_missing" => refusal(Conflict),
+    /// The device a node of the running workflow holds is not among the inputs.
+    RealtimeNodeDeviceMissing = "realtime_node_device_missing" => refusal(Conflict),
     /// The server did not list its models. Also in the answer of the model list, and the reason
     /// the recorder's VAD cannot reach an external server.
     RealtimeModelsUnavailable = "realtime_models_unavailable" => refusal(Conflict),
