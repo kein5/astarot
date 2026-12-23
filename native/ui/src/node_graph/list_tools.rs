@@ -3,6 +3,7 @@
 //! page it opens always have every workflow.
 use super::rail::Column;
 use super::sidebar::{icon_buttons, icon_side};
+use crate::drawn_button::drawn_button;
 use super::*;
 use ng::sidebar as words;
 
@@ -12,6 +13,12 @@ pub(super) fn tool_buttons(ui: &Ui<'_>, theme: &SegalTheme, column: Column) -> c
     let base = icon_buttons(ui.theme(), icon_side(theme));
     // One that is not pressed is as plain to see as the others.
     cpui::Theme { control_height_sm: column.tool_side(ui), muted_foreground: base.foreground, ..base }
+}
+
+/// How wide the button that folds the list is: narrower than the others, so that the words after it
+/// start near the edge.
+pub(super) fn fold_width(theme: &SegalTheme) -> f32 {
+    icon_side(theme) + 12.
 }
 
 /// The room left of the text in the search field.
@@ -136,16 +143,23 @@ impl ListTools {
         }
     }
 
-    /// The button that folds the list, with the way it goes: up to fold it, down to open it.
-    pub fn fold(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, blocked: bool) {
+    /// The button at the start of the heading that folds the list, `height` high, with the way it
+    /// goes: up to fold it, down to open it.
+    pub fn fold(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, height: f32, blocked: bool) {
         let (icon, name) = if self.folded { (IconName::ChevronDown, words::UNFOLD_LIST) } else { (IconName::ChevronUp, words::FOLD_LIST) };
         let name = name.to_string();
-        let pressed = ui.with_theme(tool_buttons(ui, theme, column), |ui| {
-            // The key keeps the keyboard on the button when its name changes.
-            ui.key("fold-workflows", |ui| {
-                ui.button("").small().ghost().icon(icon).icon_only().aria_label(&name).tooltip(&name).clicked()
+        let (base, side) = (ui.theme(), icon_side(theme));
+        let mut colors = *theme;
+        colors.palette.secondary_hover = base.muted;
+        // The key keeps the keyboard on the button when its name changes.
+        let button = ui.with_theme(cpui::Theme { control_height_sm: height, ..base }, |ui| ui.key("fold-workflows", |ui| {
+            let face = |p: &mut cpui::Painter<'_>| p.icon(icon, super::rail::icon_box(p, side), base.foreground);
+            drawn_button(ui, &colors, (fold_width(theme).into(), height), face, |ui| {
+                ui.button("").small().ghost().w_fill().aria_label(&name).response()
             })
-        });
+        }));
+        ui.tooltip(&button, &name);
+        let pressed = button.clicked();
         if pressed && !blocked {
             *self = Self { folded: !self.folded, ..Self::default() };
             ui.request_repaint();
@@ -224,8 +238,7 @@ mod tests {
         (third.id, third.revision) = (3, 1);
         shown.0.projects.saved[1].name = "Stream".into();
         shown.0.projects.saved.push(third);
-        shown.0.view.sidebar.collapsed = false;
-        shown.frames(3);
+        shown.open();
         shown
     }
 
@@ -302,9 +315,9 @@ mod tests {
             let before = places(&shown);
             let default = words::DEFAULT_NAME.to_string();
             assert_eq!(listed(&shown), [default.as_str(), "Plan A", "Stream", "Ｐｌａｎ C"]);
-            // Both last buttons end over the switches, and the plus stands left of them.
-            assert_eq!((before[1].x, before[1].w), (before[3].x, before[3].w), "{language} {scale}%");
-            assert!(before[2].x + before[2].w <= before[3].x, "{language} {scale}%");
+            // Both last buttons end over the switches, and the one that folds the list is the first.
+            assert_eq!((before[1].x, before[1].w), (before[2].x, before[2].w), "{language} {scale}%");
+            assert!(before[3].x < before[0].x + before[0].w && before[3].x + before[3].w < before[2].x, "{language} {scale}%");
 
             shown.click(words::FIND);
             assert_eq!(places(&shown), before, "{language} {scale}%: the field moves nothing");
@@ -372,8 +385,8 @@ mod tests {
         let mut shown = open_sidebar((1280., 720.), 100);
         shown.click(words::FIND);
         write(&mut shown, "plan");
-        // From the search button on, Tab leads over the two buttons of the heading to the rows.
-        for _ in 0..4 {
+        // From the search button on, Tab leads over the heading and its two buttons to the rows.
+        for _ in 0..5 {
             press(&mut shown, Key::Tab);
         }
         assert!(focused(&shown).is_some_and(|name| name.contains("Plan A")), "{:?}", focused(&shown));
@@ -404,7 +417,8 @@ mod tests {
                 let (left, right, height) = ink(&shown, key);
                 assert!(right - left <= most && height <= most, "{scale}% {key}: {left} to {right}, {height} high");
                 let at = shown.place(key);
-                assert!((at.w, at.h) == (side, side), "{scale}% {key}: {at:?}");
+                let wide = if key == words::FOLD_LIST { most + 12. } else { side };
+                assert!((at.w, at.h) == (wide, side), "{scale}% {key}: {at:?}");
             }
             let nodes = shown.1.accessibility().nodes;
             let switch = nodes.iter().find(|(_, n)| n.role() == Role::Switch).and_then(|(_, n)| n.bounds()).expect("a switch");
@@ -428,15 +442,12 @@ mod tests {
             let _language = astarot_i18n::testing::use_language(language);
             for (size, scale) in [((1280., 900.), 75), ((1280., 900.), 100), ((1280., 900.), 125), ((1280., 900.), 200), ((1280., 440.), 100)] {
                 let mut shown = open_sidebar(size, scale);
-                let heading = |shown: &Shown| {
-                    let words = [words::WORKFLOWS.to_string(), words::LIST.to_string()];
-                    let nodes = shown.1.accessibility().nodes;
-                    nodes.iter().find_map(|(_, n)| Some((words.iter().find(|&word| n.value() == Some(word))?.clone(), n.bounds()?))).expect("the heading")
-                };
                 // A workflow with the same word as its name.
-                shown.0.projects.saved[0].name = heading(&shown).0;
+                let word = words::WORKFLOWS.to_string();
+                shown.0.projects.saved[0].name = word.clone();
                 shown.frames(3);
-                let (word, at) = heading(&shown);
+                let at = shown.place(words::WORKFLOWS);
+                let at = cpui::accesskit::Rect::new(at.x.into(), at.y.into(), (at.x + at.w).into(), (at.y + at.h).into());
                 let row = shown.1.accessibility().nodes.iter().find_map(|(_, n)| n.label()?.contains(&format!("  {word}  ")).then(|| n.bounds()).flatten()).expect("its row");
                 // The columns with ink, over the ground at the start.
                 let ink = |from: f64, to: f64, (top, bottom): (f64, f64)| {
@@ -444,7 +455,7 @@ mod tests {
                     let inked = |x: u32| (top as u32..bottom as u32).any(|y| shown.pixel(x as f32, y as f32) != ground);
                     (from as u32..to as u32).filter(|&x| inked(x)).collect::<Vec<_>>()
                 };
-                let title = ink(at.x0 - 2., f64::from(shown.place(ng::stage2::NEW_WORKFLOW).x), (at.y0, at.y1));
+                let title = ink(at.x0 - 1., f64::from(shown.place(ng::stage2::NEW_WORKFLOW).x), (at.y0 + 4., at.y1 - 4.));
                 let mut name = ink(row.x0 + 4., row.x1, (row.y0 + 4., row.y1 - 4.));
                 // The mark comes first, as one run of columns.
                 let mark = name.windows(2).position(|pair| pair[1] > pair[0] + 1).expect("the name after the mark");

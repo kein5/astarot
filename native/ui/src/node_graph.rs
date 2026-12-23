@@ -9,6 +9,7 @@ mod edit_session;
 pub mod inspector;
 mod leave;
 mod list_tools;
+mod list_width;
 mod log_page;
 mod log_times;
 pub mod node_models;
@@ -175,6 +176,8 @@ pub enum NodeGraphAction {
     ReloadWorkflows,
     Collapse(bool),
     AutoWidth,
+    /// The width of the open sidebar at 100%, or 0 for the one it has by itself.
+    SidebarWidth(i64),
     SetupCard(bool),
     Checklist,
     OpenSetting(&'static str),
@@ -837,7 +840,8 @@ impl NodeGraphViewState {
 
         // Switching widths follow app width directly (< 960 narrow, < 680 compact).
         let vertical_mode = cx.width <= VERTICAL_BREAKPOINT;
-        let compact = self.sidebar_folds(cx.width, cx.height);
+        self.measure_sidebar(ui, cx.projects);
+        let compact = self.sidebar_folds(theme, &ui.theme(), cx.width, cx.height);
         let right_drawer = cx.width >= RIGHT_DRAWER_BREAKPOINT;
         let drawer_open = !matches!(self.drawer, DetailDrawer::Closed);
 
@@ -989,7 +993,7 @@ impl NodeGraphViewState {
                     let stopped_floats = !vertical_mode && !shallow;
                     // A long name in the rows makes the pane wider than a narrow window. The tools go to
                     // another line there.
-                    let beside = self.width_beside_sidebar(theme, full.width, full.height) - 2. * GRAPH_LINE;
+                    let beside = self.width_beside_sidebar(theme, &ui.theme(), full.width, full.height) - 2. * GRAPH_LINE;
                     if !focus_drawer {
                         ui.column().w_fill().max_w(beside).px(inset).pt(inset).pb(theme.spacing.xsmall).gap(theme.spacing.xsmall).children(|ui| {
                         let mut controls = |ui: &mut Ui<'_>| {
@@ -2705,18 +2709,6 @@ const GRAPH_LINE: f32 = 1.;
 pub(crate) const EDGE: f32 = 12.;
 /// The room under the bottom bar, which has its own around its buttons.
 pub(crate) const FOOT: f32 = 4.;
-
-/// The width of the sidebar in a window `width` wide, while it is not folded.
-fn sidebar_width(theme: &SegalTheme, width: f32) -> f32 {
-    if width < RIGHT_DRAWER_BREAKPOINT {
-        return 230.;
-    }
-    // Reserve the original 250 px of content, excluding the two insets.
-    let base = 250. + 2. * pane_inset(theme);
-    let available = (width * 0.25).max(base);
-    // Make room for scaled row controls without crowding the canvas.
-    (base * (theme.ui_scaling_percent as f32 / 100.).max(1.)).min(available)
-}
 
 fn has_mic_recognition(project: &Project) -> bool {
     !project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], false).is_empty()
