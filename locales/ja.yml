@@ -4810,6 +4810,8 @@ cpui:
         step_device: "デバイス選択"
         step_vrchat: "VRChat連携"
         step_captions: "字幕と開始"
+        # 用途が字幕を使わないときの、最後の段の見出し。
+        step_start: "開始"
         models_summary: "{{ready}}/{{total}} 準備済み"
         captions_ready: "字幕はオンです。"
         captions_off: "字幕がオフです。デスクトップかVRの字幕をオンにしてください。"

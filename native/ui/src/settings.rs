@@ -84,7 +84,7 @@ use crate::settings_frame::{self, FrameContext, FrameParts, MenuNews, PageId, Pa
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::first_run::{self, FirstRun};
-use crate::setup_progress::{SetupMonitor, SetupProgress, SetupStepId, Speaker, StepStatus};
+use crate::setup_progress::{SetupMonitor, SetupProgress, SetupStepId, Speaker};
 use crate::voice_controls::{POLL_EVERY, StopPhase, VoiceControls, VoiceRefusal, VoiceState};
 
 pub use labels::{
@@ -1468,8 +1468,8 @@ impl SettingsApp {
                 }
                 let mic_missing = matches!(progress.step(SetupStepId::Device).detail, StepDetail::Device { mic: None, mic_required: true, .. })
                     && !self.recognition_has_own_input(crate::device_page::Source::Mic);
-                let vrchat_missing = suggested && !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
-                let captions_missing = suggested && progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
+                let vrchat_missing = suggested && progress.is_missing(SetupStepId::Vrchat);
+                let captions_missing = suggested && progress.is_missing(SetupStepId::Captions);
                 if mic_missing || vrchat_missing || captions_missing {
                     let of_node = if mic_missing { self.node_that_chose("core.mic") } else { None };
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
@@ -1502,8 +1502,8 @@ impl SettingsApp {
                 }
             }
             PageId::Device if suggested => {
-                let vrchat_missing = !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
-                let captions_missing = progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
+                let vrchat_missing = progress.is_missing(SetupStepId::Vrchat);
+                let captions_missing = progress.is_missing(SetupStepId::Captions);
                 if vrchat_missing || captions_missing {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                         if vrchat_missing {
@@ -1523,7 +1523,7 @@ impl SettingsApp {
                 }
             }
             PageId::Vrchat if suggested => {
-                if progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup {
+                if progress.is_missing(SetupStepId::Captions) {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                         status_readout(ui, theme, ReadoutTone::Info, &tr!(fr_text::BRIDGE_CAPTIONS_OFF).to_string());
                         if page_bridge(ui, page, PageId::Vr) {
