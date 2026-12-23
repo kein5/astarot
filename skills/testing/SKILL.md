@@ -63,28 +63,9 @@ For CPUI integration coverage, see `native/app/tests/settings_pages.rs`.
 
 Mutation testing puts small changes into the source and checks whether any test fails. It does not run in CI; you run it by hand.
 
-**In a pull request with changes**
-
-- For a pull request that changes the `src/` of a Rust crate, running `mise run mutation:changed` is recommended. It is not required.
-
-  ```sh
-  mise run mutation:changed -- --base astarot/main      # when you fetch main from a remote with another name
-  mise run mutation:changed -- --dry-run                # only show what would run
-  ```
-
-- If you run it, write the numbers of Survived and NoCoverage mutants, and whether you read each one, in the "Verification" section of the pull request description (the pull-request skill). If you do not run it, you do not have to say why.
+- In a pull request that changes the `src/` of a Rust crate, running `mise run mutation:changed` is recommended, not required. If you run it, write the number of missed mutants, and whether you read each one, under "Verification" in the description.
+- Before a stable release, run the whole list of main Rust crates. Do not run it for betas. The list, its commands and the decisions are in ["When to run mutation testing"](../../docs/development.md#when-to-run-mutation-testing).
 - For each mutant that is left, read the code and decide whether a test is missing or the mutant is equivalent, that is, no input changes the result. Record the reason for treating a mutant as equivalent.
+- Comment the results on #550, with the target range, the conditions (version, parallelism, hardware) and the kinds of tests that ran, and do not present the score as a guarantee of quality. In a repository document, only the score behind the README's shield goes in (`docs/testing/badges/mutation-rust.json` and the table of `docs/testing/overview.md`). Add the week-by-week counts of flaky tests that `python3 tools/flaky_tests.py --trend` prints.
 
-**At milestones (before a stable release)**
-
-- Before a stable release, run the whole list of main Rust crates (the release skill). Do not run it for betas. The commands and the list of crates are in the table in "When to run mutation testing" in the development guide. Phase 3 of #550 is finished when targets chosen from the present `native/ui` and `native/core` have been run (decision of 2026-12-15). Until #550 settles those targets, run the list in that table.
-- Comment the results on the record issue. For now this is #550; after #550 is closed, open a record issue for each milestone. Do not write the results in the repository's documents, except the score behind the README's shield, which goes in `docs/testing/badges/mutation-rust.json` and the table of `docs/testing/overview.md` with its date and conditions. The figures change with the measurement conditions (version, parallelism, hardware), and in a document they are easily read as a guarantee of quality.
-- In the same comment, give the week-by-week counts of flaky tests since the previous stable release. `python3 tools/flaky_tests.py --trend` prints them ("Flaky tests" in the development guide).
-- Give the target range and the measurement conditions (version, parallelism, hardware) in the report, and do not present the score as a guarantee of quality.
-
-**Easy to get wrong**
-
-- When you run Rust in parallel with `-j`, do not set `CARGO_TARGET_DIR`. Run `native/core` one mutant at a time with `--in-place`, and do not edit that crate's files while it runs.
-- In the Cargo workspace, run `cargo mutants` in the crate's folder with `--output .` (and `--config .cargo/mutants.toml` where the crate has one, or `--config <crate>/.cargo/mutants.toml` from the workspace root), while passing workspace-root paths to `-f` (for example `native/ops/src/downloads/catalog.rs`; a crate-relative path matches 0 mutants without failing).
-- Run crates that use proptest with `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`.
-- With `-- --lib`, only the unit tests run, so also state in the report which kinds of tests ran.
+The options that are easy to get wrong (`-j` with `CARGO_TARGET_DIR`, `--in-place` for `native/core`, and paths from the workspace root, since a crate-relative one matches 0 mutants without failing) are in ["Rust coverage and mutation testing"](../../docs/development.md#rust-coverage-and-mutation-testing).

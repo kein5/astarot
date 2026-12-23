@@ -36,17 +36,10 @@ When a decision made in the conversation meets the conditions, say that you will
 1. Look up the last number in the index's list and use the next one. Numbers are never reused. If a parallel branch takes the same number, `--check` stops it, so change the number on the side that is not merged yet.
 2. Copy `docs/adr/TEMPLATE.md` to create `docs/adr/adr-NNN-<short English name>.md`. For the name, join English words that tell what was decided with hyphens (`adr-013-secret-store.md`). Do not rename the file after it is merged.
 3. Make the heading `# ADR-NNN: <the decision in one sentence>`, and delete the quote on how to use the template.
-4. Fill in the front matter.
-   - Set `date` and `implementation_checked` to the day you write it.
-   - `era` is the setup at the time of writing. For an ADR written now, it is `rust-core`.
-   - Set `status` to `proposed`. When the maintainers decide to adopt it, set `accepted`, and write the date of the decision and where it was made (such as the record of the decision in an issue) in the Status line of the body.
-   - Set `validity` to `current`.
-   - Keep `implementation_status` at `pending` or `unknown` until you have checked the implementation. Do not set `implemented` just because you set `accepted`.
-   - In `evidence`, list this ADR's own path and the files that support the values.
-   - Set any value you have not checked to `unknown`, and do not fill it in with a guess.
+4. Fill in the front matter by ["Fields and values"](../../docs/adr/README.md#fields-and-values) in the index. A new ADR starts as `era: rust-core`, `validity: current` and `status: proposed`. When the maintainers decide to adopt it, set `accepted`, and write the date of the decision and where it was made (such as the record of the decision in an issue) in the Status line of the body. Keep `implementation_status` at `pending` or `unknown` until you have checked the implementation, and set any value you have not checked to `unknown`.
 5. Write the body in the template's sections (Context, Decision, Alternatives considered, Consequences, Verification / Acceptance criteria, Revisit triggers, Open questions). For the rules of the text (where references go, facts and evidence, how fine-grained a decision is, writing), follow the [ADR authoring guideline](../../docs/adr/authoring.md).
 6. Regenerate the index table with `python tools/adr_catalog.py --write` (`mise run adr`), and add one paragraph to "Summary of each ADR" in the index.
-7. Run `python tools/dev.py check` and confirm that `adr_catalog.py --check` in `tooling` passes. It checks for duplicate numbers, the fields and values, the `evidence` paths, the paths in `implementation_note`, links and a stale index.
+7. Run `python tools/dev.py check` and confirm that `adr_catalog.py --check` in `tooling` passes.
 
 ## 3. Keep one decision per file, and keep it short
 
@@ -83,13 +76,9 @@ Change `status` only when the maintainers have decided so. After a change, regen
 To change a decision, write a new ADR and do not rewrite the old one. Put the new ADR and the old ADR's front matter and note in the same pull request.
 
 1. Write the new ADR by the steps in 2. In `Related` and in the context of the body, write the old ADR it replaces, and what changes and why.
-2. Update the old ADR's front matter.
-   - Set `validity: replaced`.
-   - Under `superseded_by:`, write the new ADR in the form `  - ADR-NNN`.
-   - In `validity_note`, write what changed and what the new ADR took over.
-   - Set `status: superseded` only when the maintainers have decided to replace the old decision. When a later ADR has only taken over the decision in practice, do not change `status` (ADR-003 is an example).
+2. In the old ADR's front matter, set `validity: replaced`, name the new ADR under `superseded_by`, and write in `validity_note` what changed and what the new ADR took over. Set `status: superseded` only when the maintainers have decided to replace the old decision. When a later ADR has only taken over the decision in practice, do not change `status` (ADR-003 is an example).
 3. Add a dated note at the top of the old ADR's body, and link it to the new ADR. Do not rewrite the body below the note.
-4. Regenerate the index with `python tools/adr_catalog.py --write`. `--check` checks how `superseded_by` is written and that the ADRs it names exist.
+4. Regenerate the index with `python tools/adr_catalog.py --write`.
 5. If `AGENTS.md`, `docs/spec/` or a skill cites the old ADR as its basis, point it to the new ADR in the same pull request.
 
 How to write a replacement of only part of a decision has not been decided yet. In that case, write it in "Decisions needed" in the pull request, and have the maintainers decide.
