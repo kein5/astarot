@@ -805,23 +805,23 @@ mod tests {
     #[test]
     fn the_uses_say_what_the_second_step_looks_at() {
         let everything = focus_of(None);
-        assert!(everything.recognition && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.mic && everything.virtual_mic);
+        assert!(everything.mic_input && everything.listening && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.mic && everything.virtual_mic);
         assert_eq!(focus_of(Some(&[Purpose::All])), everything);
 
         let translation = focus_of(Some(&[Purpose::Translation]));
-        assert!(translation.recognition && translation.translation && translation.mic);
+        assert!(translation.mic_input && translation.listening && translation.translation && translation.mic);
         assert!(!translation.speech && !translation.rvc && !translation.ocr && !translation.virtual_mic);
 
         let nonverbal = focus_of(Some(&[Purpose::Nonverbal]));
-        assert!(nonverbal.recognition && nonverbal.speech && nonverbal.ocr && nonverbal.virtual_mic);
-        assert!(!nonverbal.translation && !nonverbal.rvc && !nonverbal.mic);
+        assert!(nonverbal.listening && nonverbal.speech && nonverbal.ocr && nonverbal.virtual_mic);
+        assert!(!nonverbal.mic_input && !nonverbal.translation && !nonverbal.rvc && !nonverbal.mic);
 
         let voice = focus_of(Some(&[Purpose::VoiceChanger]));
         assert!(voice.rvc && voice.mic && voice.virtual_mic);
-        assert!(!voice.recognition && !voice.translation && !voice.speech && !voice.ocr);
+        assert!(!voice.recognition() && !voice.translation && !voice.speech && !voice.ocr);
 
         let accessibility = focus_of(Some(&[Purpose::Accessibility]));
-        assert!(accessibility.recognition && accessibility.ocr);
-        assert!(!accessibility.translation && !accessibility.speech && !accessibility.rvc && !accessibility.mic && !accessibility.virtual_mic);
+        assert!(accessibility.listening && accessibility.ocr);
+        assert!(!accessibility.mic_input && !accessibility.translation && !accessibility.speech && !accessibility.rvc && !accessibility.mic && !accessibility.virtual_mic);
     }
 }
