@@ -14,6 +14,7 @@
 use astarot_i18n::keys::config_page::others::vrc_mic_mute_sync as mute_sync_text;
 use astarot_i18n::keys::cpui::settings::voice_route as route_text;
 use astarot_i18n::keys::io_flow as flow_text;
+use astarot_i18n::keys::node_graph::workflow_preset;
 use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
@@ -781,6 +782,10 @@ impl ControlPanel {
         let locked = !cx.ready || view.busy;
         let small = theme.typography.description;
         let quiet = theme.palette.secondary_text;
+        if let Some(applied) = cx.flow.and_then(|flow| flow.projects.as_ref()).and_then(|projects| projects.active.as_ref()) {
+            let words = tr!(workflow_preset::PANEL_NOTICE, languages = applied.languages()).to_string();
+            status_readout(ui, theme, ReadoutTone::Info, &words);
+        }
         ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
             ui.text(flow_text::LANGUAGE_PRESET).w_fill().text_size(small).text_color(quiet);
             for preset in 0..3 {

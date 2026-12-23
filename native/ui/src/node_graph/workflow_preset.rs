@@ -101,15 +101,11 @@ pub(super) fn show_menu(ui: &mut Ui<'_>, project: &Project, editing: Editing, fi
                     chosen = Some(tab);
                 }
             }
-            let notes = [
-                (project.has_node_presets(), ng::workflow_preset::NODES_KEEP),
-                (editing.makes_copy, ng::workflow_preset::MAKES_COPY),
-            ];
-            if notes.iter().any(|(said, _)| *said) {
-                ui.menu_separator();
-            }
-            for (_, note) in notes.into_iter().filter(|(said, _)| *said) {
-                ui.menu_label(note);
+            ui.menu_separator();
+            // The default workflow has the languages of the settings, and no node of it a preset.
+            ui.menu_label(if editing.makes_copy { ng::workflow_preset::MAKES_COPY } else { ng::workflow_preset::MADE_WITH });
+            if project.has_node_presets() {
+                ui.menu_label(ng::workflow_preset::NODES_KEEP);
             }
         });
         if chosen.is_some() {
