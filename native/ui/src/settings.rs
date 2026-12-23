@@ -1421,8 +1421,13 @@ impl SettingsApp {
 
         match page.id() {
             PageId::Transcription => {
-                if let Some(block) = self.setup_monitor.readiness().recognition_block() {
+                let readiness = self.setup_monitor.readiness();
+                let mic_input = readiness.recognition_block();
+                if let Some(block) = &mic_input {
                     status_readout(ui, theme, ReadoutTone::Warning, &block.words());
+                }
+                if let Some(block) = readiness.block(Feature::Listening).filter(|block| mic_input.as_ref() != Some(block)) {
+                    status_readout(ui, theme, ReadoutTone::Warning, &format!("{}: {}", Feature::Listening.label(), block.words()));
                 }
                 let mic_missing = matches!(progress.step(SetupStepId::Device).detail, StepDetail::Device { mic: None, mic_required: true, .. });
                 let vrchat_missing = suggested && !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;

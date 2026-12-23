@@ -2427,6 +2427,28 @@ fn cpui_wording_on_tts_ocr_saved_phrases_and_experimental_matches_cpui_reality()
     }
 }
 
+/// The switches, the mute, the translator and the message box are in the control panel. The screen
+/// of 0.8.x that had them, the "main screen", is gone.
+#[test]
+fn no_settings_page_sends_the_user_to_the_main_screen_that_is_gone() {
+    let mut said = Vec::new();
+    for (language, gone) in [
+        ("ja", ["メイン画面で", "メイン画面の", "入力欄はメイン"]),
+        ("en", ["on the main screen", "the main screen's", "message box is in the main window"]),
+    ] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let more = astarot_i18n::keys::config_page::common::ADVANCED_SECTION.to_string();
+        for page in PageId::all() {
+            let mut stage = Stage::on(page);
+            if stage.find(Role::Button, &more).is_some() {
+                stage.click(Role::Button, &more);
+            }
+            said.extend(gone.into_iter().filter(|words| stage.says(words)).map(|words| (language, page, words)));
+        }
+    }
+    assert!(said.is_empty(), "pages that name a screen that is gone: {said:?}");
+}
+
 #[test]
 fn in_app_voicevox_shows_voices_credits_terms_restrictions_and_setup_only_when_offered() {
     let _language = astarot_i18n::testing::use_language("en");
