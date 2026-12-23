@@ -527,5 +527,6 @@ fn steamvr_coming_back_shows_the_launcher_again_with_the_panel_closed() {
     rig.wait("a new launcher with its picture", || rig.vr.handle(LAUNCHER) != first && rig.visible(LAUNCHER));
     rig.wait("told", || rig.view.borrow().panel == PanelView::Closed);
     assert!(!rig.visible(PANEL));
+    assert_eq!(rig.shown(PANEL), None, "it waits for a new picture, not one from before");
     rig.overlay.shutdown();
 }

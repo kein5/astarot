@@ -44,7 +44,8 @@ enum Panel {
 pub(super) struct Panes {
     on: bool,
     handles: [Option<Handle>; 2],
-    /// What each page shows. Kept, so that a new connection to SteamVR shows it again.
+    /// What each page shows. The launcher's is kept, so that a new connection to SteamVR shows it
+    /// again.
     pictures: [Option<Arc<Picture>>; 2],
     sight: LauncherSight,
     panel: Panel,
@@ -130,12 +131,18 @@ impl Panes {
         held == Some(true) && !before
     }
 
+    /// The next time the panel shows what is true then, once the app has drawn it.
+    fn close(&mut self) {
+        self.panel = Panel::Closed;
+        self.pictures[Pane::Panel.index()] = None;
+    }
+
     /// The overlays are gone with the connection.
     pub(super) fn disconnected(&mut self) {
         self.leave();
         self.handles = [None; 2];
         self.sight = LauncherSight::default();
-        self.panel = Panel::Closed;
+        self.close();
         self.triggers.clear();
     }
 }
@@ -200,9 +207,7 @@ impl Overlay {
         if state.panes.pointer.is_some_and(|pointer| pointer.pane == Pane::Panel) {
             state.panes.leave();
         }
-        state.panes.panel = Panel::Closed;
-        // The next time it shows what is true then, once the app has drawn it.
-        state.panes.pictures[Pane::Panel.index()] = None;
+        state.panes.close();
         // At once, not with the next tick: it is what the user just pressed.
         let _ = self.show_or_hide(&mut state, Pane::Panel);
         self.shared.panes_changed.notify_all();

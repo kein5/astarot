@@ -297,6 +297,7 @@ fn another_workflow_that_runs_is_named_before_it_is_stopped() {
     let asked = stage.nodes().iter().filter_map(|node| node.value().or(node.label()).map(str::to_owned)).any(|text| text.contains("字幕だけ") && text.contains("配信用"));
     assert!(asked, "both are named");
     stage.click(Role::Button, &flow_text::APPLY_PLAN.to_string());
+    assert!(stage.ui.panel.shown.busy, "the answer shows at once");
     stage.settle();
     assert_eq!(stage.running().as_deref(), Some("配信用"));
     assert!(stage.is_on("配信用") && !stage.is_on("字幕だけ"));
