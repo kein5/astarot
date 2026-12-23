@@ -23,8 +23,8 @@ The repository enforces different GitHub rulesets on `main` and `release/*` (ADR
 
 | Ruleset | Target | Push and deletion | Pull request rules | Required checks |
 |---|---|---|---|---|
-| `main: PR + required checks` | `main` | No direct push, force push or deletion | Merge commit only (no squash or rebase), code-owner review on `.github/CODEOWNERS` paths, stale reviews dismissed on push, all conversations resolved, 0 approvals required for other files | `headless (ubuntu-latest)`, `headless (windows-latest)`, `commit-conventions`, `dependency-review` (`strict` off), plus CodeQL (`errors` / `high_or_higher`) |
-| `release/*: release branches` | `release/*` | No direct push or force push; deletion stays allowed so retired series can be removed | Merge commit only, code-owner review on `.github/CODEOWNERS` paths, stale reviews dismissed on push, all conversations resolved, 0 approvals required for other files | `Linux candidate (not a release)`, `Windows candidate (not a release)` (`strict` off) |
+| `main: PR + required checks` | `main` | No direct push, force push or deletion | Merge commit only (no squash or rebase), code-owner review on `.github/CODEOWNERS` paths, stale reviews dismissed on push, all conversations resolved, 0 approvals required for other files | `headless (ubuntu-latest)`, `headless (windows-latest)`, `commit-conventions`, `dependency-review`, `checks`, `code-owner-label` (`strict` off), plus CodeQL (`errors` / `high_or_higher`) |
+| `release/*: release branches` | `release/*` | No direct push or force push; deletion stays allowed so retired series can be removed | Merge commit only, code-owner review on `.github/CODEOWNERS` paths, stale reviews dismissed on push, all conversations resolved, 0 approvals required for other files | `Linux candidate (not a release)`, `Windows candidate (not a release)`, `code-owner-label` (`strict` off) |
 
 In addition, the `release` deployment environment restricts signing and release secrets to `release/*` branches, and `github-pages` deploys the user guide only from `main`. The former `experimental` branch was deleted when `main` became the default branch; unfinished work merges into `main` only while disconnected from user-facing screens (ADR-020 D5).
 
@@ -37,8 +37,8 @@ flowchart TD
     issue["Issue: a bug report, an idea or a task<br>a small, clear fix may start at the branch"] --> branch["Topic branch from main<br>e.g. fix/quick-chat-focus"]
     branch --> commit["Commits as Conventional Commits<br>checked by the commit-msg hook"]
     commit --> pr["Pull request to main<br>what changed, what was verified and what was not"]
-    pr --> checks["Required checks<br>headless tests,<br>commit messages, dependency review"]
-    checks --> review["Review<br>every conversation resolved,<br>a code owner's approval<br>for the files they own"]
+    pr --> checks["Required checks<br>headless tests, commit messages,<br>dependency review, repository checks"]
+    checks --> review["Review<br>every conversation resolved,<br>a code owner's approval and label<br>for the files they own"]
     review --> merge["Merged into main<br>with a merge commit"]
     merge --> ship["Ships from release/X.Y,<br>cut from main or brought up to it<br>before each beta and stable release"]
     checks -->|a check fails| commit
@@ -47,7 +47,7 @@ flowchart TD
 
 When a pull request changes this flow or the release flow, it updates the diagram in the same pull request: this one, or the release flow in [release candidates](docs/internals/release-candidates.md#overall-flow).
 
-- A pull request that changes a file listed in [.github/CODEOWNERS](.github/CODEOWNERS) needs a code owner's approval before it merges. The list holds what the project publishes: building, signing and publishing releases, the release notes and the changelog, what the packages hold and the licenses shipped in them, and the models the app offers for download. The user guide (`site/`), the workflow that publishes it (`.github/workflows/pages.yml`) and the repository's front page (the root `README.md` and `docs/readmes/`) are not in the list (decisions of 2026-12-09). Other files named README, such as `docs/release-notes/README.md`, follow the entry for their folder. Other pull requests need no approving review. The rulesets hold a pull request from any account but the code owner's until it is approved. One opened from the code owner's own account cannot be approved by that account, and GitHub lets it merge without an approval, so only the code owner merges it.
+- A pull request that changes a file listed in [.github/CODEOWNERS](.github/CODEOWNERS) needs a code owner's approval before it merges. The list holds what the project publishes: building, signing and publishing releases, the release notes and the changelog, what the packages hold and the licenses shipped in them, and the models the app offers for download. The user guide (`site/`), the workflow that publishes it (`.github/workflows/pages.yml`) and the repository's front page (the root `README.md` and `docs/readmes/`) are not in the list (decisions of 2026-12-09). Other files named README, such as `docs/release-notes/README.md`, follow the entry for their folder. Other pull requests need no approving review. The rulesets hold a pull request from any account but the code owner's until it is approved. One opened from the code owner's own account cannot be approved by that account, and GitHub takes the review as met. For this reason the required check `code-owner-label` fails every pull request that changes a listed file until it has the label `code-owner-approved` (decision of 2026-12-23). Only the code owner adds the label, on deciding that the pull request may merge. A later push or a new base branch does not remove it, so whoever makes such a change to a labeled pull request takes the label off and asks for it again. The label guards against a merge by mistake. It is not an access control, because anyone who works with the code owner's account can add it.
 - Write every commit message as a [Conventional Commit](#commit-messages). The commit-msg hook and CI check them.
 - Add or update tests for behavior changes, and describe what you verified and what you could not.
 - For a change that is OS-specific or changes what is supported (packages, OS, runtimes), state in the pull request the platforms it affects, where it was checked (CI, or a real PC with OS, version and package), where it was not, and any backward-compatibility impact. CI passing does not count as a real-PC check. Keep the [support matrix](site/en/guide/support.md) and its [verification records](docs/internals/platform-verification.md) in step.
@@ -58,7 +58,7 @@ When a pull request changes this flow or the release flow, it updates the diagra
 - The UI reads its text with `tr!()` in CPUI and does not write it into the code. `tools/text-gates/src/source.rs`, part of `python tools/dev.py check` and CI, fails on keys missing in one language, empty text, `{{variables}}` that differ between the languages, keys the UI names that do not exist, and new text hard-coded in the UI. Text that stays untranslated on purpose (product names, units) needs a reason: see [the i18n check](docs/development.md#checking-ui-text-and-translations).
 - The brand assets are in `docs/brand/astarot/`. The app's icons and in-app logos are generated from them with `tools/astarot_app_assets.py`, and the README logos are the horizontal logo PNGs there; edit the sources in `docs/brand/astarot/`, not the generated files ([brand README](docs/brand/README.md)).
 
-Automated checks on every pull request: the model-free contract tests and the Rust backend core tests on Linux and Windows, the commit-message check, dependency review (known vulnerabilities of `moderate` severity or higher in runtime dependencies; Rust crate licenses are checked by `cargo-deny` and bundled notice files by `tests/voice/`, while new npm or other dependencies require manual license checks), and CodeQL code scanning. Pull requests to `main` and `release/*` must pass the required checks of their rulesets before merging.
+Automated checks on every pull request: the model-free contract tests and the Rust backend core tests on Linux and Windows, the commit-message check, the code owner's label (above), dependency review (known vulnerabilities of `moderate` severity or higher in runtime dependencies; Rust crate licenses are checked by `cargo-deny` and bundled notice files by `tests/voice/`, while new npm or other dependencies require manual license checks), and CodeQL code scanning. Pull requests to `main` and `release/*` must pass the required checks of their rulesets before merging.
 
 ### CodeRabbit, SonarCloud and Bencher
 
@@ -227,8 +227,8 @@ Issue や PR は英語でも日本語でも構いません。セキュリティ�
 
 | ルールセット | 対象 | push と削除 | PR の決まり | 必須チェック |
 |---|---|---|---|---|
-| `main: PR + required checks` | `main` | 直接 push、強制 push、削除を禁止 | マージコミットのみ（squash・rebase 不可）、`.github/CODEOWNERS` のパスにコードオーナーのレビュー、push で古い承認を取り消し、すべての会話スレッドを解決済み、ほかのファイルは承認 0 件 | `headless (ubuntu-latest)`、`headless (windows-latest)`、`commit-conventions`、`dependency-review`（`strict` オフ）、CodeQL（`errors` / `high_or_higher`） |
-| `release/*: release branches` | `release/*` | 直接 push と強制 push を禁止。役目を終えた系統を消せるよう削除は許可 | マージコミットのみ、`.github/CODEOWNERS` のパスにコードオーナーのレビュー、push で古い承認を取り消し、すべての会話スレッドを解決済み、ほかのファイルは承認 0 件 | `Linux candidate (not a release)`、`Windows candidate (not a release)`（`strict` オフ） |
+| `main: PR + required checks` | `main` | 直接 push、強制 push、削除を禁止 | マージコミットのみ（squash・rebase 不可）、`.github/CODEOWNERS` のパスにコードオーナーのレビュー、push で古い承認を取り消し、すべての会話スレッドを解決済み、ほかのファイルは承認 0 件 | `headless (ubuntu-latest)`、`headless (windows-latest)`、`commit-conventions`、`dependency-review`、`checks`、`code-owner-label`（`strict` オフ）、CodeQL（`errors` / `high_or_higher`） |
+| `release/*: release branches` | `release/*` | 直接 push と強制 push を禁止。役目を終えた系統を消せるよう削除は許可 | マージコミットのみ、`.github/CODEOWNERS` のパスにコードオーナーのレビュー、push で古い承認を取り消し、すべての会話スレッドを解決済み、ほかのファイルは承認 0 件 | `Linux candidate (not a release)`、`Windows candidate (not a release)`、`code-owner-label`（`strict` オフ） |
 
 加えて、`release` デプロイ環境は署名やリリース用の秘密情報を `release/*` ブランチに限り、`github-pages` は利用者ガイドを `main` からだけ配信します。かつての `experimental` ブランチは既定ブランチを `main` へ切り替えたときに削除しました。未完成の作業は利用者向けの画面から切り離した状態でのみ `main` へ入れます（ADR-020 の D5）。
 
@@ -241,8 +241,8 @@ flowchart TD
     issue["Issue：不具合の報告、案、作業<br>小さくはっきりした直しはブランチから始めてもよい"] --> branch["main から切った作業ブランチ<br>例：fix/quick-chat-focus"]
     branch --> commit["Conventional Commits の形のコミット<br>commit-msg フックが検査する"]
     commit --> pr["main への PR<br>変えたこと、確かめたことと確かめていないこと"]
-    pr --> checks["必須の検査<br>headless 試験、<br>コミットメッセージ、依存のレビュー"]
-    checks --> review["レビュー<br>会話はすべて解決済み、<br>コードオーナーが担当する<br>ファイルにはその承認"]
+    pr --> checks["必須の検査<br>headless 試験、コミットメッセージ、<br>依存のレビュー、リポジトリの検査"]
+    checks --> review["レビュー<br>会話はすべて解決済み、<br>コードオーナーが担当する<br>ファイルにはその承認とラベル"]
     review --> merge["マージコミットで<br>main へ統合"]
     merge --> ship["main から切った release/X.Y で公開<br>ベータ版と正式版の前に<br>main を取り込む"]
     checks -->|検査が失敗| commit
@@ -251,7 +251,7 @@ flowchart TD
 
 この流れやリリースの流れを変える PR では図も同じ PR で直します。直すのはこの図か、[配布候補とリリース下書き](docs/internals/release-candidates.md#全体の流れ)にあるリリースの流れの図です。
 
-- [.github/CODEOWNERS](.github/CODEOWNERS) に載っているファイルを変える PR は、マージの前にコードオーナーの承認が要ります。一覧に載っているのはプロジェクトが公開するもので、リリースのビルドと署名と公開、リリースノートと変更履歴、配布物の中身とそこに入れるライセンス、アプリがダウンロードを提供するモデルです。利用者ガイド（`site/`）、それを公開するワークフロー（`.github/workflows/pages.yml`）、リポジトリの入口のページ（ルートの `README.md` と `docs/readmes/`）は、一覧に入っていません（2026-12-09 の決定）。`docs/release-notes/README.md` など、README という名前のほかのファイルは、そのフォルダーの項目に従います。ほかの PR には承認のレビューは要りません。コードオーナー以外のアカウントから出した PR は、承認されるまでルールセットがマージを止めます。コードオーナー自身のアカウントから出した PR は、そのアカウントでは承認できず、GitHub は承認なしでもマージできる状態にします。そのため、マージするのはコードオーナーだけとします。
+- [.github/CODEOWNERS](.github/CODEOWNERS) に載っているファイルを変える PR は、マージの前にコードオーナーの承認が要ります。一覧に載っているのはプロジェクトが公開するもので、リリースのビルドと署名と公開、リリースノートと変更履歴、配布物の中身とそこに入れるライセンス、アプリがダウンロードを提供するモデルです。利用者ガイド（`site/`）、それを公開するワークフロー（`.github/workflows/pages.yml`）、リポジトリの入口のページ（ルートの `README.md` と `docs/readmes/`）は、一覧に入っていません（2026-12-09 の決定）。`docs/release-notes/README.md` など、README という名前のほかのファイルは、そのフォルダーの項目に従います。ほかの PR には承認のレビューは要りません。コードオーナー以外のアカウントから出した PR は、承認されるまでルールセットがマージを止めます。コードオーナー自身のアカウントから出した PR は、そのアカウントでは承認できず、GitHub はレビューの条件を満たしたものとして扱います。そのため、一覧のファイルを変える PR はすべて、ラベル `code-owner-approved` が付くまで必須の検査 `code-owner-label` に失敗します（2026-12-23 の決定）。ラベルはマージしてよいと決めたコードオーナーだけが付けます。あとから push したり宛先のブランチを変えたりしてもラベルは外れないので、その変更をした人がラベルを外し、付け直しを頼みます。ラベルは間違ったマージを防ぐためのものです。コードオーナーのアカウントで作業する人なら誰でも付けられるので、権限を分ける仕組みにはなりません。
 - コミットメッセージはすべて [Conventional Commits](#コミットメッセージ) の形式で書きます。commit-msg フックと CI が検査します。
 - 振る舞いを変えるときはテストを足すか直します。PR には確かめたことと確かめられなかったことを書いてください。
 - OS に依存する変更や、対応する範囲（配布形式、OS、ランタイム）を変える変更では、影響するプラットフォーム、確かめた環境（CI か、実機なら OS と版と配布形式）、確かめていない環境、後方互換性への影響を PR に書きます。CI の成功は実機での確認に数えません。[サポートマトリクス](site/ja/guide/support.md)と[検証の記録](docs/internals/platform-verification.md)も合わせて直します。
@@ -262,7 +262,7 @@ flowchart TD
 - UI は文言を CPUI の `tr!()` で取り出し、コードに直接書きません。`python tools/dev.py check` と CI に含まれる `tools/text-gates/src/source.rs` は、片方の言語にないキー、空の文言、言語で食い違う `{{variables}}`、UI が参照する存在しないキー、UI に新しく直書きした文言があると失敗します。わざと訳さない文字列（製品名や単位など）には理由が要ります。書き方は [i18n の検査](docs/development.md#uiの文言と翻訳の検査)にあります。
 - ブランドの素材は `docs/brand/astarot/` にあります。アプリのアイコンとアプリの中のロゴは `tools/astarot_app_assets.py` でそこから生成します。README のロゴはそこにある横長のロゴの PNG です。生成したファイルではなく `docs/brand/astarot/` の元のファイルを編集します（[ブランドの README](docs/brand/README.md)）。
 
-すべての PR で次の検査が自動で動きます。Linux と Windows でのモデルを使わない契約のテストと Rust のバックエンドの中核のテスト、コミットメッセージの検査、依存のレビュー（実行時の依存における `moderate` 以上の既知の脆弱性。Rust クレートのライセンスは `cargo-deny`、同梱する通知ファイルの有無は `tests/voice/` が検査し、npm などそれ以外の依存のライセンス互換性は個別に確かめます）、CodeQL のコードスキャンです。`main` と `release/*` への PR はマージの前にそれぞれのルールセットの必須の検査に通らなければなりません。
+すべての PR で次の検査が自動で動きます。Linux と Windows でのモデルを使わない契約のテストと Rust のバックエンドの中核のテスト、コミットメッセージの検査、コードオーナーのラベル（上の項目）、依存のレビュー（実行時の依存における `moderate` 以上の既知の脆弱性。Rust クレートのライセンスは `cargo-deny`、同梱する通知ファイルの有無は `tests/voice/` が検査し、npm などそれ以外の依存のライセンス互換性は個別に確かめます）、CodeQL のコードスキャンです。`main` と `release/*` への PR はマージの前にそれぞれのルールセットの必須の検査に通らなければなりません。
 
 ### CodeRabbit、SonarCloud、Bencher
 
