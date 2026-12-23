@@ -878,7 +878,7 @@ impl NodeSettings {
                 SettingInput::Switch(on) => {
                     let mut on = *on;
                     let options = SwitchOptions {
-                        disabled: row.disabled, name: Some(name), description: told.as_deref(), at_row_end: true, skip_tab: !keyboard,
+                        disabled: row.disabled, name: Some(name), description: told.as_deref(), at_row_end: true, skip_tab: !keyboard, small: false,
                     };
                     let switch = if panel {
                         scaled_switch(ui, theme, &mut on, "", options)

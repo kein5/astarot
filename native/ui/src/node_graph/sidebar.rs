@@ -54,6 +54,7 @@ pub(super) struct RunState {
     pub(super) short: Option<String>,
 }
 
+use super::list_tools::{ListTools, place_among_all, tool_buttons};
 use super::rail::{self, Column, Shown, Words};
 use crate::drawn_button::drawn_button;
 use ng::sidebar as words;
@@ -95,6 +96,7 @@ pub(super) struct Sidebar {
     pub(super) unconfirmed: bool,
     pub(super) offline: bool,
     rows: Rows,
+    pub(super) tools: ListTools,
     pub(super) collapsed: bool,
     pub(super) running: Option<Project>,
     prompt: Option<Prompt>,
@@ -155,22 +157,36 @@ pub(super) fn preview_notice(reason: astarot_core::controller::PreviewMemoryRefu
     tr!(words::PREVIEW_SKIPPED, reason = label.to_string()).to_string()
 }
 
-/// The side of every icon in the sidebar and in the bottom bar.
-const ICON_SIDE: f32 = 20.;
+/// The side of every icon in the sidebar. The buttons around them are larger.
+const ICON_SIDE: f32 = 16.;
+
+/// The side of every icon in the bottom bar.
+const BAR_ICON_SIDE: f32 = 20.;
 
 /// The room CPUI keeps for the scrollbar of the list.
 const LIST_GUTTER: f32 = 14.;
 
-/// The room between the icon of the workflows and their heading.
+/// The least room between two things in the rows over the list.
 const HEADING_GAP: f32 = 8.;
 
-/// The room right of the button that adds a workflow, which puts the plus over the switches.
-const PLUS_INSET: f32 = 17.;
+/// How far the ground of the heading goes over and under its row.
+const HEADING_OVER: f32 = 2.;
 
-/// [`ICON_SIDE`] at the UI size in use. It stops at 24 px, since neither the rail nor the bottom
-/// bar grows with the UI, and never goes below its own size.
+/// The room right of the last button over the list, which puts its icon over the switches.
+const TOOLS_INSET: f32 = 15.;
+
+/// The room between the two buttons of the heading.
+const TOOLS_GAP: f32 = 2.;
+
+/// [`ICON_SIDE`] at the UI size in use. It stops at 20 px, since the rail does not grow with the
+/// UI, and never goes below its own size.
 pub(super) fn icon_side(theme: &SegalTheme) -> f32 {
-    (ICON_SIDE * theme.ui_scaling_percent as f32 / 100.).clamp(ICON_SIDE, 24.)
+    (ICON_SIDE * theme.ui_scaling_percent as f32 / 100.).clamp(ICON_SIDE, 20.)
+}
+
+/// [`BAR_ICON_SIDE`] at the UI size in use, up to 24 px as the bar does not grow either.
+pub(super) fn bar_icon_side(theme: &SegalTheme) -> f32 {
+    (BAR_ICON_SIDE * theme.ui_scaling_percent as f32 / 100.).clamp(BAR_ICON_SIDE, 24.)
 }
 
 /// `base` for buttons that show an icon alone, `side` large. CPUI makes a button's icon 2 px
@@ -306,44 +322,74 @@ impl NodeGraphViewState {
                 if by_hand {
                     let label = if compact { words::EXPAND } else { words::COLLAPSE }.to_string();
                     let say = Words { name: &label, description: "", hint: &label };
-                    column.show(ui, |ui| {
-                        if icon_button(ui, t, column, IconName::Sidebar, say, false, true).clicked() && !blocked {
-                            self.sidebar.refocus = compact;
-                            actions.push(NodeGraphAction::Collapse(!compact));
+                    ui.row().w_fill().pr(if compact { 0. } else { TOOLS_INSET }).gap(HEADING_GAP).items_center().children(|ui| {
+                        let wide = ui.column();
+                        (if compact { wide.w_fill() } else { wide.w(column.end()) }).children(|ui| column.show(ui, |ui| {
+                            if icon_button(ui, t, column, IconName::Sidebar, say, false, true).clicked() && !blocked {
+                                self.sidebar.refocus = compact;
+                                actions.push(NodeGraphAction::Collapse(!compact));
+                            }
+                        }));
+                        if !compact {
+                            self.sidebar.tools.search(ui, t, column, blocked);
                         }
                     });
                 }
-                let data = self.row_states(cx);
+                let mut data = self.row_states(cx);
                 let shown = self.shown_workflow(cx.projects, &data);
+                if !compact {
+                    data.retain(|row| self.sidebar.tools.finds(&row.name));
+                }
                 let navigation = |ui: &mut Ui<'_>| {
                     if compact {
                         column.show(ui, |ui| {
                             self.rail_list(ui, t, column, &shown, blocked);
-                            self.plus(ui, cx, Some(column), blocked);
+                            self.plus(ui, cx, column, blocked);
                         });
                         if !tight {
                             ui.column().h_fill().children(|_| {});
                         }
                     } else {
-                        // The icon stands in the column, as in the rail, and the plus ends over the
-                        // switches of the rows.
-                        ui.row().w_fill().pr(PLUS_INSET).gap(HEADING_GAP).items_center().children(|ui| {
-                            column.heading_icon(ui, t, self.sidebar.page.shows_workflows(), shown.mark);
-                            let size = if tight { t.typography.description.max(12.) } else { ui.theme().font_size };
-                            let name = words::WORKFLOWS.to_string();
-                            let taken = column.heading_icon_end(ui) + 2. * HEADING_GAP + ui.theme().control_height_sm + PLUS_INSET;
-                            let fits = ui.font_system().measure(cpui::Font::ui(size), &name).ceil() <= width - padding - taken;
-                            ui.text(if scale > 1.4 || !fits { words::LIST.to_string() } else { name })
-                                .text_size(size)
-                                .w_fill()
-                                .text_color(t.palette.secondary_text);
-                            if self.sidebar.refocus {
-                                self.sidebar.rows.0.focus_row(self.current_plan_id());
-                                self.sidebar.refocus = false;
-                            }
-                            self.plus(ui, cx, None, blocked);
+                        // The heading is one thing: its icon, its words and its buttons stand on one
+                        // ground, as wide as those of the rows. While the graph is shown, it is the
+                        // ground the icon has in the rail, as that of the other screens' buttons.
+                        let on = self.sidebar.page.shows_workflows();
+                        let tools = column.tool_side(ui);
+                        // Over the list it is as far from the first row as the rows are from each other.
+                        let over = if tight { 0. } else { HEADING_OVER };
+                        ui.row().w_fill().pr(LIST_GUTTER).children(|ui| {
+                            let ground = ui.row().w_fill().h(tools + 2. * over).my(-over).rounded(t.radii.control);
+                            let ground = ground.bg(t.palette.selected.alpha(if on { 1. } else { 0. }));
+                            ground.pr(TOOLS_INSET - LIST_GUTTER).gap(rail::HEADING_GAP).items_center().children(|ui| {
+                                column.heading_icon(ui, t, on, shown.mark);
+                                // As large as the names under it: its weight makes it their heading.
+                                let font = cpui::Font::ui(rail::NAME_SIZE * scale).weight(FontWeight::SEMIBOLD);
+                                let name = words::WORKFLOWS.to_string();
+                                let taken = column.names(t) + HEADING_GAP + 2. * tools + TOOLS_GAP + TOOLS_INSET;
+                                let fits = ui.font_system().measure(font, &name).ceil() <= width - padding - taken;
+                                ui.text(if scale > 1.4 || !fits { words::LIST.to_string() } else { name })
+                                    .text_size(font.size)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .w_fill();
+                                if self.sidebar.refocus {
+                                    self.sidebar.rows.0.focus_row(self.current_plan_id());
+                                    self.sidebar.refocus = false;
+                                }
+                                // Under the pointer a button is a lighter spot of the ground it is on.
+                                let base = ui.theme();
+                                let muted = if on { t.palette.text.alpha(0.16) } else { base.muted };
+                                ui.with_theme(cpui::Theme { muted, ..base }, |ui| ui.row().gap(TOOLS_GAP).children(|ui| {
+                                    self.plus(ui, cx, column, blocked);
+                                    self.sidebar.tools.fold(ui, t, column, blocked);
+                                }));
+                            });
                         });
-                        if tight {
+                        if self.sidebar.tools.folded() {
+                            if !tight {
+                                ui.column().h_fill().children(|_| {});
+                            }
+                            self.list_notes(ui, cx, blocked, actions);
+                        } else if tight {
                             ui.column()
                                 .w_fill()
                                 .h(if created && scale >= 1.5 { 84. } else { 104. } * scale)
@@ -404,7 +450,7 @@ impl NodeGraphViewState {
         } else {
             IconName::VolumeHigh
         };
-        let mut colors = icon_buttons(ui.theme(), icon_side(cx.theme));
+        let mut colors = icon_buttons(ui.theme(), bar_icon_side(cx.theme));
         if muted || uncertain {
             colors.secondary = segal_cpui::tint_over(cx.theme.palette.warning_tint, cx.theme.palette.surface);
             colors.foreground = cx.theme.palette.state_warning;
@@ -441,7 +487,7 @@ impl NodeGraphViewState {
         let narrow = cx.width < 500.;
         let gap = if narrow { 2. } else { 6. };
         bar.spacing = 4.;
-        let icons = icon_buttons(bar, icon_side(t));
+        let icons = icon_buttons(bar, bar_icon_side(t));
         // The mark of the workflow stands under the icons of the sidebar.
         let left = Column::new(t, 0.).center() - super::workflow_bar::MARK / 2.;
         // Save would look like the settings' own on their page, which keeps every change by itself.
@@ -582,16 +628,17 @@ impl NodeGraphViewState {
         self.sidebar.return_plus = true;
     }
 
-    fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, rail: Option<Column>, blocked: bool) {
+    /// The button that adds a workflow: one of the `column` in the rail, one of the heading otherwise.
+    fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, column: Column, blocked: bool) {
         let empty = cx.projects.saved.is_empty() && self.session.is_none()
             && !self.sidebar.offline && cx.projects.problems.is_empty();
         let hint = if empty { words::EMPTY } else { ng::stage2::NEW_WORKFLOW }.to_string();
         let name = ng::stage2::NEW_WORKFLOW.to_string();
-        let add = if let Some(column) = rail {
+        let add = if self.sidebar.compact {
             let say = Words { name: &name, description: &hint, hint: &hint };
             icon_button(ui, cx.theme, column, IconName::Plus, say, false, !cx.projects.busy)
         } else {
-            ui.with_theme(icon_buttons(ui.theme(), icon_side(cx.theme)), |ui| {
+            ui.with_theme(tool_buttons(ui, cx.theme, column), |ui| {
                 ui.button("")
                     .icon(IconName::Plus)
                     .icon_only()
@@ -609,6 +656,7 @@ impl NodeGraphViewState {
             self.sidebar.return_plus = false;
         }
         if add.clicked() && !blocked && !cx.projects.busy {
+            self.sidebar.tools.show_all();
             self.open_templates();
         }
     }
@@ -782,6 +830,10 @@ impl NodeGraphViewState {
         let beside = !self.sidebar.compact;
         let edge = pane_inset(t);
         self.sidebar.rows.0.align_marks(beside.then(|| Column::new(t, edge).center()));
+        if data.is_empty() && beside {
+            ListTools::show_none(ui, t, Column::new(t, edge).end());
+            return self.list_notes(ui, cx, blocked, actions);
+        }
         // A dialog over the screen makes this list ignore its events below.
         self.sidebar.rows.0.lock_switches(blocked);
         let event = self.sidebar.rows.0.show_with_faces(
@@ -800,15 +852,30 @@ impl NodeGraphViewState {
             },
             |index| ItemFace { mark: Some(data[index].mark), unsaved: data[index].unsaved, ..ItemFace::default() },
         );
-        if !blocked && let Some(event) = event {
+        if !blocked && let Some(mut event) = event {
+            if let ItemEvent::Move { id, to } = &mut event
+                && beside
+                && self.sidebar.tools.narrows()
+            {
+                let saved: Vec<_> = projects.saved.iter().map(|p| p.id).collect();
+                let shown: Vec<_> = data.iter().map(|row| row.id).collect();
+                *to = place_among_all(&saved, &shown, *id, *to);
+            }
             self.handle_row(ui, projects, event, actions);
             ui.request_repaint();
         }
+        self.list_notes(ui, cx, blocked, actions);
+    }
+
+    /// What there is to say about the list, under it: also while it is folded.
+    fn list_notes(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
+        let (t, projects) = (cx.theme, cx.projects);
+        let edge = if self.sidebar.compact { 0. } else { pane_inset(t) };
         let undo = self.sidebar.undo;
         if self.sidebar.message.is_none() && !undo && projects.problems.is_empty() {
             return;
         }
-        ui.column().w_fill().pr(if beside { edge } else { 0. }).gap(4.).children(|ui| {
+        ui.column().w_fill().pr(edge).gap(4.).children(|ui| {
             if let Some(key) = self.sidebar.message {
                 status_readout(ui, t, ReadoutTone::Warning, &key.to_string());
             }
@@ -839,7 +906,7 @@ impl NodeGraphViewState {
         let hint = if shown.hint.is_empty() { &name } else { &shown.hint };
         let say = Words { name: &name, description: &says.join("\n"), hint };
         let turn = segal_cpui::mark_turn(ui, theme, shown.mark);
-        let open = column.button(ui, theme, say, current, true, |p, ink| rail::paint_workflows(p, theme, shown.mark, turn, ink));
+        let open = column.button(ui, theme, say, current, true, |p, ink| rail::paint_workflows(p, theme, (shown.mark, turn), ink, theme.palette.rail));
         // While the list is open, it stands on a page of its own and keeps its own focus.
         let asked = if listed { open.clicked() } else { self.sidebar.rows.0.folded(ui, &open, Some(self.current_plan_id())) };
         if asked && !blocked {

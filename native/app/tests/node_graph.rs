@@ -3630,7 +3630,7 @@ fn icon_size(icon: cpui::IconName, side: f32) -> (i32, i32) {
 }
 
 #[test]
-fn every_icon_of_the_sidebar_and_the_bottom_bar_has_one_size() {
+fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_another() {
     use cpui::IconName;
     let _lang = astarot_i18n::testing::use_language("ja");
     let check = |target: &Offscreen, ctx: &Context, key: astarot_i18n::Key, icon: IconName, side: f32, at: &str| {
@@ -3641,13 +3641,15 @@ fn every_icon_of_the_sidebar_and_the_bottom_bar_has_one_size() {
         // The icon of a button with its name stands in the middle of the rail.
         let x = if r.width() > 200. { 47. } else { (r.x0 + r.x1) / 2. };
         let y = (r.y0 + r.y1) / 2.;
-        let (w, h) = (r.width().min(if r.width() > 200. { 32. } else { 48. }) / 2., r.height().min(48.) / 2.);
+        // The last button of the heading stands in the rounded end of the ground under it.
+        let most = if name == ng::sidebar::FOLD_LIST.to_string() { 28. } else { 48. };
+        let (w, h) = (r.width().min(if r.width() > 200. { 32. } else { most }) / 2., r.height().min(most) / 2.);
         let (drawn, wanted) = (drawn_size(target, cpui::accesskit::Rect::new(x - w, y - h, x + w, y + h)), icon_size(icon, side));
         // The place of an icon in its button may round either edge.
         let close = (drawn.0 - wanted.0).abs() <= 1 && (drawn.1 - wanted.1).abs() <= 1;
         assert!(close, "{at}: {name} is {drawn:?}, not {wanted:?}");
     };
-    for (percent, side) in [(100, 20.), (150, 24.), (200, 24.)] {
+    for (percent, side, bar) in [(100, 16., 20.), (150, 20., 24.), (200, 20., 24.)] {
         // Without a workflow of the user's own, so that the setup card is there.
         let run = TestRealtime::isolated(false, |_| {});
         run.realtime.config().write(astarot_core::config::keys::UI_SCALING, percent).unwrap();
@@ -3661,17 +3663,23 @@ fn every_icon_of_the_sidebar_and_the_bottom_bar_has_one_size() {
             step_frames(&mut ctx, &mut target, &mut app, 4);
         }
         let both = [
-            (ng::stage2::NEW_WORKFLOW, IconName::Plus),
-            (ng::sidebar::RESOURCES, IconName::Layers),
-            (ng::sidebar::SETTINGS, IconName::Settings),
-            (ng::NOTIFICATIONS, IconName::Bell),
-            (voice_ui::MUTE_ROW, IconName::VolumeHigh),
+            (ng::stage2::NEW_WORKFLOW, IconName::Plus, side),
+            (ng::sidebar::RESOURCES, IconName::Layers, side),
+            (ng::sidebar::SETTINGS, IconName::Settings, side),
+            (ng::NOTIFICATIONS, IconName::Bell, bar),
+            (voice_ui::MUTE_ROW, IconName::VolumeHigh, bar),
             // Nothing but the square: a ground of its own would be as large as the button.
-            (flow_text::STOP_ALL, IconName::Stop),
+            (flow_text::STOP_ALL, IconName::Stop, bar),
         ];
         // Keep the keyboard's ring off the button that folds the sidebar.
         click_at(&mut ctx, &mut target, &mut app, 700., 700.);
-        for (key, icon) in both.into_iter().chain([(ng::sidebar::COLLAPSE, IconName::Sidebar), (ng::sidebar::CLOSE_SETUP, IconName::ChevronDown)]) {
+        let open = [
+            (ng::sidebar::COLLAPSE, IconName::Sidebar, side),
+            (ng::sidebar::FIND, IconName::Search, side),
+            (ng::sidebar::FOLD_LIST, IconName::ChevronUp, side),
+            (ng::sidebar::CLOSE_SETUP, IconName::ChevronDown, side),
+        ];
+        for (key, icon, side) in both.into_iter().chain(open) {
             check(&target, &ctx, key, icon, side, &format!("{percent}% open"));
         }
         click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::COLLAPSE.to_string());
@@ -3679,7 +3687,7 @@ fn every_icon_of_the_sidebar_and_the_bottom_bar_has_one_size() {
         ctx.input.pointer = None;
         step_frames(&mut ctx, &mut target, &mut app, 12);
         // The icon of the workflows has its mark over it: `rail.rs` looks at that one.
-        for (key, icon) in both.into_iter().chain([(ng::sidebar::EXPAND, IconName::Sidebar)]) {
+        for (key, icon, side) in both.into_iter().chain([(ng::sidebar::EXPAND, IconName::Sidebar, side)]) {
             check(&target, &ctx, key, icon, side, &format!("{percent}% folded"));
         }
 
@@ -3696,7 +3704,7 @@ fn every_icon_of_the_sidebar_and_the_bottom_bar_has_one_size() {
             save_offscreen_png(&target, &format!("bar-{width}-{percent}.png"));
             let at = format!("{percent}% {width} px");
             for (key, icon) in [(ng::NOTIFICATIONS, IconName::Bell), (flow_text::STOP_ALL, IconName::Stop)] {
-                check(&target, &ctx, key, icon, side, &at);
+                check(&target, &ctx, key, icon, bar, &at);
             }
         }
         run.shutdown();
