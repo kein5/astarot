@@ -14,12 +14,17 @@ pub(super) fn tool_buttons(ui: &Ui<'_>, theme: &SegalTheme, column: Column) -> c
     cpui::Theme { control_height_sm: column.heading_side(ui), muted_foreground: base.foreground, ..base }
 }
 
+/// The room left of the text in the search field.
+const FIELD_INSET: f32 = 10.;
+
 #[derive(Debug, Default)]
 pub(super) struct ListTools {
     /// What the list is narrowed to, while the search is open.
     query: Option<String>,
     folded: bool,
     focus: Option<Focus>,
+    /// Whether the search field had the keyboard when it was last drawn.
+    typing: bool,
 }
 
 /// Where the keyboard goes once it is drawn.
@@ -50,40 +55,70 @@ impl ListTools {
         *self = Self::default();
     }
 
-    /// The search at the right end of the sidebar's first row, and its field left of it while it is
-    /// open. The row keeps its height, so that nothing under it moves.
+    /// The search at the right end of the sidebar's first row: a button that opens to its left into
+    /// a field of the same height, and is the end of that field while it is open. The button keeps
+    /// its place and the row its height, so that nothing else moves.
     pub fn search(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, blocked: bool) {
         let name = words::FIND.to_string();
         let focus = if blocked { None } else { self.focus.take() };
+        let side = column.heading_side(ui);
+        let motion = cpui::Motion::new(if theme.motion.reduced { 0. } else { theme.motion.normal });
+        let grown = ui.animate_with("find-workflows", f32::from(self.query.is_some()), motion);
+        let lit = ui.animate("find-workflows-focus", f32::from(self.typing));
         let mut close = false;
-        ui.column().w_fill().children(|ui| {
-            let Some(query) = &mut self.query else { return };
-            let style = cpui::Theme { control_height_sm: column.heading_side(ui), ..ui.theme() };
-            let field = ui.with_theme(style, |ui| ui.text_input(query).small().clearable().w_fill().placeholder(&name).aria_label(&name).response());
-            if focus == Some(Focus::Field) {
-                ui.focus(&field);
+        ui.row().w_fill().justify_end().children(|ui| {
+            let width = side + (ui.available_width() - side).max(0.) * grown;
+            let base = ui.theme();
+            let (ground, edge) = (theme.palette.surface, theme.palette.field_border.mix(base.accent, lit));
+            let shell = ui.row().w(width).h(side).items_center().justify_end().rounded(base.radius).when(grown > 0., |shell| {
+                // The ground comes in while it still has the shape of the button.
+                let shown = (4. * grown).min(1.);
+                let shell = shell.bg(ground.alpha(shown)).border(1., edge.alpha(shown));
+                if lit > 0. { shell.ring(3., base.ring.alpha(base.ring.a * lit)) } else { shell }
+            });
+            let ((field, button), shell) = shell.children_with_response(|ui| {
+                let field = self.query.as_mut().map(|query| {
+                    // It is cut at the box's edge while the box is narrower than what it holds.
+                    ui.column().w_fill().h(side).justify_center().overflow_hidden().pl(FIELD_INSET).children(|ui| {
+                        ui.text_input(query).small().unframed().clearable().w_fill().placeholder(&name).aria_label(&name).response()
+                    })
+                });
+                let mut open = field.is_some();
+                let mut colors = tool_buttons(ui, theme, column);
+                // The field is the ground of the button while it is open.
+                colors.secondary = colors.secondary.alpha(0.);
+                let button = ui.with_theme(colors, |ui| {
+                    ui.toggle(&mut open, "").small().icon(IconName::Search).icon_only().aria_label(&name).tooltip(&name).response()
+                });
+                (field, button)
+            });
+            if let Some(field) = field {
+                // The field has no room of its own around its text: a press there is one in it.
+                if focus == Some(Focus::Field) || (shell.clicked() && !blocked) {
+                    ui.focus(&field);
+                }
+                // CPUI takes the keyboard out of the field on Escape.
+                close = !blocked && field.lost_focus() && ui.input().preedit.is_empty() && ui.input().keys.contains(&Key::Escape);
+                if field.changed() || field.focused() != self.typing {
+                    self.typing = field.focused();
+                    ui.request_repaint();
+                }
+            } else {
+                self.typing = false;
             }
-            if field.changed() {
-                ui.request_repaint();
+            if focus == Some(Focus::Button) {
+                ui.focus(&button);
             }
-            // CPUI takes the keyboard out of the field on Escape.
-            close = !blocked && field.lost_focus() && ui.input().preedit.is_empty() && ui.input().keys.contains(&Key::Escape);
+            if button.changed() && !blocked {
+                if self.query.is_some() {
+                    close = true;
+                } else {
+                    // What it finds is seen at once, also in a list that was folded.
+                    *self = Self { query: Some(String::new()), focus: Some(Focus::Field), ..Self::default() };
+                    ui.request_repaint();
+                }
+            }
         });
-        let mut open = self.query.is_some();
-        let button = ui.with_theme(tool_buttons(ui, theme, column), |ui| {
-            ui.toggle(&mut open, "").small().icon(IconName::Search).icon_only().aria_label(&name).tooltip(&name).response()
-        });
-        if focus == Some(Focus::Button) {
-            ui.focus(&button);
-        }
-        if button.changed() && !blocked {
-            close = !open;
-            if open {
-                // What it finds is seen at once, also in a list that was folded.
-                *self = Self { query: Some(String::new()), folded: false, focus: Some(Focus::Field) };
-                ui.request_repaint();
-            }
-        }
         if close {
             (self.query, self.focus) = (None, Some(Focus::Button));
             ui.take_key(Key::Escape);
@@ -230,7 +265,7 @@ mod tests {
             shown.click(words::FIND);
             assert_eq!(places(&shown), before, "{language} {scale}%: the field moves nothing");
             assert_eq!(focused(&shown), Some(words::FIND.to_string()));
-            let field = shown.1.accessibility().nodes.iter().find(|(_, n)| n.role() == Role::TextInput).and_then(|(_, n)| n.bounds()).expect("the field");
+            let field = field(&shown).expect("the field");
             assert!(field.x0 as f32 >= before[0].x + before[0].w && field.x1 as f32 <= before[1].x, "{language} {scale}%: {field:?}");
 
             write(&mut shown, "plan");
@@ -303,5 +338,87 @@ mod tests {
         }
         let moved: Vec<_> = shown.0.done.iter().filter_map(|action| if let NodeGraphAction::Reorder(ids) = action { Some(ids.clone()) } else { None }).collect();
         assert_eq!(moved, [vec![2, 3, 1]]);
+    }
+
+    fn field(shown: &Shown) -> Option<cpui::accesskit::Rect> {
+        shown.1.accessibility().nodes.iter().find(|(_, n)| n.role() == Role::TextInput).and_then(|(_, n)| n.bounds())
+    }
+
+    /// Where the box around the search button begins: looked for to the left of the button, over
+    /// the line of the text.
+    fn left_edge(shown: &Shown) -> f32 {
+        let button = shown.place(words::FIND);
+        let rail = shown.0.theme.palette.rail;
+        let ground = [rail.r, rail.g, rail.b].map(|v| (v * 255.).round() as u8);
+        let mut x = button.x + button.w / 2.;
+        while shown.pixel(x - 1., button.y + 4.) != ground {
+            x -= 1.;
+        }
+        x
+    }
+
+    #[test]
+    fn the_search_button_grows_to_its_left_into_the_field_it_is_the_end_of() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        for (scale, reduced) in [(100, false), (100, true), (200, false)] {
+            let mut shown = open_sidebar((1280., 900.), scale);
+            shown.0.theme = shown.0.theme.with_reduced_motion(reduced);
+            shown.1.set_theme(shown.0.theme.to_cpui_theme());
+            let button = shown.place(words::FIND);
+            let turn = |shown: &mut Shown| {
+                shown.1.input.pointer = Some((button.x + button.w / 2., button.y + button.h / 2.));
+                (shown.1.input.pressed, shown.1.input.down) = (true, true);
+                shown.frames(1);
+                (shown.1.input.pressed, shown.1.input.down, shown.1.input.released) = (false, false, true);
+                shown.frames(1);
+                (shown.1.input.released, shown.1.input.pointer) = (false, None);
+                let mut edges = Vec::new();
+                for _ in 0..12 {
+                    shown.frames(1);
+                    assert_eq!(shown.place(words::FIND), button, "{scale}%: the button keeps its place");
+                    edges.push(left_edge(shown));
+                }
+                edges
+            };
+            let opened = turn(&mut shown);
+            let start = opened[11];
+            assert!(opened.windows(2).all(|pair| pair[1] <= pair[0]), "{scale}%: {opened:?}");
+            assert_eq!(opened[0] > start, !reduced, "{scale}%: {opened:?}");
+            let fold = shown.place(words::COLLAPSE);
+            assert!(start >= fold.x + fold.w && start < button.x - 100., "{scale}%: {opened:?}");
+            // One box holds the text and the button.
+            let at = field(&shown).expect("the field");
+            assert!(at.x0 as f32 > start && at.x1 as f32 <= button.x, "{scale}%: {at:?} from {start}");
+            assert!(((at.y0 + at.y1) as f32 / 2. - (button.y + button.h / 2.)).abs() <= 1., "{scale}%: {at:?} and {button:?}");
+
+            // The words in it are seen, before and after they are written.
+            let ink = |shown: &Shown| {
+                let at = field(shown).expect("the field");
+                let ground = shown.pixel(at.x0 as f32 - 2., button.y + 4.);
+                let spots = (at.x0 as u32..at.x0 as u32 + 60).flat_map(|x| (at.y0 as u32 + 1..at.y1 as u32 - 1).map(move |y| (x, y)));
+                spots.filter(|&(x, y)| shown.pixel(x as f32, y as f32) != ground).count()
+            };
+            assert!(ink(&shown) > 60, "{scale}%: {} px of the placeholder", ink(&shown));
+            write(&mut shown, "plan");
+            assert!(ink(&shown) > 60, "{scale}%: {} px of the text", ink(&shown));
+
+            // A press beside the text is one in the field.
+            press(&mut shown, Key::Tab);
+            assert_ne!(field(&shown).map(|_| shown.0.view.sidebar.tools.typing), Some(true));
+            shown.1.input.pointer = Some((start + 4., button.y + button.h - 5.));
+            (shown.1.input.pressed, shown.1.input.down) = (true, true);
+            shown.frames(1);
+            (shown.1.input.pressed, shown.1.input.down, shown.1.input.released) = (false, false, true);
+            shown.frames(1);
+            (shown.1.input.released, shown.1.input.pointer) = (false, None);
+            write(&mut shown, " c");
+            assert_eq!(listed(&shown), ["Ｐｌａｎ C"], "{scale}%");
+
+            let closed = turn(&mut shown);
+            assert!(field(&shown).is_none());
+            assert!(closed.windows(2).all(|pair| pair[1] >= pair[0]), "{scale}%: {closed:?}");
+            assert!(closed[11] >= button.x && (closed[0] < button.x) != reduced, "{scale}%: {closed:?}");
+            assert_eq!(listed(&shown).len(), 4);
+        }
     }
 }
