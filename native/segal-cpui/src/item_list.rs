@@ -2,7 +2,7 @@
 //! as siblings in a bounded column. Only the list consumes spare height.
 //! See `cargo run --example items` for the confirmation and persistence boundary.
 use crate::state_mark::{ItemMark, mark_turn, paint_item_mark};
-use crate::{SegalTheme, SwitchOptions, danger_theme, scaled_switch};
+use crate::{SegalPalette, SegalTheme, SwitchOptions, danger_theme, scaled_switch};
 use cpui::{Color, Font, IconName, Key, Painter, Rect, Sizing, Ui, accesskit::Role};
 use std::collections::HashSet;
 use std::hash::Hash;
@@ -23,10 +23,16 @@ const MARK_SIZE: f32 = 15.;
 const MARK_GAP: f32 = 9.;
 const UNSAVED_SIZE: f32 = 6.;
 const UNSAVED_GAP: f32 = 6.;
-/// The space between the grounds of two rows. A press there still reaches the name.
+/// The space between the boxes of two rows. A press there still reaches the name.
 const ROW_GAP: f32 = 4.;
-/// How much of the surface's color the ground of a row at rest has.
-const ROW_GROUND: f32 = 0.6;
+/// How much of the selection's color the ground of the selected row has. In full it is the color
+/// of a heading over the list, and too light for the groove of a switch that is off.
+const SELECTED_GROUND: f32 = 0.65;
+
+/// The ground of the selected row, over the color the list stands on.
+pub(crate) fn selected_ground(palette: &SegalPalette) -> Color {
+    palette.selected.alpha(SELECTED_GROUND)
+}
 
 fn row_height(scale: f32) -> f32 {
     (TITLE_HEIGHT + DETAIL_HEIGHT) * scale + 2. * ROW_INSET_Y
@@ -129,6 +135,11 @@ pub struct ItemList<Id> {
     selected: Option<Id>,
     focus: Option<(Id, Part)>,
     request: Option<(Id, Part)>,
+    /// Whether the last input was a key and not a press.
+    typed: bool,
+    /// What a key moved the focus to. CPUI rings only what Tab reaches: the list takes the other
+    /// keys itself, a pass before the focus moves.
+    keyed: Option<(Id, Part)>,
     compact: bool,
     moving: Option<(Id, usize)>,
     locked: bool,
@@ -149,6 +160,8 @@ impl<Id> Default for ItemList<Id> {
             selected: None,
             focus: None,
             request: None,
+            typed: false,
+            keyed: None,
             compact: false,
             moving: None,
             locked: false,
@@ -276,7 +289,18 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         self.pending.retain(|&item| item != id);
     }
 
-    /// Reveal and focus a row after an external dialog or navigation.
+    /// Notes whether the last input was a key or a press.
+    fn follow_input(&mut self, ui: &Ui<'_>) {
+        let input = ui.input();
+        if input.pressed || input.secondary {
+            (self.typed, self.keyed) = (false, None);
+        } else if !input.keys.is_empty() || !input.shortcuts.is_empty() {
+            self.typed = true;
+        }
+    }
+
+    /// Reveal and focus a row after an external dialog or navigation. The row has a ring if the
+    /// last input was a key.
     pub fn focus_row(&mut self, id: Id) {
         self.request = Some((id, Part::Name));
     }
@@ -307,6 +331,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
     /// button takes the keyboard from the row that had it, and `first` gets it when the button
     /// opens the list again. Returns whether it asks for the list.
     pub fn folded(&mut self, ui: &mut Ui<'_>, button: &cpui::Response, first: Option<Id>) -> bool {
+        self.follow_input(ui);
         let changed = !std::mem::replace(&mut self.compact, true);
         self.popup = None;
         self.moving = None;
@@ -378,6 +403,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
             let first = selected.or_else(|| rows.first().map(|r| r.id));
             return self.folded(ui, &open, first).then_some(ItemEvent::Open);
         }
+        self.follow_input(ui);
         let index = |id| rows.iter().position(|r| r.id == id);
         let changed = std::mem::take(&mut self.compact);
         if changed {
@@ -460,6 +486,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                     active,
                     disabled,
                     busy,
+                    keyed: self.keyed.filter(|&(row, _)| row == id).map(|(_, part)| part),
                     face: RowFace {
                         picked: picked || dragging,
                         visible,
@@ -478,8 +505,10 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                     .chain(menu.as_ref().map(|m| (Part::Menu, m)))
                 {
                     if self.request == Some((id, part)) {
-                        ui.focus(if part == Part::Switch && disabled { &name } else { resp });
+                        let name_instead = part == Part::Switch && disabled;
+                        ui.focus(if name_instead { &name } else { resp });
                         self.request = None;
+                        self.keyed = self.typed.then_some((id, if name_instead { Part::Name } else { part }));
                         reveal = Some(i);
                     }
                     if resp.focused() {
@@ -615,6 +644,8 @@ struct RowView<'a, Id, Action> {
     active: bool,
     busy: bool,
     disabled: bool,
+    /// The part of the row a key moved the focus to.
+    keyed: Option<Part>,
     face: RowFace<'a>,
 }
 
@@ -640,7 +671,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
         i: usize,
         count: usize,
     ) -> (cpui::Response, cpui::Response, Option<cpui::Response>) {
-        let Self { row, active, disabled, context, busy, face } = self;
+        let Self { row, active, disabled, context, busy, keyed, face } = self;
         let picked = face.picked;
         let detail = row.detail;
         let reason = row.toggle_disabled_reason.filter(|&text| text != detail);
@@ -662,10 +693,13 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
         let height = row_height(scale);
         let selection = ui.animate("row-selection", f32::from(active));
         let turn = face.mark.map_or(0., |(mark, _)| mark_turn(ui, theme, mark));
-        // The mark, the name and the switch of a row stand on a ground of their own, which holds
-        // them together. The name is higher than the ground and takes the gap to the next one.
-        let rest = theme.palette.surface.alpha(ROW_GROUND).mix(theme.palette.selected.alpha(0.55), selection);
-        // The ring around the ground is the one of the name too, which would have its own higher one.
+        // A row is plain, and the selected one stands on the theme's color, from its mark to its
+        // switch. The keyboard adds a ring and leaves the color, and a press adds none, so the row
+        // just opened looks like any selected one. The name is higher than the box of its row and
+        // takes the gap to the next one.
+        let selected = selected_ground(&theme.palette);
+        let plain = selected.alpha(0.);
+        // The ring around the row is the one of the name too, which would have its own higher one.
         let base = ui.theme();
         let ringless = cpui::Theme { ring: base.ring.alpha(0.), ..base };
         let slide = face.slide;
@@ -679,10 +713,9 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
             .gap(4. * scale)
             .pr(ROW_INSET_X - 8.) // CPUI 0.4.2 adds an 8 px gap after an unlabeled switch.
             .rounded(theme.radii.control)
-            .bg(rest)
-            .when(picked, |r| r.bg(theme.palette.surface_elevated).ring(2., theme.palette.focus))
-            .hover(|r| r.bg(if active { theme.palette.selected } else { theme.palette.surface_elevated }))
-            .focus_within(|r| r.bg(theme.palette.surface_elevated).ring(2., theme.palette.focus))
+            .bg(plain.mix(selected, selection))
+            .when(picked && !active, |r| r.bg(theme.palette.surface_elevated))
+            .when(!picked && !active, |r| r.hover(|r| r.bg(theme.palette.surface)))
             .active(|r| r.bg(theme.palette.primary_active))
             .children(|ui| {
                 let name = ui.column().w_fill().my(-ROW_GAP / 2.).children(|ui| ui.with_theme(ringless, |ui| ui
@@ -748,6 +781,18 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
                     (switch, menu)
                 };
                 let (switch, menu) = buttons(ui);
+                let by_key = match keyed {
+                    Some(Part::Name) => name.focused(),
+                    Some(Part::Switch) => switch.focused(),
+                    _ => false,
+                };
+                // A picked row has its ring at once, and keeps it as it is put down.
+                let ring = ui.animate("row-ring", f32::from(picked || by_key || name.focus_ring() > 0.));
+                let ring = if picked { 1. } else { ring };
+                if ring > 0. {
+                    let color = theme.palette.focus;
+                    ui.row().absolute().inset(0.).rounded(theme.radii.control).ring(2., color.alpha(color.a * ring));
+                }
                 (name, switch, menu)
             }))
     }
@@ -1002,7 +1047,7 @@ mod tests {
     }
 
     /// A caller whose rows lead with marks, as the workflow list does. The first row is selected
-    /// and stays off. The second has the ground of a row at rest, and its face is the one under test.
+    /// and stays off. The second is one at rest, and its face is the one under test.
     struct Marked {
         theme: SegalTheme,
         list: ItemList<usize>,
@@ -1108,6 +1153,11 @@ mod tests {
         let column = (left + from..right).find(|&x| (top..bottom).any(|y| inked(x, y).is_some())).expect("the row has a name");
         let line = (top..bottom).find(|&y| (left + from..right).any(|x| inked(x, y).is_some())).expect("the row has a name");
         (column - left, line - top)
+    }
+
+    /// The color of the selected row as it shows on the canvas.
+    fn selected_on_canvas(theme: &SegalTheme) -> u32 {
+        rgb(crate::tokens::tint_over(selected_ground(&theme.palette), theme.palette.canvas))
     }
 
     /// Whether two colors are a rounding step apart at most.
@@ -1349,7 +1399,7 @@ mod tests {
     }
 
     #[test]
-    fn each_row_has_one_ground_from_its_mark_to_its_switch_and_the_gap_belongs_to_the_name() {
+    fn only_the_selected_row_has_a_ground_from_its_mark_to_its_switch_and_the_gap_belongs_to_the_name() {
         for scale in [1u32, 2] {
             let theme = SegalTheme::lilac().with_ui_scaling(100 * i64::from(scale)).with_reduced_motion(true);
             let mut app = Marked::new(theme, ItemMark::Off);
@@ -1362,14 +1412,14 @@ mod tests {
             let shot = target.snapshot();
             let pixel = |x: f64, y: f64| shot.pixels[(y as u32 * shot.width + x as u32) as usize] & 0x00ff_ffff;
             let behind = pixel(names[1].1.x0 + 20., names[1].1.y1 + 20.);
-            for row in [0, 1] {
+            for (row, ground) in [(0, selected_on_canvas(&theme)), (1, behind)] {
                 let (name, switch) = (names[row].1, switches[row].1);
                 let middle = (name.y0 + name.y1) / 2.;
                 assert!(((switch.y0 + switch.y1) / 2. - middle).abs() < 0.6, "{scale}x row {row}: {switch:?} beside {name:?}");
                 // Before the mark, over the name, and on both sides of the switch.
                 let spots = [(name.x0 + 6., middle), (name.x0 + 40., name.y0 + 4.), (switch.x0 - 3., middle), (switch.x1 + 4., middle)];
                 let found = spots.map(|(x, y)| pixel(x, y));
-                assert!(found.iter().all(|&color| color == found[0]) && found[0] != behind, "{scale}x row {row}: {found:x?} on {behind:x}");
+                assert!(found.iter().all(|&color| near(color, ground)), "{scale}x row {row}: {found:x?} for {ground:x}");
                 assert_eq!([pixel(name.x0 + 40., name.y0 + 1.), pixel(name.x0 + 40., name.y1 - 1.)], [behind; 2], "{scale}x row {row}");
             }
             // The names meet in the middle of the gap, so that no press falls between two rows.
@@ -1392,6 +1442,116 @@ mod tests {
                 assert!(across(y).iter().all(|&color| color == across(y)[0]), "{scale}x, {} px from the ground: {:x?}", y - top, across(y));
             }
             assert!(near(across(top)[0], rgb(theme.palette.focus)) || near(across(top - 1.)[0], rgb(theme.palette.focus)), "{scale}x");
+        }
+    }
+
+    /// The color of the ground of each row, and which rows have a ring.
+    fn looks(ctx: &Context, target: &Offscreen, theme: &SegalTheme) -> [(u32, bool); 2] {
+        let shot = target.snapshot();
+        let pixel = |x: f64, y: f64| shot.pixels[(y as u32 * shot.width + x as u32) as usize] & 0x00ff_ffff;
+        let names = seen(ctx).1;
+        [0, 1].map(|row| {
+            let (name, edge) = (names[row].1, names[row].1.y0 + f64::from(ROW_GAP) / 2.);
+            let ring = [edge - 2., edge - 1., edge].iter().any(|&y| near(pixel(name.x0 + 40., y), rgb(theme.palette.focus)));
+            (pixel(name.x0 + 6., (name.y0 + name.y1) / 2.), ring)
+        })
+    }
+
+    #[test]
+    fn a_press_leaves_the_rows_as_they_are_and_a_key_that_moves_the_focus_adds_a_ring_alone() {
+        for theme in [SegalTheme::default(), SegalTheme::lilac()] {
+            let theme = theme.with_reduced_motion(true);
+            let mut app = Marked::new(theme, ItemMark::Off);
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::new(320.0, 240.0, 1.0).expect("offscreen");
+            let mut frames = |ctx: &mut Context, app: &mut Marked, key: Option<Key>| {
+                if let Some(key) = key {
+                    ctx.input.push_key(key);
+                }
+                for _ in 0..3 {
+                    let _ = ctx.frame(&mut target, app);
+                }
+                looks(ctx, &target, &theme)
+            };
+            let rest = frames(&mut ctx, &mut app, None);
+            let (selected, plain) = (rest[0].0, rest[1].0);
+            assert!(near(selected, selected_on_canvas(&theme)) && near(plain, rgb(theme.palette.canvas)), "{rest:x?}");
+            let rings = |first: bool, second: bool| [(selected, first), (plain, second)];
+            assert_eq!(rest, rings(false, false));
+
+            let mut press = |ctx: &mut Context, app: &mut Marked, row: usize| {
+                let name = seen(ctx).1[row].1;
+                ctx.input.pointer = Some((name.x0 as f32 + 60., ((name.y0 + name.y1) / 2.) as f32));
+                (ctx.input.pressed, ctx.input.down) = (true, true);
+                frames(ctx, app, None);
+                (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+                let _ = frames(ctx, app, None);
+                ctx.input.released = false;
+                // The pointer leaves, and what it did to the row under it with it.
+                ctx.input.pointer = None;
+                let looks = frames(ctx, app, None);
+                assert!(app.list.focus == Some((row, Part::Name)));
+                looks
+            };
+            for row in [1, 0] {
+                assert_eq!(press(&mut ctx, &mut app, row), rings(false, false), "row {row}");
+            }
+            // The list takes these keys itself and moves the focus a pass later.
+            assert_eq!(frames(&mut ctx, &mut app, Some(Key::Down)), rings(false, true));
+            assert_eq!(frames(&mut ctx, &mut app, Some(Key::Up)), rings(true, false));
+            // A row has a ring during a move, and keeps it when the move is given up.
+            assert_eq!(frames(&mut ctx, &mut app, Some(Key::Space)), rings(true, false));
+            assert_eq!(frames(&mut ctx, &mut app, Some(Key::Escape)), rings(true, false));
+        }
+    }
+
+    #[test]
+    fn a_row_asked_to_take_the_focus_has_a_ring_after_a_key_and_none_after_a_press() {
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
+        for (typed, part) in [(true, Part::Name), (false, Part::Name), (true, Part::Switch), (false, Part::Switch)] {
+            let mut app = Marked::new(theme, ItemMark::Off);
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::new(320.0, 240.0, 1.0).expect("offscreen");
+            let _ = ctx.frame(&mut target, &mut app);
+            // The answer to a dialog, far from the list.
+            ctx.input.pointer = Some((300., 230.));
+            if typed {
+                ctx.input.push_key(Key::Enter);
+            } else {
+                (ctx.input.pressed, ctx.input.down) = (true, true);
+            }
+            let _ = ctx.frame(&mut target, &mut app);
+            (ctx.input.pressed, ctx.input.down) = (false, false);
+            match part {
+                Part::Switch => app.list.focus_switch(1),
+                _ => app.list.focus_row(1),
+            }
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            assert!(app.list.focus == Some((1, part)));
+            assert_eq!(looks(&ctx, &target, &theme).map(|look| look.1), [false, typed], "typed {typed}");
+        }
+    }
+
+    #[test]
+    fn the_pointer_over_a_row_gives_it_a_quiet_ground_and_leaves_the_selected_one() {
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
+        let mut app = Marked::new(theme, ItemMark::Off);
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut target = Offscreen::new(320.0, 240.0, 1.0).expect("offscreen");
+        let _ = ctx.frame(&mut target, &mut app);
+        for row in [0, 1] {
+            let name = seen(&ctx).1[row].1;
+            ctx.input.pointer = Some((name.x0 as f32 + 60., ((name.y0 + name.y1) / 2.) as f32));
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let ground = looks(&ctx, &target, &theme)[row].0;
+            let expected = [selected_on_canvas(&theme), rgb(theme.palette.surface)][row];
+            assert!(near(ground, expected), "row {row}: {ground:x}");
         }
     }
 
