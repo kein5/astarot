@@ -646,7 +646,13 @@ fn render_setting_row(
                             .gap(theme.spacing.xsmall)
                             .children(|ui| {
                                 label_resp = row_words(ui, theme, words, None, false, focusable_info, &mut info);
-                                control_focused = control(ui);
+                                if trailing {
+                                    // As deep as at the end of a row: the control keeps its id,
+                                    // and so the keyboard, from one layout to the other.
+                                    ui.column().w_fill().children(|ui| control_focused = control(ui));
+                                } else {
+                                    control_focused = control(ui);
+                                }
                             });
                     }
                     Some(width) => {
@@ -927,6 +933,50 @@ mod tests {
             let snap = target.snapshot();
             assert_eq!(snap.width, width as u32);
             assert_eq!(snap.height, 400);
+        }
+    }
+
+    #[test]
+    fn a_rows_control_keeps_the_keyboard_where_the_row_stacks_and_back() {
+        struct Row {
+            kind: Option<TrailingControl>,
+            take_keyboard: bool,
+        }
+
+        impl App for Row {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let theme = SegalTheme::lilac();
+                let take = std::mem::take(&mut self.take_keyboard);
+                let control = |ui: &mut Ui<'_>| {
+                    let button = ui.button("変更").response();
+                    if take {
+                        ui.focus(&button);
+                    }
+                    button.focused()
+                };
+                ui.column().fill().children(|ui| match self.kind {
+                    Some(kind) => setting_row_trailing(ui, &theme, "項目", Some("説明"), kind, control, |_| {}),
+                    None => setting_row_with_focus(ui, &theme, "項目", Some("説明"), control),
+                });
+            }
+        }
+
+        for kind in [None, Some(TrailingControl::Button), Some(TrailingControl::Switch)] {
+            let mut row = Row { kind, take_keyboard: true };
+            let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut tops = Vec::new();
+            for width in [900.0_f32, 200.0, 900.0] {
+                let mut target = Offscreen::new(width, 300.0, 1.0).expect("offscreen");
+                for _ in 0..3 {
+                    let _ = ctx.frame(&mut target, &mut row);
+                }
+                let tree = ctx.accessibility();
+                let (id, node) = tree.nodes.iter().find(|(_, node)| node.label() == Some("変更")).expect("the button");
+                assert_eq!(*id, tree.focus, "{kind:?} at {width}");
+                tops.push(node.bounds().expect("its place").y0);
+            }
+            assert!(tops[1] > tops[0] && tops[2] == tops[0], "{kind:?} stacks in the narrow window: {tops:?}");
         }
     }
 

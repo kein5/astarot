@@ -72,6 +72,43 @@ fn check_restart_order(height: f32) {
     assert!(commands.drain().is_empty(), "moving focus must not restart the app");
 }
 
+/// Each step of the size draws the settings anew, and some of them in another layout.
+#[test]
+fn the_keyboard_sets_the_ui_size_from_end_to_end() {
+    use cpui::Key;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    // The default window, and one that is wide at 100% and narrow at 200%.
+    for (width, height) in [(870.0, 654.0), (1280.0, 720.0)] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = open_temp_config(dir.path());
+        let fonts = FontConfig::default();
+        let mut target = Offscreen::with_fonts(width, height, 1.0, &fonts.to_cpui_font_set()).unwrap();
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("test", true), fonts).with_bench_disabled();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut press = |ctx: &mut Context, app: &mut SettingsApp, key: Key| {
+            ctx.input.push_key(key);
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, app);
+            }
+            let tree = ctx.accessibility();
+            tree.nodes.iter().find(|(id, _)| *id == tree.focus).and_then(|(_, node)| node.label().map(str::to_owned))
+        };
+        app.settings_frame_mut().open_page(PageId::Appearance);
+        assert!((0..80).any(|_| press(&mut ctx, &mut app, Key::Tab).as_deref() == Some("UIサイズ")));
+        for (key, end) in [(Key::Right, 200), (Key::Left, 40), (Key::Right, 100)] {
+            while config.read(keys::UI_SCALING) != end {
+                let before = config.read(keys::UI_SCALING);
+                let focused = press(&mut ctx, &mut app, key);
+                let now = config.read(keys::UI_SCALING);
+                assert_eq!(focused.as_deref(), Some("UIサイズ"), "{width}×{height}, from {before}% to {now}%");
+                assert_ne!(now, before, "{width}×{height}: the key changes the size");
+            }
+        }
+    }
+}
+
 /// The UI size slider saves when it is let go (`DESIGN.md`): while the pointer holds it, the
 /// number follows the pointer and neither the setting nor the screen's size changes.
 #[test]
