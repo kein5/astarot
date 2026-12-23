@@ -348,10 +348,15 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
         };
         let item = FeatureProgress { feature, status, block, target };
         match features.last_mut() {
-            // Mic input and Listening share the row of speech recognition. The first that is not
-            // ready speaks for it.
+            // Mic input and Listening share the row of speech recognition. The first that needs the
+            // user speaks for it, or else the first that is not ready.
             Some(row) if row.feature == Feature::MicInput && feature == Feature::Listening => {
-                if row.status == StepStatus::Ready && item.status != StepStatus::Ready {
+                let speaks = match row.status {
+                    StepStatus::Ready => item.status != StepStatus::Ready,
+                    StepStatus::Waiting => item.status == StepStatus::NeedsSetup,
+                    StepStatus::NeedsSetup | StepStatus::Failed => false,
+                };
+                if speaks {
                     *row = item;
                 }
             }
@@ -776,6 +781,28 @@ mod tests {
         assert!(ready.all_ready());
         assert_eq!(ready.completed, 4);
         assert_eq!(ready.next_step(), None);
+    }
+
+    #[test]
+    fn the_input_that_needs_the_user_speaks_for_speech_recognition() {
+        let input = |reason: &str| json!({ "ready": false, "reason": reason, "action": "transcription" });
+        let row = |mic: &Value, listening: &Value| {
+            let progress = evaluate(&SetupInputs {
+                readiness: ReadinessSource::Loaded(json!({ "transcription_send": mic, "transcription_receive": listening })),
+                recognition_coming: true,
+                focus: focus_of(Some(&[Purpose::Translation])),
+                ..SetupInputs::default()
+            });
+            let row = progress.feature(Feature::MicInput).or(progress.feature(Feature::Listening)).unwrap();
+            (row.feature, row.status, row.block.as_ref().unwrap().reason.clone())
+        };
+        let (coming, asks) = (input("asr_models"), input("asr_endpoint"));
+        let downloading = || ASR_DOWNLOADING.to_owned();
+        assert_eq!(row(&coming, &coming), (Feature::MicInput, StepStatus::Waiting, downloading()));
+        assert_eq!(row(&asks, &coming), (Feature::MicInput, StepStatus::NeedsSetup, "asr_endpoint".to_owned()));
+        // The models on their way do not choose the device of Listening.
+        assert_eq!(row(&coming, &asks), (Feature::Listening, StepStatus::NeedsSetup, "asr_endpoint".to_owned()));
+        assert_eq!(row(&json!({ "ready": true }), &coming), (Feature::Listening, StepStatus::Waiting, downloading()));
     }
 
     #[test]
