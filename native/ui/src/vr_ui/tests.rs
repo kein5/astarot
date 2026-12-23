@@ -484,7 +484,7 @@ fn a_question_stays_when_the_panel_changes_its_colors_or_its_size() {
         stage.settle();
         stage.press_row(row);
         assert!(stage.asks(question));
-        paint(&mut stage, "graphite");
+        paint(&mut stage, "midnight");
         assert!(stage.asks(question), "{row}: other colors");
         let size = stage.ui.panel_canvas.as_ref().unwrap().size();
         for more in ["1", "2", "3"] {
