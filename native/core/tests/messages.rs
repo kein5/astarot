@@ -166,6 +166,7 @@ impl Run {
     }
 }
 
+// CT-30 (docs/spec/contracts.md): the text goes to the conversation log and not to the diagnostic log.
 #[test]
 fn a_typed_message_reaches_the_chatbox_websocket_and_log_untranslated() {
     let run = start(json!({ "LOGGER_FEATURE": true }), None);

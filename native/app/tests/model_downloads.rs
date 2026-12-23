@@ -219,6 +219,7 @@ fn reopening_the_kanaria_review_requires_fresh_consent() {
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+// CT-10 (docs/spec/contracts.md): without the consent, a review sends no request for a download.
 #[test]
 fn a_review_without_the_consent_sends_nothing() {
     let run = Run::start();

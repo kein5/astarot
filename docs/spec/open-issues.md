@@ -8,13 +8,15 @@ Mismatches and undecided points found while studying the implementation to write
 
 | ID | Description | Basis | Status |
 |---|---|---|---|
-| OI-03 | Text sent to VRChat has no length limit and is not split. The VRChat chatbox shows up to 144 characters | `native/adapters/src/osc/`, `src-ui/logics/common/chatboxLength.ts` | Decided not to truncate or split (2026-11-03). When the input goes over 144 characters, a warning appears next to the input field on the main screen and in Quick Chat. The length of text sent with a translation attached is not counted |
+| OI-03 | Text sent to VRChat has no length limit and is not split. The VRChat chatbox shows up to 144 characters | `native/adapters/src/osc/`, `src-ui/logics/common/chatboxLength.ts` (0.8.x) | Decided not to truncate or split (2026-11-03). When the input goes over 144 characters, a warning appears next to the input field on the main screen and in Quick Chat. The length of text sent with a translation attached is not counted |
 | OI-09 | `config.json` has no version number, so there is no clue for a migration when the meaning of a key changes. Only the local speech recognition migration records the stages it has done in `LOCAL_ASR_MIGRATION` ([Local speech recognition migration](data-and-persistence.md#local-speech-recognition-migration)) | [Data formats and storage](data-and-persistence.md#the-configjson-file) | Open |
 | OI-10 | Of the 114 error codes, 10 have no dedicated handling in the archived browser UI. All are speech recognition failures (`AUDIO_*`, `ASR_ERROR`, `TRANSCRIPTION_API_*` and others). They appear in the conversation log as `/run/transcription_recognition_error`, so they do not turn into generic notices. The conversation log translates them with the `backend_errors` strings (2026-11-08). `AUDIO_TRACKER_STOP_TIMEOUT` is for telemetry and does not reach the screen | [Error code list](reference/error-codes.md) | Checked. When adding a new code, do the same check, and add `en.yml` and `ja.yml` strings for codes that appear in the conversation log |
 | OI-22 | Because the local Whisper was removed (#288), the 31 languages that have no model in speech.cpp can no longer be recognized locally on the PC. The languages that local (speech.cpp) recognition supports are set by the languages of the recognition model applied. Cloud engines can still be chosen as before (Google without a key was removed) | `RETIRED_WHISPER_ENGINE` in `native/core/src/config/persistence.rs`, [Choosing a speech recognition engine](data-and-persistence.md#speech-recognition-engine-selection) | Decided to remove (the maintainer's decision, #288). The recognition threshold screen, `no_repeat_ngram_size`, and the choice of compute device and compute type for speech recognition were removed at the same time |
 | OI-23 | On the realtime path (speech recognition, the message pipeline and Talk AI's audio), 13 statements in the spec and 6 comments in the code disagree with the code, and 21 orderings in the code are risky but were not reproduced (2026-12-09) | [Statements that disagreed with the code](../records/realtime-path-risks-2026-12-11.md#statements-that-disagreed-with-the-code), [Risky orderings](../records/realtime-path-risks-2026-12-11.md#risky-orderings) | Open. Whether to fix the document or the code is decided for each row. Since 2026-12-11 the rows are in a dated record, and the open statements are tracked in one Issue |
 
 ## Found and fixed
+
+> **0.8.x and earlier.** Each item describes the app and the files at the time of the fix.
 
 Problems found while writing the specification and fixed in the same period.
 
@@ -57,13 +59,15 @@ Problems found while writing the specification and fixed in the same period.
 
 | ID | 内容 | 根拠 | 状態 |
 |---|---|---|---|
-| OI-03 | VRChatへ送る文に長さの上限や分割の処理がない。VRChatのチャットボックスに表示されるのは144文字まで | `native/adapters/src/osc/`、`src-ui/logics/common/chatboxLength.ts` | 切り詰めと分割はしないと決めた（2026-11-03）。入力が144文字を超えたら、メイン画面の入力欄とQuick Chatの入力欄のそばに警告を出す。翻訳を付けて送る文の長さは数えていない |
+| OI-03 | VRChatへ送る文に長さの上限や分割の処理がない。VRChatのチャットボックスに表示されるのは144文字まで | `native/adapters/src/osc/`、`src-ui/logics/common/chatboxLength.ts`（0.8.x） | 切り詰めと分割はしないと決めた（2026-11-03）。入力が144文字を超えたら、メイン画面の入力欄とQuick Chatの入力欄のそばに警告を出す。翻訳を付けて送る文の長さは数えていない |
 | OI-09 | `config.json`に版番号がない。キーの意味を変えるときに移行の手がかりがない。ローカル音声認識の移行だけは、`LOCAL_ASR_MIGRATION`に済ませた段階を記録している（[ローカル音声認識の移行](data-and-persistence.md#ローカル音声認識の移行)） | [データ形式と保存](data-and-persistence.md#configjson) | 未決 |
 | OI-10 | エラーコード114件のうち10件は、旧ブラウザー版のUIに個別の処理がない。いずれも音声認識の失敗（`AUDIO_*`、`ASR_ERROR`、`TRANSCRIPTION_API_*`など）で、`/run/transcription_recognition_error`として会話ログに出るため汎用の通知にはならない。会話ログでは`backend_errors`の文言で翻訳する（2026-11-08）。`AUDIO_TRACKER_STOP_TIMEOUT`はテレメトリー用で画面には届かない | [エラーコード一覧](reference/error-codes.md) | 確認済み。新しいコードを足すときは同じ確認をし、会話ログに出るコードには`en.yml`と`ja.yml`の文言を足す |
 | OI-22 | ローカルの Whisper を削除したため（#288）、speech.cpp にモデルのない31言語は、この PC の中では認識できなくなった。ローカル（speech.cpp）で認識できる言語は、適用した認識モデルが持つ言語で決まる。クラウドのエンジンでは、これまでどおり選べる（キーなしの Google は外した） | `native/core/src/config/persistence.rs`の`RETIRED_WHISPER_ENGINE`、[音声認識エンジンの選択](data-and-persistence.md#音声認識エンジンの選択) | 削除すると決めた（保守担当者の判断、#288）。認識の閾値の画面、`no_repeat_ngram_size`、音声認識の計算デバイスと計算型の選択も同時に外した |
 | OI-23 | リアルタイム経路（音声認識、メッセージの処理、おしゃべりAIの音声）で、仕様の13の記述とコードの6つのコメントがコードと食い違い、コードの21の順序が危うい（再現はしていない。2026-12-09） | [コードと食い違っていた記述](../records/realtime-path-risks-2026-12-11.md#コードと食い違っていた記述)、[危うい順序](../records/realtime-path-risks-2026-12-11.md#危うい順序) | 未決。文書とコードのどちらを直すかは、行ごとに決める。2026-12-11から、行は日付つきの記録にあり、判断が出ていない記述は1つのIssueで追う |
 
 ## 調べて直したもの
+
+> **0.8.x以前の記述。** どの項目も、直した時点のアプリとファイルの説明である。
 
 仕様書を作る途中で見つけ、同じ時期に直したもの。
 

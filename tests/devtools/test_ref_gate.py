@@ -42,6 +42,33 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(scan("DESIGN.md", "> React paths are historical"), [])
         self.assertEqual(scan("native/ui/README.md", "React")[0].value, "React")
 
+    def test_the_specification_names_the_version_of_an_old_screen(self):
+        page = "docs/spec/page.md"
+        lines = ("# Page", "React draws `src-ui/a.ts`.", "In 0.8.x, React drew `src-ui/a.ts`.", "## Tauri commands",
+                 "> **0.8.x only.** The rest is current.", "`src-tauri/a.rs` in Tauri.", "### Below", "React",
+                 "## Next", "Tauri, from speech.cpp 0.12.0")
+        found = scan(page, *lines)
+        self.assertEqual([(item.line, item.value) for item in found], [(2, "src-ui"), (2, "React"), (10, "Tauri")])
+        # The other documents keep counting each mention, whatever version it names.
+        self.assertEqual([item.value for item in scan("DESIGN.md", "In 0.8.x, React drew it.")], ["React"])
+        self.assertEqual(scan("docs/spec/README.md", "Tauri"), [])
+
+    def test_a_note_in_the_middle_of_a_section_covers_the_rest_of_it(self):
+        found = scan("docs/spec/page.md", "# Page", "Tauri", "", "**0.8.x only.** The rest of this section is old.", "Tauri")
+        self.assertEqual([item.line for item in found], [2])
+
+    def test_a_control_no_screen_has_needs_a_version(self):
+        lines = ["# Page", 'Press "Play sample".', 'In 0.8.x, press "Play sample".']
+        found = list(check.scan("docs/spec/page.md", lines, set(), set(), planned=("Play sample",)))
+        self.assertEqual([(item.line, item.rule) for item in found], [(2, "control no screen has")])
+        self.assertIn("Play sample", check.planned_controls())
+
+    def test_options_follow_the_script_they_are_given_to(self):
+        found = scan("docs/other.md", "Run `python tools/dev.py check --base x` or `python tools/dev.py check --bases`.",
+                     "`tools/dev.py doctor` and `other --bases`", "tools/gone.py --anything")
+        self.assertEqual([(item.line, item.value) for item in found if item.rule == "unknown option"],
+                         [(1, "tools/dev.py --bases")])
+
     def test_adr_body_and_history(self):
         found = scan("docs/adr/adr-123-test.md", "---", "evidence: src-ui", "---", "src-tauri",
                      "> **Status note** tools/gone.py", "", "> src-ui")

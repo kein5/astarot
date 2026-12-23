@@ -130,6 +130,7 @@ mod tests {
         dir
     }
 
+    // CT-23 (docs/spec/contracts.md): the mute is read back after a restart.
     #[test]
     fn missing_file_means_unmuted_and_writes_round_trip() {
         let dir = scratch("roundtrip");

@@ -951,7 +951,7 @@ From 0.9.0-beta.1 the release packages carry the CPUI app (`native/app`, the Car
 - Nine of those crates publish no license text in their package: the six AccessKit crates, `drm-fourcc`, `fluent-langneg` and `intl_pluralrules`. Their texts come from the repository at the commit each package was published from, recorded in `licenses/rust/supplements.json`. `drm-fourcc` is the exception: its repository had no license file at that commit, so its MIT text comes from the later commit that added one, and the record says so. AccessKit's folders also hold `LICENSE.chromium`, Chromium's BSD-style license for the parts derived from Chromium, and its `AUTHORS` list.
 - The crates that only the CPUI app uses are under MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, Zlib and Unicode-3.0, alone or as choices. `self_cell` offers Apache-2.0 OR GPL-2.0-only and is used under Apache-2.0. The MPL-2.0 crates of the 2026-11-15 section are used only by the Tauri app.
 - The Noto Sans JP font of the 2026-12-06 section is now bundled. The Windows build (`tools/build_windows.py`) and the Linux candidate build (`build-linux.yml`) pass `--include-cpui-fonts`, so `ASTAROT.zip`, the Linux `tar.gz`, the AppImage, the deb and the rpm carry `_internal/fonts/NotoSansJP[wght].ttf` and `_internal/licenses/noto-sans-jp/`. The NSIS installer downloads `ASTAROT.zip` and does not hold the font itself.
-- `tools/nsis_installer.py` builds the Windows installer with NSIS 3.13 and `nsis_tauri_utils` 0.5.3, the versions that the Tauri CLI 2.12.6 in `package.json` downloads, pinned by size and SHA-256 in `tools/nsis/nsis-tools.json`. NSIS is under the zlib/libpng license. Its LZMA module, whose decompressor is in the setup executable and in the uninstaller, is under the Common Public License 1.0 with its authors' exception for linked code. `nsis_tauri_utils` is under MIT OR Apache-2.0. The installers that the Tauri CLI built up to 0.8.x held the same parts, and NOTICE named none of them until this change. NOTICE now offers the NSIS source on request, as the Common Public License asks of object code.
+- `tools/nsis_installer.py` builds the Windows installer with NSIS 3.13 and `nsis_tauri_utils` 0.5.3, the versions that the Tauri CLI 2.12.6 downloads, pinned by size and SHA-256 in `tools/nsis/nsis-tools.json`. NSIS is under the zlib/libpng license. Its LZMA module, whose decompressor is in the setup executable and in the uninstaller, is under the Common Public License 1.0 with its authors' exception for linked code. `nsis_tauri_utils` is under MIT OR Apache-2.0. The installers that the Tauri CLI built up to 0.8.x held the same parts, and NOTICE named none of them until this change. NOTICE now offers the NSIS source on request, as the Common Public License asks of object code.
 - The CPUI AppImage is built without linuxdeploy's GTK plugin and carries no GTK, WebKitGTK or GLib library. Besides the app's own `_internal`, the only library in it is the libpipewire fallback of the 2026-11-25 section (checked in the AppImage built locally on 2026-12-11). `licenses/appimage/NOTICE.md` says so.
 
 ## 2026-12-13 Segal for CPUI
@@ -966,7 +966,7 @@ On 2026-12-21 ASTAROT updated cpui, cpui-icons and cpui-render to 0.4.2 (Apache-
 
 ## Rust licenses by app (2026-12-13)
 
-`tools/rust_licenses.py` collects the license texts for the app the package carries and for both workers. The default is CPUI. When building the older Tauri app, `tools/build_linux.py --app tauri` and `tools/build.bat --tauri` pass `--app tauri` to the collector. This replaces the combined list described above. A missing license text still stops the build.
+`tools/rust_licenses.py` collects the license texts for the app the package carries and for both workers. The build scripts no longer build the Tauri app of 0.8.x, so the list holds the CPUI app and the workers alone. This replaces the combined list described above. A missing license text still stops the build.
 
 ## TRIMASEL conversion client (2026-12-13)
 
@@ -1940,7 +1940,7 @@ CPUIのデスクトップ画面と字幕オーバーレイでWindowsとLinuxの�
 - そのうち9つは、公開されたパッケージにライセンスの本文がない。AccessKitの6つのクレート、`drm-fourcc`、`fluent-langneg`、`intl_pluralrules`で、各パッケージが公開されたコミットのリポジトリから本文を取り、`licenses/rust/supplements.json`に記録した。ただし`drm-fourcc`は、公開されたコミットのリポジトリにライセンスのファイルがなかったので、あとでファイルを足したコミットからMITの本文を取った。記録にもそう書いた。AccessKitのフォルダーには、Chromiumから派生した部分のためのChromiumのBSD形式のライセンス（`LICENSE.chromium`）と、`AUTHORS`の一覧も入れた。
 - CPUIのアプリだけが使うクレートのライセンスは、MIT、Apache-2.0、BSD-2-Clause、BSD-3-Clause、Zlib、Unicode-3.0（単独か選択肢として）。`self_cell`はApache-2.0 OR GPL-2.0-onlyで、Apache-2.0で使う。2026-11-15の節のMPL-2.0のクレートを使うのは、Tauriのアプリだけ。
 - 2026-12-06の節のNoto Sans JPを同梱するようになった。Windowsのビルド（`tools/build_windows.py`）とLinuxの候補のビルド（`build-linux.yml`）が`--include-cpui-fonts`を渡すので、`ASTAROT.zip`、Linuxの`tar.gz`、AppImage、deb、rpmに`_internal/fonts/NotoSansJP[wght].ttf`と`_internal/licenses/noto-sans-jp/`が入る。NSISのインストーラーは`ASTAROT.zip`を取得するもので、フォントそのものは持たない。
-- Windowsのインストーラーは、`tools/nsis_installer.py`がNSIS 3.13と`nsis_tauri_utils` 0.5.3で組む。`package.json`のTauri CLI 2.12.6が取得するものと同じ版で、`tools/nsis/nsis-tools.json`にサイズとSHA-256を固定した。NSISはzlib/libpngライセンス。セットアップの実行ファイルとアンインストーラーに入るLZMAの展開部は、NSISのLZMAモジュールのもので、Common Public License 1.0（リンクするコードについての作者の例外付き）。`nsis_tauri_utils`はMIT OR Apache-2.0。0.8.xまでTauri CLIが組んだインストーラーにも同じ部品が入っていたが、この変更までNOTICEはどれも挙げていなかった。Common Public Licenseがオブジェクトコードの配布に求めるとおり、NOTICEに、求めに応じてNSISのソースを渡すことを書いた。
+- Windowsのインストーラーは、`tools/nsis_installer.py`がNSIS 3.13と`nsis_tauri_utils` 0.5.3で組む。Tauri CLI 2.12.6が取得するものと同じ版で、`tools/nsis/nsis-tools.json`にサイズとSHA-256を固定した。NSISはzlib/libpngライセンス。セットアップの実行ファイルとアンインストーラーに入るLZMAの展開部は、NSISのLZMAモジュールのもので、Common Public License 1.0（リンクするコードについての作者の例外付き）。`nsis_tauri_utils`はMIT OR Apache-2.0。0.8.xまでTauri CLIが組んだインストーラーにも同じ部品が入っていたが、この変更までNOTICEはどれも挙げていなかった。Common Public Licenseがオブジェクトコードの配布に求めるとおり、NOTICEに、求めに応じてNSISのソースを渡すことを書いた。
 - CPUIのAppImageは、linuxdeployのGTKのプラグインを使わずに組み、GTK、WebKitGTK、GLibのライブラリを入れない。アプリ自身の`_internal`のほかに入るライブラリは、2026-11-25の節のlibpipewireの予備だけ（2026-12-11に手元で組んだAppImageで確かめた）。`licenses/appimage/NOTICE.md`にもそう書いた。
 
 ## 2026-12-13 CPUI版Segal
@@ -1955,7 +1955,7 @@ CPUIのデスクトップ画面と字幕オーバーレイでWindowsとLinuxの�
 
 ## アプリごとのRustのライセンス（2026-12-13）
 
-`tools/rust_licenses.py` は、配布物に入れるアプリと両方のワーカーのライセンス文を集めます。既定は CPUI です。旧版の Tauri アプリをビルドするときは、`tools/build_linux.py --app tauri` と `tools/build.bat --tauri` が集計時に `--app tauri` を渡します。上に記録した両アプリ共通の一覧を、この方式に切り替えました。ライセンス文が欠けていれば、引き続きビルドを止めます。
+`tools/rust_licenses.py` は、配布物に入れるアプリと両方のワーカーのライセンス文を集めます。ビルドのスクリプトは 0.8.x の Tauri アプリをもう組まないので、一覧に入るのは CPUI のアプリとワーカーだけです。上に記録した両アプリ共通の一覧は、この方式に切り替えました。ライセンス文が欠けていれば、引き続きビルドを止めます。
 
 ## TRIMASELの変換クライアント（2026-12-13）
 

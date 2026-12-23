@@ -47,6 +47,7 @@ def first_cells(text):
 
 
 class SpecCatalogTests(unittest.TestCase):
+    # CT-05 (docs/spec/contracts.md): the lists are current.
     def test_reference_tables_are_current(self):
         run = subprocess.run([sys.executable, str(SCRIPT), "--check"], cwd=ROOT,
                              capture_output=True, text=True, timeout=60)

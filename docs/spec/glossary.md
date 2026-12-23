@@ -10,7 +10,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 |---|---|---|
 | Sidecar | The earlier name for the backend. The body of the specification calls the backend the core. From 0.5.0 it is the Rust core that runs inside the app and handles translation, speech recognition, OSC and other processing. Up to 0.4 it was a Python process that the UI started, and that process was called the sidecar | `native/core`, `src-tauri/src/backend_host.rs` (up to 0.4: `bin/vrct-vox-sidecar`, `src-python/`) |
 | Endpoint | The destination of an IPC request or notification. A string such as `/get/data/…` | `mapping`, `run_mapping` |
-| Request | A message from the UI to the core. A response always comes back | `sendCommand`, and `requestCommand` when the caller reads the response (`src-ui/logics/common/ipcClient.ts`) |
+| Request | A message from the UI to the core. A response always comes back | `sendCommand`, and `requestCommand` when the caller reads the response (`src-ui/logics/common/ipcClient.ts`, 0.8.x) |
 | Notification | A message the core sends on its own. The UI does not reply | `controller.run`, `/run/…` |
 | Initialization complete | The core sending all settings together at startup | `/run/initialization_complete` |
 | Saving by itself | How every setting is saved since #1111: a text field on Enter or when focus leaves it, a choice at once, a group when focus leaves it; no save button and no "saved" notice | `useSaveButtonLogic`, `useSettingsDraft` |
@@ -60,7 +60,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 |---|---|---|
 | サイドカー | バックエンドの以前の呼び名。仕様の本文では中核（core）と呼ぶ。0.5.0からはアプリの中で動くRustの中核が、翻訳、音声認識、OSCなどの処理を受け持つ。0.4まではUIが起動するPythonのプロセスがバックエンドで、これをサイドカーと呼んだ | `native/core`、`src-tauri/src/backend_host.rs`（0.4まで`bin/vrct-vox-sidecar`、`src-python/`） |
 | エンドポイント | IPCの要求と通知の宛先。`/get/data/…`のような文字列 | `mapping`、`run_mapping` |
-| 要求 | UIから中核へのメッセージ。必ず応答が返る | `sendCommand`。呼び出し元が応答を読むときは`requestCommand`（`src-ui/logics/common/ipcClient.ts`） |
+| 要求 | UIから中核へのメッセージ。必ず応答が返る | `sendCommand`。呼び出し元が応答を読むときは`requestCommand`（`src-ui/logics/common/ipcClient.ts`、0.8.x） |
 | 通知 | 中核が自分から送るメッセージ。UIは返事をしない | `controller.run`、`/run/…` |
 | 初期化の完了 | 起動時に中核が全設定をまとめて送ること | `/run/initialization_complete` |
 | 自動保存 | #1111からのすべての設定の保存のしかた。文字の欄はEnterか欄を離れたとき、選択はすぐ、組は組を離れたときに保存し、保存のボタンも「保存しました」の通知もない | `useSaveButtonLogic`、`useSettingsDraft` |

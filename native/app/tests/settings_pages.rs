@@ -3587,6 +3587,7 @@ fn microphone_caption_permission_can_be_repaired_from_the_keyboard() {
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+// CT-14 (docs/spec/contracts.md), in part: an address the user took back is never sent the key.
 #[test]
 fn cancelled_destinations_never_receive_a_key_even_on_blur_or_page_exit() {
     let _language = astarot_i18n::testing::use_language("en");
