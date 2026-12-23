@@ -22,6 +22,10 @@ const MARK_SIZE: f32 = 15.;
 const MARK_GAP: f32 = 9.;
 const UNSAVED_SIZE: f32 = 6.;
 const UNSAVED_GAP: f32 = 6.;
+/// The space between the grounds of two rows. A press there still reaches the name.
+const ROW_GAP: f32 = 4.;
+/// How much of the surface's color the ground of a row at rest has.
+const ROW_GROUND: f32 = 0.6;
 
 fn row_height(scale: f32) -> f32 {
     (TITLE_HEIGHT + DETAIL_HEIGHT) * scale + 2. * ROW_INSET_Y
@@ -626,20 +630,26 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
         let height = row_height(scale);
         let selection = ui.animate("row-selection", f32::from(active));
         let turn = face.mark.map_or(0., |(mark, _)| mark_turn(ui, theme, mark));
-        ui.row()
+        // The mark, the name and the switch of a row stand on a ground of their own, which holds
+        // them together. The name is higher than the ground and takes the gap to the next one.
+        let rest = theme.palette.surface.alpha(ROW_GROUND).mix(theme.palette.selected.alpha(0.55), selection);
+        // The ring around the ground is the one of the name too, which would have its own higher one.
+        let base = ui.theme();
+        let ringless = cpui::Theme { ring: base.ring.alpha(0.), ..base };
+        ui.row().w_fill().h(height).items_center().children(|ui| ui.row()
             .w_fill()
-            .h(height)
+            .h(height - ROW_GAP)
             .items_center()
             .gap(4. * scale)
-            .pr(ROW_INSET_X - 8.) // CPUI 0.4.2 adds an 8 px gap after an unlabeled switch.
+            .pr(ROW_INSET_X - 8. * crate::widgets::small_switch(theme)) // CPUI 0.4.2 adds an 8 px gap after an unlabeled switch.
             .rounded(theme.radii.control)
-            .when(selection > 0., |r| r.bg(theme.palette.selected.alpha(0.55 * selection)))
+            .bg(rest)
             .when(picked, |r| r.bg(theme.palette.surface_elevated).ring(2., theme.palette.focus))
-            .hover(|r| r.bg(if active { theme.palette.selected } else { theme.palette.surface }))
+            .hover(|r| r.bg(if active { theme.palette.selected } else { theme.palette.surface_elevated }))
             .focus_within(|r| r.bg(theme.palette.surface_elevated).ring(2., theme.palette.focus))
             .active(|r| r.bg(theme.palette.primary_active))
             .children(|ui| {
-                let name = ui
+                let name = ui.column().w_fill().my(-ROW_GAP / 2.).children(|ui| ui.with_theme(ringless, |ui| ui
                     .canvas(Sizing::FILL, height)
                     .rounded(theme.radii.control)
                     .keys(&[
@@ -656,7 +666,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
                     ])
                     .aria_role(Role::Button)
                     .aria_label(&full)
-                    .paint(|p| paint_name(p, theme, i, row.name, face, turn));
+                    .paint(|p| paint_name(p, theme, i, row.name, face, turn))));
                 if !ui.is_dragging() {
                     let mut hint = format!("{}\n{}", row.name, detail);
                     if context {
@@ -685,6 +695,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
                             name: Some(row.name),
                             description: Some(row.toggle_disabled_reason.unwrap_or(detail)),
                             at_row_end: true,
+                            small: true,
                             ..SwitchOptions::default()
                         },
                     );
@@ -703,7 +714,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
                 };
                 let (switch, menu) = buttons(ui);
                 (name, switch, menu)
-            })
+            }))
     }
 }
 
@@ -956,7 +967,7 @@ mod tests {
     }
 
     /// A caller whose rows lead with marks, as the workflow list does. The first row is selected
-    /// and stays off. The second has the plain background, and its face is the one under test.
+    /// and stays off. The second has the ground of a row at rest, and its face is the one under test.
     struct Marked {
         theme: SegalTheme,
         list: ItemList<usize>,
@@ -1012,28 +1023,41 @@ mod tests {
         [15, 20][scale as usize - 1]
     }
 
+    /// The name of the row, and whether something is drawn on the row's ground at a pixel. The gap
+    /// to the next row and the rounded corners at the row's left are none of it.
+    fn inked(ctx: &Context, target: &Offscreen, row: usize) -> (cpui::accesskit::Rect, impl Fn(u32, u32) -> Option<u32>) {
+        let name = seen(ctx).1[row].1;
+        let shot = target.snapshot();
+        let gap = (ROW_GAP / 2.) as u32;
+        let (left, top, bottom) = (name.x0 as u32, name.y0 as u32 + gap, name.y1 as u32 - gap);
+        let pixel = move |x: u32, y: u32| shot.pixels[(y * shot.width + x) as usize] & 0x00ff_ffff;
+        let ground = pixel(left + 6, (top + bottom) / 2);
+        let corner = ROW_INSET_X as u32;
+        let inked = move |x: u32, y: u32| {
+            let inside = (top..bottom).contains(&y) && (x >= left + corner || (top + corner..bottom - corner).contains(&y));
+            Some(pixel(x, y)).filter(|&color| inside && color != ground)
+        };
+        (name, inked)
+    }
+
     /// What is drawn in the second row before its name, and where the name starts. The first
-    /// is each pixel that is not the background, as (x, y, color) from the corner of the
+    /// is each pixel that is not the ground, as (x, y, color) from the corner of the
     /// mark's box, 12 px in from the row's left, at the row's middle. The second is the first column with ink past the box, counted from the row's left.
     fn lead(ctx: &Context, target: &Offscreen, scale: u32) -> (Vec<(i32, i32, u32)>, Option<u32>) {
-        let name = seen(ctx).1[1].1;
-        let shot = target.snapshot();
-        let pixel = |x: u32, y: u32| shot.pixels[(y * shot.width + x) as usize] & 0x00ff_ffff;
+        let (name, inked) = inked(ctx, target, 1);
         let (left, top, bottom) = (name.x0 as u32, name.y0 as u32, name.y1 as u32);
-        let background = pixel(left + 1, top + 1);
         let box_top = ((name.y0 + name.y1) / 2.0 - f64::from(mark_box(scale)) / 2.0).round() as i32;
         // Two more columns than the box, so that a mark too wide is seen.
         let past = left + 12 + mark_box(scale) + 2;
         let mut ink = Vec::new();
         for y in top..bottom {
             for x in left..past {
-                let color = pixel(x, y);
-                if color != background {
+                if let Some(color) = inked(x, y) {
                     ink.push((x as i32 - left as i32 - 12, y as i32 - box_top, color));
                 }
             }
         }
-        let text = (past..name.x1 as u32).find(|&x| (top..bottom).any(|y| pixel(x, y) != background));
+        let text = (past..name.x1 as u32).find(|&x| (top..bottom).any(|y| inked(x, y).is_some()));
         (ink, text.map(|x| x - left))
     }
 
@@ -1044,15 +1068,10 @@ mod tests {
     }
 
     fn name_ink_of(ctx: &Context, target: &Offscreen, row: usize, from: u32) -> (u32, u32) {
-        let name = seen(ctx).1[row].1;
-        let shot = target.snapshot();
-        let pixel = |x: u32, y: u32| shot.pixels[(y * shot.width + x) as usize] & 0x00ff_ffff;
+        let (name, inked) = inked(ctx, target, row);
         let (left, right, top, bottom) = (name.x0 as u32, name.x1 as u32, name.y0 as u32, name.y1 as u32);
-        // The row's own fill, inside its inset and clear of the rounded corners of a selected row.
-        let background = pixel(left + 6, (top + bottom) / 2);
-        let inked = |x: u32, y: u32| pixel(x, y) != background;
-        let column = (left + from..right).find(|&x| (top..bottom).any(|y| inked(x, y))).expect("the row has a name");
-        let line = (top..bottom).find(|&y| (left + from..right).any(|x| inked(x, y))).expect("the row has a name");
+        let column = (left + from..right).find(|&x| (top..bottom).any(|y| inked(x, y).is_some())).expect("the row has a name");
+        let line = (top..bottom).find(|&y| (left + from..right).any(|x| inked(x, y).is_some())).expect("the row has a name");
         (column - left, line - top)
     }
 
@@ -1219,7 +1238,7 @@ mod tests {
             for _ in 0..3 {
                 let _ = ctx.frame(&mut target, &mut app);
             }
-            // Look from the row's inset, past the rounded corners of the selected first row.
+            // Look from the row's inset.
             [0, 1].map(|row| name_ink_of(&ctx, &target, row, 12).1)
         };
         let (free, explained, pending) = (plain(None, false), plain(Some("読み取り専用"), false), plain(None, true));
@@ -1295,6 +1314,53 @@ mod tests {
     }
 
     #[test]
+    fn each_row_has_one_ground_from_its_mark_to_its_switch_and_the_gap_belongs_to_the_name() {
+        for scale in [1u32, 2] {
+            let theme = SegalTheme::dark_studio().with_ui_scaling(100 * i64::from(scale)).with_reduced_motion(true);
+            let mut app = Marked::new(theme, ItemMark::Off);
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            let mut target = Offscreen::new(320.0, 240.0, 1.0).expect("offscreen");
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let (switches, names) = seen(&ctx);
+            let shot = target.snapshot();
+            let pixel = |x: f64, y: f64| shot.pixels[(y as u32 * shot.width + x as u32) as usize] & 0x00ff_ffff;
+            let behind = pixel(names[1].1.x0 + 20., names[1].1.y1 + 20.);
+            for row in [0, 1] {
+                let (name, switch) = (names[row].1, switches[row].1);
+                let middle = (name.y0 + name.y1) / 2.;
+                assert!(((switch.y0 + switch.y1) / 2. - middle).abs() < 0.6, "{scale}x row {row}: {switch:?} beside {name:?}");
+                // Before the mark, over the name, and on both sides of the switch.
+                let spots = [(name.x0 + 6., middle), (name.x0 + 40., name.y0 + 4.), (switch.x0 - 3., middle), (switch.x1 + 4., middle)];
+                let found = spots.map(|(x, y)| pixel(x, y));
+                assert!(found.iter().all(|&color| color == found[0]) && found[0] != behind, "{scale}x row {row}: {found:x?} on {behind:x}");
+                assert_eq!([pixel(name.x0 + 40., name.y0 + 1.), pixel(name.x0 + 40., name.y1 - 1.)], [behind; 2], "{scale}x row {row}");
+            }
+            // The names meet in the middle of the gap, so that no press falls between two rows.
+            assert_eq!(names[0].1.y1, names[1].1.y0, "{scale}x");
+
+            // The keyboard on a name puts one ring around the whole row.
+            ctx.input.push_key(Key::Tab);
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let tree = ctx.accessibility();
+            let focused = tree.nodes.iter().find(|(id, _)| *id == tree.focus).and_then(|(_, n)| n.bounds());
+            assert_eq!(focused, Some(names[0].1), "{scale}x");
+            let shot = target.snapshot();
+            let pixel = |x: f64, y: f64| shot.pixels[(y as u32 * shot.width + x as u32) as usize] & 0x00ff_ffff;
+            let (name, switch) = (names[0].1, switches[0].1);
+            let top = name.y0 + f64::from(ROW_GAP) / 2.;
+            let across = |y: f64| [name.x0 + 40., name.x1 - 12., switch.x0 + 4.].map(|x| pixel(x, y));
+            for y in [top - 1., top, top + 1., top + 3.] {
+                assert!(across(y).iter().all(|&color| color == across(y)[0]), "{scale}x, {} px from the ground: {:x?}", y - top, across(y));
+            }
+            assert!(near(across(top)[0], rgb(theme.palette.focus)) || near(across(top - 1.)[0], rgb(theme.palette.focus)), "{scale}x");
+        }
+    }
+
+    #[test]
     fn a_dot_follows_the_name_of_an_unsaved_item_and_marks_can_line_up_with_the_caller() {
         for scale in [1u32, 2] {
             let theme = SegalTheme::dark_studio().with_ui_scaling(100 * i64::from(scale)).with_reduced_motion(true);
@@ -1302,20 +1368,17 @@ mod tests {
             let mut ctx = Context::new(theme.to_cpui_theme());
             let mut target = Offscreen::new(320.0 * scale as f32, 240.0, 1.0).expect("offscreen");
             // Every column of the second row with ink, from the row's left.
-            let mut inked = |app: &mut Marked| {
+            let mut columns = |app: &mut Marked| {
                 for _ in 0..3 {
                     let _ = ctx.frame(&mut target, app);
                 }
-                let name = seen(&ctx).1[1].1;
-                let shot = target.snapshot();
-                let pixel = |x: u32, y: u32| shot.pixels[(y * shot.width + x) as usize] & 0x00ff_ffff;
+                let (name, inked) = inked(&ctx, &target, 1);
                 let (left, top, bottom) = (name.x0 as u32, name.y0 as u32, name.y1 as u32);
-                let ground = pixel(left + 1, top + 1);
-                (left..name.x1 as u32).filter(|&x| (top..bottom).any(|y| pixel(x, y) != ground)).map(|x| x - left).collect::<Vec<_>>()
+                (left..name.x1 as u32).filter(|&x| (top..bottom).any(|y| inked(x, y).is_some())).map(|x| x - left).collect::<Vec<_>>()
             };
-            let saved = inked(&mut app);
+            let saved = columns(&mut app);
             app.face.unsaved = true;
-            let unsaved = inked(&mut app);
+            let unsaved = columns(&mut app);
             let dot: Vec<_> = unsaved.iter().copied().filter(|x| !saved.contains(x)).collect();
             // The name stays where it was. The dot is one shape past its end, clear of it.
             assert!(saved.iter().all(|x| unsaved.contains(x)), "{saved:?} and {unsaved:?}");
@@ -1327,7 +1390,7 @@ mod tests {
             // The mark's middle goes where the caller puts it, and the name follows at its gap.
             app.face.unsaved = false;
             app.list.align_marks(Some(23. * scale as f32));
-            let moved = inked(&mut app);
+            let moved = columns(&mut app);
             let by = moved[0] - saved[0];
             assert_eq!(by, (23. * scale as f32 - mark_box(scale) as f32 / 2.).round() as u32 - ROW_INSET_X as u32, "at {scale}x");
             assert_eq!(moved, saved.iter().map(|x| x + by).collect::<Vec<_>>(), "at {scale}x");

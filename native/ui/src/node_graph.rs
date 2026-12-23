@@ -8,6 +8,7 @@ pub mod catalog;
 mod edit_session;
 pub mod inspector;
 mod leave;
+mod list_tools;
 mod log_page;
 mod log_times;
 pub mod node_models;
@@ -852,8 +853,8 @@ impl NodeGraphViewState {
                 }
             } else if !self.canvas.input_blocked && self.canvas.inline_rename.is_none() && self.session.is_some()
             {
-                // Tab or a click can move focus to the query in this same input batch.
-                defer_history = matches!(self.drawer, DetailDrawer::Search) || typed_before;
+                // Tab or a click can move focus to a query in this same input batch.
+                defer_history = matches!(self.drawer, DetailDrawer::Search) || self.sidebar.tools.searches() || typed_before;
                 if !defer_history {
                     self.graph_history_keys(ui);
                 }
@@ -1148,7 +1149,7 @@ impl NodeGraphViewState {
                         }
                     }
 
-                    if defer_history && !self.search.editing_query() && !self.settings.typing() {
+                    if defer_history && !self.search.editing_query() && !self.sidebar.tools.typing() && !self.settings.typing() {
                         self.graph_history_keys(ui);
                     }
 

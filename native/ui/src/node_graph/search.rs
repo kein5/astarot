@@ -179,7 +179,7 @@ pub fn build_node_catalog_with_state(
     catalog
 }
 
-fn node_title(node: &GraphNode) -> String {
+pub(crate) fn node_title(node: &GraphNode) -> String {
     node.custom_name().map(str::to_owned).unwrap_or_else(|| display_kind_name(&node.kind))
 }
 

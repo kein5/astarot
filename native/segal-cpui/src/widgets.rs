@@ -661,6 +661,16 @@ pub fn danger_button(ui: &mut Ui<'_>, theme: &SegalTheme, text: impl Display, bu
 /// CPUI 0.2.0).
 const SWITCH_TRACK: (f32, f32) = (36.0, 20.0);
 
+/// The least target of a small switch at 100%, as wide as that of the others with the room after
+/// their track. A press beside the smaller track still counts.
+const SMALL_SWITCH_TARGET: (f32, f32) = (44.0, 28.0);
+
+/// How large a small switch is drawn, as a share of CPUI's: 29 by 16 px at 100%. It grows with the
+/// UI scaling up to the size of the others.
+pub(crate) fn small_switch(theme: &SegalTheme) -> f32 {
+    (0.8 * theme.ui_scaling_percent as f32 / 100.0).clamp(0.8, 1.0)
+}
+
 /// How a [`scaled_switch`] is named and whether it takes a press.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SwitchOptions<'a> {
@@ -678,6 +688,8 @@ pub struct SwitchOptions<'a> {
     /// Tab passes the switch by, where it is one of a group of which only one part at a time is a
     /// stop, as a card of a graph.
     pub skip_tab: bool,
+    /// A smaller track, for the rows of a dense list. What takes a press is no smaller.
+    pub small: bool,
 }
 
 /// CPUI's switch on a target that grows with the UI scaling (impeccable critique P2 #13).
@@ -690,7 +702,20 @@ pub struct SwitchOptions<'a> {
 /// switch or by its target.
 pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: impl Display, options: SwitchOptions<'_>) -> Response {
     let factor = theme.ui_scaling_percent as f32 / 100.0;
-    let (width, height) = (SWITCH_TRACK.0 * factor, SWITCH_TRACK.1 * factor);
+    let (mut width, mut height) = (SWITCH_TRACK.0 * factor, SWITCH_TRACK.1 * factor);
+    if options.small {
+        (width, height) = (width.max(SMALL_SWITCH_TARGET.0), SMALL_SWITCH_TARGET.1 * factor.max(1.0));
+    }
+    let switch = |ui: &mut Ui<'_>| {
+        let mut element = ui.switch(on, text).tab_stop(!options.skip_tab);
+        if let Some(name) = options.name {
+            element = element.aria_label(name);
+        }
+        if let Some(description) = options.description {
+            element = element.aria_description(description);
+        }
+        element.response()
+    };
     let row = if options.at_row_end { ui.row().justify_end() } else { ui.row() };
     let (mut response, target) = row
         .min_w(width)
@@ -698,14 +723,7 @@ pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: i
         .items_center()
         .disabled(options.disabled)
         .children_with_response(|ui| {
-            let mut element = ui.switch(on, text).tab_stop(!options.skip_tab);
-            if let Some(name) = options.name {
-                element = element.aria_label(name);
-            }
-            if let Some(description) = options.description {
-                element = element.aria_description(description);
-            }
-            element.response()
+            if options.small { ui.row().scale(small_switch(theme)).children(switch) } else { switch(ui) }
         });
     let let_go = target.released() || response.released();
     let across = let_go && !response.clicked() && (target.hovered() || response.hovered());
@@ -2305,6 +2323,51 @@ mod tests {
             assert_eq!((bench.app.values[1], bench.app.changed), (true, 1), "{percent}%: a press at the target's start");
             bench.click_at(start - 2.0, own.y + own.h / 2.0);
             assert_eq!((bench.app.values[1], bench.app.changed), (true, 1), "{percent}%: a press before it");
+        }
+    }
+
+    #[test]
+    fn a_small_switch_ends_where_the_other_does_and_is_no_harder_to_press() {
+        struct Small(SegalTheme, [bool; 2]);
+        impl App for Small {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let Self(theme, [large, small]) = self;
+                ui.column().w(320.0).p(16.0).gap(40.0).children(|ui| {
+                    for (on, name, small) in [(large, BARE, false), (small, AUTO, true)] {
+                        // The room CPUI leaves for the words of a switch, at the size it is drawn.
+                        let words = 8.0 * if small { small_switch(theme) } else { 1.0 };
+                        ui.row().w_fill().pr(8.0 - words).items_center().children(|ui| {
+                            ui.text(name).w_fill();
+                            let options = SwitchOptions { name: Some(name), at_row_end: true, small, ..SwitchOptions::default() };
+                            scaled_switch(ui, theme, on, "", options);
+                        });
+                    }
+                });
+            }
+        }
+        for (percent, drawn) in [(75, 0.8), (100, 0.8), (110, 0.88), (125, 1.0), (200, 1.0)] {
+            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let mut bench = Bench::new(theme, Small(theme, [false; 2]));
+            let (large, small) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
+            // The track and the room after it, at the size they are drawn.
+            assert!((small.w - 44.0 * drawn).abs() < 0.01, "{percent}%: {small:?}");
+            // Both end their track at the same place.
+            let end = |r: Rect| r.x + r.w * 36.0 / 44.0;
+            assert!((end(small) - end(large)).abs() < 0.01, "{percent}%: {small:?} under {large:?}");
+            // At its middle, and just inside each side of its target.
+            let (right, middle, factor) = (end(small), small.y + small.h / 2.0, (percent as f32 / 100.0).max(1.0));
+            let (left, reach) = (small.x + small.w - (36.0 * factor).max(44.0), 14.0 * factor);
+            assert!(left <= large.x && reach > large.h / 2.0, "{percent}%: {small:?} under {large:?}");
+            let mut on = false;
+            for (x, y) in [(right - 5.0, middle), (left + 1.0, middle), (right - 10.0, middle - reach + 1.0), (right - 10.0, middle + reach - 1.0)] {
+                bench.click_at(x, y);
+                on = !on;
+                assert_eq!(bench.app.1, [false, on], "{percent}%: a press at {x}, {y} with the switch at {small:?}");
+            }
+            bench.click_at(right - 10.0, middle - reach - 2.0);
+            assert_eq!(bench.app.1, [false, on], "{percent}%: a press over the target");
+            bench.key(Key::Space);
+            assert_eq!(bench.app.1[1], on, "{percent}%: that press took the keyboard away");
         }
     }
 

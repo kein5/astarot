@@ -3206,6 +3206,7 @@ mod tests {
             ("mic_caption_worker_failed", text::CAPTION_WORKER_FAILED, PageId::Transcription),
             ("realtime_models_unavailable", astarot_i18n::keys::realtime_toggle::REALTIME_MODELS_UNAVAILABLE, PageId::Transcription),
             ("realtime_model_required", astarot_i18n::keys::realtime_toggle::REALTIME_MODEL_REQUIRED, PageId::Transcription),
+            ("realtime_node_device_missing", astarot_i18n::keys::realtime_toggle::REALTIME_NODE_DEVICE_MISSING, PageId::Transcription),
         ] {
             let result = json!({"error_code":"TRANSCRIPTION_SEND_NOT_READY", "message": "Realtime microphone recognition is not ready", "details":{"reason":reason}});
             let (shown, code, page) = extract_error("/set/enable/transcription_send", 400, &result);

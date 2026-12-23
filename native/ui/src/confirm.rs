@@ -100,6 +100,7 @@ mod tests {
 
     #[test]
     fn escape_and_default_enter_cancel_and_explicit_confirmation_fires_once() {
+        let _lang = astarot_i18n::testing::use_language("ja");
         for (keys, expected) in [(vec![Key::Escape], 0), (vec![Key::Enter], 0), (vec![Key::Tab, Key::Enter, Key::Enter], 1)] {
             let (mut app, mut ctx, mut target) = asked();
             assert_eq!(places(&mut ctx).len(), 2);
@@ -117,6 +118,7 @@ mod tests {
 
     #[test]
     fn a_press_outside_or_on_the_panel_is_no_answer_and_leaves_the_keyboard_on_the_way_back() {
+        let _lang = astarot_i18n::testing::use_language("ja");
         let (mut app, mut ctx, mut target) = asked();
         let back = places(&mut ctx)[0];
         for at in [(4., 4.), (back.x0 as f32 - 40., back.y0 as f32 + 4.)] {
@@ -140,6 +142,7 @@ mod tests {
     /// The two answers of [`ask`] stand as a pair, and only the one that stops is red.
     #[test]
     fn both_answers_have_an_edge_and_the_dangerous_one_keeps_its_color() {
+        let _lang = astarot_i18n::testing::use_language("ja");
         let (_, mut ctx, target) = asked();
         let shot = target.snapshot();
         let pixel = |x: f64, y: f64| {
