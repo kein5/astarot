@@ -32,6 +32,31 @@ impl Desk {
         assert!(self.preset_item(tab).is_none(), "a choice closes the menu");
     }
 
+    /// The item that takes the languages of the settings.
+    fn match_item(&self) -> Option<Node> {
+        self.find(Role::MenuItem, &ng::workflow_preset::MATCH.to_string())
+    }
+
+    /// Whether the item can be pressed, and what it says of that.
+    fn match_state(&mut self) -> (bool, String) {
+        self.open_presets();
+        let item = self.match_item().expect("a saved or new workflow has the item");
+        self.key(Key::Escape);
+        self.frames(20);
+        (!item.is_disabled(), item.description().unwrap_or_default().to_owned())
+    }
+
+    /// Changes the languages of a preset in the settings, as the control panel does.
+    fn set_languages(&mut self, tab: &str, yours: (&str, &str), theirs: (&str, &str)) {
+        for (key, (language, country)) in [("selected_your_languages", yours), ("selected_target_languages", theirs)] {
+            let setting = key.to_uppercase();
+            let slot = json!({ "language": language, "country": country, "enable": true });
+            self.run.realtime.send_request(&format!("/set/data/{key}"), Some(&json!({ tab: { "1": slot } })));
+            self.until("the settings have the language", |desk| desk.config(&setting)[tab]["1"]["language"] == language);
+        }
+        self.frames(4);
+    }
+
     /// The presets that the nodes hold themselves, in the order of `TextSource::ALL`.
     fn own_presets(&self) -> [Option<&'static str>; 4] {
         ["tx.mic", "tx.chat", "tx.speaker", "tx.ocr"].map(|id| self.node(id).own_languages())
@@ -68,7 +93,7 @@ fn the_bar_sets_the_language_preset_of_the_nodes_that_hold_none() {
     assert_eq!(desk.preset_item("1").unwrap().toggled(), Some(Toggled::True));
     assert_eq!(desk.preset_item("2").unwrap().toggled(), Some(Toggled::False));
     assert!(desk.says(ng::workflow_preset::MAKES_COPY) && !desk.says(ng::workflow_preset::NODES_KEEP));
-    assert!(!desk.says(ng::workflow_preset::MADE_WITH), "the default workflow has the languages of the settings");
+    assert!(desk.match_item().is_none() && !desk.says(ng::workflow_preset::SETTINGS_LEAVE), "the default workflow has the languages of the settings");
     assert!(!desk.get(Role::Button, &ng::bar::EDIT_COPY.to_string()).is_disabled(), "the next step does not dim under the menu");
     desk.key(Key::Escape);
     assert_eq!((desk.app.node_graph().current_plan_id(), desk.project().tab.as_str()), (0, "1"));
@@ -85,7 +110,7 @@ fn the_bar_sets_the_language_preset_of_the_nodes_that_hold_none() {
     assert_eq!(desk.own_presets(), [Some("3"), None, None, None]);
     desk.open_presets();
     assert!(desk.says(ng::workflow_preset::NODES_KEEP) && !desk.says(ng::workflow_preset::MAKES_COPY));
-    assert!(desk.says(ng::workflow_preset::MADE_WITH), "the languages cannot be changed here");
+    assert!(desk.says(ng::workflow_preset::SETTINGS_LEAVE));
     save_offscreen_png(&desk.target, "workflow-preset-nodes-keep.png");
     desk.key(Key::Escape);
     desk.frames(20);
@@ -113,6 +138,145 @@ fn the_bar_sets_the_language_preset_of_the_nodes_that_hold_none() {
 }
 
 #[test]
+fn a_saved_workflow_takes_the_languages_of_the_settings_and_nothing_else() {
+    use astarot_core::config::keys::SELECTED_TRANSLATION_ENGINES as ENGINES;
+    use astarot_ui::language_settings::LOCAL_ENGINE;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    let core = Arc::clone(desk.run.realtime.backend().core());
+    let saved = |id: u64| core.saved_projects().into_iter().find(|saved| saved.id == id).unwrap();
+    let other = core.save_project(core.default_project().duplicate("字幕用".into())).unwrap();
+    // Its microphone is on preset 2 and the rest on preset 3. Preset 1, which nothing uses, has a
+    // translator that the settings do not have.
+    let (local, mut deepl) = (core.config().read(ENGINES), core.config().read(ENGINES));
+    deepl.set("1", "DeepL_API");
+    core.config().store_computed(ENGINES, deepl);
+    let mut first = core.default_project().duplicate("配信用".into());
+    core.config().store_computed(ENGINES, local);
+    first.tab = "3".into();
+    assert!(first.graph.nodes.iter_mut().find(|node| node.id == "tx.mic").unwrap().set_own(&NodeValue::Languages("2".into())));
+    let first = core.save_project(first).unwrap();
+    assert!(core.activate_workflow(first.clone(), core.revoke_delivery()));
+    desk.show_workflow("配信用");
+    assert_eq!(desk.app.node_graph().current_plan_id(), first.id);
+    assert_eq!(desk.match_state(), (false, ng::workflow_preset::MATCHED.to_string()));
+
+    desk.set_languages("2", ("English", "United Kingdom"), ("Korean", "South Korea"));
+    assert_eq!(desk.match_state(), (true, ng::workflow_preset::MATCH_EFFECT.to_string()));
+    desk.set_languages("1", ("Korean", "South Korea"), ("Japanese", "Japan"));
+    let languages = |project: &Project| ["1", "2", "3"].map(|tab| project.languages_of(tab));
+    let (before, now) = (["Japanese → English"; 3], ["Korean → Japanese", "English → Korean", "Japanese → English"]);
+    assert_eq!((languages(&core.default_project()), languages(&desk.project())), (now.map(str::to_owned), before.map(str::to_owned)));
+    assert_eq!(desk.match_state(), (true, ng::workflow_preset::MATCH_EFFECT.to_string()));
+
+    // By the keyboard, below the three presets.
+    desk.tab_to_preset_field();
+    desk.key(Key::Enter);
+    desk.frames(20);
+    save_offscreen_png(&desk.target, "workflow-preset-match.png");
+    let item = ng::workflow_preset::MATCH.to_string();
+    for _ in 0..4 {
+        if focused_label(&desk.ctx) != item {
+            desk.key(Key::Down);
+        }
+    }
+    assert_eq!(focused_label(&desk.ctx), item);
+    desk.key(Key::Enter);
+    desk.frames(20);
+    assert!(desk.match_item().is_none(), "the choice closes the menu");
+    save_offscreen_png(&desk.target, "workflow-preset-matched.png");
+
+    let matched = desk.project();
+    assert_eq!(languages(&matched), now);
+    assert_eq!(["1", "2", "3"].map(|tab| matched.engine_of(tab)), ["DeepL_API", LOCAL_ENGINE, LOCAL_ENGINE]);
+    assert_eq!((&matched.tab, &matched.graph, &matched.routes, matched.files), (&first.tab, &first.graph, &first.routes, first.files));
+    assert_eq!(desk.match_state(), (false, ng::workflow_preset::MATCHED.to_string()));
+    // It is one edit, and what is saved and applied waits for the user.
+    desk.key(Key::Undo);
+    assert_eq!(desk.project(), first);
+    desk.key(Key::Redo);
+    assert_eq!(desk.project(), matched);
+    assert_eq!((core.active_project().as_ref(), saved(first.id)), (Some(&first), first.clone()));
+
+    desk.click_on(Role::Button, &flow_text::SAVE_PLAN.to_string());
+    desk.until("the workflow is saved", |_| saved(first.id).revision > first.revision);
+    assert_eq!(core.active_project().as_ref(), Some(&first));
+    desk.until("the workflow can be applied", |desk| desk.find(Role::Button, &ng::APPLY_ROUTE.to_string()).is_some_and(|apply| !apply.is_disabled()));
+    desk.click_on(Role::Button, &ng::APPLY_ROUTE.to_string());
+    let stop = flow_text::APPLY_PLAN.to_string();
+    desk.until("the question is asked", |desk| desk.find(Role::Button, &stop).is_some());
+    desk.click_on(Role::Button, &stop);
+    desk.until("the workflow is applied", |_| core.active_project().is_some_and(|active| active.revision > first.revision));
+    assert_eq!(languages(&core.active_project().unwrap()), now);
+    assert_eq!(saved(other.id), other, "the other workflow stays as it was");
+    desk.done();
+}
+
+#[test]
+fn a_workflow_whose_translator_the_settings_left_says_why_it_cannot_take_their_languages() {
+    use astarot_core::config::keys::SELECTED_TRANSLATION_ENGINES as ENGINES;
+    use astarot_ui::language_settings::LOCAL_ENGINE;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    let core = Arc::clone(desk.run.realtime.backend().core());
+    let config = core.config();
+    let mut engines = config.read(ENGINES);
+    engines.set("1", "DeepL_API");
+    config.store_computed(ENGINES, engines);
+    let deepl = core.save_project(core.default_project().duplicate("配信用".into())).unwrap();
+    desk.show_workflow("配信用");
+    assert_eq!(desk.app.node_graph().current_plan_id(), deepl.id);
+
+    // DeepL has no Hindi, so the core gives the preset the local translator.
+    desk.set_languages("1", ("Japanese", "Japan"), ("Hindi", "India"));
+    desk.until("the local translator", |_| config.read(ENGINES).engine("1") == LOCAL_ENGINE);
+    desk.frames(4);
+    assert_eq!(desk.match_state(), (false, ng::workflow_preset::OTHER_TRANSLATOR.to_string()));
+    desk.open_presets();
+    save_offscreen_png(&desk.target, "workflow-preset-other-translator.png");
+    let at = Desk::center(&desk.match_item().unwrap());
+    desk.click(at);
+    desk.frames(20);
+    assert_eq!(desk.project(), deepl);
+    desk.key(Key::Escape);
+    desk.frames(20);
+
+    // Only a preset that the workflow uses counts: with all of its sources on another one, the
+    // languages can be taken.
+    desk.choose_preset("2");
+    assert_eq!(desk.match_state(), (true, ng::workflow_preset::MATCH_EFFECT.to_string()));
+    desk.done();
+}
+
+#[test]
+fn your_language_counts_and_one_that_a_preset_has_switched_off_does_not() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    for (width, height, scaling) in [(1280.0, 720.0, 100), (640.0, 560.0, 100), (1280.0, 720.0, 200)] {
+        let mut desk = Desk::sized(width, height, scaling);
+        let core = Arc::clone(desk.run.realtime.backend().core());
+        desk.edit_a_copy();
+        let mut targets = desk.config("SELECTED_TARGET_LANGUAGES");
+        assert_eq!(targets["1"]["2"]["enable"], false);
+        targets["1"]["2"] = json!({ "language": "Korean", "country": "South Korea", "enable": false });
+        core.config().set("SELECTED_TARGET_LANGUAGES", targets).unwrap();
+        desk.frames(4);
+        assert_eq!(desk.match_state(), (false, ng::workflow_preset::MATCHED.to_string()));
+        let mut yours = desk.config("SELECTED_YOUR_LANGUAGES");
+        yours["1"]["1"] = json!({ "language": "French", "country": "France", "enable": true });
+        core.config().set("SELECTED_YOUR_LANGUAGES", yours).unwrap();
+        desk.frames(4);
+        assert_eq!(desk.match_state(), (true, ng::workflow_preset::MATCH_EFFECT.to_string()));
+
+        // The window has room for all of the item.
+        desk.open_presets();
+        save_offscreen_png(&desk.target, &format!("workflow-preset-match-{width}-{scaling}.png"));
+        let row = desk.match_item().unwrap().bounds().unwrap();
+        assert!(row.x0 >= 0.0 && row.x1 <= f64::from(width) && row.y1 <= f64::from(height), "{width}x{height} {scaling}%: {row:?}");
+        desk.done();
+    }
+}
+
+#[test]
 fn the_control_panel_says_which_languages_the_applied_workflow_uses_where_the_languages_are_changed() {
     use astarot_i18n::keys::main_page;
     let _lang = astarot_i18n::testing::use_language("ja");
@@ -129,7 +293,7 @@ fn the_control_panel_says_which_languages_the_applied_workflow_uses_where_the_la
 
     // The default workflow follows what is changed here, so nothing is said.
     let notice = |languages: String| astarot_i18n::tr!(ng::workflow_preset::PANEL_NOTICE, languages = languages).to_string();
-    let start = notice(String::new()).split('（').next().unwrap().to_owned();
+    let start = notice(String::new()).split('「').next().unwrap().to_owned();
     let told = |desk: &Desk| desk.labels().into_iter().find(|label| label.starts_with(&start));
     assert_eq!(told(&desk), None);
 
