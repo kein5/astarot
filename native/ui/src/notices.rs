@@ -143,6 +143,10 @@ pub fn refusal_page(code: Option<&str>, reason: Option<&str>, fallback: Option<P
     for candidate in [reason, code].into_iter().flatten().filter(|value| !value.is_empty()) {
         let page = match candidate {
             "realtime_device_missing"
+            | "realtime_endpoint_required"
+            | "realtime_default_endpoint_missing"
+            | "realtime_default_endpoint_feedback"
+            | "realtime_endpoint_feedback"
             | "DEVICE_NO_MIC"
             | "DEVICE_NO_SPEAKER"
             | "AUDIO_OPEN_ERROR"

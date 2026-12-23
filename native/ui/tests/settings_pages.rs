@@ -13,7 +13,7 @@ use astarot_core::config::{Config, Environment as CoreEnvironment, Platform as C
 use astarot_i18n::keys::config_page::others as vrchat_text;
 use astarot_platform::Platform;
 use astarot_ui::SettingsApp;
-use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SETTINGS, SettingsFrame};
+use astarot_ui::settings_frame::{FrameContext, PAGES, PageId, PageUi, SETTINGS, SettingsFrame};
 use astarot_platform::{QueuedDialogs, RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateInstallResult, UpdateMode, UpdateService};
 use astarot_ui::about_page::AboutPage;
 use astarot_ui::advanced_page::AdvancedPage;
@@ -1871,6 +1871,97 @@ fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
     assert!(stage.says("No words are registered."));
     assert!(stage.node(Role::Switch, "Check recognized lines before sending").is_disabled());
 }
+
+/// The words of a failure of speech recognition send the user to a settings page, and often to a
+/// row of it. The page has to be the one the button beside the words opens, and the row has to be
+/// there: the words of 0.8 named tabs and choices the pages no longer have.
+#[test]
+fn the_words_of_a_recognition_failure_lead_to_a_setting_that_is_there() {
+    use serde_json::json;
+    for language in ["en", "ja"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let labels = |stage: &Stage| stage.nodes().into_iter().flat_map(|(_, node)| [node.label().map(str::to_owned), node.value().map(str::to_owned)]).flatten().collect::<Vec<_>>();
+        // Both pages with the rows a failure can be about: the models to download, and the inputs
+        // an earlier version set for the captions alone.
+        let mut stage = Stage::on(PageId::Transcription);
+        stage.app.transcription.downloads_mut().set_for_test(
+            &json!({"catalog_version":"v1","models":[
+                {"id":"silero","name":"Silero VAD","target":"vad","total_bytes":1000,"license":"MIT"},
+                {"id":"whisper","name":"Whisper","target":"asr","total_bytes":1000,"license":"MIT"},
+            ]}),
+            &json!({}),
+        );
+        stage.frames(2);
+        let mut transcription = labels(&stage);
+        // The rows of an external server are drawn only beside a running core.
+        transcription.push(astarot_i18n::keys::cpui::settings::transcription::CAPTION_MODEL.to_string());
+
+        let mut stage = Stage::on(PageId::Device);
+        let mut realtime = stage.app.config.read(keys::REALTIME_ASR_SETTINGS);
+        (realtime.mic.follow_devices, realtime.speaker.follow_devices) = (false, false);
+        stage.app.config.write(keys::REALTIME_ASR_SETTINGS, realtime).expect("saved");
+        stage.frames(2);
+        let device = labels(&stage);
+
+        let mut wrong = Vec::new();
+        let mut led = Vec::new();
+        for key in astarot_i18n::Key::all() {
+            let code = key.name().strip_prefix("realtime_toggle.");
+            if code.is_none() && !key.name().starts_with("main_page.switch_blocked.asr_") {
+                continue;
+            }
+            let words = key.to_string();
+            // These two name the settings of Windows.
+            if words.contains("Privacy & security") || words.contains("プライバシーとセキュリティ") {
+                continue;
+            }
+            // What the words name: each step of a way ("Settings → Device"), and each quoted name.
+            let ways: Vec<&str> = words.split('→').skip(1).map(|rest| rest.trim_start().trim_start_matches('「')).collect();
+            let quoted: Vec<&str> = match language {
+                "ja" => words.split('「').skip(1).filter_map(|rest| rest.split('」').next()).collect(),
+                _ => words.split('"').skip(1).step_by(2).collect(),
+            };
+            let pages: Vec<PageId> = PAGES
+                .iter()
+                .map(|page| page.id)
+                .filter(|page| {
+                    let label = page.label().to_string();
+                    quoted.contains(&label.as_str()) || ways.iter().any(|way| way.starts_with(&label))
+                })
+                .collect();
+            let rows: Vec<&String> = pages
+                .iter()
+                .flat_map(|page| match page {
+                    PageId::Transcription => transcription.as_slice(),
+                    PageId::Device => device.as_slice(),
+                    _ => &[],
+                })
+                .filter(|label| label.chars().count() > 1)
+                .collect();
+            let is_page = |name: &str| pages.iter().any(|page| name.starts_with(&page.label().to_string()));
+            for way in ways.iter().filter(|way| !is_page(way) && !rows.iter().any(|row| way.starts_with(row.as_str()))) {
+                wrong.push(format!("{}: nothing there is called → {way}", key.name()));
+            }
+            // A button is read with the name of its row before its own, and a group of models with
+            // their number after it.
+            for name in quoted.iter().filter(|name| !is_page(name) && !rows.iter().any(|row| row.starts_with(*name) || row.ends_with(&format!(": {name}")))) {
+                wrong.push(format!("{}: nothing there is called \"{name}\"", key.name()));
+            }
+            if let Some(code) = code
+                && !pages.is_empty()
+            {
+                led.push(code);
+                let opened = astarot_ui::notices::refusal_page(Some(code), None, Some(PageId::Transcription)).expect("a page");
+                if !pages.contains(&opened) {
+                    wrong.push(format!("{}: names {pages:?}, but the button opens {opened:?}", key.name()));
+                }
+            }
+        }
+        assert!(led.contains(&"realtime_endpoint_required") && led.contains(&"speech_server_exited"), "{language}: {led:?}");
+        assert!(wrong.is_empty(), "{language}:\n{}", wrong.join("\n"));
+    }
+}
+
 // ------------------------------------------------------------------------- the TTS page
 
 #[test]
