@@ -278,6 +278,8 @@ pub struct SettingsApp {
     /// Whether the pointer holds the UI size slider. The size chosen while it does is saved and
     /// applied once the slider is let go, so the screen does not change size under the pointer.
     ui_scaling_held: bool,
+    /// The row of the UI size has just applied a new size, which moves the row on the page.
+    ui_scaling_applied: bool,
     foreground: bool,
     auto_clear_message_box: bool,
     show_resend_button: bool,
@@ -659,6 +661,7 @@ impl SettingsApp {
             ui_scaling: 100,
             persisted_ui_scaling: 100,
             ui_scaling_held: false,
+            ui_scaling_applied: false,
             foreground: false,
             auto_clear_message_box: true,
             show_resend_button: false,
@@ -2227,9 +2230,11 @@ impl App for SettingsApp {
         self.commit_font_family();
         // A slider saves when it is let go (DESIGN.md): a step by the keyboard or by assistive
         // technology holds nothing, and is saved at once.
+        let size = self.persisted_ui_scaling;
         if !self.ui_scaling_held {
             self.commit_ui_scaling(ui);
         }
+        self.ui_scaling_applied = self.persisted_ui_scaling != size;
 
         if foreground_changed {
             match self.config.write(keys::ENABLE_FOREGROUND, self.foreground) {
@@ -3872,7 +3877,7 @@ impl SettingsApp {
                 // A sibling can overflow on the first layout pass. Bound the row by the page too.
                 let room = page.width() - 2.0 * theme.spacing.medium;
                 let row = Style::row().w_fill().max_w(room.max(min_track_with_value)).flex_wrap().gap(theme.spacing.small).items_center();
-                ui.container(row).children(|ui| {
+                let (_, controls) = ui.container(row).children_with_response(|ui| {
                     // Keep the track and its value together. Wrap Reset before it squeezes out the track.
                     let track = Style::row().w_fill().min_w(min_track_with_value).gap(theme.spacing.small).items_center();
                     ui.container(track).children(|ui| {
@@ -3923,6 +3928,9 @@ impl SettingsApp {
                     }
                     focused |= reset_resp.focused();
                 });
+                if self.ui_scaling_applied {
+                    page.keep_in_view(&controls);
+                }
                 focused
             });
 
