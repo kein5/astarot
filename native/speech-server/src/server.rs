@@ -627,14 +627,13 @@ impl Inner {
         if low_latency {
             let speech = &rows[0]["speech"];
             let device = speech.get("device").and_then(Value::as_str).unwrap_or("CPU");
-            // Only a profile that may have a standby, with the model it was made for, on a GPU.
+            // Only a profile that may have a standby, with the model it was made for, on a GPU. With
+            // another model or on the CPU the saved choice stays dormant.
             let architecture = speech.get("architecture").and_then(Value::as_str);
-            let unsupported = self.profile.spec().low_latency.is_none_or(|needed| architecture != Some(needed));
-            if unsupported || device.eq_ignore_ascii_case("cpu") {
-                let reason = if unsupported { "model_unsupported" } else { "on_cpu" };
-                return Err(Failure::new(Code::SpeechServerLowLatencyRequiresGpuIrodori, READY, reason));
+            let supported = self.profile.spec().low_latency.is_some_and(|needed| architecture == Some(needed));
+            if supported && !device.eq_ignore_ascii_case("cpu") {
+                self.shared.lock().unwrap().standby = Some(Arc::new(LowLatencyStandby::new(port)));
             }
-            self.shared.lock().unwrap().standby = Some(Arc::new(LowLatencyStandby::new(port)));
         }
         // This thread has to keep reading the child's output and watching for its exit
         // while the warm-up runs, and that can take many seconds.

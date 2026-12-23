@@ -543,17 +543,17 @@ fn a_failed_start_says_its_failure_while_the_end_of_its_process_is_checked() {
     assert_eq!(*failed.lock().unwrap(), [Code::SpeechServerModelTasks]);
 }
 
+/// Decided on 2026-12-23: a model that has no standby, or runs on the CPU, starts without one.
 #[test]
-fn the_opt_in_standby_rejects_an_unsupported_or_cpu_model() {
+fn the_opt_in_standby_stays_off_with_an_unsupported_or_cpu_model() {
     let folder = Folder::new();
     for name in ["tts", "irodori_cpu"] {
         let mut opts = options(&folder, name, Profile::Japanese, None);
         opts.low_latency = true;
         let server = server(Profile::Japanese, opts);
         server.start().unwrap();
-        assert_eq!(settled(&server), State::Failed);
-        assert_eq!(server.health().error_code, Some(Code::SpeechServerLowLatencyRequiresGpuIrodori));
-        assert_eq!(server.health().low_latency, None);
+        assert_eq!(settled(&server), State::Ready, "{name}: {:?}", server.health());
+        assert_eq!(server.health().low_latency, None, "{name}");
         assert!(server.close(SECOND));
     }
 }
