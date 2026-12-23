@@ -46,7 +46,7 @@ Entries are not written by hand. Make them from the pinned version of the publis
 - `artifacts`: `manifest.json` and every file in the manifest. The roles are `manifest`, `encoder`, `decoder`, `tokenizer`, `vocabulary`, `weights` (`vocabulary.data`) and `data` (the `.onnx_data` of a graph over 2 GB, one for each graph).
 - `licenses`: the model card of the pinned version, with `LICENSE` for MIT or Creative Commons' explanatory page for CC-BY-NC-4.0.
 
-When you add or change an entry, raise `CATALOG_VERSION` in `catalog.rs`. The test that compared this with a copy of the Python catalog was retired in 0.6.0 (#746).
+When you add or change an entry, `native/ops/tests/catalog_version.rs` fails until you raise `CATALOG_VERSION` in `catalog.rs`.
 
 ---
 
@@ -96,4 +96,4 @@ Python のバックエンド（[`src-python/models/model_downloads/speechcpp_asr
 - `artifacts`: `manifest.json` と、マニフェストにあるすべてのファイルです。役割は `manifest`、`encoder`、`decoder`、`tokenizer`、`vocabulary`、`weights`（`vocabulary.data`）、`data`（2 GB を超えるグラフの `.onnx_data`。グラフごとに 1 つ）です。
 - `licenses`: 固定した版のモデルカードと、MIT なら `LICENSE`、CC-BY-NC-4.0 なら Creative Commons の説明のページです。
 
-項目を足したり変えたりしたら、`catalog.rs` の `CATALOG_VERSION` を上げます。Python のカタログの写しと比べる試験は、0.6.0 で引退させました（#746）。
+項目を足したり変えたりすると、`catalog.rs` の `CATALOG_VERSION` を上げるまで `native/ops/tests/catalog_version.rs` が失敗します。
