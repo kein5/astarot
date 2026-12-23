@@ -167,7 +167,7 @@ python tools/dev.py check --changed --base origin/main --dry-run  # only show wh
 python tools/dev.py check --scope rust                            # one scope
 ```
 
-`--changed` runs the light checks, and the scopes chosen from the files that differ from the merge base with `--base` (`origin/HEAD` without it), committed or not. It prints the file that brought each scope in. When there are new commits, it checks their messages too. Which file brings in which scope is `scopes_for` in `tools/dev.py`. It leaves out `vulns`, which asks a site, and `secrets`, which CI runs on every pull request.
+`--changed` compares the checkout with the merge base of `--base` (`origin/HEAD` without it) and counts what is not committed too. For any change it runs the light checks, and the scopes that finish in seconds and read files all over the repository (`FOR_ANY_CHANGE` in `tools/dev.py`). It chooses the slower scopes from the changed files, and prints the file that brought each one in. When there are new commits, it checks their messages too. Which file brings in which scope is `scopes_for` in `tools/dev.py`. It leaves out `vulns`, which asks a site, and `secrets`, which CI runs on every pull request.
 
 | Scope | What it covers |
 | --- | --- |
@@ -736,7 +736,7 @@ python tools/dev.py check --changed --base origin/main --dry-run  # 流す検査
 python tools/dev.py check --scope rust                            # スコープを1つ
 ```
 
-`--changed` は、軽量チェックと、変更したファイルから選んだスコープを流します。比べる相手は `--base`（なければ `origin/HEAD`）とのマージベースで、コミットしていない変更も数えます。スコープごとに、選ぶ元になったファイルを表示します。新しいコミットがあれば、そのメッセージも確かめます。どのファイルでどのスコープを選ぶかは、`tools/dev.py` の `scopes_for` にあります。外部のサイトに問い合わせる `vulns` と、CIがすべてのPRで流す `secrets` は選びません。
+`--changed` は、`--base`（なければ `origin/HEAD`）とのマージベースと比べ、コミットしていない変更も数えます。変更があれば、軽量チェックと、数秒で終わってリポジトリのあちこちのファイルを読むスコープ（`tools/dev.py` の `FOR_ANY_CHANGE`）を必ず流します。時間のかかるスコープは変更したファイルから選び、選ぶ元になったファイルを表示します。新しいコミットがあれば、そのメッセージも確かめます。どのファイルでどのスコープを選ぶかは、`tools/dev.py` の `scopes_for` にあります。外部のサイトに問い合わせる `vulns` と、CIがすべてのPRで流す `secrets` は選びません。
 
 | スコープ | 内容 |
 | --- | --- |
