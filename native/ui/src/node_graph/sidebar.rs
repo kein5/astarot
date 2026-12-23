@@ -343,14 +343,15 @@ impl NodeGraphViewState {
                         // switches of the rows.
                         ui.row().w_fill().pr(TOOLS_INSET).gap(HEADING_GAP).items_center().children(|ui| {
                             column.heading_icon(ui, t, self.sidebar.page.shows_workflows(), shown.mark);
-                            let size = if tight { t.typography.description.max(12.) } else { ui.theme().font_size };
+                            // As large as the names under it: its weight makes it their heading.
+                            let font = cpui::Font::ui(rail::NAME_SIZE * scale).weight(FontWeight::SEMIBOLD);
                             let name = words::WORKFLOWS.to_string();
                             let taken = column.heading_icon_end(ui) + 2. * HEADING_GAP + 2. * column.heading_side(ui) + TOOLS_GAP + TOOLS_INSET;
-                            let fits = ui.font_system().measure(cpui::Font::ui(size), &name).ceil() <= width - padding - taken;
+                            let fits = ui.font_system().measure(font, &name).ceil() <= width - padding - taken;
                             ui.text(if scale > 1.4 || !fits { words::LIST.to_string() } else { name })
-                                .text_size(size)
-                                .w_fill()
-                                .text_color(t.palette.secondary_text);
+                                .text_size(font.size)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .w_fill();
                             if self.sidebar.refocus {
                                 self.sidebar.rows.0.focus_row(self.current_plan_id);
                                 self.sidebar.refocus = false;

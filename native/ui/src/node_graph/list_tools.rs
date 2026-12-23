@@ -340,6 +340,41 @@ mod tests {
         assert_eq!(moved, [vec![2, 3, 1]]);
     }
 
+    /// The heading differs from the names under it by its weight alone.
+    #[test]
+    fn the_heading_is_as_large_as_the_names_under_it() {
+        for language in ["ja", "en"] {
+            let _language = astarot_i18n::testing::use_language(language);
+            for (size, scale) in [((1280., 900.), 75), ((1280., 900.), 100), ((1280., 900.), 125), ((1280., 900.), 200), ((1280., 440.), 100)] {
+                let mut shown = open_sidebar(size, scale);
+                let heading = |shown: &Shown| {
+                    let words = [words::WORKFLOWS.to_string(), words::LIST.to_string()];
+                    let nodes = shown.1.accessibility().nodes;
+                    nodes.iter().find_map(|(_, n)| Some((words.iter().find(|&word| n.value() == Some(word))?.clone(), n.bounds()?))).expect("the heading")
+                };
+                // A workflow with the same word as its name.
+                shown.0.projects.saved[0].name = heading(&shown).0;
+                shown.frames(3);
+                let (word, at) = heading(&shown);
+                let row = shown.1.accessibility().nodes.iter().find_map(|(_, n)| n.label()?.contains(&format!("  {word}  ")).then(|| n.bounds()).flatten()).expect("its row");
+                // The columns with ink, over the ground at the start.
+                let ink = |from: f64, to: f64, (top, bottom): (f64, f64)| {
+                    let ground = shown.pixel(from as f32, (top + bottom) as f32 / 2.);
+                    let inked = |x: u32| (top as u32..bottom as u32).any(|y| shown.pixel(x as f32, y as f32) != ground);
+                    (from as u32..to as u32).filter(|&x| inked(x)).collect::<Vec<_>>()
+                };
+                let title = ink(at.x0 - 2., f64::from(shown.place(ng::stage2::NEW_WORKFLOW).x), (at.y0, at.y1));
+                let mut name = ink(row.x0 + 4., row.x1, (row.y0 + 4., row.y1 - 4.));
+                // The mark comes first, as one run of columns.
+                let mark = name.windows(2).position(|pair| pair[1] > pair[0] + 1).expect("the name after the mark");
+                name.drain(..=mark);
+                let width = |columns: &[u32]| (columns[columns.len() - 1] - columns[0]) as f32;
+                let (title, name) = (width(&title), width(&name));
+                assert!(title >= name - 1.5 && title <= name * 1.12 + 1.5, "{language} {size:?} {scale}%: {word} is {title} px wide over {name} px");
+            }
+        }
+    }
+
     fn field(shown: &Shown) -> Option<cpui::accesskit::Rect> {
         shown.1.accessibility().nodes.iter().find(|(_, n)| n.role() == Role::TextInput).and_then(|(_, n)| n.bounds())
     }
