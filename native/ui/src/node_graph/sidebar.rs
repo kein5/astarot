@@ -107,6 +107,8 @@ pub(super) struct Sidebar {
     return_log: bool,
     log: super::log_page::LogPage,
     pub(super) setup: Option<crate::setup_progress::SetupProgress>,
+    /// Whether the setup card shows what to do next. The app starts with it folded.
+    setup_open: bool,
     pub(super) report: Option<StopReport>,
     pub(super) report_at: Option<Instant>,
     pub(super) said: super::bar_notices::Said,
@@ -283,7 +285,7 @@ impl NodeGraphViewState {
         let width = if compact { rail::WIDTH } else { super::sidebar_width(t, cx.width) };
         let short = cx.height < 380.;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
-        let created = !cx.projects.saved.is_empty() || self.session.is_some();
+        let guides = self.sidebar.setup_open && self.sidebar.setup.is_some();
         let setup = if self.sidebar.setup.is_some() { 48. } else { 0. };
         let padding = if compact { rail::INSET } else { inset };
         let column = Column::new(t, padding);
@@ -389,16 +391,17 @@ impl NodeGraphViewState {
                         } else if tight {
                             ui.column()
                                 .w_fill()
-                                .h(if created && scale >= 1.5 { 84. } else { 104. } * scale)
+                                .h(if guides && scale >= 1.5 { 84. } else { 104. } * scale)
                                 .children(|ui| self.workflow_list(ui, cx, &data, blocked, actions));
                         } else {
                             self.workflow_list(ui, cx, &data, blocked, actions);
                         }
                     }
-                    ui.column().w_fill().pr(edge).gap(4.).children(|ui| {
-                        let room = width - 2. * padding;
-                        self.setup_card(ui, t, column, compact, !(compact && by_hand), room, created, blocked, actions);
-                    });
+                    if compact {
+                        self.setup_disc(ui, t, column, !by_hand, blocked, actions);
+                    } else {
+                        self.setup_card(ui, t, column, width - 2. * padding, blocked, actions);
+                    }
                     if low {
                         ui.column().w_fill().pr(end).children(|ui| self.page_buttons(ui, t, column, compact, blocked, actions));
                     }
@@ -1490,33 +1493,10 @@ impl NodeGraphViewState {
         }
     }
 
-    /// How far the setup is: a disc in the column with the next step in its hint. `closes` adds the
-    /// way to put the card away, which a rail leaves to the open sidebar if there is one. The open
-    /// card is `room` wide.
-    #[allow(clippy::too_many_arguments)]
-    fn setup_card(
-        &self,
-        ui: &mut Ui<'_>,
-        theme: &SegalTheme,
-        column: Column,
-        compact: bool,
-        closes: bool,
-        room: f32,
-        created: bool,
-        blocked: bool,
-        actions: &mut Vec<NodeGraphAction>,
-    ) {
+    /// How far the setup is, as the bar draws it, and its next step in words.
+    fn setup_words(progress: &crate::setup_progress::SetupProgress) -> (String, String) {
         use crate::setup_progress::SetupStepId;
         use astarot_i18n::keys::cpui::first_run as first;
-        let Some(progress) = &self.sidebar.setup else {
-            return;
-        };
-        let title = tr!(
-            first::PROGRESS,
-            done = progress.completed,
-            total = progress.total
-        )
-        .to_string();
         let next = progress.next_step().map_or_else(
             || first::STATE_READY.to_string(),
             |step| {
@@ -1529,46 +1509,124 @@ impl NodeGraphViewState {
                 format!("{name}  {}", crate::first_run::step_status_label(step.status))
             },
         );
-        let side = icon_side(theme);
-        let close = |ui: &mut Ui<'_>, actions: &mut Vec<NodeGraphAction>| {
-            let name = words::CLOSE_SETUP.to_string();
-            let say = Words { name: &name, description: "", hint: &name };
-            if icon_button(ui, theme, column, IconName::ChevronDown, say, false, !blocked).clicked() && !blocked {
-                actions.push(NodeGraphAction::SetupCard(true));
-            }
+        (tr!(first::PROGRESS, done = progress.completed, total = progress.total).to_string(), next)
+    }
+
+    /// The setup in the rail: a disc with the next step in its hint. `closes` adds the way to put
+    /// it away, for a window without room for the open sidebar, which has it otherwise.
+    fn setup_disc(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        column: Column,
+        closes: bool,
+        blocked: bool,
+        actions: &mut Vec<NodeGraphAction>,
+    ) {
+        let Some(progress) = &self.sidebar.setup else {
+            return;
         };
-        // What else belongs to the card stands over the disc, which keeps its place.
-        if compact && closes {
-            column.show(ui, |ui| close(ui, actions));
-        } else if !compact && created {
-            self.setup_shortcut(ui, theme, progress, room, blocked, actions);
-        }
+        let (title, next) = Self::setup_words(progress);
+        let side = icon_side(theme);
         column.show(ui, |ui| {
-            ui.row().w_fill().gap(4.).items_center().children(|ui| {
-                let (name, says) = (words::CHECKLIST.to_string(), format!("{title}\n{next}"));
-                let hint = format!("{}\n{next}", ng::SETUP_SHORT);
-                let say = Words { name: &name, description: &says, hint: &hint };
-                let open = column.button(ui, theme, say, false, true, |p, ink| {
-                    rail::paint_setup(p, theme, side, (progress.completed, progress.total), ink);
-                });
-                if open.clicked() && !blocked { actions.push(NodeGraphAction::Checklist); }
-                if !compact {
-                    ui.text(tr!(ng::SETUP_SHORT)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                    segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total);
-                    close(ui, actions);
+            if closes {
+                let name = words::CLOSE_SETUP.to_string();
+                let say = Words { name: &name, description: "", hint: &name };
+                if icon_button(ui, theme, column, IconName::Close, say, false, !blocked).clicked() && !blocked {
+                    actions.push(NodeGraphAction::SetupCard(true));
                 }
+            }
+            let (name, says) = (words::CHECKLIST.to_string(), format!("{title}\n{next}"));
+            let hint = format!("{}\n{next}", ng::SETUP_SHORT);
+            let say = Words { name: &name, description: &says, hint: &hint };
+            let open = column.button(ui, theme, say, false, true, |p, ink| {
+                rail::paint_setup(p, theme, side, (progress.completed, progress.total), ink);
             });
+            if open.clicked() && !blocked {
+                actions.push(NodeGraphAction::Checklist);
+            }
         });
     }
 
-    /// The way to the setting the first feature that is not ready waits for. It says what to do
-    /// there, or only names the thing where `room` is too little for that.
+    /// The setup in the open sidebar: how far it is, which unfolds what to do next and the way to
+    /// put the card away. Folded it is the bar, the count and the arrow, and its hint says what
+    /// they are of. The links are at most `room` wide.
+    fn setup_card(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        column: Column,
+        room: f32,
+        blocked: bool,
+        actions: &mut Vec<NodeGraphAction>,
+    ) {
+        let Some(progress) = &self.sidebar.setup else {
+            return;
+        };
+        let (title, next) = Self::setup_words(progress);
+        let hint = format!("{}\n{next}", ng::SETUP_SHORT);
+        // The bar starts where the icons do, and the arrow stands under that of the list.
+        let left = column.center() - icon_side(theme) / 2.;
+        let mut open = self.sidebar.setup_open;
+        let mut closed = false;
+        let ((meter, arrow), row) = ui.row().w_fill().pr(LIST_GUTTER).children(|ui| {
+            let line = ui.row().w_fill().h(column.side).pl(left).pr(TOOLS_INSET - LIST_GUTTER).gap(HEADING_GAP).items_center();
+            let line = line.rounded(theme.radii.control).hover(|style| style.bg(theme.palette.surface));
+            line.children_with_response(|ui| {
+                let meter = segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total);
+                let base = tool_buttons(ui, theme, column);
+                let arrow = ui.with_theme(base, |ui| ui.row().gap(TOOLS_GAP).children(|ui| {
+                    if open {
+                        let name = words::CLOSE_SETUP.to_string();
+                        let close = ui.button("").small().ghost().icon(IconName::Close).icon_only().disabled(blocked);
+                        closed = close.aria_label(&name).tooltip(&name).clicked();
+                    }
+                    let side = column.tool_side(ui);
+                    let icon = if open { IconName::ChevronUp } else { IconName::ChevronDown };
+                    ui.stack().w(side).h(side).items_center().justify_center().children(|ui| {
+                        ui.icon(icon).size(icon_side(theme)).text_color(base.foreground);
+                        // CPUI's own button draws no more than the focus ring here: the row is its face.
+                        let unpainted = cpui::Theme { muted: base.muted.alpha(0.), secondary: base.secondary.alpha(0.), ..base };
+                        // The key keeps the keyboard on the arrow when the button before it comes and goes.
+                        ui.with_theme(unpainted, |ui| ui.key("unfold-setup", |ui| ui.column().w(side).children(|ui| {
+                            ui.toggle(&mut open, "").small().self_stretch().aria_label(&title).aria_description(&next).response()
+                        })))
+                    })
+                }));
+                (meter, arrow)
+            })
+        });
+        if (row.clicked() || meter.clicked()) && !arrow.clicked() && !closed {
+            open = !open;
+            ui.focus(&arrow);
+        }
+        // Over the row: beside it stand the tools of the graph.
+        ui.tooltip_with(if arrow.focused() { &arrow } else { &row }, &hint).side(cpui::Side::Top);
+        if closed {
+            open = false;
+            actions.push(NodeGraphAction::SetupCard(true));
+        }
+        if open && self.sidebar.setup_open {
+            let words = words::CHECKLIST.to_string();
+            self.setup_shortcut(ui, theme, progress, (left, room), blocked, actions);
+            if card_link(ui, theme, (left, room), (&words, &words), &next) && !blocked {
+                actions.push(NodeGraphAction::Checklist);
+            }
+        }
+        if open != self.sidebar.setup_open && !blocked {
+            self.sidebar.setup_open = open;
+            ui.request_repaint();
+        }
+    }
+
+    /// The way to the setting the first feature that is not ready waits for. `place` is that of a
+    /// [`card_link`]. It says what to do there, or only names the thing where there is no room.
     fn setup_shortcut(
         &self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
         progress: &crate::setup_progress::SetupProgress,
-        room: f32,
+        place: (f32, f32),
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
@@ -1589,34 +1647,43 @@ impl NodeGraphViewState {
                 (tr!(ng::SETUP_OPEN_PAGE, page = &page).to_string(), page, NodeGraphAction::OpenCommonSettings(Some(item.target)))
             }
         };
-        let mut link = ui.theme();
-        link.control_height_sm = link.control_height_sm.min(36.);
-        link.font_size_sm = link.font_size_sm.min(18.);
-        ui.with_theme(link, |ui| {
-            // As wide as CPUI's small button: the words, the gap, the icon and two paddings.
-            let mut width_of = |words: &str| {
-                (ui.font_system().measure(cpui::Font::ui(link.font_size_sm), words) + icon_side(theme) + 3.25 * link.spacing).ceil()
-            };
-            let (mut shown, mut width) = (label.clone(), width_of(&label));
-            if width > room {
-                shown = name;
-                width = width_of(&shown);
-            }
-            let open = drawn_button(
-                ui,
-                theme,
-                (width.into(), link.control_height_sm),
-                |p| icon_and_words(p, theme, IconName::ChevronRight, false, &shown),
-                |ui| {
-                    ui.button("").small().ghost().w_fill()
-                        .aria_label(&label).aria_description(&why).tooltip(format!("{label}\n{why}")).response()
-                },
-            );
-            if open.clicked() && !blocked {
-                actions.push(target);
-            }
-        });
+        if card_link(ui, theme, place, (&label, &name), &why) && !blocked {
+            actions.push(target);
+        }
     }
+}
+
+/// A link of the open setup card, with its words `left` from the edge of what the sidebar holds,
+/// or closer to it where they need the room. `words` say what it does, and then what stands there
+/// where even all of `room` is too little for that. `why` is read after them.
+fn card_link(ui: &mut Ui<'_>, theme: &SegalTheme, (left, room): (f32, f32), (label, name): (&str, &str), why: &str) -> bool {
+    let mut link = ui.theme();
+    link.control_height_sm = link.control_height_sm.min(36.);
+    link.font_size_sm = link.font_size_sm.min(18.);
+    // The padding of CPUI's small button is no wider than the way to the words.
+    link.spacing = link.spacing.min(left / 1.25);
+    ui.with_theme(link, |ui| {
+        // As wide as CPUI's small button: the words, the gap, the icon and two paddings.
+        let padding = 1.25 * link.spacing;
+        let width_of = |words: &str| {
+            (ui.font_system().measure(cpui::Font::ui(link.font_size_sm), words) + icon_side(theme) + 0.75 * link.spacing + 2. * padding).ceil()
+        };
+        let (mut shown, mut width) = (label, width_of(label));
+        if width > room {
+            shown = name;
+            width = width_of(name);
+        }
+        let inset = (left - padding).min(room - width).max(0.);
+        ui.row().ml(inset).children(|ui| drawn_button(
+            ui,
+            theme,
+            (width.into(), link.control_height_sm),
+            |p| icon_and_words(p, theme, IconName::ChevronRight, false, shown),
+            |ui| {
+                ui.button("").small().ghost().w_fill().aria_label(label).aria_description(why).tooltip(format!("{label}\n{why}")).response()
+            },
+        ).clicked())
+    })
 }
 
 #[cfg(test)]
