@@ -791,6 +791,42 @@ mod walkthrough {
         realtime.shutdown();
     }
 
+    /// Listening may have a recognition model of its own, so it can miss a file that Mic input has.
+    #[test]
+    fn the_setup_asks_for_the_recognition_model_of_every_source_the_uses_need() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let words = astarot_i18n::keys::main_page::switch_blocked::ASR_MODEL_INVALID;
+        let recognition_without = |gone: &str, uses: &str| {
+            let dir = tempfile::tempdir().expect("config dir");
+            let files = ["model", "listening_model", "vad_model"].map(|field| {
+                let file = dir.path().join(format!("{field}.gguf"));
+                if field != gone {
+                    std::fs::write(&file, b"GGUFtest").expect("write the model file");
+                }
+                (field.to_owned(), json!(file.to_string_lossy()))
+            });
+            let (realtime, mut stage) = returning_user(dir.path(), support::TwoOfEach, json!({
+                "USAGE_PRESETS": [uses],
+                "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": { "version": 1, "profiles": { "asr": serde_json::Map::from_iter(files) } },
+            }));
+            stage.until("the core says what is missing", |s| {
+                matches!(s.app.setup_monitor_mut().readiness(), ReadinessSource::Loaded(_))
+            });
+            let recognition = stage.app.setup_progress().features[0].status;
+            stage.app.settings_frame_mut().open_page(PageId::Transcription);
+            stage.frames(3);
+            let page_names_listening = stage.says(&format!("Listening: {words}"));
+            realtime.shutdown();
+            (recognition, page_names_listening)
+        };
+        assert_eq!(recognition_without("nothing", "translation"), (StepStatus::Ready, false));
+        assert_eq!(recognition_without("listening_model", "translation"), (StepStatus::NeedsSetup, true));
+        assert_eq!(recognition_without("listening_model", "accessibility"), (StepStatus::NeedsSetup, true));
+        assert_eq!(recognition_without("model", "accessibility"), (StepStatus::Ready, false), "this use only listens");
+    }
+
     #[test]
     fn existing_profile_does_not_auto_open_and_the_menu_reopens_after_done() {
         let _language = astarot_i18n::testing::use_language("en");

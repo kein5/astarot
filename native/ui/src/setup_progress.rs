@@ -27,7 +27,10 @@ pub const FEATURE_READINESS_ENDPOINT: &str = "/get/data/feature_readiness";
 /// Everything, or uses not known yet, includes every feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Focus {
-    pub recognition: bool,
+    /// Speech recognition of the user's own voice, and of what the user hears. Each can lack
+    /// something the other has: Listening may have a recognition model of its own.
+    pub mic_input: bool,
+    pub listening: bool,
     pub translation: bool,
     pub speech: bool,
     pub rvc: bool,
@@ -36,10 +39,17 @@ pub struct Focus {
     pub virtual_mic: bool,
 }
 
+impl Focus {
+    pub fn recognition(&self) -> bool {
+        self.mic_input || self.listening
+    }
+}
+
 impl Default for Focus {
     fn default() -> Self {
         Self {
-            recognition: true,
+            mic_input: true,
+            listening: true,
             translation: true,
             speech: true,
             rvc: true,
@@ -64,7 +74,8 @@ pub fn focus_of(picked: Option<&[Purpose]>) -> Focus {
     let speech = has(Purpose::Nonverbal);
     let rvc = has(Purpose::VoiceChanger);
     Focus {
-        recognition: send || receive,
+        mic_input: send,
+        listening: receive,
         translation: has(Purpose::Translation),
         speech,
         rvc,
@@ -258,7 +269,7 @@ impl SetupProgress {
 /// Pure evaluation of onboarding progress from composed existing state sources.
 pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
     let needed = needed_features(inputs.focus);
-    let mut features = Vec::with_capacity(needed.len());
+    let mut features: Vec<FeatureProgress> = Vec::with_capacity(needed.len());
     for feature in needed {
         let (status, block, target) = match &inputs.readiness {
             ReadinessSource::Waiting => (StepStatus::Waiting, None, feature.page()),
@@ -280,7 +291,17 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
                 }
             }
         };
-        features.push(FeatureProgress { feature, status, block, target });
+        let item = FeatureProgress { feature, status, block, target };
+        match features.last_mut() {
+            // Mic input and Listening share the row of speech recognition. The first that is not
+            // ready speaks for it.
+            Some(row) if row.feature == Feature::MicInput && feature == Feature::Listening => {
+                if row.status == StepStatus::Ready && item.status != StepStatus::Ready {
+                    *row = item;
+                }
+            }
+            _ => features.push(item),
+        }
     }
 
     let ready_features = features.iter().filter(|item| item.status == StepStatus::Ready).count();
@@ -399,7 +420,7 @@ pub(crate) fn for_workflow(mut inputs: SetupInputs, active: Option<&astarot_core
     }) {
         return evaluate(&inputs);
     }
-    inputs.focus = Focus { recognition: true, mic: true, translation: false, speech: false, rvc: false, ocr: false, virtual_mic: false };
+    inputs.focus = Focus { mic_input: true, listening: false, mic: true, translation: false, speech: false, rvc: false, ocr: false, virtual_mic: false };
     let mut progress = evaluate(&inputs);
     progress.original_captions = true;
     progress.total -= 1;
@@ -409,8 +430,11 @@ pub(crate) fn for_workflow(mut inputs: SetupInputs, active: Option<&astarot_core
 
 fn needed_features(focus: Focus) -> Vec<Feature> {
     let mut list = Vec::new();
-    if focus.recognition {
+    if focus.mic_input {
         list.push(Feature::MicInput);
+    }
+    if focus.listening {
+        list.push(Feature::Listening);
     }
     if focus.translation {
         list.push(Feature::Translation);
@@ -719,11 +743,11 @@ mod tests {
     #[test]
     fn focus_of_filters_features_to_selected_uses() {
         let everything = focus_of(None);
-        assert!(everything.recognition && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.mic && everything.virtual_mic);
+        assert!(everything.mic_input && everything.listening && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.mic && everything.virtual_mic);
         assert_eq!(focus_of(Some(&[Purpose::All])), everything);
 
         let translation = focus_of(Some(&[Purpose::Translation]));
-        assert!(translation.recognition && translation.translation && translation.mic);
+        assert!(translation.mic_input && translation.listening && translation.translation && translation.mic);
         assert!(!translation.speech && !translation.rvc && !translation.ocr && !translation.virtual_mic);
     }
 }
