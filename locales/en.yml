@@ -794,9 +794,10 @@ config_page:
         theme:
             label: "Theme"
             desc: "The colors of the main window, the settings and their dialogs. Every theme has the same lightness and contrast; only the hues change. Warnings and errors keep their colors, and sent and received messages their hues."
-            # The presets' names are the same English names in every language.
+            # The presets' names are the same English names in every language. `dark_plum` is the id
+            # under which saved settings know Lilac.
             presets:
-                dark_plum: "Dark Plum"
+                dark_plum: "Lilac"
                 midnight: "Midnight"
                 lagoon: "Lagoon"
                 forest: "Forest"
@@ -805,7 +806,7 @@ config_page:
             custom: "Custom"
             base:
                 label: "Base"
-                desc: "The hue of the background, the panels, the borders and the text. The theme keeps each of them as light as in Dark Plum, so the text stays readable."
+                desc: "The hue of the background, the panels, the borders and the text. The theme keeps each of them as light as in Lilac, so the text stays readable."
             accent:
                 label: "Accent"
                 desc: "The hue of the main buttons, the item in use, the active state and the keyboard focus. Its lightness is set by the theme."
