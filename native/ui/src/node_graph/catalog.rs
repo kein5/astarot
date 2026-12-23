@@ -181,21 +181,15 @@ pub fn category_label(cat: NodeCategory) -> String {
     }
 }
 
-/// Specific port label per node kind + direction + port ID, matching the screen-rules 16-kind table.
+/// The name of a port: the type of what goes through it, in the same word on every node. Two ports
+/// of one type on the same side add after it what each of them takes.
 pub fn port_display_label(kind: &str, dir: PortDirection, port_id: &str, port_kind: PortKind) -> String {
     match (kind, dir, port_id) {
-        ("core.asr", PortDirection::Out, "text") => ng::stage2::PORT_ORIGINAL.to_string(),
-        ("core.translate", PortDirection::Out, "text") => ng::stage2::PORT_TRANSLATED.to_string(),
-        ("core.talk_ai", PortDirection::Out, "audio") => ng::stage2::PORT_REPLY_VOICE.to_string(),
-        ("core.talk_ai", PortDirection::Out, "text") => ng::stage2::PORT_REPLY_TEXT.to_string(),
-        ("core.caption", PortDirection::In, "text") => ng::stage2::PORT_ORIGINAL.to_string(),
-        ("core.caption", PortDirection::In, "translated") => ng::stage2::PORT_TRANSLATED.to_string(),
-        _ => match port_kind {
-            PortKind::Audio => ng::PORT_AUDIO.to_string(),
-            PortKind::Text => ng::stage2::PORT_TEXT_SHORT.to_string(),
-            PortKind::Event => ng::PORT_EVENT.to_string(),
-        },
+        ("core.caption", PortDirection::In, "text") => ng::PORT_TEXT_ORIGINAL,
+        ("core.caption", PortDirection::In, "translated") => ng::PORT_TEXT_TRANSLATED,
+        _ => super::search::port_label(port_kind),
     }
+    .to_string()
 }
 
 pub(super) fn missing_setup(kind: &str, cfg: &NodeConfigSummary) -> bool {
@@ -1095,6 +1089,51 @@ mod tests {
         assert!(second >= 8. + 42.);
         assert!(height >= second + 36.);
         assert_eq!(template_layout(14., 12.), (29., 52.));
+    }
+
+    #[test]
+    fn a_port_has_the_name_of_its_type_and_adds_what_it_takes_only_beside_another_of_that_type() {
+        use astarot_core::controller::messages::plan::free_graph::{KNOWN_NODE_KINDS, ports_for_kind};
+        for language in ["ja", "en"] {
+            let _language = astarot_i18n::testing::use_language(language);
+            let mut drawn = Vec::new();
+            for kind in KNOWN_NODE_KINDS {
+                let (ins, outs) = ports_for_kind(kind);
+                for (dir, ports, others) in [(PortDirection::In, ins, outs), (PortDirection::Out, outs, ins)] {
+                    let mut names = std::collections::BTreeSet::new();
+                    for (row, port) in ports.iter().enumerate() {
+                        let name = port_display_label(kind, dir, port.id, port.kind);
+                        let of_type = super::super::search::port_label(port.kind).to_string();
+                        let alone = ports.iter().filter(|other| other.kind == port.kind).count() == 1;
+                        assert!(name.starts_with(&of_type) && (name == of_type) == alone, "{language} {kind}: {name}");
+                        drawn.push((name.clone(), segal_cpui::node_card::port_label_room(segal_cpui::node_card::CARD_WIDTH, row < others.len())));
+                        assert!(names.insert(name), "{language} {kind}: two ports of one name");
+                    }
+                }
+            }
+            Names(drawn).fit();
+        }
+    }
+
+    /// The names of ports, each with the room it has.
+    struct Names(Vec<(String, f32)>);
+
+    impl Names {
+        /// Also at the largest size they are drawn in, in a small view of the graph.
+        fn fit(mut self) {
+            let mut context = cpui::Context::new(SegalTheme::dark_studio().to_cpui_theme());
+            let mut screen = cpui::Offscreen::new(400., 300., 1.).unwrap();
+            let _ = context.frame(&mut screen, &mut self);
+        }
+    }
+
+    impl cpui::App for Names {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            for (name, room) in &self.0 {
+                let width = ui.font_system().measure(cpui::Font::ui(18.2), name);
+                assert!(width <= *room, "{name}: {width} in {room}");
+            }
+        }
     }
 
     fn sample_project_with_config() -> Project {

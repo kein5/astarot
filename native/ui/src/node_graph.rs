@@ -1575,7 +1575,7 @@ impl NodeGraphViewState {
                     &cand.from_port,
                     cand.port_kind,
                 );
-                format!("{base_name} ({port_label})")
+                format!("{base_name}: {port_label}")
             } else {
                 base_name
             };
@@ -1592,7 +1592,7 @@ impl NodeGraphViewState {
                         &cand.to_port,
                         cand.port_kind,
                     );
-                    format!("{target_title} ({port_label})")
+                    format!("{target_title}: {port_label}")
                 } else {
                     target_title
                 }

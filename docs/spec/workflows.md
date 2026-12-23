@@ -174,7 +174,7 @@ Saving does not apply a workflow. When the same workflow has been saved somewher
 
 ## Nodes and wires
 
-`KNOWN_NODE_KINDS` lists the kinds this version reads, and `ADDABLE_NODE_KINDS` the ones in "Add a node". They come in five groups: Input, Recognition & Transform, Speech, Output and Extension. Each kind has ports for audio or text (`ports_for_kind`).
+`KNOWN_NODE_KINDS` lists the kinds this version reads, and `ADDABLE_NODE_KINDS` the ones in "Add a node". They come in five groups: Input, Recognition & Transform, Speech, Output and Extension. Each kind has ports for audio or text (`ports_for_kind`). A port is named by its type, "Audio" or "Text", on every node (decided on 2026-12-23). The captions take two texts, so their ports add which one: "Text (original)" and "Text (translated)".
 
 `FreeGraph::connect_ports` refuses a wire that breaks one of these rules, and the screen gives the reason:
 
@@ -447,7 +447,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 ## ノードと線
 
-この版が読む種類は`KNOWN_NODE_KINDS`、「ノードを追加」に出す種類は`ADDABLE_NODE_KINDS`にある。入力、認識と変換、読み上げ、出力、拡張の5つに分かれる。種類ごとに、音声か文章のポートを持つ（`ports_for_kind`）。
+この版が読む種類は`KNOWN_NODE_KINDS`、「ノードを追加」に出す種類は`ADDABLE_NODE_KINDS`にある。入力、認識と変換、読み上げ、出力、拡張の5つに分かれる。種類ごとに、音声かテキストのポートを持つ（`ports_for_kind`）。ポートの名前は、どのノードでも型の名前の「音声」か「テキスト」にする（2026-12-23の決定）。字幕だけはテキストの入力が2つあるので、「テキスト（原文）」「テキスト（翻訳）」と中身を添える。
 
 次の決まりに合わない線は`FreeGraph::connect_ports`が断り、画面に理由を出す。
 
