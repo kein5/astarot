@@ -3,6 +3,7 @@ name = "astarot-app"
 version = "0.10.0-beta.1"
 description = "CPUI desktop application executable for ASTAROT"
 edition = "2024"
+default-run = "astarot-app"
 license.workspace = true
 publish = false
 
@@ -12,6 +13,14 @@ name = "astarot_app"
 [[bin]]
 name = "astarot-app"
 path = "src/main.rs"
+
+# A stand-in for the speech.cpp executable that tests/workflow_inputs.rs starts: the same file as
+# native/core's `fake-speech-core`. Never part of a package, which holds `astarot-app` alone.
+[[bin]]
+name = "fake-speech-app"
+path = "../core/tests/fixture/fake_speech.rs"
+test = false
+doc = false
 
 [features]
 # Linux: opt-in PipeWire device enumeration and capture via `astarot-core/pipewire`
@@ -75,6 +84,7 @@ tungstenite = { workspace = true, features = ["handshake"] }
 astarot-adapters = { path = "../adapters" }
 astarot-audio-routing = { path = "../audio-routing", default-features = false }
 astarot-ocr-runtime = { path = "../ocr-runtime", default-features = false }
+astarot-speech-server = { path = "../speech-server" }
 astarot-test-fakes = { path = "../test-fakes", features = ["transcription"] }
 astarot-translation = { path = "../translation", features = ["fake-server"] }
 astarot-voice-conversion = { path = "../voice-conversion" }

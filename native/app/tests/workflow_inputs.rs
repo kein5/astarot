@@ -3,16 +3,20 @@
 
 mod support;
 
+use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use astarot_app::start_realtime_controller;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
-use astarot_i18n::keys::{io_flow, main_page::switch_blocked, node_graph as ng};
+use astarot_core::controller::Services;
+use astarot_i18n::keys::{io_flow, main_page::switch_blocked, node_graph as ng, realtime_toggle};
 use astarot_i18n::tr;
 use astarot_overlay::OverlayError;
 use astarot_platform::{AppCommand, HotkeyId, Platform};
+use astarot_speech_server::server::Launch;
 use astarot_test_fakes::asr::FakeAsr;
 use astarot_test_fakes::transcription_capture::FakeCapture;
 use astarot_transcription::capture::Source;
@@ -20,7 +24,7 @@ use astarot_ui::feature_switches::Feature;
 use astarot_ui::{RealtimeController, SettingsApp};
 use cpui::accesskit::Role;
 use segal_cpui::FontConfig;
-use serde_json::json;
+use serde_json::{Value, json};
 use support::{Stage, eventually};
 
 const MIC: &str = "alsa.mic";
@@ -31,7 +35,7 @@ struct Run {
     stage: Stage<SettingsApp>,
     realtime: Arc<RealtimeController>,
     capture: FakeCapture,
-    _asr: FakeAsr,
+    _asr: Option<FakeAsr>,
     _dir: tempfile::TempDir,
 }
 
@@ -40,6 +44,43 @@ impl Run {
     /// is the one that the speech server is asked for.
     fn start(model: &str, template: WorkflowTemplate, off: &[&str]) -> Self {
         let asr = FakeAsr::start();
+        let base = asr.base();
+        let mut run = Self::with(template, off, |_, settings, _| {
+            settings["REALTIME_ASR_SETTINGS"]["server"] = "external".into();
+            settings["REALTIME_ASR_SETTINGS"]["base_url"] = base.into();
+            settings["REALTIME_ASR_SETTINGS"]["model"] = model.into();
+        });
+        run._asr = Some(asr);
+        run
+    }
+
+    /// [`Self::start`] over the speech server that the app starts by itself, here a stand-in. A
+    /// server that was stopped is still there while `ending` is true.
+    fn bundled(ending: &Arc<AtomicBool>) -> Self {
+        let held = Arc::clone(ending);
+        Self::with(WorkflowTemplate::CaptionOnly, &[], |dir, settings, services| {
+            let model = |name: &str| {
+                let path = dir.join(format!("{name}.gguf"));
+                std::fs::write(&path, b"GGUF\0\0\0\0\0\0\0\0").unwrap();
+                path.canonicalize().unwrap()
+            };
+            let none = json!({
+                "model": "", "vad_model": "", "diarization_model": "", "listening_model": "",
+                "voice_file": "", "device": "auto", "low_latency": false,
+            });
+            let mut asr = none.clone();
+            asr["model"] = json!(model("asr"));
+            asr["vad_model"] = json!(model("vad"));
+            settings["SPEECH_SERVER_SETTINGS"] = json!({ "version": 1, "profiles": { "japanese": none, "multilingual": none, "asr": asr } });
+            services.speech_server_launch = Arc::new(move |_| {
+                let mut launch = Launch::fixed(env!("CARGO_BIN_EXE_fake-speech-app"));
+                launch.slow_end = Some(Arc::clone(&held));
+                launch
+            });
+        })
+    }
+
+    fn with(template: WorkflowTemplate, off: &[&str], change: impl FnOnce(&Path, &mut Value, &mut Services)) -> Self {
         let capture = FakeCapture::new();
         for (source, name, label) in [(Source::Mic, MIC, "USB Mic"), (Source::Speaker, SPEAKER, "Speakers")] {
             capture.add_endpoint(source, name, label);
@@ -47,20 +88,21 @@ impl Run {
         }
         let dir = tempfile::tempdir().unwrap();
         let input = json!({ "language": "ja", "endpoint": null, "follow_default": true, "follow_devices": false });
-        let settings = json!({
+        let mut settings = json!({
             "FIRST_RUN_SETUP_AUTO_OPEN": false,
             "OSC_QUERY": false,
             "CHECK_SOFTWARE_UPDATES": false,
             "SEND_MESSAGE_TO_VRC": false,
             "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
             "REALTIME_ASR_SETTINGS": {
-                "version": 1, "server": "external", "base_url": asr.base(), "model": model, "mic": input, "speaker": input,
+                "version": 1, "server": "bundled", "base_url": "http://127.0.0.1:8080", "model": "", "mic": input, "speaker": input,
             },
         });
-        std::fs::write(dir.path().join("config.json"), settings.to_string()).unwrap();
         let mut services = support::services();
         let devices = capture.clone();
         services.transcription.capture = Arc::new(move |_| Arc::new(devices.clone()));
+        change(dir.path(), &mut settings, &mut services);
+        std::fs::write(dir.path().join("config.json"), settings.to_string()).unwrap();
         let env = Environment {
             version: "0.10.0-cpui-test".into(),
             state_dir: dir.path().into(),
@@ -92,7 +134,7 @@ impl Run {
         let theme = app.theme().to_cpui_theme();
         let mut stage = Stage::new(app, theme, 1280., 800.);
         stage.frames_until("the workflow has a row", |stage| stage.find(Role::Switch, NAME).is_some());
-        Self { stage, realtime, capture, _asr: asr, _dir: dir }
+        Self { stage, realtime, capture, _asr: None, _dir: dir }
     }
 
     fn is_on(&self) -> bool {
@@ -163,6 +205,33 @@ fn turning_a_workflow_on_starts_its_microphone_each_time_and_a_launch_does_not()
     assert!(!run.is_on());
     run.turn_on();
     assert_eq!(run.recording(2), [Source::Mic]);
+}
+
+/// The server stops with the workflow, and a start is refused until it has ended.
+#[test]
+fn a_workflow_turned_on_again_waits_for_its_speech_server_to_end() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let ending = Arc::new(AtomicBool::new(false));
+    let mut run = Run::bundled(&ending);
+    let server = |realtime: &RealtimeController| realtime.backend().core().speech_servers().state()["asr"].clone();
+    run.turn_on();
+    let realtime = Arc::clone(&run.realtime);
+    run.stage.frames_until("the microphone's server runs", |_| server(&realtime)["state"] == "ready");
+    let first = server(&realtime)["generation"].as_u64();
+
+    ending.store(true, Ordering::SeqCst);
+    run.stop_all();
+    run.turn_on();
+    run.stay(Duration::from_millis(500));
+    assert_eq!(server(&realtime)["state"], "stopping");
+    assert!(!run.stage.says(&realtime_toggle::SPEECH_SERVER_BUSY.to_string()));
+
+    ending.store(false, Ordering::SeqCst);
+    run.stage.frames_until("the server runs again", |_| {
+        let now = server(&realtime);
+        now["state"] == "ready" && now["generation"].as_u64() > first
+    });
+    assert!(run.is_on());
 }
 
 #[test]

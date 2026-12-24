@@ -197,6 +197,12 @@ impl SpeechServers {
         !matches!(state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed)
     }
 
+    /// Whether a speech recognition server was stopped and has not ended yet. Until it has, a
+    /// switch that needs it is refused with [`Code::SpeechServerBusy`].
+    pub fn recognition_ending(&self) -> bool {
+        Profile::ALL.into_iter().any(|p| p.recognizes() && self.hub.profile_state(p).health.state == State::Stopping)
+    }
+
     pub(super) fn file_in_use(&self, profile: Profile, field: &str) -> bool {
         self.is_running(profile)
             || (profile == Profile::Asr && matches!(field, "vad_model" | "diarization_model") && self.is_running(Profile::AsrListening))
