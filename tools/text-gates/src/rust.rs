@@ -259,7 +259,7 @@ fn check(n: Node, ctx: &mut Context) {
     let value = decode(raw);
     let usage = consumer(n, ctx.code);
     let strict = matches!(usage, Use::Key);
-    if strict || (!tested(n, ctx.code) && looks_like_key(&value, ctx.index, true)) {
+    if strict || (!tested(n, ctx.code) && looks_like_key(&value, ctx.index)) {
         ctx.key(n, ctx.index.resolve(&value, !strict, strict));
         return;
     }
