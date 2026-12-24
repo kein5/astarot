@@ -891,6 +891,25 @@ impl FeatureSwitches {
             .collect()
     }
 
+    /// Which of `wanted` a press turns on, and why others stay off. What is on or on its way is in
+    /// neither: a press would turn it off. A reason that two of them share is given once. For a
+    /// host that has the core's answers ([`Self::is_known`]).
+    pub(crate) fn startable(&self, wanted: &[Feature], inputs: &SwitchInputs<'_>, now: Instant) -> (Vec<Feature>, Vec<(Feature, String)>) {
+        let (mut start, mut blocked) = (Vec::new(), Vec::<(Feature, String)>::new());
+        for feature in wanted.iter().copied() {
+            let view = self.view(feature, inputs, now);
+            if view.on || view.pending {
+                continue;
+            }
+            match view.block.map(|block| block.words()) {
+                None => start.push(feature),
+                Some(words) if blocked.iter().any(|(_, told)| *told == words) => {}
+                Some(words) => blocked.push((feature, words)),
+            }
+        }
+        (start, blocked)
+    }
+
     /// What the press on its way asked of Translation or Text to speech, for whatever else
     /// presses the same switch (a hotkey) to start from.
     pub fn asked_of(&self, feature: Feature) -> Option<bool> {
@@ -1016,6 +1035,32 @@ mod tests {
         // The voice changer runs: it is on, so it is not blocked and can be turned off.
         assert!(views[5].on);
         assert_eq!(views[5].block, None);
+    }
+
+    #[test]
+    fn a_workflow_presses_only_the_switches_that_are_off_and_tells_a_shared_reason_once() {
+        let mut switches = FeatureSwitches::new();
+        let wanted = [Feature::MicInput, Feature::Listening];
+        let ask = |switches: &FeatureSwitches| switches.startable(&wanted, &no_inputs(), Instant::now());
+        let known = |mic: Value, listening: Value| json!({ "transcription_send": mic, "transcription_receive": listening });
+        let (ready, engine) = (json!({ "ready": true }), json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }));
+        let models = json!({ "ready": false, "reason": "asr_models", "action": "recognition_setup" });
+        let words = |block: &Value| Block::parse(block).unwrap().words();
+
+        switches.set_for_test(&known(ready.clone(), ready.clone()), &Value::Null, &Value::Null);
+        assert_eq!(ask(&switches), (wanted.to_vec(), vec![]));
+        switches.set_for_test(&known(engine.clone(), engine.clone()), &Value::Null, &Value::Null);
+        assert_eq!(ask(&switches), (vec![], vec![(Feature::MicInput, words(&engine))]));
+        switches.set_for_test(&known(engine.clone(), models.clone()), &Value::Null, &Value::Null);
+        assert_eq!(ask(&switches), (vec![], vec![(Feature::MicInput, words(&engine)), (Feature::Listening, words(&models))]));
+        switches.set_for_test(&known(ready.clone(), engine.clone()), &Value::Null, &Value::Null);
+        assert_eq!(ask(&switches), (vec![Feature::MicInput], vec![(Feature::Listening, words(&engine))]));
+
+        // A second press would turn Listening off.
+        switches.set_for_test(&known(ready.clone(), ready), &Value::Null, &Value::Null);
+        switches.listening.on = true;
+        assert_eq!(ask(&switches), (vec![Feature::MicInput], vec![]));
+        assert_eq!(switches.startable(&[], &no_inputs(), Instant::now()), (vec![], vec![]));
     }
 
     #[test]

@@ -14,6 +14,7 @@ evidence:
   - native/ui/src/node_graph/leave.rs
   - native/core/src/controller/messages/plan/free_graph.rs
   - native/core/src/controller/messages/plan/workflow.rs
+  - native/app/tests/workflow_inputs.rs
 ---
 # ADR-022: Make a graph of the routes the main window of the desktop app
 
@@ -22,6 +23,8 @@ evidence:
 Decision owners: the repository maintainers
 Related: [ADR-021](adr-021-native-ui-on-cpui.md) (the UI on CPUI), [ADR-023](adr-023-final-text-plugins.md) (plugins as nodes), [ADR-025](adr-025-chatbox-sending-starts-off.md) (sending starts off), Issue #1926 (the composition of the screens), PR #2246 (plans in the control panel), PR #2461 and PR #2465 (the graph), PR #2483 (consent in copied and imported plans), PR #2555 (saving), [DESIGN.md](../../DESIGN.md), [Data formats and storage](../spec/data-and-persistence.md), [user guide](../../site/en/features/io-flow.md)
 Status: Accepted. The decision entered `main` on 2026-12-19 (PR #2461) and first shipped in 0.10.0-beta.2. On 2026-12-23 the maintainers decided to record it as an ADR.
+
+> **Decision note** (2026-12-24): one part of decision 3 no longer holds. When the user turns a workflow on, its microphone and Listening now start as well, if a path of switched-on nodes leads from them into speech recognition. An audit of the user journeys had found that people turned a workflow on, spoke and got nothing, because the start of the microphone was on another screen. The maintainers chose this over a second button for the start. Opening or saving a workflow, and the launch, still start no input, and the other features still have switches of their own. The row "Applying" in section 5 is checked in this form by `native/app/tests/workflow_inputs.rs`. The rules are in [Workflows](../spec/workflows.md#applying-and-starting).
 
 This ADR applies to the desktop app of this repository, ASTAROT. The premises are the CPUI app of ADR-021 after 0.9.0, with 0.10.0 in beta.
 
@@ -89,6 +92,8 @@ The comparison made at the time was not kept in the repository. The table lists 
 Decision owners: リポジトリの保守担当者
 Related: [ADR-021](adr-021-native-ui-on-cpui.md)（CPUIのUI）、[ADR-023](adr-023-final-text-plugins.md)（ノードとしてのプラグイン）、[ADR-025](adr-025-chatbox-sending-starts-off.md)（送信はオフから始める）、Issue #1926（画面の構成）、PR #2246（操作パネルの計画）、PR #2461とPR #2465（グラフ）、PR #2483（複製と取り込みの同意）、PR #2555（保存）、[DESIGN.md](../../DESIGN.md)、[データ形式と保存](../spec/data-and-persistence.md)、[マニュアル](../../site/ja/features/io-flow.md)
 Status: 採用。この決定は2026-12-19に`main`に入り（PR #2461）、0.10.0-beta.2で初めて配布した。2026-12-23に、保守担当者がADRとして記録すると決めた。
+
+> **決定の注記**（2026-12-24）：決定3の一部は、いまは当てはまらない。利用者がワークフローをオンにすると、オンのノードだけを通って音声認識までつながるマイクと聞き取りも始まる。操作の流れを監査したところ、ワークフローをオンにして話しても何も起きなかった。マイクを始める操作が別の画面にあったためである。保守担当者は、始めるためのボタンをもう1つ置く案ではなく、この形を選んだ。ワークフローを開くときと保存するとき、起動したときには、これまでどおり入力は始まらない。ほかの機能にはそれぞれのスイッチが残る。5節の表の「適用」は、この形で`native/app/tests/workflow_inputs.rs`が確かめる。決まりは[ワークフロー](../spec/workflows.md#適用と開始)にある。
 
 このADRは、このリポジトリのデスクトップアプリASTAROTに当てはまる。前提は、0.9.0のあとのADR-021のCPUI版で、0.10.0はベータの段階である。
 

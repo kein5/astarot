@@ -5251,6 +5251,7 @@ node_graph:
             quit: "Discard and quit"
             restart: "Discard and restart"
     apply_effect: "Changes to apply will stop the current route."
+    apply_starts: "Applying stops the current route. Inputs that start: {{inputs}}"
     emergency_stopped_inspector: "Stopped. Node settings are unchanged."
     restore_previous: "Restore before stop"
     restore_pending: "Waiting for startup confirmation…"
