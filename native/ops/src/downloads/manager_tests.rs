@@ -634,6 +634,67 @@ fn restart_right_after_ready_waits_for_the_finishing_worker() {
     assert_eq!(s.opened.lock().unwrap().len(), 1);
 }
 
+/// Another program opens the model's file as soon as it is written, as a virus scanner does, and
+/// keeps it open until the answer is emptied.
+#[cfg(windows)]
+fn hold_the_new_file(s: &Setup) -> Arc<Mutex<Option<File>>> {
+    let held = Arc::new(Mutex::new(None));
+    let (root, handle) = (s.root.clone(), held.clone());
+    s.manager.hooks().sync = Some(Box::new(move |file| {
+        *handle.lock().unwrap() = Some(File::open(&files_named(&root, "model.gguf")[0])?);
+        file.sync_all()
+    }));
+    held
+}
+
+#[cfg(windows)]
+#[test]
+fn a_finished_download_waits_until_another_program_closes_its_files() {
+    let s = setup();
+    let held = hold_the_new_file(&s);
+    let refused = Arc::new(AtomicUsize::new(0));
+    let (times, handle) = (refused.clone(), held.clone());
+    s.manager.hooks().held_open = Some(Arc::new(move || {
+        if times.fetch_add(1, Ordering::SeqCst) == 2 {
+            handle.lock().unwrap().take();
+        }
+    }));
+    start(&s.manager).unwrap();
+    let job = finish(&s.manager);
+    assert_eq!((phase(&job), text(&job, "error_code")), ("ready", ""));
+    assert_eq!(fs::read(model_path(&job)).unwrap(), CONTENT);
+    assert!(refused.load(Ordering::SeqCst) >= 3 && partials(&s.root).is_empty());
+    assert_eq!(s.opened.lock().unwrap().len(), 1, "fetched once");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_finished_download_that_waits_for_another_program_can_be_cancelled() {
+    let s = setup();
+    let _held = hold_the_new_file(&s);
+    let waits = Arc::new(Flag::default());
+    let waiting = waits.clone();
+    s.manager.hooks().held_open = Some(Arc::new(move || waiting.set()));
+    start(&s.manager).unwrap();
+    assert!(waits.wait(STUCK));
+    let id = text(&job(&s.manager), "job_id").to_string();
+    s.manager.cancel("test-model", &id).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "cancelled");
+    assert!(files_named(&s.root, "model.gguf").is_empty() && partials(&s.root).is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_finished_download_whose_files_stay_open_fails_in_the_end() {
+    let s = setup();
+    let _held = hold_the_new_file(&s);
+    s.manager.hooks().held_open_limit = Some(Duration::from_millis(200));
+    start(&s.manager).unwrap();
+    let job = finish(&s.manager);
+    assert_eq!((phase(&job), text(&job, "error_code")), ("failed", "download_failed"));
+    assert!(files_named(&s.root, "model.gguf").is_empty() && partials(&s.root).is_empty());
+}
+
 #[cfg(unix)]
 #[test]
 fn symlink_destination_cannot_overwrite_outside_file() {
