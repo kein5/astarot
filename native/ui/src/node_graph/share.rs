@@ -26,6 +26,12 @@ impl Default for Share {
 }
 
 impl Share {
+    /// [`PathPicker::collect`] for both dialogs.
+    pub fn collect(&mut self, ui: &mut Ui<'_>) {
+        self.import.collect(ui);
+        self.export.collect(ui);
+    }
+
     /// Asks for the file to bring in. Answers whether the dialog is done.
     pub fn import(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, key: &'static str, actions: &mut Vec<NodeGraphAction>) -> bool {
         let free = !cx.projects.busy;
@@ -51,7 +57,7 @@ impl Share {
         let (theme, projects) = (cx.theme, cx.projects);
         let quiet = theme.palette.secondary_text;
         let free = !projects.busy;
-        let refused = matches!(projects.notice, Some(flow_text::SHARE_FAILED | flow_text::FILE_ERROR));
+        let refused = projects.share_failed;
         let shown = projects.preview.as_ref().is_some_and(|(shown, _)| shown == project);
         if free && !shown && !refused {
             actions.push(NodeGraphAction::Files(FileAction::Preview(Box::new(project.clone()))));
@@ -228,7 +234,9 @@ mod tests {
         shown.0.projects.prepared = None;
         menu_at(&mut shown, row.x0 as f32 + 60., (row.y0 + row.y1) as f32 / 2.);
         chosen(&mut shown, words::EXPORT_ITEM);
-        shown.0.projects.notice = Some(flow_text::FILE_ERROR);
+        // Also while the bar has a stop to tell of.
+        shown.0.projects.notice = Some(flow_text::STOP_FAILED);
+        shown.0.projects.share_failed = true;
         shown.frames(2);
         assert!(says(&shown, &flow_text::SHARE_FAILED.to_string()) && says(&shown, "/tmp/out.json"));
         assert!(!shown.button(flow_text::FILE_CHECK).expect("the answer").is_disabled());

@@ -357,7 +357,10 @@ pub struct Projects {
     pub saved: Vec<Project>,
     pub recording: bool,
     pub saving: Option<u64>,
+    /// What goes on with the files: those being finished, and those to look for.
     pub file_updates: Vec<String>,
+    /// The save that ended last. It stays for as long as the app runs.
+    pub file_finished: Option<String>,
     pub warning_ids: Vec<u64>,
     pub incomplete: bool,
     pub epoch: u64,
@@ -372,6 +375,10 @@ pub struct Projects {
     /// Latest StopAll confirmation `(seq, confirmed_stopped)`, independent of `file_notice`.
     pub last_stop: Option<(u64, bool)>,
     pub notice: Option<astarot_i18n::Key>,
+    /// Whether the export asked for last failed, also while `notice` tells of a stop.
+    pub share_failed: bool,
+    /// What came of saving to files, or of looking for unfinished ones.
+    pub saving_notice: Option<astarot_i18n::Key>,
 }
 
 impl Projects {
@@ -477,6 +484,8 @@ pub struct IoFlow {
     confirmation: u64,
     file_job: Option<std::sync::mpsc::Receiver<FileResult>>,
     file_notice: Option<astarot_i18n::Key>,
+    /// Whether `file_notice` is of a workflow brought in or written out, and not of a save.
+    sharing: bool,
     switching: Option<Switching>,
     prompt: Option<Box<StartPrompt>>,
     pub stop_report: Option<StopReport>,
@@ -660,6 +669,12 @@ impl IoFlow {
         self.file_notice = None;
         self.recovery.clear();
         if self.stop_notice().is_none() { self.notice = None; }
+        match action {
+            FileAction::Import(_) | FileAction::Preview(_) | FileAction::Export(_) => self.sharing = true,
+            FileAction::Start(..) | FileAction::Recover(_) => self.sharing = false,
+            // They go on with what was asked for before.
+            FileAction::Confirm(_) | FileAction::CancelDestination | FileAction::DismissNotice | FileAction::Acknowledge(_) => {}
+        }
         if !matches!(action, FileAction::Confirm(_)) {
             self.prepared = None;
         }
@@ -954,9 +969,7 @@ impl IoFlow {
             let file = path.to_string_lossy().into_owned();
             file_problems.push(tr!(text::FILE_LOCATION, n = n, file = file).to_string());
         }
-        if status.active.is_none() && file_updates.is_empty() && !incomplete && let Some(&n) = status.finished.last() {
-            file_updates.push(tr!(text::FILE_FINISHED, n = n).to_string());
-        }
+        let file_finished = status.finished.last().map(|&n| tr!(text::FILE_FINISHED, n = n).to_string());
         for file in status.cleanup {
             file_problems.push(tr!(text::FILE_CLEANUP, file = file).to_string());
         }
@@ -964,6 +977,7 @@ impl IoFlow {
         Projects {
             saving: status.active,
             file_updates,
+            file_finished,
             warning_ids: status.warning_ids,
             incomplete,
             epoch: core.delivery_epoch(),
@@ -982,7 +996,17 @@ impl IoFlow {
             stopping: status.stopping || self.switching.is_some(),
             last_stop: controller.last_stop().get(),
             notice: self.stop_notice().or(self.file_notice).or(self.notice),
+            share_failed: self.share_failed(),
+            saving_notice: self.saving_notice(),
         }
+    }
+
+    fn share_failed(&self) -> bool {
+        self.sharing && matches!(self.file_notice, Some(text::SHARE_FAILED | text::FILE_ERROR))
+    }
+
+    fn saving_notice(&self) -> Option<astarot_i18n::Key> {
+        self.file_notice.filter(|_| !self.sharing)
     }
 
     /// Whether the saved workflows are to be read again.
@@ -1255,6 +1279,12 @@ mod tests {
         }
         assert!(flow.file_notice == Some(text::SHARE_OK));
         assert!(flow.stop_notice() == Some(text::STOP_FAILED));
+        // A failure is told where the workflow was written out, whatever a stop says beside it, and
+        // not among the files being saved.
+        (flow.file_notice, flow.sharing) = (Some(text::SHARE_FAILED), true);
+        assert!(flow.share_failed() && flow.saving_notice().is_none());
+        (flow.file_notice, flow.sharing) = (Some(text::FILE_ERROR), false);
+        assert!(!flow.share_failed() && flow.saving_notice() == Some(text::FILE_ERROR));
     }
 
     fn trace(id: &str, input: &str, stages: Value, outputs: Value) -> Trace {

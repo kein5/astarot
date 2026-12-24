@@ -3672,7 +3672,7 @@ first_run_setup:
 companion:
     state_starting: "Starting"
     # The control panel follows the workflow that is on: what is on beside it, and the rest.
-    outside: "On outside the workflow"
+    outside: "Outside the workflow"
     others: "Other workflows"
     default_languages: "Languages of the default workflow"
     new_workflow_languages: "New workflows start with these languages."

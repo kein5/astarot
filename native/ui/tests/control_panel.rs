@@ -1358,7 +1358,7 @@ fn default_plan(change: impl FnOnce(&astarot_core::config::Config)) -> astarot_c
 fn workflows() -> WorkflowsView {
     WorkflowsView {
         projects: Projects {
-            default: default_plan(|_| ()), active: None, local_stands_in: false, saved: vec![], saving: None, file_updates: vec![],
+            default: default_plan(|_| ()), active: None, local_stands_in: false, saved: vec![], saving: None, file_updates: vec![], file_finished: None, share_failed: false, saving_notice: None,
             warning_ids: vec![], incomplete: false, epoch: 0, problems: vec![], file_problems: vec![], preview: None, prepared: None,
             recording: false, busy: false, stopping: false, last_stop: None, notice: None,
         },
@@ -1525,7 +1525,16 @@ fn a_workflow_is_turned_on_and_off_and_opened_in_the_graph_from_its_row() {
     stage.workflows().audience.mic_live = false;
     stage.frames(3);
     assert!(stage.node(Role::Switch, long).is_disabled());
-    // Its file went: so does its row.
+    // Its file went. While it is on, it can still be turned off here.
+    let lost = stage.projects().saved.remove(0);
+    stage.projects().active = Some(lost.clone());
+    stage.workflows().running = Some(lost);
+    stage.workflows().audience.mic_live = true;
+    stage.frames(3);
+    assert_eq!(stage.switches()[0], long);
+    stage.workflows().running = None;
+    stage.workflows().audience.mic_live = false;
+    stage.projects().active = None;
     stage.projects().saved.clear();
     stage.frames(3);
     assert!(stage.find(Role::Switch, long).is_none() && stage.find(Role::Button, &others).is_none());
@@ -1628,6 +1637,35 @@ fn a_workflow_that_saves_files_asks_for_their_folder_and_shows_it_before_it_writ
 }
 
 #[test]
+fn a_folder_picked_after_the_field_went_out_of_sight_still_counts() {
+    use astarot_i18n::keys::io_flow as words;
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = plan_stage(340., 900.);
+    let files = stage.save("Files", WorkflowTemplate::CaptionOnly);
+    stage.projects().saved[0].files[0] = 1;
+    stage.apply(files);
+    stage.frames(3);
+    let (fold, pick) = (words::STOP_FILES.to_string(), words::PICK_FOLDER.to_string());
+    stage.click(Role::Button, &fold);
+    let button = stage.rect(Role::Button, &pick);
+    let id = {
+        stage.ctx.input.pointer = Some((button.x + button.w / 2., button.y + button.h / 2.));
+        (stage.ctx.input.pressed, stage.ctx.input.down) = (true, true);
+        stage.frames(1);
+        (stage.ctx.input.pressed, stage.ctx.input.down, stage.ctx.input.released) = (false, false, true);
+        let asked = stage.ctx.frame(&mut stage.target, &mut stage.app).file_dialog;
+        stage.ctx.input.released = false;
+        asked.expect("a picker").0
+    };
+    stage.click(Role::Button, &fold);
+    assert!(stage.find(Role::Button, &pick).is_none());
+    stage.ctx.input.file_dialog = Some((id, vec!["/tmp/recordings".into()]));
+    stage.frames(3);
+    stage.click(Role::Button, &fold);
+    assert!(stage.says("/tmp/recordings") && !stage.node(Role::Button, &pick).is_disabled());
+}
+
+#[test]
 fn what_went_wrong_with_saved_files_shows_without_a_workflow_that_saves() {
     use astarot_i18n::keys::io_flow as words;
     let _language = astarot_i18n::testing::use_language("en");
@@ -1635,7 +1673,7 @@ fn what_went_wrong_with_saved_files_shows_without_a_workflow_that_saves() {
     stage.projects().incomplete = true;
     stage.projects().file_problems = vec!["A file has a gap.".into()];
     stage.projects().warning_ids = vec![1, 3];
-    stage.projects().notice = Some(words::FILE_ERROR);
+    stage.projects().saving_notice = Some(words::FILE_ERROR);
     stage.frames(3);
     assert!(stage.says(&words::FILE_INCOMPLETE.to_string()) && !stage.says("A file has a gap."));
     stage.click(Role::Button, &words::STOP_FILES.to_string());
@@ -1643,6 +1681,61 @@ fn what_went_wrong_with_saved_files_shows_without_a_workflow_that_saves() {
     stage.click(Role::Button, &words::FILE_ACK.to_string());
     stage.click(Role::Button, &words::DISMISS_NOTICE.to_string());
     assert_eq!(stage.take_asked(), [FileAction::Acknowledge(vec![1, 3]), FileAction::DismissNotice].map(PanelAction::Files));
+}
+
+#[test]
+fn a_save_that_ended_leaves_no_row_with_a_workflow_that_saves_nothing() {
+    use astarot_i18n::keys::io_flow as words;
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = plan_stage(340., 900.);
+    stage.projects().file_finished = Some("Saving finished (1)".into());
+    // Nor does a workflow that could not be written out.
+    stage.projects().notice = Some(words::FILE_ERROR);
+    stage.projects().share_failed = true;
+    stage.frames(3);
+    assert!(stage.find(Role::Button, &words::STOP_FILES.to_string()).is_none());
+    let files = stage.save("Files", WorkflowTemplate::CaptionOnly);
+    stage.projects().saved[0].files[0] = 1;
+    stage.apply(files);
+    stage.frames(3);
+    assert!(stage.find(Role::Button, &words::STOP_FILES.to_string()).is_some() && stage.says("Saving finished (1)"));
+}
+
+#[test]
+fn the_keyboard_goes_with_the_workflow_that_it_turned_on() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = plan_stage(340., 900.);
+    let id = stage.save("Words", WorkflowTemplate::CaptionOnly);
+    stage.frames(3);
+    let others = companion::OTHERS.to_string();
+    let its_switch = Some((Role::Switch, "Words".to_owned()));
+    let turn_on = |stage: &mut Stage| {
+        stage.tab_to(Role::Button, &others);
+        if stage.find(Role::Switch, "Words").is_none() {
+            stage.key(Key::Space);
+        }
+        stage.tab_to(Role::Switch, "Words");
+        stage.key(Key::Space);
+        // The switches wait while it starts.
+        stage.projects().busy = true;
+        stage.frames(3);
+        stage.projects().busy = false;
+    };
+    // It did not start: the keyboard is where it was, and goes on from there.
+    turn_on(&mut stage);
+    stage.frames(3);
+    assert_eq!(stage.focused(), its_switch);
+    stage.key(Key::Tab);
+    stage.frames(3);
+    assert!(stage.focused() != its_switch, "{:?}", stage.focused());
+    // It started, and its row is the first now.
+    turn_on(&mut stage);
+    stage.apply(id);
+    stage.frames(3);
+    assert_eq!((stage.switches()[0].as_str(), stage.focused()), ("Words", its_switch.clone()));
+    stage.key(Key::Tab);
+    stage.frames(3);
+    assert!(stage.focused() != its_switch, "{:?}", stage.focused());
 }
 
 #[test]
@@ -1759,4 +1852,8 @@ fn stop_all_is_idle_only_until_work_starts() {
     stage.app.switches[0].pending = true;
     stage.frames(3);
     assert!(!stage.node(Role::Button, &label).is_disabled());
+    // Nobody hears it once the core has ended.
+    stage.app.ready = false;
+    stage.frames(3);
+    assert!(stage.node(Role::Button, &label).is_disabled());
 }

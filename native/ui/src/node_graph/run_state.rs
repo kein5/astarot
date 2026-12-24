@@ -52,12 +52,19 @@ impl Observed<'_> {
 
     /// Every workflow as its file has it: the default one, then the `saved` ones.
     pub fn rows(&self, saved: &[Project]) -> Vec<WorkflowRow> {
-        std::iter::once(self.default).chain(saved).map(|project| WorkflowRow {
-            id: project.id,
-            name: if project.id == 0 { words::DEFAULT_NAME.to_string() } else { project.name.clone() },
-            run: self.run_state(project.id, project, false),
-            can_switch: !self.offline && project.unresolved.is_empty(),
-        }).collect()
+        let row = |project: &Project, missing| {
+            let run = self.run_state(project.id, project, missing);
+            WorkflowRow {
+                id: project.id,
+                name: if project.id == 0 { words::DEFAULT_NAME.to_string() } else { project.name.clone() },
+                can_switch: !self.offline && project.unresolved.is_empty() && (run.on || !missing),
+                run,
+            }
+        };
+        let listed = std::iter::once(self.default).chain(saved);
+        // The one that is on keeps its row, and its switch, when its file can no longer be read.
+        let lost = self.running.or(self.applied).filter(|current| listed.clone().all(|project| project.id != current.id));
+        listed.map(|project| row(project, false)).chain(lost.map(|project| row(project, true))).collect()
     }
 
     /// What the workflow `id` does, as `item` has it with the changes made to it. `missing` is

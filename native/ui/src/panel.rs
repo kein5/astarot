@@ -257,6 +257,7 @@ impl ControlPanel {
         place_toasts(ui, theme, ToastPlacement::Conversation, 0.0, top_bars_height);
         // Tab goes through every control, also the ones scrolled out of view.
         self.stops.end_in(ui, inner.as_ref().unwrap_or(&area));
+        self.workflows.end(ui, self.stops.keyboard());
         // Escape closes the panel, as in the shipping app. In the message box it is the
         // field's own key: CPUI takes the keyboard out of the field on it, and the box had it
         // in the frame before.
@@ -283,9 +284,9 @@ impl ControlPanel {
                 ui.text(state.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
             }
             let Some(view) = cx.workflows else { return };
-            let active = view.audience.any_live() || view.projects.recording || view.projects.saving.is_some() || cx.voice.stop_offered()
+            let active = cx.ready && (view.audience.any_live() || view.projects.recording || view.projects.saving.is_some() || cx.voice.stop_offered()
                 || cx.switches.iter().any(|switch| switch.on || switch.pending)
-                || cx.talk.as_ref().is_some_and(crate::settings::talk_ai::visible);
+                || cx.talk.as_ref().is_some_and(crate::settings::talk_ai::visible));
             let stop = ui.button(tr!(flow_text::STOP_ALL)).small().outline().disabled(!active);
             let stop = if active { stop.response() } else { stop.tooltip(astarot_i18n::keys::cpui::settings::translation::IDLE).response() };
             if active {

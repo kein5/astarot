@@ -44,7 +44,9 @@ impl WorkflowsView {
     }
 
     fn project(&self, id: u64) -> &Project {
-        self.projects.saved.iter().find(|project| project.id == id).unwrap_or(&self.projects.default)
+        let current = self.current();
+        self.projects.saved.iter().find(|project| project.id == id)
+            .unwrap_or(if id == current.id { current } else { &self.projects.default })
     }
 }
 
@@ -69,22 +71,48 @@ fn node_names(project: &Project, feature: Feature) -> Option<String> {
     (!names.is_empty()).then(|| names.join(&words::LIST_SEPARATOR.to_string()))
 }
 
-/// Whether `notice` is about the files, which have a row of their own.
-fn about_files(notice: Label) -> bool {
-    matches!(notice, words::FILE_ERROR | words::RECOVERY_FAILED | words::FILE_NONE)
-}
-
 /// What the panel keeps of its workflows.
 #[derive(Debug)]
 pub(super) struct Workflows {
     others_open: bool,
     files_open: bool,
     folder: PathPicker,
+    /// The workflow that the keyboard turned on. Its row moves up when it starts, and its switch
+    /// waits until then, so the keyboard would be on nothing.
+    followed: Option<Followed>,
+}
+
+#[derive(Debug)]
+struct Followed {
+    id: u64,
+    /// Its switch, in the frames that it takes the keyboard in.
+    switch: Option<Response>,
 }
 
 impl Default for Workflows {
     fn default() -> Self {
-        Self { others_open: false, files_open: false, folder: PathPicker::new("panel", "record-folder") }
+        Self { others_open: false, files_open: false, folder: PathPicker::new("panel", "record-folder"), followed: None }
+    }
+}
+
+impl Workflows {
+    /// Ends a frame of the panel, after all of its controls. `keyboard` is the one that has the
+    /// keyboard.
+    pub fn end(&mut self, ui: &mut Ui<'_>, keyboard: Option<&Response>) {
+        self.folder.collect(ui);
+        let Some(followed) = &mut self.followed else { return };
+        let switch = followed.switch.take();
+        match (keyboard, switch) {
+            (None, Some(switch)) if !ui.input().pressed => {
+                ui.focus(&switch);
+                ui.request_repaint();
+            }
+            // The user went on, with the keyboard or the pointer.
+            (Some(on), Some(switch)) if on.id() != switch.id() => self.followed = None,
+            (Some(_), None) => self.followed = None,
+            _ if ui.input().pressed => self.followed = None,
+            _ => {}
+        }
     }
 }
 
@@ -212,8 +240,12 @@ impl ControlPanel {
         }
         if !disabled {
             self.stops.add(&switch);
+            if let Some(followed) = self.workflows.followed.as_mut().filter(|followed| followed.id == row.id) {
+                followed.switch = Some(switch.clone());
+            }
         }
         if switch.changed() {
+            self.workflows.followed = (switch.focused() && !switch.clicked() && !row.run.on).then(|| Followed { id: row.id, switch: Some(switch.clone()) });
             actions.push(if row.run.on { PanelAction::StopAll } else { PanelAction::ApplyProject(Box::new(project.clone())) });
         }
         if let Some(told) = translator {
@@ -238,7 +270,7 @@ impl ControlPanel {
     fn files(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, view: &WorkflowsView, actions: &mut Vec<PanelAction>) {
         let (theme, projects) = (cx.theme, &view.projects);
         let saves = projects.active.as_ref().filter(|project| project.has_files());
-        let notice = projects.notice.filter(|notice| about_files(*notice));
+        let notice = projects.saving_notice;
         if saves.is_none() && projects.saving.is_none() && projects.file_updates.is_empty()
             && projects.file_problems.is_empty() && projects.warning_ids.is_empty() && notice.is_none()
         {
@@ -247,7 +279,7 @@ impl ControlPanel {
         let lines: Vec<String> = [
             projects.saving.map(|_| words::FILE_LIVE.to_string()),
             projects.incomplete.then(|| words::FILE_INCOMPLETE.to_string()),
-            projects.file_updates.first().cloned(),
+            projects.file_updates.first().or(projects.file_finished.as_ref().filter(|_| projects.saving.is_none() && !projects.incomplete)).cloned(),
         ].into_iter().flatten().collect();
         let name = words::STOP_FILES.to_string();
         let note = lines.join("\n");

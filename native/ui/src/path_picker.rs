@@ -36,13 +36,19 @@ impl PathPicker {
         !self.path.trim().is_empty() && ui.input().preedit.is_empty()
     }
 
-    /// Draws the field, named `label`, and the button that picks a `kind` of path. Call it in every
-    /// frame that the field is shown in: it also takes the answer. Returns the field.
-    pub fn show(&mut self, ui: &mut Ui<'_>, stops: Option<&mut TabStops>, label: Key, pick: Key, kind: PickKind, enabled: bool) -> Response {
+    /// Opens the picker that was asked for, and takes the answer of the one that closed. CPUI tells
+    /// of it in one frame alone, so call this in every frame of the window, also in those that do
+    /// not show the field.
+    pub fn collect(&mut self, ui: &mut Ui<'_>) {
         self.pump.pump(ui, &self.queue);
         if let Some(outcome) = self.queue.take_outcome(&self.key) {
             self.take(outcome);
         }
+    }
+
+    /// Draws the field, named `label`, and the button that picks a `kind` of path. Returns the
+    /// field.
+    pub fn show(&mut self, ui: &mut Ui<'_>, stops: Option<&mut TabStops>, label: Key, pick: Key, kind: PickKind, enabled: bool) -> Response {
         let enabled = enabled && !self.waiting;
         let gap = ui.theme().spacing * 0.5;
         let (field, button) = ui.row().w_fill().gap(gap).items_center().children(|ui| {

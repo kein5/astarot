@@ -3662,7 +3662,7 @@ first_run_setup:
 companion:
     state_starting: "起動中"
     # The control panel follows the workflow that is on: what is on beside it, and the rest.
-    outside: "ワークフローの外でオン"
+    outside: "ワークフローの外"
     others: "ほかのワークフロー"
     default_languages: "既定のワークフローの言語"
     new_workflow_languages: "新しく作るワークフローも、この言語で始まります。"

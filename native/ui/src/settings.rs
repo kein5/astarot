@@ -1697,6 +1697,9 @@ impl App for SettingsApp {
                     recording: false,
                     saving: None,
                     file_updates: Vec::new(),
+                    file_finished: None,
+                    share_failed: false,
+                    saving_notice: None,
                     warning_ids: Vec::new(),
                     incomplete: false,
                     epoch: 0,
@@ -2431,6 +2434,7 @@ impl App for SettingsApp {
 
         // After everything that may have asked for a picker in this frame.
         self.dialog_pump.pump(ui, self.platform.dialogs.as_ref());
+        self.node_graph.collect_paths(ui);
 
         if self
             .bench

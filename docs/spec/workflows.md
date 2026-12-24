@@ -85,7 +85,7 @@ The default workflow is always first. The saved workflows follow in the order th
 - **Search.** The magnifier opens to its left into a field and is the right end of it while it is open. The magnifier keeps its place, and nothing below it moves. The list then shows only the names that hold every word typed, whatever their case and width, and one line in words when there are none. Escape in the field, or the magnifier again, closes it and shows every row. A row moved while the list is narrowed goes beside the rows it was dropped between, past the ones that are left out.
 - **Heading.** A press anywhere on the heading folds the list under it, and another opens it again (decided on 2026-12-24). It leads to no other screen. The arrow at its right end shows which of the two comes next, and takes the keyboard. "+" shows left of the arrow only while the pointer is on the heading or the keyboard is on one of its two buttons (decided on 2026-12-24). Its room stays, so nothing moves. A right click, or Shift+F10 on one of the buttons, opens the menu of the list (decided on 2026-12-24): "Sort by name", "Sort by newest", "New workflow" and "Import from a file". A sort changes the order of the saved workflows once, and "Restore the previous order" is there until that order changes again or the app quits. With fewer than two saved workflows there is nothing to sort, and the menu has only the last two. In the collapsed sidebar the icon of the workflows has the same menu, and "+" appears below it in the same way. The warnings under the list stay. Folding ends the search, and the search and "+" open the list. The app always starts with the list open. The page that the collapsed sidebar opens has every workflow, whatever is searched for or folded here.
 - **Delete.** The workflow that is open or applied, one with unsaved edits, one that cannot be read and one with a node this version does not know are not deleted. "Undo last deletion" brings the last one back until another is deleted or the app quits. The ID of a deleted workflow is never given to another one.
-- **Unreadable file.** A workflow whose file cannot be read has no row. A warning under the list gives its number, and ASTAROT does not write over the file.
+- **Unreadable file.** A workflow whose file cannot be read has no row. A warning under the list gives its number, and ASTAROT does not write over the file. In the control panel and the VR panel, one that is on keeps its row, so it can be turned off there.
 - **Unsupported nodes.** A workflow with a node this version does not know opens read-only, and its file stays as it is.
 
 While a dialog is open, the switches of the rows are disabled.
@@ -94,7 +94,7 @@ While a dialog is open, the switches of the rows are disabled.
 
 Both are dialogs of the main window (`node_graph/share.rs`). What a file holds is under [What is remembered](#what-is-remembered).
 
-- **Export** is a command of a row and of the menu beside the name of the open workflow. It writes the saved version, and the dialog says so while there are unsaved edits. The dialog shows what the file will hold: the routes, the languages and engines, and the file outputs. "Check destination folder" looks up the folder of the path the user gave and shows it. Only then does "Export" write the file.
+- **Export** is a command of a row and of the menu beside the name of the open workflow. It writes the saved version, and the dialog says so while there are unsaved edits. The dialog says that the file will hold the routes, and shows the languages and engines and the file outputs that go into it. "Check destination folder" looks up the folder of the path the user gave and shows it. Only then does "Export" write the file.
 - **Import** is a command of the menu of the list. It takes the path of a file and saves its workflow as a new one, which is not started. Sending to VRChat stays off until the user agrees to it again. The graph opens the new workflow, unless that would lose unsaved edits. In that case it stays in the list.
 
 ## The control panel
@@ -106,7 +106,7 @@ The control panel follows the workflow that is on (decided on 2026-12-24). It sh
 - **Sending to VRChat** has no switch here. Its icon in the row shows whether it is on.
 - **Files.** "Saving to files" is there while the workflow has a file output, while files are being saved, and while a warning about saved files is open. It opens to the folder, "Check destination folder" and "Start saving the selected outputs".
 - **Languages.** For a saved workflow the card says its languages, which are changed in the graph. The default workflow uses the languages of the settings, and they are edited in its card. While a saved workflow is on, they stand under "Other workflows" as the languages of the default workflow.
-- **On outside the workflow.** A feature that is on although no node of the workflow uses it has its switch in a card of its own, so it can always be turned off here.
+- **Outside the workflow.** A feature that is on although no node of the workflow uses it has its switch in a card of its own, so it can always be turned off here. So has one that a hotkey asked for and that did not start, with the reason.
 - **Other workflows** opens to a row for each of the rest, with the same parts.
 
 The panel saves no workflow, and it has no device or model settings. Those belong to the nodes. "Stop all" is at its top right. "Stop speech", "Mute", the saved phrases, the field for a message and the strip of Talk AI do not depend on the workflow.
@@ -443,7 +443,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 - **検索。** 虫眼鏡を押すと左へ広がって入力欄になり、開いている間は虫眼鏡がその右端になる。虫眼鏡の位置と、下の表示は動かない。一覧には、入力した語をすべて名前に含むワークフローだけを出す。大文字と小文字、全角と半角は区別しない。1つもないときは、その旨を1行で出す。欄でEscを押すか、もう一度虫眼鏡を押すと欄を閉じ、すべての行に戻る。絞り込んでいる間に動かした行は、隠れた行を越えて、置いた場所の前後の行の隣に入る。
 - **見出し。** 見出しのどこを押しても一覧を見出しの下に畳み、もう一度押すと開く（2026-12-24の決定）。ほかの画面へは移らない。右端の矢印が次の動きを示し、キーボードのフォーカスを受ける。「+」は矢印の左に、ポインターが見出しの上にある間か、フォーカスが見出しの2つのボタンのどちらかにある間だけ出す（2026-12-24の決定）。場所は空けておくので、ほかのものは動かない。見出しを右クリックするか、ボタンの上でShift+F10を押すと、一覧の操作のメニューが開く（2026-12-24の決定）。中身は「名前の順に並べ替える」「新しい順に並べ替える」「ワークフローを新規作成」「ファイルから取り込む」である。並べ替えは、保存したワークフローの順番を1回だけ変える。「元の並びに戻す」は、その順番がまた変わるか、アプリを終了するまで選べる。保存したワークフローが2つに満たなければ並べ替えるものがないので、あとの2つだけを出す。畳んだサイドバーでは、ワークフローのアイコンに同じメニューがあり、「+」は同じ条件でその下に出る。一覧の下の警告は畳んでも残る。畳むと検索は終わり、検索か「+」を押すと一覧が開く。アプリの起動時は必ず開いている。畳んだサイドバーから開く一覧のページには、ここでの検索や折り畳みに関係なく、すべてのワークフローを出す。
 - **削除。** 開いているもの、適用中のもの、未保存の変更があるもの、読めないもの、この版が知らないノードを含むものは削除しない。「直前の削除を取り消す」は、次に削除するかアプリを終了するまで使える。削除したワークフローの番号は、ほかのワークフローに使わない。
-- **読めないファイル。** ファイルを読めないワークフローの行は出ない。一覧の下の警告に番号を出し、ファイルは上書きしない。
+- **読めないファイル。** ファイルを読めないワークフローの行は出ない。一覧の下の警告に番号を出し、ファイルは上書きしない。コントロールパネルとVRのパネルでは、オンになっている間だけ行を残し、そこからオフにできる。
 - **未対応のノード。** この版が知らないノードを含むワークフローは読み取り専用で開き、ファイルを変えない。
 
 ダイアログを開いている間、行のスイッチは押せない。
@@ -452,7 +452,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 どちらもメインウィンドウのダイアログで行う（`node_graph/share.rs`）。ファイルに入る内容は[記録するもの](#記録するもの)に書いてある。
 
-- **書き出し**は、行の操作と、開いているワークフローの名前の横のメニューにある。書き出すのは保存済みの版で、未保存の変更があるときはダイアログにそのことを出す。ダイアログには、ファイルに入る経路、言語とエンジン、ファイル出力を出す。「保存先を確認」を押すと、入力したパスのフォルダーを調べて表示する。そのあとの「書き出す」で初めてファイルを書く。
+- **書き出し**は、行の操作と、開いているワークフローの名前の横のメニューにある。書き出すのは保存済みの版で、未保存の変更があるときはダイアログにそのことを出す。ダイアログには、経路がファイルに入ることを書き、ファイルに入る言語とエンジン、ファイル出力を並べる。「保存先を確認」を押すと、入力したパスのフォルダーを調べて表示する。そのあとの「書き出す」で初めてファイルを書く。
 - **取り込み**は、一覧の操作のメニューにある。ファイルのパスを受け取り、その中のワークフローを新しいワークフローとして保存する。開始はしない。VRChatへの送信は、利用者がもう一度同意するまでオフである。取り込んだワークフローはグラフで開く。未保存の変更が失われるときは開かず、一覧に加えるだけにする。
 
 ## コントロールパネル
@@ -464,7 +464,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 - **VRChatへの送信**のスイッチはここにはない。オンかどうかは、行のアイコンで分かる。
 - **ファイル。** 「ファイルへの保存」は、ワークフローにファイル出力があるとき、ファイルに保存しているとき、保存したファイルについての警告が残っているときに出す。開くと、保存先のフォルダー、「保存先を確認」、「選んだ出力の保存を開始」がある。
 - **言語。** 保存したワークフローでは、カードにその言語を出す。変えるのはグラフである。既定のワークフローは設定の言語を使うので、そのカードの中で変えられる。保存したワークフローがオンの間は、「ほかのワークフロー」の下に、既定のワークフローの言語として置く。
-- **ワークフローの外でオン。** ワークフローのどのノードも使わないのにオンの機能は、別のカードにスイッチを出す。ここからいつでもオフにできる。
+- **ワークフローの外。** ワークフローのどのノードも使わないのにオンの機能は、別のカードにスイッチを出す。ここからいつでもオフにできる。ホットキーで頼んで始まらなかった機能も、理由と一緒にここに出す。
 - **ほかのワークフロー**を開くと、残りのワークフローの行が同じ形で並ぶ。
 
 パネルではワークフローを保存しない。機器とモデルの設定も置かない。どちらもノードの設定である。「すべて停止」は右上にある。「読み上げを停止」、「ミュート」、定型文、メッセージの入力欄、おしゃべりAIの帯は、ワークフローによって変わらない。

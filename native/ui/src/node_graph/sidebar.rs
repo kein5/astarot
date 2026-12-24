@@ -1313,6 +1313,12 @@ impl NodeGraphViewState {
         }
     }
 
+    /// Takes the answers of the file pickers. Call it in every frame of the main window, whatever
+    /// screen it shows.
+    pub(crate) fn collect_paths(&mut self, ui: &mut Ui<'_>) {
+        self.sidebar.share.collect(ui);
+    }
+
     pub(super) fn workflow_dialog_open(&self) -> bool {
         self.sidebar.prompt.is_some()
     }
