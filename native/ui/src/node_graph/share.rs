@@ -92,7 +92,8 @@ impl Share {
             let export = FileAction::Export(self.export.path.clone());
             let checked = projects.prepared.as_ref().filter(|(pending, ..)| *pending == export);
             if let Some((_, path, _)) = checked {
-                ui.text(tr!(flow_text::FILE_DESTINATION, path = path.clone())).w_fill();
+                let shown_path = crate::path_picker::display_path(path);
+                ui.text(tr!(flow_text::FILE_DESTINATION, path = shown_path.as_ref())).w_fill();
             }
             let ready = free && shown && self.export.ready(ui);
             crate::confirm::answers(ui, theme, |ui| {

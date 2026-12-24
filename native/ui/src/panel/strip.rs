@@ -211,7 +211,12 @@ impl ControlPanel {
         match light.io {
             Io::Files => actions.push(PanelAction::OpenFiles),
             Io::Captions => actions.push(PanelAction::ToggleCaptionOverlay),
-            Io::Chatbox if light.state == IoState::Blocked => self.chat_told = !told,
+            Io::Chatbox if light.state == IoState::Blocked => {
+                self.chat_told = !told;
+                if self.chat_told && cx.explained.is_some() {
+                    actions.push(PanelAction::DismissExplained);
+                }
+            }
             Io::Chatbox => actions.push(PanelAction::ToggleChat),
             io => actions.extend(io.feature().map(PanelAction::Toggle)),
         }
@@ -238,8 +243,12 @@ impl ControlPanel {
         if let Some((feature, refusal)) = refused {
             lines.push(("refused", ReadoutTone::Failed, feature.label().to_string(), refusal.words.clone(), refusal.page.map(to_page)));
         }
-        let missing = cx.switches.iter().filter(|view| cx.explained == Some(view.feature) && refused.is_none_or(|(told, _)| told != view.feature))
-            .find_map(|view| Some((view.feature, view.block.as_ref()?)));
+        // Show at most one blocked-icon guidance at a time so switching from a blocked feature
+        // (such as Mic) to blocked VRChat send replaces the notice instead of stacking both.
+        let missing = (!self.chat_told).then(|| {
+            cx.switches.iter().filter(|view| cx.explained == Some(view.feature) && refused.is_none_or(|(told, _)| told != view.feature))
+                .find_map(|view| Some((view.feature, view.block.as_ref()?)))
+        }).flatten();
         if let Some((feature, block)) = missing {
             lines.push(("missing", ReadoutTone::Warning, feature.label().to_string(), block.words(), Some(to_page(block.page(feature)))));
         }

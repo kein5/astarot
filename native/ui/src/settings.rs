@@ -3153,6 +3153,10 @@ impl SettingsApp {
                     self.node_graph.ask_for_files();
                     self.platform.commands.send(AppCommand::OpenSettings);
                 }
+                PanelAction::DismissExplained => {
+                    self.switches.clear_explained();
+                    ui.request_repaint();
+                }
                 PanelAction::SendMessage => {
                     if let Some(link) = &link {
                         self.message.submit(link, rules);

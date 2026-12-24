@@ -5190,6 +5190,7 @@ node_graph:
     save_files:
         ends: "Stop all ends the saving."
         close: "Close"
+        no_files: "No input is enabled for file saving in the applied workflow. Turn on an upstream node and a file node, apply the workflow, and then choose a destination."
     share:
         import_item: "Import from a file"
         import_title: "Import a workflow"
@@ -5600,6 +5601,8 @@ node_graph:
         files: "Not saving"
         files_detail: "Start saving to write the files."
         files_open: "Choose a folder"
+        upstream_off: "Upstream off"
+        upstream_off_detail: "No enabled upstream node feeds this file. Turn on an upstream node first."
         talk_ai: "No conversation"
         talk_ai_detail: "Start a conversation on the Talk AI page to run it."
         virtual_mic: "No virtual mic"

@@ -5176,6 +5176,7 @@ node_graph:
     save_files:
         ends: "「すべて停止」を押すと保存を終えます。"
         close: "閉じる"
+        no_files: "適用中のワークフローでファイルへ保存する入力がありません。上流のノードとファイル保存ノードをオンにして、ワークフローを適用してから保存先を選んでください。"
     share:
         import_item: "ファイルから取り込む"
         import_title: "ワークフローを取り込む"
@@ -5586,6 +5587,8 @@ node_graph:
         files: "保存していません"
         files_detail: "保存を始めると、ファイルに書き込みます。"
         files_open: "保存先を選ぶ"
+        upstream_off: "上流がオフ"
+        upstream_off_detail: "保存する入力がありません。上流のノードをオンにしてください。"
         talk_ai: "会話していません"
         talk_ai_detail: "おしゃべりAIのページで会話を始めると動きます。"
         virtual_mic: "仮想マイク未設定"

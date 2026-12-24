@@ -1478,3 +1478,29 @@ fn stop_all_is_idle_only_until_work_starts() {
     stage.frames(3);
     assert!(stage.node(Role::Button, &label).is_disabled());
 }
+
+#[test]
+fn pressing_blocked_vrchat_send_replaces_blocked_mic_guidance_without_stacking() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = plan_stage(340., 520.);
+    let mic_block = astarot_ui::feature_switches::Block {
+        reason: "mic_device".into(),
+        action: Some("device".into()),
+        missing: Vec::new(),
+        budget: None,
+    };
+    let mic_reason = mic_block.words();
+    stage.app.switches.iter_mut().find(|s| s.feature == Feature::MicInput).unwrap().block = Some(mic_block);
+    stage.app.explained = Some(Feature::MicInput);
+    stage.app.chat = Some(ChatView { on: Err(ChatBlock::Setting), asked: None, refusal: None });
+    stage.frames(3);
+    let mic_told = told(&name(Feature::MicInput), &mic_reason);
+    assert!(stage.says(&mic_told), "mic guidance shown initially");
+
+    // Clicking blocked VRChat send switches the guidance to VRChat send and asks to clear `explained`.
+    let chat = chat_name();
+    stage.click(Role::Button, &chat);
+    assert!(stage.take_asked().contains(&PanelAction::DismissExplained));
+    assert!(!stage.says(&mic_told), "previous mic guidance must not stack with VRChat send guidance");
+    assert!(stage.says(&chat), "VRChat send guidance shown");
+}

@@ -67,6 +67,8 @@ pub enum PanelAction {
     ToggleMute,
     /// A feature was pressed: on, off, or, while it is blocked, to say why.
     Toggle(Feature),
+    /// Clear the currently shown blocked-feature guidance when another icon takes over.
+    DismissExplained,
     /// Open the settings on a page: where a blocked switch is set up.
     OpenSettingsPage(PageId),
     /// Open this workflow on the graph in the main window, by its id: 0 is the default. Unsaved
