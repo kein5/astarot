@@ -47,7 +47,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, ToolStrip, danger_theme, island_comman
 
 use crate::areas::Area;
 use crate::io_flow::Projects;
-use crate::settings_frame::{PANE_RADIUS, PageId};
+use crate::settings_frame::PageId;
 use crate::tab_stops::TabStops;
 use crate::voice_controls::VoiceState;
 
@@ -983,7 +983,7 @@ impl NodeGraphViewState {
                 let inset = inset - GRAPH_LINE;
                 ui.column()
                 .fill()
-                .bg(graph_ground(theme)).rounded(PANE_RADIUS)
+                .bg(graph_ground(theme)).rounded(theme.radii.group)
                 .border(GRAPH_LINE, theme.palette.border).p(GRAPH_LINE)
                 .children(|ui| {
                     // In a shallow window, let the open drawer own the workspace.
@@ -1367,7 +1367,7 @@ impl NodeGraphViewState {
         let failed = !self.recovery.message.is_empty();
         let detail = if failed { self.recovery.message.clone() } else if live || self.recovery.pending { String::new() } else { ng::ALL_STOPPED_DETAIL.to_string() };
         let one_line = room >= 620. * scale && !failed;
-        let size = t.typography.description.max(12.5);
+        let size = t.typography.description.max(12.);
         ui.row().max_w(room.max(120.)).min_h(38. * scale).pl(12.).pr(if self.recovery.available { 4. } else { 14. }).py(3.).gap(10.).items_center()
             .bg(t.palette.surface_elevated).border(1., t.palette.border).rounded(t.radii.control)
             .children(|ui| {

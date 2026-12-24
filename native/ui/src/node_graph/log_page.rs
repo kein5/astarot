@@ -189,7 +189,7 @@ impl LogPage {
             ui.request_repaint_after(LOOK_AGAIN);
         }
         let mut first = None;
-        ui.column().fill().p(inset).bg(theme.palette.canvas).rounded(10.).items_center().children(|ui| {
+        ui.column().fill().p(inset).bg(theme.palette.canvas).rounded(theme.radii.group).items_center().children(|ui| {
             // The times stand beside what the other pages have in this width.
             let widest = setting_content_max_width(theme) + Took::new(ui, theme, 0).width();
             ui.column().fill().max_w(widest).gap(theme.spacing.small).children(|ui| {

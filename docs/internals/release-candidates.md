@@ -67,7 +67,7 @@ There are two exceptions. When you use one, say so in the pull request, with the
 When a published version (`X.Y.Z`) has a bug to fix urgently, `main` may already hold work for the next minor series. Because `release/X.Y` stays at the published series, patches ship from `release/X.Y` without pulling in newer features from `main` (before ADR-020, 0.5.2 used a `release/X.Y.Z` branch cut from `main` in #617).
 
 1. Merge the fix into `main` through a PR as usual.
-2. Cut a working branch from `origin/release/X.Y`. For the already-shipped `0.8` series (which pre-dates `release/X.Y`), if a patch is needed before `0.9.0` ships, first create `release/0.8` on demand from the `v0.8.0` tag (`git branch release/0.8 v0.8.0 && git push -u origin release/0.8`), leave `release/0.8.0` untouched, and cherry-pick the `release/*` workflow and release-tooling commits from `main` onto `release/0.8` (because `v0.8.0`'s workflows only allow `main` and `develop`).
+2. Cut a working branch from `origin/release/X.Y`.
 3. Bring in only the fix and any changes needed to build on `release/X.Y`. Take the commits of the `main` PRs with `git cherry-pick -x`, leaving out merge commits. Check with `git diff` that the files brought in match the result merged on `main`, and write the PRs brought in and the reasons in the PR into `release/X.Y`.
 4. Bump the version to `X.Y.(Z+1)` and write the changelog section and release notes as for a stable release (step 1 of [Build the candidates](#build-the-candidates), [release notes format](../release-notes/README.md)). If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`.
 5. Merge the PR into `release/X.Y` with a merge commit. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
@@ -98,7 +98,7 @@ A successful candidate build does not mean that everything about the release fil
 - Candidates are not published files. Only candidates built by a manual run can become a draft. The result of "Release: Windows candidate" run on a PR into `release/*` cannot be used ([Build the candidates](#build-the-candidates)).
 - Candidates are kept for 7 days. After that, build them again.
 - The Linux and Windows candidates are built from the same commit on the same branch. If the branch moves to a new commit, build both again ([Make the draft](#make-the-draft)).
-- The candidate build neither downloads nor bundles speech.cpp or RVC models. If OCR weights or Mia2026 material are in the release files, the checks stop the build. The Linux check looks at paths and file types, so it cannot recognize weights under a changed name ([Linux build](linux-build-pipeline.md#acceptance-and-exclusions), [AppImage](appimage.md#acceptance-and-limits)).
+- The candidate build neither downloads nor bundles speech.cpp or RVC models. If OCR weights or Mia2026 material are in the release files, the checks stop the build. The check refuses a file with a model's extension wherever it is and whatever its name (`MODEL_EXTENSIONS` in `tools/distribution_policy.py`), but it cannot recognize weights under a changed extension ([Linux build](linux-build-pipeline.md#acceptance-and-exclusions), [AppImage](appimage.md#acceptance-and-limits)).
 
 ### Signatures and verification
 
@@ -170,7 +170,7 @@ Whoever could replace the package on the release page could replace that `.sha25
 
 Keep immutable releases turned on. A release published while the setting is off can have its assets replaced, and `/VERSION` for that version would install whatever is there.
 
-So "Release: verified draft" checks the setting before anything else, and makes no draft while it is off (`python -m tools.prepare_release immutable-releases`, decided on 2026-11-25 in #1156). Reading the setting needs admin read access to the repository, which a workflow's `GITHUB_TOKEN` cannot be given. The check therefore reads it with its own token, the repository secret `IMMUTABLE_RELEASES_READ_TOKEN`, and only that step gets the secret (`tests/voice/test_security_regressions.py` checks this).
+So "Release: verified draft" checks the setting before anything else, and makes no draft while it is off (`python -m tools.prepare_release immutable-releases`, decided on 2026-11-25 in #1156). Reading the setting needs admin read access to the repository, which a workflow's `GITHUB_TOKEN` cannot be given. The check therefore reads it with its own token, the secret `IMMUTABLE_RELEASES_READ_TOKEN`, and only that step gets the secret (`tests/voice/test_security_regressions.py` checks this).
 
 - The token is a fine-grained personal access token limited to this repository ("Only select repositories": `kein5/astarot`). Its only repository permission is "Administration": read; "Metadata": read comes with it. It is the secret `IMMUTABLE_RELEASES_READ_TOKEN` of the environment `release`, which only `release/*` branches may use.
 - When the token is missing or has expired, or the setting is off, the step stops with a message that names the secret, and no draft is made. The API answers 404 both when the setting is off and when the token cannot read it, so check both.
@@ -466,7 +466,7 @@ Stop delivery in this order.
 
 3. At the top of the faulty version's release notes, add what the problem is, that delivery has been pointed back at the previous version, and guidance for users who already updated (workarounds and plans for the fix). Published releases are not deleted, so the faulty version stays in the GitHub Releases list. The deb and rpm are managed by the package manager and do not use in-app updates. Tell their users through the release notes.
 
-   A CPUI beta published without `latest.json` is not announced in the app at all. When users of the CPUI app already have the faulty version, say in its notes where the fix is (the fix's release page) and how to install it by hand: run the fix's installer, which keeps the install folder, settings and models; replace the AppImage file with the new one; or install the ZIP or tar.gz again as for any update ("Updates" in the user guide's installation page). Say the same at the top of the fix's notes.
+   The app installs the fix itself only where the manifest has a matching entry: the Windows installer, a writable AppImage and the Linux tar.gz. For the Windows ZIP and a read-only AppImage, say in the notes of the faulty version where the fix is (the fix's release page) and how to install it by hand: run the fix's installer, which keeps the install folder, settings and models; replace the AppImage file with the new one; or install the ZIP or tar.gz again as for any update ("Updates" in the user guide's installation page). Say the same at the top of the fix's notes.
 
    Nothing checks a file installed by hand before it runs. The CPUI app's signature check covers only the file it fetches itself, and the SHA-256 built into the installer covers the ZIP the installer downloads, not the installer. So the notes also tell users to check the file's build provenance before they run or replace anything, naming the fix's own workflow (`release.yml` for Windows, `build-linux.yml` for Linux) and the commit its files were built from, as `tools/prepare_release.py` does:
 
@@ -593,7 +593,7 @@ flowchart TD
 公開済みの版（`X.Y.Z`）に急いで直す不具合があり、`main`にはすでに次のマイナー系統の作業が入っているときの手順です。`release/X.Y`が公開済み系統を保持しているため、`main`の新しい変更を混ぜずに`release/X.Y`からパッチを出せます（ADR-020以前は0.5.2を`main`から切った`release/X.Y.Z`で準備しました。#617）。
 
 1. 修正は通常どおり`main`へのPRでマージします。
-2. `origin/release/X.Y`から作業ブランチを切ります。移行前に公開した`0.8`系統に`0.9.0`公開前のパッチが必要になった場合は、`release/0.8.0`には触れず、必要になった時点で`v0.8.0`タグから`release/0.8`を作成し（`git branch release/0.8 v0.8.0 && git push -u origin release/0.8`）、`v0.8.0`時点のワークフローが`main`と`develop`しか許可していないため`main`の`release/*`対応ワークフローおよびリリース用ツールのコミットも`release/0.8`へcherry-pickしてから作業ブランチを切ります。
+2. `origin/release/X.Y`から作業ブランチを切ります。
 3. 取り込むのは、その修正と、`release/X.Y`の状態でビルドするのに要る変更だけです。`main`のPRのコミットを`git cherry-pick -x`で取り込み、マージコミットは除きます。取り込んだファイルが`main`でマージした結果と同じかを`git diff`で確かめ、`release/X.Y`へのPRに取り込んだPRと理由を書きます。
 4. 版を`X.Y.(Z+1)`へ上げ、通常の正式版と同じ手順でCHANGELOGの節とリリースノートを書きます（[候補を作る](#候補を作る)の1、[リリースノートの書式](../release-notes/README.md)）。版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。
 5. `release/X.Y`へのPRはマージコミットで統合します。`CHANGELOG.md`の節はブランチ上のコミットにリンクしているため、squashやrebaseは使いません。
@@ -624,7 +624,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 - 候補は公開物ではありません。下書きを作れるのは、手動実行で作った候補だけです。`release/*`宛てのPRで動いた「Release: Windows candidate」の結果は使えません（[候補を作る](#候補を作る)）。
 - 候補の保存期間は7日です。過ぎたら作り直します。
 - LinuxとWindowsの候補は、同じブランチの同じコミットから作ります。コミットが進んだら、両方を作り直します（[下書きを作る](#下書きを作る)）。
-- 候補のビルドはspeech.cppとRVCのモデルを取得も同梱もしません。OCRの重みとMia2026の素材は、配布物に入っていると検査で止まります。Linuxの検査はパスとファイルの種類で調べるもので、名前を変えた重みは見分けられません（[Linuxのビルド](linux-build-pipeline.md#受け入れ試験と除外)、[AppImage](appimage.md#受け入れ試験と制限)）。
+- 候補のビルドはspeech.cppとRVCのモデルを取得も同梱もしません。OCRの重みとMia2026の素材は、配布物に入っていると検査で止まります。検査はモデルの拡張子を持つファイルを場所と名前によらず止めますが（`tools/distribution_policy.py`の`MODEL_EXTENSIONS`）、拡張子を変えた重みは見分けられません（[Linuxのビルド](linux-build-pipeline.md#受け入れ試験と除外)、[AppImage](appimage.md#受け入れ試験と制限)）。
 
 ### 署名と照合
 
@@ -696,7 +696,7 @@ CPUIのアプリのインストーラー（0.9.0-beta.1から）は、0.8.xま�
 
 immutable releasesは有効のままにします。設定を切っている間に公開したリリースは資産を差し替えられるので、その版への`/VERSION`は、差し替えたものをそのまま入れてしまいます。
 
-そのため「Release: verified draft」は、最初にこの設定を確かめ、無効なら下書きを作りません（`python -m tools.prepare_release immutable-releases`。2026-11-25に#1156で決定）。設定を読むにはリポジトリのadminの読み取りの権限が要り、ワークフローの`GITHUB_TOKEN`にはその権限を付けられません。そこでこの確認は専用のtokenで読みます。tokenはリポジトリのSecretsの`IMMUTABLE_RELEASES_READ_TOKEN`に置き、この手順だけに渡します（`tests/voice/test_security_regressions.py`が確かめます）。
+そのため「Release: verified draft」は、最初にこの設定を確かめ、無効なら下書きを作りません（`python -m tools.prepare_release immutable-releases`。2026-11-25に#1156で決定）。設定を読むにはリポジトリのadminの読み取りの権限が要り、ワークフローの`GITHUB_TOKEN`にはその権限を付けられません。そこでこの確認は専用のtokenで読みます。tokenはSecretsの`IMMUTABLE_RELEASES_READ_TOKEN`に置き、この手順だけに渡します（`tests/voice/test_security_regressions.py`が確かめます）。
 
 - tokenは、このリポジトリだけに絞ったfine-grained personal access tokenです（「Only select repositories」で`kein5/astarot`）。リポジトリの権限は「Administration」の読み取りだけで、「Metadata」の読み取りは自動で付きます。`release/*`ブランチだけが使えるenvironment`release`のSecretsの`IMMUTABLE_RELEASES_READ_TOKEN`に入れます。
 - tokenがないとき、期限が切れたとき、設定が無効なときは、Secretsの名前を挙げて止まり、下書きを作りません。APIは、設定が無効なときもtokenが設定を読めないときも404を返すので、両方を確かめます。
@@ -992,7 +992,7 @@ GitHubは`main`のREADMEをリポジトリの入口に表示します。正式�
 
 3. 問題のある版のリリースノートの先頭に、見つかった問題の内容、配信を前版へ戻していること、すでに更新した利用者向けの案内（回避策や修正版の予定）を書き足します。公開済みのリリースは消さないため、GitHub Releasesの一覧には問題のある版が残ります。debとrpmはパッケージマネージャー管理のためアプリ内更新を使いません。案内はリリースノートで知らせます。
 
-   `latest.json`なしで公開したCPUIのベータ版は、アプリの中では通知されません。CPUIのアプリの利用者がすでに問題の版を使っているときは、問題の版のノートに、修正版の場所（修正版のリリースのページ）と、手で入れる方法を書きます。修正版のインストーラーを実行する（インストール先のフォルダー、設定、モデルはそのまま）、AppImageのファイルを新しいものに置き換える、ZIPとtar.gzはふだんの更新と同じく入れ直す（利用者ガイドのインストールのページの「更新」）、のどれかです。修正版のノートの先頭にも同じことを書きます。
+   アプリが修正版を自分で入れられるのは、マニフェストに合う項目があるWindowsのインストーラー、書き込めるAppImage、Linuxのtar.gzだけです。WindowsのZIPと書き込めないAppImageの利用者には、問題の版のノートに、修正版の場所（修正版のリリースのページ）と、手で入れる方法を書きます。修正版のインストーラーを実行する（インストール先のフォルダー、設定、モデルはそのまま）、AppImageのファイルを新しいものに置き換える、ZIPとtar.gzはふだんの更新と同じく入れ直す（利用者ガイドのインストールのページの「更新」）、のどれかです。修正版のノートの先頭にも同じことを書きます。
 
    手で入れるファイルは、実行する前に何にも確かめられません。CPUIのアプリの署名の確かめは、アプリが自分で取得したファイルだけが対象です。インストーラーに組み込んだSHA-256は、インストーラーが取得するZIPを確かめるもので、インストーラー自身は確かめません。そのため、ノートには、実行や置き換えの前にファイルのビルドの来歴を確かめるよう書きます。`tools/prepare_release.py`と同じく、修正版のワークフロー（Windowsは`release.yml`、Linuxは`build-linux.yml`）と、修正版のファイルを組んだコミットを指定します。
 

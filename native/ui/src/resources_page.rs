@@ -1438,7 +1438,7 @@ fn measured_bar(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, d
     let heights = BarHeights::of(ruler.resource);
     let top = if ruler.limit.is_some() { (heights.tag * scale).round() } else { 0.0 };
     let (bar_h, ticks_h) = ((heights.actual * scale).round(), (heights.ticks * scale).round());
-    let mark_font = Font::mono((theme.typography.description - 1.0).max(10.0));
+    let mark_font = Font::mono(theme.typography.description);
     let name_font = name_font(theme);
     let radius = bar_radius(theme, bar_h);
 
