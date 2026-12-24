@@ -43,7 +43,7 @@ use crate::core_link::{CoreLink, endpoint};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::recognition_language;
 use crate::setting_rows::{
-    Destination, ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, found_choice_row, example_placeholder, key_row, said_under, slider_row, switch_row, text_field,
+    Destination, ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, found_choice_row, example_placeholder, key_row, said_under, slider_row, switch_row, text_field, working_choice_row,
 };
 use crate::settings_frame::{PageUi, sections};
 
@@ -695,7 +695,8 @@ impl TranscriptionPage {
         let listening_match = self.downloads.find_by_path("asr", &listening_path).map(|model| (model.id.clone(), model.name.clone()));
         let effective = if listening_path.is_empty() { &mic_match } else { &listening_match };
         let listening_reason = effective.as_ref().and_then(|(id, _)| listening_pick?.selected_reason(id));
-        let waiting = self.downloads.is_busy().then(|| self.downloads.waits_for());
+        let (mic_work, listening_work) = (self.downloads.field_work("asr"), self.downloads.field_work("asr_listening"));
+        let waiting = mic_work.is_some();
         let servers_busy = link.is_some_and(|link| link.backend().core().recognition_models_busy());
 
         // Mic input's model: unset, own file (if saved outside catalog), and downloaded catalog models.
@@ -710,9 +711,9 @@ impl TranscriptionPage {
             mic_path.clone()
         };
         mic_options.extend(downloaded.iter().cloned());
-        let mic_disabled = !ready || waiting.is_some() || servers_busy || downloaded.is_empty();
+        let mic_disabled = !ready || waiting || servers_busy || downloaded.is_empty();
         let mic_row = ChoiceRow {
-            blocked: if waiting.is_some() { waiting } else if servers_busy { Some(feedback::STOP_AUDIO) } else if downloaded.is_empty() {
+            blocked: if waiting { None } else if servers_busy { Some(feedback::STOP_AUDIO) } else if downloaded.is_empty() {
                 Some(if self.downloads.models().is_empty() { feedback::NO_MODELS } else { source_models::NONE_ON_PC })
             } else { None },
             id: rows::MIC_MODEL,
@@ -723,7 +724,7 @@ impl TranscriptionPage {
             disabled: mic_disabled,
             refusal: None,
         };
-        let chosen = choice_row(ui, theme, page, mic_row);
+        let chosen = working_choice_row(ui, theme, page, mic_row, mic_work.as_ref());
         if let Some(reason) = picks.mic.and_then(|pick| pick.selected_reason(&mic_value)) {
             describe(ui, theme, &reason);
         }
@@ -774,10 +775,10 @@ impl TranscriptionPage {
             listening_options.retain(|(id, _)| id.is_empty() || id == &listening_value);
         }
         let listening_busy = link.is_some_and(|link| link.backend().core().listening_model_busy());
-        let listening_disabled = !ready || waiting.is_some() || listening_pending || listening_busy
+        let listening_disabled = !ready || waiting || listening_pending || listening_busy
             || listening_options.len() < 2;
         let listening_row = ChoiceRow {
-            blocked: if waiting.is_some() { waiting } else if listening_busy || servers_busy { Some(feedback::STOP_AUDIO) } else { None },
+            blocked: if waiting { None } else if listening_busy || servers_busy { Some(feedback::STOP_AUDIO) } else { None },
             id: rows::LISTENING_MODEL,
             label: realtime_text::LISTENING_MODEL,
             description: Some(realtime_text::LISTENING_MODEL_HELP),
@@ -787,7 +788,7 @@ impl TranscriptionPage {
             refusal: listening_refusal.as_deref(),
         };
         let chosen = page.row(ui, rows::LISTENING_MODEL, theme.spacing.xsmall, |ui, page| {
-            let chosen = choice_row(ui, theme, page, listening_row);
+            let chosen = working_choice_row(ui, theme, page, listening_row, listening_work.as_ref());
             if let Some(reason) = listening_reason {
                 describe(ui, theme, &reason);
             }

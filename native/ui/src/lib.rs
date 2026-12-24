@@ -62,6 +62,7 @@ pub mod updater_page;
 pub mod user_models;
 pub mod virtual_mic;
 pub mod vrchat_page;
+mod way_out;
 pub mod voice_controls;
 pub mod vr_ui;
 

@@ -1560,7 +1560,7 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
     });
     assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Speaker A"), "the system's default");
     let reads_before_refresh = run.received();
-    stage.tab_to(Role::Button, "Refresh devices");
+    stage.tab_to(Role::Button, "Microphone device: Refresh devices");
     stage.key(Key::Space);
     stage.frames(2);
     let received = run.received();
@@ -1608,7 +1608,7 @@ fn refreshing_devices_keeps_the_missing_speaker_until_reselected_without_startin
     });
     assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Disconnected · Headset"));
     let mark = run.received().len();
-    stage.tab_to(Role::Button, "Refresh devices");
+    stage.tab_to(Role::Button, "Speaker device: Refresh devices");
     stage.key(Key::Space);
     stage.frames(2);
     assert_eq!(run.received()[mark..].iter().filter(|p| *p == "/get/data/selectable_speaker_device_options").count(), 1);
@@ -2634,11 +2634,11 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     assert!(stage.app.frame.open_setting("tts.mode"));
     stage.frames_until("the keyboard is on what is read", |stage| stage.focused() == Some((Role::ComboBox, mode.to_owned())));
     stage.key(Key::Down);
-    stage.frames_until("the core refuses what is read", |stage| stage.says("The speech settings could not be saved. Choose an output and the server to use."));
+    stage.frames_until("the core refuses what is read", |stage| stage.says("Not saved. Choose an output and the server to use."));
     assert_eq!(voice(&stage, "mode"), "off", "nothing was saved");
     // It is said under the row that was changed, before the next one.
     let refused: Vec<_> = stage.ctx.accessibility().nodes.iter()
-        .filter(|(_, n)| [n.label(), n.value()].contains(&Some("The speech settings could not be saved. Choose an output and the server to use.")))
+        .filter(|(_, n)| [n.label(), n.value()].contains(&Some("Not saved. Choose an output and the server to use.")))
         .filter_map(|(_, n)| n.bounds()).collect();
     let [row, next] = [mode, "Translation to read aloud"].map(|name| stage.node(Role::ComboBox, name).bounds().expect("bounds"));
     assert!(!refused.is_empty() && refused.iter().all(|said| said.y0 >= row.y0 && said.y1 <= next.y0), "{refused:?} is not between {row:?} and {next:?}");
