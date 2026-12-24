@@ -622,4 +622,55 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn gap_every_part_of_an_items_audio_counts() {
+        let mut c = ready(TurnTaking::App);
+        c.step(audio("r1", "item_1", 100));
+        c.step(audio("r1", "item_1", 100));
+        c.step(played("item_1", 150));
+        assert_eq!(sent(&c.step(Input::Interrupt)), vec![ProviderCommand::CancelResponse { response_id: "r1".into() }, truncate("item_1", 150)]);
+    }
+
+    #[test]
+    fn gap_a_second_item_has_its_own_count() {
+        let mut c = ready(TurnTaking::App);
+        c.step(audio("r1", "item_1", 300));
+        c.step(played("item_1", 300));
+        c.step(audio("r1", "item_2", 100));
+        assert!(matches!(c.phase(), Phase::Answering(Answer { played_ms: 0, .. })));
+        c.step(done("r1", Status::Completed));
+        c.step(played("item_2", 100));
+        assert_eq!(c.phase(), &Phase::Listening);
+    }
+
+    #[test]
+    fn gap_an_answer_heard_before_its_end_is_told_ends_with_it() {
+        let mut c = ready(TurnTaking::App);
+        c.step(audio("r1", "item_1", 100));
+        c.step(played("item_1", 100));
+        assert!(matches!(c.phase(), Phase::Answering(_)));
+        c.step(done("r1", Status::Completed));
+        assert_eq!(c.phase(), &Phase::Listening);
+    }
+
+    #[test]
+    fn gap_another_answer_replaces_one_without_cancelling_it() {
+        for (start, first) in [(false, audio("r2", "item_2", 10)), (true, started("r2"))] {
+            let mut c = ready(TurnTaking::App);
+            c.step(audio("r1", "item_1", 600));
+            c.step(played("item_1", 50));
+            let effects = c.step(first);
+            assert_eq!(effects[..2], [Effect::Tell(Event::StopPlayback), Effect::Send(truncate("item_1", 50))], "{start}");
+            assert_eq!(effects.len(), 3);
+        }
+    }
+
+    #[test]
+    fn gap_an_answer_that_starts_without_an_id_takes_it_from_its_audio() {
+        let mut c = ready(TurnTaking::App);
+        c.step(started(""));
+        c.step(audio("r1", "item_1", 10));
+        assert_eq!(sent(&c.step(Input::Interrupt))[0], ProviderCommand::CancelResponse { response_id: "r1".into() });
+    }
 }
