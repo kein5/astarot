@@ -24,8 +24,8 @@ Reading only what is relevant is enough.
 | Features, the API (IPC endpoints), data formats, cross-cutting behavior, contracts | `docs/spec/README.md` (regenerate the lists with `mise run spec`) |
 | The UI's look, operation and accessibility | `DESIGN.md` |
 | The development environment, verification commands, commit format | `docs/development.md` |
-| English text (documents, UI text, release notes, commit messages, pull requests and issues, work reports) | `docs/writing/english-guideline.md` |
-| Japanese text (documents, UI text, pull requests and issues, work reports) | `docs/writing/japanese-guideline.md` |
+| English text (documents, UI text, release notes, commit messages) | `docs/writing/english-guideline.md` |
+| Japanese text (documents, UI text) | `docs/writing/japanese-guideline.md` |
 | Launching, builds, CI, release candidates | `docs/readme_build.md`, `docs/internals/release-candidates.md` |
 | Branches, pull requests, dependencies, models offered for download, text the app shows | `CONTRIBUTING.md` |
 | Licenses of bundled components, models and dependency libraries | `NOTICE.md`, `docs/internals/licensing.md` |
@@ -71,6 +71,8 @@ After a change, run `python tools/dev.py check --changed --base origin/main`. It
   - The verification you ran, and its results
   - The verification you did not run, and why
   - Remaining concerns
+- Put the outcome in the first sentence or two of the report: done, blocked, or waiting for a decision.
+- Keep what you verified apart from what you infer. Write "done" or "fixed" only after a check confirmed it, and "not verified" with the reason instead of "this should work".
 - Give measured values with the environment and conditions they were measured under. Do not present performance on one PC as a general guarantee.
 
 ## Commits and the changelog
