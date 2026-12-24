@@ -174,7 +174,7 @@ impl Preview {
                     if !live() {
                         break;
                     }
-                    if heard.elapsed() > MAX_AGE {
+                    if heard.elapsed() > limits.audio_age {
                         return Err("preview_audio_stale");
                     }
                     socket.audio(&block).map_err(|_| failed)?;
