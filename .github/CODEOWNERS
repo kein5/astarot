@@ -1,24 +1,29 @@
 # Code owners review the pull requests that change what the project publishes: the release
 # builds, their signatures and notes, what the packages hold and the licenses shipped in them,
 # and the models the app offers for download.
-# The branch rulesets require a code owner's approval for these files. Other files have no owner,
-# and the pull-request skill (skills/pull-request/SKILL.md, "CI and the conditions for merging")
-# says who may merge them.
+# Only a code owner decides to merge a pull request that changes these files. Other files have no
+# owner, and the pull-request skill (skills/pull-request/SKILL.md, "CI and the conditions for
+# merging") says who may merge them.
 #
 # The user documentation has no owner: its pages (site/), the workflow that deploys them to GitHub
 # Pages (.github/workflows/pages.yml) and the repository's front page (README.md, docs/readmes/).
 # A mistake in them can be corrected by the next pull request (decisions of 2026-12-09).
 #
-# A pull request opened from a code owner's own account cannot be approved by that account, so
-# only a code owner merges it, past the ruleset. Keep the skill in step when this list changes.
+# The branch rulesets hold a pull request from another account until a code owner approves it. They
+# do not hold one opened from a code owner's own account: GitHub takes the rule as met without an
+# approval. For this reason the rulesets also require the check code-owner-label, which fails a pull
+# request that changes these files until a code owner adds the label code-owner-approved (decision
+# of 2026-12-23). Keep the skill in step when this list changes.
 #
 # Each entry is a plain path from the repository root, a folder ending in "/", with no wildcards:
-# the skill matches a branch's files against these paths as they are written, and
+# the check and the skill match a branch's files against these paths as they are written, and
 # tests/devtools/test_codeowners.py checks that each one exists.
 # https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
 
-# This list.
+# This list, and the check that holds a pull request that changes a file in it.
 /.github/CODEOWNERS @kein5
+/.github/workflows/code-owner-label.yml @kein5
+/tools/ci/code_owner_label.py @kein5
 
 # Building the candidates, then signing and publishing the release.
 /.github/workflows/build-linux.yml @kein5
