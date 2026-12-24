@@ -253,11 +253,21 @@ fn one_recognizer(root: &Path, queued: Arc<dyn Fn() + Send + Sync>, download: Ar
     Downloads::with(root, vec![model], transport, downloads::Options { reserve_bytes: 0, free_space: Arc::new(free_space) })
 }
 
-/// A model that is applied once it is here holds Mic input and the choice of a model until then.
-/// A download can take many minutes, and what it is waiting for is not said to be the short apply
-/// after it.
+/// Agrees to the download of [`one_recognizer`]'s model on the recognition page.
+fn agree_to_the_download(stage: &mut Stage<SettingsApp>) {
+    stage.app.open_common_settings();
+    stage.app.settings_frame_mut().open_setting("transcription.downloads");
+    let review = tr!(model_catalog::REVIEW_NAMED, name = "Test ASR").to_string();
+    stage.frames_until("the page lists the model", |stage| stage.find(Role::Button, &review).is_some_and(|n| !n.is_disabled()));
+    stage.click(Role::Button, &review);
+    stage.click(Role::CheckBox, &model_downloads::CONSENT.to_string());
+    stage.click(Role::Button, &model_downloads::START.to_string());
+}
+
+/// A model is downloaded, which can take many minutes, and then applied by itself. Mic input turns
+/// on during the download. It waits for the short apply, as the choice of a model does for both.
 #[test]
-fn what_waits_for_a_model_tells_its_download_from_its_apply() {
+fn a_model_holds_mic_input_only_while_it_is_applied() {
     let _language = astarot_i18n::testing::use_language("en");
     let (queued, let_queued_go) = held();
     let (download, let_download_go) = held();
@@ -269,49 +279,94 @@ fn what_waits_for_a_model_tells_its_download_from_its_apply() {
             true
         });
     });
+    // The microphone opens and stays silent: on a busy computer its sound would end recognition.
+    run.capture.stall(Source::Mic, true);
+    let realtime = Arc::clone(&run.realtime);
     let stage = &mut run.stage;
-    stage.app.open_common_settings();
-    stage.app.settings_frame_mut().open_setting("transcription.downloads");
-    let review = tr!(model_catalog::REVIEW_NAMED, name = "Test ASR").to_string();
-    stage.frames_until("the page lists the model", |stage| stage.find(Role::Button, &review).is_some_and(|n| !n.is_disabled()));
-    stage.click(Role::Button, &review);
-    stage.click(Role::CheckBox, &model_downloads::CONSENT.to_string());
-    stage.click(Role::Button, &model_downloads::START.to_string());
+    agree_to_the_download(stage);
 
     let start = (Role::Button, voice_route::START.to_string());
     let choices = [source_models::MIC, LISTENING_MODEL].map(|name| (Role::ComboBox, name.to_string()));
-    let held: Vec<_> = [start].into_iter().chain(choices).collect();
-    let says = |stage: &Stage<SettingsApp>, words: Key| {
-        held.iter().all(|(role, name)| {
-            let node = stage.node(*role, name);
-            node.is_disabled() && node.description().is_some_and(|why| why.contains(&words.to_string()))
-        })
+    let waits = |stage: &Stage<SettingsApp>, (role, name): &(Role, String), words: Key| {
+        let node = stage.node(*role, name);
+        node.is_disabled() && node.description().is_some_and(|why| why.contains(&words.to_string()))
+    };
+    let downloads = |stage: &Stage<SettingsApp>| {
+        choices.iter().all(|choice| waits(stage, choice, PHASE_DOWNLOADING))
+            && !stage.node(start.0, &start.1).is_disabled()
+            && !stage.says(&APPLYING.to_string())
     };
     stage.frames_until("the page lists the download that waits to start", |stage| stage.says(&PHASE_QUEUED.to_string()));
-    assert!(says(stage, PHASE_DOWNLOADING) && !stage.says(&APPLYING.to_string()));
+    assert!(downloads(stage));
     drop(let_queued_go);
     stage.frames_until("the download starts", |stage| !stage.says(&PHASE_QUEUED.to_string()));
-    assert!(says(stage, PHASE_DOWNLOADING) && !stage.says(&APPLYING.to_string()));
+    assert!(downloads(stage));
 
-    // The switch of Mic input answers a press with the same words.
-    stage.ctx.set_windows(control_panel_window(), &[Window::MAIN, control_panel_window()]);
+    let panel = |stage: &mut Stage<SettingsApp>| stage.ctx.set_windows(control_panel_window(), &[Window::MAIN, control_panel_window()]);
     let mic = Feature::MicInput.label().to_string();
+    panel(stage);
     stage.frames_until("the control panel", |stage| stage.find(Role::Switch, &mic).is_some());
-    assert!(!stage.says(&PHASE_DOWNLOADING.to_string()));
     stage.click(Role::Switch, &mic);
-    assert!(stage.says(&PHASE_DOWNLOADING.to_string()) && !stage.says(&APPLYING.to_string()));
-    assert!(!run.realtime.snapshot().mic_active && !run.realtime.snapshot().mic_request_pending);
+    stage.frames_until("Mic input turns on during the download", |_| realtime.snapshot().mic_active);
+    stage.click(Role::Switch, &mic);
+    stage.frames_until("Mic input turns off", |_| realtime.snapshot().phase == RealtimePhase::Stopped);
     stage.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
 
     drop(let_download_go);
-    stage.frames_until("the page says that the model is applied", |stage| says(stage, APPLYING));
+    stage.frames_until("the page says that the model is applied", |stage| {
+        choices.iter().chain([&start]).all(|control| waits(stage, control, APPLYING))
+    });
+    // The switch of Mic input answers a press with the same words.
+    panel(stage);
+    stage.frames_until("the control panel again", |stage| stage.find(Role::Switch, &mic).is_some());
+    assert!(!stage.says(&APPLYING.to_string()));
+    stage.click(Role::Switch, &mic);
+    assert!(stage.says(&APPLYING.to_string()));
+    assert!(!realtime.snapshot().mic_active && !realtime.snapshot().mic_request_pending);
+    stage.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+
     drop(let_apply_go);
     // The settings use a server of the user's own, so the app offers its own for the new model.
     let keep = bundled_asr_proposal::DECLINE.to_string();
     stage.frames_until("the model is applied", |stage| stage.find(Role::Button, &keep).is_some());
     stage.click(Role::Button, &keep);
-    stage.frames_until("Mic input waits no more", |stage| stage.find(Role::Button, &voice_route::START.to_string()).is_some_and(|n| !n.is_disabled()));
-    assert!(!stage.says(&APPLYING.to_string()));
+    stage.frames_until("Mic input waits no more", |stage| stage.find(start.0, &start.1).is_some_and(|n| !n.is_disabled()));
+    let why = stage.node(start.0, &start.1).description().unwrap_or_default().to_owned();
+    assert!(!why.contains(&APPLYING.to_string()), "{why}");
+}
+
+#[test]
+fn a_model_is_applied_while_mic_input_listens_through_another_server() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let (download, let_download_go) = held();
+    let mut run = Run::start_with(false, |services| {
+        services.ops.model_downloads = Arc::new(move |root| one_recognizer(root, Arc::new(|| {}), Arc::clone(&download)));
+    });
+    agree_to_the_download(&mut run.stage);
+    let realtime = Arc::clone(&run.realtime);
+    let saved = || realtime.config().get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"].as_str().unwrap_or_default().to_owned();
+    run.stage.frames_until("the model downloads", |stage| stage.says(&PHASE_DOWNLOADING.to_string()));
+    run.capture.stall(Source::Mic, true);
+    run.turn_on();
+    run.stage.frames_until("Mic input turns on during the download", |_| realtime.snapshot().mic_active);
+    assert_eq!(saved(), "");
+    let opens = |run: &Run| run.capture.opened().iter().filter(|(source, _)| *source == Source::Mic).count();
+    let opened = opens(&run);
+    assert!(opened > 0);
+
+    drop(let_download_go);
+    run.stage.frames_until("the model is applied", |_| saved().ends_with("asr.gguf"));
+    // The app offers its own server once the apply has ended, and the same recording still goes on.
+    let switch = bundled_asr_proposal::ACCEPT.to_string();
+    run.stage.frames_until("the app offers its own server", |stage| stage.find(Role::Button, &switch).is_some());
+    assert!(realtime.snapshot().mic_active);
+    assert_eq!(run.capture.running(Source::Mic), 1);
+    assert_eq!(opens(&run), opened, "the same recording goes on");
+
+    // The offer says that the switch ends this session.
+    assert!(run.stage.says(&bundled_asr_proposal::INPUTS_STOP.to_string()));
+    run.stage.click(Role::Button, &switch);
+    run.stage.frames_until("Mic input turns off with the switch", |_| realtime.snapshot().phase == RealtimePhase::Stopped);
 }
 
 /// A failure reaches the screen as the answer to the press of the switch, or as a line of its own

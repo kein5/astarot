@@ -371,7 +371,7 @@ The rules for prose are set in [the Japanese writing guideline](writing/japanese
 cargo run --locked -p text-gates -- writing                      # check only
 cargo run --locked -p text-gates -- writing --inventory          # count the findings by rule and by place
 cargo run --locked -p text-gates -- writing --update-baseline    # rewrite the baseline after fixing violations
-cargo run --locked -p text-gates -- writing --file <file>        # check text outside the repository, such as a PR description or a report (--user reads it as user-facing text)
+cargo run --locked -p text-gates -- writing --file <file>        # check text outside the repository (--user reads it as user-facing text)
 ```
 
 - It reads the Markdown that git tracks, the manual's `.mdx` files and the text in `locales/*.yml`. It does not read code blocks, inline code, URLs, link targets, HTML or quotes (lines that start with `>`). Generated files and files brought in from elsewhere are left out through `tools/writing_gate/exceptions.yml`. Code comments fall under the guidelines, but the gate does not read them for now (decision of 2026-11-23).
@@ -546,7 +546,7 @@ The owner fixes the test or quarantines it, and records which in `tools/flaky_te
 
 | Decision | What to do | Entry in `tools/flaky_tests.toml` |
 |---|---|---|
-| Fix | Find the cause and fix it. Wait for the event the test is about, not for a fixed time (the [testing skill](../skills/testing/SKILL.md), "Write tests that do not flake"). Run the test many times with a workflow on a temporary branch to show that it no longer fails (#861) | `state = "fixed"`, with `fixed` (the day the fix reached main) and `pull_request` |
+| Fix | Find the cause and fix it. Wait for the event the test is about, not for a fixed time. Run the test many times with a workflow on a temporary branch to show that it no longer fails (#861) | `state = "fixed"`, with `fixed` (the day the fix reached main) and `pull_request` |
 | Quarantine | Skip the test, name the tracking issue in the skip's reason or in a comment by it, and keep the issue open until the test runs again | `state = "quarantined"`, with `issue` |
 
 - `#[ignore]` does not skip a test that a CI step runs with `--ignored` (the tests of the real OS key stores and of the private PipeWire graph). Quarantine such a test in the step that runs it.
@@ -940,7 +940,7 @@ mise run mutation:changed -- --dry-run                    # 何を回すかだ�
 cargo run --locked -p text-gates -- writing                      # 検査だけ
 cargo run --locked -p text-gates -- writing --inventory          # 見つかったものを決まりごと、場所ごとに数える
 cargo run --locked -p text-gates -- writing --update-baseline    # 違反を直したあとに基準を書き直す
-cargo run --locked -p text-gates -- writing --file <ファイル>     # PRの本文や報告のように、リポジトリの外の文章を確かめる（--user で利用者向けとして読む）
+cargo run --locked -p text-gates -- writing --file <ファイル>     # リポジトリの外の文章を確かめる（--user で利用者向けとして読む）
 ```
 
 - 読むのは、gitが管理する Markdown、マニュアルの `.mdx`、`locales/*.yml` の文言です。コードブロック、インラインのコード、URL、リンクの行き先、HTML、引用（`>` の行）は読みません。生成するファイルと外から持ってきたファイルは `tools/writing_gate/exceptions.yml` で外します。コードのコメントは、ガイドラインの対象ですが、いまは読みません（2026-11-23 の決定）。
@@ -1114,7 +1114,7 @@ CIの `core-integration` は、`native/core` の試験をcargo-nextestの `ci` �
 
 | 決めたこと | すること | `tools/flaky_tests.toml` の項目 |
 |---|---|---|
-| 直す | 原因を見つけて直します。決まった時間でなく、試験が確かめる出来事を待ちます（[testingスキル](../skills/testing/SKILL.md)の「揺らがない試験を書く」）。一時的なブランチのワークフローで試験を何度も流し、もう落ちないことを示します（#861） | `state = "fixed"`。`fixed`（直しがmainに入った日）と `pull_request` |
+| 直す | 原因を見つけて直します。決まった時間でなく、試験が確かめる出来事を待ちます。一時的なブランチのワークフローで試験を何度も流し、もう落ちないことを示します（#861） | `state = "fixed"`。`fixed`（直しがmainに入った日）と `pull_request` |
 | 隔離する | 試験を飛ばし、飛ばす理由かそばのコメントに追跡用のIssueを書きます。試験がまた動くまでIssueは閉じません | `state = "quarantined"` と `issue` |
 
 - CIの手順が `--ignored` で流す試験（OSの本物の鍵の保管場所や、専用のPipeWireのグラフの試験）は、`#[ignore]` では飛ばせません。その試験は、流している手順の中で隔離します。

@@ -23,9 +23,11 @@ astarot_error_codes::code_table! {
         RealtimeLanguageAutoUnsupported = "realtime_language_auto_unsupported";
         RealtimeLanguageUnsupported = "realtime_language_unsupported";
 
-        // A running session that ends: the server or the connection to it, an utterance the server
-        // does not finish in time, and a mailbox the delivery does not empty.
+        // A running session that ends: the server or the connection to it, audio this PC takes too
+        // long to pass on, an utterance the server does not finish in time, and a mailbox the
+        // delivery does not empty.
         RealtimeSessionFailed = "realtime_session_failed";
+        RealtimeAudioLate = "realtime_audio_late";
         RealtimeAsrTimeout = "realtime_asr_timeout";
         RealtimeUpdatesOverflow = "realtime_updates_overflow";
 
@@ -72,6 +74,7 @@ mod tests {
             own,
             [
                 "realtime_session_failed",
+                "realtime_audio_late",
                 "realtime_asr_timeout",
                 "realtime_capture_failed",
                 "realtime_capture_stop_failed",
