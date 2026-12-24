@@ -487,6 +487,19 @@ impl Session {
         self.stopped() && self.inner.worker.pending()
     }
 
+    /// Whether [`Self::caption_worker_stopping`] turns false within `timeout`. Another stop that
+    /// looks at the worker at the same moment hides for that moment that there is none.
+    pub fn caption_worker_gone_within(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while self.caption_worker_stopping() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
+
     /// Recheck permission to start before and after opening the first device.
     /// The worker calls this outside its locks. Reconnecting an already running
     /// session after a mute change does not repeat the initial check.

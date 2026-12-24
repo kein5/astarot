@@ -46,6 +46,9 @@ const QUIET_SOUND_MS: u32 = 300;
 const SETTINGS_KEY: Setting<RealtimeAsrSettings> = keys::REALTIME_ASR_SETTINGS;
 /// A started server enforces its own start timeout; this only bounds a switch's wait.
 const ASR_SERVER_WAIT: Duration = Duration::from_secs(120 + 5);
+/// How long the switch's stop waits for the caption worker to be seen gone before it answers that
+/// it could not confirm it. What it stops is already told to stop, and no lock is held meanwhile.
+const CONFIRM_STOP: Duration = Duration::from_millis(500);
 const ASR_START_FAILURES: [SpeechCode; 8] = [SpeechCode::SpeechServerOutOfMemory, SpeechCode::SpeechServerStartTimeout,
     SpeechCode::SpeechServerVulkanMissing, SpeechCode::SpeechServerDeviceFailed, SpeechCode::SpeechBundleMissingOrInvalid,
     // #517 and #2006: the three codes of a model file speech.cpp refused, each with its own words.
@@ -1532,11 +1535,12 @@ impl Core {
 
     /// `_disableRealtimeToggle`.
     pub(crate) fn disable_realtime_toggle(self: &Arc<Self>, source: Source) -> Reply {
-        let unconfirmed = {
+        let stopped = {
             let mut state = self.realtime().state();
             self.invalidate_locked(&mut state, source);
-            state.owners[index(source)].as_ref().is_some_and(|owner| owner.session.caption_worker_stopping())
+            state.owners[index(source)].as_ref().map(|owner| owner.session.clone())
         };
+        let unconfirmed = stopped.is_some_and(|session| !session.caption_worker_gone_within(CONFIRM_STOP));
         self.publish_realtime_toggle(source, None);
         // The microphone switch already treats true as an unconfirmed stop.
         ok(json!(unconfirmed))
@@ -3452,6 +3456,33 @@ mod tests {
         let owner = Owner { preview_refusal: Default::default(), starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint, preset: None };
         state.owners[i] = Some(owner);
         session
+    }
+
+    #[test]
+    fn a_stop_is_confirmed_once_another_look_at_the_worker_is_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let session = place_session(&core, Source::Mic);
+        let generation = || core.realtime().state().generation[index(Source::Mic)];
+        let before = generation();
+        let (busy, started) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| session.hold_worker_slot(|| {
+                busy.send(()).unwrap();
+                // Until the stop has taken effect and can only be waiting to confirm it.
+                while generation() == before {
+                    std::thread::yield_now();
+                }
+            }));
+            started.recv().unwrap();
+            assert_eq!(core.disable_realtime_toggle(Source::Mic), ok(json!(false)));
+        });
+
+        // A worker that cannot be looked at for longer stays unconfirmed.
+        let session = place_session(&core, Source::Mic);
+        session.hold_worker_slot(|| std::thread::scope(|scope| {
+            scope.spawn(|| assert_eq!(core.disable_realtime_toggle(Source::Mic), ok(json!(true))));
+        }));
     }
 
     #[test]
