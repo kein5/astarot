@@ -6,9 +6,9 @@
 mod common;
 
 use common::Ui;
-use common::readiness::{ENDPOINT, readiness_reply, request_readiness, send_readiness};
 use serde_json::{Value, json};
 
+const ENDPOINT: &str = "/get/data/feature_readiness";
 const SWITCHES: [&str; 6] = ["translation", "transcription_send", "transcription_receive", "ocr", "tts", "rvc"];
 
 /// The first answer on the endpoint after `from` whose result matches.
@@ -17,30 +17,59 @@ fn readiness_after(ui: &Ui, from: usize, what: &str, matches: impl Fn(&Value) ->
 }
 
 #[test]
-fn readiness_reply_skips_a_push_and_an_earlier_reply() {
+fn ui_request_echoes_distinct_request_ids_for_direct_replies() {
+    let ui = Ui::start();
+    ui.ready();
+    let first = ui.request(ENDPOINT, None);
+    let second = ui.request(ENDPOINT, None);
+    let write = ui.request("/set/data/voice_settings", Some(json!({ "mode": "off" })));
+    assert_eq!(first["status"], 200);
+    assert_eq!(second["status"], 200);
+    assert_eq!(write["status"], 200);
+    let first_id = first["request_id"].as_str().expect("Ui::request reply carries request_id");
+    let second_id = second["request_id"].as_str().expect("Ui::request reply carries request_id");
+    let write_id = write["request_id"].as_str().expect("Ui::request reply with data carries request_id");
+    assert!(!first_id.is_empty());
+    assert_ne!(first_id, second_id);
+    assert_ne!(second_id, write_id);
+    ui.stop();
+}
+
+#[test]
+fn ui_wait_reply_skips_a_push_and_an_earlier_reply() {
     let ui = Ui::start();
     ui.ready();
     // Start the search before a real watch push so it is always ahead of both replies.
     let from = ui.send("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": "Speakers" })));
     readiness_after(&ui, from, "reading enabled", |r| r["tts"]["reason"] != "tts_source");
-    let (_, earlier) = send_readiness(&ui);
-    assert_ne!(readiness_reply(&ui, from, &earlier)["tts"]["reason"], "tts_source");
+    let (_, earlier) = ui.send_request(ENDPOINT, None);
+    let earlier_reply = ui.wait_reply(from, ENDPOINT, &earlier);
+    assert_eq!(earlier_reply["status"], 200);
+    assert_ne!(earlier_reply["result"]["tts"]["reason"], "tts_source");
 
     ui.ok("/set/data/voice_settings", Some(json!({ "mode": "off" })));
-    let (_, current) = send_readiness(&ui);
-    assert_eq!(readiness_reply(&ui, from, &current)["tts"]["reason"], "tts_source");
+    let (_, current) = ui.send_request(ENDPOINT, None);
+    let current_reply = ui.wait_reply(from, ENDPOINT, &current);
+    assert_eq!(current_reply["status"], 200);
+    assert_eq!(current_reply["result"]["tts"]["reason"], "tts_source");
+    ui.stop();
 }
 
 #[test]
-fn readiness_reply_skips_an_earlier_reply_even_without_a_leading_push() {
+fn ui_wait_reply_skips_an_earlier_reply_even_without_a_leading_push() {
     let ui = Ui::start();
     ui.ready();
-    let (from, earlier) = send_readiness(&ui);
-    assert_eq!(readiness_reply(&ui, from, &earlier)["tts"]["reason"], "tts_source");
+    let (from, earlier) = ui.send_request(ENDPOINT, None);
+    let earlier_reply = ui.wait_reply(from, ENDPOINT, &earlier);
+    assert_eq!(earlier_reply["status"], 200);
+    assert_eq!(earlier_reply["result"]["tts"]["reason"], "tts_source");
 
     ui.ok("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": "Speakers" })));
-    let (_, current) = send_readiness(&ui);
-    assert_ne!(readiness_reply(&ui, from, &current)["tts"]["reason"], "tts_source");
+    let (_, current) = ui.send_request(ENDPOINT, None);
+    let current_reply = ui.wait_reply(from, ENDPOINT, &current);
+    assert_eq!(current_reply["status"], 200);
+    assert_ne!(current_reply["result"]["tts"]["reason"], "tts_source");
+    ui.stop();
 }
 
 #[test]
@@ -60,7 +89,7 @@ fn the_start_up_carries_every_switch_and_a_request_reads_the_same() {
             None => panic!("{id}: {switch}"),
         }
     }
-    assert_eq!(request_readiness(&ui), readiness);
+    assert_eq!(ui.ok(ENDPOINT, None), readiness);
 }
 
 #[test]
@@ -72,7 +101,7 @@ fn a_setting_that_changes_what_a_switch_needs_sends_it_again() {
     // without a request for it.
     let mark = ui.send("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": "Speakers" })));
     let reading = readiness_after(&ui, mark, "text to speech with something to read", |result| result["tts"]["reason"] != "tts_source");
-    assert_eq!(request_readiness(&ui), reading);
+    assert_eq!(ui.ok(ENDPOINT, None), reading);
     // Nothing to read again: held off, said first, leading to its page.
     let mark = ui.send("/set/data/voice_settings", Some(json!({ "mode": "off" })));
     let held = readiness_after(&ui, mark, "text to speech held off", |result| result["tts"]["reason"] == "tts_source");
@@ -167,7 +196,7 @@ fn safe_mode_holds_a_switch_over_the_limit_until_it_is_turned_off() {
     ui.ok("/set/data/resource_budget_deduction_gib", Some(json!(4)));
     let mark = ui.send("/set/enable/safe_mode", None);
     ui.wait_from(mark, "safe mode on", |line| line["endpoint"] == "/set/enable/safe_mode");
-    assert_eq!(request_readiness(&ui)["transcription_send"], json!({ "ready": true }));
+    assert_eq!(ui.ok(ENDPOINT, None)["transcription_send"], json!({ "ready": true }));
     // A deduction out of range is refused and the saved one stays.
     let refused = ui.request("/set/data/resource_budget_deduction_gib", Some(json!(65)));
     assert_eq!(refused["result"]["error_code"], "VALIDATION_CONFIG_VALUE_INVALID", "{refused}");
@@ -471,7 +500,7 @@ fn apply_user_model_backfills_on_reload_only_when_both_asr_and_vad_are_applied()
         // While running before reload, engine is still unselected, so readiness reports asr_engine
         // and direct enable is refused even though both models are present.
         assert_eq!(ui.ok("/get/data/selected_transcription_engine", None), Value::Null);
-        let readiness = request_readiness(&ui);
+        let readiness = ui.ok(ENDPOINT, None);
         assert_eq!(readiness["transcription_send"]["reason"], "asr_engine");
         assert_eq!(readiness["transcription_receive"]["reason"], "asr_engine");
         let refused = ui.request("/set/enable/transcription_send", None);
@@ -559,7 +588,7 @@ fn manual_external_server_and_model_paths_backfill_only_when_working_asr_is_conf
         );
         // Before reload, engine is still null -> blocked with asr_engine and refused on start.
         assert_eq!(ui.ok("/get/data/selected_transcription_engine", None), Value::Null);
-        assert_eq!(request_readiness(&ui)["transcription_send"]["reason"], "asr_engine");
+        assert_eq!(ui.ok(ENDPOINT, None)["transcription_send"]["reason"], "asr_engine");
         let refused = ui.request("/set/enable/transcription_send", None);
         assert_eq!(refused["status"], 400, "{refused}");
         assert_eq!(refused["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{refused}");
@@ -844,7 +873,7 @@ fn readiness_marks_corrupted_catalog_asr_and_tts_downloads_unreadable_without_ma
     );
 
     // Valid GGUF files: ready and NOTHING marked unreadable.
-    let ok_readiness = request_readiness(&ui);
+    let ok_readiness = ui.ok(ENDPOINT, None);
     assert_eq!(ok_readiness["transcription_send"], json!({ "ready": true }));
     assert_eq!(ok_readiness["tts"], json!({ "ready": true }));
     assert_eq!(ui.ok("/get/data/model_download_state", None)["unreadable"], json!([]));
@@ -853,7 +882,7 @@ fn readiness_marks_corrupted_catalog_asr_and_tts_downloads_unreadable_without_ma
     // both downloads unreadable, while the still-valid VAD download is NOT marked.
     std::fs::write(&asr_path, b"NOTGcorrupted").unwrap();
     std::fs::write(&ja_tts_path, b"NOTGcorrupted").unwrap();
-    let bad_readiness = request_readiness(&ui);
+    let bad_readiness = ui.ok(ENDPOINT, None);
     assert_eq!(bad_readiness["transcription_send"]["reason"], "asr_model_invalid");
     assert_eq!(bad_readiness["tts"]["reason"], "tts_model");
     let unreadable = ui.ok("/get/data/model_download_state", None)["unreadable"].as_array().unwrap().clone();
