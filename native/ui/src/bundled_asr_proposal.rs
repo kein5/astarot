@@ -262,6 +262,7 @@ impl BundledAsrProposal {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| match &phase {
                 Phase::Ask => {
                     ui.text(tr!(text::BODY)).w_fill();
+                    ui.text(tr!(text::INPUTS_STOP)).w_fill();
                     ui.text(tr!(text::NOTE))
                         .w_fill()
                         .text_size(theme.typography.description)

@@ -172,12 +172,12 @@ impl SettingsApp {
     /// log-folder guard or ignored by [`FeatureSwitches::press`]).
     pub(super) fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) -> bool {
         // The panel, tray and hotkey share this path. A stop must always get through.
-        if feature == Feature::MicInput && let Some(wait) = self.mic_model_changing()
+        if feature == Feature::MicInput && self.mic_model_changing()
             && self.switches.view(feature, inputs, now).starts_capture()
         {
             self.notices.add(Notice {
                 tone: NoticeTone::Warning,
-                text: wait.to_string(),
+                text: text::translation::APPLYING.to_string(),
                 key: "mic_model_changing".into(),
                 sticky: false,
                 replaces: None,
@@ -224,11 +224,11 @@ impl SettingsApp {
         }
     }
 
-    /// Why Mic input waits for a change of its model.
-    pub(super) fn mic_model_changing(&mut self) -> Option<Key> {
+    /// Whether Mic input waits for a change of its model.
+    pub(super) fn mic_model_changing(&mut self) -> bool {
         self.transcription_page.downloads_mut().mic_model_changing()
-            .or_else(|| self.downloads.mic_model_changing())
-            .or_else(|| self.user_models.mic_model_changing().then_some(text::translation::APPLYING))
+            || self.downloads.mic_model_changing()
+            || self.user_models.mic_model_changing()
     }
 
     /// Makes the press that waited for the core's first answers, once they are in.

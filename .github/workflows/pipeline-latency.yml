@@ -6,6 +6,10 @@ name: "Publish: pipeline latency on Bencher"
 # its base and told in a comment. An alert fails no required check. Hand measurements on real models
 # go to their own branch from tools/pipeline_latency_real.py, not through this workflow.
 #
+# Each OS gets a check of its own, named after its testbed (--ci-id). Without it both checks carry
+# the project's name, and GitHub shows only the newest check of a name: a pass on the OS that
+# reports last hides the other one's alert.
+#
 # It runs after that workflow from the default branch's copy of this file, never a pull request's, and
 # checks out nothing: what it takes from the measuring run is the JSON of the times. The pull
 # request's number, branches and commits come from GitHub's own record of that run. A pull
@@ -86,7 +90,7 @@ jobs:
           --adapter json --file "$RESULTS"
           --threshold-measure latency-p50 --threshold-test t_test --threshold-min-sample-size 10
           --threshold-max-sample-size 64 --threshold-lower-boundary _ --threshold-upper-boundary 0.99
-          --thresholds-reset --github-actions "$GITHUB_TOKEN"
+          --thresholds-reset --github-actions "$GITHUB_TOKEN" --ci-id "$BENCHER_TESTBED"
       - name: Send the pull request's times
         if: steps.ready.outputs.send == 'true' && github.event.workflow_run.event == 'pull_request'
         continue-on-error: true
@@ -103,4 +107,4 @@ jobs:
           --start-point "$BASE_REF" --start-point-hash "$BASE_SHA"
           --start-point-clone-thresholds --start-point-reset
           --adapter json --file "$RESULTS"
-          --github-actions "$GITHUB_TOKEN" --ci-number "$PULL_REQUEST"
+          --github-actions "$GITHUB_TOKEN" --ci-number "$PULL_REQUEST" --ci-id "$BENCHER_TESTBED"

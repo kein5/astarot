@@ -395,9 +395,15 @@ fn the_recognition_page_asks_for_nothing_that_is_on_its_way() {
     let held = Held::default();
     let (run, mut stage) = first_download(&held);
     assert_eq!(page_says(&mut stage), [NO_ENGINE, NO_VAD]);
+    let start = |stage: &Stage<SettingsApp>| {
+        let button = stage.node(Role::Button, &astarot_i18n::keys::cpui::settings::voice_route::START.to_string());
+        (button.is_disabled(), button.description().unwrap_or_default().to_owned())
+    };
+    assert_eq!(start(&stage), (true, NO_ENGINE.to_owned()));
 
     download(&mut stage, "Test asr");
     assert_eq!(page_says(&mut stage), [COMING, VAD_COMING]);
+    assert_eq!(start(&stage), (true, COMING.to_owned()));
     save_offscreen_png(&stage.target, "recognition-page-download.png");
     held.let_through("asr");
     held.let_through("apply");

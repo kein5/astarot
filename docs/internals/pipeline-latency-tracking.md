@@ -86,7 +86,9 @@ On 2026-11-21, the fake servers of the test got `TCP_NODELAY` (#738, #556) and t
 
 From 2026-11-29 to 2026-12-23, the Windows values include a delay of the app itself, not of the runner. While the core connected to a server, it waited with `select`, which on Windows can return only at a later tick of the system timer (15.6 ms) although the connection is already made. An utterance makes two connections, one to the translation server and one to the read-aloud server. In this period the p50 of `core: final to chatbox` was about 15 ms and that of `core: final to audible speech` about 20 ms or about 33 ms, depending on how many of the connections met a tick. The connection to the read-aloud server has waited this way since 2026-11-23, and since then its p50 at times reached 17 ms. #2555 changed the wait to one that ends when the connection is made (`native/net-transport/src/socket.rs`). Measured with the same test on three `windows-latest` runners, 6 runs each, the p50 values are now 2.6 to 2.9 ms and 6.4 to 7.6 ms, as before 2026-11-23. The history was not restarted for this change. Until the older values have left the latest 64 results, the upper boundary on Windows is wider than the new values need, so read the graph as well as the alerts.
 
-An alert does not make `bencher run` fail (`--error-on-alert` is not set). The send step has `continue-on-error`, so the workflow does not fail when Bencher cannot be reached either. Because the send uses `--github-actions`, however, Bencher creates a check called "Bencher Report", and that check fails when there is an alert. This check is not one of the required checks in the `main` ruleset, so it does not block merging.
+An alert does not make `bencher run` fail (`--error-on-alert` is not set). The send step has `continue-on-error`, so the workflow does not fail when Bencher cannot be reached either. Because the send uses `--github-actions`, however, Bencher creates a check for each OS, `Bencher Report (ubuntu-latest)` and `Bencher Report (windows-latest)`, and the check of an OS fails when that OS has an alert. These checks are not among the required checks in the `main` ruleset, so they do not block merging.
+
+The OS in the name comes from `--ci-id`. Older commits have two checks with the same name, `Bencher Report (astarot)`. GitHub shows only the newest check of a name, so on those commits a pass on one OS can hide an alert on the other. Read the Bencher comment on the pull request instead, which lists both testbeds.
 
 ### Setup by the maintainer
 
@@ -307,7 +309,9 @@ pushの順番と測定が終わる順番は異なることがあります。測�
 
 2026-11-29から2026-12-23までのWindowsの値には、ランナーではなくアプリ自身の遅れが入っています。中核はサーバーへの接続を`select`で待っていました。Windowsの`select`は、接続ができていても、システムタイマーの後の刻み（15.6 ms）まで戻らないことがあります。1つの発話で、翻訳のサーバーと読み上げのサーバーへ1回ずつ接続します。この期間のp50は、`core: final to chatbox`が約15 ms、`core: final to audible speech`が約20 msか約33 msで、刻みを待った接続の数で変わりました。読み上げのサーバーへの接続は2026-11-23からこの待ち方で、その日からp50が17 msに届くことがありました。#2555で、接続ができた時点で終わる待ち方に変えました（`native/net-transport/src/socket.rs`）。同じ試験を`windows-latest`のランナー3台で6回ずつ流すと、p50は2.6〜2.9 msと6.4〜7.6 msで、2026-11-23より前の水準に戻りました。この変更では履歴をやり直していません。古い値が直近の64件から出るまでは、Windowsの上側の境界が新しい値に対して広いので、アラートだけでなくグラフも見ます。
 
-アラートが出ても、`bencher run`は失敗しません（`--error-on-alert`を付けていません）。送る手順は`continue-on-error`なので、Bencherに届かないときもワークフローは失敗しません。ただし`--github-actions`を付けて送ると、Bencherが「Bencher Report」というチェックを作り、アラートがあるとそのチェックが失敗になります。このチェックは`main`のルールセットの必須のチェックに入っていないので、マージは止まりません。
+アラートが出ても、`bencher run`は失敗しません（`--error-on-alert`を付けていません）。送る手順は`continue-on-error`なので、Bencherに届かないときもワークフローは失敗しません。ただし`--github-actions`を付けて送ると、BencherがOSごとに`Bencher Report (ubuntu-latest)`と`Bencher Report (windows-latest)`のチェックを作り、アラートが出たOSのチェックが失敗になります。どちらも`main`のルールセットの必須のチェックに入っていないので、マージは止まりません。
+
+名前に入るOSは`--ci-id`で渡しています。古いコミットには、`Bencher Report (astarot)`という同じ名前のチェックが2つ付いています。GitHubは同じ名前のチェックのうち一番新しいものだけを表示するので、そのコミットでは、片方のOSの成功がもう片方のOSのアラートを隠すことがあります。代わりに、PRに付くBencherのコメントを読みます。両方のテストベッドの結果が載っています。
 
 ### 保守担当者がする準備
 

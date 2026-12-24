@@ -198,6 +198,10 @@ pub fn services() -> Services {
     services.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
     services.ocr.platform = Arc::new(NoChatReading);
     services.ops.telemetry_forced_off = Arc::new(|| true);
+    // A busy computer passes the stand-in inputs' sound on later than the app accepts, which ends
+    // the recognition under a test of something else.
+    let limits = &mut services.transcription.realtime_limits.session;
+    (limits.audio_age, limits.audio_queue) = (TIMEOUT, TIMEOUT);
     // SteamVR cannot start this app, whatever stands beside the test's executable: the tests
     // that expect no such setting do not depend on where they are built.
     services.vr.steamvr_install = None;
