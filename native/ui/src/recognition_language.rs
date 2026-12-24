@@ -9,6 +9,7 @@ use astarot_i18n::keys::companion::LIST_SEPARATOR;
 use astarot_i18n::keys::cpui::settings::transcription as text;
 use astarot_i18n::keys::realtime::AUTO_LANGUAGE;
 use astarot_i18n::{Key, tr};
+use segal_cpui::NamedOption;
 
 use crate::model_downloads::CatalogModel;
 
@@ -34,12 +35,19 @@ pub fn settings_preset(config: &Config, source: Source) -> TabSlots {
     }
 }
 
+/// The name of a language, by its code.
+fn named(code: &str) -> Option<Key> {
+    if code == AUTO { Some(AUTO_LANGUAGE) } else { Key::find(&format!("cpui.settings.recognition_languages.{code}")) }
+}
+
 /// A language by its code. One without a name here is shown by its code.
 fn name_of(code: &str) -> String {
-    if code == AUTO {
-        return AUTO_LANGUAGE.to_string();
-    }
-    Key::find(&format!("cpui.settings.recognition_languages.{code}")).map_or_else(|| code.to_owned(), |key| key.to_string())
+    named(code).map_or_else(|| code.to_owned(), |key| key.to_string())
+}
+
+/// A language as the list has it. It is found by its English name too.
+fn option(code: &str) -> NamedOption<String> {
+    NamedOption { value: code.to_owned(), label: name_of(code), also: named(code).map(|key| key.reference_text().to_owned()).into_iter().collect() }
 }
 
 /// The languages an input hears from its preset, by name: the name the list has for the language,
@@ -60,7 +68,7 @@ fn preset_names(preset: &TabSlots, catalog: &[CatalogModel]) -> String {
 /// languages by name. They are those of `model`, the one the input uses, or of the whole `catalog`
 /// where it is not known. A language `saved` for the input is among them also when the model does
 /// not take it.
-pub fn options(model: Option<&CatalogModel>, catalog: &[CatalogModel], preset: &TabSlots, saved: &InputLanguage) -> Vec<(String, String)> {
+pub fn options(model: Option<&CatalogModel>, catalog: &[CatalogModel], preset: &TabSlots, saved: &InputLanguage) -> Vec<NamedOption<String>> {
     let models = model.map_or(catalog, std::slice::from_ref);
     let mut codes: Vec<&str> = models.iter().filter(|model| model.target == "asr").flat_map(|model| &model.languages).map(String::as_str).collect();
     if models.iter().any(|model| model.detects) {
@@ -69,10 +77,11 @@ pub fn options(model: Option<&CatalogModel>, catalog: &[CatalogModel], preset: &
     if let InputLanguage::Chosen(saved) = saved {
         codes.push(saved);
     }
-    let mut options: Vec<(String, String)> = codes.into_iter().map(|code| (code.to_owned(), name_of(code))).collect();
-    options.sort_by(|(code, name), (other_code, other)| (code != AUTO, name, code).cmp(&(other_code != AUTO, other, other_code)));
+    let mut options: Vec<NamedOption<String>> = codes.into_iter().map(option).collect();
+    options.sort_by(|one, other| (one.value != AUTO, &one.label, &one.value).cmp(&(other.value != AUTO, &other.label, &other.value)));
     options.dedup();
-    options.insert(0, (PRESET.to_owned(), tr!(text::LANGUAGE_OF_PRESET, languages = preset_names(preset, catalog)).to_string()));
+    let label = tr!(text::LANGUAGE_OF_PRESET, languages = preset_names(preset, catalog)).to_string();
+    options.insert(0, NamedOption { value: PRESET.to_owned(), label, also: Vec::new() });
     options
 }
 
@@ -122,8 +131,8 @@ mod tests {
         let models = downloads.models();
         let mut preset = TargetLanguages::default().tab("1").clone();
         let of_preset = |preset: &TabSlots, model: Option<usize>, saved: InputLanguage| -> Vec<String> {
-            assert!(options(None, models, preset, &saved).iter().any(|(code, _)| code == option_of(&saved)));
-            options(model.map(|index| &models[index]), models, preset, &saved).into_iter().map(|(code, name)| format!("{code}={name}")).collect()
+            assert!(options(None, models, preset, &saved).iter().any(|option| option.value == option_of(&saved)));
+            options(model.map(|index| &models[index]), models, preset, &saved).into_iter().map(|option| format!("{}={}", option.value, option.label)).collect()
         };
         let shown = |model: Option<usize>, saved: &str| of_preset(&preset, model, InputLanguage::Chosen(saved.into()));
         let (follow, detect) = ("preset=English (language preset)", "auto=Detect automatically (auto)");
@@ -146,6 +155,15 @@ mod tests {
         let said = only_language(&models[1]).expect("it hears Japanese only");
         assert!(said.contains("Japanese only") && said.contains("日本語"), "{said}");
         assert_eq!((only_language(&models[0]), only_language(&models[2])), (None, None));
+    }
+
+    #[test]
+    fn a_language_is_found_by_its_english_name_on_a_japanese_screen() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let options = options(None, catalog().models(), &TargetLanguages::default().tab("1").clone(), &InputLanguage::Preset);
+        let german = options.iter().find(|option| option.value == "de").expect("German");
+        assert_eq!((german.label.as_str(), german.also.as_slice()), ("ドイツ語", ["German".to_owned()].as_slice()));
+        assert!(options[0].also.is_empty(), "the preset has no name of its own");
     }
 
     /// A language without a name would be shown by its code, which few people read.

@@ -2796,7 +2796,7 @@ impl SettingsApp {
             let unchanged = current.as_deref() == Some(key.as_str());
             let asked = unchanged || if yours { self.languages.set_yours(link, &key) } else { self.languages.set_target(link, 0, &key) };
             // A change still on its way takes no other: this one is asked again next time.
-            if !asked && self.languages.view().is_some_and(|view| view.languages.iter().any(|(known, _)| *known == key)) {
+            if !asked && self.languages.view().is_some_and(|view| view.languages.iter().any(|known| known.value == key)) {
                 self.avatar_controls.keep_language(yours, key);
             }
             // The next language is chosen from choices read again after this one.
