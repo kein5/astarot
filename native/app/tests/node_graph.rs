@@ -3708,7 +3708,7 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
         let open = [
             (ng::sidebar::COLLAPSE, IconName::Sidebar, side),
             (ng::sidebar::FIND, IconName::Search, side),
-            (ng::sidebar::FOLD_LIST, IconName::ChevronUp, side),
+            (ng::sidebar::FOLD_LIST, IconName::List, side),
         ];
         for (key, icon, side) in both.into_iter().chain(open) {
             check(&target, &ctx, key, icon, side, &format!("{percent}% open"));

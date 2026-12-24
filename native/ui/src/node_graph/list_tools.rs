@@ -1,6 +1,6 @@
 //! What stands over the list of workflows in the open sidebar: the search that narrows the list to
-//! the names it finds, and the button that folds the list under its heading. The rail and the
-//! page it opens always have every workflow.
+//! the names it finds, and the icon that folds the list under its heading. The rail and the page it
+//! opens always have every workflow.
 use super::rail::Column;
 use super::sidebar::{icon_buttons, icon_side};
 use crate::drawn_button::drawn_button;
@@ -13,12 +13,6 @@ pub(super) fn tool_buttons(ui: &Ui<'_>, theme: &SegalTheme, column: Column) -> c
     let base = icon_buttons(ui.theme(), icon_side(theme));
     // One that is not pressed is as plain to see as the others.
     cpui::Theme { control_height_sm: column.tool_side(ui), muted_foreground: base.foreground, ..base }
-}
-
-/// How wide the button that folds the list is: narrower than the others, so that the words after it
-/// start near the edge.
-pub(super) fn fold_width(theme: &SegalTheme) -> f32 {
-    icon_side(theme) + 12.
 }
 
 /// The room left of the text in the search field.
@@ -147,21 +141,24 @@ impl ListTools {
         keys
     }
 
-    /// The button at the start of the heading that folds the list, `height` high, with the way it
-    /// goes: up to fold it, down to open it. Returns whether it has the keyboard.
-    pub fn fold(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, height: f32, blocked: bool) -> bool {
-        let (icon, name) = if self.folded { (IconName::ChevronDown, words::UNFOLD_LIST) } else { (IconName::ChevronUp, words::FOLD_LIST) };
-        let name = name.to_string();
+    /// The icon at the start of the heading, `height` high: the one the rail has for all workflows,
+    /// at the same place. A press on it folds the list and opens it again, and one on the words
+    /// after it leads to the graph. Returns whether it has the keyboard.
+    pub fn fold(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, height: f32, blocked: bool) -> bool {
+        let name = if self.folded { words::UNFOLD_LIST } else { words::FOLD_LIST }.to_string();
         let (base, side) = (ui.theme(), icon_side(theme));
+        let (left, width) = (column.center() - height / 2., column.heading_start(height));
         let mut colors = *theme;
         colors.palette.secondary_hover = base.muted;
         // The key keeps the keyboard on the button when its name changes.
-        let button = ui.with_theme(cpui::Theme { control_height_sm: height, ..base }, |ui| ui.key("fold-workflows", |ui| {
-            let face = |p: &mut cpui::Painter<'_>| p.icon(icon, super::rail::icon_box(p, side), base.foreground);
-            drawn_button(ui, &colors, (fold_width(theme).into(), height), face, |ui| {
-                ui.button("").small().ghost().w_fill().aria_label(&name).response()
-            })
-        }));
+        let button = ui.column().w(width).pl(left).children(|ui| {
+            ui.with_theme(cpui::Theme { control_height_sm: height, ..base }, |ui| ui.key("fold-workflows", |ui| {
+                let face = |p: &mut cpui::Painter<'_>| p.icon(IconName::List, super::rail::icon_box(p, side), base.foreground);
+                drawn_button(ui, &colors, (cpui::Sizing::FILL, height), face, |ui| {
+                    ui.button("").small().ghost().w_fill().aria_label(&name).response()
+                })
+            }))
+        });
         ui.tooltip(&button, &name);
         let pressed = button.clicked();
         if pressed && !blocked {
@@ -322,7 +319,7 @@ mod tests {
             assert_eq!(listed(&shown), [default.as_str(), "Plan A", "Stream", "Ｐｌａｎ C"]);
             // Both last buttons end over the switches, and the one that folds the list is the first.
             assert_eq!((before[1].x, before[1].w), (before[2].x, before[2].w), "{language} {scale}%");
-            assert!(before[3].x < before[0].x + before[0].w && before[3].x + before[3].w < before[2].x, "{language} {scale}%");
+            assert_eq!(before[3].x + before[3].w / 2., before[0].x + before[0].w / 2., "{language} {scale}%");
 
             shown.click(words::FIND);
             assert_eq!(places(&shown), before, "{language} {scale}%: the field moves nothing");
@@ -384,6 +381,63 @@ mod tests {
         }
     }
 
+    /// The icon and the words beside it are two buttons: one folds the list and leads nowhere, the
+    /// other leads to the graph and folds nothing.
+    #[test]
+    fn the_icon_folds_the_list_and_the_words_beside_it_lead_to_the_graph() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut shown = open_sidebar((1280., 720.), 100);
+        shown.click(words::RESOURCES);
+        let press_at = |shown: &mut Shown, x: f32, y: f32| {
+            shown.1.input.pointer = Some((x, y));
+            (shown.1.input.pressed, shown.1.input.down) = (true, true);
+            shown.frames(1);
+            (shown.1.input.pressed, shown.1.input.down, shown.1.input.released) = (false, false, true);
+            shown.frames(1);
+            shown.1.input.released = false;
+            shown.frames(2);
+        };
+        let (icon, heading) = (shown.place(words::FOLD_LIST), shown.place(words::WORKFLOWS));
+        let y = icon.y + icon.h / 2.;
+        // Up to its last pixel the icon's button folds, and on another screen that screen stays.
+        for (x, rows) in [(icon.x + 1., 0), (icon.x + icon.w / 2., 4), (icon.x + icon.w - 1., 0)] {
+            press_at(&mut shown, x, y);
+            assert_eq!(listed(&shown).len(), rows, "at {x}");
+            assert!(shown.0.view.sidebar.shows_resources(), "at {x}");
+        }
+        // From their first pixel the words lead to the graph, and the list stays as it is.
+        press_at(&mut shown, heading.x + 1., y);
+        assert!(!shown.0.view.sidebar.shows_resources() && listed(&shown).is_empty());
+        shown.click(words::UNFOLD_LIST);
+        shown.click(words::RESOURCES);
+        press_at(&mut shown, heading.x + 1., y);
+        assert!(!shown.0.view.sidebar.shows_resources() && listed(&shown).len() == 4);
+    }
+
+    /// Open or folded, the list has the icon the rail has for it, at the same place.
+    #[test]
+    fn the_icon_that_folds_the_list_is_the_one_the_rail_has_for_it() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        for scale in [100, 200] {
+            let mut shown = open_sidebar((1280., 900.), scale);
+            // Every pixel of the icon, by how far it is from the ground, clear of the rail's mark.
+            let ink = |shown: &Shown, key: astarot_i18n::Key| {
+                let at = shown.place(key);
+                let (cx, cy) = ((at.x + at.w / 2.) as u32, (at.y + at.h / 2.) as u32);
+                let ground = shown.pixel(cx as f32 - 12., cy as f32 - 12.);
+                let differs = |x: u32, y: u32| shown.pixel(x as f32, y as f32).iter().zip(ground).any(|(a, b)| a.abs_diff(b) > 60);
+                (cx - 10..cx).flat_map(|x| (0..12u32).map(move |y| (x, y))).filter(|&(x, y)| differs(x, cy - 10 + y)).collect::<Vec<_>>()
+            };
+            let open = ink(&shown, words::FOLD_LIST);
+            assert!(open.len() > 12, "{scale}%: {open:?}");
+            shown.click(words::FOLD_LIST);
+            assert_eq!(ink(&shown, words::UNFOLD_LIST), open, "{scale}%");
+            shown.0.view.sidebar.collapsed = true;
+            shown.frames(3);
+            assert_eq!(ink(&shown, words::WORKFLOWS), open, "{scale}%");
+        }
+    }
+
     #[test]
     fn a_row_moved_in_a_narrowed_list_passes_the_rows_that_are_left_out() {
         let _language = astarot_i18n::testing::use_language("ja");
@@ -422,8 +476,7 @@ mod tests {
                 let (left, right, height) = ink(&shown, key);
                 assert!(right - left <= most && height <= most, "{scale}% {key}: {left} to {right}, {height} high");
                 let at = shown.place(key);
-                let wide = if key == words::FOLD_LIST { most + 12. } else { side };
-                assert!((at.w, at.h) == (wide, side), "{scale}% {key}: {at:?}");
+                assert!((at.w, at.h) == (side, side), "{scale}% {key}: {at:?}");
             }
             let nodes = shown.1.accessibility().nodes;
             let switch = nodes.iter().find(|(_, n)| n.role() == Role::Switch).and_then(|(_, n)| n.bounds()).expect("a switch");
