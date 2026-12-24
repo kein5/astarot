@@ -225,7 +225,18 @@ fn write_notice(
     until: Instant,
     report: impl FnOnce(std::io::ErrorKind) -> std::io::Result<()> + Send + 'static,
 ) {
-    if let Err(error) = write_before(until, move || create_marker(&marker)) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let worker_cancelled = Arc::clone(&cancelled);
+    let result = write_before(until, move || {
+        if worker_cancelled.load(Ordering::Acquire) {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        create_marker(&marker)
+    });
+    if let Err(error) = result {
+        cancelled.store(true, Ordering::Release);
         let _ = write_before(until, move || report(error.kind()));
     }
 }
@@ -462,7 +473,9 @@ impl AdvancedPage {
         if self.log_write.is_pending() && Instant::now() < until {
             return true;
         }
-        self.remember_interruption(&config.path(), until.min(Instant::now() + Duration::from_millis(100)));
+        // Honor the caller's shutdown deadline instead of clamping to a short fixed window that
+        // can expire before the marker-writer thread is even scheduled under CI load.
+        self.remember_interruption(&config.path(), until);
         false
     }
 
@@ -944,6 +957,29 @@ mod tests {
         let (kind, released) = finished.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(matches!(kind, std::io::ErrorKind::NotFound | std::io::ErrorKind::TimedOut));
         assert!(released, "shutdown waited for the diagnostic to unblock");
+    }
+
+    #[test]
+    fn poll_folder_at_exit_honors_the_callers_deadline_for_the_notice_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = astarot_core::config::Environment {
+            version: "0.10.0-test".to_string(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: astarot_core::config::Platform::Linux,
+            compute_devices: vec![astarot_core::config::Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let mut options = astarot_core::backend::Options::new(env);
+        options.logs = false;
+        let link = CoreLink::start(options, crate::core_link::Hooks::default());
+        let config = link.backend().core().config();
+        let mut page = AdvancedPage { folder_interrupted: true, ..AdvancedPage::default() };
+        assert!(!page.poll_folder_at_exit(config, &link, Instant::now() + Duration::from_secs(5)));
+        assert!(interruption_marker(&config.path()).is_file(), "marker must be created within caller deadline");
+        let _ = link.shutdown(Duration::from_secs(5));
     }
 
     #[test]
