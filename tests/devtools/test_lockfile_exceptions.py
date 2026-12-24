@@ -6,15 +6,10 @@ The native workspace keeps chrono out of the build.
 The motion project pins cross-spawn for execa. Check that the override remains
 necessary and that every resolved version includes the fixes.
 
-ws is not an exception either: site/motion/package.json overrides it to 8.23.0, the first release
-with the fix for GHSA-37g9-w4hg-h9qr, for @remotion/renderer (development only), which asks for
-exactly 8.21.0. A test fails once the renderer asks only for releases with the fix, or no longer
-asks for ws: then the override goes, and ws follows Remotion's updates again.
-
-parse5 is the same for the user guide: site/package.json overrides it to 8.1.1, the first release
+parse5 is not an exception either: site/package.json overrides it to 8.1.1, the first release
 with the fix for GHSA-wp8c-jm64-5g84, for unhead (development only), which asks for ^7.3.0, and
-no 7.x release has the fix. The same test fails once unhead asks only for releases with the fix,
-or no longer asks for parse5.
+no 7.x release has the fix. A test fails once unhead asks only for releases with the fix, or no
+longer asks for parse5: then the override goes.
 """
 import json
 from pathlib import Path
@@ -32,10 +27,9 @@ CROSS_SPAWN_PARENTS = {"site/motion": "execa"}
 # 7.1.0) and GHSA-w3gc-668g-rf8f (7.1.1).
 CROSS_SPAWN_FIXED = (7, 1, 1)
 # The overrides for one package each: the npm project (the folder of its package.json), the package
-# the override is for, the overridden package and its first release with the fix. ws has the fix for
-# GHSA-37g9-w4hg-h9qr from 8.23.0, and parse5 the fix for GHSA-wp8c-jm64-5g84 from 8.1.1.
+# the override is for, the overridden package and its first release with the fix. parse5 has the fix
+# for GHSA-wp8c-jm64-5g84 from 8.1.1.
 PARENT_OVERRIDES = [
-    ("site/motion", "@remotion/renderer", "ws", (8, 23, 0)),
     ("site", "unhead", "parse5", (8, 1, 1)),
 ]
 
