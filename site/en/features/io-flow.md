@@ -27,7 +27,7 @@ Speech recognition (ASR) and text to speech (TTS) have a card for each engine. C
 - **ASR (speech.cpp)** turns speech into text on your PC. **ASR (Groq Whisper)**, **ASR (OpenAI Whisper)** and **ASR (Deepgram)** send the audio to that service. **ASR (Custom Whisper server)** sends it to a server you set up. All but speech.cpp are for Windows.
 - **TTS (speech.cpp)** and **TTS (VOICEVOX)** run inside the app. **TTS (external VOICEVOX)** and the cards of COEIROINK, AivisSpeech and SHAREVOX use an engine you start yourself. All but speech.cpp read Japanese, and speech.cpp reads the other languages.
 
-Set the model, the voice and the API key under Settings → "Speech recognition (ASR)" and "Text to speech (TTS)".
+Set the model and the API key under Settings → "Speech recognition (ASR)" and "Text to speech (TTS)". You can also choose the voice in the details of a text to speech card, which open on the right when you select it. Only that card uses this voice. For the voices of VOICEVOX and similar engines, the credit and the terms of use are under the choice.
 
 The default workflow runs with the engines chosen in the settings. So does a workflow made with an earlier version, until you save it. Saving gives its cards the engines they have at that moment, and later changes in the settings do not affect them. To use another engine, replace the card with the one of that engine.
 
@@ -84,7 +84,7 @@ The ASTAROT icon in the system tray has a small mark at its lower right for the 
 | Orange "!" | Something needs you. Hover over the icon to see what |
 | Red "×" | Something could not start or stopped with an error. The control panel says why |
 
-The menu of the icon (right mouse button) lists up to eight workflows, with a check mark on the one that is on. Choose another one to turn it on. If one is running already, ASTAROT asks before it switches. Choose the one that is on, or **Stop all**, to stop everything.
+The menu of the icon (right mouse button) has the name of the workflow that is on. Choose the name or **Stop all** to stop everything. ASTAROT asks first. While a microphone card of that workflow is on, the menu also has **Mic input**, which turns only the microphone on or off. To change to another workflow, use the sidebar or the control panel.
 
 ## Save text, subtitles or speech (beta)
 
@@ -110,9 +110,9 @@ The search lists up to 64 files in total. On Linux, it checks the private subfol
 
 ## Share a workflow (beta)
 
-Open the menu of the workflow in the sidebar with the right mouse button or Shift+F10, and choose **Export to a file**. The menu beside the name of the open workflow has it too. Review what the file will hold, enter the full path to a new .json file and press **Check destination folder**. Check the resolved path before you press **Export**. The file holds the routes, the languages and translators, and the file outputs. It leaves out the workflow name, the places, names and settings of the cards, device names, folder, keys and conversations. Unsaved changes are not in it either. If export fails, a partial file may remain. Choose a new file name and export again before sharing.
+Open the menu of the workflow in the sidebar with the right mouse button or Shift+F10, and choose **Export to a file**. The menu beside the name of the open workflow has it too. Review what the file will hold, enter the full path to a new .json file and press **Check destination folder**. Check the resolved path before you press **Export**. The file holds the cards with their places, connections, names and settings, and the languages and translators of the language presets. The dialog shows the names that you gave to cards before you export. The file leaves out the workflow name, devices, reference recordings, chosen plugins, what you agreed to, folder, keys and conversations. Unsaved changes are not in it either. If export fails, a partial file may remain. Choose a new file name and export again before sharing.
 
-To receive a workflow, open the menu of the heading "Workflows" in the sidebar with the right mouse button and choose **Import from a file**. Enter the path to the shared file and press **Import**. The workflow opens in the graph as a new one. If you have unsaved changes, it is only added to the list. Importing starts nothing. Check the devices and models on this computer before you turn it on.
+To receive a workflow, open the menu of the heading "Workflows" in the sidebar with the right mouse button and choose **Import from a file**. Enter the path to the shared file and press **Import**. The workflow opens in the graph as a new one, with its cards in the same places. If you have unsaved changes, it is only added to the list. Importing starts nothing. Sending to VRChat and Talk AI stay off until you agree to them. Check the devices and models on this computer before you turn it on. You can also import a file from an earlier version, but its cards take the standard places.
 
 ## Earlier versions (0.9.0 and 0.8.0) {#earlier-versions}
 
