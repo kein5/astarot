@@ -24,7 +24,8 @@ pub fn command_for(action: TrayAction) -> AppCommand {
         TrayAction::StopTalk(id) => AppCommand::Talk(astarot_platform::TalkAction::Stop, id),
         TrayAction::StopSpeech => AppCommand::StopSpeech,
         TrayAction::ToggleMute => AppCommand::ToggleMute,
-        TrayAction::TurnOnWorkflow(id) => AppCommand::TurnOnWorkflow(id),
+        TrayAction::TurnOnMic => AppCommand::SetMicInput(true),
+        TrayAction::TurnOffMic => AppCommand::SetMicInput(false),
         // One workflow runs at a time, and turning it off stops all there is, as its switch does.
         TrayAction::TurnOffWorkflow(_) | TrayAction::StopAll => AppCommand::StopAll,
         TrayAction::Quit => AppCommand::Quit,
@@ -77,7 +78,7 @@ pub mod win32 {
     use std::thread::JoinHandle;
 
     use astarot_platform::{
-        TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayPicture, TrayService, TrayState, TrayVoice, TrayWorkflows,
+        TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayPicture, TrayRun, TrayService, TrayState, TrayVoice,
         tray_menu,
     };
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -116,7 +117,7 @@ pub mod win32 {
     struct State {
         labels: TrayLabels,
         voice: Option<TrayVoice>,
-        workflows: Option<TrayWorkflows>,
+        run: Option<TrayRun>,
         mark: TrayState,
         title: String,
         /// What the workflow does, under the title.
@@ -152,7 +153,7 @@ pub mod win32 {
                 state: Mutex::new(State {
                     labels,
                     voice: None,
-                    workflows: None,
+                    run: None,
                     mark: TrayState::default(),
                     title: title.to_owned(),
                     tooltip: String::new(),
@@ -221,8 +222,8 @@ pub mod win32 {
             self.shared.state().voice = voice;
         }
 
-        fn set_workflows(&self, workflows: Option<TrayWorkflows>) {
-            self.shared.state().workflows = workflows;
+        fn set_run(&self, run: Option<TrayRun>) {
+            self.shared.state().run = run;
         }
     }
 
@@ -372,7 +373,7 @@ pub mod win32 {
     fn show_menu(hwnd: HWND, shared: &Shared) -> Option<TrayAction> {
         let menu = {
             let state = shared.state();
-            tray_menu(&state.labels, state.voice, state.workflows.as_ref())
+            tray_menu(&state.labels, state.voice, state.run.as_ref())
         };
         // SAFETY: the menu handle is used only here and destroyed before returning; the strings
         // outlive the calls that read them.
@@ -612,7 +613,8 @@ mod tests {
         assert_eq!(command_for(TrayAction::OpenControlPanel), AppCommand::OpenControlPanel);
         assert_eq!(command_for(TrayAction::StopSpeech), AppCommand::StopSpeech);
         assert_eq!(command_for(TrayAction::ToggleMute), AppCommand::ToggleMute);
-        assert_eq!(command_for(TrayAction::TurnOnWorkflow(3)), AppCommand::TurnOnWorkflow(3));
+        assert_eq!(command_for(TrayAction::TurnOnMic), AppCommand::SetMicInput(true));
+        assert_eq!(command_for(TrayAction::TurnOffMic), AppCommand::SetMicInput(false));
         assert_eq!(command_for(TrayAction::TurnOffWorkflow(3)), AppCommand::StopAll);
         assert_eq!(command_for(TrayAction::StopAll), AppCommand::StopAll);
         assert_eq!(command_for(TrayAction::Quit), AppCommand::Quit);
@@ -621,13 +623,13 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_menu_number_picks_its_line_and_never_a_separator_or_a_greyed_line() {
-        use astarot_platform::{TrayMenuEntry, TrayVoice, TrayWorkflow, TrayWorkflows, tray_menu};
+        use astarot_platform::{TrayMenuEntry, TrayMic, TrayRun, TrayVoice, TrayWorkflow, tray_menu};
         use win32::action_for_command;
 
         let voice = TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: false };
-        let mine = TrayWorkflow { id: 3, name: "Captions".into(), on: false, can_switch: true };
-        let workflows = TrayWorkflows { listed: vec![mine], can_stop_all: false };
-        let menu = tray_menu(&default_labels(), Some(voice), Some(&workflows));
+        let mine = TrayWorkflow { id: 3, name: "Captions".into(), mic: Some(TrayMic { on: true, can_switch: false }) };
+        let run = TrayRun { workflow: Some(mine), can_stop_all: true };
+        let menu = tray_menu(&default_labels(), Some(voice), Some(&run));
         assert_eq!(action_for_command(&menu, 0), None, "0 is the menu closed without a pick");
         assert_eq!(action_for_command(&menu, menu.len() as u32 + 1), None, "past the end");
         for (entry, command) in menu.iter().zip(1..) {

@@ -147,11 +147,10 @@ impl SettingsApp {
         for feature in start {
             self.press_switch_with(feature, &link, &inputs, now);
         }
-        if !blocked.is_empty() {
-            self.tell_failed_start(now);
-        }
         for (feature, words) in blocked {
-            self.tell_blocked(feature, words);
+            if feature != Feature::MicInput || !self.tell_blocked_mic() {
+                self.tell_blocked(feature, words);
+            }
         }
         None
     }

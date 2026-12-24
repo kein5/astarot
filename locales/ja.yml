@@ -3686,6 +3686,8 @@ companion:
     saved_phrase_send_audio: "定型文{{number}}を音声つきで送る: {{text}}"
     # Under the name of a workflow, while the pointer is on the tray icon.
     tray_off: "オフ"
+    # Stands over the name of the workflow that is on, in the tray menu.
+    tray_workflow: "ワークフロー"
     # ASTAROT's own panel, not the system's Control Panel.
     menu_panel: "ASTAROTのコントロールパネルを開く"
     menu_main: "ASTAROTを開く"

@@ -4,10 +4,9 @@
 //!
 //! No consent is given here: what asks for one leads to where it is asked.
 use super::*;
-use super::workflows::uses;
 use crate::io_switch::{ChatBlock, Io, IoState, moving, on_or_off, state_of};
 use crate::node_graph::catalog::kind_visual;
-use crate::node_graph::{feature_kinds, paint_io_icon};
+use crate::node_graph::{feature_kinds, paint_io_icon, uses};
 use astarot_i18n::keys::config_page::others::send_message_to_vrc;
 use cpui::{Color, Side};
 use segal_cpui::{ItemMark, mark_turn};

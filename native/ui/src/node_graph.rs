@@ -2635,6 +2635,13 @@ pub(crate) fn feature_kinds(feature: crate::feature_switches::Feature) -> &'stat
     }
 }
 
+/// Whether `project` has a node of these kinds that is on. The default workflow is what the
+/// settings are, so all of its nodes count.
+pub(crate) fn uses(project: &Project, kinds: &[&str]) -> bool {
+    project.graph.nodes.iter()
+        .any(|node| kinds.contains(&node.kind.as_str()) && (project.id == 0 || project.graph.node_is_enabled_in_graph(&node.id)))
+}
+
 /// The inputs whose sound `project` turns into text: turning it on starts them. An input counts
 /// when a switched-on path leads from its node into a speech recognition node.
 pub(crate) fn recorded_inputs(project: &Project) -> Vec<crate::feature_switches::Feature> {

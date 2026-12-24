@@ -65,13 +65,6 @@ impl WorkflowsView {
     }
 }
 
-/// Whether `project` has a node of these kinds that is on. The default workflow is what the
-/// settings are, so all of its nodes count.
-pub(super) fn uses(project: &Project, kinds: &[&str]) -> bool {
-    project.graph.nodes.iter()
-        .any(|node| kinds.contains(&node.kind.as_str()) && (project.id == 0 || project.graph.node_is_enabled_in_graph(&node.id)))
-}
-
 /// The line under the name of a workflow. The icons of the `current` one are the buttons under its
 /// row, so its line has only the words.
 fn quiet_line(line: &RunLine, current: bool) -> Option<RunLine> {

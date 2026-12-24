@@ -247,11 +247,11 @@ fn the_control_panel_opens_beside_the_tray_where_the_work_area_is_known() {
 }
 
 #[test]
-fn the_tray_menus_workflows_do_nothing_without_a_core() {
+fn the_tray_menus_microphone_and_stop_do_nothing_without_a_core() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (mut app, config) = app_with(Platform::noop("0.8.0-cpui-test", false), dir.path());
     let before = app.snapshot();
-    for command in [AppCommand::TurnOnWorkflow(0), AppCommand::StopAll] {
+    for command in [AppCommand::SetMicInput(true), AppCommand::SetMicInput(false), AppCommand::StopAll] {
         assert_eq!(app.apply_command(command), CommandEffect::None);
     }
     assert_eq!(app.snapshot(), before);

@@ -2290,7 +2290,7 @@ impl astarot_platform::TrayService for ShownTray {
 }
 
 #[test]
-fn a_workflow_turned_on_from_the_tray_opens_the_panel_where_its_microphone_cannot_start() {
+fn mic_input_turned_on_from_the_tray_opens_the_panel_where_it_cannot_start() {
     let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -2375,7 +2375,17 @@ fn a_workflow_turned_on_from_the_tray_opens_the_panel_where_its_microphone_canno
         .with_bench_disabled();
 
     // 1. Static block: external server without a model name -> tray opens Control Panel.
-    let turn_on = || astarot_platform::AppCommand::TurnOnWorkflow(0);
+    // The workflow is on without its microphone.
+    let mut flow = astarot_ui::io_flow::IoFlow::new();
+    let default = realtime.backend().core().default_project();
+    flow.switch(&realtime, astarot_ui::io_flow::ProjectAction::Apply(Box::new(default)));
+    wait_until(Duration::from_secs(10), "the workflow is on", || {
+        !flow.finish_switch(&realtime) && realtime.backend().core().running_workflow().is_some()
+    });
+    app.poll_project_switch();
+    app.sync_voice();
+    commands.drain();
+    let turn_on = || astarot_platform::AppCommand::SetMicInput(true);
     assert_eq!(app.apply_command(turn_on()), astarot_ui::settings::CommandEffect::None);
     let mut opened = false;
     wait_until(Duration::from_secs(10), "tray opens control panel for static block", || {
@@ -2407,13 +2417,7 @@ fn a_workflow_turned_on_from_the_tray_opens_the_panel_where_its_microphone_canno
         realtime.backend().core().feature_readiness()["transcription_send"]["ready"] == true
     });
 
-    let mut flow = astarot_ui::io_flow::IoFlow::new();
-    flow.switch(&realtime, astarot_ui::io_flow::ProjectAction::StopAll);
-    wait_until(Duration::from_secs(10), "the workflow is off", || !flow.finish_switch(&realtime));
-    assert!(realtime.backend().core().running_workflow().is_none());
-
-    // Advance past feature_switches POLL_EVERY so that the readiness is read again.
-    std::thread::sleep(astarot_ui::feature_switches::POLL_EVERY + Duration::from_millis(50));
+    // The app last read what the microphone misses before the settings changed.
     commands.drain();
     assert_eq!(app.apply_command(turn_on()), astarot_ui::settings::CommandEffect::None);
     let mut opened_on_error = false;

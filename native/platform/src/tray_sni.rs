@@ -85,18 +85,20 @@ pub fn menu_id(action: TrayAction) -> i32 {
         TrayAction::Quit => 5,
         TrayAction::OpenControlPanel => 6,
         TrayAction::StopAll => 7,
-        TrayAction::TurnOnWorkflow(id) => workflow_menu_id(id, false),
-        TrayAction::TurnOffWorkflow(id) => workflow_menu_id(id, true),
+        // Two of them, so that a press on a line that was drawn as on never turns the microphone
+        // on: it may have been turned off since.
+        TrayAction::TurnOnMic => 8,
+        TrayAction::TurnOffMic => 9,
+        TrayAction::TurnOffWorkflow(id) => workflow_menu_id(id),
     }
 }
 
-/// The ids of the workflows' lines, over those of the conversations. A workflow has two of them, so
-/// that a press on a line that was drawn as on never turns it on: it may have ended since.
-fn workflow_menu_id(id: u64, on: bool) -> i32 {
-    const FIRST: i32 = 1 << 30;
-    const BITS: u32 = 29;
+/// The id of a workflow's line, over those of the conversations. Each workflow has its own, so that a
+/// menu that was drawn before another one took its place turns off neither.
+fn workflow_menu_id(id: u64) -> i32 {
+    const BITS: u32 = 30;
     // The numbers of the workflows count up from 0.
-    FIRST | i32::from(on) << BITS | (id % (1 << BITS)) as i32
+    1 << BITS | (id % (1 << BITS)) as i32
 }
 
 /// The ids of the lines that pick nothing start here, numbered in the order they come. The two kinds
@@ -140,8 +142,7 @@ mod bus {
 
     use super::{ITEM_ID, ITEM_PATH, MENU_PATH, MenuProperty, action_for_menu_id, icon_pixmap, menu_ids, menu_properties, tooltip_words};
     use crate::tray::{
-        TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayPicture, TrayPictures, TrayService, TrayState, TrayVoice, TrayWorkflows,
-        tray_menu,
+        TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayPicture, TrayPictures, TrayRun, TrayService, TrayState, TrayVoice, tray_menu,
     };
 
     const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -159,7 +160,7 @@ mod bus {
     struct State {
         labels: TrayLabels,
         voice: Option<TrayVoice>,
-        workflows: Option<TrayWorkflows>,
+        run: Option<TrayRun>,
         mark: TrayState,
         /// The icon with its mark. Empty without one: the theme's icon shows then.
         pixmaps: Vec<Pixmap>,
@@ -179,7 +180,7 @@ mod bus {
 
     impl State {
         fn menu(&self) -> Vec<TrayMenuEntry> {
-            tray_menu(&self.labels, self.voice, self.workflows.as_ref())
+            tray_menu(&self.labels, self.voice, self.run.as_ref())
         }
 
         /// The host is to fetch the menu again.
@@ -247,7 +248,7 @@ mod bus {
                 state: Mutex::new(State {
                     labels,
                     voice: None,
-                    workflows: None,
+                    run: None,
                     mark: TrayState::Off,
                     pixmaps: pixmaps(pictures(TrayState::Off)),
                     title: title.to_owned(),
@@ -324,10 +325,10 @@ mod bus {
             }
         }
 
-        fn set_workflows(&self, workflows: Option<TrayWorkflows>) {
+        fn set_run(&self, run: Option<TrayRun>) {
             let mut state = self.shared.state();
-            if state.workflows != workflows {
-                state.workflows = workflows;
+            if state.run != run {
+                state.run = run;
                 state.renew_menu();
             }
         }
@@ -672,8 +673,8 @@ mod bus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tray::tests::{labels, workflows};
-    use crate::tray::{TrayVoice, tray_menu};
+    use crate::tray::tests::{labels, run};
+    use crate::tray::{TrayMic, TrayVoice, tray_menu};
 
     fn text(words: &str) -> Option<MenuProperty> {
         Some(MenuProperty::Text(words.into()))
@@ -682,8 +683,9 @@ mod tests {
     #[test]
     fn a_menu_line_has_the_properties_a_desktop_draws_it_from() {
         let voice = TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: true };
-        let mut named = workflows();
-        named.listed[1].name = "my_captions".into();
+        let mut named = run();
+        let workflow = named.workflow.as_mut().unwrap();
+        (workflow.name, workflow.mic) = ("my_captions".into(), Some(TrayMic { on: false, can_switch: true }));
         let menu = tray_menu(&labels(), Some(voice), Some(&named));
         let line = |at: usize| {
             let mut properties = menu_properties(&menu[at]);
@@ -692,10 +694,10 @@ mod tests {
         let (flag, number) = (|on| Some(MenuProperty::Flag(on)), |n| Some(MenuProperty::Number(n)));
         assert_eq!(line(0), [text("Stop speech"), flag(false), None, None, None], "no check box");
         assert_eq!(line(1), [text("Mute"), flag(true), text("checkmark"), number(1), None]);
-        assert_eq!(line(3), [None, None, None, None, text("separator")]);
-        assert_eq!(line(4), [text("Workflows"), flag(false), None, None, None], "a heading is no check box");
-        assert_eq!(line(5), [text("Default workflow"), flag(true), text("checkmark"), number(1), None]);
-        assert_eq!(line(6), [text("my__captions"), flag(true), text("checkmark"), number(0), None], "one underscore is drawn");
+        assert_eq!(line(2), [text("Mic input"), flag(true), text("checkmark"), number(0), None]);
+        assert_eq!(line(4), [None, None, None, None, text("separator")]);
+        assert_eq!(line(5), [text("Workflow"), flag(false), None, None, None], "a heading is no check box");
+        assert_eq!(line(6), [text("my__captions"), flag(true), text("checkmark"), number(1), None], "one underscore is drawn");
     }
 
     #[test]
@@ -714,25 +716,27 @@ mod tests {
     }
 
     #[test]
-    fn a_menu_that_shows_a_workflow_as_on_never_turns_it_on() {
-        let (mut on, mut off) = (workflows(), workflows());
-        (on.listed[0].on, off.listed[0].on) = (true, false);
-        let menu = |workflows| tray_menu(&labels(), None, Some(workflows));
-        let (drawn, now) = (menu(&on), menu(&off));
-        let pressed = menu_id(TrayAction::TurnOffWorkflow(0));
-        assert_eq!(action_for_menu_id(&drawn, pressed), Some(TrayAction::TurnOffWorkflow(0)));
-        assert_eq!(action_for_menu_id(&now, pressed), None, "it ended while the menu was open");
-        // Another workflow has ids of its own.
-        assert_eq!(action_for_menu_id(&drawn, menu_id(TrayAction::TurnOnWorkflow(3))), Some(TrayAction::TurnOnWorkflow(3)));
+    fn a_menu_that_was_drawn_before_a_change_does_not_do_the_opposite_of_what_it_shows() {
+        let (drawn, mut changed) = (run(), run());
+        let workflow = changed.workflow.as_mut().unwrap();
+        (workflow.id, workflow.mic) = (4, Some(TrayMic { on: false, can_switch: true }));
+        let [drawn, now] = [drawn, changed].map(|run| tray_menu(&labels(), None, Some(&run)));
+        for (shown, what) in [
+            (TrayAction::TurnOffMic, "it never turns the microphone on"),
+            (TrayAction::TurnOffWorkflow(3), "it never stops the workflow that took its place"),
+        ] {
+            assert_eq!(action_for_menu_id(&drawn, menu_id(shown)), Some(shown));
+            assert_eq!(action_for_menu_id(&now, menu_id(shown)), None, "{what}");
+        }
     }
 
     #[test]
     fn a_menu_id_picks_its_own_action_and_never_the_menu_a_separator_or_a_greyed_line() {
         let voice = TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: false };
-        let menu = tray_menu(&labels(), Some(voice), Some(&workflows()));
+        let menu = tray_menu(&labels(), Some(voice), Some(&run()));
         let ids = menu_ids(&menu);
-        assert_eq!((&ids[..5], &ids[7..]), (&[1, 2, 7, 100, 50][..], &[101, 3, 4, 6, 102, 5][..]));
-        for nothing in [-1, 0, 1, 8, 50, 100, 101] {
+        assert_eq!((&ids[..6], &ids[7..]), (&[1, 2, 9, 7, 100, 50][..], &[101, 3, 4, 6, 102, 5][..]));
+        for nothing in [-1, 0, 1, 8, 10, 50, 100, 101] {
             assert_eq!(action_for_menu_id(&menu, nothing), None, "{nothing}");
         }
         for (id, entry) in ids.iter().zip(&menu) {
@@ -746,8 +750,8 @@ mod tests {
         let plain = tray_menu(&labels(), None, None);
         assert_eq!(menu_ids(&plain), [3, 4, 6, 100, 5]);
         // Nor does a line turn into another kind of line while the menu grows.
-        let without_workflows = tray_menu(&labels(), Some(voice), None);
-        for (id, entry) in menu_ids(&without_workflows).iter().zip(&without_workflows) {
+        let before = tray_menu(&labels(), Some(voice), None);
+        for (id, entry) in menu_ids(&before).iter().zip(&before) {
             let same = ids.iter().zip(&menu).find(|(other, _)| *other == id).map(|(_, entry)| entry);
             assert!(same.is_none_or(|same| std::mem::discriminant(same) == std::mem::discriminant(entry)), "{id}");
         }

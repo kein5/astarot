@@ -72,8 +72,8 @@ pub enum AppCommand {
     Talk(TalkAction, TalkTarget),
     /// Mute, or unmute while muted.
     ToggleMute,
-    /// Turn on the workflow of this number, as its switch does.
-    TurnOnWorkflow(u64),
+    /// Turn Mic input on or off, as the control panel's switch does. Nothing where it is so already.
+    SetMicInput(bool),
     /// Ask whether to stop everything, as every other way to it does.
     StopAll,
     /// End the app, as closing its last window does.

@@ -43,8 +43,10 @@ pub enum TrayAction {
     StopSpeech,
     StopTalk(crate::TalkTarget),
     ToggleMute,
-    /// Turn on the workflow of this number. The one that is on makes way for it.
-    TurnOnWorkflow(u64),
+    /// Turn Mic input on, and the workflow goes on as it is.
+    TurnOnMic,
+    /// Turn Mic input off, and the workflow goes on without it.
+    TurnOffMic,
     /// Turn off the workflow of this number, which stops everything.
     TurnOffWorkflow(u64),
     StopAll,
@@ -77,20 +79,28 @@ pub struct TrayVoice {
     pub muted: bool,
 }
 
-/// A workflow in the tray menu.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TrayWorkflow {
-    pub id: u64,
-    pub name: String,
+/// Mic input in the tray menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrayMic {
     pub on: bool,
     /// Whether it can be turned on now, or off while it is on.
     pub can_switch: bool,
 }
 
-/// The workflows as the tray menu has them, once the core is ready.
+/// The workflow that is on, in the tray menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayWorkflow {
+    pub id: u64,
+    pub name: String,
+    /// None where it has no microphone.
+    pub mic: Option<TrayMic>,
+}
+
+/// What runs, as the tray menu has it once the core is ready.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct TrayWorkflows {
-    pub listed: Vec<TrayWorkflow>,
+pub struct TrayRun {
+    /// One workflow is on at a time.
+    pub workflow: Option<TrayWorkflow>,
     /// Whether there is anything to stop.
     pub can_stop_all: bool,
 }
@@ -105,9 +115,10 @@ pub struct TrayLabels {
     pub stop_proxy: String,
     pub stop_speech: String,
     pub mute: String,
+    pub mic: String,
     pub stop_all: String,
-    /// The name of the group of workflows, whose lines have only the user's names.
-    pub workflows: String,
+    /// Stands over the line of the workflow, which has only the name that the user gave it.
+    pub workflow: String,
     pub quit: String,
 }
 
@@ -122,9 +133,9 @@ pub enum TrayMenuEntry {
 }
 
 /// The tray menu, top to bottom, as every tray backend shows it. What stops or silences something
-/// comes first, so that it is at once at hand, then the workflows, and then the windows. The first
-/// two are there only while `voice` and `workflows` are known.
-pub fn tray_menu(labels: &TrayLabels, voice: Option<TrayVoice>, workflows: Option<&TrayWorkflows>) -> Vec<TrayMenuEntry> {
+/// comes first, so that it is at once at hand, then the workflow that is on, and then the windows.
+/// The first two are there only while `voice` and `run` are known.
+pub fn tray_menu(labels: &TrayLabels, voice: Option<TrayVoice>, run: Option<&TrayRun>) -> Vec<TrayMenuEntry> {
     let item = |action, label: &str, enabled, checked| TrayMenuEntry::Item {
         action,
         label: label.to_owned(),
@@ -140,13 +151,16 @@ pub fn tray_menu(labels: &TrayLabels, voice: Option<TrayVoice>, workflows: Optio
         menu.push(item(TrayAction::StopSpeech, &labels.stop_speech, voice.can_stop_speech, None));
         menu.push(item(TrayAction::ToggleMute, &labels.mute, voice.can_toggle_mute, Some(voice.muted)));
     }
-    if let Some(workflows) = workflows {
-        menu.push(item(TrayAction::StopAll, &labels.stop_all, workflows.can_stop_all, None));
-        menu.push(TrayMenuEntry::Separator);
-        menu.push(TrayMenuEntry::Heading(labels.workflows.clone()));
-        for listed in &workflows.listed {
-            let action = if listed.on { TrayAction::TurnOffWorkflow(listed.id) } else { TrayAction::TurnOnWorkflow(listed.id) };
-            menu.push(item(action, &listed.name, listed.can_switch, Some(listed.on)));
+    if let Some(run) = run {
+        if let Some(mic) = run.workflow.as_ref().and_then(|workflow| workflow.mic) {
+            let action = if mic.on { TrayAction::TurnOffMic } else { TrayAction::TurnOnMic };
+            menu.push(item(action, &labels.mic, mic.can_switch, Some(mic.on)));
+        }
+        menu.push(item(TrayAction::StopAll, &labels.stop_all, run.can_stop_all, None));
+        if let Some(workflow) = &run.workflow {
+            menu.push(TrayMenuEntry::Separator);
+            menu.push(TrayMenuEntry::Heading(labels.workflow.clone()));
+            menu.push(item(TrayAction::TurnOffWorkflow(workflow.id), &workflow.name, run.can_stop_all, Some(true)));
         }
     }
     if !menu.is_empty() {
@@ -179,9 +193,9 @@ pub trait TrayService: Send + Sync {
     fn set_voice(&self, voice: Option<TrayVoice>) {
         let _ = voice;
     }
-    /// Tells the menu the workflows; `None` takes them out of the menu.
-    fn set_workflows(&self, workflows: Option<TrayWorkflows>) {
-        let _ = workflows;
+    /// Tells the menu what runs; `None` takes it out of the menu.
+    fn set_run(&self, run: Option<TrayRun>) {
+        let _ = run;
     }
 }
 
@@ -198,16 +212,17 @@ pub(crate) mod tests {
             stop_proxy: "End proxy conversation".into(),
             stop_speech: "Stop speech".into(),
             mute: "Mute".into(),
+            mic: "Mic input".into(),
             stop_all: "Stop all".into(),
-            workflows: "Workflows".into(),
+            workflow: "Workflow".into(),
             quit: "Quit".into(),
         }
     }
 
-    /// The default workflow, which is on, and one of the user's own.
-    pub fn workflows() -> TrayWorkflows {
-        let listed = |id, name: &str, on| TrayWorkflow { id, name: name.into(), on, can_switch: true };
-        TrayWorkflows { listed: vec![listed(0, "Default workflow", true), listed(3, "Captions", false)], can_stop_all: true }
+    /// A workflow of the user's own is on, with its microphone.
+    pub fn run() -> TrayRun {
+        let mic = Some(TrayMic { on: true, can_switch: true });
+        TrayRun { workflow: Some(TrayWorkflow { id: 3, name: "Captions".into(), mic }), can_stop_all: true }
     }
 
     /// The menu as it reads: each line with its check mark, those that cannot be pressed in
@@ -231,29 +246,34 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn what_stops_something_comes_first_and_then_the_workflows() {
+    fn what_stops_something_comes_first_and_then_the_workflow_that_is_on() {
         let voice = TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: true };
-        assert_eq!(read(&tray_menu(&labels(), Some(voice), Some(&workflows()))), [
-            "(Stop speech)", "✓ Mute", "Stop all", "",
-            "[Workflows]", "✓ Default workflow", "Captions", "",
+        assert_eq!(read(&tray_menu(&labels(), Some(voice), Some(&run()))), [
+            "(Stop speech)", "✓ Mute", "✓ Mic input", "Stop all", "",
+            "[Workflow]", "✓ Captions", "",
             "Open ASTAROT", "Open settings", "Open the ASTAROT control panel", "",
             "Quit",
         ]);
-        let mut quiet = workflows();
-        quiet.listed[0].on = false;
-        quiet.listed[1].can_switch = false;
-        quiet.can_stop_all = false;
-        assert_eq!(read(&tray_menu(&labels(), None, Some(&quiet)))[..5], ["(Stop all)", "", "[Workflows]", "Default workflow", "(Captions)"]);
     }
 
     #[test]
-    fn a_line_of_a_workflow_asks_for_what_its_check_mark_does_not_say_yet() {
-        let menu = tray_menu(&labels(), None, Some(&workflows()));
-        let action = |name: &str| menu.iter().find_map(|entry| match entry {
-            TrayMenuEntry::Item { action, label, .. } if label == name => Some(*action),
-            _ => None,
-        });
-        assert_eq!(action("Default workflow"), Some(TrayAction::TurnOffWorkflow(0)));
-        assert_eq!(action("Captions"), Some(TrayAction::TurnOnWorkflow(3)));
+    fn mic_input_is_there_only_while_a_workflow_that_has_a_microphone_is_on() {
+        let first = |run: &TrayRun| read(&tray_menu(&labels(), None, Some(run)))[..4].to_vec();
+        let with_mic = |mic| TrayRun { workflow: run().workflow.map(|workflow| TrayWorkflow { mic, ..workflow }), ..run() };
+        assert_eq!(first(&with_mic(Some(TrayMic { on: false, can_switch: true }))), ["Mic input", "Stop all", "", "[Workflow]"]);
+        assert_eq!(first(&with_mic(Some(TrayMic { on: true, can_switch: false }))), ["(✓ Mic input)", "Stop all", "", "[Workflow]"]);
+        assert_eq!(first(&with_mic(None)), ["Stop all", "", "[Workflow]", "✓ Captions"]);
+        // Nothing stands in for a workflow while none is on.
+        assert_eq!(first(&TrayRun::default()), ["(Stop all)", "", "Open ASTAROT", "Open settings"]);
+    }
+
+    #[test]
+    fn the_line_of_mic_input_asks_for_what_its_check_mark_does_not_say_yet() {
+        for (on, asked) in [(true, TrayAction::TurnOffMic), (false, TrayAction::TurnOnMic)] {
+            let mut run = run();
+            run.workflow.as_mut().unwrap().mic = Some(TrayMic { on, can_switch: true });
+            let menu = tray_menu(&labels(), None, Some(&run));
+            assert!(matches!(&menu[0], TrayMenuEntry::Item { action, .. } if *action == asked), "{menu:?}");
+        }
     }
 }

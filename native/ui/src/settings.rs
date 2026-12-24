@@ -2073,7 +2073,7 @@ impl App for SettingsApp {
             self.graph_workspace = true;
             ui.request_repaint();
         }
-        let requested = std::mem::take(&mut self.tray.asks) || graph_actions.iter().any(|a| matches!(a, NodeGraphAction::ApplyProject(_)));
+        let requested = graph_actions.iter().any(|a| matches!(a, NodeGraphAction::ApplyProject(_)));
         for action in graph_actions {
             match action {
                 NodeGraphAction::OpenSetting(id) => {
@@ -3279,7 +3279,7 @@ impl SettingsApp {
                 }
                 CommandEffect::None
             }
-            AppCommand::TurnOnWorkflow(id) => self.turn_on_from_tray(id),
+            AppCommand::SetMicInput(on) => self.set_mic_from_tray(on),
             AppCommand::StopAll => self.ask_stop_from_outside(),
             AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
         }

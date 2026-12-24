@@ -434,6 +434,13 @@ impl FeatureSwitches {
         self.readiness_revision
     }
 
+    /// Takes what the switches miss as unknown until the core has said it again.
+    pub(crate) fn read_again(&mut self) {
+        self.readiness.cancel();
+        self.readiness_known = false;
+        self.asked = None;
+    }
+
     pub(crate) fn refreshed_since(&self, revision: u64) -> bool {
         self.is_known() && self.readiness_revision != revision
     }

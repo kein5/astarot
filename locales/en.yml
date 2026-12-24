@@ -3696,6 +3696,8 @@ companion:
     saved_phrase_send_audio: "Send saved phrase {{number}} with its audio: {{text}}"
     # Under the name of a workflow, while the pointer is on the tray icon.
     tray_off: "Off"
+    # Stands over the name of the workflow that is on, in the tray menu.
+    tray_workflow: "Workflow"
     # ASTAROT's own panel, not the system's Control Panel.
     menu_panel: "Open the ASTAROT control panel"
     menu_main: "Open ASTAROT"

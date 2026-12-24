@@ -16,7 +16,7 @@ use astarot_core::controller::Services;
 use astarot_i18n::keys::{io_flow, main_page::switch_blocked, node_graph as ng, realtime_toggle};
 use astarot_i18n::tr;
 use astarot_overlay::OverlayError;
-use astarot_platform::{AppCommand, HotkeyId, Platform, TrayService, TrayState, TrayWorkflows};
+use astarot_platform::{AppCommand, HotkeyId, Platform, TrayService, TrayRun, TrayState};
 use astarot_test_fakes::asr::FakeAsr;
 use astarot_test_fakes::transcription_capture::FakeCapture;
 use astarot_transcription::capture::Source;
@@ -33,13 +33,20 @@ const NAME: &str = "Captions of both";
 
 /// What the tray was last told.
 #[derive(Default)]
-struct Tray(Mutex<(TrayState, String, TrayWorkflows)>);
+struct Tray(Mutex<(TrayState, String, TrayRun)>);
 
 impl Tray {
-    /// Each workflow of the menu with its check mark, and whether Stop all can be pressed.
-    fn menu(&self) -> (Vec<(String, bool)>, bool) {
+    /// The workflow in the menu with whether its microphone is on, where it has one. Stop all can be
+    /// pressed while there is one.
+    fn menu(&self) -> Option<(String, Option<bool>)> {
         let told = self.0.lock().unwrap();
-        (told.2.listed.iter().map(|listed| (listed.name.clone(), listed.on)).collect(), told.2.can_stop_all)
+        assert_eq!(told.2.can_stop_all, told.2.workflow.is_some());
+        told.2.workflow.as_ref().map(|on| (on.name.clone(), on.mic.map(|mic| mic.on)))
+    }
+
+    /// Whether Mic input can not be pressed, as while it stops.
+    fn mic_is_held(&self) -> bool {
+        self.0.lock().unwrap().2.workflow.as_ref().and_then(|on| on.mic).is_some_and(|mic| !mic.can_switch)
     }
 
     fn icon(&self) -> (TrayState, String) {
@@ -59,8 +66,8 @@ impl TrayService for Tray {
         self.0.lock().unwrap().1 = tooltip.to_owned();
     }
     fn set_visible(&self, _: bool) {}
-    fn set_workflows(&self, workflows: Option<TrayWorkflows>) {
-        self.0.lock().unwrap().2 = workflows.unwrap_or_default();
+    fn set_run(&self, run: Option<TrayRun>) {
+        self.0.lock().unwrap().2 = run.unwrap_or_default();
     }
 }
 
@@ -215,6 +222,12 @@ impl Run {
         [Source::Mic, Source::Speaker].into_iter().filter(|source| capture.running(*source) == 1).collect()
     }
 
+    /// Waits until the tray menu has this, as [`Tray::menu`] does. It is told twice a second.
+    fn menu_becomes(&mut self, wanted: Option<(&str, Option<bool>)>) {
+        let (tray, wanted) = (Arc::clone(&self.tray), wanted.map(|(name, mic)| (name.to_owned(), mic)));
+        self.stage.frames_until("the tray menu follows", |_| tray.menu() == wanted && !tray.mic_is_held());
+    }
+
     /// Draws for `time`, for what must not happen in it.
     fn stay(&mut self, time: Duration) {
         let start = std::time::Instant::now();
@@ -274,6 +287,22 @@ fn a_workflow_turned_on_again_waits_for_its_speech_server_to_end() {
         now["state"] == "preparing" && now["generation"].as_u64() > first
     });
     assert!(run.is_on());
+
+    // The same where the tray menu turned only the microphone off.
+    let second = server(&realtime)["generation"].as_u64();
+    ending.store(true, Ordering::SeqCst);
+    run.stage.app.apply_command(AppCommand::SetMicInput(false));
+    run.stage.frames_until("the server is told to stop", |_| server(&realtime)["state"] == "stopping");
+    run.stage.app.apply_command(AppCommand::SetMicInput(true));
+    run.stay(Duration::from_millis(500));
+    assert_eq!(server(&realtime)["state"], "stopping");
+    assert!(!run.stage.says(&realtime_toggle::SPEECH_SERVER_BUSY.to_string()));
+    run.menu_becomes(Some((NAME, Some(true))));
+    ending.store(false, Ordering::SeqCst);
+    run.stage.frames_until("the server starts for the third time", |_| {
+        let now = server(&realtime);
+        now["state"] == "preparing" && now["generation"].as_u64() > second
+    });
 }
 
 #[test]
@@ -283,6 +312,10 @@ fn a_workflow_for_the_voices_of_others_starts_listening_alone() {
     run.turn_on();
     assert_eq!(run.recording(1), [Source::Speaker]);
     assert!(!run.realtime.snapshot().mic_active);
+    // The tray menu has no Mic input then, and a menu that was drawn before starts none.
+    run.menu_becomes(Some((NAME, None)));
+    run.stage.app.apply_command(AppCommand::SetMicInput(true));
+    assert_eq!(run.recording(1), [Source::Speaker]);
 }
 
 #[test]
@@ -292,6 +325,7 @@ fn a_workflow_whose_microphone_is_off_records_nothing() {
     run.turn_on();
     run.stay(Duration::from_millis(500));
     assert_eq!(run.capture.opened(), []);
+    run.menu_becomes(Some((NAME, None)));
 }
 
 #[test]
@@ -357,44 +391,45 @@ fn the_tray_shows_what_a_workflow_does_from_its_menu_to_the_stop() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut run = Run::start("haas-ja", WorkflowTemplate::CaptionOnly, &[]);
     let tray = Arc::clone(&run.tray);
-    let default = || ng::sidebar::DEFAULT_NAME.to_string();
-    let menu = |on: Option<&str>| {
-        let listed = [default(), NAME.to_owned()].map(|name| (name.clone(), on == Some(name.as_str())));
-        (listed.to_vec(), on.is_some())
-    };
-    run.stage.frames_until("the menu has the workflows", |_| tray.menu() == menu(None));
-    assert_eq!(tray.icon(), (TrayState::Off, format!("{}\nOff", default())));
+    let default = ng::sidebar::DEFAULT_NAME.to_string();
+    run.stage.frames_until("the tray knows the workflow", |_| tray.icon() == (TrayState::Off, format!("{default}\nOff")));
+    run.menu_becomes(None);
+    // A menu that was drawn while a workflow was on starts nothing without it.
+    run.stage.app.apply_command(AppCommand::SetMicInput(true));
+    run.stay(Duration::from_millis(500));
+    assert_eq!(run.capture.opened(), []);
 
-    let id = run.realtime.backend().core().workflow_library().0[0].id;
-    run.stage.app.apply_command(AppCommand::TurnOnWorkflow(id));
+    run.turn_on();
     assert_eq!(run.recording(1), [Source::Mic]);
-    run.stage.frames_until("the icon says that it runs", |_| tray.icon().0 == TrayState::Running);
-    assert_eq!(tray.icon().1, format!("{NAME}\nRunning: Microphone"));
-    assert_eq!(tray.menu(), menu(Some(NAME)));
-    // A menu that was drawn before asks for it once more: it is on already.
-    run.stage.app.apply_command(AppCommand::TurnOnWorkflow(id));
-    run.stage.frames(3);
-    assert!(run.stage.find(Role::Button, &io_flow::APPLY_PLAN.to_string()).is_none());
+    run.stage.frames_until("the icon says that it runs", |_| tray.icon() == (TrayState::Running, format!("{NAME}\nRunning: Microphone")));
+    run.menu_becomes(Some((NAME, Some(true))));
 
-    // Another one asks before this one makes way.
-    run.stage.app.apply_command(AppCommand::TurnOnWorkflow(0));
-    run.stage.frames(3);
-    assert!(run.stage.says(&tr!(io_flow::SWITCH_WORKFLOW, before = NAME, after = io_flow::PROJECT_DEFAULT.to_string()).to_string()));
-    assert!(run.is_on());
-    // And so does the stop, which takes the place of that question.
-    run.stage.key(cpui::Key::Escape);
+    // Mic input goes off and on again under the workflow, and a second press for the same changes
+    // nothing.
+    for _ in 0..2 {
+        run.stage.app.apply_command(AppCommand::SetMicInput(false));
+        run.menu_becomes(Some((NAME, Some(false))));
+        assert_eq!((run.is_on(), run.recording(1)), (true, vec![]));
+    }
+    for _ in 0..2 {
+        run.stage.app.apply_command(AppCommand::SetMicInput(true));
+        run.menu_becomes(Some((NAME, Some(true))));
+        assert_eq!((run.is_on(), run.recording(2)), (true, vec![Source::Mic]));
+    }
+
     run.stage.app.apply_command(AppCommand::StopAll);
     run.stage.frames(3);
     assert!(run.is_on(), "nothing stops before the answer");
     run.stage.click(Role::Button, &io_flow::STOP_ALL.to_string());
-    run.stage.frames_until("the icon has no mark", |_| tray.icon().0 == TrayState::Off && tray.menu() == menu(None));
+    run.stage.frames_until("the icon has no mark", |_| tray.icon().0 == TrayState::Off && tray.menu().is_none());
     assert!(!run.is_on());
 
     // The default workflow runs without the chat, which waits for consent there, whatever the
     // settings have. Nothing says that it is sent to.
     run.realtime.backend().core().config().set("SEND_MESSAGE_TO_VRC", json!(true)).unwrap();
-    run.stage.app.apply_command(AppCommand::TurnOnWorkflow(0));
+    run.stage.click(Role::Switch, &default);
     run.stage.frames_until("the icon says that it runs", |_| tray.icon().0 == TrayState::Running);
+    run.menu_becomes(Some((&default, Some(true))));
     let said = tray.icon().1;
     assert!(said.contains("Running: Microphone") && !said.contains("VRChat"), "{said}");
 }
