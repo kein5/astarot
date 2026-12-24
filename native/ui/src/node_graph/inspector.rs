@@ -480,8 +480,7 @@ pub(super) fn show_inspector(
                         kind_tile(ui, theme, &meta.kind, 36., scale);
                     }
                     ui.column().w_fill().gap(2.0).children(|ui| {
-                        let heading = format!("{:02}  {}", meta.number, heading_name);
-                        ui.text(&heading)
+                        ui.text(&heading_name)
                             .text_size(theme.typography.subheading)
                             .font_weight(FontWeight::SEMIBOLD)
                             .w_fill();
@@ -677,17 +676,11 @@ fn file_section(ui: &mut Ui<'_>, rows: &InspectorRowLayout<'_>, project: &Projec
 fn layout_section(ui: &mut Ui<'_>, rows: &InspectorRowLayout<'_>, node: Option<&GraphNode>, meta: &NodeMeta, can_edit: bool, action: &mut Option<InspectorAction>) {
     let open = ng::OPEN_ACTION.to_string();
     rows.section(ui, &ng::SECTION_LAYOUT.to_string(), |ui| {
-        if let Some(node) = node {
-            // i18n-exempt: coordinate pair
-            let coords = format!("X {} · Y {}", node.xy[0], node.xy[1]);
+        if let Some(node) = node.filter(|node| node.xy != default_xy(&node.id)) {
             let label = ng::POSITION_LABEL.to_string();
-            if node.xy == default_xy(&node.id) {
-                rows.info_row(ui, &label, &coords);
-            } else {
-                let reset = rows.action_row(ui, "reset-pos", &label, Some(&coords), &ng::RESET_POSITION.to_string(), None, false, !can_edit);
-                if reset.clicked() && can_edit {
-                    *action = Some(InspectorAction::ResetNodePosition(node.id.clone()));
-                }
+            let reset = rows.action_row(ui, "reset-pos", &label, None, &ng::RESET_POSITION.to_string(), None, false, !can_edit);
+            if reset.clicked() && can_edit {
+                *action = Some(InspectorAction::ResetNodePosition(node.id.clone()));
             }
             rows.divider(ui);
         }

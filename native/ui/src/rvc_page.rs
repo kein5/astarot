@@ -32,7 +32,7 @@ use astarot_i18n::keys::{path_picker, speech_servers, voice, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest};
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, setting_group, setting_row_with_focus, setting_toggle_row, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, setting_group_with_hint, setting_row_with_focus, setting_toggle_row, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -572,10 +572,12 @@ impl RvcPage {
         let source = chosen.as_ref().and_then(|key| self.sources.iter().find(|source| source.key() == *key)).cloned();
 
         page.section(ui, sections::RVC, |ui, page| {
-            setting_group(ui, theme, &astarot_i18n::keys::cpui::RVC_GROUP.to_string(), |ui| {
-                ui.text(voice::VC_RVC_HINT.to_string()).text_size(theme.typography.description).text_color(theme.palette.description_text);
-                ui.text(voice_ui::RVC_LATENCY_HINT.to_string()).text_size(theme.typography.description).text_color(theme.palette.description_text);
+            let group_hint = format!("{}\n{}", voice::VC_RVC_HINT, voice_ui::RVC_LATENCY_HINT);
+            setting_group_with_hint(ui, theme, &astarot_i18n::keys::cpui::RVC_GROUP.to_string(), Some(&group_hint), |ui| {
                 status_readout(ui, theme, status.tone(), &status.words());
+                if saved["rvc_device"].as_str().is_none_or(|device| matches!(device, "" | "auto" | "cpu")) {
+                    status_readout(ui, theme, ReadoutTone::Warning, &voice_ui::RVC_CPU_LOAD_WARNING.to_string());
+                }
                 if self.state.get("notice").and_then(Value::as_str) == Some("seed_vc_moved_to_rvc") {
                     status_readout(ui, theme, ReadoutTone::Info, &voice_ui::SEED_VC_MOVED_TO_RVC.to_string());
                 }
@@ -608,12 +610,13 @@ impl RvcPage {
                 } else {
                     voice_ui::MIC_UNREADY
                 };
+                let sep = tr!(astarot_i18n::keys::companion::LIST_SEPARATOR).to_string();
                 let setup = [
                     if runtime_set { voice_ui::RUNTIME_SET } else { voice_ui::RUNTIME_UNSET }.to_string(),
                     if model_set { speech_servers::MODEL_SET } else { speech_servers::MODEL_UNSET }.to_string(),
                     route_words.to_string(),
                 ]
-                .join(" · ");
+                .join(&sep);
                 let tone = if runtime_set && model_set && route_ready { ReadoutTone::Info } else { ReadoutTone::Warning };
                 status_readout(ui, theme, tone, &setup);
                 // The runtimes and the models offered for download are fetched, each after its
@@ -785,8 +788,8 @@ impl RvcPage {
         // How the worker converts: read at Start, tuned rarely.
         page.advanced(ui, |ui, page| {
             page.section(ui, sections::RVC_WORKER, |ui, page| {
-                setting_group(ui, theme, &voice_ui::RVC_WORKER_TITLE.to_string(), |ui| {
-                    ui.text(voice_ui::RVC_WORKER_HINT.to_string()).text_size(theme.typography.description).text_color(theme.palette.description_text);
+                let worker_hint = voice_ui::RVC_WORKER_HINT.to_string();
+                setting_group_with_hint(ui, theme, &voice_ui::RVC_WORKER_TITLE.to_string(), Some(&worker_hint), |ui| {
                     let device_words = Key::find(&format!("voice.vc_rvc_device_{}", saved["rvc_device"].as_str().unwrap_or("auto")))
                         .map_or_else(|| saved["rvc_device"].as_str().unwrap_or("auto").to_owned(), |key| key.to_string());
                     let threads = match saved["rvc_threads"].as_u64() {

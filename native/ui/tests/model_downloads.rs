@@ -187,8 +187,8 @@ fn the_list_names_each_model_with_its_license_and_size_and_starts_nothing() {
         let _language = astarot_i18n::testing::use_language(language);
         let stage = Stage::new(json!({}));
         assert!(stage.says("Free Voice") && stage.says("NC Translator"), "{language}: {:?}", stage.names());
-        assert!(stage.says("Apache-2.0 · 30.0 MiB"), "{language}: {:?}", stage.names());
-        assert!(stage.says("CC-BY-NC-4.0 · 0.61 GiB"), "{language}");
+        assert!(stage.says("Apache-2.0") && stage.says("30.0 MiB"), "{language}: {:?}", stage.names());
+        assert!(stage.says("CC-BY-NC-4.0") && stage.says("0.61 GiB"), "{language}");
         for name in ["Free Voice", "NC Translator", "Odd Terms"] {
             let label = tr!(model_catalog::REVIEW_NAMED, name = name).to_string();
             assert_eq!(stage.named(Role::Button, &label).len(), 1, "{language}: review button named for {name}");

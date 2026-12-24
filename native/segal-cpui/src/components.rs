@@ -393,6 +393,59 @@ pub fn section_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, subtitle
 
 pub use crate::setting_surface::setting_group;
 
+/// [`setting_group`] with an optional hint tucked behind a focusable info mark beside the group
+/// heading (matching [`section_header`]), instead of printing a long paragraph above the rows.
+pub fn setting_group_with_hint(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    title: &str,
+    hint: Option<&str>,
+    body: impl FnOnce(&mut Ui<'_>),
+) {
+    ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+        ui.row().w_fill().items_center().children(|ui| match hint {
+            Some(words) => {
+                let mut info = None;
+                let widget = TooltipLabel {
+                    text: title,
+                    description: words,
+                    text_size: theme.typography.subheading,
+                    font_weight: FontWeight::SEMIBOLD,
+                    text_color: theme.palette.secondary_text,
+                    fixed_width: None,
+                    fix_box_width: false,
+                    fill_width: false,
+                    icon_size: row_mark_size(theme),
+                    icon_color: theme.palette.description_text,
+                    icon_gap: row_mark_gap(theme),
+                    focusable_icon: true,
+                    heading: true,
+                    mark_after_last_line: false,
+                    icon: Some(&mut info),
+                };
+                let label_resp = ui.add(widget).tooltip(words).response();
+                info_mark_tooltip(ui, info, &label_resp, words);
+            }
+            None => {
+                ui.text(title)
+                    .aria_role(Role::Heading)
+                    .aria_label(title)
+                    .text_size(theme.typography.subheading)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.palette.secondary_text);
+            }
+        });
+        ui.column()
+            .w_fill()
+            .px(theme.spacing.medium)
+            .py(theme.spacing.small)
+            .gap(theme.spacing.xsmall)
+            .bg(theme.palette.surface)
+            .rounded(theme.radii.group)
+            .children(body);
+    });
+}
+
 /// Gives a control of a settings row the row's description as its own accessible description.
 ///
 /// A row draws its description only in the tooltip of its label, which also opens while a control

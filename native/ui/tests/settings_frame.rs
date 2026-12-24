@@ -1209,10 +1209,9 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         let _ = ctx.frame(&mut target, app);
         let _ = ctx.frame(&mut target, app);
         let tree = ctx.accessibility();
-        // The menu is behind its field here, so the page says when its changes apply.
+        // Changes apply immediately by default, so no permanent "applies immediately" lead is shown.
         let hint = "変更はすぐに反映されます";
-        let immediate = !matches!(page, PageId::Translation | PageId::Transcription | PageId::TalkAi | PageId::AboutVrct);
-        assert_eq!(tree.nodes.iter().any(|(_, n)| n.value() == Some(hint)), immediate, "{}", page.id());
+        assert!(!tree.nodes.iter().any(|(_, n)| n.value() == Some(hint)), "{}", page.id());
         // The hotkey page still lists the command even with an idle queue.
         assert!(!tree.nodes.iter().any(|(_, n)| {
             n.role() == Role::Button && n.label() == Some("読み上げを停止")

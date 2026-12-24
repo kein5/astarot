@@ -121,7 +121,7 @@ pub fn sent_lines(preview: &Value) -> Vec<String> {
                 Some(code) => format!("{kind} ({code})"),
                 None => kind,
             };
-            [at, arrived.to_string(), what].join(" · ")
+            [at, arrived.to_string(), what].join(" / ")
         })
         .collect()
 }
@@ -543,8 +543,8 @@ mod tests {
         assert_eq!(
             sent_lines(&preview),
             [
-                "2026-12-08T09:00:00Z · Did not arrive · An error happened (DEVICE_NO_MIC)",
-                "2026-12-07T10:00:00Z · Sent · The app started",
+                "2026-12-08T09:00:00Z / Did not arrive / An error happened (DEVICE_NO_MIC)",
+                "2026-12-07T10:00:00Z / Sent / The app started",
             ]
         );
         assert!(sent_lines(&json!({})).is_empty());

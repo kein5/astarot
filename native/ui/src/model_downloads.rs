@@ -2154,8 +2154,9 @@ impl ModelDownloads {
             } else {
                 style.p(theme.spacing.medium).border(1.0, theme.palette.border).rounded(theme.radii.group).bg(theme.palette.surface)
             };
+            let target_has_downloaded = self.models.iter().any(|other| other.target == model.target && self.is_downloaded(&other.id));
             let (_, card_resp) = ui.container(style).children_with_response(|ui| {
-                if let Some(pick) = picks.for_model(model) {
+                if !target_has_downloaded && let Some(pick) = picks.for_model(model) {
                     ui.text(pick.label()).w_fill().font_weight(FontWeight::SEMIBOLD);
                     ui.text(picks.card_reason(pick)).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                 } else {
@@ -2170,8 +2171,12 @@ impl ModelDownloads {
                     if id != &model.id { continue; }
                     status_readout(ui, theme, ReadoutTone::Failed, &error_words(code));
                 }
-                let facts = [model.license.clone(), file_size(model.total_bytes)].join(" · ");
-                ui.text(facts).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                    if !model.license.is_empty() {
+                        ui.text(&model.license).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                    }
+                    ui.text(file_size(model.total_bytes)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                });
                 if model.id == "irodori-v5-pdd2-q8" {
                     ui.text(text::summary::IRODORI_V5_PDD2.to_string()).w_fill().text_size(theme.typography.description);
                 }
