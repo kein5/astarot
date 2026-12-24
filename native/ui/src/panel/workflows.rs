@@ -3,6 +3,7 @@ use super::*;
 use crate::io_flow::Projects;
 use crate::io_switch::{IoState, on_or_off};
 use crate::node_graph::LiveAudienceSummary;
+use crate::node_graph::run_line::RunLine;
 use crate::node_graph::run_state::{Observed, WorkflowRow};
 use astarot_i18n::Key as Label;
 use flow_text as words;
@@ -69,6 +70,13 @@ impl WorkflowsView {
 pub(super) fn uses(project: &Project, kinds: &[&str]) -> bool {
     project.graph.nodes.iter()
         .any(|node| kinds.contains(&node.kind.as_str()) && (project.id == 0 || project.graph.node_is_enabled_in_graph(&node.id)))
+}
+
+/// The line under the name of a workflow. The icons of the `current` one are the buttons under its
+/// row, so its line has only the words.
+fn quiet_line(line: &RunLine, current: bool) -> Option<RunLine> {
+    let line = if current { RunLine { parts: vec![], alert: line.alert } } else { line.clone() };
+    (!line.is_empty()).then_some(line)
 }
 
 /// What the panel keeps of its workflows.
@@ -179,10 +187,9 @@ impl ControlPanel {
         let disabled = !ready || !row.run.on && !project.provider_matches(&projects.default);
         let mut on = row.run.on;
         let mut open = None;
-        // The icons of the one that is on are buttons, under its row.
-        let line = (row.run.line.alert.is_some() || !current && !row.run.line.is_empty()).then_some(&row.run.line);
+        let line = quiet_line(&row.run.line, current);
         let apart = narrower_than(PAIRED_MIN_WIDTH, ui.window_size().0, theme);
-        let face = RowWords { strong: current, line, hint: row.run.line.alert.map(|_| row.run.detail.as_str()), apart, ..RowWords::new(&row.name) };
+        let face = RowWords { strong: current, line: line.as_ref(), hint: row.run.line.alert.map(|_| row.run.detail.as_str()), apart, ..RowWords::new(&row.name) };
         let switch = switch_row(ui, theme, face, &mut on, Said { name: &row.name, detail: Some(&row.run.detail) }, disabled, |ui| {
             // i18n-exempt: the name is the user's own
             let said = format!("{} · {}", words::OPEN_IN_GRAPH, row.name);
@@ -226,5 +233,22 @@ impl ControlPanel {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::node_graph::run_line::{Alert, Part, PartState};
+
+    #[test]
+    fn the_inputs_and_outputs_of_the_current_workflow_are_drawn_once() {
+        let icons = RunLine { parts: vec![Part { kind: "core.speaker", state: PartState::Failed }], alert: None };
+        let failed = RunLine { alert: Some(Alert { words: words::STOP_FAILED, failed: true }), ..icons.clone() };
+        assert_eq!(quiet_line(&failed, true), Some(RunLine { parts: vec![], alert: failed.alert }));
+        assert_eq!(quiet_line(&icons, true), None);
+        for line in [&failed, &icons] {
+            assert_eq!(quiet_line(line, false).as_ref(), Some(line));
+        }
     }
 }
