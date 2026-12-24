@@ -1914,11 +1914,22 @@ fn card_name_size(theme: &SegalTheme, zoom: f32) -> f32 {
     if zoom < LOD_DETAIL_THRESHOLD { theme.typography.subheading.max((10. / zoom).min(30.)) } else { theme.typography.subheading }
 }
 
-/// The name a new card of `kind` will have: the short one where the full one has no room.
+/// The name a new card of `kind` will have: a short one where the full one has no room.
 fn ghost_name(ui: &Ui<'_>, name_size: f32, kind: &str) -> String {
-    let full = display_kind_name(kind);
     let font = cpui::Font::ui(name_size).weight(cpui::FontWeight::SEMIBOLD);
-    if ui.font_system().measure(font, &full) > TITLE_W { super::catalog::short_card_name(kind).unwrap_or(full) } else { full }
+    fitting_name(display_kind_name(kind), super::catalog::shorter_card_names(kind), |name| ui.font_system().measure(font, name) <= TITLE_W)
+}
+
+/// The first of a card's names that fits, or else its last one.
+fn fitting_name(full: String, shorter: Vec<String>, fits: impl Fn(&str) -> bool) -> String {
+    let mut name = full;
+    for shorter in shorter {
+        if fits(&name) {
+            break;
+        }
+        name = shorter;
+    }
+    name
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1998,11 +2009,7 @@ fn render_node_widget(
     let ports = in_owned.iter().chain(&out_owned).map(|port| port.1.as_str()).collect::<Vec<_>>().join(", ");
     let aria = if ports.is_empty() { aria } else { format!("{aria}\n{ports}") };
     let title = meta.title.clone();
-    let short = if node.custom_name().is_none() {
-        super::catalog::short_card_name(&node.kind)
-    } else {
-        None
-    };
+    let shorter = if node.custom_name().is_none() { super::catalog::shorter_card_names(&node.kind) } else { Vec::new() };
     let level = meta.level;
     let fields = settings.state.fields(meta);
     let has_settings = !fields.is_empty();
@@ -2081,14 +2088,10 @@ fn render_node_widget(
                     .collect();
 
                 let font = cpui::Font::ui(theme_copy.typography.subheading).weight(cpui::FontWeight::SEMIBOLD);
-                let label = if p.measure(font, &title) > TITLE_W + width - CARD_WIDTH {
-                    short.as_deref().unwrap_or(&title)
-                } else {
-                    &title
-                };
+                let label = fitting_name(title, shorter, |name| p.measure(font, name) <= TITLE_W + width - CARD_WIDTH);
                 let spec = CardFrameSpec {
                     width,
-                    title: label,
+                    title: &label,
                     icon_color,
                     confirmed,
                     toggle_on,
@@ -2514,6 +2517,23 @@ mod tests {
             let (x, y) = camera.graph_to_local(card.x, card.y);
             [l.min(x), t.min(y), r.max(x + card.w * camera.zoom), b.max(y + card.h * camera.zoom)]
         })
+    }
+
+    #[test]
+    fn a_card_with_less_room_drops_the_feature_from_its_name_and_never_the_runtime() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let name = |kind: &str, letters: usize| {
+            fitting_name(display_kind_name(kind), super::super::catalog::shorter_card_names(kind), |name| name.chars().count() <= letters)
+        };
+        for (kind, full, middle, least) in [
+            ("core.asr.speechcpp", "ASR（speech.cpp）", "speech.cpp", "speech.cpp"),
+            ("core.asr.custom", "ASR（カスタムWhisperサーバー）", "ASR（カスタム）", "カスタム"),
+            ("core.tts.voicevox_core", "TTS（VOICEVOX）", "VOICEVOX", "VOICEVOX"),
+            ("core.chatbox", "VRChatチャット送信", "VRC送信", "VRC送信"),
+            ("core.mic", "マイク", "マイク", "マイク"),
+        ] {
+            assert_eq!([name(kind, 99), name(kind, 9), name(kind, 1)], [full, middle, least], "{kind}");
+        }
     }
 
     #[test]

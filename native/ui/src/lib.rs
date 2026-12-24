@@ -43,6 +43,7 @@ pub mod quick_settings;
 pub mod realtime;
 mod recognition_language;
 pub mod resources_page;
+mod role_icon;
 pub mod runtime_setup;
 pub mod rvc_page;
 pub mod saved_phrases_page;

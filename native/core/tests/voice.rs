@@ -1300,6 +1300,45 @@ fn model_options_and_installed_engines_are_asked_without_speaking() {
     run.ui.stop();
 }
 
+/// The kind of a text to speech node says which engine reads. The settings hold a voice for their
+/// own engine alone, so a node of another one reads with the voice last chosen for it there.
+#[test]
+fn a_workflow_reads_with_the_engine_of_its_node() {
+    let (server, engine) = (FakeTts::speechcpp(0.05), FakeTts::voicevox());
+    let run = start(json!({}), Platform::Windows);
+    let core = run.ui.backend.core().clone();
+    let common = json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": server.url, "japanese_voice": "ryan", "voicevox_url": engine.url,
+        "japanese_engine": "voicevox", "engine_voice_id": "3", "engine_voice_speaker": "Speaker A", "engine_voice_style": "Normal" });
+    assert_eq!(run.settings(common)["status"], 200);
+    // The page clears the voice as it changes the engine.
+    let back = json!({ "japanese_engine": "speechcpp", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "" });
+    assert_eq!(run.settings(back)["status"], 200);
+    let mut plan = core.default_project().duplicate("VOICEVOX".into());
+    let node = plan.graph.nodes.iter_mut().find(|node| node.id == "tts.self").unwrap();
+    (node.kind, node.version) = ("core.tts.voicevox_app".into(), astarot_core::controller::messages::plan::runtimes::OWN_RUNTIME);
+    let plan = core.save_project(plan).unwrap();
+
+    let asked = |id: &str| {
+        let before = [server.requests().len(), engine.requests().len()];
+        assert_eq!(run.enable()["result"]["tts_enabled"], true);
+        run.ui.ok("/run/send_message_box", Some(json!({ "id": id, "message": "こんにちは" })));
+        let now = || [server.requests()[before[0]..].to_vec(), engine.requests()[before[1]..].to_vec()];
+        eventually("an engine is asked for the speech", || now().iter().any(|requests| !requests.is_empty()));
+        run.ui.ok("/run/disable_tts", None);
+        now()
+    };
+    assert!(asked("e-1")[1].is_empty(), "speech.cpp, as the settings say");
+    assert!(core.select_project(plan, core.delivery_epoch()));
+    let [other, own] = asked("e-2");
+    assert!(other.is_empty(), "VOICEVOX, as the node says");
+    assert!(own[0].as_str().unwrap().contains("speaker=3"), "{own:?}");
+    assert!(core.select_project(core.default_project(), core.delivery_epoch()));
+    assert!(asked("e-3")[1].is_empty());
+    run.ui.ok("/run/shutdown", None);
+    assert_eq!(run.ui.saved()["TTS_ENGINE_VOICES"], json!({ "voicevox": { "id": "3", "speaker": "Speaker A", "style": "Normal" } }));
+    run.ui.stop();
+}
+
 /// An answer as its status and the text of its result, so that the order of the fields counts too.
 fn answered(run: &Run, endpoint: &str, data: Option<Value>) -> (u64, String) {
     let answer = run.ui.request(endpoint, data);

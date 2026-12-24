@@ -107,6 +107,7 @@ Duplicating a workflow also opens an unsaved one. The copy keeps the nodes, wire
 A card has the same parts on every kind of node (decided on 2026-12-23 and 2026-12-24). `native/segal-cpui/src/node_card.rs` draws them.
 
 - **Header.** A darker band holds the icon of the kind of node, its name and its switch at the right.
+- **Icon.** The icon and its color say what the node does. Nodes that do the same share them, whichever engine or runtime they have, and the name says which that is (decided on 2026-12-24). `kind_glyph` in `native/ui/src/node_graph/catalog.rs` gives each role its icon. Every place that stands for a role has the same one: "Add node", the details, the rows of the workflows, the bar at the foot, the VR panel, the menu of the settings and the log.
 - **Ports.** Under it, inputs are on the left edge and outputs on the right one. Each is a filled circle in the color of its type with its name beside it. It looks the same with and without a wire.
 - **Foot.** The mark of the state is at the left. Words follow it only when there is something to say: what is missing or holds the node back, a failure, a start in progress, recording outside the node, or who gets what a running output sends. A card at rest has no words, and never says what is chosen for it. Words with an arrow after them are a button that leads to where what they say is changed. The tooltip and screen readers have the state and the choices of every card in words.
 - **Settings.** The arrow in the lower right corner opens them between the ports and the foot, one row for each: what can be changed as a field, and the choices that are only shown, such as the model, as a value. "v" opens and "^" closes, and the arrow stays in the lower right corner as the card grows. A second press within half a second (`SECOND_PRESS`) at the same place does nothing, as another control has come to stand there. A node with nothing to show has no arrow.
@@ -159,7 +160,7 @@ In the one-column view, the width keys, C and the zoom keys do nothing. Escape c
 The details stand at the right of the graph, or at the bottom in a window narrower than 960 px. The heading holds the node's switch and the button that closes them. Under it come, from the top:
 
 - The state: whether the node runs, what makes a stopped one run or why it cannot, and the memory it is predicted to use. Where something is to be put right on another page, a link leads there, such as to "Resources" for a node stopped by safe mode.
-- "Model", for a speech recognition or text to speech node: the models to choose from, described below.
+- "Model", for a node that runs with speech.cpp: the models to choose from, described below.
 - "Main settings": the same fields as in the card, for the kinds that have some. A translation node has its language preset (1 to 3) here.
 - "Route & behavior": the destination of the output, and whether the route is on. A translation node also has whether it translates.
 - "File outputs": which files the input is saved to.
@@ -178,9 +179,9 @@ The list has one row for each model, with its license, the size of the download,
 - A press on a row on this PC chooses that model. The arrow keys never do.
 - The model is one of the common settings, not a part of the workflow, so a choice holds in every workflow. The list says so. A recognition node that hears only the "Listening" input sets the model of "Listening", and any other sets the model of the microphone.
 - "Get" opens the [confirmation of the download](../internals/model-downloads.md) with the license and the size. Nothing is downloaded before the user agrees there.
-- While the server that uses the setting runs, no model can be chosen, and the list says why. It also says when the settings use another engine or an external server, so that these models are not in use.
+- While the server that uses the setting runs, no model can be chosen, and the list says why. It also says when speech.cpp is an external server in the settings, so that these models are not in use.
 
-Translation, chat reading, VOICEVOX and the voice changer have no list here. Their models, and the engines, are set on the settings pages, and the card shows the choice in use. A device, a language preset, a voice, the pitch and the retrieval blend belong to the node. The card and the details change the same value ([Data formats and storage](data-and-persistence.md#workflow-preferences-and-consent)).
+Only the nodes of speech.cpp have this list. The models and voices of the other nodes, and the engine of translation, are set on the settings pages, and the card shows the choice in use. A device, a language preset, a voice, the pitch and the retrieval blend belong to the node. The card and the details change the same value ([Data formats and storage](data-and-persistence.md#workflow-preferences-and-consent)).
 
 ### Language preset of the workflow
 
@@ -225,6 +226,17 @@ A save that fails keeps the edits and says what to do about it. It waits half a 
 - A file output of the default workflow, or of a copy of it, receives only from its own source. A file node from a template or added by the user takes any source.
 
 Removing a node also removes its wires and does not join the nodes on its two sides.
+
+### A kind for each runtime
+
+Speech recognition and text to speech have one kind of node for each runtime, and the name of a node says what runs it: "ASR (speech.cpp)", "TTS (VOICEVOX)" (decided on 2026-12-24, [ADR-028](../adr/adr-028-node-kinds-by-runtime.md)). `RUNTIMES` in `native/core/src/controller/messages/plan/runtimes.rs` lists the kinds with the engine of each. "TTS (VOICEVOX)" runs VOICEVOX inside ASTAROT, and "TTS (external VOICEVOX)" uses the one the user starts.
+
+- A node runs with the engine of its kind, whatever engine Common settings choose. The model, the processor, the address and the API key of that engine are those of Common settings. While the applied workflow uses another engine than the page of the feature shows, that page says so.
+- The two inputs, "Microphone" and "Listening", can be recognized with different engines.
+- The engine of a text to speech node reads Japanese. speech.cpp reads the other languages with every kind. An engine with voices of its own reads with the one last chosen for it on the "Text to speech (TTS)" page.
+- The services and "Custom" recognize on Windows only. On Linux "Add a node" does not offer them, and a node of a workflow made on Windows says so and does not start.
+- A node of a service sends nothing until its API key is saved on the "Speech recognition (ASR)" page. Without one the card says "No API key" and the node does not start.
+- The default workflow, the recognition of a template and the workflows saved before the split follow the engine of Common settings, and their nodes have the name of that engine. Saving a workflow gives its nodes the engines they have at that moment ([Data formats and storage](data-and-persistence.md#workflow-preferences-and-consent)).
 
 ### Consent
 
@@ -433,6 +445,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 カードの構成は、どの種類のノードでも同じである（2026-12-23と2026-12-24の決定）。描くのは`native/segal-cpui/src/node_card.rs`である。
 
 - **見出し。** 暗い帯に、左からノードの種類のアイコンと名前を、右端にスイッチを置く。
+- **アイコン。** アイコンとその色は、ノードが何をするかを表す。同じことをするノードは、エンジンやランタイムが違っても同じアイコンと色にし、違いは名前で表す（2026-12-24の決定）。役割ごとのアイコンは、`native/ui/src/node_graph/catalog.rs`の`kind_glyph`が決める。「ノードを追加」、ノードの詳細、ワークフローの行、下部バー、VRのパネル、設定のメニュー、ログのどこでも、同じ役割には同じアイコンを使う。
 - **ポート。** 見出しの下で、入力を左の縁に、出力を右の縁に並べる。型の色で塗った丸の横に名前を出す。線がつながっていてもいなくても、見た目は同じである。
 - **下端。** 左に状態の印を置く。言葉を添えるのは、伝えることがあるときだけである。足りないものや止めている理由、失敗、開始の準備中、ノード外での収音、動いている出力が誰に届くかがこれにあたる。何もないカードには言葉を出さず、選んである内容も書かない。矢印の付いた言葉はボタンで、押すとそこに書いてあることを変えられる場所へ移る。ツールチップと読み上げでは、どのカードの状態と選んである内容も言葉で伝える。
 - **設定。** 右下の矢印で、ポートと下端の間に開く。1項目を1行で出し、変えられるものは欄に、モデルのように表示だけのものは値にする。「v」で開き、「^」で閉じる。カードが伸びても、矢印はいつも右下にある。開閉すると同じ場所に別の操作が来るので、0.5秒以内（`SECOND_PRESS`）に同じ場所をもう一度押しても何も起きない。出すもののないノードに矢印はない。
@@ -485,7 +498,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 詳細はグラフの右に出る。ウィンドウの幅が960px未満のときは下に出る。見出しにノードのスイッチと閉じるボタンがある。その下は、上から次の順に並ぶ。
 
 - 状態：動いているか、止まっているノードを動かすのに要ること、または動かせない理由と、使う見込みのメモリ。別のページで直せることには、そこへのリンクを付ける。安全モードで止まったノードなら「リソース」へ移る。
-- 「モデル」：音声認識と読み上げのノードで、使うモデルを選ぶ一覧。下で説明する。
+- 「モデル」：speech.cppで動くノードで、使うモデルを選ぶ一覧。下で説明する。
 - 「主な設定」：カードの中の欄と同じ項目。設定のある種類にだけ出る。翻訳のノードの言語プリセット（1〜3）はここで選ぶ。
 - 「経路と動作」：出力先と、経路を使うか。翻訳のノードでは、翻訳するかも選ぶ。
 - 「ファイル出力」：その入力をどのファイルに保存するか。
@@ -504,9 +517,9 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 - このPCにあるモデルの行を押すと、そのモデルを選ぶ。矢印キーでは変わらない。
 - モデルは共通設定の1つで、ワークフローには含まれない。選んだモデルはすべてのワークフローに効き、一覧にもそう書く。「聞き取り」の入力だけを聞く認識のノードでは聞き取りのモデルを、ほかの認識のノードではマイクのモデルを変える。
 - 「取得」は、ライセンスと大きさを示す[ダウンロードの確認](../internals/model-downloads.md#設定画面からの既定モデル取得日本語版)を開く。そこで同意するまで何も取得しない。
-- その設定を使うサーバーが動いているあいだはモデルを選べず、一覧に理由を出す。設定がほかのエンジンか外部サーバーを使っていて、このモデルを使っていないときも、そう書く。
+- その設定を使うサーバーが動いているあいだはモデルを選べず、一覧に理由を出す。設定でspeech.cppを外部サーバーにしていて、このモデルを使っていないときも、そう書く。
 
-翻訳、チャット読み取り、VOICEVOX、ボイスチェンジャーには、この一覧がない。それらのモデルとエンジンは設定のページで決め、カードには今の選択を表示する。機器、言語プリセット、声、ピッチ、検索結果の混合率はノードごとの設定である。カードと詳細のどちらで変えても同じ値になる（[データ形式と保存](data-and-persistence.md#ワークフローの設定と同意)）。
+この一覧があるのはspeech.cppのノードだけである。ほかのノードのモデルと声、翻訳のエンジンは設定のページで決め、カードには今の選択を表示する。機器、言語プリセット、声、ピッチ、検索結果の混合率はノードごとの設定である。カードと詳細のどちらで変えても同じ値になる（[データ形式と保存](data-and-persistence.md#ワークフローの設定と同意)）。
 
 ### ワークフローの言語プリセット
 
@@ -551,6 +564,17 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 - 既定のワークフローとその複製にあるファイル出力は、決まった入力からだけ受け取る。テンプレートのファイルのノードと利用者が追加したものは、どの入力からも受け取る。
 
 ノードを消すと、その線も消える。前後のノードを自動でつなぐことはない。
+
+### ランタイムごとの種類
+
+音声認識と読み上げのノードは、動かすランタイムごとに種類が分かれる。「ASR（speech.cpp）」「TTS（VOICEVOX）」のように、何で動くかが名前で分かる（2026-12-24の決定、[ADR-028](../adr/adr-028-node-kinds-by-runtime.md)）。種類とエンジンの対応は`native/core/src/controller/messages/plan/runtimes.rs`の`RUNTIMES`にある。「TTS（VOICEVOX）」はASTAROTの中でVOICEVOXを動かし、「TTS（外部のVOICEVOX）」は利用者が起動したVOICEVOXを使う。
+
+- ノードは自分の種類のエンジンで動く。「共通設定」で選んだエンジンには左右されない。モデル、処理デバイス、接続先、APIキーは「共通設定」のそのエンジンの値を使う。適用中のワークフローのエンジンが設定のページの選択と違う間は、そのページで知らせる。
+- 「マイク」と「聞き取り」は、別々のエンジンで認識できる。
+- 読み上げのノードのエンジンが読むのは日本語である。ほかの言語は、どの種類でもspeech.cppが読む。声を自分で持つエンジンは、「テキスト読み上げ（TTS）」のページでそのエンジンに最後に選んだ声で読む。
+- クラウドのサービスと「カスタム」の音声認識はWindowsでだけ動く。Linuxの「ノードを追加」には出ない。Windowsで作ったワークフローにあるときは、カードにそう書き、開始しない。
+- クラウドのサービスのノードは、「音声認識（ASR）」のページでAPIキーを保存するまで何も送らない。キーがないときは、カードに「APIキー未設定」と出て開始しない。
+- 既定のワークフロー、テンプレートの音声認識、種類を分ける前に保存したワークフローは、「共通設定」のエンジンに従い、ノードの名前もそのエンジンのものになる。ワークフローを保存すると、そのときのエンジンがノードに決まる（[データ形式と保存](data-and-persistence.md#ワークフローの設定と同意)）。
 
 ### 同意
 

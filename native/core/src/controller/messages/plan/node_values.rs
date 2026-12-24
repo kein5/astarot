@@ -9,17 +9,21 @@
 //!   value that breaks the rules below counts as none.
 //! - The runtime opens one microphone, one speaker capture, one voice, one conversion and one
 //!   output. [`FreeGraph::node_in_use`] says whose settings it takes when a workflow has more nodes.
+//! - A recognition and a text to speech run with the engine of their kind ([`super::runtimes`]).
+//!   Each input goes through one recognition, as a text goes through one translation.
 //! - A text is translated once, by the preset of the translation its source goes through
 //!   ([`FreeGraph::translation_of`]). Each source can go through another one.
 
 use super::Project;
 use super::free_graph::{FreeGraph, GraphNode, ports_for_kind};
-use crate::config::TABS;
+use super::runtimes::{RECOGNITION_KINDS, SPEECH, SPEECH_KINDS, SettingsEngines, feature_of, is_recognition, runtime_of};
+use crate::config::{EngineVoices, TABS};
 use crate::voice_settings::DirectSettings;
 pub use astarot_audio_routing::selection::Saved;
-use astarot_tts::settings::VoiceSettings;
+use astarot_tts::settings::{EngineVoice, SPEECHCPP, VoiceSettings};
 use serde_json::{Number, Value, json};
 
+const TRANSLATION_KINDS: &[&str] = &["core.translate"];
 const DEVICE: &str = "device";
 const LANGUAGES: &str = "languagePreset";
 const VOICE: &str = "voice";
@@ -78,6 +82,10 @@ pub struct NodeValues {
     pub voice: Option<String>,
     pub pitch: Option<i64>,
     pub index_rate: Option<f64>,
+    /// The recognition engine of the microphone and of the speaker.
+    pub recognition: [Option<&'static str>; 2],
+    /// The engine that reads Japanese aloud.
+    pub speech: Option<&'static str>,
 }
 
 fn plain(text: &str, most: usize) -> bool {
@@ -87,10 +95,10 @@ fn plain(text: &str, most: usize) -> bool {
 /// The kinds the runtime runs one of, together with `kind`. Empty for a kind without settings of
 /// its own, and for a translation: each source has its own.
 fn one_of(kind: &str) -> &'static [&'static str] {
-    match kind {
+    match feature_of(kind) {
         "core.mic" => &["core.mic"],
         "core.speaker" => &["core.speaker"],
-        "core.tts" | "core.tts.irodori" => &["core.tts", "core.tts.irodori"],
+        SPEECH => SPEECH_KINDS,
         "core.rvc" => &["core.rvc"],
         "core.output" => &["core.output"],
         _ => &[],
@@ -100,7 +108,9 @@ fn one_of(kind: &str) -> &'static [&'static str] {
 fn keys(kind: &str) -> &'static [&'static str] {
     match kind {
         "core.mic" | "core.speaker" | "core.output" => &[DEVICE],
-        "core.tts" | "core.tts.irodori" => &[VOICE],
+        // A reference recording of speech.cpp. The voices of the other engines are in the settings.
+        SPEECH | "core.tts.irodori" => &[VOICE],
+        kind if runtime_of(kind).is_some_and(|runtime| runtime.engine == SPEECHCPP) => &[VOICE],
         "core.rvc" => &[PITCH, INDEX_RATE],
         "core.translate" => &[LANGUAGES],
         _ => &[],
@@ -195,7 +205,7 @@ impl GraphNode {
     }
 
     fn same_own(&self, other: &Self) -> bool {
-        self.capture_choice() == other.capture_choice() && self.output_choice() == other.output_choice() && self.own_voice() == other.own_voice()
+        self.own_engine() == other.own_engine() && self.capture_choice() == other.capture_choice() && self.output_choice() == other.output_choice() && self.own_voice() == other.own_voice()
             && self.own_pitch() == other.own_pitch() && self.own_index_rate() == other.own_index_rate()
     }
 }
@@ -221,19 +231,33 @@ impl FreeGraph {
         on().find(|node| self.wired(node)).or_else(|| on().next())
     }
 
-    /// The translation nodes a text of `source` reaches: over the nodes and the wires that are on,
-    /// or over all of them.
+    /// The nodes of `kinds` that `source` reaches: over the nodes and the wires that are on, or
+    /// over all of them.
+    fn reached(&self, source: TextSource, kinds: &[&str], on: bool) -> Vec<&GraphNode> {
+        let reached = self.nodes_between_kinds(&[source.node_kind()], kinds, on);
+        self.nodes.iter().filter(|node| kinds.contains(&node.kind.as_str()) && reached.contains(&node.id)).collect()
+    }
+
     fn translations_of(&self, source: TextSource, on: bool) -> Vec<&GraphNode> {
-        let reached = self.nodes_between_kinds(&[source.node_kind()], &["core.translate"], on);
-        self.nodes.iter().filter(|node| node.kind == "core.translate" && reached.contains(&node.id)).collect()
+        self.reached(source, TRANSLATION_KINDS, on)
     }
 
     /// The translation node whose preset a text of `source` takes: of the ones it reaches, one that
     /// goes on to an output before one that does not, and then the one placed first. A source whose
     /// way is off keeps the preset of the translation on it.
     pub fn translation_of(&self, source: TextSource) -> Option<&GraphNode> {
+        self.first_of(source, TRANSLATION_KINDS)
+    }
+
+    /// The recognition node that hears `source`, chosen as a translation is
+    /// ([`Self::translation_of`]).
+    pub fn recognition_of(&self, source: TextSource) -> Option<&GraphNode> {
+        self.first_of(source, RECOGNITION_KINDS)
+    }
+
+    fn first_of(&self, source: TextSource, kinds: &[&str]) -> Option<&GraphNode> {
         [true, false].into_iter().find_map(|on| {
-            let nodes = self.translations_of(source, on);
+            let nodes = self.reached(source, kinds, on);
             nodes.iter().find(|node| self.wired(node)).or(nodes.first()).copied()
         })
     }
@@ -246,13 +270,13 @@ impl FreeGraph {
             .filter(|used| used.id != id && self.node_is_enabled_in_graph(id) && !used.same_own(node))
     }
 
-    /// The translation nodes used in place of the translation `id` by the sources that reach it.
-    /// Empty where one of them uses it, and where none reaches it.
-    fn translations_instead(&self, id: &str) -> Vec<&GraphNode> {
+    /// The nodes of `kinds` used in place of the node `id` by the sources that reach it. Empty
+    /// where one of them uses it, and where none reaches it.
+    fn others_instead(&self, id: &str, kinds: &[&str]) -> Vec<&GraphNode> {
         let mut others = Vec::new();
         for source in TextSource::ALL {
-            if self.translations_of(source, true).iter().any(|reached| reached.id == id) {
-                match self.translation_of(source) {
+            if self.reached(source, kinds, true).iter().any(|reached| reached.id == id) {
+                match self.first_of(source, kinds) {
                     Some(used) if used.id != id => others.push(used),
                     _ => return Vec::new(),
                 }
@@ -305,34 +329,61 @@ impl Project {
     }
 
     /// The node in use in place of `id`, where that makes a difference
-    /// ([`FreeGraph::used_instead`]). A translation gives way to another one of the same source.
+    /// ([`FreeGraph::used_instead`]). A translation and a recognition give way to another one of
+    /// the same source.
     pub fn used_instead(&self, id: &str) -> Option<&GraphNode> {
-        let Some(node) = self.graph.nodes.iter().find(|node| node.id == id && node.kind == "core.translate") else {
-            return self.graph.used_instead(id);
-        };
-        self.graph.translations_instead(id).into_iter().find(|used| self.preset_of_node(used) != self.preset_of_node(node))
+        let node = self.graph.nodes.iter().find(|node| node.id == id)?;
+        if node.kind == "core.translate" {
+            return self.graph.others_instead(id, TRANSLATION_KINDS).into_iter().find(|used| self.preset_of_node(used) != self.preset_of_node(node));
+        }
+        if is_recognition(&node.kind) {
+            return self.graph.others_instead(id, RECOGNITION_KINDS).into_iter().find(|used| used.kind != node.kind);
+        }
+        self.graph.used_instead(id)
     }
 
     /// What this workflow's nodes say for the runtime.
     pub fn node_values(&self) -> NodeValues {
         let of = |kind: &str| self.graph.node_in_use(kind);
-        let conversion = of("core.rvc");
+        let (conversion, speech) = (of("core.rvc"), of(SPEECH));
+        let heard = |source: TextSource| self.graph.recognition_of(source).and_then(GraphNode::own_engine);
         NodeValues {
             mic: of("core.mic").and_then(GraphNode::capture_choice),
             speaker: of("core.speaker").and_then(GraphNode::capture_choice),
             output: of("core.output").and_then(GraphNode::output_choice).map(|(id, _)| id.to_owned()),
-            voice: of("core.tts").and_then(GraphNode::own_voice).map(str::to_owned),
+            voice: speech.and_then(GraphNode::own_voice).map(str::to_owned),
             pitch: conversion.and_then(GraphNode::own_pitch),
             index_rate: conversion.and_then(GraphNode::own_index_rate),
+            recognition: [heard(TextSource::Mic), heard(TextSource::Speaker)],
+            speech: speech.and_then(GraphNode::own_engine),
         }
     }
 }
 
 impl NodeValues {
+    /// Whether a node recognizes, and whether one reads aloud, with another engine than `settings`.
+    pub fn other_engines(&self, settings: &SettingsEngines) -> (bool, bool) {
+        let recognition = settings.recognition.as_deref().unwrap_or(crate::languages::LOCAL_SPEECH_ENGINE);
+        (self.recognition.iter().flatten().any(|engine| *engine != recognition), self.speech.is_some_and(|engine| engine != settings.speech))
+    }
+
     /// The speech settings with the nodes' voice and output device over them. On the managed route
     /// (Linux) speech plays on the route itself, and the device waits.
-    pub(crate) fn over_voice(&self, common: &VoiceSettings) -> VoiceSettings {
+    ///
+    /// Another engine than the common one reads with the voice last chosen for it, in `voices`.
+    pub(crate) fn over_voice(&self, common: &VoiceSettings, voices: &EngineVoices) -> VoiceSettings {
         let mut settings = common.clone();
+        if let Some(engine) = self.speech {
+            engine.clone_into(&mut settings.japanese_engine);
+            let common_voice = engine == common.japanese_engine && !common.engine_voice_id.is_empty();
+            if engine != SPEECHCPP && !common_voice {
+                let voice = voices.get(engine);
+                let text = |field: fn(&EngineVoice) -> &String| voice.map(field).cloned().unwrap_or_default();
+                settings.engine_voice_id = text(|voice| &voice.id);
+                settings.engine_voice_speaker = text(|voice| &voice.speaker);
+                settings.engine_voice_style = text(|voice| &voice.style);
+            }
+        }
         if let Some(voice) = &self.voice {
             settings.japanese_voice.clone_from(voice);
         }
@@ -548,6 +599,7 @@ mod tests {
     fn the_values_come_back_from_the_file_and_an_older_file_follows_the_common_settings() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
+        core.config().write(crate::config::keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".into())).unwrap();
         let mut plan = core.default_project().duplicate("Two voices".into());
         let copy = plan.graph.duplicate_node("rvc.self", [40, 40]).unwrap();
         for (id, value) in [
@@ -573,6 +625,8 @@ mod tests {
             voice: Some("aoi".into()),
             pitch: Some(3),
             index_rate: Some(0.5),
+            recognition: [Some("SpeechCpp"); 2],
+            speech: Some("speechcpp"),
         });
         assert_eq!(read.graph.nodes.iter().find(|node| node.id == copy).unwrap().own_pitch(), Some(-5));
         // The format is the one an older version reads: only the open settings of a node grew.
@@ -589,13 +643,13 @@ mod tests {
         let shared = read.share();
         assert!(!shared.to_string().contains("desk") && !shared.to_string().contains("headphones") && !shared.to_string().contains("aoi"));
 
-        // A file from before: the same without the values.
+        // Without values of their own the nodes still have the runtimes they were saved with.
         let mut older = core.default_project().duplicate("Older".into());
         older.graph.duplicate_node("rvc.self", [40, 40]).unwrap();
         let older = core.save_project(older).unwrap();
         let read = core.read_project(older.id).unwrap();
         assert!(read.unresolved.is_empty());
-        assert_eq!(read.node_values(), NodeValues::default());
+        assert_eq!(read.node_values(), NodeValues { recognition: [Some("SpeechCpp"); 2], speech: Some("speechcpp"), ..NodeValues::default() });
         // Schema 1 and 2 have no nodes.
         let legacy = Project::decode(&core.default_project().duplicate("Legacy".into()).encode_legacy()).unwrap();
         assert!(legacy.unresolved.is_empty());
@@ -603,20 +657,65 @@ mod tests {
     }
 
     #[test]
+    fn each_input_goes_through_the_recognition_wired_to_it() {
+        let mut plan = Project { graph: canonical(), ..crate::controller::test_support::core_for(tempfile::tempdir().unwrap().path(), crate::config::Platform::Windows).default_project() };
+        let of = |graph: &FreeGraph, source| graph.recognition_of(source).map(|node| node.id.clone());
+        let asr = ["asr.mic", "asr.speaker"];
+        assert_eq!((of(&plan.graph, TextSource::Mic), of(&plan.graph, TextSource::Speaker)), (Some(asr[0].into()), Some(asr[1].into())));
+        assert_eq!(plan.node_values().recognition, [None; 2], "the engine of the settings");
+        // A second recognition of the microphone: the one placed first hears it for both.
+        let second = plan.graph.add_node("core.asr.deepgram", [0, 0]).unwrap();
+        plan.graph.connect_ports("in.mic", "audio", &second, "audio").unwrap();
+        plan.graph.connect_ports(&second, "text", "out.caption", "text").unwrap();
+        plan.graph.set_node_enabled(&second, true).unwrap();
+        for (id, kind) in [(asr[0], "core.asr.speechcpp"), (asr[1], "core.asr.groq")] {
+            let node = node(&mut plan.graph, id);
+            (node.kind, node.version) = (kind.into(), super::super::runtimes::OWN_RUNTIME);
+        }
+        assert_eq!(plan.node_values().recognition, [Some("SpeechCpp"), Some("Groq_Whisper")]);
+        assert_eq!(plan.used_instead(&second).map(|node| node.id.as_str()), Some(asr[0]));
+        assert!(asr.iter().all(|id| plan.used_instead(id).is_none()));
+        // Of the same runtime it makes no difference which one hears.
+        node(&mut plan.graph, &second).kind = "core.asr.speechcpp".into();
+        assert!(plan.used_instead(&second).is_none());
+        plan.graph.set_node_enabled(asr[0], false).unwrap();
+        assert_eq!(of(&plan.graph, TextSource::Mic), Some(second));
+    }
+
+    #[test]
+    fn a_node_of_another_engine_reads_with_the_voice_chosen_for_it() {
+        let voice = |engine: &str, id: &str| VoiceSettings { japanese_engine: engine.into(), engine_voice_id: id.into(), engine_voice_speaker: format!("{engine} {id}"), ..VoiceSettings::default() };
+        let mut voices = EngineVoices::default();
+        assert!(voices.remember(&voice("voicevox", "3")) && !voices.remember(&voice("voicevox", "3")));
+        assert!(!voices.remember(&voice("voicevox", "")) && !voices.remember(&voice(SPEECHCPP, "1")), "nothing to keep");
+        let read = |engine: &'static str, common: &VoiceSettings| {
+            let over = NodeValues { speech: Some(engine), ..NodeValues::default() }.over_voice(common, &voices);
+            (over.japanese_engine, over.engine_voice_id, over.engine_voice_speaker)
+        };
+        let expected = |engine: &str, id: &str, name: &str| (engine.to_owned(), id.to_owned(), name.to_owned());
+        assert_eq!(read("voicevox", &VoiceSettings::default()), expected("voicevox", "3", "voicevox 3"));
+        assert_eq!(read("voicevox", &voice("voicevox", "8")), expected("voicevox", "8", "voicevox 8"), "the voice of the settings, of the same engine");
+        assert_eq!(read("voicevox", &voice("voicevox", "")), expected("voicevox", "3", "voicevox 3"));
+        assert_eq!(read("voicevox", &voice("aivis", "8")).1, "3", "never a voice of another engine");
+        assert_eq!(read("coeiroink", &voice("aivis", "8")), expected("coeiroink", "", ""), "none is chosen yet");
+        assert_eq!(read(SPEECHCPP, &voice("aivis", "8")).0, SPEECHCPP);
+    }
+
+    #[test]
     fn the_nodes_values_go_over_the_common_settings_and_the_rest_stays() {
         let common = VoiceSettings {
             japanese_voice: "ryan".into(), output_device: "cable".into(), monitor: "on".into(), monitor_device: "headphones".into(), ..VoiceSettings::default()
         };
-        assert_eq!(NodeValues::default().over_voice(&common), common);
+        assert_eq!(NodeValues::default().over_voice(&common, &EngineVoices::default()), common);
         let nodes = NodeValues { voice: Some("aoi".into()), output: Some("speakers".into()), pitch: Some(-3), ..NodeValues::default() };
-        let over = nodes.over_voice(&common);
+        let over = nodes.over_voice(&common, &EngineVoices::default());
         assert_eq!((over.japanese_voice.as_str(), over.output_device.as_str(), over.monitor.as_str()), ("aoi", "speakers", "on"));
         // The user's own copy is not played into the device others hear.
         let nodes = NodeValues { output: Some("headphones".into()), ..nodes };
-        assert_eq!(nodes.over_voice(&common).monitor, "off");
+        assert_eq!(nodes.over_voice(&common, &EngineVoices::default()).monitor, "off");
         // On the managed route the device waits, as in the common settings.
         let managed = VoiceSettings { routing: "managed".into(), ..common.clone() };
-        assert_eq!(nodes.over_voice(&managed), VoiceSettings { japanese_voice: "aoi".into(), ..managed.clone() });
+        assert_eq!(nodes.over_voice(&managed, &EngineVoices::default()), VoiceSettings { japanese_voice: "aoi".into(), ..managed.clone() });
 
         let start = nodes.over_start(json!({ "engine": "rvc", "pitch": 5, "index_rate": 0.25 }));
         assert_eq!(start, json!({ "engine": "rvc", "pitch": -3, "index_rate": 0.25 }));

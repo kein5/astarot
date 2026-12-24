@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use astarot_core::config::Config;
 use astarot_core::controller::Core;
 use astarot_core::controller::messages::plan::free_graph::{FreeGraph, GraphNode};
+use astarot_core::controller::messages::plan::runtimes;
 use astarot_core::controller::resource_budget::{Outlook, Prediction};
 use astarot_i18n::keys::cpui::resources as resource_text;
 use astarot_i18n::keys::node_graph as ng;
@@ -25,7 +26,6 @@ use astarot_i18n::keys::{model_catalog, recommended, speech_servers};
 use astarot_i18n::{Key, tr};
 use cpui::{FontWeight, IconName, Style, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, progress, status_readout};
-use serde_json::Value;
 
 use super::inspector::{InspectorAction, InspectorRowLayout};
 use super::search::NodeMeta;
@@ -35,7 +35,6 @@ use crate::feature_switches::Feature;
 use crate::model_downloads::choices::{ChoiceState, ModelChoice, ModelChoices, memory_size, review_name, stop_name};
 use crate::model_downloads::{ModelDownloads, RowAction, error_words};
 use crate::resources_page::feature_index;
-use crate::{transcription_page, tts_page};
 
 /// How long a prediction holds before it is read again.
 const READ_EVERY: Duration = Duration::from_secs(5);
@@ -52,9 +51,8 @@ pub struct ListOf {
 /// The targets of the models a node of `kind` runs with.
 fn targets(kind: &str) -> &'static [&'static str] {
     match kind {
-        "core.asr" => &["asr"],
-        "core.tts.irodori" => &["japanese"],
-        "core.tts" => &["japanese", "multilingual"],
+        "core.asr.speechcpp" => &["asr"],
+        "core.tts.speechcpp" => &["japanese", "multilingual"],
         _ => &[],
     }
 }
@@ -65,16 +63,10 @@ pub(super) fn has_list(kind: &str) -> bool {
 }
 
 impl ListOf {
-    /// The lists of a node. Its place in the graph says which input a recognition is for.
+    /// The lists of a node.
     pub(super) fn node(node: &GraphNode, graph: &FreeGraph) -> Vec<Self> {
-        let hears = |source: &str| graph.nodes_between_kinds(&[source], &["core.asr"], false).contains(&node.id);
-        let listening = node.kind == "core.asr" && hears("core.speaker") && !hears("core.mic");
+        let listening = is_listening(node, graph);
         targets(&node.kind).iter().map(|&target| Self { target, listening }).collect()
-    }
-
-    /// Whether it is for recognizing what the others say.
-    pub(super) fn is_listening(&self) -> bool {
-        self.listening
     }
 
     /// Reads the models as they are now.
@@ -82,16 +74,10 @@ impl ListOf {
         let external = || speech_servers::EXTERNAL.to_string();
         let voice = config.get("VOICE_SETTINGS");
         let instead = match self.target {
-            "asr" => match config.transcription().engine.filter(|engine| engine != transcription_page::LOCAL_ENGINE) {
-                Some(engine) => Some(transcription_page::engine_name(&engine)),
-                None => is_external_asr_server(Some(config)).then(external),
-            },
-            "japanese" => match tts_page::engine_of(&voice) {
-                engine if engine != tts_page::SPEECHCPP => Some(tts_page::engine_words(&engine)),
-                _ => (voice["japanese_server"] == "external").then(external),
-            },
-            _ => (voice["multilingual_server"] == "external").then(external),
-        };
+            "asr" => is_external_asr_server(Some(config)),
+            "japanese" => voice["japanese_server"] == "external",
+            _ => voice["multilingual_server"] == "external",
+        }.then(external);
         ModelList { of: self, choices: downloads.choices(self.target, self.listening, config, link), instead }
     }
 }
@@ -101,7 +87,7 @@ impl ListOf {
 pub struct ModelList {
     pub of: ListOf,
     pub choices: ModelChoices,
-    /// The engine or the server that the settings use in place of these models.
+    /// The server that the settings use in place of these models.
     pub instead: Option<String>,
 }
 
@@ -157,14 +143,20 @@ impl std::fmt::Debug for NodeModels {
     }
 }
 
+/// Whether `node` recognizes what the others say. Its place in the graph says which input it is for.
+pub(super) fn is_listening(node: &GraphNode, graph: &FreeGraph) -> bool {
+    let hears = |source: &str| graph.nodes_between_kinds(&[source], runtimes::RECOGNITION_KINDS, false).contains(&node.id);
+    runtimes::is_recognition(&node.kind) && hears("core.speaker") && !hears("core.mic")
+}
+
 /// The switch whose prediction is that of a node.
 pub(super) fn feature_of(kind: &str, listening: bool) -> Option<Feature> {
-    Some(match kind {
+    Some(match runtimes::feature_of(kind) {
         "core.translate" => Feature::Translation,
         "core.asr" if listening => Feature::Listening,
         "core.asr" => Feature::MicInput,
         "core.ocr" => Feature::ChatReading,
-        "core.tts" | "core.tts.irodori" | "core.tts.voicevox" => Feature::Tts,
+        "core.tts" => Feature::Tts,
         "core.rvc" => Feature::Rvc,
         _ => return None,
     })
@@ -234,16 +226,11 @@ impl NodeModels {
         self.reading.value = Some(outlook);
     }
 
-    /// What the node uses while it runs, or would use. `None` for a node without a model, and
-    /// while no model is chosen. `voice` is the speech settings.
-    pub(super) fn usage(&self, meta: &NodeMeta, voice: &Value, running: bool) -> Option<String> {
-        let listening = self.lists.first().is_some_and(|list| list.of.listening);
-        let feature = feature_of(&meta.kind, listening)?;
-        // The prediction is of the engine chosen in the settings, not of the one the node is named for.
-        let speechcpp = tts_page::engine_of(voice) == tts_page::SPEECHCPP;
-        if (meta.kind == "core.tts.irodori" && !speechcpp) || (meta.kind == "core.tts.voicevox" && speechcpp) {
-            return None;
-        }
+    /// What the node uses while it runs, or would use. `None` for a node without a model, while no
+    /// model is chosen, and while the predictions are of another runtime. `listening` is
+    /// [`is_listening`].
+    pub(super) fn usage(&self, meta: &NodeMeta, listening: bool, running: bool) -> Option<String> {
+        let index = feature_index(feature_of(&meta.kind, listening)?);
         let chosen = self.lists.iter().filter(|list| list.instead.is_none())
             .flat_map(|list| &list.choices.models).find(|model| model.state == ChoiceState::Selected);
         // Without a model there is nothing to predict: the state says that one is missing.
@@ -252,8 +239,9 @@ impl NodeModels {
         }
         let usage = match &self.reading.value {
             None => words::READING.to_string(),
+            Some(Some(outlook)) if !outlook.predicts(index, &meta.kind) => return None,
             Some(outlook) => {
-                let prediction = outlook.as_ref().map(|outlook| outlook.predictions[feature_index(feature)]);
+                let prediction = outlook.as_ref().map(|outlook| outlook.predictions[index]);
                 usage_words(prediction, chosen)
             }
         };
@@ -445,7 +433,7 @@ mod tests {
     use astarot_core::controller::resource_budget::{Load, Machine};
     use cpui::accesskit::{Node, Role};
     use cpui::{App, Context, Offscreen};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     /// The models of a node, drawn alone in a panel, and what was asked for of them.
     struct Panel {
@@ -568,10 +556,12 @@ mod tests {
         assert_eq!(["asr", "japanese", "multilingual"].map(instead), [external.clone(), None, external.clone()]);
         set("VOICE_SETTINGS", "japanese_server", "external");
         assert_eq!(instead("japanese"), external);
-        set("VOICE_SETTINGS", "japanese_engine", tts_page::VOICEVOX_CORE);
-        assert_eq!(instead("japanese"), Some(tts_page::engine_words(tts_page::VOICEVOX_CORE)));
+        // The node runs with speech.cpp, whatever engines the settings use.
+        set("VOICE_SETTINGS", "japanese_server", "bundled");
+        set("REALTIME_ASR_SETTINGS", "server", "bundled");
+        set("VOICE_SETTINGS", "japanese_engine", "voicevox_core");
         config.set("SELECTED_TRANSCRIPTION_ENGINE", json!("Deepgram")).unwrap();
-        assert_eq!(instead("asr"), Some(transcription_page::engine_name("Deepgram")));
+        assert_eq!(["asr", "japanese"].map(instead), [None, None]);
     }
 
     #[test]
@@ -646,7 +636,7 @@ mod tests {
     fn outlook(prediction: Prediction) -> Outlook {
         Outlook {
             machine: Machine::default(), vram_limit: None, ram_limit: None, predictions: [prediction; 6], on: [false; 6],
-            recognition_apart: false, left_running: Load::default(), after_stop: Load::default(),
+            kinds: [None; 6], recognition_apart: false, left_running: Load::default(), after_stop: Load::default(),
         }
     }
 
@@ -654,11 +644,10 @@ mod tests {
     fn the_use_of_a_node_is_that_of_the_resources_page() {
         let _lang = astarot_i18n::testing::use_language("en");
         let mut shown = Shown::new("asr.mic", &two_here());
-        let voice = json!({});
         let (meta, models) = (&shown.0.meta, &mut shown.0.models);
         let mut said = |prediction: Option<Prediction>, running: bool| {
             models.set_outlook_for_test(prediction.map(outlook));
-            models.usage(meta, &voice, running).unwrap()
+            models.usage(meta, false, running).unwrap()
         };
         let load = |vram: u64, ram: u64, measured: bool| Some(Prediction { load: Load { vram, ram }, measured, ..Prediction::default() });
         let gib = 1_u64 << 30;
@@ -678,14 +667,14 @@ mod tests {
         shown.0.models.set_outlook_for_test(None);
         let mut other = shown.0.meta.clone();
         other.kind = "core.chatbox".into();
-        assert_eq!(shown.0.models.usage(&other, &json!({}), true), None);
+        assert_eq!(shown.0.models.usage(&other, false, true), None);
         shown.0.lists[0].choices.models.iter_mut().for_each(|model| model.state = ChoiceState::NotDownloaded);
         shown.frames(1);
-        assert_eq!(shown.0.models.usage(&shown.0.meta, &json!({}), true), None);
+        assert_eq!(shown.0.models.usage(&shown.0.meta, false, true), None);
         // Another engine is chosen, and its use is known without a model of this list.
         shown.0.lists[0].instead = Some("Google".into());
         shown.0.models.set_outlook_for_test(Some(outlook(Prediction::default())));
         shown.frames(1);
-        assert_eq!(shown.0.models.usage(&shown.0.meta, &json!({}), true).as_deref(), Some("Estimated use: No model runs in the app"));
+        assert_eq!(shown.0.models.usage(&shown.0.meta, false, true).as_deref(), Some("Estimated use: No model runs in the app"));
     }
 }

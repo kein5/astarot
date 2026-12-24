@@ -4959,6 +4959,11 @@
       "default": 100
     },
     {
+      "key": "TTS_ENGINE_VOICES",
+      "kind": "saved",
+      "default": {}
+    },
+    {
       "key": "REALTIME_ASR_SETTINGS",
       "kind": "saved",
       "default": {

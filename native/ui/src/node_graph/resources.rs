@@ -6,7 +6,8 @@
 //! - Nodes that run on the same model are one row, as the model is in memory once.
 
 use astarot_core::controller::messages::plan::Project;
-use astarot_core::controller::resource_budget::{Load, Outlook, Resource};
+use astarot_core::controller::messages::plan::runtimes;
+use astarot_core::controller::resource_budget::{Load, Outlook, Prediction, Resource};
 use astarot_i18n::keys::cpui::resources as text;
 use astarot_i18n::keys::node_graph::{resources as words, sidebar};
 use astarot_i18n::tr;
@@ -14,7 +15,7 @@ use cpui::accesskit::Role;
 use cpui::{Font, FontWeight, IconName, Rect, Sizing, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
 
-use super::node_models::{ListOf, feature_of};
+use super::node_models::{feature_of, is_listening};
 use super::search::{NodeMeta, build_node_catalog};
 use super::sidebar::preview_notice;
 use super::{Leaving, NodeGraphAction, NodeGraphContext, NodeGraphViewState, catalog, inspector};
@@ -22,7 +23,6 @@ use crate::feature_switches::Feature;
 use crate::io_flow::format_bytes;
 use crate::resources_page::{BarSegment, Ruler, SegmentStyle, build_memory_graph, feature_index, graph_of_nodes, quiet_line_with_hint, show_memory};
 use crate::settings_frame::PageId;
-use crate::tts_page;
 
 /// The lengths of a row at the UI scaling 100%.
 const ROW: f32 = 46.;
@@ -60,29 +60,28 @@ impl Use {
 }
 
 /// The models of `project` in the order of its nodes. A node that needs none is left out.
-fn uses(project: &Project, outlook: &Outlook, held: &[Feature], speechcpp: bool) -> Vec<Use> {
-    let mut found: Vec<(Feature, bool, Use)> = Vec::new();
+fn uses(project: &Project, outlook: &Outlook, held: &[Feature]) -> Vec<Use> {
+    let mut found: Vec<(Feature, Use)> = Vec::new();
     for meta in build_node_catalog(project) {
         let Some(node) = project.graph.nodes.iter().find(|node| node.id == meta.id) else { continue };
-        let listening = ListOf::node(node, &project.graph).first().is_some_and(|list| list.is_listening());
-        let Some(feature) = feature_of(&meta.kind, listening) else { continue };
+        let Some(feature) = feature_of(&meta.kind, is_listening(node, &project.graph)) else { continue };
         let index = feature_index(feature);
-        let (prediction, on) = (outlook.predictions[index], outlook.on[index]);
-        if prediction.measured && prediction.load == Load::default() {
+        // The prediction is of the engine in use. What another one would take is not known, unless
+        // it runs outside the app and takes nothing here.
+        let in_use = outlook.predicts(index, &meta.kind);
+        let prediction = if in_use { outlook.predictions[index] } else { Prediction::default() };
+        let elsewhere = !in_use && runtimes::runtime_of(&meta.kind).is_some_and(|runtime| !runtime.in_app());
+        if elsewhere || prediction.measured && prediction.load == Load::default() {
             continue;
         }
         // The two kinds of recognition share one server, unless Listening has its own.
         let recognition = |feature| matches!(feature, Feature::MicInput | Feature::Listening);
         let same = |other: Feature| other == feature || !outlook.recognition_apart && recognition(other) && recognition(feature);
-        // The engine chosen in the settings speaks, whichever node the workflow has.
-        let speaks = !matches!((meta.kind.as_str(), speechcpp), ("core.tts.irodori", false) | ("core.tts.voicevox", true));
-        let state = if on { State::Running } else if held.contains(&feature) { State::Held } else { State::Stopped };
+        let state = if !in_use { State::Stopped } else if outlook.on[index] { State::Running } else if held.contains(&feature) { State::Held } else { State::Stopped };
         let new = new_use(meta, prediction.load, prediction.measured, state);
-        match found.iter_mut().find(|(other, ..)| same(*other)) {
-            None => found.push((feature, speaks, new)),
-            Some((_, spoken, _)) if *spoken && !speaks => {}
-            Some((_, spoken, old)) if !*spoken && speaks => (*spoken, *old) = (true, new),
-            Some((_, _, old)) => {
+        match found.iter_mut().find(|(other, each)| each.kind == new.kind && same(*other)) {
+            None => found.push((feature, new)),
+            Some((_, old)) => {
                 old.nodes += 1;
                 old.load = Load { vram: old.load.vram.max(new.load.vram), ram: old.load.ram.max(new.load.ram) };
                 old.measured &= new.measured;
@@ -92,7 +91,7 @@ fn uses(project: &Project, outlook: &Outlook, held: &[Feature], speechcpp: bool)
             }
         }
     }
-    found.into_iter().map(|(.., each)| each).collect()
+    found.into_iter().map(|(_, each)| each).collect()
 }
 
 fn new_use(meta: NodeMeta, load: Load, measured: bool, state: State) -> Use {
@@ -143,10 +142,9 @@ impl NodeGraphViewState {
         // What runs is what uses the memory. With nothing on, the open workflow says what it would.
         let running = self.sidebar.running.clone();
         let project = running.clone().unwrap_or_else(|| self.current_project(cx.projects));
-        let speechcpp = tts_page::engine_of(&self.settings.values.voice) == tts_page::SPEECHCPP;
         let held: Vec<Feature> = snap.held.iter().map(|held| held.feature).collect();
         let known = project.unresolved.is_empty();
-        let uses = snap.outlook.filter(|_| known).map(|outlook| uses(&project, &outlook, &held, speechcpp));
+        let uses = snap.outlook.filter(|_| known).map(|outlook| uses(&project, &outlook, &held));
         // A PC without a GPU of its own runs everything in the main memory.
         let resource = if build_memory_graph(&snap, theme, Resource::Vram, None).is_some() || build_memory_graph(&snap, theme, Resource::Ram, None).is_none() {
             Resource::Vram
@@ -322,7 +320,7 @@ mod tests {
     use crate::node_graph::{DetailDrawer, NodeGraphView, tests::sample_projects};
     use crate::resources_page::{MeasuredMemory, UsageReading, UsageState};
     use crate::{LiveAudienceSummary, VoiceState};
-    use astarot_core::controller::resource_budget::{Machine, Prediction};
+    use astarot_core::controller::resource_budget::Machine;
     use astarot_core::gpu_memory::AppUsage;
     use cpui::{App, Context, Offscreen};
 
@@ -337,6 +335,7 @@ mod tests {
             vram_limit: Some(8 * GIB),
             ram_limit: Some(28 * GIB),
             predictions: loads.map(|(vram, ram)| Prediction { load: Load { vram: vram * MIB, ram: ram * MIB }, measured: true, ..Default::default() }),
+            kinds: [None, Some("core.asr.speechcpp"), Some("core.asr.speechcpp"), None, Some("core.tts.speechcpp"), None],
             on,
             recognition_apart: false,
             left_running: Load::default(),
@@ -353,12 +352,12 @@ mod tests {
         let _lang = astarot_i18n::testing::use_language("ja");
         let project = sample_projects().default;
         let all = |kind: &str| project.graph.nodes.iter().filter(|node| node.kind == kind).count();
-        let (asr, translate) = (all("core.asr"), all("core.translate"));
+        let (asr, translate) = (all("core.asr.speechcpp"), all("core.translate"));
         assert!(asr > 1 && translate > 1, "the default workflow has several of both");
         let mut looked = outlook([true, true, false, false, false, false]);
-        let shared = uses(&project, &looked, &[Feature::Rvc], true);
-        let recognition: Vec<_> = kinds(&shared).into_iter().filter(|(kind, ..)| *kind == "core.asr").collect();
-        assert_eq!(recognition, [("core.asr", asr, State::Running)], "one server for both");
+        let shared = uses(&project, &looked, &[Feature::Rvc]);
+        let recognition: Vec<_> = kinds(&shared).into_iter().filter(|(kind, ..)| *kind == "core.asr.speechcpp").collect();
+        assert_eq!(recognition, [("core.asr.speechcpp", asr, State::Running)], "one server for both");
         assert!(kinds(&shared).contains(&("core.translate", translate, State::Running)));
         assert!(kinds(&shared).contains(&("core.rvc", 1, State::Held)));
         assert!(kinds(&shared).iter().any(|(kind, _, state)| kind.starts_with("core.tts") && *state == State::Stopped));
@@ -367,13 +366,13 @@ mod tests {
         assert!(shared.iter().find(|each| each.kind == "core.translate").unwrap().title().contains(&translate.to_string()));
 
         looked.recognition_apart = true;
-        let apart = uses(&project, &looked, &[], true);
-        assert_eq!(kinds(&apart).iter().filter(|(kind, ..)| *kind == "core.asr").count(), 2);
+        let apart = uses(&project, &looked, &[]);
+        assert_eq!(kinds(&apart).iter().filter(|(kind, ..)| *kind == "core.asr.speechcpp").count(), 2);
         // An engine that runs elsewhere takes nothing here.
         looked.predictions[0].load = Load::default();
-        assert!(!kinds(&uses(&project, &looked, &[], true)).iter().any(|(kind, ..)| *kind == "core.translate"));
+        assert!(!kinds(&uses(&project, &looked, &[])).iter().any(|(kind, ..)| *kind == "core.translate"));
         looked.predictions[0].measured = false;
-        assert!(kinds(&uses(&project, &looked, &[], true)).iter().any(|(kind, ..)| *kind == "core.translate"), "not measured is not nothing");
+        assert!(kinds(&uses(&project, &looked, &[])).iter().any(|(kind, ..)| *kind == "core.translate"), "not measured is not nothing");
     }
 
     struct Host(NodeGraphView, crate::io_flow::Projects, f32);

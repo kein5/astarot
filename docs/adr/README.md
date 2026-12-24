@@ -148,6 +148,8 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-027: Remove the VR UI until it is rebuilt to fit the node graph](adr-027-remove-vr-ui-until-rebuilt.md) — The earlier VR UI is gone. The rebuild has started with a launcher and a panel of workflows. The captions in SteamVR stay.
 
+[ADR-028: Give speech recognition and text to speech one kind of node for each runtime](adr-028-node-kinds-by-runtime.md) — "ASR (speech.cpp)" and "TTS (VOICEVOX)" are kinds of their own, and the node decides the engine. Workflows saved before keep working.
+
 ## Relocation (2026-11-18)
 
 Until 2026-11-18 the ADRs were in `docs/voice-stack/`. Their subjects had spread beyond voice (the frontend, the brand, secrets and so on), so they were gathered in this directory (Issue #587). The numbers and file names did not change. At the old paths, only pointers to this directory were left.
@@ -214,6 +216,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [025](adr-025-chatbox-sending-starts-off.md) | Start a new install with sending to VRChat's chatbox off | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [026](adr-026-bevy-avatar-renderer.md) | Draw the AI's avatar with Bevy in a separate process | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [027](adr-027-remove-vr-ui-until-rebuilt.md) | Remove the VR UI until it is rebuilt to fit the node graph | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
+| [028](adr-028-node-kinds-by-runtime.md) | Give speech recognition and text to speech one kind of node for each runtime | 2026-12-24 | 採用 | 実装済み | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
@@ -355,6 +358,8 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 [ADR-026: AIの姿は、別のプロセスのBevyで描く](adr-026-bevy-avatar-renderer.md) — 姿は専用のプロセスで動き、PCの画面にだけ出ます。
 
 [ADR-027: VR UIを、ノードグラフに合わせて作り直すまで取り除く](adr-027-remove-vr-ui-until-rebuilt.md) — 前のVR UIは取り除きました。作り直しは、ランチャーとワークフローのパネルから始めています。SteamVRの字幕は残ります。
+
+[ADR-028: 音声認識と読み上げのノードを、ランタイムごとの種類に分ける](adr-028-node-kinds-by-runtime.md) — 「ASR（speech.cpp）」「TTS（VOICEVOX）」をそれぞれ別の種類にし、エンジンはノードが決めます。以前に保存したワークフローはそのまま動きます。
 
 ## 配置の移行（2026-11-18）
 

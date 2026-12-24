@@ -35,7 +35,7 @@ mod ground_tests;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-use astarot_core::controller::messages::plan::{Project, workflow::{StartPrompt, StartChoice}};
+use astarot_core::controller::messages::plan::{Project, runtimes, workflow::{StartPrompt, StartChoice}};
 use astarot_core::controller::messages::plan::free_graph::{
     ConnectOutcome, GraphEditError, PortKind, WorkflowTemplate, default_xy, ports_for_kind,
     requires_consent_kind,
@@ -1326,6 +1326,7 @@ impl NodeGraphViewState {
                     .h(cx.height)
                     .children(|ui| {
                         if self.add_dialog.is_open() {
+                            self.add_dialog.services_run = project_snapshot.config_summary.services_run;
                             add_dialog_action = self.add_dialog.show(ui, theme, &mut self.dialog_stops);
                         }
                         if self.template_dialog.open {
@@ -2620,7 +2621,7 @@ pub(crate) fn feature_kinds(feature: crate::feature_switches::Feature) -> &'stat
         MicInput => &["core.mic"],
         Listening => &["core.speaker"],
         ChatReading => &["core.ocr"],
-        Tts => &["core.tts", "core.tts.voicevox", "core.tts.irodori"],
+        Tts => runtimes::SPEECH_KINDS,
         Rvc => &["core.rvc"],
     }
 }
@@ -2630,7 +2631,7 @@ pub(crate) fn feature_kinds(feature: crate::feature_switches::Feature) -> &'stat
 pub(crate) fn recorded_inputs(project: &Project) -> Vec<crate::feature_switches::Feature> {
     use crate::feature_switches::Feature;
     [Feature::MicInput, Feature::Listening].into_iter()
-        .filter(|input| !project.graph.nodes_between_kinds(feature_kinds(*input), &["core.asr"], true).is_empty())
+        .filter(|input| !project.graph.nodes_between_kinds(feature_kinds(*input), runtimes::RECOGNITION_KINDS, true).is_empty())
         .collect()
 }
 
@@ -2653,7 +2654,7 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
         }
     }
     if audience.mic_live {
-        live.extend(project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], true));
+        live.extend(project.graph.nodes_between_kinds(&["core.mic"], runtimes::RECOGNITION_KINDS, true));
         if audience.mic_captions_live {
             live.extend(project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], true));
         }
@@ -2668,10 +2669,9 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
         live.extend(project.graph.nodes_between_kinds(&["core.ocr"], &["core.caption"], true));
     }
 
-    const TTS_KINDS: &[&str] = &["core.tts", "core.tts.voicevox", "core.tts.irodori"];
     if audience.virtual_mic_live {
         if audience.tts_live {
-            live.extend(project.graph.nodes_between_kinds(TTS_KINDS, &["core.output"], true));
+            live.extend(project.graph.nodes_between_kinds(runtimes::SPEECH_KINDS, &["core.output"], true));
         }
         if audience.rvc_live {
             live.extend(project.graph.nodes_between_kinds(&["core.rvc"], &["core.output"], true));
@@ -2685,7 +2685,7 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
             }
         }
         if audience.tts_live {
-            live.extend(project.graph.nodes_between_kinds(TTS_KINDS, &["core.speaker_output"], true));
+            live.extend(project.graph.nodes_between_kinds(runtimes::SPEECH_KINDS, &["core.speaker_output"], true));
         }
         if audience.rvc_live {
             live.extend(project.graph.nodes_between_kinds(&["core.rvc"], &["core.speaker_output"], true));
@@ -2700,7 +2700,7 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
     for node in &project.graph.nodes {
         if (node.kind == "core.translate" && (!catalog::translation_enabled(node, project) || (audience.mic_captions_live && !audience.translation_live)))
             || (node.kind == "core.rvc" && !audience.rvc_live)
-            || (TTS_KINDS.contains(&node.kind.as_str()) && !audience.tts_live)
+            || (runtimes::is_speech(&node.kind) && !audience.tts_live)
             || (node.kind == "core.caption" && audience.captions_off)
         {
             live.remove(&node.id);
@@ -2745,19 +2745,19 @@ pub(crate) const EDGE: f32 = 12.;
 pub(crate) const FOOT: f32 = 4.;
 
 fn has_mic_recognition(project: &Project) -> bool {
-    !project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], false).is_empty()
+    !project.graph.nodes_between_kinds(&["core.mic"], runtimes::RECOGNITION_KINDS, false).is_empty()
 }
 
 // Whether switched-on nodes account for a microphone capture. The speech recognition page
 // can start one while every node is off.
 fn mic_recognition_on(project: &Project) -> bool {
-    !project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], true).is_empty()
+    !project.graph.nodes_between_kinds(&["core.mic"], runtimes::RECOGNITION_KINDS, true).is_empty()
 }
 
 // The ASR page can capture independently of the graph. Never change
 // saved switches or light up an inactive wire to represent that capture.
 fn mark_independent_capture(project: &Project, cards: &mut [NodeMeta], audience: &LiveAudienceSummary) {
-    let path = project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], false);
+    let path = project.graph.nodes_between_kinds(&["core.mic"], runtimes::RECOGNITION_KINDS, false);
     let captions = project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], false);
     for card in cards {
         if path.contains(&card.id) && matches!(card.card_state, catalog::NodeCardState::SelfOff | catalog::NodeCardState::StoppedByWorkflow) {
