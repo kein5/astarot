@@ -8,7 +8,7 @@ Choose which inputs to send to the VRChat chatbox and VR subtitles. You can save
 
 ## Make a workflow in the route graph (beta)
 
-On the control panel, open **Inputs and outputs** and press **Open node graph**. To copy the default workflow, press the **Edit a copy** icon at the upper left of the graph. To copy another one, open its menu in the list with the right mouse button or Shift+F10 and choose **Duplicate**. **New workflow** starts from a template. Turn on the cards you want, and select a card to change its details, such as the language preset on a translation. The **Save workflow** icon at the upper left of the graph leaves the current conversation running.
+ASTAROT opens on the graph. To copy the default workflow, press the **Edit a copy** icon at the upper left of the graph. To copy another one, open its menu in the list with the right mouse button or Shift+F10 and choose **Duplicate**. **New workflow** starts from a template. Turn on the cards you want, and select a card to change its details, such as the language preset on a translation. The **Save workflow** icon at the upper left of the graph leaves the current conversation running.
 
 ### Add and connect nodes
 
@@ -51,15 +51,22 @@ A card that is not working shows a reason. Press it to open the place where you 
 | Input is off | Turn on the feature connected before it on the control panel |
 | Display is off | Turn on **Show captions on the desktop** |
 | Sending is off | Turn on **Send message to VRChat** |
-| Not saving | Start saving to files on the control panel |
+| Not saving | Open **Saving to files** on the control panel and start saving |
 
 ### Leave before you save
 
 You make, change and save workflows in the graph only. If you open another workflow or the settings, or quit, before you save, ASTAROT asks first. **Keep editing** takes you back with your edits as they were. Edits you discard cannot be brought back.
 
-## Apply a workflow in the control panel (beta)
+## Use a workflow from the control panel (beta)
 
-Open **Inputs and outputs** and choose the workflow. Check the destinations and the memory estimates. To change it, press **Open in graph**. If the graph holds unsaved edits, ASTAROT asks about them first. **Stop all and apply** turns off the six switches and stops Talk AI. Once the workflow is applied, the microphone and listening start if they are connected to speech recognition. Turn on the other features you want to use, such as translation or speech. The device's output settings still apply. To go back, select **Default** and apply it. Your copies stay in the list.
+The control panel follows the workflow that is on. Its name is at the top, with its inputs and outputs as icons and a switch. Under it are switches for the features its cards use, such as "Mic input" and "Translation". The default workflow has all of them.
+
+- To change to another workflow, open **Other workflows** and turn on its switch. ASTAROT stops what is running before it switches.
+- To change its cards, press the **Open in graph** icon beside its name. If the graph holds unsaved edits, ASTAROT asks about them first.
+- To change the languages of the default workflow, open **Language settings**. While a saved workflow is on, its own languages are shown, and those of the default workflow are under **Other workflows**.
+- **On outside the workflow** lists features that are on although no card of the workflow uses them. Turn them off there.
+
+The settings of your devices and of VRChat still apply.
 
 ## Save text, subtitles or speech (beta)
 
@@ -67,13 +74,13 @@ In the graph, select an input card in your copy and turn on the formats under **
 
 If speech stops unexpectedly, you can play the WAV file to hear the audio saved up to that point. If no speech audio arrives, ASTAROT does not create a WAV file.
 
-Save the workflow, then apply it in the control panel. Under **Inputs and outputs**, enter the full path to an existing folder and press **Check destination folder**. Check the resolved path. If it points to the folder you want, press **Start saving the selected outputs**. Muting the app leaves saving on. TXT and SRT still save any text that arrives. Muting cancels speech synthesis, so no new speech goes to WAV until you unmute. Press **Stop all** to end saving, and confirm it. This also stops the microphone, translation and speech, so turn on what you need again afterwards.
+Save the workflow and turn it on. On the control panel, open **Saving to files**, enter the full path to an existing folder or choose one with the folder icon, and press **Check destination folder**. Check the resolved path. If it points to the folder you want, press **Start saving the selected outputs**. Muting the app leaves saving on. TXT and SRT still save any text that arrives. Muting cancels speech synthesis, so no new speech goes to WAV until you unmute. Press **Stop all** to end saving, and confirm it. This also stops the microphone, translation and speech, so turn on what you need again afterwards.
 
 Choose a drive that supports hard links. Otherwise, files keep their .part suffix and the app reports them as incomplete. After you press **Stop all**, wait for the save to finish before closing the app or disconnecting the drive. The app still needs to write the last data and finish the files.
 
-The desktop shows the numbers of saves still in progress and recent saves that finished. Check the number before disconnecting the drive. In **Inputs and outputs** on the desktop, note any missing data times and file locations before choosing **Dismiss reviewed warnings for completed saves**. Starting another save keeps these warnings. Closing the app clears them.
+**Saving to files** on the control panel shows the numbers of saves still in progress and recent saves that finished. Check the number before disconnecting the drive. Note any missing data times and file locations there before choosing **Dismiss reviewed warnings for completed saves**. Starting another save keeps these warnings. Closing the app clears them.
 
-Keep the folder in place until saving finishes. If the folder moves while the app finishes a file, check **Inputs and outputs** on the desktop for the last known path or file name. If only the name appears, search for it in your file manager. The app does not track files moved after the check.
+Keep the folder in place until saving finishes. If the folder moves while the app finishes a file, check **Saving to files** on the control panel for the last known path or file name. If only the name appears, search for it in your file manager. The app does not track files moved after the check.
 
 Before adding file outputs to a workflow you use with an older version, duplicate it and edit the copy. If you already changed the original, clear all file outputs and save the workflow again in this version. This restores the format older versions can read.
 
@@ -85,9 +92,9 @@ The search lists up to 64 files in total. On Linux, it checks the private subfol
 
 ## Share a workflow (beta)
 
-Enter the full path to a new .json file. Choose **Preview shared settings**, review the contents and press **Check destination folder**. Check the resolved path before you press **Save as a new JSON file**. The file leaves out the workflow name, device names, folder, keys and conversations. If export fails, a partial file may remain. Choose a new file name and export again before sharing.
+Open the menu of the workflow in the sidebar with the right mouse button or Shift+F10, and choose **Export to a file**. The menu beside the name of the open workflow has it too. Review what the file will hold, enter the full path to a new .json file and press **Check destination folder**. Check the resolved path before you press **Export**. The file holds the routes, the languages and translators, and the file outputs. It leaves out the workflow name, the places, names and settings of the cards, device names, folder, keys and conversations. Unsaved changes are not in it either. If export fails, a partial file may remain. Choose a new file name and export again before sharing.
 
-To receive a workflow, enter the path to the shared file and choose **Import as a stopped copy**. Check the devices and models on this computer before applying the copy. Importing starts nothing.
+To receive a workflow, open the menu of the heading "Workflows" in the sidebar with the right mouse button and choose **Import from a file**. Enter the path to the shared file and press **Import**. The workflow opens in the graph as a new one. If you have unsaved changes, it is only added to the list. Importing starts nothing. Check the devices and models on this computer before you turn it on.
 
 ## Earlier versions (0.9.0 and 0.8.0) {#earlier-versions}
 
