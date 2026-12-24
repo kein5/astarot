@@ -252,6 +252,9 @@ pub enum InspectorAction {
     SetFileBit { source_index: usize, bit: u8, on: bool },
     ResetNodePosition(String),
     OpenCommonSettingsPage(PageId),
+    /// Shows one setting in its place on its page.
+    OpenSetting(&'static str),
+    OpenControlPanel,
     /// Shows the resources in place of the graph.
     OpenResources,
     Catalog,
@@ -265,40 +268,47 @@ struct Band {
     hint: Option<String>,
     /// Where it sends and what is chosen, or why it stands.
     detail: String,
-    /// Whether the resources page helps.
-    resources: bool,
+    /// Where that is changed.
+    way: Option<InspectorAction>,
 }
 
 impl Band {
     fn of(meta: &NodeMeta, emergency_stopped: bool) -> Self {
         use ng::{band as words, stage2};
-        let plain = |mark, title: astarot_i18n::Key, detail: String| Self { mark, title: title.to_string(), hint: None, detail, resources: false };
+        let plain = |mark, title: astarot_i18n::Key, detail: String| Self { mark, title: title.to_string(), hint: None, detail, way: None };
         if emergency_stopped && !matches!(meta.card_state, NodeCardState::ConsentRequired | NodeCardState::StoppedBySafeMode) {
             return plain(ItemMark::Off, stage2::STATUS_PREFIX_STOPPED, ng::EMERGENCY_STOPPED_INSPECTOR.to_string());
         }
         // A stopped node says what it lacks in place of what is chosen, and then a start is not enough.
-        let stopped = |title, hint: astarot_i18n::Key| match &meta.attention {
-            Some(reason) => plain(ItemMark::Attention, title, reason.clone()),
-            None => Self { hint: Some(hint.to_string()), ..plain(ItemMark::Off, title, meta.summary.clone()) },
+        let way = || meta.leads().cloned();
+        let stopped = |title, hint: astarot_i18n::Key| match (&meta.attention, &meta.idle) {
+            (Some(reason), idle) => {
+                Self { way: way(), ..plain(ItemMark::Attention, title, idle.as_ref().map_or(reason, |idle| &idle.detail).clone()) }
+            }
+            (None, Some(idle)) => Self { hint: Some(idle.short.clone()), way: way(), ..plain(ItemMark::Off, title, idle.detail.clone()) },
+            (None, None) => Self { hint: Some(hint.to_string()), ..plain(ItemMark::Off, title, meta.summary.clone()) },
         };
         match meta.card_state {
             NodeCardState::Running => plain(ItemMark::Running, ng::STATE_RUNNING, meta.outlet.as_ref().unwrap_or(&meta.summary).clone()),
             NodeCardState::Starting => plain(ItemMark::Starting, stage2::STATUS_PREFIX_STARTING, words::STARTING_TAKES_TIME.to_string()),
-            NodeCardState::Failed => plain(ItemMark::Failed, stage2::STATUS_PREFIX_FAILED, meta.attention.clone().unwrap_or_else(|| meta.summary.clone())),
+            NodeCardState::Failed => Self {
+                way: way(),
+                ..plain(ItemMark::Failed, stage2::STATUS_PREFIX_FAILED, meta.attention.clone().unwrap_or_else(|| meta.summary.clone()))
+            },
             NodeCardState::StoppedByWorkflow => stopped(stage2::STATUS_PREFIX_STOPPED, words::APPLY_TO_RUN),
             NodeCardState::SelfOff => stopped(stage2::STATUS_PREFIX_OFF, words::TURN_ON_TO_RUN),
             NodeCardState::EmergencyStopped => plain(ItemMark::Off, stage2::STATUS_PREFIX_STOPPED, ng::EMERGENCY_STOPPED_INSPECTOR.to_string()),
             NodeCardState::ConsentRequired => plain(ItemMark::Attention, stage2::STATUS_CONSENT_REQUIRED, ng::RESTORE_CONSENT.to_string()),
             NodeCardState::InputDisconnected => plain(ItemMark::Attention, stage2::STATUS_PREFIX_DISCONNECTED, stage2::INSPECTOR_STATUS_DISCONNECTED.to_string()),
             NodeCardState::StoppedBySafeMode => Self {
-                resources: true,
+                way: way(),
                 ..plain(ItemMark::Attention, stage2::STATUS_PREFIX_SAFE_MODE, stage2::INSPECTOR_STATUS_SAFE_MODE.to_string())
             },
         }
     }
 
-    /// Draws the summary. Answers whether the resources page was asked for.
-    fn show(&self, ui: &mut Ui<'_>, theme: &SegalTheme, usage: Option<&str>) -> bool {
+    /// Draws the summary. Answers where the user asked to go.
+    fn show(&self, ui: &mut Ui<'_>, theme: &SegalTheme, usage: Option<&str>) -> Option<InspectorAction> {
         let p = theme.palette;
         let warns = matches!(self.mark, ItemMark::Attention | ItemMark::Failed);
         let (ground, edge) = match self.mark {
@@ -307,7 +317,7 @@ impl Band {
             _ => (p.surface, p.border),
         };
         let turn = segal_cpui::mark_turn(ui, theme, self.mark);
-        let mut open = false;
+        let mut open = None;
         ui.row().w_fill().px(theme.spacing.medium).py(theme.spacing.small).gap(theme.spacing.small).items_start()
             .bg(ground).border(1.0, edge).rounded(theme.radii.control)
             .children(|ui| {
@@ -334,8 +344,10 @@ impl Band {
                     if let Some(usage) = usage {
                         ui.text(usage).w_fill().text_size(theme.typography.description).text_color(p.secondary_text);
                     }
-                    if self.resources {
-                        open = ui.button(ng::band::OPEN_RESOURCES.to_string()).small().outline().clicked();
+                    if let Some((way, label)) = self.way.as_ref().and_then(|way| Some((way, super::idle::way_label(way)?)))
+                        && ui.button(label).small().outline().clicked()
+                    {
+                        open = Some(way.clone());
                     }
                 });
             });
@@ -397,7 +409,7 @@ pub(super) fn show_inspector(
     };
     let band = Band::of(meta, emergency_stopped);
     // What a node lacks comes before what it would use.
-    let usage = if matches!(band.mark, ItemMark::Attention | ItemMark::Failed) && !band.resources { None } else {
+    let usage = if matches!(band.mark, ItemMark::Attention | ItemMark::Failed) && band.way != Some(InspectorAction::OpenResources) { None } else {
         models.usage(meta, &settings.state.values.voice, meta.card_state == NodeCardState::Running)
     };
     // A short panel scrolls everything under its heading.
@@ -463,8 +475,8 @@ pub(super) fn show_inspector(
             let state = |ui: &mut Ui<'_>, action: &mut Option<InspectorAction>| {
                 ui.column().w_fill().items_center().children(|ui| {
                     ui.column().w_fill().max_w(rows.max_width).children(|ui| {
-                        if band.show(ui, theme, usage.as_deref()) {
-                            *action = Some(InspectorAction::OpenResources);
+                        if let Some(way) = band.show(ui, theme, usage.as_deref()) {
+                            *action = Some(way);
                         }
                     });
                 });

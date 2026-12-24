@@ -6,6 +6,8 @@
 mod support;
 #[path = "node_graph/card_settings.rs"]
 mod card_settings;
+#[path = "node_graph/idle_cards.rs"]
+mod idle_cards;
 #[path = "node_graph/two_screens.rs"]
 mod two_screens;
 #[path = "node_graph/setup_card.rs"]
