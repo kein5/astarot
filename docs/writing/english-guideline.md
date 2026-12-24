@@ -43,7 +43,6 @@ The document-specific rules in force today:
 | [`DESIGN.md`](../../DESIGN.md), "The user guide (site/)" | Layout of the user guide |
 | [Spec update rules](../spec/README.md#update-rules) | How files in `docs/spec/` are split and written |
 | `CONTRIBUTING.md` and the i18n quality gate (#515) | UI string keys, matching English and Japanese, placeholder checks |
-| `AGENTS.md`, "Verification and completion reports" | What a report has to contain |
 
 When you find a conflict between this file and a document-specific rule, add the exception to this file.
 
@@ -105,7 +104,7 @@ Revise English text with [humanizer](https://github.com/blader/humanizer). It is
 
 #### Chatbot leftovers
 
-"Certainly!", "Great question!", "You're absolutely right", "I hope this helps", "Let me know if you have any questions", "As an AI", "based on available information", and statements about a knowledge cutoff do not belong in documents, pull requests, or commit messages. Delete them.
+"Certainly!", "Great question!", "You're absolutely right", "I hope this helps", "Let me know if you have any questions", "As an AI", "based on available information", and statements about a knowledge cutoff do not belong in documents or commit messages. Delete them.
 
 #### Unsupported emphasis and promotional words
 
@@ -240,7 +239,6 @@ UI names come from `locales/en.yml`. The mapping between UI words and code names
 - Say a thing in one place and link to it from others.
 - Point to code by file and name, not line number.
 - Keep adopted decisions and proposals apart. ADRs show this in their status field.
-- Pull request and issue text: purpose, change, verification, open questions, in that order. Leave out people's names, who is in charge, and the machine the work was done on.
 - Code comments say why and under which constraint, not what the next line does.
 - Commit messages follow the format in `CONTRIBUTING.md`. Within it, use plain verbs and say what changed for the person affected; "massively improve audio" says nothing.
 
@@ -274,20 +272,6 @@ English and Japanese UI text say the same thing with the same facts, conditions,
 ### User guide (site/en)
 
 Layout follows `DESIGN.md`, "The user guide (site/)". The text follows this section. Which version a page describes, and how to mark a beta, are in section 5 of the [docs skill](../../skills/docs/SKILL.md).
-
-## Agent reports
-
-`AGENTS.md`, "Verification and completion reports", decides what a report contains. This section decides how to write it.
-
-- Put the outcome in the first sentence or two: done, blocked, or waiting for a decision.
-- Keep what you verified apart from what you infer. Write "not verified" and the reason instead of "this should work".
-- Write "done" or "fixed" only after a check confirmed it.
-- No openers or closers ("Sure!", "Great question", "Let me know if you need anything else"). <!-- writing-exempt: examples of what to avoid -->
-- Quote only the relevant lines of command output, in a code block.
-- Give counts, file names, and issue or pull request numbers that you counted or looked up.
-- When you ask for a decision, give the options, their effects, and your recommendation. Do not ask what you can find out yourself.
-- Public text (pull requests, issues, comments, release notes) carries no people's names, no one's role in the work, and nothing about the machine it was done on.
-- Replace relative time ("earlier", "this time") with a date, version, or pull request number in public text.
 
 ## Checklist
 
@@ -352,7 +336,6 @@ When you finish, revise with humanizer, then check these points. The writing gat
 | [`DESIGN.md`](../../DESIGN.md)の「The user guide (site/)」 | 利用者向けガイドの組み方 |
 | [機能仕様書の更新の決まり](../spec/README.md#更新の決まり) | `docs/spec/`の文書の分け方と書き方 |
 | `CONTRIBUTING.md`とi18nの品質ゲート（#515） | 画面の文言のキー、英語と日本語の対応、補間変数の検査 |
-| `AGENTS.md`の「Verification and completion reports」 | 報告に書かなければならないこと |
 
 この文書と個別のルールの食い違いに気づいたら、その例外をこの文書に書き足します。
 
@@ -414,7 +397,7 @@ When you finish, revise with humanizer, then check these points. The writing gat
 
 #### チャットボットの名残
 
-「Certainly!」「Great question!」「You're absolutely right」「I hope this helps」「Let me know if you have any questions」「As an AI」「based on available information」と、学習した知識の期限（knowledge cutoff）に触れる文は、文書、PR、コミットメッセージに入れません。見つけたら消します。
+「Certainly!」「Great question!」「You're absolutely right」「I hope this helps」「Let me know if you have any questions」「As an AI」「based on available information」と、学習した知識の期限（knowledge cutoff）に触れる文は、文書とコミットメッセージに入れません。見つけたら消します。
 
 #### 裏付けのない強調と宣伝の言葉
 
@@ -549,7 +532,6 @@ ASTAROTや変更を説明するときに、情報を伝えず褒めるだけの�
 - 1つのことは1か所に書き、ほかからはそこへリンクします。
 - コードは行番号ではなくファイルと名前で示します。
 - 採用した決定と提案を分けて書きます。ADRは状態の欄でこれを示します。
-- PRとIssueの文面は目的、変更、検証、未解決の問いの順に書きます。人の名前、誰が担当しているか、作業に使ったマシンは書きません。
 - コードのコメントには、次の行が何をするかではなく理由と制約を書きます。
 - コミットメッセージは`CONTRIBUTING.md`の形式に従います。その中では平易な動詞を使い、影響を受ける人にとって何が変わったかを書きます。「massively improve audio」では何も伝わりません。
 
@@ -583,20 +565,6 @@ ASTAROTや変更を説明するときに、情報を伝えず褒めるだけの�
 ### 利用者向けのガイド（site/en）
 
 組み方は`DESIGN.md`の「The user guide (site/)」に従います。文章はこの章の決まりに従います。どの版を説明するかとベータの印の付け方は、[docsスキル](../../skills/docs/SKILL.md)の5章に従います。
-
-## エージェントの報告文
-
-報告に書く項目は`AGENTS.md`の「Verification and completion reports」が決めます。この章はその書き方を決めます。
-
-- 結果を最初の1〜2文に書きます。終わったのか、止まっているのか、判断を待っているのかを書きます。
-- 確かめたことと推測を分けて書きます。「this should work」で済ませず、「not verified」と書いて理由を添えます。
-- 「done」や「fixed」は検証で確かめたあとにだけ書きます。
-- 前置きと締めの定型（「Sure!」「Great question」「Let me know if you need anything else」）を書きません。 <!-- writing-exempt: 悪い例として避ける形を挙げている -->
-- コマンドの出力は関係する行だけをコードブロックで引用します。
-- 件数、ファイル名、IssueやPRの番号は自分で数えたり調べたりした値を書きます。
-- 判断を頼むときは選択肢、それぞれの影響、推す案を示します。自分で調べられることは尋ねません。
-- 公開される文章（PR、Issue、コメント、リリースノート）には、人の名前、作業の中での誰かの役割、作業に使ったマシンのことを書きません。
-- 公開される文章では相対的な時の言葉（「earlier」「this time」）を日付、版、PRの番号に置き換えます。
 
 ## 書いたあとの確認
 

@@ -71,6 +71,8 @@ After a change, run `python tools/dev.py check --changed --base origin/main`. It
   - The verification you ran, and its results
   - The verification you did not run, and why
   - Remaining concerns
+- Put the outcome in the first sentence or two of the report: done, blocked, or waiting for a decision.
+- Keep what you verified apart from what you infer. Write "done" or "fixed" only after a check confirmed it, and "not verified" with the reason instead of "this should work".
 - Give measured values with the environment and conditions they were measured under. Do not present performance on one PC as a general guarantee.
 
 ## Commits and the changelog

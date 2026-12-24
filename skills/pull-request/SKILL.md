@@ -25,7 +25,7 @@ Every change goes into main through a pull request. Do not commit or push direct
 
 The checks to run, the commit messages and the UI text are in `AGENTS.md`. Besides those:
 
-- When you write or revise a document, pass the prose check that the light checks include (`tools/text-gates/src/writing.rs`). Check the rules that a pattern cannot catch against the final checks section of the guidelines in `docs/writing/`, and write in "Verification" in the description that you ran these checks and what they showed. Checking the pull request description itself, with `cargo run --locked -p text-gates -- writing --file <description-file>`, is recommended. It is not required, and its result does not have to go into the description (decision of 2026-12-09).
+- When you write or revise a document, pass the prose check that the light checks include (`tools/text-gates/src/writing.rs`). Check the rules that a pattern cannot catch against the final checks section of the guidelines in `docs/writing/`, and write in "Verification" in the description that you ran these checks and what they showed.
 - When you change the `src/` of a Rust crate, running mutation testing with `mise run mutation:changed` is recommended (it is not required). In "Verification" in the pull request description, write the counts of Survived and NoCoverage and whether you read them one by one. If you did not run it, you do not have to say why (decision of 2026-12-09). The authoritative rule is "When to run mutation testing" in `docs/development.md`.
 - CI stops `fixup!`, `squash!` and `amend!` commits, so fold them in before you open the pull request.
 - To record a decision, add an ADR following the adr skill.
