@@ -37,7 +37,6 @@ sequenceDiagram
   end
 ```
 
-- When the core writes a line other than a warning to stderr, the UI shows a persistent notification.
 - `/run/enable_ai_models` is false only when the translation engine of the selected tab is CTranslate2 and its built-in model is missing. The UI shows no notification in that case. While the conversation is empty, the conversation area shows what is missing, together with a way to set it up ([Initialization, offline use and missing capabilities](cross-cutting.md#initialization-offline-use-and-missing-capabilities)).
 - For the branches on a failed spawn and on failed initialization items, and for how remounts and manual retries are handled, see [Startup and initialization](ipc-protocol.md#startup-and-initialization).
 
@@ -279,7 +278,6 @@ sequenceDiagram
   end
 ```
 
-- 中核のstderrに警告以外の行が出たら、UIは消えない通知を出す。
 - `/run/enable_ai_models`が偽になるのは、選択中のタブの翻訳エンジンがCTranslate2で、その内蔵モデルがないときだけである。UIはこのとき通知を出さない。足りないものは、会話が空のあいだ、用意する入口と一緒に会話欄へ表示する（[初期化中、オフライン、能力の不足](cross-cutting.md#初期化中オフライン能力の不足)）。
 - spawn失敗と初期化項目の失敗の分岐、再マウントと手動再試行の扱いは[起動と初期化](ipc-protocol.md#起動と初期化)を参照する。
 

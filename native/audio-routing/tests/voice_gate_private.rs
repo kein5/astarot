@@ -34,6 +34,7 @@ fn helper(binary: &std::path::Path, args: &[String]) -> bool {
 }
 
 /// Both cases share one graph: the environment that points at it is the process's.
+// CT-23 (docs/spec/contracts.md): the helper keeps the mute when the route is not the one it was given.
 #[test]
 #[ignore = "starts a private PipeWire and WirePlumber and builds astarot-voice-gate; the Linux CI runs it"]
 fn the_gate_helper_refuses_what_it_was_not_given() {

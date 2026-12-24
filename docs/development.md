@@ -176,7 +176,7 @@ python tools/dev.py check --scope rust                            # one scope
 | `lint` | Checks `LINT_PATHS` in `tools/dev.py` (`tests/voice`, `tests/devtools` and the audio, distribution and development tools) with Ruff. No automatic fixes. The voice CI runs the same scope |
 | `voice` | The contract tests without models, run with `tests/voice/pytest.ini`, and the standalone tests in `tests/platform/test_display_power_guard.py` |
 | `ui` | Text gates, Biome lint and format |
-| `rust` | First run `cargo check` on `native/app`. Test binaries that require features, including the RVC and VOICEVOX workers, separately with those features enabled. Run `cargo nextest run` and library doctests offline for `native/app-identity`, `native/net-transport`, `native/server-runner`, `native/speech-server`, `native/ops`, `native/audio-routing`, `native/adapters`, `native/translation`, `native/transcription`, `native/openvr-client`, `native/onnx-runtime`, `native/vr-overlay`, `native/voice-conversion`, `native/translate-onnx`, `native/tts`, `native/core`, `native/ocr-runtime`, `native/rvc-runtime`, `native/talk-ai`, `native/error-codes`, `native/graph-cli`, `native/model-catalog`, `native/llama-server`, `native/voicevox`, `native/platform`, `native/i18n`, `native/segal-cpui`, `native/ui`, `native/overlay`, `native/app` |
+| `rust` | First run `cargo check` on `native/app`. Test binaries that require features, including the RVC and VOICEVOX workers, separately with those features enabled. Run `cargo nextest run` and library doctests offline for every crate in `NATIVE_CRATES` of `tools/dev.py` |
 | `rustdoc` | Check links across the workspace with the transcription test doubles enabled |
 | `integration` | CPUI settings through the core (`native/app/tests/settings_pages.rs`) |
 | `workflows` | Checks the workflows and our own actions with actionlint (including shellcheck) and zizmor ([repository checks](#repository-checks)) |
@@ -185,7 +185,7 @@ python tools/dev.py check --scope rust                            # one scope
 | `refs` | Checks retired names, paths outside links, check scopes and settings keys. In `site/` it checks only retired names and paths |
 | `hooks` | Checks the Git hook settings (`hk.pkl`) with `hk validate` ([Git hooks](#git-hooks)) |
 | `quick` | `tooling`, `text`, `lint`. The default |
-| `all` | The light checks plus UI, voice, Rust, rustdoc, integration, workflow, crate, link and hook checks (`GROUPS["all"]` in `tools/dev.py`). It takes a long time, so run it explicitly when integrating |
+| `all` | The light checks plus UI, voice, Rust, rustdoc, integration, workflow, crate, link, reference and hook checks (`GROUPS["all"]` in `tools/dev.py`). It takes a long time, so run it explicitly when integrating |
 | `commits` | Checks the format of the new commits from `--base` to HEAD |
 | `secrets` | Checks the new commits from `--base` to HEAD for keys and tokens with gitleaks ([repository checks](#repository-checks)) |
 | `vulns` | Checks the dependencies in the lock files for known vulnerabilities with osv-scanner. It queries osv.dev, so it is not part of `all`. With `--base`, a finding fails it only if a lock file, a dependency manifest or `osv-scanner.toml` changed since then, and is a warning otherwise ([repository checks](#repository-checks)) |
@@ -261,9 +261,9 @@ Apart from the tests of the product code, some scopes check the repository itsel
 - actionlint checks `run:` scripts with the shellcheck pinned in `mise.toml` (0.11.0) (decided on 2026-11-21 in decision 3 of #833). What shellcheck finds differs between versions, so `doctor` accepts only the pinned version of shellcheck. The pyflakes check is turned off (there are no `shell: python` steps for pyflakes to read).
 - With `GH_TOKEN` set, zizmor also runs the audits that query GitHub (whether a pinned commit really belongs to that action, and whether a version has known vulnerabilities). CI passes the workflow token (read-only). Locally, without `GH_TOKEN`, those audits are skipped.
 - Every exception you add needs a reason.
-- The licenses in `deny.toml` follow [the license register](internals/licensing.md). Permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 and others) are allowed for any crate; MPL-2.0 and CDLA-Permissive-2.0 are allowed only for the crates checked in the register. If a new dependency stops the check, record it in the register first, then add it to `deny.toml`. cargo-deny is not used for known vulnerabilities.
+- The licenses in `deny.toml` follow [the license register](internals/licensing.md). Permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 and others) are allowed for any crate. CDLA-Permissive-2.0 is allowed only for the crates checked in the register, and no crate under MPL-2.0 is allowed at present. If a new dependency stops the check, record it in the register first, then add it to `deny.toml`. cargo-deny is not used for known vulnerabilities.
 - For gitleaks, the 56 findings from the scan of the whole history (4,806 commits) on 2026-11-21 are excluded, split into rules (hashes in measurement results, WebSocket values in tests and encrypted keys) and a list of fingerprints of past commits. None of them were secrets. In CI, gitleaks reads only the commits that the pull request, push or merge queue added.
-- osv-scanner does not read `tools/translation_onnx/requirements.txt`, because it cannot resolve torch's local version (`+cpu`); nothing from that file goes into the release package. An advisory that is not listed in `osv-scanner.toml` also fails the `vulns` step in CI (decided on 2026-11-21 in #835; for pull requests, see the next item). An advisory that cannot be fixed yet becomes an exception in `osv-scanner.toml`, with a reason and a review date (`ignoreUntil`). After that date the exception expires and the check fails, so either fix the problem or extend the exception with the reason it still cannot be fixed and a new date. As of 2026-11-21 there were 9 exceptions, and an update within the same major version fixes none of them (unmaintained crates, and `glib` 0.18 for GTK 3).
+- osv-scanner does not read `tools/translation_onnx/requirements.txt`, because it cannot resolve torch's local version (`+cpu`); nothing from that file goes into the release package. An advisory that is not listed in `osv-scanner.toml` also fails the `vulns` step in CI (decided on 2026-11-21 in #835; for pull requests, see the next item). An advisory that cannot be fixed yet becomes an exception in `osv-scanner.toml`, with a reason and a review date (`ignoreUntil`). After that date the exception expires and the check fails, so either fix the problem or extend the exception with the reason it still cannot be fixed and a new date.
 - Where the `vulns` step fails was decided on 2026-12-02. Pushes to main, the daily run and a run by hand check every lock file and fail on an advisory. A pull request fails only if it changes a lock file, a dependency manifest (`Cargo.toml`, `package.json` or `pyproject.toml`, wherever it is) or `osv-scanner.toml` since its base. On other pull requests an advisory shows as a warning and the step passes, because the pull request did not bring it in. CI passes the pull request's base with `--base`, and `check --scope vulns --base origin/main` decides the same way locally. When main or the daily run fails on an advisory, an agent or a maintainer opens a pull request that fixes it ([the ci-triage skill](../skills/ci-triage/SKILL.md)).
 - lychee does not read `site/`. Guide pages link to each other by route (such as `requirements`). The site build checks for missing pages. After the build, run `node tools/check_site_anchors.mjs` to check links to headings. When you delete a file that other files link to, replace the links in dated records with GitHub links pinned to a commit from before the deletion.
 - In CI, only `crates` runs in a separate workflow, `rust-crates.yml`. It needs every dependency fetched, so it runs only for pull requests that change `Cargo.toml`, `Cargo.lock`, `deny.toml` or similar files, and for pushes to main.
@@ -276,7 +276,7 @@ The workflows are in `.github/workflows/`. The audit of 2026-11-29 (`docs/ci/wor
 - `workflow_run` follows a workflow by its name. When you rename a workflow, rename it in its followers in the same pull request; `tests/voice/test_security_regressions.py` fails otherwise.
 - The file names stay as they are. The README badges, the provenance check of `tools/prepare_release.py` and `tools/release_automation.py` name the files, and a renamed file starts a new history in the Actions tab.
 - The rulesets require checks by job name, with the matrix value when there is one (`headless (ubuntu-latest)`). Rename such a job only together with the ruleset. `commit-conventions` is a job of `repo-checks.yml`, which checks the repository itself.
-- The jobs that run in a matrix on both systems use `ubuntu-latest` and `windows-latest`, and the names of their checks contain these labels. The other Linux jobs name a fixed version (`ubuntu-24.04`), so that the Linux candidate and the tools do not change when GitHub moves its default. Scorecard uses `ubuntu-latest`, because its API accepts only the labels in its list. `pipeline-latency.yml` and `bencher-measures.yml` only send to Bencher, and may use either.
+- The jobs that run in a matrix on both systems use `ubuntu-latest` and `windows-latest`, and the names of their checks contain these labels. The other Linux jobs name a fixed version (`ubuntu-24.04`), so that the Linux candidate and the tools do not change when GitHub moves its default. Scorecard uses `ubuntu-latest`, because its API accepts only the labels in its list, and so does the `rust-coverage` job. `pipeline-latency.yml` and `bencher-measures.yml` only send to Bencher, and may use either.
 - The checking workflows (`voice-tests.yml`, `repo-checks.yml`, `rust-crates.yml`, `rust-docs.yml`, `dependency-review.yml` and `code-owner-label.yml`) share one `concurrency` form, so a change cannot queue runs that a newer run only repeats. A pull request keeps only its newest run, and a new push to it cancels the run of the commit before it. A branch keeps the run in progress and the newest one waiting, which means a waiting run for an older commit is dropped when a newer push comes. The merge queue builds each commit on a temporary branch of its own, so its runs never share a group. The run in progress is never cancelled on a branch, because caches, badges and the Bencher history need a run that finishes; they just no longer have a point for every commit while merges keep landing. Deploys, badge publishing and releases keep their own groups.
 - The caches are saved on the default branch (`main`) only (`save-if` of `Swatinem/rust-cache`, `cache_save` of `jdx/mise-action`), and pull requests read them. A manual run of `build-linux.yml` or `release.yml` builds a release candidate and restores no cache. `tests/voice/test_security_regressions.py` checks both rules.
 
@@ -292,7 +292,7 @@ The other tests in `native/app/tests/` cover the first run, messages, Stop and M
 
 Rust coverage is measured with [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and mutation testing with [cargo-mutants](https://mutants.rs/). Both have their versions pinned in `mise.toml` (`cargo:cargo-llvm-cov`, `cargo:cargo-mutants`; cargo builds them from source, so the first install takes a few minutes). As decided in [Issue #550](https://github.com/kein5/astarot/issues/550) and #871, they are used as follows.
 
-- For coverage, the `rust-coverage` job in `voice-tests.yml` in CI measures the figures per crate for pull requests and for the pushes to main that run, and shows them as a table in the job summary (Summary). While merges keep landing, main keeps only the run in progress and the newest one waiting ([GitHub Actions workflows](#github-actions-workflows)), so an intermediate commit can have no coverage measurement of its own. There is no threshold, and CI does not fail when the figures drop. You can measure locally with the same tool (`tools/rust_coverage.py`).
+- For coverage, the `rust-coverage` job in `voice-tests.yml` in CI measures the figures per crate for the pushes to main that run, not for pull requests, and shows them as a table in the job summary (Summary). While merges keep landing, main keeps only the run in progress and the newest one waiting ([GitHub Actions workflows](#github-actions-workflows)), so an intermediate commit can have no coverage measurement of its own. There is no threshold, and CI does not fail when the figures drop. You can measure locally with the same tool (`tools/rust_coverage.py`).
 - Mutation testing does not run in CI; you run it by hand. When to run it is in "When to run mutation testing" below.
 
 ```sh
@@ -345,7 +345,7 @@ Phase 3 of [Issue #550](https://github.com/kein5/astarot/issues/550) decided the
 
 On 2026-12-15 the condition for finishing Phase 3 changed. It is no longer the milestone measurement of the earlier interface and the list below. It is to choose targets from the present `native/ui` and `native/core`, and to run them again. #550 tracks choosing the targets and running them. Until the new targets are chosen, the list below is the one to run at a milestone.
 
-- For a pull request that changes the `src/` of a Rust crate, running `mise run mutation:changed` is recommended. It is not required. If you run it, write the numbers of Survived and NoCoverage mutants, and whether you read each one, in the "Verification" section of the pull request description (the pull-request skill). A pull request that does not run it does not have to say why (decision of 2026-12-09).
+- For a pull request that changes the `src/` of a Rust crate, running `mise run mutation:changed` is recommended. It is not required. If you run it, write the number of missed mutants, and whether you read each one, in the "Verification" section of the pull request description (the pull-request skill). A pull request that does not run it does not have to say why (decision of 2026-12-09).
 - Before a stable release, run all of the main Rust crates (the list below) (the release skill). Do not run it for betas.
   - Rust: run the whole list of main crates at each milestone (2026-11-23, decision in PR #982). The list is the pure logic, independent of time and waiting, that #871 and `native/translation/.cargo/mutants.toml` have targeted. It has nothing from `native/ui` yet. When #550 settles the new targets, replace this table with them.
 
@@ -481,7 +481,7 @@ python tools/dev.py check --scope integration
 python tools/dev.py check --scope commits --base origin/main
 ```
 
-This CLI does not compile the voice gate for you. In Linux CI, `tools/build_voice_gate.py` and the preparation of the OS dependencies it needs keep their existing steps. Browser tests, the native app, real GPUs, microphones and acceptance tests of the release package are also separate, explicit stages.
+This CLI does not compile the voice gate for you. In Linux CI, `tools/build_voice_gate.py` and the preparation of the OS dependencies it needs keep their existing steps. The native app, real GPUs, microphones and acceptance tests of the release package are also separate, explicit stages.
 
 There are three Linux helper programs (`astarot-voice-gate`, `astarot-source-bridge`, `astarot-screen-capture`). `mise run build:voice-gate` below (`tools/build_voice_gate.py`) builds them into `build/`. The helpers in `build/` are used by the app started from source ([Files for the app started from source](#files-for-the-app-started-from-source)) and by the Rust tests that run on a dedicated PipeWire graph (such as `voice_gate_private` in `native/audio-routing`; the Linux job of the voice CI). The Python tests in `check --scope voice` compile the helpers they use into a temporary folder themselves, so they do not depend on the helpers in `build/`. Both need a C compiler, pkg-config and the PipeWire development files (`libpipewire-0.3`).
 
@@ -532,7 +532,7 @@ The weekly run reads the logs of the failed jobs of the workflows that run tests
 
 The job summary lists the tests that passed on a rerun in the last 28 days, as far as the weekly runs' records reach (see the limits below). Each has an owner and a deadline:
 
-The log reader also recognizes the retired browser suites in historical runs.
+- The owner is the side the test's file is on: `rust` for `native/` and every other Rust file, and `python` for the rest (the Python tools and their tests). `ts` remains only for the retired UI suites, which the log reader still recognizes in old runs.
 - The deadline is 14 days after the first failure that passed on a rerun. A test is past its deadline from the next day, counted on the day the weekly run runs (UTC).
 - A test keeps that first day while it stays in the list, also once the failure is older than 28 days: each weekly run keeps the first day it gave each test, and the next runs read it back. A test that has not failed and passed on a rerun for 28 days leaves the list.
 
@@ -547,7 +547,7 @@ The owner fixes the test or quarantines it, and records which in `tools/flaky_te
 | Decision | What to do | Entry in `tools/flaky_tests.toml` |
 |---|---|---|
 | Fix | Find the cause and fix it. Wait for the event the test is about, not for a fixed time (the [testing skill](../skills/testing/SKILL.md), "Write tests that do not flake"). Run the test many times with a workflow on a temporary branch to show that it no longer fails (#861) | `state = "fixed"`, with `fixed` (the day the fix reached main) and `pull_request` |
-| Quarantine | Link the tracking issue in the skip reason and record it in `tools/flaky_tests.toml`. |
+| Quarantine | Skip the test, name the tracking issue in the skip's reason or in a comment by it, and keep the issue open until the test runs again | `state = "quarantined"`, with `issue` |
 
 - `#[ignore]` does not skip a test that a CI step runs with `--ignored` (the tests of the real OS key stores and of the private PipeWire graph). Quarantine such a test in the step that runs it.
 - `state = "open"` with `deadline` and `reason` puts a test in the list that the logs did not show as flaky, or gives a test a later deadline. `owner` is needed only when the owner is not the side the file is on.
@@ -745,7 +745,7 @@ python tools/dev.py check --scope rust                            # スコープ
 | `lint` | `tools/dev.py` の `LINT_PATHS`（`tests/voice`、`tests/devtools`、音声・配布・開発の道具）をRuffで検査。自動修正なし。voice CIも同じスコープを実行する |
 | `voice` | `tests/voice/pytest.ini` を使ったモデルなしの契約試験と、`tests/platform/test_display_power_guard.py`の単体の試験 |
 | `ui` | 翻訳・文章検査と Biome の lint・整形検査 |
-| `rust` | 最初に`native/app`で`cargo check`を実行します。RVCやVOICEVOXのワーカーなど、機能フラグが必要な実行ファイルは、そのフラグを付けて個別に試験します。次のクレートで `cargo nextest run` とライブラリーの文書テストをオフラインで実行します。`native/app-identity`、`native/net-transport`、`native/server-runner`、`native/speech-server`、`native/ops`、`native/audio-routing`、`native/adapters`、`native/translation`、`native/transcription`、`native/openvr-client`、`native/onnx-runtime`、`native/vr-overlay`、`native/voice-conversion`、`native/translate-onnx`、`native/tts`、`native/core`、`native/ocr-runtime`、`native/rvc-runtime`、`native/talk-ai`、`native/error-codes`、`native/graph-cli`、`native/model-catalog`、`native/llama-server`、`native/voicevox`、`native/platform`、`native/i18n`、`native/segal-cpui`、`native/ui`、`native/overlay`、`native/app` |
+| `rust` | 最初に`native/app`で`cargo check`を実行します。RVCやVOICEVOXのワーカーなど、機能フラグが必要な実行ファイルは、そのフラグを付けて個別に試験します。`tools/dev.py` の `NATIVE_CRATES` にあるすべてのクレートで、`cargo nextest run` とライブラリの文書テストをオフラインで実行します。 |
 | `rustdoc` | 音声認識のテスト用の代替実装を有効にして全クレートの文書リンクを検査 |
 | `integration` | CPUI の設定画面から中核までの試験（`native/app/tests/settings_pages.rs`） |
 | `workflows` | ワークフローと自前のアクションを、actionlint（shellcheckを含む）とzizmorで検査（[リポジトリの検査](#リポジトリの検査)） |
@@ -754,7 +754,7 @@ python tools/dev.py check --scope rust                            # スコープ
 | `refs` | 削除済みの名前、リンク以外のパス、検査範囲、設定キーを検査します。`site/` では削除済みの名前とパスだけを調べます |
 | `hooks` | Gitのフックの設定（`hk.pkl`）を `hk validate` で検査（[Gitのフック](#gitのフック)） |
 | `quick` | `tooling`、`text`、`lint`。既定値 |
-| `all` | 軽量検査とUI、音声、Rust、rustdoc、結合、ワークフロー、クレート、リンク、フックの検査（`tools/dev.py` の `GROUPS["all"]`）。時間がかかるため統合時に明示実行 |
+| `all` | 軽量検査とUI、音声、Rust、rustdoc、結合、ワークフロー、クレート、リンク、参照、フックの検査（`tools/dev.py` の `GROUPS["all"]`）。時間がかかるため統合時に明示実行 |
 | `commits` | `--base` からHEADまでの新規コミット形式を検証 |
 | `secrets` | `--base` からHEADまでの新規コミットに、鍵やトークンが入っていないかをgitleaksで検査（[リポジトリの検査](#リポジトリの検査)） |
 | `vulns` | ロックファイルの依存の既知の脆弱性を、osv-scannerで検査。osv.devに問い合わせるので `all` には入れない。`--base` を付けると、そこからロックファイル、依存のマニフェスト、`osv-scanner.toml` のどれかが変わったときだけ失敗し、変わっていなければ警告にする（[リポジトリの検査](#リポジトリの検査)） |
@@ -830,9 +830,9 @@ Linuxでプリセットの公開後に保存先が移動しても、終了コー
 - actionlintは、`mise.toml` で固定したshellcheck（0.11.0）で `run:` のスクリプトを確かめます（2026-11-21に #833 の判断3で決定）。版によって見つけるものが変わるので、`doctor` は固定した版のshellcheckだけを通します。pyflakesの検査は切っています（pyflakesが見る `shell: python` のステップがないため）。
 - zizmorは、`GH_TOKEN` があるとGitHubに問い合わせる監査（固定したコミットが本当にそのアクションのものか、既知の脆弱性のある版か）も行います。CIではワークフローのトークン（読み取りだけ）を渡します。手元では、`GH_TOKEN` がなければその監査を飛ばします。
 - 例外を足すときは、理由を必ず書きます。
-- `deny.toml` のライセンスは[ライセンス台帳](internals/licensing.md)に合わせています。許容型（MIT、Apache-2.0、BSD、ISC、Zlib、Unicode-3.0など）はどのクレートにも認め、MPL-2.0とCDLA-Permissive-2.0は台帳で確かめたクレートだけに認めます。新しい依存で検査が止まったら、台帳に記録してから `deny.toml` に足します。既知の脆弱性はcargo-denyでは見ません。
+- `deny.toml` のライセンスは[ライセンス台帳](internals/licensing.md)に合わせています。許容型（MIT、Apache-2.0、BSD、ISC、Zlib、Unicode-3.0など）はどのクレートにも認めます。CDLA-Permissive-2.0は台帳で確かめたクレートだけに認めます。MPL-2.0を認めているクレートは、いまはありません。新しい依存で検査が止まったら、台帳に記録してから `deny.toml` に足します。既知の脆弱性はcargo-denyでは見ません。
 - gitleaksは、2026-11-21に履歴全体（4,806コミット）を調べたときの56件を、規則（計測結果のハッシュ、試験のWebSocketの値と暗号化した鍵）と、過去のコミットの指紋の一覧に分けて外しています。どれも秘密ではありませんでした。CIでは、PR、push、マージキューが足したコミットだけを見ます。
-- osv-scannerは `tools/translation_onnx/requirements.txt` を読みません。torchのローカルの版（`+cpu`）を解決できないためで、そこから配布物に入るものはありません。`osv-scanner.toml` に載っていない通知があると、CIの `vulns` のステップも失敗します（2026-11-21に #835 で決定。PRでの扱いは次の項目）。いま直せない通知は、`osv-scanner.toml` に理由と見直す日（`ignoreUntil`）を書いて例外にします。その日を過ぎると例外が切れて検査が失敗するので、直すか、まだ直せない理由と新しい日を書いて例外を延ばします。2026-11-21の時点の例外は9件で、どれも同じメジャー版の中の更新では直らないものです（保守が終わったクレートと、GTK 3の `glib` 0.18）。
+- osv-scannerは `tools/translation_onnx/requirements.txt` を読みません。torchのローカルの版（`+cpu`）を解決できないためで、そこから配布物に入るものはありません。`osv-scanner.toml` に載っていない通知があると、CIの `vulns` のステップも失敗します（2026-11-21に #835 で決定。PRでの扱いは次の項目）。いま直せない通知は、`osv-scanner.toml` に理由と見直す日（`ignoreUntil`）を書いて例外にします。その日を過ぎると例外が切れて検査が失敗するので、直すか、まだ直せない理由と新しい日を書いて例外を延ばします。
 - `vulns` のステップがどこで失敗するかは、2026-12-02に決めました。mainへのpush、毎日の定期の実行、手動の実行では、すべてのロックファイルを見て、勧告があれば失敗します。PRでは、基点からロックファイル、依存のマニフェスト（場所を問わず `Cargo.toml`、`package.json`、`pyproject.toml`）、`osv-scanner.toml` のどれかを変えたときだけ失敗します。ほかのPRでは、勧告は警告として出て、ステップは通ります。そのPRが持ち込んだものではないためです。CIはPRの基点を `--base` で渡します。手元でも `check --scope vulns --base origin/main` で同じように判定します。mainか定期の実行が勧告で落ちたら、エージェントか保守担当者が、勧告を直すPRを出します（[ci-triageスキル](../skills/ci-triage/SKILL.md)）。
 - lycheeは `site/` を読みません。ガイドのページ同士は `requirements` などのパスでつながっており、サイトのビルド時にリンク先のページがあるかを確かめます。ビルド後に `node tools/check_site_anchors.mjs` を実行すると、見出しへのリンクも検査できます。リンク先のファイルを消したときは、日付の入った記録の中のリンクを、消す前のコミットに固定したGitHubのリンクに替えます。
 - CIでは `crates` だけを別のワークフロー `rust-crates.yml` で実行します。すべての依存の取得が要るので、`Cargo.toml`、`Cargo.lock`、`deny.toml` などを変えたPRと、mainへのpushだけで動きます。
@@ -845,7 +845,7 @@ Linuxでプリセットの公開後に保存先が移動しても、終了コー
 - `workflow_run`は、追うワークフローを名前で見つけます。ワークフローの名前を変えるときは、追う側も同じPRで直します。直さないと`tests/voice/test_security_regressions.py`が落ちます。
 - ファイル名は変えません。READMEのバッジ、`tools/prepare_release.py`の来歴の検査、`tools/release_automation.py`がファイル名を使い、ファイル名を変えるとActionsのタブで履歴が分かれるためです。
 - ルールセットは、必須のチェックをジョブ名で指定します（matrixがあればその値も入り、`headless (ubuntu-latest)`のようになります）。そのジョブの名前は、ルールセットと一緒にしか変えません。`commit-conventions`は、リポジトリそのものを検査する`repo-checks.yml`のジョブです。
-- 両方のOSでmatrixを組むジョブは`ubuntu-latest`と`windows-latest`を使い、そのチェックの名前にもこの名前が入ります。ほかのLinuxのジョブは固定の版（`ubuntu-24.04`）を指定し、GitHubが既定の版を変えても、Linux候補や道具が変わらないようにします。ScorecardはAPIが一覧の名前しか受け付けないので`ubuntu-latest`です。`pipeline-latency.yml`と`bencher-measures.yml`はBencherに送るだけなので、どちらでも構いません。
+- 両方のOSでmatrixを組むジョブは`ubuntu-latest`と`windows-latest`を使い、そのチェックの名前にもこの名前が入ります。ほかのLinuxのジョブは固定の版（`ubuntu-24.04`）を指定し、GitHubが既定の版を変えても、Linux候補や道具が変わらないようにします。ScorecardはAPIが一覧の名前しか受け付けないので`ubuntu-latest`です。`rust-coverage`のジョブも`ubuntu-latest`です。`pipeline-latency.yml`と`bencher-measures.yml`はBencherに送るだけなので、どちらでも構いません。
 - 変更を検査するワークフロー（`voice-tests.yml`、`repo-checks.yml`、`rust-crates.yml`、`rust-docs.yml`、`dependency-review.yml`、`code-owner-label.yml`）は`concurrency`の形をそろえています。新しい実行が繰り返すだけの実行を並べないためです。PRは最新の実行だけを残し、新しくpushすると前のコミットの実行を取り消します。ブランチは実行中の1件と待機中の最新の1件を残します。そのため古いコミットの待機中の実行は新しいpushが来た時点で落ちます。マージキューはコミットごとに一時的なブランチを作るので実行同士が同じまとまりに入ることはありません。実行中のものはブランチでは取り消しません。キャッシュとバッジとBencherの履歴には完走する実行が要るからです。マージが続く間はコミットごとの点がそろわないだけです。デプロイとバッジの公開とリリースはそれぞれのまとまりのままです。
 - キャッシュは既定のブランチ（`main`）でだけ保存し（`Swatinem/rust-cache`の`save-if`、`jdx/mise-action`の`cache_save`）、PRはそれを読みます。`build-linux.yml`と`release.yml`の手動の実行はリリース候補を作るので、キャッシュを戻しません。`tests/voice/test_security_regressions.py`が両方の決まりを確かめます。
 
@@ -861,7 +861,7 @@ CPUI の設定画面は `cargo test --locked -p astarot-app --test settings_page
 
 Rustのカバレッジは [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov)、ミューテーションテストは [cargo-mutants](https://mutants.rs/) で測ります。どちらも `mise.toml` で版を固定しています（`cargo:cargo-llvm-cov`、`cargo:cargo-mutants`。cargo でソースから組むので、初めの1回は数分かかります）。[Issue #550](https://github.com/kein5/astarot/issues/550) と #871 の決定で、使い方は次のとおりです。
 
-- **カバレッジ**: CIの `voice-tests.yml` の `rust-coverage` のジョブが、PRと実行されるmainへのpushでクレートごとの数字を測り、ジョブの要約（Summary）に表で出します。マージが続く間はmainに実行中の1件と待機中の最新の1件しか残らないため（[GitHub Actionsのワークフロー](#github-actionsのワークフロー)）、途中のコミットにはカバレッジの測定が無いことがあります。しきい値はなく、数字が下がってもCIは失敗しません。手元でも同じ道具で測れます（`tools/rust_coverage.py`）。
+- **カバレッジ**: CIの `voice-tests.yml` の `rust-coverage` のジョブが、実行されるmainへのpushでクレートごとの数字を測り（PRでは測りません）、ジョブの要約（Summary）に表で出します。マージが続く間はmainに実行中の1件と待機中の最新の1件しか残らないため（[GitHub Actionsのワークフロー](#github-actionsのワークフロー)）、途中のコミットにはカバレッジの測定が無いことがあります。しきい値はなく、数字が下がってもCIは失敗しません。手元でも同じ道具で測れます（`tools/rust_coverage.py`）。
 - **ミューテーションテスト**: CIでは回さず、手で回します。回す場面は下の「ミューテーションテストを回す場面」にあります。
 
 ```sh
@@ -914,7 +914,7 @@ mise run mutation:changed -- --dry-run                    # 何を回すかだ�
 
 2026-12-15 に、Phase 3 を終える条件が変わりました。以前の画面と下の一覧を節目に計測することではなく、いまの `native/ui` と `native/core` から対象を選び、回し直すことが条件です。対象の選定と実行は #550 で続けます。新しい対象が決まるまで、節目には下の一覧を回します。
 
-- **PR**: Rustのクレートの `src/` を変えたPRでは、`mise run mutation:changed` を回すことを勧めます。必須ではありません。回したら、PRの本文の「確認したこと」に、Survived と NoCoverage の件数と、それを1件ずつ読んだかどうかを書きます（pull-requestスキル）。回さなかったPRは、その理由を書かなくてかまいません（2026-12-09の決定）。
+- **PR**: Rustのクレートの `src/` を変えたPRでは、`mise run mutation:changed` を回すことを勧めます。必須ではありません。回したら、PRの本文の「確認したこと」に、見逃した（missed）変異の件数と、それを1件ずつ読んだかどうかを書きます（pull-requestスキル）。回さなかったPRは、その理由を書かなくてかまいません（2026-12-09の決定）。
 - **正式版の前**: Rustの主なクレート（下の一覧）の全部を回します（releaseスキル）。ベータでは回しません。
   - Rust: 主なクレートの一覧を、節目ごとに全部回します（2026-11-23、PR #982 の判断）。一覧は、#871 と `native/translation/.cargo/mutants.toml` で対象にしてきた、時刻や待ちに頼らない純粋なロジックです。`native/ui` の対象はまだ入っていません。#550 で新しい対象が決まったら、この表を置き換えます。
 
@@ -1049,7 +1049,7 @@ python tools/dev.py check --scope integration
 python tools/dev.py check --scope commits --base origin/main
 ```
 
-このCLIはvoice gateのコンパイルを代行しません。Linux CIの `tools/build_voice_gate.py` と必要なOS依存の準備は既存の手順を維持します。ブラウザ試験、ネイティブアプリ、実GPU、マイク、配布物の受け入れ試験も別の明示的な工程です。
+このCLIはvoice gateのコンパイルを代行しません。Linux CIの `tools/build_voice_gate.py` と必要なOS依存の準備は既存の手順を維持します。ネイティブアプリ、実GPU、マイク、配布物の受け入れ試験も別の明示的な工程です。
 
 Linuxの補助プログラムは3つです（`astarot-voice-gate`、`astarot-source-bridge`、`astarot-screen-capture`）。次の `mise run build:voice-gate`（`tools/build_voice_gate.py`）が、これらを `build/` に作ります。`build/` の補助を使うのは、ソースから起動したアプリ（[ソースから起動したアプリが使うファイル](#ソースから起動したアプリが使うファイル)）と、専用のPipeWireのグラフで流すRustの試験（`native/audio-routing` の `voice_gate_private` など。voice CIのLinuxのジョブ）です。`check --scope voice` のPythonの試験は、使う補助を一時フォルダーに自分でコンパイルするので、`build/` の補助には頼りません。どちらにも、Cコンパイラー、pkg-config、PipeWireの開発ファイル（`libpipewire-0.3`）が要ります。
 
@@ -1100,7 +1100,7 @@ CIの `core-integration` は、`native/core` の試験をcargo-nextestの `ci` �
 
 ジョブの要約に、直近28日に再実行で通った試験を、週ごとの実行の記録が届く範囲で並べます（下の限りを見ます）。どの試験にも担当と期限が付きます。
 
-過去のログに限り、旧画面の試験も分類します。
+- 担当は、試験のファイルがある側です。`native/`とほかのRustのファイルは`rust`、それ以外（Pythonの道具とその試験）は`python`です。`ts`は、廃止した画面の試験を過去のログから分類するためだけに残しています。
 - 期限は、再実行で通った最初の失敗から14日後です。期限の翌日から、期限を過ぎたものとして扱います。日付は週ごとの実行が動いた日（UTC）で数えます。
 - 一覧に残っている間は、その失敗が28日より古くなっても、試験は最初の日を保ちます。各回が試験ごとの最初の日を残し、次からの回がそれを読み戻すためです。28日の間、落ちて再実行で通ることがなかった試験は、一覧から外れます。
 
@@ -1115,7 +1115,7 @@ CIの `core-integration` は、`native/core` の試験をcargo-nextestの `ci` �
 | 決めたこと | すること | `tools/flaky_tests.toml` の項目 |
 |---|---|---|
 | 直す | 原因を見つけて直します。決まった時間でなく、試験が確かめる出来事を待ちます（[testingスキル](../skills/testing/SKILL.md)の「揺らがない試験を書く」）。一時的なブランチのワークフローで試験を何度も流し、もう落ちないことを示します（#861） | `state = "fixed"`。`fixed`（直しがmainに入った日）と `pull_request` |
-| 隔離する | 飛ばす理由に追跡用のIssueを書き、`tools/flaky_tests.toml`に記録します。 |
+| 隔離する | 試験を飛ばし、飛ばす理由かそばのコメントに追跡用のIssueを書きます。試験がまた動くまでIssueは閉じません | `state = "quarantined"` と `issue` |
 
 - CIの手順が `--ignored` で流す試験（OSの本物の鍵の保管場所や、専用のPipeWireのグラフの試験）は、`#[ignore]` では飛ばせません。その試験は、流している手順の中で隔離します。
 - `state = "open"` に `deadline` と `reason` を付けると、ログからは揺らぐと分からなかった試験を一覧に入れたり、試験の期限を延ばしたりできます。`owner` は、担当がファイルのある側と違うときだけ書きます。

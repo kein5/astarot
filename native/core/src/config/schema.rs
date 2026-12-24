@@ -838,7 +838,7 @@ fn route_switches_default() -> Value {
     normalize_route_switches(&json!({}), &Value::Null).expect("an empty change is taken")
 }
 
-/// The usage presets the user can pick at the top of the settings menu (#554): what the app is used
+/// The usage presets the user can pick in the settings menu (#554): what the app is used
 /// for, the second of the two axes the presets have had since #1569 (the design
 /// `docs/design/information-architecture/usage-presets-review-2026-11-30.md`, decisions ★2 and ★3).
 /// Each shows the features one purpose needs, in the settings menu and among the main switches;

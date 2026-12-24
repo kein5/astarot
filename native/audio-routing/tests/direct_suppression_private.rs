@@ -143,6 +143,7 @@ fn node(name: &str, media_class: &str) -> Endpoint {
 }
 
 /// One graph for every step: the environment that points at it is the process's.
+// CT-23 (docs/spec/contracts.md): a route that is not as expected is muted.
 #[test]
 #[ignore = "starts a private PipeWire and WirePlumber and builds astarot-voice-gate; the Linux CI runs it"]
 fn suppressing_the_direct_voice_keeps_speech_audible_and_a_drift_mutes_the_route() {

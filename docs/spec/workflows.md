@@ -27,7 +27,7 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 
 | Place | What it does |
 |---|---|
-| Sidebar, list | Chooses, starts, finds and arranges workflows ([The list of workflows](#the-list-of-workflows)). The search is at the right end of the first row. The heading has the button that folds the list at its left end and "+" at its right end (decided on 2026-12-24) |
+| Sidebar, list | Chooses, starts, finds and arranges workflows ([The list of workflows](#the-list-of-workflows)). The search is at the right end of the first row. The heading has the list icon that folds the list at its left end and "+" at its right end (decided on 2026-12-24) |
 | Sidebar, setup card | Shows how far the setup is, above the page buttons, until it is dismissed. It is folded when the app starts, and is then an icon in as many parts as there are steps, a bar, the count of the features that are ready, such as "0/4", and an arrow. The tooltip says that they are of the setup and gives the next step. A press on the row, or Enter or Space on the arrow, unfolds it: "Dismiss setup card" appears as an icon beside the arrow, and below the row stand the shortcut to the setting the next step waits for and "Review setup" (decided on 2026-12-23). In the collapsed sidebar the card is a disc that opens the setup status |
 | Sidebar, page buttons | Open the log (UC-27 in [Use cases](use-cases.md)), Resources and the settings. The open sidebar has their names beside the icons, the collapsed one the icons alone, in the same places (decided on 2026-12-23). In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page. The open sidebar has the heading "Workflows" there, without the icon, and pressing it goes back to the graph (decided on 2026-12-24). The ground the icon has in the collapsed sidebar while the graph is shown is that of the whole heading there |
 | Commands above the canvas | At the upper left, the open workflow in one group (decided on 2026-12-23): its mark, its name with a dot while it has unsaved edits, "Save workflow" and "Apply this route" as icons, and a menu to rename or duplicate it or to discard its changes. The two icons keep their places: the step that comes next has the accent, and one with nothing to do now is faint and gives the reason in its tooltip. The tooltip of the name has the whole name and the state in words. The group is as wide for every workflow, so that what stands after it does not move. Then "Add node" as a button of its own, and undo, redo and search in one group (decided on 2026-12-23). In a narrow window the name is cut and "Add node" shows its icon alone, and then the commands go on a second line. A window too low for that keeps one line in view and scrolls to the rest. The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
@@ -46,7 +46,7 @@ An area without a control that takes the keyboard is passed over. The bottom bar
 
 Resources shows how much GPU memory is in use, how much running everything is expected to need, and a breakdown by node: one line for each node that needs memory, with its state, its amount and a button that opens its details. The breakdown is of the workflow that is on, or of the open one when none is on. Nodes that share one model share one line. Measuring separates the parts of the app but not the nodes, so the amounts in the breakdown are estimates. Below are links to the resource settings and the model catalog. Measuring and the memory budget are in [Cross-cutting behavior](cross-cutting.md#initialization-offline-use-and-missing-capabilities).
 
-In a window narrower than 680 px, or lower than 404 px without its title bar, the sidebar becomes a narrow strip by itself. This does not change the saved choice of the "Collapse workflows" button.
+In a window narrower than 680 px, or lower than 396 px without its title bar, the sidebar becomes a narrow strip by itself. This does not change the saved choice of the "Collapse workflows" button.
 
 The user changes the width of the open sidebar at its right edge (decided on 2026-12-24): by dragging it, or with Left, Right, Home and End while it has the focus. A double click or Shift+Down brings back the width the sidebar has by itself. The width is kept as it is at a UI size of 100% and grows with the UI. It goes from the least that shows the heading and the setup card (`LEAST` in `list_width.rs`) to half the window, up to `MOST`.
 
@@ -83,7 +83,7 @@ The default workflow is always first. The saved workflows follow in the order th
 - **Commands of a row.** A right click or Shift+F10 opens Duplicate, Rename and Delete. The default workflow offers only Duplicate. A workflow that was never saved has no Delete. It goes away when the user leaves it without saving.
 - **Order.** The user drags a row, or chooses the move command and uses the arrow keys, Enter and Escape. Only saved workflows move.
 - **Search.** The magnifier opens to its left into a field and is the right end of it while it is open. The magnifier keeps its place, and nothing below it moves. The list then shows only the names that hold every word typed, whatever their case and width, and one line in words when there are none. Escape in the field, or the magnifier again, closes it and shows every row. A row moved while the list is narrowed goes beside the rows it was dropped between, past the ones that are left out.
-- **Fold.** "^" folds the list under its heading, and "v" opens it again. The warnings under the list stay. Folding ends the search, and the search and "+" open the list. The app always starts with the list open. The page that the collapsed sidebar opens has every workflow, whatever is searched for or folded here.
+- **Fold.** A press on the list icon at the left end of the heading folds the list under it, and another opens it again (decided on 2026-12-24). It is the icon the collapsed sidebar has for the workflows, at the same place. The words of the heading are a button of their own, which leads to the node graph and does not fold the list. The warnings under the list stay. Folding ends the search, and the search and "+" open the list. The app always starts with the list open. The page that the collapsed sidebar opens has every workflow, whatever is searched for or folded here.
 - **Delete.** The workflow that is open or applied, one with unsaved edits, one that cannot be read and one with a node this version does not know are not deleted. "Undo last deletion" brings the last one back until another is deleted or the app quits. The ID of a deleted workflow is never given to another one.
 - **Unreadable file.** A workflow whose file cannot be read has no row. A warning under the list gives its number, and ASTAROT does not write over the file.
 - **Unsupported nodes.** A workflow with a node this version does not know opens read-only, and its file stays as it is.
@@ -228,9 +228,9 @@ Removing a node also removes its wires and does not join the nodes on its two si
 
 ### Consent
 
-Talk AI, the chatbox and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns one on, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off. For a plugin it asks every time, because turning the node off drops its permission. The icon on the card of such a node has a shield: amber until the user has confirmed, and a quiet one with a check after that.
+Talk AI, the chatbox and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns on Talk AI or the chatbox, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off. For a plugin the question comes when its program is registered ([Plugins](#plugins)), and the node then turns on without one. The icon on the card of such a node has a shield: amber until the user has confirmed, and a quiet one with a check after that.
 
-The consent for Talk AI and the chatbox is saved in the workflow. A copy, an import or a version of the text the user has not seen asks again. The permission for a plugin is saved on the PC, apart from the workflow. Turning on a Talk AI node does not start a conversation, which has [its own consent](cross-cutting.md#consent-and-sending-data-out).
+The consent for Talk AI and the chatbox is saved in the workflow. A copy, an import or a version of the text the user has not seen asks again. The permission for a plugin is saved on the PC with the registered program, apart from the workflow. The plugin nodes of a copy or an import are off, and turning one on does not ask again on a PC where its program is registered and allowed. Turning on a Talk AI node does not start a conversation, which has [its own consent](cross-cutting.md#consent-and-sending-data-out).
 
 ## Applying and starting
 
@@ -293,10 +293,14 @@ After a confirmed stop, the upper left of the graph says that everything is stop
 
 A plugin node runs a program that the user registered on this PC. The protocol, the limits and how the program is kept are in [Final text plugins](external-interfaces.md#final-text-plugins). On the screen:
 
-- "Choose folder" and "Register" copy the program. Registering does not run it. "Update" replaces the copy, "Remove" deletes it, and "Use" chooses a registered program for the node.
-- A plugin node takes one input and one output: SRT, TXT, translated SRT or a confirmed chatbox. The workflow has to be saved.
-- Turning the node on asks for permission for that program, node and destination. It tells the user that the plugin receives only final text, and that it runs with the user's permissions and can reach files and the network.
-- After an update of the program or a change of the destination, the node stays off until the user gives permission again.
+- "Choose folder", "Register" (for the example) and "Update" ask "Allow this plugin?" before they copy the program. The dialog shows the program's ID, version, license, file name and SHA-256, and has a check for each of four points: the plugin receives only final text; it runs with the user's permissions and can reach files and the network; text it receives might be seen in VRChat if it is used on both sides; and the user is asked only once. It warns that ASTAROT can't stop a malicious plugin. "Don't allow" copies nothing and changes nothing.
+- Registering does not run the program. "Update" replaces the copy, "Remove" deletes it, and "Use" chooses a registered program for the node.
+- The permission belongs to the registered copy. Adding the plugin to another node or workflow, and changing its wires or its destination, does not ask again. An update of the program does. After it, the nodes of the open workflow that were on stay on, and a node whose connections do not allow the plugin goes off and the app says why. Other saved workflows still name the previous copy, so their nodes for that plugin are off the next time they are read. "Use" at the node chooses the new copy, and nothing is asked.
+- A copy registered in 0.10.0-beta.2 has no such permission, because that version asked for each node. The app asks once for the copy, at "Use" or at the node's switch.
+- A plugin node takes one input and one output: SRT, TXT, translated SRT or a confirmed chatbox. If the connections do not allow the plugin, turning the node on shows what to change. If the registered copy is gone or was changed, the app says to remove it and register the program again.
+- A plugin can be used both where it receives speech from others or text from the screen and where it sends to VRChat. Such a plugin could carry that text to VRChat. When an edit puts one program on both sides of a workflow, a warning with "Undo" says so. The edit stands, and the cards and the panels of those nodes keep the warning for as long as it is the case. The warning does not look at other workflows. The check at registration covers those too. Each node has its own working folder, and what a node receives from others or the screen is apart from what the user says or types there. This keeps text from mixing by accident. It does not stop a malicious plugin, and the warning says so.
+- After a failure the plugin stays stopped, and its panel says how to run it again: apply the workflow. The command is available for this even when nothing in the workflow has changed. The log names the node, the plugin and the reason.
+- A running plugin keeps the wires of the saved workflow while the user edits. After a save that changes its wires or its destination, it stops until the workflow is applied again.
 
 ## What is remembered
 
@@ -306,7 +310,7 @@ A plugin node runs a program that the user registered on this PC. The protocol, 
 | Order of the list | `workflow-order.json`, and `workflow-reserved.json` for deleted IDs | No |
 | Workflow opened last, zoom and position of each workflow, wheel behavior, flow animation | `graph-view-state.json` in the state folder | No |
 | Whether the sidebar is collapsed and the setup card closed | `config.json` | No |
-| Registered plugins and permissions | `plugins/registry.json`, `plugins/consent.json` | No |
+| Registered plugins and permissions | `plugins/registry.json`, and `allowed` in the folder of each copy | No |
 
 When `graph-view-state.json` cannot be read, the view starts from the defaults. Nothing that runs depends on it.
 
@@ -343,7 +347,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 | 場所 | すること |
 |---|---|
-| サイドバーの一覧 | ワークフローを選ぶ、始める、探す、並べ替える（[ワークフローの一覧](#ワークフローの一覧)）。検索は最上段の右端に置く。見出しの左端には一覧を折り畳むボタンを、右端には「+」を置く（2026-12-24の決定） |
+| サイドバーの一覧 | ワークフローを選ぶ、始める、探す、並べ替える（[ワークフローの一覧](#ワークフローの一覧)）。検索は最上段の右端に置く。見出しの左端には一覧を折り畳むリストアイコンを、右端には「+」を置く（2026-12-24の決定） |
 | サイドバーの準備カード | 初回設定の進み具合を、ページのボタンの上に示す。閉じると出なくなる。アプリの起動時は畳んだ状態で、手順の数に分かれた丸いアイコン、進み具合の棒、使える機能の数（「0/4」など）、矢印だけを出す。何の進み具合かと次の手順は、ツールチップで示す。この行を押すか、矢印の上でEnterかスペースを押すと開く。開くと、矢印の隣に「初回設定を閉じる」のアイコンが、行の下に次の手順の設定への近道と「設定状況を見る」が出る（2026-12-23の決定）。畳んだサイドバーでは丸い印になり、押すと設定状況を開く |
 | サイドバーのページのボタン | 「ログ」（[ユースケース](use-cases.md)のUC-27）、「リソース」、「設定」を開く。サイドバーを広げているときはアイコンの横に名前を出し、畳んだときはアイコンだけにする。アイコンの位置は変わらない（2026-12-23の決定）。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く。広げたサイドバーでは、同じ所に見出しの「ワークフロー」を出し、アイコンは付けない。見出しを押すとグラフへ戻る（2026-12-24の決定）。グラフを表示している間、畳んだときのアイコンに付く地は、広げると見出しの段全体の地になる |
 | キャンバスの上のコマンド | 左上に、開いているワークフローを1つの群にまとめる（2026-12-23の決定）。状態の印、名前（未保存の編集がある間は点が付く）、アイコンの「ワークフローを保存」と「この経路を適用」、名前の変更・複製・変更の破棄を選ぶメニューが並ぶ。2つのアイコンは位置を変えない。次にすることに強調色を付け、いまできることがないものは薄くして、理由をツールチップに出す。名前のツールチップには、名前の全体と状態の言葉を出す。群の幅はどのワークフローでも同じで、後ろに並ぶものは動かない。続いて、独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索が並ぶ（2026-12-23の決定）。狭いウィンドウでは名前を縮め、「ノードを追加」をアイコンだけにし、それでも足りなければ2行にする。2行にする高さもないウィンドウでは1行だけを見せ、残りはスクロールで出す。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
@@ -362,7 +366,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 「リソース」は、使用中のGPUメモリ、全部を動かしたときに使う見込みの量、ノードごとの内訳を表示する。内訳はメモリを使うノードごとに1行で、状態、量、詳細を開くボタンを並べる。オンのワークフローの内訳を出し、オンのものがなければ開いているワークフローの内訳を出す。1つのモデルを共有するノードは1行にまとめる。測定で分けられるのはアプリの部分ごとまでで、ノードごとには分けられないため、内訳の量は見込みである。下にリソース設定とモデルカタログへのリンクを置く。測定とメモリの上限は[横断的な振る舞い](cross-cutting.md#初期化中オフライン能力の不足)にある。
 
-ウィンドウの幅が680px未満か、タイトルバーを除いた高さが404px未満のとき、サイドバーは自動で細くなる。このとき「一覧を畳む」で保存した選択は変わらない。
+ウィンドウの幅が680px未満か、タイトルバーを除いた高さが396px未満のとき、サイドバーは自動で細くなる。このとき「一覧を畳む」で保存した選択は変わらない。
 
 広げたサイドバーの幅は、右端で変えられる（2026-12-24の決定）。ドラッグするか、右端にフォーカスを置いて左右の矢印、Home、Endを押す。ダブルクリックかShift+下で、元の幅に戻る。幅は表示100%での値で保存し、表示の大きさに合わせて広がる。最も狭い幅は、見出しと準備カードが収まる幅である（`list_width.rs`の`LEAST`）。最も広い幅は、ウィンドウの半分か`MOST`の小さいほうである。
 
@@ -399,7 +403,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 - **行の操作。** 右クリックかShift+F10で「複製」「名前を変更」「ワークフローを削除」を開く。既定のワークフローで選べるのは複製だけである。一度も保存していないワークフローに削除はない。保存せずに離れると消える。
 - **並べ替え。** 行をドラッグするか、「並べ替え」を選んで矢印キー、Enter、Escで動かす。動かせるのは保存したワークフローだけである。
 - **検索。** 虫眼鏡を押すと左へ広がって入力欄になり、開いている間は虫眼鏡がその右端になる。虫眼鏡の位置と、下の表示は動かない。一覧には、入力した語をすべて名前に含むワークフローだけを出す。大文字と小文字、全角と半角は区別しない。1つもないときは、その旨を1行で出す。欄でEscを押すか、もう一度虫眼鏡を押すと欄を閉じ、すべての行に戻る。絞り込んでいる間に動かした行は、隠れた行を越えて、置いた場所の前後の行の隣に入る。
-- **折り畳み。** 「^」で一覧を見出しの下に畳み、「v」で開く。一覧の下の警告は畳んでも残る。畳むと検索は終わり、検索か「+」を押すと一覧が開く。アプリの起動時は必ず開いている。畳んだサイドバーから開く一覧のページには、ここでの検索や折り畳みに関係なく、すべてのワークフローを出す。
+- **折り畳み。** 見出しの左端のリストアイコンを押すと一覧を見出しの下に畳み、もう一度押すと開く（2026-12-24の決定）。畳んだサイドバーがワークフローに使うアイコンと同じもので、位置も同じである。見出しの文字は別のボタンで、押すとノードグラフへ戻り、一覧は畳まない。一覧の下の警告は畳んでも残る。畳むと検索は終わり、検索か「+」を押すと一覧が開く。アプリの起動時は必ず開いている。畳んだサイドバーから開く一覧のページには、ここでの検索や折り畳みに関係なく、すべてのワークフローを出す。
 - **削除。** 開いているもの、適用中のもの、未保存の変更があるもの、読めないもの、この版が知らないノードを含むものは削除しない。「直前の削除を取り消す」は、次に削除するかアプリを終了するまで使える。削除したワークフローの番号は、ほかのワークフローに使わない。
 - **読めないファイル。** ファイルを読めないワークフローの行は出ない。一覧の下の警告に番号を出し、ファイルは上書きしない。
 - **未対応のノード。** この版が知らないノードを含むワークフローは読み取り専用で開き、ファイルを変えない。
@@ -544,9 +548,9 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 ### 同意
 
-おしゃべりAI、チャットボックス、プラグイン（`requires_consent_kind`）は、追加したときはオフである。初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。プラグインは、オフにすると許可が消えるので、オンにするたびに聞く。このノードのカードでは、アイコンに盾の印が付く。確認するまでは琥珀色で、確認したあとはチェックの入った目立たない印になる。
+おしゃべりAI、チャットボックス、プラグイン（`requires_consent_kind`）は、追加したときはオフである。おしゃべりAIとチャットボックスは、初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。プラグインはプログラムを登録するときに聞き（[プラグイン](#プラグイン)）、そのあとノードをオンにするときには聞かない。このノードのカードでは、アイコンに盾の印が付く。確認するまでは琥珀色で、確認したあとはチェックの入った目立たない印になる。
 
-おしゃべりAIとチャットボックスの同意はワークフローに保存する。複製したとき、取り込んだとき、同意の文が利用者の見ていない版に変わったときは、もう一度聞く。プラグインの許可はワークフローとは別にそのPCに保存する。おしゃべりAIのノードをオンにしても会話は始まらない。会話の開始には[別の同意](cross-cutting.md#同意と外部への送信)が要る。
+おしゃべりAIとチャットボックスの同意はワークフローに保存する。複製したとき、取り込んだとき、同意の文が利用者の見ていない版に変わったときは、もう一度聞く。プラグインの許可は、ワークフローとは別に、登録したプログラムと一緒にそのPCに保存する。複製や取り込みでできたプラグインのノードはオフである。そのPCでプログラムを登録して許可してあれば、オンにするときにもう一度聞くことはない。おしゃべりAIのノードをオンにしても会話は始まらない。会話の開始には[別の同意](cross-cutting.md#同意と外部への送信)が要る。
 
 ## 適用と開始
 
@@ -609,10 +613,14 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 プラグインのノードは、利用者がそのPCに登録したプログラムを動かす。やり取りの形、制限、プログラムの保管は[確定文のプラグイン](external-interfaces.md#確定文のプラグイン)にある。画面での操作は次のとおり。
 
-- 「フォルダーを選ぶ」と「登録」でプログラムをコピーする。登録しただけでは動かない。「更新」でコピーを入れ替え、「削除」で消し、「選択」で登録済みのプログラムをノードに割り当てる。
-- プラグインのノードには入力と出力を1つずつつなぐ。出力はSRT、TXT、訳文のSRT、同意済みのチャットボックスのどれかである。ワークフローは保存してある必要がある。
-- ノードをオンにするときに、そのプログラム、ノード、出力先への許可を求める。確定した文だけをプラグインに渡すことと、プラグインが利用者の権限で動き、ファイルとネットワークを使えることを伝える。
-- プログラムを更新したときと出力先を変えたときは、もう一度許可するまでノードをオフにする。
+- 「フォルダーを選ぶ」、「登録」（見本のとき）、「更新」を押すと、プログラムをコピーする前に「このプラグインを許可しますか」と聞く。確認の画面にはプログラムのID、版、ライセンス、ファイル名、SHA-256を出し、4つの項目にチェックを付けてもらう。渡すのは確定した文だけであること、プラグインが利用者の権限で動き、ファイルとネットワークを使えること、両側で使うと受け取った文がVRChatで見えるおそれがあること、確認は1回だけであることの4つである。悪意のあるプラグインは防げないという警告も出す。「許可しない」を選ぶと、何もコピーせず、何も変えない。
+- 登録しただけでは動かない。「更新」でコピーを入れ替え、「削除」で消し、「選択」で登録済みのプログラムをノードに割り当てる。
+- 許可は登録したコピーに対するものである。別のノードやワークフローに置いたときも、つなぎ方や出力先を変えたときも、もう一度は聞かない。プログラムを更新するときは聞く。更新のあとも、開いているワークフローでオンだったノードはオンのままにする。つなぎ方が合わないノードはオフにし、理由を伝える。ほかの保存済みのワークフローは前のコピーを指しているので、次に読み込むと、そのプラグインのノードはオフになる。ノードで「選択」を押すと新しいコピーに替わり、このときは何も聞かない。
+- 0.10.0-beta.2で登録したコピーには、この許可がない。その版ではノードごとに聞いていたからである。「選択」かノードのスイッチを押したときに、そのコピーについて1回だけ聞く。
+- プラグインのノードには入力と出力を1つずつつなぐ。出力はSRT、TXT、訳文のSRT、同意済みのチャットボックスのどれかである。使えないつなぎ方のときは、ノードをオンにしようとしたときに、何を変えればよいかを伝える。登録したコピーがなくなったか、書き換えられていたときは、削除して登録し直すように伝える。
+- 同じプラグインを、聞き取った声や画面の文を受け取る場所と、VRChatへ送る場所の両方で使うことができる。そのプラグインが、受け取った文をVRChatへ運ぶおそれがある。編集で1つのプログラムがワークフローの両側に置かれたときは、「元に戻す」の付いた警告で知らせる。編集はそのまま残り、両側にあるあいだは、ノードのカードとパネルにも警告を出し続ける。ほかのワークフローは、この警告では調べない。登録するときの確認は、ほかのワークフローで使う場合も含む。作業フォルダーはノードごとに分け、同じノードでも、ほかの人の声や画面の文を受け取るときと、自分の声や入力した文を受け取るときで分ける。うっかり混ざることを防ぐためである。悪意のあるプラグインは防げず、警告にもそう書く。
+- 失敗したプラグインは止まったままになり、パネルに動かし直す方法（ワークフローの適用）を出す。ワークフローに変更がなくても、このときは適用できる。ログにはノード、プラグイン、理由を残す。
+- 編集しているあいだ、動いているプラグインは保存したワークフローのつなぎ方のまま動く。つなぎ方や出力先を変えて保存すると、もう一度適用するまで止まる。
 
 ## 記録するもの
 
@@ -622,7 +630,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 | 一覧の並び順 | `workflow-order.json`。削除した番号は`workflow-reserved.json` | 含めない |
 | 最後に開いたワークフロー、ワークフローごとの倍率と表示位置、ホイールの働き、流れの表示 | 状態のフォルダーの`graph-view-state.json` | 含めない |
 | サイドバーを畳んだか、初回設定のカードを閉じたか | `config.json` | 含めない |
-| 登録したプラグインと許可 | `plugins/registry.json`、`plugins/consent.json` | 含めない |
+| 登録したプラグインと許可 | `plugins/registry.json`と、コピーごとのフォルダーにある`allowed` | 含めない |
 
 `graph-view-state.json`を読めないとき、表示は既定から始まる。動作しているものは、このファイルに左右されない。
 

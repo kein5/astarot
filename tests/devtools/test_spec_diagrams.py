@@ -37,6 +37,7 @@ def run(argv, root, diagrams=None):
 
 
 class SpecDiagramsRepositoryTests(unittest.TestCase):
+    # CT-05 (docs/spec/contracts.md): the diagrams are current.
     def test_repository_passes_the_check(self):
         result = subprocess.run([sys.executable, str(SCRIPT), "--check"], cwd=ROOT,
                                 capture_output=True, text=True, encoding="utf-8", timeout=120)

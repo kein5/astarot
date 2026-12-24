@@ -86,6 +86,7 @@ A reader can open any section from a link, so a section says by itself when it i
 - When only a paragraph, a list item or a table row describes an earlier version, name the version in it ("In 0.8.x, …").
 - When a feature is in a beta and not in the latest stable release, name the version that brings it ("from 0.10.0").
 - A notice at the top of a file explains how the file is marked. It does not replace the note on the section.
+- `python -m tools.ref_gate.check` fails when a page of this folder names the source folders or frameworks of the 0.8.x UI, or a control that no screen has (`labels` in `tools/unsent_endpoints.toml`) without a version from 0.1 to 0.9 on the line or in a note above it in the section.
 - When you change a page and find an old section without a note, add the note in the same pull request. When nothing refers to the section any more, delete it and link the archived source instead.
 
 ## Ideas this specification adopted
@@ -198,6 +199,7 @@ ASTAROTの機能、API、データ、振る舞いの約束をまとめた文書�
 - 段落、箇条書きの項目、表の行だけが前の版の説明なら、その中に版を書く（「0.8.xでは…」）。
 - ベータ版にあり、最新の正式版にない機能は、入る版を書く（「0.10.0から」）。
 - ファイルの冒頭の断りは、そのファイルの印の付け方を説明するものである。節の断りの代わりにはならない。
+- このフォルダーのページが、0.8.xのUIのソースのフォルダーやフレームワーク、画面のない操作（`tools/unsent_endpoints.toml`の`labels`）を挙げるときは、その行か、節の中でその上にある断りに、0.1から0.9までの版が要る。なければ`python -m tools.ref_gate.check`が失敗する。
 - ページを直すときに断りのない古い節を見つけたら、同じプルリクエストで断りを付ける。どこからも参照しない節は消し、削除前のソースへのリンクに替える。
 
 ## この仕様書が採り入れた考え方

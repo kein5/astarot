@@ -637,8 +637,9 @@ under the mixed load of VRChat, TTS and captions; a GUI test with the real worke
 1. **Reading `.pth`**: read directly, no import step. The reader is about 600 lines, runs
    no code from the file, and the synthesizer graph is built from the weights in under a
    second, so a converted format would add a cache to keep in sync and nothing else.
-2. **Graphs**: three separate graphs. HuBERT and RMVPE are fixed and shipped as ONNX
-   files; the synthesizer differs per voice model and is generated at load time. FAISS is
+2. **Graphs**: three separate graphs. HuBERT and RMVPE are fixed. The runtime setup
+   fetches both, RMVPE as an ONNX file and HuBERT as a checkpoint the worker builds its graph
+   from. The synthesizer differs per voice model and is generated at load time. FAISS is
    replaced by an own reader and search: the tested index (88 024 × 768) scans one list
    of about 40 vectors per frame, which needs no library.
 3. **Precision**: fp32 everywhere for now; half-precision model files are widened on
@@ -1067,7 +1068,7 @@ CPUのスレッドの数。その負荷の下で、ワーカーが0.5秒のブ�
 ## 仕様の未解決の問いについての決定（15節）
 
 1. **`.pth`の読み取り**: 取り込みの段階を作らず、直接読みます。読み取りは約600行で、ファイルのコードを動かさず、合成器のグラフは重みから1秒足らずで組み立てられます。変換した形式を作っても、合わせ続けなければならないキャッシュが増えるだけです。
-2. **グラフ**: 3つに分けます。HuBERTとRMVPEは固定で、ONNXのファイルとして配ります。合成器は声のモデルごとに違うので、読み込むときに作ります。FAISSは、自前の読み取りと検索に置き換えます。試した索引（88,024 × 768）では、1フレームで見るのは約40本のベクトルのリスト1つで、ライブラリは要りません。
+2. **グラフ**: 3つに分けます。HuBERTとRMVPEは固定です。どちらも実行環境の準備で取得します。RMVPEはONNXのファイルで、HuBERTはチェックポイントからワーカーがグラフを作ります。合成器は声のモデルごとに違うので、読み込むときに作ります。FAISSは、自前の読み取りと検索に置き換えます。試した索引（88,024 × 768）では、1フレームで見るのは約40本のベクトルのリスト1つで、ライブラリは要りません。
 3. **精度**: 当面はすべてfp32です。半精度のモデルのファイルは、読み込むときに広げます。上の許容の誤差はfp32のものです。fp16での実行は、GPUの作業に残します。
 4. **v1**: コード（特徴量、合成器、モデルの読み取り）は対応していて、乱数の重みで確かめました。本物のv1のモデルでの確認は残っています。
 5. **CPU**: オフラインの変換は、試験の機械で実時間より数倍速く動きます。試験の機械のCPUでのストリーミングは、[ストリーミング](#ストリーミング仕様の12節)を参照してください。もっと遅いCPUは計っていません（下）。アプリは、起動のときの速さの確認のあとで、CPUでも変換します（「アプリのワーカー」）。スレッドの数は`backend::set_intra_threads`で決めます。

@@ -32,6 +32,7 @@ impl ScreenReader for Window {
     }
 }
 
+// CT-17 (docs/spec/contracts.md): only the final draft the user approved goes out.
 #[test]
 fn only_the_reviewed_revision_reaches_the_loopback_chatbox() {
     run("stop");

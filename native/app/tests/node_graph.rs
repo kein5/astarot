@@ -37,8 +37,9 @@ use astarot_ui::node_graph::{
     DetailDrawer, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView,
     canvas::{Camera, LOD_DETAIL_THRESHOLD, WireDragState, port_graph_position},
     card_frame::PortDirection,
-    catalog::{AddDialogMode, PendingConsent, display_kind_name, template_name},
+    catalog::{AddDialogMode, PendingConsent, PluginConsent, display_kind_name, template_name},
 };
+use astarot_core::plugin::Candidate;
 use astarot_ui::settings_frame::PageId;
 use astarot_ui::voice_controls::VoiceState;
 use astarot_ui::{RealtimeController, SettingsApp};
@@ -2724,7 +2725,7 @@ fn enter_shows_the_full_custom_plugin_name_at_double_scale() {
 }
 
 #[test]
-fn plugin_card_and_permission_dialog_show_the_managed_command_and_actual_destination() {
+fn registering_a_plugin_asks_once_and_its_node_then_turns_on_without_a_question() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let core = run.realtime.backend().core().clone();
@@ -2776,29 +2777,9 @@ fn plugin_card_and_permission_dialog_show_the_managed_command_and_actual_destina
         ((reg.x0 + reg.x1) * 0.5) as f32,
         ((reg.y0 + reg.y1) * 0.5) as f32,
     );
-    assert_eq!(core.plugins().unwrap().len(), 1);
-    assert!(!run._dir.path().join("plugins/consent.json").exists());
-    save_offscreen_png(&target, "plugin-card.png");
-    let bounds = ctx
-        .accessibility()
-        .nodes
-        .iter()
-        .find_map(|(_, n)| {
-            (n.role() == Role::Switch && n.label().is_some_and(|s| s.contains("プラグイン")))
-                .then(|| n.bounds())
-                .flatten()
-        })
-        .unwrap();
-    click_at(
-        &mut ctx,
-        &mut target,
-        &mut app,
-        ((bounds.x0 + bounds.x1) * 0.5) as f32,
-        ((bounds.y0 + bounds.y1) * 0.5) as f32,
-    );
+    assert!(core.plugins().unwrap().is_empty(), "nothing is copied before the user agrees");
     let pending = app.node_graph().pending_consent.as_ref().unwrap();
-    assert_eq!(pending.plugin.as_ref().unwrap().destination(), sink);
-    assert_eq!(pending.checks, [false; 3]);
+    assert!(matches!(&pending.plugin, Some(PluginConsent::Register { program, replace: None }) if *program == Candidate::example()));
     save_offscreen_png(&target, "plugin-consent.png");
     let mut narrow = offscreen_with_jp_fonts(420.0, 740.0, 1.0);
     step_frames(&mut ctx, &mut narrow, &mut app, 3);
@@ -2807,7 +2788,8 @@ fn plugin_card_and_permission_dialog_show_the_managed_command_and_actual_destina
     for label in [
         ng::stage2::PLUGIN_DATA,
         ng::stage2::PLUGIN_RIGHTS,
-        ng::stage2::PLUGIN_RECHECK,
+        ng::stage2::PLUGIN_BOTH_SIDES,
+        ng::stage2::PLUGIN_ONCE,
     ] {
         let bounds = ctx
             .accessibility()
@@ -2829,16 +2811,35 @@ fn plugin_card_and_permission_dialog_show_the_managed_command_and_actual_destina
     }
     assert_eq!(
         app.node_graph().pending_consent.as_ref().unwrap().checks,
-        [true; 3]
+        [true; 4]
     );
     click_access_node(
         &mut ctx,
         &mut target,
         &mut app,
-        &ng::stage2::CONSENT_CONFIRM.to_string(),
+        &ng::stage2::PLUGIN_ALLOW.to_string(),
     );
     assert!(app.node_graph().pending_consent.is_none());
-    assert!(!run._dir.path().join("plugins/consent.json").exists());
+    assert_eq!(core.plugins().unwrap().len(), 1);
+    save_offscreen_png(&target, "plugin-card.png");
+    let bounds = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| {
+            (n.role() == Role::Switch && n.label().is_some_and(|s| s.contains("プラグイン")))
+                .then(|| n.bounds())
+                .flatten()
+        })
+        .unwrap();
+    click_at(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        ((bounds.x0 + bounds.x1) * 0.5) as f32,
+        ((bounds.y0 + bounds.y1) * 0.5) as f32,
+    );
+    assert!(app.node_graph().pending_consent.is_none(), "it was allowed when it was registered");
     let saved = ctx
         .accessibility()
         .nodes
@@ -2857,13 +2858,13 @@ fn plugin_card_and_permission_dialog_show_the_managed_command_and_actual_destina
         ((saved.x0 + saved.x1) * 0.5) as f32,
         ((saved.y0 + saved.y1) * 0.5) as f32,
     );
-    assert!(run._dir.path().join("plugins/consent.json").exists());
     let p = core.saved_projects().remove(0);
     assert!(p.graph.node_is_enabled_in_graph(&plugin));
     assert!(core.select_project(p.clone(), core.delivery_epoch()));
     core.start_files(&p, run._dir.path(), core.delivery_epoch())
         .unwrap();
-    std::fs::write(run._dir.path().join("plugins/consent.json"), "{").unwrap();
+    let copy = std::fs::read_dir(run._dir.path().join("plugins")).unwrap().flatten().find(|e| e.path().is_dir()).unwrap();
+    std::fs::write(copy.path().join("allowed"), "{").unwrap();
     core.process_message(
         &astarot_core::controller::messages::CHAT,
         "synthetic",
@@ -3707,7 +3708,7 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
         let open = [
             (ng::sidebar::COLLAPSE, IconName::Sidebar, side),
             (ng::sidebar::FIND, IconName::Search, side),
-            (ng::sidebar::FOLD_LIST, IconName::ChevronUp, side),
+            (ng::sidebar::FOLD_LIST, IconName::List, side),
         ];
         for (key, icon, side) in both.into_iter().chain(open) {
             check(&target, &ctx, key, icon, side, &format!("{percent}% open"));
@@ -5388,28 +5389,35 @@ fn tab_stays_in_the_consent_dialog_and_on_stop_all() {
     let run = TestRealtime::start();
     let mut app = run.build_app();
     let stop = flow_text::STOP_ALL.to_string();
-    let cancel = ng::stage2::CONSENT_CANCEL.to_string();
-    let confirm = ng::stage2::CONSENT_CONFIRM.to_string();
     let talk_ai = [ng::stage2::CONSENT_TALK_AI_C1, ng::stage2::CONSENT_TALK_AI_C2, ng::stage2::CONSENT_TALK_AI_C3];
     let chatbox = [ng::stage2::CONSENT_CHATBOX_C1, ng::stage2::CONSENT_CHATBOX_C2, ng::stage2::CONSENT_CHATBOX_C3];
+    let plugin = [ng::stage2::PLUGIN_DATA, ng::stage2::PLUGIN_RIGHTS, ng::stage2::PLUGIN_BOTH_SIDES, ng::stage2::PLUGIN_ONCE];
     // In the low window the dialog is taller than the window and scrolls.
     for (kind, checks, (width, height)) in [
-        ("core.talk_ai", talk_ai, (1280., 720.)),
-        ("core.chatbox", chatbox, (1280., 720.)),
-        ("core.talk_ai", talk_ai, (480., 240.)),
+        ("core.talk_ai", talk_ai.as_slice(), (1280., 720.)),
+        ("core.chatbox", chatbox.as_slice(), (1280., 720.)),
+        ("core.talk_ai", talk_ai.as_slice(), (480., 240.)),
+        ("core.plugin", plugin.as_slice(), (1280., 720.)),
+        ("core.plugin", plugin.as_slice(), (480., 240.)),
     ] {
+        let asked = (kind == "core.plugin").then(|| PluginConsent::Register { program: Candidate::example(), replace: None });
+        let (cancel, confirm) = if asked.is_some() {
+            (ng::stage2::PLUGIN_DENY.to_string(), ng::stage2::PLUGIN_ALLOW.to_string())
+        } else {
+            (ng::stage2::CONSENT_CANCEL.to_string(), ng::stage2::CONSENT_CONFIRM.to_string())
+        };
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = offscreen_with_jp_fonts(width, height, 1.);
         step_frames(&mut ctx, &mut target, &mut app, 4);
         app.node_graph_mut().pending_consent = Some(PendingConsent {
-            plugin: None,
+            plugin: asked,
             route: None,
             node_id: "asked".into(),
             node_kind: kind.into(),
             node_name: "Asked".into(),
             plan_name: "Stream".into(),
-            checks: [false; 3],
+            checks: Vec::new(),
         });
         step_frames(&mut ctx, &mut target, &mut app, 4);
         let mut press = |ctx: &mut Context, key: Key, shift: bool| {
@@ -5440,19 +5448,143 @@ fn tab_stays_in_the_consent_dialog_and_on_stop_all() {
         press(&mut ctx, Key::Escape, false);
         assert_eq!(focused_label(&ctx), stop);
 
-        for check in &checks {
+        for check in checks {
             assert_eq!(press(&mut ctx, Key::Tab, false), check.to_string());
+            let nodes = ctx.accessibility();
+            let (_, turn_on) = nodes.nodes.iter().find(|(_, n)| n.label() == Some(&confirm)).expect("the button that turns it on");
+            assert!(turn_on.is_disabled(), "{kind} at {height}: before \"{check}\" has its mark");
             press(&mut ctx, Key::Space, false);
         }
-        round.insert(4, confirm.clone());
-        for label in round.iter().cycle().skip(3).take(round.len()) {
+        round.insert(checks.len() + 1, confirm.clone());
+        for label in round.iter().cycle().skip(checks.len()).take(round.len()) {
             assert_eq!(press(&mut ctx, Key::Tab, false), *label, "{kind} at {height}");
         }
         // Going round neither approved the node nor changed a check.
-        assert_eq!(app.node_graph().pending_consent.as_ref().expect("the question is still open").checks, [true; 3]);
+        let pending = app.node_graph().pending_consent.as_ref().expect("the question is still open");
+        assert_eq!(pending.checks, vec![true; checks.len()]);
         ctx.input.push_key(Key::Escape);
         step_frames(&mut ctx, &mut target, &mut app, 3);
         assert!(app.node_graph().pending_consent.is_none());
     }
     run.shutdown();
+}
+
+/// A plugin that failed stays stopped until its workflow is applied again, so the workflow on
+/// screen can be applied although nothing in it changed.
+#[cfg(unix)]
+#[test]
+fn a_workflow_can_be_applied_again_after_its_plugin_failed() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core().clone();
+    let folder = tempfile::tempdir().unwrap();
+    let manifest = json!({"id":"broken","version":"1","license":"MIT","os":std::env::consts::OS,
+        "arch":std::env::consts::ARCH,"program":"child","protocol":1,"kind":"text.final"});
+    std::fs::write(folder.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(folder.path().join("child"), "#!/bin/sh\n/bin/cat >/dev/null\nexit 9\n").unwrap();
+    let mut p = core.default_project().duplicate("Broken".into());
+    p.graph = Default::default();
+    let ids = [("core.chat", 0), ("core.plugin", 300), ("core.file.srt", 600)].map(|(kind, x)| p.graph.add_node(kind, [x, 0]).unwrap());
+    p.graph.connect_ports(&ids[0], "text", &ids[1], "text").unwrap();
+    p.graph.connect_ports(&ids[1], "text", &ids[2], "text").unwrap();
+    let program = Candidate::read(folder.path()).unwrap();
+    core.install_plugin(&program, None).unwrap().entry.bind(&mut p, &ids[1]).unwrap();
+    core.enable_plugin(&mut p, &ids[1]).unwrap();
+    let p = core.save_project(p).unwrap();
+    assert!(core.select_project(p.clone(), core.delivery_epoch()));
+    core.start_files(&p, run._dir.path(), core.delivery_epoch()).unwrap();
+    let mut view = GraphViewState::default();
+    view.last_plan_id = p.id;
+    view.save(&core.config().environment().state_dir).unwrap();
+
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let apply = ng::APPLY_ROUTE.to_string();
+    let takes_press = |ctx: &Context| {
+        let tree = ctx.accessibility();
+        let (_, button) = tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some(&apply)).expect("the apply command");
+        !button.is_disabled()
+    };
+    assert!(!takes_press(&ctx), "it is applied");
+
+    core.process_message(&astarot_core::controller::messages::CHAT, "synthetic", None, None, None, None);
+    let deadline = Instant::now() + TIMEOUT;
+    while core.plugin_fault(p.id, &ids[1]).is_none() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::KIND_PLUGIN.to_string());
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    save_offscreen_png(&target, "plugin-failed.png");
+    let advice = tr!(ng::stage2::PLUGIN_RESTART, apply = ng::APPLY_ROUTE.to_string()).to_string();
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.value() == Some(&advice) || n.label() == Some(&advice)));
+    assert!(takes_press(&ctx));
+    click_access_node(&mut ctx, &mut target, &mut app, &apply);
+    let deadline = Instant::now() + TIMEOUT;
+    while core.plugin_fault(p.id, &ids[1]).is_some() {
+        assert!(Instant::now() < deadline, "applying it again left the plugin stopped");
+        step_frames(&mut ctx, &mut target, &mut app, 1);
+    }
+    assert_eq!(core.active_project(), Some(p));
+    run.shutdown();
+}
+
+/// One program where text is received and where it is sent to VRChat: the panel of each node says
+/// so for as long as it is the case, in a narrow window and at double size too.
+#[test]
+fn a_plugin_on_both_sides_says_so_in_the_panel_of_each_node() {
+    for (lang, width, scale) in [("ja", 1280.0, 100), ("en", 480.0, 100), ("ja", 1280.0, 200)] {
+        let _lang = astarot_i18n::testing::use_language(lang);
+        let run = TestRealtime::start();
+        let core = run.realtime.backend().core().clone();
+        core.config().set("UI_SCALING", json!(scale)).unwrap();
+        let entry = core.install_plugin(&Candidate::example(), None).unwrap().entry;
+        let mut p = core.default_project().duplicate("Both".into());
+        p.graph = Default::default();
+        let mut plugins = Vec::new();
+        for (y, from, to) in [(0, "core.ocr", "core.file.srt"), (240, "core.chat", "core.chatbox")] {
+            let ids = [(from, 0), ("core.plugin", 340), (to, 680)].map(|(kind, x)| p.graph.add_node(kind, [x, y]).unwrap());
+            p.graph.connect_ports(&ids[0], "text", &ids[1], "text").unwrap();
+            p.graph.connect_ports(&ids[1], "text", &ids[2], "text").unwrap();
+            if to == "core.chatbox" {
+                p.graph.nodes.iter_mut().find(|n| n.id == ids[2]).unwrap().confirm_consent();
+                p.graph.set_node_enabled(&ids[2], true).unwrap();
+            }
+            entry.bind(&mut p, &ids[1]).unwrap();
+            plugins.push(ids[1].clone());
+        }
+        for id in &plugins {
+            core.enable_plugin(&mut p, id).unwrap();
+        }
+        let p = core.save_project(p).unwrap();
+        let mut view = GraphViewState::default();
+        view.last_plan_id = p.id;
+        view.save(&core.config().environment().state_dir).unwrap();
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(width, 720.0, 1.0);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        save_offscreen_png(&target, &format!("plugin-both-{lang}-{width}-{scale}-graph.png"));
+        let told = ng::stage2::PLUGIN_CROSSING.to_string();
+        for id in &plugins {
+            app.node_graph_mut().canvas.request_focus_node(id.clone());
+            step_frames(&mut ctx, &mut target, &mut app, 2);
+            ctx.input.push_key(Key::Enter);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+            save_offscreen_png(&target, &format!("plugin-both-{lang}-{width}-{scale}-panel.png"));
+            let tree = ctx.accessibility();
+            let shown = tree.nodes.iter().find(|(_, n)| n.label() == Some(&told) || n.value() == Some(&told));
+            let bounds = shown.unwrap_or_else(|| panic!("{lang} {width} {scale}: no warning for {id}")).1.bounds().unwrap();
+            // At double size the panel scrolls to its last lines.
+            let bottom = if scale == 100 { bounds.y1 } else { bounds.y0 + 100.0 };
+            assert!(bounds.x0 >= 0.0 && bounds.x1 <= f64::from(width) && bottom <= 660.0, "{lang} {width} {scale}: {bounds:?}");
+            ctx.input.push_key(Key::Escape);
+            step_frames(&mut ctx, &mut target, &mut app, 3);
+        }
+        run.shutdown();
+    }
 }

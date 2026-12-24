@@ -958,6 +958,8 @@ fn nothing_is_known_without_the_core_and_a_refused_change_of_the_chat_shows_on_i
     assert_eq!(chat(&writes, Err("先に".into())), (IoState::Blocked, "先に".into()), "what is to be done comes first");
 }
 
+// CT-18 (docs/spec/contracts.md): the launcher turns sending to VRChat's chatbox on only after the
+// desktop did once.
 #[test]
 fn the_chat_is_turned_on_here_only_after_the_desktop_did_once() {
     let mut stage = Stage::new(&[]);

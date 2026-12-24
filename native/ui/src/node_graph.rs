@@ -1927,14 +1927,8 @@ impl NodeGraphViewState {
             // Approve against the copy so a first edit cannot restore other default routes.
             self.ensure_editable(projects);
             let mut candidate = self.current_project(projects);
-            if pending.node_kind == "core.plugin" {
-                if let (Some(core), Some(grant)) = (self.plugins.core.upgrade(), pending.plugin)
-                    && core.approve_plugin(&mut candidate, &grant).is_ok()
-                {
-                    self.commit_candidate_edit(candidate, projects);
-                } else {
-                    self.plugin_warning(ng::stage2::PLUGIN_CHANGED.to_string());
-                }
+            if let Some(plugin) = pending.plugin {
+                self.allow_plugin(&node_id, plugin, projects);
                 return;
             }
             match pending.approve(&mut candidate) {
@@ -2072,7 +2066,7 @@ impl NodeGraphViewState {
 
         // First-time enabling of a consent-requiring kind opens the confirmation modal.
         if target_on && requires_consent_kind(&node.kind) {
-            if node.kind == "core.plugin" || !node.consent_confirmed() {
+            if node.kind != "core.plugin" && !node.consent_confirmed() {
                 let node_name = node
                     .custom_name()
                     .map(str::to_owned)
@@ -2082,36 +2076,29 @@ impl NodeGraphViewState {
                 } else {
                     snap.name.clone()
                 };
-                let plugin = if node.kind == "core.plugin" {
-                    let Some(core) = self.plugins.core.upgrade() else { return };
-                    match core.plugin_proposal(&snap, node_id) {
-                        Ok(grant) => Some(grant),
-                        Err(error) => {
-                            let label = match error.kind() {
-                                std::io::ErrorKind::InvalidData => ng::stage2::PLUGIN_CHANGED,
-                                std::io::ErrorKind::NotFound => ng::stage2::PLUGIN_UNAVAILABLE,
-                                _ => ng::stage2::PLUGIN_WIRE,
-                            };
-                            self.plugin_warning(label.to_string());
-                            return;
-                        }
-                    }
-                } else { None };
                 self.pending_consent = Some(PendingConsent {
-                    plugin,
+                    plugin: None,
                     node_id: node.id,
                     route: None,
                     node_kind: node.kind,
                     node_name,
                     plan_name,
-                    checks: [false; 3],
+                    checks: Vec::new(),
                 });
                 return;
             }
         }
 
         let mut candidate = snap;
-        match candidate.graph.set_node_enabled(node_id, target_on) {
+        let switched = if target_on && node.kind == "core.plugin" {
+            if !self.turn_plugin_on(&mut candidate, node_id) {
+                return;
+            }
+            Ok(true)
+        } else {
+            candidate.graph.set_node_enabled(node_id, target_on)
+        };
+        match switched {
             Ok(true) => {
                 self.commit_candidate_edit(candidate, projects);
                 // Emergency stop Fix 1: manually toggling a node ON while emergency-stopped
@@ -2277,9 +2264,6 @@ impl NodeGraphViewState {
             }
             GraphEditError::PrivateSourceToPublicSink { .. } => {
                 (ReadoutTone::Warning, ng::stage2::TOAST_PRIVATE_TO_PUBLIC.to_string())
-            }
-            GraphEditError::SafetyGuardBypass(ref code) if code == "plugin_consent_required" => {
-                (ReadoutTone::Warning, ng::stage2::PLUGIN_MISSING.to_string())
             }
             GraphEditError::SafetyGuardBypass(_) | GraphEditError::AutoFallbackForbidden => {
                 (ReadoutTone::Warning, ng::stage2::TOAST_GUARD_BYPASS.to_string())
@@ -4372,7 +4356,7 @@ pub(crate) mod tests {
         };
         assert_eq!(card(&view).status_line, "オフ ・ オンにするには同意が必要です");
         view.toggle_node_with_consent("out.chatbox", Some(true), &projects);
-        assert_eq!(view.pending_consent.as_ref().unwrap().checks, [false; 3]);
+        assert!(!view.pending_consent.as_ref().unwrap().checks.contains(&true));
         view.apply_consent_action(ConsentAction::Cancelled, &projects);
         assert!(!card(&view).enabled);
         assert!(!view.current_project(&projects).routes.get("mic_chatbox").on);
@@ -4435,7 +4419,7 @@ pub(crate) mod tests {
         view.connect_ports_in_draft("in.chat", "text", "out.chatbox", "text", &projects);
         let pending = view.pending_consent.as_ref().expect("wiring must prompt for consent");
         assert_eq!(pending.node_id, "out.chatbox");
-        assert_eq!(pending.checks, [false; 3]);
+        assert!(!pending.checks.contains(&true));
         struct Host(NodeGraphView, Projects);
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {

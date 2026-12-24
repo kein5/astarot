@@ -19,6 +19,8 @@
 #   basis      where that is written: an issue, or a Markdown link from docs/spec/reference/.
 #              Without it the class is a judgment made from the code, not a recorded decision
 #   basis_ja   the same for the Japanese version, where it differs
+#   labels     for a planned group, the words on its controls in both languages. A specification
+#              page that names one of them must say which version had it (tools/ref_gate)
 
 # --- Only 0.8.x sent these ---
 
@@ -194,6 +196,7 @@ endpoints = [
     "/run/remove_transcription_catalog_entry",
     "/run/use_transcription_catalog_entry",
 ]
+labels = ["Add a speech recognition API", "「音声認識のAPIを追加」"]
 reason = "The user's own entries in the translation catalog (#413) and the speech recognition catalog (#414)"
 reason_ja = "翻訳のカタログ（#413）と音声認識のカタログ（#414）に利用者が足す項目"
 
@@ -203,6 +206,7 @@ endpoints = [
     "/run/start_voice_audition",
     "/run/stop_voice_audition",
 ]
+labels = ["Play sample", "「試聴する」"]
 reason = "Samples of the text-to-speech and voice changer voices (UC-19 and UC-20, #415). Stop speech ends one already"
 reason_ja = "読み上げとボイスチェンジャーの声の試聴（UC-19とUC-20、#415）。読み上げの停止は、いまも試聴を止める"
 
@@ -211,6 +215,7 @@ class = "planned"
 endpoints = [
     "/run/verify_model_download",
 ]
+labels = ["Verify files", "「ファイルを確かめる」"]
 reason = "\"Verify files\" on the card of a downloaded model (#517)"
 reason_ja = "取得済みのモデルのカードの「ファイルを確かめる」（#517）"
 
