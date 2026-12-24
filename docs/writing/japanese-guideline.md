@@ -12,14 +12,12 @@ Each reference has its own role here ([References](#references)). The orthograph
 
 | Kind of document | Examples | Sections that apply |
 |---|---|---|
-| Developer documents | `docs/`, the Japanese parts of `PRODUCT.md`, `DESIGN.md` and `CONTRIBUTING.md`, the text of pull requests and issues and the comments on them, Japanese comments in code | [General rules](#general-rules), [Developer documents](#developer-documents) |
+| Developer documents | `docs/`, the Japanese parts of `PRODUCT.md`, `DESIGN.md` and `CONTRIBUTING.md`, Japanese comments in code | [General rules](#general-rules), [Developer documents](#developer-documents) |
 | User-facing text | `locales/ja.yml`, `site/ja/`, `docs/readmes/README.ja.md` | [General rules](#general-rules), [User-facing text](#user-facing-text) |
-| Agent reports | Work reports, the verification part of a pull request body, review results | [General rules](#general-rules), [Agent reports](#agent-reports) |
-
-A pull request body counts as both a developer document and a report. Both sections apply to it.
 
 ### What they do not cover
 
+- Pull requests, issues, the comments on them, and agents' work reports (decision of 2026-12-24)
 - Quoted text, and files taken from elsewhere (such as the original text of a license)
 - Generated files (`docs/spec/reference/`, `CHANGELOG.md`)
 - What is written in English (commit messages, English documents, `locales/en.yml`, `CHANGELOG.md`, and the release notes, which are in English only from 0.7.0). English follows the [English writing guideline](english-guideline.md).
@@ -386,14 +384,12 @@ When you finish writing, revise with yomiyasu, then check the points below. The 
 
 | 文書の種類 | 例 | 当てはめる章 |
 |---|---|---|
-| 開発者向け文書 | `docs/`、`PRODUCT.md`・`DESIGN.md`・`CONTRIBUTING.md`の日本語の部分、PRとIssueの本文とコメント、コードの日本語のコメント | [共通の決まり](#共通の決まり)、[開発者向け文書](#開発者向け文書) |
+| 開発者向け文書 | `docs/`、`PRODUCT.md`・`DESIGN.md`・`CONTRIBUTING.md`の日本語の部分、コードの日本語のコメント | [共通の決まり](#共通の決まり)、[開発者向け文書](#開発者向け文書) |
 | 利用者向け文書 | `locales/ja.yml`、`site/ja/`、`docs/readmes/README.ja.md` | [共通の決まり](#共通の決まり)、[利用者向け文書](#利用者向け文書) |
-| エージェントの報告文 | 作業の報告、PRの本文の検証の欄、レビューの結果 | [共通の決まり](#共通の決まり)、[エージェントの報告文](#エージェントの報告文) |
-
-PRの本文は開発者向け文書と報告文の両方に当たります。両方の章を当てはめます。
 
 ### 対象にしないもの
 
+- PRとIssue、それに付けるコメント、エージェントの作業の報告（2026-12-24の決定）
 - 引用した文章と、外部から持ってきたファイル（ライセンスの原文など）
 - 生成するファイル（`docs/spec/reference/`、`CHANGELOG.md`）
 - 英語で書くもの（コミットメッセージ、英語の文書、`locales/en.yml`、`CHANGELOG.md`と、0.7.0から英語だけで書くリリースノート）。英語は[英語の文章ルール](english-guideline.md)に従います。
