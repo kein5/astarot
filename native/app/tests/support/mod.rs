@@ -28,6 +28,17 @@ use serde_json::{Value, json};
 
 /// How long a wait may take on a busy machine before the test says what it saw.
 pub const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Whether the Resources screen says what the workflow uses. That comes from off the UI thread, and
+/// its card goes in over the buttons of the screen: they lose a press and the keyboard as it does.
+pub fn resources_are_in(ctx: &cpui::Context) -> bool {
+    let words = astarot_i18n::tr!(astarot_i18n::keys::node_graph::resources::BREAKDOWN, name = "|").to_string();
+    let (before, after) = words.split_once('|').expect("the name of the workflow in the words");
+    ctx.accessibility().nodes.iter().any(|(_, n)| {
+        n.role() == cpui::accesskit::Role::Heading && n.label().is_some_and(|l| l.starts_with(before) && l.ends_with(after))
+    })
+}
+
 // ------------------------------------------------------------------------- stand-ins
 
 struct NoMeters;

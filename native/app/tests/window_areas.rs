@@ -1,5 +1,6 @@
 //! F6 and Shift+F6 in the main window: from the sidebar to the settings' list of pages, to what the
-//! screen shows, and round again, wherever the keyboard was in each of them.
+//! screen shows, and round again, wherever the keyboard was in each of them. A failure that is said
+//! above the control in use leaves the keyboard there.
 
 mod support;
 
@@ -9,6 +10,7 @@ use std::sync::Arc;
 use astarot_core::backend::Options;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
+use astarot_i18n::keys::cpui::settings::voice_route;
 use astarot_i18n::keys::node_graph::sidebar as words;
 use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
@@ -181,6 +183,9 @@ fn goes_round(size: (f32, f32), scale: i64) {
         if button != graph {
             desk.stage.click(Role::Button, &button.to_string());
         }
+        if button == words::RESOURCES {
+            desk.stage.frames_until("what the workflow uses", |stage| support::resources_are_in(&stage.ctx));
+        }
         desk.to_sidebar(button);
         assert_eq!(round(&mut desk, false, 3), [screen, side, screen], "{button}: {:?}", desk.control());
         assert_eq!(round(&mut desk, true, 3), [side, screen, side], "{button}: {:?}", desk.control());
@@ -341,5 +346,25 @@ fn f6_leaves_a_dialog_a_composition_and_a_recorded_hotkey_alone() {
     assert!(desk.at() == Some(At::Screen) && recorded.ends_with(": F6"), "{recorded}");
     desk.f6(false);
     assert_eq!(desk.at(), Some(At::Sidebar), "{:?}", desk.control());
+    desk.end();
+}
+
+/// Why a switch did not come on is said above it. The keyboard stays on the switch, and does not
+/// start over from the top of the window.
+#[test]
+fn a_failure_said_above_the_switch_that_was_pressed_leaves_the_keyboard_on_it() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::new(WIDE, json!({}));
+    desk.open(PageId::Transcription);
+    let switch = (Role::Switch, voice_route::TRANSLATION.to_string());
+    let tree = desk.stage.ctx.accessibility();
+    let (id, _) = tree.nodes.iter().find(|(_, n)| n.role() == switch.0 && n.label() == Some(&switch.1)).expect("the switch");
+    desk.focus(*id);
+    assert_eq!(desk.stage.focused(), Some(switch.clone()));
+    desk.stage.key(Key::Space);
+    let failure = astarot_i18n::tr!(voice_route::ERROR, error = "").to_string();
+    desk.stage.frames_until("no model translates on this PC", |stage| stage.says(&failure));
+    desk.stage.frames(3);
+    assert_eq!(desk.stage.focused(), Some(switch));
     desk.end();
 }
