@@ -112,7 +112,11 @@ pub(super) fn explain(project: &Project, cards: &mut [NodeMeta], audience: &Live
                 quiet(words::TALK_AI, words::TALK_AI_DETAIL.to_string(), Some(InspectorAction::OpenCommonSettingsPage(PageId::TalkAi)))
             }
             kind if kind.starts_with("core.file.") && audience.recording_files.is_none() => {
-                quiet(words::FILES, words::FILES_DETAIL.to_string(), Some(InspectorAction::OpenFiles))
+                if origins(&project.graph, &card.id).is_empty() {
+                    quiet(words::UPSTREAM_OFF, words::UPSTREAM_OFF_DETAIL.to_string(), None)
+                } else {
+                    quiet(words::FILES, words::FILES_DETAIL.to_string(), Some(InspectorAction::OpenFiles))
+                }
             }
             "core.output" | "core.speaker_output" if audience.tts_live || audience.rvc_live => {
                 if card.kind == "core.output" && !audience.virtual_mic_live {
@@ -283,5 +287,18 @@ mod tests {
         for id in ["transcription.engine", "transcription.downloads", "translation.downloads", "vr.desktop_overlay", "vrchat.send_message_to_vrc", "device.voice_route", "tts.monitor"] {
             assert!(SettingEntry::find(id).is_some(), "{id}");
         }
+    }
+
+    #[test]
+    fn file_node_alone_explains_upstream_is_off_instead_of_opening_empty_save_modal() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let mut project = chain(&["core.mic", "core.asr", "core.file.srt"]);
+        let mic = project.graph.nodes[0].id.clone();
+        let asr = project.graph.nodes[1].id.clone();
+        project.graph.set_node_enabled(&mic, false).unwrap();
+        project.graph.set_node_enabled(&asr, false).unwrap();
+        let srt = card(&project, &all_off(), "core.file.srt");
+        assert_eq!(srt.idle.as_ref().map(|idle| idle.short.as_str()), Some(words::UPSTREAM_OFF.to_string().as_str()));
+        assert_eq!(srt.way, None, "must not offer Choose a folder when upstream is off");
     }
 }

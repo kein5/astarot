@@ -952,6 +952,12 @@ impl FeatureSwitches {
         self.explained = Some(feature);
     }
 
+    /// Clears the currently shown blocked-switch explanation (for example when another control
+    /// panel icon takes over the guidance area).
+    pub fn clear_explained(&mut self) {
+        self.explained = None;
+    }
+
     /// The input the voice changer's page chose, by its id; none leaves it to the one the core
     /// prefers. The switch starts the conversion with it, as the page's Start does.
     pub fn set_rvc_source(&mut self, source: Option<Value>) {

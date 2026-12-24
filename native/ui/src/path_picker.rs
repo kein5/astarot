@@ -1,10 +1,23 @@
 //! A field for the path of a file or a folder, and beside it the button that picks one. Picking a path only
 //! fills the field: what is done with it is another press.
+use std::borrow::Cow;
 use crate::tab_stops::TabStops;
 use astarot_i18n::Key;
 use astarot_i18n::keys::io_flow as words;
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest, QueuedDialogs};
 use cpui::{IconName, Response, Ui};
+
+/// Strips the Windows verbatim path prefix (`\\?\` or `\\?\UNC\`) for user-facing display without
+/// changing the canonical path used for file operations.
+pub(crate) fn display_path(path: &str) -> Cow<'_, str> {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        Cow::Owned(format!(r"\\{rest}"))
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        Cow::Borrowed(rest)
+    } else {
+        Cow::Borrowed(path)
+    }
+}
 
 /// One field, in the window its pickers open over.
 #[derive(Debug)]
@@ -91,5 +104,18 @@ impl PathPicker {
         if let Some(path) = picked {
             self.path = path;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_path_strips_windows_verbatim_prefixes() {
+        assert_eq!(display_path(r"\\?\C:\Users\demo\workflow.json"), r"C:\Users\demo\workflow.json");
+        assert_eq!(display_path(r"\\?\UNC\server\share\workflow.json"), r"\\server\share\workflow.json");
+        assert_eq!(display_path(r"C:\Users\demo\workflow.json"), r"C:\Users\demo\workflow.json");
+        assert_eq!(display_path("/tmp/workflow.json"), "/tmp/workflow.json");
     }
 }

@@ -54,6 +54,11 @@ impl SaveFiles {
             if let Some(notice) = projects.saving_notice {
                 status_readout(ui, theme, if is_failure(notice) { ReadoutTone::Failed } else { ReadoutTone::Info }, &notice.to_string());
             }
+            let nothing_shown = projects.saving.is_none()
+                && projects.file_updates.is_empty()
+                && (projects.file_finished.is_none() || projects.incomplete)
+                && projects.file_problems.is_empty()
+                && projects.saving_notice.is_none();
             let mut start = None;
             if let Some(project) = applied {
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
@@ -68,12 +73,15 @@ impl SaveFiles {
                 let field = self.folder.show(ui, None, words::FILE_FOLDER, words::PICK_FOLDER, PickKind::Folder, free);
                 ui.focus_on_open(&field);
                 start = Some(FileAction::Start(Box::new(project.clone()), self.folder.path.clone(), projects.epoch));
+            } else if nothing_shown {
+                status_readout(ui, theme, ReadoutTone::Info, &ng::save_files::NO_FILES.to_string());
             }
             let ready = free && self.folder.ready(ui);
             // Looked up and shown before anything is written.
             let checked = projects.prepared.as_ref().filter(|(pending, ..)| start.as_ref() == Some(pending));
             if let Some((_, path, _)) = checked {
-                ui.text(tr!(words::FILE_DESTINATION, path = path.clone())).w_fill();
+                let shown_path = crate::path_picker::display_path(path);
+                ui.text(tr!(words::FILE_DESTINATION, path = shown_path.as_ref())).w_fill();
             }
             if applied.is_some()
                 && ui.button(words::FILE_RECOVER.to_string()).small().ghost().self_start().disabled(!ready).clicked()
@@ -231,5 +239,26 @@ mod tests {
         shown.0.view.ask_for_files();
         shown.frames(3);
         assert_eq!(folder(&shown).as_deref(), Some("/tmp/a"));
+    }
+
+    #[test]
+    fn dialog_explains_when_no_file_input_is_applied_and_strips_verbatim_prefix() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let (mut shown, mut project) = opened();
+        project.files = [0; 4];
+        shown.0.projects.active = Some(project);
+        shown.frames(2);
+        assert!(says(&shown, &ng::save_files::NO_FILES.to_string()), "modal must not be empty when no file input is active");
+
+        let (mut shown, project) = opened();
+        shown.1.input.text = r"C:\logs".into();
+        shown.frames(1);
+        shown.1.input.text.clear();
+        shown.frames(2);
+        let start = FileAction::Start(Box::new(project), r"C:\logs".into(), 7);
+        shown.0.projects.prepared = Some((start, r"\\?\C:\logs".into(), 9));
+        shown.frames(2);
+        assert!(says(&shown, &tr!(words::FILE_DESTINATION, path = r"C:\logs").to_string()));
+        assert!(!says(&shown, r"\\?\C:\logs"));
     }
 }
