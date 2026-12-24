@@ -2011,8 +2011,15 @@ fn saved_hotkey(stage: &Stage<Host>, action: &str) -> serde_json::Value {
 /// has. Left there, the keyboard is lost: the next Tab starts again at the top of the window.
 fn press_away(stage: &mut Stage<Host>, button: &str) {
     stage.tab_to(Role::Button, button);
-    stage.key(Key::Space);
+    press_space(stage);
     stage.frames_until("the button goes away", |stage| stage.find(Role::Button, button).is_none());
+    stage.frames(3);
+}
+
+/// Presses Space as a window delivers it, with the character it types. Held, it comes again like
+/// this: nothing says when it is let go.
+fn press_space(stage: &mut Stage<Host>) {
+    stage.ctx.input.push_shortcut(cpui::Shortcut::new(Key::Space));
     stage.frames(3);
 }
 
@@ -2025,7 +2032,14 @@ fn clearing_a_hotkey_leaves_the_keyboard_on_the_hotkey() {
     press_away(&mut stage, "Clear shortcut: Stop speech");
     assert_eq!(saved_hotkey(&stage, "stop_voice"), serde_json::Value::Null);
     assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Not set".to_owned())));
-    assert!(!stage.says("Esc cancels."), "it does not wait for keys by itself");
+    for _ in 0..3 {
+        press_space(&mut stage);
+        assert!(!stage.says("Esc cancels."), "a Space still held does not start the wait for keys");
+    }
+    // Longer than a keyboard's delay before it repeats.
+    stage.frames(100);
+    press_space(&mut stage);
+    assert!(stage.says("Esc cancels."), "pressed again, it does");
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -3305,6 +3319,16 @@ fn removing_a_phrases_audio_leaves_the_keyboard_on_choosing_another() {
     stage.frames_until("the audio can be removed", |stage| stage.find(Role::Button, remove).is_some_and(|button| !button.is_disabled()));
     press_away(&mut stage, remove);
     assert_eq!(stage.focused(), Some((Role::Button, choose.to_owned())));
+    press_space(&mut stage);
+    assert!(stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).is_none(), "a Space still held does not open the picker");
+    // Another key says that Space was let go.
+    stage.key(Key::Tab);
+    stage.ctx.input.shift = true;
+    stage.key(Key::Tab);
+    stage.ctx.input.shift = false;
+    assert_eq!(stage.focused(), Some((Role::Button, choose.to_owned())));
+    press_space(&mut stage);
+    assert!(stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).is_some());
     assert!(run.link.shutdown(TIMEOUT));
 }
 

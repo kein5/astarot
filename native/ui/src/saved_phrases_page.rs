@@ -683,7 +683,7 @@ impl SavedPhrasesPage {
                         {
                             self.change_audio(link, id, "remove_saved_phrases_audio", json!({ "slot": id }));
                             // The button goes away with the audio.
-                            ui.focus(&choose);
+                            page.hand_over(ui, &choose);
                         }
                     }
                 });
