@@ -2,8 +2,11 @@
 use super::sidebar::{report_items, report_text, state_label};
 use super::*;
 use crate::io_flow::is_failure;
+use crate::io_switch::{ChatBlock, Io, block_words, chat_words};
 use crate::notices::{Notice, NoticeTone};
+use crate::way_out::open_page;
 use astarot_core::controller::messages::plan::workflow::{StopReport, StopState};
+use astarot_i18n::keys::companion;
 use cpui::{Color, Font, accesskit::Role};
 use ng::sidebar as words;
 use std::time::Duration;
@@ -117,6 +120,9 @@ enum Act {
     Undo,
     CloseToast,
     Close(u64),
+    OpenSettingsPage(PageId),
+    OpenInGraph(u64),
+    CloseTold,
 }
 
 /// One line of the bar.
@@ -325,16 +331,70 @@ impl NodeGraphViewState {
         measure(&line.text) * 1.02 + 16. + 8. + if line.quiet { 4. } else { 24. } + act + close
     }
 
+    /// Why an IO icon pressed in the bottom bar did not turn on, with the way to what it needs.
+    pub(super) fn bar_told_line(&self, cx: &NodeGraphContext<'_>, current: &Project, lights: &super::lights::Lights) -> Option<Line> {
+        let io = cx.io?;
+        let t = cx.theme;
+        let to_page = |page: PageId| (io.current_page != Some(page)).then(|| (open_page(page), Act::OpenSettingsPage(page)));
+        let make = |tone: NoticeTone, name: String, reason: String, way: Option<(String, Act)>| {
+            let text = tr!(companion::NAMED_REASON, name = name, reason = reason).to_string();
+            Line {
+                alert: matches!(tone, NoticeTone::Warning | NoticeTone::Failed),
+                act: way,
+                close: Some(Act::CloseTold),
+                ..Line::new(tone_mark(t, tone), text)
+            }
+        };
+        if let Some(chat) = io.chat.filter(|_| lights.contains(Io::Chatbox)) {
+            match (chat.on, chat.refusal) {
+                (Err(ChatBlock::Node), _) if self.sidebar.chat_told => {
+                    let way = Some((flow_text::OPEN_IN_GRAPH.to_string(), Act::OpenInGraph(current.id)));
+                    return Some(make(NoticeTone::Warning, Io::Chatbox.name(), chat_words(ChatBlock::Node), way));
+                }
+                (Err(block), _) if self.sidebar.chat_told => {
+                    return Some(make(NoticeTone::Warning, Io::Chatbox.name(), chat_words(block), to_page(PageId::Vrchat)));
+                }
+                (Ok(_), Some(why)) if self.sidebar.bar_told => {
+                    return Some(make(NoticeTone::Failed, Io::Chatbox.name(), why.to_owned(), to_page(PageId::Vrchat)));
+                }
+                _ => {}
+            }
+        }
+        if !self.sidebar.bar_told {
+            return None;
+        }
+        let refused = io.switch_refusal.and_then(|refusal| Some((refusal.feature?, refusal)));
+        if let Some((feature, refusal)) = refused {
+            return Some(make(NoticeTone::Failed, feature.label().to_string(), refusal.words.clone(), refusal.page.and_then(to_page)));
+        }
+        let missing = io.switches.iter()
+            .filter(|view| io.explained == Some(view.feature) && refused.is_none_or(|(told, _)| told != view.feature))
+            .find_map(|view| Some((view.feature, view.block.as_ref()?)));
+        if let Some((feature, block)) = missing {
+            let page = block.page(feature);
+            return Some(make(NoticeTone::Warning, feature.label().to_string(), block_words(feature, block, io.current_page), to_page(page)));
+        }
+        None
+    }
+
     /// Draws what the bar says now at the right end of `room`. Answers a line that has no room
     /// there, for [`Self::show_over`].
-    pub(super) fn show_said(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, graph: bool, room: f32) -> Option<Line> {
+    pub(super) fn show_said(
+        &mut self,
+        ui: &mut Ui<'_>,
+        cx: &NodeGraphContext<'_>,
+        graph: bool,
+        room: f32,
+        told: Option<Line>,
+        actions: &mut Vec<NodeGraphAction>,
+    ) -> Option<Line> {
         self.hear_answer(cx);
         self.sidebar.said.rect = None;
         let now = ui.input().time.unwrap_or_else(Instant::now);
         if let Some(wait) = self.sidebar.said.age(now, &mut self.toast) {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
         }
-        let (pressing, newest) = (self.pressing(cx), self.newest(cx.theme));
+        let (pressing, newest) = (self.pressing(cx), told.or_else(|| self.newest(cx.theme)));
         // What is new does not wait for what is pressing to end: it stands over it.
         let (line, over) = match (pressing, newest) {
             (Some(state), over) => (state, over),
@@ -343,21 +403,30 @@ impl NodeGraphViewState {
         };
         let natural = self.line_width(ui, &line);
         // A state in few words has its room in every window. One in more words stays in the bar, cut short, while something else has the place over it.
-        let covered = over.is_some() || self.sidebar.notifications_open;
+        let covered = over.is_some() || self.sidebar.notifications_open || self.sidebar.io_more_open;
         let state = line.close.is_none() && (covered || line.text.chars().count() <= SHORT);
         let least = LEAST_ROOM * (cx.theme.ui_scaling_percent as f32 / 100.).clamp(1., 1.4);
-        if natural > room && !state && (room < least || line.text.contains('\n')) {
+        let needs_full = matches!(line.act, Some((_, Act::OpenSettingsPage(_) | Act::OpenInGraph(_))));
+        if natural > room && !state && (room < least || line.text.contains('\n') || needs_full) {
             return Some(line);
         }
         let act = ui.row().max_w(room.max(0.)).justify_end().children(|ui| show_line(ui, cx.theme, &line, true));
-        self.act(ui, act);
+        self.act(ui, graph, act, actions);
         over
     }
 
     /// Draws a line that has no room in the bar right over it, with all its words. The open list of
     /// what was said before stands there too, and has it.
-    pub(super) fn show_over(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, line: &Line, bar: Rect) {
-        if self.sidebar.notifications_open {
+    pub(super) fn show_over(
+        &mut self,
+        ui: &mut Ui<'_>,
+        cx: &NodeGraphContext<'_>,
+        graph: bool,
+        line: &Line,
+        bar: Rect,
+        actions: &mut Vec<NodeGraphAction>,
+    ) {
+        if self.sidebar.notifications_open || self.sidebar.io_more_open {
             return;
         }
         let t = cx.theme;
@@ -366,10 +435,10 @@ impl NodeGraphViewState {
             .w(width).rounded(t.radii.control).bg(t.palette.surface_elevated).border(1., t.palette.field_border)
             .children_with_response(|ui| show_line(ui, t, line, false));
         self.sidebar.said.rect = Some(response.rect());
-        self.act(ui, act);
+        self.act(ui, graph, act, actions);
     }
 
-    fn act(&mut self, ui: &mut Ui<'_>, act: Option<Act>) {
+    fn act(&mut self, ui: &mut Ui<'_>, graph: bool, act: Option<Act>, actions: &mut Vec<NodeGraphAction>) {
         match act {
             Some(Act::Undo) => {
                 self.undo_current();
@@ -377,6 +446,30 @@ impl NodeGraphViewState {
             }
             Some(Act::CloseToast) => self.toast = None,
             Some(Act::Close(seq)) => self.sidebar.said.items.retain(|item| item.seq != seq),
+            Some(Act::OpenSettingsPage(page)) => {
+                self.sidebar.chat_told = false;
+                self.sidebar.bar_told = false;
+                actions.push(NodeGraphAction::DismissIoReason);
+                let step = NodeGraphAction::OpenCommonSettings(Some(page));
+                if !graph || self.may_leave(step.clone()) {
+                    actions.push(step);
+                }
+            }
+            Some(Act::OpenInGraph(id)) => {
+                self.sidebar.chat_told = false;
+                self.sidebar.bar_told = false;
+                actions.push(NodeGraphAction::DismissIoReason);
+                if graph {
+                    self.open_workflow(id);
+                } else {
+                    actions.push(NodeGraphAction::OpenInGraph(id));
+                }
+            }
+            Some(Act::CloseTold) => {
+                self.sidebar.chat_told = false;
+                self.sidebar.bar_told = false;
+                actions.push(NodeGraphAction::DismissIoReason);
+            }
             None => return,
         }
         ui.request_repaint();
@@ -462,6 +555,9 @@ impl NodeGraphViewState {
         }
         if bell.clicked() && !blocked {
             self.sidebar.notifications_open = !self.sidebar.notifications_open;
+            if self.sidebar.notifications_open {
+                self.sidebar.io_more_open = false;
+            }
             self.sidebar.notice_query.clear();
         }
         if !self.sidebar.notifications_open || blocked {
@@ -657,7 +753,7 @@ mod tests {
         let mut hear = |view: &mut NodeGraphView, answer| {
             projects.notice = answer;
             let cx = NodeGraphContext {
-                theme: &theme, projects: &projects, voice: &voice, voice_ready: true, audience: &audience, width: 1280., height: 720.,
+                theme: &theme, projects: &projects, voice: &voice, voice_ready: true, audience: &audience, io: None, width: 1280., height: 720.,
             };
             view.hear_answer(&cx);
         };
@@ -685,7 +781,7 @@ mod tests {
         let view = NodeGraphView::new();
         let state = |audience: LiveAudienceSummary| {
             let cx = NodeGraphContext {
-                theme: &theme, projects: &projects, voice: &voice, voice_ready: true, audience: &audience, width: 1280., height: 720.,
+                theme: &theme, projects: &projects, voice: &voice, voice_ready: true, audience: &audience, io: None, width: 1280., height: 720.,
             };
             let run = view.run_state(&cx, 0, &projects.default, false);
             (run.mark, run.short)

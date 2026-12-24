@@ -936,6 +936,11 @@ impl FeatureSwitches {
         }
     }
 
+    /// Takes away whichever switch refusal was kept.
+    pub fn clear_refusal(&mut self) {
+        self.refusal = None;
+    }
+
     /// The refusal of the last press, until the next press.
     pub fn refusal(&self) -> Option<&SwitchRefusal> {
         self.refusal.as_ref()

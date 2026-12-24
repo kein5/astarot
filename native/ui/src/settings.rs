@@ -59,7 +59,7 @@ use crate::feature_switches::{Block, Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
 use crate::model_downloads::ModelDownloads;
 use crate::io_flow::{InputStarts, IoFlow, ProjectAction, Projects};
-use crate::node_graph::{EDGE, FOOT, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
+use crate::node_graph::{BarIo, EDGE, FOOT, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{CAPTION_WINDOW, MIC_WAIT, Notice, NoticeTone, Notices, caption_window_notice, mic_wait_notice, startup_failure_reason};
@@ -1729,11 +1729,36 @@ impl App for SettingsApp {
             }
         };
         let graph_online = realtime_snap.as_ref().is_some_and(|snap| snap.backend_exit_code.is_none());
+        let bar_now = Instant::now();
+        let switch_inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: voice_state.muted() };
+        if graph_online && let Some(link) = &self.core_link {
+            self.switches.poll(link, bar_now, &switch_inputs);
+            if self.switches.has_queued() && self.switches.is_known() {
+                self.platform.commands.wake();
+            }
+            self.panel_writes.poll(link);
+            if self.panel_writes.has_pending() {
+                ui.request_repaint_after(Duration::from_millis(50));
+            }
+        }
         let graph_audience = if graph_online {
             self.build_live_audience(Some(&projects))
         } else {
             LiveAudienceSummary::default()
         };
+        let bar_views = if graph_online && self.core_link.is_some() {
+            self.switches.views(&switch_inputs, bar_now)
+        } else {
+            Vec::new()
+        };
+        let bar_refusal = graph_online.then(|| self.switch_refusal(realtime_snap.as_ref())).flatten();
+        let bar_chat_refusal = graph_online.then(|| self.panel_writes.refusal(PANEL_CHAT).map(str::to_owned)).flatten();
+        let bar_chat = (graph_online && voice_ready).then(|| self.chat_view(&projects, bar_chat_refusal.as_deref()));
+        let bar_caption_overlay = realtime_snap.as_ref().filter(|snap| snap.caption_overlay_available).map(|snap| snap.caption_overlay_enabled);
+        let bar_waiting_for_logs = self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE));
+        if bar_waiting_for_logs {
+            ui.request_repaint_after(Duration::from_millis(50));
+        }
         let mut foreground_changed = false;
         let mut auto_clear_changed = false;
         let mut show_resend_changed = false;
@@ -1849,12 +1874,23 @@ impl App for SettingsApp {
             usage_data_unanswered: self.telemetry.state().is_some_and(|state| state.pending),
         });
         self.tell_voice(&voice_state);
+        let current_page = frame.page();
         let workspace_cx = NodeGraphContext {
             theme: &theme,
             projects: &projects,
             voice: &voice_state,
             voice_ready,
             audience: &graph_audience,
+            io: graph_online.then_some(BarIo {
+                ready: voice_ready,
+                switches: &bar_views,
+                explained: self.switches.explained(),
+                switch_refusal: bar_refusal.as_ref(),
+                chat: bar_chat,
+                caption_overlay: bar_caption_overlay,
+                waiting_for_logs: bar_waiting_for_logs,
+                current_page: (!graph_workspace).then_some(current_page),
+            }),
             width: win_w,
             height: (win_h - EDGE - FOOT).max(1.0),
         };
@@ -1871,7 +1907,6 @@ impl App for SettingsApp {
         };
 
         let wide_mute = settings_width > 860.0 * scale_factor;
-        let current_page = frame.page();
 
         let mut actions = |ui: &mut Ui<'_>| {
             render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, &mut stop_speech_clicked, &mut toggle_mute_clicked);
@@ -2039,7 +2074,8 @@ impl App for SettingsApp {
         }
         });
         });
-        self.node_graph.status_bar(ui, &workspace_cx, false, false, &mut graph_actions);
+        let settings_bar_blocked = self.node_graph.workflow_dialog_open();
+        self.node_graph.status_bar(ui, &workspace_cx, false, settings_bar_blocked, &mut graph_actions);
         open_graph_clicked = self.node_graph.end_settings(ui, &workspace_cx, &mut graph_actions);
         });
         });
@@ -2173,6 +2209,41 @@ impl App for SettingsApp {
                 }
                 NodeGraphAction::ToggleMute => {
                     toggle_mute_clicked = true;
+                }
+                NodeGraphAction::ToggleFeature(feature) => {
+                    if let Some(link) = self.core_link.clone() {
+                        let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+                        self.press_switch_with(feature, &link, &inputs, Instant::now());
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::ToggleCaptionOverlay => {
+                    if let (Some(realtime), Some(on)) = (&self.realtime, bar_caption_overlay) {
+                        realtime.set_caption_overlay_enabled(!on);
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::ToggleChat => {
+                    let on = bar_chat.and_then(|chat| chat.on.ok());
+                    if let (Some(link), Some(on)) = (self.core_link.clone(), on) {
+                        let on = !self.panel_writes.switch_value(PANEL_CHAT, on);
+                        self.panel_writes.send(&link, PANEL_CHAT, &crate::core_link::endpoint::set_enabled("send_message_to_vrc", on), None);
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::OpenFiles => {
+                    self.node_graph.ask_for_files();
+                    ui.request_repaint();
+                }
+                NodeGraphAction::OpenInGraph(id) => {
+                    self.node_graph.open_workflow(id);
+                    self.graph_workspace = true;
+                    ui.request_repaint();
+                }
+                NodeGraphAction::DismissIoReason => {
+                    self.switches.clear_explained();
+                    self.switches.clear_refusal();
+                    ui.request_repaint();
                 }
                 NodeGraphAction::PersistViewState(state) => {
                     let _ = state.save(&self.config.environment().state_dir);
@@ -3020,17 +3091,7 @@ impl SettingsApp {
         let theme = self.theme;
         let ready = link.as_ref().is_some_and(|link| link.is_ready());
         let views = if link.is_some() { self.switches.views(&inputs, now) } else { Vec::new() };
-        // A refusal of a switch pressed here, or what the voice pipeline last failed with (a
-        // text to speech that could not start). A start the user took back is no failure.
-        let refusal = if let Some(refusal) = self.switches.refusal() {
-            Some(PanelRefusal { feature: Some(refusal.feature), words: refusal.words(), page: Some(refusal.page()) })
-        } else if let Some(key) = realtime_snap.as_ref().and_then(|snap| snap.tts_start_error) {
-            Some(PanelRefusal { feature: Some(Feature::Tts), words: key.to_string(), page: Some(crate::notices::tts_start_page(key)) })
-        } else {
-            realtime_snap.as_ref().filter(|snap| snap.last_error_code.as_deref() != Some("tts_enable_cancelled")).and_then(|snap| {
-                Some(PanelRefusal { feature: snap.last_error_switch, words: snap.last_error.clone()?, page: snap.last_error_page })
-            })
-        };
+        let refusal = self.switch_refusal(realtime_snap.as_ref());
         // The message box sends through the core, by the saved rules for Enter and the button.
         if let Some(link) = &link {
             self.message.poll(link);
@@ -3058,12 +3119,7 @@ impl SettingsApp {
         let caption_overlay = realtime_snap.as_ref().filter(|snap| snap.caption_overlay_available).map(|snap| snap.caption_overlay_enabled);
         // Whether messages go to VRChat, once the workflow is known that decides on it too.
         let chat_refusal = self.panel_writes.refusal(PANEL_CHAT).map(str::to_owned);
-        let chat = workflows.as_ref().filter(|_| ready).map(|view| {
-            let default = &view.projects.default;
-            let on = crate::io_switch::chat(&self.config, default, view.projects.active.as_ref().unwrap_or(default));
-            let asked = self.panel_writes.is_pending(PANEL_CHAT).then(|| self.panel_writes.switch_value(PANEL_CHAT, on.unwrap_or_default()));
-            ChatView { on, asked, refusal: chat_refusal.as_deref() }
-        });
+        let chat = workflows.as_ref().filter(|_| ready).map(|view| self.chat_view(&view.projects, chat_refusal.as_deref()));
         if self.panel_writes.has_pending() {
             ui.request_repaint_after(Duration::from_millis(50));
         }
@@ -3222,6 +3278,27 @@ impl SettingsApp {
         }
         self.confirm_stop(ui, &theme, AskedIn::Panel);
         self.end_when_asked(ui);
+    }
+
+    /// A refusal of a switch pressed in the panel or bottom bar, or what the voice pipeline last
+    /// failed with. A start the user took back is no failure.
+    fn switch_refusal(&self, realtime_snap: Option<&RealtimeSnapshot>) -> Option<PanelRefusal> {
+        if let Some(refusal) = self.switches.refusal() {
+            Some(PanelRefusal { feature: Some(refusal.feature), words: refusal.words(), page: Some(refusal.page()) })
+        } else if let Some(key) = realtime_snap.and_then(|snap| snap.tts_start_error) {
+            Some(PanelRefusal { feature: Some(Feature::Tts), words: key.to_string(), page: Some(crate::notices::tts_start_page(key)) })
+        } else {
+            realtime_snap.filter(|snap| snap.last_error_code.as_deref() != Some("tts_enable_cancelled")).and_then(|snap| {
+                Some(PanelRefusal { feature: snap.last_error_switch, words: snap.last_error.clone()?, page: snap.last_error_page })
+            })
+        }
+    }
+
+    fn chat_view<'a>(&self, projects: &Projects, refusal: Option<&'a str>) -> ChatView<'a> {
+        let default = &projects.default;
+        let on = crate::io_switch::chat(&self.config, default, projects.active.as_ref().unwrap_or(default));
+        let asked = self.panel_writes.is_pending(PANEL_CHAT).then(|| self.panel_writes.switch_value(PANEL_CHAT, on.unwrap_or_default()));
+        ChatView { on, asked, refusal }
     }
 
     /// Whether the visibility hotkey waits for a frame to minimize the window.

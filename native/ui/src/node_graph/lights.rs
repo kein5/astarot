@@ -1,25 +1,13 @@
-//! What is live, beside the notifications in the bottom bar: a small icon for each input and output,
-//! the one of its card, with the lit mark a running card has. The words are beside it on hover.
+//! The inputs and outputs of the workflow that is on, beside the notifications in the bottom bar:
+//! the same icons and toggles as the control panel (decided on 2026-12-25). Where the bar has no
+//! room for all of them, what failed, is changing or runs stays in sight and a "+N" button opens
+//! the rest above the bar.
 use super::card_frame::draw_kind_icon_zoomed;
-use super::catalog::{kind_visual, outlet_words};
+use super::catalog::kind_visual;
 use super::*;
-use cpui::{Font, accesskit::Role};
+use crate::io_switch::{Io, IoLight, IoState, IoStripInputs, files_state, paint_io_button};
+use cpui::{Align, Key, Place, Rect, Side};
 use segal_cpui::ItemMark;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Light {
-    /// The kind of the card that has this icon.
-    kind: &'static str,
-    words: astarot_i18n::Key,
-    mark: ItemMark,
-}
-
-/// The inputs and the outputs that are live, as the host measured them.
-#[derive(Default)]
-pub(super) struct Lights {
-    inputs: Vec<Light>,
-    outputs: Vec<Light>,
-}
 
 /// Paints the icon of the card `kind` around `center`, `icon` large, and at its corner a mark with
 /// its turn. The control panel draws its icons in the same way.
@@ -34,146 +22,359 @@ pub(crate) fn paint_io_icon(p: &mut cpui::Painter<'_>, theme: &SegalTheme, kind:
     segal_cpui::paint_item_mark(p, theme, mark, (x - size / 2., y - size / 2.), size, turn);
 }
 
-/// The line between the inputs and the outputs, with the room beside it.
+/// The line between two groups, with the room beside it.
 const DIVIDER: f32 = 9.;
 
+/// The interactive IO icon groups of the bottom bar.
+#[derive(Default)]
+pub(super) struct Lights {
+    groups: Vec<Vec<IoLight>>,
+}
+
+/// Width of an ordered list of `(group_index, light)` items, counting a divider wherever the group
+/// changes.
+fn items_width(items: &[(usize, &IoLight)], cell: f32) -> f32 {
+    if items.is_empty() {
+        return 0.;
+    }
+    let dividers = items.windows(2).filter(|pair| pair[0].0 != pair[1].0).count();
+    items.len() as f32 * cell + dividers as f32 * DIVIDER
+}
+
+/// Priority of an icon when the bar has no room for all of them: what failed or changes stays
+/// visible first, then what is live or on, then what is off or blocked.
+fn priority(light: &IoLight) -> u8 {
+    match light.state {
+        IoState::Failed => 0,
+        IoState::Moving => 1,
+        IoState::On if light.live => 2,
+        IoState::On => 3,
+        IoState::Off => 4,
+        IoState::Blocked => 5,
+    }
+}
+
+/// Partitions flattened `(group_index, &IoLight)` into `(shown_in_bar, hidden_in_popover)` so that
+/// `shown_in_bar` plus the overflow button (when `hidden` is non-empty) never exceeds `room`.
+fn partition<'a>(all: &[(usize, &'a IoLight)], cell: f32, room: f32) -> (Vec<(usize, &'a IoLight)>, Vec<(usize, &'a IoLight)>) {
+    if all.is_empty() || room < cell {
+        return (Vec::new(), Vec::new());
+    }
+    if items_width(all, cell) <= room {
+        return (all.to_vec(), Vec::new());
+    }
+    let mut order: Vec<usize> = (0..all.len()).collect();
+    order.sort_by_key(|&at| (priority(all[at].1), at));
+    let max_shown = (((room - cell) / cell).floor() as usize).min(all.len().saturating_sub(1));
+    for count in (0..=max_shown).rev() {
+        let mut chosen: Vec<usize> = order[..count].to_vec();
+        chosen.sort_unstable();
+        let shown: Vec<_> = chosen.iter().map(|&at| all[at]).collect();
+        if items_width(&shown, cell) + cell <= room + 0.01 {
+            let hidden: Vec<_> = (0..all.len()).filter(|at| !chosen.contains(at)).map(|at| all[at]).collect();
+            return (shown, hidden);
+        }
+    }
+    (Vec::new(), all.to_vec())
+}
+
 impl Lights {
-    pub(super) fn of(live: &LiveAudienceSummary) -> Self {
-        let lit = |on: bool, kind, words| on.then_some(Light { kind, words, mark: ItemMark::Running });
-        let outlet = |on: bool, kind| outlet_words(kind).and_then(|words| lit(on, kind, words));
-        let inputs = [
-            lit(live.mic_live, "core.mic", ng::CAPTURING),
-            lit(live.listening_live, "core.speaker", ng::lights::LISTENING),
-            lit(live.ocr_live, "core.ocr", ng::lights::READING),
-            lit(live.talk_live, "core.talk_ai", ng::lights::TALKING),
-        ];
-        // A voice that runs with no output known is no evidence that nobody hears it.
-        let unknown = (live.tts_live || live.rvc_live) && !live.virtual_mic_live && !live.local_speaker_live;
-        let outputs = [
-            outlet(live.mic_chatbox_live || live.manual_chat_live, "core.chatbox"),
-            outlet(live.virtual_mic_live, "core.output"),
-            unknown.then_some(Light { kind: "core.output", words: ng::sidebar::UNCERTAIN, mark: ItemMark::Attention }),
-            outlet(live.local_speaker_live, "core.speaker_output"),
-            outlet(live.captions_live, "core.caption"),
-            outlet(live.recording_files.is_some(), "core.file.srt"),
-        ];
-        Self { inputs: inputs.into_iter().flatten().collect(), outputs: outputs.into_iter().flatten().collect() }
+    pub(super) fn of(cx: &NodeGraphContext<'_>, current: &Project) -> Self {
+        let Some(io) = cx.io else { return Self::default() };
+        let files = files_state(cx.projects);
+        let inputs = IoStripInputs {
+            ready: io.ready,
+            switches: io.switches,
+            explained: io.explained,
+            switch_refusal: io.switch_refusal,
+            chat: io.chat,
+            caption_overlay: io.caption_overlay,
+            waiting_for_logs: io.waiting_for_logs,
+            audience: Some(cx.audience),
+            files: files.as_ref(),
+            current_page: io.current_page,
+        };
+        Self { groups: inputs.groups(Some(current)) }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+
+    pub(super) fn contains(&self, io: Io) -> bool {
+        self.groups.iter().flatten().any(|light| light.io == io)
     }
 
     fn cell(theme: &SegalTheme) -> f32 {
         sidebar::bar_icon_side(theme) + 10.
     }
 
-    /// The room for every icon, or for none.
+    /// The room for every icon and divider, or 0 when empty.
     pub(super) fn width(&self, theme: &SegalTheme) -> f32 {
-        let count = self.inputs.len() + self.outputs.len();
-        let divider = if self.inputs.is_empty() || self.outputs.is_empty() { 0. } else { DIVIDER };
-        count as f32 * Self::cell(theme) + divider
+        let count: usize = self.groups.iter().map(Vec::len).sum();
+        if count == 0 {
+            return 0.;
+        }
+        count as f32 * Self::cell(theme) + (self.groups.len() - 1) as f32 * DIVIDER
     }
 
-    /// What is live, in words: a line for the inputs and a line for the outputs.
-    fn words(&self) -> Vec<String> {
-        let list = |lights: &[Light]| lights.iter().map(|light| light.words.to_string()).collect::<Vec<_>>()
-            .join(&flow_text::LIST_SEPARATOR.to_string());
-        let mut lines = Vec::new();
-        if !self.inputs.is_empty() {
-            lines.push(tr!(ng::lights::INPUTS, list = list(&self.inputs)).to_string());
-        }
-        if !self.outputs.is_empty() {
-            lines.push(tr!(ng::lights::OUTPUTS, list = list(&self.outputs)).to_string());
-        }
-        lines
+    fn flattened(&self) -> Vec<(usize, &IoLight)> {
+        self.groups.iter().enumerate()
+            .flat_map(|(group, lights)| lights.iter().map(move |light| (group, light)))
+            .collect()
     }
 
-    /// Draws the icons in `room`. Those without room are counted at the end.
-    pub(super) fn show(&self, ui: &mut Ui<'_>, theme: &SegalTheme, room: f32) {
+    /// Draws the icons in `room`, placing any that do not fit into an anchored "+N" popover.
+    pub(super) fn show(
+        &self,
+        ui: &mut Ui<'_>,
+        cx: &NodeGraphContext<'_>,
+        sidebar: &mut sidebar::Sidebar,
+        room: f32,
+        blocked: bool,
+        actions: &mut Vec<NodeGraphAction>,
+    ) {
+        let theme = cx.theme;
         let cell = Self::cell(theme);
-        let all: Vec<_> = self.inputs.iter().chain(&self.outputs).copied().collect();
-        if all.is_empty() || room < cell {
+        let icon = sidebar::bar_icon_side(theme);
+        let all = self.flattened();
+        let (shown, hidden) = partition(&all, cell, room);
+        sidebar.io_more_rect = None;
+        if shown.is_empty() && hidden.is_empty() {
+            sidebar.io_more_open = false;
             return;
         }
-        let whole = self.width(theme) <= room;
-        let slots = if whole { all.len() } else { (((room - DIVIDER) / cell).floor() as usize).clamp(1, all.len()) };
-        let drawn = if whole { slots } else { slots - 1 };
-        // The line stands after the last input while an output follows it.
-        let split = (!self.inputs.is_empty() && self.inputs.len() < drawn).then_some(self.inputs.len());
-        let width = slots as f32 * cell + if split.is_some() { DIVIDER } else { 0. };
-        let (height, icon) = (ui.theme().control_height, sidebar::bar_icon_side(theme));
-        let lines = self.words();
-        let colors = *theme;
-        let response = ui.canvas(width, height)
-            .aria_role(Role::Status)
-            .aria_label(lines.join(" "))
-            .paint(move |p| {
-                for (at, light) in all.iter().take(drawn).enumerate() {
-                    let left = at as f32 * cell + if split.is_some_and(|split| at >= split) { DIVIDER } else { 0. };
-                    if split == Some(at) {
-                        p.rect(Rect::new(left - DIVIDER / 2., (height - icon) / 2., 1., icon), colors.palette.border);
+        let mut pressed: Option<(Io, IoState)> = None;
+        let draw_items = |ui: &mut Ui<'_>, items: &[(usize, &IoLight)], surface: cpui::Color, out: &mut Option<(Io, IoState)>| {
+            for (at, (group, light)) in items.iter().enumerate() {
+                if at > 0 && items[at - 1].0 != *group {
+                    ui.canvas(DIVIDER, cell).pointer_events_none().paint(|p| {
+                        p.rect(Rect::new((DIVIDER * 0.5).floor(), (cell - icon) * 0.5, 1., icon), theme.palette.border);
+                    });
+                }
+                ui.key(("bar-io", light.io.kind()), |ui| {
+                    let (_, activated) = paint_io_button(ui, theme, light, cell, icon, surface, blocked);
+                    if activated {
+                        *out = Some((light.io, light.state));
                     }
-                    let color = kind_visual(light.kind, &colors).1;
-                    let center = (left + cell / 2., height / 2.);
-                    paint_io_icon(p, &colors, light.kind, center, icon, color, Some((light.mark, 0.)), colors.palette.rail);
-                }
-                if drawn < all.len() {
-                    let (font, more) = (Font::ui(icon * 0.65), format!("+{}", all.len() - drawn));
-                    let left = drawn as f32 * cell + if split.is_some() { DIVIDER } else { 0. };
-                    let x = left + (cell - p.measure(font, &more)) / 2.;
-                    p.text(font, (x, height / 2. - icon * 0.45), &more, colors.palette.secondary_text);
-                }
+                });
+            }
+        };
+        ui.row().items_center().children(|ui| {
+            draw_items(ui, &shown, theme.palette.rail, &mut pressed);
+            if hidden.is_empty() {
+                sidebar.io_more_open = false;
+                return;
+            }
+            let more_text = format!("+{}", hidden.len());
+            let more_label = ng::lights::MORE.to_string();
+            let hidden_names = hidden.iter().map(|(_, light)| light.name.as_str()).collect::<Vec<_>>()
+                .join(&flow_text::LIST_SEPARATOR.to_string());
+            let more_tip = format!("{more_label}\n{hidden_names}");
+            let base = ui.theme();
+            let more_theme = cpui::Theme {
+                control_height: cell - 2.0,
+                font_size: (icon * 0.6).max(11.0),
+                radius: theme.radii.control,
+                muted: theme.palette.secondary_hover,
+                secondary: theme.palette.selected,
+                ..base
+            };
+            let mut open = sidebar.io_more_open;
+            let more_btn = ui.with_theme(more_theme, |ui| {
+                ui.column().w(cell).h(cell).p(1.0).children(|ui| {
+                    ui.toggle(&mut open, &more_text)
+                        .self_stretch()
+                        .disabled(blocked)
+                        .aria_label(&more_label)
+                        .aria_description(&hidden_names)
+                        .response()
+                })
             });
-        ui.tooltip_with(&response, lines.join("\n")).side(Side::Top);
+            ui.tooltip_with(&more_btn, more_tip).side(Side::Top);
+            if !blocked && std::mem::take(&mut sidebar.focus_io_more) {
+                ui.focus(&more_btn);
+            }
+            if more_btn.changed() && !blocked {
+                sidebar.io_more_open = open;
+                if open {
+                    sidebar.notifications_open = false;
+                }
+            }
+            if !sidebar.io_more_open || blocked {
+                return;
+            }
+            let anchor = more_btn.rect();
+            let max_w = (cx.width - 16.).max(cell + 8.);
+            let ((), pop) = ui.overlay(Place::Anchored { anchor, side: Side::Top, align: Align::End })
+                .max_w(max_w)
+                .p(4.)
+                .bg(theme.palette.surface_elevated)
+                .border(1., theme.palette.border)
+                .rounded(theme.radii.group)
+                .children_with_response(|ui| {
+                    let single = items_width(&hidden, cell) + 10. <= max_w;
+                    let line = if single { ui.row() } else { ui.flow() };
+                    line.items_center().children(|ui| {
+                        draw_items(ui, &hidden, theme.palette.surface_elevated, &mut pressed);
+                    });
+                });
+            let pop_rect = pop.rect();
+            sidebar.io_more_rect = Some(pop_rect);
+            let outside = ui.input().pressed
+                && ui.input().pointer.is_some_and(|(x, y)| !pop_rect.contains(x, y) && !anchor.contains(x, y));
+            if outside {
+                sidebar.io_more_open = false;
+            } else if ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
+                sidebar.io_more_open = false;
+                sidebar.focus_io_more = true;
+            }
+        });
+        if let Some((io, state)) = pressed {
+            let chat_told = std::mem::take(&mut sidebar.chat_told);
+            match io {
+                Io::Files => {
+                    sidebar.io_more_open = false;
+                    sidebar.bar_told = false;
+                    actions.push(NodeGraphAction::OpenFiles);
+                }
+                Io::Captions => {
+                    sidebar.bar_told = false;
+                    actions.push(NodeGraphAction::ToggleCaptionOverlay);
+                }
+                Io::Chatbox if state == IoState::Blocked => {
+                    sidebar.chat_told = !chat_told;
+                    sidebar.bar_told = false;
+                    if cx.io.is_some_and(|io| io.explained.is_some()) {
+                        actions.push(NodeGraphAction::DismissIoReason);
+                    }
+                }
+                Io::Chatbox => {
+                    sidebar.bar_told = true;
+                    actions.push(NodeGraphAction::ToggleChat);
+                }
+                io => {
+                    sidebar.bar_told = true;
+                    actions.extend(io.feature().map(NodeGraphAction::ToggleFeature));
+                }
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::feature_switches::{Feature, SwitchView};
+    use crate::io_switch::ChatBlock;
+    use crate::panel::ChatView;
 
-    fn kinds(lights: &[Light]) -> Vec<&'static str> {
-        lights.iter().map(|light| light.kind).collect()
+    fn switch(feature: Feature, on: bool) -> SwitchView {
+        SwitchView { feature, on, pending: false, starting: false, waiting: false, block: None, status: None, level: None }
+    }
+
+    fn all_switches() -> Vec<SwitchView> {
+        Feature::ALL.iter().map(|&f| switch(f, false)).collect()
     }
 
     #[test]
-    fn a_light_is_lit_only_for_what_is_live() {
+    fn groups_match_the_control_panels_order_and_workflow_filtering() {
         let _lang = astarot_i18n::testing::use_language("ja");
-        let quiet = Lights::of(&LiveAudienceSummary { translation_live: true, ..Default::default() });
-        assert_eq!((quiet.width(&SegalTheme::lilac()), quiet.words()), (0., Vec::new()));
-
-        let all = Lights::of(&LiveAudienceSummary {
-            mic_live: true,
-            listening_live: true,
-            ocr_live: true,
-            talk_live: true,
-            mic_chatbox_live: true,
-            manual_chat_live: true,
-            virtual_mic_live: true,
-            local_speaker_live: true,
-            tts_live: true,
-            captions_live: true,
-            recording_files: Some(2),
-            ..Default::default()
-        });
-        assert_eq!(kinds(&all.inputs), ["core.mic", "core.speaker", "core.ocr", "core.talk_ai"]);
-        assert_eq!(kinds(&all.outputs), ["core.chatbox", "core.output", "core.speaker_output", "core.caption", "core.file.srt"]);
-        assert!(all.inputs.iter().chain(&all.outputs).all(|light| light.mark == ItemMark::Running));
-        // Each has an icon of its own, not the one of an unknown kind.
+        let projects = super::super::tests::sample_projects();
+        let switches = all_switches();
+        let voice = VoiceState::default();
+        let audience = LiveAudienceSummary::default();
         let theme = SegalTheme::lilac();
-        let icons: std::collections::BTreeSet<_> = all.inputs.iter().chain(&all.outputs)
-            .map(|light| format!("{:?}", kind_visual(light.kind, &theme).0)).collect();
-        assert_eq!(icons.len(), 9);
-        assert!(!icons.contains(&format!("{:?}", kind_visual("plugin", &theme).0)));
-        assert_eq!(all.words()[0], "入力: 収音中、相手の声を聞き取り中、チャットを読み取り中、おしゃべりAIと会話中");
+        let cx = NodeGraphContext {
+            theme: &theme,
+            projects: &projects,
+            voice: &voice,
+            voice_ready: true,
+            audience: &audience,
+            io: Some(BarIo {
+                ready: true,
+                switches: &switches,
+                explained: None,
+                switch_refusal: None,
+                chat: Some(ChatView { on: Ok(false), asked: None, refusal: None }),
+                caption_overlay: Some(false),
+                waiting_for_logs: false,
+                current_page: None,
+            }),
+            width: 1280.,
+            height: 720.,
+        };
+        let lights = Lights::of(&cx, &projects.default);
+        let kinds: Vec<_> = lights.groups.iter().flatten().map(|l| l.io).collect();
+        assert_eq!(kinds, [Io::Mic, Io::Speaker, Io::ChatReading, Io::Translation, Io::Chatbox, Io::Speech, Io::VoiceChanger, Io::Captions]);
+        assert_eq!(lights.groups.len(), 3);
+        // Without BarIo, nothing is shown.
+        let empty = Lights::of(&NodeGraphContext { io: None, ..cx }, &projects.default);
+        assert!(empty.is_empty());
+        assert_eq!(empty.width(&theme), 0.);
     }
 
     #[test]
-    fn a_voice_with_no_known_output_asks_for_attention() {
-        for (tts_live, rvc_live) in [(true, false), (false, true)] {
-            let live = LiveAudienceSummary { tts_live, rvc_live, ..Default::default() };
-            let lights = Lights::of(&live);
-            assert_eq!(lights.outputs, [Light { kind: "core.output", words: ng::sidebar::UNCERTAIN, mark: ItemMark::Attention }]);
-            let known = Lights::of(&LiveAudienceSummary { local_speaker_live: true, ..live });
-            assert_eq!(kinds(&known.outputs), ["core.speaker_output"]);
-            assert_eq!(known.outputs[0].mark, ItemMark::Running);
-        }
+    fn partition_keeps_failed_and_active_icons_in_bar_and_never_exceeds_room() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let make = |io: Io, state, live| IoLight { io, name: io.name(), state, words: String::new(), live, disabled: false };
+        let items = [
+            (0, make(Io::Mic, IoState::Off, false)),
+            (0, make(Io::Speaker, IoState::On, true)),
+            (0, make(Io::ChatReading, IoState::Blocked, false)),
+            (1, make(Io::Translation, IoState::Off, false)),
+            (2, make(Io::Chatbox, IoState::Failed, false)),
+            (2, make(Io::Speech, IoState::Moving, false)),
+        ];
+        let refs: Vec<_> = items.iter().map(|(g, l)| (*g, l)).collect();
+        let cell = 30.;
+        // Too narrow for even one slot.
+        assert_eq!(partition(&refs, cell, 20.).0.len(), 0);
+        assert_eq!(partition(&refs, cell, 20.).1.len(), 0);
+        // Room for 3 icons + 1 divider + "+3" button = 129 px.
+        let (shown, hidden) = partition(&refs, cell, 130.);
+        assert_eq!(shown.iter().map(|(_, l)| l.io).collect::<Vec<_>>(), [Io::Speaker, Io::Chatbox, Io::Speech]);
+        assert_eq!(hidden.iter().map(|(_, l)| l.io).collect::<Vec<_>>(), [Io::Mic, Io::ChatReading, Io::Translation]);
+        assert!(items_width(&shown, cell) + cell <= 130.01);
+        // Room for only the "+6" button.
+        let (shown, hidden) = partition(&refs, cell, 35.);
+        assert!(shown.is_empty());
+        assert_eq!(hidden.len(), 6);
+        // Room for everything: no hidden icons.
+        let full = items_width(&refs, cell);
+        let (shown, hidden) = partition(&refs, cell, full);
+        assert_eq!(shown.len(), 6);
+        assert!(hidden.is_empty());
+    }
+
+    #[test]
+    fn chatbox_not_used_is_omitted_from_the_bar() {
+        let projects = super::super::tests::sample_projects();
+        let switches = all_switches();
+        let voice = VoiceState::default();
+        let audience = LiveAudienceSummary::default();
+        let theme = SegalTheme::lilac();
+        let cx = NodeGraphContext {
+            theme: &theme,
+            projects: &projects,
+            voice: &voice,
+            voice_ready: true,
+            audience: &audience,
+            io: Some(BarIo {
+                ready: true,
+                switches: &switches,
+                explained: None,
+                switch_refusal: None,
+                chat: Some(ChatView { on: Err(ChatBlock::NotUsed), asked: None, refusal: None }),
+                caption_overlay: None,
+                waiting_for_logs: false,
+                current_page: None,
+            }),
+            width: 1280.,
+            height: 720.,
+        };
+        let lights = Lights::of(&cx, &projects.default);
+        assert!(!lights.contains(Io::Chatbox));
+        assert!(!lights.contains(Io::Captions));
     }
 }

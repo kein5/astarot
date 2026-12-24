@@ -5543,11 +5543,7 @@ node_graph:
         live: "{{live}}/{{count}} running"
     # The inputs and outputs that are live, as icons in the bottom bar.
     lights:
-        inputs: "In: {{list}}"
-        outputs: "Out: {{list}}"
-        listening: "Listening to others"
-        reading: "Reading the chat"
-        talking: "Talking with the AI"
+        more: "More inputs and outputs"
     # How the graph is shown, in the menu of the commands over it.
     view:
         options: "View options"

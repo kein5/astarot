@@ -1,13 +1,20 @@
 //! The inputs and the outputs that one press turns on or off, and how each of them is now. The
-//! launcher inside VR and the control panel show them as icons.
+//! launcher inside VR, the control panel and the main window's bottom bar show them as icons.
 use astarot_core::config::{Config, keys};
 use astarot_core::controller::messages::plan::Project;
+use astarot_i18n::keys::config_page::others::send_message_to_vrc;
 use astarot_i18n::keys::cpui::safeguard;
-use astarot_i18n::keys::vr_pages as words;
+use astarot_i18n::keys::io_flow as flow_text;
+use astarot_i18n::keys::{companion, vr_pages as words};
+use astarot_i18n::tr;
+use cpui::{Color, Response, Side, Ui};
+use segal_cpui::{ItemMark, SegalTheme, mark_turn};
 
 use crate::feature_switches::{Feature, SwitchView};
-use crate::node_graph::catalog::display_kind_name;
-use crate::node_graph::route_enabled;
+use crate::io_flow::{Projects, is_failure};
+use crate::node_graph::catalog::{display_kind_name, kind_visual};
+use crate::node_graph::{LiveAudienceSummary, feature_kinds, paint_io_icon, route_enabled, uses};
+use crate::panel::{ChatView, PanelRefusal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Io {
@@ -119,6 +126,205 @@ pub(crate) fn state_of(view: &SwitchView, starting: bool, failed: Option<String>
     } else {
         on_or_off(view.on)
     }
+}
+
+/// Between the edge of a cell and the ground of its button: two that are on stay apart.
+const INSET: f32 = 1.0;
+/// How strong an icon is while something it needs is missing.
+const FAINT: f32 = 0.4;
+
+/// The groups shown on the desktop: inputs, translation between them, then outputs.
+pub(crate) const GROUPS: [&[Io]; 3] = [
+    &Io::INPUTS,
+    &[Io::Translation],
+    &[Io::Chatbox, Io::Speech, Io::VoiceChanger, Io::Captions, Io::Files],
+];
+
+/// An input or an output, as its icon button shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IoLight {
+    pub io: Io,
+    pub name: String,
+    pub state: IoState,
+    pub words: String,
+    /// It runs now. What is on may still wait for its input.
+    pub live: bool,
+    pub disabled: bool,
+}
+
+/// Everything the desktop IO icon strip reads, shared by the control panel and the main window's
+/// bottom bar.
+#[derive(Clone, Copy)]
+pub(crate) struct IoStripInputs<'a> {
+    pub ready: bool,
+    pub switches: &'a [SwitchView],
+    pub explained: Option<Feature>,
+    pub switch_refusal: Option<&'a PanelRefusal>,
+    pub chat: Option<ChatView<'a>>,
+    pub caption_overlay: Option<bool>,
+    pub waiting_for_logs: bool,
+    pub audience: Option<&'a LiveAudienceSummary>,
+    pub files: Option<&'a (IoState, String)>,
+    pub current_page: Option<crate::settings_frame::PageId>,
+}
+
+/// The reason a feature is blocked, avoiding telling the user to open the page they are already on.
+pub(crate) fn block_words(feature: Feature, block: &crate::feature_switches::Block, current_page: Option<crate::settings_frame::PageId>) -> String {
+    if current_page == Some(block.page(feature)) && block.reason == "asr_engine" {
+        return astarot_i18n::keys::cpui::first_run::REASON_ASR_ENGINE.to_string();
+    }
+    block.words()
+}
+
+/// Why a press does not make messages go to VRChat, and what does.
+pub(crate) fn chat_words(block: ChatBlock) -> String {
+    match block {
+        ChatBlock::NotUsed => String::new(),
+        ChatBlock::Node => tr!(companion::CHAT_NODE_FIRST, name = Io::Chatbox.name()).to_string(),
+        ChatBlock::Setting => tr!(companion::CHAT_FIRST, setting = send_message_to_vrc::LABEL.to_string()).to_string(),
+    }
+}
+
+/// The files that the applied workflow saves, and what is told of those saved before. Nothing
+/// where there are none.
+pub(crate) fn files_state(projects: &Projects) -> Option<(IoState, String)> {
+    if projects.saving.is_some() {
+        return Some((IoState::On, flow_text::FILE_LIVE.to_string()));
+    }
+    let failed = projects.file_problems.first().cloned()
+        .or_else(|| projects.incomplete.then(|| flow_text::FILE_INCOMPLETE.to_string()))
+        .or_else(|| projects.saving_notice.filter(|notice| is_failure(*notice)).map(|notice| notice.to_string()));
+    if let Some(why) = failed {
+        return Some((IoState::Failed, why));
+    }
+    if let Some(update) = projects.file_updates.first() {
+        return Some((IoState::Off, update.clone()));
+    }
+    projects.active.as_ref().filter(|project| project.has_files())
+        .map(|_| (on_or_off(false).0, companion::FILES_OFF.to_string()))
+}
+
+impl IoStripInputs<'_> {
+    fn is_live(&self, io: Io) -> bool {
+        self.audience.is_some_and(|live| match io {
+            Io::Mic => live.mic_live,
+            Io::Speaker => live.listening_live,
+            Io::ChatReading => live.ocr_live,
+            Io::Translation => live.translation_live,
+            Io::Chatbox => live.mic_chatbox_live || live.manual_chat_live,
+            Io::Speech => live.tts_live,
+            Io::VoiceChanger => live.rvc_live,
+            Io::Captions => live.captions_live,
+            Io::Files => live.recording_files.is_some(),
+        })
+    }
+
+    /// Nothing for what the workflow does not use, unless it is on or there is something to say of it.
+    fn light(&self, io: Io, current: Option<&Project>) -> Option<IoLight> {
+        let light = |name: String, (state, words): (IoState, String)| IoLight { io, name, state, words, live: self.is_live(io), disabled: !self.ready };
+        let used = |kinds: &[&str]| current.is_none_or(|project| uses(project, kinds));
+        if let Some(feature) = io.feature() {
+            let view = self.switches.iter().find(|view| view.feature == feature)?;
+            let refused = self.switch_refusal.filter(|refusal| refusal.feature == Some(feature) && !view.on).map(|refusal| refusal.words.clone());
+            let failed = refused.or_else(|| self.audience?.failed.iter().find(|(failed, _)| *failed == feature).map(|(_, why)| why.clone()));
+            let told = failed.is_some() || self.explained == Some(feature);
+            if !(used(feature_kinds(feature)) || view.on || view.pending || told) {
+                return None;
+            }
+            let starting = self.audience.is_some_and(|audience| audience.starting.contains(&feature));
+            let (state, mut words) = state_of(view, starting, failed);
+            if state == IoState::Blocked && let Some(block) = &view.block {
+                words = block_words(feature, block, self.current_page);
+            }
+            let held = self.waiting_for_logs && view.starts_capture();
+            if held {
+                words = astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string();
+            } else if let Some(status) = view.status.filter(|_| state == IoState::On) {
+                words = status.to_string();
+            }
+            return Some(IoLight { disabled: !self.ready || held || !view.pressable(), ..light(feature.label().to_string(), (state, words)) });
+        }
+        match io {
+            Io::Chatbox => {
+                let chat = self.chat.filter(|chat| used(&[io.kind()]) && chat.on != Err(ChatBlock::NotUsed))?;
+                let state = match (chat.asked, chat.on, chat.refusal) {
+                    (Some(on), ..) => moving(on),
+                    (None, Err(block), _) => (IoState::Blocked, chat_words(block)),
+                    (None, Ok(_), Some(why)) => (IoState::Failed, why.to_owned()),
+                    (None, Ok(on), None) => on_or_off(on),
+                };
+                Some(IoLight { disabled: !self.ready || chat.asked.is_some(), ..light(io.name(), state) })
+            }
+            Io::Captions => {
+                let shown = self.caption_overlay.filter(|_| used(&[io.kind()]))?;
+                Some(light(io.name(), on_or_off(shown)))
+            }
+            _ => Some(light(flow_text::STOP_FILES.to_string(), self.files?.clone())),
+        }
+    }
+
+    pub(crate) fn groups(&self, current: Option<&Project>) -> Vec<Vec<IoLight>> {
+        GROUPS.iter()
+            .map(|group| group.iter().filter_map(|io| self.light(*io, current)).collect::<Vec<_>>())
+            .filter(|group| !group.is_empty())
+            .collect()
+    }
+}
+
+/// Draws one IO icon toggle (or button for [`Io::Files`]) inside a square of side `cell`, painting
+/// the card icon of size `icon` over the control ground on `surface`. Returns the response and
+/// whether it was activated this frame.
+pub(crate) fn paint_io_button(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    light: &IoLight,
+    cell: f32,
+    icon: f32,
+    surface: Color,
+    disabled: bool,
+) -> (Response, bool) {
+    let p = theme.palette;
+    let (_, hue) = kind_visual(light.io.kind(), theme);
+    let (ink, mark) = match light.state {
+        IoState::On => (hue, light.live.then_some(ItemMark::Running)),
+        IoState::Off => (p.secondary_text, None),
+        IoState::Blocked => (p.secondary_text.alpha(FAINT), None),
+        IoState::Moving => (hue, Some(ItemMark::Starting)),
+        IoState::Failed => (p.secondary_text, Some(ItemMark::Failed)),
+    };
+    let base = ui.theme();
+    let disabled = disabled || light.disabled;
+    // What is changing right now is not pressable either, and its mark says so.
+    let ink = if disabled && light.state != IoState::Moving { ink.alpha(base.disabled_opacity) } else { ink };
+    let on = light.state == IoState::On;
+    let mark = mark.map(|mark| (mark, mark_turn(ui, theme, mark)));
+    let tint: Color = hue.alpha(0.16);
+    // The dialog of the files has more to it than on and off: its icon opens it.
+    let opens = light.io == Io::Files;
+    let mut pressed = on;
+    // The control paints the ground, and the icon lies over it: a toggle's ground under the
+    // pointer is opaque.
+    let ground = cpui::Theme { control_height: cell - 2.0 * INSET, radius: theme.radii.control, muted: p.secondary_hover, secondary: tint, ..base };
+    let response = ui.stack().w(cell).h(cell).children(|ui| {
+        let response = ui.with_theme(ground, |ui| {
+            ui.column().w(cell).h(cell).p(INSET).children(|ui| {
+                if opens {
+                    ui.button("").ghost().w_fill().disabled(disabled).aria_label(&light.name).aria_description(&light.words).response()
+                } else {
+                    ui.toggle(&mut pressed, "").self_stretch().disabled(disabled).aria_label(&light.name).aria_description(&light.words).response()
+                }
+            })
+        });
+        let under = if on { segal_cpui::tint_over(tint, surface) } else { surface };
+        ui.canvas(cell, cell).pointer_events_none().paint(|painter| {
+            paint_io_icon(painter, theme, light.io.kind(), (cell * 0.5, cell * 0.5), icon, ink, mark, under);
+        });
+        response
+    });
+    // Over the icons: under them are the reasons and the other workflows (or the edge of the window).
+    ui.tooltip_with(&response, [light.name.as_str(), light.words.as_str()].join("\n")).side(Side::Top);
+    let activated = !disabled && if opens { response.clicked() } else { response.changed() };
+    (response, activated)
 }
 
 #[cfg(test)]

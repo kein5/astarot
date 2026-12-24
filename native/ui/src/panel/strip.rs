@@ -4,28 +4,13 @@
 //!
 //! No consent is given here: what asks for one leads to where it is asked.
 use super::*;
-use crate::io_switch::{ChatBlock, Io, IoState, moving, on_or_off, state_of};
-use crate::node_graph::catalog::kind_visual;
-use crate::node_graph::{feature_kinds, paint_io_icon, uses};
-use astarot_i18n::keys::config_page::others::send_message_to_vrc;
-use cpui::{Color, Side};
-use segal_cpui::{ItemMark, mark_turn};
+use crate::io_switch::{ChatBlock, Io, IoLight, IoState, IoStripInputs, chat_words, paint_io_button};
 
 /// The side of an icon and of its button, in logical px at 100% UI scaling, as in the bottom bar.
 const ICON: f32 = 18.0;
 const CELL: f32 = 28.0;
-/// Between the edge of a cell and the ground of its button: two that are on stay apart.
-const INSET: f32 = 1.0;
 /// The room for the line between two groups.
 const DIVIDER: f32 = 9.0;
-/// How strong an icon is while something it needs is missing.
-const FAINT: f32 = 0.4;
-
-const GROUPS: [&[Io]; 3] = [
-    &Io::INPUTS,
-    &[Io::Translation],
-    &[Io::Chatbox, Io::Speech, Io::VoiceChanger, Io::Captions, Io::Files],
-];
 
 /// Whether messages go to VRChat, and the last press on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,95 +22,24 @@ pub struct ChatView<'a> {
     pub refusal: Option<&'a str>,
 }
 
-/// An input or an output, as its icon shows it.
-struct Light {
-    io: Io,
-    name: String,
-    state: IoState,
-    words: String,
-    /// It runs now. What is on may still wait for its input.
-    live: bool,
-    disabled: bool,
-}
-
-impl PanelContext<'_> {
-    /// Nothing for what the workflow does not use, unless it is on or there is something to say of it.
-    fn light(&self, io: Io, current: Option<&Project>) -> Option<Light> {
-        let light = |name: String, (state, words): (IoState, String)| Light { io, name, state, words, live: self.is_live(io), disabled: !self.ready };
-        let used = |kinds: &[&str]| current.is_none_or(|project| uses(project, kinds));
-        if let Some(feature) = io.feature() {
-            let view = self.switches.iter().find(|view| view.feature == feature)?;
-            let audience = self.workflows.map(|view| &view.audience);
-            let refused = self.switch_refusal.filter(|refusal| refusal.feature == Some(feature) && !view.on).map(|refusal| refusal.words.clone());
-            let failed = refused.or_else(|| audience?.failed.iter().find(|(failed, _)| *failed == feature).map(|(_, why)| why.clone()));
-            let told = failed.is_some() || self.explained == Some(feature);
-            if !(used(feature_kinds(feature)) || view.on || view.pending || told) {
-                return None;
-            }
-            let starting = audience.is_some_and(|audience| audience.starting.contains(&feature));
-            let (state, mut words) = state_of(view, starting, failed);
-            let held = self.message.is_some_and(|message| message.waiting_for_logs) && view.starts_capture();
-            if held {
-                words = astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string();
-            } else if let Some(status) = view.status.filter(|_| state == IoState::On) {
-                words = status.to_string();
-            }
-            return Some(Light { disabled: !self.ready || held || !view.pressable(), ..light(feature.label().to_string(), (state, words)) });
-        }
-        match io {
-            Io::Chatbox => {
-                let chat = self.chat.filter(|chat| used(&[io.kind()]) && chat.on != Err(ChatBlock::NotUsed))?;
-                let state = match (chat.asked, chat.on, chat.refusal) {
-                    (Some(on), ..) => moving(on),
-                    (None, Err(block), _) => (IoState::Blocked, chat_words(block)),
-                    (None, Ok(_), Some(why)) => (IoState::Failed, why.to_owned()),
-                    (None, Ok(on), None) => on_or_off(on),
-                };
-                Some(Light { disabled: !self.ready || chat.asked.is_some(), ..light(io.name(), state) })
-            }
-            Io::Captions => {
-                let shown = self.caption_overlay.filter(|_| used(&[io.kind()]))?;
-                Some(light(io.name(), on_or_off(shown)))
-            }
-            _ => Some(light(flow_text::STOP_FILES.to_string(), self.workflows?.files()?)),
-        }
-    }
-
-    fn is_live(&self, io: Io) -> bool {
-        self.workflows.is_some_and(|view| {
-            let live = &view.audience;
-            match io {
-                Io::Mic => live.mic_live,
-                Io::Speaker => live.listening_live,
-                Io::ChatReading => live.ocr_live,
-                Io::Translation => live.translation_live,
-                Io::Chatbox => live.mic_chatbox_live || live.manual_chat_live,
-                Io::Speech => live.tts_live,
-                Io::VoiceChanger => live.rvc_live,
-                Io::Captions => live.captions_live,
-                Io::Files => live.recording_files.is_some(),
-            }
-        })
-    }
-}
-
-/// Why a press does not make messages go to VRChat, and what does.
-fn chat_words(block: ChatBlock) -> String {
-    match block {
-        ChatBlock::NotUsed => String::new(),
-        ChatBlock::Node => tr!(companion::CHAT_NODE_FIRST, name = Io::Chatbox.name()).to_string(),
-        ChatBlock::Setting => tr!(companion::CHAT_FIRST, setting = send_message_to_vrc::LABEL.to_string()).to_string(),
-    }
-}
-
 impl ControlPanel {
     /// The icons, and under them what keeps one of them from turning on.
     pub(super) fn strip(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, current: Option<&Project>, actions: &mut Vec<PanelAction>) {
         let theme = cx.theme;
-        let groups: Vec<Vec<Light>> = GROUPS.iter()
-            .map(|group| group.iter().filter_map(|io| cx.light(*io, current)).collect::<Vec<_>>())
-            .filter(|group| !group.is_empty())
-            .collect();
+        let files = cx.workflows.and_then(WorkflowsView::files);
+        let inputs = IoStripInputs {
+            ready: cx.ready,
+            switches: cx.switches,
+            explained: cx.explained,
+            switch_refusal: cx.switch_refusal,
+            chat: cx.chat,
+            caption_overlay: cx.caption_overlay,
+            waiting_for_logs: cx.message.is_some_and(|message| message.waiting_for_logs),
+            audience: cx.workflows.map(|view| &view.audience),
+            files: files.as_ref(),
+            current_page: None,
+        };
+        let groups = inputs.groups(current);
         if groups.is_empty() {
             return;
         }
@@ -158,53 +72,15 @@ impl ControlPanel {
         self.told(ui, cx, &shown, current, actions);
     }
 
-    fn light(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, light: &Light, cell: f32, actions: &mut Vec<PanelAction>) {
+    fn light(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, light: &IoLight, cell: f32, actions: &mut Vec<PanelAction>) {
         let theme = cx.theme;
-        let p = theme.palette;
-        let (_, hue) = kind_visual(light.io.kind(), theme);
-        let (ink, mark) = match light.state {
-            IoState::On => (hue, light.live.then_some(ItemMark::Running)),
-            IoState::Off => (p.secondary_text, None),
-            IoState::Blocked => (p.secondary_text.alpha(FAINT), None),
-            IoState::Moving => (hue, Some(ItemMark::Starting)),
-            IoState::Failed => (p.secondary_text, Some(ItemMark::Failed)),
-        };
-        let base = ui.theme();
-        // What is changing right now is not pressable either, and its mark says so.
-        let ink = if light.disabled && light.state != IoState::Moving { ink.alpha(base.disabled_opacity) } else { ink };
-        let on = light.state == IoState::On;
-        let mark = mark.map(|mark| (mark, mark_turn(ui, theme, mark)));
         let icon = cell * ICON / CELL;
-        let tint: Color = hue.alpha(0.16);
-        // The dialog of the files has more to it than on and off: its icon opens it.
-        let opens = light.io == Io::Files;
-        let mut pressed = on;
-        // The control paints the ground, and the icon lies over it: a toggle's ground under the
-        // pointer is opaque.
-        let ground = cpui::Theme { control_height: cell - 2.0 * INSET, radius: theme.radii.control, muted: p.secondary_hover, secondary: tint, ..base };
-        let response = ui.stack().w(cell).h(cell).children(|ui| {
-            let response = ui.with_theme(ground, |ui| {
-                ui.column().w(cell).h(cell).p(INSET).children(|ui| {
-                    if opens {
-                        ui.button("").ghost().w_fill().disabled(light.disabled).aria_label(&light.name).aria_description(&light.words).response()
-                    } else {
-                        ui.toggle(&mut pressed, "").self_stretch().disabled(light.disabled).aria_label(&light.name).aria_description(&light.words).response()
-                    }
-                })
-            });
-            let under = if on { segal_cpui::tint_over(tint, p.surface) } else { p.surface };
-            ui.canvas(cell, cell).pointer_events_none().paint(|painter| {
-                paint_io_icon(painter, theme, light.io.kind(), (cell * 0.5, cell * 0.5), icon, ink, mark, under);
-            });
-            response
-        });
-        // Over the icons: under them are the reasons and the other workflows.
-        ui.tooltip_with(&response, [light.name.as_str(), light.words.as_str()].join("\n")).side(Side::Top);
+        let (response, activated) = paint_io_button(ui, theme, light, cell, icon, theme.palette.surface, false);
         if light.disabled {
             return;
         }
         self.stops.add(&response);
-        if !(if opens { response.clicked() } else { response.changed() }) {
+        if !activated {
             return;
         }
         let told = std::mem::take(&mut self.chat_told);

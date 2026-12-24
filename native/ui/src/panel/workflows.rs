@@ -1,7 +1,7 @@
 //! The workflows on the panel: the one that is on, with its inputs and outputs, and the others.
 use super::*;
 use crate::io_flow::Projects;
-use crate::io_switch::{IoState, on_or_off};
+use crate::io_switch::IoState;
 use crate::node_graph::LiveAudienceSummary;
 use crate::node_graph::run_line::RunLine;
 use crate::node_graph::run_state::{Observed, WorkflowRow};
@@ -47,21 +47,7 @@ impl WorkflowsView {
     /// The files that the applied workflow saves, and what is told of those saved before. Nothing
     /// where there are none.
     pub(super) fn files(&self) -> Option<(IoState, String)> {
-        let projects = &self.projects;
-        if projects.saving.is_some() {
-            return Some((IoState::On, words::FILE_LIVE.to_string()));
-        }
-        let failed = projects.file_problems.first().cloned()
-            .or_else(|| projects.incomplete.then(|| words::FILE_INCOMPLETE.to_string()))
-            .or_else(|| projects.saving_notice.filter(|notice| is_failure(*notice)).map(|notice| notice.to_string()));
-        if let Some(why) = failed {
-            return Some((IoState::Failed, why));
-        }
-        if let Some(update) = projects.file_updates.first() {
-            return Some((IoState::Off, update.clone()));
-        }
-        projects.active.as_ref().filter(|project| project.has_files())
-            .map(|_| (on_or_off(false).0, companion::FILES_OFF.to_string()))
+        crate::io_switch::files_state(&self.projects)
     }
 }
 

@@ -122,6 +122,11 @@ pub(super) struct Sidebar {
     pub(super) unread: bool,
     pub(super) notifications_open: bool,
     pub(super) notice_rect: Option<Rect>,
+    pub(super) io_more_open: bool,
+    pub(super) io_more_rect: Option<Rect>,
+    pub(super) focus_io_more: bool,
+    pub(super) chat_told: bool,
+    pub(super) bar_told: bool,
     stopped_on_press: bool,
     pub(super) focus_bell: bool,
     /// The sidebar as it was drawn last. The keyboard comes in at the button of the screen that is
@@ -536,13 +541,15 @@ impl NodeGraphViewState {
                     let room = cx.width - 2. * super::EDGE - buttons;
                     let kept = self.state_room(ui, cx, workflow);
                     // Nothing is known of a core that does not answer.
-                    let lights = if self.sidebar.offline { Default::default() } else { super::lights::Lights::of(cx.audience) };
+                    let active_workflow = self.sidebar.running.as_ref().or(cx.projects.active.as_ref()).unwrap_or(&cx.projects.default);
+                    let lights = if self.sidebar.offline { Default::default() } else { super::lights::Lights::of(cx, active_workflow) };
+                    let told = if self.sidebar.offline { None } else { self.bar_told_line(cx, active_workflow, &lights) };
                     let lit = lights.width(t).min(room - kept).max(0.);
-                    let room = room - lit - gap;
+                    let room = room - lit - if lights.is_empty() { 0. } else { gap };
                     ui.row().w_fill().justify_end().items_center().children(|ui| {
-                        over = self.show_said(ui, cx, workflow, room);
+                        over = self.show_said(ui, cx, workflow, room, told, actions);
                     });
-                    lights.show(ui, t, lit);
+                    lights.show(ui, cx, &mut self.sidebar, lit, blocked, actions);
                     self.bell(ui, cx, icons, blocked);
                     if graph {
                         let enabled = !blocked && cx.voice_ready && !cx.voice.resume_blocked();
@@ -577,7 +584,7 @@ impl NodeGraphViewState {
                 })
         });
         if let Some(line) = over {
-            self.show_over(ui, cx, &line, row.rect());
+            self.show_over(ui, cx, workflow, &line, row.rect(), actions);
         }
         stop
     }
@@ -1210,7 +1217,7 @@ mod tests {
                 self.0.show(ui, &NodeGraphContext {
                     theme: &SegalTheme::lilac(), projects: &self.1,
                     voice: &VoiceState::default(), voice_ready: true,
-                    audience: &LiveAudienceSummary::default(), width: 1280., height: 720.,
+                    audience: &LiveAudienceSummary::default(), io: None, width: 1280., height: 720.,
                 });
             }
         }
@@ -1325,7 +1332,7 @@ impl NodeGraphViewState {
         self.sidebar.files.collect(ui);
     }
 
-    pub(super) fn workflow_dialog_open(&self) -> bool {
+    pub(crate) fn workflow_dialog_open(&self) -> bool {
         self.sidebar.prompt.is_some()
     }
 
@@ -1865,6 +1872,7 @@ mod stop_results {
                     voice: &VoiceState::default(),
                     voice_ready: true,
                     audience: &self.2,
+                    io: None,
                     width: 800.,
                     height: 600.,
                 };
@@ -1919,6 +1927,7 @@ mod stop_results {
                         recording_files: Some(7),
                         ..Default::default()
                     },
+                    io: None,
                     width: self.width,
                     height: 176., // 200 px window minus the two 12 px insets.
                 };

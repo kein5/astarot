@@ -316,6 +316,7 @@ The applied workflow is not remembered. After a launch, the default workflow is 
 - A node that is on and does nothing while its workflow is on says why on its card (decided on 2026-12-24), because its feature has a switch of its own in the control panel, and the settings decide whether captions show and whether anything is sent. The words are short, such as "Off in the panel", and lead to the control panel, the setting or the page where that is changed. The tooltip and the details of the node have the whole sentence, and the details have a button that leads to the same place. What the user turned off is gray, and what is missing, such as a model, is orange. A node that waits for the user, such as typed text, gives no reason, and neither does a workflow that is off.
 - An output node that runs says on its card who gets it: the VRChat chatbox, the voice in VRChat, your captions, your speakers or a file. No panel or bar sums the destinations up (decided on 2026-12-23).
 - When the state is unknown, the screen says that others may hear the user. It never shows an unknown state as stopped.
+- The bottom bar of the main window has the same clickable icons for the workflow's inputs and outputs as the [control panel](#the-control-panel) (`native/ui/src/node_graph/lights.rs`, decided on 2026-12-25). A press turns that feature, sending to VRChat (only after consent) or the caption overlay on or off, or opens "Saving to files". When something it needs is missing or a press is refused, the reason and a link to where it is set up show in or above the bottom bar. Where the bar has no room for every icon, what failed, is changing or runs stays in the bar and a "+N" button opens the rest above it.
 
 ## Stop all
 
@@ -686,6 +687,7 @@ VOICEVOX、COEIROINK、AivisSpeech、SHAREVOXのノードは、そのエンジ�
 - ワークフローがオンなのに動いていないオンのノードは、その理由をカードに出す（2026-12-24の決定）。機能のスイッチはコントロールパネルに別にあり、字幕を出すか、VRChatへ送るかは設定で決まるためである。言葉は「パネルでオフ」のように短く、押すとコントロールパネルや、それを変えられる設定やページへ移る。ツールチップとノードの詳細には文の全体を出し、詳細には同じ場所へ移るボタンを置く。利用者がオフにしたものは灰色、モデルのように足りないものは橙で出す。文字入力のように利用者を待っているノードと、オフのワークフローには理由を出さない。
 - 動いている出力のノードは、誰に届くかをカードに出す（VRChatのチャットボックス、VRChatの声、自分の字幕、自分のスピーカー、ファイル）。行き先をまとめるパネルや帯は置かない（2026-12-23の決定）。
 - 状態が分からないときは、相手に聞こえているかもしれないと表示する。分からない状態を停止とは表示しない。
+- メインウィンドウの下部バーには、[コントロールパネル](#コントロールパネル)と同じ、押して切り替えられる入力と出力のアイコンを並べる（`native/ui/src/node_graph/lights.rs`、2026-12-25の決定）。押すと各機能、VRChatへの送信（同意が済んでいるときだけ）、字幕オーバーレイをオンかオフにし、ファイルは「ファイルへの保存」を開く。足りないものがあるときや断られたときは、理由と用意する場所へのリンクを下部バーの中かすぐ上に出す。全部を並べる幅がないときは、失敗・切り替え中・動作中のものをバーに残し、「+N」のボタンで残りを上に開く。
 
 ## すべて停止
 
