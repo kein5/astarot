@@ -5,6 +5,7 @@ mod support;
 
 use std::path::Path;
 use std::sync::Arc;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -16,7 +17,6 @@ use astarot_i18n::keys::{io_flow, main_page::switch_blocked, node_graph as ng, r
 use astarot_i18n::tr;
 use astarot_overlay::OverlayError;
 use astarot_platform::{AppCommand, HotkeyId, Platform};
-use astarot_speech_server::server::Launch;
 use astarot_test_fakes::asr::FakeAsr;
 use astarot_test_fakes::transcription_capture::FakeCapture;
 use astarot_transcription::capture::Source;
@@ -54,8 +54,9 @@ impl Run {
         run
     }
 
-    /// [`Self::start`] over the speech server that the app starts by itself, here a stand-in. A
-    /// server that was stopped is still there while `ending` is true.
+    /// [`Self::start`] over the speech server that the app starts by itself, here a script that
+    /// never gets ready. Once stopped, it is still there while `ending` is true.
+    #[cfg(unix)]
     fn bundled(ending: &Arc<AtomicBool>) -> Self {
         let held = Arc::clone(ending);
         Self::with(WorkflowTemplate::CaptionOnly, &[], |dir, settings, services| {
@@ -73,7 +74,7 @@ impl Run {
             asr["vad_model"] = json!(model("vad"));
             settings["SPEECH_SERVER_SETTINGS"] = json!({ "version": 1, "profiles": { "japanese": none, "multilingual": none, "asr": asr } });
             services.speech_server_launch = Arc::new(move |_| {
-                let mut launch = Launch::fixed(env!("CARGO_BIN_EXE_fake-speech-app"));
+                let mut launch = astarot_speech_server::server::Launch::fixed(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture/speech_server.sh"));
                 launch.slow_end = Some(Arc::clone(&held));
                 launch
             });
@@ -208,6 +209,7 @@ fn turning_a_workflow_on_starts_its_microphone_each_time_and_a_launch_does_not()
 }
 
 /// The server stops with the workflow, and a start is refused until it has ended.
+#[cfg(unix)]
 #[test]
 fn a_workflow_turned_on_again_waits_for_its_speech_server_to_end() {
     let _language = astarot_i18n::testing::use_language("en");
@@ -216,7 +218,7 @@ fn a_workflow_turned_on_again_waits_for_its_speech_server_to_end() {
     let server = |realtime: &RealtimeController| realtime.backend().core().speech_servers().state()["asr"].clone();
     run.turn_on();
     let realtime = Arc::clone(&run.realtime);
-    run.stage.frames_until("the microphone's server runs", |_| server(&realtime)["state"] == "ready");
+    run.stage.frames_until("the microphone's server starts", |_| server(&realtime)["state"] == "preparing");
     let first = server(&realtime)["generation"].as_u64();
 
     ending.store(true, Ordering::SeqCst);
@@ -227,9 +229,9 @@ fn a_workflow_turned_on_again_waits_for_its_speech_server_to_end() {
     assert!(!run.stage.says(&realtime_toggle::SPEECH_SERVER_BUSY.to_string()));
 
     ending.store(false, Ordering::SeqCst);
-    run.stage.frames_until("the server runs again", |_| {
+    run.stage.frames_until("the server starts again", |_| {
         let now = server(&realtime);
-        now["state"] == "ready" && now["generation"].as_u64() > first
+        now["state"] == "preparing" && now["generation"].as_u64() > first
     });
     assert!(run.is_on());
 }
