@@ -856,41 +856,60 @@ pub fn restart_offer(ui: &mut Ui<'_>, theme: &SegalTheme, badge: &str, button: &
 
 /// Environment/status readout modeled after `DESIGN.md`'s `env-readout` (surface card with a
 /// 3 px colored accent bar on the left).
+///
+/// One that comes or goes leaves the keyboard and the typing in the control under it. CPUI knows a
+/// container by its place among the containers beside it, and counts widgets apart from them.
 pub fn status_readout(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, text: &str) {
-    // The readout is the surface, tinted in the tone's color where the tone is a state.
-    let p = theme.palette;
-    let (rule_color, text_color, tint) = match tone {
-        ReadoutTone::Info => (p.readout_rule, p.secondary_text, None),
-        ReadoutTone::Active => (p.state_active, p.state_active, Some(p.highlight_tint)),
-        ReadoutTone::Warning => (p.state_warning, p.state_warning, Some(p.warning_tint)),
-        ReadoutTone::Failed => (p.state_failed, p.state_failed, Some(p.failed_tint)),
-    };
-    let bg_color = tint.map_or(p.surface, |tint| tint_over(tint, p.surface));
+    ui.add(Readout { theme, tone, text });
+}
 
-    ui.row()
-        .w_fill()
-        .bg(bg_color)
-        .border(1.0, theme.palette.border)
-        .rounded(theme.radii.control)
-        .items_stretch()
-        .children(|ui| {
-            // 3 px vertical rule on the left edge (DESIGN.md: env-readout borderLeft).
-            ui.column()
-                .w(3.0)
-                .bg(rule_color)
-                .rounded(theme.radii.hairline);
-            ui.row()
-                .w_fill()
-                .px(12.0)
-                .py(8.0)
-                .items_center()
-                .children(|ui| {
-                    ui.text(text).aria_role(Role::Status).aria_label(text)
-                        .text_size(theme.typography.readout)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(text_color);
-                });
-        });
+struct Readout<'a> {
+    theme: &'a SegalTheme,
+    tone: ReadoutTone,
+    text: &'a str,
+}
+
+impl Widget for Readout<'_> {
+    fn show(self, ui: &mut Ui<'_>) -> Response {
+        let Self { theme, tone, text } = self;
+        // The readout is the surface, tinted in the tone's color where the tone is a state.
+        let p = theme.palette;
+        let (rule_color, text_color, tint) = match tone {
+            ReadoutTone::Info => (p.readout_rule, p.secondary_text, None),
+            ReadoutTone::Active => (p.state_active, p.state_active, Some(p.highlight_tint)),
+            ReadoutTone::Warning => (p.state_warning, p.state_warning, Some(p.warning_tint)),
+            ReadoutTone::Failed => (p.state_failed, p.state_failed, Some(p.failed_tint)),
+        };
+        let bg_color = tint.map_or(p.surface, |tint| tint_over(tint, p.surface));
+
+        let mut words = None;
+        ui.row()
+            .w_fill()
+            .bg(bg_color)
+            .border(1.0, theme.palette.border)
+            .rounded(theme.radii.control)
+            .items_stretch()
+            .children(|ui| {
+                // 3 px vertical rule on the left edge (DESIGN.md: env-readout borderLeft).
+                ui.column()
+                    .w(3.0)
+                    .bg(rule_color)
+                    .rounded(theme.radii.hairline);
+                ui.row()
+                    .w_fill()
+                    .px(12.0)
+                    .py(8.0)
+                    .items_center()
+                    .children(|ui| {
+                        words = Some(ui.text(text).aria_role(Role::Status).aria_label(text)
+                            .text_size(theme.typography.readout)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(text_color)
+                            .response());
+                    });
+            });
+        words.expect("the row's children run once")
+    }
 }
 
 #[cfg(test)]
@@ -980,6 +999,45 @@ mod tests {
             }
             assert!(tops[1] > tops[0] && tops[2] == tops[0], "{kind:?} stacks in the narrow window: {tops:?}");
         }
+    }
+
+    #[test]
+    fn a_readout_that_comes_or_goes_above_a_field_leaves_the_typing_in_it() {
+        struct Key {
+            said: Vec<&'static str>,
+            typed: String,
+            take_keyboard: bool,
+        }
+
+        impl App for Key {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let theme = SegalTheme::lilac();
+                setting_group(ui, &theme, "API", |ui| {
+                    for words in &self.said {
+                        status_readout(ui, &theme, ReadoutTone::Failed, words);
+                    }
+                    setting_row_with_focus(ui, &theme, "キー", Some("説明"), |ui| {
+                        let field = ui.text_input(&mut self.typed).response();
+                        if std::mem::take(&mut self.take_keyboard) {
+                            ui.focus(&field);
+                        }
+                        field.focused()
+                    });
+                });
+            }
+        }
+
+        let mut app = Key { said: Vec::new(), typed: String::new(), take_keyboard: true };
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(900.0, 300.0, 1.0).expect("offscreen");
+        for (said, typed) in [(vec![], "sk"), (vec!["失敗しました"], "-1"), (vec!["失敗しました", "再試行中"], "2"), (vec!["再試行中"], "3"), (vec![], "4")] {
+            app.said = said;
+            let _ = ctx.frame(&mut target, &mut app);
+            ctx.input.text.push_str(typed);
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert_eq!(app.typed, "sk-1234");
     }
 
     #[test]

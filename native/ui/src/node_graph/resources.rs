@@ -167,7 +167,8 @@ impl NodeGraphViewState {
         let (mut open, mut first) = (None, None);
         if let Some(uses) = &uses {
             let name = if project.id == 0 || project.name.trim().is_empty() { sidebar::DEFAULT_NAME.to_string() } else { project.name.clone() };
-            card(ui, theme, &tr!(words::BREAKDOWN, name = name).to_string(), |ui| {
+            // By its name: it comes in after the buttons under it, which keep the keyboard.
+            ui.key("breakdown", |ui| card(ui, theme, &tr!(words::BREAKDOWN, name = name).to_string(), |ui| {
                 let ruler = data.as_ref().map(|data| Ruler::own(data, resource));
                 (open, first) = breakdown(ui, theme, uses, ruler.as_ref());
                 if uses.is_empty() {
@@ -175,7 +176,7 @@ impl NodeGraphViewState {
                 } else if running.is_none() {
                     quiet_line_with_hint(ui, theme, &words::OFF.to_string(), &words::OFF_HINT.to_string());
                 }
-            });
+            }));
         }
         ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
             // Do not offer a dead link in builds without the resource page.
@@ -441,6 +442,36 @@ mod tests {
             }
             assert!(!host.0.shows_resources());
             assert_eq!(host.0.drawer, DetailDrawer::Node(rvc));
+        }
+    }
+
+    #[test]
+    fn what_the_workflow_uses_comes_in_over_the_buttons_and_leaves_the_keyboard_on_them() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut host = Host(NodeGraphView::new(), sample_projects(), 1280.);
+        host.0.sidebar.show_resources();
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1280., 900., 1.).unwrap();
+        let mut frames = |ctx: &mut Context, host: &mut Host| {
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, host);
+            }
+            let tree = ctx.accessibility();
+            let catalog = tree.nodes.iter().find(|(_, node)| node.label() == Some(&sidebar::CATALOG.to_string())).expect("the button").clone();
+            (catalog.0, catalog.1.bounds().expect("its place").y0, tree.focus)
+        };
+        let (button, before, _) = frames(&mut ctx, &mut host);
+        assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+            action: cpui::accesskit::Action::Focus,
+            target_tree: cpui::accesskit::TreeId::ROOT,
+            target_node: button,
+            data: None,
+        }));
+        for (outlook, moved) in [(Some(outlook([false; 6])), true), (None, false)] {
+            host.0.resources.outlook = outlook;
+            let (button, at, focus) = frames(&mut ctx, &mut host);
+            assert_eq!((focus, at > before), (button, moved));
         }
     }
 
