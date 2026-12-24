@@ -868,6 +868,7 @@ fn occurrences(haystack: &[u8], needle: &[u8]) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
+    // CT-24 (docs/spec/contracts.md): these tests keep how the window of Quick Chat behaves.
     use super::*;
 
     #[test]

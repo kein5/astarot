@@ -7,6 +7,7 @@ mod common;
 
 use astarot_adapters::tls::{listener_config, requires_tls, server_config, TlsSettingsError, MAX_PEM_BYTES};
 
+// CT-32 (docs/spec/contracts.md), in part: an address beyond this PC needs a certificate.
 #[test]
 fn only_loopback_addresses_listen_without_tls() {
     for (host, needed) in [

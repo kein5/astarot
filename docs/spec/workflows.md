@@ -46,7 +46,7 @@ An area without a control that takes the keyboard is passed over. The bottom bar
 
 Resources shows how much GPU memory is in use, how much running everything is expected to need, and a breakdown by node: one line for each node that needs memory, with its state, its amount and a button that opens its details. The breakdown is of the workflow that is on, or of the open one when none is on. Nodes that share one model share one line. Measuring separates the parts of the app but not the nodes, so the amounts in the breakdown are estimates. Below are links to the resource settings and the model catalog. Measuring and the memory budget are in [Cross-cutting behavior](cross-cutting.md#initialization-offline-use-and-missing-capabilities).
 
-In a window narrower than 680 px, or lower than 404 px without its title bar, the sidebar becomes a narrow strip by itself. This does not change the saved choice of the "Collapse workflows" button.
+In a window narrower than 680 px, or lower than 396 px without its title bar, the sidebar becomes a narrow strip by itself. This does not change the saved choice of the "Collapse workflows" button.
 
 The user changes the width of the open sidebar at its right edge (decided on 2026-12-24): by dragging it, or with Left, Right, Home and End while it has the focus. A double click or Shift+Down brings back the width the sidebar has by itself. The width is kept as it is at a UI size of 100% and grows with the UI. It goes from the least that shows the heading and the setup card (`LEAST` in `list_width.rs`) to half the window, up to `MOST`.
 
@@ -366,7 +366,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 「リソース」は、使用中のGPUメモリ、全部を動かしたときに使う見込みの量、ノードごとの内訳を表示する。内訳はメモリを使うノードごとに1行で、状態、量、詳細を開くボタンを並べる。オンのワークフローの内訳を出し、オンのものがなければ開いているワークフローの内訳を出す。1つのモデルを共有するノードは1行にまとめる。測定で分けられるのはアプリの部分ごとまでで、ノードごとには分けられないため、内訳の量は見込みである。下にリソース設定とモデルカタログへのリンクを置く。測定とメモリの上限は[横断的な振る舞い](cross-cutting.md#初期化中オフライン能力の不足)にある。
 
-ウィンドウの幅が680px未満か、タイトルバーを除いた高さが404px未満のとき、サイドバーは自動で細くなる。このとき「一覧を畳む」で保存した選択は変わらない。
+ウィンドウの幅が680px未満か、タイトルバーを除いた高さが396px未満のとき、サイドバーは自動で細くなる。このとき「一覧を畳む」で保存した選択は変わらない。
 
 広げたサイドバーの幅は、右端で変えられる（2026-12-24の決定）。ドラッグするか、右端にフォーカスを置いて左右の矢印、Home、Endを押す。ダブルクリックかShift+下で、元の幅に戻る。幅は表示100%での値で保存し、表示の大きさに合わせて広がる。最も狭い幅は、見出しと準備カードが収まる幅である（`list_width.rs`の`LEAST`）。最も広い幅は、ウィンドウの半分か`MOST`の小さいほうである。
 
