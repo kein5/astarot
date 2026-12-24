@@ -350,11 +350,15 @@ fn a_model_is_applied_while_mic_input_listens_through_another_server() {
     run.turn_on();
     run.stage.frames_until("Mic input turns on during the download", |_| realtime.snapshot().mic_active);
     assert_eq!(saved(), "");
+    let opens = |run: &Run| run.capture.opened().iter().filter(|(source, _)| *source == Source::Mic).count();
+    let opened = opens(&run);
+    assert!(opened > 0);
 
     drop(let_download_go);
     run.stage.frames_until("the model is applied", |_| saved().ends_with("asr.gguf"));
     assert!(realtime.snapshot().mic_active);
     assert_eq!(run.capture.running(Source::Mic), 1);
+    assert_eq!(opens(&run), opened, "the same recording goes on");
 
     // The app offers its own server for the new model, and says that the switch ends this session.
     let switch = bundled_asr_proposal::ACCEPT.to_string();
