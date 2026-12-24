@@ -106,18 +106,50 @@ impl SettingsApp {
                 && let Some(block) = self.switches.view(feature, &inputs, now).block
             {
                 self.switches.explain(feature);
-                self.notices.add(Notice {
-                    tone: NoticeTone::Warning,
-                    text: block.words(),
-                    key: format!("switch_blocked:{}", feature.id()),
-                    sticky: false,
-                    replaces: None,
-                });
+                self.tell_blocked(feature, block.words());
                 return CommandEffect::None;
             }
             self.press_switch_with(feature, &link, &inputs, now);
         }
         CommandEffect::None
+    }
+
+    /// Why `feature` did not turn on, for a press that no panel shows the reason of.
+    fn tell_blocked(&mut self, feature: Feature, words: String) {
+        self.notices.add(Notice {
+            tone: NoticeTone::Warning,
+            text: words,
+            key: format!("switch_blocked:{}", feature.id()),
+            sticky: false,
+            replaces: None,
+        });
+    }
+
+    /// Starts the inputs of the workflow that the user turned on, once the core has said what each
+    /// of them misses. Each start has the rules of its own switch. Anything started or stopped in
+    /// the meantime ends the wait, so nothing starts late. Returns when to look again.
+    fn start_inputs(&mut self) -> Option<Duration> {
+        self.input_starts.as_ref()?;
+        let controller = self.realtime.clone()?;
+        // A stop from inside VR comes before the check of the epoch or after the starts.
+        let _no_stop = controller.hold_stops();
+        self.check_project_stop();
+        let (link, now) = (controller.link().clone(), Instant::now());
+        let snap = controller.snapshot();
+        let inputs = SwitchInputs { realtime: Some(&snap), muted: self.voice.state().muted() };
+        self.switches.poll(&link, now, &inputs);
+        let epoch = controller.backend().core().delivery_epoch();
+        let Some(wanted) = InputStarts::due(&mut self.input_starts, epoch, self.switches.is_known()) else {
+            return self.input_starts.is_some().then_some(Duration::from_millis(40));
+        };
+        let (start, blocked) = self.switches.startable(&wanted, &inputs, now);
+        for feature in start {
+            self.press_switch_with(feature, &link, &inputs, now);
+        }
+        for (feature, words) in blocked {
+            self.tell_blocked(feature, words);
+        }
+        None
     }
 
     /// Polls user-registered models in the background while an apply/register/remove request is
@@ -230,11 +262,15 @@ impl SettingsApp {
             self.node_graph.retire_stop_result();
             self.io_flow.stop_report = None;
         }
+        if let Some(starts) = self.io_flow.take_starts() {
+            self.input_starts = Some(starts);
+        }
+        let starting = self.start_inputs();
         self.poll_recovery();
         if switching {
             Some(Duration::from_millis(30))
         } else {
-            self.node_graph.recovery.pending.then_some(Duration::from_millis(40))
+            self.node_graph.recovery.pending.then_some(Duration::from_millis(40)).or(starting)
         }
     }
 

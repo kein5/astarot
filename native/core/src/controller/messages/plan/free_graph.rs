@@ -1302,6 +1302,20 @@ impl FreeGraph {
         )
     }
 
+    /// Whether the text of a node of `source` reaches the captions, over nodes and lines that are
+    /// on. Talk AI gives on an answer of its own and not what it hears, so no text passes it.
+    pub fn text_reaches_captions(&self, source: &str) -> bool {
+        let passes = |id: &str| self.nodes.iter().any(|n| n.id == id && (n.kind == source || n.kind != "core.talk_ai"));
+        !self
+            .nodes_between(
+                |n| n.kind == source,
+                |n| n.kind == "core.caption",
+                |id| passes(id) && self.node_is_enabled_in_graph(id),
+                GraphEdge::is_enabled,
+            )
+            .is_empty()
+    }
+
     fn nodes_between(
         &self,
         source: impl Fn(&GraphNode) -> bool,

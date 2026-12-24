@@ -5103,7 +5103,7 @@ fn setup_card_round_trips_without_a_realtime_controller() {
 }
 
 #[test]
-fn keyboard_guidance_opens_the_template_and_applying_captures_nothing() {
+fn keyboard_guidance_opens_the_template_and_applying_it_without_a_model_captures_nothing() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let core = run.realtime.backend().core();

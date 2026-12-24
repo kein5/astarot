@@ -1062,7 +1062,7 @@ impl LiveAudienceSummary {
         let enabled = |id: &str| route_enabled(&default, project, id);
         let mic_chatbox_route_on = enabled("mic_chatbox");
         summary.mic_live = mic_on;
-        summary.mic_captions_live = mic_on && {
+        summary.mic_captions_live = mic_on && core.captions_take(astarot_core::controller::messages::plan::node_values::TextSource::Mic) && {
             let snap = controller.snapshot();
             snap.caption_overlay_available && snap.caption_overlay_enabled && snap.caption_overlay_note.is_none()
         };

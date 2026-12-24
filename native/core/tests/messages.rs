@@ -178,7 +178,7 @@ fn a_typed_message_reaches_the_chatbox_websocket_and_log_untranslated() {
     let result = run.chat("m-1", "こんにちは");
     assert_eq!(
         result,
-        json!({ "id": "m-1", "original": { "message": "こんにちは", "transliteration": [] }, "translations": [] })
+        json!({ "id": "m-1", "original": { "message": "こんにちは", "transliteration": [] }, "translations": [], "desktop_caption": false })
     );
     assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんにちは"));
     let frame: Value = serde_json::from_str(&read_text(&mut stream, Duration::from_secs(5)).unwrap()).unwrap();
@@ -397,7 +397,7 @@ fn recognised_speech_is_filtered_deduplicated_and_pushed() {
     let pushed = run.ui.wait_endpoint(mark, "/run/transcription_send_mic_message");
     assert_eq!(
         pushed["result"],
-        json!({ "original": { "message": "おはよう", "transliteration": [] }, "translations": [] })
+        json!({ "original": { "message": "おはよう", "transliteration": [] }, "translations": [], "desktop_caption": false })
     );
     assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("おはよう"));
     assert_eq!(run.clipboard.lock().unwrap().as_slice(), ["おはよう"]);
@@ -849,7 +849,9 @@ fn the_subtitles_of_the_other_party_follow_their_routes() {
         let endpoint = if source == Source::Ocr { "/run/transcription_ocr_message" } else { "/run/transcription_receive_speaker_message" };
         let mark = run.ui.lines().len();
         core.deliver_transcription(source, heard(text), None);
-        run.ui.wait_endpoint(mark, endpoint);
+        // The captions on the desktop follow the same switches, by what the line says.
+        let route = if source == Source::Ocr { "ocr_caption" } else { "speaker_caption" };
+        assert_eq!(run.ui.wait_endpoint(mark, endpoint)["result"]["desktop_caption"], core.config().get("ROUTE_SWITCHES")[route]["on"]);
         overlays.lock().unwrap().iter().map(|o| (o.log, o.message.clone(), o.translations.len())).collect::<Vec<_>>()
     };
 
@@ -871,6 +873,14 @@ fn the_subtitles_of_the_other_party_follow_their_routes() {
     assert_eq!(shown(Source::Speaker, "good morning"), [(OverlayLog::Small, Some("good morning".into()), 0), (OverlayLog::Large, Some("good morning".into()), 0)]);
     assert_eq!(shown(Source::Ocr, "bye"), [(OverlayLog::Large, None, 1)]);
     run.ui.ok("/set/disable/overlay_show_only_translated_messages", None);
+
+    // The user's own lines lead to the chatbox in the built-in workflow, and are no captions.
+    let mark = run.ui.lines().len();
+    core.config().set("ENABLE_TRANSCRIPTION_SEND", json!(true)).unwrap();
+    core.deliver_transcription(Source::Mic, heard("mine"), None);
+    assert_eq!(run.ui.wait_endpoint(mark, "/run/transcription_send_mic_message")["result"]["desktop_caption"], false);
+    let typed = run.ui.ok("/run/send_message_box", Some(json!({ "id": "typed", "message": "typed" })));
+    assert_eq!(typed["desktop_caption"], false);
 
     // Off: neither log shows them; the main window's log still does (the push above waited for it).
     run.ui.ok("/set/data/route_switches", Some(json!({ "speaker_caption": { "on": false }, "ocr_caption": { "on": false } })));

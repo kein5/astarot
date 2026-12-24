@@ -16,6 +16,7 @@
 
 use astarot_core::controller::messages::plan::{Project, files};
 use astarot_core::controller::resource_budget::{CpuLoad, Outlook};
+use crate::feature_switches::Feature;
 use crate::realtime::RealtimeController;
 use std::time::{Duration, Instant};
 
@@ -739,6 +740,8 @@ pub struct IoFlow {
     pub stop_report: Option<StopReport>,
     /// A Stop all of this flow ended after a later stop had begun elsewhere.
     overtaken: bool,
+    /// What the workflow that this flow turned on last is to start.
+    starts: Option<InputStarts>,
     notice: Option<astarot_i18n::Key>,
     flow: Option<Value>,
     flow_read: RequestSlot,
@@ -751,6 +754,24 @@ pub struct IoFlow {
     traces: Vec<Trace>,
     /// The last line of the core read ([`CoreLink::pushes_since`]).
     seq: u64,
+}
+
+/// The inputs to start for a workflow that the user turned on (decision of 2026-12-24). They start
+/// once, and only while nothing was started or stopped after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InputStarts {
+    /// [`Core::delivery_epoch`](astarot_core::controller::Core::delivery_epoch) once it was on.
+    pub epoch: u64,
+    pub inputs: Vec<Feature>,
+}
+
+impl InputStarts {
+    /// The inputs to start now, once. `waiting` stays until the core's answers about them are
+    /// `known`, and goes with the first start or stop after it. The caller holds the stops.
+    pub(crate) fn due(waiting: &mut Option<Self>, epoch: u64, known: bool) -> Option<Vec<Feature>> {
+        let _overtaken = waiting.take_if(|starts| starts.epoch != epoch);
+        waiting.take_if(|_| known).map(|starts| starts.inputs)
+    }
 }
 
 /// How the last stop ended, for every surface that can ask for one: the desktop's windows and the
@@ -1066,6 +1087,12 @@ impl IoFlow {
         std::mem::take(&mut self.overtaken)
     }
 
+    /// What the workflow that was just turned on is to start. Told once. The surface that turned it
+    /// on starts them, by the rules of its own switches.
+    pub(crate) fn take_starts(&mut self) -> Option<InputStarts> {
+        self.starts.take()
+    }
+
     /// Takes back the question before a start that was not answered, and what was said of the last
     /// start.
     pub(crate) fn forget_question(&mut self) {
@@ -1134,7 +1161,10 @@ impl IoFlow {
                     told = Some(stops.ended(epoch, false));
                     text::STOP_FAILED
                 } else if let ProjectAction::Apply(candidate) = change.action {
+                    let inputs = crate::node_graph::recorded_inputs(&candidate);
                     if core.activate_workflow(*candidate, epoch) {
+                        // Turning it on is the one step after the stop.
+                        self.starts = Some(InputStarts { epoch: epoch.wrapping_add(1), inputs });
                         // What runs now supersedes the old warning. It must not acknowledge a
                         // StopAll or authorize recovery.
                         stops.superseded(epoch);
@@ -1332,6 +1362,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn the_inputs_of_a_workflow_start_once_and_never_after_a_later_start_or_stop() {
+        let mic = || Some(InputStarts { epoch: 7, inputs: vec![Feature::MicInput] });
+        let mut waiting = mic();
+        assert_eq!(InputStarts::due(&mut waiting, 7, false), None);
+        assert_eq!(waiting, mic(), "the core has not said yet what they miss");
+        assert_eq!(InputStarts::due(&mut waiting, 7, true), Some(vec![Feature::MicInput]));
+        assert_eq!(InputStarts::due(&mut waiting, 7, true), None);
+        for known in [false, true] {
+            let mut waiting = mic();
+            assert_eq!((InputStarts::due(&mut waiting, 8, known), waiting), (None, None), "{known}");
+        }
+    }
 
     #[test]
     fn a_save_that_found_no_room_asks_for_space() {

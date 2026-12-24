@@ -27,7 +27,7 @@ use segal_cpui::{ItemMark, SegalTheme};
 use crate::caption_look::Log;
 use crate::core_link::endpoint;
 use crate::feature_switches::{Block, Feature, FeatureSwitches, SwitchInputs};
-use crate::io_flow::{FLOW_EVERY, IoFlow, ProjectAction};
+use crate::io_flow::{FLOW_EVERY, InputStarts, IoFlow, ProjectAction};
 use crate::io_log::IoLog;
 use crate::node_graph::LiveAudienceSummary;
 use crate::node_graph::run_state::{Observed, RunState};
@@ -188,6 +188,8 @@ pub struct VrUi {
     /// The panel was opened only to ask before Stop all, and closes with the answer.
     only_asks: bool,
     switches: FeatureSwitches,
+    /// The inputs that wait for the core's answers since a workflow was turned on here.
+    starts: Option<InputStarts>,
     epoch: u64,
     log: IoLog,
     heard: Notices,
@@ -209,7 +211,7 @@ impl VrUi {
             controller, fonts, launcher, launcher_canvas: None, panel, panel_canvas: None,
             view: PaneView::default(), revision: 0,
             read_at: None, saved: Vec::new(), held: Vec::new(), files_read_at: None,
-            page: Page::default(), only_asks: false, switches: FeatureSwitches::new(), epoch: 0,
+            page: Page::default(), only_asks: false, switches: FeatureSwitches::new(), starts: None, epoch: 0,
             log: IoLog::default(), heard: Notices::new(), notices: NoticeList::default(),
             resources: ResourcesPage::new(), writes: Writes::new(), log_edited: None,
         }
@@ -219,6 +221,7 @@ impl VrUi {
     /// `events` what the controllers did on them since the last turn.
     pub fn turn(&mut self, view: PaneView, events: &[PaneEvent], now: Instant) -> Turn {
         if self.panel.flow.switching() && !self.panel.flow.finish_switch(&self.controller) {
+            self.starts = self.panel.flow.take_starts();
             self.look_again();
             self.controller.wake_windows();
         }
@@ -229,6 +232,7 @@ impl VrUi {
             self.look_again();
         }
         self.press_waiting(now, &mut turn);
+        self.start_inputs(now, &mut turn);
         let before = std::mem::replace(&mut self.view, view);
         if (before.panel == PanelView::Closed) != (view.panel == PanelView::Closed) {
             self.revision += 1;
@@ -257,7 +261,7 @@ impl VrUi {
             self.launcher_canvas = None;
             turn.wait = REST;
         }
-        if self.panel.flow.switching() || self.switches.is_waiting() || self.writes.has_pending() {
+        if self.panel.flow.switching() || self.starts.is_some() || self.switches.is_waiting() || self.writes.has_pending() {
             turn.wait = turn.wait.min(SWITCH_EVERY);
         }
         turn
@@ -503,6 +507,32 @@ impl VrUi {
         for feature in self.switches.take_queued(&inputs, now) {
             self.press_switch(feature, now, turn);
         }
+        self.look_again();
+    }
+
+    /// Starts the inputs of the workflow that was turned on here, as the desktop does for one of
+    /// its own, once the core has said what each of them misses.
+    fn start_inputs(&mut self, now: Instant, turn: &mut Turn) {
+        if self.starts.is_none() {
+            return;
+        }
+        // A stop from the desktop comes before the check of the epoch or after the starts.
+        let controller = Arc::clone(&self.controller);
+        let _no_stop = controller.hold_stops();
+        let snap = controller.snapshot();
+        let inputs = SwitchInputs { realtime: Some(&snap), muted: false };
+        self.poll_switches(&inputs, now);
+        let epoch = controller.backend().core().delivery_epoch();
+        let Some(wanted) = InputStarts::due(&mut self.starts, epoch, self.switches.is_known()) else { return };
+        let (start, blocked) = self.switches.startable(&wanted, &inputs, now);
+        for feature in start {
+            self.press_switch(feature, now, turn);
+        }
+        // The workflow is on, so its page stays. The dot on the button of the notifications tells
+        // that there is something to read.
+        self.notices.add(blocked.into_iter().map(|(feature, text)| Notice {
+            tone: NoticeTone::Warning, text, key: format!("switch_blocked:{}", feature.id()), sticky: false, replaces: None,
+        }).collect::<Vec<_>>());
         self.look_again();
     }
 

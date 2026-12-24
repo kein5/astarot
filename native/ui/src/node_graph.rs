@@ -2624,6 +2624,15 @@ pub(crate) fn feature_kinds(feature: crate::feature_switches::Feature) -> &'stat
     }
 }
 
+/// The inputs whose sound `project` turns into text: turning it on starts them. An input counts
+/// when a switched-on path leads from its node into a speech recognition node.
+pub(crate) fn recorded_inputs(project: &Project) -> Vec<crate::feature_switches::Feature> {
+    use crate::feature_switches::Feature;
+    [Feature::MicInput, Feature::Listening].into_iter()
+        .filter(|input| !project.graph.nodes_between_kinds(feature_kinds(*input), &["core.asr"], true).is_empty())
+        .collect()
+}
+
 /// Computes the exact set of node IDs actively participating in a live runtime output directly
 /// from the host-reported live flags in [`LiveAudienceSummary`] (never reverse-parsing shared
 /// display labels). Unreported routes or idle sibling branches (such as typed chat when only mic
@@ -3665,6 +3674,32 @@ pub(crate) mod tests {
             !resumed_labels.iter().any(|l| l.contains("止める前に戻す") || l.contains("Restore before stop")),
             "resumed UI must not expose unwired restore control"
         );
+    }
+
+    #[test]
+    fn a_workflow_records_what_its_switched_on_paths_turn_into_text() {
+        use crate::feature_switches::Feature::{Listening, MicInput};
+        let project = |template: WorkflowTemplate, off: &[&str]| {
+            let mut project = sample_projects().saved.remove(0);
+            project.graph = template.build_graph("1");
+            for node in &mut project.graph.nodes {
+                node.settings.insert("enabled".into(), (!off.contains(&node.kind.as_str())).into());
+            }
+            project
+        };
+        assert_eq!(recorded_inputs(&project(WorkflowTemplate::CaptionOnly, &[])), [MicInput]);
+        assert_eq!(recorded_inputs(&project(WorkflowTemplate::Listening, &[])), [Listening]);
+        // What takes the text may be off: the switch of the input shows that nothing receives it.
+        assert_eq!(recorded_inputs(&project(WorkflowTemplate::CaptionOnly, &["core.translate", "core.caption"])), [MicInput]);
+        for off in ["core.mic", "core.asr"] {
+            assert_eq!(recorded_inputs(&project(WorkflowTemplate::CaptionOnly, &[off])), [], "{off}");
+        }
+        // Talk AI has a start and a consent of its own.
+        assert_eq!(recorded_inputs(&project(WorkflowTemplate::TalkAi, &[])), []);
+        assert_eq!(recorded_inputs(&project(WorkflowTemplate::Empty, &[])), []);
+        let mut cut = project(WorkflowTemplate::CaptionOnly, &[]);
+        cut.graph.edges.retain(|edge| edge.from[0] != "tpl.mic");
+        assert_eq!(recorded_inputs(&cut), []);
     }
 
     #[test]
