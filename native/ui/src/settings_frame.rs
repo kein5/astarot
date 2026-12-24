@@ -1091,7 +1091,8 @@ impl SettingsFrame {
         let side = page_side(theme, cx.width);
         let gap = theme.spacing.medium;
         let width = (page_width(theme, cx.width) - 2.0 * side).min(setting_content_max_width(theme)).max(0.0);
-        let mut on_name = self.on_name;
+        // The name has another id in the other layout, as the controls of the page have.
+        let mut on_name = if self.moved && self.on_name == OnName::Yes { OnName::Coming } else { self.on_name };
         // The page's name stays in place over what scrolls, with the host's controls at its end.
         let mut head = |ui: &mut Ui<'_>| {
             let height = ui.theme().control_height_sm;

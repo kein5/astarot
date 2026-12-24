@@ -400,6 +400,23 @@ fn a_link_takes_the_keyboard_to_the_page_it_opens() {
     }
 }
 
+/// The name keeps the keyboard while the window is resized, also where the page and the list of
+/// pages go into one scroll area.
+#[test]
+fn the_name_of_the_page_keeps_the_keyboard_when_the_window_is_resized() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::new(WIDE, json!({}));
+    desk.open(PageId::Transcription);
+    desk.press(&link_to(PageId::Device));
+    for (width, height) in [FIRST, (600., 480.), (600., 260.), (1280., 260.), WIDE] {
+        desk.stage.target = cpui::Offscreen::new(width, height, 1.0).expect("offscreen");
+        desk.stage.frames(3);
+        assert_eq!(desk.stage.focused(), Some((Role::Group, PageId::Device.label().to_string())), "{width}x{height}");
+    }
+    desk.arrived_at(PageId::Device);
+    desk.end();
+}
+
 /// The first-run setup is left for the page where something is still to be done, also when it was
 /// opened with a button that is still there.
 #[test]
