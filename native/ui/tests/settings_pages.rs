@@ -1699,7 +1699,7 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
     assert_eq!(detector.toggled(), Some(Toggled::False));
     assert!(detector.is_disabled());
     assert!(stage.says("Not downloaded. Chat reading works without it"));
-    assert!(stage.says("Chatbox detector") && stage.says("MIT · "), "its model, with its license and size");
+    assert!(stage.says("Chatbox detector") && stage.says("MIT"), "its model, with its license and size");
     assert_eq!(stage.labels(Role::Button).iter().filter(|label| label.starts_with("Review download (")).count(), 2);
     // Both reading areas, since the headset can be read: whole, so neither can be put back.
     assert!(stage.says("On Windows, chat reading switches automatically"));
@@ -2431,8 +2431,8 @@ fn the_models_of_ones_own_are_listed_with_their_files_and_the_form_names_the_fil
     ] }));
     stage.frames(3);
     assert!(stage.says("My voice") && stage.says("Gone voice"));
-    assert!(stage.says("Reading Japanese · Your model · Registered"));
-    assert!(stage.says("Voice changer voices · Your model · File not found"));
+    assert!(stage.says("Reading Japanese") && stage.says("Your model") && stage.says("Registered"));
+    assert!(stage.says("Voice changer voices") && stage.says("File not found"));
     assert!(stage.says("C:\\voices\\mine.gguf"));
     assert!(stage.says("File size: 1.00 GiB"));
     assert!(stage.says("The registered file cannot be found."), "what to do of a file gone");

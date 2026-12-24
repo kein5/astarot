@@ -587,9 +587,11 @@ impl UserModels {
                         ui.key(("user-model", model.id.as_str()), |ui| {
                             ui.column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.xsmall).children(|ui| {
                                 ui.text(&model.name).font_weight(FontWeight::SEMIBOLD);
-                                // i18n-exempt: the use, the mark and the status joined as the catalog's facts are
-                                let facts = [group.clone(), text::BADGE.to_string(), status.key().to_string()].join(" · ");
-                                ui.text(facts).text_size(small).text_color(theme.palette.secondary_text);
+                                ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                                    ui.text(&group).text_size(small).text_color(theme.palette.secondary_text);
+                                    ui.text(text::BADGE.to_string()).text_size(small).text_color(theme.palette.secondary_text);
+                                    ui.text(status.key().to_string()).text_size(small).text_color(theme.palette.secondary_text);
+                                });
                                 let roles = uses.iter().find(|model_use| model_use.target == model.target).map(|model_use| model_use.files.clone()).unwrap_or_default();
                                 for (role, path) in &model.paths {
                                     if !roles.is_empty() && !roles.iter().any(|(name, _)| name == role) {

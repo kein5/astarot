@@ -168,11 +168,12 @@ pub(super) fn has_usage(kind: &str) -> bool {
 }
 
 fn memory_words(vram: u64, ram: u64) -> String {
+    let sep = tr!(astarot_i18n::keys::companion::LIST_SEPARATOR).to_string();
     let part = |bytes: u64, key: fn(String) -> String| (bytes > 0).then(|| key(memory_size(bytes)));
     [
         part(vram, |memory| tr!(words::GPU_MEMORY, memory = memory).to_string()),
         part(ram, |memory| tr!(words::MAIN_MEMORY, memory = memory).to_string()),
-    ].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    ].into_iter().flatten().collect::<Vec<_>>().join(&sep)
 }
 
 /// A prediction in words. `chosen` is the memory of the model chosen, for one that is not measured
@@ -183,7 +184,7 @@ fn usage_words(prediction: Option<Prediction>, chosen: Option<&ModelChoice>) -> 
     };
     if load.vram > 0 || load.ram > 0 {
         let memory = memory_words(load.vram, load.ram);
-        return if measured { memory } else { format!("{memory} · {}", resource_text::UNMEASURED_BADGE) };
+        return if measured { memory } else { format!("{memory} ({})", resource_text::UNMEASURED_BADGE) };
     }
     match chosen.map(|chosen| (chosen.memory.on_gpu, chosen.memory.bytes)) {
         Some((true, Some(bytes))) => memory_words(bytes, 0),
@@ -352,12 +353,15 @@ impl NodeModels {
             ChoiceState::Unreadable => model_catalog::status::UNREADABLE.to_string(),
             ChoiceState::Working { ref words, .. } => words.clone(),
         };
+        let show_recommended = model.recommended && !list.choices.any_downloaded;
         let mut pressed = RowAction::default();
         let mut trailing = |ui: &mut Ui<'_>| match &model.state {
-            ChoiceState::Selected | ChoiceState::Downloaded => {
-                let color = if chosen { p.text } else { p.secondary_text };
-                ui.text(&state).text_size(theme.typography.description).text_color(color);
+            // Normal Selected/Downloaded states are already shown by the radio button itself;
+            // only surface a trailing status label on the exception where another engine overrides it.
+            ChoiceState::Selected if list.instead.is_some() => {
+                ui.text(&state).text_size(theme.typography.description).text_color(p.text);
             }
+            ChoiceState::Selected | ChoiceState::Downloaded => {}
             ChoiceState::NotDownloaded | ChoiceState::Unreadable => {
                 let get = ui.button(words::GET.to_string()).small().outline().disabled(list.choices.busy).aria_label(review_name(&model.name));
                 if get.clicked() {
@@ -374,19 +378,27 @@ impl NodeModels {
         let look = Style::row().w_fill().px(xsmall).py(small).gap(small).items_center().rounded(theme.radii.small);
         let row = ui.container(look).hover(|style| if usable { style.bg(p.surface_elevated) } else { style });
         let (radio, row) = row.children_with_response(|ui| {
-            let mut about = vec![state.clone(), model.facts.clone()];
-            about.extend(model.recommended.then(|| recommended::BADGE.to_string()));
+            let sep = tr!(astarot_i18n::keys::companion::LIST_SEPARATOR).to_string();
+            let mut about = vec![state.clone()];
+            about.extend(model.facts.iter().cloned());
+            about.extend(show_recommended.then(|| recommended::BADGE.to_string()));
             about.extend(model.warning.clone());
-            let radio = ui.radio(mark, true, "").aria_label(&model.name).aria_description(about.join(" · "))
+            let radio = ui.radio(mark, true, "").aria_label(&model.name).aria_description(about.join(&sep))
                 .disabled(!chosen && !usable).response();
             ui.column().w_fill().gap(2.0).children(|ui| {
                 ui.flow().w_fill().gap(xsmall).items_center().children(|ui| {
                     ui.text(&model.name).text_size(theme.typography.body).font_weight(FontWeight::MEDIUM);
-                    if model.recommended {
+                    if show_recommended {
                         ui.text(recommended::BADGE.to_string()).text_size(theme.typography.description).text_color(p.state_active);
                     }
                 });
-                note(ui, &model.facts, p.secondary_text);
+                if !model.facts.is_empty() {
+                    ui.flow().w_fill().gap(small).items_center().children(|ui| {
+                        for fact in &model.facts {
+                            ui.text(fact).text_size(theme.typography.description).text_color(p.secondary_text);
+                        }
+                    });
+                }
                 if let ChoiceState::Working { fraction, words: arrived, .. } = &model.state {
                     note(ui, arrived, p.text);
                     progress(ui, theme, ReadoutTone::Info, &astarot_i18n::keys::model_downloads::PROGRESS.to_string(), *fraction);
@@ -651,9 +663,9 @@ mod tests {
         };
         let load = |vram: u64, ram: u64, measured: bool| Some(Prediction { load: Load { vram, ram }, measured, ..Prediction::default() });
         let gib = 1_u64 << 30;
-        assert_eq!(said(load(2 * gib, gib, true), true), "Estimated use: GPU memory about 2.0 GiB · Main memory about 1.0 GiB");
+        assert_eq!(said(load(2 * gib, gib, true), true), "Estimated use: GPU memory about 2.0 GiB, Main memory about 1.0 GiB");
         assert_eq!(said(load(0, gib, true), false), "Estimated use while running: Main memory about 1.0 GiB");
-        assert_eq!(said(load(gib, 0, false), true), format!("Estimated use: GPU memory about 1.0 GiB · {}", resource_text::UNMEASURED_BADGE));
+        assert_eq!(said(load(gib, 0, false), true), format!("Estimated use: GPU memory about 1.0 GiB ({})", resource_text::UNMEASURED_BADGE));
         // Without a measurement, or before the model can start, the figure of its card stands in.
         assert_eq!(said(load(0, 0, false), true), "Estimated use: GPU memory about 3.0 GiB");
         assert_eq!(said(load(0, 0, true), false), "Estimated use while running: GPU memory about 3.0 GiB");
@@ -676,5 +688,33 @@ mod tests {
         shown.0.models.set_outlook_for_test(Some(outlook(Prediction::default())));
         shown.frames(1);
         assert_eq!(shown.0.models.usage(&shown.0.meta, false, true).as_deref(), Some("Estimated use: No model runs in the app"));
+    }
+
+    #[test]
+    fn recommended_badge_stays_hidden_when_a_downloaded_model_is_verifying_or_unreadable() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let verifying = json!({
+            "jobs": {
+                "here": { "action": "verify", "phase": "verifying", "received_bytes": 1, "total_bytes": 2 }
+            },
+            "downloaded": { "here": { "model": "/m/here" } }
+        });
+        let mut shown = Shown::new("asr.mic", &verifying);
+        assert!(shown.0.lists[0].choices.any_downloaded);
+        shown.0.lists[0].choices.models.iter_mut().for_each(|model| model.recommended = true);
+        shown.frames(2);
+        let badge = recommended::BADGE.to_string();
+        let has_badge = |shown: &Shown| {
+            shown.1.accessibility().nodes.iter().any(|(_, node)| [node.label(), node.value()].contains(&Some(badge.as_str())))
+        };
+        assert!(!has_badge(&shown), "verifying a downloaded model must not make the recommended badge reappear");
+
+        shown.0.lists[0].choices.models.iter_mut().for_each(|model| model.state = ChoiceState::Unreadable);
+        shown.frames(2);
+        assert!(!has_badge(&shown), "an unreadable downloaded model must not make the recommended badge reappear");
+
+        shown.0.lists[0].choices.any_downloaded = false;
+        shown.frames(2);
+        assert!(has_badge(&shown), "without any downloaded model, the recommended badge is shown");
     }
 }

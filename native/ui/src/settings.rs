@@ -4620,48 +4620,29 @@ fn render_voice_actions(
     });
 }
 
-/// Whether every change on a page takes effect at once, so that a page without the menu beside it
-/// says so.
-fn applies_at_once(page: PageId, waits_for_restart: bool) -> bool {
-    !waits_for_restart && !matches!(page, PageId::AboutVrct | PageId::Translation | PageId::Transcription | PageId::TalkAi)
-}
-
-/// The settings' heading, above their search, and under it that a change needs no saving. The page
-/// itself says when a change waits for a restart: the line then keeps its place without words.
-fn render_settings_lead(ui: &mut Ui<'_>, theme: &SegalTheme, page_heading: &str, waits_for_restart: bool) {
-    ui.column().w_fill().children(|ui| {
-        // As high as the row with the page's name beside it, so that the two stand on one line.
-        let height = ui.theme().control_height_sm;
-        ui.row().w_fill().min_h(height).items_center().children(|ui| {
-            ui.heading(page_heading)
-                .w_fill()
-                .text_size(theme.typography.title)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.palette.text);
-        });
-        let words = if waits_for_restart { String::new() } else { tr!(voice_ui::APPLIES_NOW).to_string() };
-        ui.column().w_fill().min_h((theme.typography.description * 1.35).round()).children(|ui| {
-            if !words.is_empty() {
-                ui.text(&words).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
-            }
-        });
+/// The settings' heading, above their search. Changes apply immediately by default, so no
+/// permanent lead line is shown here; exceptions appear in [`render_settings_notices`].
+fn render_settings_lead(ui: &mut Ui<'_>, theme: &SegalTheme, page_heading: &str, _waits_for_restart: bool) {
+    // As high as the row with the page's name beside it, so that the two stand on one line.
+    let height = ui.theme().control_height_sm;
+    ui.row().w_fill().min_h(height).items_center().children(|ui| {
+        ui.heading(page_heading)
+            .w_fill()
+            .text_size(theme.typography.title)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.palette.text);
     });
 }
 
-/// What holds for the page as a whole, under its name: how a key is saved, and a change that waits
-/// for a restart.
+/// Page-wide exceptions under the page name: how an API key is saved, and changes waiting for a
+/// restart. Pages whose changes apply immediately show no lead line.
 fn render_settings_notices(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
     current_page: PageId,
     waits_for_restart: bool,
-    narrow: bool,
+    _narrow: bool,
 ) {
-    if narrow && applies_at_once(current_page, waits_for_restart) {
-        let words = tr!(voice_ui::APPLIES_NOW).to_string();
-        ui.text(&words).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
-        return;
-    }
     // Keep the credential exception visible even when a restart is pending.
     let keys = matches!(current_page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
     if waits_for_restart || keys {

@@ -52,7 +52,7 @@ pub struct ModelChoice {
     pub id: String,
     pub name: String,
     /// The license, the size of the download and the memory it takes.
-    pub facts: String,
+    pub facts: Vec<String>,
     pub memory: ModelMemory,
     pub recommended: bool,
     pub state: ChoiceState,
@@ -79,6 +79,9 @@ pub struct ModelChoices {
     pub busy: bool,
     /// The download that runs is of a model of another list.
     pub elsewhere: bool,
+    /// At least one model of this target has downloaded files on this PC, regardless of whether
+    /// it is currently verifying or unreadable.
+    pub any_downloaded: bool,
 }
 
 /// How many models show before the list is opened, with fewer than that on this PC.
@@ -105,6 +108,7 @@ impl ModelDownloads {
         } else {
             None
         };
+        let any_downloaded = self.models.iter().any(|model| model.target == target && self.is_downloaded(&model.id));
         ModelChoices {
             models: rows.into_iter().map(|model| self.choice(model, speaker, config, picks.for_model(model).is_some())).collect(),
             first,
@@ -115,6 +119,7 @@ impl ModelDownloads {
             elsewhere: self.jobs.iter().any(|(id, job)| {
                 job.is_active() && !self.models.iter().any(|model| model.target == target && model.id == *id)
             }),
+            any_downloaded,
         }
     }
 
@@ -142,7 +147,7 @@ impl ModelDownloads {
         ModelChoice {
             id: model.id.clone(),
             name: model.name.clone(),
-            facts: facts.into_iter().filter(|fact| !fact.is_empty()).collect::<Vec<_>>().join(" · "),
+            facts: facts.into_iter().filter(|fact| !fact.is_empty()).collect(),
             memory,
             recommended,
             state,
@@ -272,11 +277,11 @@ pub(crate) mod tests {
         let mut downloads = ModelDownloads::new();
         downloads.set_for_test(&catalog(), &json!({ "jobs": {}, "downloaded": {} }));
         let facts = |downloads: &ModelDownloads, id: &str| of(&downloads.choices("asr", false, &config, None), id).facts.clone();
-        assert_eq!(facts(&downloads, "large"), format!("MIT · {} · GPU about 3.0 GiB", file_size(500_000_000)));
-        assert_eq!(facts(&downloads, "small"), format!("MIT · {} · GPU about 30 MiB", file_size(500_000_000)));
-        assert_eq!(facts(&downloads, "bare"), format!("MIT · {} · Memory not measured", file_size(500_000_000)));
+        assert_eq!(facts(&downloads, "large"), vec!["MIT", &file_size(500_000_000), "GPU about 3.0 GiB"]);
+        assert_eq!(facts(&downloads, "small"), vec!["MIT", &file_size(500_000_000), "GPU about 30 MiB"]);
+        assert_eq!(facts(&downloads, "bare"), vec!["MIT", &file_size(500_000_000), "Memory not measured"]);
         downloads.device_modes.insert("asr".into(), "cpu".into());
-        assert_eq!(facts(&downloads, "large"), format!("MIT · {} · RAM about 3.0 GiB", file_size(500_000_000)));
+        assert_eq!(facts(&downloads, "large"), vec!["MIT", &file_size(500_000_000), "RAM about 3.0 GiB"]);
     }
 
     #[test]

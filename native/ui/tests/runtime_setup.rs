@@ -142,7 +142,7 @@ fn the_list_names_each_runtime_with_its_license_and_sizes_and_starts_nothing() {
     let _language = astarot_i18n::testing::use_language("en");
     let stage = Stage::new(json!({}));
     assert!(stage.says("ONNX Runtime (DirectML) runtime") && stage.says("VOICEVOX runtime"), "{:?}", stage.names());
-    assert!(stage.says("MIT · Download about 30.0 MiB · Free space needed about 0.08 GiB"), "{:?}", stage.names());
+    assert!(stage.says("MIT") && stage.says("Download about 30.0 MiB") && stage.says("Free space needed about 0.08 GiB"), "{:?}", stage.names());
     // One review for each runtime, each named for its runtime.
     assert!(stage.named(Role::Button, &review_name(DIRECTML)).len() == 1 && stage.named(Role::Button, &review_name("VOICEVOX")).len() == 1);
     assert!(stage.named(Role::Button, &text::START.to_string()).is_empty(), "no start outside a review");

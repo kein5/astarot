@@ -420,8 +420,15 @@ impl RuntimeSetup {
             let (_, row_resp) = ui.key(("runtime-row", &runtime.id), |ui| {
                 ui.container(style).children_with_response(|ui| {
                     ui.text(&name).font_weight(FontWeight::SEMIBOLD);
-                    let facts = [runtime.license.clone(), runtime.size_words()].join(" · ");
-                    ui.text(facts).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                    ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                        if !runtime.license.is_empty() {
+                            ui.text(&runtime.license).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                        }
+                        let size = runtime.size_words();
+                        if !size.is_empty() {
+                            ui.text(size).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                        }
+                    });
                     if let Some(job) = job {
                         status_readout(ui, theme, job.tone(), &job.words(&runtime.notice));
                         if job.is_active() && job.phase != "cancelling" {

@@ -183,7 +183,7 @@ impl NodeGraphViewState {
         let project = self.current_project(cx.projects);
         let name = if project.name.trim().is_empty() { ng::sidebar::DEFAULT_NAME.to_string() } else { project.name.clone() };
         let run = self.run_state(cx, self.current_plan_id(), &project, self.file_missing());
-        let words = [Some(standing.words.clone()), run.short].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let words = [Some(standing.words.clone()), run.short].into_iter().flatten().collect::<Vec<_>>().join("\n");
         let size = theme.typography.body.min(16.);
         let whole = ui.font_system().measure(Font::ui(size).weight(FontWeight::SEMIBOLD), &name).ceil() + 1.;
         let width = whole.min(room - if standing.dirty { 2. * DOT } else { 0. });
