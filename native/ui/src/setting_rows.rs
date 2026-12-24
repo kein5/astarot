@@ -1246,8 +1246,13 @@ mod tests {
             ctx.accessibility().nodes.iter().find(|(_, n)| n.label() == Some("言語")).and_then(|(_, n)| n.value().map(str::to_owned)).expect("the field")
         };
         frame(&mut ctx, &mut field, None);
+        // While the list is open, a reader hears the option the arrows are on.
+        for (key, heard) in [(Button::Tab, "日本語"), (Button::Down, "日本語"), (Button::Down, "英語（アイルランド）"), (Button::Escape, "日本語")] {
+            assert_eq!(frame(&mut ctx, &mut field, Some(key)), heard);
+        }
+        assert!(field.asked.is_empty(), "nothing was chosen yet");
         for key in [Button::Tab, Button::Down, Button::Down] {
-            assert_eq!(frame(&mut ctx, &mut field, Some(key)), "日本語");
+            frame(&mut ctx, &mut field, Some(key));
         }
         assert_eq!(frame(&mut ctx, &mut field, Some(Button::Enter)), "英語（アイルランド）");
         assert_eq!(field.asked, ["en"], "asked once");
