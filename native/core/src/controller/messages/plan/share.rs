@@ -126,18 +126,8 @@ impl Core {
         project.graph.own_runtimes(&settings);
         let data = project.share();
         // What cannot be read back and saved on import is not written.
-        let mut imported = decode_preset(&data, String::new(), &engines)?;
-        imported.id = u64::MAX;
-        imported.revision = 1;
-        // Worst-case 64-char name (4 bytes/char in UTF-8) so import_plan can always save it.
-        imported.name = "\u{1F600}".repeat(64);
-        imported.sync_graph();
-        imported.graph.follow_settings(&settings);
-        imported.graph.own_runtimes(&settings);
-        imported.enforce_consent(false);
-        if crate::config::to_python_json(&imported.encode()).len() as u64 > project_file::LIMIT {
-            return Err(io::ErrorKind::FileTooLarge.into());
-        }
+        let imported = decode_preset(&data, String::new(), &engines)?;
+        check_saved_size(imported, Some(&settings))?;
         text(&data)
     }
 
@@ -159,6 +149,25 @@ impl Core {
         let data = project_file::read(path)?;
         self.save_project(decode_preset(&data, name, &self.config().get("SELECTABLE_TRANSLATION_ENGINE_LIST"))?)
     }
+}
+
+/// Checks that `imported` fits within [`project_file::LIMIT`] under the worst-case save encoding
+/// used on import (`to_python_json` with a max-length UTF-8 name and `u64::MAX` id).
+pub(super) fn check_saved_size(mut imported: Project, settings: Option<&SettingsEngines>) -> io::Result<()> {
+    imported.id = u64::MAX;
+    imported.revision = 1;
+    // Worst-case 64-char name (4 bytes/char in UTF-8) so import can always save it.
+    imported.name = "\u{1F600}".repeat(64);
+    imported.sync_graph();
+    if let Some(settings) = settings {
+        imported.graph.follow_settings(settings);
+        imported.graph.own_runtimes(settings);
+    }
+    imported.enforce_consent(false);
+    if crate::config::to_python_json(&imported.encode()).len() as u64 > project_file::LIMIT {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(())
 }
 
 /// Reads the document of a file as a new workflow, with what waits for consent off.

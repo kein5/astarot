@@ -161,7 +161,8 @@ pub fn write_preset(path: &Path, preset: &Value, dry_run: bool) -> Result<Preset
         return Err(OutputExists);
     }
     let bytes = share::text(preset).map_err(|e| if e.kind() == io::ErrorKind::FileTooLarge { SizeLimitExceeded } else { Io })?.into_bytes();
-    share::decode_preset(preset, String::new(), &engines())?;
+    let imported = share::decode_preset(preset, String::new(), &engines())?;
+    share::check_saved_size(imported, None).map_err(|e| if e.kind() == io::ErrorKind::FileTooLarge { SizeLimitExceeded } else { Io })?;
     let destination = files::Destination::prepare(files::export_parent(path))?;
     if dry_run {
         return Ok(PresetLocation::Requested);
@@ -487,5 +488,32 @@ mod tests {
         }
         assert_eq!(library.next_id_after(last_seen).unwrap(), 3);
         assert!(matches!(library.next_id_after(u64::MAX), Err(RevisionConflict)));
+    }
+
+    #[test]
+    fn write_preset_rejects_a_shared_file_whose_saved_form_exceeds_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Library { directory: dir.path() }.default_plan().unwrap();
+        // Add nodes until compact share::text still fits within LIMIT while the 4-space saved
+        // document checked on import exceeds LIMIT.
+        let mut preset = project.share();
+        let mut count = 0usize;
+        while share::text(&preset).is_ok() {
+            let imported = share::decode_preset(&preset, String::new(), &engines()).unwrap();
+            if share::check_saved_size(imported, None).is_err() {
+                break;
+            }
+            for _ in 0..20 {
+                count += 1;
+                project.graph.add_node("core.translate", [0, count as i32]).unwrap();
+            }
+            preset = project.share();
+            assert!(count < 2000, "expected saved size to exceed limit before shared size");
+        }
+        assert!(share::text(&preset).is_ok(), "shared text fits within LIMIT");
+        assert!(matches!(
+            write_preset(&dir.path().join("too-big-to-import.json"), &preset, true),
+            Err(SizeLimitExceeded)
+        ));
     }
 }
