@@ -33,9 +33,13 @@ pub(crate) fn cause(words: &str) -> &str {
 pub(crate) fn told_with_link(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, words: &str, to: &str) -> Response {
     let first = cause(words);
     let mut link = None;
-    ui.column().w_fill().items_start().children(|ui| {
-        status_readout(ui, theme, tone, first);
-        link = Some(text_link(ui, theme, to, (first.len() < words.len()).then_some(words)));
+    // The key keeps this column out of the count of those beside it, so the controls under it stay
+    // the same ones when it comes or goes (`status_readout`).
+    ui.key(("told", to), |ui| {
+        ui.column().w_fill().items_start().children(|ui| {
+            status_readout(ui, theme, tone, first);
+            link = Some(text_link(ui, theme, to, (first.len() < words.len()).then_some(words)));
+        });
     });
     link.expect("the column's children run once")
 }
