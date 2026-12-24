@@ -1,7 +1,7 @@
 //! The panel: the workflows with their switches, and the frame of its other pages. It has the parts
 //! of the sidebar: the icon all workflows share, the marks of their states and their switches.
 use super::tune::{self, Change};
-use super::{Ask, Content, Page, Row, Shown, readouts};
+use super::{Ask, Content, Page, Shown, WorkflowRow, readouts};
 use crate::confirm::STOP_ALL;
 use crate::io_flow::IoFlow;
 use crate::node_graph::paint_workflows;
@@ -167,7 +167,7 @@ impl PanelPage {
 }
 
 /// One workflow. Returns what it was asked to be, once it was pressed anywhere on its row.
-fn workflow(ui: &mut Ui<'_>, theme: &SegalTheme, row: &Row, enabled: bool) -> Option<bool> {
+fn workflow(ui: &mut Ui<'_>, theme: &SegalTheme, row: &WorkflowRow, enabled: bool) -> Option<bool> {
     let p = theme.palette;
     let enabled = enabled && row.can_switch;
     let turn = mark_turn(ui, theme, row.run.mark);

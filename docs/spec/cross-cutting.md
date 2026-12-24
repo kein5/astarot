@@ -30,7 +30,7 @@ Errors reach the UI by 4 paths.
 
 The default delivery plan reads the current route switches and language tabs together. A copy saves these values and translator names in a numbered `.astarot-graph.json` file in the state directory. Saving compares the previous version under the file lock and replaces the file after syncing it. It leaves the selected version in memory. Unknown declarations are read-only. The core never loads code from a plan.
 
-The screens call a plan a workflow. Only the route graph edits and saves workflows. The control panel lists them, applies one, and imports or exports them. It also passes the number of the one it shows to the graph, which opens it. The graph holds one open workflow, and its unsaved edits and undo steps last until the user leaves it. When another workflow (opened from the list or the panel), the settings, a quit or a restart would leave unsaved edits, the graph asks whether to save, discard or go back. Going back changes nothing. A workflow just made from a template or a copy counts as unsaved. Closing the window with the app in the tray asks nothing and keeps the edits open. When the library holds another revision of the open workflow, the graph loads it only if no edit would be lost, undone edits included. Otherwise the edits stay, and saving is refused until the user duplicates or discards them. Such a duplicate also takes the undo and redo steps, without their consents. No copy is made on its own. If the workflow the user was going to is gone from the library, the open one stays with its edits.
+The screens call a plan a workflow. Only the route graph edits and saves workflows. The control panel lists them and applies one. It also passes the number of the one whose button was pressed to the graph, which opens it. The main window exports them to files and imports them ([Workflows](workflows.md#exporting-and-importing)). The graph holds one open workflow, and its unsaved edits and undo steps last until the user leaves it. When another workflow (opened from the list or the panel), the settings, a quit or a restart would leave unsaved edits, the graph asks whether to save, discard or go back. Going back changes nothing. A workflow just made from a template or a copy counts as unsaved. Closing the window with the app in the tray asks nothing and keeps the edits open. When the library holds another revision of the open workflow, the graph loads it only if no edit would be lost, undone edits included. Otherwise the edits stay, and saving is refused until the user duplicates or discards them. Such a duplicate also takes the undo and redo steps, without their consents. No copy is made on its own. If the workflow the user was going to is gone from the library, the open one stays with its edits.
 
 If the user goes back instead of restarting for an update, the update waits for the next restart, whatever asks for it. Until then the Updater page offers that restart and looks for no other version. If the app quits without restarting, the prepared update is dropped. An AppImage was already replaced by the install, so its next start is the new version.
 
@@ -320,6 +320,7 @@ The table below gives a rough estimate of the wait before falling back. It assum
 ### Control panel
 
 - The 0.9.0 CPUI creates the panel on request or focuses the existing panel. Closing it closes only the panel.
+- From 0.10.0 what the panel shows follows the workflow that is on ([Workflows](workflows.md#the-control-panel)).
 - Up to 0.8.x, the app also had the hexagram overlay, a handle at the edge of the screen with the six switches. CPUI never drew it. Its settings were removed by the decision of 2026-12-23, to be designed again ([retired keys](data-and-persistence.md#the-configjson-file)).
 - In 0.8.x Tauri, the following rules apply to the panel.
 - The control panel is there in every run and opens from the tray icon. Its window is made hidden at start-up, so that it opens at once (decided on 2026-11-29). The "System tray" section of the Appearance page has nothing to set: it says, in a sentence that stays on screen, that the app lives in the tray and that the panel and the main window open from the tray icon. The tray companion was first added as an experimental feature and graduated by the decision of 2026-11-29 (#355).
@@ -374,7 +375,7 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 
 既定の計画では、経路のスイッチと言語タブの現在値をまとめて読み取ります。複製すると、これらの値と翻訳エンジン名を状態の保存先にある番号付きの `.astarot-graph.json` に保存できます。保存時はファイルをロックして前の版と照合し、一時ファイルを同期してから置き換えます。適用中の版はメモリに残ります。未知の宣言は表示するだけです。中核は計画からコードを読み込みません。
 
-画面では計画をワークフローと呼びます。ワークフローを編集して保存できる画面は経路グラフだけです。コントロールパネルでは一覧表示と適用、取り込み、書き出しができます。表示中のワークフローの番号をグラフに渡し、グラフで開くこともできます。グラフで開くワークフローは1つで、未保存の編集と取り消しの履歴は、そのワークフローを離れるまで保持します。別のワークフロー（一覧やパネルから開く場合）、設定、終了、再起動に進むときに未保存の編集があれば、保存するか、破棄するか、編集に戻るかを確認します。編集に戻ると何も変わりません。テンプレートや複製で作ったばかりのワークフローも未保存として扱います。トレイに残してウィンドウを閉じるときは何も聞かず、編集も開いたままです。開いているワークフローの別の版を一覧で見つけたときは、取り消した編集も含めて失う編集がないときだけ読み込みます。それ以外は編集を残し、複製か破棄を選ぶまで保存を断ります。このときの複製は、元に戻す操作とやり直しの履歴も引き継ぎますが、同意は引き継ぎません。自動でコピーを作ることはありません。移動先のワークフローが一覧からなくなっていたら、開いているワークフローと編集をそのまま残します。
+画面では計画をワークフローと呼びます。ワークフローを編集して保存できる画面は経路グラフだけです。コントロールパネルでは一覧表示と適用ができます。ボタンを押したワークフローの番号をグラフに渡し、グラフで開くこともできます。ファイルへの書き出しと取り込みはメインウィンドウで行います（[ワークフロー](workflows.md#書き出しと取り込み)）。グラフで開くワークフローは1つで、未保存の編集と取り消しの履歴は、そのワークフローを離れるまで保持します。別のワークフロー（一覧やパネルから開く場合）、設定、終了、再起動に進むときに未保存の編集があれば、保存するか、破棄するか、編集に戻るかを確認します。編集に戻ると何も変わりません。テンプレートや複製で作ったばかりのワークフローも未保存として扱います。トレイに残してウィンドウを閉じるときは何も聞かず、編集も開いたままです。開いているワークフローの別の版を一覧で見つけたときは、取り消した編集も含めて失う編集がないときだけ読み込みます。それ以外は編集を残し、複製か破棄を選ぶまで保存を断ります。このときの複製は、元に戻す操作とやり直しの履歴も引き継ぎますが、同意は引き継ぎません。自動でコピーを作ることはありません。移動先のワークフローが一覧からなくなっていたら、開いているワークフローと編集をそのまま残します。
 
 更新のための再起動を見送って編集に戻ると、更新は次の再起動まで待ちます。どの操作による再起動でも適用します。それまで「アップデート」のページはその再起動だけを案内し、別の版は探しません。再起動せずに終了すると、用意した更新は破棄します。AppImageはインストールの時点でファイルが置き換わっているため、次の起動から新しい版になります。
 
@@ -664,6 +665,7 @@ VAD の取得開始を再試行するのは、ほかの取得が終わったこ�
 ### コントロールパネル
 
 - 0.9.0のCPUI版は要求時にパネルを作成する。すでに開いていればフォーカスを移す。閉じてもパネルだけが終了する。
+- 0.10.0からは、オンのワークフローに合わせて中身が変わる（[ワークフロー](workflows.md#コントロールパネル)）。
 - 0.8.xまでは六芒星のオーバーレイもあった。画面の端に出る取っ手で、6つのスイッチを操作できた。CPUI版では一度も描いていない。作り直すために、2026-12-23の決定で設定を取り除いた（[廃止したキー](data-and-persistence.md#configjson)）。
 - 以下のパネルの説明は0.8.xのTauri版に限る。
 - コントロールパネルはどの起動でもあり、トレイのアイコンから開く。すぐに開けるよう、窓は起動時に隠して作る（2026-11-29 の決定）。デザインのページの「システムトレイ」の節には設定がなく、アプリがトレイに常駐すること、パネルとメイン画面をトレイのアイコンから開けることを、画面に出したままの文で伝える。トレイのコンパニオンは実験的機能として先に載せ、2026-11-29 の決定で卒業した（#355）。

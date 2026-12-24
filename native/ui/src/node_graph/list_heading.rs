@@ -29,6 +29,7 @@ enum Entry {
     ByNewest,
     Restore,
     New,
+    Import,
 }
 
 impl Entry {
@@ -38,6 +39,7 @@ impl Entry {
             Self::ByNewest => words::SORT_BY_NEWEST,
             Self::Restore => words::RESTORE_ORDER,
             Self::New => ng::stage2::NEW_WORKFLOW,
+            Self::Import => ng::share::IMPORT_ITEM,
         }.to_string()
     }
 }
@@ -73,7 +75,7 @@ impl ListHeading {
         if self.sorted.as_ref().is_some_and(|(_, after)| ids(saved) == *after) {
             entries.push(Entry::Restore);
         }
-        entries.push(Entry::New);
+        entries.extend([Entry::New, Entry::Import]);
         entries
     }
 }
@@ -190,18 +192,19 @@ impl NodeGraphViewState {
             PointMenuResult::Return => ui.focus(home),
             PointMenuResult::Choose(at) => {
                 ui.focus(home);
-                self.choose(cx, entries[at], actions);
+                self.choose(ui, cx, entries[at], actions);
                 ui.request_repaint();
             }
         }
     }
 
-    fn choose(&mut self, cx: &NodeGraphContext<'_>, entry: Entry, actions: &mut Vec<NodeGraphAction>) {
+    fn choose(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, entry: Entry, actions: &mut Vec<NodeGraphAction>) {
         // What it changes is seen at once, also in a list that was folded.
         self.sidebar.tools.show_all();
         let before = ids(&cx.projects.saved);
         let order = match entry {
             Entry::New => return self.open_templates(),
+            Entry::Import => return self.ask_for_import(ui),
             Entry::Restore => self.sidebar.heading.sorted.take().map_or_else(|| before.clone(), |(before, _)| before),
             Entry::ByName | Entry::ByNewest => {
                 let after = sorted(&cx.projects.saved, entry);
@@ -351,9 +354,10 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_of_the_list_sorts_it_puts_it_back_and_adds_a_workflow() {
+    fn the_menu_of_the_list_sorts_it_puts_it_back_and_adds_workflows() {
         let _language = astarot_i18n::testing::use_language("ja");
-        let [by_name, by_newest, restore, new] = [words::SORT_BY_NAME, words::SORT_BY_NEWEST, words::RESTORE_ORDER, ng::stage2::NEW_WORKFLOW];
+        let [by_name, by_newest, restore] = [words::SORT_BY_NAME, words::SORT_BY_NEWEST, words::RESTORE_ORDER];
+        let [new, import] = [ng::stage2::NEW_WORKFLOW, ng::share::IMPORT_ITEM];
         let said = |keys: &[astarot_i18n::Key]| keys.iter().map(ToString::to_string).collect::<Vec<_>>();
         for collapsed in [false, true] {
             let mut shown = open_sidebar(collapsed);
@@ -364,7 +368,7 @@ mod tests {
             assert_eq!(order(&shown), [1, 2, 3]);
             for (entry, sorted) in [(by_name, [3, 2, 1]), (by_newest, [3, 2, 1]), (restore, [1, 2, 3])] {
                 second_press(&mut shown, spot);
-                let offers = if entry == by_name { said(&[by_name, by_newest, new]) } else { said(&[by_name, by_newest, restore, new]) };
+                let offers = if entry == by_name { said(&[by_name, by_newest, new, import]) } else { said(&[by_name, by_newest, restore, new, import]) };
                 assert_eq!(menu(&shown), offers, "{collapsed}: before {entry}");
                 choose(&mut shown, entry);
                 assert_eq!(order(&shown), sorted, "{collapsed}: {entry}");
@@ -382,7 +386,7 @@ mod tests {
             shown.1.input.shift = true;
             press(&mut shown, Key::F10);
             shown.1.input.shift = false;
-            assert_eq!(menu(&shown), said(&[by_name, by_newest, new]), "{collapsed}");
+            assert_eq!(menu(&shown), said(&[by_name, by_newest, new, import]), "{collapsed}");
             assert_eq!(focused(&shown), Some(by_name.to_string()));
             press(&mut shown, Key::Escape);
             assert!(menu(&shown).is_empty());
@@ -390,6 +394,10 @@ mod tests {
             second_press(&mut shown, spot);
             choose(&mut shown, new);
             assert!(shown.0.view.template_dialog.open, "{collapsed}");
+            press(&mut shown, Key::Escape);
+            second_press(&mut shown, spot);
+            choose(&mut shown, import);
+            assert!(shown.button(ng::share::IMPORT).is_some(), "{collapsed}");
         }
     }
 }

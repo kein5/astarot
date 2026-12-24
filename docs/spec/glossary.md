@@ -44,7 +44,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | Applied, running | The workflow that decides the routes now, and whether an input or output of it works | `select_project`, `running_workflow` |
 | Stop all | Stops the routes, translation, downloads and the speech servers ASTAROT started, and reports whether each has stopped | `stop_workflow_targets`, `StopReport` |
 | Plugin | A program the user registered on this PC, which receives final text from a workflow ([Final text plugins](external-interfaces.md#final-text-plugins)) | `core.plugin`, `plugins/` |
-| Control panel | The small window with the feature switches, the input field and the state of the applied workflow. The tray opens it | `native/ui/src/panel.rs` |
+| Control panel | The small window with the workflow that is on, a switch for each feature it uses, and the input field. The tray opens it | `native/ui/src/panel.rs` |
 | Resources | The page with the memory in use and the memory the choices are expected to need | `native/ui/src/resources_page.rs` |
 | Talk AI | The feature for a spoken conversation with a realtime AI service or a local server (UC-23) | `talk_ai`, `native/talk-ai` |
 
@@ -94,6 +94,6 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | 適用中、動作中 | 今の経路を決めているワークフローと、その入力か出力が動いているか | `select_project`、`running_workflow` |
 | すべて停止 | 経路、翻訳、ダウンロード、ASTAROTが起動した音声サーバーを止め、それぞれ止まったかを知らせる | `stop_workflow_targets`、`StopReport` |
 | プラグイン | 利用者がそのPCに登録したプログラム。ワークフローから確定した文を受け取る（[確定文のプラグイン](external-interfaces.md#確定文のプラグイン)） | `core.plugin`、`plugins/` |
-| 操作パネル | 機能のスイッチ、入力欄、適用中のワークフローの状態を出す小さなウィンドウ。トレイから開く。コントロールパネルとも呼ぶ | `native/ui/src/panel.rs` |
+| コントロールパネル | オンのワークフロー、それが使う機能のスイッチ、入力欄がある小さなウィンドウ。トレイから開く | `native/ui/src/panel.rs` |
 | リソース | 使用中のメモリと、設定で選んだものが使う見込みのメモリを出すページ | `native/ui/src/resources_page.rs` |
 | おしゃべりAI | リアルタイムのAIサービスかローカルサーバーと、声で会話する機能（UC-23） | `talk_ai`、`native/talk-ai` |

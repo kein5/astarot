@@ -1,0 +1,89 @@
+//! A field for the path of a file or a folder, and beside it the button that picks one. Picking a path only
+//! fills the field: what is done with it is another press.
+use crate::tab_stops::TabStops;
+use astarot_i18n::Key;
+use astarot_i18n::keys::io_flow as words;
+use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest, QueuedDialogs};
+use cpui::{IconName, Response, Ui};
+
+/// One field, in the window its pickers open over.
+#[derive(Debug)]
+pub(crate) struct PathPicker {
+    pub path: String,
+    key: DialogKey,
+    pump: crate::DialogPump,
+    queue: QueuedDialogs,
+    waiting: bool,
+    failed: bool,
+}
+
+impl PathPicker {
+    /// `window` is the scope of the window's pickers ([`DialogKey::in_window`]), and `name` tells
+    /// this field from the others there.
+    pub fn new(window: &str, name: &str) -> Self {
+        Self {
+            path: String::new(),
+            key: DialogKey::in_window(window, name),
+            pump: crate::DialogPump::for_window(window),
+            queue: QueuedDialogs::new(),
+            waiting: false,
+            failed: false,
+        }
+    }
+
+    /// The path that can be used now: not while a part of it is still being composed.
+    pub fn ready(&self, ui: &Ui<'_>) -> bool {
+        !self.path.trim().is_empty() && ui.input().preedit.is_empty()
+    }
+
+    /// Draws the field, named `label`, and the button that picks a `kind` of path. Call it in every
+    /// frame that the field is shown in: it also takes the answer. Returns the field.
+    pub fn show(&mut self, ui: &mut Ui<'_>, stops: Option<&mut TabStops>, label: Key, pick: Key, kind: PickKind, enabled: bool) -> Response {
+        self.pump.pump(ui, &self.queue);
+        if let Some(outcome) = self.queue.take_outcome(&self.key) {
+            self.take(outcome);
+        }
+        let enabled = enabled && !self.waiting;
+        let gap = ui.theme().spacing * 0.5;
+        let (field, button) = ui.row().w_fill().gap(gap).items_center().children(|ui| {
+            let field = ui.text_input(&mut self.path).w_fill().aria_label(label.to_string()).placeholder(label.to_string()).response();
+            let button = ui.button("").icon(IconName::Folder).icon_only().ghost().disabled(!enabled)
+                .aria_label(pick.to_string()).tooltip(pick.to_string()).response();
+            (field, button)
+        });
+        if let Some(stops) = stops {
+            stops.add(&field);
+            if enabled {
+                stops.add(&button);
+            }
+        }
+        if enabled && button.clicked() {
+            let mut request = PickRequest::new(kind).title(pick.to_string());
+            if kind != PickKind::Folder {
+                request = request.filter(FileFilter::new("JSON", &["json"]));
+            }
+            if kind == PickKind::Save {
+                request = request.file_name("workflow.json");
+            }
+            self.waiting = self.queue.request(self.key.clone(), request).is_ok();
+            self.failed = !self.waiting;
+        }
+        if self.failed {
+            ui.text(words::PICK_ERROR).w_fill();
+        }
+        field
+    }
+
+    fn take(&mut self, outcome: DialogOutcome) {
+        self.waiting = false;
+        let picked = match outcome {
+            DialogOutcome::Cancelled => return,
+            DialogOutcome::Picked(paths) => paths.into_iter().next().and_then(|path| path.into_os_string().into_string().ok()),
+            DialogOutcome::Unavailable => None,
+        };
+        self.failed = picked.is_none();
+        if let Some(path) = picked {
+            self.path = path;
+        }
+    }
+}

@@ -10,6 +10,7 @@ use segal_cpui::{ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemLine, ItemLis
 pub(super) enum Command {
     Rename,
     Duplicate,
+    Export,
     Delete,
 }
 
@@ -26,6 +27,8 @@ enum Prompt {
     Start(u64, Box<StartPrompt>),
     Rename(u64, String),
     Delete(Box<Project>),
+    Import,
+    Export(Box<Project>),
 }
 const DIALOG: &str = "sidebar-confirm";
 
@@ -94,6 +97,7 @@ pub(super) struct Sidebar {
     pub(super) width: super::list_width::ListWidth,
     pub(super) running: Option<Project>,
     prompt: Option<Prompt>,
+    share: super::share::Share,
     message: Option<astarot_i18n::Key>,
     undo: bool,
     refocus: bool,
@@ -767,16 +771,23 @@ impl NodeGraphViewState {
         let projects = cx.projects;
         let rename = words::RENAME.to_string();
         let duplicate = ng::DUPLICATE_PLAN.to_string();
+        let export = ng::share::EXPORT_ITEM.to_string();
         let delete = words::REMOVE.to_string();
+        // The default has the second and the third, and one without a file the first two.
         let commands = [
+            ItemCommand {
+                action: Command::Rename,
+                label: &rename,
+                destructive: false,
+            },
             ItemCommand {
                 action: Command::Duplicate,
                 label: &duplicate,
                 destructive: false,
             },
             ItemCommand {
-                action: Command::Rename,
-                label: &rename,
+                action: Command::Export,
+                label: &export,
                 destructive: false,
             },
             ItemCommand {
@@ -805,12 +816,12 @@ impl NodeGraphViewState {
                 } else {
                     None
                 },
-                commands: &commands[..if row.id == 0 {
-                    1
+                commands: &commands[if row.id == 0 {
+                    1..3
                 } else if is_unsaved_plan_id(row.id) || row.missing {
-                    2
+                    0..2
                 } else {
-                    3
+                    0..4
                 }],
             })
             .collect();
@@ -1278,6 +1289,12 @@ impl NodeGraphViewState {
                         self.ask_to_leave(Leaving::Duplicate(other));
                     }
                     Command::Rename => self.sidebar.prompt = Some(Prompt::Rename(id, project.name)),
+                    Command::Export => {
+                        // What is saved: the edits are not in a file yet.
+                        let saved = projects.saved.iter().find(|p| p.id == id).unwrap_or(&projects.default).clone();
+                        actions.push(NodeGraphAction::Files(FileAction::Preview(Box::new(saved.clone()))));
+                        self.sidebar.prompt = Some(Prompt::Export(Box::new(saved)));
+                    }
                     Command::Delete => {
                         if id == self.current_plan_id()
                             || projects.active.as_ref().is_some_and(|p| p.id == id)
@@ -1310,7 +1327,35 @@ impl NodeGraphViewState {
             Some(Prompt::Start(id, request)) => self.ask_to_start(ui, cx, id, request, actions),
             Some(Prompt::Rename(id, name)) => self.ask_for_name(ui, cx, id, name),
             Some(Prompt::Delete(project)) => self.ask_to_delete(ui, cx, project, actions),
+            Some(Prompt::Import) => {
+                let done = self.sidebar.share.import(ui, cx, DIALOG, actions);
+                self.end_share(ui, done, Prompt::Import);
+            }
+            Some(Prompt::Export(project)) => {
+                let edited = project.id == self.current_plan_id() && (self.has_unsaved_edits() || self.settings.has_draft());
+                let done = self.sidebar.share.export(ui, cx, DIALOG, &project, edited, actions);
+                self.end_share(ui, done, Prompt::Export(project));
+            }
             None => {}
+        }
+    }
+
+    /// Shows the row of the workflow `id`, with the keyboard on it.
+    pub(super) fn show_workflow_row(&mut self, id: u64) {
+        self.sidebar.rows.0.focus_row(id);
+    }
+
+    pub(super) fn ask_for_import(&mut self, ui: &mut Ui<'_>) {
+        self.sidebar.prompt = Some(Prompt::Import);
+        ui.open_dialog(DIALOG);
+    }
+
+    fn end_share(&mut self, ui: &mut Ui<'_>, done: bool, prompt: Prompt) {
+        if done {
+            ui.close_dialog(DIALOG);
+            ui.request_repaint();
+        } else {
+            self.sidebar.prompt = Some(prompt);
         }
     }
 

@@ -58,9 +58,8 @@ use crate::node_graph::{EDGE, FOOT, LiveAudienceSummary, NodeGraphAction, NodeGr
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{CAPTION_WINDOW, MIC_WAIT, Notice, NoticeTone, Notices, caption_window_notice, mic_wait_notice, startup_failure_reason};
-use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext, PanelRefusal};
+use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext, PanelRefusal, WorkflowsView};
 use crate::quick_chat::{QuickChat, QuickChatAction, QuickChatContext, QuickChatState, quick_chat_window};
-use crate::quick_settings::QuickSettings;
 use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
 use crate::appearance_page::AppearancePage;
@@ -356,8 +355,6 @@ pub struct SettingsApp {
     failure_shown: Option<(String, String)>,
     /// What was last said to be wrong with the desktop captions' window, until it is over.
     caption_window_said: Option<Key>,
-    /// The control panel's quick settings.
-    quick: QuickSettings,
     /// The VRChat page of the settings.
     vrchat: VrchatPage,
     /// The "Captions and VR" page of the settings.
@@ -701,7 +698,6 @@ impl SettingsApp {
             mic_wait_said: None,
             failure_shown: None,
             caption_window_said: None,
-            quick: QuickSettings::new(),
             vrchat: {
                 // The advanced page sets where OSC is sent, and chat reading has a page of its
                 // own: the VRChat page shows the way to both.
@@ -1549,8 +1545,7 @@ impl App for SettingsApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.check_project_stop();
         if let Some(imported) = self.io_flow.poll_files() {
-            self.node_graph.on_external_project_saved(imported.clone());
-            self.panel.saved_project(imported);
+            self.node_graph.on_imported_project(&imported);
         }
         let was_pending = self.node_graph.recovery.pending;
         if let Some(wait) = self.poll_project_switch() {
@@ -1619,7 +1614,7 @@ impl App for SettingsApp {
             // yet, whatever the one before it was told.
             self.main_on_top = None;
         }
-        // Always on top as it is saved now: the control panel's quick setting changes it too.
+        // Always on top as it is saved now: another screen may have changed it.
         let on_top: bool = self.config.read(keys::ENABLE_FOREGROUND);
         if self.main_on_top != Some(on_top) {
             self.main_on_top = Some(on_top);
@@ -1688,7 +1683,7 @@ impl App for SettingsApp {
             let refresh = self.io_flow.library_refresh_due(now);
             ui.request_repaint_after(crate::io_flow::FLOW_EVERY);
             if let Some(controller) = &self.realtime {
-                let p = self.io_flow.projects(controller, true, refresh);
+                let p = self.io_flow.projects(controller, refresh);
                 let state = controller.backend().core().graph_view_state();
                 self.node_graph.restore_view_state(state, &p);
                 p
@@ -1699,7 +1694,6 @@ impl App for SettingsApp {
                     active: None,
                     local_stands_in: false,
                     saved: Vec::new(),
-                    forecast: Vec::new(),
                     recording: false,
                     saving: None,
                     file_updates: Vec::new(),
@@ -1707,7 +1701,7 @@ impl App for SettingsApp {
                     incomplete: false,
                     epoch: 0,
                     problems: Vec::new(),
-                    setup: Vec::new(),
+                    file_problems: Vec::new(),
                     preview: None,
                     prepared: None,
                     busy: false,
@@ -2131,10 +2125,15 @@ impl App for SettingsApp {
                     if let Some(controller) = &self.realtime
                         && let Some(saved) = self.io_flow.save(controller, *project)
                     {
-                        self.node_graph.on_saved_project(draft_id, saved.clone());
-                        self.panel.saved_project(saved);
+                        self.node_graph.on_saved_project(draft_id, saved);
                     }
                     self.node_graph.await_answer();
+                    ui.request_repaint();
+                }
+                NodeGraphAction::Files(action) => {
+                    if let Some(controller) = &self.realtime {
+                        self.io_flow.files(controller, action);
+                    }
                     ui.request_repaint();
                 }
                 NodeGraphAction::ApplyProject(project) => {
@@ -3019,11 +3018,6 @@ impl SettingsApp {
             ui.request_repaint_after(Duration::from_millis(50));
         }
         let message = link.as_ref().map(|_| MessageView { rules, waiting_for_logs, sending: self.message.is_sending(), failure: failure.as_deref() });
-        let quick = link.as_ref().map(|link| {
-            self.quick.poll(link);
-            self.quick.view(link, realtime_snap.as_ref())
-        });
-        let quick_refusal = self.quick.refusal().map(str::to_owned);
         // The language settings are read while the panel is open, and again after each change.
         if let Some(link) = &link
             && let Some(wait) = self.languages.poll(link, now)
@@ -3031,19 +3025,15 @@ impl SettingsApp {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
         }
         let languages = self.languages.view();
-        // The inputs and outputs keep the times of each message the core reports, and read the
-        // routes and the GPUs' memory only while their section is open.
-        let flow = link.as_ref().map(|link| {
-            let refresh = self.io_flow.refresh_due(now);
-            if let Some(wait) = self.io_flow.poll(link, now, self.panel.is_flow_open()) {
-                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
-            }
-            let mut view = self.io_flow.view();
-            if let Some(controller) = &self.realtime && ready {
-                view.projects = Some(self.io_flow.projects(controller, self.panel.is_flow_open(), refresh));
-            }
-            view
+        let workflows = self.realtime.clone().filter(|_| ready || ended).map(|controller| {
+            ui.request_repaint_after(crate::io_flow::FLOW_EVERY);
+            let refresh = self.io_flow.library_refresh_due(now);
+            let projects = self.io_flow.projects(&controller, refresh);
+            let audience = self.build_live_audience(Some(&projects));
+            let running = controller.backend().core().running_workflow();
+            WorkflowsView { projects, audience, running, offline: ended }
         });
+        let caption_overlay = realtime_snap.as_ref().filter(|snap| snap.caption_overlay_available).map(|snap| snap.caption_overlay_enabled);
         let language_refusal = self.languages.refusal().map(str::to_owned);
         // The saved phrases with words or audio, while their feature is on.
         let phrases: Vec<crate::panel::PhraseButton> = if crate::saved_phrases_page::is_on(&self.config) {
@@ -3062,7 +3052,7 @@ impl SettingsApp {
             &PanelContext {
                 theme: &theme,
                 ready,
-                ended: link.as_ref().is_some_and(|link| link.exit_code().is_some()),
+                ended,
                 startup_step: self.notices.startup_step(),
                 talk: link.as_ref().map(|link| link.talk_ai()),
                 voice: self.voice.state(),
@@ -3072,9 +3062,8 @@ impl SettingsApp {
                 message,
                 languages: languages.as_ref(),
                 language_refusal: language_refusal.as_deref(),
-                quick,
-                quick_refusal: quick_refusal.as_deref(),
-                flow: flow.as_ref(),
+                caption_overlay,
+                workflows: workflows.as_ref(),
                 phrases: &phrases,
             },
             &mut draft,
@@ -3112,12 +3101,6 @@ impl SettingsApp {
                     }
                     ui.request_repaint();
                 }
-                PanelAction::ToggleMuteSync => {
-                    if let Some(link) = &link {
-                        self.quick.toggle_mute_sync(link);
-                    }
-                    ui.request_repaint();
-                }
                 // The language settings: each press asks the core for one change.
                 PanelAction::SetPreset(_)
                 | PanelAction::SetYourLanguage(_)
@@ -3142,17 +3125,8 @@ impl SettingsApp {
                 }
                 PanelAction::ToggleCaptionOverlay => {
                     // The same switch as on the speech recognition page, with the core's value.
-                    if let (Some(realtime), Some(on)) = (&self.realtime, quick.and_then(|quick| quick.caption_overlay)) {
+                    if let (Some(realtime), Some(on)) = (&self.realtime, caption_overlay) {
                         realtime.set_caption_overlay_enabled(!on);
-                    }
-                    ui.request_repaint();
-                }
-                PanelAction::ToggleForeground => {
-                    // The setting the appearance page has: saved, and taken up by each window
-                    // in its next frame.
-                    let on: bool = self.config.read(keys::ENABLE_FOREGROUND);
-                    if self.config.write(keys::ENABLE_FOREGROUND, !on).is_err() {
-                        self.record_write_err(&text::display::FOREGROUND.to_string(), text::status::REFUSED_UPDATE);
                     }
                     ui.request_repaint();
                 }
@@ -3181,10 +3155,6 @@ impl SettingsApp {
                 // The settings open on the page that provides what the switch misses.
                 PanelAction::OpenSettingsPage(page) => {
                     self.leave_graph_for(Some(page));
-                    self.platform.commands.send(AppCommand::OpenSettings);
-                }
-                PanelAction::OpenRouteGraph => {
-                    self.graph_workspace = true;
                     self.platform.commands.send(AppCommand::OpenSettings);
                 }
                 PanelAction::OpenInGraph(id) => {

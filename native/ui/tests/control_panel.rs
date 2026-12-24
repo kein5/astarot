@@ -9,14 +9,15 @@ use std::time::{Duration, Instant};
 
 use astarot_i18n::keys::main_page as main_page_text;
 use astarot_i18n::keys::{companion, voice, voice_ui};
+use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
 use astarot_ui::voice_controls::{STOPPED_FOR, VoiceAction, VoiceState};
 use astarot_ui::feature_switches::Block;
 use astarot_ui::settings_frame::PageId;
 use astarot_ui::message_box::SendRules;
-use astarot_ui::panel::{MessageView, PanelRefusal, PhraseButton};
-use astarot_ui::io_flow::{FlowView, IoFlow};
+use astarot_ui::panel::{MessageView, PanelRefusal, PhraseButton, WorkflowsView};
+use astarot_ui::io_flow::{FileAction, Projects};
+use astarot_ui::node_graph::LiveAudienceSummary;
 use astarot_ui::language_settings::{EngineChoice, LanguageView};
-use astarot_ui::quick_settings::QuickView;
 use astarot_ui::{ControlPanel, Feature, PanelAction, PanelContext, SwitchView};
 use cpui::accesskit::{Node, NodeId, Role, Toggled};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
@@ -35,9 +36,9 @@ struct Host {
     explained: Option<Feature>,
     switch_refusal: Option<PanelRefusal>,
     message: Option<MessageView<'static>>,
-    quick: Option<QuickView>,
+    captions: Option<bool>,
     languages: Option<LanguageView>,
-    flow: Option<FlowView>,
+    workflows: Option<WorkflowsView>,
     phrases: Vec<PhraseButton>,
     draft: String,
     /// Everything the panel asked for, in order.
@@ -62,9 +63,8 @@ impl App for Host {
                 message: self.message,
                 languages: self.languages.as_ref(),
                 language_refusal: None,
-                quick: self.quick,
-                quick_refusal: None,
-                flow: self.flow.as_ref(),
+                caption_overlay: self.captions,
+                workflows: self.workflows.as_ref(),
                 phrases: &self.phrases,
             },
             &mut self.draft,
@@ -100,9 +100,9 @@ impl Stage {
             explained: None,
             switch_refusal: None,
             message: None,
-            quick: None,
+            captions: None,
             languages: None,
-            flow: None,
+            workflows: None,
             phrases: Vec::new(),
             draft: String::new(),
             asked: Vec::new(),
@@ -500,6 +500,9 @@ fn switch(feature: Feature) -> SwitchView {
     SwitchView { feature, on: false, pending: false, starting: false, waiting: false, block: None, status: None, level: None }
 }
 
+/// The switches in the order the panel shows them: the way of a message.
+const SHOWN: [Feature; 6] = [Feature::MicInput, Feature::Listening, Feature::ChatReading, Feature::Translation, Feature::Tts, Feature::Rvc];
+
 fn six() -> Vec<SwitchView> {
     Feature::ALL.iter().map(|feature| switch(*feature)).collect()
 }
@@ -516,14 +519,12 @@ fn name(feature: Feature) -> String {
 }
 
 #[test]
-fn the_six_switches_are_listed_in_order_under_their_names_in_both_languages() {
+fn the_switches_are_listed_from_the_inputs_to_the_outputs_under_their_names_in_both_languages() {
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
         let stage = with_switches(six());
         let listed: Vec<String> = stage.names().into_iter().filter(|(role, _)| *role == Role::Switch).map(|(_, name)| name).collect();
-        let expected: Vec<String> = Feature::ALL.iter().map(|feature| name(*feature)).collect();
-        assert_eq!(listed, expected, "{language}");
-        assert!(stage.says(&companion::STATE_IDLE.to_string()), "{language}: all off");
+        assert_eq!(listed, SHOWN.map(name), "{language}");
     }
 }
 
@@ -534,7 +535,6 @@ fn a_switch_shows_the_reported_state_and_asks_for_its_toggle() {
     switches[0].on = true;
     switches[4].on = true;
     let mut stage = with_switches(switches);
-    assert!(stage.says("In use (2 on)"), "{:?}", stage.names());
     assert_eq!(stage.node(Role::Switch, &name(Feature::Translation)).toggled(), Some(Toggled::True));
     assert_eq!(stage.node(Role::Switch, &name(Feature::Listening)).toggled(), Some(Toggled::False));
 
@@ -593,12 +593,12 @@ fn at_200_percent_a_switch_takes_a_press_where_its_track_would_reach() {
     stage.app.switches = six();
     stage.frames(3);
     // The first switch is in sight without a scroll.
-    let first = name(Feature::Translation);
+    let first = name(Feature::MicInput);
     let own = stage.rect(Role::Switch, &first);
     let at = (own.x + own.w - 36.0 * 2.0 + 2.0, own.y + own.h / 2.0);
     assert!(at.0 < own.x, "outside what CPUI's switch takes: {own:?}");
     stage.press_at(at.0, at.1);
-    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::Translation)]);
+    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::MicInput)]);
     // The keyboard is on it, as after a press on the switch.
     assert_eq!(stage.focused(), Some((Role::Switch, first)));
 }
@@ -911,115 +911,6 @@ fn while_the_core_starts_the_panel_says_so_and_how_far_it_has_come() {
         assert!(!stage.says(&status), "{language}");
     }
 }
-// ---- The quick settings ----
-
-#[test]
-fn the_quick_settings_open_from_a_button_that_says_how_many_are_on() {
-    let _language = astarot_i18n::testing::use_language("en");
-    let mut stage = with_switches(six());
-    stage.app.quick = Some(QuickView { mute_sync: true, mute_sync_pending: false, caption_overlay: Some(false), foreground: false });
-    stage.frames(3);
-    let opener = "Quick settings · 1 on";
-    assert_eq!(stage.node(Role::Button, opener).toggled(), Some(Toggled::False));
-    let sync = "VRC mic mute sync";
-    assert!(stage.find(Role::Switch, sync).is_none(), "closed until asked for");
-
-    stage.tab_to(Role::Button, opener);
-    stage.key(Key::Space);
-    assert_eq!(stage.node(Role::Switch, sync).toggled(), Some(Toggled::True));
-    assert_eq!(stage.node(Role::Switch, "Caption overlay").toggled(), Some(Toggled::False));
-    // Each asks its host for the toggle, and shows the core's value until it changes.
-    stage.key(Key::Tab);
-    assert_eq!(stage.focused(), Some((Role::Switch, sync.to_owned())));
-    stage.key(Key::Space);
-    stage.key(Key::Tab);
-    stage.key(Key::Space);
-    // Always on top is the last of them, and is the saved setting: off here.
-    stage.key(Key::Tab);
-    assert_eq!(stage.focused(), Some((Role::Switch, "Always on top".to_owned())));
-    assert_eq!(stage.node(Role::Switch, "Always on top").toggled(), Some(Toggled::False));
-    stage.key(Key::Space);
-    assert_eq!(stage.take_asked(), [PanelAction::ToggleMuteSync, PanelAction::ToggleCaptionOverlay, PanelAction::ToggleForeground]);
-    assert_eq!(stage.node(Role::Switch, sync).toggled(), Some(Toggled::True));
-
-    // All off, and no caption overlay on this PC: its switch is not offered.
-    stage.app.quick = Some(QuickView { mute_sync: false, mute_sync_pending: true, caption_overlay: None, foreground: false });
-    stage.frames(3);
-    assert!(stage.find(Role::Button, "Quick settings · 0 on").is_some(), "{:?}", stage.names());
-    assert!(stage.find(Role::Switch, "Caption overlay").is_none());
-    assert!(stage.node(Role::Switch, sync).is_disabled(), "a change on its way takes no other");
-
-    // Always on top counts among those that are on, and shows on.
-    stage.app.quick = Some(QuickView { foreground: true, ..QuickView::default() });
-    stage.frames(3);
-    assert!(stage.find(Role::Button, "Quick settings · 1 on").is_some(), "{:?}", stage.names());
-    assert_eq!(stage.node(Role::Switch, "Always on top").toggled(), Some(Toggled::True));
-}
-// ---- The inputs and outputs ----
-
-#[test]
-fn the_inputs_and_outputs_open_from_a_button_and_say_the_routes_the_times_and_the_gpu_memory() {
-    let _language = astarot_i18n::testing::use_language("en");
-    let mut flow = IoFlow::new();
-    let mut stage = with_switches(six());
-    stage.app.flow = Some(flow.view());
-    stage.frames(3);
-    let opener = "Inputs and outputs";
-    assert_eq!(stage.node(Role::Button, opener).toggled(), Some(Toggled::False));
-    assert!(!stage.app.panel.is_flow_open(), "closed, so its host reads nothing");
-    assert!(!stage.says("Reading the settings"));
-
-    stage.tab_to(Role::Button, opener);
-    stage.key(Key::Space);
-    assert!(stage.app.panel.is_flow_open());
-    // Open before the core has answered: it says that it is reading.
-    assert!(stage.says("Reading the settings"), "{:?}", stage.names());
-    assert!(stage.says("Reading the VRAM in use."));
-
-    let route = json!({
-        "voice": { "on": true, "translation": { "on": false, "targets": [] }, "outputs": [
-            { "id": "chatbox", "on": true, "reason": null, "content": "original" },
-            { "id": "speech", "on": false, "reason": "tts_off" },
-        ] },
-        "chat": { "on": true, "translation": { "on": false, "targets": [] }, "outputs": [] },
-    });
-    let gb = 1024_u64 * 1024 * 1024;
-    let memory = json!({ "state": "ready", "age_ms": 100, "gpus": [
-        { "name": "GPU A", "total": 8 * gb, "used": 3 * gb, "app": { "speech": 2 * gb, "conversion": 0, "other": 0 }, "app_shared": 0 },
-    ] });
-    let spoken = json!({ "id": "a", "input": "voice", "text": "hello", "origin": "recognition",
-        "stages": { "recognition": 300, "deliver": 10 }, "outputs": { "chatbox": { "state": "sent", "at_ms": 320 } } });
-    flow.set_for_test(Some(route), Some(memory), &[spoken]);
-    stage.app.flow = Some(flow.view());
-    stage.frames(3);
-    assert!(!stage.says("Reading the settings"));
-    // Each input is a group of its own, named for assistive technology.
-    assert!(stage.find(Role::Group, "Your voice").is_some(), "{:?}", stage.names());
-    assert!(stage.find(Role::Group, "Chat").is_some());
-    for words in [
-        "VRChat chatbox",
-        "Original",
-        "Not used: Text to speech (Text to speech (TTS) is off)",
-        "Latest: “hello”",
-        "Speech recognition",
-        "300 ms",
-        "Handing to outputs",
-        "10 ms",
-        "Total",
-        "320 ms",
-        "Counted from the start of speech recognition",
-        // The chat has no message measured yet.
-        "Nothing measured yet. Speak or send a chat message to see it here.",
-        "GPU memory (VRAM)",
-        "GPU A",
-        "ASTAROT uses 2.0 GiB",
-        "Whole GPU 3.0 GiB / 8.0 GiB",
-    ] {
-        assert!(stage.says(words), "{words}: {:?}", stage.names());
-    }
-    assert_eq!(stage.take_asked(), [], "reading it asks for nothing");
-}
-
 // ---- The language settings ----
 
 fn language_view() -> LanguageView {
@@ -1098,14 +989,13 @@ fn a_language_is_found_by_its_english_name_on_a_japanese_screen() {
 }
 
 #[test]
-fn a_press_anywhere_on_a_row_opens_and_closes_what_is_under_it_and_its_controls_share_one_edge() {
+fn a_press_anywhere_on_a_row_opens_and_closes_what_is_under_it() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::sized(VoiceState::default(), 340.0, 900.0, 100);
     stage.app.switches = six();
     stage.app.languages = Some(language_view());
-    stage.app.quick = Some(QuickView { mute_sync: true, mute_sync_pending: false, caption_overlay: Some(false), foreground: false });
     stage.frames(3);
-    let opener = "Quick settings · 1 on";
+    let opener = "Language settings · Japanese (Japan) → English (United States)";
     let arrow = stage.rect(Role::Button, opener);
     // On the row's name, far from the arrow that has the keyboard's place.
     let on_name = (40.0, arrow.y + arrow.h / 2.0);
@@ -1113,10 +1003,6 @@ fn a_press_anywhere_on_a_row_opens_and_closes_what_is_under_it_and_its_controls_
     stage.press_at(on_name.0, on_name.1);
     assert_eq!(stage.node(Role::Button, opener).toggled(), Some(Toggled::True));
     assert_eq!(stage.focused(), Some((Role::Button, opener.to_owned())));
-    // The quick settings' switches stand in one column with the features'.
-    let feature = stage.rect(Role::Switch, &name(Feature::Translation));
-    let quick = stage.rect(Role::Switch, "VRC mic mute sync");
-    assert_eq!((feature.x, feature.w), (quick.x, quick.w));
     // Under the pointer the arrow's own button takes the press, once.
     stage.click(Role::Button, opener);
     assert_eq!(stage.node(Role::Button, opener).toggled(), Some(Toggled::False));
@@ -1277,9 +1163,9 @@ fn default_panel_size_shows_all_six_switches_without_clipping() {
             explained: None,
             switch_refusal: None,
             message: Some(MessageView { waiting_for_logs: false, rules: SendRules::default(), sending: false, failure: None }),
-            quick: None,
+            captions: None,
             languages: None,
-            flow: None,
+            workflows: None,
             phrases: Vec::new(),
             draft: String::new(),
             asked: Vec::new(),
@@ -1433,7 +1319,6 @@ fn talk_ai_panel_keeps_sending_status_until_the_core_confirms_the_end() {
             ..Default::default()
         });
         stage.frames(3);
-        assert!(!stage.says(&companion::STATE_IDLE.to_string()));
         assert!(stage.says(&band::ENDING.to_string()));
         assert!(stage.says(&band::OUTPUT_ON.to_string()));
         if direct {
@@ -1450,15 +1335,10 @@ fn talk_ai_panel_keeps_sending_status_until_the_core_confirms_the_end() {
 
         stage.app.talk = Some(Snapshot::default());
         stage.frames(3);
-        assert!(stage.says(&companion::STATE_IDLE.to_string()));
         assert!(!stage.says("Example"));
         assert!(!stage.says(&band::OUTPUT_ON.to_string()));
         assert!(stage.find(Role::Button, &stop).is_none());
     }
-}
-
-fn plan_stage(width: f32, height: f32) -> Stage {
-    plan_stage_at(width, height, 100)
 }
 
 /// The default workflow of new settings, `change`d first.
@@ -1474,174 +1354,348 @@ fn default_plan(change: impl FnOnce(&astarot_core::config::Config)) -> astarot_c
     astarot_core::controller::messages::plan::Project::from_config(&config)
 }
 
-fn plan_stage_at(width: f32, height: f32, scaling: i64) -> Stage {
-    use astarot_ui::io_flow::Projects;
-    let mut stage = Stage::sized(VoiceState::default(), width, height, scaling);
+/// The default workflow of new settings, with nothing on.
+fn workflows() -> WorkflowsView {
+    WorkflowsView {
+        projects: Projects {
+            default: default_plan(|_| ()), active: None, local_stands_in: false, saved: vec![], saving: None, file_updates: vec![],
+            warning_ids: vec![], incomplete: false, epoch: 0, problems: vec![], file_problems: vec![], preview: None, prepared: None,
+            recording: false, busy: false, stopping: false, last_stop: None, notice: None,
+        },
+        audience: LiveAudienceSummary::default(),
+        running: None,
+        offline: false,
+    }
+}
+
+/// The panel of a core that has its workflows, on the default one.
+fn plan_stage(width: f32, height: f32) -> Stage {
+    let mut stage = Stage::sized(VoiceState::default(), width, height, 100);
     stage.app.switches = six();
-    let mut flow = IoFlow::new().view();
-    flow.projects = Some(Projects { default: default_plan(|_| ()), active: None, local_stands_in: false, saved: vec![],
-        forecast: vec![], saving: None, file_updates: vec![], warning_ids: vec![], incomplete: false, epoch: 0, setup: vec![], problems: vec![], preview: None, prepared: None, recording: false, busy: false, stopping: false, last_stop: None, notice: None });
-    stage.app.flow = Some(flow);
+    stage.app.captions = Some(false);
+    stage.app.workflows = Some(workflows());
     stage.frames(3);
     stage
 }
 
+impl Stage {
+    fn workflows(&mut self) -> &mut WorkflowsView {
+        self.app.workflows.as_mut().expect("the workflows")
+    }
+
+    fn projects(&mut self) -> &mut Projects {
+        &mut self.workflows().projects
+    }
+
+    /// Saves a workflow of `template` under `name`, and answers its number.
+    fn save(&mut self, name: &str, template: WorkflowTemplate) -> u64 {
+        let projects = self.projects();
+        let mut project = projects.default.duplicate(name.into());
+        project.id = projects.saved.len() as u64 + 1;
+        project.revision = 1;
+        project.graph = template.build_graph("1");
+        // Sending to VRChat waits for its own confirmation, and has no switch here.
+        for node in project.graph.nodes.clone().iter().filter(|node| node.kind != "core.chatbox") {
+            project.graph.set_node_enabled(&node.id, true).expect("a node of its own");
+        }
+        projects.saved.push(project);
+        projects.saved.len() as u64
+    }
+
+    fn apply(&mut self, id: u64) {
+        let projects = self.projects();
+        projects.active = projects.saved.iter().find(|project| project.id == id).cloned();
+    }
+
+    fn switches(&self) -> Vec<String> {
+        self.names().into_iter().filter(|(role, _)| *role == Role::Switch).map(|(_, name)| name).collect()
+    }
+}
+
+fn default_name() -> String {
+    astarot_i18n::keys::node_graph::sidebar::DEFAULT_NAME.to_string()
+}
+
 #[test]
-fn the_words_that_open_a_plan_in_the_graph_fit_their_button_at_every_scale() {
+fn the_panel_has_a_switch_for_each_feature_that_the_workflow_uses() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = plan_stage(340., 900.);
+        let captions = astarot_i18n::keys::cpui::settings::voice_route::CAPTION_OVERLAY.to_string();
+        let listed = |workflow: &str, features: &[Feature]| {
+            let mut listed = vec![workflow.to_owned()];
+            listed.extend(features.iter().map(|feature| name(*feature)));
+            listed.push(captions.clone());
+            listed
+        };
+        // The default workflow is what the settings are: it has all of them.
+        assert_eq!(stage.switches(), listed(&default_name(), &SHOWN), "{language}");
+
+        let (words, speech) = (stage.save("Words", WorkflowTemplate::CaptionOnly), stage.save("Speech", WorkflowTemplate::CaptionAndSpeech));
+        stage.apply(words);
+        stage.frames(3);
+        assert_eq!(stage.switches(), listed("Words", &[Feature::MicInput, Feature::Translation]), "{language}");
+        assert!(!stage.says("VOICEVOX"));
+        // What reads the text aloud is the node's own.
+        stage.apply(speech);
+        stage.frames(3);
+        assert_eq!(stage.switches(), listed("Speech", &[Feature::MicInput, Feature::Translation, Feature::Tts]), "{language}");
+        assert!(stage.says("VOICEVOX"), "{language}: {:?}", stage.names());
+        // A node that is off in the graph does nothing to turn on.
+        assert!(stage.projects().active.as_mut().unwrap().graph.set_node_enabled("tpl.voicevox", false).unwrap());
+        stage.app.captions = None;
+        stage.frames(3);
+        assert_eq!(stage.switches(), ["Speech".to_owned(), name(Feature::MicInput), name(Feature::Translation)], "{language}");
+    }
+}
+
+#[test]
+fn what_is_on_beside_the_workflow_can_be_turned_off_from_the_panel_too() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = plan_stage(340., 900.);
+    let words = stage.save("Words", WorkflowTemplate::CaptionOnly);
+    stage.apply(words);
+    stage.frames(3);
+    let (heading, listening) = (companion::OUTSIDE.to_string(), name(Feature::Listening));
+    assert!(stage.find(Role::Group, &heading).is_none() && stage.find(Role::Switch, &listening).is_none());
+    stage.app.switches.iter_mut().find(|switch| switch.feature == Feature::Listening).unwrap().on = true;
+    stage.frames(3);
+    assert!(stage.find(Role::Group, &heading).is_some());
+    assert!(stage.rect(Role::Switch, &listening).y > stage.rect(Role::Switch, &name(Feature::Translation)).y);
+    stage.click(Role::Switch, &listening);
+    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::Listening)]);
+    // So is why one that a hotkey pressed did not start.
+    stage.app.switches = six();
+    stage.app.switch_refusal = Some(PanelRefusal { feature: Some(Feature::Rvc), words: "refused, in words".into(), page: None });
+    stage.frames(3);
+    assert!(stage.says("refused, in words") && stage.find(Role::Switch, &name(Feature::Rvc)).is_some());
+    assert!(stage.find(Role::Switch, &listening).is_none());
+}
+
+#[test]
+fn a_workflow_is_turned_on_and_off_and_opened_in_the_graph_from_its_row() {
+    use astarot_i18n::keys::io_flow as words;
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = plan_stage(300., 560.);
+    let long = "日本語の長い会話用のワークフロー";
+    let id = stage.save(long, WorkflowTemplate::CaptionOnly);
+    stage.frames(3);
+    let others = companion::OTHERS.to_string();
+    let in_graph = |name: &str| format!("{} · {name}", words::OPEN_IN_GRAPH);
+    stage.click(Role::Button, &in_graph(&default_name()));
+    assert_eq!(stage.take_asked(), [PanelAction::OpenInGraph(0)]);
+    assert!(stage.find(Role::Switch, long).is_none(), "closed until asked for");
+    stage.tab_to(Role::Button, &others);
+    stage.key(Key::Space);
+    stage.tab_to(Role::Button, &in_graph(long));
+    let rect = stage.rect(Role::Button, &in_graph(long));
+    assert!(rect.x >= 0. && rect.x + rect.w <= 300., "{rect:?}");
+    stage.key(Key::Space);
+    assert_eq!(stage.take_asked(), [PanelAction::OpenInGraph(id)]);
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some((Role::Switch, long.to_owned())));
+    stage.key(Key::Space);
+    let project = stage.projects().saved[0].clone();
+    assert_eq!(stage.take_asked(), [PanelAction::ApplyProject(Box::new(project.clone()))]);
+    assert_eq!(stage.node(Role::Switch, long).toggled(), Some(Toggled::False), "it shows what the core says");
+
+    // It runs: its row heads the panel, with the way to turn it off, which asks first as Stop all.
+    stage.apply(id);
+    stage.workflows().running = Some(project);
+    stage.workflows().audience.mic_live = true;
+    stage.frames(3);
+    assert_eq!(stage.switches()[0], long);
+    assert_eq!(stage.node(Role::Switch, long).toggled(), Some(Toggled::True));
+    stage.click(Role::Switch, long);
+    assert_eq!(stage.take_asked(), [PanelAction::StopAll]);
+    // The default one is among the others now.
+    assert_eq!(stage.node(Role::Switch, &default_name()).toggled(), Some(Toggled::False));
+
+    // While a workflow is on its way on or off, no other is asked for. A look at one can be.
+    stage.projects().busy = true;
+    stage.frames(3);
+    assert!(stage.node(Role::Switch, long).is_disabled() && stage.node(Role::Switch, &default_name()).is_disabled());
+    stage.click(Role::Button, &in_graph(long));
+    assert_eq!(stage.take_asked(), [PanelAction::OpenInGraph(id)]);
+    // Nor one with parts this version does not know.
+    stage.projects().busy = false;
+    stage.projects().active = None;
+    stage.projects().saved[0].unresolved = vec!["future.node".into()];
+    stage.workflows().running = None;
+    stage.workflows().audience.mic_live = false;
+    stage.frames(3);
+    assert!(stage.node(Role::Switch, long).is_disabled());
+    // Its file went: so does its row.
+    stage.projects().saved.clear();
+    stage.frames(3);
+    assert!(stage.find(Role::Switch, long).is_none() && stage.find(Role::Button, &others).is_none());
+}
+
+#[test]
+fn a_workflow_says_why_its_translator_is_not_the_one_in_the_settings() {
+    use astarot_core::config::keys::SELECTED_TRANSLATION_ENGINES;
+    use astarot_i18n::keys::io_flow as words;
+    let _language = astarot_i18n::testing::use_language("en");
+    let with_deepl = default_plan(|config| {
+        let mut engines = config.read(SELECTED_TRANSLATION_ENGINES);
+        engines.set("1", "DeepL_API");
+        config.store_computed(SELECTED_TRANSLATION_ENGINES, engines);
+    });
+    let mut stage = plan_stage(340., 1200.);
+    let mut other = with_deepl.duplicate("Other".into());
+    other.id = 1;
+    stage.projects().saved.push(other);
+    stage.frames(3);
+    let says = |stage: &Stage| [words::PROVIDER_CHANGED, words::LOCAL_STANDS_IN].map(|words| stage.says(&words.to_string()));
+    assert_eq!(says(&stage), [false, false]);
+    stage.click(Role::Button, &companion::OTHERS.to_string());
+    assert_eq!(says(&stage), [true, false]);
+    assert!(stage.node(Role::Switch, "Other").is_disabled());
+    stage.apply(1);
+    stage.projects().local_stands_in = true;
+    stage.frames(3);
+    assert_eq!(says(&stage), [false, true]);
+}
+
+#[test]
+fn a_saved_workflow_says_its_languages_and_those_of_the_default_one_stand_with_it() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = plan_stage(340., 900.);
+    stage.app.languages = Some(language_view());
+    let id = stage.save("Words", WorkflowTemplate::CaptionOnly);
+    stage.frames(3);
+    let pair = "Japanese (Japan) → English (United States)";
+    let (own, of_default) = (format!("{} · {pair}", main_page_text::LANGUAGE_SETTINGS), format!("{} · {pair}", companion::DEFAULT_LANGUAGES));
+    let preset = astarot_i18n::keys::node_graph::workflow_preset::NAME.to_string();
+    assert!(stage.find(Role::Button, &own).is_some() && stage.find(Role::Button, &of_default).is_none() && !stage.says(&preset));
+    stage.apply(id);
+    stage.frames(3);
+    assert!(stage.find(Role::Button, &own).is_none() && stage.says(&preset));
+    stage.click(Role::Button, &of_default);
+    assert!(stage.says(&companion::NEW_WORKFLOW_LANGUAGES.to_string()));
+    stage.click(Role::Button, "Switch languages");
+    assert_eq!(stage.take_asked(), [PanelAction::SwapLanguages]);
+}
+
+#[test]
+fn a_workflow_that_saves_files_asks_for_their_folder_and_shows_it_before_it_writes() {
+    use astarot_core::controller::messages::plan::files::WAV;
+    use astarot_i18n::keys::io_flow as words;
+    use cpui::FileDialogKind;
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = plan_stage(340., 520.);
+    let row = words::STOP_FILES.to_string();
+    assert!(stage.find(Role::Button, &row).is_none(), "the default saves none");
+    let id = stage.save("Voice", WorkflowTemplate::CaptionAndSpeech);
+    stage.projects().saved[0].files[1] = WAV;
+    stage.apply(id);
+    stage.projects().epoch = 7;
+    let project = stage.projects().saved[0].clone();
+    stage.frames(3);
+    stage.tab_to(Role::Button, &row);
+    stage.key(Key::Space);
+    assert!(stage.says(&words::FILE_CHAT_SCOPE.to_string()), "it saves typed messages");
+    let check = words::FILE_CHECK.to_string();
+    assert!(stage.node(Role::Button, &check).is_disabled());
+
+    // The picker only fills the field, and one that is closed leaves it.
+    stage.tab_to(Role::Button, &words::PICK_FOLDER.to_string());
+    for (picked, shown) in [(vec!["audio".into()], "audio"), (vec![], "audio")] {
+        stage.ctx.input.keys.push(Key::Space);
+        let (id, dialog) = stage.ctx.frame(&mut stage.target, &mut stage.app).file_dialog.expect("picker");
+        assert_eq!(dialog.kind, FileDialogKind::OpenFolder);
+        stage.ctx.input.file_dialog = Some((id, picked));
+        stage.frames(3);
+        assert_eq!(stage.node(Role::TextInput, &words::FILE_FOLDER.to_string()).value(), Some(shown));
+        assert_eq!(stage.take_asked(), []);
+    }
+    let start = FileAction::Start(Box::new(project), "audio".into(), 7);
+    stage.tab_to(Role::Button, &check);
+    stage.key(Key::Space);
+    assert_eq!(stage.take_asked(), [PanelAction::Files(start.clone())]);
+    stage.projects().prepared = Some((start, "/home/user/audio".into(), 3));
+    stage.frames(3);
+    assert!(stage.says("/home/user/audio"));
+    stage.tab_to(Role::Button, &words::FILE_START.to_string());
+    stage.key(Key::Space);
+    assert_eq!(stage.take_asked(), [PanelAction::Files(FileAction::Confirm(3))]);
+
+    // While it saves, only the way to stop everything ends it.
+    stage.projects().prepared = None;
+    stage.projects().saving = Some(1);
+    stage.frames(3);
+    assert!(stage.says(&words::FILE_LIVE.to_string()) && stage.find(Role::Button, &check).is_none());
+}
+
+#[test]
+fn what_went_wrong_with_saved_files_shows_without_a_workflow_that_saves() {
+    use astarot_i18n::keys::io_flow as words;
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = plan_stage(340., 900.);
+    stage.projects().incomplete = true;
+    stage.projects().file_problems = vec!["A file has a gap.".into()];
+    stage.projects().warning_ids = vec![1, 3];
+    stage.projects().notice = Some(words::FILE_ERROR);
+    stage.frames(3);
+    assert!(stage.says(&words::FILE_INCOMPLETE.to_string()) && !stage.says("A file has a gap."));
+    stage.click(Role::Button, &words::STOP_FILES.to_string());
+    assert!(stage.says("A file has a gap.") && stage.says(&words::FILE_ERROR.to_string()));
+    stage.click(Role::Button, &words::FILE_ACK.to_string());
+    stage.click(Role::Button, &words::DISMISS_NOTICE.to_string());
+    assert_eq!(stage.take_asked(), [FileAction::Acknowledge(vec![1, 3]), FileAction::DismissNotice].map(PanelAction::Files));
+}
+
+#[test]
+fn a_start_or_a_stop_that_failed_is_said_over_the_switches_and_one_that_went_well_is_not() {
     use astarot_i18n::keys::io_flow as words;
     for language in ["en", "ja"] {
         let _language = astarot_i18n::testing::use_language(language);
-        for scaling in [100, 150, 200] {
-            let mut stage = plan_stage_at(340., 2400., scaling);
-            stage.click(Role::Button, &words::OPEN.to_string());
+        let mut stage = plan_stage(340., 520.);
+        for (notice, said, closes) in [
+            (words::STOPPED, false, false), (words::APPLIED, false, false), (words::SAVED, false, false),
+            (words::STOPPING, true, false), (words::STOP_FAILED, true, true), (words::INVALID_PROJECT, true, true),
+        ] {
+            stage.projects().notice = Some(notice);
             stage.frames(3);
-            let label = format!("{} · {}", words::OPEN_IN_GRAPH, words::PROJECT_DEFAULT);
-            let rect = stage.rect(Role::Button, &label);
-            let shot = stage.target.snapshot();
-            // Inside the border at both ends, nothing but the button's own fill.
-            for x in [rect.x + 6., rect.x + rect.w - 6.] {
-                let column: Vec<u32> = (rect.y as usize + 8..(rect.y + rect.h) as usize - 8)
-                    .map(|y| shot.pixels[y * shot.width as usize + x as usize])
-                    .collect();
-                assert!(column.len() > 8 && column.iter().all(|p| *p == column[0]), "{language} {scaling}% at {x}");
+            assert_eq!(stage.says(&notice.to_string()), said, "{language}: {notice}");
+            let close = words::DISMISS_NOTICE.to_string();
+            assert_eq!(stage.find(Role::Button, &close).is_some(), closes, "{language}: {notice}");
+            if closes {
+                stage.click(Role::Button, &close);
+                assert_eq!(stage.take_asked(), [PanelAction::Files(FileAction::DismissNotice)]);
             }
         }
     }
 }
 
 #[test]
-fn a_plan_says_why_its_translator_is_not_the_one_in_the_settings() {
-    use astarot_i18n::keys::io_flow as words;
-    let _language = astarot_i18n::testing::use_language("en");
-    use astarot_core::config::keys::SELECTED_TRANSLATION_ENGINES;
-    let with_deepl = default_plan(|config| {
-        let mut engines = config.read(SELECTED_TRANSLATION_ENGINES);
-        engines.set("1", "DeepL_API");
-        config.store_computed(SELECTED_TRANSLATION_ENGINES, engines);
-    });
-    let mut stage = plan_stage(340., 2400.);
-    let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
-    for (id, name) in [(1, "Running"), (2, "Other")] {
-        let mut plan = with_deepl.duplicate(name.into());
-        plan.id = id;
-        projects.saved.push(plan);
-    }
-    projects.active = Some(projects.saved[0].clone());
-    stage.click(Role::Button, &words::OPEN.to_string());
-    for stands_in in [false, true] {
-        stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap().local_stands_in = stands_in;
-        // The default workflow has the settings' translator, so it tells of the one that is on.
-        for (name, changed) in [(words::PROJECT_DEFAULT.to_string(), !stands_in), ("Running".into(), !stands_in), ("Other".into(), true)] {
-            stage.click(Role::Button, &name);
+fn every_row_of_a_workflow_is_reached_by_tab_in_narrow_and_scaled_panels() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        for (width, height, scaling) in [(280., 240., 100), (340., 520., 100), (340., 420., 150), (280., 300., 200)] {
+            let mut stage = Stage::sized(VoiceState::default(), width, height, scaling);
+            stage.app.switches = six();
+            stage.app.captions = Some(true);
+            stage.app.languages = Some(language_view());
+            stage.app.workflows = Some(workflows());
+            let id = stage.save("Speech with a name that is long", WorkflowTemplate::CaptionAndSpeech);
+            stage.projects().saved[0].files[0] = 1;
+            stage.apply(id);
+            stage.workflows().running = stage.projects().active.clone();
+            stage.workflows().audience.mic_live = true;
+            stage.app.switches[0].on = true;
             stage.frames(3);
-            let said = [words::PROVIDER_CHANGED, words::LOCAL_STANDS_IN].map(|words| stage.says(&words.to_string()));
-            assert_eq!(said, [changed, !changed], "{name}, the local one stands in: {stands_in}");
-            assert!(stage.node(Role::Button, &words::APPLY_PLAN.to_string()).is_disabled() || name == words::PROJECT_DEFAULT.to_string(), "{name}");
+            stage.tab_to(Role::Button, &companion::OTHERS.to_string());
+            stage.key(Key::Space);
+            let named: Vec<_> = stage.names().into_iter().filter(|(role, _)| *role == Role::Switch).collect();
+            assert_eq!(named.len(), 6, "{language}: {named:?}");
+            for (role, label) in named {
+                stage.tab_to(role, &label);
+                let r = stage.rect(role, &label);
+                assert!(r.x >= 0. && r.x + r.w <= width + 0.5 && r.y >= 0. && r.y + r.h <= height + 0.5, "{language} {width}x{height} {scaling}%: {label} {r:?}");
+            }
         }
     }
-}
-
-#[test]
-fn plans_are_chosen_and_applied_by_keyboard_in_a_narrow_panel_but_changed_in_the_graph_only() {
-    use astarot_core::controller::messages::plan::files;
-    use astarot_i18n::keys::{io_flow as words, node_graph as graph};
-    let _language = astarot_i18n::testing::use_language("ja");
-    let mut stage = plan_stage(300., 560.);
-    let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
-    let mut plan = projects.default.duplicate("日本語の長い会話用のワークフロー".into());
-    plan.id = 1;
-    plan.routes.get_mut("speaker_caption").unwrap().on = true;
-    plan.files[0] = files::TXT;
-    projects.saved.push(plan.clone());
-    stage.frames(3);
-    stage.tab_to(Role::Button, &words::OPEN.to_string());
-    stage.key(Key::Space);
-    let shown = |stage: &Stage, name: &str| stage.says(&astarot_i18n::tr!(words::SHOWN_PLAN, name = name).to_string());
-    let recorded = astarot_i18n::tr!(words::FILE_LABEL, source = words::FILE_MIC.to_string(), format = words::FILE_TXT.to_string()).to_string();
-    assert!(shown(&stage, &words::PROJECT_DEFAULT.to_string()));
-    assert!(stage.says(&words::SHARE_FILES_NONE.to_string()) && !stage.says(&recorded));
-    assert!(stage.node(Role::Button, &words::APPLY_PLAN.to_string()).is_disabled(), "the default runs already");
-    let in_graph = |name: &str| format!("{} · {name}", words::OPEN_IN_GRAPH);
-    stage.tab_to(Role::Button, &in_graph(&words::PROJECT_DEFAULT.to_string()));
-    stage.key(Key::Space);
-    assert_eq!(stage.take_asked(), [PanelAction::OpenInGraph(0)]);
-    stage.tab_to(Role::Button, &plan.name);
-    stage.key(Key::Space);
-    assert!(shown(&stage, &plan.name));
-    assert!(stage.says(&format!("{} · {}", words::SPEAKER_EDGE, words::EDGE_ON)));
-    assert!(stage.says(&recorded) && !stage.says(&words::FILE_CHAT_SCOPE.to_string()));
-
-    // Nothing here changes a plan: the words say where to, and the button under them leads there.
-    assert!(stage.says(&words::EDIT_IN_GRAPH.to_string()));
-    for (role, label) in [(Role::Button, words::SAVE_PLAN), (Role::Button, words::DISCARD), (Role::Button, graph::DUPLICATE_PLAN)] {
-        assert!(stage.find(role, &label.to_string()).is_none(), "{label}");
-    }
-    for label in [words::MIC_EDGE, words::CHAT_EDGE, words::SPEAKER_EDGE, words::OCR_EDGE] {
-        assert!(stage.find(Role::Switch, &label.to_string()).is_none(), "{label}");
-    }
-    let inputs: Vec<_> = stage.nodes().into_iter().filter(|(_, node)| node.role() == Role::TextInput)
-        .filter_map(|(_, node)| node.label().map(str::to_owned)).collect();
-    assert!(inputs.iter().all(|label| *label == words::SHARE_PATH.to_string()), "{inputs:?}");
-    stage.tab_to(Role::Button, &graph::OPEN_ROUTE_GRAPH.to_string());
-    stage.key(Key::Space);
-    assert_eq!(stage.take_asked(), [PanelAction::OpenRouteGraph]);
-    let in_graph = in_graph(&plan.name);
-    stage.tab_to(Role::Button, &in_graph);
-    let rect = stage.rect(Role::Button, &in_graph);
-    assert!(rect.x >= 0. && rect.x + rect.w <= 300., "{rect:?}");
-    stage.key(Key::Space);
-    assert_eq!(stage.take_asked(), [PanelAction::OpenInGraph(plan.id)]);
-    // A look at the plan waits for no running operation, and needs no plan this version can run.
-    let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
-    projects.busy = true;
-    projects.saved[0].unresolved = vec!["future.node".into()];
-    stage.frames(3);
-    assert!(!stage.says(&words::EDIT_IN_GRAPH.to_string()), "a plan with unknown parts is read-only there too");
-    stage.click(Role::Button, &in_graph);
-    assert_eq!(stage.take_asked(), [PanelAction::OpenInGraph(plan.id)]);
-    let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
-    projects.busy = false;
-    projects.saved[0].unresolved.clear();
-    stage.frames(3);
-
-    stage.tab_to(Role::Button, &words::APPLY_PLAN.to_string());
-    stage.key(Key::Space);
-    assert_eq!(stage.take_asked(), [PanelAction::ApplyProject(Box::new(plan.clone()))]);
-
-    // A path still being composed is not imported.
-    stage.tab_to(Role::TextInput, &words::SHARE_PATH.to_string());
-    stage.ctx.input.text.push_str("会話");
-    stage.frames(1);
-    stage.ctx.input.preedit = "かいわ".into();
-    let frame = stage.ctx.frame(&mut stage.target, &mut stage.app);
-    assert!(frame.ime && frame.ime_area.is_some());
-    assert!(stage.node(Role::Button, &words::SHARE_IMPORT.to_string()).is_disabled());
-    stage.ctx.input.preedit.clear();
-    stage.frames(3);
-    assert!(!stage.node(Role::Button, &words::SHARE_IMPORT.to_string()).is_disabled());
-
-    // The file changed or went since: the panel shows what is there now.
-    let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
-    projects.saved[0].name = "書き換えた配信用".into();
-    stage.frames(3);
-    assert!(shown(&stage, "書き換えた配信用"));
-    stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap().saved.clear();
-    stage.frames(3);
-    assert!(shown(&stage, &words::PROJECT_DEFAULT.to_string()));
-
-    stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap().saving = Some(42);
-    stage.frames(3);
-    assert!(stage.says(&words::FILE_LIVE.to_string()));
-    stage.tab_to(Role::Button, &words::STOP_ALL.to_string());
-    let rect = stage.rect(Role::Button, &words::STOP_ALL.to_string());
-    assert!(rect.x >= 0. && rect.x + rect.w <= 300. && rect.y >= 0. && rect.y < 160.);
-    stage.key(Key::Space);
-    assert_eq!(stage.take_asked(), [PanelAction::StopAll]);
-    stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap().warning_ids = vec![1, 3];
-    stage.frames(3);
-    stage.tab_to(Role::Button, &words::FILE_ACK.to_string());
-    stage.key(Key::Space);
-    assert_eq!(stage.take_asked(), [PanelAction::Files(astarot_ui::io_flow::FileAction::Acknowledge(vec![1, 3]))]);
 }
 
 #[test]
@@ -1688,98 +1742,12 @@ fn a_refusal_is_said_right_under_the_switch_pressed_and_one_without_a_switch_abo
     assert!(pressed.y < way.y && way.y < next.y, "{pressed:?} {way:?} {next:?}");
     stage.app.switch_refusal = Some(refusal(None));
     stage.frames(3);
-    let (way, first) = (stage.rect(Role::Button, &open), stage.rect(Role::Switch, &name(Feature::Translation)));
+    let (way, first) = (stage.rect(Role::Button, &open), stage.rect(Role::Switch, &name(Feature::MicInput)));
     assert!(way.y < first.y, "{way:?} {first:?}");
     // The keyboard stays on the switch that was pressed.
     stage.take_asked();
     stage.key(Key::Space);
     assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::MicInput)]);
-}
-
-#[test]
-fn active_switches_supersede_the_stop_notice_and_saving_ends_only_with_stop_all() {
-    use astarot_i18n::keys::io_flow as words;
-    for lang in ["en", "ja"] {
-        let _language = astarot_i18n::testing::use_language(lang);
-        let mut stage = plan_stage(340., 520.);
-        let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
-        projects.saving = Some(42);
-        projects.notice = Some(words::STOPPED);
-        stage.app.switches.iter_mut().find(|s| s.feature == Feature::Tts).unwrap().on = true;
-        stage.frames(3);
-        stage.tab_to(Role::Button, &words::OPEN.to_string());
-        stage.key(Key::Space);
-        assert!(!stage.says(&words::STOPPED.to_string()));
-        assert!(stage.says(&words::EDIT_IN_GRAPH.to_string()));
-        assert!(stage.says(&words::FILE_LIVE.to_string()));
-        let all = stage.rect(Role::Button, &words::STOP_ALL.to_string());
-        assert!(all.x >= 0. && all.x + all.w <= 340., "{all:?}");
-        let buttons = |stage: &mut Stage| stage.nodes().into_iter()
-            .filter(|(_, n)| n.role() == Role::Button && !n.is_hidden())
-            .filter_map(|(_, n)| n.label().map(str::to_owned)).collect::<Vec<_>>();
-        let saving = buttons(&mut stage);
-        stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap().saving = None;
-        stage.frames(3);
-        assert_eq!(saving, buttons(&mut stage), "saving to files adds no button of its own");
-    }
-}
-
-#[test]
-fn plan_pickers_only_fill_their_own_fields_and_preview_never_prints_json() {
-    use astarot_i18n::keys::io_flow as words;
-    use cpui::FileDialogKind;
-    let _language = astarot_i18n::testing::use_language("en");
-    let mut stage = plan_stage(340., 520.);
-    let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
-    let mut saved = projects.default.duplicate("Voice".into());
-    saved.id = 1;
-    saved.files[1] = astarot_core::controller::messages::plan::files::WAV;
-    projects.saved.push(saved.clone());
-    projects.active = Some(saved.clone());
-    stage.frames(3);
-    stage.tab_to(Role::Button, &words::OPEN.to_string());
-    stage.key(Key::Space);
-    stage.tab_to(Role::Button, "Voice");
-    stage.key(Key::Space);
-    assert!(!stage.says(&words::SHARE_SCOPE.to_string()));
-    assert!(stage.node(Role::Button, &words::SHARE_IMPORT.to_string()).is_disabled());
-    assert!(stage.says(&words::FILE_CHAT_SCOPE.to_string()), "the plan records typed messages");
-    for (button, kind, field, path) in [
-        (words::PICK_FOLDER, FileDialogKind::OpenFolder, words::FILE_FOLDER, "audio"),
-        (words::PICK_IMPORT, FileDialogKind::OpenFile, words::SHARE_PATH, "input.json"),
-        (words::PICK_EXPORT, FileDialogKind::SaveFile, words::SHARE_EXPORT, "output.json"),
-    ] {
-        if kind == FileDialogKind::SaveFile {
-            stage.tab_to(Role::Button, &words::SHARE_PREVIEW.to_string());
-            stage.key(Key::Space);
-            assert_eq!(stage.take_asked(), [PanelAction::Files(astarot_ui::io_flow::FileAction::Preview(Box::new(saved.clone())))]);
-            let json = r#"{"format":"astarot-routes-1"}"#;
-            stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap().preview = Some((saved.clone(), json.into()));
-            stage.frames(3);
-            assert!(stage.says(&words::SHARE_SCOPE.to_string()));
-            assert!(!stage.says(json));
-            let scope = stage.nodes().into_iter().find_map(|(_, node)| {
-                (node.value() == Some(words::SHARE_SCOPE.to_string().as_str())).then(|| node.bounds().unwrap())
-            }).expect("preview text");
-            assert!(scope.y0 >= 0. && scope.y1 < 520., "{scope:?}");
-        }
-        stage.tab_to(Role::Button, &button.to_string());
-        stage.ctx.input.keys.push(Key::Space);
-        let (id, dialog) = stage.ctx.frame(&mut stage.target, &mut stage.app).file_dialog.expect("picker");
-        assert_eq!(dialog.kind, kind);
-        stage.ctx.input.keys.push(Key::Space);
-        assert!(stage.ctx.frame(&mut stage.target, &mut stage.app).file_dialog.is_none());
-        stage.ctx.input.file_dialog = Some((id, vec![path.into()]));
-        stage.frames(3);
-        assert_eq!(stage.node(Role::TextInput, &field.to_string()).value(), Some(path));
-        stage.ctx.input.keys.push(Key::Space);
-        let (id, _) = stage.ctx.frame(&mut stage.target, &mut stage.app).file_dialog.unwrap();
-        stage.ctx.input.file_dialog = Some((id, vec![]));
-        stage.frames(3);
-        assert_eq!(stage.node(Role::TextInput, &field.to_string()).value(), Some(path));
-        assert!(stage.take_asked().is_empty());
-    }
-    assert_eq!(stage.node(Role::TextInput, &words::SHARE_PATH.to_string()).value(), Some("input.json"));
 }
 
 #[test]
@@ -1791,38 +1759,4 @@ fn stop_all_is_idle_only_until_work_starts() {
     stage.app.switches[0].pending = true;
     stage.frames(3);
     assert!(!stage.node(Role::Button, &label).is_disabled());
-}
-
-#[test]
-fn tab_reaches_a_clipped_active_project_in_the_closed_panel_order() {
-    use astarot_i18n::keys::io_flow as words;
-    let _language = astarot_i18n::testing::use_language("en");
-    let mut stage = plan_stage(340., 520.);
-    let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
-    let name = "Recording ".repeat(10);
-    projects.active = Some(projects.default.duplicate(name.clone()));
-    stage.frames(4);
-    let full = astarot_i18n::tr!(words::ACTIVE_PROJECT, name = name).to_string();
-    stage.tab_to(Role::Label, &full);
-    assert_eq!(stage.tooltip(), Some(full));
-}
-
-#[test]
-fn tab_reaches_the_full_gpu_name_when_the_panel_clips_it() {
-    let _language = astarot_i18n::testing::use_language("en");
-    let name = format!("{} 42", "Graphics adapter ".repeat(5));
-    let mut flow = IoFlow::new();
-    flow.set_for_test(None, Some(json!({
-        "state": "ready", "age_ms": 100, "gpus": [{
-            "name": name, "total": 8_u64 << 30, "used": 3_u64 << 30,
-            "app": { "speech": 0, "conversion": 0, "other": 0 }
-        }]
-    })), &[]);
-    let mut stage = with_switches(six());
-    stage.app.flow = Some(flow.view());
-    stage.frames(3);
-    stage.tab_to(Role::Button, "Inputs and outputs");
-    stage.key(Key::Space);
-    stage.tab_to(Role::Label, &name);
-    assert_eq!(stage.tooltip(), Some(name));
 }

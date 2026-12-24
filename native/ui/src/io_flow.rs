@@ -1,22 +1,14 @@
-//! Inputs and outputs: where the user's voice and chat go with the current settings, how long
-//! each step of the latest message took, and how much GPU memory the app holds.
+//! The workflows as every screen shows them, what is done with them and their files, and the times
+//! of a message's way through the app.
 //!
-//! The rules are the shipping app's (`ioFlow.ts`, `flowText.ts`, `gpuMemory.ts`):
-//!
-//! - The route map comes from `/get/data/io_flow`, read every second while the section is open:
-//!   two lanes (the user's voice, typed chat), each output on or off, and why when off.
+//! - [`Projects`] is what the core and its library of saved workflows hold now. The graph, the
+//!   sidebar and the control panel share it. Only Apply and Stop interrupt a running workflow.
 //! - Each message arrives as a trace on `/run/io_trace`, a line the core sends by itself: the ms
 //!   from a named origin to each stage and output. Speech that starts later sends the same id
-//!   again, which replaces the earlier copy. The last 20 of the user's own are kept. What others
-//!   said and wrote is timed too, for the log page.
-//! - The GPUs' memory comes from `/get/data/gpu_memory`, read every 2 seconds and only while the
-//!   section is open: the core measures it only when asked.
-//!
-//! The project editor shares these readings. Only Apply and Stop interrupt a running project.
+//!   again. The log page shows them.
 
 use astarot_core::controller::Core;
 use astarot_core::controller::messages::plan::{Project, files};
-use astarot_core::controller::resource_budget::{CpuLoad, Outlook};
 use crate::feature_switches::{Feature, FeatureSwitches};
 use crate::realtime::RealtimeController;
 use std::time::{Duration, Instant};
@@ -26,21 +18,10 @@ use astarot_i18n::{errors, tr};
 use serde_json::Value;
 
 use crate::core_link::project::{ProjectStop, StopProgress};
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
 
-/// How often the route map is read while the section is open.
+/// How often the workflows are read again while a screen shows them.
 pub const FLOW_EVERY: Duration = Duration::from_millis(1000);
-/// How often the GPUs' memory is read while the section is open.
-pub const GPU_EVERY: Duration = Duration::from_millis(2000);
-/// How many traces are kept, newest last.
-pub const TRACE_KEEP: usize = 20;
-/// How much of the latest message the panel shows, in letters.
-const LATEST_CHARS: usize = 200;
-/// A reading of the GPUs' memory older than this was taken before the section was opened again.
-const STALE_MS: u64 = 5000;
-/// A GPU with less memory of its own than this counts as integrated, working in system memory,
-/// in an answer that does not say whether it is (the core says, from what the driver reports).
-const INTEGRATED_BELOW: u64 = 1024 * 1024 * 1024;
+const GIB: u64 = 1024 * 1024 * 1024;
 /// The stages before any output, in the order they happen.
 const STAGES: [(&str, Part); 5] = [
     ("recognition", Part::Recognition),
@@ -49,12 +30,8 @@ const STAGES: [(&str, Part); 5] = [
     ("translate", Part::Translate),
     ("deliver", Part::Deliver),
 ];
-/// The parts of the app's GPU memory, in the order they are said.
-const PARTS: [&str; 3] = ["speech", "conversion", "other"];
 /// The states of an output a message did not reach.
 const NOT_REACHED: [&str; 6] = ["off", "superseded", "withheld", "failed", "not_spoken", "queued"];
-const ENDPOINT_TRACE: &str = "/run/io_trace";
-
 /// What a message came in by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
@@ -67,9 +44,6 @@ pub enum Input {
 }
 
 impl Input {
-    /// The user's own two, which the panel follows.
-    pub const OWN: [Self; 2] = [Self::Voice, Self::Chat];
-
     fn parse(id: &str) -> Option<Self> {
         [Self::Voice, Self::Chat, Self::Speaker, Self::Ocr].into_iter().find(|input| input.id() == id)
     }
@@ -83,8 +57,9 @@ impl Input {
         }
     }
 
+    /// Whether it came from the user.
     pub(crate) fn own(self) -> bool {
-        Self::OWN.contains(&self)
+        matches!(self, Self::Voice | Self::Chat)
     }
 }
 
@@ -99,16 +74,9 @@ pub fn format_bytes(bytes: Option<u64>) -> String {
     match bytes {
         None => "—".to_owned(),
         // i18n-exempt: units, written the same in every language
-        Some(bytes) if bytes >= INTEGRATED_BELOW => format!("{:.1} GiB", bytes as f64 / INTEGRATED_BELOW as f64),
+        Some(bytes) if bytes >= GIB => format!("{:.1} GiB", bytes as f64 / GIB as f64),
         Some(bytes) => format!("{} MiB", (bytes as f64 / (1024.0 * 1024.0)).round()),
     }
-}
-
-/// The middle of the durations given, or none of none.
-pub fn median(values: &[u64]) -> Option<u64> {
-    let mut sorted = values.to_vec();
-    sorted.sort_unstable();
-    sorted.get(sorted.len() / 2).copied()
 }
 
 /// What a trace says of one output.
@@ -376,217 +344,8 @@ impl Trace {
     }
 }
 
-/// Keeps a trace of the user's own, newest last. One that comes again (its speech started) replaces
-/// its earlier copy in place.
-pub fn merge_trace(traces: &mut Vec<Trace>, trace: Trace) {
-    if !trace.input.own() {
-        return;
-    }
-    match traces.iter_mut().find(|kept| kept.id == trace.id) {
-        Some(kept) => *kept = trace,
-        None => traces.push(trace),
-    }
-    if traces.len() > TRACE_KEEP {
-        traces.drain(..traces.len() - TRACE_KEEP);
-    }
-}
-
-/// An output of a lane that is in use: its name and what it carries now.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UsedOutput {
-    pub name: String,
-    pub detail: String,
-}
-
-/// One input, as the section shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LaneView {
-    pub name: String,
-    /// Said in place of the outputs' use while the input itself is off.
-    pub note: Option<String>,
-    pub used: Vec<UsedOutput>,
-    /// The outputs not in use, one line for each reason.
-    pub unused: Vec<String>,
-    /// The latest message of this input, and where its times are counted from.
-    pub latest: Option<String>,
-    pub origin: Option<String>,
-    pub rows: Vec<FlowRow>,
-    pub total: Option<String>,
-    /// The median of the totals kept, when more than one message was measured.
-    pub median: Option<String>,
-}
-
-/// The memory of one GPU, in words.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GpuRow {
-    pub name: String,
-    /// What the app uses of it, and which of its parts uses how much.
-    pub app: String,
-    pub parts: Vec<String>,
-    /// The whole GPU's use; none for an integrated GPU, which works in system memory.
-    pub whole: Option<String>,
-    /// The app's share of the GPU's own memory, 0 to 1.
-    pub share: Option<f32>,
-}
-
-/// What the section shows of the GPUs' memory.
-#[derive(Debug, Clone, PartialEq)]
-pub enum GpuView {
-    /// Not read, or nothing to show: said in words.
-    Words(String),
-    Rows(Vec<GpuRow>),
-}
-
-/// Everything the section shows.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FlowView {
-    pub projects: Option<Projects>,
-    /// Empty until the route map has been read.
-    pub lanes: Vec<LaneView>,
-    /// The voice changer's recent round trip, while it runs.
-    pub round_trip: Option<String>,
-    pub gpu: GpuView,
-}
-
 fn word(list: &str, name: &str) -> String {
     errors::key_in(list, name).filter(|key| key.variables().is_empty()).map_or_else(|| name.to_owned(), |key| key.to_string())
-}
-
-/// What an output of the route map does now.
-fn output_detail(row: &Value) -> String {
-    let named = |name: &str| row.get(name).and_then(Value::as_str).filter(|value| !value.is_empty());
-    match row.get("id").and_then(Value::as_str) {
-        Some("chatbox") => named("content").map_or_else(|| text::USED.to_string(), |content| word("io_flow.content", content)),
-        Some("speech") => {
-            let parts = [
-                named("content").map(|content| word("io_flow.chat_speech", content)),
-                named("language").map(|language| tr!(text::SPEECH_LANGUAGE, language = language).to_string()),
-                named("path").map(|path| word("io_flow.speech_path", path)),
-            ];
-            parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
-        }
-        Some("live_voice") => {
-            let carried = match (named("carried"), named("engine")) {
-                (Some("converted"), Some("rvc")) => tr!(text::live::CONVERTED, engine = "RVC").to_string(),
-                (Some("converted"), Some("seed-vc")) => tr!(text::live::CONVERTED, engine = "Seed-VC").to_string(),
-                (Some("converted"), _) => text::live::CONVERTED_UNKNOWN.to_string(),
-                (Some(carried), _) => word("io_flow.live", carried),
-                (None, _) => text::USED.to_string(),
-            };
-            match named("during_speech") {
-                Some(during) => [carried, word("io_flow.during_speech", during)].join(" · "),
-                None => carried,
-            }
-        }
-        _ => text::USED.to_string(),
-    }
-}
-
-/// The start of a text, which the panel shows to tell which message its times are of.
-fn shortened(text: &str) -> String {
-    match text.char_indices().nth(LATEST_CHARS) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_owned(),
-    }
-}
-
-fn lane_view(input: Input, lane: &Value, traces: &[Trace]) -> LaneView {
-    let outputs = lane.get("outputs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    let is_on = |row: &&Value| row.get("on").and_then(Value::as_bool) == Some(true);
-    let name_of = |row: &Value| word("io_flow.output", row.get("id").and_then(Value::as_str).unwrap_or_default());
-    let used = outputs.iter().filter(is_on).map(|row| UsedOutput { name: name_of(row), detail: output_detail(row) }).collect();
-    // The outputs not in use, grouped by why, in the order the reasons first come.
-    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-    for row in outputs.iter().filter(|row| !is_on(row)) {
-        let reason = row.get("reason").and_then(Value::as_str).unwrap_or_default().to_owned();
-        match groups.iter_mut().find(|(kept, _)| *kept == reason) {
-            Some((_, names)) => names.push(name_of(row)),
-            None => groups.push((reason, vec![name_of(row)])),
-        }
-    }
-    let separator = text::LIST_SEPARATOR.to_string();
-    let unused = groups
-        .into_iter()
-        .map(|(reason, names)| tr!(text::UNUSED, outputs = names.join(&separator), reason = word("io_flow.reason", &reason)).to_string())
-        .collect();
-    let own: Vec<&Trace> = traces.iter().filter(|trace| trace.input == input).collect();
-    let latest = own.last().copied();
-    let totals: Vec<u64> = own.iter().filter_map(|trace| trace.total()).collect();
-    let lane_on = lane.get("on").and_then(Value::as_bool) != Some(false);
-    LaneView {
-        name: if input == Input::Chat { text::CHAT } else { text::VOICE }.to_string(),
-        note: (input == Input::Voice && !lane_on).then(|| text::MIC_OFF_LANE.to_string()),
-        used,
-        unused,
-        latest: latest.filter(|trace| !trace.text.is_empty()).map(|trace| tr!(text::LATEST_TEXT, text = shortened(&trace.text)).to_string()),
-        origin: latest.and_then(Trace::origin_words),
-        rows: latest.map(Trace::rows).unwrap_or_default(),
-        total: latest.and_then(Trace::total).map(|total| format_ms(Some(total))),
-        median: (totals.len() > 1).then(|| tr!(text::MEDIAN, count = totals.len(), value = format_ms(median(&totals))).to_string()),
-    }
-}
-
-/// The GPUs' memory as the section shows it. An answer that is not one, and a reading left from
-/// the last time the section was open, read as "measuring": the new one follows within a poll.
-pub fn gpu_view(answer: Option<&Value>) -> GpuView {
-    gpu_view_after(answer, Duration::ZERO)
-}
-
-/// [`gpu_view`] of an answer taken `since` ago: the reading has aged that much more.
-pub fn gpu_view_after(answer: Option<&Value>, since: Duration) -> GpuView {
-    let measuring = || GpuView::Words(text::gpu::state::MEASURING.to_string());
-    let Some(answer) = answer else { return measuring() };
-    let Some(gpus) = answer.get("gpus").and_then(Value::as_array) else { return measuring() };
-    let waited = u64::try_from(since.as_millis()).unwrap_or(u64::MAX);
-    if answer.get("age_ms").and_then(Value::as_u64).is_some_and(|age| age.saturating_add(waited) > STALE_MS) {
-        return measuring();
-    }
-    match answer.get("state").and_then(Value::as_str) {
-        Some("ready") => {}
-        Some("unsupported") => return GpuView::Words(text::gpu::state::UNSUPPORTED.to_string()),
-        Some("failed") => return GpuView::Words(text::gpu::state::FAILED.to_string()),
-        _ => return measuring(),
-    }
-    let rows: Vec<GpuRow> = gpus.iter().filter_map(gpu_row).collect();
-    if rows.is_empty() { GpuView::Words(text::gpu::NONE.to_string()) } else { GpuView::Rows(rows) }
-}
-
-/// One GPU's row; none for an integrated GPU the app does not work on, and for a reading that
-/// does not say what the app uses.
-fn gpu_row(gpu: &Value) -> Option<GpuRow> {
-    let name: String = gpu.get("name")?.as_str()?.chars().take(128).collect();
-    let app = gpu.get("app")?.as_object()?;
-    let sizes = [app.get(PARTS[0])?.as_u64()?, app.get(PARTS[1])?.as_u64()?, app.get(PARTS[2])?.as_u64()?];
-    let used_by_app: u64 = sizes.iter().sum();
-    let total = gpu.get("total").and_then(Value::as_u64);
-    let shared = gpu.get("app_shared").and_then(Value::as_u64).unwrap_or(0);
-    let part_keys = [text::gpu::part::SPEECH, text::gpu::part::CONVERSION, text::gpu::part::OTHER];
-    let parts = part_keys
-        .into_iter()
-        .zip(sizes)
-        .filter(|(_, size)| *size > 0)
-        .map(|(key, size)| key.message().arg("size", format_bytes(Some(size))).to_string())
-        .collect();
-    let integrated = gpu.get("integrated").and_then(Value::as_bool).unwrap_or_else(|| total.is_none_or(|total| total < INTEGRATED_BELOW));
-    match total.filter(|_| !integrated) {
-        Some(total) => Some(GpuRow {
-            name,
-            app: tr!(text::gpu::APP, size = format_bytes(Some(used_by_app))).to_string(),
-            parts,
-            whole: Some(tr!(text::gpu::WHOLE, used = format_bytes(gpu.get("used").and_then(Value::as_u64)), total = format_bytes(Some(total))).to_string()),
-            share: Some((used_by_app as f64 / total as f64).clamp(0.0, 1.0) as f32),
-        }),
-        // What the app holds on an integrated GPU is in system memory, even the part the firmware
-        // sets aside as the GPU's own.
-        None if used_by_app > 0 || shared > 0 => Some(GpuRow {
-            name,
-            app: tr!(text::gpu::APP_SHARED, size = format_bytes(Some(shared + used_by_app))).to_string(),
-            parts,
-            whole: None,
-            share: None,
-        }),
-        None => None,
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -596,14 +355,16 @@ pub struct Projects {
     /// The applied workflow goes on with the local translator in the place of its own.
     pub local_stands_in: bool,
     pub saved: Vec<Project>,
-    pub forecast: Vec<String>,
     pub recording: bool,
     pub saving: Option<u64>,
     pub file_updates: Vec<String>,
     pub warning_ids: Vec<u64>,
     pub incomplete: bool,
     pub epoch: u64,
+    /// What is wrong with the library or with the files.
     pub problems: Vec<String>,
+    /// What is wrong with the files alone.
+    pub file_problems: Vec<String>,
     pub preview: Option<(Project, String)>,
     pub prepared: Option<(FileAction, String, u64)>,
     pub busy: bool,
@@ -611,7 +372,6 @@ pub struct Projects {
     /// Latest StopAll confirmation `(seq, confirmed_stopped)`, independent of `file_notice`.
     pub last_stop: Option<(u64, bool)>,
     pub notice: Option<astarot_i18n::Key>,
-    pub setup: Vec<String>,
 }
 
 impl Projects {
@@ -625,6 +385,21 @@ impl Projects {
             Some(text::PROVIDER_CHANGED)
         }
     }
+}
+
+/// The files that `project` saves, by what goes into them.
+pub(crate) fn saved_files(project: &Project) -> Vec<String> {
+    let sources = [text::FILE_MIC, text::FILE_CHAT, text::FILE_SPEAKER, text::FILE_OCR];
+    let formats = [
+        (files::TXT, text::FILE_TXT),
+        (files::SRT, text::FILE_SRT),
+        (files::TRANSLATED, text::FILE_TRANSLATION),
+        (files::WAV, text::FILE_WAV),
+    ];
+    sources.into_iter().zip(project.files).flat_map(|(source, flags)| {
+        formats.into_iter().filter(move |(flag, _)| flags & flag != 0)
+            .map(move |(_, format)| tr!(text::FILE_LABEL, source = source.to_string(), format = format.to_string()).to_string())
+    }).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -654,37 +429,6 @@ struct Switching {
     targets: Option<StopTargets>,
     resources: Option<std::sync::mpsc::Receiver<StopReport>>,
     deadline: Instant,
-}
-
-fn measured_total(usage: &Value, app: &Value) -> Option<u64> {
-    if usage["state"] != "ready" || usage["age_ms"].as_u64()? > STALE_MS { return None; }
-    PARTS.iter().try_fold(0u64, |total, key| total.checked_add(app[*key].as_u64()?))
-}
-
-fn measured(usage: &Value) -> String {
-    tr!(text::MEASURED, ram = format_bytes(measured_total(usage, &usage["ram"]["app"])),
-        vram = format_bytes(measured_total(usage, &usage["vram"]["memory"]["app"]))).to_string()
-}
-
-fn forecast(outlook: Option<Outlook>) -> Vec<String> {
-    use astarot_i18n::keys::resource_forecast::cpu_level;
-    let Some(outlook) = outlook else { return vec![text::UNKNOWN_LOAD.to_string()] };
-    let during = outlook.budget().in_use();
-    let after = outlook.after_stop;
-    let cpu = outlook.predictions.iter().zip(outlook.on).filter_map(|(p,on)| on.then_some(p.cpu)).max();
-    let level = match cpu {
-        Some(CpuLoad::Heavy) => cpu_level::HEAVY,
-        Some(CpuLoad::Medium) => cpu_level::MEDIUM,
-        Some(CpuLoad::Light) => cpu_level::LIGHT,
-        None => text::IDLE_CPU,
-    };
-    let size = |v| format_bytes((v != 0).then_some(v));
-    vec![
-        tr!(text::DURING, ram = size(during.ram), vram = size(during.vram), cpu = level.to_string()).to_string(),
-        tr!(text::AFTER, ram = size(after.ram), vram = size(after.vram)).to_string(),
-        tr!(text::LIMITS, ram = format_bytes(outlook.ram_limit), vram = format_bytes(outlook.vram_limit)).to_string(),
-        text::UNKNOWN_LOAD.to_string(),
-    ]
 }
 
 /// What a save that failed asks of the user.
@@ -721,21 +465,18 @@ enum FileResult {
     Recovered(std::io::Result<files::Recovery>),
 }
 
-/// The flow over a [`CoreLink`]: reads the route map and the GPUs' memory while its section is
-/// open, and keeps the traces the core sends.
+/// The workflows of the core and what is under way with them.
 #[derive(Default)]
 pub struct IoFlow {
     library: Option<Vec<Project>>,
     library_read: Option<Instant>,
     preview: Option<(Project, String)>,
     problems: Vec<String>,
-    setup: Vec<String>,
     recovery: Vec<String>,
     prepared: Option<(FileAction, files::Destination)>,
     confirmation: u64,
     file_job: Option<std::sync::mpsc::Receiver<FileResult>>,
     file_notice: Option<astarot_i18n::Key>,
-    estimates: Vec<String>,
     switching: Option<Switching>,
     prompt: Option<Box<StartPrompt>>,
     pub stop_report: Option<StopReport>,
@@ -744,17 +485,6 @@ pub struct IoFlow {
     /// What the workflow that this flow turned on last is to start.
     starts: Option<InputStarts>,
     notice: Option<astarot_i18n::Key>,
-    flow: Option<Value>,
-    flow_read: RequestSlot,
-    flow_asked: Option<Instant>,
-    gpu: Option<Value>,
-    gpu_read: RequestSlot,
-    gpu_asked: Option<Instant>,
-    /// When the reading of the GPUs' memory was taken: it ages on from then.
-    gpu_taken: Option<Instant>,
-    traces: Vec<Trace>,
-    /// The last line of the core read ([`CoreLink::pushes_since`]).
-    seq: u64,
 }
 
 /// The inputs to start for a workflow that the user turned on (decision of 2026-12-24). They start
@@ -1189,20 +919,14 @@ impl IoFlow {
         if told == Some(false) {
             (self.notice, self.stop_report, self.overtaken) = (None, None, all);
         }
-        self.flow_asked = None;
         false
     }
 
-    pub fn projects(&mut self, controller: &RealtimeController, open: bool, refresh: bool) -> Projects {
+    /// The workflows as they are now. With `refresh`, the saved ones are read again
+    /// ([`Self::library_refresh_due`]).
+    pub fn projects(&mut self, controller: &RealtimeController, refresh: bool) -> Projects {
         let core = controller.backend().core();
-        if open && (refresh || self.library.is_none()) {
-            use astarot_core::controller::audio_devices::Source;
-            self.setup.clear();
-            for (source, key) in [(Source::Mic, text::FILE_MISSING_MIC), (Source::Speaker, text::FILE_MISSING_SPEAKER)] {
-                if core.audio_devices().selected(source).is_none() {
-                    self.setup.push(key.to_string());
-                }
-            }
+        if refresh {
             self.problems.clear();
             use astarot_i18n::keys::node_graph::sidebar;
             let (saved, broken, error) = core.workflow_library();
@@ -1214,13 +938,8 @@ impl IoFlow {
             for id in broken {
                 self.problems.push(tr!(sidebar::BROKEN, id = id).to_string());
             }
-            let outlook = core.resource_outlook();
-            let usage = core.resource_usage();
-            self.estimates = forecast(outlook);
-            self.estimates.insert(0, measured(&usage));
         }
-        let mut problems = self.problems.clone();
-        problems.extend(self.recovery.iter().cloned());
+        let mut file_problems = self.recovery.clone();
         let status = core.file_status();
         let gap_warnings = file_gap_warnings(&status);
         let incomplete = !gap_warnings.is_empty();
@@ -1233,22 +952,23 @@ impl IoFlow {
         }
         for (n, path) in status.relocated {
             let file = path.to_string_lossy().into_owned();
-            problems.push(tr!(text::FILE_LOCATION, n = n, file = file).to_string());
+            file_problems.push(tr!(text::FILE_LOCATION, n = n, file = file).to_string());
         }
         if status.active.is_none() && file_updates.is_empty() && !incomplete && let Some(&n) = status.finished.last() {
             file_updates.push(tr!(text::FILE_FINISHED, n = n).to_string());
         }
         for file in status.cleanup {
-            problems.push(tr!(text::FILE_CLEANUP, file = file).to_string());
+            file_problems.push(tr!(text::FILE_CLEANUP, file = file).to_string());
         }
-        problems.extend(gap_warnings);
+        file_problems.extend(gap_warnings);
         Projects {
             saving: status.active,
             file_updates,
             warning_ids: status.warning_ids,
             incomplete,
             epoch: core.delivery_epoch(),
-            problems,
+            problems: self.problems.iter().chain(&file_problems).cloned().collect(),
+            file_problems,
             preview: self.preview.clone(),
             prepared: self.prepared.as_ref().map(|(action, folder)| {
                 (action.clone(), folder.resolved().display().to_string(), self.confirmation)
@@ -1257,111 +977,27 @@ impl IoFlow {
             active: core.active_project(),
             local_stands_in: core.local_stands_in(),
             saved: self.library.clone().unwrap_or_default(),
-            forecast: self.estimates.clone(),
             recording: core.recording_phrase(),
             busy: status.stopping || self.switching.is_some() || self.files_pending(),
             stopping: status.stopping || self.switching.is_some(),
             last_stop: controller.last_stop().get(),
             notice: self.stop_notice().or(self.file_notice).or(self.notice),
-            setup: self.setup.clone(),
         }
     }
 
-    // The graph can be open without the control panel polling the route map.
+    /// Whether the saved workflows are to be read again.
     pub(crate) fn library_refresh_due(&self, now: Instant) -> bool {
         self.library.is_none() || self.library_read.is_none_or(|at| now.saturating_duration_since(at) >= FLOW_EVERY)
-    }
-
-    pub fn refresh_due(&self, now: Instant) -> bool {
-        self.flow_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= FLOW_EVERY)
-    }
-
-    /// Once a frame of the panel. Keeps the traces that came, whether the section is open or
-    /// not, so that it has the latest message when it is opened. Asks the core for the route
-    /// map and the GPUs' memory only while the section is open and the core is ready. Returns
-    /// how long until the next read is due.
-    pub fn poll(&mut self, link: &CoreLink, now: Instant, open: bool) -> Option<Duration> {
-        for push in link.pushes_since(self.seq) {
-            self.seq = push.seq;
-            if push.endpoint == ENDPOINT_TRACE
-                && push.status == 200
-                && let Some(trace) = Trace::parse(&push.result)
-            {
-                merge_trace(&mut self.traces, trace);
-            }
-        }
-        if let Some(reply) = self.flow_read.poll(link)
-            && let Ok(flow) = reply.outcome
-        {
-            self.flow = Some(flow).filter(Value::is_object);
-        }
-        if let Some(reply) = self.gpu_read.poll(link)
-            && let Ok(gpu) = reply.outcome
-        {
-            self.gpu = Some(gpu);
-            self.gpu_taken = Some(now);
-        }
-        if !open || !link.is_ready() {
-            self.forget();
-            return None;
-        }
-        let due = |asked: Option<Instant>, every: Duration| asked.is_none_or(|asked| now.saturating_duration_since(asked) >= every);
-        if due(self.flow_asked, FLOW_EVERY) {
-            self.flow_asked = Some(now);
-            if !self.flow_read.is_pending() {
-                self.flow_read.send(link, &endpoint::get_data("io_flow"), None);
-            }
-        }
-        if due(self.gpu_asked, GPU_EVERY) {
-            self.gpu_asked = Some(now);
-            if !self.gpu_read.is_pending() {
-                self.gpu_read.send(link, &endpoint::get_data("gpu_memory"), None);
-            }
-        }
-        let wait = |asked: Option<Instant>, every: Duration| asked.map_or(Duration::ZERO, |asked| (asked + every).saturating_duration_since(now));
-        Some(wait(self.flow_asked, FLOW_EVERY).min(wait(self.gpu_asked, GPU_EVERY)))
     }
 
     pub(crate) fn refresh_library(&mut self) {
         self.library = None;
     }
 
-    /// Drops what was read of the routes and the GPUs' memory and the reads on their way, as
-    /// when the section closes: nothing read before is shown as new later. The times of the
-    /// messages are kept. Called also when the whole panel closes.
+    /// Drops the saved workflows as they were read, as when the screen that shows them closes:
+    /// nothing read before is shown as new later.
     pub fn forget(&mut self) {
         self.library = None;
-        self.flow_read.cancel();
-        self.gpu_read.cancel();
-        self.flow = None;
-        self.gpu = None;
-        self.flow_asked = None;
-        self.gpu_asked = None;
-        self.gpu_taken = None;
-    }
-
-    /// What the section shows now.
-    pub fn view(&self) -> FlowView {
-        let lanes = self.flow.as_ref().map_or_else(Vec::new, |flow| {
-            Input::OWN.into_iter().filter_map(|input| Some(lane_view(input, flow.get(input.id()).filter(|lane| lane.is_object())?, &self.traces))).collect()
-        });
-        let round_trip = self.flow.as_ref().and_then(|flow| flow.get("conversion_round_trip_ms")).and_then(Value::as_u64);
-        FlowView { projects: None, lanes, round_trip: round_trip.map(|ms| tr!(text::CONVERSION_LIVE, ms = ms).to_string()), gpu: gpu_view_after(self.gpu.as_ref(), self.gpu_taken.map_or(Duration::ZERO, |taken| taken.elapsed())) }
-    }
-
-    /// The traces kept, newest last.
-    pub fn traces(&self) -> &[Trace] {
-        &self.traces
-    }
-
-    /// Takes the core's answers and a trace as given, for a screen drawn without a core.
-    #[doc(hidden)]
-    pub fn set_for_test(&mut self, flow: Option<Value>, gpu: Option<Value>, traces: &[Value]) {
-        self.flow = flow;
-        self.gpu = gpu;
-        for trace in traces.iter().filter_map(Trace::parse) {
-            merge_trace(&mut self.traces, trace);
-        }
     }
 }
 
@@ -1621,47 +1257,8 @@ mod tests {
         assert!(flow.stop_notice() == Some(text::STOP_FAILED));
     }
 
-    #[test]
-    fn project_measurements_distinguish_missing_and_stale_samples_from_zero() {
-        let _language = astarot_i18n::testing::use_language("en");
-        let mut sample = json!({"state":"ready","age_ms":0,
-            "ram":{"app":{"speech":1048576,"conversion":1048576,"other":0}}});
-        let fresh = measured(&sample);
-        assert!(fresh.contains("RAM 2 MiB") && fresh.contains("VRAM —"), "{fresh}");
-        sample["age_ms"] = json!(STALE_MS + 1);
-        assert!(!measured(&sample).contains("2 MiB"));
-    }
-
     fn trace(id: &str, input: &str, stages: Value, outputs: Value) -> Trace {
         Trace::parse(&json!({ "id": id, "input": input, "text": "hello", "origin": "final", "stages": stages, "outputs": outputs })).expect("a trace")
-    }
-
-    #[test]
-    fn only_a_trace_of_the_users_voice_or_chat_is_kept() {
-        let mut traces = Vec::new();
-        for input in ["voice", "speaker", "chat", "ocr"] {
-            merge_trace(&mut traces, trace(input, input, json!({}), json!({})));
-        }
-        assert_eq!(traces.iter().map(Trace::id).collect::<Vec<_>>(), ["voice", "chat"], "the panel does not follow what others said");
-        assert!(Trace::parse(&json!({ "id": "1", "input": "elsewhere", "stages": {}, "outputs": {} })).is_none());
-        assert!(Trace::parse(&json!({ "id": 1, "input": "voice", "stages": {}, "outputs": {} })).is_none());
-        assert!(Trace::parse(&json!({ "id": "1", "input": "chat", "outputs": {} })).is_none());
-        assert!(Trace::parse(&json!(null)).is_none());
-    }
-
-    #[test]
-    fn a_trace_that_comes_again_replaces_its_copy_and_only_the_last_twenty_are_kept() {
-        let mut traces = Vec::new();
-        merge_trace(&mut traces, trace("a", "voice", json!({ "recognition": 100 }), json!({})));
-        merge_trace(&mut traces, trace("b", "chat", json!({}), json!({})));
-        merge_trace(&mut traces, trace("a", "voice", json!({ "recognition": 100 }), json!({ "speech": { "state": "playing", "at_ms": 900 } })));
-        assert_eq!(traces.len(), 2);
-        assert_eq!(traces[0].total(), Some(900), "in place, with what came later");
-        for n in 0..30 {
-            merge_trace(&mut traces, trace(&format!("n{n}"), "chat", json!({}), json!({})));
-        }
-        assert_eq!(traces.len(), TRACE_KEEP);
-        assert_eq!(traces.last().map(|trace| trace.id.as_str()), Some("n29"));
     }
 
     #[test]
@@ -1746,118 +1343,5 @@ mod tests {
         assert_eq!(format_bytes(Some(512 * 1024 * 1024)), "512 MiB");
         assert_eq!(format_bytes(Some(3 * 1024 * 1024 * 1024 / 2)), "1.5 GiB");
         assert_eq!(format_bytes(None), "—");
-        assert_eq!(median(&[900, 100, 500]), Some(500));
-        assert_eq!(median(&[100, 900]), Some(900), "the upper one of two, as the shipping app takes it");
-        assert_eq!(median(&[]), None);
-    }
-
-    fn flow() -> Value {
-        json!({
-            "voice": {
-                "on": false,
-                "translation": { "on": false, "source": "Japanese", "targets": [] },
-                "outputs": [
-                    { "id": "chatbox", "on": true, "reason": null, "content": "both" },
-                    { "id": "speech", "on": false, "reason": "tts_off" },
-                    { "id": "live_voice", "on": true, "reason": null, "carried": "converted", "engine": "rvc", "during_speech": "mix" },
-                    { "id": "vr_log", "on": false, "reason": "setting_off" },
-                    { "id": "clipboard", "on": false, "reason": "setting_off" },
-                ],
-            },
-            "chat": {
-                "on": true,
-                "translation": { "on": false, "targets": [] },
-                "outputs": [{ "id": "speech", "on": true, "reason": null, "content": "translated", "language": "English", "path": "device" }],
-            },
-            "conversion_round_trip_ms": 180,
-        })
-    }
-
-    #[test]
-    fn a_lane_says_what_each_output_carries_and_why_the_others_are_not_used() {
-        let _language = astarot_i18n::testing::use_language("en");
-        let mut io = IoFlow::new();
-        assert!(io.view().lanes.is_empty(), "nothing before the route map is read");
-        let spoken = json!({ "id": "a", "input": "voice", "text": "hi", "origin": "final", "stages": { "recognition": 300 }, "outputs": {} });
-        let again = json!({ "id": "b", "input": "voice", "text": "there", "origin": "final", "stages": { "recognition": 500 }, "outputs": {} });
-        io.set_for_test(Some(flow()), None, &[spoken, again]);
-        let view = io.view();
-        let voice = &view.lanes[0];
-        assert_eq!(voice.name, "Your voice");
-        assert_eq!(voice.note.as_deref(), Some("The microphone is off. When it is on, your voice goes to the outputs below."));
-        let used: Vec<(&str, &str)> = voice.used.iter().map(|output| (output.name.as_str(), output.detail.as_str())).collect();
-        assert_eq!(
-            used,
-            [
-                ("VRChat chatbox", "Original and translation"),
-                ("Voice to the virtual microphone", "Converted with RVC · Speech and your microphone are mixed"),
-            ]
-        );
-        assert_eq!(
-            voice.unused,
-            ["Not used: Text to speech (Text to speech (TTS) is off)", "Not used: Large VR log, Clipboard (Off in the settings)"]
-        );
-        assert_eq!(voice.latest.as_deref(), Some("Latest: “there”"));
-        assert_eq!(voice.origin.as_deref(), Some("Counted from the final recognition result. The app does not know when the speech ended."));
-        assert_eq!(voice.total.as_deref(), Some("500 ms"));
-        assert_eq!(voice.median.as_deref(), Some("Median of the last 2: 500 ms"));
-        // The core sends all of a text, and the panel shows the start of a long one.
-        let long = json!({ "id": "c", "input": "voice", "text": "あ".repeat(LATEST_CHARS + 1), "origin": "final", "stages": { "recognition": 500 }, "outputs": {} });
-        io.set_for_test(Some(flow()), None, &[long]);
-        assert_eq!(io.view().lanes[0].latest, Some(format!("Latest: “{}…”", "あ".repeat(LATEST_CHARS))));
-
-        let chat = &view.lanes[1];
-        assert_eq!(chat.note, None);
-        assert_eq!(chat.used[0].detail, "Speaks the translation · English voice · To the Text to speech (TTS) output device");
-        assert_eq!((chat.latest.as_deref(), chat.total.as_deref(), chat.median.as_deref()), (None, None, None), "no chat was measured");
-        assert!(chat.rows.is_empty());
-        assert_eq!(view.round_trip.as_deref(), Some("Voice changer round trip 180 ms (recent median)"));
-    }
-
-    #[test]
-    fn the_gpu_memory_is_said_for_each_gpu_the_app_can_work_on() {
-        let _language = astarot_i18n::testing::use_language("en");
-        const GB: u64 = 1024 * 1024 * 1024;
-        let words = |view: GpuView| match view {
-            GpuView::Words(words) => words,
-            GpuView::Rows(rows) => panic!("rows: {rows:?}"),
-        };
-        assert_eq!(words(gpu_view(None)), "Reading the VRAM in use.");
-        assert_eq!(words(gpu_view(Some(&json!({ "state": "unsupported", "gpus": [], "age_ms": null })))), "No GPU that reports its VRAM use was found.");
-        assert_eq!(words(gpu_view(Some(&json!({ "state": "failed", "gpus": [], "age_ms": 10 })))), "Could not read the VRAM in use.");
-        let discrete = json!({ "name": "GPU A", "total": 8 * GB, "used": 3 * GB, "app": { "speech": 2 * GB, "conversion": 0, "other": GB / 2 }, "app_shared": 0 });
-        let integrated = json!({ "name": "GPU B", "total": 128 * 1024 * 1024, "used": 0, "app": { "speech": 0, "conversion": 0, "other": 0 }, "app_shared": 0 });
-        // A reading left from before the section was opened again is not shown.
-        assert_eq!(words(gpu_view(Some(&json!({ "state": "ready", "gpus": [discrete.clone()], "age_ms": 6000 })))), "Reading the VRAM in use.");
-        // So is one that was fresh when it came and has waited here since.
-        let fresh = json!({ "state": "ready", "gpus": [discrete.clone()], "age_ms": 200 });
-        assert!(matches!(gpu_view_after(Some(&fresh), Duration::from_secs(4)), GpuView::Rows(_)));
-        assert_eq!(words(gpu_view_after(Some(&fresh), Duration::from_secs(6))), "Reading the VRAM in use.");
-        // An integrated GPU the app does not work on has no row.
-        assert_eq!(words(gpu_view(Some(&json!({ "state": "ready", "gpus": [integrated.clone()], "age_ms": 100 })))), "No GPU with memory of its own was found.");
-
-        let GpuView::Rows(rows) = gpu_view(Some(&json!({ "state": "ready", "gpus": [discrete, integrated], "age_ms": 100 }))) else { panic!("rows") };
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].name, "GPU A");
-        assert_eq!(rows[0].app, "ASTAROT uses 2.5 GiB");
-        assert_eq!(rows[0].parts, ["Recognition and speech 2.0 GiB", "Other 512 MiB"]);
-        assert_eq!(rows[0].whole.as_deref(), Some("Whole GPU 3.0 GiB / 8.0 GiB"));
-        assert_eq!(rows[0].share, Some(0.3125));
-
-        // An integrated GPU the app works on says what it holds in shared memory, with no whole.
-        let working = json!({ "name": "GPU B", "total": 0, "used": 0, "app": { "speech": 0, "conversion": 0, "other": 0 }, "app_shared": 300 * 1024 * 1024 });
-        let GpuView::Rows(rows) = gpu_view(Some(&json!({ "state": "ready", "gpus": [working], "age_ms": 100 }))) else { panic!("rows") };
-        assert_eq!(rows[0].app, "ASTAROT uses 300 MiB of shared memory");
-        assert_eq!((rows[0].whole.as_deref(), rows[0].share), (None, None));
-
-        // The core says which GPU is integrated, whatever its size: an APU given 2 GB of the main
-        // memory as its own, and a separate GPU with 512 MB.
-        let apu = json!({ "name": "Radeon 610M", "total": 2 * GB, "used": GB / 4, "app": { "speech": 0, "conversion": 0, "other": 163 * 1024 * 1024 }, "app_shared": null, "integrated": true });
-        let small = json!({ "name": "GPU C", "total": GB / 2, "used": GB / 4, "app": { "speech": 0, "conversion": 0, "other": GB / 8 }, "app_shared": 0, "integrated": false });
-        let GpuView::Rows(rows) = gpu_view(Some(&json!({ "state": "ready", "gpus": [apu, small], "age_ms": 100 }))) else { panic!("rows") };
-        assert_eq!(rows[0].app, "ASTAROT uses 163 MiB of shared memory");
-        assert_eq!((rows[0].whole.as_deref(), rows[0].share), (None, None));
-        assert_eq!(rows[1].whole.as_deref(), Some("Whole GPU 256 MiB / 512 MiB"));
-        assert_eq!(rows[1].share, Some(0.25));
     }
 }

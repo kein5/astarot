@@ -292,17 +292,20 @@ fn the_control_panel_says_which_languages_the_applied_workflow_uses_where_the_la
     desk.until("the languages open", |desk| desk.find(Role::ComboBox, &main_page::YOUR_LANGUAGE.to_string()).is_some());
 
     // The default workflow follows what is changed here, so nothing is said.
-    let notice = |languages: String| astarot_i18n::tr!(ng::workflow_preset::PANEL_NOTICE, languages = languages).to_string();
-    let start = notice(String::new()).split('「').next().unwrap().to_owned();
-    let told = |desk: &Desk| desk.labels().into_iter().find(|label| label.starts_with(&start));
-    assert_eq!(told(&desk), None);
+    let heading = ng::workflow_preset::NAME.to_string();
+    let says = |desk: &Desk, words: &str| desk.ctx.accessibility().nodes.iter().any(|(_, n)| n.value() == Some(words));
+    let told = |desk: &Desk, words: &str| says(desk, &heading) && says(desk, words);
+    assert!(!says(&desk, &heading));
 
     let plan = core.save_project(core.default_project().duplicate("字幕のみ".into())).unwrap();
-    let words = notice(astarot_ui::language_names::preset(&plan.languages()));
+    let words = astarot_ui::language_names::preset(&plan.languages());
     assert!(core.select_project(plan.clone(), core.delivery_epoch()));
-    desk.until("the panel names the languages", |desk| told(desk).is_some());
-    assert_eq!(told(&desk).as_ref(), Some(&words));
+    desk.until("the panel names the languages", |desk| told(desk, &words));
     save_offscreen_png(&desk.target, "workflow-languages-panel.png");
+    // Those of the default workflow are changed under a name that says so.
+    let of_default = astarot_i18n::keys::companion::DEFAULT_LANGUAGES.to_string();
+    assert!(languages(&desk).is_none());
+    assert!(desk.labels().iter().any(|label| label.starts_with(&of_default)));
 
     // Another language in the settings leaves the workflow, and what is said of it, as they were.
     let mut yours = desk.config("SELECTED_YOUR_LANGUAGES");
@@ -310,10 +313,10 @@ fn the_control_panel_says_which_languages_the_applied_workflow_uses_where_the_la
     core.config().set("SELECTED_YOUR_LANGUAGES", yours).unwrap();
     desk.frames(20);
     assert_ne!(core.default_project().languages(), plan.languages());
-    assert_eq!((core.active_project().as_ref(), told(&desk).as_ref()), (Some(&plan), Some(&words)));
+    assert!(core.active_project().as_ref() == Some(&plan) && told(&desk, &words));
 
     assert!(core.select_project(core.default_project(), core.delivery_epoch()));
-    desk.until("the default workflow is applied again", |desk| told(desk).is_none());
+    desk.until("the default workflow is applied again", |desk| languages(desk).is_some());
     desk.done();
 }
 

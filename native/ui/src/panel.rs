@@ -1,40 +1,39 @@
 //! The control panel: the small everyday screen beside the tray icon.
 //!
-//! Stop speech and Mute stay at the top ([`crate::voice_controls`]). An open Talk AI
-//! conversation has its own controls below them. Then come the six
-//! feature switches ([`crate::feature_switches`]): each shows the state the core reports, says
-//! what it is doing, and, pressed while something it needs is missing, says why it cannot turn
-//! on and where to set it up. At its foot, a row that opens the settings, closes the panel or
-//! quits the app.
+//! Stop all, Stop speech and Mute stay at the top ([`crate::voice_controls`]). An open Talk AI
+//! conversation has its own controls below them. Then comes the workflow that is on, with a switch
+//! for each feature that its nodes use ([`crate::feature_switches`]): each shows the state the core
+//! reports, says what it is doing, and, pressed while something it needs is missing, says why it
+//! cannot turn on and where to set it up. The other workflows follow it. At its foot, a row that
+//! opens the settings, closes the panel or quits the app.
 //!
 //! The panel is a screen and nothing else: it is drawn from the state it is given and says
 //! what was pressed ([`PanelAction`]). The window that hosts it carries the presses out, so the
 //! panel is the same in a window of its own, in a test, and wherever else it is put.
 
-use astarot_i18n::keys::config_page::others::vrc_mic_mute_sync as mute_sync_text;
 use astarot_i18n::keys::cpui::settings::voice_route as route_text;
 use astarot_i18n::keys::io_flow as flow_text;
 use astarot_i18n::keys::node_graph::workflow_preset;
 use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
-mod plans;
 mod rows;
+mod workflows;
+pub use workflows::WorkflowsView;
 pub(crate) use rows::{menu_field, menu_field_width};
-use rows::{RowWords, button_row, card, card_body, field_group, fold_row, switch_row};
+use rows::{RowWords, Said, button_row, card, card_body, field_group, fold_row, icon_button, switch_row, words_row};
 use astarot_platform::{PickKind, TalkAction};
 use crate::way_out::{open_page, told_with_link};
 use crate::core_link::talk_ai::{Mode, Snapshot};
-use cpui::{FontWeight, Key, Rect, Response, Style, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastPlacement, ToastTone, danger_theme, group, idle_danger_theme, place_toasts, progress, scaled_switch, status_readout, text_link, toast};
+use cpui::{FontWeight, IconName, Key, Rect, Response, Style, Ui};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastPlacement, ToastTone, danger_theme, group, idle_danger_theme, place_toasts, progress, scaled_switch, status_readout, toast};
 
 use crate::feature_switches::{Feature, SwitchView};
 use crate::language_settings::LanguageView;
 use crate::message_box::{CHATBOX_MAX_LENGTH, SendRules, chatbox_length, is_too_long};
 use crate::notices::STARTUP_STEPS;
 use astarot_core::controller::messages::plan::Project;
-use crate::io_flow::{FileAction, Projects, FlowView, GpuView, LaneView, is_failure};
-use crate::quick_settings::QuickView;
+use crate::io_flow::{FileAction, is_failure};
 use crate::setting_rows::combo_field;
 use crate::settings_frame::PageId;
 use crate::tab_stops::TabStops;
@@ -54,8 +53,8 @@ const SCROLLBAR_GUTTER: f32 = 14.0;
 /// button beside the field.
 const NARROW_WIDTH: f32 = 300.0;
 
-/// The narrowest panel, in logical px at 100% UI scaling, with Stop speech and Mute side by side.
-/// Narrower, their words would run into each other.
+/// The narrowest panel, in logical px at 100% UI scaling, with Stop speech and Mute side by side,
+/// and a workflow's buttons beside its name. Narrower, their words would run into each other.
 const PAIRED_MIN_WIDTH: f32 = 240.0;
 
 /// What was pressed on the panel, for its host to carry out.
@@ -74,9 +73,8 @@ pub enum PanelAction {
     Toggle(Feature),
     /// Open the settings on a page: where a blocked switch is set up.
     OpenSettingsPage(PageId),
-    /// Open the node graph canvas in the main window.
-    OpenRouteGraph,
-    /// Open this workflow on it, by its id: 0 is the default. Unsaved edits are asked about first.
+    /// Open this workflow on the graph in the main window, by its id: 0 is the default. Unsaved
+    /// edits are asked about first.
     OpenInGraph(u64),
     /// Choose a language preset, 0 to 2.
     SetPreset(usize),
@@ -91,12 +89,8 @@ pub enum PanelAction {
     SwapLanguages,
     /// Choose the translator of the preset in use, by its id.
     SetTranslator(String),
-    /// Turn VRC mic mute sync on or off.
-    ToggleMuteSync,
     /// Turn the caption overlay on or off.
     ToggleCaptionOverlay,
-    /// Keep the app's windows above the others, or stop keeping them there.
-    ToggleForeground,
     /// Send what is typed in the message box: Enter or the send button.
     SendMessage,
     /// The message box's text was edited.
@@ -136,13 +130,10 @@ pub struct PanelContext<'a> {
     pub languages: Option<&'a LanguageView>,
     /// Why the last change of a language setting was refused, in words.
     pub language_refusal: Option<&'a str>,
-    /// The quick settings; none where the host has no core to ask.
-    pub quick: Option<QuickView>,
-    /// Why the last change of a quick setting was refused, in words.
-    pub quick_refusal: Option<&'a str>,
-    /// Where the voice and the chat go and how long the latest took; none where the host has
-    /// no core to read them from.
-    pub flow: Option<&'a FlowView>,
+    /// Whether captions show on the desktop; none where this PC cannot show them.
+    pub caption_overlay: Option<bool>,
+    /// The workflows and what runs of them; none until the core is ready.
+    pub workflows: Option<&'a WorkflowsView>,
     /// The saved phrases with words or audio, while their feature is on.
     pub phrases: &'a [PhraseButton],
 }
@@ -188,20 +179,9 @@ pub struct ControlPanel {
     stop_announced: Option<u64>,
     /// Whether the message box had the keyboard in the last frame.
     message_focused: bool,
-    /// Whether the quick settings are open.
-    quick_open: bool,
     /// Whether the language settings are open.
     languages_open: bool,
-    /// Whether the inputs and outputs are open.
-    flow_open: bool,
-    picker: plans::PlanPicker,
-    setup_open: bool,
-    reveal_preview: bool,
-    folder: String,
-    import_path: String,
-    share_path: String,
-    /// The plan shown, by its ID (`0` = the default). Plans are changed in the route graph.
-    chosen_plan: u64,
+    workflows: workflows::Workflows,
 }
 
 impl Default for ControlPanel {
@@ -217,16 +197,8 @@ impl ControlPanel {
             stops: TabStops::new().closed(),
             stop_announced: None,
             message_focused: false,
-            quick_open: false,
             languages_open: false,
-            flow_open: false,
-            picker: plans::PlanPicker::default(),
-            setup_open: false,
-            reveal_preview: false,
-            folder: String::new(),
-            import_path: String::new(),
-            share_path: String::new(),
-            chosen_plan: 0,
+            workflows: workflows::Workflows::default(),
         }
     }
 
@@ -253,33 +225,12 @@ impl ControlPanel {
         let mut inner = None;
         let gap = theme.spacing.small + theme.spacing.xsmall;
         let (_, area) = outer.fill().p(margin).pr(end).gap(gap).bg(theme.palette.canvas).children_with_response(|ui| {
-            self.header(ui, cx);
+            self.header(ui, cx, &mut actions);
             self.startup(ui, cx);
             let (_, voice_resp) = ui.column().w_fill().gap(theme.spacing.small).children_with_response(|ui| {
                 self.voice_actions(ui, cx, &mut actions);
-                if let Some(view) = cx.flow.and_then(|v| v.projects.as_ref()) {
-                    if view.saving.is_some() {
-                        ui.text(tr!(flow_text::FILE_LIVE)).w_fill().text_color(theme.palette.state_active);
-                    }
-                    ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                        let name = view.active.as_ref().map_or_else(|| flow_text::PROJECT_DEFAULT.to_string(), |p| p.name.clone());
-                        let (label, focusable) = segal_cpui::compact_text::identifier_label_with_focus(ui, "active-project", &tr!(flow_text::ACTIVE_PROJECT, name = name).to_string(), cpui::Font::ui(ui.theme().font_size),theme.palette.text);
-                        if focusable { self.stops.add(&label); }
-                        let active = view.recording || view.saving.is_some() || cx.voice.stop_offered()
-                            || cx.switches.iter().any(|s| s.on || s.pending)
-                            || cx.talk.as_ref().is_some_and(crate::settings::talk_ai::visible);
-                        let stop = ui.key("stop-all", |ui| {
-                            let button = ui.button(tr!(flow_text::STOP_ALL)).small().outline().disabled(!active);
-                            if active { button.response() } else { button.tooltip(astarot_i18n::keys::cpui::settings::translation::IDLE).response() }
-                        });
-                        if active { self.stops.add(&stop); }
-                        if active && stop.clicked() { actions.push(PanelAction::StopAll); }
-                    });
-                    if view.recording { ui.text(tr!(flow_text::RECORDING_NOW)).w_fill(); }
-                    if view.incomplete {
-                        ui.text(flow_text::FILE_INCOMPLETE).w_fill().text_color(theme.palette.state_warning);
-                    }
-                    if let Some(line) = view.file_updates.first() { ui.text(line).w_fill(); }
+                if cx.workflows.is_some_and(|view| view.projects.recording) {
+                    ui.text(tr!(flow_text::RECORDING_NOW)).w_fill();
                 }
             });
             let voice_rect = voice_resp.rect();
@@ -303,7 +254,6 @@ impl ControlPanel {
             self.message_box(ui, cx, draft, &mut actions);
             self.footer(ui, margin, &mut actions);
         });
-        self.picker.pump(ui, &mut self.folder, &mut self.import_path, &mut self.share_path);
         place_toasts(ui, theme, ToastPlacement::Conversation, 0.0, top_bars_height);
         // Tab goes through every control, also the ones scrolled out of view.
         self.stops.end_in(ui, inner.as_ref().unwrap_or(&area));
@@ -316,29 +266,33 @@ impl ControlPanel {
         actions
     }
 
-    fn header(&self, ui: &mut Ui<'_>, cx: &PanelContext<'_>) {
+    /// The app's name, what the core does while it takes no press, and Stop all.
+    fn header(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
         let theme = cx.theme;
-        // The state goes under the name where the two do not fit side by side.
+        // What does not fit beside the name goes under it.
         ui.flow().w_fill().gap(theme.spacing.small).items_center().justify_between().children(|ui| {
             // i18n-exempt: the app's name
             ui.heading(PANEL_NAME).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
-            // The panel's state: starting, how many of the switches are on, or all off.
-            let on = cx.switches.iter().filter(|switch| switch.on).count();
             let state = if cx.ended {
                 // Not "starting": a core that ended does not come back in this run.
-                main_page::BACKEND_DISCONNECTED.to_string()
-            } else if !cx.ready {
-                companion::STATE_STARTING.to_string()
-            } else if on > 0 {
-                tr!(companion::STATE_ACTIVE, count = on).to_string()
-            } else if cx.switches.is_empty() || cx.talk.as_ref().is_some_and(crate::settings::talk_ai::visible) {
-                // The switches do not include Talk AI. Its own controls show what is being sent.
-                String::new()
+                Some(main_page::BACKEND_DISCONNECTED)
             } else {
-                companion::STATE_IDLE.to_string()
+                (!cx.ready).then_some(companion::STATE_STARTING)
             };
-            if !state.is_empty() {
-                ui.text(state).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            if let Some(state) = state {
+                ui.text(state.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            }
+            let Some(view) = cx.workflows else { return };
+            let active = view.audience.any_live() || view.projects.recording || view.projects.saving.is_some() || cx.voice.stop_offered()
+                || cx.switches.iter().any(|switch| switch.on || switch.pending)
+                || cx.talk.as_ref().is_some_and(crate::settings::talk_ai::visible);
+            let stop = ui.button(tr!(flow_text::STOP_ALL)).small().outline().disabled(!active);
+            let stop = if active { stop.response() } else { stop.tooltip(astarot_i18n::keys::cpui::settings::translation::IDLE).response() };
+            if active {
+                self.stops.add(&stop);
+                if stop.clicked() {
+                    actions.push(PanelAction::StopAll);
+                }
             }
         });
     }
@@ -484,41 +438,6 @@ impl ControlPanel {
         });
     }
 
-    /// The feature switches, one row each on a card: the name and what it is doing on the left,
-    /// the switch on the right. Then a card of what opens: the languages, the quick settings, and
-    /// the inputs and outputs.
-    fn switches(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
-        let theme = cx.theme;
-        ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-            if let Some(view) = cx.talk.as_ref().filter(|v| crate::settings::talk_ai::visible(v)) {
-                ui.key(("talk", view.generation), |ui| {
-                    card(ui, theme, |ui| card_body(ui, theme, theme.spacing.small, |ui| self.talk_controls(ui, cx, view, actions)));
-                });
-            }
-            // Above the switches, where a low panel shows it without scrolling.
-            if let Some(refusal) = cx.switch_refusal.filter(|refusal| !cx.switches.iter().any(|switch| Some(switch.feature) == refusal.feature)) {
-                ui.key("refusal", |ui| ui.column().w_fill().gap(theme.spacing.small).children(|ui| self.refusal(ui, theme, refusal, actions)));
-            }
-            if !cx.switches.is_empty() {
-                // By its name: a refusal that comes or goes above leaves the keyboard on its switch.
-                ui.key("switches", |ui| card(ui, theme, |ui| {
-                    for switch in cx.switches {
-                        // Each row by its feature: a reason that opens or closes under one switch
-                        // leaves the identity of the others, and the keyboard on the switch it was on.
-                        ui.key(("switch", switch.feature.id()), |ui| self.switch_row(ui, cx, switch, actions));
-                    }
-                }));
-            }
-            if cx.languages.is_some() || cx.quick.is_some() || cx.flow.is_some() {
-                card(ui, theme, |ui| {
-                    self.language_settings(ui, cx, actions);
-                    self.quick_settings(ui, cx, actions);
-                    self.io_flow(ui, cx, actions);
-                });
-            }
-        });
-    }
-
     /// What was refused and the way to the page that resolves it.
     fn refusal(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, refusal: &PanelRefusal, actions: &mut Vec<PanelAction>) {
         let Some(page) = refusal.page else {
@@ -531,263 +450,25 @@ impl ControlPanel {
         }
     }
 
-    /// Whether the inputs and outputs are open: their host reads them from the core only then.
-    pub fn is_flow_open(&self) -> bool {
-        self.flow_open
-    }
-
-    /// Shows a plan just saved in the graph or imported.
-    pub(crate) fn saved_project(&mut self, project: Project) {
-        self.chosen_plan = project.id;
-    }
-
-    /// The plans, and what the one shown does: applied, recorded and shared from here, and changed
-    /// in the route graph only.
-    fn plans(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, view: &Projects, actions: &mut Vec<PanelAction>) {
-        use flow_text as words;
-        let default = words::PROJECT_DEFAULT.to_string();
-        let name = |p: &Project| {
-            if p.name.is_empty() {
-                default.clone()
-            } else if p.id != 0 && view.saved.iter().any(|other| other.id != p.id && other.name == p.name) {
-                format!("{} · {}", p.name, p.id)
-            } else { p.name.clone() }
-        };
-        let mut item = view.saved.iter().find(|p| p.id == self.chosen_plan).unwrap_or(&view.default);
-        let button = |ui: &mut Ui<'_>, stops: &mut TabStops, label: String, enabled: bool| {
-            let response = ui.button(&label).small().outline().self_stretch().disabled(!enabled).response();
-            if enabled { stops.add(&response); }
-            response.clicked()
-        };
-        let destination = |ui: &mut Ui<'_>, stops: &mut TabStops, action: FileAction, label: String, ready: bool| {
-            if let Some((_, path, id)) = view.prepared.as_ref().filter(|(pending, ..)| pending == &action) {
-                ui.text(tr!(words::FILE_DESTINATION, path = path.clone())).w_fill();
-                if ui.key(("confirm-folder", *id), |ui| button(ui, stops, label, ready)) {
-                    return Some(FileAction::Confirm(*id));
-                }
-                if button(ui, stops, words::FILE_CANCEL.to_string(), ready) {
-                    return Some(FileAction::CancelDestination);
-                }
-            } else if button(ui, stops, words::FILE_CHECK.to_string(), ready) {
-                return Some(action);
-            }
-            None
-        };
-        let unlocked = !view.busy;
-        for p in std::iter::once(&view.default).chain(&view.saved) {
-            let mut chosen = p.id == item.id;
-            let field = ui.key(("plan", p.id), |ui| ui.toggle(&mut chosen, name(p)).small().outline().self_stretch().disabled(!unlocked).response());
-            if unlocked { self.stops.add(&field); }
-            if field.changed() && chosen {
-                self.chosen_plan = p.id;
-                item = p;
-            }
-        }
-        ui.text(tr!(words::SHOWN_PLAN, name = name(item))).w_fill();
-        for kind in &item.unresolved { ui.text(tr!(words::UNRESOLVED, name = kind)).w_fill(); }
-        let editable = item.unresolved.is_empty();
-        if editable { ui.text(words::EDIT_IN_GRAPH).w_fill(); }
-        // It only shows the workflow, so it waits for nothing. The words are short enough for a
-        // panel at 200%, and the name tells it from the button that opens the graph as it is.
-        let said = format!("{} · {}", words::OPEN_IN_GRAPH, name(item));
-        let open = ui.button(words::OPEN_IN_GRAPH).small().outline().self_stretch().aria_label(&said).response();
-        self.stops.add(&open);
-        if open.clicked() {
-            actions.push(PanelAction::OpenInGraph(item.id));
-        }
-        if !editable { return; }
-        ui.text(crate::language_names::preset(&item.languages())).w_fill();
-        ui.text(tr!(words::PLAN_IMPACT)).w_fill();
-        let translator = view.translator_words(item).or_else(|| view.active.as_ref().and_then(|running| view.translator_words(running)));
-        if let Some(words) = translator { ui.text(words).w_fill(); }
-        plans::outputs(ui, theme, item);
-        if item.has_files() && view.active.as_ref() == Some(item) && view.saving.is_none() {
-            let field = ui
-                .text_input(&mut self.folder)
-                .w_fill()
-                .aria_label(tr!(words::FILE_FOLDER))
-                .placeholder(tr!(words::FILE_FOLDER))
-                .response();
-            self.stops.add(&field);
-            self.picker.button(ui, &mut self.stops, PickKind::Folder, unlocked);
-            let ready = unlocked && !self.folder.trim().is_empty() && ui.input().preedit.is_empty();
-            let start = FileAction::Start(Box::new(item.clone()), self.folder.clone(), view.epoch);
-            if let Some(action) = destination(ui, &mut self.stops, start, words::FILE_START.to_string(), ready) {
-                actions.push(PanelAction::Files(action));
-            }
-            if button(ui, &mut self.stops, words::FILE_RECOVER.to_string(), ready) {
-                actions.push(PanelAction::Files(FileAction::Recover(self.folder.clone())));
-            }
-        }
-        ui.text(words::SHARE_PLAN).w_fill();
-        let field = ui
-            .text_input(&mut self.import_path)
-            .w_fill()
-            .aria_label(tr!(words::SHARE_PATH))
-            .placeholder(tr!(words::SHARE_PATH))
-            .response();
-        self.stops.add(&field);
-        self.picker.button(ui, &mut self.stops, PickKind::File, unlocked);
-        let ready = unlocked && !self.import_path.trim().is_empty() && ui.input().preedit.is_empty();
-        if button(ui, &mut self.stops, words::SHARE_IMPORT.to_string(), ready) {
-            actions.push(PanelAction::Files(FileAction::Import(self.import_path.clone())));
-        }
-        if button(ui, &mut self.stops, words::SHARE_PREVIEW.to_string(), unlocked) {
-            self.reveal_preview = true;
-            actions.push(PanelAction::Files(FileAction::Preview(Box::new(item.clone()))));
-        }
-        if view.preview.as_ref().is_some_and(|(p, _)| p == item) {
-            plans::preview(ui, theme, item, std::mem::take(&mut self.reveal_preview));
-            ui.text(words::SHARE_EXPORT).w_fill();
-            let field = ui.text_input(&mut self.share_path).w_fill()
-                .aria_label(tr!(words::SHARE_EXPORT)).placeholder(tr!(words::SHARE_PATH)).response();
-            self.stops.add(&field);
-            self.picker.button(ui, &mut self.stops, PickKind::Save, unlocked);
-            let ready = unlocked && !self.share_path.trim().is_empty() && ui.input().preedit.is_empty();
-            let export = FileAction::Export(self.share_path.clone());
-            if let Some(action) = destination(ui, &mut self.stops, export, words::SHARE_EXPORT.to_string(), ready) {
-                actions.push(PanelAction::Files(action));
-            }
-        }
-        for line in &view.forecast { ui.text(line).w_fill(); }
-        if button(ui, &mut self.stops, words::APPLY_PLAN.to_string(), unlocked && item.provider_matches(&view.default) && view.active.as_ref().unwrap_or(&view.default) != item) {
-            actions.push(PanelAction::ApplyProject(Box::new(item.clone())));
-        }
-    }
-
-    /// The inputs and outputs, under a button that opens them: for each of the voice and the
-    /// chat, the outputs in use and what they carry, the outputs not in use and why, and the
-    /// times of the latest message; then the GPUs' memory. The plans list the same routes.
-    fn io_flow(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
-        let Some(view) = cx.flow else { return };
-        let theme = cx.theme;
-        let name = flow_text::OPEN.to_string();
-        let words = RowWords { name: &name, note: None, level: None };
-        fold_row(ui, theme, &mut self.stops, words, &name, Some(&flow_text::OPEN_HINT.to_string()), &mut self.flow_open);
-        if !self.flow_open {
-            self.reveal_preview = false;
-            return;
-        }
-        card_body(ui, theme, theme.spacing.small, |ui| self.flow_body(ui, cx, view, actions));
-    }
-
-    fn flow_body(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, view: &FlowView, actions: &mut Vec<PanelAction>) {
-        let theme = cx.theme;
-        let small = theme.typography.description;
-        let quiet = theme.palette.secondary_text;
-        if let Some(projects) = &view.projects {
-            let open_graph = ui
-                .button(tr!(astarot_i18n::keys::node_graph::OPEN_ROUTE_GRAPH))
-                .small()
-                .primary()
-                .self_stretch()
-                .response();
-            self.stops.add(&open_graph);
-            if open_graph.clicked() {
-                actions.push(PanelAction::OpenRouteGraph);
-            }
-            if projects.notice == Some(flow_text::SHARE_FAILED) { self.reveal_preview = false; }
-            for line in projects.file_updates.iter().skip(1) {
-                status_readout(ui, theme, ReadoutTone::Info, line);
-            }
-            for line in &projects.problems {
-                status_readout(ui, theme, ReadoutTone::Warning, line);
-            }
-            if !projects.warning_ids.is_empty() {
-                let ack = ui.key(("file-warnings", &projects.warning_ids), |ui| {
-                    ui.button(tr!(flow_text::FILE_ACK)).small().outline().self_stretch().response()
-                });
-                self.stops.add(&ack);
-                if ack.clicked() {
-                    actions.push(PanelAction::Files(FileAction::Acknowledge(projects.warning_ids.clone())));
-                }
-            }
-            if let Some(note) = projects.notice.filter(|key| {
-                !cx.switches.iter().any(|s| s.on) || !matches!(*key, flow_text::STOPPED | flow_text::APPLIED)
-            }) {
-                let tone = if is_failure(note) { ReadoutTone::Failed } else { ReadoutTone::Info };
-                status_readout(ui, theme, tone, &note.to_string());
-                if note != flow_text::STOPPING {
-                    let dismiss = ui.button(flow_text::DISMISS_NOTICE).small().outline().self_stretch().response();
-                    self.stops.add(&dismiss);
-                    if dismiss.clicked() { actions.push(PanelAction::Files(FileAction::DismissNotice)); }
-                }
-            }
-            if !projects.setup.is_empty() || cx.switches.iter().any(|s| s.block.is_some()) {
-                let name = flow_text::SETUP_DETAILS.to_string();
-                // In line with the fields around it: a row has margins of its own.
-                let margin = rows::row_margin(ui, theme);
-                ui.column().w_fill().mx(-margin).children(|ui| {
-                    fold_row(ui, theme, &mut self.stops, RowWords { name: &name, note: None, level: None }, &name, None, &mut self.setup_open);
-                });
-                if self.setup_open {
-                    for line in &projects.setup { status_readout(ui, theme, ReadoutTone::Warning, line); }
-                    if !projects.setup.is_empty() {
-                        let open = text_link(ui, theme, &open_page(PageId::Device), None);
-                        self.stops.add(&open);
-                        if open.clicked() {
-                            actions.push(PanelAction::OpenSettingsPage(PageId::Device));
-                        }
-                    }
-                    for block in cx.switches.iter().filter_map(|switch| switch.block.as_ref()) {
-                        status_readout(ui, theme, ReadoutTone::Warning, &block.words());
-                    }
-                }
-            }
-            self.plans(ui, theme, projects, actions);
-        }
-        ui.text(tr!(flow_text::HINT)).w_fill().text_size(small).text_color(quiet);
-        if view.lanes.is_empty() {
-            status_readout(ui, theme, ReadoutTone::Info, &flow_text::LOADING.to_string());
-        }
-        // More room between the inputs than inside one, so that each reads as one block.
-        ui.column().w_fill().pt(theme.spacing.xsmall).pb(theme.spacing.small).gap(theme.spacing.medium).children(|ui| {
-            for lane in &view.lanes {
-                flow_lane(ui, theme, lane);
-            }
-            if let Some(round_trip) = &view.round_trip {
-                ui.text(round_trip).w_fill().text_size(small).text_color(quiet);
-            }
-        });
-        group(ui, Style::default().w_fill().gap(theme.spacing.xsmall), &flow_text::gpu::TITLE.to_string(), |ui| {
-            ui.text(tr!(flow_text::gpu::TITLE)).text_size(theme.typography.body).font_weight(FontWeight::SEMIBOLD);
-            match &view.gpu {
-                GpuView::Words(words) => {
-                    ui.text(words).w_fill().text_size(small).text_color(quiet);
-                }
-                GpuView::Rows(rows) => {
-                    for gpu in rows {
-                        let (label, focusable) = segal_cpui::compact_text::identifier_label_with_focus(ui, ("gpu",&gpu.name), &gpu.name, cpui::Font::ui(small),theme.palette.text);
-                        if focusable { self.stops.add(&label); }
-                        if let Some(share) = gpu.share {
-                            level_meter(ui, theme, share);
-                        }
-                        ui.text(&gpu.app).w_fill().text_size(small);
-                        for part in &gpu.parts {
-                            ui.text(part).w_fill().text_size(small).text_color(quiet);
-                        }
-                        if let Some(whole) = &gpu.whole {
-                            ui.text(whole).w_fill().text_size(small).text_color(quiet);
-                        }
-                    }
-                }
-            }
-            ui.text(tr!(flow_text::gpu::NOTE)).w_fill().text_size(small).text_color(quiet);
-        });
-    }
-
     /// The language settings, under a button that names the pair in use and opens them: the
-    /// presets, your language, the targets and the translator.
-    fn language_settings(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
+    /// presets, your language, the targets and the translator. The default workflow and new ones
+    /// use them. `current` is whether that is the one that is on.
+    fn language_settings(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, current: bool, actions: &mut Vec<PanelAction>) {
         let Some(view) = cx.languages else { return };
         let theme = cx.theme;
         let (from, to) = view.pair();
         let pair = tr!(main_page::LANGUAGE_PAIR, from = from, to = to).to_string();
-        let name = format!("{} · {pair}", main_page::LANGUAGE_SETTINGS);
-        let words = RowWords { name: &main_page::LANGUAGE_SETTINGS.to_string(), note: Some(&pair), level: None };
-        fold_row(ui, theme, &mut self.stops, words, &name, None, &mut self.languages_open);
+        let heading = if current { main_page::LANGUAGE_SETTINGS } else { companion::DEFAULT_LANGUAGES }.to_string();
+        let name = format!("{heading} · {pair}");
+        let words = RowWords { note: Some(&pair), ..RowWords::new(&heading) };
+        fold_row(ui, theme, &mut self.stops, words, &name, &mut self.languages_open);
         if self.languages_open {
-            card_body(ui, theme, theme.spacing.small + theme.spacing.xsmall, |ui| self.language_fields(ui, cx, view, actions));
+            card_body(ui, theme, theme.spacing.small + theme.spacing.xsmall, |ui| {
+                if !current {
+                    ui.text(companion::NEW_WORKFLOW_LANGUAGES).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                }
+                self.language_fields(ui, cx, view, actions);
+            });
         }
     }
 
@@ -797,10 +478,6 @@ impl ControlPanel {
         let locked = !cx.ready || view.busy;
         let small = theme.typography.description;
         let quiet = theme.palette.secondary_text;
-        if let Some(applied) = cx.flow.and_then(|flow| flow.projects.as_ref()).and_then(|projects| projects.active.as_ref()) {
-            let words = tr!(workflow_preset::PANEL_NOTICE, languages = crate::language_names::preset(&applied.languages())).to_string();
-            status_readout(ui, theme, ReadoutTone::Info, &words);
-        }
         ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
             ui.text(flow_text::LANGUAGE_PRESET).w_fill().text_size(small).text_color(quiet);
             for preset in 0..3 {
@@ -892,44 +569,9 @@ impl ControlPanel {
         }
     }
 
-    /// The quick settings, under a button that says how many are on and opens them.
-    fn quick_settings(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
-        let Some(quick) = cx.quick else { return };
-        let theme = cx.theme;
-        let count = match quick.on_count() {
-            0 => main_page::QUICK_SETTINGS_ALL_OFF.to_string(),
-            on => tr!(main_page::QUICK_SETTINGS_ON, count = on).to_string(),
-        };
-        let name = [main_page::QUICK_SETTINGS.to_string(), count.clone()].join(" · ");
-        let words = RowWords { name: &main_page::QUICK_SETTINGS.to_string(), note: Some(&count), level: None };
-        fold_row(ui, theme, &mut self.stops, words, &name, None, &mut self.quick_open);
-        if !self.quick_open {
-            return;
-        }
-        let mut row = |ui: &mut Ui<'_>, stops: &mut TabStops, name: String, on: bool, disabled: bool, action: PanelAction| {
-            let mut shown = on;
-            let words = RowWords { name: &name, note: None, level: None };
-            let response = switch_row(ui, theme, words, &mut shown, &name, disabled);
-            if !disabled {
-                stops.add(&response);
-            }
-            if response.changed() {
-                actions.push(action);
-            }
-        };
-        let mute_sync = mute_sync_text::LABEL.to_string();
-        row(ui, &mut self.stops, mute_sync, quick.mute_sync, !cx.ready || quick.mute_sync_pending, PanelAction::ToggleMuteSync);
-        // Not offered where this PC cannot show a caption overlay.
-        if let Some(on) = quick.caption_overlay {
-            row(ui, &mut self.stops, route_text::CAPTION_OVERLAY.to_string(), on, !cx.ready, PanelAction::ToggleCaptionOverlay);
-        }
-        row(ui, &mut self.stops, main_page::FOREGROUND.to_string(), quick.foreground, false, PanelAction::ToggleForeground);
-        if let Some(refusal) = cx.quick_refusal {
-            status_readout(ui, theme, ReadoutTone::Failed, refusal);
-        }
-    }
-
-    fn switch_row(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, switch: &SwitchView, actions: &mut Vec<PanelAction>) {
+    /// A feature's switch, and what it is doing. `names` tells its nodes from others of their kind, and
+    /// is shown while there is nothing else to say.
+    fn switch_row(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, switch: &SwitchView, names: Option<String>, actions: &mut Vec<PanelAction>) {
         let theme = cx.theme;
         let name = switch.feature.label().to_string();
         let blocked = switch.block.is_some();
@@ -947,14 +589,14 @@ impl ControlPanel {
         } else if blocked {
             Some(companion::UNAVAILABLE.to_string())
         } else {
-            switch.status.map(|key| key.to_string())
+            switch.status.map(|key| key.to_string()).or(names)
         };
         // The switch shows the core's state. A blocked one stays pressable: its press says why it
         // cannot turn on.
         let mut shown = switch.on;
         let disabled = !cx.ready || waiting_for_logs || !switch.pressable();
-        let words = RowWords { name: &name, note: status.as_deref(), level: switch.level };
-        let response = switch_row(ui, theme, words, &mut shown, &said, disabled);
+        let words = RowWords { note: status.as_deref(), level: switch.level, ..RowWords::new(&name) };
+        let response = switch_row(ui, theme, words, &mut shown, Said { name: &said, detail: None }, disabled, |_| ());
         // A switch that takes no press takes no keyboard either: Tab's next stop is the control
         // after it.
         if !disabled {
@@ -1109,56 +751,13 @@ impl ControlPanel {
     }
 }
 
-/// Mic input's small meter: how loud the microphone is while it is heard, `level` 0 to 1. The
-/// words beside it say that the microphone is heard, so the meter itself is for the eye only.
-/// One input of the flow: its name, the outputs in use, the outputs not in use, and the times
-/// of its latest message.
-fn flow_lane(ui: &mut Ui<'_>, theme: &SegalTheme, lane: &LaneView) {
-    let small = theme.typography.description;
-    let quiet = theme.palette.secondary_text;
-    group(ui, Style::default().w_fill().gap(theme.spacing.xsmall), &lane.name, |ui| {
-        ui.text(&lane.name).text_size(theme.typography.body).font_weight(FontWeight::SEMIBOLD);
-        if let Some(note) = &lane.note {
-            ui.text(note).w_fill().text_size(small).text_color(quiet);
-        }
-        for output in &lane.used {
-            ui.text(&output.name).w_fill().text_size(small);
-            ui.text(&output.detail).w_fill().text_size(small).text_color(quiet);
-        }
-        for unused in &lane.unused {
-            ui.text(unused).w_fill().text_size(small).text_color(quiet);
-        }
-        let Some(total) = &lane.total else {
-            ui.text(tr!(flow_text::NO_TRACE)).w_fill().text_size(small).text_color(quiet);
-            return;
-        };
-        if let Some(latest) = &lane.latest {
-            ui.text(latest).w_fill().text_size(small);
-        }
-        let time = |ui: &mut Ui<'_>, label: &str, value: &str| {
-            ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(label).w_fill().text_size(small);
-                ui.text(value).text_size(small);
-            });
-        };
-        for row in &lane.rows {
-            time(ui, &row.label, &row.value);
-        }
-        time(ui, &flow_text::TOTAL.to_string(), total);
-        if let Some(median) = &lane.median {
-            ui.text(median).w_fill().text_size(small).text_color(quiet);
-        }
-        if let Some(origin) = &lane.origin {
-            ui.text(origin).w_fill().text_size(small).text_color(quiet);
-        }
-    });
-}
-
 /// Whether the panel, `width` logical px wide, is narrower than `limit` at its UI scaling.
 fn narrower_than(limit: f32, width: f32, theme: &SegalTheme) -> bool {
     width < limit * theme.ui_scaling_percent as f32 / 100.0
 }
 
+/// Mic input's small meter: how loud the microphone is while it is heard, `level` 0 to 1. The
+/// words beside it say that the microphone is heard, so the meter itself is for the eye only.
 fn level_meter(ui: &mut Ui<'_>, theme: &SegalTheme, level: f32) {
     const WIDTH: f32 = 40.0;
     const HEIGHT: f32 = 4.0;

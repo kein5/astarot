@@ -506,7 +506,6 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
         active: None,
         local_stands_in: false,
         saved: vec![],
-        forecast: vec![],
         recording: false,
         saving: None,
         file_updates: vec![],
@@ -514,7 +513,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
         incomplete: false,
         epoch: 0,
         problems: vec![],
-        setup: vec![],
+        file_problems: vec![],
         preview: None,
         prepared: None,
         busy: false,
@@ -1175,7 +1174,6 @@ fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
         active: Some(big.clone()),
         local_stands_in: false,
         saved: vec![big],
-        forecast: Vec::new(),
         recording: false,
         saving: None,
         file_updates: Vec::new(),
@@ -1183,7 +1181,7 @@ fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
         incomplete: false,
         epoch: 1,
         problems: Vec::new(),
-        setup: Vec::new(),
+        file_problems: Vec::new(),
         preview: None,
         prepared: None,
         busy: false,
@@ -1625,7 +1623,6 @@ fn sidebar_host(run: &TestRealtime) -> LargeGraphHost {
         active: None,
         local_stands_in: false,
         saved,
-        forecast: Vec::new(),
         recording: false,
         saving: None,
         file_updates: Vec::new(),
@@ -1633,7 +1630,7 @@ fn sidebar_host(run: &TestRealtime) -> LargeGraphHost {
         incomplete: false,
         epoch: 1,
         problems: Vec::new(),
-        setup: Vec::new(),
+        file_problems: Vec::new(),
         preview: None,
         prepared: None,
         busy: false,
@@ -2175,7 +2172,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
             ctx.input.shift = false;
             let items: Vec<_> = ctx.accessibility().nodes.into_iter().filter(|(_,n)| n.role() == Role::MenuItem).collect();
-            assert_eq!(items.len(),4);
+            assert_eq!(items.len(),5);
             assert!(items.iter().all(|(_,n)| n.bounds().is_some_and(|r|r.y0>=0. && r.y1<=h as f64 && r.x1<=w as f64)));
             save_offscreen_png(&target,"menu-bottom100.png");
             ctx.input.push_key(Key::Escape);
@@ -2334,14 +2331,14 @@ fn sidebar_distinguishes_directory_errors_from_empty_and_keeps_unsaved_edits() {
         run.shutdown();
         return;
     }
-    let inaccessible = flow.projects(&run.realtime, true, true);
+    let inaccessible = flow.projects(&run.realtime, true);
     step_frames(&mut ctx, &mut target, &mut app, 4);
     mode(0o700);
     save_offscreen_png(&target, "unreadable.png");
     assert!(inaccessible.saved.is_empty() && !inaccessible.problems.is_empty());
     assert!(has(&ctx, &ng::sidebar::UNREADABLE.to_string()));
     assert!(!has(&ctx, &ng::sidebar::EMPTY.to_string()));
-    let recovered = flow.projects(&run.realtime, true, true);
+    let recovered = flow.projects(&run.realtime, true);
     assert!(recovered.problems.is_empty());
     assert_eq!(recovered.saved, [saved]);
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RETRY.to_string());
@@ -3196,8 +3193,10 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     ctx.input.shift = true;
     press!(F10);
     ctx.input.shift = false;
-    press!(Up);
-    press!(Up);
+    // Up goes round from the last entry to the first, which renames.
+    for _ in 0..4 {
+        press!(Up);
+    }
     press!(Enter);
     tab!(ng::sidebar::RENAME);
     if !ctx.accessibility().nodes.iter().any(|(id,n)| *id == ctx.accessibility().focus && n.role() == Role::TextInput) {
