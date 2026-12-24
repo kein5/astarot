@@ -1,11 +1,10 @@
 //! Where a window goes when it is opened: at its saved place, or centred the first time.
 //!
-//! One rule for every shell that opens a window from `MAIN_WINDOW_GEOMETRY` or
-//! `SETTINGS_WINDOW_GEOMETRY`: the Tauri app (`src-tauri/src/window_placement.rs`) and the CPUI
-//! app (`native/app/src/window_geometry.rs`) both ask [`place`], so a window saved by one opens
-//! at the same place in the other. The rules are the ones the UI used
-//! (`src-ui/logics/common/useWindow.ts`, `windowGeometry.ts`), except that a first launch is
-//! centred on its monitor instead of put at the top left.
+//! The app (`native/app/src/window_geometry.rs`) asks [`place`] where its main window goes. The
+//! Tauri app of 0.8.x asked it for `MAIN_WINDOW_GEOMETRY` and `SETTINGS_WINDOW_GEOMETRY`
+//! (`src-tauri/src/window_placement.rs` in v0.8.0), so a window saved by one opens at the same
+//! place in the other. The rules are the ones the UI had used before that, except that a first
+//! launch is centred on its monitor instead of put at the top left.
 
 use super::bootstrap::{BUILT_IN_GEOMETRY, WindowGeometry};
 

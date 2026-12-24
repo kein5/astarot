@@ -8,19 +8,27 @@
 //! [`io_trace.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/io_trace.py
 
 use serde_json::{Map, Value, json};
+use astarot_tts::scheduler::SpeechStart;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+
+/// The languages an input is translated in: of the preset the applied workflow gives it.
+pub(crate) struct Languages {
+    pub translation: bool,
+    pub source: Value,
+    pub targets: Vec<Value>,
+    /// The target that speech reads.
+    pub speech: Value,
+}
 
 /// What [`describe`] reads: the controller gathers it.
 pub(crate) struct FlowState {
     pub mic_on: bool,
     pub realtime: bool,
     pub engine: Value,
-    pub translation: bool,
-    pub source_language: Value,
+    pub voice_languages: Languages,
+    pub chat_languages: Languages,
     pub mic_language: Value,
-    pub targets: Vec<Value>,
-    pub speech_language: Value,
     pub send_to_vrc: bool,
     /// The route switches (#1077): the chatbox of the voice and of typed chat.
     pub routes: crate::config::RouteSwitches,
@@ -52,12 +60,12 @@ fn output(name: &str, on: bool, reason: &str, detail: &[(&str, Value)]) -> Value
 
 /// The chatbox of the voice (`mic_chatbox`) or of typed chat (`chat_chatbox`): off with sending to
 /// VRChat or with its route switch (#1077), and the original alone without the route's translation.
-fn chatbox(state: &FlowState, route: &str) -> Value {
+fn chatbox(state: &FlowState, languages: &Languages, route: &str) -> Value {
     let route = state.routes.get(route);
     if !state.send_to_vrc || !route.on {
         return output("chatbox", false, "vrchat_off", &[]);
     }
-    let content = if !state.translation || !route.translate {
+    let content = if !languages.translation || !route.translate {
         "original"
     } else if state.only_translated {
         "translation"
@@ -83,15 +91,15 @@ fn speech_path(state: &FlowState) -> &'static str {
     if state.voice["conversion"] == "on" && state.direct_mode == "converted" && state.direct_active { "converted" } else { "device" }
 }
 
-fn translation(state: &FlowState) -> Value {
-    json!({ "on": state.translation, "source": state.source_language, "targets": if state.translation { state.targets.clone() } else { Vec::new() } })
+fn translation(languages: &Languages) -> Value {
+    json!({ "on": languages.translation, "source": languages.source, "targets": if languages.translation { languages.targets.clone() } else { Vec::new() } })
 }
 
 fn voice(state: &FlowState) -> Value {
     let mode = state.voice["mic_mode"].as_str().unwrap_or("off");
     let reason = if mode == "off" {
         Some("mic_speech_off")
-    } else if mode == "translated" && !state.translation {
+    } else if mode == "translated" && !state.voice_languages.translation {
         Some("translation_off")
     } else if !state.realtime {
         Some("not_realtime")
@@ -99,7 +107,7 @@ fn voice(state: &FlowState) -> Value {
         speech_block(state)
     };
     let speaking = reason.is_none();
-    let language = if mode == "original" { &state.mic_language } else { &state.speech_language };
+    let language = if mode == "original" { &state.mic_language } else { &state.voice_languages.speech };
     let live = if state.muted {
         "muted"
     } else if state.direct_mode == "off" || !state.direct_active {
@@ -110,7 +118,7 @@ fn voice(state: &FlowState) -> Value {
     };
     let during_speech = if speaking && matches!(live, "converted" | "passthrough") { state.voice.get("direct_policy").cloned().unwrap_or(json!("suppress")) } else { Value::Null };
     let outputs = vec![
-        chatbox(state, "mic_chatbox"),
+        chatbox(state, &state.voice_languages, "mic_chatbox"),
         output(
             "speech",
             speaking,
@@ -126,7 +134,7 @@ fn voice(state: &FlowState) -> Value {
     json!({
         "on": state.mic_on,
         "recognition": { "realtime": state.realtime, "engine": if state.realtime { Value::Null } else { state.engine.clone() } },
-        "translation": translation(state),
+        "translation": translation(&state.voice_languages),
         "outputs": outputs,
     })
 }
@@ -135,15 +143,15 @@ fn chat(state: &FlowState) -> Value {
     let mode = state.voice.get("mode").and_then(Value::as_str).unwrap_or("off");
     let reason = if mode == "off" {
         Some("chat_speech_off")
-    } else if mode == "translated" && !state.translation {
+    } else if mode == "translated" && !state.chat_languages.translation {
         Some("translation_off")
     } else {
         speech_block(state)
     };
     let speaking = reason.is_none();
-    let language = if mode == "translated" { state.speech_language.clone() } else { state.source_language.clone() };
+    let language = if mode == "translated" { state.chat_languages.speech.clone() } else { state.chat_languages.source.clone() };
     let outputs = vec![
-        chatbox(state, "chat_chatbox"),
+        chatbox(state, &state.chat_languages, "chat_chatbox"),
         output(
             "speech",
             speaking,
@@ -158,25 +166,20 @@ fn chat(state: &FlowState) -> Value {
         output("vr_log", state.large_log, "setting_off", &[]),
         output("websocket", state.websocket, "setting_off", &[]),
     ];
-    json!({ "on": true, "translation": translation(state), "outputs": outputs })
+    json!({ "on": true, "translation": translation(&state.chat_languages), "outputs": outputs })
 }
 
 pub(crate) fn describe(state: &FlowState) -> Value {
     json!({ "voice": voice(state), "chat": chat(state), "conversion_round_trip_ms": state.round_trip_ms })
 }
 
-const TEXT_LIMIT: usize = 200;
 const KEEP: usize = 32;
 
 fn ms(ns: i64) -> i64 {
     ((ns as f64) / 1e6).round().max(0.0) as i64
 }
 
-fn cut(text: &str) -> String {
-    text.chars().take(TEXT_LIMIT).collect()
-}
-
-/// One message's trace (`IoTrace`).
+/// One message's trace (`IoTrace`). `source` is `voice`, `chat`, `speaker` or `ocr`.
 pub(crate) struct IoTrace {
     id: String,
     source: &'static str,
@@ -188,13 +191,19 @@ pub(crate) struct IoTrace {
 
 #[derive(Default)]
 struct TraceInner {
-    translation: String,
+    /// In the order of their targets. A target that got none has no place here.
+    translations: Vec<String>,
     stages: Map<String, Value>,
     outputs: Map<String, Value>,
     published: bool,
 }
 
 impl IoTrace {
+    /// Whether the user said or typed it. What others did is not read aloud.
+    pub fn own(&self) -> bool {
+        matches!(self.source, "voice" | "chat")
+    }
+
     pub fn stage(&self, name: &str, value_ms: Option<f64>) {
         if let Some(value) = value_ms {
             self.inner.lock().unwrap().stages.insert(name.into(), json!(value.round().max(0.0) as i64));
@@ -218,32 +227,38 @@ impl IoTrace {
         }
     }
 
-    pub fn set_translation(&self, text: &str) {
-        self.inner.lock().unwrap().translation = text.to_owned();
+    pub fn set_translations(&self, texts: &[String]) {
+        self.inner.lock().unwrap().translations = texts.iter().filter(|text| !text.trim().is_empty()).cloned().collect();
     }
 
     fn to_json(&self) -> Value {
         let inner = self.inner.lock().unwrap();
         json!({
-            "id": self.id, "input": self.source, "text": self.text, "translation": cut(&inner.translation),
+            "id": self.id, "input": self.source, "text": self.text, "translations": inner.translations.clone(),
             "origin": self.origin, "stages": inner.stages.clone(), "outputs": inner.outputs.clone(),
         })
     }
 }
 
-/// The recent traces, so that speech starting later can add its time to its message.
+/// The recent traces of the user's own messages, so that speech starting later can add its time to
+/// its message.
 pub(crate) struct IoTraces {
-    emit: Arc<dyn Fn(Value) + Send + Sync>,
+    /// Held from reading a trace until it is sent, so that what was read later is sent later: the
+    /// message's thread and the speech's both send the same trace.
+    emit: Mutex<Arc<dyn Fn(Value) + Send + Sync>>,
     traces: Mutex<VecDeque<Arc<IoTrace>>>,
 }
 
 impl IoTraces {
     pub fn new(emit: Arc<dyn Fn(Value) + Send + Sync>) -> Self {
-        Self { emit, traces: Mutex::new(VecDeque::new()) }
+        Self { emit: Mutex::new(emit), traces: Mutex::new(VecDeque::new()) }
     }
 
     pub fn begin(&self, id: &str, source: &'static str, text: &str, origin: &'static str, origin_ns: i64) -> Arc<IoTrace> {
-        let trace = Arc::new(IoTrace { id: id.to_owned(), source, text: cut(text), origin, origin_ns, inner: Mutex::default() });
+        let trace = Arc::new(IoTrace { id: id.to_owned(), source, text: text.to_owned(), origin, origin_ns, inner: Mutex::default() });
+        if !trace.own() {
+            return trace;
+        }
         let mut traces = self.traces.lock().unwrap();
         traces.retain(|t| t.id != trace.id);
         traces.push_back(trace.clone());
@@ -258,34 +273,69 @@ impl IoTraces {
     }
 
     pub fn publish(&self, trace: &IoTrace) {
-        let payload = {
-            let traces = self.traces.lock().unwrap();
-            trace.inner.lock().unwrap().published = true;
-            drop(traces);
-            trace.to_json()
-        };
-        (self.emit)(payload);
+        let emit = self.emit.lock().unwrap();
+        trace.inner.lock().unwrap().published = true;
+        emit(trace.to_json());
     }
 
-    /// The first audio of a message's speech was written (or sent to the conversion).
-    /// `synthesis_ns`: from asking the engine for this message to that first write, without
-    /// the wait in the speech queue.
-    pub fn speech_started(&self, id: &str, timestamp_ns: i64, converted: bool, conversion_ms: Option<i64>, synthesis_ns: Option<i64>) -> bool {
+    /// The first audio of a message's speech was written (or sent to the conversion). Told are when
+    /// the speech was asked for (`asked_ms`), and how long its synthesis took without the wait in
+    /// the queue (`synthesis_ms`).
+    pub fn speech_started(&self, id: &str, start: SpeechStart, conversion_ms: Option<i64>) -> bool {
         let traces = self.traces.lock().unwrap();
         let Some(trace) = traces.iter().find(|t| t.id == id).cloned() else { return false };
-        let mut detail = vec![("converted", json!(converted))];
-        if let Some(synthesis) = synthesis_ns {
-            detail.push(("synthesis_ms", json!(ms(synthesis))));
-        }
-        if converted && let Some(conversion) = conversion_ms {
+        let mut detail = vec![
+            ("converted", json!(start.converted)),
+            ("asked_ms", json!(ms(start.queued_ns - trace.origin_ns))),
+            ("synthesis_ms", json!(ms(start.written_ns - start.synthesis_ns))),
+        ];
+        if start.converted && let Some(conversion) = conversion_ms {
             detail.push(("conversion_ms", json!(conversion)));
         }
-        trace.output("speech", "playing", Some(timestamp_ns), &detail);
-        let published = trace.inner.lock().unwrap().published;
+        trace.output("speech", "playing", Some(start.written_ns), &detail);
         drop(traces);
-        if published {
-            (self.emit)(trace.to_json());
+        let emit = self.emit.lock().unwrap();
+        if trace.inner.lock().unwrap().published {
+            emit(trace.to_json());
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn the_start_of_speech_is_sent_after_the_end_of_its_message() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let (sending, being_sent) = mpsc::channel();
+        let (spoke, spoken) = mpsc::channel();
+        let spoken = Mutex::new(spoken);
+        let kept = Arc::clone(&sent);
+        let traces = IoTraces::new(Arc::new(move |trace| {
+            let playing = trace["outputs"]["speech"]["state"] == "playing";
+            if playing {
+                spoke.send(()).unwrap();
+            } else {
+                sending.send(()).unwrap();
+                // Speech starts now. Where it could be sent first, this waits for that.
+                let _ = spoken.lock().unwrap().recv_timeout(Duration::from_millis(100));
+            }
+            kept.lock().unwrap().push(playing);
+        }));
+        let trace = traces.begin("a", "voice", "hello", "final", 0);
+        let start = SpeechStart { queued_ns: 1_000_000, synthesis_ns: 2_000_000, written_ns: 5_000_000, converted: false };
+        std::thread::scope(|scope| {
+            let traces = &traces;
+            scope.spawn(move || {
+                being_sent.recv().unwrap();
+                assert!(traces.speech_started("a", start, None));
+            });
+            traces.publish(&trace);
+        });
+        assert_eq!(*sent.lock().unwrap(), [false, true]);
     }
 }

@@ -96,6 +96,9 @@ fn a_change_that_waits_for_a_restart_is_marked_on_its_row_and_offers_the_restart
 
     // The saved language is the one the screen is in, as in a run of the app: no restart waits for it.
     config.write(keys::UI_LANGUAGE, "ja".to_string()).expect("language");
+    app.settings_frame_mut().open_page(PageId::Translation);
+    let _ = ctx.frame(&mut target, &mut app);
+    let _ = ctx.frame(&mut target, &mut app);
     let at_start = shown(&mut ctx);
     assert!(at_start.badges.is_empty() && at_start.buttons.is_empty(), "nothing waits at the start");
     assert!(heading_says(&mut ctx, APPLIES_NOW) && !heading_says(&mut ctx, WAITS));

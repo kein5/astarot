@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,7 @@ use astarot_core::config::{Config, keys};
 use astarot_core::controller::audio_devices::Source;
 use astarot_core::dispatch::Dispatcher;
 use astarot_core::{Backend, Options};
+use astarot_i18n::keys::common_error::window;
 use astarot_i18n::keys::cpui::realtime as text;
 use astarot_i18n::{Key, tr};
 use astarot_overlay::caption::CaptionStyle;
@@ -188,6 +189,21 @@ pub struct MicDeviceOption {
     pub label: String,
 }
 
+/// What is wrong with the window of the desktop captions, until a caption shows or it closes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptionWindowTrouble {
+    pub words: Key,
+    /// What the window's backend said, in English.
+    pub detail: String,
+}
+
+impl CaptionWindowTrouble {
+    fn new(words: Key, err: &OverlayError) -> Self {
+        let words = if matches!(err, OverlayError::Unsupported(_)) { window::CAPTION_OVERLAY_UNSUPPORTED } else { words };
+        Self { words, detail: err.to_string() }
+    }
+}
+
 /// Point-in-time snapshot of the realtime audio pipeline for UI rendering and tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RealtimeSnapshot {
@@ -205,7 +221,7 @@ pub struct RealtimeSnapshot {
     pub caption_overlay_open: bool,
     pub caption_overlay_available: bool,
     pub caption_glyph_rendering: bool,
-    pub caption_overlay_note: Option<String>,
+    pub caption_overlay_note: Option<CaptionWindowTrouble>,
     pub caption_updates: u64,
     pub auto_mic_select: bool,
     pub mic_selection_pending: bool,
@@ -235,6 +251,9 @@ enum PendingMicOp {
 }
 
 mod order;
+mod others;
+
+use others::{Down, Push, Side};
 
 struct SharedState {
     caption_order: order::Order,
@@ -262,6 +281,16 @@ struct SharedState {
     core_mic_generation: Option<u64>,
     session_epoch: u64,
     accepting_speech: bool,
+    /// Whether the workflow leads the microphone's lines to the captions, as the core said with
+    /// the last of them.
+    mic_to_captions: bool,
+    /// The last caption that is not the microphone's, its order, and the epoch of those that may
+    /// show (`others`).
+    other: Option<others::Line>,
+    other_order: order::Order,
+    other_epoch: u64,
+    /// What the window was last given.
+    on_window: Option<others::OnWindow>,
     /// Non-zero exit code of an unexpected backend exit, formatted lazily on snapshot/draw so an
     /// exit that arrives before `astarot_i18n::install` still shows in the UI language.
     backend_exit_error_code: Option<i32>,
@@ -275,6 +304,41 @@ struct SharedState {
 }
 
 impl SharedState {
+    fn new(snapshot: RealtimeSnapshot) -> Self {
+        Self {
+            snapshot,
+            caption_order: order::Order::default(),
+            stream_order: order::Order::default(),
+            stream_text: String::new(),
+            normal_until: None,
+            latest_caption_item_id: None,
+            latest_caption_epoch: None,
+            latest_caption_seq: 0,
+            caption_translation_only: false,
+            pending_mic_op: None,
+            mic_op_in_flight: false,
+            pending_start: false,
+            in_flight_starts: 0,
+            stop_request_seq: 0,
+            pending_stop_request_id: None,
+            caption_overlay_request_seq: 0,
+            pending_caption_overlay_request_id: None,
+            caption_overlay_pref_dirty: false,
+            core_mic_generation: None,
+            session_epoch: 0,
+            accepting_speech: false,
+            mic_to_captions: true,
+            other: None,
+            other_order: order::Order::default(),
+            other_epoch: 0,
+            on_window: None,
+            backend_exit_error_code: None,
+            mute_sync_notice_key: None,
+            last_error_source: None,
+            waker: None,
+        }
+    }
+
     fn compose(&self, normal: String) -> String {
         if self.stream_text.is_empty() {
             normal
@@ -286,10 +350,6 @@ impl SharedState {
         } else {
             format!("{normal}\n… {}", self.stream_text)
         }
-    }
-
-    fn panel_caption(&self) -> String {
-        self.compose(self.snapshot.latest_caption.clone())
     }
 
     fn desktop_caption(&self) -> String {
@@ -306,6 +366,7 @@ impl SharedState {
     }
 
     fn stop_stream(&mut self, overlay: &CaptionOverlayHandle) {
+        self.release_window(Side::Microphone);
         self.stream_order.retire();
         if !self.stream_text.is_empty() {
             self.stream_text.clear();
@@ -315,6 +376,7 @@ impl SharedState {
     }
 
     fn clear_preview(&mut self, overlay: &CaptionOverlayHandle) {
+        self.release_window(Side::Microphone);
         self.caption_order.retire();
         self.latest_caption_item_id = None;
         self.latest_caption_epoch = None;
@@ -404,12 +466,26 @@ struct CaptionOverlayGate {
     enabled_seq: u64,
     session_active: bool,
     session_epoch: u64,
+    /// The epoch of the captions that are not the microphone's: they need no session.
+    other_epoch: u64,
     font_path: Option<PathBuf>,
     /// How the captions look and where they stand, from the settings.
     look: DesktopCaptionLook,
 }
 
+impl CaptionOverlayGate {
+    /// Whether a caption of `side` and `epoch` may show; one without an epoch is of the present.
+    fn lets(&self, side: Side, epoch: Option<u64>) -> bool {
+        self.enabled
+            && match side {
+                Side::Microphone => self.session_active && epoch.is_none_or(|epoch| epoch == self.session_epoch),
+                Side::Other => epoch.is_none_or(|epoch| epoch == self.other_epoch),
+            }
+    }
+}
+
 struct ShowRequest {
+    side: Side,
     spec: OverlayWindowSpec,
     expected_epoch: Option<u64>,
     caption_seq: Option<u64>,
@@ -423,11 +499,9 @@ struct ShowRequest {
 }
 
 struct HideRequest {
-    /// `Some(epoch)` for stop-path hides (skipped only when a caption from a newer epoch
-    /// `displayed_epoch > epoch` is already on screen); `None` for unconditional hides
-    /// (disable switch / shutdown).
-    epoch: Option<u64>,
-    replies: Vec<mpsc::SyncSender<Result<(), String>>>,
+    /// The captions it takes down. A stop leaves a newer one, and one of the other side, on screen.
+    down: Down,
+    replies: Vec<mpsc::SyncSender<Result<(), CaptionWindowTrouble>>>,
 }
 
 #[derive(Default)]
@@ -439,6 +513,8 @@ struct OverlayWorkerInbox {
     /// Highest `caption_seq` already handed to or executed by the worker so a delayed
     /// re-enable push carrying an older cached caption cannot overwrite a newer caption.
     last_shown_seq: u64,
+    /// The microphone's captions below this sequence were taken back.
+    own_floor: u64,
 }
 
 struct CaptionOverlayHandle {
@@ -464,6 +540,7 @@ impl CaptionOverlayHandle {
             enabled_seq: 0,
             session_active,
             session_epoch,
+            other_epoch: 0,
             font_path: None,
             look: DesktopCaptionLook::default(),
         }));
@@ -476,11 +553,11 @@ impl CaptionOverlayHandle {
                 let handle = thread::Builder::new()
                     .name("astarot-caption-overlay".to_string())
                     .spawn(move || {
-                        // Epoch of the caption currently displayed by `mgr` (if open). Tracked
-                        // on the worker thread so stop-path hides close stale captions even if
-                        // `gate.session_epoch` already advanced to a newer session before the
-                        // worker ran `Hide`.
-                        let mut displayed_epoch: Option<u64> = None;
+                        // Side and epoch of the caption currently displayed by `mgr` (if open).
+                        // Tracked on the worker thread so stop-path hides close stale captions
+                        // even if `gate.session_epoch` already advanced to a newer session
+                        // before the worker ran `Hide`.
+                        let mut displayed: Option<(Side, u64)> = None;
                         // When the caption on screen has been shown for its display time.
                         let mut hide_at: Option<Instant> = None;
                         loop {
@@ -534,12 +611,13 @@ impl CaptionOverlayHandle {
                                 Action::Expire => {
                                     hide_at = None;
                                     if mgr.hide(OverlayKind::Caption).is_ok() {
-                                        displayed_epoch = None;
+                                        displayed = None;
                                         let waker = {
                                             let mut guard = worker_state
                                                 .lock()
                                                 .unwrap_or_else(|e| e.into_inner());
                                             guard.snapshot.caption_overlay_open = false;
+                                            guard.snapshot.caption_overlay_note = None;
                                             guard.waker.clone()
                                         };
                                         if let Some(waker) = waker {
@@ -556,18 +634,17 @@ impl CaptionOverlayHandle {
                                     return;
                                 }
                                 Action::Hide(hide) => {
-                                    let skip_for_newer_caption = hide.epoch.is_some_and(|epoch| {
-                                        displayed_epoch.is_some_and(|shown| shown > epoch)
-                                    });
-                                    let outcome = if skip_for_newer_caption {
+                                    let leaves_it = displayed
+                                        .is_some_and(|(side, epoch)| !hide.down.takes(side, Some(epoch)));
+                                    let outcome = if leaves_it {
                                         Ok(())
                                     } else {
                                         let res = mgr
                                             .hide(OverlayKind::Caption)
-                                            .map_err(|err| err.to_string());
+                                            .map_err(|err| CaptionWindowTrouble::new(window::CAPTION_OVERLAY_CLOSE_FAILED, &err));
                                         match &res {
                                             Ok(()) => {
-                                                displayed_epoch = None;
+                                                displayed = None;
                                                 // Only a caption taken away loses its time: a stale
                                                 // hide skipped above leaves the newer one its own.
                                                 hide_at = None;
@@ -576,20 +653,23 @@ impl CaptionOverlayHandle {
                                                         .lock()
                                                         .unwrap_or_else(|e| e.into_inner());
                                                     guard.snapshot.caption_overlay_open = false;
+                                                    guard.snapshot.caption_overlay_note = None;
                                                     guard.waker.clone()
                                                 };
                                                 if let Some(waker) = waker {
                                                     waker.wake();
                                                 }
                                             }
-                                            Err(err_msg) => {
+                                            Err(trouble) => {
                                                 let still_relevant = {
                                                     let g = worker_gate
                                                         .lock()
                                                         .unwrap_or_else(|e| e.into_inner());
-                                                    match hide.epoch {
-                                                        None => !g.enabled,
-                                                        Some(ep) => g.session_epoch <= ep,
+                                                    if hide.down.all {
+                                                        !g.enabled
+                                                    } else {
+                                                        hide.down.microphone.is_some_and(|ep| g.session_epoch <= ep)
+                                                            || hide.down.other.is_some_and(|ep| g.other_epoch <= ep + 1)
                                                     }
                                                 };
                                                 if still_relevant {
@@ -599,7 +679,7 @@ impl CaptionOverlayHandle {
                                                             .unwrap_or_else(|e| e.into_inner());
                                                         guard.snapshot.caption_overlay_open = false;
                                                         guard.snapshot.caption_overlay_note =
-                                                            Some(err_msg.clone());
+                                                            Some(trouble.clone());
                                                         guard.waker.clone()
                                                     };
                                                     if let Some(waker) = waker {
@@ -619,16 +699,11 @@ impl CaptionOverlayHandle {
                                         let g = worker_gate
                                             .lock()
                                             .unwrap_or_else(|e| e.into_inner());
-                                        let stale = show
-                                            .expected_epoch
-                                            .is_some_and(|e| e != g.session_epoch);
                                         // A new look for a caption that is no longer on screen
                                         // (its time ran out, or it was taken away) draws nothing.
                                         let gone = show.restyle && hide_at.is_none();
                                         if shutting_down.load(Ordering::SeqCst)
-                                            || !g.enabled
-                                            || !g.session_active
-                                            || stale
+                                            || !g.lets(show.side, show.expected_epoch)
                                             || gone
                                         {
                                             None
@@ -637,7 +712,10 @@ impl CaptionOverlayHandle {
                                             // The look the settings name now: one changed while
                                             // this caption waited to be shown applies to it.
                                             show.look = g.look.clone();
-                                            Some(show.expected_epoch.unwrap_or(g.session_epoch))
+                                            Some(show.expected_epoch.unwrap_or(match show.side {
+                                                Side::Microphone => g.session_epoch,
+                                                Side::Other => g.other_epoch,
+                                            }))
                                         }
                                     };
                                     if let Some(epoch) = shown_epoch {
@@ -654,7 +732,7 @@ impl CaptionOverlayHandle {
                                             // Always record the displayed epoch regardless of gate
                                             // changes that raced with `mgr.show()` so any queued
                                             // `Hide` knows which session's caption is on screen.
-                                            displayed_epoch = Some(epoch);
+                                            displayed = Some((show.side, epoch));
                                         }
                                         // A look changed while it was being shown: it is drawn
                                         // again in it. A drawing again that fails leaves the
@@ -674,16 +752,20 @@ impl CaptionOverlayHandle {
                                                 break;
                                             }
                                         }
+                                        let res = res.map_err(|err| {
+                                            let words = if mgr.is_open(OverlayKind::Caption) {
+                                                window::CAPTION_OVERLAY_UPDATE_FAILED
+                                            } else {
+                                                window::CAPTION_OVERLAY_OPEN_FAILED
+                                            };
+                                            CaptionWindowTrouble::new(words, &err)
+                                        });
                                         let gate_still_valid = {
                                             let g = worker_gate
                                                 .lock()
                                                 .unwrap_or_else(|e| e.into_inner());
                                             !shutting_down.load(Ordering::SeqCst)
-                                                && g.enabled
-                                                && g.session_active
-                                                && show
-                                                    .expected_epoch
-                                                    .is_none_or(|e| e == g.session_epoch)
+                                                && g.lets(show.side, show.expected_epoch)
                                         };
                                         let waker = {
                                             let mut guard = worker_state
@@ -692,10 +774,13 @@ impl CaptionOverlayHandle {
                                             let state_still_valid = guard
                                                 .snapshot
                                                 .caption_overlay_enabled
-                                                && guard.accepting_speech
-                                                && show
-                                                    .expected_epoch
-                                                    .is_none_or(|e| e == guard.session_epoch)
+                                                && match show.side {
+                                                    Side::Microphone => {
+                                                        guard.accepting_speech
+                                                            && show.expected_epoch.is_none_or(|e| e == guard.session_epoch)
+                                                    }
+                                                    Side::Other => show.expected_epoch.is_none_or(|e| e == guard.other_epoch),
+                                                }
                                                 && !shutting_down.load(Ordering::SeqCst);
                                             if gate_still_valid && state_still_valid {
                                                 match res {
@@ -704,10 +789,10 @@ impl CaptionOverlayHandle {
                                                         guard.snapshot.caption_overlay_note = None;
                                                         guard.snapshot.caption_updates += 1;
                                                     }
-                                                    Err(err) => {
+                                                    Err(trouble) => {
                                                         guard.snapshot.caption_overlay_open = false;
                                                         guard.snapshot.caption_overlay_note =
-                                                            Some(err.to_string());
+                                                            Some(trouble);
                                                     }
                                                 }
                                             } else {
@@ -738,30 +823,11 @@ impl CaptionOverlayHandle {
         }
     }
 
-    fn enqueue_show(
-        &self,
-        spec: OverlayWindowSpec,
-        expected_epoch: Option<u64>,
-        caption_seq: Option<u64>,
-        look: DesktopCaptionLook,
-    ) -> Option<mpsc::Receiver<()>> {
-        self.enqueue(spec, expected_epoch, caption_seq, look, false)
-    }
-
-    /// Asks for the caption on screen to be drawn again in `look`, keeping the time it was
-    /// given. The worker drops it when that caption is no longer on screen.
-    fn enqueue_restyle(
-        &self,
-        spec: OverlayWindowSpec,
-        expected_epoch: Option<u64>,
-        caption_seq: Option<u64>,
-        look: DesktopCaptionLook,
-    ) -> Option<mpsc::Receiver<()>> {
-        self.enqueue(spec, expected_epoch, caption_seq, look, true)
-    }
-
+    /// Asks for a caption, or with `restyle` for the one on screen to be drawn again in `look`,
+    /// keeping the time it was given: the worker drops that when it is no longer on screen.
     fn enqueue(
         &self,
+        side: Side,
         spec: OverlayWindowSpec,
         expected_epoch: Option<u64>,
         caption_seq: Option<u64>,
@@ -779,7 +845,7 @@ impl CaptionOverlayHandle {
         // newer caption B was already queued or shown) while still allowing re-showing the same
         // latest sequence (`seq == last_shown_seq`) after a disable/re-enable cycle.
         if let Some(seq) = caption_seq {
-            if seq < q.last_shown_seq {
+            if seq < q.last_shown_seq || (side == Side::Microphone && seq < q.own_floor) {
                 return None;
             }
             if q.pending_show
@@ -795,6 +861,7 @@ impl CaptionOverlayHandle {
         // shown yet shows that caption as a new one.
         let restyle = restyle && q.pending_show.as_ref().is_none_or(|pending| pending.restyle);
         q.pending_show = Some(ShowRequest {
+            side,
             spec,
             expected_epoch,
             caption_seq,
@@ -809,7 +876,7 @@ impl CaptionOverlayHandle {
     fn close_epoch_and_enqueue_hide(
         &self,
         epoch: u64,
-    ) -> Option<mpsc::Receiver<Result<(), String>>> {
+    ) -> Option<mpsc::Receiver<Result<(), CaptionWindowTrouble>>> {
         {
             let mut gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
             if epoch >= gate.session_epoch {
@@ -823,11 +890,17 @@ impl CaptionOverlayHandle {
         self.enqueue_hide(Some(epoch))
     }
 
-    fn enqueue_hide(&self, epoch: Option<u64>) -> Option<mpsc::Receiver<Result<(), String>>> {
+    fn enqueue_hide(&self, epoch: Option<u64>) -> Option<mpsc::Receiver<Result<(), CaptionWindowTrouble>>> {
         self.queue_hide(epoch, 0)
     }
 
-    fn queue_hide(&self, epoch: Option<u64>, floor: u64) -> Option<mpsc::Receiver<Result<(), String>>> {
+    /// Takes down the microphone's captions up to `epoch`, or every caption. Captions of the
+    /// microphone below `floor` that are still on their way do not come any more.
+    fn queue_hide(&self, epoch: Option<u64>, floor: u64) -> Option<mpsc::Receiver<Result<(), CaptionWindowTrouble>>> {
+        self.take_down(epoch.map_or(Down::ALL, Down::microphone), floor)
+    }
+
+    fn take_down(&self, down: Down, floor: u64) -> Option<mpsc::Receiver<Result<(), CaptionWindowTrouble>>> {
         let inbox = self.inbox.as_ref()?;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         let (lock, cv) = &**inbox;
@@ -835,32 +908,17 @@ impl CaptionOverlayHandle {
         if q.shutdown {
             return None;
         }
-        q.last_shown_seq = q.last_shown_seq.max(floor);
-        match epoch {
-            None => {
-                // Unconditional hide (disable / shutdown) supersedes any queued Show.
-                q.pending_show = None;
-            }
-            Some(hide_epoch) => {
-                if q.pending_show
-                    .as_ref()
-                    .is_some_and(|s| s.expected_epoch.is_none_or(|e| e <= hide_epoch))
-                {
-                    q.pending_show = None;
-                }
-            }
-        }
+        q.own_floor = q.own_floor.max(floor);
+        // A caption still waiting to be shown is taken down like one on screen.
+        q.pending_show.take_if(|show| down.takes(show.side, show.expected_epoch));
         match &mut q.pending_hide {
             Some(existing) => {
-                existing.epoch = match (existing.epoch, epoch) {
-                    (None, _) | (_, None) => None,
-                    (Some(a), Some(b)) => Some(a.max(b)),
-                };
+                existing.down = existing.down.and(down);
                 existing.replies.push(reply_tx);
             }
             None => {
                 q.pending_hide = Some(HideRequest {
-                    epoch,
+                    down,
                     replies: vec![reply_tx],
                 });
             }
@@ -871,8 +929,8 @@ impl CaptionOverlayHandle {
 
     fn wait_hide(
         &self,
-        rx: Option<mpsc::Receiver<Result<(), String>>>,
-    ) -> Option<Result<(), String>> {
+        rx: Option<mpsc::Receiver<Result<(), CaptionWindowTrouble>>>,
+    ) -> Option<Result<(), CaptionWindowTrouble>> {
         rx?.recv_timeout(self.op_timeout).ok()
     }
 
@@ -922,6 +980,21 @@ pub struct RealtimeController {
     shutting_down: Arc<AtomicBool>,
     /// Whether a shutdown saw the core stop.
     shutdown_completed: AtomicBool,
+    last_stop: crate::io_flow::LastStop,
+    capture_hold: Mutex<CaptureHold>,
+    /// Held while a stop asks for all it stops, and while something starts on the word that no
+    /// stop came. The desktop and the panel inside VR stop and start on threads of their own.
+    stops: Mutex<()>,
+}
+
+/// What keeps the inputs from being turned on for a moment, as the settings know it: whoever has a
+/// switch for them looks here first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CaptureHold {
+    /// The folder of the logs is being changed.
+    pub log_folder: bool,
+    /// The model of the microphone is being changed. It holds the microphone alone.
+    pub mic_model: bool,
 }
 
 impl RealtimeController {
@@ -940,7 +1013,7 @@ impl RealtimeController {
                     let glyphs = backend.supports_caption_glyph_rendering();
                     (Some(OverlayManager::new(backend)), true, glyphs, None)
                 }
-                Err(err) => (None, false, false, Some(err.to_string())),
+                Err(err) => (None, false, false, Some(CaptionWindowTrouble::new(window::CAPTION_OVERLAY_UNSUPPORTED, &err))),
             };
 
         let initial = RealtimeSnapshot {
@@ -976,33 +1049,7 @@ impl RealtimeController {
             backend_exit_code: None,
         };
 
-        let state = Arc::new(Mutex::new(SharedState {
-            snapshot: initial,
-            caption_order: order::Order::default(),
-            stream_order: order::Order::default(),
-            stream_text: String::new(),
-            normal_until: None,
-            latest_caption_item_id: None,
-            latest_caption_epoch: None,
-            latest_caption_seq: 0,
-            caption_translation_only: false,
-            pending_mic_op: None,
-            mic_op_in_flight: false,
-            pending_start: false,
-            in_flight_starts: 0,
-            stop_request_seq: 0,
-            pending_stop_request_id: None,
-            caption_overlay_request_seq: 0,
-            pending_caption_overlay_request_id: None,
-            caption_overlay_pref_dirty: false,
-            core_mic_generation: None,
-            session_epoch: 0,
-            accepting_speech: false,
-            backend_exit_error_code: None,
-            mute_sync_notice_key: None,
-            last_error_source: None,
-            waker: None,
-        }));
+        let state = Arc::new(Mutex::new(SharedState::new(initial)));
         let shutting_down = Arc::new(AtomicBool::new(false));
         let caption_overlay = Arc::new(CaptionOverlayHandle::new(
             overlay_manager,
@@ -1125,7 +1172,31 @@ impl RealtimeController {
             caption_overlay,
             shutting_down,
             shutdown_completed: AtomicBool::new(false),
+            last_stop: Default::default(),
+            capture_hold: Mutex::default(),
+            stops: Mutex::new(()),
         })
+    }
+
+    pub(crate) fn capture_hold(&self) -> CaptureHold {
+        *self.capture_hold.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn hold_capture(&self, hold: CaptureHold) {
+        *self.capture_hold.lock().unwrap_or_else(|e| e.into_inner()) = hold;
+    }
+
+    /// How the last Stop all ended, wherever it was asked for.
+    pub(crate) fn last_stop(&self) -> &crate::io_flow::LastStop {
+        &self.last_stop
+    }
+
+    /// Draws the desktop's windows again: something changed that none of them did.
+    pub(crate) fn wake_windows(&self) {
+        let waker = self.state.lock().unwrap_or_else(|e| e.into_inner()).waker.clone();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
     }
 
     /// Underlying `astarot_core::Backend`.
@@ -1159,12 +1230,6 @@ impl RealtimeController {
     pub fn set_waker(&self, waker: Waker) {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.waker = Some(waker);
-    }
-
-    /// The VR page reads just the current caption, without cloning the device list.
-    pub fn latest_caption(&self) -> String {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.panel_caption()
     }
 
     /// Returns a cloned snapshot of the current realtime pipeline state.
@@ -1253,15 +1318,15 @@ impl RealtimeController {
             if guard.caption_order.preview() { guard.clear_preview(&self.caption_overlay); }
             guard.session_epoch += 1;
             let stop_epoch = guard.session_epoch;
+            // A caption of someone else stays for its time.
+            guard.snapshot.caption_overlay_open &= guard.other_on_window(Instant::now());
             if guard.snapshot.backend_exit_code.is_some() {
-                guard.snapshot.caption_overlay_open = false;
                 (stop_epoch, guard.waker.clone(), true)
             } else {
                 guard.stop_request_seq += 1;
                 let req_id = format!("cpui-stop-{}", guard.stop_request_seq);
                 guard.pending_stop_request_id = Some(req_id.clone());
                 guard.snapshot.phase = RealtimePhase::Stopping;
-                guard.snapshot.caption_overlay_open = false;
                 // Enqueue `/set/disable/transcription_send` under `self.state` so it is strictly
                 // ordered after any start dispatched by `start_mic_pipeline` or a device-selection
                 // reply. Non-immediate endpoints only stamp + enqueue without invoking `Sink::line`.
@@ -1368,10 +1433,23 @@ impl RealtimeController {
 
     /// Stop through the same numbered requests as the switches. No toggle can
     /// accidentally start an idle input. VR uses this path even with the panel closed.
-    pub fn stop_project(&self) -> crate::core_link::project::ProjectStop {
-        let stop = self.link.stop_project_outputs();
+    ///
+    /// With `since`, it stops nothing once something was started or stopped after that epoch.
+    ///
+    /// Another stop, which a workflow may follow, begins only once this one has asked for all of
+    /// it: none of it is sent late, to what was started afterwards.
+    pub fn stop_project(&self, since: Option<u64>) -> Option<crate::core_link::project::ProjectStop> {
+        let _asking = self.hold_stops();
+        let stop = self.link.stop_project_outputs(since)?;
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).take_down_others(&self.caption_overlay, |_| true);
         self.stop_mic_pipeline();
-        stop
+        Some(stop)
+    }
+
+    /// No stop begins while this is held. For a check of the epoch and the start that relies on
+    /// it, and not across a stop.
+    pub(crate) fn hold_stops(&self) -> MutexGuard<'_, ()> {
+        self.stops.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn mic_stopped(&self) -> bool {
@@ -1462,32 +1540,14 @@ impl RealtimeController {
             // Read the latest caption and its sequence AFTER opening the gate so any caption
             // arriving right before `gate.enabled = true` (which skipped enqueue while disabled)
             // is captured here; any newer caption arriving after this read carries a higher
-            // `caption_seq` and supersedes this replay via `enqueue_show`.
+            // `caption_seq` and supersedes this replay via `enqueue`.
             if applied {
                 let pending_caption = {
                     let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    if guard.snapshot.caption_overlay_enabled
-                        && guard.accepting_speech
-                        && guard.has_caption()
-                    {
-                        Some((
-                            guard.desktop_caption(),
-                            guard.session_epoch,
-                            guard.latest_caption_seq,
-                        ))
-                    } else {
-                        None
-                    }
+                    guard.caption_now(Instant::now()).filter(|_| guard.snapshot.caption_overlay_enabled)
                 };
-                if let Some((text, epoch, caption_seq)) = pending_caption {
-                    push_caption_to_overlay_with_seq(
-                        &text,
-                        Some(epoch),
-                        Some(caption_seq),
-                        &self.caption_overlay,
-                        &self.shutting_down,
-                        true,
-                    );
+                if let Some(push) = pending_caption {
+                    push.send(&self.caption_overlay, &self.shutting_down, true, false);
                 }
             }
         } else {
@@ -1561,19 +1621,12 @@ impl RealtimeController {
             guard.caption_translation_only = look.translation_only;
             // Also while the caption is still being shown: the worker draws it again once it is
             // on screen, with the text the new look gives, and drops it when it is not.
-            (guard.accepting_speech
-                && guard.has_caption())
-            .then(|| {
-                (
-                    guard.desktop_caption(),
-                    guard.session_epoch,
-                    guard.latest_caption_seq,
-                )
-            })
+            guard.caption_now(Instant::now())
         };
-        // The caption on screen is drawn again in the new look; one that was taken away stays away.
-        if let Some((text, epoch, caption_seq)) = on_screen {
-            restyle_caption_on_overlay(&text, Some(epoch), Some(caption_seq), &self.caption_overlay, &self.shutting_down);
+        // The caption on screen is drawn again in the new look, without a new display time; one
+        // that was taken away stays away.
+        if let Some(push) = on_screen {
+            push.send(&self.caption_overlay, &self.shutting_down, false, true);
         }
     }
 
@@ -1858,34 +1911,25 @@ fn push_caption_to_overlay(
     caption_overlay: &CaptionOverlaySlot,
     shutting_down: &AtomicBool,
 ) {
-    push_caption_to_overlay_with_seq(
-        caption,
-        expected_epoch,
-        None,
-        caption_overlay,
-        shutting_down,
-        true,
-    );
+    push_caption(Side::Microphone, caption, expected_epoch, None, caption_overlay, shutting_down, true, false);
 }
 
-fn push_caption_to_overlay_with_seq(
-    caption: &str,
-    expected_epoch: Option<u64>,
-    caption_seq: Option<u64>,
-    caption_overlay: &CaptionOverlaySlot,
-    shutting_down: &AtomicBool,
-    wait_for_completion: bool,
-) {
-    push_caption(caption, expected_epoch, caption_seq, caption_overlay, shutting_down, wait_for_completion, false);
+#[cfg(test)]
+fn push_own(caption: &str, epoch: Option<u64>, seq: Option<u64>, overlay: &CaptionOverlaySlot, shutting_down: &AtomicBool) {
+    push_caption(Side::Microphone, caption, epoch, seq, overlay, shutting_down, true, false);
 }
 
-/// Draws the caption on screen again in the look the settings name now, without giving it a
-/// new display time; nothing when it is no longer on screen.
-fn restyle_caption_on_overlay(caption: &str, expected_epoch: Option<u64>, caption_seq: Option<u64>, caption_overlay: &CaptionOverlaySlot, shutting_down: &AtomicBool) {
-    push_caption(caption, expected_epoch, caption_seq, caption_overlay, shutting_down, false, true);
+impl Push {
+    /// `restyle` draws the caption on screen again in the look the settings name now, without
+    /// giving it a new display time; nothing when it is no longer on screen.
+    fn send(&self, caption_overlay: &CaptionOverlaySlot, shutting_down: &AtomicBool, wait_for_completion: bool, restyle: bool) {
+        push_caption(self.side, &self.text, Some(self.epoch), Some(self.seq), caption_overlay, shutting_down, wait_for_completion, restyle);
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_caption(
+    side: Side,
     caption: &str,
     expected_epoch: Option<u64>,
     caption_seq: Option<u64>,
@@ -1913,20 +1957,14 @@ fn push_caption(
             .gate
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let stale_epoch = expected_epoch.is_some_and(|epoch| epoch != gate.session_epoch);
-        if shutting_down.load(Ordering::SeqCst) || !gate.enabled || !gate.session_active || stale_epoch {
+        if shutting_down.load(Ordering::SeqCst) || !gate.lets(side, expected_epoch) {
             return;
         }
         spec.font_path = gate.font_path.clone();
         look = gate.look.clone();
     }
 
-    let queued = if restyle {
-        caption_overlay.enqueue_restyle(spec, expected_epoch, caption_seq, look)
-    } else {
-        caption_overlay.enqueue_show(spec, expected_epoch, caption_seq, look)
-    };
-    let Some(reply_rx) = queued else {
+    let Some(reply_rx) = caption_overlay.enqueue(side, spec, expected_epoch, caption_seq, look, restyle) else {
         return;
     };
     // Core notification paths (`handle_backend_line`) pass `wait_for_completion = false` so they
@@ -1974,7 +2012,11 @@ fn handle_backend_line(
         };
 
     let mut stream_changed = false;
+    // Whether the microphone's caption is of words still being said.
+    let mut preview = false;
     let mut caption_to_push: Option<(String, u64, u64)> = None;
+    let mut other_to_push: Option<Push> = None;
+    let caption_to_show: Option<Push>;
     let mut activate_caption_epoch: Option<u64> = None;
     let mut deactivate_caption_epoch: Option<u64> = None;
     let mut sync_caption_overlay_enabled: Option<(bool, u64)> = None;
@@ -1982,6 +2024,8 @@ fn handle_backend_line(
 
     let waker = {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        let display = || caption_overlay.gate.lock().unwrap_or_else(|e| e.into_inner()).look.display;
 
         match endpoint {
             "/run/initialization_complete" => {
@@ -2233,8 +2277,24 @@ fn handle_backend_line(
                     }
                 }
             }
+            "/run/transcription_receive_speaker_message" | "/run/transcription_ocr_message" | "/run/send_message_box"
+            | "/run/talk_ai_answer" => {
+                if status == 200 {
+                    other_to_push = guard.hear(endpoint, result, caption_overlay, display(), now);
+                }
+            }
+            "/run/realtime_caption" if result["source"].as_str().is_some_and(|source| source != "mic") => {
+                other_to_push = guard.hear(endpoint, result, caption_overlay, display(), now);
+            }
+            "/set/disable/transcription_receive" | "/set/disable/ocr_capture" => {
+                if status == 200 && result.as_bool() == Some(false) {
+                    let of = if endpoint == "/set/disable/ocr_capture" { others::Origin::ChatReading } else { others::Origin::Listening };
+                    guard.take_down_others(caption_overlay, |origin| origin == of);
+                }
+            }
             "/run/transcription_send_mic_message" => {
                 if guard.accepting_speech && result["delivery_reason"] != "held" {
+                    guard.mic_to_captions = result["desktop_caption"] != false;
                     let orig = result
                         .get("original")
                         .and_then(|o| o.get("message"))
@@ -2263,17 +2323,17 @@ fn handle_backend_line(
                 }
             }
             "/run/realtime_caption" => {
-                let is_non_mic_source = result
-                    .get("source")
-                    .and_then(Value::as_str)
-                    .is_some_and(|src| src != "mic");
                 let event_core_gen = result.get("generation").and_then(Value::as_u64);
                 let stale_core_gen = match (guard.core_mic_generation, event_core_gen) {
                     (Some(current), Some(incoming)) => incoming < current,
                     _ => false,
                 };
                 let caption_state = result.get("state").and_then(Value::as_str).unwrap_or("");
-                if guard.accepting_speech && !is_non_mic_source && !stale_core_gen
+                preview = caption_state == "partial";
+                if guard.accepting_speech && !stale_core_gen && result["desktop_caption"].is_boolean() {
+                    guard.mic_to_captions = result["desktop_caption"] == true;
+                }
+                if guard.accepting_speech && !stale_core_gen
                     && result["streaming"] == true
                 {
                     if matches!(caption_state, "partial" | "discarded")
@@ -2296,7 +2356,7 @@ fn handle_backend_line(
                         }
                         stream_changed = true;
                     }
-                } else if guard.accepting_speech && !is_non_mic_source && !stale_core_gen
+                } else if guard.accepting_speech && !stale_core_gen
                     && guard.caption_order.accept(result, caption_state)
                 {
                     if let Some(incoming) = event_core_gen {
@@ -2519,6 +2579,7 @@ fn handle_backend_line(
             _ => {}
         }
 
+        let mut own_to_push = None;
         if !guard.accepting_speech {
             guard.stop_stream(caption_overlay);
             if guard.caption_order.preview() {
@@ -2529,21 +2590,25 @@ fn handle_backend_line(
                 guard.stream_text.clear();
                 stream_changed = true;
             }
-            if let Some((text, _, _)) = &mut caption_to_push {
-                let duration = caption_overlay.gate.lock().unwrap_or_else(|e| e.into_inner()).look.display;
-                guard.normal_until = Some(Instant::now() + duration);
-                *text = guard.compose(std::mem::take(text));
+            if let Some((text, epoch, seq)) = caption_to_push {
+                guard.normal_until = Some(now + display());
+                let text = guard.compose(text);
+                own_to_push = guard.show_own(text, epoch, seq, preview, display(), now);
             } else if stream_changed {
                 guard.latest_caption_seq += 1;
                 if guard.stream_text.is_empty() && (guard.latest_caption_epoch != Some(guard.session_epoch)
-                    || guard.normal_until.is_none_or(|end| end <= Instant::now()))
+                    || guard.normal_until.is_none_or(|end| end <= now))
                 {
+                    guard.release_window(Side::Microphone);
                     caption_overlay.queue_hide(Some(guard.session_epoch), guard.latest_caption_seq);
                 } else {
-                    caption_to_push = Some((guard.desktop_caption(), guard.session_epoch, guard.latest_caption_seq));
+                    let (text, epoch, seq) = (guard.desktop_caption(), guard.session_epoch, guard.latest_caption_seq);
+                    own_to_push = guard.show_own(text, epoch, seq, true, display(), now);
                 }
             }
         }
+        // A line is the microphone's or another's; the preview that ends beside it can wait.
+        caption_to_show = other_to_push.or(own_to_push);
         guard.waker.clone()
     };
 
@@ -2602,22 +2667,15 @@ fn handle_backend_line(
         let hide_err = caption_overlay.wait_hide(hide_rx).and_then(Result::err);
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
         if epoch >= guard.session_epoch {
-            guard.snapshot.caption_overlay_open = false;
+            guard.snapshot.caption_overlay_open &= guard.other_on_window(Instant::now());
         }
         if let Some(err) = hide_err {
             guard.snapshot.caption_overlay_note = Some(err);
         }
     }
 
-    if let Some((caption, epoch, caption_seq)) = caption_to_push {
-        push_caption_to_overlay_with_seq(
-            &caption,
-            Some(epoch),
-            Some(caption_seq),
-            caption_overlay,
-            shutting_down,
-            false,
-        );
+    if let Some(push) = caption_to_show {
+        push.send(caption_overlay, shutting_down, false, false);
     }
 
     if let Some(waker) = waker {
@@ -2760,7 +2818,7 @@ mod tests {
         )
     }
 
-    fn test_state_with_backend(
+    pub(super) fn test_state_with_backend(
         overlay_enabled: bool,
         backend: Box<dyn OverlayBackend>,
     ) -> (Arc<Mutex<SharedState>>, CaptionOverlaySlot, Arc<AtomicBool>) {
@@ -2796,33 +2854,7 @@ mod tests {
             last_error_page: None,
             backend_exit_code: None,
         };
-        let state = Arc::new(Mutex::new(SharedState {
-            snapshot,
-            caption_order: order::Order::default(),
-            stream_order: order::Order::default(),
-            stream_text: String::new(),
-            normal_until: None,
-            latest_caption_item_id: None,
-            latest_caption_epoch: None,
-            latest_caption_seq: 0,
-            caption_translation_only: false,
-            pending_mic_op: None,
-            mic_op_in_flight: false,
-            pending_start: false,
-            in_flight_starts: 0,
-            stop_request_seq: 0,
-            pending_stop_request_id: None,
-            caption_overlay_request_seq: 0,
-            pending_caption_overlay_request_id: None,
-            caption_overlay_pref_dirty: false,
-            core_mic_generation: None,
-            session_epoch: 1,
-            accepting_speech: true,
-            backend_exit_error_code: None,
-            mute_sync_notice_key: None,
-            last_error_source: None,
-            waker: None,
-        }));
+        let state = Arc::new(Mutex::new(SharedState { session_epoch: 1, accepting_speech: true, ..SharedState::new(snapshot) }));
         let shutting_down = Arc::new(AtomicBool::new(false));
         let overlay = Arc::new(CaptionOverlayHandle::new(
             Some(OverlayManager::new(backend)),
@@ -2843,7 +2875,7 @@ mod tests {
         let send = |endpoint: &str, result: Value| {
             handle_backend_line(&json!({"endpoint":endpoint, "result":result}).to_string(),
                 &state, &overlay, &shutdown, &dispatcher);
-            state.lock().unwrap().panel_caption()
+            state.lock().unwrap().desktop_caption()
         };
         let row = |streaming: bool, order: u64, revision: u64, kind: &str, text: &str| {
             send("/run/realtime_caption", json!({
@@ -2882,7 +2914,7 @@ mod tests {
             let send = |endpoint: &str, result: Value| {
                 handle_backend_line(&json!({"endpoint":endpoint, "result":result}).to_string(),
                     &state, &overlay, &shutdown, &dispatcher);
-                state.lock().unwrap().panel_caption()
+                state.lock().unwrap().desktop_caption()
             };
             let partial = |n| json!({
                 "source":"mic","generation":1,"namespace":"one","connection_revision":0,
@@ -2989,7 +3021,7 @@ mod tests {
         // Drain the overlay queue, then replay an already captured re-enable request.
         overlay.wait_hide(overlay.enqueue_hide(Some(1))).unwrap().unwrap();
         let count = shows.lock().unwrap().len();
-        push_caption_to_overlay_with_seq("new", Some(1), Some(seq), &overlay, &shutdown, true);
+        push_own("new", Some(1), Some(seq), &overlay, &shutdown);
         assert_eq!(shows.lock().unwrap().len(), count);
         assert_eq!(emit("a", 3, 4, "partial", "late"), "");
     }
@@ -3190,6 +3222,7 @@ mod tests {
             ("mic_caption_worker_failed", text::CAPTION_WORKER_FAILED, PageId::Transcription),
             ("realtime_models_unavailable", astarot_i18n::keys::realtime_toggle::REALTIME_MODELS_UNAVAILABLE, PageId::Transcription),
             ("realtime_model_required", astarot_i18n::keys::realtime_toggle::REALTIME_MODEL_REQUIRED, PageId::Transcription),
+            ("realtime_node_device_missing", astarot_i18n::keys::realtime_toggle::REALTIME_NODE_DEVICE_MISSING, PageId::Transcription),
         ] {
             let result = json!({"error_code":"TRANSCRIPTION_SEND_NOT_READY", "message": "Realtime microphone recognition is not ready", "details":{"reason":reason}});
             let (shown, code, page) = extract_error("/set/enable/transcription_send", 400, &result);
@@ -4497,7 +4530,7 @@ mod tests {
         for i in 1..=8 {
             let mut spec = OverlayWindowSpec::caption_default(DEFAULT_CAPTION_RECT);
             spec.caption_text = Some(format!("caption-{i}"));
-            let _ = overlay.enqueue_show(spec, Some(1), Some(i as u64), DesktopCaptionLook::default());
+            let _ = overlay.enqueue(Side::Microphone, spec, Some(1), Some(i as u64), DesktopCaptionLook::default(), false);
         }
 
         // Release the stalled first Show and wait for the latest coalesced caption to land.
@@ -4850,8 +4883,8 @@ mod tests {
                     .unwrap()
                     .snapshot
                     .caption_overlay_note
-                    .as_deref()
-                    .is_some_and(|n| n.contains("delayed hide failure")),
+                    .as_ref()
+                    .is_some_and(|trouble| trouble.detail.contains("delayed hide failure")),
                 "late close error while disabled must be recorded in caption_overlay_note"
             );
         }
@@ -4968,7 +5001,7 @@ mod tests {
         );
 
         // 1. Show A stalls inside `open()`.
-        push_caption_to_overlay_with_seq("Show A", Some(1), Some(1), &overlay, &shutting_down, true);
+        push_own("Show A", Some(1), Some(1), &overlay, &shutting_down);
         show_a_entered_rx
             .recv_timeout(Duration::from_secs(1))
             .expect("worker entered Show A");
@@ -4981,7 +5014,7 @@ mod tests {
         {
             let mut spec = OverlayWindowSpec::caption_default(DEFAULT_CAPTION_RECT);
             spec.caption_text = Some("Show B".to_string());
-            let _ = overlay.enqueue_show(spec, Some(1), Some(2), DesktopCaptionLook::default());
+            let _ = overlay.enqueue(Side::Microphone, spec, Some(1), Some(2), DesktopCaptionLook::default(), false);
         }
 
         // 3. Release Show A: Show A finishes, then worker executes Hide (closing the window),
@@ -5042,10 +5075,10 @@ mod tests {
     }
 
     /// Records the specs it is shown and says when it is closed.
-    struct RecordingBackend {
-        shown: Arc<Mutex<Vec<OverlayWindowSpec>>>,
-        closed: mpsc::Sender<()>,
-        open: bool,
+    pub(super) struct RecordingBackend {
+        pub shown: Arc<Mutex<Vec<OverlayWindowSpec>>>,
+        pub closed: mpsc::Sender<()>,
+        pub open: bool,
     }
 
     impl OverlayBackend for RecordingBackend {
@@ -5094,7 +5127,7 @@ mod tests {
             test_state_with_backend(true, Box::new(RecordingBackend { shown: Arc::clone(&shown), closed: closed_tx, open: false }));
         overlay.gate.lock().unwrap().look = DesktopCaptionLook { top: true, font_size: 40, display: Duration::from_millis(150), ..DesktopCaptionLook::default() };
 
-        push_caption_to_overlay_with_seq("字幕", Some(1), Some(1), &overlay, &shutting_down, true);
+        push_own("字幕", Some(1), Some(1), &overlay, &shutting_down);
         let spec = shown.lock().unwrap().last().cloned().expect("the caption was shown");
         // On the backend's work area, at the top, in the size asked for.
         assert_eq!((spec.bounds.x, spec.bounds.y, spec.bounds.width), (100, 30, 800));
@@ -5111,9 +5144,9 @@ mod tests {
 
         // A caption that changes in time stays: each change counts its time again.
         overlay.gate.lock().unwrap().look.display = Duration::from_millis(400);
-        push_caption_to_overlay_with_seq("一", Some(1), Some(2), &overlay, &shutting_down, true);
+        push_own("一", Some(1), Some(2), &overlay, &shutting_down);
         thread::sleep(Duration::from_millis(250));
-        push_caption_to_overlay_with_seq("一二", Some(1), Some(3), &overlay, &shutting_down, true);
+        push_own("一二", Some(1), Some(3), &overlay, &shutting_down);
         thread::sleep(Duration::from_millis(250));
         assert!(closed.try_recv().is_err(), "not taken away while it changed within its time");
         closed.recv_timeout(Duration::from_secs(2)).expect("taken away once it stopped changing");
@@ -5129,7 +5162,7 @@ mod tests {
         overlay.gate.lock().unwrap().look.font_size = 44;
         let mut spec = OverlayWindowSpec::caption_default(DEFAULT_CAPTION_RECT);
         spec.caption_text = Some("字幕".into());
-        let reply = overlay.enqueue_show(spec, Some(1), Some(1), DesktopCaptionLook::default()).expect("queued");
+        let reply = overlay.enqueue(Side::Microphone, spec, Some(1), Some(1), DesktopCaptionLook::default(), false).expect("queued");
         reply.recv_timeout(Duration::from_secs(2)).expect("shown");
         let spec = shown.lock().unwrap().last().cloned().expect("the caption was shown");
         assert_eq!(spec.caption_style.as_ref().map(|style| style.font_size), Some(44.0));
@@ -5144,25 +5177,25 @@ mod tests {
         overlay.gate.lock().unwrap().look.display = Duration::from_millis(400);
 
         // A hide of an older session is skipped, and the caption keeps its time.
-        push_caption_to_overlay_with_seq("字幕", Some(1), Some(1), &overlay, &shutting_down, true);
+        push_own("字幕", Some(1), Some(1), &overlay, &shutting_down);
         let hide = overlay.enqueue_hide(Some(0));
         assert_eq!(overlay.wait_hide(hide), Some(Ok(())));
         assert!(closed.try_recv().is_err(), "the stale hide left the caption on screen");
         closed.recv_timeout(Duration::from_secs(2)).expect("taken away after its time all the same");
 
         // A new look draws the caption again without a new time.
-        push_caption_to_overlay_with_seq("字幕", Some(1), Some(2), &overlay, &shutting_down, true);
+        push_own("字幕", Some(1), Some(2), &overlay, &shutting_down);
         thread::sleep(Duration::from_millis(250));
         overlay.gate.lock().unwrap().look.opacity = 0.2;
         let before = shown.lock().unwrap().len();
-        push_caption("字幕", Some(1), Some(2), &overlay, &shutting_down, true, true);
+        push_caption(Side::Microphone, "字幕", Some(1), Some(2), &overlay, &shutting_down, true, true);
         assert_eq!(shown.lock().unwrap().len(), before + 1, "drawn again in the new look");
         // Its time ends 400 ms after it was shown, not after the new look.
         closed.recv_timeout(Duration::from_millis(300)).expect("taken away at the time it was given");
 
         // Once it went away, a new look does not bring it back.
         let before = shown.lock().unwrap().len();
-        push_caption("字幕", Some(1), Some(2), &overlay, &shutting_down, true, true);
+        push_caption(Side::Microphone, "字幕", Some(1), Some(2), &overlay, &shutting_down, true, true);
         assert_eq!(shown.lock().unwrap().len(), before, "a caption whose time ran out is not drawn again");
         assert!(closed.recv_timeout(Duration::from_millis(600)).is_err(), "nothing was shown to take away");
     }
@@ -5173,12 +5206,12 @@ mod tests {
         let (state, overlay, shutting_down) = test_state(true, Arc::clone(&shows));
 
         // Newer caption B (seq 2) is pushed and displayed.
-        push_caption_to_overlay_with_seq("Caption B", Some(1), Some(2), &overlay, &shutting_down, true);
+        push_own("Caption B", Some(1), Some(2), &overlay, &shutting_down);
         assert_eq!(shows.lock().unwrap().len(), 1);
         assert!(shows.lock().unwrap()[0].contains("Caption B"));
 
         // Older caption A (seq 1) from a racing re-enable must be rejected so Caption B stays.
-        push_caption_to_overlay_with_seq("Caption A", Some(1), Some(1), &overlay, &shutting_down, true);
+        push_own("Caption A", Some(1), Some(1), &overlay, &shutting_down);
         assert_eq!(
             shows.lock().unwrap().len(),
             1,
@@ -5187,7 +5220,7 @@ mod tests {
 
         // Re-showing the same latest seq 2 (e.g. after disable -> re-enable with no newer caption)
         // is still allowed.
-        push_caption_to_overlay_with_seq("Caption B", Some(1), Some(2), &overlay, &shutting_down, true);
+        push_own("Caption B", Some(1), Some(2), &overlay, &shutting_down);
         assert_eq!(shows.lock().unwrap().len(), 2);
         assert!(state.lock().unwrap().snapshot.caption_overlay_open);
     }

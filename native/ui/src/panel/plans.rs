@@ -1,49 +1,28 @@
-//! Controls shared by the plan editor and its export preview.
+//! What a plan does, as the panel's plan list and its export preview say it, and the path picker.
 use super::*;
 use astarot_core::controller::messages::plan::files::{SRT, TRANSLATED, TXT, WAV};
 use astarot_i18n::Key as Label;
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest, QueuedDialogs};
 use flow_text as words;
 
-pub(super) const ROUTES: [(&str, Label); 4] = [
+const ROUTES: [(&str, Label); 4] = [
     ("mic_chatbox", words::MIC_EDGE),
     ("chat_chatbox", words::CHAT_EDGE),
     ("speaker_caption", words::SPEAKER_EDGE),
     ("ocr_caption", words::OCR_EDGE),
 ];
-pub(super) const SOURCES: [Label; 4] = [words::FILE_MIC, words::FILE_CHAT, words::FILE_SPEAKER, words::FILE_OCR];
-pub(super) const FORMATS: [(u8, Label); 4] =
+const SOURCES: [Label; 4] = [words::FILE_MIC, words::FILE_CHAT, words::FILE_SPEAKER, words::FILE_OCR];
+const FORMATS: [(u8, Label); 4] =
     [(TXT, words::FILE_TXT), (SRT, words::FILE_SRT), (TRANSLATED, words::FILE_TRANSLATION), (WAV, words::FILE_WAV)];
-
-pub(super) fn plan_switch(
-    ui: &mut Ui<'_>,
-    theme: &SegalTheme,
-    stops: &mut TabStops,
-    on: &mut bool,
-    label: &str,
-    name: &str,
-    enabled: bool,
-) {
-    ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-        ui.text(label).w_fill();
-        let field = scaled_switch(
-            ui,
-            theme,
-            on,
-            "",
-            SwitchOptions { name: Some(name), disabled: !enabled, at_row_end: true, ..Default::default() },
-        );
-        if enabled {
-            stops.add(&field);
-        }
-    });
-}
 
 pub(super) fn preview(ui: &mut Ui<'_>, theme: &SegalTheme, item: &Project, reveal: bool) {
     let preset = tr!(preset_text::PRESET_NUMBER, n = item.tab.as_str()).to_string();
     let (_, heading) = ui.column().w_fill().children_with_response(|ui| {
         ui.text(tr!(words::SHARE_SUMMARY, preset = preset)).w_fill().text_color(theme.palette.state_active);
         ui.text(words::SHARE_SCOPE).w_fill();
+        if item.has_node_presets() {
+            ui.text(words::SHARE_NODE_PRESETS).w_fill();
+        }
     });
     if reveal {
         ui.scroll_into_view(&heading);
@@ -59,6 +38,11 @@ pub(super) fn preview(ui: &mut Ui<'_>, theme: &SegalTheme, item: &Project, revea
         ui.text(format!("{} · {engine}", tr!(preset_text::PRESET_NUMBER, n = tab))).w_fill();
         ui.text(format!("{from} → {to}")).w_fill().text_color(theme.palette.secondary_text);
     }
+    outputs(ui, theme, item);
+}
+
+/// What each route of a plan is set to, and the files it saves.
+pub(super) fn outputs(ui: &mut Ui<'_>, theme: &SegalTheme, item: &Project) {
     for (id, label) in ROUTES {
         let edge = item.routes.get(id);
         let state = if edge.on { words::EDGE_ON } else { words::EDGE_OFF };
@@ -74,6 +58,9 @@ pub(super) fn preview(ui: &mut Ui<'_>, theme: &SegalTheme, item: &Project, revea
         for (flag, label) in FORMATS {
             if flags & flag != 0 {
                 ui.text(tr!(words::FILE_LABEL, source = source.to_string(), format = label.to_string())).w_fill();
+                if source == words::FILE_CHAT && flag == WAV {
+                    ui.text(words::FILE_CHAT_SCOPE).w_fill().text_color(theme.palette.secondary_text);
+                }
             }
         }
     }

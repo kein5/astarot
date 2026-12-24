@@ -48,13 +48,13 @@ fn the_full_error_body_is_answered_with_400_and_a_failure_or_a_state_is_no_answe
                 assert_eq!(metadata.status_class.http_status(), Some(400));
                 assert!(!body.default_message.trim().is_empty(), "{code} has a default message");
                 assert_eq!(code.body(), Some(&body));
-                assert_eq!(code.area(), None);
+                assert_eq!((code.area(), metadata.feature), (None, None));
             }
             Family::Failure(area) => {
                 assert_eq!(metadata.status_class, StatusClass::Event, "{code}");
                 assert_eq!(metadata.status_class.http_status(), None);
                 assert_eq!(code.body(), None);
-                assert_eq!(code.area(), Some(area));
+                assert_eq!((code.area(), metadata.feature), (Some(area), Some(area)));
             }
             Family::Refusal => {
                 // 409 when the request may pass once the state changes, 400 when it cannot be done
@@ -113,7 +113,7 @@ fn every_area_but_speech_has_a_code_for_its_other_failures() {
 fn the_specification_s_codes_come_first_in_its_order() {
     let families: Vec<bool> = UiErrorCode::ALL.iter().map(|code| matches!(code.metadata().family, Family::Reply(_))).collect();
     let replies = families.iter().take_while(|reply| **reply).count();
-    assert_eq!(replies, 115, "the 115 codes of docs/spec/reference/error-codes.md");
+    assert_eq!(replies, 114, "the 114 codes of docs/spec/reference/error-codes.md");
     assert!(families[replies..].iter().all(|reply| !reply), "no code of the full error body after the others");
     assert_eq!(UiErrorCode::ALL[0].as_str(), "OVERLAY_RUNTIME_FAILED");
 }

@@ -16,7 +16,7 @@
 //! [`LocalTranslation`] given by [`super::TranslationPorts::local`]: the registered runtimes
 //! ([`super::translation_registry`]), ONNX Runtime (`native/translate-onnx`) when the core is built
 //! with the `onnx-translation` feature, else nothing (see "判断が要ること" 1 and 2 in
-//! `docs/internals/core-integration.md`), and llama.cpp's server for the translation LLMs.
+//! `docs/records/core-integration.md`), and llama.cpp's server for the translation LLMs.
 //!
 //! Keys, URLs with their queries and the user's text never reach the log.
 //!
@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 use astarot_translation::http::Transport;
 use astarot_translation::prompt::HistoryItem;
 use astarot_translation::providers::{self as providers, deepl, Access, Endpoints, Provider};
-use crate::config::{AuthKeys, ComputeDevice, Setting, keys};
+use crate::config::{AuthKeys, ComputeDevice, Setting, TabEngines, keys};
 
 // ------------------------------------------------------------------------- local translation
 
@@ -509,6 +509,9 @@ pub(crate) struct Translators {
     lmstudio_connected: AtomicBool,
     ollama_connected: AtomicBool,
     local: Arc<dyn LocalTranslation>,
+    /// The translator of each preset that the core put the local one in the place of
+    /// ([`Core::put_local_in_place`]). The local one stands for none.
+    replaced: Mutex<TabEngines>,
     /// Loading and translating with the local model, one at a time (`_ctranslate2_lock`).
     local_lock: Mutex<()>,
     history: Mutex<History>,
@@ -548,6 +551,7 @@ impl Translators {
             lmstudio_connected: AtomicBool::new(false),
             ollama_connected: AtomicBool::new(false),
             local: (ports.local)(env),
+            replaced: Mutex::default(),
             local_lock: Mutex::new(()),
             history: Mutex::new(History::default()),
             budget_seen: Mutex::new(None),
@@ -1415,7 +1419,7 @@ impl Core {
         let _guard = self.language_lock.lock().unwrap();
         let config = self.config();
         let tab = config.read(keys::SELECTED_TAB_NO);
-        let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        let engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
         if tab != snapshot.tab
             || engines.engine(&tab) != snapshot.engine
             || *config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab) != snapshot.your
@@ -1423,14 +1427,43 @@ impl Core {
         {
             return;
         }
-        let engine = engines.engine(&tab).to_owned();
-        self.set_engine_status(&engine, false);
-        engines.set(&tab, LOCAL_ENGINE);
-        let _ = config.write(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        self.set_engine_status(engines.engine(&tab), false);
+        self.put_local_in_place(&tab);
         self.fallback_unsupported_languages(&tab, LOCAL_ENGINE);
         let selectable = self.selectable_translation_engines();
         self.notify("selected_translation_engines", config.read_json(keys::SELECTED_TRANSLATION_ENGINES));
         self.notify("translation_engines", json!(selectable));
+    }
+
+    /// Gives `tab` the local translator in the place of one that cannot be used, and keeps which
+    /// one that was: a workflow saved with it goes on with the local one. Called under the
+    /// language lock.
+    pub(super) fn put_local_in_place(&self, tab: &str) {
+        let config = self.config();
+        let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        if engines.engine(tab) == LOCAL_ENGINE {
+            return;
+        }
+        // Kept first: a reader without the lock would take the local translator for the user's
+        // choice in between.
+        self.translation.replaced.lock().unwrap().set(tab, engines.engine(tab));
+        engines.set(tab, LOCAL_ENGINE);
+        let _ = config.write(keys::SELECTED_TRANSLATION_ENGINES, engines);
+    }
+
+    /// The user chose `engines`. A preset with another translator than the local one has none that
+    /// the local one stands for: a local one chosen after that is the user's. Called under the
+    /// language lock.
+    pub(super) fn keep_chosen_translators(&self, engines: &TabEngines) {
+        let mut replaced = self.translation.replaced.lock().unwrap();
+        for (tab, _) in engines.iter().filter(|(_, engine)| *engine != LOCAL_ENGINE) {
+            replaced.set(tab, LOCAL_ENGINE);
+        }
+    }
+
+    /// Whether the local translator is in `tab` because the core put it in the place of `engine`.
+    pub(super) fn local_in_place_of(&self, tab: &str, engine: &str) -> bool {
+        engine != LOCAL_ENGINE && self.translation.replaced.lock().unwrap().engine(tab) == engine
     }
 
     // ------------------------------------------------------------ translating
@@ -1576,7 +1609,7 @@ impl Core {
             history.items.clear();
             history.generation = current;
         }
-        let selected = self.delivery_inputs().engine == engine;
+        let selected = self.translators_in_use().iter().any(|used| used == engine);
         if !config.read(keys::ENABLE_TRANSLATION) || !selected || generation != current {
             return Vec::new();
         }
@@ -2957,10 +2990,10 @@ impl Core {
     }
 
     pub(crate) fn translation_loads_local(&self) -> bool {
-        // As `enable_translation` decides: only a connected provider of the tab, with the local
-        // model unavailable, turns translation on without loading the local model.
-        let engine = self.delivery_inputs().engine;
-        !(engine != LOCAL_ENGINE && self.engine_status(&engine) && !self.engine_status(LOCAL_ENGINE))
+        // As `enable_translation` decides: only connected providers in every preset in use, with
+        // the local model unavailable, turn translation on without loading the local model.
+        self.engine_status(LOCAL_ENGINE)
+            || !self.translators_in_use().iter().all(|engine| engine != LOCAL_ENGINE && self.engine_status(engine))
     }
 
     /// The local translation model loaded now, when it runs on the CPU: its weight, for the

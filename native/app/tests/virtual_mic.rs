@@ -109,7 +109,6 @@ fn the_guide_reads_the_cables_and_plays_nothing_where_none_can_be_checked() {
         devices: None,
         websocket_token: None,
     });
-    options.watchdog = None;
     options.services = services();
     let link = CoreLink::start(options, Hooks::default());
     assert!(link.backend().wait_ready(Duration::from_secs(60)), "the core did not finish its start-up");

@@ -126,6 +126,16 @@ pub fn installed_engine(id: &str) -> Option<InstalledEngine> {
     INSTALLED_ENGINES.into_iter().find(|engine| engine.id == id)
 }
 
+/// The name of an engine that reads Japanese aloud, as the page lists it.
+pub(crate) fn engine_words(id: &str) -> String {
+    match id {
+        SPEECHCPP => voice_ui::engine::SPEECHCPP.to_string(),
+        VOICEVOX_CORE => voice_ui::engine::VOICEVOX_CORE.to_string(),
+        "voicevox" => voice_ui::engine::VOICEVOX_EXTERNAL.to_string(),
+        id => installed_engine(id).map_or(id, |engine| engine.name).to_owned(),
+    }
+}
+
 /// The fields of the voice chosen for an engine: a choice of another engine empties them.
 const VOICE_FIELDS: [&str; 3] = ["engine_voice_id", "engine_voice_speaker", "engine_voice_style"];
 
@@ -381,20 +391,12 @@ impl TtsPage {
         }
         self.writes.poll(link);
         if self.writes.take_ended("tts.voice") || self.writes.refusal("tts.voice").is_some() {
-            self.voice_refusal = self.writes.refusal_code("tts.voice")
-                .and_then(|code| errors::error_key(code, ErrorContext::Voice, &["voice_setup_errors"]))
-                .filter(|key| key.variables().is_empty()).map(|key| key.to_string())
-                .or_else(|| self.writes.refusal("tts.voice").map(str::to_owned));
+            self.voice_refusal = voice_refusal(&self.writes);
         }
         if let Some(reply) = self.devices.poll(link) {
             match reply.outcome {
                 Ok(answer) => {
-                    let listed = answer.get("devices").and_then(Value::as_array).cloned().unwrap_or_default();
-                    let pairs: Vec<(String, String)> = listed
-                        .iter()
-                        .filter_map(|device| Some((device.get("id")?.as_str()?.to_owned(), device.get("label").and_then(Value::as_str).unwrap_or_default().to_owned())))
-                        .collect();
-                    self.device_list = Some(pairs);
+                    self.device_list = Some(output_list(&answer));
                     self.device_error = answer.get("error").and_then(Value::as_str).filter(|code| !code.is_empty()).map(|code| voice_code_words(code));
                 }
                 Err(error) => {
@@ -879,21 +881,26 @@ impl TtsPage {
                     let on = config.get("START_SPEECH_SERVERS_AT_LAUNCH").as_bool() == Some(true);
                     let row = SwitchRow { id: rows::START_AT_LAUNCH, label: speech_servers::START_AT_LAUNCH, description: Some(speech_servers::START_AT_LAUNCH_HELP), on, name: "start_speech_servers_at_launch", blocked: None };
                     switch_row(ui, theme, page, &mut self.writes, link, row);
-                    describe(ui, theme, &download_text::HELP.to_string());
-                    if let Some(refusal) = self.downloads.refusal() {
-                        status_readout(ui, theme, ReadoutTone::Failed, &refusal);
-                    }
-                    self.downloads.use_devices(config);
-                    let mut action = RowAction::default();
-                    if self.downloads.models().is_empty() {
-                        action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
-                    } else {
-                        ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
-                        action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "japanese", &mut self.japanese_open));
-                        action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "multilingual", &mut self.multilingual_open));
-                    }
-                    self.downloads.register_scroll_anchors(page);
-                    self.pressed.merge(action);
+                    page.section(ui, sections::TTS_DOWNLOADS, |ui, page| {
+                        self.downloads.wait_for_list(ui, page, rows::DOWNLOADS, ready);
+                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                            describe(ui, theme, &download_text::HELP.to_string());
+                            if let Some(refusal) = self.downloads.refusal() {
+                                status_readout(ui, theme, ReadoutTone::Failed, &refusal);
+                            }
+                            self.downloads.use_devices(config);
+                            let mut action = RowAction::default();
+                            if self.downloads.models().is_empty() {
+                                action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
+                            } else {
+                                ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
+                                action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "japanese", &mut self.japanese_open));
+                                action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "multilingual", &mut self.multilingual_open));
+                            }
+                            self.downloads.register_scroll_anchors(page);
+                            self.pressed.merge(action);
+                        });
+                    });
                 });
             });
             if in_app_offered && engine != VOICEVOX_CORE {
@@ -1597,12 +1604,21 @@ pub(crate) fn model_row_visible(id: &str, voice: &Value) -> bool {
 }
 
 /// The engine that reads Japanese: speech.cpp when none is saved.
-fn engine_of(voice: &Value) -> String {
+pub(crate) fn engine_of(voice: &Value) -> String {
     voice.get("japanese_engine").and_then(Value::as_str).filter(|engine| !engine.is_empty()).unwrap_or(SPEECHCPP).to_owned()
 }
 
+/// The output devices of an answer of `/get/data/voice_output_devices`, as (id, label).
+pub(crate) fn output_list(answer: &Value) -> Vec<(String, String)> {
+    let listed = answer.get("devices").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    listed
+        .iter()
+        .filter_map(|device| Some((device.get("id")?.as_str()?.to_owned(), device.get("label").and_then(Value::as_str).unwrap_or_default().to_owned())))
+        .collect()
+}
+
 /// The choices of a device: none first, then the devices, and a saved one that is not listed.
-fn device_options(devices: &[(String, String)], saved: &str, none: Key) -> Vec<(String, String)> {
+pub(crate) fn device_options(devices: &[(String, String)], saved: &str, none: Key) -> Vec<(String, String)> {
     let mut options = vec![(String::new(), none.to_string())];
     options.extend(devices.iter().map(|(id, label)| (id.clone(), if label.is_empty() { id.clone() } else { label.clone() })));
     if !saved.is_empty() && !devices.iter().any(|(id, _)| id == saved) {
@@ -1621,6 +1637,14 @@ fn server_state_words(state: Option<&str>) -> Key {
         Some("failed") => speech_servers::STATE_FAILED,
         _ => speech_servers::STATE_UNKNOWN,
     }
+}
+
+/// Why the core refused the last change of the speech settings, until the next one.
+pub(crate) fn voice_refusal(writes: &Writes) -> Option<String> {
+    writes.refusal_code("tts.voice")
+        .and_then(|code| errors::error_key(code, ErrorContext::Voice, &["voice_setup_errors"]))
+        .filter(|key| key.variables().is_empty()).map(|key| key.to_string())
+        .or_else(|| writes.refusal("tts.voice").map(str::to_owned))
 }
 
 /// Why the core refused a change of the speech settings, in the words of its code: the voice's
@@ -1686,13 +1710,10 @@ fn in_app_readout(answer: Option<&Value>, checking: bool) -> (ReadoutTone, Strin
     }
     let answer = answer.expect("checked above");
     if let Some(code) = answer.get("error_code").and_then(Value::as_str).filter(|c| !c.is_empty()) {
-        let words = if code.starts_with("voicevox_") && code.ends_with("_missing") {
-            Key::find(&format!("voice_ui.voicevox.{code}"))
-                .filter(|k| k.variables().is_empty())
-                .map_or_else(|| voice_code_words(code), |k| k.to_string())
-        } else {
-            voice_code_words(code)
-        };
+        // What in-app VOICEVOX misses has words of its own here.
+        let words = Key::find(&format!("voice_ui.voicevox.{code}"))
+            .filter(|key| key.variables().is_empty())
+            .map_or_else(|| voice_code_words(code), |key| key.to_string());
         return (ReadoutTone::Warning, words);
     }
     if let Some(worker) = answer.get("voicevox").and_then(Value::as_object) {

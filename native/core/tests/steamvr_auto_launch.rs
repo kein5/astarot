@@ -39,7 +39,10 @@ fn start(fake: FakeVr, with_manifest: bool) -> Run {
     let install = with_manifest.then(|| install_in(&folder.path().join("ASTAROT")));
     let base = Setup::default().services;
     let services = base.with(|s| { s.vr.runtime = Arc::new(fake.clone()) as Arc<dyn Vr>; s.vr.steamvr_install = install.clone(); });
-    let ui = Ui::with(Setup { services, ..Setup::default() });
+    // The launcher, on from the start, keeps a connection of its own; without it, a session that
+    // stays open is one that this feature left.
+    let saved = json!({ "VR_LAUNCHER": false });
+    let ui = Ui::with(Setup { services, saved: Some(saved), ..Setup::default() });
     ui.ready();
     Run { ui, fake, install, _folder: folder }
 }

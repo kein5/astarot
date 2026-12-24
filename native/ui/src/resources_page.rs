@@ -4,9 +4,11 @@
 //! - Live measurement (`resource_usage`) is queried only while this page is visible, every
 //!   [`POLL_EVERY`] (2 s, strictly longer than the core's 1.5 s cache cooldown). Leaving the page
 //!   cancels pending reads and schedules no further repaints.
-//! - Actual OS/GPU usage and safe-mode steady-state estimates are drawn on separate tracks over
-//!   the exact same physical capacity ruler (`0 .. size`), cut by one vertical budget line
-//!   (`size - deduction_gib`), so the two are never confused.
+//! - A memory's card reads from the top down: one large figure of what is used, the measured bar
+//!   with its ruler, then what everything would take and the hatched bar of that estimate. The two
+//!   bars share one [`Ruler`], and only the estimate is hatched, so they are never confused.
+//! - The node graph's Resources screen draws the same card ([`show_memory`]), over the nodes of a
+//!   workflow in place of the features.
 //! - Color never carries meaning alone: segments differ by shape/hatching, carry legends with
 //!   tabular values, and every feature row is keyboard-focusable to preview its impact on the
 //!   graph without hovering.
@@ -22,19 +24,20 @@ use astarot_core::gpu_memory::AppUsage;
 use astarot_core::process_usage::CpuShare;
 use astarot_i18n::keys::config_page::advanced_settings as adv_text;
 use astarot_i18n::keys::cpui::resources as text;
+use astarot_i18n::keys::node_graph as graph_text;
 use astarot_i18n::keys::{resource_forecast as forecast_text, resource_usage as usage_text};
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
-use cpui::{Color, Font, FontWeight, IconName, LineCap, Path, Rect, Sizing, StrokeStyle, Ui};
-use segal_cpui::setting_surface::{setting_group, setting_surface};
+use cpui::{Color, Font, FontWeight, IconName, LineCap, Path, Rect, Sizing, StrokeStyle, Style, Theme, Ui};
+use segal_cpui::setting_surface::setting_group;
 use segal_cpui::{ReadoutTone, SegalTheme, status_readout, tint_over};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::feature_switches::{Block, Feature};
 use crate::io_flow::format_bytes;
-use crate::setting_rows::{ChoiceRow, SwitchRow, Writes, choice_row, switch_row};
-use crate::settings_frame::{PageId, PageUi, sections};
+use crate::setting_rows::{SliderRow, Sliders, SwitchRow, Writes, slider_row, switch_row};
+use crate::settings_frame::{PageId, PageUi, block, sections};
 
 /// Live refresh interval while the Resources page is open.
 ///
@@ -42,8 +45,11 @@ use crate::settings_frame::{PageId, PageUi, sections};
 /// starts at most one background OS/GPU reading and keeps polling overhead negligible.
 pub const POLL_EVERY: Duration = Duration::from_millis(2000);
 
-/// Valid reserve deductions in GiB (0..=8), matching `advanced_page.rs`.
-const BUDGET_DEDUCTIONS_GIB: [i64; 9] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+/// The least and the most memory that can be left, in GiB, as on the Advanced settings page.
+const DEDUCTION_GIB: (i64, i64) = (0, 8);
+
+/// How high a line of the page's lists is, at the UI scaling 100%.
+const LIST_ROW: f32 = 46.0;
 
 #[cfg(test)]
 const GIB: u64 = 1 << 30;
@@ -234,6 +240,7 @@ fn assess(core: &std::sync::Arc<astarot_core::controller::Core>) -> ResourcesSna
 #[derive(Default)]
 pub struct ResourcesPage {
     writes: Writes,
+    sliders: Sliders,
     usage_read: RequestSlot,
     asked: Option<Instant>,
     usage: UsageReading,
@@ -387,7 +394,7 @@ impl ResourcesPage {
     }
 
     /// Builds the current frame's snapshot from live core state (or test injection).
-    fn snapshot(&self, config: &Config, link: Option<&CoreLink>) -> ResourcesSnapshot {
+    pub(crate) fn snapshot(&self, config: &Config, link: Option<&CoreLink>) -> ResourcesSnapshot {
         if let Some(snap) = &self.test_snapshot {
             let mut fixed = snap.clone();
             fixed.apply_limits();
@@ -421,7 +428,8 @@ impl ResourcesPage {
         snap
     }
 
-    /// Draws the Resources page inside `SettingsFrame`.
+    /// Draws the Resources page inside `SettingsFrame`: what the GPU memory holds and how much of
+    /// it safe mode may fill, what each feature is estimated to take, and what safe mode held off.
     pub fn show(
         &mut self,
         ui: &mut Ui<'_>,
@@ -430,7 +438,6 @@ impl ResourcesPage {
         config: &Config,
         link: Option<&CoreLink>,
     ) -> Option<ResourcesAction> {
-        let ready = link.is_some_and(CoreLink::is_ready);
         let snap = self.snapshot(config, link);
         let mut action = None;
 
@@ -442,106 +449,105 @@ impl ResourcesPage {
         {
             self.preview = None;
         }
-        let preview = self.preview;
 
-        // 1. Safe mode & budget controls + live status strip.
-        let mut deduction_chosen: Option<i64> = None;
-        page.section(ui, sections::RESOURCES_SAFE_MODE, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_SAFE_MODE).to_string(), |ui| {
-                show_status_strip(ui, theme, &snap);
-                if snap.safe_mode {
-                    ui.text(tr!(text::BUDGET_RULE))
-                        .text_size(theme.typography.description)
-                        .text_color(theme.palette.text);
-                }
-                setting_surface(ui, theme, |ui| {
-                    switch_row(
-                        ui,
-                        theme,
-                        page,
-                        &mut self.writes,
-                        link,
-                        SwitchRow {
-                            id: rows::SAFE_MODE,
-                            label: adv_text::safe_mode::LABEL,
-                            description: Some(adv_text::safe_mode::DESC),
-                            on: snap.safe_mode,
-                            name: "safe_mode",
-                            blocked: None,
-                        },
-                    );
+        // 1. The GPU memory, and the limit safe mode holds it to.
+        page.section(ui, sections::RESOURCES_USAGE, |ui, page| {
+            setting_group(ui, theme, &text::SECTION_VRAM.to_string(), |ui| {
+                ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
+                    show_vram(ui, theme, page, &snap, &mut self.preview);
                 });
-                let options: Vec<(String, String)> = BUDGET_DEDUCTIONS_GIB
-                    .iter()
-                    .map(|&gib| {
-                        (
-                            gib.to_string(),
-                            tr!(adv_text::resource_budget_deduction::OPTION, gib = gib).to_string(),
-                        )
-                    })
-                    .collect();
-                let saved_str = snap.deduction_gib.to_string();
-                setting_surface(ui, theme, |ui| {
-                    if let Some(chosen) = choice_row(
-                        ui,
-                        theme,
-                        page,
-                        ChoiceRow {
-                            id: rows::BUDGET_DEDUCTION,
-                            label: adv_text::resource_budget_deduction::LABEL,
-                            description: Some(adv_text::resource_budget_deduction::DESC),
-                            value: &saved_str,
-                            options: &options,
-                            disabled: !ready || self.writes.is_pending(rows::BUDGET_DEDUCTION),
-                            refusal: self.writes.refusal(rows::BUDGET_DEDUCTION),
-                            blocked: None,
-                        },
-                    ) {
-                        deduction_chosen = chosen.parse::<i64>().ok();
-                    }
-                });
+                rule(ui, theme);
+                self.show_safe_mode(ui, theme, page, &snap, link);
             });
         });
 
-        // 2. Safe-mode holds & session hold history.
+        // 2. What each feature is estimated to take, on the same ruler.
+        page.section(ui, sections::RESOURCES_MODELS, |ui, page| {
+            setting_group(ui, theme, &text::SECTION_MODELS.to_string(), |ui| {
+                show_feature_breakdown(ui, theme, page, &snap, &mut self.preview, &mut action);
+            });
+        });
+
+        // 3. What safe mode holds off now, and what it held off in this session.
         page.section(ui, sections::RESOURCES_HOLDS, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_HOLDS).to_string(), |ui| {
+            setting_group(ui, theme, &text::SECTION_HOLDS.to_string(), |ui| {
                 if snap.safe_mode
                     && (snap.outlook.is_none()
                         || (self.test_snapshot.is_none()
                             && (!self.cached.safe_mode
                                 || self.cached.deduction_gib != snap.deduction_gib)))
                 {
-                    ui.text(tr!(usage_text::state::MEASURING));
+                    quiet_line(ui, theme, &usage_text::state::MEASURING.to_string());
                 } else {
-                    show_holds_section(ui, theme, page, &snap, &mut self.preview, &mut action);
+                    show_holds(ui, theme, page, &snap, &mut action);
                 }
+                show_hold_history(ui, theme, page, &snap.hold_history);
             });
         });
 
-        // 3. VRAM & RAM dual-track budget graphs.
-        page.section(ui, sections::RESOURCES_USAGE, |ui, page| {
-            // VRAM group.
-            setting_group(ui, theme, &tr!(text::SECTION_VRAM).to_string(), |ui| {
-                show_memory_graph(ui, theme, page, &snap, Resource::Vram, preview, true);
-            });
-            // RAM group.
-            setting_group(ui, theme, &tr!(text::SECTION_RAM).to_string(), |ui| {
-                show_memory_graph(ui, theme, page, &snap, Resource::Ram, preview, false);
+        // 4. The main memory, which has a limit of its own, and the processor.
+        setting_group(ui, theme, &text::SECTION_RAM_CPU.to_string(), |ui| {
+            ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
+                show_ram(ui, theme, page, &snap, self.preview);
+                rule(ui, theme);
+                show_cpu(ui, theme, &snap);
             });
         });
 
-        // 4. Per-feature estimate breakdown (keyboard-accessible preview & model labels).
-        page.section(ui, sections::RESOURCES_MODELS, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_MODELS).to_string(), |ui| {
-                show_feature_breakdown(ui, theme, page, &snap, &mut self.preview, &mut action);
-            });
+        action
+    }
+
+    /// The switch of safe mode and how much memory it leaves to VRChat and the other apps.
+    fn show_safe_mode(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        snap: &ResourcesSnapshot,
+        link: Option<&CoreLink>,
+    ) {
+        let ready = link.is_some_and(CoreLink::is_ready);
+        let chosen = page.section(ui, sections::RESOURCES_SAFE_MODE, |ui, page| {
+            let title = text::SECTION_SAFE_MODE.to_string();
+            block(ui, Style::column().w_fill(), Role::Group, &title, |ui| {
+                switch_row(
+                    ui,
+                    theme,
+                    page,
+                    &mut self.writes,
+                    link,
+                    SwitchRow {
+                        id: rows::SAFE_MODE,
+                        label: adv_text::safe_mode::LABEL,
+                        description: Some(adv_text::safe_mode::DESC),
+                        on: snap.safe_mode,
+                        name: "safe_mode",
+                        blocked: None,
+                    },
+                );
+                slider_row(
+                    ui,
+                    theme,
+                    page,
+                    &mut self.sliders,
+                    SliderRow {
+                        blocked: None,
+                        id: rows::BUDGET_DEDUCTION,
+                        label: adv_text::resource_budget_deduction::LABEL,
+                        description: Some(adv_text::resource_budget_deduction::DESC),
+                        value: snap.deduction_gib,
+                        min: DEDUCTION_GIB.0,
+                        max: DEDUCTION_GIB.1,
+                        step: 1,
+                        said: &|gib| tr!(adv_text::resource_budget_deduction::OPTION, gib = gib).to_string(),
+                        disabled: !ready || self.writes.is_pending(rows::BUDGET_DEDUCTION),
+                        refusal: self.writes.refusal(rows::BUDGET_DEDUCTION),
+                    },
+                )
+            })
+            .0
         });
-
-        // 5. Compact CPU readout.
-        show_cpu_group(ui, theme, &snap);
-
-        if let (Some(gib), Some(link)) = (deduction_chosen, link)
+        if let (Some(gib), Some(link)) = (chosen, link)
             && gib != snap.deduction_gib
         {
             self.writes.send(
@@ -552,40 +558,70 @@ impl ResourcesPage {
             );
             ui.request_repaint();
         }
-
-        action
     }
 }
 
-/// Top summary bar: overall budget health pill, GPU name, CPU share, and live-poll note tooltip.
-fn show_status_strip(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) {
-    let (tone, badge_text, note_text) = match snap.usage.state {
-        UsageState::Measuring => (
-            ReadoutTone::Info,
-            usage_text::state::MEASURING.to_string(),
-            None,
-        ),
-        UsageState::Unsupported => (
-            ReadoutTone::Warning,
-            usage_text::state::UNSUPPORTED.to_string(),
-            None,
-        ),
-        UsageState::Failed => (
-            ReadoutTone::Failed,
-            usage_text::state::FAILED.to_string(),
-            None,
-        ),
+/// The page's lengths are for the UI scaling 100%.
+fn factor(theme: &SegalTheme) -> f32 {
+    theme.ui_scaling_percent as f32 / 100.0
+}
+
+/// A line between the parts of one card, quieter than the edge of a control.
+fn rule(ui: &mut Ui<'_>, theme: &SegalTheme) {
+    ui.canvas(Sizing::FILL, 1.0).paint(|painter| {
+        let (w, h) = painter.size();
+        painter.rect(Rect::new(0.0, 0.0, w, h), theme.palette.border);
+    });
+}
+
+fn quiet_line(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str) {
+    ui.text(words)
+        .text_size(theme.typography.description)
+        .text_color(theme.palette.secondary_text);
+}
+
+/// An "i" beside `words` with `hint` in its tooltip, which the pointer and the keyboard open. It
+/// has the size of the one in a settings row and takes the keyboard like the one of a heading.
+fn info(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: &str) -> cpui::Response {
+    let side = (theme.typography.description + 2.0).max(12.0);
+    let shown = ui.canvas(side, side).rounded(side * 0.5).focusable().aria_role(Role::Button).aria_label(words).aria_description(hint).paint(|painter| {
+        let at = painter.response();
+        let color = if at.focused() || at.hovered() { theme.palette.text } else { theme.palette.description_text };
+        painter.icon(IconName::Info, Rect::new(0.0, 0.0, side, side), color);
+    });
+    ui.tooltip(&shown, hint);
+    shown
+}
+
+/// A quiet line that says how things are, with the rest of it behind its "i", which is answered.
+pub(crate) fn quiet_line_with_hint(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: &str) -> cpui::Response {
+    line_with_hint(ui, theme, |ui| quiet_line(ui, theme, words), words, hint)
+}
+
+/// The line `words` as `draw` draws it, with `hint` behind the "i" after it, which is answered.
+fn line_with_hint(ui: &mut Ui<'_>, theme: &SegalTheme, draw: impl FnOnce(&mut Ui<'_>), words: &str, hint: &str) -> cpui::Response {
+    ui.row().w_fill().items_center().gap(theme.spacing.xsmall + 2.0).children(|ui| {
+        draw(ui);
+        info(ui, theme, words, hint)
+    })
+}
+
+/// How the memory stands, in a few words: the tone, the words and what they mean.
+fn standing(snap: &ResourcesSnapshot) -> (ReadoutTone, String, Option<String>) {
+    let measuring = || (ReadoutTone::Info, usage_text::state::MEASURING.to_string(), None);
+    match snap.usage.state {
+        UsageState::Measuring => measuring(),
+        UsageState::Unsupported => (ReadoutTone::Warning, usage_text::state::UNSUPPORTED.to_string(), None),
+        UsageState::Failed => (ReadoutTone::Failed, usage_text::state::FAILED.to_string(), None),
         UsageState::Ready => match snap.usage.level {
             Some(UsageLevel::NearlyFull) => (
                 ReadoutTone::Failed,
                 usage_text::level::NEARLY_FULL.to_string(),
                 Some(usage_text::level_note::NEARLY_FULL.to_string()),
             ),
-            _ if snap.capacity_changed(Resource::Vram) || snap.capacity_changed(Resource::Ram) => (
-                ReadoutTone::Warning,
-                text::CAPACITY_CHANGE_TITLE.to_string(),
-                None,
-            ),
+            _ if snap.capacity_changed(Resource::Vram) || snap.capacity_changed(Resource::Ram) => {
+                (ReadoutTone::Warning, text::CAPACITY_CHANGE_TITLE.to_string(), None)
+            }
             Some(UsageLevel::OverLine) => (
                 ReadoutTone::Warning,
                 usage_text::level::OVER_LINE.to_string(),
@@ -594,16 +630,8 @@ fn show_status_strip(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapsh
             _ if snap.usage.vram.as_ref().and_then(|m| m.used).is_none() => {
                 (ReadoutTone::Warning, text::GPU_UNKNOWN.to_string(), None)
             }
-            _ if snap.outlook.is_none() => (
-                ReadoutTone::Info,
-                usage_text::state::MEASURING.to_string(),
-                None,
-            ),
-            None => (
-                ReadoutTone::Info,
-                usage_text::state::MEASURING.to_string(),
-                None,
-            ),
+            _ if snap.outlook.is_none() => measuring(),
+            None => measuring(),
             Some(UsageLevel::Within) if matches!(snap.limits(), (None, _) | (_, None)) => {
                 (ReadoutTone::Warning, text::PARTIAL_LIMITS.to_string(), None)
             }
@@ -613,294 +641,402 @@ fn show_status_strip(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapsh
                 Some(usage_text::level_note::WITHIN.to_string()),
             ),
         },
-    };
-
-    let (fg, bg) = match tone {
-        ReadoutTone::Info | ReadoutTone::Active => {
-            (theme.palette.secondary_text, theme.palette.surface)
-        }
-        ReadoutTone::Warning => (
-            theme.palette.state_warning,
-            tint_over(theme.palette.warning_tint, theme.palette.surface),
-        ),
-        ReadoutTone::Failed => (
-            theme.palette.state_failed,
-            tint_over(theme.palette.failed_tint, theme.palette.surface),
-        ),
-    };
-
-    ui.row()
-        .w_fill()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap(theme.spacing.small)
-        .children(|ui| {
-            ui.row()
-                .flex_wrap()
-                .items_center()
-                .gap(theme.spacing.small)
-                .children(|ui| {
-                    let (_, badge) = ui
-                        .row()
-                        .bg(bg)
-                        .rounded(theme.radii.small)
-                        .px(theme.spacing.small)
-                        .py(theme.spacing.xsmall)
-                        .gap(theme.spacing.xsmall)
-                        .items_center()
-                        .children_with_response(|ui| {
-                            let icon = match tone {
-                                ReadoutTone::Info | ReadoutTone::Active => IconName::ShieldCheck,
-                                ReadoutTone::Warning | ReadoutTone::Failed => IconName::Warning,
-                            };
-                            ui.icon(icon)
-                                .size(theme.typography.description)
-                                .text_color(fg);
-                            ui.text(&badge_text)
-                                .text_size(theme.typography.description)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(fg);
-                        });
-                    if let Some(note) = &note_text {
-                        ui.tooltip(&badge, note);
-                    }
-                    if !snap.safe_mode {
-                        let (_, pill) = ui
-                            .row()
-                            .bg(theme.palette.surface_elevated)
-                            .rounded(theme.radii.small)
-                            .px(theme.spacing.small)
-                            .py(theme.spacing.xsmall)
-                            .items_center()
-                            .children_with_response(|ui| {
-                                ui.text(tr!(text::SAFE_MODE_OFF))
-                                    .text_size(theme.typography.description)
-                                    .text_color(theme.palette.secondary_text);
-                            });
-                        ui.tooltip(&pill, tr!(text::HOLDS_OFF_NOTE));
-                    }
-                });
-
-            ui.row()
-                .flex_wrap()
-                .items_center()
-                .gap(theme.spacing.small)
-                .children(|ui| {
-                    if let Some(gpu) = &snap.usage.gpu_name {
-                        let width = ui.available_width().clamp(140., 260.);
-                        ui.column().w(width).children(|ui| {
-                            segal_cpui::compact_text::identifier_label(
-                                ui,
-                                "gpu-name",
-                                gpu,
-                                Font::ui(theme.typography.description),
-                                theme.palette.secondary_text,
-                            );
-                        });
-                    }
-                    let info_resp = ui
-                        .canvas(16.0, 16.0)
-                        .aria_role(Role::Label)
-                        .aria_label(tr!(text::LIVE_HINT))
-                        .paint(|p| {
-                            p.icon(
-                                IconName::Info,
-                                Rect::new(0.0, 0.0, 16.0, 16.0),
-                                theme.palette.description_text,
-                            );
-                        });
-                    ui.tooltip(&info_resp, tr!(text::LIVE_HINT));
-                });
-        });
+    }
 }
 
-/// Safe mode holds (live) + session hold history fold.
-fn show_holds_section(
-    ui: &mut Ui<'_>,
-    theme: &SegalTheme,
-    page: &mut PageUi<'_>,
-    snap: &ResourcesSnapshot,
-    preview: &mut Option<Feature>,
-    action: &mut Option<ResourcesAction>,
-) {
-    let small = theme.typography.description;
+/// The words of [`standing`] on a tint of their tone, and the "i" that tells what they mean and
+/// when the figures are read, which is answered.
+fn show_standing(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) -> cpui::Response {
+    let (tone, words, note) = standing(snap);
+    let p = theme.palette;
+    let (fg, bg, icon) = match tone {
+        ReadoutTone::Info | ReadoutTone::Active => (p.secondary_text, p.surface_elevated, IconName::ShieldCheck),
+        ReadoutTone::Warning => (p.state_warning, tint_over(p.warning_tint, p.surface), IconName::Warning),
+        ReadoutTone::Failed => (p.state_failed, tint_over(p.failed_tint, p.surface), IconName::Warning),
+    };
+    ui.row().items_center().gap(theme.spacing.small).children(|ui| {
+        let small = theme.typography.description;
+        let badge = ui
+            .row()
+            .bg(bg)
+            .rounded(theme.radii.small)
+            .px(theme.spacing.small)
+            .py(theme.spacing.xsmall)
+            .gap(theme.spacing.xsmall)
+            .items_center()
+            .children_with_response(|ui| {
+                ui.icon(icon).size(small).text_color(fg);
+                ui.text(&words).text_size(small).font_weight(FontWeight::SEMIBOLD).text_color(fg);
+            })
+            .1;
+        if let Some(note) = &note {
+            ui.tooltip(&badge, note);
+        }
+        // The keyboard does not reach the words, so the mark has their meaning too.
+        let hint = note.into_iter().chain([text::LIVE_HINT.to_string()]).collect::<Vec<_>>().join("\n");
+        info(ui, theme, &words, &hint)
+    })
+}
+
+/// The large figure of a card and what stands beside it: the unit, once where both have the same,
+/// and the limit.
+fn figure_words(used: Option<u64>, limit: Option<u64>) -> (String, String) {
+    // i18n-exempt: figures and units, written the same in every language
+    let limit = limit.map(|limit| format_bytes(Some(limit)));
+    let Some(used) = used else {
+        return ("—".to_owned(), limit.map_or_else(String::new, |limit| format!("/ {limit}")));
+    };
+    let used = format_bytes(Some(used));
+    let (figure, unit) = used.split_once(' ').unwrap_or((&used, ""));
+    let rest = match limit {
+        Some(limit) if limit.ends_with(unit) => format!("/ {limit}"),
+        Some(limit) => format!("{unit} / {limit}"),
+        None => unit.to_owned(),
+    };
+    (figure.to_owned(), rest)
+}
+
+/// What ASTAROT uses, as the one large figure of a card, and the limit beside it, quieter.
+fn show_figure(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, size: f32) {
+    let p = theme.palette;
+    let used = data.actual_available.then_some(data.actual_app_total);
+    let over = used.zip(data.limit).is_some_and(|(used, limit)| used > limit);
+    ui.row().items_baseline().gap_x(theme.spacing.small).children(|ui| {
+        let (figure, rest) = figure_words(used, data.limit);
+        ui.text(figure)
+            .mono()
+            .text_size(size)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if over { p.state_warning } else { p.text });
+        ui.text(rest).mono().text_size(theme.typography.subheading).text_color(p.description_text);
+    });
+}
+
+/// The size of the figure of the memory a page is about, beside the headings around it.
+fn large(theme: &SegalTheme) -> f32 {
+    theme.typography.display * 1.4
+}
+
+/// The GPU memory: the figure, the bars and what they are made of.
+fn show_vram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &ResourcesSnapshot, preview: &mut Option<Feature>) {
+    let data = build_memory_graph(snap, theme, Resource::Vram, *preview);
     let quiet = theme.palette.secondary_text;
-
-    if !snap.safe_mode {
-        status_readout(
-            ui,
-            theme,
-            ReadoutTone::Info,
-            &text::HOLDS_OFF_NOTE.to_string(),
-        );
-    } else if snap.held.is_empty() {
-        ui.text(tr!(text::HOLDS_NONE))
-            .text_size(small)
-            .text_color(quiet);
-    } else {
-        let active_names = active_feature_names(snap.outlook.as_ref());
-        ui.column()
-            .w_fill()
-            .gap(theme.spacing.small)
-            .children(|ui| {
-                for held in &snap.held {
-                    let is_previewed = *preview == Some(held.feature);
-                    let reason = match held.resource {
-                        Resource::Vram => tr!(
-                            text::HOLD_REASON_VRAM,
-                            predicted = format_bytes(Some(held.predicted_bytes)),
-                            limit = format_bytes(Some(held.limit_bytes))
-                        )
-                        .to_string(),
-                        Resource::Ram => tr!(
-                            text::HOLD_REASON_RAM,
-                            predicted = format_bytes(Some(held.predicted_bytes)),
-                            limit = format_bytes(Some(held.limit_bytes))
-                        )
-                        .to_string(),
-                    };
-                    let bg = tint_over(theme.palette.warning_tint, theme.palette.surface);
-                    ui.column()
-                        .w_fill()
-                        .bg(bg)
-                        .rounded(theme.radii.control)
-                        .p(theme.spacing.small)
-                        .gap(theme.spacing.xsmall)
-                        .children(|ui| {
-                            ui.row()
-                                .w_fill()
-                                .flex_wrap()
-                                .items_center()
-                                .justify_between()
-                                .gap(theme.spacing.small)
-                                .children(|ui| {
-                                    ui.row()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap(theme.spacing.small)
-                                        .children(|ui| {
-                                            ui.icon(IconName::Warning)
-                                                .size(theme.typography.body)
-                                                .text_color(theme.palette.state_warning);
-                                            ui.text(held.feature.label().to_string())
-                                                .text_size(theme.typography.body)
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.palette.text);
-                                            ui.text(tr!(
-                                                text::HOLD_ADDS,
-                                                amount = format_bytes(Some(held.adds_bytes))
-                                            ))
-                                            .mono()
-                                            .text_size(small)
-                                            .text_color(theme.palette.state_warning);
-                                        });
-                                    ui.row()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap(theme.spacing.xsmall)
-                                        .children(|ui| {
-                                            let mut pressed = is_previewed;
-                                            let label = if is_previewed {
-                                                text::HOLD_PREVIEW_ON.to_string()
-                                            } else {
-                                                text::HOLD_PREVIEW_OFF.to_string()
-                                            };
-                                            let toggle =
-                                                ui.key(("hold-preview", held.feature.id()), |ui| {
-                                                    ui.toggle(&mut pressed, &label)
-                                                        .small()
-                                                        .response()
-                                                });
-                                            page.tab_stop(&toggle);
-                                            if toggle.clicked() {
-                                                *preview =
-                                                    if pressed { Some(held.feature) } else { None };
-                                            }
-                                            let open_btn =
-                                                ui.key(("hold-open", held.feature.id()), |ui| {
-                                                    ui.button(tr!(text::HOLD_OPEN_SETTINGS))
-                                                        .ghost()
-                                                        .small()
-                                                        .response()
-                                                });
-                                            page.tab_stop(&open_btn);
-                                            if open_btn.clicked() {
-                                                *action = Some(ResourcesAction::OpenPage(
-                                                    held.feature.page(),
-                                                ));
-                                            }
-                                        });
-                                });
-                            ui.text(&reason)
-                                .text_size(small)
-                                .text_color(theme.palette.text);
-                            if !active_names.is_empty() {
-                                ui.text(tr!(
-                                    text::HOLD_ACTIVE_ON,
-                                    features =
-                                        active_names.join(&usage_text::SEPARATOR.to_string())
-                                ))
-                                .text_size(small)
-                                .text_color(quiet);
-                            }
-                        });
-                }
-            });
-    }
-
-    if !snap.hold_history.is_empty() {
-        let count = snap.hold_history.len();
-        let heading = tr!(text::HISTORY_FOLD, count = count).to_string();
-        page.fold(ui, "safe_mode_hold_history", &heading, |ui, _page| {
-            ui.column()
-                .w_fill()
-                .gap(theme.spacing.xsmall)
-                .children(|ui| {
-                    for record in snap.hold_history.iter().rev() {
-                        let feature = from_core_feature(record.feature);
-                        let line = match record.resource {
-                            Resource::Vram => tr!(
-                                text::HISTORY_ITEM_VRAM,
-                                feature = feature.label().to_string(),
-                                predicted = format_bytes(Some(record.predicted_bytes)),
-                                limit = format_bytes(Some(record.limit_bytes)),
-                                reserve = record.deduction_gib
-                            )
-                            .to_string(),
-                            Resource::Ram => tr!(
-                                text::HISTORY_ITEM_RAM,
-                                feature = feature.label().to_string(),
-                                predicted = format_bytes(Some(record.predicted_bytes)),
-                                limit = format_bytes(Some(record.limit_bytes)),
-                                reserve = record.deduction_gib
-                            )
-                            .to_string(),
-                        };
-                        let measured_line =
-                            match (record.measured_app_bytes, record.measured_whole_bytes) {
-                                (Some(app), whole) => tr!(
-                                    text::HISTORY_MEASURED,
-                                    app = format_bytes(Some(app)),
-                                    whole = format_bytes(whole)
-                                )
-                                .to_string(),
-                                _ => text::HISTORY_MEASURED_NONE.to_string(),
-                            };
-                        ui.column()
-                            .w_fill()
-                            .py(theme.spacing.xsmall)
-                            .gap(2.0)
-                            .children(|ui| {
-                                ui.text(&line)
-                                    .text_size(small)
-                                    .text_color(theme.palette.text);
-                                ui.text(&measured_line).text_size(small).text_color(quiet);
-                            });
-                    }
+    // The card's own width: a column as wide as its lines would only repeat what they took.
+    let room = ui.available_width();
+    ui.row().w_fill().flex_wrap().items_start().justify_between().gap(theme.spacing.small).children(|ui| {
+        ui.column().children(|ui| {
+            if let Some(data) = &data {
+                show_figure(ui, theme, data, large(theme));
+            }
+            if let Some(gpu) = &snap.usage.gpu_name {
+                let width = (280.0 * factor(theme)).min(room);
+                ui.column().w(width).children(|ui| {
+                    segal_cpui::compact_text::identifier_label(ui, "gpu-name", gpu, Font::ui(theme.typography.description), quiet);
                 });
+            }
+        });
+        page.tab_stop(&show_standing(ui, theme, snap));
+    });
+    let Some(data) = data else {
+        if let Some(info) = show_no_memory(ui, theme, snap) {
+            page.tab_stop(&info);
+        }
+        return;
+    };
+    show_graph_notes(ui, theme, snap, &data);
+    let ruler = Ruler::whole(&data, Resource::Vram);
+    let bar = measured_part(ui, theme, snap, &data, &ruler);
+    page.reveal_target(ui, rows::GRAPH, &bar);
+    if snap.outlook.is_some() {
+        show_forecast_line(ui, theme, page, &data, preview);
+        estimated_bar(ui, theme, &data, &ruler, &forecast_words(&data, forecast_when(*preview)));
+    }
+}
+
+/// Why there is no GPU memory to draw. Answers the "i" beside it, where there is more to say.
+fn show_no_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) -> Option<cpui::Response> {
+    let words = if snap.usage.state == UsageState::Measuring && snap.outlook.is_none() {
+        usage_text::state::MEASURING
+    } else if snap.outlook.is_some_and(|o| o.machine.gpu.is_none()) && snap.usage.gpu_name.is_none() {
+        return Some(quiet_line_with_hint(ui, theme, &text::NO_SEPARATE_GPU.to_string(), &text::NO_SEPARATE_GPU_HINT.to_string()));
+    } else {
+        text::GPU_UNKNOWN
+    };
+    quiet_line(ui, theme, &words.to_string());
+    None
+}
+
+/// The main memory: the same bars, smaller.
+fn show_ram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &ResourcesSnapshot, preview: Option<Feature>) {
+    let Some(data) = build_memory_graph(snap, theme, Resource::Ram, preview) else {
+        let words = match snap.usage.state {
+            UsageState::Unsupported => usage_text::state::UNSUPPORTED,
+            UsageState::Failed => usage_text::state::FAILED,
+            _ => usage_text::state::MEASURING,
+        };
+        quiet_line(ui, theme, &words.to_string());
+        return;
+    };
+    ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+        show_figure(ui, theme, &data, theme.typography.heading);
+        quiet_line(ui, theme, &text::SECTION_RAM.to_string());
+        if data.reloading {
+            badge(ui, theme, &text::RELOADING_BADGE.to_string(), &text::RELOADING_HINT.to_string());
+        }
+    });
+    show_graph_notes(ui, theme, snap, &data);
+    let ruler = Ruler::whole(&data, Resource::Ram);
+    let bar = measured_part(ui, theme, snap, &data, &ruler);
+    page.tab_stop(&bar);
+    if snap.outlook.is_some() {
+        let words = forecast_words(&data, forecast_when(preview));
+        page.tab_stop(&quiet_line_with_hint(ui, theme, &words, &forecast_hint()));
+        estimated_bar(ui, theme, &data, &ruler, &words);
+    }
+}
+
+/// The memory's card on the node graph's Resources screen. `data` holds the nodes of a workflow in
+/// place of the features.
+pub(crate) fn show_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, data: Option<&MemoryGraphData>, resource: Resource) {
+    ui.row().w_fill().flex_wrap().items_center().justify_between().gap(theme.spacing.small).children(|ui| {
+        if let Some(data) = data {
+            show_figure(ui, theme, data, large(theme));
+        }
+        // That there is room is what the bar shows.
+        if !matches!(standing(snap).0, ReadoutTone::Info | ReadoutTone::Active) {
+            show_standing(ui, theme, snap);
+        }
+    });
+    let Some(data) = data else {
+        show_no_memory(ui, theme, snap);
+        return;
+    };
+    show_graph_notes(ui, theme, snap, data);
+    let ruler = Ruler::own(data, resource);
+    measured_part(ui, theme, snap, data, &ruler);
+    if snap.outlook.is_some() {
+        let words = forecast_words(data, text::FORECAST_NODES.to_string());
+        let over = data.limit.is_some_and(|line| data.forecast_total() > line);
+        ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+            let line = ui
+                .text(&words)
+                .text_size(theme.typography.readout)
+                .text_color(if over { theme.palette.state_failed } else { theme.palette.secondary_text })
+                .response();
+            let hint = forecast_hint();
+            ui.tooltip(&line, &hint);
+            info(ui, theme, &words, &hint);
+            if data.estimate_has_unmeasured {
+                badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
+            }
+        });
+        estimated_bar(ui, theme, data, &ruler, &words);
+    }
+}
+
+/// The measured bar, and under it the parts that are too narrow to hold their own names.
+fn measured_part(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, data: &MemoryGraphData, ruler: &Ruler) -> cpui::Response {
+    let names = names_inside(ui, theme, data, ruler);
+    let bar = measured_bar(ui, theme, snap, data, ruler, &names);
+    show_measured_legend(ui, theme, data, ruler, &names);
+    bar
+}
+
+/// A few words on a tint, with what they mean as their hint.
+fn badge(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: &str) {
+    let (_, shown) = ui
+        .row()
+        .bg(tint_over(theme.palette.warning_tint, theme.palette.surface))
+        .rounded(theme.radii.small)
+        .px(6.0)
+        .py(2.0)
+        .items_center()
+        .children_with_response(|ui| {
+            ui.text(words)
+                .text_size(theme.typography.description)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.palette.state_warning);
+        });
+    ui.tooltip(&shown, hint);
+}
+
+/// Why a bar is missing, or why no limit holds the memory.
+fn show_graph_notes(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, data: &MemoryGraphData) {
+    if data.limit.is_none() && snap.outlook.is_some() {
+        status_readout(ui, theme, ReadoutTone::Warning, &text::NO_GATE_LIMIT.to_string());
+    }
+    if data.capacity_changed {
+        status_readout(ui, theme, ReadoutTone::Warning, &text::CAPACITY_CHANGED.to_string());
+    } else if !data.actual_available && snap.usage.state != UsageState::Measuring {
+        status_readout(ui, theme, ReadoutTone::Warning, &text::ACTUAL_UNAVAILABLE_NOTE.to_string());
+    }
+}
+
+/// Which features the estimate is with, in words.
+fn forecast_when(preview: Option<Feature>) -> String {
+    match preview {
+        Some(feature) => tr!(text::FORECAST_ONE, feature = feature.label().to_string()).to_string(),
+        None => text::FORECAST_ALL.to_string(),
+    }
+}
+
+/// What the lower bar adds up to, and by how much it passes the limit.
+fn forecast_words(data: &MemoryGraphData, when: String) -> String {
+    let amount = format_bytes(Some(data.forecast_total()));
+    match data.limit.filter(|line| data.forecast_total() > *line) {
+        Some(line) => {
+            let over = format_bytes(Some(data.forecast_total() - line));
+            tr!(text::FORECAST_OVER, when = when, amount = amount, over = over).to_string()
+        }
+        None => tr!(text::FORECAST, when = when, amount = amount).to_string(),
+    }
+}
+
+/// That the lower bar is an estimate, and which.
+fn forecast_hint() -> String {
+    // i18n-exempt: only joins sentences that are translated apart
+    format!("{}\n{}", text::FORECAST_NOTE, text::TRACK_ESTIMATE_HINT)
+}
+
+/// The words over the lower bar: what it stands for, and the way out of a preview.
+fn show_forecast_line(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, data: &MemoryGraphData, preview: &mut Option<Feature>) {
+    let height = ui.theme().control_height_sm + theme.spacing.small;
+    // As high with its button as without, so that nothing below moves. The words stand on the bar
+    // they are about.
+    ui.row().w_fill().min_h(height).items_end().children(|ui| {
+        ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+            let words = forecast_words(data, forecast_when(*preview));
+            let over = data.limit.is_some_and(|line| data.forecast_total() > line);
+            let line = ui
+                .text(&words)
+                .text_size(theme.typography.readout)
+                .text_color(if over { theme.palette.state_failed } else { theme.palette.secondary_text })
+                .response();
+            let hint = forecast_hint();
+            ui.tooltip(&line, &hint);
+            page.tab_stop(&info(ui, theme, &words, &hint));
+            if data.estimate_has_unmeasured {
+                badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
+            }
+            if preview.is_some() {
+                let clear = ui.button(text::PREVIEW_CLEAR.to_string()).ghost().small().response();
+                page.tab_stop(&clear);
+                if clear.clicked() {
+                    *preview = None;
+                }
+            }
+        });
+    });
+}
+
+/// How long ago safe mode held a feature off. The core keeps the moment and not the hour.
+fn ago(moment: Instant) -> String {
+    let minutes = moment.elapsed().as_secs() / 60;
+    match minutes {
+        0 => graph_text::NOTICE_NOW.to_string(),
+        1..60 => tr!(graph_text::NOTICE_MINUTES, count = minutes).to_string(),
+        _ => tr!(graph_text::NOTICE_HOURS, count = minutes / 60).to_string(),
+    }
+}
+
+/// The features safe mode holds off now and why. What would let one start is behind the "i" of its
+/// row (decided on 2026-12-23).
+fn show_holds(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &ResourcesSnapshot, action: &mut Option<ResourcesAction>) {
+    if !snap.safe_mode {
+        page.tab_stop(&quiet_line_with_hint(ui, theme, &text::HOLDS_OFF.to_string(), &text::HOLDS_OFF_HINT.to_string()));
+        return;
+    }
+    if snap.held.is_empty() {
+        return quiet_line(ui, theme, &text::HOLDS_NONE.to_string());
+    }
+    let active = active_feature_names(snap.outlook.as_ref());
+    for held in &snap.held {
+        let reason = hold_reason(held.resource, held.predicted_bytes, held.limit_bytes);
+        let next = if active.is_empty() {
+            text::HOLD_NEXT_ALONE.to_string()
+        } else {
+            tr!(text::HOLD_NEXT, features = active.join(&usage_text::SEPARATOR.to_string())).to_string()
+        };
+        list_row(ui, theme).children(|ui| {
+            ui.icon(IconName::Warning).size(theme.typography.title).text_color(theme.palette.state_warning);
+            ui.column().w_fill().gap(2.0).children(|ui| {
+                ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+                    ui.text(held.feature.label().to_string()).font_weight(FontWeight::SEMIBOLD);
+                    ui.text(tr!(text::HOLD_ADDS, amount = format_bytes(Some(held.adds_bytes))))
+                        .mono()
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.state_warning);
+                });
+                let small = theme.typography.description;
+                let mark = line_with_hint(ui, theme, |ui| { ui.text(&reason).text_size(small); }, &reason, &next);
+                page.tab_stop(&mark);
+            });
+            let open = ui.key(("hold-open", held.feature.id()), |ui| {
+                ui.button(text::HOLD_OPEN_SETTINGS.to_string()).outline().small().response()
+            });
+            page.tab_stop(&open);
+            if open.clicked() {
+                *action = Some(ResourcesAction::OpenPage(held.feature.page()));
+            }
         });
     }
+}
+
+fn hold_reason(resource: Resource, predicted: u64, limit: u64) -> String {
+    let (predicted, limit) = (format_bytes(Some(predicted)), format_bytes(Some(limit)));
+    match resource {
+        Resource::Vram => tr!(text::HOLD_REASON_VRAM, predicted = predicted, limit = limit).to_string(),
+        Resource::Ram => tr!(text::HOLD_REASON_RAM, predicted = predicted, limit = limit).to_string(),
+    }
+}
+
+/// What safe mode held off since the app started, the latest first: the core keeps eight. The
+/// figures of the time are behind the "i" of the row (decided on 2026-12-23).
+fn show_hold_history(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, history: &[SafeModeHoldRecord]) {
+    if history.is_empty() {
+        return;
+    }
+    let heading = tr!(text::HISTORY, count = history.len()).to_string();
+    ui.column().w_fill().pt(theme.spacing.small).children(|ui| {
+        ui.text(&heading)
+            .aria_role(Role::Heading)
+            .aria_label(&heading)
+            .text_size(theme.typography.body)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.palette.text);
+    });
+    for record in history.iter().rev() {
+        let feature = from_core_feature(record.feature).label().to_string();
+        let reason = hold_reason(record.resource, record.predicted_bytes, record.limit_bytes);
+        let left = tr!(text::HISTORY_RESERVE, reserve = record.deduction_gib).to_string();
+        let measured = match record.measured_app_bytes {
+            Some(app) => tr!(
+                text::HISTORY_MEASURED,
+                app = format_bytes(Some(app)),
+                whole = format_bytes(record.measured_whole_bytes)
+            )
+            .to_string(),
+            None => text::HISTORY_MEASURED_NONE.to_string(),
+        };
+        list_row(ui, theme).children(|ui| {
+            ui.column().w((72.0 * factor(theme)).round()).children(|ui| quiet_line(ui, theme, &ago(record.recorded_at)));
+            let item = tr!(text::HISTORY_ITEM, feature = feature).to_string();
+            // i18n-exempt: only puts sentences that are translated apart on lines of their own
+            let figures = format!("{reason}\n{left}\n{measured}");
+            let mark = line_with_hint(ui, theme, |ui| { ui.text(&item); }, &item, &figures);
+            page.tab_stop(&mark);
+        });
+    }
+}
+
+/// One line of the page's lists, as high as every other whatever it says.
+fn list_row<'u, 'f>(ui: &'u mut Ui<'f>, theme: &SegalTheme) -> cpui::Container<'u, 'f> {
+    ui.row()
+        .w_fill()
+        .min_h((LIST_ROW * factor(theme)).round())
+        .py(theme.spacing.xsmall)
+        .items_center()
+        .gap(theme.spacing.small + theme.spacing.xsmall)
 }
 
 /// One segment inside a horizontal stacked bar.
@@ -914,9 +1050,12 @@ pub(crate) struct BarSegment {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SegmentStyle {
+    /// Measured.
     Solid,
-    Hatched,
-    DashedPreview,
+    /// Estimated, of a feature that is on.
+    Estimated,
+    /// Estimated, of a feature that is off.
+    EstimatedOff,
 }
 
 /// Geometry and data for one memory graph (VRAM or RAM).
@@ -929,12 +1068,44 @@ pub(crate) struct MemoryGraphData {
     pub actual_app_total: u64,
     pub actual_whole_used: Option<u64>,
     pub actual_segments: Vec<BarSegment>,
+    /// What the other apps hold. The bar draws it from its far end, where the limit leaves them
+    /// room: the limit is on what this app holds, and beside its parts the others would seem to
+    /// be past it.
+    pub actual_others: Option<BarSegment>,
     pub estimate_total: u64,
     pub estimate_segments: Vec<BarSegment>,
+    /// What the features that are off would add, without a preview.
+    pub off_segments: Vec<BarSegment>,
     pub preview_segment: Option<BarSegment>,
     pub preview_over_limit: bool,
     pub estimate_has_unmeasured: bool,
     pub reloading: bool,
+}
+
+impl MemoryGraphData {
+    /// The parts of the lower bar: the features that are on, then the one previewed or, without
+    /// a preview, every other feature.
+    fn forecast_segments(&self) -> Vec<BarSegment> {
+        let rest = self.preview_segment.as_ref().map_or(self.off_segments.as_slice(), std::slice::from_ref);
+        self.estimate_segments.iter().chain(rest).cloned().collect()
+    }
+
+    fn forecast_total(&self) -> u64 {
+        self.forecast_segments().iter().fold(0, |total: u64, part| total.saturating_add(part.bytes))
+    }
+}
+
+/// [`build_memory_graph`] with what the nodes of a workflow would take in place of the features.
+pub(crate) fn graph_of_nodes(snap: &ResourcesSnapshot, theme: &SegalTheme, resource: Resource, nodes: Vec<BarSegment>, unmeasured: bool) -> Option<MemoryGraphData> {
+    let mut data = build_memory_graph(snap, theme, resource, None)?;
+    // What a stop left running holds memory whatever the nodes do.
+    let left = text::PART_LEFT_RUNNING.to_string();
+    data.estimate_segments.retain(|part| part.label == left);
+    data.estimate_segments.splice(0..0, nodes);
+    data.off_segments.clear();
+    data.estimate_total = data.forecast_total();
+    data.estimate_has_unmeasured = unmeasured;
+    Some(data)
 }
 
 /// Builds the dual-track bar geometry for `resource` from `snap`.
@@ -962,6 +1133,7 @@ pub(crate) fn build_memory_graph(
     let actual_available =
         !capacity_changed && snap.usage.state == UsageState::Ready && measured.is_some();
     let mut actual_segments = Vec::new();
+    let mut actual_others = None;
     let mut actual_app_total = 0;
     let mut actual_whole_used = None;
     if let Some(m) = measured.filter(|_| actual_available) {
@@ -994,11 +1166,11 @@ pub(crate) fn build_memory_graph(
         if let Some(whole) = m.used {
             let others = whole.saturating_sub(actual_app_total);
             if others > 0 {
-                actual_segments.push(BarSegment {
+                actual_others = Some(BarSegment {
                     label: text::OTHER_APPS.to_string(),
                     bytes: others,
                     color: theme.palette.field_border,
-                    style: SegmentStyle::Hatched,
+                    style: SegmentStyle::Solid,
                 });
             }
         }
@@ -1006,6 +1178,7 @@ pub(crate) fn build_memory_graph(
 
     let mut estimate_segments = Vec::new();
     let mut estimate_total = 0u64;
+    let mut off_segments = Vec::new();
     let mut preview_segment = None;
     let mut preview_over_limit = false;
     let mut estimate_has_unmeasured = false;
@@ -1043,7 +1216,7 @@ pub(crate) fn build_memory_graph(
                     label: ui_feature.label().to_string(),
                     bytes,
                     color: feature_color(theme, ui_feature),
-                    style: SegmentStyle::Solid,
+                    style: SegmentStyle::Estimated,
                 });
             }
         }
@@ -1054,7 +1227,7 @@ pub(crate) fn build_memory_graph(
                 label: text::PART_LEFT_RUNNING.to_string(),
                 bytes: left_bytes,
                 color: theme.palette.state_warning,
-                style: SegmentStyle::Hatched,
+                style: SegmentStyle::Estimated,
             });
         }
         if let Some(feature) = preview {
@@ -1068,12 +1241,30 @@ pub(crate) fn build_memory_graph(
                         label: tr!(text::PREVIEW_SEGMENT, name = feature.label().to_string())
                             .to_string(),
                         bytes: adds,
-                        color: if preview_over_limit {
-                            theme.palette.state_failed
-                        } else {
-                            theme.palette.primary_hover
-                        },
-                        style: SegmentStyle::DashedPreview,
+                        color: feature_color(theme, feature),
+                        style: SegmentStyle::EstimatedOff,
+                    });
+                }
+            }
+        } else {
+            for (idx, core_feature) in CoreFeature::ALL.into_iter().enumerate() {
+                if outlook.on[idx] {
+                    continue;
+                }
+                let recognition = !outlook.recognition_apart
+                    && matches!(core_feature, CoreFeature::TranscriptionSend | CoreFeature::TranscriptionReceive);
+                // Both kinds of recognition share one server, which counts once.
+                if recognition && std::mem::replace(&mut recognition_counted, true) {
+                    continue;
+                }
+                let bytes = bytes_of(budget.added(core_feature));
+                if bytes > 0 {
+                    let feature = from_core_feature(core_feature);
+                    off_segments.push(BarSegment {
+                        label: tr!(text::PREVIEW_SEGMENT, name = feature.label().to_string()).to_string(),
+                        bytes,
+                        color: feature_color(theme, feature),
+                        style: SegmentStyle::EstimatedOff,
                     });
                 }
             }
@@ -1089,8 +1280,10 @@ pub(crate) fn build_memory_graph(
         actual_app_total,
         actual_whole_used,
         actual_segments,
+        actual_others,
         estimate_total,
         estimate_segments,
+        off_segments,
         preview_segment,
         preview_over_limit,
         estimate_has_unmeasured,
@@ -1098,454 +1291,304 @@ pub(crate) fn build_memory_graph(
     })
 }
 
-/// Renders one memory section (VRAM or RAM): scale header, dual-track bar canvas, and accessible
-/// legend strip.
-fn show_memory_graph(
-    ui: &mut Ui<'_>,
-    theme: &SegalTheme,
-    page: &mut PageUi<'_>,
-    snap: &ResourcesSnapshot,
-    resource: Resource,
-    preview: Option<Feature>,
-    reveal_anchor: bool,
-) {
-    let small = theme.typography.description;
-    let quiet = theme.palette.secondary_text;
+/// How much memory the whole width of a card's bars stands for, and what is marked on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ruler {
+    pub resource: Resource,
+    pub end: u64,
+    /// The limit, where it falls inside the bars.
+    pub limit: Option<u64>,
+    /// The bars reach past the limit, to the end of the memory: they show what the other apps hold
+    /// and what the limit leaves them.
+    whole: bool,
+}
 
-    let Some(data) = build_memory_graph(snap, theme, resource, preview) else {
-        if resource == Resource::Vram {
-            if snap.usage.state == UsageState::Measuring && snap.outlook.is_none() {
-                status_readout(
-                    ui,
-                    theme,
-                    ReadoutTone::Info,
-                    &usage_text::state::MEASURING.to_string(),
-                );
-            } else if snap.outlook.is_some_and(|o| o.machine.gpu.is_none())
-                && snap.usage.gpu_name.is_none()
-            {
-                ui.text(tr!(text::NO_SEPARATE_GPU))
-                    .text_size(small)
-                    .text_color(quiet);
-            } else {
-                ui.text(tr!(text::GPU_UNKNOWN))
-                    .text_size(small)
-                    .text_color(quiet);
+impl Ruler {
+    /// The whole memory, where the limit can be moved.
+    fn whole(data: &MemoryGraphData, resource: Resource) -> Self {
+        Self { resource, end: data.size, limit: data.limit, whole: true }
+    }
+
+    /// What ASTAROT may hold, so that a full bar is a full budget. The whole memory once something
+    /// passes the limit, which then has to be seen inside the bars.
+    pub(crate) fn own(data: &MemoryGraphData, resource: Resource) -> Self {
+        match data.limit {
+            Some(limit) if limit > 0 && data.actual_app_total.max(data.forecast_total()) <= limit => {
+                Self { resource, end: limit, limit: None, whole: false }
             }
-        } else {
-            let msg = match snap.usage.state {
-                UsageState::Unsupported => usage_text::state::UNSUPPORTED.to_string(),
-                UsageState::Failed => usage_text::state::FAILED.to_string(),
-                _ => usage_text::state::MEASURING.to_string(),
-            };
-            status_readout(ui, theme, ReadoutTone::Info, &msg);
+            _ => Self::whole(data, resource),
         }
-        return;
-    };
-
-    // Scale header: limit / total + badges for reloading (#2118) or unmeasured models.
-    ui.row()
-        .w_fill()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap(theme.spacing.small)
-        .children(|ui| {
-            ui.row()
-                .flex_wrap()
-                .items_center()
-                .gap(theme.spacing.small)
-                .children(|ui| {
-                    let scale_label = tr!(
-                        text::BAR_SCALE,
-                        limit = format_bytes(data.limit),
-                        total = format_bytes(Some(data.size))
-                    )
-                    .to_string();
-                    let scale_resp = ui
-                        .text(&scale_label)
-                        .mono()
-                        .text_size(small)
-                        .text_color(theme.palette.text)
-                        .response();
-                    let scale_hint = tr!(
-                        text::BAR_SCALE_HINT,
-                        reserve = format_bytes(Some(data.reserve))
-                    )
-                    .to_string();
-                    if data.limit.is_some() {
-                        ui.tooltip(&scale_resp, &scale_hint);
-                    }
-
-                    if data.reloading {
-                        let (_, badge) = ui
-                            .row()
-                            .bg(tint_over(theme.palette.warning_tint, theme.palette.surface))
-                            .rounded(theme.radii.small)
-                            .px(6.0)
-                            .py(2.0)
-                            .items_center()
-                            .children_with_response(|ui| {
-                                ui.text(tr!(text::RELOADING_BADGE))
-                                    .text_size(small)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme.palette.state_warning);
-                            });
-                        ui.tooltip(&badge, tr!(text::RELOADING_HINT));
-                    }
-                    if data.estimate_has_unmeasured {
-                        let (_, badge) = ui
-                            .row()
-                            .bg(theme.palette.surface_elevated)
-                            .rounded(theme.radii.small)
-                            .px(6.0)
-                            .py(2.0)
-                            .items_center()
-                            .children_with_response(|ui| {
-                                ui.text(tr!(text::UNMEASURED_BADGE))
-                                    .text_size(small)
-                                    .text_color(quiet);
-                            });
-                        ui.tooltip(&badge, tr!(text::UNMEASURED_HINT));
-                    }
-                });
-
-            if data.limit.is_some() {
-                let reserve_label =
-                    tr!(text::BAR_RESERVE, amount = format_bytes(Some(data.reserve))).to_string();
-                ui.text(&reserve_label)
-                    .mono()
-                    .text_size(small)
-                    .text_color(theme.palette.description_text);
-            }
-        });
-
-    if data.limit.is_none() && snap.outlook.is_some() {
-        status_readout(
-            ui,
-            theme,
-            ReadoutTone::Warning,
-            &text::NO_GATE_LIMIT.to_string(),
-        );
-    }
-    if data.capacity_changed {
-        status_readout(
-            ui,
-            theme,
-            ReadoutTone::Warning,
-            &text::CAPACITY_CHANGED.to_string(),
-        );
-    } else if !data.actual_available && snap.usage.state != UsageState::Measuring {
-        status_readout(
-            ui,
-            theme,
-            ReadoutTone::Warning,
-            &text::ACTUAL_UNAVAILABLE_NOTE.to_string(),
-        );
     }
 
-    // Dual-track horizontal stacked bar canvas on a single shared 0 .. data.size scale.
-    let memory_name = match resource {
+    /// The ruler of the list of features: the GPU memory's, or the main memory's without a separate GPU.
+    fn of(snap: &ResourcesSnapshot, theme: &SegalTheme) -> Option<Self> {
+        [Resource::Vram, Resource::Ram].into_iter().find_map(|resource| {
+            let data = build_memory_graph(snap, theme, resource, None)?;
+            Some(Self::whole(&data, resource))
+        })
+    }
+
+    pub(crate) fn of_load(&self, load: Load) -> u64 {
+        match self.resource {
+            Resource::Vram => load.vram,
+            Resource::Ram => load.ram,
+        }
+    }
+
+    /// How far `bytes` reach in a bar `width` wide.
+    pub(crate) fn reach(&self, bytes: u64, width: f32) -> f32 {
+        ((bytes as f64 / self.end as f64).clamp(0.0, 1.0) * f64::from(width)) as f32
+    }
+}
+
+/// The heights of a memory's bars, at the UI scaling 100%.
+struct BarHeights {
+    tag: f32,
+    actual: f32,
+    forecast: f32,
+    ticks: f32,
+}
+
+impl BarHeights {
+    fn of(resource: Resource) -> Self {
+        match resource {
+            Resource::Vram => Self { tag: 20.0, actual: 34.0, forecast: 22.0, ticks: 20.0 },
+            Resource::Ram => Self { tag: 18.0, actual: 14.0, forecast: 10.0, ticks: 18.0 },
+        }
+    }
+}
+
+/// How many GiB stand between two marks of the ruler, for a memory of `size` bytes: three to six
+/// steps for most sizes.
+fn tick_step(size: u64) -> u64 {
+    // A card sold as 16 GiB reports a little less.
+    let gib = size.div_ceil(1 << 30);
+    [1, 2, 4, 8, 16, 32].into_iter().find(|step| gib / step <= 6).unwrap_or(64)
+}
+
+/// A figure of the ruler, from the left end of the bars.
+#[derive(Debug, PartialEq)]
+struct RulerMark {
+    text: String,
+    x: f32,
+    width: f32,
+}
+
+/// The figures under bars `bar_w` wide: whole GiB from 0, the last one with the unit. Fewer of
+/// them where they would come closer than `gap` to each other.
+fn ruler_marks(size: u64, bar_w: f32, gap: f32, measure: impl Fn(&str) -> f32) -> Vec<RulerMark> {
+    let mut step = tick_step(size);
+    loop {
+        // A memory a little short of a mark, as a card sold as 16 GiB is, ends at that mark.
+        let last = ((size + size / 50) >> 30) / step;
+        let marks: Vec<RulerMark> = (0..=last)
+            .map(|index| {
+                let gib = index * step;
+                // i18n-exempt: figures and units, written the same in every language
+                let text = if index == last { format!("{gib} GiB") } else { gib.to_string() };
+                let width = measure(&text);
+                let center = (((gib << 30) as f64 / size as f64).min(1.0) * f64::from(bar_w)) as f32;
+                RulerMark { x: (center - width * 0.5).clamp(0.0, (bar_w - width).max(0.0)), text, width }
+            })
+            .collect();
+        if last <= 1 || marks.windows(2).all(|pair| pair[0].x + pair[0].width + gap <= pair[1].x) {
+            return marks;
+        }
+        step *= 2;
+    }
+}
+
+/// The name and the amount of each measured part, where its part of the bar is wide enough to hold
+/// them.
+fn names_inside(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, ruler: &Ruler) -> Vec<Option<String>> {
+    let (width, font) = (ui.available_width(), name_font(theme));
+    let high = BarHeights::of(ruler.resource).actual >= 24.0;
+    data.actual_segments
+        .iter()
+        .map(|part| {
+            let words = format!("{}  {}", part.label, format_bytes(Some(part.bytes)));
+            let room = ruler.reach(part.bytes, width) - 24.0 * factor(theme);
+            (high && ui.font_system().measure(font, &words) <= room).then_some(words)
+        })
+        .collect()
+}
+
+fn name_font(theme: &SegalTheme) -> Font {
+    Font::ui(theme.typography.description).weight(FontWeight::SEMIBOLD)
+}
+
+/// What is measured now, over the ruler that both bars share.
+fn measured_bar(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, data: &MemoryGraphData, ruler: &Ruler, names: &[Option<String>]) -> cpui::Response {
+    let memory = match ruler.resource {
         Resource::Vram => usage_text::memory::VRAM.to_string(),
         Resource::Ram => usage_text::memory::RAM.to_string(),
     };
-    let actual_text = if data.actual_available {
-        format_bytes(Some(data.actual_app_total))
-    } else {
-        "—".to_owned()
-    };
-    let estimate_text = format_bytes(snap.outlook.map(|_| data.estimate_total));
-    let canvas_aria = tr!(
+    let said = tr!(
         text::BAR_ARIA,
-        memory = memory_name,
-        actual = actual_text.clone(),
-        estimate = estimate_text.clone(),
+        memory = memory,
+        actual = format_bytes(data.actual_available.then_some(data.actual_app_total)),
+        estimate = format_bytes(snap.outlook.map(|_| data.estimate_total)),
         limit = format_bytes(data.limit),
         total = format_bytes(Some(data.size))
     )
     .to_string();
-
-    let label_actual = text::TRACK_ACTUAL.to_string();
-    let label_estimate = text::TRACK_ESTIMATE.to_string();
     let limit_tag = tr!(text::BAR_LIMIT, limit = format_bytes(data.limit)).to_string();
-
-    // Fixed geometry (zero layout shift on updates).
-    let scale = (theme.typography.body / 14.0).clamp(0.85, 1.5);
-    let top_ruler_h = (20.0 * scale).round();
-    let track_h = (20.0 * scale).round();
-    let track_gap = (12.0 * scale).round();
-    let bottom_pad = (6.0 * scale).round();
-    let canvas_h = top_ruler_h + track_h + track_gap + track_h + bottom_pad;
-    let left_gutter = (72.0 * scale).round();
-    let right_pad = 4.0;
+    let p = theme.palette;
+    let scale = factor(theme);
+    let heights = BarHeights::of(ruler.resource);
+    let top = if ruler.limit.is_some() { (heights.tag * scale).round() } else { 0.0 };
+    let (bar_h, ticks_h) = ((heights.actual * scale).round(), (heights.ticks * scale).round());
+    let mark_font = Font::mono(theme.typography.description);
+    let name_font = name_font(theme);
+    let radius = bar_radius(theme, bar_h);
 
     let pointer = ui.pointer();
     let mut hover_tip: Option<String> = None;
-
-    let canvas_resp = ui
-        .canvas(Sizing::FILL, canvas_h)
+    let bar = ui
+        .canvas(Sizing::FILL, top + bar_h + ticks_h)
         .focusable()
         .track_pointer()
         .aria_role(Role::Meter)
-        .aria_label(&canvas_aria)
-        .aria_description(tr!(text::TRACK_ACTUAL_HINT))
-        .paint(|p| {
-            let (w, _h) = p.size();
-            let bar_x = left_gutter;
-            let bar_w = (w - left_gutter - right_pad).max(40.0);
-            let y_actual = top_ruler_h;
-            let y_estimate = top_ruler_h + track_h + track_gap;
-            let radius = 4.0;
-            let size_f = data.size as f64;
-            let to_w = |bytes: u64| ((bytes as f64 / size_f).clamp(0.0, 1.0) * bar_w as f64) as f32;
-            let limit_x = bar_x + data.limit.map_or(bar_w, to_w);
-
-            // Track labels on left gutter (sans, aligned vertically).
-            let label_font = Font::ui((11.5 * scale).round());
-            p.text(
-                label_font,
-                (0.0, y_actual + 3.0),
-                &label_actual,
-                theme.palette.text,
-            );
-            p.text(
-                label_font,
-                (0.0, y_estimate + 3.0),
-                &label_estimate,
-                theme.palette.secondary_text,
-            );
-
-            // Track grooves + reserved tail hatching.
-            for &y in &[y_actual, y_estimate] {
-                p.rounded(
-                    Rect::new(bar_x, y, bar_w, track_h),
-                    radius,
-                    theme.palette.track,
-                );
-                let reserve_w = (bar_x + bar_w - limit_x).max(0.0);
-                if reserve_w > 1.0 {
-                    let reserve_rect = Rect::new(limit_x, y, reserve_w, track_h);
-                    p.rect(reserve_rect, theme.palette.secondary_text.alpha(0.08));
-                    draw_hatch(
-                        p,
-                        reserve_rect,
-                        8.0,
-                        theme.palette.secondary_text.alpha(0.22),
-                    );
-                }
+        .aria_label(&said)
+        .aria_description(text::TRACK_ACTUAL_HINT.to_string())
+        .paint(|painter| {
+            let (w, _) = painter.size();
+            let limit_x = ruler.limit.map(|line| ruler.reach(line, w));
+            painter.rounded(Rect::new(0.0, top, w, bar_h), radius, p.track);
+            // What the limit leaves to VRChat and the other apps.
+            if let Some(x) = limit_x.filter(|x| w - x > 1.0) {
+                draw_hatch(painter, Rect::new(x, top, w - x, bar_h), 8.0, p.secondary_text.alpha(0.22));
             }
-
-            // Track 1: Actual measured segments.
             if data.actual_available {
-                draw_stacked_segments(
-                    p,
-                    bar_x,
-                    y_actual,
-                    bar_w,
-                    track_h,
-                    size_f,
-                    &data.actual_segments,
-                    theme.palette.canvas,
-                );
-                if data.limit.is_some_and(|line| data.actual_app_total > line) {
-                    let over_w = (to_w(data.actual_app_total) - (limit_x - bar_x)).max(2.0);
-                    let over_x = limit_x.min(bar_x + bar_w - 2.0);
-                    let clamped_w = over_w.min((bar_x + bar_w - over_x).max(0.0));
-                    p.rect(
-                        Rect::new(over_x, y_actual, clamped_w, 3.0),
-                        theme.palette.state_warning,
-                    );
+                if let Some(others) = data.actual_others.as_ref().filter(|_| ruler.whole) {
+                    let part = ruler.reach(others.bytes, w).max(2.0);
+                    painter.rounded(Rect::new(w - part, top, part, bar_h), radius, others.color);
+                }
+                let mut x = 0.0;
+                for (part, name) in data.actual_segments.iter().zip(names) {
+                    let end = draw_part(painter, (x, top, w, bar_h), ruler.reach(part.bytes, w), radius, part);
+                    if let Some(name) = name {
+                        let ink = if part.color == p.primary { p.on_primary } else { p.on_success };
+                        painter.text(name_font, ((x + 12.0 * scale).round(), top + ((bar_h - name_font.size * 1.35) * 0.5).round()), name, ink);
+                    }
+                    x = end;
                 }
             } else {
-                // Honest empty/unavailable track: subtle dashed outline, never faked 0 MB bar.
-                let mut border = Path::new();
-                border
-                    .move_to(bar_x + 1.0, y_actual + 1.0)
-                    .line_to(bar_x + bar_w - 1.0, y_actual + 1.0)
-                    .line_to(bar_x + bar_w - 1.0, y_actual + track_h - 1.0)
-                    .line_to(bar_x + 1.0, y_actual + track_h - 1.0)
-                    .close();
-                let dash = [4.0, 4.0];
-                p.stroke_path(
-                    &border,
-                    StrokeStyle::new(1.0).cap(LineCap::Butt).dash(&dash, 0.0),
-                    theme.palette.field_border.alpha(0.6),
-                );
+                // No reading: an empty outline, never a bar of nothing.
+                dashed_outline(painter, Rect::new(1.0, top + 1.0, w - 2.0, bar_h - 2.0), 1.0, p.field_border.alpha(0.6));
+            }
+            if let Some(x) = limit_x {
+                let over = data.preview_over_limit || data.limit.is_some_and(|line| data.actual_available && data.actual_app_total > line);
+                let color = if over { p.state_warning } else { p.text };
+                painter.line((x, top - 3.0), (x, top + bar_h + 3.0), 2.0, color);
+                let tag_w = painter.measure(mark_font, &limit_tag);
+                painter.text(mark_font, ((x - tag_w * 0.5).clamp(0.0, (w - tag_w).max(0.0)).round(), 0.0), &limit_tag, color);
+            }
+            for mark in ruler_marks(ruler.end, w, 6.0 * scale, |text| painter.measure(mark_font, text)) {
+                painter.text(mark_font, (mark.x.round(), top + bar_h + 4.0), &mark.text, p.description_text);
             }
 
-            // Track 2: Safe-mode estimate segments + optional dashed preview segment.
-            let est_end_x = draw_stacked_segments(
-                p,
-                bar_x,
-                y_estimate,
-                bar_w,
-                track_h,
-                size_f,
-                &data.estimate_segments,
-                theme.palette.canvas,
-            );
-            if let Some(preview_seg) = &data.preview_segment {
-                let raw_w = to_w(preview_seg.bytes);
-                let avail_w = (bar_x + bar_w - est_end_x).max(0.0);
-                let seg_w = raw_w
-                    .min(avail_w)
-                    .max(if avail_w >= 4.0 { 4.0 } else { avail_w });
-                if seg_w > 0.5 {
-                    let rect = Rect::new(est_end_x, y_estimate, seg_w, track_h);
-                    p.rect(rect, preview_seg.color.alpha(0.32));
-                    let mut outline = Path::new();
-                    outline
-                        .move_to(rect.x + 1.0, rect.y + 1.0)
-                        .line_to(rect.x + rect.w - 1.0, rect.y + 1.0)
-                        .line_to(rect.x + rect.w - 1.0, rect.y + rect.h - 1.0)
-                        .line_to(rect.x + 1.0, rect.y + rect.h - 1.0)
-                        .close();
-                    let dash = [4.0, 3.0];
-                    p.stroke_path(
-                        &outline,
-                        StrokeStyle::new(1.5).cap(LineCap::Butt).dash(&dash, 0.0),
-                        preview_seg.color,
-                    );
-                }
-            }
-
-            // Shared vertical Budget Line cutting across both tracks.
-            if data.limit.is_some() {
-                let line_color = if data.preview_over_limit
-                    || data.limit.is_some_and(|line| data.actual_app_total > line)
-                {
-                    theme.palette.state_failed
-                } else {
-                    theme.palette.secondary_text
-                };
-                let mut rule = Path::new();
-                rule.move_to(limit_x, top_ruler_h - 4.0)
-                    .line_to(limit_x, y_estimate + track_h + 3.0);
-                let dash = [4.0, 3.0];
-                p.stroke_path(
-                    &rule,
-                    StrokeStyle::new(2.0).cap(LineCap::Butt).dash(&dash, 0.0),
-                    line_color,
-                );
-
-                // Budget limit label at top ruler, clamped inside canvas bounds.
-                let ruler_font = Font::mono((11.0 * scale).round());
-                let approx_w = (limit_tag.chars().count() as f32) * (6.8 * scale);
-                let tag_x =
-                    (limit_x - approx_w * 0.5).clamp(bar_x, (bar_x + bar_w - approx_w).max(bar_x));
-                p.text(ruler_font, (tag_x, 2.0), &limit_tag, line_color);
-            }
-
-            // Hit-test pointer against segments for precise hover tooltip.
-            if p.response().hovered()
-                && let Some((px, py)) = pointer
-            {
-                let rect = p.response().rect();
-                let lx = px - rect.x;
-                let ly = py - rect.y;
-                if lx >= bar_x && lx <= bar_x + bar_w {
-                    if ly >= y_actual && ly <= y_actual + track_h && data.actual_available {
-                        hover_tip = hit_test_segment(
-                            lx - bar_x,
-                            bar_w,
-                            size_f,
-                            &data.actual_segments,
-                            data.size,
-                        );
-                        if hover_tip.is_none()
-                            && let Some(whole) = data.actual_whole_used
-                        {
-                            let free = data.size.saturating_sub(whole);
-                            let pct = ((free as f64 / size_f) * 100.0).round() as u64;
-                            hover_tip = Some(
-                                tr!(
-                                    text::SEGMENT_TOOLTIP,
-                                    label = text::FREE_MEMORY.to_string(),
-                                    amount = format_bytes(Some(free)),
-                                    percent = pct,
-                                    total = format_bytes(Some(data.size))
-                                )
-                                .to_string(),
-                            );
-                        }
-                    } else if ly >= y_estimate && ly <= y_estimate + track_h {
-                        let mut combined = data.estimate_segments.clone();
-                        if let Some(prev) = &data.preview_segment {
-                            combined.push(prev.clone());
-                        }
-                        hover_tip =
-                            hit_test_segment(lx - bar_x, bar_w, size_f, &combined, data.size);
-                    }
-                }
+            // The part under the pointer says its name and amount.
+            if let Some(x) = under_pointer(painter, pointer, top, bar_h).filter(|_| data.actual_available) {
+                let free = data.actual_whole_used.map(|whole| data.size.saturating_sub(whole));
+                hover_tip = hit_test_segment(x, w, ruler, &data.actual_segments, data.size)
+                    .or_else(|| {
+                        let others = data.actual_others.as_ref().filter(|others| ruler.whole && x >= w - ruler.reach(others.bytes, w).max(2.0))?;
+                        Some(segment_words(&others.label, others.bytes, data.size))
+                    })
+                    .or_else(|| free.map(|free| segment_words(&text::FREE_MEMORY.to_string(), free, data.size)));
             }
         });
-
-    if reveal_anchor {
-        page.reveal_target(ui, rows::GRAPH, &canvas_resp);
-    } else {
-        page.tab_stop(&canvas_resp);
-    }
-    if let Some(tip) = hover_tip {
-        ui.tooltip(&canvas_resp, &tip);
-    } else {
-        ui.tooltip(&canvas_resp, &canvas_aria);
-    }
-
-    // Accessible wrapping legend & breakdown (visible without hover, readable by keyboard/AT).
-    let label = tr!(
-        text::BREAKDOWN,
-        actual = actual_text,
-        estimate = estimate_text
-    )
-    .to_string();
-    page.fold(
-        ui,
-        if resource == Resource::Vram {
-            "vram_detail"
-        } else {
-            "ram_detail"
-        },
-        &label,
-        |ui, _| show_memory_legend(ui, theme, &data),
-    );
+    ui.tooltip(&bar, hover_tip.as_ref().unwrap_or(&said));
+    bar
 }
 
-fn draw_stacked_segments(
-    p: &mut cpui::Painter<'_>,
-    bar_x: f32,
-    y: f32,
-    bar_w: f32,
-    track_h: f32,
-    size_f: f64,
-    segments: &[BarSegment],
-    divider_color: Color,
-) -> f32 {
-    let mut cursor = bar_x;
-    let right_edge = bar_x + bar_w;
-    for (idx, seg) in segments.iter().enumerate() {
-        let raw_w = ((seg.bytes as f64 / size_f).clamp(0.0, 1.0) * bar_w as f64) as f32;
-        let remain = (right_edge - cursor).max(0.0);
-        if remain <= 0.5 || raw_w <= 0.0 {
-            break;
+/// What everything would take, on the ruler of the bar above it: hatched, as it is not measured.
+fn estimated_bar(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, ruler: &Ruler, words: &str) {
+    let p = theme.palette;
+    let height = (BarHeights::of(ruler.resource).forecast * factor(theme)).round();
+    let radius = bar_radius(theme, height);
+    let parts = data.forecast_segments();
+    let pointer = ui.pointer();
+    let mut hover_tip: Option<String> = None;
+    let bar = ui.canvas(Sizing::FILL, height).track_pointer().aria_role(Role::Meter).aria_label(words).paint(|painter| {
+        let (w, h) = painter.size();
+        painter.rounded(Rect::new(0.0, 0.0, w, h), radius, p.track);
+        let mut x = 0.0;
+        for part in &parts {
+            x = draw_part(painter, (x, 0.0, w, h), ruler.reach(part.bytes, w), radius, part);
         }
-        let seg_w = raw_w
-            .min(remain)
-            .max(if remain >= 2.0 { 2.0 } else { remain });
-        let rect = Rect::new(cursor, y, seg_w, track_h);
-        match seg.style {
-            SegmentStyle::Solid => p.rect(rect, seg.color),
-            SegmentStyle::Hatched => {
-                p.rect(rect, seg.color.alpha(0.32));
-                draw_hatch(p, rect, 6.0, seg.color.alpha(0.75));
+        if let Some(line) = ruler.limit.map(|line| ruler.reach(line, w)) {
+            if x - line > 0.5 {
+                // The part past the limit: what safe mode would not let start.
+                let over = Rect::new(line, 0.0, x - line, h);
+                painter.rect(over, p.surface);
+                painter.rect(over, p.state_failed.alpha(0.42));
+                draw_hatch(painter, over, 6.0, p.state_failed);
             }
-            SegmentStyle::DashedPreview => p.rect(rect, seg.color.alpha(0.35)),
+            painter.line((line, 0.0), (line, h), 2.0, if x - line > 0.5 { p.state_warning } else { p.text });
         }
-        if idx > 0 {
-            p.line((cursor, y), (cursor, y + track_h), 2.0, divider_color);
-        }
-        cursor += seg_w;
+        hover_tip = under_pointer(painter, pointer, 0.0, h).and_then(|x| hit_test_segment(x, w, ruler, &parts, data.size));
+    });
+    ui.tooltip(&bar, hover_tip.as_deref().unwrap_or(words));
+}
+
+/// Where the pointer is along a bar at `top` of its canvas, while it is over it.
+fn under_pointer(painter: &cpui::Painter<'_>, pointer: Option<(f32, f32)>, top: f32, height: f32) -> Option<f32> {
+    let (x, y) = pointer.filter(|_| painter.response().hovered())?;
+    let rect = painter.response().rect();
+    (top..=top + height).contains(&(y - rect.y)).then_some(x - rect.x)
+}
+
+fn bar_radius(theme: &SegalTheme, height: f32) -> f32 {
+    (theme.radii.small * 1.5).min(height * 0.5)
+}
+
+/// One part of a bar from `x` on, a little apart from the next. Answers where that one starts.
+fn draw_part(p: &mut cpui::Painter<'_>, (x, y, bar_w, height): (f32, f32, f32, f32), wide: f32, radius: f32, part: &BarSegment) -> f32 {
+    let room = (bar_w - x).max(0.0);
+    if room <= 0.5 || wide <= 0.0 {
+        return x;
     }
-    cursor
+    // A part too small to see is still there.
+    let wide = wide.max(4.0).min(room);
+    let rect = Rect::new(x, y, (wide - 2.0).max(1.0), height);
+    match part.style {
+        SegmentStyle::Solid => p.rounded(rect, radius, part.color),
+        SegmentStyle::Estimated => {
+            p.rounded(rect, radius, part.color.alpha(0.34));
+            draw_hatch(p, rect, 7.0, part.color.alpha(0.9));
+        }
+        SegmentStyle::EstimatedOff => {
+            p.rounded(rect, radius, part.color.alpha(0.16));
+            draw_hatch(p, rect, 7.0, part.color.alpha(0.62));
+        }
+    }
+    x + wide
+}
+
+fn dashed_outline(painter: &mut cpui::Painter<'_>, frame: Rect, width: f32, color: Color) {
+    let mut path = Path::new();
+    path.move_to(frame.x, frame.y)
+        .line_to(frame.x + frame.w, frame.y)
+        .line_to(frame.x + frame.w, frame.y + frame.h)
+        .line_to(frame.x, frame.y + frame.h)
+        .close();
+    painter.stroke_path(&path, StrokeStyle::new(width).cap(LineCap::Butt).dash(&[4.0, 3.0], 0.0), color);
+}
+
+fn draw_segment(p: &mut cpui::Painter<'_>, rect: Rect, style: SegmentStyle, color: Color) {
+    match style {
+        SegmentStyle::Solid => p.rect(rect, color),
+        SegmentStyle::Estimated => {
+            p.rect(rect, color.alpha(0.42));
+            draw_hatch(p, rect, 6.0, color);
+        }
+        SegmentStyle::EstimatedOff => {
+            p.rect(rect, color.alpha(0.14));
+            draw_hatch(p, rect, 6.0, color.alpha(0.55));
+        }
+    }
 }
 
 fn draw_hatch(p: &mut cpui::Painter<'_>, rect: Rect, step: f32, color: Color) {
@@ -1562,233 +1605,93 @@ fn draw_hatch(p: &mut cpui::Painter<'_>, rect: Rect, step: f32, color: Color) {
     }
 }
 
-fn hit_test_segment(
-    rel_x: f32,
-    bar_w: f32,
-    size_f: f64,
-    segments: &[BarSegment],
-    total: u64,
-) -> Option<String> {
-    let mut cursor = 0.0f32;
-    for seg in segments {
-        let raw_w = ((seg.bytes as f64 / size_f).clamp(0.0, 1.0) * bar_w as f64) as f32;
-        let seg_w = raw_w.min((bar_w - cursor).max(0.0)).max(2.0);
-        if rel_x >= cursor && rel_x <= cursor + seg_w {
-            let pct = ((seg.bytes as f64 / size_f) * 100.0).round() as u64;
-            return Some(
-                tr!(
-                    text::SEGMENT_TOOLTIP,
-                    label = seg.label.clone(),
-                    amount = format_bytes(Some(seg.bytes)),
-                    percent = pct,
-                    total = format_bytes(Some(total))
-                )
-                .to_string(),
-            );
+fn segment_words(label: &str, bytes: u64, total: u64) -> String {
+    let percent = ((bytes as f64 / total as f64) * 100.0).round() as u64;
+    tr!(
+        text::SEGMENT_TOOLTIP,
+        label = label,
+        amount = format_bytes(Some(bytes)),
+        percent = percent,
+        total = format_bytes(Some(total))
+    )
+    .to_string()
+}
+
+fn hit_test_segment(at: f32, bar_w: f32, ruler: &Ruler, segments: &[BarSegment], total: u64) -> Option<String> {
+    let mut x = 0.0f32;
+    for part in segments {
+        let wide = ruler.reach(part.bytes, bar_w).max(4.0).min((bar_w - x).max(0.0));
+        if (x..=x + wide).contains(&at) {
+            return Some(segment_words(&part.label, part.bytes, total));
         }
-        cursor += seg_w;
+        x += wide;
     }
     None
 }
 
-/// Wrapping legend below each bar graph: shape swatch + label + tabular value.
-fn show_memory_legend(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData) {
-    let small = theme.typography.description;
-    let quiet = theme.palette.secondary_text;
-
-    ui.column()
+/// What the measured bar does not name itself, in its order: a swatch, a name and an amount each.
+fn show_measured_legend(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, ruler: &Ruler, names: &[Option<String>]) {
+    ui.row()
         .w_fill()
-        .gap(theme.spacing.xsmall)
+        // A part that grows into its place in the bar leaves no gap here to close.
+        .min_h((theme.typography.description * 1.35).round())
+        .flex_wrap()
+        .items_center()
+        .gap_x(theme.spacing.medium)
+        .gap_y(theme.spacing.xsmall)
         .children(|ui| {
-            // Actual breakdown chips.
-            ui.row()
-                .w_fill()
-                .flex_wrap()
-                .items_center()
-                .gap_x(theme.spacing.medium)
-                .gap_y(theme.spacing.xsmall)
-                .children(|ui| {
-                    let actual_head = ui
-                        .text(tr!(text::TRACK_ACTUAL))
-                        .text_size(small)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.palette.text)
-                        .response();
-                    ui.tooltip(&actual_head, tr!(text::TRACK_ACTUAL_HINT));
-
-                    if data.actual_available {
-                        ui.row().items_center().gap(4.0).children(|ui| {
-                            ui.text(tr!(text::ASTAROT_TOTAL))
-                                .text_size(small)
-                                .text_color(theme.palette.secondary_text);
-                            ui.text(format_bytes(Some(data.actual_app_total)))
-                                .mono()
-                                .text_size(small)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.palette.text);
-                        });
-                        for seg in &data.actual_segments {
-                            let hint = (seg.label == text::PART_OTHER.to_string())
-                                .then(|| text::PART_OTHER_HINT.to_string());
-                            let kind = match seg.style {
-                                SegmentStyle::Solid => SwatchKind::Solid,
-                                SegmentStyle::Hatched => SwatchKind::Hatched,
-                                SegmentStyle::DashedPreview => SwatchKind::Dashed,
-                            };
-                            legend_item(
-                                ui,
-                                theme,
-                                seg.color,
-                                kind,
-                                &seg.label,
-                                &format_bytes(Some(seg.bytes)),
-                                hint.as_deref(),
-                            );
-                        }
-                        if let Some(whole) = data.actual_whole_used {
-                            let free = data.size.saturating_sub(whole);
-                            legend_item(
-                                ui,
-                                theme,
-                                theme.palette.track,
-                                SwatchKind::Solid,
-                                &text::FREE_MEMORY.to_string(),
-                                &format_bytes(Some(free)),
-                                None,
-                            );
-                        }
-                    } else {
-                        ui.text("—").mono().text_size(small).text_color(quiet);
-                    }
-                    if data.limit.is_some() {
-                        legend_item(
-                            ui,
-                            theme,
-                            theme.palette.state_warning,
-                            SwatchKind::Rule,
-                            &text::RESERVED_ZONE.to_string(),
-                            &format_bytes(Some(data.reserve)),
-                            None,
-                        );
-                    }
-                });
-
-            // Estimate breakdown chips.
-            ui.row()
-                .w_fill()
-                .flex_wrap()
-                .items_center()
-                .gap_x(theme.spacing.medium)
-                .gap_y(theme.spacing.xsmall)
-                .children(|ui| {
-                    let est_head = ui
-                        .text(tr!(text::TRACK_ESTIMATE))
-                        .text_size(small)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(quiet)
-                        .response();
-                    ui.tooltip(&est_head, tr!(text::TRACK_ESTIMATE_HINT));
-
-                    if data.estimate_segments.is_empty() && data.preview_segment.is_none() {
-                        ui.text(format_bytes(Some(0)))
-                            .mono()
-                            .text_size(small)
-                            .text_color(quiet);
-                    } else {
-                        for seg in &data.estimate_segments {
-                            let kind = if seg.style == SegmentStyle::Hatched {
-                                SwatchKind::Hatched
-                            } else {
-                                SwatchKind::Solid
-                            };
-                            legend_item(
-                                ui,
-                                theme,
-                                seg.color,
-                                kind,
-                                &seg.label,
-                                &format_bytes(Some(seg.bytes)),
-                                None,
-                            );
-                        }
-                        if let Some(prev) = &data.preview_segment {
-                            legend_item(
-                                ui,
-                                theme,
-                                prev.color,
-                                SwatchKind::Dashed,
-                                &prev.label,
-                                &format_bytes(Some(prev.bytes)),
-                                None,
-                            );
-                        }
-                    }
-                });
+            for (seg, _) in data.actual_segments.iter().zip(names).filter(|(_, name)| name.is_none()) {
+                let hint = (seg.label == text::PART_OTHER.to_string()).then(|| text::PART_OTHER_HINT.to_string());
+                legend_item(ui, theme, Swatch::Part(seg.color), &seg.label, seg.bytes, hint.as_deref());
+            }
+            if !ruler.whole {
+                return;
+            }
+            if let Some(whole) = data.actual_whole_used.filter(|_| data.actual_available) {
+                let free = data.size.saturating_sub(whole);
+                legend_item(ui, theme, Swatch::Part(theme.palette.track), &text::FREE_MEMORY.to_string(), free, None);
+            }
+            if let Some(others) = &data.actual_others {
+                legend_item(ui, theme, Swatch::Part(others.color), &others.label, others.bytes, None);
+            }
+            if data.limit.is_some() {
+                let hint = tr!(text::BAR_SCALE_HINT, reserve = format_bytes(Some(data.reserve))).to_string();
+                legend_item(ui, theme, Swatch::Reserve, &text::RESERVED_ZONE.to_string(), data.reserve, Some(&hint));
+            }
         });
 }
 
 #[derive(Clone, Copy)]
-enum SwatchKind {
-    Solid,
-    Hatched,
-    Dashed,
-    Rule,
+enum Swatch {
+    Part(Color),
+    /// The memory the limit leaves to the other apps.
+    Reserve,
 }
 
-fn legend_item(
-    ui: &mut Ui<'_>,
-    theme: &SegalTheme,
-    color: Color,
-    kind: SwatchKind,
-    label: &str,
-    amount: &str,
-    hint: Option<&str>,
-) {
+fn legend_item(ui: &mut Ui<'_>, theme: &SegalTheme, swatch: Swatch, label: &str, bytes: u64, hint: Option<&str>) {
     let small = theme.typography.description;
-    let (_, resp) = ui
-        .row()
-        .items_center()
-        .gap(5.0)
-        .children_with_response(|ui| {
-            ui.canvas(10.0, 10.0).paint(|p| match kind {
-                SwatchKind::Solid => {
-                    p.rounded(Rect::new(0.0, 0.0, 10.0, 10.0), 2.0, color);
+    let p = theme.palette;
+    let (_, item) = ui.row().items_center().gap(theme.spacing.xsmall + 2.0).children_with_response(|ui| {
+        let side = (10.0 * factor(theme)).round();
+        ui.canvas(side, side).paint(|painter| {
+            let square = Rect::new(0.0, 0.0, side, side);
+            match swatch {
+                Swatch::Part(color) => painter.rounded(square, 2.0, color),
+                Swatch::Reserve => {
+                    painter.rounded(square, 2.0, p.track);
+                    draw_hatch(painter, square, 4.0, p.secondary_text.alpha(0.7));
                 }
-                SwatchKind::Hatched => {
-                    let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
-                    p.rect(rect, color.alpha(0.32));
-                    draw_hatch(p, rect, 4.0, color.alpha(0.85));
-                }
-                SwatchKind::Dashed => {
-                    p.rect(Rect::new(0.0, 0.0, 10.0, 10.0), color.alpha(0.28));
-                    let mut border = Path::new();
-                    border
-                        .move_to(1.0, 1.0)
-                        .line_to(9.0, 1.0)
-                        .line_to(9.0, 9.0)
-                        .line_to(1.0, 9.0)
-                        .close();
-                    let dash = [3.0, 2.0];
-                    p.stroke_path(&border, StrokeStyle::new(1.5).dash(&dash, 0.0), color);
-                }
-                SwatchKind::Rule => {
-                    p.line((5.0, 0.0), (5.0, 10.0), 2.0, color);
-                }
-            });
-            ui.text(label)
-                .text_size(small)
-                .text_color(theme.palette.secondary_text);
-            ui.text(amount)
-                .mono()
-                .text_size(small)
-                .text_color(theme.palette.text);
+            }
         });
+        ui.text(label).text_size(small).text_color(p.secondary_text);
+        ui.text(format_bytes(Some(bytes))).mono().text_size(small).text_color(p.text);
+    });
     if let Some(tip) = hint {
-        ui.tooltip(&resp, tip);
+        ui.tooltip(&item, tip);
     }
 }
 
-/// Interactive per-feature/model estimate list (accessible via keyboard & click, works in narrow windows).
+/// What each feature is estimated to take: one line each, with a bar on the ruler above.
 fn show_feature_breakdown(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -1797,293 +1700,203 @@ fn show_feature_breakdown(
     preview: &mut Option<Feature>,
     action: &mut Option<ResourcesAction>,
 ) {
-    let small = theme.typography.description;
-    let quiet = theme.palette.secondary_text;
-
     let Some(outlook) = snap.outlook else {
-        status_readout(
-            ui,
-            theme,
-            ReadoutTone::Info,
-            &usage_text::state::MEASURING.to_string(),
-        );
-        return;
+        return quiet_line(ui, theme, &usage_text::state::MEASURING.to_string());
     };
-
-    let budget = outlook.budget();
-    let any_active = outlook.on.iter().any(|&on| on);
-    if !any_active && preview.is_none() {
-        ui.text(tr!(text::NO_ACTIVE_FEATURES))
-            .text_size(small)
-            .text_color(quiet);
+    if !outlook.on.iter().any(|&on| on) {
+        quiet_line(ui, theme, &text::NO_ACTIVE_FEATURES.to_string());
     }
-    if let Some(active_preview) = *preview {
-        ui.row()
-            .w_fill()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(theme.spacing.small)
-            .children(|ui| {
-                ui.text(tr!(
-                    text::PREVIEW_ACTIVE,
-                    feature = active_preview.label().to_string()
-                ))
-                .text_size(small)
-                .text_color(theme.palette.state_active);
-                let clear = ui
-                    .button(tr!(text::PREVIEW_CLEAR))
-                    .ghost()
-                    .small()
-                    .response();
-                page.tab_stop(&clear);
-                if clear.clicked() {
-                    *preview = None;
-                }
-            });
+    let ruler = Ruler::of(snap, theme);
+    for feature in Feature::ALL {
+        feature_row(ui, theme, page, snap, &outlook, ruler.as_ref(), feature, preview, action);
     }
-
-    ui.column().w_fill().gap(0.0).children(|ui| {
-        for (idx, feature) in Feature::ALL.into_iter().enumerate() {
-            let core_feature = to_core_feature(feature);
-            let on = outlook.on[idx];
-            let pred = outlook.predictions[idx];
-            let adds = budget.added(core_feature);
-            let held = snap.held.iter().find(|h| h.feature == feature);
-            let shared = !on && adds == Load::default() && pred.load != Load::default();
-            let displayed_load = if on { pred.load } else { adds };
-            let can_preview = !on && (adds.vram > 0 || adds.ram > 0);
-
-            let state_label = if on {
-                text::STATE_ON.to_string()
-            } else if held.is_some() {
-                text::STATE_HELD.to_string()
-            } else if shared {
-                text::STATE_SHARED.to_string()
-            } else if !pred.measured {
-                text::STATE_UNMEASURED.to_string()
-            } else {
-                text::STATE_OFF.to_string()
-            };
-
-            let state_color = if on {
-                theme.palette.state_active
-            } else if held.is_some() {
-                theme.palette.state_warning
-            } else {
-                quiet
-            };
-
-            let vram_str = if !pred.measured && displayed_load.vram == 0 && !shared {
-                text::STATE_UNMEASURED.to_string()
-            } else {
-                format_bytes(Some(displayed_load.vram))
-            };
-            let ram_str = if !pred.measured && displayed_load.ram == 0 && !shared {
-                text::STATE_UNMEASURED.to_string()
-            } else {
-                format_bytes(Some(displayed_load.ram))
-            };
-            let cpu_str = cpu_level_words(pred.cpu);
-            let model_str = snap.model_labels[idx]
-                .clone()
-                .unwrap_or_else(|| text::MODEL_UNSET.to_string());
-            let selected = *preview == Some(feature);
-            let color = feature_color(theme, feature);
-
-            let aria = tr!(
-                text::FEATURE_ROW_ARIA,
-                feature = feature.label().to_string(),
-                state = state_label.clone(),
-                vram = vram_str.clone(),
-                ram = ram_str.clone(),
-                cpu = cpu_str.clone()
-            )
-            .to_string();
-
-            let row = ui
-                .row()
-                .w_fill()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .rounded(theme.radii.small)
-                .px(theme.spacing.small)
-                .py(theme.spacing.small)
-                .gap(theme.spacing.small);
-            let row = if selected {
-                row.bg(tint_over(
-                    theme.palette.highlight_tint,
-                    theme.palette.surface,
-                ))
-            } else {
-                row
-            };
-
-            row.hover(|s| s.bg(theme.palette.secondary_hover))
-                .focus_within(|s| s.bg(theme.palette.selected))
-                .children(|ui| {
-                    // Left: swatch + feature name + model label + state tag.
-                    ui.row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(theme.spacing.small)
-                        .children(|ui| {
-                            ui.canvas(10.0, 10.0).paint(|p| {
-                                if on {
-                                    p.rounded(Rect::new(0.0, 0.0, 10.0, 10.0), 2.0, color);
-                                } else {
-                                    p.rect(Rect::new(0.0, 0.0, 10.0, 10.0), color.alpha(0.25));
-                                    let mut b = Path::new();
-                                    b.move_to(1.0, 1.0)
-                                        .line_to(9.0, 1.0)
-                                        .line_to(9.0, 9.0)
-                                        .line_to(1.0, 9.0)
-                                        .close();
-                                    let dash = [3.0, 2.0];
-                                    p.stroke_path(
-                                        &b,
-                                        StrokeStyle::new(1.5).dash(&dash, 0.0),
-                                        color,
-                                    );
-                                }
-                            });
-                            ui.text(feature.label().to_string())
-                                .text_size(theme.typography.body)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.palette.text);
-                            let width = (ui.available_width() * 0.35).clamp(100., 260.);
-                            ui.column().w(width).children(|ui| {
-                                segal_cpui::compact_text::identifier_label(
-                                    ui,
-                                    feature.id(),
-                                    &model_str,
-                                    Font::ui(small),
-                                    theme.palette.description_text,
-                                );
-                            });
-                            ui.text(&state_label)
-                                .text_size(small)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(state_color);
-                        });
-
-                    // Right: tabular VRAM / RAM / CPU figures + keyboard action (preview if adds > 0, else open settings).
-                    ui.row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(theme.spacing.small)
-                        .children(|ui| {
-                            ui.text(format!("{} {vram_str}", usage_text::short::VRAM))
-                                .mono()
-                                .text_size(small)
-                                .text_color(theme.palette.text);
-                            ui.text(format!("{} {ram_str}", usage_text::short::RAM))
-                                .mono()
-                                .text_size(small)
-                                .text_color(theme.palette.text);
-                            ui.text(tr!(forecast_text::CPU, level = cpu_str.clone()))
-                                .text_size(small)
-                                .text_color(quiet);
-                            if can_preview {
-                                let mut pressed = selected;
-                                let btn_label = if selected {
-                                    text::HOLD_PREVIEW_ON.to_string()
-                                } else {
-                                    text::HOLD_PREVIEW_OFF.to_string()
-                                };
-                                let toggle = ui.key(("feature-preview", feature.id()), |ui| {
-                                    ui.toggle(&mut pressed, &btn_label)
-                                        .small()
-                                        .aria_label(&aria)
-                                        .response()
-                                });
-                                page.tab_stop(&toggle);
-                                if toggle.clicked() {
-                                    *preview = if pressed { Some(feature) } else { None };
-                                }
-                            } else if !on && shared {
-                                let mut pressed = false;
-                                let toggle = ui.key(("feature-preview", feature.id()), |ui| {
-                                    ui.toggle(&mut pressed, tr!(text::HOLD_PREVIEW_OFF))
-                                        .small()
-                                        .disabled(true)
-                                        .aria_label(&aria)
-                                        .response()
-                                });
-                                let _ = toggle;
-                            } else {
-                                let open_btn = ui.key(("feature-open", feature.id()), |ui| {
-                                    ui.button(tr!(text::HOLD_OPEN_SETTINGS))
-                                        .ghost()
-                                        .small()
-                                        .aria_label(&aria)
-                                        .response()
-                                });
-                                page.tab_stop(&open_btn);
-                                if open_btn.clicked() {
-                                    *action = Some(ResourcesAction::OpenPage(feature.page()));
-                                }
-                            }
-                        });
-                });
-        }
-    });
 }
 
-/// Compact CPU share section at the bottom (does not compete visually with VRAM & RAM).
-fn show_cpu_group(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) {
-    setting_group(ui, theme, &tr!(text::SECTION_CPU).to_string(), |ui| {
-        let small = theme.typography.description;
-        let Some(cpu) = snap.usage.cpu else {
-            ui.text(tr!(usage_text::state::MEASURING))
-                .text_size(small)
-                .text_color(theme.palette.secondary_text);
-            return;
-        };
-        let total = cpu.total().clamp(0.0, 100.0);
-        let summary = tr!(text::CPU_SUMMARY, percent = format!("{total:.1}")).to_string();
-        let detail = tr!(
-            text::CPU_BREAKDOWN,
-            speech = format!("{:.1}", cpu.speech),
-            conversion = format!("{:.1}", cpu.conversion),
-            other = format!("{:.1}", cpu.other)
-        )
-        .to_string();
-        ui.row()
-            .w_fill()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(theme.spacing.small)
-            .children(|ui| {
-                ui.text(&summary)
-                    .mono()
-                    .text_size(small)
-                    .text_color(theme.palette.text);
-                ui.text(&detail)
-                    .text_size(small)
-                    .text_color(theme.palette.secondary_text);
-            });
-        ui.canvas(Sizing::FILL, 8.0)
-            .aria_role(Role::Meter)
-            .aria_label(&summary)
-            .paint(|p| {
-                let (w, h) = p.size();
-                p.rounded(Rect::new(0.0, 0.0, w, h), h * 0.5, theme.palette.track);
-                let mut x = 0.0f32;
-                for (pct, color) in [
-                    (cpu.speech, theme.palette.primary),
-                    (cpu.conversion, theme.palette.speaker_b),
-                    (cpu.other, theme.palette.speaker_c),
-                ] {
-                    let seg_w = ((pct / 100.0).clamp(0.0, 1.0) as f32) * w;
-                    if seg_w > 0.5 {
-                        p.rect(Rect::new(x, 0.0, seg_w.min((w - x).max(0.0)), h), color);
-                        x += seg_w;
-                    }
+#[allow(clippy::too_many_arguments)]
+fn feature_row(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    page: &mut PageUi<'_>,
+    snap: &ResourcesSnapshot,
+    outlook: &Outlook,
+    ruler: Option<&Ruler>,
+    feature: Feature,
+    preview: &mut Option<Feature>,
+    action: &mut Option<ResourcesAction>,
+) {
+    let small = theme.typography.description;
+    let p = theme.palette;
+    let idx = feature_index(feature);
+    let on = outlook.on[idx];
+    let pred = outlook.predictions[idx];
+    let adds = outlook.budget().added(to_core_feature(feature));
+    let held = snap.held.iter().any(|h| h.feature == feature);
+    let shared = !on && adds == Load::default() && pred.load != Load::default();
+    let load = if on { pred.load } else { adds };
+    let can_preview = !on && (adds.vram > 0 || adds.ram > 0);
+    let (state, state_color) = if on {
+        (text::STATE_ON, p.state_active)
+    } else if held {
+        (text::STATE_HELD, p.state_warning)
+    } else if shared {
+        (text::STATE_SHARED, p.secondary_text)
+    } else if !pred.measured {
+        (text::STATE_UNMEASURED, p.secondary_text)
+    } else {
+        (text::STATE_OFF, p.secondary_text)
+    };
+    let state = state.to_string();
+    let amount = |bytes: u64| {
+        if !pred.measured && bytes == 0 && !shared { text::STATE_UNMEASURED.to_string() } else { format_bytes(Some(bytes)) }
+    };
+    let (vram, ram) = (amount(load.vram), amount(load.ram));
+    let cpu = cpu_level_words(pred.cpu);
+    let model = snap.model_labels[idx].clone().unwrap_or_else(|| text::MODEL_UNSET.to_string());
+    let selected = *preview == Some(feature);
+    let color = feature_color(theme, feature);
+    let style = if on { SegmentStyle::Estimated } else { SegmentStyle::EstimatedOff };
+    let said = tr!(
+        text::FEATURE_ROW_ARIA,
+        feature = feature.label().to_string(),
+        state = state.clone(),
+        vram = vram.clone(),
+        ram = ram.clone(),
+        cpu = cpu.clone()
+    )
+    .to_string();
+    // The bar's memory stands beside it, and the other one under it with the processor.
+    let (main, rest) = match ruler.map(|ruler| ruler.resource) {
+        Some(Resource::Ram) => (format!("{} {ram}", usage_text::short::RAM), format!("{} {vram}", usage_text::short::VRAM)),
+        _ => (format!("{} {vram}", usage_text::short::VRAM), format!("{} {ram}", usage_text::short::RAM)),
+    };
+    let rest = [rest, tr!(forecast_text::CPU, level = cpu).to_string()].join("   ");
+
+    let scale = factor(theme);
+    let head = |ui: &mut Ui<'_>| {
+        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+            let side = (10.0 * scale).round();
+            ui.canvas(side, side).paint(|painter| {
+                let square = Rect::new(0.0, 0.0, side, side);
+                painter.rounded(square, 2.0, color);
+                if !on {
+                    painter.rounded(Rect::new(1.5, 1.5, side - 3.0, side - 3.0), 1.0, p.surface);
                 }
             });
+            ui.column().w_fill().children(|ui| {
+                ui.text(feature.label().to_string()).font_weight(FontWeight::MEDIUM).truncate();
+                segal_cpui::compact_text::identifier_label(ui, feature.id(), &model, Font::ui(small), p.description_text);
+            });
+        });
+    };
+    let bar = |ui: &mut Ui<'_>| {
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            if let Some(ruler) = ruler {
+                ui.canvas(Sizing::FILL, (10.0 * scale).round()).paint(|painter| {
+                    let (w, h) = painter.size();
+                    let at = |bytes: u64| ruler.reach(bytes, w);
+                    painter.rounded(Rect::new(0.0, 0.0, w, h), theme.radii.small, p.track);
+                    let own = ruler.of_load(load);
+                    if own > 0 {
+                        draw_segment(painter, Rect::new(0.0, 0.0, at(own).max(2.0), h), style, color);
+                    }
+                    if let Some(limit) = ruler.limit {
+                        painter.line((at(limit), 0.0), (at(limit), h), 2.0, p.secondary_text);
+                    }
+                });
+            }
+            ui.text(&rest).text_size(small).text_color(p.secondary_text).truncate();
+        });
+    };
+    let figures = |ui: &mut Ui<'_>| {
+        ui.column().w((112.0 * scale).round()).items_end().children(|ui| {
+            ui.text(&main).mono().text_size(small);
+            ui.text(&state).text_size(small).font_weight(FontWeight::SEMIBOLD).text_color(state_color);
+        });
+    };
+    let mut button = |ui: &mut Ui<'_>| {
+        // Its words end where the other rows' controls do.
+        ui.column().w((132.0 * scale).round()).mr(-theme.spacing.small).items_end().children(|ui| {
+            if can_preview {
+                let mut pressed = selected;
+                let words = if selected { text::HOLD_PREVIEW_ON } else { text::HOLD_PREVIEW_OFF };
+                // As plain to read as the other rows' buttons, also while it is not pressed.
+                let base = ui.theme();
+                let plain = Theme { muted_foreground: base.foreground, ..base };
+                let toggle = ui.key(("feature-preview", feature.id()), |ui| {
+                    ui.with_theme(plain, |ui| ui.toggle(&mut pressed, words.to_string()).small().aria_label(&said).response())
+                });
+                ui.tooltip(&toggle, text::PREVIEW_HINT.to_string());
+                page.tab_stop(&toggle);
+                if toggle.clicked() {
+                    *preview = pressed.then_some(feature);
+                }
+            } else {
+                let open = ui.key(("feature-open", feature.id()), |ui| {
+                    ui.button(text::HOLD_OPEN_SETTINGS.to_string()).ghost().small().aria_label(&said).response()
+                });
+                page.tab_stop(&open);
+                if open.clicked() {
+                    *action = Some(ResourcesAction::OpenPage(feature.page()));
+                }
+            }
+        });
+    };
+    // Under this the bar is too short for the words under it.
+    if ui.available_width() >= 680.0 * scale {
+        list_row(ui, theme).children(|ui| {
+            ui.column().w((220.0 * scale).round()).children(head);
+            bar(ui);
+            figures(ui);
+            button(ui);
+        });
+    } else {
+        ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.xsmall).children(|ui| {
+            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                head(ui);
+                figures(ui);
+            });
+            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                bar(ui);
+                button(ui);
+            });
+        });
+    }
+}
+
+/// The processor: ASTAROT's share of it.
+fn show_cpu(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) {
+    let p = theme.palette;
+    let Some(cpu) = snap.usage.cpu else {
+        return quiet_line(ui, theme, &text::CPU_WAITING.to_string());
+    };
+    let total = cpu.total().clamp(0.0, 100.0);
+    let summary = tr!(text::CPU_SUMMARY, percent = format!("{total:.1}")).to_string();
+    let detail = tr!(
+        text::CPU_BREAKDOWN,
+        speech = format!("{:.1}", cpu.speech),
+        conversion = format!("{:.1}", cpu.conversion),
+        other = format!("{:.1}", cpu.other)
+    )
+    .to_string();
+    ui.row().w_fill().flex_wrap().items_center().justify_between().gap(theme.spacing.small).children(|ui| {
+        // i18n-exempt: a figure
+        ui.row().items_center().gap(theme.spacing.small).children(|ui| {
+            ui.text(format!("{total:.1}%")).mono().text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
+            quiet_line(ui, theme, &text::CPU_USED.to_string());
+        });
+        quiet_line(ui, theme, &detail);
+    });
+    ui.canvas(Sizing::FILL, 8.0).aria_role(Role::Meter).aria_label(&summary).paint(|painter| {
+        let (w, h) = painter.size();
+        painter.rounded(Rect::new(0.0, 0.0, w, h), theme.radii.small, p.track);
+        let mut x = 0.0f32;
+        for (percent, color) in [(cpu.speech, p.primary), (cpu.conversion, p.speaker_b), (cpu.other, p.speaker_c)] {
+            let part = ((percent / 100.0).clamp(0.0, 1.0) as f32) * w;
+            if part > 0.5 {
+                painter.rect(Rect::new(x, 0.0, part.min((w - x).max(0.0)), h), color);
+                x += part;
+            }
+        }
     });
 }
 
@@ -2097,7 +1910,7 @@ fn feature_color(theme: &SegalTheme, feature: Feature) -> Color {
     }
 }
 
-fn feature_index(feature: Feature) -> usize {
+pub(crate) fn feature_index(feature: Feature) -> usize {
     Feature::ALL
         .iter()
         .position(|&f| f == feature)
@@ -2185,6 +1998,43 @@ mod tests {
     use astarot_core::controller::resource_budget::{Budget, Machine, Prediction};
 
     const MIB: u64 = 1 << 20;
+
+    #[test]
+    fn a_figure_below_a_gibibyte_is_in_mebibytes_and_names_a_unit_once() {
+        for (used, limit, figure, rest) in [
+            (Some(42 * MIB), None, "42", "MiB"),
+            (Some(42 * MIB), Some(12 * GIB), "42", "MiB / 12.0 GiB"),
+            (Some(42 * MIB), Some(512 * MIB), "42", "/ 512 MiB"),
+            (Some(3 * GIB / 2), Some(12 * GIB), "1.5", "/ 12.0 GiB"),
+            (Some(GIB), None, "1.0", "GiB"),
+            (Some(0), None, "0", "MiB"),
+            (None, Some(12 * GIB), "—", "/ 12.0 GiB"),
+            (None, None, "—", ""),
+        ] {
+            assert_eq!(figure_words(used, limit), (figure.to_owned(), rest.to_owned()), "{used:?} of {limit:?}");
+        }
+    }
+
+    #[test]
+    fn the_ruler_keeps_its_figures_apart_in_a_narrow_card() {
+        // As wide as the figures are in the pictures: about 7 px a character.
+        let measure = |text: &str| 7.0 * text.len() as f32;
+        let texts = |size, width| {
+            let marks = ruler_marks(size, width, 6.0, measure);
+            assert!(marks.windows(2).all(|pair| pair[0].x + pair[0].width + 6.0 <= pair[1].x), "{size} {width}: {marks:?}");
+            assert!(marks.iter().all(|mark| mark.x >= 0.0 && mark.x + mark.width <= width), "{size} {width}: {marks:?}");
+            marks.into_iter().map(|mark| mark.text).collect::<Vec<_>>()
+        };
+        // A card sold as 16 GiB reports a little less.
+        let card = 16 * GIB - 300 * MIB;
+        assert_eq!(texts(card, 600.0), ["0", "4", "8", "12", "16 GiB"]);
+        assert_eq!(texts(card, 290.0), ["0", "4", "8", "12", "16 GiB"]);
+        for gib in [2, 4, 6, 8, 10, 12, 24, 32, 48, 62, 128] {
+            for width in [120.0, 200.0, 290.0, 400.0, 800.0] {
+                assert!(texts(gib * GIB, width).last().unwrap().ends_with(" GiB"), "{gib} {width}");
+            }
+        }
+    }
 
     #[test]
     fn parses_live_usage_payload_with_vram_ram_and_cpu() {
@@ -2319,6 +2169,10 @@ mod tests {
         assert_eq!(vram.limit, Some(4 * GIB));
         assert_eq!(vram.reserve, 4 * GIB);
         assert_eq!(vram.actual_app_total, 3 * GIB + 128 * MIB);
+        // The app's own parts are what stands beside the limit; the others have their own end.
+        let own: u64 = vram.actual_segments.iter().map(|part| part.bytes).sum();
+        assert_eq!(own, vram.actual_app_total);
+        assert_eq!(vram.actual_others.as_ref().map(|others| others.bytes), Some(5 * GIB - vram.actual_app_total));
         assert_eq!(vram.estimate_total, (1007 + 2888) * MIB);
         assert!(
             vram.preview_over_limit,
@@ -2346,6 +2200,105 @@ mod tests {
             build_memory_graph(&changed, &theme, Resource::Vram, Some(Feature::Rvc)).unwrap();
         assert_eq!(graph.limit, None);
         assert!(!graph.preview_over_limit);
+    }
+
+    /// What pointing `x` px into an 800 px bar for the first 8 of 16 GiB says of `segments`.
+    fn pointed_at(x: f32, segments: &[(&str, u64)]) -> Option<String> {
+        let segments: Vec<_> = segments
+            .iter()
+            .map(|&(label, bytes)| BarSegment {
+                label: label.into(),
+                bytes,
+                color: SegalTheme::default().palette.primary,
+                style: SegmentStyle::Solid,
+            })
+            .collect();
+        let ruler = Ruler { resource: Resource::Vram, end: 8 * GIB, limit: None, whole: false };
+        hit_test_segment(x, 800.0, &ruler, &segments, 16 * GIB)
+    }
+
+    #[test]
+    fn pointing_at_a_bar_names_the_segment_there_with_its_amount_and_share() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        // 200, 100 and 50 px, and nothing after them.
+        let bar = [("Speech", 2 * GIB), ("App", GIB), ("Other", 512 * MIB)];
+        for (from, to, said) in [
+            (1.0, 199.0, Some("Speech: 2.0 GiB (13% of 16.0 GiB)")),
+            (201.0, 299.0, Some("App: 1.0 GiB (6% of 16.0 GiB)")),
+            (301.0, 349.0, Some("Other: 512 MiB (3% of 16.0 GiB)")),
+            (351.0, 799.0, None),
+        ] {
+            for x in [from, to] {
+                assert_eq!(pointed_at(x, &bar).as_deref(), said, "{x} px");
+            }
+        }
+        assert_eq!(pointed_at(1.0, &[]), None);
+    }
+
+    #[test]
+    fn a_thin_segment_can_be_pointed_at_and_one_past_the_end_is_cut_there() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        // 1 MiB is a tenth of a pixel. It takes up 4 px, and the next one starts after it.
+        let thin = [("Thin", MIB), ("App", GIB)];
+        for (x, said) in [
+            (3.5, Some("Thin: 1 MiB (0% of 16.0 GiB)")),
+            (4.5, Some("App: 1.0 GiB (6% of 16.0 GiB)")),
+            (103.5, Some("App: 1.0 GiB (6% of 16.0 GiB)")),
+            (104.5, None),
+        ] {
+            assert_eq!(pointed_at(x, &thin).as_deref(), said, "{x} px");
+        }
+        // An estimate can add up to more than the bar holds. The words keep the full amount.
+        let over = [("Speech", 6 * GIB), ("App", 4 * GIB)];
+        for (x, said) in [
+            (599.0, Some("Speech: 6.0 GiB (38% of 16.0 GiB)")),
+            (601.0, Some("App: 4.0 GiB (25% of 16.0 GiB)")),
+            (799.0, Some("App: 4.0 GiB (25% of 16.0 GiB)")),
+            (803.0, None),
+        ] {
+            assert_eq!(pointed_at(x, &over).as_deref(), said, "{x} px");
+        }
+    }
+
+    #[test]
+    fn a_full_bar_is_a_full_budget_until_something_passes_the_limit() {
+        let theme = SegalTheme::default();
+        let load = |vram| Prediction { load: Load { vram, ram: 0 }, measured: true, cpu: CpuLoad::Light };
+        let mut snap = ResourcesSnapshot {
+            usage: UsageReading {
+                state: UsageState::Ready,
+                vram: Some(MeasuredMemory { app: AppUsage { speech: GIB, conversion: 0, other: 0 }, size: Some(12 * GIB), used: Some(6 * GIB), line: None }),
+                ..Default::default()
+            },
+            outlook: Some(Outlook {
+                machine: Machine { gpu: Some(12 * GIB), ram: Some(32 * GIB) },
+                vram_limit: None,
+                ram_limit: None,
+                predictions: [load(GIB); 6],
+                on: [false; 6],
+                recognition_apart: true,
+                left_running: Load::default(),
+                after_stop: Load::default(),
+            }),
+            deduction_gib: 4,
+            ..Default::default()
+        };
+        let ruler = |snap: &ResourcesSnapshot, bytes| {
+            let node = BarSegment { label: "node".into(), bytes, color: theme.palette.primary, style: SegmentStyle::EstimatedOff };
+            let data = graph_of_nodes(snap, &theme, Resource::Vram, vec![node], false).unwrap();
+            assert_eq!(data.forecast_total(), bytes, "the nodes stand in for every feature");
+            let ruler = Ruler::own(&data, Resource::Vram);
+            (ruler.end / GIB, ruler.limit.map(|line| line / GIB))
+        };
+        assert_eq!(ruler(&snap, 8 * GIB), (8, None));
+        assert_eq!(ruler(&snap, 9 * GIB), (12, Some(8)), "the estimate passes the limit");
+        snap.usage.vram.as_mut().unwrap().app.speech = 9 * GIB;
+        assert_eq!(ruler(&snap, GIB), (12, Some(8)), "the use passes the limit");
+        snap.usage.vram.as_mut().unwrap().app.speech = GIB;
+        snap.deduction_gib = 64;
+        assert_eq!(ruler(&snap, GIB), (12, Some(0)), "nothing is left to fill");
+        let data = build_memory_graph(&snap, &theme, Resource::Vram, None).unwrap();
+        assert_eq!(Ruler::whole(&data, Resource::Vram).end, 12 * GIB);
     }
 
     #[test]

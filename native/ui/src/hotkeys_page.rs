@@ -15,6 +15,8 @@
 //!
 //! The page changes no key by being shown.
 
+use std::cell::Cell;
+
 use astarot_core::config::{Config, keys, schema::TALK_AI_HOTKEYS};
 use astarot_i18n::keys::config_page::hotkeys as text;
 use astarot_i18n::keys::cpui::settings::hotkeys as own_text;
@@ -23,11 +25,12 @@ use astarot_i18n::keys::{main_page, quick_chat};
 use astarot_i18n::tr;
 use astarot_platform::hotkey::ShortcutStatus;
 use astarot_platform::{Chord, HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
-use cpui::{Key, KeyCode, Shortcut, Ui};
-use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use cpui::{IconName, Key, KeyCode, Shortcut, Sizing, Ui};
+use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, TrailingControl, setting_group, setting_row_trailing, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, endpoint};
+use crate::drawn_button::{HotkeyFace, drawn_button};
 use crate::setting_rows::{Writes, land, said_under};
 use crate::settings_frame::{PageUi, sections};
 
@@ -275,7 +278,7 @@ pub(crate) fn desktop_controls(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut P
         ShortcutStatus::Empty => {}
         ShortcutStatus::Pending => status_readout(ui, theme, ReadoutTone::Info, &own_text::DESKTOP_PENDING.to_string()),
         ShortcutStatus::Active { configurable: true, .. } => {
-            let configure = ui.button(own_text::DESKTOP_CONFIGURE.to_string()).small().ghost().response();
+            let configure = ui.button(own_text::DESKTOP_CONFIGURE.to_string()).small().outline().response();
             page.tab_stop(&configure);
             if configure.clicked() { desktop.configure(); }
         }
@@ -287,7 +290,7 @@ pub(crate) fn desktop_controls(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut P
                 _ => own_text::DESKTOP_FAILED.to_string(),
             };
             status_readout(ui, theme, ReadoutTone::Warning, &words);
-            let retry = ui.button(own_text::DESKTOP_RETRY.to_string()).small().ghost().response();
+            let retry = ui.button(own_text::DESKTOP_RETRY.to_string()).small().outline().response();
             page.tab_stop(&retry);
             if retry.clicked() { desktop.retry(); }
         }
@@ -475,7 +478,7 @@ impl HotkeysPage {
         let busy = SERVED.iter().any(|action| self.writes.is_pending(row_id(action)));
 
         page.section(ui, sections::HOTKEYS_STOP, |ui, page| {
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+            ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
                 if self.paused {
                     status_readout(ui, theme, ReadoutTone::Info, &text::DISABLED_NOTICE.to_string());
                 }
@@ -495,7 +498,7 @@ impl HotkeysPage {
                 self.row(ui, theme, page, QUICK_CHAT, &saved, link, hotkeys, ready, busy);
                 // The window opens from here too, with or without a key: as its hotkey
                 // opens it, while the hotkeys are paused for this page.
-                let open = ui.button(quick_chat::OPEN.to_string()).small().ghost().response();
+                let open = ui.button(quick_chat::OPEN.to_string()).small().outline().response();
                 page.tab_stop(&open);
                 if open.clicked() {
                     self.open_quick_chat = true;
@@ -553,76 +556,103 @@ impl HotkeysPage {
         let recording = self.recording == Some(action);
         let disabled = !ready || busy;
         let description = (action == QUICK_CHAT).then(|| quick_chat::SHORTCUT_HINT.to_string());
-        setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+        // The button of the keys, and whether the ✕ beside it was pressed.
+        let pressed: Cell<Option<cpui::Response>> = Cell::new(None);
+        let cleared = Cell::new(false);
+        let control = |ui: &mut Ui<'_>| {
             let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let words = if recording {
-                        text::INPUT_PLACEHOLDER.to_string()
-                    } else {
-                        keys.as_deref().map(shown_keys).unwrap_or_else(|| text::UNASSIGNED_PLACEHOLDER.to_string())
-                    };
-                    let said = [label.as_str(), words.as_str()].join(": ");
-                    let field = ui.button(&words).small().ghost().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
-                    land(ui, page, id, &field, disabled);
-                    focused |= field.focused();
-                    if recording {
-                        self.listen(ui, action, &field, saved, link, hotkeys);
-                    } else if field.clicked() && !disabled {
-                        // The button waits for keys; it keeps the keyboard, so that the keys
-                        // pressed next come to it.
-                        self.recording = Some(action);
-                        // Started by the keyboard: the key that pressed the button is noted.
-                        let started_by = ui
-                            .input()
-                            .shortcuts
-                            .iter()
-                            .find(|shortcut| shortcut.mods == cpui::Mods::default() && is_starter_key(shortcut.key))
-                            .map(|shortcut| shortcut.key);
-                        self.starter = started_by.map(|key| (key, std::time::Instant::now()));
-                        self.said = None;
-                        ui.focus(&field);
-                    }
+            ui.row().gap(theme.spacing.xsmall).items_center().children(|ui| {
+                let words = if recording {
+                    text::INPUT_PLACEHOLDER.to_string()
+                } else {
+                    keys.as_deref().map(shown_keys).unwrap_or_else(|| text::UNASSIGNED_PLACEHOLDER.to_string())
+                };
+                let said = [label.as_str(), words.as_str()].join(": ");
+                let face = match keys.as_deref() {
+                    _ if recording => HotkeyFace::Waiting(&words),
+                    Some(keys) => HotkeyFace::Keys(keys),
+                    None => HotkeyFace::Unassigned(&words),
+                };
+                let factor = theme.ui_scaling_percent as f32 / 100.0;
+                let size = (Sizing::from(face.width(ui, theme, factor)), ui.theme().control_height_sm);
+                let field = drawn_button(ui, theme, size, |painter| face.paint(painter, theme, factor, disabled), |ui| {
+                    ui.button(&words).small().ghost().w_fill().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response()
+                });
+                land(ui, page, id, &field, disabled);
+                focused |= field.focused();
+                pressed.set(Some(field));
+                // A saved value this screen cannot read is still keys to clear. With none saved
+                // there is nothing to clear and nothing to press: the words end the row.
+                if saved.get(action).is_some_and(|keys| !keys.is_null()) {
                     let clear_words = tr!(quick_chat::CLEAR_SHORTCUT, action = &label).to_string();
-                    // A saved value this screen cannot read is still keys to clear: only an
-                    // action with none saved has nothing to clear.
-                    let cannot_clear = disabled || saved.get(action).is_none_or(Value::is_null);
-                    let clear = ui.button(own_text::CLEAR.to_string()).small().ghost().disabled(cannot_clear).aria_label(&clear_words).row_description(description.as_deref()).response();
-                    if !cannot_clear {
+                    let clear = ui
+                        .button("")
+                        .icon(IconName::Close)
+                        .icon_only()
+                        .small()
+                        .ghost()
+                        .disabled(disabled)
+                        .aria_label(&clear_words)
+                        .row_description(description.as_deref())
+                        .tooltip(&clear_words)
+                        .response();
+                    if !disabled {
                         page.tab_stop(&clear);
                     }
                     focused |= clear.focused();
-                    if clear.clicked() && !cannot_clear {
-                        self.recording = None;
-                        self.send(action, Value::Null, link);
-                    }
-                });
-                if let Some(ShortcutStatus::Active { assigned, .. }) = hotkeys.desktop().map(|desktop| desktop.status()) {
-                    if let Some(actual) = assigned.get(action) {
-                        let words = tr!(own_text::DESKTOP_ASSIGNED, keys = actual).to_string();
-                        status_readout(ui, theme, ReadoutTone::Info, &words);
-                    } else if keys.is_some() {
-                        status_readout(ui, theme, ReadoutTone::Warning, &own_text::DESKTOP_UNASSIGNED.to_string());
-                    }
-                }
-                if self.recording == Some(action) {
-                    status_readout(ui, theme, ReadoutTone::Info, &own_text::RECORDING_HINT.to_string());
-                }
-                let refused = match &self.said {
-                    Some((said_for, Said::Refused(words))) if *said_for == action => Some(words.as_str()),
-                    _ => None,
-                };
-                said_under(ui, theme, refused, self.writes.refusal(id));
-                if action == QUICK_CHAT && keys.is_none() && let Some(owner) = quick_chat_conflict(saved) {
-                    let words = tr!(own_text::QUICK_CHAT_CONFLICT, action = action_label(&owner)).to_string();
-                    status_readout(ui, theme, ReadoutTone::Info, &words);
-                }
-                if let Some((_, keys)) = self.unbound.iter().find(|(unbound, _)| unbound == action) {
-                    let words = tr!(text::ERROR_FAILED_TO_REGISTER_AT_LAUNCH, action_name = &label, hotkey = keys).to_string();
-                    status_readout(ui, theme, ReadoutTone::Warning, &words);
+                    cleared.set(clear.clicked() && !disabled);
                 }
             });
             focused
+        };
+        setting_row_trailing(ui, theme, &label, description.as_deref(), TrailingControl::Button, control, |ui| {
+            if let Some(field) = pressed.take() {
+                if recording {
+                    self.listen(ui, action, &field, saved, link, hotkeys);
+                } else if field.clicked() && !disabled {
+                    // The button waits for keys; it keeps the keyboard, so that the keys
+                    // pressed next come to it.
+                    self.recording = Some(action);
+                    // Started by the keyboard: the key that pressed the button is noted.
+                    let started_by = ui
+                        .input()
+                        .shortcuts
+                        .iter()
+                        .find(|shortcut| shortcut.mods == cpui::Mods::default() && is_starter_key(shortcut.key))
+                        .map(|shortcut| shortcut.key);
+                    self.starter = started_by.map(|key| (key, std::time::Instant::now()));
+                    self.said = None;
+                    ui.focus(&field);
+                }
+            }
+            if cleared.get() {
+                self.recording = None;
+                self.send(action, Value::Null, link);
+            }
+            if let Some(ShortcutStatus::Active { assigned, .. }) = hotkeys.desktop().map(|desktop| desktop.status()) {
+                if let Some(actual) = assigned.get(action) {
+                    let words = tr!(own_text::DESKTOP_ASSIGNED, keys = actual).to_string();
+                    status_readout(ui, theme, ReadoutTone::Info, &words);
+                } else if keys.is_some() {
+                    status_readout(ui, theme, ReadoutTone::Warning, &own_text::DESKTOP_UNASSIGNED.to_string());
+                }
+            }
+            if self.recording == Some(action) {
+                status_readout(ui, theme, ReadoutTone::Info, &own_text::RECORDING_HINT.to_string());
+            }
+            let refused = match &self.said {
+                Some((said_for, Said::Refused(words))) if *said_for == action => Some(words.as_str()),
+                _ => None,
+            };
+            said_under(ui, theme, refused, self.writes.refusal(id));
+            if action == QUICK_CHAT && keys.is_none() && let Some(owner) = quick_chat_conflict(saved) {
+                let words = tr!(own_text::QUICK_CHAT_CONFLICT, action = action_label(&owner)).to_string();
+                status_readout(ui, theme, ReadoutTone::Info, &words);
+            }
+            if let Some((_, keys)) = self.unbound.iter().find(|(unbound, _)| unbound == action) {
+                let words = tr!(text::ERROR_FAILED_TO_REGISTER_AT_LAUNCH, action_name = &label, hotkey = keys).to_string();
+                status_readout(ui, theme, ReadoutTone::Warning, &words);
+            }
         });
     }
 

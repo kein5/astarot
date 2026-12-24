@@ -27,9 +27,11 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+pub(crate) mod choices;
 mod recommendations;
 
 use astarot_i18n::keys::{model_catalog, model_downloads as text};
+use astarot_i18n::keys::cpui::settings::translation::APPLYING;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::{FontWeight, Ui};
@@ -37,9 +39,11 @@ use segal_cpui::{ReadoutTone, SegalTheme, dialog, fold, progress, separator, sta
 use serde_json::{Value, json};
 
 use astarot_core::config::{Config, keys};
+use astarot_core::controller::speech::usable_gguf;
 
 use crate::bundled_asr_proposal::{BundledAsrProposal, is_external_asr_server};
 use crate::core_link::{CoreLink, RequestId, RequestSlot, endpoint};
+use crate::feature_switches::Feature;
 use crate::model_hardware::{self, Hardware, Needs, Reason, Warning};
 use crate::fetch_flow::{self, Fetch, review_buttons, review_in};
 pub use crate::fetch_flow::{POLL_EVERY, REQUEST_WAIT};
@@ -116,7 +120,10 @@ pub struct CatalogModel {
     stronger: Vec<String>,
     speech_name: String,
     default_file: bool,
-    detects: bool,
+    /// Whether a recognition model tells the language itself.
+    pub(crate) detects: bool,
+    /// The languages a recognition model takes, by their codes; none where they are not known.
+    pub(crate) languages: Vec<String>,
     pub talk_ai_languages: Vec<String>,
     pub target: String,
     pub total_bytes: u64,
@@ -194,6 +201,7 @@ impl CatalogModel {
             speech_name: value["speech"]["name"].as_str().unwrap_or_else(|| value["profile"]["name"].as_str().unwrap_or_default()).to_owned(),
             default_file: value["speech"]["default"] != false,
             detects: value["speech"]["detects"] == true,
+            languages: texts_of(&value["speech"], "languages"),
             talk_ai_languages: if value["speech"]["default"] == false {
                 Vec::new()
             } else {
@@ -304,6 +312,11 @@ impl Job {
     /// Whether it still runs, so it can be cancelled and its state is read again.
     pub fn is_active(&self) -> bool {
         matches!(self.phase.as_str(), "queued" | "downloading" | "verifying" | "cancelling")
+    }
+
+    /// Whether it is a download whose files are still coming.
+    fn brings_files(&self) -> bool {
+        self.action == "download" && matches!(self.phase.as_str(), "queued" | "downloading")
     }
 
     /// The phase in words, with how much has come while it runs.
@@ -556,6 +569,8 @@ pub(crate) struct Review {
 
 /// What the list asks its host to do this frame; nothing is done by the list itself.
 const REVIEW_DIALOG: &str = "model-download-review";
+/// The question before a download is stopped.
+const CANCEL_DIALOG: &str = "cancel-model-download";
 /// A gap between two looks this long means the list was not shown in between.
 const SHOWN_AGAIN: Duration = Duration::from_secs(1);
 
@@ -759,17 +774,70 @@ impl ModelDownloads {
         &mut self.bundled_proposal
     }
 
+    /// What the user waits for while [`Self::is_busy`]. A model is applied by itself after its
+    /// download, which can take many minutes.
+    pub(crate) fn waits_for(&self) -> Key {
+        if self.jobs.values().any(Job::brings_files) { text::PHASE_DOWNLOADING } else { APPLYING }
+    }
+
+    /// Whether the files that `pending` applies are still coming. Their check, and the apply after
+    /// it, wait until they are here.
+    fn awaits_files(&self, pending: &PendingApply) -> bool {
+        match &pending.job_id {
+            Some(job_id) => self.jobs.get(&pending.id).is_some_and(|job| job.job_id == *job_id && job.brings_files()),
+            // The answer to the request names its job. What is here already was sent to be checked.
+            None => !pending.explicit && !self.is_downloaded(&pending.id),
+        }
+    }
+
     /// Whether the apply was sent and its reply has yet to be consumed.
     pub fn is_applying(&self, id: &str) -> bool {
         self.applying.iter().any(|apply| apply.id == id)
     }
 
-    /// Checking a local selection and applying it are asynchronous. Until the
-    /// reply arrives the server would still read the previous model's path.
+    /// Whether a model of Mic input is being checked or applied, which its start waits for. Both
+    /// are asynchronous. Until the reply arrives the server would still read the previous model's
+    /// path. The download before them can take many minutes and changes nothing yet, so the start
+    /// does not wait for it (decided on 2026-12-24).
     pub(crate) fn mic_model_changing(&self) -> bool {
         let affects_mic = |target: &str| matches!(target, "asr" | "vad");
-        self.pending_apply.as_ref().is_some_and(|p| affects_mic(p.destination()))
+        self.pending_apply.as_ref().is_some_and(|p| affects_mic(p.destination()) && !self.awaits_files(p))
             || self.applying.iter().any(|a| !a.expired && affects_mic(&a.destination))
+    }
+
+    /// Whether a step the user already agreed to fills the settings field of `target`. Silero VAD's
+    /// also comes with a recognizer, until its own download starts.
+    pub(crate) fn coming(&self, target: &str) -> bool {
+        // Another list can cancel the job. The step that waits for it here goes once the job has ended.
+        let kept = |id: &str| self.jobs.get(id).is_none_or(|job| job.phase != "cancelling");
+        let applies = self.applying.iter().filter(|apply| !apply.expired).map(|apply| (apply.destination.as_str(), &apply.companion));
+        let retries = self.apply_retries.iter().chain(&self.apply_read).map(|retry| (retry.target.as_str(), &retry.companion));
+        let vad_alone = self.companion_vad.as_ref().is_some_and(|cv| kept(&cv.after_model) && kept(&cv.vad_id))
+            || self.starting_companion.is_some()
+            || self.followups.iter().any(|step| step.companion.is_some());
+        self.pending_apply.as_ref().is_some_and(|pending| pending.destination() == target && kept(&pending.id))
+            || (target == "vad" && vad_alone)
+            || applies.chain(retries).any(|(field, companion)| field == target || (target == "vad" && companion.is_some()))
+    }
+
+    /// Whether what the user already agreed to brings all that local speech recognition lacks for
+    /// `feature`, Mic input or Listening. Both of its models are applied once they are here, and the
+    /// engine is chosen with them. A server of the user's own takes neither.
+    pub(crate) fn complete_recognition(&self, config: &Config, feature: Feature) -> bool {
+        let (recognizer, vad) = (self.coming("asr"), self.coming("vad"));
+        if !(recognizer || vad) || is_external_asr_server(Some(config)) {
+            return false;
+        }
+        let settings = config.get("SPEECH_SERVER_SETTINGS");
+        let saved = |field: &str| settings["profiles"]["asr"][field].as_str().unwrap_or_default();
+        let (model, own, speakers) = (saved("model"), saved("listening_model"), saved("diarization_model"));
+        // Listening's own model has a server of its own, which also takes the model that tells
+        // speakers apart. No download brings these two by itself.
+        let apart = !own.is_empty() && own != model;
+        let listening = feature == Feature::Listening;
+        (vad || usable_gguf(saved("vad_model")))
+            && if apart && listening { usable_gguf(own) } else { recognizer || usable_gguf(model) }
+            && (speakers.is_empty() || (apart && !listening) || usable_gguf(speakers))
     }
 
     /// The model whose review is open.
@@ -1835,17 +1903,19 @@ impl ModelDownloads {
         page.reveal_item(ui, "models.catalog", self.scroll_anchors.first().map(|(card, _)| card), !self.fetch.catalog_answered());
     }
 
+    /// Keeps a result that leads to the section with the list waiting until the core has said what
+    /// is in it: the head alone would come into view at the end of the page, with the models under
+    /// it. Without a core there is nothing to wait for.
+    pub(crate) fn wait_for_list(&self, ui: &mut Ui<'_>, page: &mut crate::settings_frame::PageUi<'_>, setting: &str, ready: bool) {
+        page.reveal_item(ui, setting, None, ready && !self.fetch.catalog_answered());
+    }
+
     /// Hands the card containers drawn in this pass to a settings page's scroll anchor so banners
     /// or notices changing height above the catalog do not shift the viewed card.
     pub fn register_scroll_anchors(&mut self, page: &mut crate::settings_frame::PageUi<'_>) {
         for (card, active) in self.scroll_anchors.drain(..) {
             page.scroll_anchor(&card, active);
         }
-    }
-
-    /// Drains the card containers drawn in this pass for a standalone scroll area's [`ScrollAnchor`](crate::scroll_anchor::ScrollAnchor).
-    pub fn take_scroll_anchors(&mut self) -> Vec<(cpui::Response, bool)> {
-        std::mem::take(&mut self.scroll_anchors)
     }
 
     /// Draws the list of models: each with its license and size, what its download is doing,
@@ -1928,6 +1998,13 @@ impl ModelDownloads {
                 ui.text(tr!(text::HARDWARE_PROBING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
             }
         });
+    }
+
+    /// Whether a model for `target` has something to say in its row: it is downloaded or checked
+    /// right now, or that failed.
+    pub(crate) fn has_news_of(&self, target: &str) -> bool {
+        let told = |id: &str| self.jobs.get(id).is_some_and(|job| job.is_active() || job.phase == "failed");
+        self.models.iter().any(|model| model.target == target && told(&model.id))
     }
 
     /// Draws one target's models inside a fold headed by the target's group name and its
@@ -2303,7 +2380,6 @@ impl ModelDownloads {
             self.open_review_for(ui, &id, config);
         }
         use astarot_i18n::keys::cpui::safeguard;
-        const CANCEL: &str = "cancel-model-download";
         if let Some(id) = pressed.cancel
             && let Some(job) = self.cancellable_job(&id)
         {
@@ -2314,11 +2390,11 @@ impl ModelDownloads {
                 }
             } else {
                 self.cancel_target = Some((id, job.job_id.clone()));
-                ui.open_dialog(CANCEL);
+                ui.open_dialog(CANCEL_DIALOG);
             }
         }
         if let Some((id, job_id)) = self.cancel_target.take()
-            && ui.is_dialog_open(CANCEL)
+            && ui.is_dialog_open(CANCEL_DIALOG)
         {
             // A replacement job for the same model needs its own confirmation.
             if let Some(link) = link
@@ -2326,13 +2402,13 @@ impl ModelDownloads {
                 && let Some(model) = self.models.iter().find(|model| model.id == id)
             {
                 let title = tr!(safeguard::CANCEL_DOWNLOAD, name = &model.name).to_string();
-                if crate::confirm::ask(ui, theme, CANCEL, &title, Some(&safeguard::CANCEL_SCOPE.to_string()), &safeguard::STOP_DOWNLOAD.to_string()) {
+                if crate::confirm::ask(ui, theme, CANCEL_DIALOG, &title, Some(&safeguard::CANCEL_SCOPE.to_string()), &safeguard::STOP_DOWNLOAD.to_string()) {
                     self.cancel(link, &id, now);
-                } else if ui.is_dialog_open(CANCEL) {
+                } else if ui.is_dialog_open(CANCEL_DIALOG) {
                     self.cancel_target = Some((id, job_id));
                 }
             } else {
-                ui.close_dialog(CANCEL);
+                ui.close_dialog(CANCEL_DIALOG);
             }
         }
         if let (Some((id, speaker)), Some(link), Some(config)) = (pressed.apply, link, config) {
@@ -2549,8 +2625,24 @@ mod tests {
     }
 
     #[test]
+    fn only_a_download_is_said_to_download() {
+        for (action, phase, words) in [
+            ("download", "queued", text::PHASE_DOWNLOADING),
+            ("download", "downloading", text::PHASE_DOWNLOADING),
+            ("download", "verifying", APPLYING),
+            ("check", "queued", APPLYING),
+            ("verify", "queued", APPLYING),
+        ] {
+            let mut list = ModelDownloads::default();
+            list.set_for_test(&json!({}), &json!({"jobs":{"asr":{"job_id":"a","action":action,"phase":phase}}}));
+            assert_eq!(list.waits_for(), words, "{action} {phase}");
+        }
+    }
+
+    #[test]
     fn mic_start_waits_for_the_selected_recognizer_before_language_validation() {
         let mut list = ModelDownloads::default();
+        list.set_for_test(&json!({}), &json!({"jobs":{"new":{"job_id":"check","action":"verify","phase":"verifying"}}}));
         let selection = PendingApply {
             explicit: true, id: "new".into(), target: "asr".into(), speaker: false, retry_if_busy: false,
             job_id: Some("check".into()), expected: json!({"model":"previous"}),
@@ -2569,6 +2661,208 @@ mod tests {
         let applied = list.applying.pop().unwrap();
         list.finish_apply(applied, &json!({"jobs":{"new":{"job_id":"check","phase":"applied"}}}));
         assert!(!list.mic_model_changing());
+    }
+
+    #[test]
+    fn mic_start_waits_for_the_check_of_a_download_and_not_for_the_download() {
+        let mut list = ModelDownloads::default();
+        let download = |job: Option<&str>| PendingApply {
+            explicit: false, id: "new".into(), target: "asr".into(), speaker: false, retry_if_busy: true,
+            job_id: job.map(Into::into), expected: json!({"model":""}),
+        };
+        list.pending_apply = Some(download(None));
+        assert!(!list.mic_model_changing(), "the start of the download is not answered yet");
+        list.pending_apply = Some(download(Some("a")));
+        for (phase, waits) in [("queued", false), ("downloading", false), ("verifying", true), ("ready", true)] {
+            list.set_for_test(&json!({}), &json!({"jobs":{"new":{"job_id":"a","action":"download","phase":phase}}}));
+            assert_eq!(list.mic_model_changing(), waits, "{phase}");
+        }
+    }
+
+    /// The other input can have used up the job of a download, and Silero VAD can be here already.
+    /// Both are checked again before they are applied, and the model of another job says nothing
+    /// about them.
+    #[test]
+    fn mic_start_waits_for_a_model_that_is_here_also_while_another_one_downloads() {
+        let mut list = ModelDownloads::default();
+        let pending = |target: &str, job: Option<&str>| PendingApply {
+            explicit: false, id: "here".into(), target: target.into(), speaker: false, retry_if_busy: true,
+            job_id: job.map(Into::into), expected: json!({"model":""}),
+        };
+        let downloaded = json!({"here":{"asr":"/models/here.gguf"}});
+        for target in ["asr", "vad"] {
+            list.set_for_test(&json!({}), &json!({"jobs":{}, "downloaded":downloaded}));
+            list.pending_apply = Some(pending(target, None));
+            assert!(list.mic_model_changing(), "the request to check {target} is not answered yet");
+            list.pending_apply = Some(pending(target, Some("a")));
+            list.set_for_test(&json!({}), &json!({"downloaded":downloaded, "jobs":{
+                "here":{"job_id":"a","action":"verify","phase":"ready"},
+                "other":{"job_id":"b","action":"download","phase":"downloading"},
+            }}));
+            assert!(list.mic_model_changing(), "{target} is checked and waits to be applied");
+        }
+    }
+
+    #[test]
+    fn a_download_completes_recognition_only_with_what_the_settings_already_have() {
+        let (dir, config) = choices::tests::memory_config();
+        let file = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"GGUF").unwrap();
+            path.to_str().unwrap().to_owned()
+        };
+        let (asr, vad) = (file("asr.gguf"), file("vad.gguf"));
+        let gone = dir.path().join("gone.gguf");
+        let gone = gone.to_str().unwrap();
+        for (target, speaker, server, model, vad_model, completes) in [
+            ("asr", false, "bundled", "", vad.as_str(), true),
+            ("vad", false, "bundled", asr.as_str(), "", true),
+            ("asr", false, "bundled", "", "", false),
+            ("vad", false, "bundled", "", "", false),
+            // For Listening alone. Mic input still has no recognizer.
+            ("asr", true, "bundled", "", vad.as_str(), false),
+            // The settings name a file that is no longer there.
+            ("asr", false, "bundled", "", gone, false),
+            ("vad", false, "bundled", gone, "", false),
+            // A server of the user's own takes neither model.
+            ("asr", false, "external", "", vad.as_str(), false),
+            ("vad", false, "external", asr.as_str(), "", false),
+        ] {
+            config.update("SPEECH_SERVER_SETTINGS", |saved| {
+                let mut saved = saved.clone();
+                saved["profiles"]["asr"]["model"] = json!(model);
+                saved["profiles"]["asr"]["vad_model"] = json!(vad_model);
+                saved
+            });
+            config.update("REALTIME_ASR_SETTINGS", |saved| {
+                let mut saved = saved.clone();
+                saved["server"] = json!(server);
+                saved
+            });
+            let mut list = ModelDownloads::default();
+            assert!(!list.complete_recognition(&config, Feature::MicInput));
+            list.pending_apply = Some(PendingApply {
+                explicit: true, id: "new".into(), target: target.into(), speaker, retry_if_busy: false,
+                job_id: Some("check".into()), expected: json!({"model":""}),
+            });
+            for feature in [Feature::MicInput, Feature::Listening] {
+                assert_eq!(list.complete_recognition(&config, feature), completes, "{feature:?}: {target} for Listening alone: {speaker}, with {model:?} and {vad_model:?} on the {server} server");
+            }
+        }
+    }
+
+    #[test]
+    fn a_step_the_core_put_off_still_completes_recognition() {
+        let (dir, config) = choices::tests::memory_config();
+        let now = Instant::now();
+        let companion = CompanionVad {
+            after_model: "asr".into(), asr_settled: false, vad_id: "vad".into(),
+            check_only: false, attempts: 0, catalog_version: "v1".into(), job_id: Some("first".into()),
+        };
+        let apply = || ApplyRequest {
+            expected: json!({"model":""}), destination: "asr".into(), request_id: RequestId::for_test(1), id: "asr".into(),
+            job_id: "first".into(), slot: RequestSlot::default(), sent: now, expired: false, retry_if_busy: true,
+            companion: Some(companion.clone()),
+        };
+        let mut list = ModelDownloads::default();
+        list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"ready"}}}));
+
+        // The core was busy with another model.
+        list.reject_apply(apply(), "download_busy");
+        assert!(list.complete_recognition(&config, Feature::MicInput), "the apply waits for its turn");
+        assert!(list.restore_followup(now));
+        assert!(list.apply_read.is_some());
+        assert!(list.complete_recognition(&config, Feature::MicInput), "the job is read again before the apply");
+        let retry = list.apply_read.take().unwrap();
+        list.resume_auto_apply(retry);
+        assert!(list.complete_recognition(&config, Feature::MicInput), "the apply is about to be sent again");
+
+        // The recognizer is applied. The VAD model of the same consent waits for its turn.
+        config.update("SPEECH_SERVER_SETTINGS", |saved| {
+            let path = dir.path().join("asr.gguf");
+            std::fs::write(&path, b"GGUF").unwrap();
+            let mut saved = saved.clone();
+            saved["profiles"]["asr"]["model"] = json!(path);
+            saved
+        });
+        let mut list = ModelDownloads::default();
+        list.finish_apply(apply(), &json!({"jobs":{"asr":{"job_id":"first","phase":"applied"}}}));
+        assert!(list.companion_vad.is_none());
+        assert!(list.complete_recognition(&config, Feature::MicInput), "the VAD model has yet to start");
+
+        // An apply without an answer in time is not waited for.
+        let mut list = ModelDownloads::default();
+        list.applying.push(apply());
+        assert!(list.complete_recognition(&config, Feature::MicInput));
+        assert!(list.applying[0].expire(now + REQUEST_WAIT));
+        assert!(!list.complete_recognition(&config, Feature::MicInput));
+    }
+
+    #[test]
+    fn a_download_completes_an_input_only_with_the_models_that_it_loads() {
+        let (dir, config) = choices::tests::memory_config();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+        let (asr, own, gone) = (path("asr.gguf"), path("own.gguf"), path("gone.gguf"));
+        for there in [&asr, &own] {
+            std::fs::write(there, b"GGUF").unwrap();
+        }
+        let (asr, own, gone) = (asr.as_str(), own.as_str(), gone.as_str());
+        for (target, model, listening_model, diarization_model, completes) in [
+            ("vad", asr, "", "", [true, true]),
+            ("vad", asr, own, "", [true, true]),
+            ("vad", asr, gone, "", [true, false]),
+            ("vad", gone, own, "", [false, true]),
+            ("asr", "", own, "", [true, true]),
+            ("asr", "", gone, "", [true, false]),
+            // One server hears both inputs, and tells speakers apart.
+            ("vad", asr, "", gone, [false, false]),
+            ("vad", asr, asr, gone, [false, false]),
+            // Listening's own server does.
+            ("vad", asr, own, gone, [true, false]),
+            ("vad", asr, own, asr, [true, true]),
+        ] {
+            config.update("SPEECH_SERVER_SETTINGS", |saved| {
+                let mut saved = saved.clone();
+                let row = &mut saved["profiles"]["asr"];
+                row["model"] = json!(model);
+                row["listening_model"] = json!(listening_model);
+                row["diarization_model"] = json!(diarization_model);
+                row["vad_model"] = json!(if target == "vad" { "" } else { asr });
+                saved
+            });
+            let pending = PendingApply {
+                explicit: true, id: "new".into(), target: target.into(), speaker: false, retry_if_busy: false,
+                job_id: Some("check".into()), expected: json!({"model":""}),
+            };
+            let list = ModelDownloads { pending_apply: Some(pending), ..ModelDownloads::default() };
+            let told = [Feature::MicInput, Feature::Listening].map(|feature| list.complete_recognition(&config, feature));
+            assert_eq!(told, completes, "{target} with {model:?}, {listening_model:?} for Listening and {diarization_model:?} for the speakers");
+        }
+    }
+
+    #[test]
+    fn a_download_that_another_list_cancels_is_no_longer_on_its_way() {
+        let mut list = ModelDownloads::default();
+        let coming = |list: &ModelDownloads| ["asr", "vad"].map(|target| list.coming(target));
+        list.pending_apply = Some(PendingApply {
+            explicit: false, id: "asr".into(), target: "asr".into(), speaker: false, retry_if_busy: false,
+            job_id: Some("first".into()), expected: json!({"model":""}),
+        });
+        list.companion_vad = Some(CompanionVad {
+            after_model: "asr".into(), asr_settled: false, vad_id: "vad".into(),
+            check_only: false, attempts: 0, catalog_version: "v1".into(), job_id: Some("first".into()),
+        });
+        list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"downloading"}, "voice":{"job_id":"other","phase":"cancelling"}}}));
+        assert_eq!(coming(&list), [true, true]);
+        list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"cancelling"}}}));
+        assert_eq!(coming(&list), [false, false]);
+
+        list.pending_apply = None;
+        list.companion_vad.as_mut().unwrap().asr_settled = true;
+        list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"applied"}, "vad":{"job_id":"second","phase":"downloading"}}}));
+        assert_eq!(coming(&list), [false, true]);
+        list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"applied"}, "vad":{"job_id":"second","phase":"cancelling"}}}));
+        assert_eq!(coming(&list), [false, false]);
     }
 
     #[test]

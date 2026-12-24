@@ -9,7 +9,7 @@
 //! user's text.
 //!
 //! A request given a [`Cancel`] ends within about 20 ms of its cancel, whether it is connecting
-//! or waiting for the answer (decision 81 in `docs/internals/core-integration.md`).
+//! or waiting for the answer (decision 81 in `docs/records/core-integration.md`).
 //!
 //! [`models/network_policy.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/network_policy.py
 
@@ -28,8 +28,8 @@ pub use astarot_net_transport::url::{is_local_host, is_local_ip, Url};
 /// Stops the requests and connections it is given: a connection being made is given up, and a
 /// read waiting for the peer ends, within about 20 ms. Clones share it; a cancel is final.
 pub use astarot_net_transport::Cancel;
-/// A connection opened by [`open_stream`]: plain on this PC and the LAN, TLS with the Mozilla
-/// roots everywhere else.
+/// A connection to a request's host: plain on this PC and the LAN, TLS with the Mozilla roots
+/// everywhere else.
 pub use astarot_net_transport::Stream;
 
 /// The most a response body may have. A model list or a translation is far smaller.
@@ -174,14 +174,6 @@ impl<'a> Request<'a> {
         self.cancel = Some(cancel.clone());
         self
     }
-}
-
-/// Opens a connection to the URL's host for a protocol of its own over it (a WebSocket), under the
-/// same rules as a request: plain HTTP only to this PC and the LAN, TLS with the Mozilla roots
-/// otherwise, and an HTTPS one through `proxy` when given. Each read waits at most
-/// `timeouts.read`; a `cancel` gives the connection up and ends a read within about 20 ms.
-pub fn open_stream(url: &Url, timeouts: Timeouts, cancel: Option<&Cancel>, proxy: Option<&Proxy>) -> Result<Stream, HttpError> {
-    open_url(url, timeouts, cancel, proxy).map_err(from_open)
 }
 
 /// Sends one request and reads the whole answer. A request whose [`Cancel`] is cancelled fails

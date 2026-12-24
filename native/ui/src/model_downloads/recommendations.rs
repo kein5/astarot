@@ -152,7 +152,7 @@ impl ModelDownloads {
         let purposes = config.and_then(|c| picked_purposes(&c.read(keys::USAGE_PRESETS)));
         let focus = focus_of(purposes.as_deref());
         // Translation shows both recognition switches. With neither visible, assume both.
-        let both = focus.translation || !focus.recognition;
+        let both = focus.translation || !focus.recognition();
         let settings = config.map(|c| c.get("SPEECH_SERVER_SETTINGS")).unwrap_or_default();
         let device = |target: &str| {
             settings["profiles"][target]["device"]

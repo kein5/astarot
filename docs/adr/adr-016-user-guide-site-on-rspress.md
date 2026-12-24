@@ -21,6 +21,8 @@ evidence:
 [日本語版](#adr-016-利用者向けのサイトの土台を-vitepress-から-rspressreactに替える日本語版)
 
 > **Reassessment, 2026-12-14.** Shipping CPUI in 0.9.0 triggered section 6. Keep Rspress and React for the guide. The site builds independently from `site/package.json`, with its own theme and assets in `site/public/mascot/`. It no longer shares the desktop component package.
+>
+> **Note, 2026-12-23.** The authoritative place of the mascot's assets is `site/public/mascot/`, not `docs/brand/astarot/mascot/` as section 2 lists. Only the guide shows the mascot, and the files have been kept there since the pages moved to Rspress. `docs/brand/README.md` lists them.
 
 Status: Accepted (2026-11-20). Of the decisions in the site redesign (PR #701), this replaces only "keep VitePress as the base" and "build the components in Vue". The other decisions do not change.
 Date: 2026-11-20
@@ -100,6 +102,8 @@ Migration approach
 # ADR-016: 利用者向けのサイトの土台を VitePress から Rspress（React）に替える（日本語版）
 
 > **2026-12-14の再評価。** 0.9.0でCPUIに移行し、6節の条件を満たしました。ガイドはRspressとReactを維持します。サイトは`site/package.json`から独立してビルドでき、専用のテーマと`site/public/mascot/`の素材を使います。アプリと部品パッケージを共有する前提はなくなりました。
+>
+> **2026-12-23の注記。** マスコットの素材の正本の場所は、2節に挙げた `docs/brand/astarot/mascot/` ではなく `site/public/mascot/` とします。マスコットを表示するのはガイドだけで、Rspressへ移してからの実物もここにあるためです。ファイルの一覧は `docs/brand/README.md` にあります。
 
 Status: 採用（2026-11-20）。サイトの再設計（PR #701）の決定のうち、「土台は VitePress のまま」と「部品は Vue で作る」だけを置き換える。ほかの決定は変えない。
 Date: 2026-11-20

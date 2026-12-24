@@ -69,22 +69,27 @@ impl IconTools {
 
     /// Give a reason to disable a command while keeping it reachable by Tab.
     pub fn command(&mut self, ui: &mut Ui<'_>, icon: IconName, label: &str, unavailable: Option<&str>) -> Response {
+        self.told_command(ui, icon, label, unavailable.unwrap_or_default(), unavailable.is_none())
+    }
+
+    /// The same for a command whose `words` say more under its name: what a press does, or why it
+    /// does nothing while it is not `available`.
+    pub fn told_command(&mut self, ui: &mut Ui<'_>, icon: IconName, label: &str, words: &str, available: bool) -> Response {
         // Set the square size explicitly. CPUI's icon_only attaches an independent
         // tooltip to each button, which overlaps the focused neighbour's hint.
         let mut style = ui.theme();
         style.spacing = 0.;
+        let words = (!words.is_empty()).then_some(words);
         // Disabled widgets cannot receive hover events. Their parent can.
         let (response, anchor) = ui.row().children_with_response(|ui| {
             ui.with_theme(style, |ui| {
                 let button = ui.button("").w(style.control_height_sm).icon(icon).small().ghost().aria_label(label);
-                if let Some(reason) = unavailable {
-                    button.disabled(true).focusable_when_disabled(true).aria_description(reason).response()
-                } else {
-                    button.response()
-                }
+                let button = if let Some(words) = words { button.aria_description(words) } else { button };
+                // The keyboard keeps its place when a press leaves the command with nothing to do.
+                button.disabled(!available).focusable_when_disabled(true).response()
             })
         });
-        self.record(anchor, response, label, unavailable)
+        self.record(anchor, response, label, words)
     }
 
     /// A command for small steps, such as a zoom. It acts as the press starts and again every
@@ -257,7 +262,7 @@ mod tests {
 
     #[test]
     fn a_held_command_repeats_until_the_press_ends_or_leaves_it() {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(200., 120., 1.).unwrap();
@@ -341,7 +346,7 @@ mod tests {
     #[test]
     fn tab_reaches_the_reason_but_cannot_activate_a_disabled_command() {
         for (scale, width) in [(100, 300.), (200, 360.), (100, 186.)] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(scale).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(scale).with_reduced_motion(true);
             let mut app = Tools(theme, true, 0);
             let mut ctx = Context::new(theme.to_cpui_theme());
             ctx.set_window_focused(true);
@@ -408,7 +413,7 @@ mod tests {
     #[test]
     fn keyboard_changes_the_readout_without_moving_the_bell() {
         for scale in [100, 200] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+            let theme = SegalTheme::lilac().with_ui_scaling(scale);
             let mut ctx = Context::new(theme.to_cpui_theme());
             ctx.set_window_focused(true);
             let mut target = Offscreen::new(300., 100., 1.).unwrap();

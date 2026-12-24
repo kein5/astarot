@@ -83,8 +83,8 @@ pub fn group<R>(ui: &mut Ui<'_>, style: Style, label: &str, body: impl FnOnce(&m
 }
 
 /// The theme CPUI's tab bar is drawn with: no fill under the tabs, the selected one raised as the
-/// chosen item of the kit's toggle group is (`packages/segal/src/Toggle.css.ts`), and tabs as
-/// high as a compact control.
+/// chosen item of the browser kit's toggle group was (`packages/segal/src/Toggle.css.ts` in
+/// v0.8.0), and tabs as high as a compact control.
 fn tabs_theme(base: &Theme, theme: &SegalTheme) -> Theme {
     let p = theme.palette;
     Theme {
@@ -402,7 +402,8 @@ pub fn combobox<V: PartialEq + Clone, T: Display>(
 }
 
 /// The theme a dialog's panel is drawn with: the dialogs' ground and edge, the dialog radius, no
-/// shadow, and a title of the title size (`packages/segal/src/Dialog.css.ts`).
+/// shadow, and a title of the title size, as in the browser kit (`packages/segal/src/Dialog.css.ts`
+/// in v0.8.0).
 fn dialog_theme(base: &Theme, theme: &SegalTheme) -> Theme {
     let p = theme.palette;
     // CPUI sets a panel's title half way between body text and a heading.
@@ -437,7 +438,17 @@ pub fn dialog<R>(
     let outer = ui.theme();
     let scoped = dialog_theme(&outer, theme);
     // The panel is the dialog's; what stands in it keeps the look it has anywhere else.
-    ui.with_theme(scoped, |ui| ui.dialog(key).title(title).children(|ui| ui.with_theme(outer, body)))
+    ui.with_theme(scoped, |ui| ui.dialog(key).title(title).children(|ui| ui.with_theme(outer, on_raised(theme, body))))
+}
+
+/// `body` for a panel as light as a tooltip is elsewhere, such as a dialog: the tooltips opened in
+/// it are one step lighter, so that their edge shows on it.
+pub fn on_raised<R>(theme: &SegalTheme, body: impl FnOnce(&mut Ui<'_>) -> R) -> impl FnOnce(&mut Ui<'_>) -> R {
+    let tooltip = theme.palette.secondary_hover;
+    move |ui| {
+        let base = ui.theme();
+        ui.with_theme(Theme { tooltip, ..base }, body)
+    }
 }
 
 /// The words of a [`confirm_dialog`].
@@ -598,8 +609,8 @@ pub struct DangerButton<'a> {
 /// outline button, whose words take the failed color. Under the pointer its fill sinks to the
 /// canvas, as the destructive confirmation's does. Pressed, CPUI lightens that fill a little
 /// toward the words, and the red words still reach 4.5:1 on it; from the raised surface, the
-/// Tauri kit's fill under the pointer (`packages/segal/src/Button.css.ts`, `danger`), they would
-/// not in every theme. [`danger_button`] draws one; a caller that sets more of the button (its
+/// browser kit's fill under the pointer (`danger` in `packages/segal/src/Button.css.ts` of v0.8.0),
+/// they would not in every theme. [`danger_button`] draws one; a caller that sets more of the button (its
 /// width, its tooltip) declares `ui.button(..).outline()` in it.
 pub fn danger_theme(base: &Theme, theme: &SegalTheme) -> Theme {
     let p = theme.palette;
@@ -646,9 +657,25 @@ pub fn danger_button(ui: &mut Ui<'_>, theme: &SegalTheme, text: impl Display, bu
     })
 }
 
-/// The size of CPUI's switch track in logical px, which no UI scaling changes (`switch.rs` of
-/// CPUI 0.2.0).
+/// The size of CPUI's switch track in logical px, which no UI scaling changes, and the room it
+/// keeps after it for the switch's words (`switch.rs` of CPUI 0.4.2).
 const SWITCH_TRACK: (f32, f32) = (36.0, 20.0);
+const SWITCH_WORDS_GAP: f32 = 8.0;
+
+/// How far a switch's target reaches over and under the room it takes, at 100%.
+const SWITCH_REACH: f32 = 4.0;
+
+/// How wide a switch without words is with the room it keeps after its track.
+pub(crate) fn switch_width(theme: &SegalTheme) -> f32 {
+    (SWITCH_TRACK.0 * theme.ui_scaling_percent as f32 / 100.0).max(SWITCH_TRACK.0 + SWITCH_WORDS_GAP)
+}
+
+/// How large a switch is drawn, as a share of CPUI's: 29 by 16 px at 100% (decided on 2026-12-23).
+/// It grows with the UI scaling up to CPUI's own 36 by 20 px, which it reaches at 125%. The switch
+/// on a node's card is drawn at the same share of its own full size.
+pub(crate) fn switch_scale(theme: &SegalTheme) -> f32 {
+    (0.8 * theme.ui_scaling_percent as f32 / 100.0).clamp(0.8, 1.0)
+}
 
 /// How a [`scaled_switch`] is named and whether it takes a press.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -664,9 +691,14 @@ pub struct SwitchOptions<'a> {
     /// which grows toward the row's start. Otherwise it stands at the start, where it heads its
     /// column, as in a settings row, and the target grows toward the end.
     pub at_row_end: bool,
+    /// Tab passes the switch by, where it is one of a group of which only one part at a time is a
+    /// stop, as a card of a graph.
+    pub skip_tab: bool,
 }
 
-/// CPUI's switch on a target that grows with the UI scaling (impeccable critique P2 #13).
+/// CPUI's switch, drawn smaller, on a target that grows with the UI scaling (impeccable critique
+/// P2 #13). It takes the room of a full one: its words keep their size and its track starts or
+/// ends where a full one would. Only the height of a line of words is rounded anew.
 ///
 /// A minimum width on an unlabeled CPUI switch centers the track. Keep the
 /// row so the track stays at the requested edge. Mouse presses can cross the
@@ -676,22 +708,29 @@ pub struct SwitchOptions<'a> {
 /// switch or by its target.
 pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: impl Display, options: SwitchOptions<'_>) -> Response {
     let factor = theme.ui_scaling_percent as f32 / 100.0;
-    let (width, height) = (SWITCH_TRACK.0 * factor, SWITCH_TRACK.1 * factor);
-    let row = if options.at_row_end { ui.row().justify_end() } else { ui.row() };
+    let (drawn, tall) = (switch_scale(theme), factor.max(1.0));
+    let switch = |ui: &mut Ui<'_>| {
+        let mut element = ui.switch(on, text).tab_stop(!options.skip_tab);
+        if let Some(name) = options.name {
+            element = element.aria_label(name);
+        }
+        if let Some(description) = options.description {
+            element = element.aria_description(description);
+        }
+        element.response()
+    };
+    // The room after the track shrinks with it. This gives back what is missing at a row's end.
+    let row = if options.at_row_end { ui.row().justify_end().pr(SWITCH_WORDS_GAP * (1.0 - drawn)) } else { ui.row() };
     let (mut response, target) = row
-        .min_w(width)
-        .min_h(height)
+        .min_w(switch_width(theme))
+        .min_h((SWITCH_TRACK.1 + 2.0 * SWITCH_REACH) * tall)
+        .my(-SWITCH_REACH * tall)
         .items_center()
         .disabled(options.disabled)
         .children_with_response(|ui| {
-            let mut element = ui.switch(on, text);
-            if let Some(name) = options.name {
-                element = element.aria_label(name);
-            }
-            if let Some(description) = options.description {
-                element = element.aria_description(description);
-            }
-            element.response()
+            let base = ui.theme();
+            let words = Theme { font_size: base.font_size / drawn, ..base };
+            ui.row().scale(drawn).children(|ui| ui.with_theme(words, switch))
         });
     let let_go = target.released() || response.released();
     let across = let_go && !response.clicked() && (target.hovered() || response.hovered());
@@ -828,7 +867,7 @@ mod tests {
         }
 
         for reduced in [false, true] {
-            let theme = SegalTheme::dark_studio().with_reduced_motion(reduced);
+            let theme = SegalTheme::lilac().with_reduced_motion(reduced);
             let mut ctx = Context::new(theme.to_cpui_theme());
             let mut target = Offscreen::new(240., 48., 1.).unwrap();
             let mut app = Bar(Some(theme));
@@ -863,6 +902,7 @@ mod tests {
         confirmed: u32,
         /// The surface of the theme the dialog's content was declared with.
         inner_surface: Option<Color>,
+        inner_tooltip: Option<Color>,
         /// Where the combobox's field is: CPUI's combobox node covers only the text in it.
         field: Rect,
     }
@@ -910,6 +950,7 @@ mod tests {
                     });
                     dialog(ui, &theme, "review", REVIEW_TITLE, |ui| {
                         self.inner_surface = Some(ui.theme().surface);
+                        self.inner_tooltip = Some(ui.theme().tooltip);
                         let first = ui.button(FETCH).response();
                         focus_when_shown(ui, &first);
                         if ui.button(CLOSE).clicked() {
@@ -940,7 +981,7 @@ mod tests {
     impl Stage {
         /// The gallery in the default theme, without motion, in a window wide enough for all of it.
         fn new() -> Self {
-            Self::with(SegalTheme::dark_studio().with_reduced_motion(true), 900.0, 600.0, false)
+            Self::with(SegalTheme::lilac().with_reduced_motion(true), 900.0, 600.0, false)
         }
 
         fn with(theme: SegalTheme, width: f32, height: f32, long: bool) -> Self {
@@ -955,6 +996,7 @@ mod tests {
                 placement: (ToastPlacement::Settings, 0.0),
                 confirmed: 0,
                 inner_surface: None,
+                inner_tooltip: None,
                 field: Rect::new(0.0, 0.0, 0.0, 0.0),
             };
             let mut ctx = Context::new(theme.to_cpui_theme());
@@ -1190,7 +1232,7 @@ mod tests {
 
     #[test]
     fn the_keyboard_moves_through_the_tabs() {
-        let mut stage = Stage::with(SegalTheme::dark_studio().with_reduced_motion(true), 900.0, 600.0, true);
+        let mut stage = Stage::with(SegalTheme::lilac().with_reduced_motion(true), 900.0, 600.0, true);
         stage.tab_to(Role::TabList, TABS_LABEL);
         stage.key(Key::Right);
         assert_eq!(stage.app.page, 1);
@@ -1215,7 +1257,7 @@ mod tests {
 
     #[test]
     fn tabs_too_wide_for_their_container_scroll_sideways() {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut stage = Stage::with(theme, 480.0, 600.0, true);
         let p = stage.palette();
         // The page is 480 - 192 (the rail) - 2 × 16 (its padding) wide.
@@ -1315,7 +1357,7 @@ mod tests {
     #[test]
     fn the_combobox_takes_a_press_anywhere_on_its_field_at_any_ui_scaling() {
         for percent in [100, 150, 200] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
             let mut stage = Stage::with(theme, 900.0, 600.0, false);
             let field = stage.app.field;
             assert_eq!(field.h, theme.to_cpui_theme().control_height, "{percent}%: the field's height");
@@ -1383,6 +1425,8 @@ mod tests {
             assert_pixel(&stage, under, on(p.canvas, p.scrim), &format!("{name}: no shadow under it"));
             // What stands in the dialog is drawn as anywhere else.
             assert_eq!(stage.app.inner_surface, Some(p.surface), "{name}");
+            // But for a tooltip, which has the dialog's color elsewhere and would show no edge.
+            assert_eq!((stage.app.inner_tooltip, theme.to_cpui_theme().tooltip), (Some(p.secondary_hover), p.dialog), "{name}");
         }
     }
 
@@ -1511,7 +1555,7 @@ mod tests {
 
     #[test]
     fn a_notice_slides_over_the_rail_only_in_a_window_too_narrow_for_it() {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         // Room for a readable notice beside the rail: it stays clear of the rail.
         let mut stage = Stage::with(theme, 600.0, 400.0, false);
         stage.app.rail = 200.0;
@@ -1634,7 +1678,7 @@ mod tests {
         for percent in [40, 70, 100, 150, 200] {
             for width in [320.0_f32, 480.0, 900.0] {
                 for long in [false, true] {
-                    let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+                    let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
                     let mut stage = Stage::with(theme, width, 600.0, long);
                     let at = format!("{percent}% at {width} px, long labels: {long}");
                     let (pages, nav) = (stage.app.pages(), stage.app.nav());
@@ -1692,7 +1736,7 @@ mod tests {
                 assert!(stage.shot() == first, "{what}: frame {frame} after it differs");
             }
         };
-        let still = SegalTheme::dark_studio().with_reduced_motion(true);
+        let still = SegalTheme::lilac().with_reduced_motion(true);
         assert_eq!(still.to_cpui_theme().motion, 0.0);
         let mut stage = Stage::with(still, 900.0, 600.0, false);
         settled(&mut stage, "the bar of work of unknown length");
@@ -1721,7 +1765,7 @@ mod tests {
         stage.frames(1);
         settled(&mut stage, "the tabs' mark");
 
-        let mut stage = Stage::with(SegalTheme::dark_studio(), 900.0, 600.0, false);
+        let mut stage = Stage::with(SegalTheme::lilac(), 900.0, 600.0, false);
         let first = stage.shot();
         assert!((0..12).any(|_| {
             stage.frames(1);
@@ -1767,7 +1811,7 @@ mod tests {
             dump(&stage, &format!("{name}-question"));
         }
         for (percent, width) in [(40, 480.0), (200, 480.0), (150, 900.0)] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
             let mut stage = Stage::with(theme, width, 600.0, true);
             stage.click(Role::Button, NOTIFY);
             dump(&stage, &format!("long-{percent}-{width}"));
@@ -1918,7 +1962,7 @@ mod tests {
     }
 
     fn rail_and_fold(compact: bool, reduced_motion: bool) -> Bench<RailAndFold> {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(reduced_motion);
+        let theme = SegalTheme::lilac().with_reduced_motion(reduced_motion);
         Bench::new(theme, RailAndFold { theme, compact, page: 1, pressed: 0, open: false, fold_returned: None })
     }
 
@@ -1942,10 +1986,10 @@ mod tests {
         assert_eq!((wide.y, wide.h), (narrow.y, narrow.h));
         assert_eq!(wide.w, sidebar_width(&full.app.theme) - 16.0);
         assert_eq!(narrow.w, sidebar_compact_width(&icons.app.theme) - 16.0);
-        assert_eq!(sidebar_compact_width(&SegalTheme::dark_studio().with_ui_scaling(100)), 56.0);
-        assert_eq!(sidebar_compact_width(&SegalTheme::dark_studio().with_ui_scaling(200)), 112.0);
+        assert_eq!(sidebar_compact_width(&SegalTheme::lilac().with_ui_scaling(100)), 56.0);
+        assert_eq!(sidebar_compact_width(&SegalTheme::lilac().with_ui_scaling(200)), 112.0);
         // At 40% scale the rail keeps room for its padding plus CPUI's item padding and 13 px icon.
-        let low = SegalTheme::dark_studio().with_ui_scaling(40);
+        let low = SegalTheme::lilac().with_ui_scaling(40);
         assert!(sidebar_compact_width(&low) >= 2.0 * low.spacing.small + 29.0);
     }
 
@@ -2073,7 +2117,7 @@ mod tests {
     }
 
     fn switch_bench(percent: i64, disabled: bool) -> Bench<ScaledSwitch> {
-        let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
         Bench::new(theme, ScaledSwitch { theme, on: false, changed: 0, disabled, off_while_saving: false })
     }
 
@@ -2083,14 +2127,12 @@ mod tests {
             let mut bench = switch_bench(percent, false);
             let own = rect_of(&bench.node(Role::Switch, AUTO));
             let factor = percent as f32 / 100.0;
-            let (width, height) = (36.0 * factor, 20.0 * factor);
-            // The box the track would fill at this scaling, from the switch's start and around
-            // its middle. Above 100% its far corner is outside what CPUI's switch takes.
+            let (width, height) = ((36.0 * factor).max(44.0), 28.0 * factor);
+            // The box the track would fill at this scaling and a little over and under it, from
+            // the switch's start and around its middle. Its far corner is outside what is drawn.
             let top = own.y + own.h / 2.0 - height / 2.0;
             let corner = (own.x + width - 1.0, top + height - 1.0);
-            if percent > 100 {
-                assert!(corner.0 > own.x + own.w || corner.1 > own.y + own.h, "{percent}%: {own:?}");
-            }
+            assert!(corner.0 > own.x + own.w || corner.1 > own.y + own.h, "{percent}%: {own:?}");
             bench.click_at(corner.0, corner.1);
             assert!(bench.app.on, "{percent}%: a press in the box turns the switch on");
             assert_eq!(bench.app.changed, 1, "{percent}%: and says it changed once");
@@ -2233,59 +2275,90 @@ mod tests {
         assert_eq!((bench.app.on, bench.app.changed), (false, 0));
     }
 
+    /// How much smaller than CPUI's own a switch is drawn at each UI scaling.
+    const DRAWN: [(i64, f32); 6] = [(40, 0.8), (75, 0.8), (100, 0.8), (110, 0.88), (125, 1.0), (200, 1.0)];
+
     #[test]
-    fn up_to_100_percent_the_switch_stands_where_cpuis_own_does() {
-        for percent in [40, 75, 100] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+    fn up_to_100_percent_the_switch_takes_the_room_of_cpuis_own() {
+        for (percent, drawn) in DRAWN.into_iter().filter(|(percent, _)| *percent <= 100) {
+            let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
             let bench = Bench::new(theme, BesideBare { theme, values: [false; 2] });
             let (bare, segal) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
             let (after_bare, after) = (rect_of(&bench.node(Role::Button, AFTER_BARE)), rect_of(&bench.node(Role::Button, CLOSE)));
-            assert_eq!((segal.y, segal.w, segal.h), (bare.y, bare.w, bare.h), "{percent}%: the switch");
+            assert!((segal.w - bare.w * drawn).abs() < 0.01 && segal.h <= bare.h, "{percent}%: {segal:?} beside {bare:?}");
+            assert!((segal.y + segal.h / 2.0 - bare.y - bare.h / 2.0).abs() < 0.01, "{percent}%: {segal:?} beside {bare:?}");
             assert_eq!(after.y, after_bare.y, "{percent}%: what follows it");
         }
     }
 
-    /// CPUI's switch and Segal's, each at the end of a row after its name, as on the control
-    /// panel.
-    struct AtRowEnd {
-        theme: SegalTheme,
-        values: [bool; 2],
-        changed: u32,
-    }
-
-    impl App for AtRowEnd {
-        fn ui(&mut self, ui: &mut Ui<'_>) {
-            let theme = self.theme;
-            let [bare, segal] = &mut self.values;
-            let mut changed = false;
-            ui.column().w(320.0).p(16.0).gap(12.0).children(|ui| {
-                ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                    ui.text(AFTER_BARE).w_fill();
-                    ui.switch(bare, "").aria_label(BARE);
+    #[test]
+    fn the_words_of_a_switch_keep_their_size() {
+        struct Words(SegalTheme, [bool; 2]);
+        impl App for Words {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let Self(theme, [bare, segal]) = self;
+                ui.column().p(16.0).gap(12.0).items_start().children(|ui| {
+                    ui.switch(bare, "Choose by itself").aria_label(BARE);
+                    scaled_switch(ui, theme, segal, "Choose by itself", SwitchOptions { name: Some(AUTO), ..SwitchOptions::default() });
                 });
-                ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                    ui.text(CLOSE).w_fill();
-                    let options = SwitchOptions { name: Some(AUTO), at_row_end: true, ..SwitchOptions::default() };
-                    changed = scaled_switch(ui, &theme, segal, "", options).changed();
-                });
-            });
-            self.changed += u32::from(changed);
+            }
+        }
+        for (percent, drawn) in DRAWN {
+            let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
+            let mut bench = Bench::new(theme, Words(theme, [false; 2]));
+            let (bare, segal) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
+            // Only the track and the room after it are smaller. The text may be a pixel wider.
+            let (words, own) = (bare.w - 44.0, segal.w - 44.0 * drawn);
+            assert!(words > 40.0 && (own - words).abs() <= 1.0, "{percent}%: {own} for {words}");
+            bench.click_at(segal.x + segal.w - 4.0, segal.y + segal.h / 2.0);
+            assert_eq!(bench.app.1, [false, true], "{percent}%: a press on the words");
         }
     }
 
     #[test]
-    fn at_a_rows_end_the_switch_keeps_its_place_and_its_target_grows_toward_the_name() {
-        for percent in [100, 200] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
-            let mut bench = Bench::new(theme, AtRowEnd { theme, values: [false; 2], changed: 0 });
+    fn at_a_rows_end_the_switch_ends_where_cpuis_does_and_is_no_harder_to_press() {
+        /// CPUI's switch and Segal's, each at the end of a row after its name.
+        struct AtRowEnd(SegalTheme, [bool; 2]);
+        impl App for AtRowEnd {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let Self(theme, [bare, segal]) = self;
+                ui.column().w(320.0).p(16.0).gap(40.0).children(|ui| {
+                    ui.row().w_fill().items_center().children(|ui| {
+                        ui.text(AFTER_BARE).w_fill();
+                        ui.switch(bare, "").aria_label(BARE);
+                    });
+                    ui.row().w_fill().items_center().children(|ui| {
+                        ui.text(CLOSE).w_fill();
+                        scaled_switch(ui, theme, segal, "", SwitchOptions { name: Some(AUTO), at_row_end: true, ..SwitchOptions::default() });
+                    });
+                });
+            }
+        }
+        for (percent, drawn) in DRAWN {
+            let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
+            let mut bench = Bench::new(theme, AtRowEnd(theme, [false; 2]));
             let (bare, own) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
-            assert_eq!((own.x, own.w, own.h), (bare.x, bare.w, bare.h), "{percent}%: the switch stands where CPUI's does");
-            let width = 36.0 * percent as f32 / 100.0;
-            let start = own.x + own.w - width.max(own.w);
-            bench.click_at(start + 1.0, own.y + own.h / 2.0);
-            assert_eq!((bench.app.values[1], bench.app.changed), (true, 1), "{percent}%: a press at the target's start");
-            bench.click_at(start - 2.0, own.y + own.h / 2.0);
-            assert_eq!((bench.app.values[1], bench.app.changed), (true, 1), "{percent}%: a press before it");
+            // The track and the room after it, at the size they are drawn.
+            assert!((own.w - 44.0 * drawn).abs() < 0.01, "{percent}%: {own:?}");
+            // Both end their track at the same place.
+            let end = |r: Rect| r.x + r.w * 36.0 / 44.0;
+            assert!((end(own) - end(bare)).abs() < 0.01, "{percent}%: {own:?} under {bare:?}");
+            // At its middle, and just inside each side of its target.
+            let (right, middle, factor) = (end(own), own.y + own.h / 2.0, percent as f32 / 100.0);
+            let (left, reach) = (bare.x + bare.w - (36.0 * factor).max(44.0), 14.0 * factor.max(1.0));
+            assert!(left <= bare.x && reach > bare.h / 2.0, "{percent}%: {own:?} under {bare:?}");
+            let mut on = false;
+            for (x, y) in [(right - 5.0, middle), (left + 1.0, middle), (right - 10.0, middle - reach + 1.0), (right - 10.0, middle + reach - 1.0)] {
+                bench.click_at(x, y);
+                on = !on;
+                assert_eq!(bench.app.1, [false, on], "{percent}%: a press at {x}, {y} with the switch at {own:?}");
+            }
+            for (x, y) in [(right - 10.0, middle - reach - 2.0), (left - 2.0, middle)] {
+                bench.click_at(x, y);
+                assert_eq!(bench.app.1, [false, on], "{percent}%: a press past the target at {x}, {y}");
+            }
+            bench.key(Key::Space);
+            assert_eq!(bench.app.1[1], on, "{percent}%: that press took the keyboard away");
         }
     }
 
@@ -2335,7 +2408,7 @@ mod tests {
 
     #[test]
     fn an_idle_danger_button_keeps_the_keyboard_and_its_press() {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut bench = Bench::new(theme, IdleStop { theme, idle: true, pressed: 0 });
         // Unlike a disabled button it stays in the Tab order and is not read as disabled: what
         // a press does is the caller's.

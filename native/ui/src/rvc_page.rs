@@ -32,7 +32,7 @@ use astarot_i18n::keys::{path_picker, speech_servers, voice, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest};
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, setting_group, setting_row_with_focus, setting_toggle_row, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -653,31 +653,33 @@ impl RvcPage {
                     let label = label.to_string();
                     let saved_path = saved[name].as_str().unwrap_or_default().to_owned();
                     let (mut focused, mut submitted) = (false, false);
-                    setting_row_with_focus(ui, theme, &label, None, |ui| {
-                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                                let spec = TextSpec { blocked: busy.then_some(feedback::STOP_CONVERSION), range: None, id, name: &label, description: None, saved: &saved_path, placeholder: Some(&placeholder), width: None, disabled: locked, pending: saving };
-                                (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
-                                let words = if extension.is_some() { path_picker::CHOOSE_FILE } else { path_picker::CHOOSE_FOLDER }.to_string();
-                                let pick_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(name));
-                                let pick = ui.button(&words).small().outline().disabled(pick_off).aria_label([label.as_str(), words.as_str()].join(": ")).response();
-                                if !pick_off {
-                                    page.tab_stop(&pick);
-                                }
-                                focused |= pick.focused();
-                                if pick.clicked() && !pick_off {
-                                    let request = match extension {
-                                        Some(extension) => PickRequest::new(PickKind::File).title(words.clone()).filter(FileFilter::new(extension, &[extension])),
-                                        None => PickRequest::new(PickKind::Folder).title(words.clone()),
-                                    };
-                                    if dialogs.request(picker(name), request).is_err() && !dialogs.is_pending(&picker(name)) {
-                                        self.picker_missing = true;
+                    page.row(ui, id, 0.0, |ui, page| {
+                        setting_row_with_focus(ui, theme, &label, None, |ui| {
+                            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                                    let spec = TextSpec { blocked: busy.then_some(feedback::STOP_CONVERSION), range: None, id, name: &label, description: None, saved: &saved_path, placeholder: Some(&placeholder), width: None, disabled: locked, pending: saving };
+                                    (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                                    let words = if extension.is_some() { path_picker::CHOOSE_FILE } else { path_picker::CHOOSE_FOLDER }.to_string();
+                                    let pick_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(name));
+                                    let pick = ui.button(&words).small().outline().disabled(pick_off).aria_label([label.as_str(), words.as_str()].join(": ")).response();
+                                    if !pick_off {
+                                        page.tab_stop(&pick);
                                     }
-                                }
+                                    focused |= pick.focused();
+                                    if pick.clicked() && !pick_off {
+                                        let request = match extension {
+                                            Some(extension) => PickRequest::new(PickKind::File).title(words.clone()).filter(FileFilter::new(extension, &[extension])),
+                                            None => PickRequest::new(PickKind::Folder).title(words.clone()),
+                                        };
+                                        if dialogs.request(picker(name), request).is_err() && !dialogs.is_pending(&picker(name)) {
+                                            self.picker_missing = true;
+                                        }
+                                    }
+                                });
+                                said_under(ui, theme, None, self.texts.problem(id));
                             });
-                            said_under(ui, theme, None, self.texts.problem(id));
+                            focused
                         });
-                        focused
                     });
                     if let Some(typed) = self.texts.settle(id, &saved_path, focused, submitted)
                         && let Some(link) = link
@@ -823,9 +825,9 @@ impl RvcPage {
                     if let Some(words) = &reason {
                         status_readout(ui, theme, ReadoutTone::Info, words);
                     }
-                    setting_row_with_focus(ui, theme, &label, reason.as_deref(), |ui| {
+                    setting_toggle_row(ui, theme, &label, reason.as_deref(), |ui| {
                         let mut shown = on;
-                        let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled: locked, name: Some(&label), description: reason.as_deref(), ..SwitchOptions::default() });
+                        let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled: locked, name: Some(&label), description: reason.as_deref(), at_row_end: true, ..SwitchOptions::default() });
                         land(ui, page, rows::HIGHPASS, &response, locked);
                         pressed = response.changed() && !locked;
                         response.focused()

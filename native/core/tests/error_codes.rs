@@ -141,7 +141,7 @@ fn listed_before(area: &str, code: &str) -> Option<&'static str> {
                 "speech_server_model_unreadable",
                 // #2006: a model file a later speech.cpp reads, or of a kind it does not run.
                 "speech_server_model_too_new", "speech_server_model_unsupported",
-                "speech_server_low_latency_requires_gpu_irodori", "speech_bundle_missing_or_invalid",
+                "speech_bundle_missing_or_invalid",
                 "speech_server_cleanup_unconfirmed",
             ],
             Some("speech_server_failed_other"),
@@ -160,6 +160,8 @@ fn listed_before(area: &str, code: &str) -> Option<&'static str> {
             &[
                 "realtime_session_failed", "realtime_capture_failed", "realtime_capture_stop_failed", "realtime_asr_timeout",
                 "asr_capture_start_timeout", "asr_capture_stream_create_failed",
+                // Its own code since 2026-12-24: it was `realtime_session_failed`.
+                "realtime_audio_late",
             ],
             Some("realtime_failed_other"),
         ),

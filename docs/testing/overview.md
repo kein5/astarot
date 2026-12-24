@@ -12,7 +12,7 @@ Where the table says pushes to `main`, it means the pushes that run. Concurrency
 
 | Kind | Tests | What they check | Where they run | When they update |
 |---|---|---|---|---|
-| Unit tests | `native/*/src` | The behavior of one function, state machine, settings parser, routing calculation and the like | CI (`voice-tests.yml`, `build-linux.yml`) | Voice tests on pushes to main. Linux candidates on pull requests after scope checks. Linux builds also run manually |
+| Unit tests | `native/*/src` | The behavior of one function, state machine, settings parser, routing calculation and the like | CI (`voice-tests.yml`) | Pushes to `main` that run |
 | Integration tests | `native/*/tests` | Several parts together: modules, the real core, fake services, PipeWire and UI components | CI (`voice-tests.yml`) | Pushes to `main` that run |
 | E2E tests | `tests/installer/`, `tests/platform/` | A whole sequence in the real app, the real installer and a real headset | CI (`build-linux.yml`, `installer-update-tests.yml`) and real hardware | Installer tests on matching pull requests and manual runs. The acceptance tests on the real app and SERGULATH run at milestones, such as after a beta is published and before a stable release (they do not update on each push) |
 | Developer tools and packaging contracts (separate group) | `tests/devtools/`, `tests/voice/`, `tools/text-gates/src/tests.rs`, `tools/text-gates/tests/cli.rs` | The developer CLI, the catalogs, the packaging policy, the licenses, and the gates for documents and UI text | CI (`voice-tests.yml`) | Pushes to `main` that run |
@@ -40,7 +40,7 @@ The counts are kept in this table, not on the shields. Record each result on rea
 
 ### When the E2E results on real hardware update, and how current they are
 
-On Linux, `tools/native_acceptance.py` checks that the CPUI AppImage starts and draws its window. Its `ui` group also runs on a built executable. It changes the theme in a 640 × 480 window and checks the choice after restarting. Use `--legacy-tauri` for the 0.8.x suite. See the [E2E skill](../../skills/e2e/SKILL.md) for prerequisites, commands and SERGULATH.
+On Linux, `tools/native_acceptance.py` checks that the CPUI AppImage starts and draws its window. Its `ui` group also runs on a built executable. It changes the theme in a 640 × 480 window and checks the choice after restarting. See the [E2E skill](../../skills/e2e/SKILL.md) for prerequisites, commands and SERGULATH.
 
 The first E2E shield is added once the results of a SERGULATH run on real hardware are recorded. As of 2026-12-03 no result is recorded for any version from `0.7.0-beta.1` to `0.7.0` (none in the issues and pull requests of this repository, in [Issue #550](https://github.com/kein5/astarot/issues/550) or in `docs/testing/badges/`), so the README has no E2E shield. When the results on real hardware get old, the shield's text carries the date of the last check, so that readers can tell how current it is (for example, `passing (2026-11-24)`).
 
@@ -51,11 +51,11 @@ The scores do not guarantee quality. They are a measure for finding what the tes
 | Measure | Scope | First or baseline value | Date and conditions | Source |
 |---|---|---|---|---|
 | Rust line coverage | `NATIVE_CRATES` in `tools/dev.py` (17 crates in the baseline run) | 79.9% (12,634 lines not run) | 2026-11-24, PR #1076, `tools/rust_coverage.py` (`cargo-llvm-cov`, ubuntu-latest) | Updated by CI (`voice-tests.yml` → `publish-badges.yml`) |
-| Rust mutation score | Only the core files on the fixed list (the table in "When to run mutation testing" in `docs/development.md`) | 96.0% (Killed 911, Timeout 14, Survived 39, Unviable 33) | 2026-11-23, `develop` `a38cb65dd`, `cargo-mutants` 27.1.0, Rust 1.100.0, Linux x86_64 | [Issue #550](https://github.com/kein5/astarot/issues/550), updated by hand at milestones |
+| Rust mutation score | Only the core files on the fixed list (the table in "When to run mutation testing" in `docs/development.md`) | 96.5% (Killed 970, Timeout 14, Survived 36, Unviable 35) | 2026-12-05, for 0.8.0, `release/0.8.0` `17a1bac2a`, `cargo-mutants` 27.1.0, Rust 1.100.0, Linux x86_64. `native/net-transport` joined the list later and is not in it. #550 has no measurement for 0.9.0. | [Issue #550](https://github.com/kein5/astarot/issues/550), updated by hand at milestones |
 
 ## Where the shield JSON comes from and how it is updated
 
-The shields for test status, line coverage and mutation score add no outside service: they read JSON on GitHub (the `shields.io` endpoint format). The SonarCloud shields (code quality and maintainability) and the OpenSSF Scorecard shield in the README show the analysis of those services and are not described here. Scorecard's workflow is described in [Development](../development.md#openssf-scorecard). A shield that has no value yet (the E2E results on real hardware) is not added ahead of time.
+The shields for line coverage and mutation score add no outside service: they read JSON on GitHub (the `shields.io` endpoint format). The tests shield in the README reads the state of `voice-tests.yml` on `main` instead. The JSON of the unit and integration tests is still published, but no shield shows it. The SonarCloud shields (code quality and maintainability) and the OpenSSF Scorecard shield in the README show the analysis of those services and are not described here. Scorecard's workflow is described in [Development](../development.md#openssf-scorecard). A shield that has no value yet (the E2E results on real hardware) is not added ahead of time.
 
 ### 1. JSON that CI updates (the `badges` branch)
 
@@ -91,7 +91,7 @@ ASTAROTのテストは、単体テスト・結合テスト・E2Eテストの3種
 
 | 区分 | 対象 | 確認する範囲 | 実行の場所 | 更新のタイミング |
 |---|---|---|---|---|
-| 単体テスト | `native/*/src` | 関数・状態機械・設定パース・ルーティング計算などの単体振る舞い | CI（`voice-tests.yml`、`build-linux.yml`） | 音声試験は実行されるmainへのpushで動きます。Linux候補は範囲を確認したPRで実行。Linux候補は手動実行も可能 |
+| 単体テスト | `native/*/src` | 関数・状態機械・設定パース・ルーティング計算などの単体振る舞い | CI（`voice-tests.yml`） | 実行される`main`へのpush |
 | 結合テスト | `native/*/tests` | 複数モジュール・実コア・偽サービス・PipeWire・画面部品の組み合わせ | CI（`voice-tests.yml`） | 実行される`main`へのpush |
 | E2Eテスト | `tests/installer/`, `tests/platform/` | 実アプリ・実インストーラー・実ヘッドセットでの一連の動作 | CI（`build-linux.yml`、`installer-update-tests.yml`）および実機 | インストーラーは対象のパスを変えたPRと手動実行のみ。実アプリ受け入れとSERGULATHはベータ公開後・安定版前などの節目で実行（pushごとには更新されません） |
 | 開発ツール・配布契約（別区分） | `tests/devtools/`、`tests/voice/`、`tools/text-gates/src/tests.rs`、`tools/text-gates/tests/cli.rs` | 開発CLI、カタログ、配布物ポリシー、ライセンス、文章・文言ゲート | CI（`voice-tests.yml`） | 実行される`main`へのpush |
@@ -119,7 +119,7 @@ ASTAROTのテストは、単体テスト・結合テスト・E2Eテストの3種
 
 ### 実機E2Eの更新タイミングと鮮度
 
-Linuxでは`tools/native_acceptance.py`でCPUI版のAppImageが起動してウィンドウを描くことを確かめます。`ui`グループはビルドした実行ファイルでも動きます。640×480のウィンドウでテーマを変更し、再起動後も選んだテーマが表示されることを確かめます。0.8.xの試験には`--legacy-tauri`を指定します。準備と実行の手順、SERGULATHについては[e2eスキル](../../skills/e2e/SKILL.md)を参照してください。
+Linuxでは`tools/native_acceptance.py`でCPUI版のAppImageが起動してウィンドウを描くことを確かめます。`ui`グループはビルドした実行ファイルでも動きます。640×480のウィンドウでテーマを変更し、再起動後も選んだテーマが表示されることを確かめます。準備と実行の手順、SERGULATHについては[e2eスキル](../../skills/e2e/SKILL.md)を参照してください。
 
 E2Eシールドは、SERGULATH実機スイートの結果を記録した時点で初版を追加します。2026-12-03の時点で、`0.7.0-beta.1`から`0.7.0`までのどの版についても結果の記録はなく（このリポジトリのIssueとPR、[Issue #550](https://github.com/kein5/astarot/issues/550)、`docs/testing/badges/`のどこにもありません）、READMEにE2Eシールドはありません。実機結果が古くなる場合は、シールドの文言に最後の確認日を含めて鮮度を追えるようにします（例：`passing (2026-11-24)`）。
 
@@ -130,11 +130,11 @@ E2Eシールドは、SERGULATH実機スイートの結果を記録した時点�
 | 指標 | 対象 | 初回・基準の計測値 | 計測日・条件 | 出所 |
 |---|---|---|---|---|
 | Rustの行カバレッジ | `tools/dev.py`の`NATIVE_CRATES`（初回計測時点17クレート） | 79.9%（未実行12,634行） | 2026-11-24、PR #1076、`tools/rust_coverage.py`（`cargo-llvm-cov`、ubuntu-latest） | CI自動更新（`voice-tests.yml`→`publish-badges.yml`） |
-| Rustのミューテーション率 | 固定一覧の中核ファイルのみ（`docs/development.md`の「ミューテーションテストを回す場面」の表） | 96.0%（Killed 911、Timeout 14、Survived 39、Unviable 33） | 2026-11-23、`develop` `a38cb65dd`、`cargo-mutants` 27.1.0、Rust 1.100.0、Linux x86_64 | [Issue #550](https://github.com/kein5/astarot/issues/550)、節目で手動更新 |
+| Rustのミューテーション率 | 固定一覧の中核ファイルのみ（`docs/development.md`の「ミューテーションテストを回す場面」の表） | 96.5%（Killed 970、Timeout 14、Survived 36、Unviable 35） | 2026-12-05、0.8.0のとき、`release/0.8.0` `17a1bac2a`、`cargo-mutants` 27.1.0、Rust 1.100.0、Linux x86_64。`native/net-transport`はあとで一覧に加わったので含まない。0.9.0の計測は#550に記録がない | [Issue #550](https://github.com/kein5/astarot/issues/550)、節目で手動更新 |
 
 ## シールドJSONの生成元と更新手順
 
-テスト状態・行カバレッジ・ミューテーション率のシールドは外部サービスを増やさず、GitHub上のJSON（`shields.io`のエンドポイント形式）を読みます。READMEのSonarCloudのシールド（コードの品質と保守性）とOpenSSF Scorecardのシールドは、それぞれのサービスの解析結果を表示するもので、この文書では扱いません。Scorecardのワークフローは[開発の文書](../development.md#openssf-scorecardによる計測)にあります。値がまだ無いシールド（実機E2E）は先行して付けません。
+行カバレッジ・ミューテーション率のシールドは外部サービスを増やさず、GitHub上のJSON（`shields.io`のエンドポイント形式）を読みます。READMEのテストのシールドはJSONではなく、`main`での`voice-tests.yml`の状態を読みます。単体テストと結合テストのJSONは今も公開していますが、それを表示するシールドはありません。READMEのSonarCloudのシールド（コードの品質と保守性）とOpenSSF Scorecardのシールドは、それぞれのサービスの解析結果を表示するもので、この文書では扱いません。Scorecardのワークフローは[開発の文書](../development.md#openssf-scorecardによる計測)にあります。値がまだ無いシールド（実機E2E）は先行して付けません。
 
 ### 1. CI自動更新のJSON（`badges`ブランチ）
 

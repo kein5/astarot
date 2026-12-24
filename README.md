@@ -24,8 +24,7 @@
 
 <p align="center">
   <a href="docs/readmes/images/translation-en.webp"><img src="docs/readmes/images/translation-en.webp" width="54%" alt="Translation settings on the desktop"></a>
-  <a href="docs/readmes/images/vr-io-flow-en.webp"><img src="docs/readmes/images/vr-io-flow-en.webp" width="43%" alt="Inputs and outputs in VR"></a>
-  <br><sub><strong>Desktop</strong> · Translation settings &nbsp; &nbsp; <strong>VR</strong> · Inputs and outputs (0.8.0 only)</sub>
+  <br><sub>Translation settings</sub>
 </p>
 
 <p align="center">
@@ -87,9 +86,9 @@ Talk to an AI by voice while sharing your screen. In Settings → Talk AI, choos
   If ASTAROT skips applying the model, it will not try again automatically. To apply it yourself, open the model card and choose "Apply model path" or "Use this model". If Mic input already has a speech recognition model, choose "Use this model" to select the input.
 - **Linux desktop.** Global shortcuts require X11 in 0.9.0. Wayland portal shortcuts were available in 0.8.0. With PipeWire, ASTAROT manages a virtual microphone and lets you select a microphone. The AppImage supports Japanese input with fcitx/Mozc or ibus.
 
-  You can also use the VR UI and paste into X11/XWayland windows in Voice Typing Mode.
+  In Voice Typing Mode, you can paste into X11/XWayland windows. ASTAROT 0.9.0 and earlier also have the VR UI.
 
-RVC also needs its runtime, HuBERT and RMVPE. See [model downloads](/docs/internals/model-downloads.md), [voice features on Windows](/docs/internals/local-setup-windows.md) and [the Linux setup notes](/docs/internals/local-setup-linux.md).
+RVC also needs its runtime, HuBERT and RMVPE. The [voice changer guide](https://kein5.github.io/astarot/en/features/voice-conversion) explains how to set them up. To send the audio to VRChat, see the audio route for [Windows](https://kein5.github.io/astarot/en/guide/windows-audio) or [Linux](https://kein5.github.io/astarot/en/guide/linux-audio).
 
 </details>
 
@@ -126,7 +125,7 @@ The **[Code signing policy](https://kein5.github.io/astarot/en/guide/code-signin
 - Chat reading (OCR) requires models that are not bundled. Go to Settings → Chat reading (OCR) → Recognition models and accept the terms to download them.
 
   On Linux, ASTAROT reads the VRChat window through XWayland. Only in 0.8.0: To read a native Wayland window, such as VRChat running inside gamescope, share it first. Choose Settings → Chat reading (OCR) → "Share a window…" to open your desktop's window picker.
-- We tested Linux builds only on KDE Plasma (Wayland). For the VR UI and chat reading from the headset view, we used a stand-in for SteamVR. We have not tested either feature on Linux with a real headset.
+- We tested Linux builds only on KDE Plasma (Wayland). For chat reading from the headset view, and for the VR UI in 0.9.0 and earlier, we used a stand-in for SteamVR. We have not tested either feature on Linux with a real headset.
 - The Google, Bing and Papago web translators are unavailable (see License).
 
 ## Code signing policy
@@ -143,17 +142,17 @@ ASTAROT sends information to other networked systems only when you ask it to, wi
 ## Documentation
 
 - [日本語のREADME](docs/readmes/README.ja.md)
-- [TTS quick start: reading Japanese text aloud](/docs/internals/tts-quickstart-ja.md)
-- [Troubleshooting](/docs/internals/troubleshooting.md)
+- [Text to speech (TTS)](https://kein5.github.io/astarot/en/features/tts)
+- [Troubleshooting](https://kein5.github.io/astarot/en/guide/troubleshooting)
 - [Accessibility: help with hearing, speaking and reading, and known limits](/ACCESSIBILITY.md)
-- [Model downloads and GPU/VRAM guidance](/docs/internals/model-downloads.md)
+- [Model downloads and GPU/VRAM guidance](https://kein5.github.io/astarot/en/guide/models)
 - [Original VRCT documentation](https://misyaguziya.github.io/VRCT-Docs/). It covers the upstream app, not the ASTAROT voice features.
 
 ## Performance
 
 ### Speech recognition and translation on Windows
 
-We measured these times on December 13, 2026, on one Windows 11 PC with a Core i7-1255U and a GeForce RTX 3060 Ti. Each chart has its own scale.
+We measured these times on December 13, 2026, on one Windows 11 PC with a Core i7-1255U and a GeForce RTX 3060 Ti. Each chart has its own scale. App versions and other conditions are in [the record of these measurements](docs/records/readme-performance-2026-12-13.md).
 
 ![Median time per utterance after warm-up (ASTAROT 93.8 ms, TTS Voice Wizard 100.2 ms, VRCS 110.4 ms, VRCT 1,244.3 ms) and per sentence from Japanese to English (ASTAROT 366.5 ms, VRCT 685.7 ms).](docs/readmes/images/speech-translation-en.svg)
 
@@ -165,7 +164,7 @@ We measured these times on December 13, 2026, on one Windows 11 PC with a Core i
 
 We [compared CPUI and Tauri versions of the same settings screen](docs/records/ui-base-prototypes-2026-12-05.md) when choosing a framework for ASTAROT. ASTAROT uses CPUI for its native interface.
 
-On December 13, 2026, we tested all eight prototypes on the same Linux PC running Wayland. We tested CPUI and Tauri separately from the other six under a different system load. You cannot directly compare the CPUI and Tauri results with those of the other six prototypes.
+On December 13, 2026, we tested all eight prototypes on the same Linux PC running Wayland. We tested CPUI and Tauri separately from the other six under a different system load. You cannot directly compare the CPUI and Tauri results with those of the other six prototypes. The ranges and the method are in [the record of these measurements](docs/records/readme-performance-2026-12-13.md#ui-prototypes-on-linux).
 
 ![First frame and idle PSS · CPUI 0.3.0 (16.5 ms, 20.8 MiB) · Slint 1.19.1 (93.7 ms, 113.3 MiB) · egui 0.37.0 (163.7 ms, 159.6 MiB) · iced 0.14.0 (169.2 ms, 156.1 MiB) · GPUI 0.2.2 (173.2 ms, 210.0 MiB) · zgui 0.1.0 (177.2 ms, 162.3 MiB) · Tauri 2.13.0 (301.1 ms, 336.6 MiB) · NativeShell 0.1.12 (770.6 ms, 192.7 MiB)](docs/readmes/images/prototypes-en.svg)
 

@@ -202,8 +202,7 @@ impl SettingsApp {
                 .routes
                 .matches(&RouteState::current(&projects, &self.config))
         {
-            self.node_graph.recovery.available = false;
-            self.node_graph.recovery.message = ng::RESTORE_CHANGED.to_string();
+            self.restore_overtaken();
             return;
         }
         let now = Instant::now();
@@ -248,34 +247,49 @@ impl SettingsApp {
             attempt.revision = self.switches.refresh_for_restore(&link);
         }
         self.recovery.as_mut().unwrap().attempt = Some(attempt);
+        // The user has gone on from the stop: what comes of it is what there is to say.
+        self.node_graph.say_stopped(false);
+    }
+
+    /// Says that there is no way back: what it would bring back is no longer what was stopped.
+    fn restore_overtaken(&mut self) {
+        let message = ng::RESTORE_CHANGED.to_string();
+        self.node_graph.recovery = RecoveryDisplay { message: message.clone(), ..Default::default() };
+        self.notices.add(Notice {
+            tone: NoticeTone::Warning, text: message, key: RECOVERY_NOTICE.into(), sticky: false, replaces: None,
+        });
     }
 
     pub(super) fn poll_recovery(&mut self) {
-        let Some(controller) = &self.realtime else {
+        let Some(controller) = self.realtime.clone() else {
             return;
         };
+        let controller = &controller;
         let now = Instant::now();
         let snap = controller.snapshot();
         let inputs = SwitchInputs {
             realtime: Some(&snap),
             muted: self.voice.state().muted(),
         };
-        if self.graph_workspace || self.node_graph.recovery.pending {
-            self.switches.poll(controller.link(), now, &inputs);
-        }
+        // The sidebar says what runs beside every screen.
+        self.switches.poll(controller.link(), now, &inputs);
         if self.node_graph.stop_pending
-            && let Some(result) = self.io_flow.last_stop()
+            && let Some(result) = controller.last_stop().get()
         {
             // A panel-only frame can receive the acknowledgement before the graph reopens.
             let projects = self.io_flow.projects(controller, false, false);
             let audience = self.build_live_audience(Some(&projects));
-            self.node_graph.observe_stop(projects.stopping, Some(result), &audience);
+            self.node_graph.observe_stop(self.io_flow.stopping_all(), Some(result), &audience);
         }
         let Some(saved) = &mut self.recovery else {
             return;
         };
         if !saved.confirmed {
-            let Some((seq, ok)) = self.io_flow.last_stop() else {
+            // The end of a stop inside VR meanwhile is not the answer to this one.
+            if self.io_flow.stopping_all() {
+                return;
+            }
+            let Some((seq, ok)) = controller.last_stop().get() else {
                 return;
             };
             if seq <= saved.after {
@@ -298,13 +312,13 @@ impl SettingsApp {
         let Some(attempt) = &mut saved.attempt else {
             return;
         };
+        // A stop from inside VR comes before this check or after what is started below, never
+        // between them.
+        let _no_stop = controller.hold_stops();
         let core = controller.backend().core();
         let active = core.active_features();
         if saved.epoch != core.delivery_epoch() {
-            self.node_graph.recovery = RecoveryDisplay {
-                message: ng::RESTORE_CHANGED.to_string(),
-                ..Default::default()
-            };
+            self.restore_overtaken();
             self.recovery = None;
             return;
         }
@@ -336,10 +350,7 @@ impl SettingsApp {
                 .routes
                 .matches(&RouteState::current(&projects, &self.config))
             {
-                self.node_graph.recovery = RecoveryDisplay {
-                    message: ng::RESTORE_CHANGED.to_string(),
-                    ..Default::default()
-                };
+                self.restore_overtaken();
                 self.recovery = None;
                 return;
             }
@@ -380,7 +391,7 @@ impl SettingsApp {
                     NoticeTone::Success
                 },
                 text: display.message.clone(),
-                key: "graph_recovery".into(),
+                key: RECOVERY_NOTICE.into(),
                 sticky: false,
                 replaces: None,
             });

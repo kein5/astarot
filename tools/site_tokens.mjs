@@ -3,12 +3,12 @@
 //   node tools/site_tokens.mjs          write site/theme/tokens.css
 //   node tools/site_tokens.mjs --check  exit 1 if the file is stale or a colour breaks a rule
 //
-// The dark values are DESIGN.md's colours, read from its front matter, so the guide wears the
-// app's palette and follows it when the app's changes (docs/design/site-redesign, S-02). The
-// light values are the guide's own, made by DESIGN.md's rule for deriving colours: a brand colour
-// where one fits the role, else Dark Plum or Lilac with only the lightness changed (OKLCH hue
-// within 3°, chroma no higher than the source's). The check holds that rule and the contrast each
-// role needs, against the canvas, the rail and the surface of its scheme.
+// The dark values are DESIGN.md's colours, read from its front matter: the brand's palette, which
+// is also the app's theme Lilac. The guide follows it when it changes (docs/design/site-redesign,
+// S-02). The light values are the guide's own, made by DESIGN.md's rule for deriving colours: a
+// brand colour where one fits the role, else Dark Plum or Lilac with only the lightness changed
+// (OKLCH hue within 3°, chroma no higher than the source's). The check holds that rule and the
+// contrast each role needs, against the canvas, the rail and the surface of its scheme.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 

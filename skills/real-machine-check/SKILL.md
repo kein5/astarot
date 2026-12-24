@@ -57,63 +57,7 @@ Start `astarot.exe` and check the settings window, migration and errors. Open th
 - **The UI language carries over**: the UI language set before installing (Japanese, English and so on) stays the same after the first start.
 - **When to check the copy of the credentials**: copying the credential entries to the new name in the OS credential store (the migration of ADR-013 / ADR-014) applies only where `secrets.json` exists in the settings folder. Without `secrets.json` in the settings folder, ASTAROT by design does not read from or migrate to the OS store at all, so record this item as **not applicable** and do not count it as a failure.
 
-### Archived WebView2 procedure for 0.8.x only
-
-CPUI does not load WebView2. Skip this section for 0.9.0 and later.
-
-These steps repeat the measurement in [WebView2 network traffic](../../docs/spec/external-interfaces.md#webview2-network-traffic): the installed app runs for 150 seconds with an empty WebView2 data folder while WebView2 writes its net log. Run them in a new PowerShell window and close it at the end: the variables that step 2 sets then exist only in that window, and any values your own environment gives them stay as they were.
-
-1. Read the WebView2 Runtime's version. Microsoft documents it as the `pv` value under these keys: the first holds a per-machine install and the second a per-user one, so at least one of them answers.
-
-   ```powershell
-   $runtime = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-   (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$runtime" -ErrorAction SilentlyContinue).pv
-   (Get-ItemProperty "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$runtime" -ErrorAction SilentlyContinue).pv
-   ```
-
-2. Quit ASTAROT. Make a working folder whose path has no spaces, with empty folders for the settings and the WebView2 data, and start the installed app with the net log on.
-
-   ```powershell
-   $d = "C:\astarot-netlog\$(Get-Date -Format yyyyMMdd-HHmm)"
-   New-Item -ItemType Directory -Force "$d\state", "$d\webview" | Out-Null
-   $env:ASTAROT_CONFIG_DIR = "$d\state"
-   $env:WEBVIEW2_USER_DATA_FOLDER = "$d\webview"
-   $env:ASTAROT_TELEMETRY = "off"
-   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--log-net-log=$d\netlog.json"
-   & "$env:LOCALAPPDATA\ASTAROT\astarot.exe"
-   ```
-
-   - `WEBVIEW2_USER_DATA_FOLDER` takes the place of the folder the app passes, so WebView2 starts from an empty folder and the user's own WebView2 data stays as it is. `ASTAROT_CONFIG_DIR` does the same for the settings and the logs. [Start the Windows package before publishing](../../docs/internals/release-candidates.md#start-the-windows-package-before-publishing) separates the two folders the same way.
-   - WebView2 appends `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` after the app's own arguments, so `--disable-background-networking` stays on. The value is one string of arguments, which is why the path must not contain spaces.
-   - `ASTAROT_TELEMETRY=off` keeps the app from sending usage data while it runs with the empty settings.
-
-3. Leave the app for 150 seconds without typing or audio. Then quit it with Quit in the tray icon's menu, so that WebView2 finishes the file.
-4. Check the file and list the requests. After the first line, which holds the constants, each line of the file holds one event, and the start of a request (`URL_REQUEST_START_JOB`) carries its URL and its time. The commands below count the requests by host, list the component update checks with the seconds since the first event and their paths, and keep every request in `requests.csv`. A file that is missing, empty or without request events means the measurement failed, not that nothing was sent: the commands then stop with an error, and you start again from step 2.
-
-   ```powershell
-   $file = "$d\netlog.json"
-   $log = @(if (Test-Path $file) { Get-Content $file })
-   $start = if ($log.Count -gt 2) { [regex]::Match($log[0], '"URL_REQUEST_START_JOB":(\d+)').Groups[1].Value }
-   $requests = @(if ($start) {
-     $t0 = [long][regex]::Match($log[2], '"time":"(\d+)"').Groups[1].Value
-     $log | ForEach-Object {
-       if ($_ -match ('"type":' + $start + '},?$') -and $_ -match '"url":"([^"]+)"') {
-         $url = [uri]$Matches[1]
-         $null = $_ -match '"time":"(\d+)"'
-         [pscustomobject]@{ Seconds = [math]::Round(([long]$Matches[1] - $t0) / 1000, 1); Host = $url.Host; Path = $url.AbsolutePath }
-       }
-     }
-   })
-   if ($requests.Count -eq 0) {
-     Write-Error "No requests in $file (missing, empty or without request events): the measurement failed."
-   } else {
-     $requests | Export-Csv "$d\requests.csv" -NoTypeInformation
-     $requests | Group-Object Host | Sort-Object Count -Descending | Format-Table Count, Name
-     $requests | Where-Object Path -like '/componentupdater/*' | Format-Table Seconds, Host, Path
-   }
-   ```
-
-5. Compare the results with the table in [WebView2 network traffic](../../docs/spec/external-interfaces.md#webview2-network-traffic). `config.edge.skype.com` should be absent. The component update checks are the `/componentupdater/` requests to `edge.microsoft.com` (the host also serves other requests), and they should come only a few times in the first seconds. If `config.edge.skype.com` appears, or update checks come later in the 150 seconds, the switch no longer works: write it under "Remaining concerns and defects" in the report. Either way, put the Runtime version, the counts by host and the rows of the update checks in the report. Keep `netlog.json` and `requests.csv` in the working folder and do not attach them to public text, because they list every address WebView2 reached. After a measurement on a new major version, a pull request replaces 158 above and the results in the spec.
+CPUI (0.9.0 and later) does not load WebView2. The measurement of WebView2's network traffic for a 0.8.x build is in [this skill at v0.8.0](https://github.com/kein5/astarot/blob/v0.8.0/skills/real-machine-check/SKILL.md#taking-the-webview2-net-log-again).
 
 ## 6. Checking the update channels (SERGULATH CLI)
 
@@ -142,7 +86,7 @@ Operate the settings screen and check it by eye with `cua-driver`.
 
 ## 8. Setting apart the items that need a person wearing the headset
 
-Set apart from the automated and remote checks on the real PC the items that cannot be checked unless a person actually wears the headset, such as how the VR UI looks in the field of view, how readable the subtitles are and operating the launcher or hand tracking while wearing it.
+Set apart from the automated and remote checks on the real PC the items that cannot be checked unless a person actually wears the headset, such as how the subtitles look in the field of view, how readable they are and moving them with a controller while wearing it.
 
 - Always write **not done** for an item that was not done. Do not fill it with guesses or phrases such as "looks fine".
 - At the end of the report, list the items that a maintainer checks while wearing the headset (the feature, what to check and the screens or overlays to look at).
@@ -173,7 +117,7 @@ When you finish the checks, report in the format below. Keep clearly apart **pas
 | First start | Copy of the credentials | pass / fail / not applicable | Not applicable because there is no `secrets.json` (or the values from checking the copy) |
 | Update channels | SERGULATH CLI (beta / stable) | pass / fail | `beta=<version> (newer=true)`, `stable=<version> (newer=false)` |
 | Screen check | `cua-driver` check of the main features (<items>) | pass / fail | Measured results checked in the normal desktop session |
-| VR headset check | <how the VR UI looks, and so on> | not done | Needs a person to wear the headset, so handed over to a maintainer |
+| VR headset check | <how the VR subtitles look, and so on> | not done | Needs a person to wear the headset, so handed over to a maintainer |
 
 ### For the maintainers to check (items not done)
 

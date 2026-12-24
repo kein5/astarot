@@ -16,6 +16,7 @@
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
 use super::audio_devices::{CaptureOwner, Reopened, Source, SourceGuard};
+use super::messages::plan::node_values::TextSource;
 use super::messages::{Guard, Recognized};
 use super::routes::{Builder, OPEN, WAIT};
 use super::{Core, ok};
@@ -257,7 +258,7 @@ impl Transcription {
         super::MicMuteHooks { held_back, sync_lost }
     }
 
-    fn core(&self) -> Option<Arc<Core>> {
+    pub(super) fn core(&self) -> Option<Arc<Core>> {
         self.core.get().and_then(Weak::upgrade)
     }
 
@@ -468,15 +469,10 @@ impl Core {
         payload
     }
 
-    /// The candidate languages of a source (`_transcribe`): its enabled own or target slots.
+    /// The candidate languages of a source (`_transcribe`): its enabled own or target slots, of the
+    /// language preset that translates what it says.
     fn candidates(&self, source: Source, engine: &str) -> Vec<Candidate> {
-        let config = self.config();
-        let tab = config.read(keys::SELECTED_TAB_NO);
-        let slots = if source == Source::Mic {
-            config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab).clone()
-        } else {
-            config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab).clone()
-        };
+        let slots = self.heard_languages(if source == Source::Mic { TextSource::Mic } else { TextSource::Speaker });
         let mut candidates = Vec::new();
         for (_, slot) in slots.enabled() {
             let (language, country) = (slot.language.as_str(), slot.country.as_str());
@@ -752,6 +748,7 @@ impl Core {
                     language: transcript.language,
                     id: None,
                     asr_ms: Some(transcript.asr_ms),
+                    reading: None,
                 };
                 let source = match source {
                     Source::Mic => super::messages::Source::Mic,
@@ -881,6 +878,12 @@ impl Core {
         let Ok(microphone) = self.microphone.recognition(source) else {
             return Reply::conflict(super::microphone::IN_USE.as_str());
         };
+        // A stop of everything closes the link to VRChat, and mute sync holds the microphone back
+        // until VRChat answers on it.
+        if source == Source::Mic && self.config().read(keys::VRC_MIC_MUTE_SYNC) && let Some(adapters) = self.adapters() {
+            let epoch = self.delivery_epoch();
+            adapters.reopen_osc(&|| self.delivery_epoch() == epoch);
+        }
         // Mic input's ON counts the losses of mute sync from when it was received; one that did
         // not come through the queue counts from here. A loss since then stops a start on the
         // recorder (RR-03), and a loss since Mic input last started declines Settings' resume

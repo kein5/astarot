@@ -12,14 +12,12 @@ Each reference has its own role here ([References](#references)). The orthograph
 
 | Kind of document | Examples | Sections that apply |
 |---|---|---|
-| Developer documents | `docs/`, the Japanese parts of `PRODUCT.md`, `DESIGN.md` and `CONTRIBUTING.md`, the text of pull requests and issues and the comments on them, Japanese comments in code | [General rules](#general-rules), [Developer documents](#developer-documents) |
+| Developer documents | `docs/`, the Japanese parts of `PRODUCT.md`, `DESIGN.md` and `CONTRIBUTING.md`, Japanese comments in code | [General rules](#general-rules), [Developer documents](#developer-documents) |
 | User-facing text | `locales/ja.yml`, `site/ja/`, `docs/readmes/README.ja.md` | [General rules](#general-rules), [User-facing text](#user-facing-text) |
-| Agent reports | Work reports, the verification part of a pull request body, review results | [General rules](#general-rules), [Agent reports](#agent-reports) |
-
-A pull request body counts as both a developer document and a report. Both sections apply to it.
 
 ### What they do not cover
 
+- Pull requests, issues, the comments on them, and agents' work reports (decision of 2026-12-24)
 - Quoted text, and files taken from elsewhere (such as the original text of a license)
 - Generated files (`docs/spec/reference/`, `CHANGELOG.md`)
 - What is written in English (commit messages, English documents, `locales/en.yml`, `CHANGELOG.md`, and the release notes, which are in English only from 0.7.0). English follows the [English writing guideline](english-guideline.md).
@@ -40,7 +38,6 @@ These are the document-specific rules in force now.
 | [`DESIGN.md`](../../DESIGN.md), "The user guide (site/)" | How the user guide is laid out |
 | [Spec update rules](../spec/README.md#update-rules) | How the files in `docs/spec/` are split and written |
 | `CONTRIBUTING.md` and the i18n quality gate (#515) | UI string keys, matching Japanese and English, placeholder checks |
-| `AGENTS.md`, "Verification and completion reports" | What a report has to contain |
 
 When you find a conflict between this document and a document-specific rule, resolve it by adding an exception to this document.
 
@@ -261,7 +258,7 @@ Between a number and a unit symbol, follow the rules in [Numbers and units](#num
 | ボイスチェンジャー（RVC） ("Voice changer (RVC)") | 声質変換 ("voice conversion"; in user-facing text) | The feature's name in the UI. Developer documents also use 「声質変換」. |
 | チャット読み取り（OCR） ("Chat reading (OCR)") | | The feature's name in the UI. |
 | 字幕オーバーレイ ("Subtitle overlay") | | The display that shows the conversation in the VR view. |
-| VR UI | VRパネル ("VR panel") | The name in the glossary. The UI has both. |
+| VR UI | VRパネル ("VR panel") | The name in the glossary. |
 | チャット入力の小窓 ("small chat input window") | クイックチャット ("Quick Chat" in katakana) | Developer documents also use Quick Chat. |
 | ホットキー ("hotkey") | ショートカット ("shortcut") | Use 「ショートカット」 only for the desktop environment's feature (the GlobalShortcuts portal). |
 | 既定、既定値 ("default", "default value") | デフォルト | When you quote UI text such as 「初期値に戻す」 ("Reset to default"), write it as it is. |
@@ -271,7 +268,7 @@ Between a number and a unit symbol, follow the rules in [Numbers and units](#num
 | 押す ("press") | クリックする、タップする ("click", "tap") | It also makes sense to people who operate with a keyboard or a VR controller. |
 | 選ぶ ("choose") | 選択する ("select"; as the predicate of a sentence) | The noun 「選択」 is fine. |
 | 停止、ミュート ("stop", "mute") | | These words are tied to the product's commitments (`PRODUCT.md`), so do not paraphrase them. |
-| マイク、スピーカー ("microphone", "speaker") | | The feature that picks up the other person's voice is 「スピーカー」. |
+| マイク、スピーカー ("microphone", "speaker") | | 「スピーカー」 is the device. The feature that picks up the other person's voice is 「聞き取り」. |
 | 仮想マイク、仮想ケーブル ("virtual microphone", "virtual cable") | | |
 
 <!-- writing-exempt-end -->
@@ -284,7 +281,6 @@ Between a number and a unit symbol, follow the rules in [Numbers and units](#num
 - Do not write the same thing in two places. Choose one reference and link to it from the others.
 - Point to files and functions by file name and name. Do not give line numbers, because they change.
 - Keep adopted policies apart from proposals and options under consideration. ADRs show this in their status field.
-- Write pull request and issue text in this order: purpose, change, verification, remaining issues. Leave out people's names, who is in charge and the environment used for the work.
 - Code comments give the reason and the constraints, and do not repeat what reading the code tells you.
 
 ## User-facing text
@@ -335,21 +331,7 @@ Release notes are in English only from 0.7.0 (decision of 2026-11-29), so this d
 
 ### User guide (site/ja)
 
-The layout follows `DESIGN.md`, "The user guide (site/)". The text follows the rules of this section.
-
-## Agent reports
-
-`AGENTS.md`, "Verification and completion reports", decides what a report contains. This section decides how to write it.
-
-- Put the outcome in the first one or two sentences. Make it clear from the start whether the work is done, stopped or waiting for a decision.
-- Keep what you verified apart from what you infer. Do not settle something you did not verify with 「〜のはずです」 ("it should be ..."); write 「確かめていません」 ("not verified") and give the reason.
-- Write 「完了しました」 ("done") or 「直りました」 ("fixed") only after a check confirmed it.
-- Do not write stock openers and closers (「承知しました」 "Understood", 「いかがでしょうか」 "What do you think?", 「ほかに何かあればお知らせください」 "Let me know if there is anything else"). <!-- writing-exempt: quotes the forms to avoid as bad examples -->
-- Quote only the relevant lines of command output, in a code block. Do not paste long logs as they are.
-- Give counts, file names and pull request or issue numbers that you counted or checked.
-- When you ask for a decision, give the options, the effect of each and the one you recommend. Do not ask questions the decision does not need.
-- Do not put people's names, who is in charge or the environment used for the work in public text (pull requests, issues, comments, release notes).
-- Do not leave relative words such as 「今回」 ("this time") and 「先ほど」 ("a moment ago") in public text. Write a date, a version or a pull request number.
+The layout follows `DESIGN.md`, "The user guide (site/)". The text follows the rules of this section. Which version a page describes, and how to mark a beta, are in section 5 of the [docs skill](../../skills/docs/SKILL.md).
 
 ## Checks after writing
 
@@ -386,14 +368,12 @@ When you finish writing, revise with yomiyasu, then check the points below. The 
 
 | 文書の種類 | 例 | 当てはめる章 |
 |---|---|---|
-| 開発者向け文書 | `docs/`、`PRODUCT.md`・`DESIGN.md`・`CONTRIBUTING.md`の日本語の部分、PRとIssueの本文とコメント、コードの日本語のコメント | [共通の決まり](#共通の決まり)、[開発者向け文書](#開発者向け文書) |
+| 開発者向け文書 | `docs/`、`PRODUCT.md`・`DESIGN.md`・`CONTRIBUTING.md`の日本語の部分、コードの日本語のコメント | [共通の決まり](#共通の決まり)、[開発者向け文書](#開発者向け文書) |
 | 利用者向け文書 | `locales/ja.yml`、`site/ja/`、`docs/readmes/README.ja.md` | [共通の決まり](#共通の決まり)、[利用者向け文書](#利用者向け文書) |
-| エージェントの報告文 | 作業の報告、PRの本文の検証の欄、レビューの結果 | [共通の決まり](#共通の決まり)、[エージェントの報告文](#エージェントの報告文) |
-
-PRの本文は開発者向け文書と報告文の両方に当たります。両方の章を当てはめます。
 
 ### 対象にしないもの
 
+- PRとIssue、それに付けるコメント、エージェントの作業の報告（2026-12-24の決定）
 - 引用した文章と、外部から持ってきたファイル（ライセンスの原文など）
 - 生成するファイル（`docs/spec/reference/`、`CHANGELOG.md`）
 - 英語で書くもの（コミットメッセージ、英語の文書、`locales/en.yml`、`CHANGELOG.md`と、0.7.0から英語だけで書くリリースノート）。英語は[英語の文章ルール](english-guideline.md)に従います。
@@ -414,7 +394,6 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 | [`DESIGN.md`](../../DESIGN.md)の「The user guide (site/)」 | 利用者向けガイドの組み方 |
 | [機能仕様書の更新の決まり](../spec/README.md#更新の決まり) | `docs/spec/`の文書の分け方と書き方 |
 | `CONTRIBUTING.md`と、i18nの品質ゲート（#515） | 画面の文言のキー、日英の対応、補間変数の検査 |
-| `AGENTS.md`の「Verification and completion reports」 | 報告に書く項目 |
 
 この文書と個別のルールの食い違いに気づいたら、この文書の側に例外を書き足して解消します。
 
@@ -635,7 +614,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 | ボイスチェンジャー（RVC） | 声質変換（利用者向け文書で） | 画面の機能名です。開発者向け文書では「声質変換」も使います。 |
 | チャット読み取り（OCR） | | 画面の機能名です。 |
 | 字幕オーバーレイ | | VRの視界に会話を出す表示です。 |
-| VR UI | VRパネル | 用語集の名前です。画面には両方があります。 |
+| VR UI | VRパネル | 用語集の名前です。 |
 | チャット入力の小窓 | クイックチャット | 開発者向け文書ではQuick Chatも使います。 |
 | ホットキー | ショートカット | 「ショートカット」は、デスクトップ環境の機能（GlobalShortcuts portal）を指すときだけ使います。 |
 | 既定、既定値 | デフォルト | 画面の「初期値に戻す」のような文言を引くときはそのまま書きます。 |
@@ -645,7 +624,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 | 押す | クリックする、タップする | キーボードやVRのコントローラーで操作する人にも通じるからです。 |
 | 選ぶ | 選択する（文の述語として） | 名詞の「選択」は使います。 |
 | 停止、ミュート | | 製品の約束（`PRODUCT.md`）に関わる言葉なので言い換えません。 |
-| マイク、スピーカー | | 相手の声を聞き取る機能は「スピーカー」です。 |
+| マイク、スピーカー | | 「スピーカー」は機器のことです。相手の声を聞き取る機能は「聞き取り」です。 |
 | 仮想マイク、仮想ケーブル | | |
 
 <!-- writing-exempt-end -->
@@ -658,7 +637,6 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 - 同じことを2か所に書きません。正本を1つに決め、ほかからはリンクします。
 - ファイルや関数の場所は、ファイル名と名前で書きます。行番号は変わるので書きません。
 - 採用した方針と、提案や検討中の案を区別して書きます。ADRは状態の欄で示します。
-- PRとIssueの本文は、目的、変更、検証、残っている課題の順に書きます。人の名前、担当、作業に使った環境は書きません。
 - コードのコメントは、コードを読めば分かることを繰り返さず、理由と制約を書きます。
 
 ## 利用者向け文書
@@ -709,21 +687,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 
 ### 利用者向けのガイド（site/ja）
 
-組み方は`DESIGN.md`の「The user guide (site/)」に従います。文章にはこの章の決まりを当てはめます。
-
-## エージェントの報告文
-
-報告に書く項目は`AGENTS.md`の「Verification and completion reports」が正本です。この章はその書き方を決めます。
-
-- 結論を最初の1〜2文に書きます。終わったのか、止まっているのか、判断を待っているのかが最初に分かるようにします。
-- 確かめたことと推測を分けて書きます。確かめていないことを「〜のはずです」で済ませず、「確かめていません」と書いて理由を添えます。
-- 「完了しました」「直りました」は検証で確かめたときだけ書きます。
-- 前置きと締めの定型（「承知しました」「いかがでしょうか」「ほかに何かあればお知らせください」）を書きません。 <!-- writing-exempt: 悪い例として避ける形を挙げている -->
-- コマンドの出力は要点だけをコードブロックで引用します。長いログをそのまま貼りません。
-- 件数、ファイル名、PRやIssueの番号は、数えたり確かめたりした結果を書きます。
-- 判断を頼むときは、選択肢、それぞれの影響、推す案を添えます。判断に要らない質問はしません。
-- 公開される文章（PR、Issue、コメント、リリースノート）には、人の名前、担当、作業に使った環境を書きません。
-- 「今回」「先ほど」のような相対の言葉を公開される文章に残しません。日付、版、PRの番号で書きます。
+組み方は`DESIGN.md`の「The user guide (site/)」に従います。文章にはこの章の決まりを当てはめます。どの版を説明するかとベータの印の付け方は、[docsスキル](../../skills/docs/SKILL.md)の5章に従います。
 
 ## 書いたあとの確認
 

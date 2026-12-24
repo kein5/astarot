@@ -37,6 +37,61 @@ fn socket(port: u16, cancel: Cancel, wait: Option<Duration>) -> Socket {
     socket
 }
 
+// #2555: on Windows, `select` and `WSAPoll` tell that a connecting socket is ready only at a later
+// tick of the system timer (15.6 ms) in a third or more of the connects, long after the peer took
+// the connection. Each round connects at 24 moments spread over a tick, so nearly every round of
+// such a wait has a late connect. A connect a busy PC held up does not come in every round.
+#[test]
+fn a_connect_returns_once_it_is_made_and_not_at_a_later_timer_tick() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || listener.incoming().for_each(drop));
+    let round = || -> Vec<Duration> {
+        let connects = (0..24u64).map(|n| {
+            thread::sleep(Duration::from_micros(500 + n * 7_300 % 15_600));
+            let started = Instant::now();
+            connect("127.0.0.1", port, Duration::from_secs(5)).unwrap();
+            started.elapsed()
+        });
+        connects.filter(|took| *took > Duration::from_millis(5)).collect()
+    };
+    let mut late = Vec::new();
+    for _ in 0..30 {
+        late = round();
+        if late.is_empty() {
+            return;
+        }
+    }
+    panic!("each of 30 rounds had late connects, the last one {late:?}");
+}
+
+#[test]
+fn a_connection_is_handed_over_in_blocking_mode() {
+    let port = server(|mut stream| {
+        thread::sleep(Duration::from_millis(100));
+        stream.write_all(b"late").unwrap();
+    });
+    let mut tcp = connect("127.0.0.1", port, Duration::from_secs(5)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut buffer = [0u8; 4];
+    // In non-blocking mode this is `WouldBlock` at once.
+    tcp.read_exact(&mut buffer).unwrap();
+    assert_eq!(&buffer, b"late");
+}
+
+#[test]
+fn a_loopback_port_nothing_listens_on_is_refused_at_once() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    // A connection's own port: nothing listens on it, and nothing else can while it is open.
+    let held = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let port = held.local_addr().unwrap().port();
+    let started = Instant::now();
+    let error = connect("127.0.0.1", port, Duration::from_secs(10)).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
+    // Windows tries the SYN again for about 2 seconds unless it is told not to.
+    assert!(started.elapsed() < Duration::from_secs(1), "the refusal took {:?}", started.elapsed());
+}
+
 /// Cancels `cancel` from another thread after `after`.
 fn cancel_after(cancel: &Cancel, after: Duration) {
     let cancel = cancel.clone();

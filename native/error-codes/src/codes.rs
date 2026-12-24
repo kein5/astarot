@@ -50,17 +50,20 @@ macro_rules! codes {
                 user_action_required: $action,
                 default_message: $message,
             }),
+            feature: None,
         }
     };
     (@row $wire:literal, failure($area:ident)) => {
-        Metadata { wire: $wire, status_class: StatusClass::Event, reported_to_telemetry: true, family: Family::Failure(Area::$area) }
+        Metadata { wire: $wire, status_class: StatusClass::Event, reported_to_telemetry: true, family: Family::Failure(Area::$area), feature: Some(Area::$area) }
     };
-    (@row $wire:literal, refusal($status:ident)) => {
-        Metadata { wire: $wire, status_class: StatusClass::$status, reported_to_telemetry: false, family: Family::Refusal }
+    (@row $wire:literal, refusal($status:ident $(, $feature:ident)?)) => {
+        Metadata { wire: $wire, status_class: StatusClass::$status, reported_to_telemetry: false, family: Family::Refusal, feature: codes!(@feature $($feature)?) }
     };
-    (@row $wire:literal, state()) => {
-        Metadata { wire: $wire, status_class: StatusClass::Event, reported_to_telemetry: false, family: Family::State }
+    (@row $wire:literal, state($($feature:ident)?)) => {
+        Metadata { wire: $wire, status_class: StatusClass::Event, reported_to_telemetry: false, family: Family::State, feature: codes!(@feature $($feature)?) }
     };
+    (@feature) => { None };
+    (@feature $feature:ident) => { Some(Area::$feature) };
 }
 
 impl UiErrorCode {
@@ -102,7 +105,6 @@ codes! {
     // docs/spec/reference/error-codes.md: reply(category, severity, whether the user must act,
     // whether it is a usage event, default message).
     OverlayRuntimeFailed = "OVERLAY_RUNTIME_FAILED" => reply(General, Error, action: true, reported: true, "The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then enable it again."),
-    OverlayVrPanelUnsupported = "OVERLAY_VR_PANEL_UNSUPPORTED" => reply(General, Error, action: false, reported: true, "The VR UI is not available in this environment. Subtitle overlays are not affected."),
     SteamvrAutoLaunchUnavailable = "STEAMVR_AUTO_LAUNCH_UNAVAILABLE" => reply(General, Warning, action: true, reported: false, "Starting with SteamVR can be changed only while SteamVR is running, in the installed app."),
     SteamvrAutoLaunchFailed = "STEAMVR_AUTO_LAUNCH_FAILED" => reply(General, Error, action: false, reported: true, "SteamVR did not accept the change to starting with SteamVR. The switch shows what SteamVR holds now."),
     MessageOutputFailed = "MESSAGE_OUTPUT_FAILED" => reply(General, Warning, action: false, reported: true, "One message output failed; other outputs continued. Resending may duplicate delivery."),
@@ -244,7 +246,6 @@ codes! {
     /// #2006: a model file of a kind this speech.cpp does not run (a family it lacks, or another
     /// program's GGUF file).
     SpeechServerModelUnsupported = "speech_server_model_unsupported" => failure(SpeechServer),
-    SpeechServerLowLatencyRequiresGpuIrodori = "speech_server_low_latency_requires_gpu_irodori" => failure(SpeechServer),
     SpeechBundleMissingOrInvalid = "speech_bundle_missing_or_invalid" => failure(SpeechServer),
     SpeechServerCleanupUnconfirmed = "speech_server_cleanup_unconfirmed" => failure(SpeechServer),
     SpeechServerFailedOther = "speech_server_failed_other" => failure(SpeechServer),
@@ -263,6 +264,7 @@ codes! {
 
     // Realtime speech recognition ([`Area::Realtime`]).
     RealtimeSessionFailed = "realtime_session_failed" => failure(Realtime),
+    RealtimeAudioLate = "realtime_audio_late" => failure(Realtime),
     RealtimeCaptureFailed = "realtime_capture_failed" => failure(Realtime),
     RealtimeCaptureStopFailed = "realtime_capture_stop_failed" => failure(Realtime),
     RealtimeAsrTimeout = "realtime_asr_timeout" => failure(Realtime),
@@ -311,15 +313,15 @@ codes! {
     TranscriptionCatalogExists = "transcription_catalog_exists" => refusal(Conflict),
     TranscriptionCatalogUnreadable = "transcription_catalog_unreadable" => refusal(Conflict),
     /// Another setup of a runtime runs; `stale_job` above is the setup's too.
-    VcRuntimeBusy = "vc_runtime_busy" => refusal(Conflict),
-    VcRuntimeClosed = "vc_runtime_closed" => refusal(Conflict),
+    VcRuntimeBusy = "vc_runtime_busy" => refusal(Conflict, VoiceConversion),
+    VcRuntimeClosed = "vc_runtime_closed" => refusal(Conflict, VoiceConversion),
     // The core's own refusals, written as strings until #1796, answered with the status of their
-    // rows: refusal(status).
+    // rows: refusal(status), or refusal(status, feature) when they are about one voice feature.
     // The speech.cpp servers' start and stop (`controller/speech.rs`). Text to speech and realtime
     // recognition answer a start of their server that failed with `speech_server_start_failed`
     // too.
-    SpeechServerRequestInvalid = "speech_server_request_invalid" => refusal(BadRequest),
-    SpeechServerStartFailed = "speech_server_start_failed" => refusal(Conflict),
+    SpeechServerRequestInvalid = "speech_server_request_invalid" => refusal(BadRequest, SpeechServer),
+    SpeechServerStartFailed = "speech_server_start_failed" => refusal(Conflict, SpeechServer),
     // The folder of the conversation log (`controller/messages.rs`). The folder's answer also
     // keeps the code of the last folder it gave up, after it went back to the default.
     LogDirectoryInvalid = "log_directory_invalid" => refusal(BadRequest),
@@ -367,82 +369,84 @@ codes! {
     // that stays off says the code as its reason (`details.reason` of
     // `TRANSCRIPTION_SEND_NOT_READY` and `TRANSCRIPTION_RECEIVE_NOT_READY`).
     /// The realtime settings to save are not of the saved shape.
-    RealtimeSettingsInvalid = "realtime_settings_invalid" => refusal(BadRequest),
+    RealtimeSettingsInvalid = "realtime_settings_invalid" => refusal(BadRequest, Realtime),
     /// The dictionary to write out is not of the saved shape.
-    RealtimeVocabularyInvalid = "realtime_vocabulary_invalid" => refusal(BadRequest),
+    RealtimeVocabularyInvalid = "realtime_vocabulary_invalid" => refusal(BadRequest, Realtime),
     // A dictionary read from a URL (`/run/fetch_vocabulary`, #2049).
     /// The address is not one the dictionary may be read from: HTTPS, or HTTP on this PC and the LAN.
-    RealtimeVocabularyUrlInvalid = "realtime_vocabulary_url_invalid" => refusal(BadRequest),
+    RealtimeVocabularyUrlInvalid = "realtime_vocabulary_url_invalid" => refusal(BadRequest, Realtime),
     /// Nothing usable came back: no connection, a time-out, or an answer other than success.
-    RealtimeVocabularyFetchFailed = "realtime_vocabulary_fetch_failed" => refusal(BadRequest),
+    RealtimeVocabularyFetchFailed = "realtime_vocabulary_fetch_failed" => refusal(BadRequest, Realtime),
     /// The answer is larger than a dictionary file the settings page reads.
-    RealtimeVocabularyTooLarge = "realtime_vocabulary_too_large" => refusal(BadRequest),
+    RealtimeVocabularyTooLarge = "realtime_vocabulary_too_large" => refusal(BadRequest, Realtime),
     /// The answer is not text in UTF-8, or is a web page.
-    RealtimeVocabularyUnreadable = "realtime_vocabulary_unreadable" => refusal(BadRequest),
+    RealtimeVocabularyUnreadable = "realtime_vocabulary_unreadable" => refusal(BadRequest, Realtime),
     /// A request names no source realtime recognition has.
-    RealtimeSourceInvalid = "realtime_source_invalid" => refusal(BadRequest),
+    RealtimeSourceInvalid = "realtime_source_invalid" => refusal(BadRequest, Realtime),
     /// A start names no source or no generation the core can read.
-    RealtimeStartInvalid = "realtime_start_invalid" => refusal(BadRequest),
+    RealtimeStartInvalid = "realtime_start_invalid" => refusal(BadRequest, Realtime),
     /// The source follows no default and names no input.
-    RealtimeEndpointRequired = "realtime_endpoint_required" => refusal(BadRequest),
-    RealtimeEndpointInvalid = "realtime_endpoint_invalid" => refusal(BadRequest),
+    RealtimeEndpointRequired = "realtime_endpoint_required" => refusal(BadRequest, Realtime),
+    RealtimeEndpointInvalid = "realtime_endpoint_invalid" => refusal(BadRequest, Realtime),
     /// The input carries the app's own voice.
-    RealtimeEndpointFeedback = "realtime_endpoint_feedback" => refusal(BadRequest),
+    RealtimeEndpointFeedback = "realtime_endpoint_feedback" => refusal(BadRequest, Realtime),
     /// The settings page's start has no model to ask for.
-    RealtimeModelInvalid = "realtime_model_invalid" => refusal(BadRequest),
+    RealtimeModelInvalid = "realtime_model_invalid" => refusal(BadRequest, Realtime),
     /// The chosen language has no name the translation knows.
-    RealtimeTranslationLanguageUnsupported = "realtime_translation_language_unsupported" => refusal(BadRequest),
+    RealtimeTranslationLanguageUnsupported = "realtime_translation_language_unsupported" => refusal(BadRequest, Realtime),
     /// The address of the server is not one on this computer. Also the reason the recorder's VAD
     /// cannot use the server.
-    RealtimeBaseUrlInvalid = "realtime_base_url_invalid" => refusal(BadRequest),
+    RealtimeBaseUrlInvalid = "realtime_base_url_invalid" => refusal(BadRequest, Realtime),
     /// A stop, a settings change or another start came first.
-    RealtimeStaleStart = "realtime_stale_start" => refusal(Conflict),
-    RealtimeAlreadyStarted = "realtime_already_started" => refusal(Conflict),
+    RealtimeStaleStart = "realtime_stale_start" => refusal(Conflict, Realtime),
+    RealtimeAlreadyStarted = "realtime_already_started" => refusal(Conflict, Realtime),
     /// The device the source follows on the Device page is not among the inputs (#1510).
-    RealtimeDeviceMissing = "realtime_device_missing" => refusal(Conflict),
+    RealtimeDeviceMissing = "realtime_device_missing" => refusal(Conflict, Realtime),
+    /// The device a node of the running workflow holds is not among the inputs.
+    RealtimeNodeDeviceMissing = "realtime_node_device_missing" => refusal(Conflict, Realtime),
     /// The server did not list its models. Also in the answer of the model list, and the reason
     /// the recorder's VAD cannot reach an external server.
-    RealtimeModelsUnavailable = "realtime_models_unavailable" => refusal(Conflict),
+    RealtimeModelsUnavailable = "realtime_models_unavailable" => refusal(Conflict, Realtime),
     /// No model is saved, and the server loads more than one.
-    RealtimeModelRequired = "realtime_model_required" => refusal(Conflict),
+    RealtimeModelRequired = "realtime_model_required" => refusal(Conflict, Realtime),
     /// The server does not list the saved model.
-    RealtimeModelUnavailable = "realtime_model_unavailable" => refusal(Conflict),
+    RealtimeModelUnavailable = "realtime_model_unavailable" => refusal(Conflict, Realtime),
     /// The source's previous session did not end in time.
-    RealtimePreviousOwnerBusy = "realtime_previous_owner_busy" => refusal(Conflict),
+    RealtimePreviousOwnerBusy = "realtime_previous_owner_busy" => refusal(Conflict, Realtime),
     /// The recorder that held the source did not stop.
-    RealtimeLegacyStopFailed = "realtime_legacy_stop_failed" => refusal(Conflict),
+    RealtimeLegacyStopFailed = "realtime_legacy_stop_failed" => refusal(Conflict, Realtime),
     // Said only as a switch's reason, or as the reason the recorder's VAD cannot use the bundled
     // server (`details.reason` of `VAD_UNAVAILABLE`): 409, as the start answers a code it has no
     // other status for.
     /// The bundled server has no recognition model set.
-    RealtimeAsrModelMissing = "realtime_asr_model_missing" => refusal(Conflict),
+    RealtimeAsrModelMissing = "realtime_asr_model_missing" => refusal(Conflict, Realtime),
     /// The bundled server has no Silero VAD model set.
-    RealtimeVadModelMissing = "realtime_vad_model_missing" => refusal(Conflict),
+    RealtimeVadModelMissing = "realtime_vad_model_missing" => refusal(Conflict, Realtime),
     /// Listening's own server ran out of memory beside Mic input's (decided on 2026-11-27).
-    RealtimeAsrModelsDoNotFit = "realtime_asr_models_do_not_fit" => refusal(Conflict),
+    RealtimeAsrModelsDoNotFit = "realtime_asr_models_do_not_fit" => refusal(Conflict, Realtime),
     // Text to speech (`controller/voice/mod.rs`): the requests of its settings page, answered with
     // 400, and what refuses its switch's ON, answered with 409.
     /// The switch's request has no generation the core can read.
     InvalidTtsToggle = "invalid_tts_toggle" => refusal(BadRequest),
     /// A request of a server's options names no role the core has.
-    TtsRoleInvalid = "tts_role_invalid" => refusal(BadRequest),
+    TtsRoleInvalid = "tts_role_invalid" => refusal(BadRequest, Tts),
     /// A request of an engine's voices is not of the expected shape.
-    TtsEngineRequestInvalid = "tts_engine_request_invalid" => refusal(BadRequest),
+    TtsEngineRequestInvalid = "tts_engine_request_invalid" => refusal(BadRequest, Tts),
     /// A stop, OFF or a change of the settings came while the ON waited.
-    TtsStateChanged = "tts_state_changed" => refusal(Conflict),
+    TtsStateChanged = "tts_state_changed" => refusal(Conflict, Tts),
     /// OFF came while the ON waited: the user's choice, not a failure.
-    TtsEnableCancelled = "tts_enable_cancelled" => refusal(Conflict),
-    VoiceRouteMuted = "voice_route_muted" => refusal(Conflict),
+    TtsEnableCancelled = "tts_enable_cancelled" => refusal(Conflict, Tts),
+    VoiceRouteMuted = "voice_route_muted" => refusal(Conflict, Tts),
     /// Neither typed text nor the microphone is read aloud.
-    TtsSourceNotSelected = "tts_source_not_selected" => refusal(Conflict),
+    TtsSourceNotSelected = "tts_source_not_selected" => refusal(Conflict, Tts),
     /// A language to read is not chosen yet, or an address or engine of the settings cannot be used.
-    SpeechServerOrSettingsNotReady = "speech_server_or_settings_not_ready" => refusal(Conflict),
+    SpeechServerOrSettingsNotReady = "speech_server_or_settings_not_ready" => refusal(Conflict, Tts),
     /// Translated speech is chosen while translation is off.
-    TtsTranslationNotReady = "tts_translation_not_ready" => refusal(Conflict),
+    TtsTranslationNotReady = "tts_translation_not_ready" => refusal(Conflict, Tts),
     /// A language to read has no language tag speech knows.
-    TtsLanguageUnsupported = "tts_language_unsupported" => refusal(Conflict),
+    TtsLanguageUnsupported = "tts_language_unsupported" => refusal(Conflict, Tts),
     /// No output to play the speech on.
-    TtsOutputMissing = "tts_output_missing" => refusal(Conflict),
+    TtsOutputMissing = "tts_output_missing" => refusal(Conflict, Tts),
     // In-app VOICEVOX (`controller/voice/voicevox.rs`, ADR-019): what is missing to read with it.
     // Refused by the switch's ON, and said in the answer of its voices.
     VoicevoxWorkerMissing = "voicevox_worker_missing" => refusal(Conflict),
@@ -541,7 +545,7 @@ codes! {
     TalkProxyWorker = "talk_proxy_worker" => refusal(Conflict),
     // The rest: the virtual microphone's check (`controller/audio_devices.rs`), the names of a
     // session's voices (`controller/speakers.rs`), the answer to the usage events' notice
-    // (`controller/telemetry.rs`) and the requests relayed for the VR panel (`dispatch.rs`).
+    // (`controller/telemetry.rs`) and the requests of an unknown origin (`dispatch.rs`).
     /// This system has no virtual cables to check.
     VirtualMicUnsupported = "virtual_mic_unsupported" => refusal(Conflict),
     /// The cable to check is not among those found.
@@ -551,20 +555,38 @@ codes! {
     SpeakerNamesInvalid = "speaker_names_invalid" => refusal(BadRequest),
     /// The answer is not exactly `{"send": true}` or `{"send": false}`.
     TelemetryNoticeInvalid = "telemetry_notice_invalid" => refusal(BadRequest),
-    /// The VR panel may ask only for the endpoints of its list (SEC-02).
-    VrPanelRequestRefused = "vr_panel_request_refused" => refusal(Forbidden),
+    /// The request names an origin that is none of the app's windows (SEC-02).
+    RequestOriginRefused = "request_origin_refused" => refusal(Forbidden),
 
-    // What a feature's state says, or a warning beside a successful answer: state().
+    // The crates' own refusals of a start that lead the user somewhere else than the page of their
+    // feature (`native/ui/src/notices.rs`), or whose crate does not say which feature they are
+    // about. The core answers them with 409 (`start_status` in `controller/realtime_asr.rs`, and
+    // the starts of `controller/voice/mod.rs`).
+    /// The system's default input or output is gone, or is one of the app's own (raised by
+    /// `astarot-transcription` and `astarot-audio-routing`).
+    RealtimeDefaultEndpointMissing = "realtime_default_endpoint_missing" => refusal(Conflict, Realtime),
+    RealtimeDefaultEndpointFeedback = "realtime_default_endpoint_feedback" => refusal(Conflict, Realtime),
+    /// The voice changer needs the app's own microphone, or a device to play to (raised by
+    /// `astarot-voice-conversion`).
+    SourceBridgeManagedRequired = "source_bridge_managed_required" => refusal(Conflict, VoiceConversion),
+    SourceBridgeOutputRequired = "source_bridge_output_required" => refusal(Conflict, VoiceConversion),
+    /// The route the speech plays through (raised by `astarot-audio-routing`).
+    VoiceRouteClosed = "voice_route_closed" => refusal(Conflict, Tts),
+    VoiceRouteNotReady = "voice_route_not_ready" => refusal(Conflict, Tts),
+    VoiceRouteUnavailable = "voice_route_unavailable" => refusal(Conflict, Tts),
+
+    // What a feature's state says, or a warning beside a successful answer: state(), or
+    // state(feature) when it is about one voice feature.
     // Realtime recognition's list of inputs (`/get/data/realtime_asr_endpoints`) when it has none
     // to give.
     /// The audio graph could not be read.
-    RealtimeGraphUnavailable = "realtime_graph_unavailable" => state(),
+    RealtimeGraphUnavailable = "realtime_graph_unavailable" => state(Realtime),
     /// This system has no input realtime recognition can record (raised by `astarot-transcription`).
-    RealtimePlatformUnsupported = "realtime_platform_unsupported" => state(),
+    RealtimePlatformUnsupported = "realtime_platform_unsupported" => state(Realtime),
     /// An engine's address is not a server on this computer: said in the answer of its voices.
-    TtsEngineUrlInvalid = "tts_engine_url_invalid" => state(),
+    TtsEngineUrlInvalid = "tts_engine_url_invalid" => state(Tts),
     /// Direct voice's inputs could not be listed on Windows: said beside the answer of its list.
-    SourceBridgeDevicesUnavailable = "source_bridge_devices_unavailable" => state(),
+    SourceBridgeDevicesUnavailable = "source_bridge_devices_unavailable" => state(VoiceConversion),
     // The outcome of the last voice audition, or of the last saved phrase recording.
     /// The bundled server the audition reads with stopped, or did not give its address.
     VoiceAuditionServerNotReady = "voice_audition_server_not_ready" => state(),

@@ -10,11 +10,11 @@ These keys belong to the app. Plans have their own files. Rust types and descrip
 
 - Type and validation: common forms (`int_in`, `one_of` and others) are put into words. Any other form shows the name of the function that validates the value, or "custom validation". The details are in `schema.rs`.
 - Default: the value in memory on Windows. The file can omit fields that keep their defaults. Values that depend on the PC are shown as placeholders (`<app>` is the app's folder, `<data>` the folder for models and other data, `<state>` the folder for settings and logs, `<token>` a value made at the first start). The compute devices for translation are those of a PC with a CPU only.
-- The eight `TRAY_COMPANION_*` entries remain in the schema. CPUI does not read them. `VERSION` tracks the checked-out source. Under ADR-020 D4, only release branches get version bumps. The core starts with no hotkeys. CPUI assigns Ctrl+Shift+Q to `HOTKEYS.open_quick_chat` once if both are free, then sets `QUICK_CHAT_HOTKEY_MIGRATED` to `true` even if it kept the existing keys.
+- `VERSION` tracks the checked-out source. Under ADR-020 D4, only release branches get version bumps. The core starts with no hotkeys. CPUI assigns Ctrl+Shift+Q to `HOTKEYS.open_quick_chat` once if both are free, then sets `QUICK_CHAT_HOTKEY_MIGRATED` to `true` even if it kept the existing keys.
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (184)
+## Keys saved in config.json (174)
 
 | Key | Rust type | Type and validation | Default | Saving | Description |
 |---|---|---|---|---|---|
@@ -54,12 +54,12 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `TALK_AI_INSTRUCTIONS` | `String` | str, custom validation | `""` | batched after 2 seconds | Short instructions for the AI; empty for none. |
 | `TALK_AI_LOCAL_URL` | `String` | str, custom validation | `"ws://127.0.0.1:8000/v1/realtime"` | batched after 2 seconds |  |
 | `TALK_AI_LOCAL_VISION` | `bool` | bool | `false` | batched after 2 seconds | The user's own server takes pictures of the screen: its model takes images. |
-| `TALK_AI_PROXY_NAMES` | `Vec<String>` | list, validated by `crate::controller::talk_ai::valid_proxy_names` | `[]` | batched after 2 seconds | Proxy conversation's call names (#1563): at most five. |
+| `TALK_AI_PROXY_NAMES` | `Vec<String>` | list, validated by `talk_ai::valid_proxy_names` | `[]` | batched after 2 seconds | Proxy conversation's call names (#1563): at most five. |
 | `TALK_AI_PROXY_INSTRUCTIONS` | `String` | str, custom validation | `""` | batched after 2 seconds | The user's note about their situation for the proxy; empty for none. |
 | `TALK_AI_PROXY_BACKEND` | `String` | str, custom validation | `"openai"` | batched after 2 seconds | `openai` or `local`. |
 | `TALK_AI_PROXY_MODEL` | `String` | str, custom validation | `""` | batched after 2 seconds | The engine's model; empty until the user names one. |
 | `TALK_AI_PROXY_LOCAL_URL` | `String` | str, custom validation | `"http://127.0.0.1:11434/v1"` | batched after 2 seconds | An OpenAI-compatible server on this PC or the LAN. |
-| `TALK_AI_PROXY_OPTIONS` | `ProxyOptions` | validated by `crate::controller::talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | batched after 2 seconds | The return after a step-in, the budget, the unattended limit, the quiet greeting, the chatbox. |
+| `TALK_AI_PROXY_OPTIONS` | `ProxyOptions` | validated by `talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | batched after 2 seconds | The return after a step-in, the budget, the unattended limit, the quiet greeting, the chatbox. |
 | `TALK_AI_PROXY_NOTICE_ACK` | `i64` | int (0 to 1_000) | `0` | batched after 2 seconds | The version of the first-run notice the user acknowledged. |
 | `TALK_AI_AVATAR_OVERLAY` | `bool` | bool | `false` | batched after 2 seconds | The AI's avatar shows on the screen during a conversation (#977). |
 | `TALK_AI_AVATAR_MODEL` | `String` | str, custom validation | `""` | batched after 2 seconds | The user's VRM file; empty for none yet. |
@@ -68,13 +68,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `USAGE_PRESETS` | `Vec<String>` | validated by `usage_presets` | `["translation"]` | immediately | What the settings menu and the main switches show (#554): what the app is used for. |
 | `USAGE_ENVIRONMENT` | `String` | str, custom validation | `"both"` | immediately | Where the app is used: `vr`, `desktop` or `both` (#1569). |
 | `CATALOG_LAYOUT` | `String` | str, custom validation | `"grid"` | batched after 2 seconds | `grid` or `list`. |
-| `THEME` | `Value` | validated by `theme` | `{"preset": "dark_plum", "custom": {"base": "#261633", "accent": "#a47af5"}}` | batched after 2 seconds | `preset` and the `custom` colors (#965). |
-| `TRAY_COMPANION_HEXAGRAM` | `bool` | bool | `false` | immediately | The tray companion's hexagram at a screen edge (#355). |
-| `TRAY_COMPANION_EDGE` | `String` | str (one of `TRAY_COMPANION_EDGE_LIST`) | `"right"` | batched after 2 seconds | The screen edge the tray companion's hexagram hides at. |
-| `TRAY_COMPANION_MONITOR` | `String` | str, custom validation | `""` | batched after 2 seconds | The monitor it shows on; empty for the primary one. |
-| `TRAY_COMPANION_WHEEL_HINT_SHOWN` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `TRAY_COMPANION_POSITION` | `String` | str (one of `TRAY_COMPANION_POSITION_LIST`) | `"center"` | batched after 2 seconds | `start`, `center` or `end` along the hexagram's edge (#1502). |
-| `TRAY_COMPANION_ROTATION` | `i64` | int, custom validation | `0` | batched after 2 seconds | How far the hexagram was turned, in points of 60° (0 to 5, #1502). |
+| `THEME` | `Value` | validated by `theme` | `{"preset": "graphite", "custom": {"base": "#1f1f22", "accent": "#9aa8f0"}}` | batched after 2 seconds | `preset` and the `custom` colors (#965). |
 | `SPEAKER_THRESHOLD` | `i64` | int, custom validation | `300` | batched after 2 seconds |  |
 | `SPEAKER_AUTOMATIC_THRESHOLD` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `SPEAKER_RECORD_TIMEOUT` | `i64` | validated by `asr_timeout` | `3` | batched after 2 seconds | In seconds. |
@@ -93,8 +87,6 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OVERLAY_DESKTOP_SETTINGS` | `Value` | validated by `overlay_desktop` | `{"position": "bottom", "font_size": 28, "display_duration": 6, "opacity": 0.6}` | batched after 2 seconds |  |
 | `OVERLAY_DESKTOP_PLACEMENT` | `Value` | validated by `overlay_desktop_placement` | `{"x": null, "y": null}` | batched after 2 seconds |  |
 | `IO_FLOW_OVERLAY_SETTINGS` | `Value` | validated by `io_flow_overlay` | `{"desktop": false, "count": 1}` | batched after 2 seconds |  |
-| `OVERLAY_VR_PANEL_SETTINGS` | `Value` | validated by `overlay_vr_window` | `{"width": 900, "height": 700, "x_pos": 0.5209, "y_pos": 0.6442, "z_pos": -0.9509, "x_rotation": 95.0133, "y_rotation": 44.0232, "z_rotation": 42.6138, "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.4, "tracker": "Playspace"}` | batched after 2 seconds |  |
-| `OVERLAY_VR_LAUNCHER_SETTINGS` | `Value` | validated by `overlay_vr_window` | `{"x_pos": 0.0641, "y_pos": -0.0416, "z_pos": -0.0063, "x_rotation": 9.3648, "y_rotation": -22.0338, "z_rotation": -17.1646, "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.1984, "tracker": "LeftHand"}` | batched after 2 seconds |  |
 | `SEND_MESSAGE_FORMAT_PARTS` | `MessageFormat` | validated by `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | batched after 2 seconds | How a message sent and its translations are joined. |
 | `RECEIVED_MESSAGE_FORMAT_PARTS` | `MessageFormat` | validated by `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | batched after 2 seconds | How a message received and its translations are joined. |
 | `VOICE_SETTINGS` | `VoiceSettings` | validated by `tts_settings` | `{"mode": "off", "mic_mode": "off", "direct_policy": "suppress", "target_slot": "1", "japanese_server": "bundled", "japanese_url": "http://127.0.0.1:8080", "japanese_voice": "none", "multilingual_url": "", "multilingual_voice": "ryan", "multilingual_server": "bundled", "japanese_seed": "", "multilingual_seed": "", "japanese_instructions": "", "multilingual_instructions": "", "japanese_codec_decoder": "original", "japanese_voice_caption": "", "multilingual_voice_caption": "", "japanese_style_tag": "", "multilingual_style_tag": "", "output_device": "", "routing": "external", "monitor": "off", "monitor_device": "", "monitor_volume": "100", "conversion": "off", "japanese_engine": "speechcpp", "voicevox_url": "http://127.0.0.1:50021", "coeiroink_url": "http://127.0.0.1:50032", "aivis_url": "http://127.0.0.1:10101", "sharevox_url": "http://127.0.0.1:50025", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "", "coeiroink_speed": "1.0", "coeiroink_volume": "1.0", "coeiroink_pitch": "0.0", "coeiroink_intonation": "1.0", "coeiroink_pre_phoneme": "0.1", "coeiroink_post_phoneme": "0.1", "coeiroink_sampling_rate": "24000", "voicevox_speed": "1.0", "voicevox_volume": "1.0", "voicevox_pitch": "0.0", "voicevox_intonation": "1.0", "aivis_speed": "1.0", "aivis_volume": "1.0", "aivis_pitch": "0.0", "aivis_intonation": "1.0", "sharevox_speed": "1.0", "sharevox_volume": "1.0", "sharevox_pitch": "0.0", "sharevox_intonation": "1.0", "voicevox_core_device": "gpu", "voicevox_core_speed": "1.0", "voicevox_core_volume": "1.0", "voicevox_core_pitch": "0.0", "voicevox_core_intonation": "1.0"}` | batched after 2 seconds | Text to speech: the engines, the voices and the servers. |
@@ -117,15 +109,12 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OVERLAY_SMALL_LOG` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `OVERLAY_LARGE_LOG` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `OVERLAY_DESKTOP` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `OVERLAY_VR_PANEL` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `OVERLAY_VR_PANEL_LOCKED` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `OVERLAY_VR_PANEL_FONT_SIZE` | `i64` | int | `17` | batched after 2 seconds |  |
-| `OVERLAY_VR_LAUNCHER_AUTO_HIDE` | `bool` | bool | `true` | batched after 2 seconds |  |
-| `OVERLAY_VR_TOOLTIP` | `bool` | bool | `true` | batched after 2 seconds |  |
+| `VR_LAUNCHER` | `bool` | bool | `true` | batched after 2 seconds | The launcher on the left wrist inside VR, and the panel it opens. |
 | `OVERLAY_FONT_FAMILY` | `String` | str, custom validation | `""` | batched after 2 seconds | The subtitles' font family; empty for automatic. |
 | `OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `SEND_MESSAGE_TO_VRC` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `ROUTE_SWITCHES` | `RouteSwitches` | validated by `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | batched after 2 seconds | The VR panel's route switches (#1077): which outputs take their input, and whether with the translation. |
+| `SEND_MESSAGE_TO_VRC_CONFIRMED` | `bool` | bool | `false` | batched after 2 seconds | Sending to VRChat was on once, turned on by the user on the desktop. The launcher in VR turns it on again only then. |
+| `ROUTE_SWITCHES` | `RouteSwitches` | validated by `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | batched after 2 seconds | The route switches (#1077): which outputs take their input, and whether with the translation. |
 | `SEND_RECEIVED_MESSAGE_TO_VRC` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `LOGGER_FEATURE` | `bool` | bool | `false` | batched after 2 seconds | The conversation log. |
 | `VRC_MIC_MUTE_SYNC` | `bool` | bool | `false` | batched after 2 seconds |  |
@@ -163,6 +152,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `FIRST_RUN_SETUP_AUTO_OPEN` | `bool` | bool | `true` | batched after 2 seconds | The first-run setup still opens by itself once: a new install, until it has (#1572). |
 | `WORKFLOW_CARD_DISMISSED` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `WORKFLOW_SIDEBAR_COLLAPSED` | `bool` | bool | `false` | batched after 2 seconds |  |
+| `WORKFLOW_SIDEBAR_WIDTH` | `i64` | int (0 to 2000) | `0` | batched after 2 seconds | The width the user gave the open sidebar, in logical pixels at 100%. 0: the app picks it. |
 | `SELECTED_PLAMO_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_PLAMO_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
 | `SELECTED_GEMINI_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_GEMINI_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
 | `SELECTED_OPENAI_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_OPENAI_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
@@ -213,7 +203,7 @@ Old entries can remain in `config.json` until the store accepts them.
 | `PAPAGO_CLIENT_ID` | `String` | str, custom validation | `""` | OS credential store |  |
 | `TRANSCRIPTION_AUTH_KEYS` | `TranscriptionKeys` | validated by `credentials` | `{"Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null}` | OS credential store | The recognition services' keys, by service. |
 
-## Keys not saved (47)
+## Keys not saved (43)
 
 State that exists only while the app runs, lists of choices and read-only values. The core makes them again at each start, from the default values and from what it detects.
 
@@ -230,8 +220,6 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTABLE_RELEASE_CHANNEL_LIST` | `Vec<String>` |  | `["stable", "beta"]` | read-only |  |
 | `MAX_MIC_THRESHOLD` | `i64` |  | `2000` | read-only |  |
 | `MAX_SPEAKER_THRESHOLD` | `i64` |  | `2000` | read-only |  |
-| `WATCHDOG_TIMEOUT` | `i64` |  | `60` | read-only | In seconds. |
-| `WATCHDOG_INTERVAL` | `i64` |  | `20` | read-only | In seconds. |
 | `SELECTABLE_TAB_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | read-only |  |
 | `SELECTED_TAB_TARGET_LANGUAGES_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | read-only |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST` | `Vec<String>` |  | `["m2m100_418M-ct2-int8", "m2m100_1.2B-ct2-int8", "nllb-200-distilled-600M-ct2-int8", "nllb-200-distilled-1.3B-ct2-int8"]` | read-only |  |
@@ -242,8 +230,6 @@ State that exists only while the app runs, lists of choices and read-only values
 | `COMPUTE_MODE` | `String` |  | `"cpu"` | read-only | `cuda` or `cpu`. |
 | `SELECTABLE_COMPUTE_DEVICE_LIST` | `Vec<Value>` |  | `[{"device": "cpu", "device_index": 0, "device_name": "cpu", "compute_types": ["auto", "float32", "int8", "int8_float32"]}]` | read-only |  |
 | `SEND_MESSAGE_BUTTON_TYPE_LIST` | `Vec<String>` |  | `["show", "hide", "show_and_disable_enter_key"]` | read-only |  |
-| `TRAY_COMPANION_EDGE_LIST` | `Vec<String>` |  | `["right", "left", "top", "bottom"]` | read-only |  |
-| `TRAY_COMPANION_POSITION_LIST` | `Vec<String>` |  | `["start", "center", "end"]` | read-only | Where along its edge the hexagram can be (#1502). |
 | `ENABLE_TRANSLATION` | `bool` | bool | `false` | not saved |  |
 | `ENABLE_TRANSCRIPTION_SEND` | `bool` | bool | `false` | not saved |  |
 | `ENABLE_TRANSCRIPTION_RECEIVE` | `bool` | bool | `false` | not saved |  |
@@ -277,11 +263,11 @@ State that exists only while the app runs, lists of choices and read-only values
 
 - 型・検証: よく使う形（`int_in`、`one_of`など）は言葉にした。それ以外は、検証に使う関数の名前か「独自の検証」で、中身は`schema.rs`にある。
 - 既定値: Windowsで中核がメモリーに持つ値。保存時に既定値のままのフィールドを省くことがある。PCで決まるものは仮の値で示す（`<app>`はアプリのフォルダー、`<data>`はモデルなどのデータのフォルダー、`<state>`は設定とログのフォルダー、`<token>`は最初の起動で作る値）。翻訳の計算機器はCPUだけの場合。
-- スキーマに残る`TRAY_COMPANION_*`の8項目はCPUIでは読みません。`VERSION`は作業中のソースの版。ADR-020のD4に従いリリースブランチでだけ版を上げる。中核では既定のホットキーはない。CPUIでは初回に限り、小窓にキーがなくCtrl+Shift+Qが空いていれば`HOTKEYS.open_quick_chat`に割り当てる。割り当てを変えなかった場合も`QUICK_CHAT_HOTKEY_MIGRATED`を`true`にする。
+- `VERSION`は作業中のソースの版。ADR-020のD4に従いリリースブランチでだけ版を上げる。中核では既定のホットキーはない。CPUIでは初回に限り、小窓にキーがなくCtrl+Shift+Qが空いていれば`HOTKEYS.open_quick_chat`に割り当てる。割り当てを変えなかった場合も`QUICK_CHAT_HOTKEY_MIGRATED`を`true`にする。
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（184件）
+## config.jsonに保存するキー（174件）
 
 | キー | Rustの型 | 型・検証 | 既定値 | 保存 | 説明（英語） |
 |---|---|---|---|---|---|
@@ -321,12 +307,12 @@ State that exists only while the app runs, lists of choices and read-only values
 | `TALK_AI_INSTRUCTIONS` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | Short instructions for the AI; empty for none. |
 | `TALK_AI_LOCAL_URL` | `String` | str、独自の検証 | `"ws://127.0.0.1:8000/v1/realtime"` | 2秒後にまとめて |  |
 | `TALK_AI_LOCAL_VISION` | `bool` | bool | `false` | 2秒後にまとめて | The user's own server takes pictures of the screen: its model takes images. |
-| `TALK_AI_PROXY_NAMES` | `Vec<String>` | list、検証 `crate::controller::talk_ai::valid_proxy_names` | `[]` | 2秒後にまとめて | Proxy conversation's call names (#1563): at most five. |
+| `TALK_AI_PROXY_NAMES` | `Vec<String>` | list、検証 `talk_ai::valid_proxy_names` | `[]` | 2秒後にまとめて | Proxy conversation's call names (#1563): at most five. |
 | `TALK_AI_PROXY_INSTRUCTIONS` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The user's note about their situation for the proxy; empty for none. |
 | `TALK_AI_PROXY_BACKEND` | `String` | str、独自の検証 | `"openai"` | 2秒後にまとめて | `openai` or `local`. |
 | `TALK_AI_PROXY_MODEL` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The engine's model; empty until the user names one. |
 | `TALK_AI_PROXY_LOCAL_URL` | `String` | str、独自の検証 | `"http://127.0.0.1:11434/v1"` | 2秒後にまとめて | An OpenAI-compatible server on this PC or the LAN. |
-| `TALK_AI_PROXY_OPTIONS` | `ProxyOptions` | 検証 `crate::controller::talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | 2秒後にまとめて | The return after a step-in, the budget, the unattended limit, the quiet greeting, the chatbox. |
+| `TALK_AI_PROXY_OPTIONS` | `ProxyOptions` | 検証 `talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | 2秒後にまとめて | The return after a step-in, the budget, the unattended limit, the quiet greeting, the chatbox. |
 | `TALK_AI_PROXY_NOTICE_ACK` | `i64` | int（0〜1_000） | `0` | 2秒後にまとめて | The version of the first-run notice the user acknowledged. |
 | `TALK_AI_AVATAR_OVERLAY` | `bool` | bool | `false` | 2秒後にまとめて | The AI's avatar shows on the screen during a conversation (#977). |
 | `TALK_AI_AVATAR_MODEL` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The user's VRM file; empty for none yet. |
@@ -335,13 +321,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `USAGE_PRESETS` | `Vec<String>` | 検証 `usage_presets` | `["translation"]` | 即時 | What the settings menu and the main switches show (#554): what the app is used for. |
 | `USAGE_ENVIRONMENT` | `String` | str、独自の検証 | `"both"` | 即時 | Where the app is used: `vr`, `desktop` or `both` (#1569). |
 | `CATALOG_LAYOUT` | `String` | str、独自の検証 | `"grid"` | 2秒後にまとめて | `grid` or `list`. |
-| `THEME` | `Value` | 検証 `theme` | `{"preset": "dark_plum", "custom": {"base": "#261633", "accent": "#a47af5"}}` | 2秒後にまとめて | `preset` and the `custom` colors (#965). |
-| `TRAY_COMPANION_HEXAGRAM` | `bool` | bool | `false` | 即時 | The tray companion's hexagram at a screen edge (#355). |
-| `TRAY_COMPANION_EDGE` | `String` | str（`TRAY_COMPANION_EDGE_LIST`のどれか） | `"right"` | 2秒後にまとめて | The screen edge the tray companion's hexagram hides at. |
-| `TRAY_COMPANION_MONITOR` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The monitor it shows on; empty for the primary one. |
-| `TRAY_COMPANION_WHEEL_HINT_SHOWN` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `TRAY_COMPANION_POSITION` | `String` | str（`TRAY_COMPANION_POSITION_LIST`のどれか） | `"center"` | 2秒後にまとめて | `start`, `center` or `end` along the hexagram's edge (#1502). |
-| `TRAY_COMPANION_ROTATION` | `i64` | int、独自の検証 | `0` | 2秒後にまとめて | How far the hexagram was turned, in points of 60° (0 to 5, #1502). |
+| `THEME` | `Value` | 検証 `theme` | `{"preset": "graphite", "custom": {"base": "#1f1f22", "accent": "#9aa8f0"}}` | 2秒後にまとめて | `preset` and the `custom` colors (#965). |
 | `SPEAKER_THRESHOLD` | `i64` | int、独自の検証 | `300` | 2秒後にまとめて |  |
 | `SPEAKER_AUTOMATIC_THRESHOLD` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `SPEAKER_RECORD_TIMEOUT` | `i64` | 検証 `asr_timeout` | `3` | 2秒後にまとめて | In seconds. |
@@ -360,8 +340,6 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OVERLAY_DESKTOP_SETTINGS` | `Value` | 検証 `overlay_desktop` | `{"position": "bottom", "font_size": 28, "display_duration": 6, "opacity": 0.6}` | 2秒後にまとめて |  |
 | `OVERLAY_DESKTOP_PLACEMENT` | `Value` | 検証 `overlay_desktop_placement` | `{"x": null, "y": null}` | 2秒後にまとめて |  |
 | `IO_FLOW_OVERLAY_SETTINGS` | `Value` | 検証 `io_flow_overlay` | `{"desktop": false, "count": 1}` | 2秒後にまとめて |  |
-| `OVERLAY_VR_PANEL_SETTINGS` | `Value` | 検証 `overlay_vr_window` | `{"width": 900, "height": 700, "x_pos": 0.5209, "y_pos": 0.6442, "z_pos": -0.9509, "x_rotation": 95.0133, "y_rotation": 44.0232, "z_rotation": 42.6138, "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.4, "tracker": "Playspace"}` | 2秒後にまとめて |  |
-| `OVERLAY_VR_LAUNCHER_SETTINGS` | `Value` | 検証 `overlay_vr_window` | `{"x_pos": 0.0641, "y_pos": -0.0416, "z_pos": -0.0063, "x_rotation": 9.3648, "y_rotation": -22.0338, "z_rotation": -17.1646, "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.1984, "tracker": "LeftHand"}` | 2秒後にまとめて |  |
 | `SEND_MESSAGE_FORMAT_PARTS` | `MessageFormat` | 検証 `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | 2秒後にまとめて | How a message sent and its translations are joined. |
 | `RECEIVED_MESSAGE_FORMAT_PARTS` | `MessageFormat` | 検証 `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | 2秒後にまとめて | How a message received and its translations are joined. |
 | `VOICE_SETTINGS` | `VoiceSettings` | 検証 `tts_settings` | `{"mode": "off", "mic_mode": "off", "direct_policy": "suppress", "target_slot": "1", "japanese_server": "bundled", "japanese_url": "http://127.0.0.1:8080", "japanese_voice": "none", "multilingual_url": "", "multilingual_voice": "ryan", "multilingual_server": "bundled", "japanese_seed": "", "multilingual_seed": "", "japanese_instructions": "", "multilingual_instructions": "", "japanese_codec_decoder": "original", "japanese_voice_caption": "", "multilingual_voice_caption": "", "japanese_style_tag": "", "multilingual_style_tag": "", "output_device": "", "routing": "external", "monitor": "off", "monitor_device": "", "monitor_volume": "100", "conversion": "off", "japanese_engine": "speechcpp", "voicevox_url": "http://127.0.0.1:50021", "coeiroink_url": "http://127.0.0.1:50032", "aivis_url": "http://127.0.0.1:10101", "sharevox_url": "http://127.0.0.1:50025", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "", "coeiroink_speed": "1.0", "coeiroink_volume": "1.0", "coeiroink_pitch": "0.0", "coeiroink_intonation": "1.0", "coeiroink_pre_phoneme": "0.1", "coeiroink_post_phoneme": "0.1", "coeiroink_sampling_rate": "24000", "voicevox_speed": "1.0", "voicevox_volume": "1.0", "voicevox_pitch": "0.0", "voicevox_intonation": "1.0", "aivis_speed": "1.0", "aivis_volume": "1.0", "aivis_pitch": "0.0", "aivis_intonation": "1.0", "sharevox_speed": "1.0", "sharevox_volume": "1.0", "sharevox_pitch": "0.0", "sharevox_intonation": "1.0", "voicevox_core_device": "gpu", "voicevox_core_speed": "1.0", "voicevox_core_volume": "1.0", "voicevox_core_pitch": "0.0", "voicevox_core_intonation": "1.0"}` | 2秒後にまとめて | Text to speech: the engines, the voices and the servers. |
@@ -384,15 +362,12 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OVERLAY_SMALL_LOG` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `OVERLAY_LARGE_LOG` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `OVERLAY_DESKTOP` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `OVERLAY_VR_PANEL` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `OVERLAY_VR_PANEL_LOCKED` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `OVERLAY_VR_PANEL_FONT_SIZE` | `i64` | int | `17` | 2秒後にまとめて |  |
-| `OVERLAY_VR_LAUNCHER_AUTO_HIDE` | `bool` | bool | `true` | 2秒後にまとめて |  |
-| `OVERLAY_VR_TOOLTIP` | `bool` | bool | `true` | 2秒後にまとめて |  |
+| `VR_LAUNCHER` | `bool` | bool | `true` | 2秒後にまとめて | The launcher on the left wrist inside VR, and the panel it opens. |
 | `OVERLAY_FONT_FAMILY` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The subtitles' font family; empty for automatic. |
 | `OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `SEND_MESSAGE_TO_VRC` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `ROUTE_SWITCHES` | `RouteSwitches` | 検証 `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | 2秒後にまとめて | The VR panel's route switches (#1077): which outputs take their input, and whether with the translation. |
+| `SEND_MESSAGE_TO_VRC_CONFIRMED` | `bool` | bool | `false` | 2秒後にまとめて | Sending to VRChat was on once, turned on by the user on the desktop. The launcher in VR turns it on again only then. |
+| `ROUTE_SWITCHES` | `RouteSwitches` | 検証 `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | 2秒後にまとめて | The route switches (#1077): which outputs take their input, and whether with the translation. |
 | `SEND_RECEIVED_MESSAGE_TO_VRC` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `LOGGER_FEATURE` | `bool` | bool | `false` | 2秒後にまとめて | The conversation log. |
 | `VRC_MIC_MUTE_SYNC` | `bool` | bool | `false` | 2秒後にまとめて |  |
@@ -430,6 +405,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `FIRST_RUN_SETUP_AUTO_OPEN` | `bool` | bool | `true` | 2秒後にまとめて | The first-run setup still opens by itself once: a new install, until it has (#1572). |
 | `WORKFLOW_CARD_DISMISSED` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `WORKFLOW_SIDEBAR_COLLAPSED` | `bool` | bool | `false` | 2秒後にまとめて |  |
+| `WORKFLOW_SIDEBAR_WIDTH` | `i64` | int（0〜2000） | `0` | 2秒後にまとめて | The width the user gave the open sidebar, in logical pixels at 100%. 0: the app picks it. |
 | `SELECTED_PLAMO_MODEL` | `Option<String>` | str か null（`SELECTABLE_PLAMO_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
 | `SELECTED_GEMINI_MODEL` | `Option<String>` | str か null（`SELECTABLE_GEMINI_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
 | `SELECTED_OPENAI_MODEL` | `Option<String>` | str か null（`SELECTABLE_OPENAI_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
@@ -480,7 +456,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `PAPAGO_CLIENT_ID` | `String` | str、独自の検証 | `""` | OSの資格情報ストア |  |
 | `TRANSCRIPTION_AUTH_KEYS` | `TranscriptionKeys` | 検証 `credentials` | `{"Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null}` | OSの資格情報ストア | The recognition services' keys, by service. |
 
-## 保存しないキー（47件）
+## 保存しないキー（43件）
 
 実行中だけの状態、選択肢の一覧、読み取り専用の値。起動のたびに既定値や検出結果から作り直す。
 
@@ -497,8 +473,6 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTABLE_RELEASE_CHANNEL_LIST` | `Vec<String>` |  | `["stable", "beta"]` | 読み取り専用 |  |
 | `MAX_MIC_THRESHOLD` | `i64` |  | `2000` | 読み取り専用 |  |
 | `MAX_SPEAKER_THRESHOLD` | `i64` |  | `2000` | 読み取り専用 |  |
-| `WATCHDOG_TIMEOUT` | `i64` |  | `60` | 読み取り専用 | In seconds. |
-| `WATCHDOG_INTERVAL` | `i64` |  | `20` | 読み取り専用 | In seconds. |
 | `SELECTABLE_TAB_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | 読み取り専用 |  |
 | `SELECTED_TAB_TARGET_LANGUAGES_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | 読み取り専用 |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST` | `Vec<String>` |  | `["m2m100_418M-ct2-int8", "m2m100_1.2B-ct2-int8", "nllb-200-distilled-600M-ct2-int8", "nllb-200-distilled-1.3B-ct2-int8"]` | 読み取り専用 |  |
@@ -509,8 +483,6 @@ State that exists only while the app runs, lists of choices and read-only values
 | `COMPUTE_MODE` | `String` |  | `"cpu"` | 読み取り専用 | `cuda` or `cpu`. |
 | `SELECTABLE_COMPUTE_DEVICE_LIST` | `Vec<Value>` |  | `[{"device": "cpu", "device_index": 0, "device_name": "cpu", "compute_types": ["auto", "float32", "int8", "int8_float32"]}]` | 読み取り専用 |  |
 | `SEND_MESSAGE_BUTTON_TYPE_LIST` | `Vec<String>` |  | `["show", "hide", "show_and_disable_enter_key"]` | 読み取り専用 |  |
-| `TRAY_COMPANION_EDGE_LIST` | `Vec<String>` |  | `["right", "left", "top", "bottom"]` | 読み取り専用 |  |
-| `TRAY_COMPANION_POSITION_LIST` | `Vec<String>` |  | `["start", "center", "end"]` | 読み取り専用 | Where along its edge the hexagram can be (#1502). |
 | `ENABLE_TRANSLATION` | `bool` | bool | `false` | 保存しない |  |
 | `ENABLE_TRANSCRIPTION_SEND` | `bool` | bool | `false` | 保存しない |  |
 | `ENABLE_TRANSCRIPTION_RECEIVE` | `bool` | bool | `false` | 保存しない |  |

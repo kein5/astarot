@@ -8,9 +8,9 @@ use serde_json::{Number, Value};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SynthesisOptions {
     pub seed: Option<u64>,
-    /// Saved captions stay dormant on a model without caption support. An
+    /// The values are the saved settings': one the model does not take stays dormant. An
     /// explicit request still reports a missing capability to its caller.
-    pub saved_caption: bool,
+    pub saved: bool,
     pub codec_decoder: Option<String>,
     /// Blank means none.
     pub instructions: String,

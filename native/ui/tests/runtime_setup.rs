@@ -54,7 +54,7 @@ fn catalog() -> Value {
 
 impl Stage {
     fn new(state: Value) -> Self {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut downloads = RuntimeSetup::new();
         downloads.set_for_test(&catalog(), &state);
         let app = Host { downloads, theme, urls: RecordingUrlOpener::default() };

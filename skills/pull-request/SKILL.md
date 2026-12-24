@@ -23,14 +23,11 @@ Every change goes into main through a pull request. Do not commit or push direct
 
 ## 2. Verify and commit
 
-- Run the light checks (`python tools/dev.py check`) and the scopes for the areas you changed. Choose the scopes by the table in "Entry points for development and verification" in `AGENTS.md`.
-- When you change behavior, add or fix tests.
-- When you write or revise a document, pass the prose check that the light checks include (`tools/text-gates/src/writing.rs`). Check the rules that a pattern cannot catch against the final checks section of the guidelines in `docs/writing/`, and write in "Verification" in the description that you ran these checks and what they showed. Checking the pull request description itself, with `cargo run --locked -p text-gates -- writing --file <description-file>`, is recommended. It is not required, and its result does not have to go into the description (decision of 2026-12-09).
+The checks to run, the commit messages and the UI text are in `AGENTS.md`. Besides those:
+
+- When you write or revise a document, pass the prose check that the light checks include (`tools/text-gates/src/writing.rs`). Check the rules that a pattern cannot catch against the final checks section of the guidelines in `docs/writing/`, and write in "Verification" in the description that you ran these checks and what they showed.
 - When you change the `src/` of a Rust crate, running mutation testing with `mise run mutation:changed` is recommended (it is not required). In "Verification" in the pull request description, write the counts of Survived and NoCoverage and whether you read them one by one. If you did not run it, you do not have to say why (decision of 2026-12-09). The authoritative rule is "When to run mutation testing" in `docs/development.md`.
-- Commit in steps. Put only what you changed for one reason into one commit.
-- Write commit messages in English, in the Conventional Commits form. The rules for the type, the scope and the footers are in "Commit messages" in `CONTRIBUTING.md`. Before you commit, check the message with `cog verify "<message>"`, and pass `python tools/dev.py check --scope commits --base origin/main` over all the commits together.
 - CI stops `fixup!`, `squash!` and `amend!` commits, so fold them in before you open the pull request.
-- Update the text shown in the UI in `locales/en.yml` and `locales/ja.yml` in the same pull request.
 - To record a decision, add an ADR following the adr skill.
 
 ## 3. What not to write in public text
@@ -63,29 +60,15 @@ Before you post or update, search the text for people's names and local paths.
    gh pr create --base main --title "<type>(<scope>): <summary>" --body-file <description-file>
    ```
 
-3. Write the description following `.github/pull_request_template.md`. It is in Japanese, with the key points in English at the top of the summary (decision of 2026-12-02). The headings give both languages, English first, as in the template. The Japanese follows `docs/writing/japanese-guideline.md`, and the English follows `docs/writing/english-guideline.md`. Issue bodies and comments that agents write take the same form (`AGENTS.md`). Descriptions written before the decision keep their split form and are not rewritten.
+3. Write the description following `.github/pull_request_template.md`. Its comments say what goes in each section. It is in Japanese, with the key points in English at the top of the summary (decision of 2026-12-02). Apart from those key points and the headings, which give both languages, write in Japanese only. The writing guidelines in `docs/writing/` do not cover it. Issue bodies and comments that agents write take the same form (`AGENTS.md`). Descriptions written before the decision keep their split form and are not rewritten.
 
-   | Section | What to write |
-   |---|---|
-   | `## Summary / 概要` | First the key points in English, in a few sentences: what changed and why, whether a code owner review is needed (4 below), and each item of "Decisions needed" in one line with its number, or that there are none. Then, in Japanese, what changed and why. Link issues with `Refs #NNN` or `Fixes #NNN` |
-   | `## Decisions needed / 判断が要ること` | The points a maintainer decides, numbered, in the form given in 5. If there are none, omit the section or write 「なし」 |
-   | `## Verification / 確認したこと` | The checks you ran and their results, and the checks you did not run and why. Mutation testing that you did not run needs no reason (section 2). Separate passed, failed, skipped, not run and missing environment. CI passing does not count as a check on a real PC |
-   | `## Unrelated check failures / 変更と無関係なチェックの失敗` | The checks that are not required and that you leave failing when you merge, each with the evidence that its failure is unrelated to this pull request, as given in 6. Until then, or if there are none, write 「なし」 |
-   | `## Platforms / 対応環境` | For a change that depends on the OS. Otherwise 「影響なし」 |
-   | `## Checklist / チェックリスト` | The template's items |
-
-   Apart from the headings, only the key points at the top of the summary are in English. Write the other sections in Japanese only.
-
-4. Check whether the files you changed are in the list in `.github/CODEOWNERS`. The list gives only paths from the root, so the command below tells you. If it prints nothing, none of them are in the list.
+4. Check whether you changed a file of the code owner (`.github/CODEOWNERS`). This prints each one:
 
    ```sh
-   git diff --name-only origin/main...HEAD | awk '
-     NR == FNR { if ($1 ~ /^\//) owned[substr($1, 2)]; next }
-     { for (p in owned) if ($0 == p || (p ~ /\/$/ && index($0, p) == 1)) { print; break } }
-   ' .github/CODEOWNERS -
+   python tools/ci/code_owner_label.py --base origin/main
    ```
 
-   If any are, start the English key points with "This PR requires a code owner review." and the Japanese summary with 「コードオーナーのレビューが要るPRです。」, and list the files the command printed. For merging, follow "Who decides to merge" in 6.
+   If any are, start the English key points with "This PR requires a code owner review." and the Japanese summary with 「コードオーナーのレビューが要るPRです。」, and list those files. The required check `code-owner-label` fails on such a pull request until the code owner adds the label `code-owner-approved`. Leave it failing, and do not add the label yourself. For merging, follow "Who decides to merge" in 6.
 
 ## 5. Record what needs a decision
 
@@ -103,30 +86,18 @@ To refer to an item from elsewhere in the description, write its number, as in �
 ## 6. CI and the conditions for merging
 
 - Look at the checks with `gh pr checks <number>`. Right after a push, the checks may not be listed yet.
-- If a check fails, read the log (`gh run view <run-id> --log-failed`) and fix the cause. In the UI tests, the end of the log may be the output of another test. Find the name of the failed test in the check's annotations (`gh api repos/{owner}/{repo}/check-runs/<check-run-id>/annotations`). When the cause does not seem to lie in the pull request's changes, sort it out with the ci-triage skill.
+- If a check fails, read the log (`gh run view <run-id> --log-failed`) and fix the cause. In the UI tests, the end of the log may be the output of another test. Find the name of the failed test in the check's annotations (`gh api repos/{owner}/{repo}/check-runs/<check-run-id>/annotations`). When the cause does not seem to lie in the pull request's changes, sort it out with the ci-triage skill. `code-owner-label` is the exception while its error is "Waiting for a code owner": it fails until the code owner adds the label ("Who decides to merge" below). Look for the cause of any other error, as with the other checks.
 - Read every CodeRabbit and human review comment. Fix what each one points out, or reply on its thread with why not, and resolve the conversation ("CodeRabbit, SonarCloud and Bencher" in `CONTRIBUTING.md`). The `main` and `release/*` rulesets require every conversation to be resolved before merging.
 
-Merge only after you have confirmed these five things (decision of 2026-12-02).
-
-1. The checks are for the latest head.
-2. Every check has finished. Take the newest result for each check name: a rerun lists several results with the same name, so do not judge by an old result. Do not merge while a check is queued or in progress. A `cancelled` result is not a result, so rerun the job and judge by the new one (the ci-triage skill).
-3. The required checks of the base branch's ruleset are all `success`. `gh pr checks <number> --required` lists them. On main they are the tests without models on Linux and Windows (`headless`), the commit message check and the dependency review, plus CodeQL. The ruleset is the authoritative list, and this skill does not copy it. A required check that is not `success` stops the merge, even when its failure looks unrelated to the pull request.
-4. Each of the other checks is `success`, `neutral` or `skipped`, or it failed for a reason unrelated to the pull request's changes and the description records it as given in "Unrelated check failures" below.
-5. `mergeable` is `MERGEABLE`, and `mergeStateStatus` is `CLEAN`. When the only checks that did not pass are the ones recorded under 4, `UNSTABLE` is also acceptable.
+Merge only when this says that the pull request meets the conditions (decision of 2026-12-02):
 
 ```sh
-sha=$(gh pr view <number> --json headRefOid --jq .headRefOid)
-gh api "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" --jq '
-  .check_runs | group_by(.name) | map(max_by(.started_at))
-  | .[] | "\(.conclusion // .status)\t\(.name)"'
-gh pr checks <number> --required
-gh pr view <number> --json headRefOid,mergeable,mergeStateStatus
+python tools/merge_ready.py <number>
 ```
 
-Also check that `headRefOid` from the last command is the same SHA as the one used in the first. If it differs, a push came in while you were checking, so start again from the beginning. `mergeable` and `mergeStateStatus` are `UNKNOWN` until GitHub has finished computing them, so in that case wait a while and read them again.
+It prints every condition that is not met, and what you still have to read yourself. Nothing merges while a check is queued, running or cancelled, or while a required check has not passed, whatever the cause. Run it right before you merge, on the head you are about to merge. When every condition is met it prints the command to merge with, which GitHub refuses if a push came in since.
 
-- Merge with a merge commit (`gh pr merge <number> --merge`). Do not use squash or rebase.
-- If main moved just before the merge, also check that the changes do not conflict in meaning (the same setting key, the same section of the spec).
+If main moved just before the merge, also check that the changes do not conflict in meaning (the same setting key, the same section of the spec).
 
 ### Unrelated check failures
 
@@ -143,17 +114,18 @@ Who decides to merge depends on the files the pull request changes.
 
 | Files the pull request changes | Who decides to merge | Record of approval |
 |---|---|---|
-| At least one file listed in `.github/CODEOWNERS` | The code owner | Approval in a GitHub review, which the ruleset requires |
+| At least one file listed in `.github/CODEOWNERS` | The code owner | The label `code-owner-approved`. For a pull request from another account, an approval in a GitHub review as well |
 | Only other files | The worker entrusted with merging | An instruction in the chat |
 
 `.github/CODEOWNERS` lists the files that affect what is published. These are the steps for building, signing and publishing a release, the release notes and the CHANGELOG, the contents of the packages, the bundled licenses and the catalog of models the app recommends downloading. The user guide (`site/`), the workflow that publishes it (`.github/workflows/pages.yml`) and the repository's front page (the root `README.md` and `docs/readmes/`) are not in the list (decisions of 2026-12-09). Other files named README, such as `docs/release-notes/README.md`, follow the entry for their folder. The authoritative list is `.github/CODEOWNERS`; this skill does not copy it.
 
 Handle a pull request that changes code owner files as follows.
 
-- Do not merge until the code owner has approved it on GitHub and the conditions for merging above are met. This holds even when you have been entrusted with merging. If the coordinator directing your work entrusts you with merging, that does not replace the code owner's approval.
-- A push after the approval removes the approval. Get it approved again.
+- Do not merge until the code owner has added the label `code-owner-approved` and the conditions for merging above are met. A pull request from another account, such as Dependabot's, also needs the code owner's approval on GitHub. The rulesets enforce both. This holds even when you have been entrusted with merging. If the coordinator directing your work entrusts you with merging, that does not replace the code owner's label.
+- Only the code owner adds the label. A session that works with the code owner's account is able to add it, but does not, because that would take away the guard against a merge by mistake.
+- A push after the approval removes the approval, but not the label. A new base branch does not remove the label either. When you push to a labeled pull request or change its base, remove the label (`gh pr edit <number> --remove-label code-owner-approved`) and ask the code owner to decide again.
 - Do not use an operation that merges past the ruleset (`gh pr merge --admin`, or merging in the web interface while ignoring the rules). Only the code owner does that.
-- When the account that opened the pull request is the code owner's, GitHub does not request a review, and that account cannot approve it either. In that case the code owner merges past the ruleset. The worker says in the description and in the report that the pull request needs a code owner review, and stops.
+- When the account that opened the pull request is the code owner's, GitHub does not request a review, and that account cannot approve it either. GitHub then takes the rule as met: the ruleset passed #2491 and #2535 with no approval. The label is the only thing on GitHub that stops such a merge. The worker says in the description and in the report that the pull request needs a code owner review, does not merge it, and stops. The code owner adds the label and merges it.
 
 Handle a pull request that changes only other files as follows.
 
@@ -177,7 +149,7 @@ Follow these rules for the order.
 
 ## 8. Hotfixes
 
-When you fix a bug in a published version or an active beta while main already holds work for the next version, backport the fix to `release/X.Y` (ADR-020). The authoritative description is "Urgent fixes to a published version" in `docs/internals/release-candidates.md`.
+When you fix a bug in a published version while main already holds work for the next version, backport the fix to `release/X.Y` (ADR-020). The authoritative description is "Urgent fixes to a published version" in `docs/internals/release-candidates.md`. A fix for an active beta needs no backport: it reaches `release/X.Y` when main is merged into it before the next beta or the stable release. The exceptions are in "Bring main into the release branch" in the same document.
 
 1. First merge the fix through a pull request to main, as usual.
 2. Cut a branch from `origin/release/X.Y`. If `origin/release/X.Y` does not exist yet for a series that predates `release/*` branches, create `release/X.Y` from its published tag, push it, and merge a pull request into `release/X.Y` that cherry-picks the `release/*` workflow and release-tooling commits from `main` before cutting the hotfix branch (for `0.8`, `docs/internals/release-candidates.md` starts from `git branch release/0.8 v0.8.0 && git push -u origin release/0.8`).

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use astarot_test_fakes::asr::{FakeAsr, RealtimeFault};
 use astarot_test_fakes::transcription_capture::{FakeCapture, speech};
 use astarot_transcription::capture::{Code as CaptureCode, Source};
+use astarot_transcription::realtime::session::MuteBoundary;
 use astarot_transcription::realtime::{Code, Limits, Session};
 use common::{diagnostics, endpoint, eventually_or, eventually_within, session_options};
 use serde_json::{Value, json};
@@ -318,23 +319,58 @@ fn open_capture_maps_refusal_codes_holds_while_opening_and_handles_runtime_error
     assert_eq!(session_held.error(), None);
 }
 
+/// The screens tell one wait for the microphone from the next by the namespace.
+#[test]
+fn a_microphone_opened_again_after_an_unmute_waits_under_a_new_namespace() {
+    let asr = FakeAsr::start();
+    let capture = FakeCapture::new();
+    let boundary = Arc::<MuteBoundary>::default();
+    let session = Session::with_boundary(
+        Source::Mic,
+        session_options(&asr.base()),
+        endpoint("alsa.mic", "Audio/Source"),
+        Arc::new(capture.clone()),
+        Arc::clone(&boundary),
+        |_| {},
+    );
+    session.start().unwrap();
+    wait_ready(&session);
+    let first = session.health();
+
+    capture.hold("alsa.mic");
+    boundary.advance();
+    boundary.advance();
+    eventually_or("the second open waits", || session.health()["capture_waiting"] == true, || session.health().to_string());
+    let second = session.health();
+    assert_eq!(second["state"], "ready");
+    assert_ne!(second["namespace"], first["namespace"]);
+
+    capture.let_go("alsa.mic");
+    eventually_or("the wait ends", || session.health()["capture_waiting"] == false, || session.health().to_string());
+    assert!(session.close(Duration::from_secs(2)));
+}
+
 #[test]
 fn stale_capture_and_unreleasable_capture_fail_with_expected_codes() {
     let asr = FakeAsr::start();
     asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
 
-    // Capture reporting audio older than MAX_AGE (250 ms) triggers `invalid_capture`.
-    let stale_capture = FakeCapture::new();
-    stale_capture.set_captured_ago(Source::Mic, Some(Duration::from_millis(400)));
-    let session = Session::new(
-        Source::Mic,
-        session_options(&asr.base()),
-        endpoint("alsa.mic", "Audio/Source"),
-        Arc::new(stale_capture),
-    );
-    session.start().unwrap();
-    assert_eq!(wait_failed(&session, Duration::from_secs(5)), Code::RealtimeSessionFailed);
-    assert!(session.close(Duration::from_secs(2)));
+    // Capture reporting audio older than `Limits::audio_age` (250 ms) triggers `invalid_capture`. A Linux
+    // capture tells the refusal back as its own failure, which must not hide why it was refused.
+    for tells in [false, true] {
+        let stale_capture = FakeCapture::new();
+        stale_capture.tell_refusals(Source::Mic, tells);
+        stale_capture.set_captured_ago(Source::Mic, Some(Duration::from_millis(400)));
+        let session = Session::new(
+            Source::Mic,
+            session_options(&asr.base()),
+            endpoint("alsa.mic", "Audio/Source"),
+            Arc::new(stale_capture),
+        );
+        session.start().unwrap();
+        assert_eq!(wait_failed(&session, Duration::from_secs(5)), Code::RealtimeAudioLate, "tells its refusals: {tells}");
+        assert!(session.close(Duration::from_secs(2)));
+    }
 
     // Server drops connection while `capture.stop()` returns false -> `RealtimeCaptureStopFailed`.
     let asr_drop = FakeAsr::start();
@@ -393,6 +429,7 @@ fn server_faults_and_utterance_timeouts_fail_with_expected_codes() {
         setup: Duration::from_secs(2),
         first_result: Duration::from_millis(120),
         pending: Duration::from_secs(5),
+        ..Limits::default()
     };
     let session = Session::new(
         Source::Mic,
@@ -414,6 +451,7 @@ fn server_faults_and_utterance_timeouts_fail_with_expected_codes() {
         setup: Duration::from_secs(2),
         first_result: Duration::from_secs(10),
         pending: Duration::from_secs(1),
+        ..Limits::default()
     };
     let session2 = Session::new(
         Source::Mic,

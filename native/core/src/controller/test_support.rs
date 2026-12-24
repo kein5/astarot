@@ -24,6 +24,11 @@ pub(crate) fn core(dir: &std::path::Path, services: Services) -> Arc<Core> {
 
 /// [`core`] with the keys in `store`.
 pub(crate) fn core_with_store(dir: &std::path::Path, services: Services, store: Arc<dyn SecretStore>) -> Arc<Core> {
+    core_telling(dir, services, store, Arc::new(Silent))
+}
+
+/// [`core_with_store`] whose notifications go to `output`.
+pub(crate) fn core_telling(dir: &std::path::Path, services: Services, store: Arc<dyn SecretStore>, output: Arc<dyn Output>) -> Arc<Core> {
     let env = Environment {
         version: "0.0.0".into(),
         state_dir: dir.to_path_buf(),
@@ -35,7 +40,7 @@ pub(crate) fn core_with_store(dir: &std::path::Path, services: Services, store: 
         websocket_token: Some("test-token".into()),
     };
     let config = Config::open_with(env, store);
-    Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), services)
+    Core::new(config, Arc::new(Log::disabled()), output, services)
 }
 
 /// A core like [`core`] on a PC with the memories of `machine`.

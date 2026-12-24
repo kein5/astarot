@@ -6,22 +6,30 @@ use astarot_core::controller::messages::plan::free_graph::{
     ADDABLE_NODE_KINDS, GraphEditError, GraphNode, NodeCategory, NodeConfigSummary, PortKind, WorkflowTemplate,
     category_for_kind, is_server_kind, ports_for_kind, requires_consent_kind,
 };
+use astarot_core::plugin::{Candidate, Entry, Manifest};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
 use cpui::{Color, Font, FontWeight, Key, Sizing, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
+use segal_cpui::{ItemMark, ReadoutTone, SegalTheme, status_readout};
 
 use super::card_frame::{
-    CardIconGlyph, CardStatusTone, PORT_AUDIO_COLOR, PORT_TEXT_COLOR, PortDirection, draw_kind_icon,
+    CardIconGlyph, PORT_AUDIO_COLOR, PORT_TEXT_COLOR, PortDirection, draw_kind_icon,
     fit_text_width,
 };
 use super::search::normalize_search;
+use super::workflow_name;
+use crate::language_settings::engine_label;
+use crate::tab_stops::TabStops;
 
 /// Resolved runtime state for a node card's Tier 2 status row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeCardState {
     Running,
+    /// On its way to run.
+    Starting,
+    /// It was started and does not run. The reason is the node's `attention`.
+    Failed,
     StoppedBySafeMode,
     ConsentRequired,
     InputDisconnected,
@@ -31,26 +39,18 @@ pub enum NodeCardState {
 }
 
 impl NodeCardState {
-    pub fn tone(self) -> CardStatusTone {
+    pub fn mark(self) -> ItemMark {
         match self {
-            Self::Running => CardStatusTone::Active,
-            Self::ConsentRequired | Self::StoppedBySafeMode | Self::InputDisconnected => CardStatusTone::Warning,
-            Self::StoppedByWorkflow | Self::EmergencyStopped | Self::SelfOff => CardStatusTone::Inactive,
+            Self::Running => ItemMark::Running,
+            Self::Starting => ItemMark::Starting,
+            Self::Failed => ItemMark::Failed,
+            Self::ConsentRequired | Self::StoppedBySafeMode | Self::InputDisconnected => ItemMark::Attention,
+            Self::StoppedByWorkflow | Self::EmergencyStopped | Self::SelfOff => ItemMark::Off,
         }
-    }
-
-    pub fn is_dimmed(self) -> bool {
-        matches!(
-            self,
-            Self::StoppedBySafeMode
-                | Self::StoppedByWorkflow
-                | Self::EmergencyStopped
-                | Self::SelfOff
-        )
     }
 }
 
-/// Visual kind styling: vector glyph + accent color (from semantic roles, readable on Dark Plum).
+/// Visual kind styling: vector glyph + accent color (from semantic roles, readable on the canvas).
 pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
     let teal = PORT_AUDIO_COLOR;
     let purple = PORT_TEXT_COLOR;
@@ -185,37 +185,33 @@ pub fn category_label(cat: NodeCategory) -> String {
     }
 }
 
-/// Specific port label per node kind + direction + port ID, matching the screen-rules 16-kind table.
+/// The name of a port: the type of what goes through it, in the same word on every node. Two ports
+/// of one type on the same side add after it what each of them takes.
 pub fn port_display_label(kind: &str, dir: PortDirection, port_id: &str, port_kind: PortKind) -> String {
     match (kind, dir, port_id) {
-        ("core.asr", PortDirection::Out, "text") => ng::stage2::PORT_ORIGINAL.to_string(),
-        ("core.translate", PortDirection::Out, "text") => ng::stage2::PORT_TRANSLATED.to_string(),
-        ("core.talk_ai", PortDirection::Out, "audio") => ng::stage2::PORT_REPLY_VOICE.to_string(),
-        ("core.talk_ai", PortDirection::Out, "text") => ng::stage2::PORT_REPLY_TEXT.to_string(),
-        ("core.caption", PortDirection::In, "text") => ng::stage2::PORT_ORIGINAL.to_string(),
-        ("core.caption", PortDirection::In, "translated") => ng::stage2::PORT_TRANSLATED.to_string(),
-        _ => match port_kind {
-            PortKind::Audio => ng::PORT_AUDIO.to_string(),
-            PortKind::Text => ng::stage2::PORT_TEXT_SHORT.to_string(),
-            PortKind::Event => ng::PORT_EVENT.to_string(),
-        },
+        ("core.caption", PortDirection::In, "text") => ng::PORT_TEXT_ORIGINAL,
+        ("core.caption", PortDirection::In, "translated") => ng::PORT_TEXT_TRANSLATED,
+        _ => super::search::port_label(port_kind),
     }
+    .to_string()
 }
 
-pub(super) fn missing_setup(kind: &str, cfg: &NodeConfigSummary) -> bool {
+/// What a node still has to be given before it can run.
+pub(super) fn missing_setup(kind: &str, cfg: &NodeConfigSummary) -> Option<astarot_i18n::Key> {
     if !cfg.populated {
-        return false;
+        return None;
     }
     let unset = |device: &str| device.trim().is_empty() || device == "NoDevice";
-    match kind {
-        "core.mic" => !cfg.auto_mic_select && unset(&cfg.mic_device),
-        "core.speaker" => !cfg.auto_speaker_select && unset(&cfg.speaker_device),
-        "core.asr" => short_model_label(&cfg.asr_model).is_empty() && cfg.asr_engine.as_deref().is_none_or(str::is_empty),
-        "core.tts.voicevox" => cfg.voicevox_speaker.trim().is_empty(),
-        "core.tts" if cfg.tts_engine.starts_with("voicevox") => cfg.voicevox_speaker.trim().is_empty(),
-        "core.tts" | "core.tts.irodori" => short_model_label(&cfg.irodori_model).is_empty(),
-        _ => false,
-    }
+    let (missing, words) = match kind {
+        "core.mic" => (!cfg.auto_mic_select && unset(&cfg.mic_device), ng::stage2::SUMMARY_DEVICE_UNSET),
+        "core.speaker" => (!cfg.auto_speaker_select && unset(&cfg.speaker_device), ng::stage2::SUMMARY_DEVICE_UNSET),
+        "core.asr" => (short_model_label(&cfg.asr_model).is_empty() && cfg.asr_engine.as_deref().is_none_or(str::is_empty), ng::stage2::SUMMARY_MODEL_UNSET),
+        "core.tts.voicevox" => (cfg.voicevox_speaker.trim().is_empty(), ng::stage2::SUMMARY_VOICE_UNSET),
+        "core.tts" if cfg.tts_engine.starts_with("voicevox") => (cfg.voicevox_speaker.trim().is_empty(), ng::stage2::SUMMARY_VOICE_UNSET),
+        "core.tts" | "core.tts.irodori" => (short_model_label(&cfg.irodori_model).is_empty(), ng::stage2::SUMMARY_MODEL_UNSET),
+        _ => return None,
+    };
+    missing.then_some(words)
 }
 
 /// Shortens a model path or catalog filename for display.
@@ -251,65 +247,103 @@ pub(super) fn translation_enabled(node: &GraphNode, project: &Project) -> bool {
         .unwrap_or(true)
 }
 
-/// Builds the real configuration summary (1 line, no fabricated values) for one node.
-pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfigSummary) -> String {
+/// What is chosen for a node that has no field of its own on the card, each with its name. The card
+/// shows them under its settings.
+pub(super) fn node_values(node: &GraphNode, project: &Project, cfg: &NodeConfigSummary) -> Vec<(astarot_i18n::Key, String)> {
+    use ng::{settings::value, stage2};
+    let or = |text: &str, otherwise: astarot_i18n::Key| if text.trim().is_empty() { otherwise.to_string() } else { text.to_owned() };
+    let voicevox = || {
+        let device = if cfg.voicevox_device.is_empty() { "CPU".to_owned() } else { cfg.voicevox_device.clone() };
+        vec![(value::SPEAKER, or(&cfg.voicevox_speaker, stage2::SUMMARY_VOICE_UNSET)), (value::PROCESSOR, device)]
+    };
     match node.kind.as_str() {
-        "core.mic" => {
-            if !cfg.mic_device.trim().is_empty() && cfg.mic_device != "NoDevice" {
-                cfg.mic_device.clone()
-            } else if cfg.auto_mic_select {
-                ng::stage2::SUMMARY_AUTO_DEVICE.to_string()
-            } else if cfg.populated {
-                ng::stage2::SUMMARY_DEVICE_UNSET.to_string()
-            } else {
-                ng::summary::DEVICE_DEFAULT.to_string()
-            }
+        "core.chat" => vec![(value::HOTKEY, cfg.quick_chat_hotkey.clone().unwrap_or_else(|| stage2::SUMMARY_HOTKEY_UNSET.to_string()))],
+        "core.asr" => {
+            let model = short_model_label(&cfg.asr_model);
+            let model = if model.is_empty() { cfg.asr_engine.clone().unwrap_or_default() } else { model };
+            vec![(value::MODEL, or(&model, stage2::SUMMARY_MODEL_UNSET)), (value::PROCESSOR, format_compute_device(&cfg.asr_device))]
         }
-        "core.speaker" => {
-            if !cfg.speaker_device.trim().is_empty() && cfg.speaker_device != "NoDevice" {
-                cfg.speaker_device.clone()
-            } else if cfg.auto_speaker_select {
-                ng::stage2::SUMMARY_AUTO_DEVICE.to_string()
-            } else if cfg.populated {
-                ng::stage2::SUMMARY_DEVICE_UNSET.to_string()
-            } else {
-                ng::summary::DEVICE_DEFAULT.to_string()
-            }
+        "core.translate" => vec![(value::TRANSLATOR, engine_label(project.engine_of(project.preset_of_node(node))))],
+        "core.glossary" => {
+            let counts = tr!(stage2::SUMMARY_GLOSSARY_COUNTS, builtin = cfg.vocabulary_builtin_count, user = cfg.vocabulary_user_count);
+            vec![(value::TERMS, counts.to_string())]
         }
+        "core.rvc" => vec![(value::PROCESSOR, format_compute_device(&cfg.rvc_device))],
+        "core.talk_ai" => {
+            let partner = match cfg.talk_ai_provider.as_str() {
+                "gemini" => stage2::SUMMARY_TALK_AI_GEMINI,
+                "vllm_omni" => stage2::SUMMARY_TALK_AI_LOCAL,
+                _ => stage2::SUMMARY_TALK_AI_OPENAI,
+            };
+            let avatar = cfg.talk_ai_avatar_model.rsplit(['/', '\\']).next().map(str::trim).filter(|name| !name.is_empty());
+            let avatar = avatar.map(|name| (value::AVATAR, name.to_owned()));
+            [(value::PARTNER, partner.to_string())].into_iter().chain(avatar).collect()
+        }
+        "core.tts.voicevox" => voicevox(),
+        "core.tts" if cfg.tts_engine.starts_with("voicevox") => voicevox(),
+        "core.tts.irodori" | "core.tts" => vec![
+            (value::MODEL, or(&short_model_label(&cfg.irodori_model), stage2::SUMMARY_MODEL_UNSET)),
+            (value::PROCESSOR, format_compute_device(&cfg.irodori_device)),
+        ],
+        "core.caption" => {
+            let place = match (cfg.caption_vr, cfg.caption_desktop) {
+                (true, true) => stage2::SUMMARY_CAPTION_VR_DESKTOP,
+                (true, false) => stage2::SUMMARY_CAPTION_VR_ONLY,
+                (false, true) => stage2::SUMMARY_CAPTION_DESKTOP_ONLY,
+                (false, false) => stage2::SUMMARY_CAPTION_OFF,
+            };
+            let lines = if cfg.caption_multiline { stage2::SUMMARY_CAPTION_MULTILINE } else { stage2::SUMMARY_CAPTION_SINGLE };
+            vec![(value::SHOWN_ON, place.to_string()), (value::LINES, lines.to_string())]
+        }
+        "core.chatbox" => vec![(value::SENT_BY, stage2::SUMMARY_CHATBOX_OSC.to_string())],
+        "core.speaker_output" => vec![(value::OUTPUT, or(&cfg.speaker_output_device, stage2::SUMMARY_SYSTEM_DEFAULT))],
+        "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => {
+            let folder = cfg.srt_log_dir.as_deref().map(str::trim).filter(|dir| !dir.is_empty()).map(|dir| dir.rsplit(['/', '\\']).next().unwrap_or(dir));
+            vec![(value::FOLDER, folder.map_or_else(|| stage2::SUMMARY_DEFAULT_FOLDER.to_string(), str::to_owned))]
+        }
+        "core.plugin" => {
+            let command = node.settings.get("command").and_then(|command| command.as_str()).map(str::trim);
+            vec![(value::COMMAND, or(command.unwrap_or_default(), stage2::SUMMARY_PLUGIN_UNSET))]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// What is chosen for one node, in one line without any made-up value: for the details, the search
+/// and assistive technology.
+pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfigSummary) -> String {
+    let capture = |device: &str, auto: bool| {
+        if !device.trim().is_empty() && device != "NoDevice" {
+            device.to_owned()
+        } else if auto {
+            ng::stage2::SUMMARY_AUTO_DEVICE.to_string()
+        } else if cfg.populated {
+            ng::stage2::SUMMARY_DEVICE_UNSET.to_string()
+        } else {
+            ng::summary::DEVICE_DEFAULT.to_string()
+        }
+    };
+    match node.kind.as_str() {
+        "core.mic" => capture(&cfg.mic_device, cfg.auto_mic_select),
+        "core.speaker" => capture(&cfg.speaker_device, cfg.auto_speaker_select),
         "core.chat" => match &cfg.quick_chat_hotkey {
             Some(keys) => tr!(ng::stage2::SUMMARY_HOTKEY_OPEN, keys = keys.as_str()).to_string(),
             None => ng::stage2::SUMMARY_HOTKEY_UNSET.to_string(),
         },
         "core.ocr" => ng::node_kind::OCR.to_string(),
-        "core.asr" => {
-            let model = short_model_label(&cfg.asr_model);
-            let dev = format_compute_device(&cfg.asr_device);
-            if !model.is_empty() {
-                format!("{model} ・ {dev}")
-            } else if let Some(engine) = cfg.asr_engine.as_deref().filter(|s| !s.is_empty()) {
-                format!("{engine} ・ {dev}")
-            } else {
-                format!("{} ・ {dev}", ng::stage2::SUMMARY_MODEL_UNSET)
-            }
-        }
         "core.translate" => {
+            let tab = project.preset_of_node(node);
             if !translation_enabled(node, project) {
-                return tr!(ng::summary::TRANSLATE_OFF, tab = project.tab.as_str()).to_string();
+                return tr!(ng::summary::TRANSLATE_OFF, tab = tab).to_string();
             }
-            let langs = project.languages();
-            let engine = project.active_engine();
+            let langs = project.languages_at(node, tab);
+            let engine = project.engine_of(tab);
             if langs.trim().is_empty() {
                 engine.to_owned()
             } else {
                 format!("{langs} ・ {engine}")
             }
         }
-        "core.glossary" => tr!(
-            ng::stage2::SUMMARY_GLOSSARY_COUNTS,
-            builtin = cfg.vocabulary_builtin_count,
-            user = cfg.vocabulary_user_count
-        )
-        .to_string(),
         "core.rvc" => {
             let pitch = if cfg.rvc_pitch >= 0 {
                 format!("+{}", cfg.rvc_pitch)
@@ -319,73 +353,6 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
             let dev = format_compute_device(&cfg.rvc_device);
             tr!(ng::stage2::SUMMARY_RVC_PITCH, pitch = pitch, device = dev).to_string()
         }
-        "core.talk_ai" => {
-            let provider = match cfg.talk_ai_provider.as_str() {
-                "gemini" => ng::stage2::SUMMARY_TALK_AI_GEMINI.to_string(),
-                "vllm_omni" => ng::stage2::SUMMARY_TALK_AI_LOCAL.to_string(),
-                _ => ng::stage2::SUMMARY_TALK_AI_OPENAI.to_string(),
-            };
-            let avatar = cfg
-                .talk_ai_avatar_model
-                .rsplit(['/', '\\'])
-                .next()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            match avatar {
-                Some(vrm) => format!("{provider} ・ {vrm}"),
-                None => provider,
-            }
-        }
-        "core.tts.voicevox" => {
-            let voice = if !cfg.voicevox_speaker.trim().is_empty() {
-                cfg.voicevox_speaker.clone()
-            } else {
-                ng::stage2::SUMMARY_VOICE_UNSET.to_string()
-            };
-            let dev = if cfg.voicevox_device.is_empty() {
-                "CPU".to_owned()
-            } else {
-                cfg.voicevox_device.clone()
-            };
-            format!("{voice} ・ {dev}")
-        }
-        "core.tts.irodori" | "core.tts" => {
-            if node.kind == "core.tts" && cfg.tts_engine.starts_with("voicevox") {
-                let voice = if !cfg.voicevox_speaker.trim().is_empty() {
-                    cfg.voicevox_speaker.clone()
-                } else {
-                    ng::stage2::SUMMARY_VOICE_UNSET.to_string()
-                };
-                let dev = if cfg.voicevox_device.is_empty() {
-                    "CPU".to_owned()
-                } else {
-                    cfg.voicevox_device.clone()
-                };
-                return format!("{voice} ・ {dev}");
-            }
-            let model = short_model_label(&cfg.irodori_model);
-            let dev = format_compute_device(&cfg.irodori_device);
-            if !model.is_empty() {
-                format!("{model} ・ {dev}")
-            } else {
-                format!("{} ・ {dev}", ng::stage2::SUMMARY_MODEL_UNSET)
-            }
-        }
-        "core.caption" => {
-            let target = match (cfg.caption_vr, cfg.caption_desktop) {
-                (true, true) => ng::stage2::SUMMARY_CAPTION_VR_DESKTOP.to_string(),
-                (true, false) => ng::stage2::SUMMARY_CAPTION_VR_ONLY.to_string(),
-                (false, true) => ng::stage2::SUMMARY_CAPTION_DESKTOP_ONLY.to_string(),
-                (false, false) => ng::stage2::SUMMARY_CAPTION_OFF.to_string(),
-            };
-            let lines = if cfg.caption_multiline {
-                ng::stage2::SUMMARY_CAPTION_MULTILINE.to_string()
-            } else {
-                ng::stage2::SUMMARY_CAPTION_SINGLE.to_string()
-            };
-            format!("{target} ・ {lines}")
-        }
-        "core.chatbox" => ng::stage2::SUMMARY_CHATBOX_OSC.to_string(),
         "core.output" => {
             if !cfg.virtual_mic_device.trim().is_empty() {
                 cfg.virtual_mic_device.clone()
@@ -395,32 +362,28 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
                 ng::stage2::SUMMARY_SYSTEM_DEFAULT.to_string()
             }
         }
-        "core.speaker_output" => {
-            if !cfg.speaker_output_device.trim().is_empty() {
-                cfg.speaker_output_device.clone()
-            } else {
-                ng::stage2::SUMMARY_SYSTEM_DEFAULT.to_string()
-            }
+        _ => {
+            let values: Vec<String> = node_values(node, project, cfg).into_iter().map(|(_, value)| value).collect();
+            if values.is_empty() { ng::STATUS_ON.to_string() } else { values.join(" ・ ") }
         }
-        "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => {
-            if let Some(dir) = cfg.srt_log_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                dir.rsplit(['/', '\\']).next().unwrap_or(dir).to_owned()
-            } else {
-                ng::stage2::SUMMARY_DEFAULT_FOLDER.to_string()
-            }
-        }
-        "core.plugin" => node
-            .settings
-            .get("command")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map_or_else(|| ng::stage2::SUMMARY_PLUGIN_UNSET.to_string(), str::to_owned),
-        _ => ng::STATUS_ON.to_string(),
     }
 }
 
-/// Formats the final Tier 2 single-line status string according to screen rules:
+/// Who gets what an output node of this kind sends: other people in VRChat, only the user, or a
+/// file. The graph has no other place that says it.
+pub(super) fn outlet_words(kind: &str) -> Option<astarot_i18n::Key> {
+    Some(match kind {
+        "core.chatbox" => ng::sidebar::CHAT,
+        "core.output" => ng::sidebar::VOICE,
+        "core.caption" => ng::sidebar::CAPTIONS,
+        "core.speaker_output" => ng::sidebar::SPEAKER,
+        _ if kind.starts_with("core.file.") => ng::LIVE_AUDIENCE_RECORDING,
+        _ => return None,
+    })
+}
+
+/// The state of a node and what is chosen for it, in one line for assistive technology, the tooltip
+/// of the card and the list of a narrow window:
 /// - Running: summary only
 /// - StoppedBySafeMode: `安全モードで停止中 ・ <summary>`
 /// - InputDisconnected: `入力が未接続 ・ <summary>`
@@ -429,6 +392,8 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
 pub fn format_card_status_line(kind: &str, state: NodeCardState, summary: &str) -> String {
     match state {
         NodeCardState::Running => summary.to_owned(),
+        NodeCardState::Starting => format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_STARTING),
+        NodeCardState::Failed => format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_FAILED),
         NodeCardState::ConsentRequired => ng::RESTORE_CARD.to_string(),
         NodeCardState::StoppedBySafeMode => {
             format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_SAFE_MODE)
@@ -545,7 +510,8 @@ impl AddNodeDialog {
             .collect()
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) -> Option<AddDialogAction> {
+    /// Draws the dialog and adds its controls to `stops`.
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut TabStops) -> Option<AddDialogAction> {
         let mode = self.mode.clone()?;
         let mut action = None;
         let heading = match &mode {
@@ -567,7 +533,7 @@ impl AddNodeDialog {
             .left(0.0)
             .top(0.0)
             .fill()
-            .bg(theme.palette.canvas.alpha(0.62))
+            .bg(super::graph_ground(theme).alpha(0.62))
             .items_center()
             .p(theme.spacing.large)
             .children(|ui| {
@@ -579,14 +545,16 @@ impl AddNodeDialog {
                     .rounded(theme.radii.control + 4.0)
                     .p(theme.spacing.medium)
                     .gap(theme.spacing.small)
-                    .children(|ui| {
+                    .children(segal_cpui::on_raised(theme, |ui| {
                         let close = segal_cpui::compact_controls::list_header(ui, theme, &heading,
                             &tr!(ng::LIST_COUNT, count = matching.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
+                        stops.add(&close);
                         if close.clicked() {
                             action = Some(AddDialogAction::Close);
                         }
                         let field = segal_cpui::compact_controls::list_input(ui, &mut self.query,
                             &heading, &ng::stage2::ADD_NODE_SEARCH_PLACEHOLDER.to_string());
+                        stops.add(&field);
                         if std::mem::take(&mut self.focus_search) {
                             ui.focus(&field);
                         }
@@ -627,7 +595,7 @@ impl AddNodeDialog {
                                             for pair in in_cat.chunks(2) {
                                                 ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
                                                     for &kind in pair {
-                                                        if render_palette_kind_tile(ui, theme, kind) {
+                                                        if render_palette_kind_tile(ui, theme, kind, stops) {
                                                             action = Some(AddDialogAction::ChooseKind {
                                                                 kind: kind.to_owned(),
                                                                 mode: mode.clone(),
@@ -644,14 +612,14 @@ impl AddNodeDialog {
                                 });
                             });
                         }
-                    });
+                    }));
             });
 
         action
     }
 }
 
-fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static str) -> bool {
+fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static str, stops: &mut TabStops) -> bool {
     let title = display_kind_name(kind);
     let desc = kind_description(kind);
     let (glyph, icon_color) = kind_visual(kind, theme);
@@ -688,12 +656,12 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
 
                 // Optional confirm pill at top-right.
                 let title_font = Font::ui(13.0).weight(FontWeight::SEMIBOLD);
-                let desc_font = Font::ui(11.0);
+                let desc_font = Font::ui(12.0);
                 let badge_reserve = if needs_confirm {
                     let bw = p.measure(desc_font, &confirm_word).ceil() + 10.0;
                     let bx = (w - 10.0 - bw).max(60.0);
                     p.rounded(cpui::Rect::new(bx, 9.0, bw, 17.0), 4.0, palette.state_warning.alpha(0.18));
-                    p.text(desc_font, (bx + 5.0, 11.0), &confirm_word, palette.state_warning);
+                    p.text(desc_font, (bx + 5.0, 9.5), &confirm_word, palette.state_warning);
                     bw + 8.0
                 } else {
                     0.0
@@ -709,21 +677,43 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
                 p.text(desc_font, (text_x, 31.0), &fitted_desc, palette.secondary_text);
             })
     });
+    stops.add(&resp);
     ui.tooltip(&resp, &hint);
     resp.clicked() || (resp.focused() && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
+}
+
+/// The program a plugin's confirmation asks about. This is the only time the user is asked for it:
+/// what they allow is the copy, at every node and with every destination (ADR-023).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PluginConsent {
+    /// Nothing is copied before the user agrees.
+    Register { program: Candidate, replace: Option<Entry> },
+    /// A copy from 0.10.0-beta.2, where registering did not ask. `turn_on` is whether the question
+    /// came up at the node's switch.
+    Allow { entry: Entry, turn_on: bool },
+}
+
+impl PluginConsent {
+    fn program(&self) -> (&Manifest, &str) {
+        match self {
+            Self::Register { program, .. } => (&program.manifest, &program.sha256),
+            Self::Allow { entry, .. } => (&entry.manifest, &entry.sha256),
+        }
+    }
 }
 
 /// Active first-time confirmation dialog state for a consent-requiring node (`core.talk_ai`, `core.chatbox`, `core.plugin`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingConsent {
-    pub plugin: Option<astarot_core::plugin::Grant>,
+    pub plugin: Option<PluginConsent>,
     /// Inspector route to enable atomically with approval, if requested.
     pub route: Option<&'static str>,
     pub node_id: String,
     pub node_kind: String,
     pub node_name: String,
     pub plan_name: String,
-    pub checks: [bool; 3],
+    /// The user's answer to each line of the dialog, which fills in the ones it has not shown yet.
+    pub checks: Vec<bool>,
 }
 
 impl PendingConsent {
@@ -746,25 +736,26 @@ pub enum ConsentAction {
     Cancelled,
 }
 
-/// Renders the screen-rules confirmation modal ("見出し＋ノード名とワークフロー名＋チェック付き3行＋注記、「やめておく」と「分かった、オンにする」").
+/// Renders the screen-rules confirmation modal ("見出し＋ノード名とワークフロー名＋チェック付き3行＋注記、「やめておく」と「分かった、オンにする」")
+/// and adds its controls to `stops`.
 pub fn show_consent_dialog(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
+    stops: &mut TabStops,
     pending: &mut PendingConsent,
 ) -> Option<ConsentAction> {
     let mut action = None;
     let is_plugin = pending.node_kind == "core.plugin";
     if is_plugin && pending.plugin.is_none() { return Some(ConsentAction::Cancelled); }
-    let meta_line = tr!(
-        ng::stage2::CONSENT_TARGET_META,
-        node = pending.node_name.as_str(),
-        plan = pending.plan_name.as_str()
-    )
-    .to_string();
+    let (title, cancel, confirm) = if is_plugin {
+        (ng::stage2::PLUGIN_ALLOW_TITLE, ng::stage2::PLUGIN_DENY, ng::stage2::PLUGIN_ALLOW)
+    } else {
+        (ng::stage2::CONSENT_TITLE, ng::stage2::CONSENT_CANCEL, ng::stage2::CONSENT_CONFIRM)
+    };
 
     ui.scroll()
         .fill()
-        .bg(theme.palette.canvas.alpha(0.68))
+        .bg(super::graph_ground(theme).alpha(0.68))
         .items_center()
         .p(theme.spacing.large)
         .children(|ui| {
@@ -777,31 +768,40 @@ pub fn show_consent_dialog(
                 .p(theme.spacing.medium)
                 .gap(theme.spacing.small)
                 .children(|ui| {
-                    ui.text(tr!(ng::stage2::CONSENT_TITLE))
+                    ui.text(title).w_fill()
                         .text_size(theme.typography.subheading)
                         .font_weight(FontWeight::SEMIBOLD);
-                    ui.text(&meta_line).w_fill()
-                        .text_size(theme.typography.description)
-                        .text_color(theme.palette.secondary_text);
+                    if !is_plugin {
+                        let target = tr!(ng::stage2::CONSENT_TARGET_META, node = pending.node_name.as_str(), plan = pending.plan_name.as_str());
+                        ui.text(&target.to_string()).w_fill()
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.secondary_text);
+                    }
 
                     {
-                        let (items, note) = if is_plugin {
-                            let grant = pending.plugin.as_ref().unwrap();
-                            let entry = grant.entry();
-                            let info = &entry.manifest;
+                        let (items, note) = if let Some(plugin) = pending.plugin.as_ref().filter(|_| is_plugin) {
+                            let (info, sha256) = plugin.program();
+                            let (first, rest) = sha256.split_at_checked(32).unwrap_or((sha256, ""));
                             for line in [
                                 format!("{} {} · {}", info.id, info.version, info.license),
-                                format!("{} → {} → {}", grant.source(), info.program, grant.destination()),
-                                format!("SHA-256   {}", &entry.sha256[..32]),
-                                entry.sha256[32..].to_owned(),
+                                info.program.clone(),
+                                format!("SHA-256   {first}"),
+                                rest.to_owned(),
                             ] {
                                 ui.text(&line).w_fill().text_size(theme.typography.description);
                             }
-                            ([ng::stage2::PLUGIN_DATA.to_string(), ng::stage2::PLUGIN_RIGHTS.to_string(),
-                              ng::stage2::PLUGIN_RECHECK.to_string()], ng::stage2::PLUGIN_TRUST.to_string())
+                            (
+                                vec![
+                                    ng::stage2::PLUGIN_DATA.to_string(),
+                                    ng::stage2::PLUGIN_RIGHTS.to_string(),
+                                    ng::stage2::PLUGIN_BOTH_SIDES.to_string(),
+                                    ng::stage2::PLUGIN_ONCE.to_string(),
+                                ],
+                                ng::stage2::PLUGIN_TRUST.to_string(),
+                            )
                         } else if pending.node_kind == "core.talk_ai" {
                             (
-                                [
+                                vec![
                                     ng::stage2::CONSENT_TALK_AI_C1.to_string(),
                                     ng::stage2::CONSENT_TALK_AI_C2.to_string(),
                                     ng::stage2::CONSENT_TALK_AI_C3.to_string(),
@@ -810,7 +810,7 @@ pub fn show_consent_dialog(
                             )
                         } else {
                             (
-                                [
+                                vec![
                                     ng::stage2::CONSENT_CHATBOX_C1.to_string(),
                                     ng::stage2::CONSENT_CHATBOX_C2.to_string(),
                                     ng::stage2::CONSENT_CHATBOX_C3.to_string(),
@@ -819,6 +819,7 @@ pub fn show_consent_dialog(
                             )
                         };
 
+                        pending.checks.resize(items.len(), false);
                         ui.column()
                             .w_fill()
                             .bg(theme.palette.surface)
@@ -829,31 +830,36 @@ pub fn show_consent_dialog(
                             .children(|ui| {
                                 for (i, label) in items.iter().enumerate() {
                                     ui.key(("ng-consent-check", i), |ui| {
-                                        crate::first_run::wrapped_checkbox(ui, theme, &mut pending.checks[i], label, false);
+                                        stops.add(&crate::first_run::wrapped_checkbox(ui, theme, &mut pending.checks[i], label, false));
                                     });
                                 }
                             });
 
-                        status_readout(ui, theme, ReadoutTone::Info, &note);
+                        let tone = if is_plugin { ReadoutTone::Warning } else { ReadoutTone::Info };
+                        status_readout(ui, theme, tone, &note);
 
                         let all_checked = pending.checks.iter().all(|c| *c);
                         let buttons = if ui.window_size().0 < 360.0 { ui.column() } else { ui.row() };
                         buttons.w_fill().gap(theme.spacing.small).children(|ui| {
                             let cancel = ui
-                                .button(tr!(ng::stage2::CONSENT_CANCEL))
+                                .button(cancel.to_string())
                                 .small()
                                 .outline()
                                 .response();
+                            stops.add(&cancel);
                             if cancel.clicked() {
                                 action = Some(ConsentAction::Cancelled);
                             }
                             let confirm = ui
-                                .button(tr!(ng::stage2::CONSENT_CONFIRM))
+                                .button(confirm.to_string())
                                 .small()
                                 .when(all_checked, |b| b.primary())
                                 .when(!all_checked, |b| b.outline())
                                 .disabled(!all_checked)
                                 .response();
+                            if all_checked {
+                                stops.add(&confirm);
+                            }
                             if confirm.clicked() && all_checked {
                                 action = Some(ConsentAction::Approved {
                                     node_id: pending.node_id.clone(),
@@ -880,6 +886,8 @@ pub struct TemplateDialog {
     pub open: bool,
     pub name: String,
     pub selected: WorkflowTemplate,
+    /// The last name the dialog filled in itself. While `name` is still this one, it follows the template.
+    suggested: String,
     focus_name: bool,
 }
 
@@ -889,6 +897,7 @@ impl Default for TemplateDialog {
             open: false,
             name: String::new(),
             selected: WorkflowTemplate::CaptionOnly,
+            suggested: String::new(),
             focus_name: false,
         }
     }
@@ -904,18 +913,29 @@ impl TemplateDialog {
     pub fn open_dialog(&mut self) {
         self.open = true;
         self.selected = WorkflowTemplate::CaptionOnly;
-        self.name = template_name(self.selected);
+        self.name.clear();
+        self.suggested.clear();
         self.focus_name = true;
+    }
+
+    /// Names the workflow after the template, unless the user has written a name.
+    fn suggest(&mut self, taken: impl Fn(&str) -> bool) {
+        if self.name == self.suggested {
+            self.suggested = workflow_name::first_free(&template_name(self.selected), taken);
+            self.name.clone_from(&self.suggested);
+        }
     }
 
     pub fn close(&mut self) {
         self.open = false;
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, taken: impl Fn(&str) -> bool) -> Option<TemplateDialogAction> {
+    /// Draws the dialog and adds its controls to `stops`.
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut TabStops, taken: impl Fn(&str) -> bool) -> Option<TemplateDialogAction> {
         if !self.open {
             return None;
         }
+        self.suggest(&taken);
         let mut action = None;
 
         ui.column()
@@ -923,7 +943,7 @@ impl TemplateDialog {
             .left(0.0)
             .top(0.0)
             .fill()
-            .bg(theme.palette.canvas.alpha(0.66))
+            .bg(super::graph_ground(theme).alpha(0.66))
             .items_center()
             .p(theme.spacing.large)
             .children(|ui| {
@@ -935,9 +955,10 @@ impl TemplateDialog {
                     .rounded(theme.radii.control + 4.0)
                     .p(theme.spacing.medium)
                     .gap(theme.spacing.small)
-                    .children(|ui| {
+                    .children(segal_cpui::on_raised(theme, |ui| {
                         let close = segal_cpui::compact_controls::list_header(ui, theme, &ng::stage2::TEMPLATE_DIALOG_TITLE.to_string(),
                             &tr!(ng::LIST_COUNT, count = WorkflowTemplate::ALL.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
+                        stops.add(&close);
                         if close.clicked() {
                             action = Some(TemplateDialogAction::Close);
                         }
@@ -945,6 +966,7 @@ impl TemplateDialog {
                             .text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                         let field = segal_cpui::compact_controls::list_input(ui, &mut self.name,
                             &ng::stage2::TEMPLATE_NAME_LABEL.to_string(), &ng::stage2::TEMPLATE_NAME_PLACEHOLDER.to_string());
+                        stops.add(&field);
                         if std::mem::take(&mut self.focus_name) {
                             ui.focus(&field);
                         }
@@ -992,16 +1014,16 @@ impl TemplateDialog {
                                                 p.text(ff, (12.0, flow_y), &f_fit, palette.secondary_text);
                                             })
                                     });
+                                    stops.add(&resp);
                                     ui.tooltip(&resp, &hint);
                                     let activated = resp.clicked()
                                         || (resp.focused()
                                             && ui.input().preedit.is_empty()
                                             && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)));
                                     if activated {
-                                        let prev_default = template_name(self.selected);
                                         self.selected = tpl;
-                                        if self.name.trim().is_empty() || self.name == prev_default {
-                                            self.name = template_name(tpl);
+                                        if self.name.trim().is_empty() {
+                                            self.name.clone_from(&self.suggested);
                                         }
                                     }
                                 }
@@ -1009,22 +1031,11 @@ impl TemplateDialog {
                         });
 
                         let trimmed_name = self.name.trim();
-                        let name_error = if trimmed_name.is_empty() {
-                            Some(ng::sidebar::MISSING.to_string())
-                        } else if taken(trimmed_name) {
-                            Some(ng::sidebar::DUPLICATE.to_string())
-                        } else if trimmed_name.chars().count() > 64 {
-                            Some(ng::stage2::TEMPLATE_NAME_TOO_LONG.to_string())
-                        } else if trimmed_name.chars().any(char::is_control) {
-                            Some(ng::stage2::TEMPLATE_NAME_INVALID.to_string())
-                        } else {
-                            None
-                        };
-                        if let Some(err) = &name_error {
-                            status_readout(ui, theme, ReadoutTone::Failed, err);
+                        let name_error = workflow_name::refusal(trimmed_name, taken(trimmed_name));
+                        if let Some(err) = name_error {
+                            status_readout(ui, theme, ReadoutTone::Failed, &err.to_string());
                         }
-                        let can_create =
-                            !trimmed_name.is_empty() && name_error.is_none() && ui.input().preedit.is_empty();
+                        let can_create = name_error.is_none() && ui.input().preedit.is_empty();
                         // Keep a second press away from the setup and workflow switches underneath.
                         ui.row().w_fill().justify_center().gap(theme.spacing.small).children(|ui| {
                             let create = ui
@@ -1034,6 +1045,9 @@ impl TemplateDialog {
                                 .when(!can_create, |b| b.ghost())
                                 .disabled(!can_create)
                                 .response();
+                            if can_create {
+                                stops.add(&create);
+                            }
                             if (create.clicked() || (field.submitted() && can_create)) && can_create {
                                 action = Some(TemplateDialogAction::Create {
                                     name: trimmed_name.to_owned(),
@@ -1041,7 +1055,7 @@ impl TemplateDialog {
                                 });
                             }
                         });
-                    });
+                    }));
             });
 
         action
@@ -1085,6 +1099,51 @@ mod tests {
         assert_eq!(template_layout(14., 12.), (29., 52.));
     }
 
+    #[test]
+    fn a_port_has_the_name_of_its_type_and_adds_what_it_takes_only_beside_another_of_that_type() {
+        use astarot_core::controller::messages::plan::free_graph::{KNOWN_NODE_KINDS, ports_for_kind};
+        for language in ["ja", "en"] {
+            let _language = astarot_i18n::testing::use_language(language);
+            let mut drawn = Vec::new();
+            for kind in KNOWN_NODE_KINDS {
+                let (ins, outs) = ports_for_kind(kind);
+                for (dir, ports, others) in [(PortDirection::In, ins, outs), (PortDirection::Out, outs, ins)] {
+                    let mut names = std::collections::BTreeSet::new();
+                    for (row, port) in ports.iter().enumerate() {
+                        let name = port_display_label(kind, dir, port.id, port.kind);
+                        let of_type = super::super::search::port_label(port.kind).to_string();
+                        let alone = ports.iter().filter(|other| other.kind == port.kind).count() == 1;
+                        assert!(name.starts_with(&of_type) && (name == of_type) == alone, "{language} {kind}: {name}");
+                        drawn.push((name.clone(), segal_cpui::node_card::port_label_room(segal_cpui::node_card::CARD_WIDTH, row < others.len())));
+                        assert!(names.insert(name), "{language} {kind}: two ports of one name");
+                    }
+                }
+            }
+            Names(drawn).fit();
+        }
+    }
+
+    /// The names of ports, each with the room it has.
+    struct Names(Vec<(String, f32)>);
+
+    impl Names {
+        /// Also at the largest size they are drawn in, in a small view of the graph.
+        fn fit(mut self) {
+            let mut context = cpui::Context::new(SegalTheme::lilac().to_cpui_theme());
+            let mut screen = cpui::Offscreen::new(400., 300., 1.).unwrap();
+            let _ = context.frame(&mut screen, &mut self);
+        }
+    }
+
+    impl cpui::App for Names {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            for (name, room) in &self.0 {
+                let width = ui.font_system().measure(cpui::Font::ui(18.2), name);
+                assert!(width <= *room, "{name}: {width} in {room}");
+            }
+        }
+    }
+
     fn sample_project_with_config() -> Project {
         let dir = tempfile::tempdir().unwrap();
         let env = Environment {
@@ -1099,6 +1158,99 @@ mod tests {
         };
         let config = Config::open_with(env, MemoryStore::new());
         Project::from_config(&config)
+    }
+
+    #[test]
+    fn each_kind_says_what_it_still_has_to_be_given() {
+        use ng::stage2::{SUMMARY_DEVICE_UNSET as DEVICE, SUMMARY_MODEL_UNSET as MODEL, SUMMARY_VOICE_UNSET as VOICE};
+        let cfg = |change: fn(&mut NodeConfigSummary)| {
+            let mut cfg = NodeConfigSummary { populated: true, ..Default::default() };
+            change(&mut cfg);
+            cfg
+        };
+        for (kind, words, given) in [
+            ("core.mic", DEVICE, cfg(|cfg| cfg.mic_device = "Mic".into())),
+            ("core.mic", DEVICE, cfg(|cfg| cfg.auto_mic_select = true)),
+            ("core.speaker", DEVICE, cfg(|cfg| cfg.speaker_device = "Speaker".into())),
+            ("core.speaker", DEVICE, cfg(|cfg| cfg.auto_speaker_select = true)),
+            ("core.asr", MODEL, cfg(|cfg| cfg.asr_model = "a.gguf".into())),
+            ("core.tts.voicevox", VOICE, cfg(|cfg| cfg.voicevox_speaker = "A".into())),
+            ("core.tts.irodori", MODEL, cfg(|cfg| cfg.irodori_model = "a.gguf".into())),
+            ("core.tts", MODEL, cfg(|cfg| cfg.irodori_model = "a.gguf".into())),
+        ] {
+            assert_eq!(missing_setup(kind, &cfg(|_| ())), Some(words), "{kind}");
+            assert_eq!(missing_setup(kind, &given), None, "{kind}");
+            assert_eq!(missing_setup(kind, &NodeConfigSummary::default()), None, "{kind}: nothing is read yet");
+        }
+        // The speech node reads with the engine that is chosen.
+        let engine = cfg(|cfg| (cfg.tts_engine, cfg.irodori_model) = ("voicevox_core".into(), "a.gguf".into()));
+        assert_eq!(missing_setup("core.tts", &engine), Some(VOICE));
+        assert_eq!(missing_setup("core.mic", &cfg(|cfg| cfg.mic_device = "NoDevice".into())), Some(DEVICE));
+        assert_eq!(missing_setup("core.chatbox", &cfg(|_| ())), None);
+    }
+
+    #[test]
+    fn each_kind_shows_what_is_chosen_for_it_with_its_name() {
+        use ng::settings::value;
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut project = sample_project_with_config();
+        *project.config_summary = NodeConfigSummary {
+            populated: true,
+            quick_chat_hotkey: Some("Ctrl+Q".into()),
+            asr_model: "models/hear.gguf".into(),
+            asr_device: "cpu".into(),
+            vocabulary_builtin_count: 12,
+            vocabulary_user_count: 3,
+            rvc_device: "cuda".into(),
+            talk_ai_provider: "gemini".into(),
+            talk_ai_avatar_model: "avatars/friend.vrm".into(),
+            voicevox_speaker: "ずんだもん".into(),
+            voicevox_device: "GPU".into(),
+            irodori_model: "models/read.gguf".into(),
+            irodori_device: "auto".into(),
+            caption_vr: true,
+            caption_multiline: true,
+            speaker_output_device: "Headphones".into(),
+            srt_log_dir: Some("/home/me/captions".into()),
+            ..Default::default()
+        };
+        let shown = |kind: &str, project: &Project| -> Vec<String> {
+            let settings = [("command".to_owned(), "run.sh".into())].into_iter().collect();
+            let node = GraphNode { id: "a".into(), kind: kind.into(), version: 1, xy: [0, 0], settings };
+            node_values(&node, project, &project.config_summary).into_iter().map(|(name, value)| format!("{name}: {value}")).collect()
+        };
+        let named = |name: astarot_i18n::Key, value: &str| format!("{name}: {value}");
+        let voicevox = [named(value::SPEAKER, "ずんだもん"), named(value::PROCESSOR, "GPU")];
+        let irodori = [named(value::MODEL, "read"), named(value::PROCESSOR, "GPU/Auto")];
+        let folder = [named(value::FOLDER, "captions")];
+        let words = |key: astarot_i18n::Key| key.to_string();
+        for (kind, want) in [
+            ("core.mic", &[][..]),
+            ("core.chat", &[named(value::HOTKEY, "Ctrl+Q")]),
+            ("core.asr", &[named(value::MODEL, "hear"), named(value::PROCESSOR, "CPU")]),
+            ("core.translate", &[named(value::TRANSLATOR, &engine_label(project.engine_of("1")))]),
+            ("core.glossary", &[named(value::TERMS, &tr!(ng::stage2::SUMMARY_GLOSSARY_COUNTS, builtin = 12, user = 3).to_string())]),
+            ("core.rvc", &[named(value::PROCESSOR, "GPU")]),
+            ("core.talk_ai", &[named(value::PARTNER, &words(ng::stage2::SUMMARY_TALK_AI_GEMINI)), named(value::AVATAR, "friend.vrm")]),
+            ("core.tts.voicevox", &voicevox),
+            ("core.tts.irodori", &irodori),
+            ("core.tts", &irodori),
+            ("core.caption", &[named(value::SHOWN_ON, &words(ng::stage2::SUMMARY_CAPTION_VR_ONLY)), named(value::LINES, &words(ng::stage2::SUMMARY_CAPTION_MULTILINE))]),
+            ("core.chatbox", &[named(value::SENT_BY, &words(ng::stage2::SUMMARY_CHATBOX_OSC))]),
+            ("core.speaker_output", &[named(value::OUTPUT, "Headphones")]),
+            ("core.file.srt", &folder),
+            ("core.file.wav", &folder),
+            ("core.plugin", &[named(value::COMMAND, "run.sh")]),
+        ] {
+            assert_eq!(shown(kind, &project), want, "{kind}");
+        }
+        project.config_summary.tts_engine = "voicevox_core".into();
+        assert_eq!(shown("core.tts", &project), voicevox, "the engine that is chosen");
+        project.config_summary.talk_ai_provider = "vllm_omni".into();
+        project.config_summary.talk_ai_avatar_model.clear();
+        assert_eq!(shown("core.talk_ai", &project), [named(value::PARTNER, &words(ng::stage2::SUMMARY_TALK_AI_LOCAL))]);
+        project.config_summary.srt_log_dir = Some(" ".into());
+        assert_eq!(shown("core.file.txt", &project), [named(value::FOLDER, &words(ng::stage2::SUMMARY_DEFAULT_FOLDER))]);
     }
 
     #[test]

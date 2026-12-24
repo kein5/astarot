@@ -1,9 +1,9 @@
-//! Where windows go in the room: the laser's hit, windows that face the user, recalling the
-//! log, the launcher's opening flight and the motions while a window is held.
+//! Where windows go in the room: the laser's tilt, windows that face the user and the motions
+//! while a window is held.
 //!
 //! Poses are 4x4 world matrices whose rotation columns are the x, y and z axes. An overlay's
 //! face is its +Z; a controller and the head look along their -Z.
-use super::math::{self, Mat3, Mat34, Mat4, Vec3};
+use super::math::{self, Mat34, Mat4, Vec3};
 
 /// While held, the stick moves a window this fraction of its distance per second.
 pub const PUSH_PULL_SPEED: f64 = 1.0;
@@ -18,19 +18,18 @@ pub const WIDTH_RANGE_M: (f64, f64) = (0.05, 3.0);
 /// Smoothing of a held window, applied only while the hand moves slowly.
 pub const GRAB_SMOOTH_TAU_SEC: f64 = 0.06;
 pub const GRAB_SMOOTH_MAX_SPEED_M: f64 = 0.3;
-/// The log counts as out of view past these (leaving, returning), so the launcher's button
-/// does not flicker while the head sways at the border.
-pub const RECALL_OUT_OF_VIEW_DEG: (f64, f64) = (60.0, 50.0);
-pub const RECALL_OUT_OF_VIEW_DISTANCE_M: (f64, f64) = (3.0, 2.7);
-pub const RECALL_DISTANCE_M: f64 = 0.7;
-pub const RECALL_BELOW_EYE_M: f64 = 0.1;
-/// Pitch range of a recalled log, up positive: looking down at the wrist still recalls it
-/// into view.
-pub const RECALL_PITCH_RANGE_DEG: (f64, f64) = (-45.0, 20.0);
-/// Distance from the eyes of the launcher's opening position.
-pub const INTRO_FRONT_DISTANCE_M: f64 = 0.7;
 /// How far the laser points up from the controller tip.
 pub const LASER_PITCH_UP_DEG: f64 = 12.0;
+/// Where a page opens before the eyes: this far away, a little below them.
+pub const OPEN_DISTANCE_M: f64 = 0.75;
+pub const OPEN_BELOW_EYE_M: f64 = 0.1;
+/// How far down and up it follows the gaze (up positive), so that a look at the wrist opens it
+/// above the hands.
+pub const OPEN_PITCH_RANGE_DEG: (f64, f64) = (-25.0, 20.0);
+/// A page is out of sight past these (leaving, coming back), so that a head that sways at the
+/// border does not change it again and again.
+pub const OUT_OF_SIGHT_DEG: (f64, f64) = (60.0, 50.0);
+pub const OUT_OF_SIGHT_DISTANCE_M: (f64, f64) = (3.0, 2.7);
 
 /// Rotation about the tip's x axis that points the laser `degrees` up (`laserTilt`).
 pub fn laser_tilt(degrees: f64) -> Mat4 {
@@ -41,36 +40,6 @@ pub fn laser_tilt(degrees: f64) -> Mat4 {
     tilt[2][1] = angle.sin();
     tilt[2][2] = angle.cos();
     tilt
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RayHit {
-    /// Where the laser meets the plane, from the plane's centre (m, x right and y up).
-    pub x: f64,
-    pub y: f64,
-    /// The same point in world space.
-    pub point: Vec3,
-    pub distance: f64,
-}
-
-/// The laser (the controller's -Z) against an overlay's plane (`rayPlaneHit`). Unlike SteamVR's
-/// own test it also hits outside the overlay and on transparent corners, so corners can be
-/// grabbed. `None` when the laser is parallel to the plane or points away.
-pub fn ray_plane_hit(ray_pose: &Mat4, plane_pose: &Mat4) -> Option<RayHit> {
-    let origin = math::translation(ray_pose);
-    let direction = math::neg(math::axis(ray_pose, 2));
-    let normal = math::axis(plane_pose, 2);
-    let denom = math::dot(direction, normal);
-    if denom.abs() < 1e-6 {
-        return None;
-    }
-    let distance = math::dot(math::sub(math::translation(plane_pose), origin), normal) / denom;
-    if distance <= 0.0 {
-        return None;
-    }
-    let point = math::add(origin, math::scale(direction, distance));
-    let local = math::transform_point(&math::inverse(plane_pose)?, point);
-    Some(RayHit { x: local[0], y: local[1], point, distance })
 }
 
 fn normalized_or_self(v: Vec3) -> Vec3 {
@@ -102,6 +71,52 @@ pub fn face_head(position: Vec3, head: &Mat4) -> Mat4 {
     pose_facing(position, math::translation(head), Some(math::axis(head, 1)))
 }
 
+/// Before the eyes, its pitch kept in [`OPEN_PITCH_RANGE_DEG`], facing the head: where a page
+/// opens.
+pub fn before_the_eyes(head: &Mat4) -> Mat4 {
+    let eyes = math::translation(head);
+    let gaze = math::neg(math::axis(head, 2));
+    let mut forward = [gaze[0], 0.0, gaze[2]];
+    if math::norm(forward) < 1e-6 {
+        // Straight up or down: the top of the head says which way the body faces.
+        let up = math::scale(math::axis(head, 1), -gaze[1].signum());
+        forward = [up[0], 0.0, up[2]];
+    }
+    let forward = normalized_or_self(forward);
+    let (low, high) = OPEN_PITCH_RANGE_DEG;
+    let pitch = gaze[1].clamp(-1.0, 1.0).asin().to_degrees().clamp(low, high).to_radians();
+    let direction = math::add(math::scale(forward, pitch.cos()), [0.0, pitch.sin(), 0.0]);
+    let ahead = math::add(eyes, math::scale(direction, OPEN_DISTANCE_M));
+    pose_facing(math::sub(ahead, [0.0, OPEN_BELOW_EYE_M, 0.0]), eyes, None)
+}
+
+/// Whether something at `position` is away from where the head looks, or far from it. `was_out`
+/// is what this said the last time.
+pub fn is_out_of_sight(head: &Mat4, position: Vec3, was_out: bool) -> bool {
+    let (leaving, back) = (OUT_OF_SIGHT_DEG, OUT_OF_SIGHT_DISTANCE_M);
+    let (degrees, limit) = if was_out { (leaving.1, back.1) } else { (leaving.0, back.0) };
+    let way = math::sub(position, math::translation(head));
+    let distance = math::norm(way);
+    if distance < 1e-6 {
+        return false;
+    }
+    distance > limit || math::dot(math::scale(way, 1.0 / distance), math::neg(math::axis(head, 2))) < degrees.to_radians().cos()
+}
+
+/// Whether the face (+Z) of `page` turns to the head within `face_deg` and it is within
+/// `gaze_deg` of the gaze. Controllers differ in their axes, so the page's own pose decides, not
+/// the hand's.
+pub fn is_looked_at(page: &Mat4, head: &Mat4, face_deg: f64, gaze_deg: f64) -> bool {
+    let to_head = math::sub(math::translation(head), math::translation(page));
+    let distance = math::norm(to_head);
+    if distance < 1e-6 {
+        return false;
+    }
+    let to_head = math::scale(to_head, 1.0 / distance);
+    math::dot(math::axis(page, 2), to_head) >= face_deg.to_radians().cos()
+        && math::dot(math::axis(head, 2), to_head) >= gaze_deg.to_radians().cos()
+}
+
 /// On the sphere of `radius` around the eyes, in the direction of `point`, facing the head
 /// (`poseOnSphere`). A held window turns to the user rather than with the hand.
 pub fn pose_on_sphere(point: Vec3, head: &Mat4, radius: f64) -> Mat4 {
@@ -121,118 +136,6 @@ pub fn pose_on_sphere(point: Vec3, head: &Mat4, radius: f64) -> Mat4 {
 pub fn sphere_radius(base: f64, hand_start: f64, hand_now: f64) -> f64 {
     let (low, high) = PUSH_PULL_DISTANCE_RANGE_M;
     (base * hand_now / hand_start.max(0.05)).max(low.min(base)).min(high.max(base))
-}
-
-/// Whether `position` is away from where the head looks, or too far (`isOutOfView`). With
-/// `was_out` the inner thresholds decide when it comes back into view.
-pub fn is_out_of_view(head: &Mat4, position: Vec3, was_out: bool) -> bool {
-    let (degrees, limit) = if was_out {
-        (RECALL_OUT_OF_VIEW_DEG.1, RECALL_OUT_OF_VIEW_DISTANCE_M.1)
-    } else {
-        (RECALL_OUT_OF_VIEW_DEG.0, RECALL_OUT_OF_VIEW_DISTANCE_M.0)
-    };
-    let direction = math::sub(position, math::translation(head));
-    let distance = math::norm(direction);
-    if distance > limit {
-        return true;
-    }
-    if distance < 1e-6 {
-        return false;
-    }
-    math::dot(math::scale(direction, 1.0 / distance), math::neg(math::axis(head, 2))) < degrees.to_radians().cos()
-}
-
-/// Ahead of the gaze, its pitch kept in `RECALL_PITCH_RANGE_DEG`, a little below the eyes and
-/// facing the head (`recallPose`).
-pub fn recall_pose(head: &Mat4) -> Mat4 {
-    let head_pos = math::translation(head);
-    let gaze = math::neg(math::axis(head, 2));
-    let mut forward = gaze;
-    forward[1] = 0.0;
-    if math::norm(forward) < 1e-6 {
-        // Looking straight up or down: the top of the head points forward.
-        forward = math::axis(head, 1);
-        forward[1] = 0.0;
-    }
-    let forward = normalized_or_self(forward);
-    let (low, high) = RECALL_PITCH_RANGE_DEG;
-    let pitch = gaze[1].clamp(-1.0, 1.0).asin().to_degrees().max(low).min(high).to_radians();
-    let direction = math::add(math::scale(forward, pitch.cos()), [0.0, pitch.sin(), 0.0]);
-    let position = math::sub(math::add(head_pos, math::scale(direction, RECALL_DISTANCE_M)), [0.0, RECALL_BELOW_EYE_M, 0.0]);
-    face_head(position, head)
-}
-
-/// A rotation matrix as a unit quaternion (w, x, y, z).
-pub fn quaternion_of(m: &Mat3) -> [f64; 4] {
-    let trace = m[0][0] + m[1][1] + m[2][2];
-    let q = if trace > 0.0 {
-        let s = 2.0 * (trace + 1.0).sqrt();
-        [0.25 * s, (m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s]
-    } else {
-        // The first largest diagonal entry, as NumPy's argmax picks it.
-        let mut i = 0;
-        for index in 1..3 {
-            if m[index][index] > m[i][i] {
-                i = index;
-            }
-        }
-        let (j, k) = ((i + 1) % 3, (i + 2) % 3);
-        let s = 2.0 * (m[i][i] - m[j][j] - m[k][k] + 1.0).sqrt();
-        let mut q = [0.0; 4];
-        q[0] = (m[k][j] - m[j][k]) / s;
-        q[1 + i] = 0.25 * s;
-        q[1 + j] = (m[j][i] + m[i][j]) / s;
-        q[1 + k] = (m[k][i] + m[i][k]) / s;
-        q
-    };
-    let length = q.iter().map(|v| v * v).sum::<f64>().sqrt();
-    q.map(|v| v / length)
-}
-
-pub fn matrix_of(q: [f64; 4]) -> Mat3 {
-    let [w, x, y, z] = q;
-    [
-        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
-        [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
-        [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
-    ]
-}
-
-fn rotation(m: &Mat4) -> Mat3 {
-    [[m[0][0], m[0][1], m[0][2]], [m[1][0], m[1][1], m[1][2]], [m[2][0], m[2][1], m[2][2]]]
-}
-
-/// Ahead of the gaze, pitch included, facing the head: where the launcher opens (`introFrontPose`).
-pub fn intro_front_pose(head: &Mat4) -> Mat4 {
-    let position = math::sub(math::translation(head), math::scale(math::axis(head, 2), INTRO_FRONT_DISTANCE_M));
-    face_head(position, head)
-}
-
-/// `progress` (0 to 1) of the way from `front` to `target`: straight in position, slerp on the
-/// shorter arc in rotation (`introFlightPose`). Blending matrices instead spins the launcher
-/// at once when the two face nearly opposite ways.
-pub fn intro_flight_pose(front: &Mat4, target: &Mat4, progress: f64) -> Mat4 {
-    let a = quaternion_of(&rotation(front));
-    let mut b = quaternion_of(&rotation(target));
-    let mut dot: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
-    if dot < 0.0 {
-        b = b.map(|v| -v);
-        dot = -dot;
-    }
-    let q: [f64; 4] = if dot > 0.9995 {
-        std::array::from_fn(|i| a[i] * (1.0 - progress) + b[i] * progress)
-    } else {
-        let theta = dot.acos();
-        std::array::from_fn(|i| ((((1.0 - progress) * theta).sin() * a[i]) + ((progress * theta).sin() * b[i])) / theta.sin())
-    };
-    let length = q.iter().map(|v| v * v).sum::<f64>().sqrt();
-    let r = matrix_of(q.map(|v| v / length));
-    let mut pose = math::IDENTITY;
-    for i in 0..3 {
-        pose[i][..3].copy_from_slice(&r[i]);
-        pose[i][3] = front[i][3] * (1.0 - progress) + target[i][3] * progress;
-    }
-    pose
 }
 
 /// The held window's distance after the stick's push (up, away) or pull (down)
@@ -264,21 +167,6 @@ pub fn push_pull(hand_to_overlay: &Mat4, stick: Option<(f64, f64)>, dt: f64) -> 
     let mut result = *hand_to_overlay;
     math::set_axis(&mut result, 3, math::scale(math::scale(offset, 1.0 / distance), push_pull_distance(distance, stick, dt)));
     result
-}
-
-/// Whether the launcher's face (+Z) turns to the head within `face_deg` and sits within
-/// `gaze_deg` of the gaze (`launcherLooksVisible`). Controllers differ in their axes, so the
-/// launcher's own pose decides, not the hand's.
-pub fn launcher_looks_visible(launcher: &Mat4, head: &Mat4, face_deg: f64, gaze_deg: f64) -> bool {
-    let to_head = math::sub(math::translation(head), math::translation(launcher));
-    let distance = math::norm(to_head);
-    if distance < 1e-6 {
-        return false;
-    }
-    let to_head = math::scale(to_head, 1.0 / distance);
-    let face_cos = math::dot(math::axis(launcher, 2), to_head);
-    let gaze_cos = math::dot(math::neg(math::axis(head, 2)), math::neg(to_head));
-    face_cos >= face_deg.to_radians().cos() && gaze_cos >= gaze_deg.to_radians().cos()
 }
 
 /// The pointer's mark while scaling a held window.
@@ -363,46 +251,61 @@ mod tests {
     }
 
     #[test]
-    fn laser_hits_a_plane_in_front_only() {
-        let ray = math::IDENTITY;
-        let mut plane = math::IDENTITY;
-        plane[2][3] = -2.0;
-        plane[0][3] = 0.5;
-        let hit = ray_plane_hit(&ray, &plane).unwrap();
-        assert!((hit.distance - 2.0).abs() < 1e-12 && (hit.x + 0.5).abs() < 1e-12);
-        plane[2][3] = 2.0;
-        assert!(ray_plane_hit(&ray, &plane).is_none());
-    }
-
-    #[test]
     fn a_window_faces_the_head() {
         let head = head_at([0.0, 1.6, 0.0]);
-        let pose = recall_pose(&head);
+        let pose = face_head([0.3, 1.0, -0.2], &head);
         let to_head = math::sub(math::translation(&head), math::translation(&pose));
-        assert!(math::dot(math::axis(&pose, 2), to_head) > 0.0);
-        assert!(!is_out_of_view(&head, math::translation(&pose), false));
+        assert!((math::dot(math::axis(&pose, 2), to_head) - math::norm(to_head)).abs() < 1e-9);
+    }
+
+    /// A head at eye height that looks `pitch` degrees up, towards -Z.
+    fn looking(pitch: f64) -> Mat4 {
+        let mut head = laser_tilt(pitch);
+        math::set_axis(&mut head, 3, [0.0, 1.6, 0.0]);
+        head
     }
 
     #[test]
-    fn out_of_view_uses_hysteresis() {
-        let head = head_at([0.0, 0.0, 0.0]);
-        // 55 degrees off the gaze: in view when it was in view, out when it was out.
-        let angle = 55f64.to_radians();
-        let position = [angle.sin(), 0.0, -angle.cos()];
-        assert!(!is_out_of_view(&head, position, false));
-        assert!(is_out_of_view(&head, position, true));
-    }
-
-    #[test]
-    fn flight_ends_at_the_target() {
-        let front = intro_front_pose(&head_at([0.0, 1.6, 0.0]));
-        let target = face_head([0.3, 1.0, -0.2], &head_at([0.0, 1.6, 0.0]));
-        let end = intro_flight_pose(&front, &target, 1.0);
-        for i in 0..3 {
-            for j in 0..4 {
-                assert!((end[i][j] - target[i][j]).abs() < 1e-9);
-            }
+    fn a_page_opens_upright_before_the_eyes_whatever_the_head_looks_at() {
+        for pitch in [0.0, 15.0, -20.0, -60.0, -90.0, 80.0, 90.0] {
+            let head = looking(pitch);
+            let page = before_the_eyes(&head);
+            let at = math::translation(&page);
+            let way = math::sub(math::add(at, [0.0, OPEN_BELOW_EYE_M, 0.0]), [0.0, 1.6, 0.0]);
+            assert!((math::norm(way) - OPEN_DISTANCE_M).abs() < 1e-9, "{pitch}: {at:?}");
+            assert!(way[2] < 0.0 && way[0].abs() < 1e-9, "{pitch}: ahead of the body, {way:?}");
+            let up = (way[1] / OPEN_DISTANCE_M).asin().to_degrees();
+            assert!((up - pitch.clamp(OPEN_PITCH_RANGE_DEG.0, OPEN_PITCH_RANGE_DEG.1)).abs() < 1e-6, "{pitch}: {up}");
+            assert!(math::axis(&page, 0)[1].abs() < 1e-9, "{pitch}: it does not lean");
+            assert!(is_looked_at(&page, &before_the_eyes_look(at), 1.0, 1.0), "{pitch}: it faces the eyes");
         }
+    }
+
+    #[test]
+    fn a_page_opens_ahead_of_the_body_under_a_gaze_straight_down() {
+        // Exactly down: the gaze has no way ahead, and the top of the head has.
+        let mut head = math::IDENTITY;
+        math::set_axis(&mut head, 1, [0.0, 0.0, -1.0]);
+        math::set_axis(&mut head, 2, [0.0, 1.0, 0.0]);
+        assert!(math::translation(&before_the_eyes(&head))[2] < -0.1);
+    }
+
+    /// The head of [`looking`], turned to look at `at`.
+    fn before_the_eyes_look(at: Vec3) -> Mat4 {
+        let eyes = [0.0, 1.6, 0.0];
+        pose_facing(eyes, math::sub(math::scale(eyes, 2.0), at), None)
+    }
+
+    #[test]
+    fn a_page_out_of_sight_comes_back_only_when_clearly_in_sight() {
+        let head = head_at([0.0; 3]);
+        let at = |degrees: f64| [degrees.to_radians().sin(), 0.0, -degrees.to_radians().cos()];
+        assert!(!is_out_of_sight(&head, at(55.0), false) && is_out_of_sight(&head, at(55.0), true));
+        assert!(is_out_of_sight(&head, at(65.0), false) && !is_out_of_sight(&head, at(45.0), true));
+        // The angle alone counts, not how near it is.
+        assert!(!is_out_of_sight(&head, math::scale(at(55.0), 0.5), false) && is_out_of_sight(&head, math::scale(at(65.0), 2.0), false));
+        assert!(is_out_of_sight(&head, [0.0, 0.0, -3.1], false));
+        assert!(is_out_of_sight(&head, [0.0, 0.0, -2.8], true) && !is_out_of_sight(&head, [0.0, 0.0, -2.8], false));
     }
 
     #[test]

@@ -1,0 +1,483 @@
+//! The Resources screen beside the sidebar: the memory's card, and what each model of a workflow
+//! takes of it.
+//!
+//! - What is measured belongs to a process and not to a node, so only the estimates are told apart
+//!   by node. Each says so with its words and never stands in the measured bar.
+//! - Nodes that run on the same model are one row, as the model is in memory once.
+
+use astarot_core::controller::messages::plan::Project;
+use astarot_core::controller::resource_budget::{Load, Outlook, Resource};
+use astarot_i18n::keys::cpui::resources as text;
+use astarot_i18n::keys::node_graph::{resources as words, sidebar};
+use astarot_i18n::tr;
+use cpui::accesskit::Role;
+use cpui::{Font, FontWeight, IconName, Rect, Sizing, Ui};
+use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
+
+use super::node_models::{ListOf, feature_of};
+use super::search::{NodeMeta, build_node_catalog};
+use super::sidebar::preview_notice;
+use super::{Leaving, NodeGraphAction, NodeGraphContext, NodeGraphViewState, catalog, inspector};
+use crate::feature_switches::Feature;
+use crate::io_flow::format_bytes;
+use crate::resources_page::{BarSegment, Ruler, SegmentStyle, build_memory_graph, feature_index, graph_of_nodes, quiet_line_with_hint, show_memory};
+use crate::settings_frame::PageId;
+use crate::tts_page;
+
+/// The lengths of a row at the UI scaling 100%.
+const ROW: f32 = 46.;
+const TILE: f32 = 28.;
+const NAME: f32 = 170.;
+const AMOUNT: f32 = 84.;
+/// Under this the bar of a row stands under its name.
+const ONE_LINE: f32 = 600.;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    Running,
+    /// Safe mode keeps it from starting.
+    Held,
+    Stopped,
+}
+
+/// A model that a workflow runs with, and the nodes that use it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Use {
+    kind: String,
+    /// The first of the nodes, which "Open" leads to.
+    node: String,
+    name: String,
+    nodes: usize,
+    load: Load,
+    measured: bool,
+    state: State,
+}
+
+impl Use {
+    fn title(&self) -> String {
+        if self.nodes == 1 { self.name.clone() } else { tr!(words::NODES, name = catalog::display_kind_name(&self.kind), count = self.nodes).to_string() }
+    }
+}
+
+/// The models of `project` in the order of its nodes. A node that needs none is left out.
+fn uses(project: &Project, outlook: &Outlook, held: &[Feature], speechcpp: bool) -> Vec<Use> {
+    let mut found: Vec<(Feature, bool, Use)> = Vec::new();
+    for meta in build_node_catalog(project) {
+        let Some(node) = project.graph.nodes.iter().find(|node| node.id == meta.id) else { continue };
+        let listening = ListOf::node(node, &project.graph).first().is_some_and(|list| list.is_listening());
+        let Some(feature) = feature_of(&meta.kind, listening) else { continue };
+        let index = feature_index(feature);
+        let (prediction, on) = (outlook.predictions[index], outlook.on[index]);
+        if prediction.measured && prediction.load == Load::default() {
+            continue;
+        }
+        // The two kinds of recognition share one server, unless Listening has its own.
+        let recognition = |feature| matches!(feature, Feature::MicInput | Feature::Listening);
+        let same = |other: Feature| other == feature || !outlook.recognition_apart && recognition(other) && recognition(feature);
+        // The engine chosen in the settings speaks, whichever node the workflow has.
+        let speaks = !matches!((meta.kind.as_str(), speechcpp), ("core.tts.irodori", false) | ("core.tts.voicevox", true));
+        let state = if on { State::Running } else if held.contains(&feature) { State::Held } else { State::Stopped };
+        let new = new_use(meta, prediction.load, prediction.measured, state);
+        match found.iter_mut().find(|(other, ..)| same(*other)) {
+            None => found.push((feature, speaks, new)),
+            Some((_, spoken, _)) if *spoken && !speaks => {}
+            Some((_, spoken, old)) if !*spoken && speaks => (*spoken, *old) = (true, new),
+            Some((_, _, old)) => {
+                old.nodes += 1;
+                old.load = Load { vram: old.load.vram.max(new.load.vram), ram: old.load.ram.max(new.load.ram) };
+                old.measured &= new.measured;
+                if old.state != State::Running && new.state != State::Stopped {
+                    old.state = new.state;
+                }
+            }
+        }
+    }
+    found.into_iter().map(|(.., each)| each).collect()
+}
+
+fn new_use(meta: NodeMeta, load: Load, measured: bool, state: State) -> Use {
+    Use { kind: meta.kind, node: meta.id, name: meta.title, nodes: 1, load, measured, state }
+}
+
+/// The parts of the estimate's bar, one for each model.
+fn parts(uses: &[Use], resource: Resource, theme: &SegalTheme) -> Vec<BarSegment> {
+    let bytes = |load: Load| match resource {
+        Resource::Vram => load.vram,
+        Resource::Ram => load.ram,
+    };
+    uses.iter()
+        .filter(|each| bytes(each.load) > 0)
+        .map(|each| BarSegment {
+            label: each.title(),
+            bytes: bytes(each.load),
+            color: catalog::kind_visual(&each.kind, theme).1,
+            style: if each.state == State::Running { SegmentStyle::Estimated } else { SegmentStyle::EstimatedOff },
+        })
+        .collect()
+}
+
+/// A card with its name inside, as the screen has few of them and nothing else to tell apart.
+fn card(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, body: impl FnOnce(&mut Ui<'_>)) {
+    let inset = theme.spacing.medium + theme.spacing.xsmall;
+    ui.column().w_fill().p(inset).gap(theme.spacing.small).bg(theme.palette.surface).rounded(theme.radii.group).children(|ui| {
+        ui.text(title)
+            .aria_role(Role::Heading)
+            .aria_label(title)
+            .text_size(theme.typography.readout)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.palette.secondary_text);
+        body(ui);
+    });
+}
+
+impl NodeGraphViewState {
+    /// Whether the screen is shown, so that the memory is measured for it.
+    pub(crate) fn shows_resources(&self) -> bool {
+        self.sidebar.shows_resources()
+    }
+
+    /// Returns the first of its buttons.
+    pub(super) fn resource_cards(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) -> Option<cpui::Response> {
+        let theme = cx.theme;
+        let snap = std::mem::take(&mut self.resources);
+        // What runs is what uses the memory. With nothing on, the open workflow says what it would.
+        let running = self.sidebar.running.clone();
+        let project = running.clone().unwrap_or_else(|| self.current_project(cx.projects));
+        let speechcpp = tts_page::engine_of(&self.settings.values.voice) == tts_page::SPEECHCPP;
+        let held: Vec<Feature> = snap.held.iter().map(|held| held.feature).collect();
+        let known = project.unresolved.is_empty();
+        let uses = snap.outlook.filter(|_| known).map(|outlook| uses(&project, &outlook, &held, speechcpp));
+        // A PC without a GPU of its own runs everything in the main memory.
+        let resource = if build_memory_graph(&snap, theme, Resource::Vram, None).is_some() || build_memory_graph(&snap, theme, Resource::Ram, None).is_none() {
+            Resource::Vram
+        } else {
+            Resource::Ram
+        };
+        let data = {
+            let uses = uses.as_deref().unwrap_or_default();
+            graph_of_nodes(&snap, theme, resource, parts(uses, resource, theme), uses.iter().any(|each| !each.measured))
+        };
+        let title = if resource == Resource::Vram { text::SECTION_VRAM } else { text::SECTION_RAM };
+        card(ui, theme, &title.to_string(), |ui| {
+            show_memory(ui, theme, &snap, data.as_ref(), resource);
+            if let Some(reason) = self.preview_refusal {
+                status_readout(ui, theme, ReadoutTone::Warning, &preview_notice(reason));
+            }
+        });
+        let (mut open, mut first) = (None, None);
+        if let Some(uses) = &uses {
+            let name = if project.id == 0 || project.name.trim().is_empty() { sidebar::DEFAULT_NAME.to_string() } else { project.name.clone() };
+            card(ui, theme, &tr!(words::BREAKDOWN, name = name).to_string(), |ui| {
+                let ruler = data.as_ref().map(|data| Ruler::own(data, resource));
+                (open, first) = breakdown(ui, theme, uses, ruler.as_ref());
+                if uses.is_empty() {
+                    ui.text(words::NONE.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
+                } else if running.is_none() {
+                    quiet_line_with_hint(ui, theme, &words::OFF.to_string(), &words::OFF_HINT.to_string());
+                }
+            });
+        }
+        ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
+            // Do not offer a dead link in builds without the resource page.
+            if let Some(page) = PageId::from_id("resources") {
+                let label = sidebar::RESOURCE_SETTINGS.to_string();
+                let button = ui.button(&label).outline().small().icon(IconName::Settings).aria_label(&label).response();
+                first.get_or_insert(button);
+                if button.clicked() && !blocked {
+                    self.sidebar.leave_resources_for_settings();
+                    actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
+                }
+            }
+            let catalog = ui.button(sidebar::CATALOG.to_string()).outline().small().response();
+            first.get_or_insert(catalog);
+            if catalog.clicked() && !blocked {
+                actions.push(NodeGraphAction::OpenSetting("models.catalog"));
+            }
+        });
+        self.resources = snap;
+        if let Some(node) = open.filter(|_| !blocked) {
+            if project.id == self.current_plan_id() {
+                self.close_sidebar_page();
+                self.show_node(node, cx);
+            } else {
+                self.ask_to_leave(Leaving::OpenNode { id: project.id, node });
+            }
+        }
+        first
+    }
+}
+
+/// One line for each model, with a bar on the ruler of the card above. Answers the node to open and
+/// the first button.
+fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&Ruler>) -> (Option<String>, Option<cpui::Response>) {
+    let p = theme.palette;
+    let scale = theme.ui_scaling_percent as f32 / 100.;
+    let small = theme.typography.description;
+    let wide = ui.available_width() >= ONE_LINE * scale;
+    let (mut open, mut first) = (None, None);
+    let said = |state: State| match state {
+        State::Running => words::RUNNING.to_string(),
+        State::Held => words::HELD.to_string(),
+        State::Stopped => words::STOPPED.to_string(),
+    };
+    // The bars end at one place, whatever the rows say.
+    let state_width = uses.iter().map(|each| ui.font_system().measure(Font::ui(small), &said(each.state)).ceil() + 1.).fold(0., f32::max);
+    ui.column().w_fill().children(|ui| {
+        for (index, each) in uses.iter().enumerate() {
+            if index > 0 {
+                ui.canvas(Sizing::FILL, 1.).paint(|painter| {
+                    let (w, h) = painter.size();
+                    painter.rect(Rect::new(0., 0., w, h), p.border.alpha(0.6));
+                });
+            }
+            let on = each.state == State::Running;
+            let title = each.title();
+            let color = catalog::kind_visual(&each.kind, theme).1;
+            let bytes = ruler.map_or(each.load.vram, |ruler| ruler.of_load(each.load));
+            let elsewhere = bytes == 0 && each.load.ram > 0;
+            let amount = if !each.measured && each.load == Load::default() {
+                text::STATE_UNMEASURED.to_string()
+            } else if elsewhere {
+                format!("{} {}", astarot_i18n::keys::resource_usage::short::RAM, format_bytes(Some(each.load.ram)))
+            } else {
+                format_bytes(Some(bytes))
+            };
+            let name = |ui: &mut Ui<'_>| {
+                let row = ui.row().gap(theme.spacing.small + theme.spacing.xsmall).items_center();
+                (if wide { row } else { row.w_fill() }).children(|ui| {
+                    inspector::kind_tile(ui, theme, &each.kind, TILE, scale);
+                    let column = ui.column();
+                    (if wide { column.w((NAME * scale).round()) } else { column.w_fill() }).children(|ui| {
+                        ui.text(&title).w_fill().text_size(theme.typography.body).truncate();
+                    });
+                });
+            };
+            let bar = |ui: &mut Ui<'_>| {
+                if elsewhere {
+                    ui.text(words::NO_GPU.to_string()).w_fill().text_size(small).text_color(p.description_text).truncate();
+                    return;
+                }
+                ui.canvas(Sizing::FILL, (8. * scale).round()).pointer_events_none().paint(|painter| {
+                    let (w, h) = painter.size();
+                    painter.rounded(Rect::new(0., 0., w, h), h * 0.5, p.track);
+                    let part = ruler.map_or(0., |ruler| ruler.reach(bytes, w));
+                    if part > 0. {
+                        painter.rounded(Rect::new(0., 0., part.max(h), h), h * 0.5, color.alpha(if on { 1. } else { 0.4 }));
+                    }
+                });
+            };
+            let state = |ui: &mut Ui<'_>| {
+                let tint = if each.state == State::Held { p.state_warning } else { p.secondary_text };
+                ui.column().w(state_width).children(|ui| {
+                    ui.text(said(each.state)).text_size(small).text_color(tint).truncate();
+                });
+            };
+            let figure = |ui: &mut Ui<'_>| {
+                ui.column().min_w((AMOUNT * scale).round()).items_end().children(|ui| {
+                    let shown = ui.text(&amount).mono().text_size(small).response();
+                    if !each.measured && each.load != Load::default() {
+                        ui.tooltip(&shown, text::UNMEASURED_HINT.to_string());
+                    }
+                });
+            };
+            let mut button = |ui: &mut Ui<'_>| {
+                let label = tr!(words::OPEN_NODE, name = title.clone()).to_string();
+                let button = ui.button(words::OPEN.to_string()).ghost().small().aria_label(&label).response();
+                first.get_or_insert(button);
+                if button.clicked() {
+                    open = Some(each.node.clone());
+                }
+            };
+            ui.key(("model-use", &each.node), |ui| {
+                if wide {
+                    ui.row().w_fill().min_h((ROW * scale).round()).gap(theme.spacing.small + theme.spacing.xsmall).items_center().children(|ui| {
+                        name(ui);
+                        bar(ui);
+                        state(ui);
+                        figure(ui);
+                        button(ui);
+                    });
+                } else {
+                    ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.xsmall).children(|ui| {
+                        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                            name(ui);
+                            button(ui);
+                        });
+                        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                            bar(ui);
+                            state(ui);
+                            figure(ui);
+                        });
+                    });
+                }
+            });
+        }
+    });
+    (open, first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::node_graph::{DetailDrawer, NodeGraphView, tests::sample_projects};
+    use crate::resources_page::{MeasuredMemory, UsageReading, UsageState};
+    use crate::{LiveAudienceSummary, VoiceState};
+    use astarot_core::controller::resource_budget::{Machine, Prediction};
+    use astarot_core::gpu_memory::AppUsage;
+    use cpui::{App, Context, Offscreen};
+
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+
+    /// Translation in the main memory, recognition, chat reading on the CPU, a voice and RVC.
+    fn outlook(on: [bool; 6]) -> Outlook {
+        let loads = [(0, 674), (1007, 168), (1007, 168), (0, 56), (2888, 219), (1341, 1019)];
+        Outlook {
+            machine: Machine { gpu: Some(12 * GIB), ram: Some(32 * GIB) },
+            vram_limit: Some(8 * GIB),
+            ram_limit: Some(28 * GIB),
+            predictions: loads.map(|(vram, ram)| Prediction { load: Load { vram: vram * MIB, ram: ram * MIB }, measured: true, ..Default::default() }),
+            on,
+            recognition_apart: false,
+            left_running: Load::default(),
+            after_stop: Load::default(),
+        }
+    }
+
+    fn kinds(uses: &[Use]) -> Vec<(&str, usize, State)> {
+        uses.iter().map(|each| (each.kind.as_str(), each.nodes, each.state)).collect()
+    }
+
+    #[test]
+    fn nodes_on_one_model_are_one_row_and_count_once() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let project = sample_projects().default;
+        let all = |kind: &str| project.graph.nodes.iter().filter(|node| node.kind == kind).count();
+        let (asr, translate) = (all("core.asr"), all("core.translate"));
+        assert!(asr > 1 && translate > 1, "the default workflow has several of both");
+        let mut looked = outlook([true, true, false, false, false, false]);
+        let shared = uses(&project, &looked, &[Feature::Rvc], true);
+        let recognition: Vec<_> = kinds(&shared).into_iter().filter(|(kind, ..)| *kind == "core.asr").collect();
+        assert_eq!(recognition, [("core.asr", asr, State::Running)], "one server for both");
+        assert!(kinds(&shared).contains(&("core.translate", translate, State::Running)));
+        assert!(kinds(&shared).contains(&("core.rvc", 1, State::Held)));
+        assert!(kinds(&shared).iter().any(|(kind, _, state)| kind.starts_with("core.tts") && *state == State::Stopped));
+        let vram: u64 = parts(&shared, Resource::Vram, &SegalTheme::lilac()).iter().map(|part| part.bytes).sum();
+        assert_eq!(vram, (1007 + 2888 + 1341) * MIB, "translation and chat reading stay out of the GPU's bar");
+        assert!(shared.iter().find(|each| each.kind == "core.translate").unwrap().title().contains(&translate.to_string()));
+
+        looked.recognition_apart = true;
+        let apart = uses(&project, &looked, &[], true);
+        assert_eq!(kinds(&apart).iter().filter(|(kind, ..)| *kind == "core.asr").count(), 2);
+        // An engine that runs elsewhere takes nothing here.
+        looked.predictions[0].load = Load::default();
+        assert!(!kinds(&uses(&project, &looked, &[], true)).iter().any(|(kind, ..)| *kind == "core.translate"));
+        looked.predictions[0].measured = false;
+        assert!(kinds(&uses(&project, &looked, &[], true)).iter().any(|(kind, ..)| *kind == "core.translate"), "not measured is not nothing");
+    }
+
+    struct Host(NodeGraphView, crate::io_flow::Projects, f32);
+    impl App for Host {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.0.show(ui, &NodeGraphContext {
+                theme: &SegalTheme::lilac(),
+                projects: &self.1,
+                voice: &VoiceState::default(),
+                voice_ready: true,
+                audience: &LiveAudienceSummary::default(),
+                width: self.2,
+                height: 900.,
+            });
+        }
+    }
+
+    #[test]
+    fn each_row_leads_to_its_node_and_the_words_never_say_that_an_estimate_is_measured() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        for width in [1280., 640.] {
+            let mut host = Host(NodeGraphView::new(), sample_projects(), width);
+            host.0.sidebar.show_resources();
+            host.0.resources = crate::resources_page::ResourcesSnapshot {
+                usage: UsageReading {
+                    state: UsageState::Ready,
+                    vram: Some(MeasuredMemory { app: AppUsage { speech: 0, conversion: 0, other: 92 * MIB }, size: Some(12 * GIB), used: Some(2 * GIB), line: Some(8 * GIB) }),
+                    ..Default::default()
+                },
+                outlook: Some(outlook([false; 6])),
+                safe_mode: true,
+                deduction_gib: 4,
+                ..Default::default()
+            };
+            let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::new(width, 900., 1.).unwrap();
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            let tree = ctx.accessibility();
+            let texts: Vec<_> = tree.nodes.iter().flat_map(|(_, node)| [node.label(), node.value()]).flatten().map(str::to_owned).collect();
+            for words in [words::OFF.to_string(), words::NO_GPU.to_string(), "92".to_owned(), "MiB / 8.0 GiB".to_owned()] {
+                assert!(texts.iter().any(|said| *said == words), "{width} {words}: {texts:?}");
+            }
+            // The explanations are in the tooltip of the "i" beside the words, and not on the screen.
+            let named = |words: &str| tree.nodes.iter().any(|(_, node)| node.description().is_some_and(|said| said.contains(words)));
+            let drawn = |words: &str| tree.nodes.iter().any(|(_, node)| node.value().is_some_and(|said| said.contains(words)));
+            for hint in [text::FORECAST_NOTE.to_string(), words::OFF_HINT.to_string()] {
+                assert!(named(&hint) && !drawn(&hint), "{width} {hint}: {texts:?}");
+            }
+            assert!(!texts.contains(&words::RUNNING.to_string()));
+            assert!(tree.nodes.iter().all(|(_, node)| node.bounds().is_none_or(|bounds| bounds.x1 <= f64::from(width) + 0.5)), "{width}");
+            let rvc = host.1.default.graph.nodes.iter().find(|node| node.kind == "core.rvc").unwrap().id.clone();
+            let label = tr!(words::OPEN_NODE, name = catalog::display_kind_name("core.rvc")).to_string();
+            let (id, _) = tree.nodes.iter().find(|(_, node)| node.label() == Some(&label)).expect("a way to the node");
+            assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+                action: cpui::accesskit::Action::Click,
+                target_tree: cpui::accesskit::TreeId::ROOT,
+                target_node: *id,
+                data: None,
+            }));
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            assert!(!host.0.shows_resources());
+            assert_eq!(host.0.drawer, DetailDrawer::Node(rvc));
+        }
+    }
+
+    #[test]
+    fn a_node_of_the_workflow_that_runs_opens_once_the_edits_of_another_are_decided() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut host = Host(NodeGraphView::new(), sample_projects(), 1280.);
+        host.0.open_plan(1, &host.1);
+        host.0.rename_current_plan("Edited".into());
+        host.0.sidebar.running = Some(host.1.saved[1].clone());
+        host.0.sidebar.show_resources();
+        host.0.resources.outlook = Some(outlook([false; 6]));
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1280., 900., 1.).unwrap();
+        let mut press = |host: &mut Host, label: Option<String>| {
+            if let Some(label) = label {
+                let tree = ctx.accessibility();
+                let (id, _) = tree.nodes.iter().find(|(_, node)| node.label() == Some(&label)).unwrap_or_else(|| panic!("no {label}"));
+                assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+                    action: cpui::accesskit::Action::Click,
+                    target_tree: cpui::accesskit::TreeId::ROOT,
+                    target_node: *id,
+                    data: None,
+                }));
+            }
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, host);
+            }
+        };
+        press(&mut host, None);
+        press(&mut host, Some(tr!(words::OPEN_NODE, name = catalog::display_kind_name("core.rvc")).to_string()));
+        assert_eq!((host.0.current_plan_id(), host.0.shows_resources()), (1, true));
+        assert_eq!(host.0.current_project(&host.1).name, "Edited");
+        press(&mut host, Some(astarot_i18n::keys::node_graph::leave::discard::SWITCH.to_string()));
+        assert_eq!((host.0.current_plan_id(), host.0.shows_resources()), (2, false));
+        let rvc = host.1.saved[1].graph.nodes.iter().find(|node| node.kind == "core.rvc").unwrap().id.clone();
+        assert_eq!(host.0.drawer, DetailDrawer::Node(rvc));
+    }
+}

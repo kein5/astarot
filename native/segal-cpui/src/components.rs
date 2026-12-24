@@ -39,8 +39,14 @@ pub enum TrailingControl {
 }
 
 const MIN_LABEL_WIDTH_AT_100: f32 = 220.0;
-const MAX_LABEL_WIDTH_AT_100: f32 = 380.0;
 const MIN_CONTROL_WIDTH_AT_100: f32 = 260.0;
+/// The control column's width once a row has room to spare: every field of a page is then as
+/// wide as the next one, and the room goes to the names.
+const CONTROL_COLUMN_WIDTH_AT_100: f32 = 320.0;
+/// The lowest a settings row gets, so that a switch stands in as high a row as a field does.
+const ROW_MIN_HEIGHT_AT_100: f32 = 52.0;
+/// The room over and under what a row holds: a field of the usual height fills the least height.
+const ROW_PADDING_AT_100: f32 = 6.0;
 const COMPACT_CONTROL_MIN_WIDTH: f32 = 44.0;
 const COMPACT_CONTROL_WIDTH_AT_100: f32 = 48.0;
 const LABEL_WIDTH_RATIO: f32 = 0.48;
@@ -96,15 +102,19 @@ fn two_column_label_width(available_width: f32, theme: &SegalTheme) -> Option<f3
     let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
     let gap = theme.spacing.medium;
     let min_label = (MIN_LABEL_WIDTH_AT_100 * scale).round();
-    let max_label = (MAX_LABEL_WIDTH_AT_100 * scale).round();
     let min_control = (MIN_CONTROL_WIDTH_AT_100 * scale).round();
     if available_width < min_label + gap + min_control {
         return None;
     }
-    let max_for_row = (available_width - gap - min_control).min(max_label);
+    // A control's words do not get as small as the scaling does, and nor does its column. The
+    // room is that of a settings page: `available_width` is the last frame's, and a name that
+    // took all of a wider one would hold the page wider than its pane, more so every frame.
+    let words = scale.max(theme.typography.body / SegalTheme::lilac().with_ui_scaling(100).typography.body);
+    let spare = available_width.min(setting_content_max_width(theme)) - gap - (CONTROL_COLUMN_WIDTH_AT_100 * words).round();
     Some(
         (available_width * LABEL_WIDTH_RATIO)
-            .clamp(min_label, max_for_row)
+            .max(spare)
+            .clamp(min_label, available_width - gap - min_control)
             .round(),
     )
 }
@@ -580,6 +590,25 @@ pub fn setting_toggle_row_with_lead(ui: &mut Ui<'_>, theme: &SegalTheme, label: 
     setting_row_trailing_with_lead(ui, theme, label, lead, details, TrailingControl::Switch, control, |_| {});
 }
 
+/// The gap CPUI keeps between a switch and its words, also when it has none. A row's switch has
+/// none, and the gap would leave it short of the edge where the other rows' controls end.
+const SWITCH_LABEL_GAP: f32 = 8.0;
+
+/// Whether a row's control, `focused` now, took the focus from the keyboard. A click leaves the
+/// focus behind on what it pressed, and the row's words opened there would cover the rows under
+/// it until the next click; the pointer has the row's name for them.
+fn focused_from_the_keyboard(ui: &mut Ui<'_>, focused: bool) -> bool {
+    let input = ui.input();
+    let pressing = input.pressed || input.down || input.released;
+    ui.local_mut("focus", || (false, false), |(was_focused, by_pointer)| {
+        if focused && !*was_focused {
+            *by_pointer = pressing;
+        }
+        *was_focused = focused;
+        focused && !*by_pointer
+    })
+}
+
 fn render_setting_row(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -601,10 +630,13 @@ fn render_setting_row(
     let mut label_resp: Option<Response> = None;
     let mut control_focused = false;
 
+    let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
     crate::setting_surface::setting_surface(ui, theme, |ui| {
         ui.column()
             .w_fill()
-            .py(theme.spacing.small)
+            .min_h((ROW_MIN_HEIGHT_AT_100 * scale).round())
+            .py((ROW_PADDING_AT_100 * scale).round())
+            .justify_center()
             .gap(theme.spacing.xsmall)
             .children(|ui| {
                 match label_width {
@@ -614,7 +646,13 @@ fn render_setting_row(
                             .gap(theme.spacing.xsmall)
                             .children(|ui| {
                                 label_resp = row_words(ui, theme, words, None, false, focusable_info, &mut info);
-                                control_focused = control(ui);
+                                if trailing {
+                                    // As deep as at the end of a row: the control keeps its id,
+                                    // and so the keyboard, from one layout to the other.
+                                    ui.column().w_fill().children(|ui| control_focused = control(ui));
+                                } else {
+                                    control_focused = control(ui);
+                                }
                             });
                     }
                     Some(width) => {
@@ -623,7 +661,13 @@ fn render_setting_row(
                         row.children(|ui| {
                             label_resp = row_words(ui, theme, words, Some(width), !trailing, focusable_info, &mut info);
                             if trailing {
-                                ui.row().items_center().children(|ui| {
+                                let end = ui.row().items_center();
+                                let end = if matches!(mode, RowMode::Trailing(TrailingControl::Switch)) {
+                                    end.mr(-SWITCH_LABEL_GAP)
+                                } else {
+                                    end
+                                };
+                                end.children(|ui| {
                                     control_focused = control(ui);
                                 });
                             } else {
@@ -634,6 +678,7 @@ fn render_setting_row(
                 }
                 under(ui);
             });
+        control_focused = focused_from_the_keyboard(ui, control_focused);
     });
 
     // The tooltip belongs to what carries the info mark: the name, or the sentence after it.
@@ -872,7 +917,7 @@ mod tests {
 
     #[test]
     fn components_render_at_wide_and_narrow_widths() {
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         for width in [860.0_f32, 480.0_f32] {
             let mut target = Offscreen::new(width, 400.0, 1.0).expect("offscreen");
             let mut ctx = Context::new(theme.to_cpui_theme());
@@ -892,8 +937,52 @@ mod tests {
     }
 
     #[test]
+    fn a_rows_control_keeps_the_keyboard_where_the_row_stacks_and_back() {
+        struct Row {
+            kind: Option<TrailingControl>,
+            take_keyboard: bool,
+        }
+
+        impl App for Row {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let theme = SegalTheme::lilac();
+                let take = std::mem::take(&mut self.take_keyboard);
+                let control = |ui: &mut Ui<'_>| {
+                    let button = ui.button("変更").response();
+                    if take {
+                        ui.focus(&button);
+                    }
+                    button.focused()
+                };
+                ui.column().fill().children(|ui| match self.kind {
+                    Some(kind) => setting_row_trailing(ui, &theme, "項目", Some("説明"), kind, control, |_| {}),
+                    None => setting_row_with_focus(ui, &theme, "項目", Some("説明"), control),
+                });
+            }
+        }
+
+        for kind in [None, Some(TrailingControl::Button), Some(TrailingControl::Switch)] {
+            let mut row = Row { kind, take_keyboard: true };
+            let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut tops = Vec::new();
+            for width in [900.0_f32, 200.0, 900.0] {
+                let mut target = Offscreen::new(width, 300.0, 1.0).expect("offscreen");
+                for _ in 0..3 {
+                    let _ = ctx.frame(&mut target, &mut row);
+                }
+                let tree = ctx.accessibility();
+                let (id, node) = tree.nodes.iter().find(|(_, node)| node.label() == Some("変更")).expect("the button");
+                assert_eq!(*id, tree.focus, "{kind:?} at {width}");
+                tops.push(node.bounds().expect("its place").y0);
+            }
+            assert!(tops[1] > tops[0] && tops[2] == tops[0], "{kind:?} stacks in the narrow window: {tops:?}");
+        }
+    }
+
+    #[test]
     fn the_window_decides_whether_a_row_stacks_and_the_row_whether_two_columns_fit() {
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         // Beside a 208 px rail in the default window, a row has some 600 px: two columns.
         assert_eq!(row_label_width(870.0, 606.0, &theme), Some(291.0));
         // The same row in a window under the breakpoint stacks.
@@ -901,7 +990,7 @@ mod tests {
         // A wide window does not help a row too narrow for a label and a usable control.
         assert_eq!(row_label_width(1280.0, 480.0, &theme), None);
         // At a larger UI size the columns need more room.
-        let large = SegalTheme::dark_studio().with_ui_scaling(200);
+        let large = SegalTheme::lilac().with_ui_scaling(200);
         assert_eq!(row_label_width(1280.0, 900.0, &large), None);
         assert!(row_label_width(1280.0, 1000.0, &large).is_some());
         // A row as wide as its window is judged as before.
@@ -910,17 +999,23 @@ mod tests {
 
     #[test]
     fn setting_row_label_width_scales_and_stacks_cleanly() {
-        let normal = SegalTheme::dark_studio();
+        let normal = SegalTheme::lilac();
         assert_eq!(setting_row_label_width(480.0, &normal), None);
         assert_eq!(setting_row_label_width(699.0, &normal), None);
         // 860 logical px window (1077 physical px at 125% DPI) has ~802 px inside the group card.
-        let at_860_inner = setting_row_label_width(802.0, &normal).expect("two-column at 802px");
-        assert!((220.0..=380.0).contains(&at_860_inner));
-        // Wide window caps label width at 380 px so long Japanese/English labels stay on one line
-        // while the control keeps generous horizontal room.
-        assert_eq!(setting_row_label_width(1400.0, &normal), Some(380.0));
+        // The label takes what the control column leaves of a settings page's 800 px.
+        let beside_the_control = 800.0 - normal.spacing.medium - CONTROL_COLUMN_WIDTH_AT_100;
+        assert_eq!(setting_row_label_width(802.0, &normal), Some(beside_the_control));
+        // A wider row gives it a share of the width and not all of it: the width is the last
+        // frame's, and a label that took every pixel of it could widen the page on every frame.
+        assert_eq!(setting_row_label_width(1400.0, &normal), Some((1400.0 * LABEL_WIDTH_RATIO).round()));
+        // At a small UI size the words are cut no smaller than they are readable, and the
+        // control column keeps the room for them.
+        let small = SegalTheme::lilac().with_ui_scaling(40);
+        let label = setting_row_label_width(701.0, &small).expect("two columns");
+        assert!(label < 0.5 * 701.0, "{label}");
         // High UI scaling on a compact window stacks rather than crushing label/control.
-        let high_scale = SegalTheme::dark_studio().with_ui_scaling(150);
+        let high_scale = SegalTheme::lilac().with_ui_scaling(150);
         assert_eq!(setting_row_label_width(720.0, &high_scale), None);
         assert!(setting_row_label_width(1280.0, &high_scale).is_some());
         // Trailing switch rows stay two-column on narrow windows where label + switch comfortably
@@ -1034,7 +1129,7 @@ mod tests {
             })
         };
 
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         let font_set = crate::FontConfig::default().to_cpui_font_set();
         let mut target = Offscreen::with_fonts(860.0, 400.0, 1.0, &font_set).expect("offscreen");
         let mut ctx = Context::new(theme.to_cpui_theme());
@@ -1222,7 +1317,7 @@ mod tests {
             ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == role && find(n)).and_then(|(_, n)| n.bounds())
         };
         let font_set = crate::FontConfig::default().to_cpui_font_set();
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         for width in [860.0_f32, 480.0] {
             let mut target = Offscreen::with_fonts(width, 400.0, 1.0, &font_set).expect("offscreen");
             let mut ctx = Context::new(theme.to_cpui_theme());
@@ -1292,6 +1387,20 @@ mod tests {
             });
             assert_eq!(words.as_deref(), Some(DETAILS), "{width}");
             assert!(tip.bounds().expect("bounds").y0 >= sentence.y1 - 0.5, "{width}: under the sentence");
+
+            // A click leaves the focus on the switch without the bubble, which would cover the
+            // rows under it.
+            ctx.input.pointer = Some((((switch.x0 + switch.x1) / 2.0) as f32, ((switch.y0 + switch.y1) / 2.0) as f32));
+            (ctx.input.pressed, ctx.input.down) = (true, true);
+            frames(&mut ctx, &mut target, &mut app, 1);
+            (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+            frames(&mut ctx, &mut target, &mut app, 1);
+            ctx.input.released = false;
+            frames(&mut ctx, &mut target, &mut app, 60);
+            let tree = ctx.accessibility();
+            let (_, focused) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).expect("the focused node");
+            assert_eq!(focused.role(), Role::Switch, "{width}: the click gives the switch the focus");
+            assert!(tree.nodes.iter().all(|(_, n)| n.role() != Role::Tooltip), "{width}: a click does not open the bubble");
         }
     }
 
@@ -1304,7 +1413,7 @@ mod tests {
         const WITH_DESCRIPTION: &str = "再送信ボタンを表示";
         const PLAIN: &str = "常に手前に表示";
         // Include Latin words so the label also exceeds the column without Japanese OS fonts.
-        const PLAIN_LONG: &str = "送信後にメッセージ欄をクリア（とても長い項目名でも切れずに折り返して全部が読めること） Clear the message box after sending";
+        const PLAIN_LONG: &str = "送信後にメッセージ欄をクリア（とても長い項目名でも切れずに折り返して全部が読めること） Clear the message box after sending the message to VRChat";
 
         struct RowsHarness {
             theme: SegalTheme,
@@ -1338,7 +1447,7 @@ mod tests {
 
         let font_set = crate::FontConfig::default().to_cpui_font_set();
         for &scale in &[100_i64, 150, 200] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+            let theme = SegalTheme::lilac().with_ui_scaling(scale);
             // Stacked, the default window (at 100% and at 125% DPI) and a wide one.
             for &(width, dpi) in &[(600.0_f32, 1.0_f32), (860.0, 1.0), (860.0, 1.25), (1440.0, 1.0)] {
                 let mut target = Offscreen::with_fonts(width, 700.0, dpi, &font_set).expect("offscreen");
@@ -1473,7 +1582,7 @@ mod tests {
                 false,
             ),
             (
-                "翻訳演算デバイス（VERY_LONG_UNBROKEN_LABEL_THAT_EXCEEDS_STANDARD_LABEL_WIDTH）",
+                "翻訳演算デバイス（VERY_LONG_UNBROKEN_LABEL_THAT_EXCEEDS_THE_STANDARD_LABEL_WIDTH_OF_A_SETTINGS_PAGE）",
                 "非常に長い識別子（VERY_LONG_UNBROKEN_SETTING_KEY_NAME_THAT_EXCEEDS_STANDARD_LABEL_WIDTH）",
                 true,
             ),
@@ -1483,7 +1592,7 @@ mod tests {
         let font_set = crate::FontConfig::default().to_cpui_font_set();
         for &(label, desc, expect_wrap_in_two_col) in &cases {
             for &scale in &[100_i64, 125, 150] {
-                let theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+                let theme = SegalTheme::lilac().with_ui_scaling(scale);
                 for &(width, dpi) in &[
                     (480.0_f32, 1.0_f32),
                     (699.0, 1.0),
@@ -1664,7 +1773,7 @@ mod tests {
                 .and_then(|(_, n)| n.bounds())
         };
         let font_set = crate::FontConfig::default().to_cpui_font_set();
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         for &(width, expect_stacked) in &[(870.0_f32, false), (600.0, false), (280.0, true)] {
             let mut target = Offscreen::with_fonts(width, 400.0, 1.0, &font_set).expect("offscreen");
             let mut ctx = Context::new(theme.to_cpui_theme());
@@ -1680,8 +1789,14 @@ mod tests {
             let lead = bounds(&ctx, Role::Label, &|n| n.value() == Some(LEAD)).expect("lead");
             let switch = bounds(&ctx, Role::Switch, &|n| n.label() == Some(HEADING)).expect("switch");
             let row_right = f64::from(app.row_rect.x + app.row_rect.w);
-            assert!(switch.x1 <= row_right + 0.5, "{width}: switch overflowed row: {switch:?} vs row_right={row_right}");
+            // The box of a switch ends with the gap for the words it does not have here: what is
+            // drawn ends where the row does.
+            let drawn = switch.x1 - f64::from(SWITCH_LABEL_GAP);
+            assert!(drawn <= row_right + 0.5, "{width}: switch overflowed row: {switch:?} vs row_right={row_right}");
             assert!(switch.x1 <= f64::from(width), "{width}: switch overflowed viewport: {switch:?}");
+            if !expect_stacked {
+                assert!((drawn - row_right).abs() <= 1.0, "{width}: the switch ends short of the row: {switch:?} vs {row_right}");
+            }
             if expect_stacked {
                 assert!(switch.y0 >= lead.y1 - 0.5, "{width}: switch should stack under lead: {switch:?} {lead:?}");
             } else {
@@ -1712,7 +1827,7 @@ mod tests {
 
         // Below 75% UI scaling, CPUI's unscaled switch must still stay inside the row's right edge.
         for scale in [40_i64, 60, 75, 100, 150] {
-            let scaled = SegalTheme::dark_studio().with_ui_scaling(scale);
+            let scaled = SegalTheme::lilac().with_ui_scaling(scale);
             assert!(compact_control_slot_width(&scaled) >= COMPACT_CONTROL_MIN_WIDTH);
             let mut target = Offscreen::with_fonts(870.0, 400.0, 1.0, &font_set).expect("offscreen");
             let mut ctx = Context::new(scaled.to_cpui_theme());
@@ -1725,7 +1840,7 @@ mod tests {
             let switch = bounds(&ctx, Role::Switch, &|n| n.label() == Some(HEADING)).expect("switch");
             let row_right = f64::from(app.row_rect.x + app.row_rect.w);
             assert!(
-                switch.x1 <= row_right + 0.5,
+                switch.x1 - f64::from(SWITCH_LABEL_GAP) <= row_right + 0.5,
                 "scale={scale}: switch overflowed row right edge: {switch:?} vs row_right={row_right}"
             );
         }

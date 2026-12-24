@@ -18,11 +18,12 @@ use astarot_app::tray::{TrayError, command_for, default_labels, install_tray};
 use astarot_app::update::{AppUpdater, Finish, StartedFrom};
 use astarot_core::controller::Services;
 use astarot_core::controller::updates::SoftwareUpdates;
+use astarot_app::vr_ui::VrUiThread;
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
 use astarot_app::window_geometry::{open_at, startup_opening};
 use astarot_app::{
-    startup_log, MAIN_WINDOW_TITLE, build_environment, build_window_options,
-    resolve_font_strategy,
+    startup_log, MAIN_WINDOW_TITLE, build_environment, build_window_options, install_ui_language,
+    resolve_font_strategy, start_realtime_controller,
 };
 use astarot_error_codes::{Detail, DiagnosticCause};
 use astarot_overlay::default_overlay_backend;
@@ -31,7 +32,6 @@ use astarot_platform::{
 };
 use astarot_ui::SettingsApp;
 
-mod vr_panel;
 mod avatar;
 
 fn main() -> Result<(), cpui::Error> {
@@ -135,6 +135,10 @@ fn main() -> Result<(), cpui::Error> {
 
     // Before the core opens the settings: it may save them again as soon as it starts.
     let opening = startup_opening(&folders.state_dir);
+    // Before anything looks for a shipped file: the font below, then the libraries and the core.
+    if let Some(checkout) = astarot_app::development_checkout() {
+        astarot_core::resources::use_development_checkout(checkout);
+    }
     let font_strategy = resolve_font_strategy(&folders);
     // One updater for the screen and for the core: the core's check at start, which it runs
     // only while "Check for updates at start" is on, asks it, and the Updater page shows what
@@ -154,15 +158,15 @@ fn main() -> Result<(), cpui::Error> {
     let services = Services { software_updates: Arc::clone(&updater) as Arc<dyn SoftwareUpdates>, ..Services::default() };
     #[cfg(target_os = "linux")]
     let services = astarot_app::talk_screen::install(services, &folders.app_dir);
-    let (realtime, vr_panel_worker) = vr_panel::start(
+    let realtime = start_realtime_controller(
         build_environment(&folders, version),
         use_memory_secrets,
-        services,
+        Some(services),
         default_overlay_backend(),
-        font_strategy.clone(),
     );
     realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
     let config = realtime.config();
+    install_ui_language(&config);
     let mut platform = Platform::detect(version);
     platform.commands = Arc::clone(&commands);
     if CUSTOM_TITLE_BAR {
@@ -221,6 +225,8 @@ fn main() -> Result<(), cpui::Error> {
     platform.updater = updater;
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
     let options = open_at(options, opening);
+    // The pages inside VR, whether or not a window of the desktop is open.
+    let vr_ui = VrUiThread::start(&realtime, font_config.clone());
     let mut app = SettingsApp::new(config, platform, font_config)
         .with_graph_workspace(true)
         .with_avatar_renderer(std::env::current_exe().unwrap_or_default())
@@ -236,7 +242,7 @@ fn main() -> Result<(), cpui::Error> {
     }
     startup_log::line("Main window is ready");
     let run_result = cpui::run(options, app);
-    vr_panel_worker.stop();
+    vr_ui.stop();
     realtime.shutdown();
     if run_result.is_err() {
         // Which kind of failure is in the process's exit; the text may name a file.

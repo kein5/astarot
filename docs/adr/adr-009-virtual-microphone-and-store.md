@@ -34,7 +34,7 @@ VRCT-VOX delivers the audio of text to speech (TTS) and voice conversion (RVC) t
 
 On Linux, a PipeWire loopback can create a virtual microphone without a driver. VRCT-VOX creates it automatically when the user asks for it (ADR-005).
 
-On Windows, VRCT-VOX cannot create a virtual microphone. At present, users install a virtual cable such as VB-CABLE themselves, choose the cable's playback side (for example CABLE Input) as the TTS output, and choose its recording side (for example CABLE Output) as VRChat's microphone ([Windows local setup](../internals/local-setup-windows.md)). A user who has not installed a cable gets no voice into VRChat and does not know where things went wrong.
+On Windows, VRCT-VOX cannot create a virtual microphone. At present, users install a virtual cable such as VB-CABLE themselves, choose the cable's playback side (for example CABLE Input) as the TTS output, and choose its recording side (for example CABLE Output) as VRChat's microphone ([Windows audio route](../../site/en/guide/windows-audio.md)). A user who has not installed a cable gets no voice into VRChat and does not know where things went wrong.
 
 Distribution through the Microsoft Store is also being considered for the future. This ADR decides how the Store version handles this dependency.
 
@@ -116,7 +116,7 @@ A user who uses another virtual mixer, such as Voicemeeter, can choose that devi
 
 - [Platform constraints](../internals/platform-constraints.md) (collects the sources of this ADR's premises)
 - [Microsoft Store Policies](https://learn.microsoft.com/windows/apps/publish/store-policies) (10.2.4 Dependencies, 10.2.9)
-- [Windows local setup](../internals/local-setup-windows.md)
+- [Windows audio route](../../site/en/guide/windows-audio.md)
 - Issue #321 (the comment of 2026-11-15 titled "仮想マイクの扱い（Store を見据えた方針 A+B）", on handling the virtual microphone with approach A+B and the Store in view)
 
 ---
@@ -139,7 +139,7 @@ VRCT-VOX は、読み上げ（TTS）や声の変換（RVC）の音声を VRChat 
 
 Linux では、PipeWire のループバックでドライバなしに仮想マイクを作れる。VRCT-VOX は利用者の操作で自動作成する（ADR-005）。
 
-Windows では、VRCT-VOX は仮想マイクを作れない。今は、利用者が VB-CABLE などの仮想ケーブルを自分で入れ、TTS の出力にケーブルの再生側（例: CABLE Input）を、VRChat のマイクに録音側（例: CABLE Output）を選ぶ（[Windows のローカル準備](../internals/local-setup-windows.md)）。ケーブルを入れていない利用者は、どこでつまずいたかが分からないまま、VRChat に声が届かない。
+Windows では、VRCT-VOX は仮想マイクを作れない。今は、利用者が VB-CABLE などの仮想ケーブルを自分で入れ、TTS の出力にケーブルの再生側（例: CABLE Input）を、VRChat のマイクに録音側（例: CABLE Output）を選ぶ（[Windowsの音声経路](../../site/ja/guide/windows-audio.md)）。ケーブルを入れていない利用者は、どこでつまずいたかが分からないまま、VRChat に声が届かない。
 
 将来、Microsoft Store で配布することも考えている。Store 版でこの依存をどう扱うかを、ここで決める。
 
@@ -221,5 +221,5 @@ Voicemeeter など別の仮想ミキサーを使っている利用者は、TTS �
 
 - [プラットフォームの制約](../internals/platform-constraints.md)（この ADR の前提の出典をまとめている）
 - [Microsoft Store Policies](https://learn.microsoft.com/windows/apps/publish/store-policies)（10.2.4 依存関係、10.2.9）
-- [Windows のローカル準備](../internals/local-setup-windows.md)
+- [Windowsの音声経路](../../site/ja/guide/windows-audio.md)
 - Issue #321（2026-11-15 のコメント「仮想マイクの扱い（Store を見据えた方針 A+B）」）

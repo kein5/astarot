@@ -141,7 +141,6 @@ jobs:
         id: acceptance
         env:
           ASTAROT_TEST_CPUI_GUI: '1'
-          ASTAROT_TEST_XVFB: '1'
         run: |
           # Assigned apart from export, so that a missing archive stops the step.
           ASTAROT_TEST_LINUX_ARCHIVE="$(realpath build/linux/artifacts/*.tar.gz)"
@@ -154,7 +153,6 @@ jobs:
         id: appimage
         env:
           ASTAROT_TEST_CPUI_GUI: '1'
-          ASTAROT_TEST_XVFB: '1'
         run: |
           # Assigned apart from export, so that a missing AppImage stops the step.
           ASTAROT_TEST_APPIMAGE="$(realpath build/linux/artifacts/*.AppImage)"

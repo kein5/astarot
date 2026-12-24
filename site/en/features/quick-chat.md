@@ -1,8 +1,8 @@
 # Quick Chat and hotkeys
 
-In 0.10.0, if delivery is still unconfirmed after five seconds, select “Edit draft” to keep typing. Check whether the message arrived before you send it again.
-
 > **0.9.0** On Windows or X11, keep using your existing shortcut. On first launch, ASTAROT assigns Ctrl+Shift+Q if Quick Chat has no shortcut and no other ASTAROT action uses that combination. If another app uses it, the operating system may refuse registration. Choose another shortcut in Settings → Hotkeys. Wayland global shortcuts, the hexagram panel and Talk AI shortcuts are unavailable.
+>
+> **Beta** Sections marked "beta" describe the 0.10.0 beta. They do not apply to 0.9.0.
 
 The steps and screenshots below are for 0.8.0 unless marked otherwise.
 
@@ -25,22 +25,37 @@ You can send text from the Quick Chat window without bringing ASTAROT's main win
 - To check or change the shortcut, find "Open quick chat" under Settings → "Hotkeys" → "More settings". You can also press "Open input window" there.
 - Enter sends the text, and Shift+Enter adds a line break. With "Message send button" under Settings → "Appearance" set to "Show and disable sending using the Enter key.", Enter adds a line break.
 - Esc closes it. Your draft is kept.
+- While a message waits to be confirmed, you cannot send another one. If it is not sent, your draft stays and the window says why.
+- "Auto clear message box" works here as it does in the main window.
+- In 0.8.0, the shortcut opens the window when you release the key.
+
+Quick Chat is a window on your desktop. ASTAROT has no Quick Chat panel in VR, and it does not keep the keys you press from reaching VRChat.
 
 Translation, sending to the chatbox and speech work the same as when you send from the main window.
 
+#### When delivery is unconfirmed (beta)
+
+> **Beta** This is how 0.10.0-beta.2 works. 0.9.0 has no "Edit draft".
+
+If delivery is still unconfirmed after five seconds, select "Edit draft" to keep typing. Check whether the message arrived before you send it again.
+
 #### Linux (Wayland) notes
 
-Version 0.9.0 does not support global hotkeys on Wayland. Go to Settings → "Hotkeys", expand "More settings" and select "Open input window".
+> **0.9.0** Global hotkeys are not supported on Wayland. Go to Settings → "Hotkeys", expand "More settings" and select "Open input window".
+>
+> **0.8.0** These notes are about registering keys through the desktop. They do not apply to 0.9.0.
 
-In development builds, choose a key under Settings → Hotkeys and leave the page. If the desktop asks, confirm the shortcut. Reopen Hotkeys to see which key the desktop assigned. If registration fails, select "Retry hotkey registration".
-
-The following notes apply to 0.8.
-
-On native Wayland, keys are registered through the desktop's shortcut service (GlobalShortcuts portal). The first time, the desktop asks you to confirm when you close the settings.
+On native Wayland, keys are registered through the desktop's shortcut service (GlobalShortcuts portal). The first time, the desktop asks you to confirm when you close the settings. On KDE, the key you set in ASTAROT is set in the desktop's own shortcuts too.
 
 - On desktops without this service, open Quick Chat with the "Open input window" button.
 - Bringing the small window in front of the game with a shortcut works on KDE (KWin) only.
 - Under XWayland, while you use another Wayland app, hotkeys may not reach ASTAROT and Quick Chat may not come to the front.
+
+#### Assign hotkeys on Wayland (beta)
+
+> **Beta** This is how 0.10.0-beta.2 works. 0.9.0 has no global hotkeys on Wayland.
+
+Choose a key under Settings → Hotkeys and leave the page. If the desktop asks, confirm the shortcut. Reopen Hotkeys to see which key the desktop assigned. If registration fails, select "Retry hotkey registration".
 
 ### Send a saved phrase
 
@@ -71,6 +86,8 @@ On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the fi
 
 #### Record the phrase
 
+> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the switches and language settings of the same names on the control panel.
+
 "Record" records the phrase as text to speech reads it now: in the voice and with the settings you use, in "Your language" on the main screen, and with the words as you wrote them. Nothing plays while it records, and nothing reaches VRChat.
 
 1. Turn on "Text to speech (TTS)" on the main screen.
@@ -94,6 +111,8 @@ On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the fi
 
 ### Hotkeys
 
+> **0.8.0** "Main screen" in the table is the 0.8.0 screen. In 0.9.0 and later, the switches of the same names are on the control panel. The Talk AI and proxy conversation actions are not available in 0.9.0.
+
 Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop speech" and "Mute or unmute ASTAROT's audio output" are at the top of the page; the others are in "More settings".
 
 | Action | What it does |
@@ -101,8 +120,8 @@ Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop spe
 | Open quick chat | Opens the Quick Chat window |
 | Toggle ASTAROT visibility | Minimizes the main window; the same key brings it back |
 | Toggle Translation, Mic input, Listening | Flips the switch of the same name on the main screen |
-| Stop speech | The same as "Stop speech" at the top of the main screen (0.8.0). In development builds, use "Stop speech" at the top of the settings window |
-| Mute or unmute ASTAROT's audio output | The same as "Mute ASTAROT's audio output" at the top of the main screen (0.8.0). In development builds, use the speaker button in the bottom bar of the workflow editor |
+| Stop speech | The same as "Stop speech" at the top of the main screen (0.8.0). In 0.9.0 and later, use "Stop speech" at the top of the settings window |
+| Mute or unmute ASTAROT's audio output | The same as "Mute ASTAROT's audio output" at the top of the main screen (0.8.0). In 0.9.0, use "Mute" at the top of the settings window. In the 0.10.0 beta, use the speaker button in the bottom bar of the workflow editor |
 | Toggle Text to speech (TTS), Voice changer (RVC) | Flips the switch of the same name on the main screen |
 | End the Talk AI conversation | Ends an open Talk AI conversation (no hotkey starts one) |
 | Stop the Talk AI answer | Stops the answer the Talk AI is speaking now |
@@ -117,7 +136,7 @@ On Wayland, a window minimized with the visibility hotkey comes back with the sa
 
 ## Check that it works
 
-The checks below use the conversation log in 0.8.0. Version 0.9.0 has no conversation log. If you send text to VRChat, check its chatbox for your message instead.
+> **0.8.0** These checks use the conversation log. 0.9.0 has no conversation log. If you send text to VRChat, check its chatbox for your message instead.
 
 Open Quick Chat and send a test message. Check that it appears in the conversation log. For a saved phrase, press its key and check that it appears in the conversation log. For a phrase with audio, turn on "Text to speech (TTS)", press its key and check that you hear the audio where you hear text to speech.
 

@@ -7,6 +7,7 @@ pub mod conversation;
 pub mod files;
 pub mod free_graph;
 pub mod graph;
+pub mod node_values;
 #[cfg(test)]
 mod plugin_tests;
 mod share;
@@ -80,16 +81,21 @@ impl Plan {
     }
 }
 
-use crate::config::{RouteSwitches, SettingValue, TABS, TabEngines, TabSlots, TargetLanguages, YourLanguages};
+use crate::config::{LOCAL_ENGINE, RouteSwitches, SettingValue, TABS, TabEngines, TabSlots, TargetLanguages, YourLanguages};
 use crate::controller::Core;
+use node_values::TextSource;
 use serde_json::{Value, json};
 use std::sync::{
     Mutex, RwLock,
     atomic::{AtomicU64, Ordering},
 };
 
+/// The most characters the name of a workflow can have.
+pub const MAX_NAME_CHARS: usize = 64;
+
 /// The editable edges target built-in text, speech and file outputs. No provider,
-/// executable, permission or device is resolved from a project file.
+/// executable or permission is resolved from a project file. A device is: the one a node holds
+/// ([`node_values`]) is opened when the workflow runs and the user starts its capture or speech.
 #[derive(Clone, Debug, Eq)]
 pub struct Project {
     pub id: u64,
@@ -586,36 +592,31 @@ impl Project {
         self.graph.set_node_xy(id, xy)
     }
 
-    /// Translation engine configured for the plan's selected language tab.
-    pub fn active_engine(&self) -> &str {
-        self.engines.engine(&self.tab)
+    /// Translation engine configured for the language preset `tab`.
+    pub fn engine_of(&self, tab: &str) -> &str {
+        self.engines.engine(tab)
     }
 
+    /// A new plan with the same contents, and with what needs consent off.
     pub fn duplicate(&self, name: String) -> Self {
-        let mut copy = Self { name, ..self.clone() };
-        copy.reset_as_unsaved_copy();
+        let mut copy = Self { name, id: 0, revision: 0, ..self.clone() };
+        copy.enforce_consent(true);
         copy
     }
 
-    /// Transfer a history snapshot to a new draft without cloning its graph or its grants.
-    pub fn reset_as_unsaved_copy(&mut self) {
-        self.id = 0;
-        self.revision = 0;
-        self.enforce_consent(true);
-    }
-
-    /// Run after legacy reconciliation. Wires and co-written route bits are not grants.
+    /// Run after legacy reconciliation. Wires and co-written route bits are not consent.
     fn enforce_consent(&mut self, reset: bool) {
         let mut changed = false;
         if reset {
-            self.graph.pending_plugins.clear();
-            self.graph.grants.clear();
+            self.graph.programs.clear();
         } else {
-            self.graph.drop_stale_grants();
+            // Turned on, but with connections it cannot run with: it is off in the file.
+            let running: Vec<_> = self.graph.plugin_routes().map(|route| route.node().to_owned()).collect();
+            self.graph.programs.retain(|id, _| running.contains(id));
         }
         for node in &mut self.graph.nodes {
             let confirmed = if node.kind == "core.plugin" {
-                self.graph.grants.get(&node.id).is_some_and(|grant| grant.plan() == self.id)
+                self.graph.programs.contains_key(&node.id)
             } else {
                 node.consent_confirmed()
             };
@@ -631,19 +632,9 @@ impl Project {
         }
     }
 
-    pub fn changed_presets(&self, other: &Self) -> Vec<&'static str> {
-        TABS.into_iter()
-            .filter(|tab| {
-                self.own.tab(tab) != other.own.tab(tab)
-                    || self.targets.tab(tab) != other.targets.tab(tab)
-                    || self.engines.engine(tab) != other.engines.engine(tab)
-                    || (self.tab == *tab) != (other.tab == *tab)
-            })
-            .collect()
-    }
-
+    /// Whether the presets this workflow uses have the translators the settings give them now.
     pub fn provider_matches(&self, default: &Self) -> bool {
-        self.engines.engine(&self.tab) == default.engines.engine(&self.tab)
+        self.presets_in_use().into_iter().all(|tab| self.engines.engine(tab) == default.engines.engine(tab))
     }
 
     /// Include disabled slots in the preview because they are exported too.
@@ -651,14 +642,39 @@ impl Project {
         (self.own.tab(tab), self.targets.tab(tab), self.engines.engine(tab))
     }
 
+    /// The languages of the presets this workflow uses.
     pub fn languages(&self) -> String {
-        let from = self.own.tab(&self.tab).first().map_or("", |v| v.language.as_str());
-        let to = self.targets.tab(&self.tab).enabled().map(|(_, v)| v.language.as_str()).collect::<Vec<_>>();
-        format!("{from} → {}", to.join(", "))
+        self.presets_in_use().into_iter().map(|tab| self.languages_of(tab)).collect::<Vec<_>>().join(" / ")
+    }
+
+    /// The languages of the language preset `tab`, whether or not it is in use.
+    pub fn languages_of(&self, tab: &str) -> String {
+        let (yours, theirs) = self.sides_of(tab);
+        format!("{yours} → {theirs}")
+    }
+
+    /// Whether each preset uses the same languages here as in `other`.
+    pub fn has_languages_of(&self, other: &Self) -> bool {
+        TABS.iter().all(|tab| {
+            self.own.tab(tab) == other.own.tab(tab) && self.targets.tab(tab).enabled().eq(other.targets.tab(tab).enabled())
+        })
+    }
+
+    /// Takes the languages of every preset from `other`. The translators stay.
+    pub fn take_languages_of(&mut self, other: &Self) {
+        self.own.clone_from(&other.own);
+        self.targets.clone_from(&other.targets);
+    }
+
+    /// Your language and the others' languages in the language preset `tab`.
+    fn sides_of(&self, tab: &str) -> (&str, String) {
+        let yours = self.own.tab(tab).first().map_or("", |v| v.language.as_str());
+        let theirs = self.targets.tab(tab).enabled().map(|(_, v)| v.language.as_str()).collect::<Vec<_>>();
+        (yours, theirs.join(", "))
     }
 
     fn valid_name(&self) -> bool {
-        !self.name.trim().is_empty() && self.name.chars().count() <= 64 && !self.name.chars().any(char::is_control)
+        !self.name.trim().is_empty() && self.name.chars().count() <= MAX_NAME_CHARS && !self.name.chars().any(char::is_control)
     }
 
     pub fn has_files(&self) -> bool {
@@ -819,9 +835,7 @@ impl Project {
                 Ok(g) => g,
                 Err(_) => return Self::unresolved_stub(data, collect_node_kinds()),
             };
-            let disabled = root.is_some_and(|root| {
-                parsed_graph.restore_plugins(data["projectId"].as_u64().unwrap_or(0), root)
-            });
+            let disabled = root.is_some_and(|root| parsed_graph.restore_plugins(root));
             match parsed_graph.validate() {
                 Ok(()) => {}
                 Err(free_graph::GraphValidationError::UnknownKinds(kinds)) => {
@@ -991,17 +1005,20 @@ impl Delivery {
     }
 }
 
+/// The applied workflow when it holds a preset, languages and translators of its own. The built-in
+/// one is the settings themselves, also where they change after it was applied: only its routes stay
+/// as they were then.
+fn saved(selected: &Option<Project>) -> Option<&Project> {
+    selected.as_ref().filter(|project| project.id != 0)
+}
+
 impl Core {
     pub fn default_project(&self) -> Project {
         Project::from_config(self.config())
     }
 
-    pub fn active_project_name(&self) -> Option<String> {
-        self.delivery.selected.read().unwrap().as_ref().filter(|p| p.id != 0).map(|p| p.name.clone())
-    }
-
     pub fn active_project(&self) -> Option<Project> {
-        self.delivery.selected.read().unwrap().clone().filter(|p| p.id != 0)
+        saved(&self.delivery.selected.read().unwrap()).cloned()
     }
 
     pub fn revoke_delivery(&self) -> u64 {
@@ -1009,6 +1026,16 @@ impl Core {
         self.stop_plugins();
         self.stop_files();
         epoch
+    }
+
+    /// As [`Self::revoke_delivery`], but only while nothing was started or stopped since `epoch`.
+    /// What an answer allowed to stop is what ran then, not what another screen started meanwhile.
+    pub fn revoke_delivery_since(&self, epoch: u64) -> Option<u64> {
+        let next = epoch.wrapping_add(1);
+        self.delivery.epoch.compare_exchange(epoch, next, Ordering::AcqRel, Ordering::Acquire).ok()?;
+        self.stop_plugins();
+        self.stop_files();
+        Some(next)
     }
 
     pub fn delivery_epoch(&self) -> u64 {
@@ -1032,11 +1059,6 @@ impl Core {
     /// Reads the local-only node graph revisit view state (`graph-view-state.json`).
     pub fn graph_view_state(&self) -> view_state::GraphViewState {
         view_state::GraphViewState::load(&self.config().environment().state_dir)
-    }
-
-    /// Persists the local-only node graph revisit view state (`graph-view-state.json`).
-    pub fn save_graph_view_state(&self, state: &view_state::GraphViewState) -> std::io::Result<()> {
-        state.save(&self.config().environment().state_dir)
     }
 
     /// Enumerate once so a failed directory read is distinguishable from an empty library.
@@ -1099,18 +1121,8 @@ impl Core {
             Some(saved_raw)
         };
         draft.sync_graph();
-        for (id, grant) in &draft.graph.grants {
-            if grant.plan() != draft.id {
-                return Err(ErrorKind::PermissionDenied.into());
-            }
-            if draft.graph.pending_plugins.contains(id) {
-                if self.plugin_proposal(&draft, id)? != *grant {
-                    return Err(ErrorKind::PermissionDenied.into());
-                }
-            } else {
-                grant.check(&self.plugin_root())?;
-            }
-        }
+        // A plugin removed since its node was turned on leaves the node off.
+        draft.graph.programs.retain(|_, program| self.check_plugin(program).is_ok());
         draft.enforce_consent(false);
         if draft.graph.validate().is_err() || !draft.is_runtime_in_sync_with_graph() {
             return Err(ErrorKind::InvalidInput.into());
@@ -1121,13 +1133,10 @@ impl Core {
             return Err(ErrorKind::FileTooLarge.into());
         }
         let path = self.project_path(draft.id);
-        if let Some(saved) = previous.filter(|p| !p.graph.grants.is_empty() || !draft.graph.pending_plugins.is_empty()) {
-            self.plugins.save_permissions(&self.plugin_root(), &saved, &draft, || {
-                crate::config::write_project(&path, expected.as_ref(), &data)
-            })?;
-            draft.graph.pending_plugins.clear();
-        } else {
-            crate::config::write_project(&path, expected.as_ref(), &data)?;
+        let write = || crate::config::write_project(&path, expected.as_ref(), &data);
+        match previous {
+            Some(saved) => self.plugins.save_routes(&saved, &draft, write)?,
+            None => write()?,
         }
         Ok(draft)
     }
@@ -1154,11 +1163,27 @@ impl Core {
         self.commit_project(candidate, epoch, true)
     }
 
-    fn commit_project(&self, mut candidate: Project, epoch: u64, workflow: bool) -> bool {
+    fn commit_project(&self, candidate: Project, epoch: u64, workflow: bool) -> bool {
+        let Some((devices, voice)) = self.switch_project(candidate, epoch, workflow) else { return false };
+        // The new values count from the switch on. What follows them asks the system for its
+        // devices, and so waits for the locks of the switch to go.
+        self.audio_devices().follow_node_choices(&devices);
+        if voice && let Some(voice) = self.voice() {
+            voice.apply_nodes();
+        }
+        if voice || !devices.is_empty() {
+            self.readiness_watch().poke();
+        }
+        true
+    }
+
+    /// Makes `candidate` the running workflow. Answers the sources whose device its nodes change,
+    /// and whether they change the voice, or `None` when it was refused.
+    fn switch_project(&self, mut candidate: Project, epoch: u64, workflow: bool) -> Option<(Vec<super::super::audio_devices::Source>, bool)> {
         let generation = {
             let state = self.delivery.lifecycle.lock().unwrap();
             if state.starting != 0 {
-                return false;
+                return None;
             }
             state.generation
         };
@@ -1170,19 +1195,20 @@ impl Core {
             || !self.voice_target_idle("rvc")
             || self.talk_ai_active()
         {
-            return false;
+            return None;
         }
         let _languages = self.language_lock.lock().unwrap();
         let mut selected = self.delivery.selected.write().unwrap();
         let default = self.default_project();
         if !candidate.provider_matches(&default) || (candidate.id == 0 && candidate != default) {
-            return false;
+            return None;
         }
         let send = workflow && candidate.id != 0 && self.config().read(crate::config::keys::SEND_MESSAGE_TO_VRC)
             && ["mic_chatbox", "chat_chatbox"].iter().any(|id| candidate.routes.get(id).on);
         if workflow && candidate.id == 0 {
             candidate.enforce_consent(false);
         }
+        let mut changed = None;
         // Acquire the lifecycle lock last, including when installing a new sender.
         let commit = || {
             let mut state = self.delivery.lifecycle.lock().unwrap();
@@ -1195,14 +1221,19 @@ impl Core {
             if !self.plugins.reset_if(false, || self.delivery.current(epoch.wrapping_add(1))) {
                 return false;
             }
+            let values = candidate.node_values();
+            let devices = self.audio_devices().set_node_choices([values.mic.clone(), values.speaker.clone()]);
+            let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
             *selected = (workflow || candidate.id != 0).then_some(candidate);
             state.running = true;
+            changed = Some((devices, voice));
             true
         };
-        if send && let Some(adapters) = self.adapters() {
-            return adapters.with_workflow_osc(commit);
-        }
-        commit()
+        let done = match self.adapters().filter(|_| send) {
+            Some(adapters) => adapters.with_workflow_osc(commit),
+            None => commit(),
+        };
+        changed.filter(|_| done)
     }
 
     pub fn talk_ai_active(&self) -> bool {
@@ -1220,20 +1251,89 @@ impl Core {
         routes.get(id)
     }
 
-    pub(crate) fn delivery_inputs(&self) -> DeliveryInputs {
+    /// Whether the lines of `source` go to the captions on the desktop: the workflow that runs, or
+    /// the built-in one while none does, leads their text there. What is heard and what is read in
+    /// the chat also follow the live switch of their route, as on the logs inside VR.
+    pub fn captions_take(&self, source: TextSource) -> bool {
+        match source {
+            TextSource::Speaker => self.output_route(Some("speaker_caption")).on,
+            TextSource::Ocr => self.output_route(Some("ocr_caption")).on,
+            TextSource::Mic | TextSource::Chat => self.running_graph_leads_to_captions(source.node_kind()),
+        }
+    }
+
+    /// As [`Self::captions_take`], for the answers of Talk AI.
+    pub(crate) fn captions_take_answers(&self) -> bool {
+        self.running_graph_leads_to_captions("core.talk_ai")
+    }
+
+    /// Asked for every line. The built-in workflow, which holds while none runs, leads only what is
+    /// heard and what is read in the chat to the captions, so it is not built to answer this.
+    fn running_graph_leads_to_captions(&self, kind: &str) -> bool {
+        self.delivery.selected.read().unwrap().as_ref().is_some_and(|project| project.graph.text_reaches_captions(kind))
+    }
+
+    /// What a message of `source` is admitted with. Its languages and its translator are those of
+    /// the preset that the applied workflow gives the source.
+    pub(crate) fn delivery_inputs(&self, source: TextSource) -> DeliveryInputs {
         let selected = self.delivery.selected.read().unwrap();
         let epoch = self.delivery_epoch();
         let (mut routes, mut tab, mut own, mut targets, engines) = self.config().delivery_settings();
         if let Some(project) = selected.as_ref() {
-            tab.clone_from(&project.tab);
-            own.clone_from(&project.own);
-            targets.clone_from(&project.targets);
             // A copy cannot override a live revocation on the device.
             routes.limit_to(&project.routes);
         }
+        let saved = saved(&selected);
+        if let Some(project) = saved {
+            project.preset_of(source).clone_into(&mut tab);
+            own.clone_from(&project.own);
+            targets.clone_from(&project.targets);
+        }
         let engine = engines.engine(&tab).to_owned();
-        let available = selected.as_ref().is_none_or(|p| p.engines.engine(&tab) == engine);
+        let available = saved.is_none_or(|project| self.translates_with(project, &tab, &engine));
         DeliveryInputs { epoch, routes, your: own.tab(&tab).clone(), target: targets.tab(&tab).clone(), tab, engine, available }
+    }
+
+    /// Whether the applied workflow goes on with the local translator that the core put in the
+    /// place of its own, and no preset it uses is stopped.
+    pub fn local_stands_in(&self) -> bool {
+        let selected = self.delivery.selected.read().unwrap();
+        let engines = self.config().read(crate::config::keys::SELECTED_TRANSLATION_ENGINES);
+        saved(&selected).is_some_and(|project| {
+            let tabs = project.presets_in_use();
+            tabs.iter().any(|tab| engines.engine(tab) != project.engines.engine(tab))
+                && tabs.iter().all(|tab| self.translates_with(project, tab, engines.engine(tab)))
+        })
+    }
+
+    /// Whether `engine`, the translator the settings give `tab` now, translates for a workflow: the
+    /// one it was saved with, or the local one that the core put in its place. Another choice of
+    /// the user's does not.
+    fn translates_with(&self, project: &Project, tab: &str, engine: &str) -> bool {
+        let own = project.engines.engine(tab);
+        engine == own || engine == LOCAL_ENGINE && self.local_in_place_of(tab, own)
+    }
+
+    /// The translators of the presets in use: of the applied workflow's, or of the chosen one.
+    pub(crate) fn translators_in_use(&self) -> Vec<String> {
+        let selected = self.delivery.selected.read().unwrap();
+        let (_, tab, _, _, engines) = self.config().delivery_settings();
+        match saved(&selected) {
+            Some(project) => project.presets_in_use().into_iter().map(|tab| engines.engine(tab).to_owned()).collect(),
+            None => vec![engines.engine(&tab).to_owned()],
+        }
+    }
+
+    /// The languages a source is heard in: your languages for the microphone and the targets for
+    /// what others say, of the preset the source is translated by.
+    pub(crate) fn heard_languages(&self, source: TextSource) -> TabSlots {
+        let selected = self.delivery.selected.read().unwrap();
+        let (_, tab, own, targets, _) = self.config().delivery_settings();
+        let (tab, own, targets) = match saved(&selected) {
+            Some(project) => (project.preset_of(source), &project.own, &project.targets),
+            None => (tab.as_str(), &own, &targets),
+        };
+        if matches!(source, TextSource::Mic | TextSource::Chat) { own.tab(tab) } else { targets.tab(tab) }.clone()
     }
 }
 
@@ -1252,6 +1352,55 @@ mod tests {
         project.name = name.into();
         project.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap().confirm_consent();
         project
+    }
+
+    #[test]
+    fn the_captions_take_what_the_running_workflow_leads_there() {
+        use free_graph::WorkflowTemplate;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        // [microphone, typed, heard, read in the chat], and the answers of Talk AI.
+        let taken = || (TextSource::ALL.map(|source| core.captions_take(source)), core.captions_take_answers());
+        let (mic, heard) = ([true, false, false, false], [false, false, true, false]);
+        // No workflow runs: the built-in one says it.
+        assert_eq!(taken(), ([false, false, true, true], false));
+        let built_in = core.default_project().graph;
+        assert_eq!(
+            TextSource::ALL.map(|source| built_in.text_reaches_captions(source.node_kind())),
+            [false, false, true, true],
+        );
+        assert!(!built_in.text_reaches_captions("core.talk_ai"));
+        core.config().set("ROUTE_SWITCHES", json!({ "speaker_caption": { "on": false } })).unwrap();
+        assert_eq!(taken(), ([false, false, false, true], false));
+        core.config().set("ROUTE_SWITCHES", json!({ "speaker_caption": { "on": true } })).unwrap();
+
+        let run = |template: WorkflowTemplate, off: &[&str]| {
+            let mut project = core.default_project().duplicate("Captions".into());
+            project.id = 7;
+            project.graph = template.build_graph("1");
+            for node in project.graph.nodes.iter_mut().filter(|node| node.kind == "core.talk_ai") {
+                node.confirm_consent();
+            }
+            let ids: Vec<_> = project.graph.nodes.iter().map(|node| node.id.clone()).collect();
+            for id in ids {
+                project.graph.set_node_enabled(&id, !off.contains(&id.as_str())).unwrap();
+            }
+            project.sync_runtime_from_graph();
+            *core.delivery.selected.write().unwrap() = Some(project);
+            taken()
+        };
+        assert_eq!(run(WorkflowTemplate::CaptionOnly, &[]), (mic, false));
+        assert_eq!(run(WorkflowTemplate::Listening, &[]), (heard, false));
+        // Without the translation the recognized words still arrive.
+        assert_eq!(run(WorkflowTemplate::CaptionOnly, &["tpl.tx"]), (mic, false));
+        for off in ["tpl.mic", "tpl.asr", "tpl.caption"] {
+            assert_eq!(run(WorkflowTemplate::CaptionOnly, &[off]), ([false; 4], false), "{off} is off");
+        }
+        // Talk AI gives on its answer, and not what the microphone hears.
+        assert_eq!(run(WorkflowTemplate::TalkAi, &[]), ([false; 4], true));
+        // The live switch of the route holds for a saved workflow too.
+        core.config().set("ROUTE_SWITCHES", json!({ "speaker_caption": { "on": false } })).unwrap();
+        assert_eq!(run(WorkflowTemplate::Listening, &[]), ([false; 4], false));
     }
 
     #[test]
@@ -1308,7 +1457,7 @@ mod tests {
             let mut targets = original.targets.clone();
             *targets.tab_mut("3").unwrap().get_mut("1").unwrap() = crate::config::LanguageChoice::new("French", "France", true);
             core.config().write(crate::config::keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
-            assert_eq!(original.changed_presets(&core.default_project()), ["3"]);
+            assert_ne!(core.default_project().targets, original.targets);
             assert_eq!(saved.targets, original.targets);
             core.config().write(crate::config::keys::SELECTED_TARGET_LANGUAGES, original.targets.clone()).unwrap();
             let mut changed = saved.clone();
@@ -1325,6 +1474,76 @@ mod tests {
             assert_eq!(core.saved_projects(), [next]);
             assert!(core.output_route(Some("chat_chatbox")).on);
         }
+    }
+
+    #[test]
+    fn each_source_is_admitted_and_heard_with_the_languages_and_the_translator_of_its_translation() {
+        use super::super::{MIC, OCR, SPEAKER};
+        use crate::config::{LanguageChoice, keys};
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let config = core.config();
+        let (mut own, mut targets, mut engines) =
+            (config.read(keys::SELECTED_YOUR_LANGUAGES), config.read(keys::SELECTED_TARGET_LANGUAGES), config.read(keys::SELECTED_TRANSLATION_ENGINES));
+        for (tab, mine, theirs, engine) in [("1", "Japanese", "English", "CTranslate2"), ("2", "English", "Korean", "DeepL_API")] {
+            let country = |language: &str| match language { "Japanese" => "Japan", "English" => "United States", _ => "South Korea" };
+            *own.tab_mut(tab).unwrap().first_mut().unwrap() = LanguageChoice::new(mine, country(mine), true);
+            *targets.tab_mut(tab).unwrap().first_mut().unwrap() = LanguageChoice::new(theirs, country(theirs), true);
+            engines.set(tab, engine);
+        }
+        config.write(keys::SELECTED_YOUR_LANGUAGES, own).unwrap();
+        config.write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+        config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines.clone());
+
+        let mut plan = core.default_project().duplicate("Two languages".into());
+        let speaker = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.speaker").unwrap();
+        assert!(speaker.set_own(&node_values::NodeValue::Languages("2".into())));
+        let saved = core.save_project(plan).unwrap();
+        let first = |slots: &TabSlots| slots.first().unwrap().language.clone();
+        let admitted = |spec: &Spec| {
+            let snapshot = core.admit_message(spec, None, true).snapshot;
+            (snapshot.tab.clone(), first(&snapshot.your), first(&snapshot.target), snapshot.engine.clone())
+        };
+        let of = |tab: &str, mine: &str, theirs: &str, engine: &str| (tab.to_owned(), mine.to_owned(), theirs.to_owned(), engine.to_owned());
+        let (one, two) = (of("1", "Japanese", "English", "CTranslate2"), of("2", "English", "Korean", "DeepL_API"));
+        assert_eq!([MIC, CHAT, SPEAKER, OCR].map(|spec| admitted(&spec)), [one.clone(), one.clone(), one.clone(), one.clone()]);
+        assert_eq!(core.translators_in_use(), ["CTranslate2"]);
+        assert!(core.select_project(saved.clone(), core.delivery_epoch()));
+        assert_eq!([MIC, CHAT, SPEAKER, OCR].map(|spec| admitted(&spec)), [one.clone(), one.clone(), two, one]);
+        assert_eq!(core.translators_in_use(), ["CTranslate2", "DeepL_API"]);
+        // The microphone is heard in your language, and the others in the languages they speak.
+        let heard = |source| first(&core.heard_languages(source));
+        assert_eq!([TextSource::Mic, TextSource::Speaker].map(heard), ["Japanese", "Korean"]);
+
+        // The settings change the translator of a preset that only a node uses: nothing goes to
+        // another one than the workflow was saved with, and it is not applied again.
+        let translates = || ([TextSource::Mic, TextSource::Speaker].map(|source| core.delivery_inputs(source).available), core.local_stands_in());
+        engines.set("2", "CTranslate2");
+        config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines.clone());
+        assert!(!saved.provider_matches(&core.default_project()) && !core.can_select_project(&saved));
+        assert_eq!(translates(), ([true, false], false));
+
+        // The core puts the local translator there itself, and then the user changes the other preset.
+        engines.set("2", "DeepL_API");
+        config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        core.put_local_in_place("2");
+        assert_eq!(translates(), ([true, true], true));
+        let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        engines.set("1", "DeepL_API");
+        config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        assert_eq!(translates(), ([false, true], false));
+    }
+
+    #[test]
+    fn the_built_in_workflow_listens_for_the_languages_the_settings_have_now() {
+        use crate::config::{LanguageChoice, keys};
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        assert!(core.activate_workflow(core.default_project(), core.revoke_delivery()));
+        let mut targets = core.config().read(keys::SELECTED_TARGET_LANGUAGES);
+        *targets.tab_mut("1").unwrap().first_mut().unwrap() = LanguageChoice::new("French", "France", true);
+        core.config().write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+        assert_eq!(core.heard_languages(TextSource::Speaker).first().unwrap().language, "French");
     }
 
     #[test]
@@ -2387,7 +2606,7 @@ mod tests {
             Some(&json!("2"))
         );
         assert!(core.select_project(reloaded_listen.clone(), core.delivery_epoch()));
-        assert_eq!(core.delivery_inputs().tab, "2");
+        assert_eq!(core.delivery_inputs(TextSource::Mic).tab, "2");
         assert!(core.output_route(Some("speaker_caption")).on);
         assert!(core.output_route(Some("speaker_caption")).translate);
         // Unrepresentable CLI route edit (`route.mic_chatbox.on=true` on Listening template with no mic/chatbox)
@@ -2556,7 +2775,7 @@ mod tests {
             assert_eq!(reloaded.targets, expected_targets, "{label} targets");
             assert_eq!(reloaded.engines, expected_engines, "{label} engines");
             assert!(core.select_project(reloaded.clone(), core.delivery_epoch()), "{label} select_project");
-            let inputs = core.delivery_inputs();
+            let inputs = core.delivery_inputs(TextSource::Mic);
             assert_eq!(inputs.tab, expected_tab, "{label} runtime tab");
             assert_eq!(core.active_project().unwrap().files, expected_files, "{label} runtime files");
             for rid in Project::ROUTE_IDS {

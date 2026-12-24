@@ -541,7 +541,7 @@ mod tests {
     fn pill_shows_a_model_failure_while_the_main_window_is_hidden() {
         for language in ["en", "ja"] {
             let _language = astarot_i18n::testing::use_language(language);
-            let theme = SegalTheme::dark_studio();
+            let theme = SegalTheme::lilac();
             let mut ctx = Context::new(theme.to_cpui_theme());
             let (width, height) = pill_size(Some(Mode::Direct), 1.);
             let mut target = Offscreen::new(width, height, 1.).unwrap();
@@ -574,7 +574,7 @@ mod tests {
                 ("muted", None),
                 ("listening", None),
             ] {
-                let theme = SegalTheme::dark_studio();
+                let theme = SegalTheme::lilac();
                 let mut ctx = Context::new(theme.to_cpui_theme());
                 ctx.set_window_focused(true);
                 let (width, height) = pill_size(Some(Mode::Proxy), 1.);
@@ -616,7 +616,7 @@ mod tests {
                 for (width, height, scale) in
                     [(SIZE.0, height, 100), (320., 160., 100), (840., height * 2., 200)]
                 {
-                    let theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+                    let theme = SegalTheme::lilac().with_ui_scaling(scale);
                     let mut ctx = Context::new(theme.to_cpui_theme());
                     ctx.set_window_focused(true);
                     let mut target = Offscreen::new(width, height, 1.).unwrap();

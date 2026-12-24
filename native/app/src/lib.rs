@@ -14,6 +14,7 @@ pub mod startup_log;
 pub mod talk_screen;
 pub mod tray;
 pub mod update;
+pub mod vr_ui;
 pub mod window_chrome;
 pub mod window_geometry;
 
@@ -42,7 +43,7 @@ pub const MAIN_WINDOW_TITLE: &str = "ASTAROT";
 /// Icon shared by the taskbar, Alt+Tab and the custom title bar.
 pub(crate) const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../docs/brand/astarot/icon-32.png");
 /// The window's size until it is resized, in logical pixels: the core's default of
-/// `MAIN_WINDOW_GEOMETRY` (870×654), which the Tauri app's window opens with too.
+/// `MAIN_WINDOW_GEOMETRY` (870×654), which the window of 0.8.x opened with too.
 pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (BUILT_IN_GEOMETRY.width as f32, BUILT_IN_GEOMETRY.height as f32);
 /// Minimum size of the main window, in logical pixels.
 pub const MIN_WINDOW_SIZE: (f32, f32) = (400.0, 200.0);
@@ -55,16 +56,20 @@ pub struct AppFolders {
     pub data_dir: PathBuf,
 }
 
-/// Resolves `state_dir`, `app_dir`, and `data_dir` following the same environment variable
-/// precedence (`ASTAROT_CONFIG_DIR` / `VRCT_CONFIG_DIR`, `ASTAROT_DATA_DIR` / `VRCT_DATA_DIR`)
-/// as the shipping Tauri host, without moving or rewriting anything. The app's start settles
-/// the folders with [`folders::settle_folders`] instead, which also carries out the moves.
-pub fn resolve_folders(executable: &Path) -> AppFolders {
-    folders::folders_in_place(executable)
+/// The checkout this build was made from, for a debug build. Its `build/` holds what a package has
+/// in `_internal` (speech.cpp, the helper programs, the workers, ONNX Runtime, the OpenVR client
+/// library), so the app started from source needs no copy of them beside its executable. `None`
+/// for a release build, which looks only at the files it ships.
+///
+/// `main` hands it to [`astarot_core::resources::use_development_checkout`].
+pub fn development_checkout() -> Option<PathBuf> {
+    // This crate's folder is `native/app` in the checkout.
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2)?;
+    cfg!(debug_assertions).then(|| checkout.to_path_buf())
 }
 
 /// Builds an [`Environment`] using the same shipped-library registration and real ONNX Runtime
-/// compute device enumeration (`use_libraries` + `compute_devices_for`) as the shipping Tauri host.
+/// compute device enumeration (`use_libraries` + `compute_devices_for`) as the Tauri app of 0.8.x had.
 pub fn build_environment(folders: &AppFolders, version: impl Into<String>) -> Environment {
     astarot_core::shipped_libraries::use_libraries(&folders.app_dir, &folders.state_dir);
     let compute_devices =
@@ -175,9 +180,6 @@ pub fn start_realtime_controller(
     overlay_backend: Result<Box<dyn OverlayBackend>, OverlayError>,
 ) -> Arc<RealtimeController> {
     let mut core_options = CoreOptions::new(env);
-    // In-process desktop host shares the same OS process lifetime, so the sidecar watchdog timer
-    // is disabled (shutdown is driven explicitly on window close / Drop).
-    core_options.watchdog = None;
     if let Some(custom_services) = services {
         core_options.services = custom_services;
     }
@@ -270,6 +272,31 @@ pub fn build_window_options(
 mod tests {
     use super::*;
     use astarot_core::config::keys;
+
+    #[test]
+    fn only_a_debug_build_names_the_checkout_it_was_made_from() {
+        let checkout = development_checkout();
+        if cfg!(debug_assertions) {
+            let checkout = checkout.expect("a debug build names its checkout");
+            // The root, where the tools put `build/`.
+            assert!(checkout.join("tools/app_resources.py").is_file(), "{}", checkout.display());
+            assert!(checkout.join("native/app/Cargo.toml").is_file(), "{}", checkout.display());
+        } else {
+            assert_eq!(checkout, None);
+        }
+    }
+
+    /// The call went missing once, when the app's `main` was written anew: a debug build then found
+    /// no speech.cpp, although `build/` held it. The first look for a shipped file comes after it.
+    #[test]
+    fn main_names_the_checkout_before_it_looks_for_a_shipped_file() {
+        let main = include_str!("main.rs");
+        let at = |call: &str| main.find(call).unwrap_or_else(|| panic!("main.rs has no `{call}`"));
+        let named = at("resources::use_development_checkout(checkout)");
+        for looks in ["resolve_font_strategy(&folders)", "talk_screen::install(services", "build_environment(&folders"] {
+            assert!(named < at(looks), "`{looks}` comes before the checkout is named");
+        }
+    }
 
     #[test]
     fn build_window_options_reads_real_config_and_sets_japanese_fonts() {

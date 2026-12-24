@@ -1,7 +1,75 @@
-# 音声認識の評価ツール（旧 Whisper 評価ツール）
+# Evaluation tools for speech recognition (formerly the Whisper evaluation tools)
+
+[日本語版](#音声認識の評価ツール旧-whisper-評価ツール日本語版)
+
+These tools make a reproducible evaluation set for speech recognition from the audio and transcripts of Common Voice Japanese, and calculate the CER. They do not measure time.
+
+They were first made to evaluate local Whisper. Local Whisper was removed in #288, and local speech recognition now runs on speech.cpp alone. Making the evaluation set and calculating the CER do not depend on the engine, so they can be used as they are. The old integration test that used Google's speech recognition was removed in 0.6.0. speech.cpp is outside the scope of these tools.
+
+## Approach
+
+- The audio of Common Voice is not in the repository. Unpack it locally
+- Choose utterances with a fixed seed from `path`, `sentence` and `client_id` in `validated.tsv`
+- Choose short, medium and long sentences evenly, from three or more speakers
+- Convert everything to 16 kHz, mono, 16-bit PCM WAV
+- Mix white noise and environmental sound into the clean audio with a fixed seed, at SNRs of 10 dB and 20 dB
+- `metadata.csv` records the input for each utterance, and `manifest.json` records the source and the conditions
+- The tools convert audio and make noise, but do not download speech recognition models
+
+Get the Japanese dataset of Common Voice from Mozilla's data catalog after checking its license and version there. Record the version you got in `--dataset-version`.
+
+## What you need
+
+- The Python environment for developing ASTAROT (`voice-test`)
+- `numpy` (among the dependencies in `pyproject.toml`)
+- The unpacked data of Common Voice Japanese
+- `ffmpeg`, to convert MP3. It is not needed when the input is 16 kHz, mono, 16-bit PCM WAV
+- For `--environment-noise`, a WAV of environmental sound that you have permission to use, or audio that can be converted to one
+
+## Making the evaluation set
+
+Run this from the root of the repository.
+
+```powershell
+python -m tools.whisper_eval.prepare_common_voice `
+  --input-dir .\tmp\commonvoice-ja `
+  --tsv validated.tsv `
+  --output-dir .\tmp\whisper_eval\dataset `
+  --environment-noise .\tmp\noise\environment.wav `
+  --count 150 `
+  --seed 20260911 `
+  --dataset-version <common-voice-version>
+```
+
+It makes these files:
+
+```text
+tmp/whisper_eval/dataset/
+  clean/cv_0001.wav
+  white_snr10/cv_0001.wav
+  white_snr20/cv_0001.wav
+  environment_snr10/cv_0001.wav
+  environment_snr20/cv_0001.wav
+  metadata.csv
+  manifest.json
+```
+
+`manifest.json` records the SHA-256 of the original audio and the environmental sound, the license, the version of the dataset, the audio format, the noise conditions, the chosen utterances with their transcripts, and the total length of the clean audio. A count of 100 to 200 utterances does not guarantee 20 to 30 minutes of audio. Check `total_clean_duration_seconds`, and change the number of utterances or the conditions if needed.
+
+## Checking the transcription feature of VRCT end to end
+
+Up to 0.5, `run_vrct_transcription_test.py` split the prepared audio with the Python backend's `VadRecognizerAdapter`, put it in the queue of `AudioTranscriber` and checked that the recognized text was stored. The engine was Google's speech recognition. Google's speech recognition was dropped in #288, and this tool was removed with the backend in 0.6.0 (#285). `native/core/tests/transcription.rs` and other tests now check the transcription path of the core.
+
+## Kept apart from the evaluation of VAD on real microphones
+
+These tools evaluate ASR with a public dataset. To find how many utterances VAD misses, record separately with two or more real microphones, then mark the start and end time of each utterance on the waveform. The recordings are not kept in Git. This repository has no annotation format or script for that evaluation.
+
+---
+
+# 音声認識の評価ツール（旧 Whisper 評価ツール）（日本語版）
 
 Common Voice日本語の音声と正解テキストから、再現可能な音声認識の評価セットを作成し、
-CER・推論時間・リアルタイム倍率を比較するためのツールです。
+CERを計算するためのツールです。時間は計りません。
 
 もとはローカルWhisperの評価用に作りました。ローカルWhisperは #288 で削除し、ローカルの
 音声認識は speech.cpp に一本化しました。評価セットの作成とCERの計算はエンジンに依らないので
@@ -70,4 +138,4 @@ tmp/whisper_eval/dataset/
 
 このツールは公開データセットを使ったASR評価用です。VADの取りこぼし率は、別途2種類以上の
 実機マイクで録音し、録音後に波形から発話開始・終了時刻をアノテーションして評価します。
-実機音声はGit管理せず、アノテーション形式と評価スクリプトだけを共有します。
+実機音声はGitで管理しません。その評価のためのアノテーション形式やスクリプトは、このリポジトリにはありません。

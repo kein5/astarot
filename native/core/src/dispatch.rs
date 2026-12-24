@@ -14,8 +14,8 @@
 //!   the lock, only to find that start-up has not ended, do not count.
 //! - Before start-up ends, endpoints marked "wait" answer 423 inside; the request is tried again
 //!   every 0.1 s, still at the head of its line, and after 300 tries (about 30 s) answered 423.
-//! - The stop requests of the voice features skip the queue, and `/run/feed_watchdog` has its own
-//!   thread, so that busy workers delay neither.
+//! - The stop requests of the voice features skip the queue, so that busy workers do not delay
+//!   them.
 //! - A handler holds its request's lock key while it runs and never waits for another request, so
 //!   the keys do not nest. The core's own locks come after the key, in the order of
 //!   `controller/lock_order.rs` (#1344).
@@ -26,7 +26,6 @@ use crate::protocol::{Incoming, Reply, ReplyTo, Request, parse_line};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -36,7 +35,6 @@ pub const LOCK_BUSY_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 pub const LOCK_BUSY_MAX_RETRIES: u32 = 400;
 pub const ENDPOINT_LOCKED_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 pub const ENDPOINT_LOCKED_MAX_RETRIES: u32 = 300;
-pub const WATCHDOG_FEED_ENDPOINT: &str = "/run/feed_watchdog";
 
 /// Answered as they arrive: they only signal workers, and must not wait behind a busy one.
 pub const IMMEDIATE_ENDPOINTS: [&str; 9] = [
@@ -165,52 +163,9 @@ pub fn canonical_lock_key(endpoint: &str) -> String {
     endpoint.to_string()
 }
 
-/// What the VR panel may ask for ([`src-python/models/vr_panel_policy.py`], SEC-02 and SEC-07).
-///
-/// [`src-python/models/vr_panel_policy.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/vr_panel_policy.py
-pub const VR_PANEL_ORIGIN: &str = "vr_panel";
-
 /// The settings window's requests (#1236). The app's shell names them so as it writes them; the
 /// settings window may ask for everything the main window may.
 pub const SETTINGS_WINDOW_ORIGIN: &str = "settings";
-
-pub fn vr_panel_endpoints() -> HashSet<String> {
-    let toggle = |name: &str| [format!("/set/enable/{name}"), format!("/set/disable/{name}")];
-    let mut set: HashSet<String> = [
-        "/run/vr_panel_windows", "/run/vr_panel_recall_log", "/run/vr_panel_layout_rendered", "/run/vr_panel_tooltip",
-        "/set/data/overlay_vr_panel_anchor", "/set/data/overlay_vr_panel_opacity", "/set/data/overlay_vr_panel_font_size",
-        "/set/data/selected_tab_no", "/set/data/selected_your_languages", "/set/data/selected_target_languages",
-        "/set/data/selected_translation_engines", "/run/swap_your_language_and_target_language",
-        "/get/data/selected_tab_no", "/get/data/selected_your_languages", "/get/data/selected_target_languages",
-        "/get/data/selected_translation_engines", "/get/data/selectable_translation_engines",
-        "/set/data/selected_mic_host", "/set/data/selected_mic_device_id", "/set/data/selected_speaker_device_id",
-        "/set/data/mic_threshold", "/set/data/speaker_threshold",
-        "/set/data/selected_ctranslate2_weight_type", "/set/data/selected_translation_compute_device",
-        "/set/data/selected_translation_compute_type", "/set/data/selected_transcription_engine",
-        "/set/data/selected_plamo_model", "/set/data/selected_gemini_model", "/set/data/selected_openai_model",
-        "/set/data/selected_groq_model", "/set/data/selected_openrouter_model", "/set/data/selected_lmstudio_model",
-        "/set/data/selected_openai_compatible_model", "/set/data/selected_ollama_model",
-        "/set/data/mic_record_timeout", "/set/data/mic_phrase_timeout", "/set/data/mic_max_phrases",
-        "/set/data/speaker_record_timeout", "/set/data/speaker_phrase_timeout", "/set/data/speaker_max_phrases",
-        "/set/data/ocr_source_language", "/set/data/ocr_min_confidence", "/set/data/ocr_poll_interval_ms",
-        "/set/data/ocr_bubble_min_text_length", "/set/data/overlay_vr_launcher_hand",
-        "/set/data/ui_language", "/set/data/font_family",
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect();
-    for name in [
-        "overlay_vr_panel_locked", "translation", "transcription_send", "transcription_receive", "ocr_capture",
-        "mic_automatic_threshold", "speaker_automatic_threshold", "auto_mic_select", "auto_speaker_select",
-        "check_mic_threshold", "check_speaker_threshold", "convert_message_to_hiragana", "convert_message_to_romaji",
-        "vrc_mic_mute_sync", "overlay_small_log", "overlay_large_log", "overlay_show_only_translated_messages",
-        "overlay_vr_launcher_auto_hide", "overlay_vr_tooltip", "send_message_to_vrc", "send_only_translated_messages",
-        "notification_vrc_sfx", "send_received_message_to_vrc",
-    ] {
-        set.extend(toggle(name));
-    }
-    set
-}
 
 /// Where answers go, one line each, and the log of what came and went.
 pub trait Output: Send + Sync {
@@ -245,19 +200,17 @@ struct QueueState {
     unfinished: usize,
 }
 
-/// The receiver, the workers and the watchdog feed thread.
+/// The receiver and the workers.
 pub struct Dispatcher {
     routes: Routes,
     initialized: AtomicBool,
     stopping: AtomicBool,
     output: Arc<dyn Output>,
     stamp: Option<Stamp>,
-    vr_panel: HashSet<String>,
     lock_keys: HashSet<String>,
     queue: Mutex<QueueState>,
     ready: Condvar,
     idle: Condvar,
-    feed: Mutex<Option<mpsc::Sender<Value>>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -270,12 +223,10 @@ impl Dispatcher {
             stopping: AtomicBool::new(false),
             output,
             stamp,
-            vr_panel: vr_panel_endpoints(),
             lock_keys,
             queue: Mutex::new(QueueState { pending: VecDeque::new(), busy: HashSet::new(), unfinished: 0 }),
             ready: Condvar::new(),
             idle: Condvar::new(),
-            feed: Mutex::new(None),
             threads: Mutex::new(Vec::new()),
         })
     }
@@ -284,7 +235,7 @@ impl Dispatcher {
         &self.routes
     }
 
-    /// Starts the workers and the watchdog feed thread.
+    /// Starts the workers.
     pub fn start(self: &Arc<Self>, workers: usize) {
         let mut threads = self.threads.lock().unwrap();
         for index in 0..workers.max(1) {
@@ -296,20 +247,6 @@ impl Dispatcher {
                     .expect("a worker thread starts"),
             );
         }
-        let (sender, receiver) = mpsc::channel::<Value>();
-        *self.feed.lock().unwrap() = Some(sender);
-        let this = Arc::clone(self);
-        threads.push(
-            std::thread::Builder::new()
-                .name("main_watchdog_feed".into())
-                .spawn(move || {
-                    while let Ok(data) = receiver.recv() {
-                        let reply = this.call(Some(WATCHDOG_FEED_ENDPOINT), &data);
-                        this.output.answer(reply.status, Some(WATCHDOG_FEED_ENDPOINT), &reply.result);
-                    }
-                })
-                .expect("the feed thread starts"),
-        );
     }
 
     /// Start-up has ended: every endpoint is open from now on.
@@ -333,25 +270,15 @@ impl Dispatcher {
 
     pub fn receive(&self, request: Request) {
         let Request { endpoint, mut data, reply_to } = request;
-        if let Some(origin) = reply_to.origin.as_ref() {
-            let allowed = origin.as_str() == Some(SETTINGS_WINDOW_ORIGIN)
-                || origin.as_str() == Some(VR_PANEL_ORIGIN) && endpoint.as_deref().is_some_and(|e| self.vr_panel.contains(e));
-            if !allowed {
-                self.output.note("Refused a request relayed for the VR panel");
-                let code = crate::errors::UiErrorCode::VrPanelRequestRefused;
-                self.output.answer_for(crate::errors::refusal_status(code.as_str()), endpoint.as_deref(), &json!({ "error_code": code.as_str() }), &reply_to);
-                return;
-            }
+        if reply_to.origin.as_ref().is_some_and(|origin| origin.as_str() != Some(SETTINGS_WINDOW_ORIGIN)) {
+            self.output.note("Refused a request from an unknown origin");
+            let code = crate::errors::UiErrorCode::RequestOriginRefused;
+            self.output.answer_for(crate::errors::refusal_status(code.as_str()), endpoint.as_deref(), &json!({ "error_code": code.as_str() }), &reply_to);
+            return;
         }
         if let Some(name) = endpoint.as_deref() {
             if !crate::log::is_quiet_poll(name, 200) {
                 self.output.received(name, &data);
-            }
-            if name == WATCHDOG_FEED_ENDPOINT {
-                if let Some(sender) = self.feed.lock().unwrap().as_ref() {
-                    let _ = sender.send(data);
-                }
-                return;
             }
             if IMMEDIATE_ENDPOINTS.contains(&name) {
                 let reply = self.call(Some(name), &data);
@@ -532,7 +459,6 @@ impl Dispatcher {
     /// Stops the threads; requests still queued are not answered.
     pub fn stop(&self, wait: Duration) {
         self.stopping.store(true, Ordering::SeqCst);
-        self.feed.lock().unwrap().take();
         self.ready.notify_all();
         let deadline = Instant::now() + wait;
         let threads: Vec<_> = self.threads.lock().unwrap().drain(..).collect();

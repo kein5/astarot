@@ -87,13 +87,13 @@ class CollectTest(unittest.TestCase):
 
     def test_a_crate_without_texts_uses_its_reviewed_supplement(self):
         app = package(self.folder, "app", source=None)
-        bare = package(self.folder, "dwrote", version="0.11.5", license_="MPL-2.0", files=())
+        bare = package(self.folder, "cookie-factory", version="0.3.3", license_="MIT", files=())
         graph = meta(app["id"], [app, bare], {app["id"]: [(bare["id"], NORMAL)]})
         crates = rl.collect("x86_64-pc-windows-msvc", load=self.load_for(
             {"native/app/Cargo.toml": graph, "native/rvc-runtime/Cargo.toml": meta(app["id"], [app], {}),
              "native/voicevox/Cargo.toml": meta(app["id"], [app], {})}))
-        files = crates[("dwrote", "0.11.5")]["files"]
-        self.assertEqual(files, {"LICENSE": rl.SUPPLEMENTS / "dwrote-0.11.5/LICENSE"})
+        files = crates[("cookie-factory", "0.3.3")]["files"]
+        self.assertEqual(files, {"LICENSE": rl.SUPPLEMENTS / "cookie-factory-0.3.3/LICENSE"})
 
     def test_a_crate_without_texts_or_supplement_stops_the_build(self):
         app = package(self.folder, "app", source=None)

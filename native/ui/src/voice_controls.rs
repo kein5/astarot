@@ -26,7 +26,7 @@ use astarot_platform::TrayVoice;
 use serde_json::Value;
 
 pub use crate::core_link::output::RoutePhase;
-use crate::core_link::output::{MuteRequest, OutputMute, SpeechStatus, SpeechStop, VoiceRoute};
+use crate::core_link::output::{MuteRequest, OutputMute, SpeechStatus, SpeechStop, Unread, VoiceRoute};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 
 /// How often the voice's state is read, as the shipping app reads it.
@@ -88,6 +88,11 @@ pub struct VoiceState {
     /// Whether speech is being read now, and how many wait to be read.
     active: bool,
     queued: u64,
+    /// How many messages were not read by the last status; none before the core's first.
+    unread: Option<Unread>,
+    /// Why messages were not read since [`Self::take_unread`], by the core's codes; none for a
+    /// failure the core no longer has the code of.
+    unread_codes: Vec<Option<String>>,
     /// Whether a voice is being auditioned, which the stop also ends.
     auditioning: bool,
     /// Whether the virtual microphone's test tone plays, which the stop also ends.
@@ -116,6 +121,19 @@ impl VoiceState {
     fn set_status(&mut self, status: SpeechStatus) {
         self.active = status.active;
         self.queued = status.queued;
+        // The first status counts what was lost before this looked.
+        let Some(seen) = self.unread.replace(status.unread) else { return };
+        if status.unread.expired > seen.expired {
+            self.unread_codes.push(Some("speech_expired".to_owned()));
+        }
+        if status.unread.failed > seen.failed {
+            self.unread_codes.push(status.last_error);
+        }
+    }
+
+    /// Why messages were not read aloud since this was last asked, for each to be said once.
+    pub(crate) fn take_unread(&mut self) -> Vec<Option<String>> {
+        std::mem::take(&mut self.unread_codes)
     }
 
     /// Takes an answer of `/get/data/voice_audition_state`: an audition that plays is something
@@ -396,6 +414,11 @@ impl VoiceControls {
         self.state.dismiss_refusal();
     }
 
+    /// Why messages were not read aloud since this was last asked ([`VoiceState::take_unread`]).
+    pub(crate) fn take_unread(&mut self) -> Vec<Option<String>> {
+        self.state.take_unread()
+    }
+
     /// Once a frame, or once a turn of the app with no window: takes the answers that came,
     /// lets the stop's phases pass, and reads the state again when it is a second old. Sends
     /// nothing before the core is ready. True when what the controls show changed.
@@ -548,6 +571,28 @@ mod tests {
         assert_eq!(state.stop_scope(), voice::STOP);
         state.apply_status(&json!({}));
         assert!(!state.stop_offered());
+    }
+
+    #[test]
+    fn each_message_not_read_is_told_once_and_none_from_before_the_first_status() {
+        let mut state = VoiceState::default();
+        let mut stopped = 0;
+        let mut told = |expired: u64, errors: u64, last_error: Option<&str>| {
+            stopped += 1;
+            state.apply_status(&json!({ "expired": expired, "errors": errors, "last_error": last_error, "cancelled": stopped, "dropped": stopped }));
+            state.take_unread()
+        };
+        let code = |code: &str| Some(code.to_owned());
+        assert!(told(2, 1, Some("http_503")).is_empty(), "lost before the first status");
+        assert_eq!(told(3, 1, Some("http_503")), [code("speech_expired")]);
+        assert_eq!(told(3, 2, Some("http_503")), [code("http_503")], "the same failure again");
+        assert!(told(3, 2, Some("http_503")).is_empty(), "only what the user stopped since");
+        assert_eq!(told(3, 3, None), [None], "a later message was read since");
+        assert_eq!(told(4, 4, Some("output_missing")), [code("speech_expired"), code("output_missing")]);
+
+        state.reset();
+        state.apply_status(&json!({ "expired": 9, "errors": 9, "last_error": "http_503" }));
+        assert!(state.take_unread().is_empty(), "the core started again");
     }
 
     #[test]

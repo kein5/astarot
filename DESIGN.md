@@ -1,6 +1,6 @@
 ---
 name: ASTAROT Dark Studio
-description: A quiet dark plum workspace for connecting speech, translation and voice nodes.
+description: A quiet dark workspace for connecting speech, translation and voice nodes.
 colors:
   primary: "#a47af5"
   primary-hover: "#b897f7"
@@ -50,12 +50,6 @@ typography:
   display:
     fontSize: "24px"
     fontWeight: 600
-  vr-minimum:
-    fontSize: "16px"
-  vr-body:
-    fontSize: "20px"
-  vr-title:
-    fontSize: "24px"
 rounded:
   hairline: "2px"
   small: "4px"
@@ -89,13 +83,13 @@ components:
 
 [日本語版](#astarotのデザイン日本語版)
 
-> The code and the maintainer's latest decisions come first, and this document follows them (decided on 2026-12-22). When a screen and this text differ, check both and correct this text. A rule marked "decided on" with a date can be ahead of the code until the change that builds it is merged. It covers the CPUI screens in `native/app`, `native/ui` and `native/ui-vr`, and their kit in `native/segal-cpui`. The screens of 0.8.x are in the [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> The code and the maintainer's latest decisions come first, and this document follows them (decided on 2026-12-22). When a screen and this text differ, check both and correct this text. A rule marked "decided on" with a date can be ahead of the code until the change that builds it is merged. It covers the CPUI screens in `native/app` and `native/ui`, and their kit in `native/segal-cpui`. The screens of 0.8.x are in the [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
 
 ## Overview
 
 **Creative North Star: "Dark Studio"**
 
-Conversation and audio control take precedence over visual effects. Keep familiar settings and native window controls. The maintainer chose the redesign on 2026-10-30 and its dark plum and lilac colors on 2026-11-18. Since 0.9.0, ASTAROT ships only the CPUI app, for desktop and VR (ADR-021).
+Conversation and audio control take precedence over visual effects. Keep familiar settings and native window controls. The maintainer chose the redesign on 2026-10-30 and its dark plum and lilac colors on 2026-11-18. On 2026-12-23 Graphite became the default theme, and those colors stay as the theme Lilac. Dark Studio names the direction that every theme shares, not a theme. Since 0.9.0, ASTAROT ships only the CPUI app, for desktop and VR (ADR-021).
 
 **What every screen keeps.** A screen keeps the policy, the colors, the roles, the names and the way settings save (ADR-021, section 2, item 3):
 
@@ -108,7 +102,7 @@ Conversation and audio control take precedence over visual effects. Keep familia
 **Key Characteristics:**
 
 - The node graph fills the main window. A deeper background separates it from the sidebar.
-- Lilac identifies primary actions, selected navigation and keyboard focus.
+- The theme's accent color identifies primary actions, selected navigation and keyboard focus.
 - Shared rows and controls make TTS, RVC and model downloads feel part of the same application.
 
 ## Principles
@@ -138,7 +132,9 @@ A row takes the name of the thing it holds. The button's own name and tooltip sa
 
 ## Colors
 
-The palette comes from the three ASTAROT brand colors (`docs/brand/astarot/`): Dark Plum `#261633`, Lilac `#A47AF5` and Off-White `#FAFAFC`. Where the brand has a color that fits a role, the token takes that color as it is. Where it has none, the token is Dark Plum or Lilac with only its lightness changed. Its OKLCH hue stays within 3° of that brand color's (Dark Plum 308°, Lilac 297°), and its chroma does not exceed the brand color's. So no derived color leans toward another hue or is more vivid than its source.
+The default theme is Graphite, made from the base color `#1F1F22` and the accent color `#9AA8F0`. Every theme but Lilac is derived from the palette of Lilac, so this section describes that palette and names the colors as they are in Lilac.
+
+The palette of Lilac comes from the three ASTAROT brand colors (`docs/brand/astarot/`): Dark Plum `#261633`, Lilac `#A47AF5` and Off-White `#FAFAFC`. Where the brand has a color that fits a role, the token takes that color as it is. Where it has none, the token is Dark Plum or Lilac with only its lightness changed. Its OKLCH hue stays within 3° of that brand color's (Dark Plum 308°, Lilac 297°), and its chroma does not exceed the brand color's. So no derived color leans toward another hue or is more vivid than its source.
 
 | Token | From the brand |
 |---|---|
@@ -155,9 +151,9 @@ The palette comes from the three ASTAROT brand colors (`docs/brand/astarot/`): D
 
 ### Steps and themes
 
-The app takes its colors from two scales of ten steps, one from Lilac and one from Dark Plum. Each role takes one step. Another preset or the user's own two colors derive the steps in the same way. [Segal theme for CPUI](docs/design/components/segal-theme.md) lists the steps, the roles and the tests. There is no light theme.
+The app takes its colors from two scales of ten steps, one from the theme's accent color and one from its base color. Each role takes one step. In the theme Lilac the two colors are Lilac and Dark Plum. The other presets, Graphite among them, and the user's own two colors derive their steps from Lilac's: each step keeps its lightness and takes the hue of the new color. [Segal theme for CPUI](docs/design/components/segal-theme.md) lists the steps, the roles and the tests. There is no light theme.
 
-The front matter holds the default theme's values. One differs in the app: the primary fill under the pointer is `state-active` (`#b797f8`). The user guide takes `primary-hover` from here.
+The front matter holds the values of the theme Lilac, which are also those of the user guide. One differs in the app: the primary fill under the pointer is `state-active` (`#b797f8`). The user guide takes `primary-hover` from here.
 
 Use the canvas for the graph and the settings, the deeper rail for navigation, and raised surfaces for fields and groups. Do not build heavy cards. Labels and the switch's position also say whether something is on.
 
@@ -183,17 +179,15 @@ A color that misses these numbers is fixed by its lightness and keeps its hue.
 
 Keep the user's configured UI font and UI size. CPUI bundles `NotoSansJP[wght].ttf` and falls back to the system's Japanese fonts, with no remote font requests.
 
-Text in the app takes the eight sizes in the front matter's `typography` (#568): 12, 13, 14, 15, 16, 18, 20 and 24px at 100%. They scale with the UI size, from 40% to 200%. A size in between moves to the nearest step and is not added.
+Text in the app takes the eight sizes in the front matter's `typography` (#568): 12, 13, 14, 15, 16, 18, 20 and 24px at 100%. They scale with the UI size, from 40% to 200%. A size in between moves to the nearest step and is not added. The pages inside VR take the same sizes.
 
 A path shown as text and a field for a path are in the monospace face. Its backslash stays a backslash where a Japanese UI face draws it as ¥ (#1535). The tooltip shows the whole path.
-
-In the VR UI, titles and captions are 24px and other lines are 20px, in the window's own pixels. No text there is smaller than 16px.
 
 ## Layout
 
 ### Main window
 
-The main window opens on the node graph. Settings, with Resources among its pages, opens in the same window and has a button back to the graph. The bottom bar stays in both.
+The main window opens on the node graph. Settings, with Resources among its pages, opens in the same window. A row of the workflow list leads back to the graph, so settings has no button for that (decided on 2026-12-23). The bottom bar stays in both.
 
 Where no decision says otherwise, the graph works as the one in ComfyUI does (decided on 2026-12-22).
 
@@ -207,14 +201,16 @@ Keep the sidebar toggle at the top left, above the workflow heading. Use the sam
 
 A workflow has a row of one line, 52px tall at 100%. It shows a mark for the state, the name and the switch. The row, the mark and the switch keep their size and place in every state. Show the grip and position only during a move.
 
-| State of the workflow | Mark |
+| State | Mark |
 |---|---|
-| Off | Pale ring |
-| On, with no node running | Yellow ring |
-| On, with a node running | Green ring |
-| State unknown | Red exclamation mark |
+| Off, or stopped with nothing to put right | Pale ring |
+| A workflow that is on and has nothing running | Orange ring |
+| On its way to run | Turning arc |
+| Running | Green ring with a dot |
+| Held back for a reason that can be put right | Orange ring with "!" |
+| Could not start, or state unknown | Red ring with "×" |
 
-The marks were decided on 2026-12-22. Yellow is the warning color and red the failed color. Capturing audio has no mark. The words of the state, the reason for a problem, a pending change and the node counts stay in the tooltip and accessible name.
+The rows, the node cards, the details of a node and the name above the canvas share these marks (decided on 2026-12-23). The shape tells the state and the color repeats it. Orange is the warning color and red the failed color. Capturing audio has no mark. The words of the state, the reason for a problem, a pending change and the node counts stay in the tooltip and accessible name.
 
 Keep workflow switches on the row at every scale. Extend the background through the switch for selection, hover, keyboard focus and press.
 
@@ -222,9 +218,9 @@ Keep workflow switches on the row at every scale. Extend the background through 
 
 A closed card already tells what is chosen, whether the node runs and, if it is stopped, why. Every kind of node has the same card: a header with its icon, name and switch, one line of status, and its ports. Only the words of the status line, the ports and the settings an open card lists differ.
 
-The status mark follows the workflow's: a pale ring when the node is off, a yellow ring when it is on but stopped, and a green ring when it runs. A fault, a missing connection or setup, and pending consent have an exclamation mark, and the status line gives the reason. Keep the full state in the card's accessible name and tooltip.
+The status mark is one of the [marks of the sidebar](#sidebar). A missing connection or setup and pending consent have the "!", and the status line gives the reason. Keep the full state in the card's accessible name and tooltip.
 
-The header has a chevron that opens and closes the card as an accordion (decided on 2026-12-22). An open card grows downward and lists the node's main settings, whose values are changed in place:
+"Quick settings" at the foot of a card opens and closes it as an accordion (decided on 2026-12-23). An open card grows downward and lists the node's main settings, whose values are changed in place:
 
 - a text box for text
 - a combo box for a choice
@@ -241,7 +237,7 @@ Fit identifiers by measuring complete grapheme clusters at both ends. Keep the o
 
 ### Detail panel
 
-Pressing a card outside its name, chevron, switch, ports and settings opens the detail panel. The panel lies over the graph and moves neither the graph nor its nodes. The rest of the graph stays usable while it is open.
+Pressing a card outside its name, switch, ports, "Quick settings" and settings opens the detail panel. The panel lies over the graph and moves neither the graph nor its nodes. The rest of the graph stays usable while it is open.
 
 It stands at the right, 398px wide, in a window of 960px or more. In a narrower window it stands at the bottom, and takes 52% of the graph's height or 460px, whichever is smaller. Escape closes it and keeps the selection. Its controls share one column at the right edge. Notices about safety and consent stay visible in it.
 
@@ -250,21 +246,24 @@ It stands at the right, 398px wide, in a window of 960px or more. In a narrower 
 An edited workflow has to be saved (decided on 2026-12-22). There are no drafts, and no recovery copies are made.
 
 - Leaving an edited workflow brings up a question on the spot: save it, discard the changes or stay. This applies to switching to another workflow, leaving the graph and quitting the app. Staying keeps the edits as they were.
-- Only the node graph saves a workflow. The control panel chooses and starts one, and does not edit or save it. Importing a preset always makes a new workflow.
-- When a saved workflow changes elsewhere, it never replaces the one being edited without the user knowing.
+- In that question, each button that goes on names the step, such as **Save and switch**. The first focus is on **Keep editing**, and Escape does the same. A copy of the open workflow takes the edits either way, so its button says **Duplicate without saving**. Closing the window to the tray asks nothing, because the edits stay open.
+- Only the node graph saves a workflow. The control panel chooses and starts one, and does not edit or save it. A button under the workflow it shows opens that one in the graph, which asks about unsaved edits first. Importing a preset always makes a new workflow.
+- When a saved workflow changes elsewhere, it never replaces the one being edited without the user knowing. The edits stay, and the graph says that the file changed and offers a copy.
 
 ### Graph commands and the bottom bar
 
-Keep the graph commands in groups on one line above the canvas when they fit. Use a tinted surface for selection, a lighter hover and a visible keyboard focus ring. A disabled command says why in its tooltip. Keep Duplicate in this toolbar, and reserve no space there for speech controls.
+Keep the graph commands in groups on one line above the canvas when they fit. Use a tinted surface for selection, a lighter hover and a visible keyboard focus ring. A disabled command says why in its tooltip. Duplicate is in the menu of the open workflow, at the left end of the line, and in the right-click menu of a row (decided on 2026-12-23). Reserve no space on the line for speech controls.
 
-Commands that change only how the graph is seen stand in a vertical group over the canvas, at its lower right: zoom in, zoom out, fit the whole graph and return to 100% (decided on 2026-12-22). The group keeps its place at every UI size up to 200%.
+The language preset of the whole workflow stands at the right end of the line above the canvas (decided on 2026-12-23), so that it stays readable at every zoom and beside an open detail panel. It is a value of the workflow, so show it as a field with its name and its value. Where room runs out, drop the name first, then the languages, and keep the number.
+
+Commands that change only how the graph is seen stand in a group over the canvas, at its lower left: zoom in and out with the percentage between them, fit the whole graph, center the selected node, and a menu for the wheel and the flow animation (decided on 2026-12-23). Pressing the percentage returns to 100%. The group keeps its place at every UI size up to 200%.
 
 The bottom bar holds what concerns the whole app:
 
 - Stop all is a red square at the far right. Its scope is in its tooltip. It stays in reach over a dialog.
 - ASTAROT's output mute sits next to Stop all. It can affect the virtual microphone, and its setting persists separately from workflows.
 - Notifications open from a bell.
-- The outputs in use are shown as icons with words, so the user sees who can hear or read what goes out. Leave this area blank when nothing goes out, and keep its status accessible to screen readers.
+- The inputs and outputs in use are shown as icons alone, with their words in the tooltip and the accessible name (decided on 2026-12-23), so the user sees what is taken in and who can hear or read what goes out. Leave this area blank while nothing is live, and keep its status accessible to screen readers.
 
 Keep the controls in place when routes or warnings appear. Keep confirmation, immediate failure feedback and time-limited undo at the point of action.
 
@@ -272,22 +271,34 @@ Keep the controls in place when routes or warnings appear. Keep confirmation, im
 
 Keep GPU measurements and limits on Resources. When the live caption preview cannot start, show the reason on the graph as well. Distinguish an unavailable measurement from a measured shortfall, and an estimate from a measurement. Shape and hatching tell them apart as well as color.
 
+### Log
+
+One list shows what went in and out in order of time, with the newest at the end. Each kind has an icon: mic input, typed messages, Listening, Chat reading, Talk AI's answers and notifications. The same icons above the list choose the kinds it shows. Talk AI's is there only while the feature is on or the list has an answer.
+
+A row stays one line high. A result that arrives later fills the space kept for it and moves nothing. A result has a color and a sign only when it needs attention. Pressing a row opens the full text, the reason and the times below it.
+
+The times of a message are a chart on one axis, like the network panel of a browser. Each output has one line with the way to it. A bar is as long as its step took, a dotted line is a wait, and a dot marks when the message was sent or began to play. An estimate is a dashed outline, because its number stands on it. The colors are those of the same work on Resources. The names and numbers are on the bars or beside them, so color is never the only sign. In a narrow window they go on a line above each bar. In a wide window each row has a small chart on an axis that all rows share. A narrower window drops the small charts and leaves their room to the texts.
+
+The text the user reads stands out: the original of their own messages, and the translation of what others said. A narrow window keeps that text and drops the other. It shows the result as an icon.
+
+The list follows new entries while its end is in view. It stays put while the user has scrolled back, has an entry open or is on a row with the keyboard. A dot on the button that goes to the latest entry then says that more have arrived.
+
 ### Settings menu
 
-The settings menu is a rail 208px wide. In a window of 800px or less, scaled with the UI size, it is a 56px rail of icons that widens over the page while the pointer or keyboard focus is on it. The icons do not move when it widens. Small windows scroll and drop no controls.
+The settings menu is a column 256px wide beside the page, or 220px in a narrower window. Where both do not fit, a field beside the search shows the page that is open. It opens the menu over the page, and picking a page closes it (decided on 2026-12-23). Small windows scroll and drop no controls.
 
-The menu groups its pages under four quiet headings (#554):
+The menu groups its pages under four quiet headings (#554). The pages about the whole app come first (decided on 2026-12-22):
 
 | Group | Pages |
 |---|---|
-| Conversation | Translation, Speech recognition, VRChat, Captions and VR, Talk AI, Saved phrases |
-| Voice and reading | Text to speech, Voice changer, Chat reading |
-| Ease of use | Device, Appearance, Hotkeys |
+| Ease of use | Appearance, Hotkeys |
 | App | Updater, Resources, Advanced, Experimental, About |
+| Conversation | Translation, Speech recognition, VRChat, Captions and VR, Talk AI, Saved phrases |
+| Voice and reading | Device, Text to speech, Voice changer, Chat reading |
 
 Talk AI and Saved phrases are in the menu while their experimental feature is on.
 
-"Used for" stands above the groups and shows where the app is used and for what. The place is one of three: VR, desktop or both. Any number of purposes can be picked, and the last one cannot be unpicked. The menu shows the pages those uses need. The choice turns no feature on or off.
+"Used for" stands between the pages about the whole app and the pages of the features, and shows where the app is used and for what. The place is one of three: VR, desktop or both. Any number of purposes can be picked, and the last one cannot be unpicked. The menu shows the pages those uses need. The choice turns no feature on or off.
 
 Pages the uses leave out wait behind "More pages (n)" at the menu's foot. Showing them is not saved and changes no setting. The search finds a setting on a page the menu leaves out, opens the folds around it and moves the focus to it.
 
@@ -299,9 +310,15 @@ Quick settings holds three settings worth changing during a conversation: VRChat
 
 A switch that misses something it needs says why when pressed, with a button to the page that provides it. A switch that is on can always be turned off. The panel names switches that are starting or stopping.
 
-The panel lists each input and output format of the files it saves. While saving is on, the panel and the VR log show it and keep Stop saving beside Stop all. The sharing controls show the JSON before export.
+The panel lists each input and output format of the files it saves. While saving is on, the panel shows it. No control ends saving on its own: Stop all ends it with everything else (decided on 2026-12-23). The sharing controls show the JSON before export.
 
 At its foot, Open settings brings the main window forward on Settings, Close panel leaves ASTAROT in the tray, and Quit ASTAROT ends the app (#1538). The tray menu starts with the same Stop speech and Mute (#1521).
+
+Quick Chat is one surface to type on. The text has no frame, and the window grows with it. The line under the text shows how much of VRChat's 144 characters is used, and the part past them is tinted.
+
+The window has no title bar. Dragging it anywhere outside the text and the buttons moves it, and the pointer turns into a hand there. A close icon stands at its top right.
+
+Send is an icon that turns into a spinner while the message is on its way and a check mark once it is sent. Its tooltip says what Enter does. When VRChat or another output does not get the message, Quick Chat names it and says why.
 
 After five seconds without an answer, Quick Chat offers to resume editing and warns about duplicate messages.
 
@@ -323,10 +340,6 @@ During a session a band above the page says in words what is sent and where the 
 - When the main window is hidden or minimized, a small window offers the same controls at the top right of the work area, where the desktop allows placement.
 - If the small window cannot show the controls, ASTAROT brings back the main window. If neither window can show them, it asks the core to end the conversation.
 
-### VR UI
-
-The VR log keeps the active workflow and Stop all above the scrolling captions. Buttons in the VR UI carry their words.
-
 ### Names of features
 
 A feature is named by what it does, with its short technical name in brackets: Text to speech (TTS), Voice changer (RVC), Speech recognition (ASR), Chat reading (OCR). The control panel's switch, the settings page, the hotkey and the user guide use the same name.
@@ -338,8 +351,7 @@ Where the name does not fit on one line, it breaks before the bracket and never 
 Notices do not cover controls.
 
 - In the control panel they appear at the top, under the stop controls.
-- In settings they appear at the bottom of the content column, beside the rail. Only a window too narrow for a readable notice lets one slide over the rail.
-- On the graph they appear over the canvas, with Undo where the action can be undone.
+- In the main window they appear in the bottom bar, one at a time on one line, with Undo where the action can be undone (decided on 2026-12-23). With too little room for one, it stands right over the bar with all its words.
 
 The same notice is not stacked. A failure that lasts stays until it is closed or over.
 
@@ -367,7 +379,7 @@ Settings pages use five roles, and each must be recognizable without reading it.
 
 A group's rows share one rounded ground with no frame and no lines between them. Frames are kept for real units, such as one model.
 
-A readout states its condition in words. Its color repeats the words (active lilac, warning amber, failed red) and never replaces them.
+A readout states its condition in words. Its color repeats the words (active in the accent color, warning amber, failed red) and never replaces them.
 
 ### Order of a page
 
@@ -409,7 +421,7 @@ Stop has one name too: "Stop speech" (#476). It stops what is being read aloud a
 - In the control panel it keeps its place and is drawn at half strength while there is nothing to stop. Its words answer a press: "Stopping…", then "Stopped".
 - The node graph has no "Stop speech". It has "Stop all" in the bottom bar.
 
-"Stop all" acts on the first press, without a question, and ignores further presses until the answer arrives. The bottom bar then says the result.
+"Stop all" asks before it stops anything, because it also ends the recordings to files (decided on 2026-12-23). The question lists what would stop. Everything keeps running until the user confirms it, and Escape takes it back. The bottom bar then says the result.
 
 Talk AI's voice is stopped on its own band, not by "Stop speech" (decided on 2026-11-29). The band has "End conversation", "Stop the answer" and, for a service that waits for the user to finish, "Done speaking". A proxy conversation has "Stop the answer", "Resume" and "End proxy conversation".
 
@@ -437,10 +449,10 @@ One control per job (#436):
 
 ### Buttons
 
-- The lilac button is the step a dialog or form exists for, such as start or consent. Other actions are outlined or plain.
+- The button filled with the accent color is the step a dialog or form exists for, such as start or consent. Other actions are outlined or plain.
 - A button that stops or removes something has red words and no fill. It is drawn at half strength while there is nothing to stop, and keeps its place, its focus and its tooltip.
-- Stop all in the bottom bar is the one filled red control.
-- A button that opens a review before a download is "Review download" and is not lilac, since nothing downloads until the review's own button is pressed.
+- Stop all in the bottom bar is a red square with no fill behind it. The ground of the other buttons appears under the pointer.
+- A button that opens a review before a download is "Review download" and is not filled, since nothing downloads until the review's own button is pressed.
 - The graph's commands are icons with no frame. The name is in the tooltip and the accessible name.
 
 ### Room for what changes
@@ -472,6 +484,8 @@ There is no splash screen. While the core starts, the control panel shows the st
 
 The setup guide shows what each step still needs and offers a way back from the page it opens. It downloads nothing and starts no feature by itself.
 
+Each question and each step of the guide has a box of its own, with its number and name at the head. The numbers count what is shown. The state of a step is at the right edge, so that the states stand under each other. Inside a box, what was found is a plain line and what needs attention is a readout. The progress is a line above the boxes, because a box is a step.
+
 ### Words
 
 - English headings, labels and options use sentence case. Only names and acronyms keep their capitals (VRChat, OBS Browser Source, API key).
@@ -488,19 +502,19 @@ A pressed control changes color at once. An action that waits on the core shows 
 
 ## The user guide (site/)
 
-The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). The app's look is kept to the frame, and the reading column stays calm: about 40 Japanese characters a line, the reader's own fonts (no web font), real contrast.
+The guide is a reading surface in the same Dark Studio direction (chosen on 2026-11-15). The app's look is kept to the frame, and the reading column stays calm: about 40 Japanese characters a line, the reader's own fonts (no web font), real contrast.
 
 ### Palette
 
-- It uses the app's palette in a light and a dark scheme: Dark Plum, Lilac and Off-White ([site redesign](docs/design/site-redesign/README.md), 3). The dark values are this file's colors. `tools/site_tokens.mjs` writes them, with the light values made by the rule under "Colors", into `site/theme/tokens.css`. The Pages workflow checks that file, the hue and chroma rule and the contrast. The guide's parts use only those role tokens. The reader's OS picks the scheme, and the top bar has a switch.
+- It uses the brand's palette, which is also the app's theme Lilac, in a light and a dark scheme: Dark Plum, Lilac and Off-White ([site redesign](docs/design/site-redesign/README.md), 3). The dark values are this file's colors. `tools/site_tokens.mjs` writes them, with the light values made by the rule under "Colors", into `site/theme/tokens.css`. The Pages workflow checks that file, the hue and chroma rule and the contrast. The guide's parts use only those role tokens. The reader's OS picks the scheme, and the top bar has a switch.
 - Rspress draws its brand color as text (the page you are on, a hover, a search match), so it takes `state-active`, the Lilac that reads as text in both schemes. The Lilac fill of a button is `primary`.
 
 ### Parts of a page
 
-- The signature is the route strip at the top of each voice and text feature page and each audio-route page: the steps voice or text passes through, with this page's step lit in Lilac, the color of what is chosen. The lanes are not colored by direction. The lane's name says whether it carries what you send or what comes back. A page names its route in front matter (`route: tts`); the routes are in `site/theme/lib/routes.ts`. The how-it-works diagram and the home page's loops keep the blue and purple of the earlier palette until they are drawn again (stage 8 of the redesign).
+- The signature is the route strip at the top of each voice and text feature page and each audio-route page: the steps voice or text passes through, with this page's step lit in Lilac, the color of what is chosen. The lanes are not colored by direction. The lane's name says whether it carries what you send or what comes back. A page names its route in front matter (`route: tts`); the routes are in `site/theme/lib/routes.ts`. The how-it-works diagram and the home page's loops keep the blue and purple of the earlier palette until they are drawn again (stage 8 of the redesign, [#2594](https://github.com/kein5/astarot/issues/2594)).
 - A section heading is the title with a hairline running to the right and no rule above.
-- Callouts, "what you need" lines (`{.needs}`) and folds sit on the raised surface with a hairline all round. State color is in the title and a tint of the border, amber for warnings and red for danger, with no thick side stripe.
-- A short list of features is `{.feature-rows}`: the name, which is the link, in its own column and one line of what it does.
+- Callouts, "what you need" lines (`<Needs>`) and folds sit on the raised surface with a hairline all round. State color is in the title and a tint of the border, amber for warnings and red for danger, with no thick side stripe.
+- A short list of features is `<FeatureRows>`: the name, which is the link, in its own column and one line of what it does.
 
 ### Home page
 
@@ -520,7 +534,7 @@ The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). T
 
 # ASTAROTのデザイン（日本語版）
 
-> 正しいのは実物のコードと保守担当者の最新の決定です。この文書はそれに合わせます（2026-12-22の決定）。画面と文章が食い違うときは両方を確かめてから文章を直します。日付の付いた決定は、その実装が入るまでコードより先に書かれていることがあります。対象は`native/app`、`native/ui`、`native/ui-vr`にあるCPUIの画面と、`native/segal-cpui`にある部品のキットです。0.8.xの画面は[保存されたソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)にあります。
+> 正しいのは実物のコードと保守担当者の最新の決定です。この文書はそれに合わせます（2026-12-22の決定）。画面と文章が食い違うときは両方を確かめてから文章を直します。日付の付いた決定は、その実装が入るまでコードより先に書かれていることがあります。対象は`native/app`と`native/ui`にあるCPUIの画面と、`native/segal-cpui`にある部品のキットです。0.8.xの画面は[保存されたソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)にあります。
 
 ## デザインの方向
 
@@ -528,7 +542,9 @@ The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). T
 
 見た目の演出より会話と音声の操作を優先します。使い慣れた設定とウィンドウの操作は保ちます。
 
-保守担当者は2026-10-30に作り直しを決め、2026-11-18に濃い紫とライラックの配色を選びました。0.9.0からはデスクトップもVRもCPUI版だけを配布しています（ADR-021）。
+保守担当者は2026-10-30に作り直しを決め、2026-11-18に濃い紫とライラックの配色を選びました。2026-12-23に既定のテーマをGraphiteに変え、それまでの配色はテーマ「Lilac」として残しました。「Dark Studio」はどのテーマにも共通する方向の名前で、テーマの名前ではありません。
+
+0.9.0からはデスクトップもVRもCPUI版だけを配布しています（ADR-021）。
 
 **どの画面でも守ること。** 画面を作るときは方針、色、役割、名前、設定の保存の仕方を守ります（ADR-021の2の決定3）。
 
@@ -541,7 +557,7 @@ The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). T
 **主な特徴:**
 
 - メインウィンドウにはノードグラフを広げます。サイドバーとのあいだは濃い地の色で分けます。
-- ライラックは主な操作、選択中の項目、キーボードのフォーカスを示します。
+- テーマのアクセントの色は主な操作、選択中の項目、キーボードのフォーカスを示します。
 - TTS、RVC、モデルの取得は同じ行と操作部品で作り、1つのアプリとして感じられるようにします。
 
 ## 原則
@@ -577,7 +593,9 @@ The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). T
 
 ## 色
 
-配色はASTAROTのブランドの3色（`docs/brand/astarot/`）から作ります。Dark Plum `#261633`、Lilac `#A47AF5`、Off-White `#FAFAFC`です。役割に合う色がブランドにあれば、そのまま使います。
+既定のテーマはGraphiteで、ベースの色`#1F1F22`とアクセントの色`#9AA8F0`から作ります。Lilac以外のテーマはどれもLilacの配色から導きます。そのため、この章ではLilacの配色を説明し、色の名前もLilacでのものを使います。
+
+Lilacの配色はASTAROTのブランドの3色（`docs/brand/astarot/`）から作ります。Dark Plum `#261633`、Lilac `#A47AF5`、Off-White `#FAFAFC`です。役割に合う色がブランドにあれば、そのまま使います。
 
 なければDark PlumかLilacの明るさだけを変えて作ります。OKLCHの色相は元の色から3°以内に収め（Dark Plumは308°、Lilacは297°）、彩度は元の色を超えません。そのため、作った色が別の色相に寄ることも元の色より鮮やかになることもありません。
 
@@ -596,11 +614,13 @@ The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). T
 
 ### 段とテーマ
 
-アプリの色は10段の目盛り2本から取ります。1本はLilacから、もう1本はDark Plumから作り、どの役割も1つの段を使います。ほかのプリセットや利用者が決めた2色でも、同じ作り方で段を出します。
+アプリの色は10段の目盛り2本から取ります。1本はテーマのアクセントの色から、もう1本はベースの色から作り、どの役割も1つの段を使います。テーマ「Lilac」では、この2色がLilacとDark Plumです。
+
+Graphiteを含むほかのプリセットと利用者が決めた2色では、Lilacの段をもとに段を作ります。それぞれの段の明るさを保ち、色相を新しい色に合わせます。
 
 段と役割と試験の一覧は[CPUI版Segalのテーマ](docs/design/components/segal-theme.md)にあります。明るいテーマはありません。
 
-front matterの値は既定のテーマのものです。アプリで違うのは1つだけで、ポインターを載せた主なボタンの塗りは`state-active`（`#b797f8`）です。`primary-hover`は利用者向けマニュアルがここから読みます。
+front matterの値はテーマ「Lilac」のもので、利用者向けマニュアルの配色も同じ値です。アプリで違うのは1つだけで、ポインターを載せた主なボタンの塗りは`state-active`（`#b797f8`）です。`primary-hover`は利用者向けマニュアルがここから読みます。
 
 グラフと設定の地には`canvas`、移動のための列には濃い`rail`、欄と群には持ち上げた`surface`を使います。重いカードは作りません。オンかどうかはラベルとスイッチの位置でも示します。
 
@@ -636,11 +656,9 @@ Lilacの塗りの上の文字はDark Plumです（5.4:1）。白では3.1:1し�
 
 アプリの文字はfront matterの`typography`にある8つの大きさを使います（#568）。100%で12、13、14、15、16、18、20、24pxです。
 
-UIの大きさに合わせて40%から200%まで変わります。あいだの大きさは足さず、いちばん近い段にします。
+UIの大きさに合わせて40%から200%まで変わります。あいだの大きさは足さず、いちばん近い段にします。VRの中のページも同じ大きさを使います。
 
 文字で示すパスとパスの欄は等幅の書体にします。日本語の書体では`\`が円記号に見えることがあり、それを防ぐためです（#1535）。パスの全体はツールチップに出します。
-
-VR UIでは題と字幕が24px、ほかの行が20pxです。単位はウィンドウ自身のピクセルです。16pxより小さい文字は置きません。
 
 ## レイアウト
 
@@ -648,7 +666,7 @@ VR UIでは題と字幕が24px、ほかの行が20pxです。単位はウィン�
 
 メインウィンドウは最初にノードグラフを出します。設定は同じウィンドウで開き、リソースもそのページの1つです。
 
-設定にはグラフへ戻るボタンがあります。下部バーはどちらの画面にも残ります。
+グラフへはワークフローの一覧の行から戻ります。そのため、設定にはグラフへ戻るボタンを置きません（2026-12-23の決定）。下部バーはどちらの画面にも残ります。
 
 グラフの操作と動きは、別の決定がないかぎりComfyUIに合わせます（2026-12-22の決定）。
 
@@ -664,14 +682,16 @@ VR UIでは題と字幕が24px、ほかの行が20pxです。単位はウィン�
 
 状態が変わっても行と印とスイッチの大きさと位置は変えません。グリップと位置は並び替え中だけ示します。
 
-| ワークフローの状態 | 印 |
+| 状態 | 印 |
 |---|---|
-| オフ | 淡い輪 |
-| オンで、動いているノードがない | 黄色い輪 |
-| オンで、ノードが動いている | 緑の輪 |
-| 状態が分からない | 赤い感嘆符 |
+| オフ、または止まっていて直すものがない | 淡い輪 |
+| オンで、動いているものがないワークフロー | 橙の輪 |
+| 動き始めるところ | 回る弧 |
+| 動いている | 点の入った緑の輪 |
+| 直せる理由で止まっている | 「!」の入った橙の輪 |
+| 始められなかった、または状態が分からない | 「×」の入った赤い輪 |
 
-印の割り当ては2026-12-22に決めました。黄色は警告の色、赤は失敗の色で、収音中を示す印は置きません。状態の言葉、問題の理由、処理中の知らせ、ノード数はツールチップと読み上げ名に残します。
+一覧の行、ノードカード、ノードの詳細、キャンバスの上の名前は同じ印を使います（2026-12-23の決定）。形で状態を伝え、色はそれを重ねて示します。橙は警告の色、赤は失敗の色で、収音中を示す印は置きません。状態の言葉、問題の理由、処理中の知らせ、ノード数はツールチップと読み上げ名に残します。
 
 ワークフローのスイッチはどの倍率でも同じ行に置きます。選択、ホバー、フォーカス、押下の地はスイッチまで広げます。
 
@@ -681,11 +701,9 @@ VR UIでは題と字幕が24px、ほかの行が20pxです。単位はウィン�
 
 カードの形はどの種類のノードでも同じです。アイコンと名前とスイッチの見出し、状態の1行、ポートの順に並べます。種類によって変わるのは状態の言葉とポート、開いたときに並ぶ設定だけです。
 
-状態の印はワークフローの行に合わせます。ノードがオフなら淡い輪、オンでも止まっていれば黄色い輪、動いていれば緑の輪です。
+状態の印は[サイドバーの印](#サイドバー)と同じです。接続や準備の不足と同意待ちには「!」の印を使い、理由を状態の行に書きます。状態の全文は読み上げ名とツールチップに残します。
 
-異常、接続や準備の不足、同意待ちには感嘆符を置き、理由を状態の行に書きます。状態の全文は読み上げ名とツールチップに残します。
-
-見出しの山形の印で、カードをアコーディオンとして開け閉めします（2026-12-22の決定）。開いたカードは下へ伸び、そのノードの主な設定を並べます。値はその場で変えられます。
+カードの下端の「簡易設定」で、カードをアコーディオンとして開け閉めします（2026-12-23の決定）。開いたカードは下へ伸び、そのノードの主な設定を並べます。値はその場で変えられます。
 
 - 文字はテキストボックス
 - 選択肢はコンボボックス
@@ -702,7 +720,7 @@ VR UIでは題と字幕が24px、ほかの行が20pxです。単位はウィン�
 
 ### 詳細パネル
 
-カードの名前、山形の印、スイッチ、ポート、設定の欄のほかを押すと詳細パネルが開きます。パネルはグラフに重ねるだけで、グラフもノードも動かしません。開いているあいだもグラフの残りの部分は操作できます。
+カードの名前、スイッチ、ポート、「簡易設定」、設定の欄のほかを押すと詳細パネルが開きます。パネルはグラフに重ねるだけで、グラフもノードも動かしません。開いているあいだもグラフの残りの部分は操作できます。
 
 幅が960px以上のウィンドウでは右に398pxの幅で出します。それより狭いウィンドウでは下に出し、高さはグラフの52%と460pxの小さいほうにします。Escapeで閉じても選択は残ります。
 
@@ -713,23 +731,26 @@ VR UIでは題と字幕が24px、ほかの行が20pxです。単位はウィン�
 編集したワークフローは保存する必要があります（2026-12-22の決定）。下書きは持たず、復元用のコピーも作りません。
 
 - 編集したワークフローから離れるときは、保存と破棄と留まることのどれにするかをその場で尋ねます。別のワークフローへの切り替え、グラフから離れるとき、アプリの終了が対象です。留まれば編集はそのまま残ります。
-- 保存できるのはノードグラフだけです。コントロールパネルはワークフローを選んで開始しますが、編集と保存はしません。プリセットを取り込むと必ず新しいワークフローになります。
-- 保存済みのワークフローがほかの場所で変わっても、編集中の内容を利用者が知らないうちに入れ替えません。
+- この確認では、先へ進むボタンに「保存して切り替える」のように続く操作を書きます。最初のフォーカスは「編集に戻る」に置き、Escapeでも同じく戻ります。開いているワークフローの複製にはどちらを選んでも編集が入るので、ボタンは「保存せずに複製」とします。ウィンドウを閉じてトレイに残すときは編集も開いたままなので、何も尋ねません。
+- 保存できるのはノードグラフだけです。コントロールパネルはワークフローを選んで開始しますが、編集と保存はしません。表示中のワークフローの下のボタンでそれをグラフに開けます。未保存の編集があれば、グラフが先に確認します。プリセットを取り込むと必ず新しいワークフローになります。
+- 保存済みのワークフローがほかの場所で変わっても、編集中の内容を利用者が知らないうちに入れ替えません。編集は残し、ファイルが変わったことを示して複製を案内します。
 
 ### グラフの操作と下部バー
 
-グラフの操作は群に分け、収まるときはキャンバスの上の1行に並べます。複製はこのツールバーに置き、読み上げの操作のための場所は空けません。
+グラフの操作は群に分け、収まるときはキャンバスの上の1行に並べます。複製は行の左端にある、開いているワークフローのメニューと、一覧の行の右クリックメニューに置きます（2026-12-23の決定）。読み上げの操作のための場所は空けません。
 
 選択中の地には色を付け、ホバーでは明るくし、キーボードのフォーカスには輪を出します。使えない操作の理由はツールチップに書きます。
 
-グラフの見え方だけを変える操作は、キャンバスの右下に重ねて縦に並べます。拡大、縮小、全体表示、100%へ戻す操作です（2026-12-22の決定）。UIの大きさを200%にしても置き場は変えません。
+ワークフロー全体の言語プリセットはキャンバスの上の行の右端に置きます（2026-12-23の決定）。グラフの倍率を変えても、詳細パネルを開いても読めるようにするためです。ワークフローの値なので、名前と値のある欄にします。場所が足りないときは名前、言語の順に省き、番号は残します。
+
+グラフの見え方だけを変える操作は、キャンバスの左下に重ねて並べます（2026-12-23の決定）。縮小と拡大、そのあいだの倍率、全体表示、選んだノードを中央に出す操作、ホイールの働きと流れの動きを選ぶメニューを置きます。倍率を押すと100%に戻ります。UIの大きさを200%にしても置き場は変えません。
 
 下部バーにはアプリ全体に関わるものを置きます。
 
 - 「すべて停止」は右端の赤い四角です。止まる範囲はツールチップに書きます。ダイアログが出ていても押せます。
 - ASTAROTの音声出力のミュートは「すべて停止」の隣に置きます。仮想マイクにも影響することがあり、設定はワークフローとは別に保存します。
 - 通知はベルのアイコンから開きます。
-- 使っている出力先はアイコンと言葉で示し、誰に聞こえるか、誰が読めるかが分かるようにします。何も流れていないときは空白にし、状態は読み上げで分かるようにします。
+- 使っている入力と出力はアイコンだけで示し、言葉はツールチップと読み上げ名に入れます（2026-12-23の決定）。何を取り込んでいるか、誰に聞こえるか、誰が読めるかが分かるようにします。何も動いていないときは空白にし、状態は読み上げで分かるようにします。
 
 経路や警告が出ても操作部品の位置は変えません。確認、すぐに出す失敗の知らせ、時間を限った取り消しは操作した場所に出します。
 
@@ -739,24 +760,36 @@ GPUの計測値と上限はリソースのページに置きます。字幕の�
 
 測れなかったことと、測って足りなかったことを区別します。見込みと実測も区別し、色に加えて形と斜線でも見分けられるようにします。
 
+### ログ
+
+入力と出力の記録を1つの一覧に時刻順で並べ、いちばん新しいものを末尾に置きます。マイク、手入力、聞き取り、チャット読み取り、おしゃべりAIの応答、通知にはそれぞれアイコンがあります。一覧の上に同じアイコンのボタンを並べ、出す種類を選べるようにします。おしゃべりAIのボタンは、機能がオンのときか、一覧に応答があるときだけ出します。
+
+行の高さは1行分のまま変えません。結果はあとから届いても、空けておいた場所に入るので何も動きません。結果に色と印を付けるのは、利用者に見てほしいときだけです。行を押すと、全文、理由、時間がその下に開きます。
+
+メッセージの時間は、ブラウザーのネットワークの画面のように、1本の時間軸の図で示します。出力ごとに1行を使い、そこに届くまでの流れを並べます。帯の長さは段階にかかった時間、点線は待ち時間、丸の位置は送信した時点か再生を始めた時点です。目安の値は、上に数値を載せるので斜線ではなく破線の枠で描きます。色は、リソース画面で同じ処理に使う色とそろえます。名前と数値を帯の上か横に置き、色だけでは区別させません。狭いウィンドウでは、名前と数値を帯の上の行に移します。広いウィンドウでは、全部の行に共通の時間軸で、各行に小さな図を出します。狭いウィンドウでは小さな図を省き、その分を文に回します。
+
+利用者が読む文を目立たせます。自分のメッセージは原文、相手の発言は訳文です。狭いウィンドウではその文だけを残し、結果はアイコンで示します。
+
+末尾が見えているあいだは、一覧が新しい記録に付いていきます。さかのぼって読んでいるとき、行を開いているとき、キーボードで行を選んでいるときは動かしません。そのあいだに届いた記録は、最新の記録へ移るボタンに点を付けて知らせます。
+
 ### 設定のメニュー
 
-設定のメニューは幅208pxの列です。小さいウィンドウではスクロールさせ、操作部品を省きません。
+設定のメニューはページの横の列です。幅は256pxで、狭めのウィンドウでは220pxにします。小さいウィンドウではスクロールさせ、操作部品を省きません。
 
-幅が800px以下（UIの大きさに比例）のウィンドウではアイコンだけの56pxの列になります。ポインターかキーボードのフォーカスがあるあいだはページの上に重ねて広げます。広げてもアイコンは動きません。
+両方が並ばないウィンドウでは、開いているページの名前を検索の横の欄に示します。欄を押すとメニューがページの上に重なって開き、ページを選ぶと閉じます（2026-12-23の決定）。
 
-ページは控えめな見出しの4つの群に分けます（#554）。
+ページは控えめな見出しの4つの群に分けます（#554）。アプリ全体に関わるページを先に並べます（2026-12-22の決定）。
 
 | 群 | ページ |
 |---|---|
-| 会話の基本 | 翻訳、音声認識、VRChat、字幕とVR、おしゃべりAI、定型文 |
-| 声と読み取り | テキスト読み上げ、ボイスチェンジャー、チャット読み取り |
-| 使い心地 | デバイス、デザイン、ホットキー |
+| 使い心地 | デザイン、ホットキー |
 | アプリ | アップデート、リソース、高度な設定、実験的機能、ASTAROTについて |
+| 会話の基本 | 翻訳、音声認識、VRChat、字幕とVR、おしゃべりAI、定型文 |
+| 声と読み取り | デバイス、テキスト読み上げ、ボイスチェンジャー、チャット読み取り |
 
 おしゃべりAIと定型文は、その実験的機能がオンのあいだだけメニューに出ます。
 
-群の上の「用途」には使う場所と何に使うかを示します。使う場所は「VR」「デスクトップ」「VRとデスクトップ」のどれか1つです。何に使うかはいくつでも選べ、最後の1つは外せません。
+「用途」はアプリ全体のページと機能のページのあいだに置き、使う場所と何に使うかを示します。使う場所は「VR」「デスクトップ」「VRとデスクトップ」のどれか1つです。何に使うかはいくつでも選べ、最後の1つは外せません。
 
 メニューにはその用途に要るページを出します。用途を選んでも機能のオンとオフは変わりません。
 
@@ -770,9 +803,15 @@ GPUの計測値と上限はリソースのページに置きます。字幕の�
 
 準備が足りないスイッチを押すと、その理由と、用意できるページを開くボタンを出します。オンのスイッチはいつでもオフにできます。開始中と停止中のスイッチには機能の名前も示します。
 
-ファイルへの出力は入力と形式ごとに並べます。保存しているあいだはパネルとVRログにそのことを示し、「保存を停止」を「すべて停止」の隣に置きます。ワークフローを共有する操作では書き出す前にJSONを見せます。
+ファイルへの出力は入力と形式ごとに並べます。保存しているあいだはパネルにそのことを示します。保存だけを終える操作はなく、「すべて停止」がほかのものと一緒に終えます（2026-12-23の決定）。ワークフローを共有する操作では書き出す前にJSONを見せます。
 
 いちばん下の「設定を開く」はメインウィンドウの設定を前に出します。「パネルを閉じる」ではASTAROTがトレイに残り、「ASTAROTを終了」でアプリを終えます（#1538）。トレイのメニューも先頭に「読み上げを停止」とミュートを置きます（#1521）。
+
+Quick Chatは、窓全体が1つの入力面です。文を枠で囲わず、文が増えると窓が伸びます。文の下の線は、VRChatに表示される144文字のうちどこまで使ったかを示し、超えた部分には色を付けます。
+
+窓にタイトルバーはありません。文とボタンのほかの場所をドラッグすると窓が動き、そこではポインターが手の形になります。右上に閉じるアイコンを置きます。
+
+送信ボタンはアイコンだけです。送っている間はスピナーに、送り終えるとチェックに変わります。ツールチップはEnterの働きを示します。VRChatなどの出力先にメッセージが届かなかったときは、出力先と理由を表示します。
 
 Quick Chatは5秒たっても応答がなければ、編集に戻れることを示し、同じメッセージが重なる場合があると知らせます。
 
@@ -798,10 +837,6 @@ Quick Chatは5秒たっても応答がなければ、編集に戻れることを
 - メインウィンドウを隠すか最小化したときは、作業領域の右上に小さいウィンドウを出して同じ操作を置きます。デスクトップが置き場を選べる場合に限ります。
 - 小さいウィンドウに操作を出せなければメインウィンドウを前に戻します。どちらにも出せなければ中核に対話の終了を求めます。
 
-### VR UI
-
-VRログは適用中のワークフローと「すべて停止」を、スクロールする字幕の上に置きます。VR UIのボタンには言葉を書きます。
-
 ### 機能の名前
 
 機能の名前は何をするかで付け、短い技術名を括弧に入れます。「テキスト読み上げ（TTS）」「ボイスチェンジャー（RVC）」「音声認識（ASR）」「チャット読み取り（OCR）」です。コントロールパネルのスイッチ、設定のページ、ホットキー、利用者向けマニュアルで同じ名前を使います。
@@ -815,8 +850,7 @@ VRログは適用中のワークフローと「すべて停止」を、スクロ
 通知は操作部品を覆いません。
 
 - コントロールパネルでは上の停止の操作の下に出します。
-- 設定では内容の列の下端に、メニューの列を避けて出します。読める幅の通知を置けないほど狭いウィンドウでだけ、メニューの列に重なることがあります。
-- グラフではキャンバスの上に出し、取り消せる操作には「元に戻す」を付けます。
+- メインウィンドウでは下部バーに1件ずつ1行で出し、取り消せる操作には「元に戻す」を付けます（2026-12-23の決定）。置く幅が足りないときは、バーのすぐ上に全文を出します。
 
 同じ通知は重ねません。続いている失敗の通知は、閉じるか失敗が終わるまで残します。
 
@@ -848,7 +882,7 @@ VRログは適用中のワークフローと「すべて停止」を、スクロ
 
 群の行は角を丸めた1つの地に載せ、枠も行のあいだの線も引きません。枠は1つのモデルのような実体のあるまとまりにだけ付けます。
 
-読み出しは状態を言葉で書きます。色はその言葉を繰り返すだけで（稼働中はライラック、警告は琥珀色、失敗は赤）、言葉の代わりにはしません。
+読み出しは状態を言葉で書きます。色はその言葉を繰り返すだけで（稼働中はアクセントの色、警告は琥珀色、失敗は赤）、言葉の代わりにはしません。
 
 ### ページの並び
 
@@ -896,7 +930,7 @@ VRログは適用中のワークフローと「すべて停止」を、スクロ
 - コントロールパネルではいつも同じ場所に置き、止めるものがなければ半分の濃さで描きます。押すと「止めています…」「止めました」と言葉で答えます。
 - ノードグラフに「読み上げを停止」はなく、下部バーの「すべて停止」を使います。
 
-「すべて停止」は確認を挟まず、最初に押したときに止めます。返事が来るまで続けて押しても何もしません。結果は下部バーに書きます。
+「すべて停止」はファイルへの保存も終えるので、止める前に確認を出します（2026-12-23の決定）。確認には止まるものを並べます。止めると答えるまでは何も止めず、Escapeで取り消せます。結果は下部バーに書きます。
 
 おしゃべりAIの声は「読み上げを停止」ではなく専用の帯で止めます（2026-11-29の決定）。帯には「対話を終える」と「応答を止める」があり、話し終わりを待つサービスでは「話し終えた」も出します。代理会話では「答えを止める」「再開」「代理会話を終える」を出します。
 
@@ -928,10 +962,10 @@ VRログは適用中のワークフローと「すべて停止」を、スクロ
 
 ### ボタン
 
-- ライラックのボタンは開始や同意のようにダイアログやフォームの目的になる操作に使います。ほかの操作は輪郭だけか地のないボタンにします。
+- アクセントの色で塗ったボタンは開始や同意のようにダイアログやフォームの目的になる操作に使います。ほかの操作は輪郭だけか地のないボタンにします。
 - 何かを止めるボタンと取り除くボタンは、塗りのない赤い文字です。止めるものがないあいだは半分の濃さで描き、場所とフォーカスとツールチップは残します。
-- 塗りのある赤い操作部品は下部バーの「すべて停止」だけです。
-- 取得の前に確認の画面を開くボタンは「取得内容を確認」です。ライラックにはしません。その画面のボタンを押すまで何も取得しないためです。
+- 下部バーの「すべて停止」は赤い四角のアイコンで、ボタンの地は塗りません。ポインターを重ねるとほかのボタンと同じ地が出ます。
+- 取得の前に確認の画面を開くボタンは「取得内容を確認」です。アクセントの色では塗りません。その画面のボタンを押すまで何も取得しないためです。
 - グラフの操作は枠のないアイコンです。名前はツールチップと読み上げ名に入れます。
 
 ### 変わる部分の場所
@@ -967,6 +1001,8 @@ PCにあるモデルはカードから使えます。PCにないモデルは取�
 
 準備の案内は、段ごとに何が足りないかを示します。案内から開いたページには、案内へ戻る道を付けます。案内だけでは何も取得せず、どの機能も始めません。
 
+案内の質問と段は、1つずつ別の枠に入れます。枠の先頭には番号と名前を置き、番号は示しているものだけを数えます。段の状態は右端に置き、縦にそろえます。枠の中では、見つかったものをふつうの行で、対応が要るものを読み出しで示します。枠は段を表すので、進み具合は枠にせず、枠の上に線で示します。
+
 ### 言葉
 
 - 英語の見出し、ラベル、選択肢は文の形で書きます。大文字を保つのは名前と略語だけです（VRChat、OBS Browser Source、API key）。
@@ -987,21 +1023,21 @@ PCにあるモデルはカードから使えます。PCにないモデルは取�
 
 ## 利用者向けマニュアル（site/）
 
-マニュアルは同じDark Studioで作った読むための場所です（2026-11-15に選びました）。アプリの見た目は外枠だけに使い、読む列は落ち着かせます。
+マニュアルは同じDark Studioの方向で作った読むための場所です（2026-11-15に選びました）。アプリの見た目は外枠だけに使い、読む列は落ち着かせます。
 
 1行は日本語で約40文字です。フォントは読む人のものを使い（ウェブフォントは使いません）、コントラストを十分に取ります。
 
 ### 配色
 
-- マニュアルはアプリの配色を明るい配色と暗い配色の両方で使います。Dark Plum、Lilac、Off-Whiteです（[サイトの作り直し](docs/design/site-redesign/README.md)の3）。暗い配色の値はこのファイルの色です。`tools/site_tokens.mjs`が、その値と「色」の決まりで作った明るい配色の値を、`--a-`の役割のトークンとして`site/theme/tokens.css`に書き出します。Pagesのワークフローがそのファイル、色相と彩度の決まり、コントラストを確かめます。マニュアルの部品は役割のトークンだけを使います。配色は読み手のOSが選び、上部のバーには切り替えのスイッチがあります。
+- マニュアルはブランドの配色を明るい配色と暗い配色の両方で使います。アプリのテーマ「Lilac」と同じ、Dark Plum、Lilac、Off-Whiteです（[サイトの作り直し](docs/design/site-redesign/README.md)の3）。暗い配色の値はこのファイルの色です。`tools/site_tokens.mjs`が、その値と「色」の決まりで作った明るい配色の値を、`--a-`の役割のトークンとして`site/theme/tokens.css`に書き出します。Pagesのワークフローがそのファイル、色相と彩度の決まり、コントラストを確かめます。マニュアルの部品は役割のトークンだけを使います。配色は読み手のOSが選び、上部のバーには切り替えのスイッチがあります。
 - Rspressはブランドの色を文字として描く（いまいるページ、ホバー、検索で一致したところ）ので、どちらの配色でも文字として読めるLilacの`state-active`を使います。ボタンのLilacの塗りは`primary`です。
 
 ### ページの部品
 
-- マニュアルの特徴になる要素は、声と文字の機能のページと音声経路のページの上部にある経路の帯です。声や文字が通る段階を並べ、そのページの段階を、選んだものの色であるLilacで光らせます。レーンは向きで色分けしません。送るものを運ぶか、返ってくるものを運ぶかは、レーンの名前が伝えます。ページは自分の経路をfront matterで指定します（`route: tts`）。経路は`site/theme/lib/routes.ts`にあります。仕組みの図とホームページのループは、描き直すまで以前の配色の青と紫のままです（作り直しの段8）。
+- マニュアルの特徴になる要素は、声と文字の機能のページと音声経路のページの上部にある経路の帯です。声や文字が通る段階を並べ、そのページの段階を、選んだものの色であるLilacで光らせます。レーンは向きで色分けしません。送るものを運ぶか、返ってくるものを運ぶかは、レーンの名前が伝えます。ページは自分の経路をfront matterで指定します（`route: tts`）。経路は`site/theme/lib/routes.ts`にあります。仕組みの図とホームページのループは、描き直すまで以前の配色の青と紫のままです（作り直しの段8、[#2594](https://github.com/kein5/astarot/issues/2594)）。
 - 区切りの見出しは題の右へ細い線を引いた形です。上には線を引きません。
-- 注意の枠、「必要なもの」の行（`{.needs}`）、折りたたみは、持ち上げた面の上に置き、周りを細い線で囲みます。状態の色は題と枠線の色合いに出し、警告は琥珀色、危険は赤にします。太い横の帯は使いません。
-- 機能の短い一覧は`{.feature-rows}`にします。リンクになる名前を独立した列に置き、何をするかを1行で書きます。
+- 注意の枠、「必要なもの」の行（`<Needs>`）、折りたたみは、持ち上げた面の上に置き、周りを細い線で囲みます。状態の色は題と枠線の色合いに出し、警告は琥珀色、危険は赤にします。太い横の帯は使いません。
+- 機能の短い一覧は`<FeatureRows>`にします。リンクになる名前を独立した列に置き、何をするかを1行で書きます。
 
 ### ホームページ
 

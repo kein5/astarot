@@ -23,8 +23,10 @@ pub mod sections {
     pub const VOICE_ROUTE: &str = "voice_route";
     /// The engine that recognizes speech.
     pub const TRANSCRIPTION_ENGINE: &str = "transcription_engine";
-    /// The models of speech.cpp, which recognizes on this PC, and their downloads.
+    /// The server and the models of speech.cpp, which recognizes on this PC.
     pub const TRANSCRIPTION_LOCAL: &str = "transcription_local";
+    /// The downloads of its models, under them.
+    pub const TRANSCRIPTION_DOWNLOADS: &str = "transcription_downloads";
     /// The API keys of the recognition services, one's own Whisper server, and their models.
     pub const TRANSCRIPTION_API: &str = "transcription_api";
     /// The thresholds of the Whisper engines' results.
@@ -35,8 +37,10 @@ pub mod sections {
     pub const TRANSCRIPTION_SPEAKER: &str = "transcription_speaker";
     /// The translation's instructions and its processing device.
     pub const TRANSLATION: &str = "translation";
-    /// The model that translates on this PC, and the downloads of the models.
+    /// The model that translates on this PC.
     pub const TRANSLATION_LOCAL: &str = "translation_local";
+    /// The downloads of the models that translate on this PC, under it.
+    pub const TRANSLATION_DOWNLOADS: &str = "translation_downloads";
     /// The API keys of the translation services, and their models.
     pub const TRANSLATION_API: &str = "translation_api";
     /// LM Studio, Ollama and the OpenAI-compatible server.
@@ -53,8 +57,10 @@ pub mod sections {
     pub const TTS_ENGINE: &str = "tts_engine";
     /// The engine one installs, and the servers of speech.cpp one starts oneself.
     pub const TTS_EXTERNAL: &str = "tts_external";
-    /// The bundled servers of speech.cpp: their state, starting them at launch, their models.
+    /// The bundled servers of speech.cpp: their state, starting them at launch.
     pub const TTS_LOCAL: &str = "tts_local";
+    /// The downloads of their models, under them.
+    pub const TTS_DOWNLOADS: &str = "tts_downloads";
     /// The way to the voice route on the Device page.
     pub const TTS_ROUTE: &str = "tts_route";
     /// Hearing speech on one's own speakers too.
@@ -101,10 +107,9 @@ pub mod sections {
     pub const VRCHAT_FORMATS: &str = "vrchat_formats";
     /// The caption overlays of the VR headset.
     pub const VR_CAPTIONS: &str = "vr_captions";
+    pub const VR_LAUNCHER: &str = "vr_launcher";
     /// Whether SteamVR starts the app.
     pub const VR_STEAMVR: &str = "vr_steamvr";
-    /// The VR UI and its launcher.
-    pub const VR_PANEL: &str = "vr_panel";
     /// What the captions show, and voice typing.
     pub const VR_COMMON: &str = "vr_common";
     /// Where each caption overlay of the headset stands and how it looks.
@@ -250,7 +255,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         ..entry(
             "translation.downloads",
             PageId::Translation,
-            sections::TRANSLATION_LOCAL,
+            sections::TRANSLATION_DOWNLOADS,
             model_downloads::TITLE,
             None,
             &[model_downloads::REVIEW],
@@ -437,6 +442,14 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[config_page::transcription::speechcpp_section::LABEL],
     ),
     entry(
+        "transcription.mic_language",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_LOCAL,
+        realtime::MIC_LANGUAGE,
+        Some(text::transcription::MIC_LANGUAGE_DESC),
+        &[realtime::AUTO_LANGUAGE, config_page::transcription::speechcpp_section::LABEL],
+    ),
+    entry(
         "transcription.listening_model",
         PageId::Transcription,
         sections::TRANSCRIPTION_LOCAL,
@@ -444,12 +457,20 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(realtime::LISTENING_MODEL_HELP),
         &[realtime::LISTENING_SAME, config_page::transcription::speechcpp_section::LABEL],
     ),
+    entry(
+        "transcription.listening_language",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_LOCAL,
+        realtime::SPEAKER_LANGUAGE,
+        Some(text::transcription::LISTENING_LANGUAGE_DESC),
+        &[realtime::AUTO_LANGUAGE, config_page::transcription::speechcpp_section::LABEL],
+    ),
     SettingEntry {
         names: &["speech.cpp", "Silero VAD", "VAD"],
         ..entry(
             "transcription.downloads",
             PageId::Transcription,
-            sections::TRANSCRIPTION_LOCAL,
+            sections::TRANSCRIPTION_DOWNLOADS,
             config_page::transcription::speechcpp_section::LABEL,
             Some(text::transcription::LOCAL_DESC),
             &[model_downloads::HELP, model_catalog::group::VAD, model_catalog::group::ASR, model_catalog::group::DIARIZATION],
@@ -688,35 +709,23 @@ pub const SETTINGS: &[SettingEntry] = &[
     SettingEntry {
         advanced: true,
         ..entry(
+            "vr.launcher",
+            PageId::Vr,
+            sections::VR_LAUNCHER,
+            config_page::vr::launcher::LABEL,
+            Some(config_page::vr::launcher::DESC),
+            &[config_page::vr::SECTION_LABEL_LAUNCHER, config_page::vr::SECTION_LABEL_STEAMVR],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
             "vr.steamvr_auto_launch",
             PageId::Vr,
             sections::VR_STEAMVR,
             config_page::vr::steamvr_auto_launch::LABEL,
             Some(config_page::vr::steamvr_auto_launch::DESC),
             &[config_page::vr::SECTION_LABEL_STEAMVR],
-        )
-    },
-    SettingEntry {
-        advanced: true,
-        ..entry(
-            "vr.overlay_vr_panel",
-            PageId::Vr,
-            sections::VR_PANEL,
-            config_page::vr::vr_panel::LABEL,
-            Some(config_page::vr::vr_panel::DESC),
-            &[config_page::vr::SECTION_LABEL_VR_PANEL],
-        )
-    },
-    SettingEntry {
-        advanced: true,
-        under: Some("vr.overlay_vr_panel"),
-        ..entry(
-            "vr.reset_launcher",
-            PageId::Vr,
-            sections::VR_PANEL,
-            config_page::vr::vr_panel::reset_launcher::LABEL,
-            Some(config_page::vr::vr_panel::reset_launcher::DESC),
-            &[],
         )
     },
     SettingEntry {
@@ -891,7 +900,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         ..entry(
             "tts.downloads",
             PageId::Tts,
-            sections::TTS_LOCAL,
+            sections::TTS_DOWNLOADS,
             config_page::tts::local_section::LABEL,
             Some(config_page::tts::local_section::DESC),
             &[speech_servers::SETUP_TITLE, model_catalog::group::JAPANESE, model_catalog::group::MULTILINGUAL, voice_ui::voicevox::TITLE, model_catalog::group::VOICEVOX],
@@ -1163,12 +1172,12 @@ pub const SETTINGS: &[SettingEntry] = &[
         config_page::appearance::theme::LABEL,
         Some(config_page::appearance::theme::DESC),
         &[
+            config_page::appearance::theme::presets::GRAPHITE,
             config_page::appearance::theme::presets::DARK_PLUM,
             config_page::appearance::theme::presets::MIDNIGHT,
             config_page::appearance::theme::presets::LAGOON,
             config_page::appearance::theme::presets::FOREST,
             config_page::appearance::theme::presets::ROSE,
-            config_page::appearance::theme::presets::GRAPHITE,
             config_page::appearance::theme::CUSTOM,
         ],
     ),
@@ -1867,16 +1876,14 @@ mod tests {
         let _language = astarot_i18n::testing::use_language("en");
         let drawn = |entry: &SettingEntry| entry.section != sections::VOICE_ROUTE && entry.section != sections::VIRTUAL_MIC;
         // What is left is found on the pages that are drawn: the mute sync, the speech of the
-        // microphone and the monitor of the TTS page, the Device page's microphone, the desktop
-        // captions (which show what the microphone heard), the input the voice changer converts, the voice
-        // changer's block length and chat reading (which translates as the microphone does)
-        // speak of the microphone too.
+        // microphone and the monitor of the TTS page, the Device page's microphone, the input the
+        // voice changer converts, the voice changer's block length and chat reading (which
+        // translates as the microphone does) speak of the microphone too.
         let without_voice: Vec<&str> = search("microphone", "en", drawn).iter().map(|entry| entry.id).collect();
         assert_eq!(
             without_voice,
             [
                 "vrchat.vrc_mic_mute_sync",
-                "vr.desktop_overlay",
                 "tts.monitor",
                 "tts.mic_mode",
                 "tts.conversion",

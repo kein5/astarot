@@ -1,5 +1,6 @@
-//! speech.cpp requests over real local HTTP (tests/voice/test_tts.py,
-//! test_tts_model_options.py and the health checks of test_tts_toggle.py).
+//! speech.cpp requests over real local HTTP. Ported from the Python backend's
+//! tests/voice/test_tts.py, test_tts_model_options.py and the health checks of
+//! test_tts_toggle.py (v0.5.2).
 
 mod common;
 
@@ -476,6 +477,32 @@ fn unsupported_or_unknown_options_never_post() {
         let error = collect(&SpeechCppTts::new(&server.url).unwrap(), "private text", &CancelToken::new(), &options).unwrap_err();
         assert_eq!(error.code(), code);
         assert!(server.posts().is_empty());
+    }
+}
+
+/// Decided on 2026-12-23: the text is read without a saved value the running model does not take.
+/// The value stays saved, and a model that takes it gets it again.
+#[test]
+fn a_saved_option_goes_only_to_a_model_that_takes_it() {
+    let role = |role: &str| [("voice", "none"), ("seed", "43"), ("instructions", "穏やかに"), ("voice_caption", "低い声"), ("style_tag", "calm")].map(|(field, value)| (format!("{role}_{field}"), json!(value)));
+    let settings = astarot_tts::VoiceSettings::from_value(&role("japanese").into_iter().chain(role("multilingual")).collect()).unwrap();
+    for role in ["japanese", "multilingual"] {
+        for (document, sent) in [
+            (card(false, false, MAX), json!({"input": "本文"})),
+            (card(true, false, MAX), json!({"input": "本文", "seed": 43})),
+            (card(false, true, MAX), json!({"input": "本文", "instructions": "穏やかに"})),
+            // It takes a seed, and none above 42.
+            (card(true, true, 42), json!({"input": "本文", "instructions": "穏やかに"})),
+            (v5_card(), json!({"input": "[calm]本文", "seed": 43, "instructions": "穏やかに", "voice_caption": "低い声", "model": "Irodori-TTS-v5-Small"})),
+        ] {
+            let server = PcmServer::start(catalog(document).0);
+            let client = SpeechCppTts::new(&server.url).unwrap();
+            let read = collect(&client, "本文", &CancelToken::new(), &settings.options_for_role(role).unwrap());
+            assert!(read.is_ok(), "{role}, {sent}: {read:?}");
+            let mut body = json!({"voice": "none", "language": "ja", "response_format": "pcm"});
+            body.as_object_mut().unwrap().extend(sent.as_object().unwrap().clone());
+            assert_eq!(server.posts(), [("/v1/audio/speech".to_string(), body)], "{role}");
+        }
     }
 }
 
