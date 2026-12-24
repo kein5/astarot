@@ -2119,10 +2119,12 @@ impl App for SettingsApp {
                 NodeGraphAction::OpenSetting(id) => {
                     self.graph_workspace = false;
                     if !self.frame.open_setting(id) {
-                        self.frame.open_page(PageId::AdvancedSettings);
+                        // Its section is not on this device: the page says why.
+                        self.frame.open_page(crate::settings_frame::SettingEntry::find(id).map_or(PageId::AdvancedSettings, |entry| entry.page));
                     }
                     ui.request_repaint();
                 }
+                NodeGraphAction::OpenControlPanel => self.platform.commands.send(AppCommand::OpenControlPanel),
                 NodeGraphAction::Checklist => {
                     self.first_run.open_checklist();
                     ui.request_repaint();
@@ -3256,8 +3258,11 @@ impl SettingsApp {
         for view in self.switches.views(&inputs, Instant::now()) {
             if view.feature == Feature::MicInput { summary.mic_level = view.level; }
             if view.starting { summary.starting.push(view.feature); }
-            if view.block.is_some_and(|block| block.budget.is_some()) {
+            if view.block.as_ref().is_some_and(|block| block.budget.is_some()) {
                 summary.budget_holds.push(view.feature);
+            }
+            if !view.on && !view.pending {
+                summary.off.push((view.feature, view.block));
             }
         }
         // The refusal of a press comes first: it is the newest.

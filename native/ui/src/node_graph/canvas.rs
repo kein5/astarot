@@ -22,7 +22,7 @@ use segal_cpui::{ItemMark, SegalTheme};
 use super::card_frame::{
     CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, CardSettingsLayout,
     CARD_FOOT_HEIGHT, CARD_HEADER_HEIGHT, CARD_RADIUS, DRAWER_SECONDS, PORT_OVERHANG, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
-    card_drawer_handle, card_height, card_settings_top,
+    card_drawer_handle, card_height, card_settings_top, card_status_way,
     hit_test_at, paint_card_frame, paint_ghost_card, port_center_at,
 };
 use super::catalog::{
@@ -1961,6 +1961,7 @@ fn render_node_widget(
         Some(problem) => (ItemMark::Attention, problem.clone()),
         None => meta.face(),
     };
+    let way = meta.leads().filter(|_| problem.is_none() && !status_line.is_empty());
     let toggle_on = meta.enabled;
     let turn = segal_cpui::mark_turn(ui, theme, mark);
     let feedback = CardFeedback::sample(ui, selected, toggle_on);
@@ -2000,6 +2001,8 @@ fn render_node_widget(
             if roving_tab_stop {
                 canvas = canvas.keys(&NODE_KEYS);
             }
+            // Words that lead somewhere are a button of their own, over the card.
+            let foot = if way.is_some() { String::new() } else { status_line.clone() };
             let resp = canvas.paint(move |p| {
                 let hovered = p.response().hovered();
                 let focused = p.response().focused();
@@ -2043,7 +2046,7 @@ fn render_node_widget(
                     show_detail,
                     mark,
                     turn,
-                    status_text: &status_line,
+                    status_text: &foot,
                     level_meter: level,
                     in_ports: &in_ports,
                     out_ports: &out_ports,
@@ -2059,6 +2062,22 @@ fn render_node_widget(
                 ui.tooltip(&resp, format!("{aria}\n{}", ng::RESIZE_HINT));
             }
             result = Some(resp);
+            // There with and without words that lead somewhere: what follows keeps its state.
+            ui.column().absolute().left(PORT_OVERHANG).top(full_h - CARD_FOOT_HEIGHT).children(|ui| {
+                let Some(way) = way else { return };
+                let detail = meta.idle.as_ref().map_or(&status_line, |idle| &idle.detail);
+                let label = super::idle::way_label(way).unwrap_or_default();
+                let name = format!("{label} · {}\n{detail}", meta.title);
+                let (words, pressed) = card_status_way(ui, &theme_copy, width, has_settings, mark, &status_line, &name, show_detail, roving_tab_stop);
+                if pressed {
+                    actions.push(way.clone());
+                }
+                used.hovered = words.hovered();
+                used.focused = words.focused();
+                if active_wire.is_none() && !words.pressed() && (words.hovered() || words.focused()) {
+                    ui.tooltip(&words, format!("{detail}\n{label}"));
+                }
+            });
             if has_settings {
                 let name = if open { ng::settings::HIDE } else { ng::settings::SHOW };
                 let name = name.message().arg("name", meta.title.as_str()).to_string();
@@ -2067,8 +2086,8 @@ fn render_node_widget(
                     let (handle, pressed) = card_drawer_handle(ui, &theme_copy, width, grown, &name, show_detail, roving_tab_stop);
                     toggled = pressed;
                     used.keyed = pressed && !handle.clicked();
-                    used.hovered = handle.hovered();
-                    used.focused = handle.focused();
+                    used.hovered |= handle.hovered();
+                    used.focused |= handle.focused();
                     if active_wire.is_none() && !handle.pressed() && (handle.hovered() || handle.focused()) {
                         ui.tooltip(&handle, &name);
                     }

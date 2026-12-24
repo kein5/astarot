@@ -39,6 +39,8 @@ const STATUS_MARK_X: f32 = 20.5;
 const STATUS_MARK_SIZE: f32 = 13.0;
 /// Where the words of the state start.
 pub const STATUS_TEXT_X: f32 = 34.0;
+/// The room of the arrow after words that lead somewhere.
+const STATUS_ARROW_WIDTH: f32 = 12.0;
 
 /// Port circle diameter and radius.
 pub const PORT_DIAMETER: f32 = 13.0;
@@ -431,17 +433,11 @@ pub fn paint_card_frame(
     let size = if spec.show_detail { STATUS_MARK_SIZE } else { STATUS_MARK_SIZE + 5. };
     paint_mark_in(p, spec.mark, mark_color, (ox + STATUS_MARK_X - size / 2., foot_y - size / 2.), size, spec.turn);
     let handle = if spec.settings.is_some() { DRAWER_HANDLE_WIDTH + DRAWER_HANDLE_END - 12.0 } else { 0.0 };
-    // The words can take a second size on a graph drawn small, where the names of the ports do not fit.
-    let status_size = if spec.show_detail { theme.typography.description } else { theme.typography.description.min(20.0) };
-    let status_font = Font::ui(status_size);
+    let status_font = status_font(theme, spec.show_detail);
     let meter = if spec.show_detail && spec.level_meter.is_some() { 34.0 } else { 0.0 };
-    let room = (width - STATUS_TEXT_X - 12.0 - handle - meter).max(40.0);
+    let room = (status_room(width, spec.settings.is_some()) - meter).max(40.0);
     let words = fit_text_width(p, status_font, spec.status_text, room);
-    let status_color = match spec.mark {
-        ItemMark::Attention | ItemMark::Failed => mark_color,
-        ItemMark::Off | ItemMark::Stopped | ItemMark::Starting | ItemMark::Running => palette.secondary_text,
-    };
-    p.text(status_font, (ox + STATUS_TEXT_X, text_top(foot_y, status_font)), &words, status_color);
+    p.text(status_font, (ox + STATUS_TEXT_X, text_top(foot_y, status_font)), &words, status_color(theme, spec.mark));
     if let Some(level) = spec.level_meter.filter(|_| spec.show_detail) {
         paint_level_meter(p, ox + width - 12.0 - handle - 26.0, foot_y - 6.5, level.clamp(0.0, 1.0), STATUS_ACTIVE_GREEN, palette.border);
     }
@@ -486,6 +482,18 @@ pub fn paint_card_frame(
                 palette.secondary_text.alpha(label_alpha),
             );
         }
+    }
+}
+
+/// The words can take a second size on a graph drawn small, where the names of the ports do not fit.
+fn status_font(theme: &SegalTheme, detail: bool) -> Font {
+    Font::ui(if detail { theme.typography.description } else { theme.typography.description.min(20.0) })
+}
+
+fn status_color(theme: &SegalTheme, mark: ItemMark) -> Color {
+    match mark {
+        ItemMark::Attention | ItemMark::Failed => mark.color(theme),
+        ItemMark::Off | ItemMark::Stopped | ItemMark::Starting | ItemMark::Running => theme.palette.secondary_text,
     }
 }
 
@@ -537,6 +545,50 @@ pub fn card_drawer_handle(ui: &mut Ui<'_>, theme: &SegalTheme, card_width: f32, 
     let keyed = keyboard && (ui.key_pressed_on(&response, Key::Enter) || ui.key_pressed_on(&response, Key::Space));
     let pressed = response.clicked() || keyed;
     (response, pressed)
+}
+
+/// The words of the state at the foot of a card, as a button that leads to where what they say is
+/// changed. It takes the place of [`CardFrameSpec::status_text`]; declare it as
+/// [`card_drawer_handle`], whose room it leaves free with `settings`. `name` says what a press does.
+/// Answers its response and whether it was pressed.
+#[allow(clippy::too_many_arguments)]
+pub fn card_status_way(ui: &mut Ui<'_>, theme: &SegalTheme, card_width: f32, settings: bool, mark: ItemMark, words: &str, name: &str, detail: bool, keyboard: bool) -> (Response, bool) {
+    let mut response = None;
+    // From the left of the mark, which belongs to the words.
+    let start = STATUS_MARK_X - STATUS_MARK_SIZE;
+    let room = status_room(card_width, settings);
+    let words = words.to_owned();
+    ui.row().h(CARD_FOOT_HEIGHT).pl(start).children(|ui| {
+        let mut canvas = ui.canvas(STATUS_TEXT_X - start + room, CARD_FOOT_HEIGHT).aria_role(Role::Button).aria_label(name).rounded(theme.radii.small);
+        if keyboard {
+            canvas = canvas.keys(&[Key::Enter, Key::Space]);
+        }
+        let (font, color, lit_color) = (status_font(theme, detail), status_color(theme, mark), theme.palette.text);
+        response = Some(canvas.paint(|p| {
+            let (left, middle) = (STATUS_TEXT_X - start, CARD_FOOT_HEIGHT * 0.5);
+            let color = if p.response().hovered() || p.response().focused() { lit_color } else { color };
+            let words = fit_text_width(p, font, &words, room - STATUS_ARROW_WIDTH);
+            p.text(font, (left, text_top(middle, font)), &words, color);
+            let end = left + p.measure(font, &words) + 6.0;
+            let mut arrow = Path::new();
+            arrow.move_to(end, middle - 3.6).line_to(end + 3.6, middle).line_to(end, middle + 3.6);
+            p.stroke_path(&arrow, StrokeStyle::new(1.5).cap(LineCap::Round).join(LineJoin::Round), color);
+        }));
+    });
+    let response = response.expect("the button is drawn");
+    if response.hovered() {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
+    let keyed = keyboard && (ui.key_pressed_on(&response, Key::Enter) || ui.key_pressed_on(&response, Key::Space));
+    let pressed = response.clicked() || keyed;
+    (response, pressed)
+}
+
+/// The room for the words of the state on a card that is `width` wide, beside the handle of its
+/// `settings`.
+fn status_room(width: f32, settings: bool) -> f32 {
+    let handle = if settings { DRAWER_HANDLE_WIDTH + DRAWER_HANDLE_END - 12.0 } else { 0.0 };
+    (width - STATUS_TEXT_X - 12.0 - handle).max(40.0)
 }
 
 /// The row under the settings of an opened card: `words` at its end lead to all of the node's
