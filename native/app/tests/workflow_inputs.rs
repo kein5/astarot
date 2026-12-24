@@ -22,7 +22,7 @@ use astarot_test_fakes::transcription_capture::FakeCapture;
 use astarot_transcription::capture::Source;
 use astarot_ui::feature_switches::Feature;
 use astarot_ui::{RealtimeController, SettingsApp};
-use cpui::accesskit::Role;
+use cpui::accesskit::{Role, Toggled};
 use segal_cpui::FontConfig;
 use serde_json::{Value, json};
 use support::{Stage, eventually};
@@ -283,4 +283,28 @@ fn apply_says_which_inputs_it_starts() {
     run.stage.click(Role::Button, &ng::APPLY_ROUTE.to_string());
     assert_eq!(run.recording(1), [Source::Mic]);
     assert!(run.is_on());
+}
+
+/// The default workflow runs with its chatbox off, which waits for consent. Its row says that
+/// another version runs only once a change in the settings waits for the next start.
+#[test]
+fn the_row_of_the_default_workflow_tells_of_another_version_only_after_a_change() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut run = Run::start("haas-ja", WorkflowTemplate::CaptionOnly, &[]);
+    let listening = |run: &Run, on: bool| {
+        run.realtime.backend().core().config().set("ROUTE_SWITCHES", json!({ "speaker_caption": { "on": on } })).unwrap();
+    };
+    listening(&run, false);
+    let name = ng::sidebar::DEFAULT_NAME.to_string();
+    let row = |stage: &Stage<SettingsApp>| stage.labels(Role::Button).into_iter().find(|label| label.contains(&name)).expect("its row");
+    run.stage.click(Role::Switch, &name);
+    run.stage.frames_until("the default workflow is on", |stage| {
+        stage.find(Role::Switch, &name).is_some_and(|switch| switch.toggled() == Some(Toggled::True))
+    });
+    run.stay(Duration::from_millis(300));
+    let other = ng::sidebar::DIFFERENT.to_string();
+    assert!(!row(&run.stage).contains(&other), "{}", row(&run.stage));
+
+    listening(&run, true);
+    run.stage.frames_until("the row tells of the change", |stage| row(stage).contains(&other));
 }

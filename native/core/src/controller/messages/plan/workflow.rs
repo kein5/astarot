@@ -182,7 +182,7 @@ impl Core {
     }
 
     pub fn workflow_differs(&self, editor: &Project) -> bool {
-        self.running_workflow().is_some_and(|p| p != *editor)
+        self.running_workflow().is_some_and(|p| !p.is_run_of(editor))
     }
 
     pub fn start_workflow(
@@ -801,6 +801,35 @@ mod tests {
         assert!(!c.output_route(Some("chat_chatbox")).on);
         assert_eq!(c.running_workflow().unwrap().id, 0);
         assert!(c.active_project().is_none());
+    }
+
+    #[test]
+    fn what_waits_for_consent_makes_no_other_version_of_the_default_workflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let captions = |on: bool| c.config().set("ROUTE_SWITCHES", json!({ "speaker_caption": { "on": on } })).unwrap();
+        captions(false);
+        for send in [false, true] {
+            c.config().write(keys::SEND_MESSAGE_TO_VRC, send).unwrap();
+            assert!(c.activate_workflow(c.default_project(), c.revoke_delivery()));
+            // It runs with the chatbox off, and turning it on again would change nothing.
+            assert_ne!(c.running_workflow(), Some(c.default_project()));
+            assert!(!c.output_route(Some("mic_chatbox")).on && !c.output_route(Some("chat_chatbox")).on, "{send}");
+            assert!(!c.workflow_differs(&c.default_project()));
+        }
+        // A route that was off then stays off until the workflow is turned on again.
+        captions(true);
+        assert!(!c.output_route(Some("speaker_caption")).on);
+        assert!(c.workflow_differs(&c.default_project()));
+        assert!(c.activate_workflow(c.default_project(), c.revoke_delivery()));
+        assert!(!c.workflow_differs(&c.default_project()));
+
+        // Consent given in a saved workflow while it runs changes what is sent.
+        let saved = save(&c, "A");
+        assert!(c.activate_workflow(saved.clone(), c.revoke_delivery()));
+        let mut agreed = saved;
+        agreed.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap().confirm_consent();
+        assert!(c.workflow_differs(&agreed));
     }
 
     #[test]

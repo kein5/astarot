@@ -295,6 +295,17 @@ fn a_press_anywhere_on_a_row_starts_the_workflow_and_the_core_agrees() {
 }
 
 #[test]
+fn the_default_workflow_that_was_just_turned_on_is_no_other_version() {
+    let mut stage = Stage::open(&[]);
+    let name = words::DEFAULT_NAME.to_string();
+    stage.press_row(&name);
+    stage.settle();
+    assert!(stage.is_on(&name));
+    let said = stage.find(Role::Switch, &name).unwrap().description().unwrap_or_default().to_owned();
+    assert!(!said.is_empty() && !said.contains(&words::DIFFERENT.to_string()), "{said}");
+}
+
+#[test]
 fn a_row_shows_what_its_workflow_uses_only_while_it_is_on() {
     let mut stage = Stage::new(&["配信用"]);
     let mut project = *stage.saved("配信用");

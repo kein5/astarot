@@ -265,6 +265,7 @@ The applied workflow is not remembered. After a launch, the default workflow is 
 
 - Under its name, the row of the workflow that is on has a small icon for each input and output it uses: the icon of its card, in color while it runs and gray while it does not (decided on 2026-12-23). The inputs come first: the microphone, listening, chat reading and Talk AI. The outputs follow: the VRChat chat, text to speech, the voice changer, the captions and the files. A microphone that runs shows here even when no node of the workflow accounts for it. The panel inside VR has the same rows.
 - A few words follow the icons only for what needs the user: a part failed, safe mode holds a part back, another version runs, or the state is not known. An icon that failed is red. A row that is off has words only when its file cannot be read, when it is read-only or when its state is not known. The words go before the icons where there is little room, and "+2" stands for two icons that did not fit.
+- "Running a different version" shows when the workflow on the screen is not the one that was turned on, for example after an edit or after a route was turned on in the settings. The default workflow runs with its chatbox off, because the chatbox needs [consent](#consent), and that alone does not count as a different version (decided on 2026-12-24).
 - The microphone and listening nodes show the level. While the applied workflow has unsaved edits, the mark stays on the nodes that the edits do not change, and the flow along the wires stops.
 - Recording that this workflow did not start is shown as "Recording outside this node".
 - A feature that safe mode holds back says so on its node.
@@ -590,6 +591,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 - オンのワークフローの行は名前の下に、そのワークフローが使う入力と出力を小さなアイコンで並べる。絵柄はカードと同じで、動いている間は色が付き、止まっている間は灰色になる（2026-12-23の決定）。先に入力（マイク、スピーカー聞き取り、チャット読み取り、おしゃべりAI）、続けて出力（VRChatチャット送信、読み上げ、ボイスチェンジャー、字幕、ファイル）を置く。マイクが動いていれば、ワークフローのノードによらない収音でもここに出す。VRの中のパネルの行も同じである。
 - アイコンの後ろに短い言葉を添えるのは、利用者の対応が要るときだけである。一部が失敗した、安全モードが一部を制限している、別の版が動いている、状態が分からない、のどれかを示す。失敗したもののアイコンは赤くする。オフの行に言葉を出すのは、保存元を読み込めない、読み取り専用、状態が分からない、のどれかのときだけである。場所が足りないときは言葉を優先し、入らなかったアイコンの数を「+2」のように示す。
+- 「別の版が動作中」は、画面のワークフローが、オンにしたときのものと違うときに出す。編集したときや、設定で経路をオンにしたときがそうである。既定のワークフローは、[同意](#同意)の要るチャットボックスをオフにして動くが、それだけの違いは別の版とみなさない（2026-12-24の決定）。
 - マイクと聞き取りのノードには音量を出す。適用中のワークフローに未保存の変更がある間も、変更していないノードの印は残し、線の流れは止める。
 - このワークフローが始めたのではない収音は「ノード外で収音中」と表示する。
 - 安全モードが止めている機能は、そのノードに表示する。
