@@ -60,7 +60,7 @@ Before you post or update, search the text for people's names and local paths.
    gh pr create --base main --title "<type>(<scope>): <summary>" --body-file <description-file>
    ```
 
-3. Write the description following `.github/pull_request_template.md`. Its comments say what goes in each section. It is in Japanese, with the key points in English at the top of the summary (decision of 2026-12-02). Apart from those key points and the headings, which give both languages, write in Japanese only. The Japanese follows `docs/writing/japanese-guideline.md`, and the English follows `docs/writing/english-guideline.md`. Issue bodies and comments that agents write take the same form (`AGENTS.md`). Descriptions written before the decision keep their split form and are not rewritten.
+3. Write the description following `.github/pull_request_template.md`. Its comments say what goes in each section. It is in Japanese, with the key points in English at the top of the summary (decision of 2026-12-02). Apart from those key points and the headings, which give both languages, write in Japanese only. The writing guidelines in `docs/writing/` do not cover it. Issue bodies and comments that agents write take the same form (`AGENTS.md`). Descriptions written before the decision keep their split form and are not rewritten.
 
 4. Check whether you changed a file of the code owner (`.github/CODEOWNERS`). This prints each one:
 
