@@ -182,7 +182,7 @@ impl Core {
     }
 
     pub fn workflow_differs(&self, editor: &Project) -> bool {
-        self.running_workflow().is_some_and(|p| p != *editor)
+        self.running_workflow().is_some_and(|p| !p.is_run_of(editor))
     }
 
     pub fn start_workflow(
@@ -419,6 +419,7 @@ impl Core {
 mod tests {
     use super::super::{free_graph::WorkflowTemplate, graph};
     use super::*;
+    use crate::config::LanguageChoice;
     use crate::controller::{Services, test_support::core};
     use std::fs;
 
@@ -801,6 +802,76 @@ mod tests {
         assert!(!c.output_route(Some("chat_chatbox")).on);
         assert_eq!(c.running_workflow().unwrap().id, 0);
         assert!(c.active_project().is_none());
+    }
+
+    #[test]
+    fn what_waits_for_consent_makes_no_other_version_of_the_default_workflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let captions = |on: bool| c.config().set("ROUTE_SWITCHES", json!({ "speaker_caption": { "on": on } })).unwrap();
+        captions(false);
+        for send in [false, true] {
+            c.config().write(keys::SEND_MESSAGE_TO_VRC, send).unwrap();
+            assert!(c.activate_workflow(c.default_project(), c.revoke_delivery()));
+            // It runs with the chatbox off, and turning it on again would change nothing.
+            assert_ne!(c.running_workflow(), Some(c.default_project()));
+            assert!(!c.output_route(Some("mic_chatbox")).on && !c.output_route(Some("chat_chatbox")).on, "{send}");
+            assert!(!c.workflow_differs(&c.default_project()));
+        }
+        // A route that was off then stays off until the workflow is turned on again.
+        captions(true);
+        assert!(!c.output_route(Some("speaker_caption")).on);
+        assert!(c.workflow_differs(&c.default_project()));
+        assert!(c.activate_workflow(c.default_project(), c.revoke_delivery()));
+        assert!(!c.workflow_differs(&c.default_project()));
+
+        // Consent given in a saved workflow while it runs changes what is sent.
+        let saved = save(&c, "A");
+        assert!(c.activate_workflow(saved.clone(), c.revoke_delivery()));
+        let mut agreed = saved;
+        agreed.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap().confirm_consent();
+        assert!(c.workflow_differs(&agreed));
+    }
+
+    #[test]
+    fn languages_alone_make_no_other_version_of_the_default_workflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let mut routes = json!({ "speaker_caption": { "on": false }, "ocr_caption": { "translate": false } });
+        c.config().set("ROUTE_SWITCHES", routes.clone()).unwrap();
+        assert!(c.activate_workflow(c.default_project(), c.revoke_delivery()));
+        let started = c.running_workflow().unwrap();
+
+        // The settings lead its languages and its translator while it runs.
+        c.config().write(keys::SELECTED_TAB_NO, "2".into()).unwrap();
+        let preset = c.default_project();
+        let mut targets = c.config().read(keys::SELECTED_TARGET_LANGUAGES);
+        *targets.tab_mut("2").unwrap().first_mut().unwrap() = LanguageChoice::new("French", "France", true);
+        c.config().write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+        let languages = c.default_project();
+        let mut engines = c.config().read(keys::SELECTED_TRANSLATION_ENGINES);
+        engines.set("2", "DeepL_API");
+        c.config().store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        let translator = c.default_project();
+        for (before, now) in [(&started, &preset), (&preset, &languages), (&languages, &translator)] {
+            assert_ne!(before, now);
+            assert!(!c.workflow_differs(now), "{}", now.languages());
+        }
+        // A route that waits for the next start is still told beside them.
+        routes["speaker_caption"]["on"] = json!(true);
+        c.config().set("ROUTE_SWITCHES", routes).unwrap();
+        assert!(c.workflow_differs(&c.default_project()));
+
+        // A saved workflow keeps its languages until it is applied again.
+        let saved = save(&c, "A");
+        assert!(c.activate_workflow(saved.clone(), c.revoke_delivery()));
+        let mut edited = saved.clone();
+        edited.tab = "1".into();
+        edited.sync_graph();
+        assert!(c.workflow_differs(&edited));
+        edited = saved;
+        edited.take_languages_of(&started);
+        assert!(c.workflow_differs(&edited));
     }
 
     #[test]

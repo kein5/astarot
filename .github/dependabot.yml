@@ -37,6 +37,11 @@ updates:
     cooldown:
       default-days: 14
     groups:
+      # windows and windows-core build only at the same version, and windows-sys is released with
+      # them (#2492). First, and with every update type: Dependabot leaves an update such as 0.62 to
+      # 0.101 out of the group below.
+      windows-bindings:
+        patterns: ["windows", "windows-*"]
       cargo-minor-and-patch:
         update-types: [minor, patch]
     commit-message:

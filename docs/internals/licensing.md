@@ -826,6 +826,7 @@ On 2026-12-07, the decision of 2026-12-02 not to override `ws` changed. Remotion
 - 8.23.0 is the first release with the fix. It came out on 2026-11-12, so it was public for 25 days on 2026-12-07 ([development guide](../development.md)). 8.23.1 came out on 2026-11-27 and had been public for less than 14 days.
 - 8.23.0 is MIT, the same as 8.21.0. It has no dependencies, and asks for the same optional `bufferutil` and `utf-8-validate` and the same Node.js.
 - The override goes once a Remotion release asks for `ws` 8.23.0 or later; `ws` then follows Remotion's updates again. A test fails when that happens (`tests/devtools/test_lockfile_exceptions.py`).
+- The override was removed on 2026-12-24 with the update to Remotion 4.0.549, whose `@remotion/renderer` asks for exactly `ws` 8.23.0. The lock file keeps `ws` 8.23.0.
 
 ## parse5 8.1.1 for the user guide (2026-12-22)
 
@@ -1815,6 +1816,7 @@ UIの部品のカタログ（Storybook、`src-ui/views/kit_catalog/`）のため
 - 8.23.0は直った最初の版。2026-11-12に出ていて、2026-12-07の時点で公開から25日たっている（[開発の手引き](../development.md)）。8.23.1は2026-11-27に出ていて、公開から14日たっていなかった。
 - 8.23.0は8.21.0と同じMIT。依存はなく、任意の`bufferutil`と`utf-8-validate`、求めるNode.jsも同じ。
 - Remotionの版が`ws` 8.23.0以上を求めるようになったら、このoverrideを外し、`ws`をRemotionの更新に任せる形に戻す。そうなると試験が失敗して知らせる（`tests/devtools/test_lockfile_exceptions.py`）。
+- 2026-12-24に、Remotion 4.0.549への更新に合わせてこのoverrideを外した。この版の`@remotion/renderer`は、ちょうど`ws` 8.23.0を求める。lockファイルの`ws`は8.23.0のまま。
 
 ## 利用者ガイドのparse5 8.1.1（2026-12-22）
 

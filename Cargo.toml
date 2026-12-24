@@ -53,7 +53,7 @@ license = "MIT"
 # `workspace = true` and adds the features it needs; the features stay the member's own. Versions
 # follow the 14-day rule (docs/development.md).
 [workspace.dependencies]
-unicode-segmentation = "=1.13.3"
+unicode-segmentation = "=1.14.0"
 image = { version = "=0.25.10", default-features = false }
 base64 = "=0.23.1"
 cpui = "=0.4.2"
@@ -63,7 +63,7 @@ flate2 = "=1.1.11"
 httparse = "=1.10.1"
 # WAV files: the RVC worker's samples and the saved phrases' audio (#1746).
 hound = "=3.5.1"
-jiff = "=1.1.0"
+jiff = "=1.1.1"
 libc = "=0.2.191"
 # The version `ort` loads ONNX Runtime with.
 libloading = "=0.9.1"
@@ -73,9 +73,9 @@ libloading = "=0.9.1"
 # DirectML folder under "Application worker" in native/rvc-runtime/README.md.
 ort = { version = "=2.0.0-rc.15", default-features = false }
 proptest = { version = "=1.12.0", default-features = false }
-rcgen = { version = "=0.14.11", default-features = false }
+rcgen = { version = "=0.14.12", default-features = false }
 rustls = { version = "=0.23.48", default-features = false }
-serde = "=1.0.229"
+serde = "=1.0.230"
 serde_json = "=1.0.157"
 sha2 = "=0.11.3"
 # Tar archives: the RVC runtime's .tgz, and the tar.gz an update of the tar.gz copy unpacks.
