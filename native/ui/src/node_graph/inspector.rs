@@ -404,7 +404,8 @@ pub(super) fn show_inspector(
     let band = Band::of(meta, emergency_stopped);
     // What a node lacks comes before what it would use.
     let usage = if matches!(band.mark, ItemMark::Attention | ItemMark::Failed) && band.way != Some(InspectorAction::OpenResources) { None } else {
-        models.usage(meta, &settings.state.values.voice, meta.card_state == NodeCardState::Running)
+        let listening = node.is_some_and(|node| super::node_models::is_listening(node, &project.graph));
+        models.usage(meta, listening, meta.card_state == NodeCardState::Running)
     };
     // A short panel scrolls everything under its heading.
     let tall = panel.h >= FIXED_PARTS_FROM * scale;

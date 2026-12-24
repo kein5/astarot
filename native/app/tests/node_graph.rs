@@ -27,6 +27,7 @@ use astarot_core::backend::Options as CoreOptions;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::messages::plan::Project;
+use astarot_core::controller::messages::plan::runtimes::is_recognition;
 use astarot_core::controller::messages::plan::free_graph::{
     ADDABLE_NODE_KINDS, GraphEdge, GraphNode, NodeCategory, PortKind, WorkflowTemplate, category_for_kind,
     requires_consent_kind,
@@ -1074,7 +1075,7 @@ fn synthetic_50_node_80_edge_project(base: &Project) -> Project {
         "core.asr",
         "core.translate",
         "core.glossary",
-        "core.tts.voicevox",
+        "core.tts.voicevox_app",
         "core.rvc",
         "core.talk_ai",
         "core.caption",
@@ -5367,7 +5368,9 @@ fn tab_stays_in_a_graph_dialog_and_on_stop_all() {
     template.push(ng::stage2::TEMPLATE_CREATE_BUTTON.to_string());
     let mut add = vec![ng::stage2::ADD_NODE_TITLE.to_string()];
     for category in NodeCategory::ALL {
-        for kind in ADDABLE_NODE_KINDS.iter().filter(|kind| category_for_kind(kind) == category) {
+        // The recognition services have no nodes here: they run on Windows alone.
+        let kinds = ADDABLE_NODE_KINDS.iter().filter(|kind| !is_recognition(kind) || **kind == "core.asr.speechcpp");
+        for kind in kinds.filter(|kind| category_for_kind(kind) == category) {
             let name = display_kind_name(kind);
             add.push(if requires_consent_kind(kind) { format!("{name} ({})", ng::stage2::STATUS_CONFIRM_ARIA) } else { name });
         }

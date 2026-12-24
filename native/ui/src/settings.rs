@@ -1343,20 +1343,23 @@ impl SettingsApp {
     /// Says on a page of the common settings that the applied workflow does not take its values,
     /// where a node holds its own.
     fn tell_node_values(&self, ui: &mut Ui<'_>, theme: &SegalTheme, page: PageId) {
-        use astarot_i18n::keys::config_page::device as device_text;
-        use astarot_i18n::keys::{node_graph::settings as node_text, voice as voice_text};
+        use astarot_core::controller::messages::plan::runtimes::SettingsEngines;
+        use astarot_i18n::keys::config_page::{device as device_text, transcription::select_transcription_engine};
+        use astarot_i18n::keys::{node_graph::settings as node_text, voice as voice_text, voice_ui};
         if !matches!(page, PageId::Transcription | PageId::Device | PageId::Tts | PageId::Rvc) {
             return;
         }
         let Some(project) = self.core_link.as_ref().and_then(|link| link.backend().core().active_project()) else { return };
         let values = project.node_values();
-        let items = match page {
-            PageId::Transcription => [(values.mic.is_some(), device_text::SECTION_LABEL_MIC), (false, device_text::SECTION_LABEL_SPEAKER)],
-            PageId::Device => [(values.mic.is_some(), device_text::SECTION_LABEL_MIC), (values.speaker.is_some(), device_text::SECTION_LABEL_SPEAKER)],
-            PageId::Tts => [(values.output.is_some(), voice_text::OUTPUT_DEVICE), (values.voice.is_some(), node_text::VOICE)],
-            _ => [(values.pitch.is_some(), voice_text::VC_RVC_PITCH), (values.index_rate.is_some(), voice_text::VC_RVC_INDEX_RATE)],
+        // An engine is told only where it is not the one shown here: every saved workflow has its own.
+        let (recognition, speech) = values.other_engines(&SettingsEngines::read(&self.config));
+        let items: &[(bool, astarot_i18n::Key)] = match page {
+            PageId::Transcription => &[(recognition, select_transcription_engine::LABEL), (values.mic.is_some(), device_text::SECTION_LABEL_MIC)],
+            PageId::Device => &[(values.mic.is_some(), device_text::SECTION_LABEL_MIC), (values.speaker.is_some(), device_text::SECTION_LABEL_SPEAKER)],
+            PageId::Tts => &[(speech, voice_ui::engine::LABEL), (values.output.is_some(), voice_text::OUTPUT_DEVICE), (values.voice.is_some(), node_text::VOICE)],
+            _ => &[(values.pitch.is_some(), voice_text::VC_RVC_PITCH), (values.index_rate.is_some(), voice_text::VC_RVC_INDEX_RATE)],
         };
-        let items: Vec<String> = items.into_iter().filter(|(own, _)| *own).map(|(_, label)| label.to_string()).collect();
+        let items: Vec<String> = items.iter().filter(|(own, _)| *own).map(|(_, label)| label.to_string()).collect();
         if !items.is_empty() {
             let items = items.join(&node_text::ITEM_SEPARATOR.to_string());
             let words = tr!(node_text::PAGE_NOTICE, name = project.name.as_str(), items = items).to_string();

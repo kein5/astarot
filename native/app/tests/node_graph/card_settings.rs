@@ -270,7 +270,8 @@ fn hide(card: &str) -> String {
 
 const MIC: &str = "マイク";
 const RVC: &str = "ボイスチェンジャー";
-const TTS: &str = "テキスト読み上げ（TTS）";
+const ASR: &str = "ASR（speech.cpp）";
+const TTS: &str = "TTS（speech.cpp）";
 const TRANSLATE: &str = "翻訳";
 const OUTPUT: &str = "仮想マイク";
 
@@ -417,8 +418,8 @@ fn only_a_node_with_nothing_to_show_has_no_chevron() {
     let mut names: Vec<String> = desk.labels().into_iter().filter(|label| label.ends_with("の設定を開く")).collect();
     names.dedup();
     let expected = [
-        MIC, "音声認識", TRANSLATE, "テキスト入力", TRANSLATE, "VRChatチャット送信", TTS, RVC, OUTPUT,
-        "スピーカー聞き取り", "音声認識", TRANSLATE, "字幕オーバーレイ",
+        MIC, ASR, TRANSLATE, "テキスト入力", TRANSLATE, "VRChatチャット送信", TTS, RVC, OUTPUT,
+        "スピーカー聞き取り", ASR, TRANSLATE, "字幕オーバーレイ",
     ].map(show);
     assert_eq!(names, expected, "chat reading has no setting of its own");
     desk.done();
@@ -705,16 +706,30 @@ fn an_applied_workflow_runs_with_its_nodes_values_and_the_common_settings_say_so
     desk.until("its microphone counts", |_| microphone(&core) == "Mic B");
 
     let name = core.active_project().unwrap().name;
-    let notice = astarot_i18n::tr!(ng::settings::PAGE_NOTICE, name = name.as_str(), items = device_text::SECTION_LABEL_MIC.to_string()).to_string();
+    let notice = |items: &str| astarot_i18n::tr!(ng::settings::PAGE_NOTICE, name = name.as_str(), items = items).to_string();
+    let microphone = notice(&device_text::SECTION_LABEL_MIC.to_string());
     desk.app.open_common_settings();
-    let page = |desk: &mut Desk, page| {
+    let mut page = |page, told: &str| {
         desk.app.settings_frame_mut().open_page(page);
         desk.frames(3);
-        desk.labels().contains(&notice)
+        desk.labels().iter().any(|words| words == told)
     };
-    assert!(page(&mut desk, PageId::Transcription) && page(&mut desk, PageId::Device));
+    assert!(page(PageId::Transcription, &microphone) && page(PageId::Device, &microphone));
+    let engine = notice(&astarot_i18n::keys::voice_ui::engine::LABEL.to_string());
+    assert!(!page(PageId::Tts, &engine), "its node reads with the engine of this page");
+    // The node keeps its engine when the page gets another.
+    core.config().update("VOICE_SETTINGS", |saved| {
+        let mut saved = saved.clone();
+        saved["japanese_engine"] = "voicevox".into();
+        saved
+    });
+    assert!(page(PageId::Tts, &engine));
     save_offscreen_png(&desk.target, "accordion-page-notice.png");
-    assert!(!page(&mut desk, PageId::Rvc), "the voice changer's values are the common ones");
+    let any = astarot_i18n::tr!(ng::settings::PAGE_NOTICE, name = name.as_str(), items = "").to_string();
+    let start = any.split('：').next().unwrap().to_owned();
+    desk.app.settings_frame_mut().open_page(PageId::Rvc);
+    desk.frames(3);
+    assert!(!desk.labels().iter().any(|words| words.starts_with(&start)), "the voice changer's values are the common ones");
     desk.done();
 }
 
@@ -898,9 +913,17 @@ fn an_opened_card_shows_what_can_only_be_read_there() {
         let words: Vec<_> = desk.ctx.accessibility().nodes.iter().filter(|(_, n)| n.role() == Role::Label).filter_map(|(_, n)| Some((n.label().or(n.value())?.to_owned(), n.bounds()?))).collect();
         [("モデル", "モデル未選択"), ("処理デバイス", "GPU/Auto")].map(|row| [row.0, row.1].map(|text| words.iter().find(|(word, _)| word == text).map(|(_, place)| *place)))
     };
-    desk.go_to(&show("音声認識"));
+    // The profile of the tests has a server of its own. Here the app runs the model.
+    let config = Arc::clone(desk.run.realtime.backend().core().config());
+    config.update("REALTIME_ASR_SETTINGS", |saved| {
+        let mut saved = saved.clone();
+        saved["server"] = "bundled".into();
+        saved
+    });
+    desk.go_to(&show(ASR));
     assert_eq!(rows(&desk), [[None; 2]; 2], "a closed card keeps them to itself");
-    desk.open_as_it_is("音声認識");
+    desk.open_as_it_is(ASR);
+    desk.until("the card has read it", |desk| rows(desk)[1][1].is_some());
     let rows = rows(&desk).map(|row| row.map(|place| place.expect("each has its name and its value")));
     let (left, top) = desk.on_card("asr.mic", 0., CARD_HEADER_HEIGHT);
     for [name, value] in rows {

@@ -12,9 +12,9 @@ use astarot_tts::settings::Platform as TtsPlatform;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::config::{Config, Platform as CorePlatform, RouteSwitches};
+use crate::config::{Config, EngineVoices, Platform as CorePlatform, RouteSwitches};
 
-use super::files;
+use super::{files, runtimes};
 
 /// Schema version for free-placement graph plans.
 pub const FREE_GRAPH_SCHEMA: u64 = 3;
@@ -27,13 +27,26 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.chat",
     "core.speaker",
     "core.ocr",
+    // Without a runtime, as versions before the split wrote it.
     "core.asr",
+    "core.asr.speechcpp",
+    "core.asr.groq",
+    "core.asr.openai",
+    "core.asr.deepgram",
+    "core.asr.custom",
     "core.translate",
     "core.glossary",
     "core.talk_ai",
+    // The same. The two names chose nothing.
     "core.tts",
-    "core.tts.voicevox",
     "core.tts.irodori",
+    "core.tts.voicevox",
+    "core.tts.speechcpp",
+    "core.tts.voicevox_core",
+    "core.tts.voicevox_app",
+    "core.tts.coeiroink",
+    "core.tts.aivis",
+    "core.tts.sharevox",
     "core.rvc",
     "core.chatbox",
     "core.caption",
@@ -46,21 +59,30 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.plugin",
 ];
 
-/// The 16 catalog node kinds offered in the Add Node dialog, ordered by category.
+/// The catalog node kinds offered in the Add Node dialog, ordered by category. A recognition or a
+/// text to speech is offered by its runtime ([`super::runtimes`]).
 pub const ADDABLE_NODE_KINDS: &[&str] = &[
     // Input
     "core.mic",
     "core.speaker",
     "core.chat",
     // Recognize & Transform
-    "core.asr",
+    "core.asr.speechcpp",
+    "core.asr.groq",
+    "core.asr.openai",
+    "core.asr.deepgram",
+    "core.asr.custom",
     "core.translate",
     "core.glossary",
     "core.rvc",
     "core.talk_ai",
     // Speech (TTS)
-    "core.tts.voicevox",
-    "core.tts.irodori",
+    "core.tts.speechcpp",
+    "core.tts.voicevox_core",
+    "core.tts.voicevox_app",
+    "core.tts.coeiroink",
+    "core.tts.aivis",
+    "core.tts.sharevox",
     // Output
     "core.caption",
     "core.chatbox",
@@ -93,12 +115,12 @@ impl NodeCategory {
 
 /// Returns the UI category for a built-in node `kind`.
 pub fn category_for_kind(kind: &str) -> NodeCategory {
-    match kind {
+    match runtimes::feature_of(kind) {
         "core.mic" | "core.speaker" | "core.chat" | "core.ocr" => NodeCategory::Input,
-        "core.asr" | "core.translate" | "core.glossary" | "core.rvc" | "core.talk_ai" => {
+        runtimes::RECOGNITION | "core.translate" | "core.glossary" | "core.rvc" | "core.talk_ai" => {
             NodeCategory::RecognizeTransform
         }
-        "core.tts" | "core.tts.voicevox" | "core.tts.irodori" => NodeCategory::Speech,
+        runtimes::SPEECH => NodeCategory::Speech,
         "core.caption"
         | "core.chatbox"
         | "core.output"
@@ -141,7 +163,14 @@ pub struct NodeConfigSummary {
     pub quick_chat_hotkey: Option<String>,
     pub asr_model: String,
     pub asr_device: String,
-    pub asr_engine: Option<String>,
+    /// The model named for a speech.cpp server the user runs, which recognizes in place of the
+    /// app's own.
+    pub asr_external: Option<String>,
+    /// The model of each recognition service whose key is saved, by the engine's id. It is empty
+    /// until one is chosen.
+    pub recognition_services: BTreeMap<String, String>,
+    /// Whether the recognition services run on this system.
+    pub services_run: bool,
     pub vocabulary_builtin: bool,
     pub vocabulary_builtin_count: usize,
     pub vocabulary_user_count: usize,
@@ -151,12 +180,13 @@ pub struct NodeConfigSummary {
     pub talk_ai_provider: String,
     pub talk_ai_avatar_model: String,
     pub talk_ai_proxy_notice_ack: i64,
-    pub voicevox_speaker: String,
-    pub voicevox_style: String,
+    /// The voice of each speech engine but speech.cpp.
+    pub voices: EngineVoices,
     pub voicevox_device: String,
-    pub irodori_model: String,
-    pub irodori_device: String,
-    pub tts_engine: String,
+    pub tts_model: String,
+    pub tts_device: String,
+    /// A speech.cpp server the user runs reads Japanese in place of the app's own.
+    pub tts_external: bool,
     pub caption_vr: bool,
     pub caption_desktop: bool,
     pub caption_multiline: bool,
@@ -173,7 +203,7 @@ pub struct NodeConfigSummary {
 }
 
 impl NodeConfigSummary {
-    /// Captures real configured values from `config` for all 16 node kinds.
+    /// Captures real configured values from `config` for every node kind.
     pub fn from_config(config: &Config) -> Self {
         let audio = config.audio();
         let hotkeys = config.hotkeys();
@@ -225,6 +255,19 @@ impl NodeConfigSummary {
         }
         .to_owned();
 
+        let recognition_services = super::runtimes::RUNTIMES
+            .iter()
+            .filter(|runtime| runtime.feature == super::runtimes::RECOGNITION)
+            .filter(|runtime| transcription.auth_keys.has(runtime.engine))
+            .filter(|runtime| runtime.engine != "Custom_Whisper" || !transcription.custom_url.is_empty())
+            .map(|runtime| {
+                let model = crate::controller::transcription::model_keys(runtime.engine).and_then(|(_, chosen)| config.read(chosen));
+                (runtime.engine.to_owned(), model.unwrap_or_default())
+            })
+            .collect();
+        let mut voices = voice.engine_voices;
+        voices.remember(&voice.speech);
+
         Self {
             populated: true,
             mic_device: audio.mic_device,
@@ -234,7 +277,9 @@ impl NodeConfigSummary {
             quick_chat_hotkey,
             asr_model: asr_profile.model.clone(),
             asr_device: asr_profile.device.clone(),
-            asr_engine: transcription.engine,
+            asr_external: (!transcription.realtime.bundled()).then_some(transcription.realtime.model),
+            recognition_services,
+            services_run: config.environment().platform == CorePlatform::Windows,
             vocabulary_builtin: transcription.realtime.vocabulary.builtin,
             vocabulary_builtin_count: builtin_active,
             vocabulary_user_count: transcription.realtime.vocabulary.terms.len(),
@@ -244,12 +289,11 @@ impl NodeConfigSummary {
             talk_ai_provider: talk_ai.provider,
             talk_ai_avatar_model: talk_ai.avatar_model,
             talk_ai_proxy_notice_ack: talk_ai.proxy_notice_ack,
-            voicevox_speaker: voice.speech.engine_voice_speaker,
-            voicevox_style: voice.speech.engine_voice_style,
+            voices,
             voicevox_device,
-            irodori_model: tts_profile.model.clone(),
-            irodori_device: tts_profile.device.clone(),
-            tts_engine: voice.speech.japanese_engine,
+            tts_model: tts_profile.model.clone(),
+            tts_device: tts_profile.device.clone(),
+            tts_external: voice.speech.japanese_server == "external",
             caption_vr: overlay.small_log || overlay.large_log,
             caption_desktop: overlay.desktop,
             caption_multiline: overlay.large_log,
@@ -267,8 +311,8 @@ impl NodeConfigSummary {
     }
 }
 
-/// A single node on the free-placement canvas.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A single node on the free-placement canvas. Two nodes compare as [`super::runtimes`] says.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct GraphNode {
     pub id: String,
@@ -442,14 +486,14 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
         PortSpec { id: "translated", kind: PortKind::Text },
     ];
 
-    match kind {
+    match runtimes::feature_of(kind) {
         "core.mic" | "core.speaker" => (EMPTY, AUDIO_OUT),
         "core.chat" | "core.ocr" => (EMPTY, TEXT_OUT),
-        "core.asr" => (AUDIO_IN, TEXT_OUT),
+        runtimes::RECOGNITION => (AUDIO_IN, TEXT_OUT),
         "core.translate" | "core.glossary" | "core.plugin" => (TEXT_IN, TEXT_OUT),
         "core.rvc" => (AUDIO_IN, AUDIO_OUT),
         "core.talk_ai" => (AUDIO_IN, TALK_AI_OUT),
-        "core.tts" | "core.tts.voicevox" | "core.tts.irodori" => (TEXT_IN, AUDIO_OUT),
+        runtimes::SPEECH => (TEXT_IN, AUDIO_OUT),
         "core.caption" => (CAPTION_IN, EMPTY),
         "core.chatbox" | "core.file.txt" | "core.file.srt" | "core.file.translated_srt" => {
             (TEXT_IN, EMPTY)
@@ -471,7 +515,7 @@ pub fn is_safety_guarded_kind(kind: &str) -> bool {
 
 /// Server-backed kinds that show "停止中" rather than "オフ" even when toggled off directly.
 pub fn is_server_kind(kind: &str) -> bool {
-    matches!(kind, "core.tts.voicevox" | "core.tts.irodori" | "core.plugin")
+    runtimes::is_speech(kind) || kind == "core.plugin"
 }
 
 /// Kinds that start disabled when placed and require explicit user confirmation before enabling.
@@ -805,7 +849,7 @@ impl FreeGraph {
         self.nodes.push(GraphNode {
             id: id.clone(),
             kind: kind.to_owned(),
-            version: 1,
+            version: GraphNode::version_for(kind),
             xy: clamped,
             settings,
         });
@@ -823,6 +867,7 @@ impl FreeGraph {
         let new_id = self.add_node(&src.kind, [src.xy[0] + offset[0], src.xy[1] + offset[1]])?;
         if let Some(dst) = self.nodes.iter_mut().find(|n| n.id == new_id) {
             dst.settings = src.settings;
+            dst.version = src.version;
             dst.settings.remove("consentConfirmed");
             dst.settings.remove("consentVersion");
             dst.settings.insert("enabled".into(), json!(false));
@@ -1759,6 +1804,8 @@ impl FreeGraph {
                 node.settings.remove("consentVersion");
             }
         }
+        // Which runtime a node has is no part of the structure either.
+        Self::without_runtimes(&mut nodes);
         let mut actual_nodes: Vec<&GraphNode> = nodes.iter().collect();
         let mut expected_nodes: Vec<&GraphNode> = expected.nodes.iter().collect();
         actual_nodes.sort_by(|a, b| a.id.cmp(&b.id));
@@ -2016,7 +2063,7 @@ impl WorkflowTemplate {
             for (k, v) in extra {
                 settings.insert((*k).to_owned(), v.clone());
             }
-            GraphNode { id: id.to_owned(), kind: kind.to_owned(), version: 1, xy, settings }
+            GraphNode { id: id.to_owned(), kind: kind.to_owned(), version: GraphNode::version_for(kind), xy, settings }
         };
         // Template nodes all start OFF (`enabled: false`), while edges remain structurally enabled
         // so turning template nodes ON activates the existing wiring without having to rewire.
@@ -2048,7 +2095,7 @@ impl WorkflowTemplate {
                     make("tpl.tx", "core.translate", [720, 80], &[("tab", json!(tab)), ("translate", json!(true))]),
                     make("tpl.caption", "core.caption", [1060, 40], &[]),
                     make("tpl.chatbox", "core.chatbox", [1060, 210], &[]),
-                    make("tpl.voicevox", "core.tts.voicevox", [1060, 360], &[]),
+                    make("tpl.voicevox", "core.tts.voicevox_core", [1060, 360], &[]),
                     make("tpl.vmic", "core.output", [1400, 360], &[]),
                 ];
                 g.edges = vec![
@@ -2083,7 +2130,7 @@ impl WorkflowTemplate {
                     make("tpl.caption", "core.caption", [1060, 40], &[]),
                     make("tpl.srt", "core.file.srt", [1060, 210], &[]),
                     make("tpl.chat", "core.chat", [380, 350], &[]),
-                    make("tpl.irodori", "core.tts.irodori", [720, 350], &[]),
+                    make("tpl.irodori", "core.tts.speechcpp", [720, 350], &[]),
                     make("tpl.speaker_out", "core.speaker_output", [1060, 350], &[]),
                 ];
                 g.edges = vec![

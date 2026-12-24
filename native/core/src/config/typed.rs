@@ -26,7 +26,7 @@
 //! (#1477): the speech servers' settings as `astarot_speech_server::settings::Settings`, the
 //! speech settings as `astarot_tts::settings::VoiceSettings`, and the core's own objects of
 //! [`objects`](super::objects): the experimental features, the avatar link's parameters and the
-//! message formats. The proxy conversation's options are [`ProxyOptions`], beside their check in
+//! message formats and each engine's voice. The proxy conversation's options are [`ProxyOptions`], beside their check in
 //! [`talk_ai`](super::talk_ai), and its names a list of names. The direct voice settings are
 //! [`DirectSettings`] and the realtime recognition settings [`RealtimeAsrSettings`], each beside
 //! its check in [`voice_settings`](super::voice_settings). The translation settings of [`translation`](super::translation)
@@ -39,7 +39,7 @@
 //! JSON, shaped by their checks.
 
 use super::{
-    AuthKeys, AvatarParameters, ComputeDevice, Config, ExperimentalFeatures, Invalid, MessageFormat, RouteSwitches, TabEngines,
+    AuthKeys, AvatarParameters, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, Invalid, MessageFormat, RouteSwitches, TabEngines,
     TargetLanguages, TranscriptionKeys, YourLanguages,
 };
 use super::talk_ai::ProxyOptions;
@@ -319,7 +319,7 @@ macro_rules! groups {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
             use super::{
-                AuthKeys, AvatarParameters, ComputeDevice, DirectSettings, ExperimentalFeatures, MessageFormat, ProxyOptions,
+                AuthKeys, AvatarParameters, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, MessageFormat, ProxyOptions,
                 RealtimeAsrSettings, RouteSwitches, Setting, SpeechServerSettings, TabEngines, TargetLanguages, TranscriptionKeys,
                 VoiceSettings, YourLanguages,
             };
@@ -566,6 +566,8 @@ groups! {
     Saved VoiceConfig, fn voice {
         /// Text to speech: the engines, the voices and the servers.
         speech: VoiceSettings = VOICE_SETTINGS,
+        /// The voice last chosen for each engine but speech.cpp.
+        engine_voices: EngineVoices = TTS_ENGINE_VOICES,
         /// The direct voice and its RVC model.
         direct: DirectSettings = DIRECT_VOICE_SETTINGS,
         /// The block an RVC conversion cuts the microphone into, in ms; 0 for the worker's
