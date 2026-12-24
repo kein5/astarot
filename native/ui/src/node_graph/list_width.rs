@@ -434,7 +434,8 @@ mod tests {
             // It stops at its limits and saves once a drag.
             drag(&mut shown, -2000.);
             let least = width(&shown).0;
-            assert!(least < own.0 && shown.heading().w > 80., "{scale}%: {least}");
+            let words = shown.0.view.sidebar.width.needs.heading * factor;
+            assert!(least < own.0 && shown.heading().w >= words - 1., "{scale}%: {least}, {words} in {:?}", shown.heading());
             let saves = shown.0.done.iter().filter(|action| matches!(action, NodeGraphAction::SidebarWidth(_))).count();
             drag(&mut shown, -30.);
             assert_eq!(shown.0.done.iter().filter(|action| matches!(action, NodeGraphAction::SidebarWidth(_))).count(), saves);
