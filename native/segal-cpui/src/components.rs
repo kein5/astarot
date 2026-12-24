@@ -844,28 +844,46 @@ pub fn restart_offer(ui: &mut Ui<'_>, theme: &SegalTheme, badge: &str, button: &
 /// A state in a line of its own under what it is about: words on the ground they stand on, without
 /// a box. A warning and a failure have a triangle before them, so that the color is not alone in
 /// telling them from a remark.
+///
+/// One that comes or goes leaves the keyboard and the typing in the control under it. CPUI knows a
+/// container by its place among the containers beside it, and counts widgets apart from them.
 pub fn status_readout(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, text: &str) {
-    let p = theme.palette;
-    let (color, alert) = match tone {
-        ReadoutTone::Info => (p.secondary_text, false),
-        ReadoutTone::Active => (p.state_active, false),
-        ReadoutTone::Warning => (p.state_warning, true),
-        ReadoutTone::Failed => (p.state_failed, true),
-    };
-    let size = theme.typography.readout;
-    ui.row().w_fill().py(2.0).gap(theme.spacing.xsmall + 2.0).items_start().children(|ui| {
-        if alert {
-            // As high as a line, so that it stands beside the first one of words that wrap.
-            ui.row().h((size * READOUT_LINE).round()).items_center().children(|ui| {
-                ui.icon(IconName::Warning).size(size + 1.0).text_color(color);
-            });
-        }
-        ui.text(text).w_fill().aria_role(Role::Status).aria_label(text).text_size(size).text_color(color);
-    });
+    ui.add(Readout { theme, tone, text });
 }
 
 /// How high a line of a readout is for its text.
 const READOUT_LINE: f32 = 1.35;
+
+struct Readout<'a> {
+    theme: &'a SegalTheme,
+    tone: ReadoutTone,
+    text: &'a str,
+}
+
+impl Widget for Readout<'_> {
+    fn show(self, ui: &mut Ui<'_>) -> Response {
+        let Self { theme, tone, text } = self;
+        let p = theme.palette;
+        let (color, alert) = match tone {
+            ReadoutTone::Info => (p.secondary_text, false),
+            ReadoutTone::Active => (p.state_active, false),
+            ReadoutTone::Warning => (p.state_warning, true),
+            ReadoutTone::Failed => (p.state_failed, true),
+        };
+        let size = theme.typography.readout;
+        let mut words = None;
+        ui.row().w_fill().py(2.0).gap(theme.spacing.xsmall + 2.0).items_start().children(|ui| {
+            if alert {
+                // As high as a line, so that it stands beside the first one of words that wrap.
+                ui.row().h((size * READOUT_LINE).round()).items_center().children(|ui| {
+                    ui.icon(IconName::Warning).size(size + 1.0).text_color(color);
+                });
+            }
+            words = Some(ui.text(text).w_fill().aria_role(Role::Status).aria_label(text).text_size(size).text_color(color).response());
+        });
+        words.expect("the row's children run once")
+    }
+}
 
 /// The way to the place that puts right what the line above says: its words and an arrow, without
 /// a frame. A press opens another place, where a button changes something here. `hint` is its
@@ -973,6 +991,45 @@ mod tests {
             }
             assert!(tops[1] > tops[0] && tops[2] == tops[0], "{kind:?} stacks in the narrow window: {tops:?}");
         }
+    }
+
+    #[test]
+    fn a_readout_that_comes_or_goes_above_a_field_leaves_the_typing_in_it() {
+        struct Key {
+            said: Vec<&'static str>,
+            typed: String,
+            take_keyboard: bool,
+        }
+
+        impl App for Key {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let theme = SegalTheme::lilac();
+                setting_group(ui, &theme, "API", |ui| {
+                    for words in &self.said {
+                        status_readout(ui, &theme, ReadoutTone::Failed, words);
+                    }
+                    setting_row_with_focus(ui, &theme, "キー", Some("説明"), |ui| {
+                        let field = ui.text_input(&mut self.typed).response();
+                        if std::mem::take(&mut self.take_keyboard) {
+                            ui.focus(&field);
+                        }
+                        field.focused()
+                    });
+                });
+            }
+        }
+
+        let mut app = Key { said: Vec::new(), typed: String::new(), take_keyboard: true };
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(900.0, 300.0, 1.0).expect("offscreen");
+        for (said, typed) in [(vec![], "sk"), (vec!["失敗しました"], "-1"), (vec!["失敗しました", "再試行中"], "2"), (vec!["再試行中"], "3"), (vec![], "4")] {
+            app.said = said;
+            let _ = ctx.frame(&mut target, &mut app);
+            ctx.input.text.push_str(typed);
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert_eq!(app.typed, "sk-1234");
     }
 
     #[test]
