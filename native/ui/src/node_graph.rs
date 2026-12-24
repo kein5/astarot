@@ -6,6 +6,7 @@ pub mod canvas;
 pub mod card_frame;
 pub mod catalog;
 mod edit_session;
+mod guide;
 mod idle;
 pub mod inspector;
 mod leave;
@@ -36,7 +37,7 @@ use std::time::Instant;
 
 use astarot_core::controller::messages::plan::{Project, workflow::{StartPrompt, StartChoice}};
 use astarot_core::controller::messages::plan::free_graph::{
-    ConnectOutcome, GraphEditError, WorkflowTemplate, default_xy, ports_for_kind,
+    ConnectOutcome, GraphEditError, PortKind, WorkflowTemplate, default_xy, ports_for_kind,
     requires_consent_kind,
 };
 use astarot_core::controller::messages::plan::view_state::{GraphViewState, SavedViewport, ZOOM_MAX, ZOOM_MIN};
@@ -44,14 +45,17 @@ use astarot_i18n::keys::io_flow as flow_text;
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::voice_ui;
 use astarot_i18n::tr;
-use cpui::{Align, FontWeight, IconName, Key, Place, Rect, Side, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, ToolStrip, danger_theme, island_command, status_readout, tool_island};
+use cpui::{Align, Font, FontWeight, IconName, Key, Place, Rect, Side, Sizing, Ui};
+use segal_cpui::{
+    ReadoutTone, SegalTheme, ToolStrip, danger_theme, island_command, status_readout, text_link, text_link_if, tool_island,
+};
 
 use crate::areas::Area;
 use crate::io_flow::Projects;
 use crate::settings_frame::PageId;
 use crate::tab_stops::TabStops;
 use crate::voice_controls::VoiceState;
+use crate::way_out::cause;
 
 use self::canvas::{CanvasEvent, EdgeKey, GraphCanvas, VERTICAL_BREAKPOINT, ZOOM_STEP};
 use self::card_frame::PortDirection;
@@ -60,6 +64,7 @@ use self::catalog::{
     TemplateDialogAction, display_kind_name, show_consent_dialog,
 };
 use self::edit_session::{EditSession, Reload, SavedFile};
+use self::guide::Guide;
 pub use self::edit_session::is_unsaved_plan_id;
 use self::inspector::{InspectorAction, show_inspector};
 use self::leave::Leaving;
@@ -83,6 +88,9 @@ pub const OVERLAY_BOTTOM_MARGIN: f32 = 12.0;
 pub const OVERLAY_BOTTOM_HEIGHT_RATIO: f32 = 0.52;
 /// Approved mock maximum height (logical px) for the bottom overlay panel (460px).
 pub const OVERLAY_BOTTOM_MAX_HEIGHT: f32 = 460.0;
+
+/// How high the line is that says that everything is stopped, at 100%.
+const STOPPED_LINE: f32 = 32.0;
 
 /// Confirmation dialog ID for discarding unsaved graph edits (`DESIGN.md`).
 const DISCARD_DIALOG: &str = "node-graph-discard-confirm";
@@ -340,7 +348,8 @@ pub struct NodeGraphViewState {
     confirmed_stop: Option<u64>,
     pub(crate) recovery: RecoveryDisplay,
     /// Where the words of a stop stand over the graph.
-    stopped_rect: Option<Rect>,
+    /// What floats over the canvas: the tools of a selection, and the words of a step under way.
+    floating: [Option<Rect>; 2],
     pub metrics: GraphLayoutMetrics,
     /// Add Node / Link Release modal dialog.
     pub add_dialog: AddNodeDialog,
@@ -389,7 +398,7 @@ impl Default for NodeGraphViewState {
             told_stop: None,
             confirmed_stop: None,
             recovery: RecoveryDisplay::default(),
-            stopped_rect: None,
+            floating: [None; 2],
             metrics: GraphLayoutMetrics::default(),
             add_dialog: AddNodeDialog::default(),
             template_dialog: TemplateDialog::default(),
@@ -425,9 +434,7 @@ impl NodeGraphViewState {
         };
         self.begin_visit(Self::saved_session(target_id, projects));
         if let Some(vp) = self.view_state.viewport_for(target_id) {
-            self.canvas.camera.zoom = vp.zoom;
-            self.canvas.camera.pan_x = vp.pan[0];
-            self.canvas.camera.pan_y = vp.pan[1];
+            self.canvas.show_kept_view(vp);
             self.needs_initial_fit = false;
         } else {
             self.needs_initial_fit = true;
@@ -689,8 +696,7 @@ impl NodeGraphViewState {
     }
 
     fn current_viewport(&self) -> SavedViewport {
-        let camera = self.canvas.resting_camera();
-        SavedViewport { zoom: camera.zoom, pan: [camera.pan_x, camera.pan_y] }
+        self.canvas.view_to_keep()
     }
 
     fn record_viewport_dirty(&mut self) {
@@ -751,9 +757,7 @@ impl NodeGraphViewState {
         self.reset_transient_workspace_state();
         let opened = self.current_plan_id();
         if let Some(vp) = self.view_state.viewport_for(opened) {
-            self.canvas.camera.zoom = vp.zoom;
-            self.canvas.camera.pan_x = vp.pan[0];
-            self.canvas.camera.pan_y = vp.pan[1];
+            self.canvas.show_kept_view(vp);
             self.needs_initial_fit = false;
         } else {
             // Defer recording the new plan's viewport until its initial Fit View finishes.
@@ -1013,9 +1017,9 @@ impl NodeGraphViewState {
                         && (shallow || (!right_drawer && cx.height < 432. * scale));
                     let preset_editing = workflow_preset::Editing { can_edit: can_edit_graph, makes_copy: self.current_plan_id() == 0 };
                     let (mut preset_field, mut workflow_menu) = (None, None);
-                    // With the graph in rows, or in a shallow window, the words of a stop stand in a row
-                    // too, and so do those of a step under way.
-                    let stopped_floats = !vertical_mode && !shallow;
+                    // With the graph in rows, or in a shallow window, the tools of a selection and the words
+                    // of a step under way stand in rows too.
+                    let floats = !vertical_mode && !shallow;
                     // A long name in the rows makes the pane wider than a narrow window. The tools go to
                     // another line there.
                     let beside = self.width_beside_sidebar(theme, &ui.theme(), full.width, full.height) - 2. * GRAPH_LINE;
@@ -1028,8 +1032,8 @@ impl NodeGraphViewState {
                                 self.render_canvas_toolbar(ui, theme, &project_snapshot, unlocked, fit.add_labelled);
                                 preset_field = Some(workflow_preset::show_field(ui, theme, &project_snapshot, preset_editing));
                             });
-                            if !stopped_floats && self.shows_stopped(cx) {
-                                self.stopped_band(ui, cx, cx.width, &mut actions);
+                            if shallow && self.shows_stopped(cx) {
+                                self.stopped_line(ui, cx, &mut actions);
                             }
                         };
                         if shallow {
@@ -1038,10 +1042,16 @@ impl NodeGraphViewState {
                         } else {
                             controls(ui);
                         }
-                        if !stopped_floats {
-                            self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
+                        if !floats {
+                            self.selection_tools(ui, theme, cx.projects);
                         }
                         });
+                    }
+                    // It keeps its place under the tools, and the cards keep theirs in the window.
+                    let stopped = !shallow && !focus_drawer && self.shows_stopped(cx);
+                    self.canvas.begin_lower(if stopped { STOPPED_LINE * scale } else { 0. });
+                    if stopped {
+                        self.stopped_line(ui, cx, &mut actions);
                     }
 
                     let selected_id_owned = self.selected_node_id().map(str::to_owned);
@@ -1057,7 +1067,8 @@ impl NodeGraphViewState {
                         None
                     };
                     self.canvas.overlay_rect = panel_rect;
-                    self.canvas.notice_rects = [self.sidebar.notice_rect, self.sidebar.said.rect, self.stopped_rect.take(), self.answered_place(ui)];
+                    let [selection, guide] = std::mem::take(&mut self.floating);
+                    self.canvas.notice_rects = [self.sidebar.notice_rect, self.sidebar.said.rect, selection, guide, self.answered_place(ui)];
                     let show_tools = !vertical_mode && project_snapshot.unresolved.is_empty();
                     self.canvas.tools_rect = show_tools
                         .then(|| self.view_tools(theme, right_drawer, panel_rect))
@@ -1141,25 +1152,28 @@ impl NodeGraphViewState {
                         }
 
                         // They lie over the graph, which stays where it is while they come and go.
-                        let stopped = self.shows_stopped(cx);
-                        if stopped_floats && !focus_drawer && (stopped || self.has_banner()) {
-                            let free = self.canvas.viewport;
-                            let right = active_overlay.filter(|_| right_drawer).map_or(free.x + free.w, |panel| panel.x);
-                            let room = right - free.x - 2. * inset;
-                            let ((), band) = ui.overlay(Place::At(free.x + inset, free.y + theme.spacing.xsmall))
-                                .max_w(room)
-                                .gap(theme.spacing.xsmall)
-                                .children_with_response(|ui| {
-                                    if stopped {
-                                        self.stopped_band(ui, cx, room, &mut actions);
-                                    }
-                                    if self.has_banner() {
-                                        ui.column().w(room.max(120.)).gap(theme.spacing.xsmall).children(|ui| {
-                                            self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
-                                        });
-                                    }
-                                });
-                            self.stopped_rect = Some(band.rect());
+                        if floats && !focus_drawer {
+                            let free = self.free_canvas(right_drawer, active_overlay);
+                            if self.canvas.multi_selected.len() >= 2 {
+                                let (_, tools) = ui.overlay(Place::At(free.x + inset, free.y + theme.spacing.xsmall))
+                                    .w((free.w - 2. * inset).max(120.))
+                                    .children_with_response(|ui| self.selection_tools(ui, theme, cx.projects));
+                                self.floating[0] = Some(tools.rect());
+                            }
+                            if let Some(guide) = self.guide(&project_snapshot, &catalog) {
+                                // In the middle, and clear of the view commands in the corner. Where
+                                // those leave too little there, in the middle of what is beside them.
+                                let beside = strip.map_or(inset, |strip| strip.rect().x + strip.rect().w - free.x + theme.spacing.small);
+                                let middle = free.w - 2. * beside;
+                                let room = if middle >= guide.width(ui, theme) { middle } else { (free.w - beside - inset).max(120.) };
+                                let foot = Rect::new(free.x + beside, free.y + free.h - OVERLAY_BOTTOM_MARGIN + 4., room, 0.);
+                                let (ended, place) = ui.overlay(Place::Anchored { anchor: foot, side: Side::Top, align: Align::Center })
+                                    .children_with_response(|ui| guide.show(ui, theme, room));
+                                self.floating[1] = Some(place.rect());
+                                if ended {
+                                    self.end_step();
+                                }
+                            }
                         }
 
                         if let Some(rect) = active_overlay {
@@ -1248,6 +1262,14 @@ impl NodeGraphViewState {
                         panel_rect: final_overlay,
                         tools_rect: self.canvas.tools_rect,
                     };
+
+                    if !floats && !focus_drawer && let Some(guide) = self.guide(&project_snapshot, &catalog) {
+                        let room = (self.canvas.viewport.w - 2. * inset).max(120.);
+                        let ended = ui.row().w_fill().px(inset).py(theme.spacing.xsmall).justify_center().children(|ui| guide.show(ui, theme, room));
+                        if ended {
+                            self.end_step();
+                        }
+                    }
 
                     if return_to_default {
                         self.ask_to_leave(Leaving::Open(0));
@@ -1395,8 +1417,9 @@ impl NodeGraphViewState {
         !self.stopping(cx) && (offered || (self.recovery.pending && !live))
     }
 
-    /// Says that a stop holds and what it left as it was, and leads back to what ran before it.
-    fn stopped_band(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, room: f32, actions: &mut Vec<NodeGraphAction>) {
+    /// Says in one line that a stop holds, and leads back to what ran before it. Where that way is
+    /// gone, the line says why and leads to the switches.
+    fn stopped_line(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
         let t = cx.theme;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
         let live = cx.audience.any_live();
@@ -1404,29 +1427,34 @@ impl NodeGraphViewState {
         let title = if self.recovery.pending { ng::RESTORE_PENDING } else if live { ng::RESTORE_OFFER } else { ng::ALL_STOPPED }.to_string();
         // Why the way back failed comes before what the stop did.
         let failed = !self.recovery.message.is_empty();
-        let detail = if failed { self.recovery.message.clone() } else if changed { ng::RESTORE_CHANGED.to_string() } else if live || self.recovery.pending { String::new() } else { ng::ALL_STOPPED_DETAIL.to_string() };
-        let one_line = room >= 620. * scale && !failed;
+        let all = if failed { self.recovery.message.clone() } else if changed { ng::RESTORE_CHANGED.to_string() } else if live || self.recovery.pending { String::new() } else { ng::ALL_STOPPED_DETAIL.to_string() };
         let size = t.typography.description.max(12.);
-        ui.row().max_w(room.max(120.)).min_h(38. * scale).pl(12.).pr(if self.recovery.available { 4. } else { 14. }).py(3.).gap(10.).items_center()
-            .bg(t.palette.surface_elevated).border(1., t.palette.border).rounded(t.radii.control)
+        ui.row().w_fill().h(STOPPED_LINE * scale).px(t.spacing.medium).gap(10.).items_center().bg(t.palette.surface)
             .children(|ui| {
-                ui.icon(IconName::Stop).size(16).text_color(t.palette.state_failed);
-                let words = |ui: &mut Ui<'_>| {
-                    ui.text(&title).font_weight(FontWeight::SEMIBOLD).aria_role(cpui::accesskit::Role::Status)
-                        .aria_label(&title).aria_description(&detail).truncate().layout_priority(2.0);
-                    if !detail.is_empty() && (one_line || failed || changed) {
-                        let text = ui.text(&detail).text_size(size).text_color(if failed { t.palette.state_warning } else { t.palette.secondary_text });
-                        let text = if failed || changed { text.aria_role(cpui::accesskit::Role::Status).aria_label(&detail) } else { text };
-                        if one_line { text.truncate(); }
+                ui.icon(IconName::Stop).size(14).text_color(t.palette.state_warning);
+                ui.text(&title).text_size(size).font_weight(FontWeight::SEMIBOLD).aria_role(cpui::accesskit::Role::Status)
+                    .aria_label(&title).aria_description(&all).truncate().layout_priority(2.0);
+                // The room for the words is known from the frame before.
+                ui.stack().w_fill().min_w(0.).children(|ui| {
+                    if all.is_empty() {
+                        return;
                     }
-                };
-                if one_line {
-                    ui.row().gap(10.).items_center().children(words);
-                } else {
-                    ui.column().gap(2.).children(words);
-                }
-                if self.recovery.available
-                    && ui.button(tr!(ng::RESTORE_PREVIOUS)).small().outline().disabled(cx.projects.busy || changed).clicked()
+                    let shown = cause(&all);
+                    let room = ui.canvas(Sizing::FILL, 1.).paint(|_| {}).rect().w;
+                    let cut = shown.len() < all.len() || room > 0. && ui.font_system().measure(Font::ui(size), shown) > room;
+                    let text = ui.text(shown).text_size(size).truncate()
+                        .text_color(if failed { t.palette.state_warning } else { t.palette.secondary_text });
+                    let text = if cut { text.tooltip(&all) } else { text };
+                    if failed || changed {
+                        text.aria_role(cpui::accesskit::Role::Status).aria_label(&all);
+                    }
+                });
+                if changed {
+                    if text_link(ui, t, &tr!(astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL).to_string(), Some(&all)).clicked() {
+                        actions.push(NodeGraphAction::OpenControlPanel);
+                    }
+                } else if self.recovery.available
+                    && text_link_if(ui, t, &tr!(ng::RESTORE_PREVIOUS).to_string(), None, !cx.projects.busy).clicked()
                 {
                     actions.push(NodeGraphAction::RestorePrevious);
                 }
@@ -1480,95 +1508,50 @@ impl NodeGraphViewState {
         }
     }
 
-    /// Whether a step under way, or several selected nodes, have words and commands to show.
-    fn has_banner(&self) -> bool {
-        self.canvas.placing_kind.is_some() || self.canvas.keyboard_wire.is_some() || self.canvas.multi_selected.len() >= 2
+    /// What a step under way says at the foot of the canvas: placing a node, or connecting one with
+    /// the keyboard.
+    fn guide(&self, project: &Project, catalog: &[NodeMeta]) -> Option<Guide> {
+        if let Some(kind) = &self.canvas.placing_kind {
+            return Some(Guide {
+                words: tr!(ng::stage2::PLACEMENT_BANNER, kind = display_kind_name(kind)).to_string(),
+                more: Some(ng::stage2::PLACEMENT_CLICK.to_string()),
+                keys: Vec::new(),
+            });
+        }
+        let wire = self.canvas.keyboard_wire.as_ref()?;
+        let end = |id: &str, direction: PortDirection, port: Option<(&str, PortKind)>| {
+            let title = catalog.iter().find(|meta| meta.id == id).map_or(id, |meta| meta.title.as_str());
+            let node = project.graph.nodes.iter().find(|node| node.id == id);
+            match (node, port) {
+                (Some(node), Some((port, kind))) => format!("{title}: {}", catalog::port_display_label(&node.kind, direction, port, kind)),
+                _ => title.to_owned(),
+            }
+        };
+        let target = wire.current();
+        // The output is named where the node has more than one.
+        let several = project.graph.nodes.iter().find(|node| node.id == wire.from_node).is_some_and(|node| ports_for_kind(&node.kind).1.len() > 1);
+        let from = end(&wire.from_node, PortDirection::Out, target.filter(|_| several).map(|to| (to.from_port.as_str(), to.port_kind)));
+        let to = target.map_or_else(String::new, |to| end(&to.to_node, PortDirection::In, Some((to.to_port.as_str(), to.port_kind))));
+        let (current, total) = (wire.candidate_index + 1, wire.candidates.len());
+        Some(Guide {
+            words: tr!(ng::stage2::KEYBOARD_WIRE_BANNER, from = from, to = to).to_string(),
+            more: (total > 1).then(|| tr!(ng::stage2::KEYBOARD_WIRE_PLACE, current = current, total = total).to_string()),
+            keys: [
+                (total > 1).then_some((&["←", "→"][..], ng::stage2::KEYBOARD_WIRE_SWITCH)),
+                Some((&["Enter"][..], ng::stage2::KEYBOARD_WIRE_CONNECT)),
+            ].into_iter().flatten().collect(),
+        })
     }
 
-    fn render_active_banners(
-        &mut self,
-        ui: &mut Ui<'_>,
-        theme: &SegalTheme,
-        project: &Project,
-        catalog: &[NodeMeta],
-        projects: &Projects,
-    ) {
-        // 1. Placement Mode top banner.
-        if let Some(kind) = self.canvas.placing_kind.clone() {
-            let kind_name = display_kind_name(&kind);
-            let msg = tr!(ng::stage2::PLACEMENT_BANNER, kind = kind_name).to_string();
-            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                ui.column().w_fill().children(|ui| {
-                    status_readout(ui, theme, ReadoutTone::Active, &msg);
-                });
-                let cancel = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().ghost().response();
-                if cancel.clicked() {
-                    self.canvas.placing_kind = None;
-                }
-            });
+    /// Ends the step the guide is about, as Escape does.
+    fn end_step(&mut self) {
+        if self.canvas.placing_kind.take().is_none() {
+            self.canvas.keyboard_wire = None;
         }
+    }
 
-        // 2. Keyboard 2-step wiring status banner (names both source and current target node + port).
-        if let Some(kw) = self.canvas.keyboard_wire.clone() {
-            let base_name = catalog
-                .iter()
-                .find(|m| m.id == kw.from_node)
-                .map(|m| m.title.clone())
-                .unwrap_or_else(|| kw.from_node.clone());
-            let from_name = if let Some(cand) = kw.current()
-                && let Some(node) = project.graph.nodes.iter().find(|n| n.id == kw.from_node)
-                && ports_for_kind(&node.kind).1.len() > 1
-            {
-                let port_label = catalog::port_display_label(
-                    &node.kind,
-                    PortDirection::Out,
-                    &cand.from_port,
-                    cand.port_kind,
-                );
-                format!("{base_name}: {port_label}")
-            } else {
-                base_name
-            };
-            let to_name = if let Some(cand) = kw.current() {
-                let target_title = catalog
-                    .iter()
-                    .find(|m| m.id == cand.to_node)
-                    .map(|m| m.title.clone())
-                    .unwrap_or_else(|| cand.to_node.clone());
-                if let Some(node) = project.graph.nodes.iter().find(|n| n.id == cand.to_node) {
-                    let port_label = catalog::port_display_label(
-                        &node.kind,
-                        PortDirection::In,
-                        &cand.to_port,
-                        cand.port_kind,
-                    );
-                    format!("{target_title}: {port_label}")
-                } else {
-                    target_title
-                }
-            } else {
-                String::new()
-            };
-            let msg = tr!(
-                ng::stage2::KEYBOARD_WIRE_BANNER,
-                from = from_name,
-                to = to_name,
-                current = kw.candidate_index + 1,
-                total = kw.candidates.len()
-            )
-            .to_string();
-            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                ui.column().w_fill().children(|ui| {
-                    status_readout(ui, theme, ReadoutTone::Active, &msg);
-                });
-                let cancel = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
-                if cancel.clicked() {
-                    self.canvas.keyboard_wire = None;
-                }
-            });
-        }
-
-        // 3. Multi-selection Toolbox (Align left / Align top / Duplicate / Delete).
+    /// The commands for several selected nodes at once.
+    fn selection_tools(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, projects: &Projects) {
         if self.canvas.multi_selected.len() >= 2 {
             let count = self.canvas.multi_selected.len();
             let mut align_left = false;

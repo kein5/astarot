@@ -871,9 +871,14 @@ const READOUT_LINE: f32 = 1.35;
 /// a frame. A press opens another place, where a button changes something here. `hint` is its
 /// tooltip.
 pub fn text_link(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: Option<&str>) -> Response {
+    text_link_if(ui, theme, words, hint, true)
+}
+
+/// As [`text_link`], and dimmed while it is not `enabled`.
+pub fn text_link_if(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: Option<&str>, enabled: bool) -> Response {
     let quiet = Theme { accent: theme.palette.secondary_text, accent_hover: theme.palette.text, ..ui.theme() };
     ui.with_theme(quiet, |ui| {
-        let link = ui.button(words).small().link().icon_end(IconName::ChevronRight);
+        let link = ui.button(words).small().link().icon_end(IconName::ChevronRight).disabled(!enabled);
         match hint {
             Some(hint) => link.tooltip(hint).aria_description(hint).response(),
             None => link.response(),
