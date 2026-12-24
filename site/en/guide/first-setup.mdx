@@ -1,27 +1,63 @@
 # First setup
 
-This page sets up translating text and sending it to the VRChat chatbox. Set up speech or captions afterwards, following the page for each feature.
+This page sets up captions of what you say, then sends your translated text to the VRChat chatbox. Set up text to speech or the voice changer afterwards, following the page for each feature.
 
-## Set up 0.9.0
+## Set up 0.10.0
 
-1. Start ASTAROT. Choose how to handle usage data. In the setup that opens on a new installation, choose your language, where you use ASTAROT and what you use it for. Select Translation for this example.
-2. Follow the link to Translation in Settings. First-run setup saves your choices without downloading models. For local translation, choose a model, review its license and download size, then agree to download it. Once the download finishes, select that model under “Translation model” on the same page. Downloading a model alone leaves the current selection unchanged.
-3. In VRChat, open the Action Menu → Options → OSC and enable OSC. If VRChat uses its default OSC port, leave ASTAROT's destination set to `127.0.0.1:9000`.
-4. Open the ASTAROT control panel from the system tray. Choose your language, the target language and the translation engine. Turn on Translation, type a short message and send it. Check the result in the VRChat chatbox. Version 0.9.0 has no desktop conversation log.
+### Choose how you use ASTAROT
 
-To transcribe your voice on your PC, follow the [speech recognition instructions](../features/transcription) to set up a recognition model and Silero VAD. Select the installed recognition model for “Mic input”.
+1. Start ASTAROT and choose whether to send usage data. The app works the same whichever you choose. [Privacy](./privacy) lists what is sent.
+2. "First-run setup" opens. Choose your language, where you use ASTAROT and what you use it for. You can choose more than one use. These steps keep "Translation".
+3. Tick "Also turn on" to show what you say on the screen. It does not start the microphone or send anything.
+4. Press "Next". The state of "Models", "Device", "VRChat" and "Captions and start" is listed. The steps below prepare the ones marked "Needs setup".
 
-## What changes in 0.10.0 (beta)
+"Later" closes First-run setup. To continue, press the bar with a count such as "1/4" at the bottom of the sidebar. It shows a shortcut to the next step and "Review setup".
 
-> **Beta** This is how 0.10.0-beta.2 works. 0.9.0 has no "Back to setup" or "End setup guide", and "Send message to VRChat" starts on.
+### Prepare speech recognition
 
-Select "Back to setup" after visiting a feature page to check what still needs attention. "End setup guide" closes the guide. It does not turn on any features.
+1. Press "Open Speech recognition (ASR)".
+2. Under "On your PC (speech.cpp)", find the "Speech recognition" list and press "Review download" on the model you want. The model marked "(recommended)" suits your PC.
+3. Check the license and size, tick the agreement and press "Agree and download". If you do not have Silero VAD, which finds where someone is speaking, it is downloaded too.
+4. When the download finishes, the engine and the model are put in the settings by themselves. The model's card says "In use".
+5. Press "Back to setup" to check what is left.
 
-A new install starts with "Send message to VRChat" off. Turn it on under Settings → "VRChat" before you send your first message to the chatbox. If you used an earlier version, the setting stays as you had it.
+The microphone starts as your system's default input. To use another one, go to Settings → "Device" → "Microphone", turn off "Auto select" and choose it.
+
+### See what you say as captions
+
+1. Press "+" (New workflow) to the right of "Workflows" in the sidebar. Choose "Captions only" and press "Create (starts off)".
+2. Turn on the switches on the microphone, speech recognition, translation and captions cards.
+3. Press "Save workflow" at the upper left of the graph.
+4. Turn on the switch of "Captions only" in the sidebar. The microphone starts with it, and the marks of the microphone and captions appear at the lower right.
+5. Speak. Captions appear at the bottom of the screen.
+
+A card that is on but not working shows a reason, such as "Display is off". Press it to open the place where you can fix it.
+
+From the next time, start the app and do step 4 only. Starting the app does not start the microphone.
+
+### Send translated text to VRChat
+
+1. Open Settings → "Translation". In "Translation model" under "On your PC", press "Review download", agree and download it. M2M100 418M is selected at first. If you download another model, select it in the same field.
+2. In VRChat, open the Action Menu, go to "Options" → "OSC" and turn OSC on. If you have not changed VRChat's OSC port, leave ASTAROT's destination at the default `127.0.0.1:9000`.
+3. Under Settings → "VRChat", turn on "Send message to VRChat".
+4. Open the control panel from the ASTAROT menu in the system tray, or with "Open control panel" under "Captions and start" in First-run setup. In its language settings, choose your language and the other person's. Type in the field to narrow down the languages.
+5. Open "Default workflow" in the sidebar and press "Edit a copy" at the upper left of the graph. When you turn on the "VRC chat" card, "Confirm before enabling" opens. Read it, tick each point and press "Understood, turn on".
+6. Press "Save workflow", then turn on the switch of this workflow in the sidebar.
+7. On the control panel, turn on "Translation", type a short message in the box at the bottom and press "Send".
+
+The original and the translation appear in the VRChat chatbox. What you say into the microphone is sent the same way. You can also check what was sent under "Log" in the sidebar.
+
+A workflow keeps the languages you had when you made it. To change them later, see [Use a workflow with other languages](./tasks#use-a-workflow-with-other-languages).
+
+### Stop
+
+Turn off the switch of the workflow, or press "Stop all" at the lower right. Check what stops, then press "Stop all" again.
+
+"Restore before stop", which appears at the upper left of the graph, turns the features you were using back on. You cannot press it if you changed a setting after stopping. In that case, turn on the features you need on the control panel.
 
 ## Earlier versions (0.8.0) {#earlier-versions}
 
-> **0.8.0** The screenshots and numbered instructions below are for the former interface in 0.8.0. 0.9.0 has no main screen, so follow [Set up 0.9.0](#set-up-090) instead.
+> **0.8.0** The screenshots and numbered instructions below are for the former interface in 0.8.0. 0.9.0 and later have no main screen, so follow [Set up 0.10.0](#set-up-0100) instead.
 
 ![The ASTAROT main screen with Translation on and a conversation in the log](/screenshots/en/main.webp)
 

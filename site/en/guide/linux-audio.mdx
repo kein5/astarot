@@ -16,6 +16,8 @@ You do not need administrator rights. Automatic setup uses PipeWire and systemd 
 2. When it is ready, press "Unmute". The virtual microphone is created muted.
 3. In VRChat, choose "ASTAROT Managed Virtual Microphone" as your microphone.
 
+This microphone is not in the "Output device" list of "Text to speech (TTS)". Choose it in "Audio route" as above.
+
 ### What the app does
 
 - Creates and enables three user services, `astarot-managed-source`, `astarot-managed-tts` and `astarot-managed-vc`, in <CopyText>\~/.config/systemd/user/</CopyText>. If `$XDG_CONFIG_HOME` is set, they go to `systemd/user` in that folder.

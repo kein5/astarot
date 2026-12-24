@@ -4,11 +4,13 @@ route: transcription
 
 # Speech recognition (ASR) and realtime captions
 
-> **0.9.0** Open Settings → Speech recognition (ASR). On Windows, first choose “Local (speech.cpp)” as the recognition engine. Applying a model only selects the local engine if no engine is selected. If you already use a cloud engine, it stays selected.
->
-> Select the bundled speech recognition server. Under “On your PC (speech.cpp)”, choose a recognition model and Silero VAD. For each missing model, review the license and size and agree to download it. Select the installed recognition model for the input you want to use.
->
-> Open the ASTAROT control panel from the system tray. Turn on “Mic input” for your voice or “Listening” for the other person's speech. The detailed realtime caption controls below, transfer to a draft and speaker naming in the log are unavailable.
+Under Settings → "Speech recognition (ASR)" → "On your PC (speech.cpp)", download Silero VAD in "Voice activity detection (VAD)" and a recognition model in "Speech recognition". Check the license and size, then agree to download. If no engine is selected, "Local (speech.cpp)" is selected by itself when the download finishes. If you already use a cloud engine, it stays selected.
+
+You can choose a recognition model for each input. Press "Use for Mic input" or "Use for Listening" on a model's card, or choose it in "Mic input's model" and "Listening's model". At first, recognition listens for the languages of the language preset. To change that, choose a language in "Mic input language" and "Listening language". A model that recognizes one language only does not let you choose another.
+
+When you turn on a workflow with the microphone or listening connected, recognition starts too. To start or stop one of them, use "Mic input" and "Listening" on the control panel.
+
+> **0.9.0** Since 0.9.0, the detailed realtime caption controls below, transfer to a draft and speaker naming in the log are unavailable. In 0.9.0, start recognition with the switches on the control panel.
 
 The steps and screenshots below are for 0.8.0 unless marked otherwise.
 

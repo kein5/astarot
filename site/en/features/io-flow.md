@@ -10,11 +10,44 @@ Choose which inputs to send to the VRChat chatbox and VR subtitles. You can save
 
 On the control panel, open **Inputs and outputs** and press **Open node graph**. To copy the default workflow, press the **Edit a copy** icon at the upper left of the graph. To copy another one, open its menu in the list with the right mouse button or Shift+F10 and choose **Duplicate**. **New workflow** starts from a template. Turn on the cards you want, and select a card to change its details, such as the language preset on a translation. The **Save workflow** icon at the upper left of the graph leaves the current conversation running.
 
+### Add and connect nodes
+
+1. Press **Add node** and choose what to add.
+2. Press the place for it on the graph. Press Esc to cancel.
+3. Drag from the dot of an output to the dot of an input on the next card. Audio connects to audio inputs, and text to text inputs. The captions card has two inputs, **Text (original)** and **Text (translated)**. Hover over a dot to see its name.
+
+One input takes one line. A new line replaces the one before. If you make a mistake, press **Undo**.
+
+A new card starts on, except Talk AI, VRC chat and plugins, which start off. The first time you turn on Talk AI or VRC chat, ASTAROT asks you to confirm what will happen.
+
+### Turn on a workflow
+
+Press the switch to the right of the workflow's name in the sidebar. **Apply this route** at the upper left of the graph does the same. If another workflow is running, ASTAROT stops it before it switches.
+
+Turning on a workflow also starts the microphone and listening if they are connected to speech recognition. Start translation, speech, the voice changer and chat reading with their switches on the control panel. If something is missing, the workflow stays on and ASTAROT says what is missing.
+
+The row of a running workflow shows the inputs and outputs in use as icons.
+
+### When a card is on but not working
+
+A card that is not working shows a reason. Press it to open the place where you can fix it.
+
+| Reason | What to do and where it opens |
+|---|---|
+| Off in the panel | Turn on that feature on the control panel |
+| No engine selected, No model selected, Model needed | Choose an engine or model on the settings page |
+| Input is off | Turn on the feature connected before it on the control panel |
+| Display is off | Turn on **Show captions on the desktop** |
+| Sending is off | Turn on **Send message to VRChat** |
+| Not saving | Start saving to files on the control panel |
+
+### Leave before you save
+
 You make, change and save workflows in the graph only. If you open another workflow or the settings, or quit, before you save, ASTAROT asks first. **Keep editing** takes you back with your edits as they were. Edits you discard cannot be brought back.
 
 ## Apply a workflow in the control panel (beta)
 
-Open **Inputs and outputs** and choose the workflow. Check the destinations and the memory estimates. To change it, press **Open in graph**. If the graph holds unsaved edits, ASTAROT asks about them first. **Stop all and apply** turns off the six switches and stops Talk AI. Turn on the features you want to use. The device's output settings still apply. To go back, select **Default** and apply it. Your copies stay in the list.
+Open **Inputs and outputs** and choose the workflow. Check the destinations and the memory estimates. To change it, press **Open in graph**. If the graph holds unsaved edits, ASTAROT asks about them first. **Stop all and apply** turns off the six switches and stops Talk AI. Once the workflow is applied, the microphone and listening start if they are connected to speech recognition. Turn on the other features you want to use, such as translation or speech. The device's output settings still apply. To go back, select **Default** and apply it. Your copies stay in the list.
 
 ## Save text, subtitles or speech (beta)
 

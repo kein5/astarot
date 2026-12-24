@@ -22,7 +22,7 @@ In 0.9.0, ASTAROT assigns Ctrl+Shift+Q once, even if you cleared the shortcut in
 
 You can send text from the Quick Chat window without bringing ASTAROT's main window forward. It works even while the main window is minimized. While Quick Chat is open, it stays in front of other windows.
 
-- To check or change the shortcut, find "Open quick chat" under Settings → "Hotkeys" → "More settings". You can also press "Open input window" there.
+- To check or change the shortcut, find "Open quick chat" in "Quick Chat" under Settings → "Hotkeys". You can also press "Open input window" there. Up to 0.9.0, both are inside "More settings".
 - Enter sends the text, and Shift+Enter adds a line break. With "Message send button" under Settings → "Appearance" set to "Show and disable sending using the Enter key.", Enter adds a line break.
 - Esc closes it. Your draft is kept.
 - While a message waits to be confirmed, you cannot send another one. If it is not sent, your draft stays and the window says why.

@@ -28,7 +28,7 @@ The microphone, typed chat, listening and chat reading each have their own trans
 
 To choose the preset of the whole workflow, use **Workflow language preset** at the right end of the bar above the graph. Translations without a preset of their own use it, and so does speech recognition that goes through no translation. A preset you chose for one node stays. In a narrow window, the field shows only the number. It comes in a version after 0.10.0-beta.2.
 
-To use other languages in a workflow you made:
+### Use a workflow with other languages
 
 1. Change the language settings on the control panel.
 2. Open the workflow, open **Workflow language preset** and choose **Use current language settings**. The languages of presets 1 to 3 change, and the translators stay.
@@ -42,9 +42,13 @@ The translation switch belongs to the workflow. To change it in the default work
 
 ## Send translated text to the VRChat chatbox
 
-> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for steps 2 and 3.
-
 <Needs>You need: VRChat's OSC, and a translation model or API</Needs>
+
+1. Follow [First setup](./first-setup#send-translated-text-to-vrchat) to prepare a translation model, VRChat's OSC and a workflow with "VRC chat" on.
+2. Turn on the switch of that workflow in the sidebar.
+3. Turn on "Translation" on the control panel and send from the box at the bottom. To send while you keep playing, use the [Quick Chat window](../features/quick-chat).
+
+> **0.8.0** These steps use the main screen.
 
 1. In VRChat's Action Menu, set "Options" → "OSC" to "Enabled".
 2. In "Language settings" on the left of the main screen, choose your language and theirs.
@@ -54,9 +58,15 @@ See [First setup](./first-setup) and [Translation](../features/translation).
 
 ## Send what you say as text
 
-> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 3. First-run setup no longer downloads models, so do step 1 in Settings.
-
 <Needs>You need: a speech recognition (ASR) model</Needs>
+
+1. Under Settings → "Speech recognition (ASR)", download a recognition model ([Prepare speech recognition](./first-setup#prepare-speech-recognition)).
+2. Prepare a workflow with "VRC chat" on ([Send translated text to VRChat](./first-setup#send-translated-text-to-vrchat)).
+3. Turn on that workflow in the sidebar and speak. The microphone starts with it. To send the translation too, turn on "Translation" on the control panel.
+
+To stop only the microphone, turn off "Mic input" on the control panel.
+
+> **0.8.0** These steps use the main screen.
 
 1. Under Settings → "Speech recognition (ASR)", download a recognition model. [First-run setup](./first-setup) can download it too.
 2. Under Settings → "Device" → "Microphone", turn off "Auto select" and choose the microphone that picks up your voice (it starts at the system's default input, and can be overridden for captions only under "Speech recognition (ASR)" → "More settings" → "Realtime captions"; if an earlier version saved a separate microphone there, choose "Same as the Device page" to follow this setting). It is saved at once.
@@ -66,9 +76,18 @@ See [Speech recognition (ASR) and realtime captions](../features/transcription).
 
 ## See the other players' voices as captions
 
-> **0.8.0** These steps use the main screen. In 0.9.0 and later, turn on "Listening" on the control panel. There is no conversation log, so use a caption overlay from step 3 to read the captions.
-
 <Needs>You need: a speech recognition (ASR) model, and SteamVR to see them in VR</Needs>
+
+1. Under Settings → "Speech recognition (ASR)" → "On your PC (speech.cpp)", download a model that recognizes the other person's language. If you do not know which language they speak, choose Qwen3-ASR, which recognizes 30 languages.
+2. Press "Use for Listening" on the model's card.
+3. Check Settings → "Device" → "Speaker". ASTAROT listens to your system's default output at first. If VRChat plays through another device, turn off "Auto select" and choose that device.
+4. Under Settings → "Captions and VR", turn on "Show captions on the desktop". To see them in VR, turn on "Show captions (single line)" or "Show captions (multiple lines)".
+5. Make a workflow from the "Listening" template. Turn on its cards, save it and turn on the workflow in the sidebar. Listening starts with it.
+6. To show translations too, turn on "Translation" on the control panel.
+
+The captions show the words of the inputs connected to the captions card.
+
+> **0.8.0** These steps use the main screen.
 
 1. In Settings → "Device" → "Speaker", turn off "Auto select" and choose the output that plays only VRChat audio. On Linux you can choose a USB, PCI or Bluetooth playback output that PipeWire can identify. For Bluetooth, use the music playback profile (A2DP). If the output disconnects, listening stops. After reconnecting, select the device again or turn on "Auto select" to use the system default. If you previously chose a separate output for captions, select "Same as the Device page" under Settings → "Speech recognition (ASR)" → "More settings" → "Realtime captions" → "Listening output".
 2. Turn on "Listening" on the main screen. Captions appear in the main screen's log.
@@ -90,9 +109,18 @@ See [Chat reading (OCR)](../features/chat-reading).
 
 ## Say your translated text aloud
 
-> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 4. First-run setup no longer downloads models, so do step 1 in Settings.
-
 <Needs>You need: a text to speech (TTS) model and a virtual microphone</Needs>
+
+1. Open Settings → "Text to speech". If it is not in the list, choose "Silent (text and TTS)" under "Used for" in the same list.
+2. Under "On your PC (speech.cpp)", download a model. To speak a translation into another language, choose one under "Reading other languages".
+3. Choose where the voice goes.
+   - On Windows, choose the virtual cable ("CABLE Input") under "Output device", and "CABLE Output" as your microphone in VRChat.
+   - On Linux, choose "Managed virtual microphone (Linux)" for "Audio route" under Settings → "Device" → "More settings". This microphone is not in the "Output device" list.
+4. In "Chat voice", choose "Translated text".
+5. In the sidebar, turn on "Default workflow" or a workflow whose speech card is connected.
+6. Turn on "Translation" and "Text to speech (TTS)" on the control panel and send from the box at the bottom.
+
+> **0.8.0** These steps use the main screen.
 
 1. Under Settings → "Text to speech (TTS)", download a model. [First-run setup](./first-setup) can download it too.
 2. Choose a virtual microphone under "Output device", and choose the same one as your microphone in VRChat. On Windows use a virtual cable you install separately ("CABLE Input" and "CABLE Output"); on Linux, the managed virtual microphone.
@@ -149,6 +177,14 @@ Press "Inputs and outputs" in the bar at the top of the main screen. A graph sho
 
 See [Inputs and outputs](../features/io-flow).
 
+## Look back at earlier messages
+
+Press "Log" at the lower left of the sidebar. What you said, what others said, chat that was read and notifications are listed in order of time.
+
+- The buttons at the top choose which kinds to show.
+- Press a row to see the original, all translations, how long each step took and why something was not sent.
+- The latest 500 entries are kept. They are gone when you quit ASTAROT.
+
 ## Stop speech or voice at once
 
 > **0.9.0** "Stop speech" and "Mute" are at the top of the control panel and the settings window. In 0.8.0, they are at the top of the main screen.
@@ -161,9 +197,9 @@ In the workflow editor, "Stop all" also cancels downloads and disconnects servic
 
 When you open an older workflow, check Chatbox and Talk AI. If a node has no current consent record, it opens turned off. Review what it shares before turning it on again.
 
-- "Stop speech" stops the speech playing now and the speech waiting, as well as a voice sample and the virtual microphone's test tone.
+- "Stop speech" on the control panel stops the speech playing now and the speech waiting, as well as a voice sample and the virtual microphone's test tone.
 - Select "Mute ASTAROT's audio output". On Windows this stops speech, the changed voice and Talk AI answers on every output. Even the default speakers require confirmation each time. Screen sharing is unavailable in that conversation. On Linux this stops speech and answers on outputs that require sharing consent. It also stops the changed voice on the managed virtual microphone.
 
-When speech is playing or queued, "Stop speech" appears at the top of the settings window. In the workflow editor, the speaker button next to "Stop all" in the bottom bar mutes or unmutes audio. You can assign a hotkey to each action.
+When speech is playing or queued, a button that does the same appears at the top of the settings window. Hover over it to see "Stop speaking and drop the lines that wait". In the workflow editor, the speaker button next to "Stop all" in the bottom bar mutes or unmutes audio. You can assign a hotkey to each action.
 
 See [Text to speech (TTS)](../features/tts) and [Quick Chat and hotkeys](../features/quick-chat).
