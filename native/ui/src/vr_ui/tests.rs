@@ -46,6 +46,12 @@ impl Stage {
         options.services.machine_memory = Arc::new(Default::default);
         let controller = RealtimeController::start(options, Err(astarot_overlay::OverlayError::Unsupported("headless test")));
         assert!(controller.wait_ready(TIMEOUT));
+        // The link hears of it a moment later, and the switches forget what they know when it does.
+        let deadline = Instant::now() + TIMEOUT;
+        while !controller.link().is_ready() {
+            assert!(Instant::now() < deadline, "the link never heard that the core is ready");
+            std::thread::sleep(Duration::from_millis(2));
+        }
         let fonts = FontConfig::default().to_cpui_font_set();
         let ui = VrUi::new(Arc::clone(&controller), fonts);
         let view = PaneView { connected: true, ..PaneView::default() };
