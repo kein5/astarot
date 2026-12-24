@@ -4755,6 +4755,8 @@ cpui:
             setup_needs_vad: "Silero VAD is not set yet. Choose or download it under \"On your PC (speech.cpp)\" below."
             # Inline note under the input model selectors while Silero VAD is not yet set.
             vad_missing_note: "Silero VAD is not set yet. Download and apply it under \"Voice activity detection (VAD)\" below to use local speech recognition."
+            # In its place while a download the user agreed to brings Silero VAD.
+            vad_coming_note: "Silero VAD will be set up automatically."
             # A record timeout longer than the phrase timeout is refused, so it is not sent.
             record_after_phrase: "The record timeout cannot be longer than the phrase timeout. Shorten the record timeout, or lengthen the phrase timeout first."
         tts:

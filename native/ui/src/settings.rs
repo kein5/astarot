@@ -1364,9 +1364,15 @@ impl SettingsApp {
         self.progress_for(&found)
     }
 
+    /// [`SetupInputs::recognition_coming`](crate::setup_progress::SetupInputs::recognition_coming).
+    fn recognition_coming(&self) -> [bool; 2] {
+        let lists = [self.transcription_page.downloads(), &self.downloads];
+        [Feature::MicInput, Feature::Listening].map(|feature| lists.iter().any(|list| list.complete_recognition(&self.config, feature)))
+    }
+
     fn progress_for(&self, found: &first_run::Found) -> SetupProgress {
         let mut inputs = self.setup_monitor.inputs(&self.config, found);
-        inputs.recognition_coming = [self.transcription_page.downloads(), &self.downloads].iter().any(|downloads| downloads.complete_recognition(&self.config));
+        inputs.recognition_coming = self.recognition_coming();
         let active = self.realtime.as_ref().and_then(|rt| rt.backend().core().active_project());
         crate::setup_progress::for_workflow(inputs, active.as_ref())
     }
@@ -1463,12 +1469,18 @@ impl SettingsApp {
         match page.id() {
             PageId::Transcription => {
                 let readiness = self.setup_monitor.readiness();
-                let mic_input = readiness.recognition_block();
-                if let Some(block) = &mic_input {
-                    status_readout(ui, theme, ReadoutTone::Warning, &recognition_words(block));
+                let [mic_coming, listening_coming] = self.recognition_coming();
+                let told = |feature, coming| readiness.block(feature).map(|block| if coming && crate::setup_progress::asks_for_recognition(&block) {
+                    (ReadoutTone::Info, fr_text::REASON_ASR_DOWNLOADING.to_string())
+                } else {
+                    (ReadoutTone::Warning, recognition_words(&block))
+                });
+                let mic_input = told(Feature::MicInput, mic_coming);
+                if let Some((tone, words)) = &mic_input {
+                    status_readout(ui, theme, *tone, words);
                 }
-                if let Some(block) = readiness.block(Feature::Listening).filter(|block| mic_input.as_ref() != Some(block)) {
-                    status_readout(ui, theme, ReadoutTone::Warning, &format!("{}: {}", Feature::Listening.label(), recognition_words(&block)));
+                if let Some((tone, words)) = told(Feature::Listening, listening_coming).filter(|listening| mic_input.as_ref() != Some(listening)) {
+                    status_readout(ui, theme, tone, &format!("{}: {words}", Feature::Listening.label()));
                 }
                 let mic_missing = matches!(progress.step(SetupStepId::Device).detail, StepDetail::Device { mic: None, mic_required: true, .. })
                     && !self.recognition_has_own_input(crate::device_page::Source::Mic);
@@ -3729,6 +3741,7 @@ impl SettingsApp {
             {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
+            self.transcription_page.vad_comes_from_node = self.downloads.coming("vad");
             self.transcription_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), now);
         } else {
             // Another page is shown: a key or an address that was typed is saved, and any
