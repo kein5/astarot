@@ -2197,14 +2197,14 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     // The same keys for another action are refused, in words, and nothing is sent.
     stage.click(Role::Button, "Mute or unmute ASTAROT's audio output: Not set");
     press_keys(&mut stage, 's', true, true, false);
-    assert!(stage.says("The hotkey (Ctrl + Shift + S) for \"Mute or unmute ASTAROT's audio output\" cannot be registered because it is already in use elsewhere."));
+    assert!(stage.says("Ctrl + Shift + S is already assigned to “Stop speech”. Choose another shortcut, or clear that one first."));
     stage.frames(5);
     assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
 
     // The Quick Chat default participates in the same conflict check.
     stage.click(Role::Button, mute_row);
     press_keys(&mut stage, 'q', true, true, false);
-    assert!(stage.says("The hotkey (Ctrl + Shift + Q) for \"Mute or unmute ASTAROT's audio output\" cannot be registered because it is already in use elsewhere."));
+    assert!(stage.says("Ctrl + Shift + Q is already assigned to “Open quick chat”."));
     assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
 
     // Keys another program holds are refused the same way.
@@ -2247,6 +2247,65 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     stage.frames_until("the page drops the keys", |stage| stage.app.keys.calls() == ["unregister_all"]);
     stage.frames(3);
     assert_eq!(stage.app.keys.calls(), ["unregister_all"]);
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// An action whose experimental feature is off keeps its keys and has no row to clear them in.
+#[test]
+fn keys_of_an_action_whose_feature_is_off_are_refused_with_the_feature_to_turn_on() {
+    let everything_off = serde_json::json!({});
+    let talk_on = serde_json::json!({ "talk_ai_conversation": true });
+    for (language, features, key, row, refusal) in [
+        ("en", &everything_off, '1', "Stop speech: Not set", "Ctrl + 1 is already assigned to “Key for saved phrase 1”. Choose another shortcut, or turn on “Saved phrases” under Settings → “Experimental” and clear that one first."),
+        ("en", &everything_off, '2', "Stop speech: Not set", "Ctrl + 2 is already assigned to “End the Talk AI conversation”. Choose another shortcut, or turn on “Talk AI” under"),
+        ("en", &everything_off, '3', "Stop speech: Not set", "or turn on “Talk AI” under"),
+        ("en", &talk_on, '3', "Stop speech: Not set", "or turn on “Talk AI proxy conversation” under"),
+        ("ja", &everything_off, '1', "読み上げを停止: 未割り当て", "Ctrl + 1は「定型文1のホットキー」に割り当て済みです。別のキーを選ぶか、「設定」→「実験的機能」で「定型文」をオンにしてから、そちらのキーを外してください。"),
+    ] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let run = Run::start_with(|settings, _| {
+            settings["UI_LANGUAGE"] = serde_json::json!(language);
+            settings["EXPERIMENTAL_FEATURES"] = features.clone();
+            settings["HOTKEYS"] = serde_json::json!({ "saved_phrase_1": ["Ctrl", "1"], "talk_ai_stop": ["Ctrl", "2"], "talk_ai_resume": ["Ctrl", "3"] });
+        });
+        run.ready();
+        let mut stage = stage_on(&run, PageId::Hotkeys);
+        stage.click(Role::Button, row);
+        press_keys(&mut stage, key, true, false, false);
+        assert!(stage.says(refusal), "{language} {features} Ctrl+{key}");
+        stage.frames(5);
+        assert_eq!(saved_hotkey(&stage, "stop_voice"), serde_json::Value::Null);
+        assert_eq!(saved_hotkey(&stage, "saved_phrase_1"), serde_json::json!(["Ctrl", "1"]), "the keys of a feature that is off are kept");
+        assert!(run.link.shutdown(TIMEOUT));
+    }
+}
+
+/// The steps the refusal gives lead to the keys: the feature on, its page, the clear button.
+#[test]
+fn the_keys_of_a_feature_that_was_off_can_be_freed_as_the_refusal_says() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["HOTKEYS"] = serde_json::json!({ "saved_phrase_1": ["Ctrl", "1"] }));
+    run.ready();
+    let mut stage = stage_on(&run, PageId::ExperimentalFeatures);
+    stage.click(Role::Switch, "Saved phrases");
+    stage.frames_until("the feature is on", |stage| astarot_ui::saved_phrases_page::is_on(stage.app.config()));
+
+    // From the phrases' page the keys of the Hotkeys page are named too.
+    stage.app.frame.open_page(PageId::SavedPhrases);
+    stage.frames(3);
+    stage.click(Role::Button, "Key for saved phrase 2: Not set");
+    press_keys(&mut stage, 'q', true, true, false);
+    assert!(stage.says("Ctrl + Shift + Q is already assigned to “Open quick chat”. Choose another shortcut, or clear that one first."));
+
+    stage.click(Role::Button, "Clear shortcut: Key for saved phrase 1");
+    stage.frames_until("the core clears the keys", |stage| saved_hotkey(stage, "saved_phrase_1") == serde_json::Value::Null);
+
+    stage.app.frame.open_page(PageId::Hotkeys);
+    let row = "Stop speech: Not set";
+    stage.frames_until("the rows are free", |stage| stage.find(Role::Button, row).is_some_and(|row| !row.is_disabled()));
+    stage.click(Role::Button, row);
+    press_keys(&mut stage, '1', true, false, false);
+    stage.frames_until("the core saves the keys", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "1"]));
     assert!(run.link.shutdown(TIMEOUT));
 }
 

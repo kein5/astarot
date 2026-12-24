@@ -35,7 +35,7 @@ use astarot_i18n::keys::vc_runtime as runtime_text;
 use astarot_i18n::keys::{common_error, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{
-    AppCommand, TalkAction, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, TrayLabels, TrayVoice, WindowRect,
+    AppCommand, TalkAction, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, HotkeyError, Platform, TrayLabels, TrayVoice, WindowRect,
 };
 use cpui::{Align, App, AppControl, Appearance, FontWeight, Rect, Response, Style, Ui, Waker, Window};
 use segal_cpui::{
@@ -856,6 +856,13 @@ impl SettingsApp {
             sticky: true,
             replaces: None,
         });
+        self
+    }
+
+    /// Takes which saved hotkeys could not be bound at launch, to say so as for those bound later.
+    #[must_use]
+    pub fn with_unbound_hotkeys(mut self, failed: Vec<(String, HotkeyError)>) -> Self {
+        self.hotkeys_page.could_not_bind(&self.config, failed);
         self
     }
 
@@ -2702,6 +2709,9 @@ impl SettingsApp {
                 self.hotkeys_page.rebind(&self.config, self.platform.hotkeys.as_ref());
             }
             self.served_bound = served;
+        }
+        for (action, keys) in self.hotkeys_page.take_newly_unbound() {
+            self.notices.add(crate::notices::unbound_hotkey_notice(&action, &keys));
         }
         if self.notices.heard("/run/enable_ocr_capture") {
             self.switches.dismiss_refusal(Feature::ChatReading);

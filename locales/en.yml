@@ -4548,6 +4548,9 @@ cpui:
             unsupported: "Hotkeys do not work in this session yet. The keys you set here are saved."
             # The button of a row while it waits for keys.
             quick_chat_conflict: "Ctrl+Shift+Q is already assigned to “{{action}}”. Choose another shortcut for Quick Chat."
+            # Keys another action of ASTAROT has. The second is for an action whose experimental feature is off: it has no row to clear.
+            taken: "{{keys}} is already assigned to “{{action}}”. Choose another shortcut, or clear that one first."
+            taken_while_off: "{{keys}} is already assigned to “{{action}}”. Choose another shortcut, or turn on “{{feature}}” under Settings → “Experimental” and clear that one first."
             recording_hint: "Esc cancels."
             # A key the app cannot listen for, such as a media key.
             key_unusable: "This key cannot be used as a hotkey. Choose another one."
