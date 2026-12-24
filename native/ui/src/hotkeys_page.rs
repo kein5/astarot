@@ -223,6 +223,11 @@ pub fn taken_by(saved: &Value, action: &str, chord: &Chord) -> Option<String> {
     })
 }
 
+/// What is said of an action whose saved keys could not be bound.
+pub(crate) fn unbound_words(action: &str, keys: &str) -> String {
+    tr!(text::ERROR_FAILED_TO_REGISTER_AT_LAUNCH, action_name = action_label(action), hotkey = keys).to_string()
+}
+
 /// Replace the saved keys of the actions in `served`. A desktop portal reports
 /// its grants asynchronously through `DesktopShortcuts::status`.
 /// `saved` is the `HOTKEYS` setting. Answers the actions whose key could not be bound, with why:
@@ -320,6 +325,8 @@ pub struct HotkeysPage {
     paused: bool,
     /// The actions whose saved keys could not be bound the last time, with the keys.
     unbound: Vec<(String, String)>,
+    /// Those of them whose keys another program holds and that no notice has told yet.
+    newly_unbound: Vec<(String, String)>,
     /// The button that opens Quick Chat was pressed: its host opens the window.
     open_quick_chat: bool,
 }
@@ -342,6 +349,12 @@ impl HotkeysPage {
     /// Whether the button that opens Quick Chat was pressed since the last call.
     pub fn take_open_quick_chat(&mut self) -> bool {
         std::mem::take(&mut self.open_quick_chat)
+    }
+
+    /// The actions whose keys another program turned out to hold since the last call, with the
+    /// keys. One that still could not be bound the next time is not among them again.
+    pub fn take_newly_unbound(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.newly_unbound)
     }
 
     /// Once a frame while the page is shown: takes the core's answers.
@@ -373,14 +386,31 @@ impl HotkeysPage {
             }
         }
         self.paused = false;
+        self.bind(config, hotkeys);
+    }
+
+    fn bind(&mut self, config: &Config, hotkeys: &dyn HotkeyService) {
+        let failed = bind_saved_hotkeys(hotkeys, &config.hotkeys().hotkeys, &served_actions(config));
+        self.could_not_bind(config, failed);
+    }
+
+    /// Keeps which actions [`bind_saved_hotkeys`] could not bind, to say so under their rows.
+    pub fn could_not_bind(&mut self, config: &Config, failed: Vec<(String, HotkeyError)>) {
         let saved = config.hotkeys().hotkeys;
-        self.unbound = bind_saved_hotkeys(hotkeys, &saved, &served_actions(config))
-            .into_iter()
-            .map(|(action, _)| {
-                let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
-                (action, keys)
-            })
-            .collect();
+        let mut unbound = Vec::new();
+        for (action, error) in failed {
+            // No key works in this session: the page says that once, over the rows.
+            if error == HotkeyError::Unsupported {
+                continue;
+            }
+            let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
+            let failed = (action, keys);
+            if matches!(error, HotkeyError::AlreadyRegistered(_)) && !self.unbound.contains(&failed) {
+                self.newly_unbound.push(failed.clone());
+            }
+            unbound.push(failed);
+        }
+        self.unbound = unbound;
     }
 
     /// Another page that sets keys is shown (the Saved phrases page): the hotkeys are paused
@@ -409,18 +439,9 @@ impl HotkeysPage {
     /// Binds the saved keys of the actions served now again, where the page is not shown and the
     /// actions served changed: the Saved phrases feature was turned on or off.
     pub fn rebind(&mut self, config: &Config, hotkeys: &dyn HotkeyService) {
-        if self.paused {
-            return;
+        if !self.paused {
+            self.bind(config, hotkeys);
         }
-        let saved = config.hotkeys().hotkeys;
-        let served = served_actions(config);
-        self.unbound = bind_saved_hotkeys(hotkeys, &saved, &served)
-            .into_iter()
-            .map(|(action, _)| {
-                let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
-                (action, keys)
-            })
-            .collect();
     }
 
     /// Takes the keys `names` for `action`: checks them, tries them, and sends them.
@@ -650,8 +671,7 @@ impl HotkeysPage {
                 status_readout(ui, theme, ReadoutTone::Info, &words);
             }
             if let Some((_, keys)) = self.unbound.iter().find(|(unbound, _)| unbound == action) {
-                let words = tr!(text::ERROR_FAILED_TO_REGISTER_AT_LAUNCH, action_name = &label, hotkey = keys).to_string();
-                status_readout(ui, theme, ReadoutTone::Warning, &words);
+                status_readout(ui, theme, ReadoutTone::Warning, &unbound_words(action, keys));
             }
         });
     }
