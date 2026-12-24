@@ -434,11 +434,14 @@ impl Machine {
             Input::Decided { turn, decision } => self.decided(turn, decision, now, &mut effects),
             Input::EngineFailed { turn, error: _ } => {
                 if self.thinking.as_ref().is_some_and(|t| t.turn == turn) {
-                    self.thinking = None;
+                    let thinking = self.thinking.take().expect("checked");
                     self.errors += 1;
                     if self.errors >= MAX_ERRORS {
                         self.end(Ending::BackendFailed, now, &mut effects);
                         return effects;
+                    }
+                    if thinking.closing {
+                        self.window = None;
                     }
                     self.state = State::Listening;
                 }
@@ -568,6 +571,9 @@ impl Machine {
             self.transcript.settle(answering.entry, Outcome::Interrupted);
             effects.push(Effect::Transcript);
             self.cooldown_until = now + COOLDOWN_MS;
+            if answering.closing {
+                self.window = None;
+            }
             self.state = State::Listening;
         }
         match self.state {
@@ -763,6 +769,9 @@ impl Machine {
                 let text = if blocked == Blocked::Empty { String::new() } else { reply };
                 self.transcript.push(now, Role::Proxy, None, text, Some(Outcome::Blocked));
                 effects.push(Effect::Transcript);
+                if closing {
+                    self.window = None;
+                }
                 self.state = State::Listening;
                 return;
             }
