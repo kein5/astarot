@@ -3,7 +3,7 @@ use super::*;
 use crate::node_graph::LiveAudienceSummary;
 use astarot_core::config::{Environment, Platform, secrets::MemoryStore};
 use astarot_core::controller::messages::plan::free_graph::{FreeGraph, WorkflowTemplate};
-use astarot_i18n::keys::{common, cpui::safeguard};
+use astarot_i18n::keys::common;
 use cpui::accesskit::{Node, Role, Toggled};
 use crate::node_graph::run_line::PartState;
 use crate::realtime::CaptureHold;
@@ -94,6 +94,29 @@ impl Stage {
 
     fn press_launcher(&mut self) -> Turn {
         self.press(words::WORKFLOWS)
+    }
+
+    /// Presses a button of the launcher, waiting `gap` since the previous turn.
+    fn press_after(&mut self, name: impl ToString, gap: Duration) -> Turn {
+        self.view.launcher = true;
+        let place = self.on_launcher(&name.to_string());
+        self.now += gap;
+        let event = |input| PaneEvent { pane: Pane::Launcher, input };
+        let turn = self.ui.turn(self.view, &[event(PaneInput::Move { x: place.0, y: place.1 }), event(PaneInput::Down { x: place.0, y: place.1 }), event(PaneInput::Up { x: place.0, y: place.1 })], self.now);
+        match turn.panel {
+            Some(true) => self.view.panel = PanelView::Open { in_sight: true },
+            Some(false) => self.view.panel = PanelView::Closed,
+            None => {}
+        }
+        if let Some(hidden) = turn.captions_hidden {
+            self.view.captions_hidden = hidden;
+        }
+        turn
+    }
+
+    fn launcher_has(&mut self, name: &str) -> bool {
+        let nodes = self.ui.launcher_canvas.as_mut().expect("drawn").context().accessibility().nodes;
+        nodes.into_iter().any(|(_, node)| node.role() == Role::Button && node.label() == Some(name))
     }
 
     /// The middle of a button of the launcher as a share of it.
@@ -296,9 +319,11 @@ fn a_press_anywhere_on_a_row_starts_the_workflow_and_the_core_agrees() {
     assert!(stage.is_on("配信用") && !stage.is_on("字幕だけ"));
     assert_eq!(stage.ui.launcher.shown.lead().map(|row| row.name.as_str()), Some("配信用"), "the launcher names it");
 
-    // The switch itself is a part of the row, not a second press.
+    // The switch itself is a part of the row, not a second press: turning a running workflow off
+    // arms the inline 5-second confirmation in place instead of opening a dialog.
     stage.click(Role::Switch, "配信用");
-    assert!(stage.find(Role::Dialog, &flow_text::STOP_QUESTION.to_string()).is_some());
+    assert!(stage.find(Role::Button, &flow_text::CONFIRM_STOP_ALL.to_string()).is_some());
+    assert!(stage.find(Role::Dialog, &flow_text::STOP_QUESTION.to_string()).is_none());
 }
 
 #[test]
@@ -426,21 +451,36 @@ fn the_panel_grows_with_its_rows_until_half_a_row_tells_of_more() {
     assert_eq!(panel_height(Page::Log, 1), 432., "what scrolls has the most room");
 }
 
-// CT-24 (docs/spec/contracts.md): the panel inside VR asks before it stops everything.
+// CT-24 (docs/spec/contracts.md): turning a running workflow off in VR arms an inline 5-second
+// confirmation with a 0.4-second double-click guard instead of opening a modal dialog.
 #[test]
 fn turning_a_workflow_off_asks_first_and_then_stops_everything() {
     let mut stage = Stage::open(&["配信用"]);
+    let confirm = flow_text::CONFIRM_STOP_ALL.to_string();
     stage.press_row("配信用");
     stage.settle();
     stage.press_row("配信用");
-    assert_eq!(stage.running().as_deref(), Some("配信用"), "nothing stops before the answer");
-    stage.click(Role::Button, &safeguard::BACK.to_string());
-    stage.turn(&[]);
+    assert_eq!(stage.running().as_deref(), Some("配信用"), "nothing stops before the second press");
+    assert!(stage.find(Role::Button, &confirm).is_some());
     assert!(stage.find(Role::Dialog, &flow_text::STOP_QUESTION.to_string()).is_none());
+
+    // Double-click guard: a second press within 0.4s is ignored and leaves the row armed.
+    stage.click(Role::Button, &confirm);
+    assert_eq!(stage.running().as_deref(), Some("配信用"), "blocked by 0.4s guard");
+    assert!(stage.find(Role::Button, &confirm).is_some());
+
+    // Waiting out the 5-second window reverts the row back to its switch without stopping.
+    stage.now += Duration::from_secs(5);
+    stage.turn(&[]);
+    assert!(stage.find(Role::Button, &confirm).is_none());
+    assert!(stage.is_on("配信用"));
     assert_eq!(stage.running().as_deref(), Some("配信用"));
 
+    // Arm again, pass the 0.4s guard, and confirm.
     stage.press_row("配信用");
-    stage.click(Role::Button, &flow_text::STOP_ALL.to_string());
+    assert!(stage.find(Role::Button, &confirm).is_some());
+    stage.now += Duration::from_millis(200);
+    stage.click(Role::Button, &confirm);
     stage.settle();
     assert_eq!(stage.running(), None);
     assert!(!stage.is_on("配信用"));
@@ -450,6 +490,7 @@ fn turning_a_workflow_off_asks_first_and_then_stops_everything() {
 #[test]
 fn the_answer_stops_what_was_started_while_it_was_asked_too() {
     let mut stage = Stage::open(&["字幕だけ", "配信用"]);
+    let confirm = flow_text::CONFIRM_STOP_ALL.to_string();
     stage.press_row("字幕だけ");
     stage.settle();
     stage.press_row("字幕だけ");
@@ -458,9 +499,10 @@ fn the_answer_stops_what_was_started_while_it_was_asked_too() {
     stage.on_the_desktop(ProjectAction::StopAll);
     stage.on_the_desktop(apply);
     stage.turn(&[]);
-    assert!(stage.asks(flow_text::STOP_QUESTION));
+    stage.turn(&[]);
+    assert!(stage.find(Role::Button, &confirm).is_some());
     assert_eq!(stage.running().as_deref(), Some("配信用"));
-    stage.click(Role::Button, &flow_text::STOP_ALL.to_string());
+    stage.click(Role::Button, &confirm);
     stage.settle();
     assert_eq!(stage.running(), None);
 }
@@ -588,11 +630,12 @@ fn the_panel_closes_with_its_question_and_opens_without_it() {
     stage.press_row("配信用");
     stage.settle();
     stage.press_row("配信用");
+    assert!(stage.find(Role::Button, &flow_text::CONFIRM_STOP_ALL.to_string()).is_some());
     assert_eq!(stage.press_launcher().panel, Some(false));
     stage.turn(&[]);
     assert_eq!(stage.press_launcher().panel, Some(true));
     stage.turn(&[]);
-    assert!(stage.find(Role::Dialog, &flow_text::STOP_QUESTION.to_string()).is_none());
+    assert!(stage.find(Role::Button, &flow_text::CONFIRM_STOP_ALL.to_string()).is_none());
     assert_eq!(stage.running().as_deref(), Some("配信用"));
     assert_eq!(stage.click(Role::Button, &common::CLOSE_BUTTON_LABEL.to_string()).panel, Some(false));
 }
@@ -641,11 +684,12 @@ fn the_launcher_catches_up_with_what_changed_while_only_the_panel_was_looked_at(
 #[test]
 fn a_question_nobody_looks_at_costs_nothing_and_is_still_there_after() {
     let mut stage = Stage::open(&["配信用"]);
+    let confirm = flow_text::CONFIRM_STOP_ALL.to_string();
     stage.press_row("配信用");
     stage.settle();
     stage.press_row("配信用");
-    assert!(stage.asks(flow_text::STOP_QUESTION));
-    // It would be drawn anew now and then to say what stops.
+    assert!(stage.find(Role::Button, &confirm).is_some());
+    // While looked at, the shrinking bar schedules repaints.
     assert!(stage.ui.panel_canvas.as_ref().unwrap().wake().is_some());
     stage.view = PaneView { launcher: false, panel: PanelView::Open { in_sight: false }, ..stage.view };
     for _ in 0..5 {
@@ -656,44 +700,72 @@ fn a_question_nobody_looks_at_costs_nothing_and_is_still_there_after() {
     for _ in 0..5 {
         assert_eq!(stage.turn(&[]).wait, LOOK_EVERY, "the launcher alone");
     }
+    // 3.3s have passed (< 5s window), so looking back still shows the armed confirmation.
     stage.view.panel = PanelView::Open { in_sight: true };
     stage.turn(&[]);
-    assert!(stage.asks(flow_text::STOP_QUESTION));
+    assert!(stage.find(Role::Button, &confirm).is_some());
+    // Once 5s pass, it disarms cleanly.
+    stage.now += Duration::from_secs(2);
+    stage.turn(&[]);
+    assert!(stage.find(Role::Button, &confirm).is_none());
 }
 
 #[test]
 fn a_question_stays_when_the_panel_changes_its_colors_or_its_size() {
-    let back = safeguard::BACK;
-    for (row, question, answer, runs) in [("字幕だけ", flow_text::STOP_QUESTION, back, "字幕だけ"), ("配信用", flow_text::APPLY_PLAN, flow_text::APPLY_PLAN, "配信用")] {
-        let mut stage = Stage::open(&["字幕だけ", "配信用"]);
-        let paint = |stage: &mut Stage, preset: &str| {
-            let theme = serde_json::json!({ "preset": preset, "custom": { "base": "#261633", "accent": "#a47af5" } });
-            stage.controller.backend().core().config().set("THEME", theme).unwrap();
-            let before = stage.ui.panel.theme;
-            stage.turn(&[]);
-            assert!(stage.ui.panel.theme != before, "{preset}");
-        };
-        stage.press_row("字幕だけ");
-        stage.settle();
-        stage.press_row(row);
-        assert!(stage.asks(question));
-        paint(&mut stage, "midnight");
-        assert!(stage.asks(question), "{row}: other colors");
-        let size = stage.ui.panel_canvas.as_ref().unwrap().size();
-        for more in ["1", "2", "3"] {
-            stage.save(more);
-        }
-        for _ in 0..8 {
-            stage.turn(&[]);
-        }
-        assert_ne!(stage.ui.panel_canvas.as_ref().unwrap().size(), size);
-        assert!(stage.asks(question), "{row}: more rows");
-        stage.click(Role::Button, &answer.to_string());
-        stage.settle();
-        assert_eq!(stage.running().as_deref(), Some(runs));
-        paint(&mut stage, "dark_plum");
-        assert!(!stage.asks(question), "{row}: once answered it does not come back");
+    let mut stage = Stage::open(&["字幕だけ", "配信用"]);
+    let confirm = flow_text::CONFIRM_STOP_ALL.to_string();
+    let paint = |stage: &mut Stage, preset: &str| {
+        let theme = serde_json::json!({ "preset": preset, "custom": { "base": "#261633", "accent": "#a47af5" } });
+        stage.controller.backend().core().config().set("THEME", theme).unwrap();
+        let before = stage.ui.panel.theme;
+        stage.turn(&[]);
+        assert!(stage.ui.panel.theme != before, "{preset}");
+    };
+    // Inline Stop all confirmation survives theme and panel-size changes within its 5s window.
+    stage.press_row("字幕だけ");
+    stage.settle();
+    stage.press_row("字幕だけ");
+    assert!(stage.find(Role::Button, &confirm).is_some());
+    paint(&mut stage, "midnight");
+    assert!(stage.find(Role::Button, &confirm).is_some(), "inline stop: other colors");
+    let size = stage.ui.panel_canvas.as_ref().unwrap().size();
+    for more in ["1", "2", "3"] {
+        stage.save(more);
     }
+    for _ in 0..8 {
+        stage.turn(&[]);
+    }
+    assert_ne!(stage.ui.panel_canvas.as_ref().unwrap().size(), size);
+    assert!(stage.find(Role::Button, &confirm).is_some(), "inline stop: more rows");
+    stage.click(Role::Button, &confirm);
+    stage.settle();
+    assert_eq!(stage.running(), None);
+    paint(&mut stage, "dark_plum");
+    assert!(stage.find(Role::Button, &confirm).is_none(), "once confirmed it does not come back");
+    drop(stage);
+
+    // Workflow-switch dialog (APPLY_PLAN) also survives theme and panel-size changes.
+    let mut stage = Stage::open(&["字幕だけ", "配信用"]);
+    stage.press_row("字幕だけ");
+    stage.settle();
+    stage.press_row("配信用");
+    assert!(stage.asks(flow_text::APPLY_PLAN));
+    paint(&mut stage, "midnight");
+    assert!(stage.asks(flow_text::APPLY_PLAN), "switch: other colors");
+    let size = stage.ui.panel_canvas.as_ref().unwrap().size();
+    for more in ["1", "2", "3"] {
+        stage.save(more);
+    }
+    for _ in 0..8 {
+        stage.turn(&[]);
+    }
+    assert_ne!(stage.ui.panel_canvas.as_ref().unwrap().size(), size);
+    assert!(stage.asks(flow_text::APPLY_PLAN), "switch: more rows");
+    stage.click(Role::Button, &flow_text::APPLY_PLAN.to_string());
+    stage.settle();
+    assert_eq!(stage.running().as_deref(), Some("配信用"));
+    paint(&mut stage, "dark_plum");
+    assert!(!stage.asks(flow_text::APPLY_PLAN), "once answered it does not come back");
 }
 
 #[test]
@@ -719,47 +791,71 @@ fn a_page_takes_the_place_of_the_last_one_and_its_own_button_closes_the_panel() 
     assert_eq!(stage.press(Page::Log.name()).panel, Some(true));
 }
 
-// CT-24 (docs/spec/contracts.md): the launcher's Stop all asks on the panel first.
+// CT-24 (docs/spec/contracts.md): the launcher's Stop all arms an inline 5-second confirmation
+// right on the wrist button with a 0.4-second double-click guard, without opening the panel.
 #[test]
-fn stop_all_opens_the_panel_only_to_ask() {
+fn stop_all_arms_inline_on_the_launcher_without_opening_the_panel() {
     let mut stage = Stage::open(&["配信用"]);
+    let stop = flow_text::STOP_ALL.to_string();
+    let confirm = flow_text::CONFIRM_STOP_ALL.to_string();
     stage.press_row("配信用");
     stage.settle();
+    // Close the panel so only the wrist launcher is visible.
     stage.press_launcher();
     stage.turn(&[]);
-    for (answer, runs) in [(safeguard::BACK, Some("配信用")), (flow_text::STOP_ALL, None)] {
-        assert_eq!(stage.press(flow_text::STOP_ALL).panel, Some(true));
-        stage.turn(&[]);
-        assert!(stage.asks(flow_text::STOP_QUESTION));
-        assert_eq!((stage.running().as_deref(), stage.ui.launcher.open), (Some("配信用"), None), "nothing stops before the answer, and no page is open");
-        assert_eq!(stage.click(Role::Button, &answer.to_string()).panel, Some(false), "{answer}: it closes with the answer");
-        stage.settle();
-        assert_eq!((stage.running().as_deref(), stage.page()), (runs, None));
-    }
+    assert_eq!(stage.page(), None);
 
-    // On an open panel it asks over the page, which stays.
-    stage.press(Page::Log.name());
+    // First press arms inline on the launcher without opening the panel or stopping anything.
+    let armed_turn = stage.press(flow_text::STOP_ALL);
+    assert_eq!(armed_turn.panel, None, "inline confirmation stays on the wrist launcher");
+    assert_eq!(stage.page(), None);
+    assert_eq!(stage.running().as_deref(), Some("配信用"));
+    assert!(stage.launcher_has(&confirm));
+    assert!(!stage.launcher_has(&stop));
+    let initial_remaining = stage.ui.launcher.armed_stop.as_ref().expect("armed").remaining;
+    assert!((initial_remaining - 1.0).abs() < 0.01);
+
+    // Double-click guard: pressing again within 0.4s is ignored and keeps the button armed.
+    stage.press_after(flow_text::CONFIRM_STOP_ALL, Duration::from_millis(200));
+    assert_eq!(stage.running().as_deref(), Some("配信用"), "blocked by 0.4s guard");
+    assert!(stage.launcher_has(&confirm));
+    let mid_remaining = stage.ui.launcher.armed_stop.as_ref().expect("still armed").remaining;
+    assert!(mid_remaining < initial_remaining, "countdown bar shrinks over time");
+
+    // Waiting out the 5-second window reverts the button to Stop all without stopping.
+    stage.now += Duration::from_secs(5);
     stage.turn(&[]);
+    assert!(stage.launcher_has(&stop));
+    assert!(!stage.launcher_has(&confirm));
+    assert_eq!(stage.running().as_deref(), Some("配信用"));
+
+    // Arm again, pass the 0.4s guard, and press to confirm Stop all.
     assert_eq!(stage.press(flow_text::STOP_ALL).panel, None);
-    assert!(stage.asks(flow_text::STOP_QUESTION));
-    assert_eq!(stage.click(Role::Button, &safeguard::BACK.to_string()).panel, None);
-    stage.turn(&[]);
-    assert_eq!((stage.asks(flow_text::STOP_QUESTION), stage.page()), (false, Some(Page::Log)));
+    assert!(stage.launcher_has(&confirm));
+    assert_eq!(stage.press_after(flow_text::CONFIRM_STOP_ALL, Duration::from_millis(500)).panel, None);
+    stage.settle();
+    assert_eq!(stage.running(), None);
+    assert!(stage.launcher_has(&stop));
+    assert_eq!(stage.page(), None);
 }
 
 #[test]
-fn a_page_asked_for_while_stop_all_asks_stays_after_the_answer() {
+fn pressing_a_page_while_stop_all_is_armed_disarms_it_and_opens_the_page() {
     let mut stage = Stage::new(&[]);
-    stage.press(flow_text::STOP_ALL);
+    let stop = flow_text::STOP_ALL.to_string();
+    let confirm = flow_text::CONFIRM_STOP_ALL.to_string();
+    assert_eq!(stage.press(flow_text::STOP_ALL).panel, None);
+    assert!(stage.launcher_has(&confirm));
+
+    assert_eq!(stage.press(Page::Log.name()).panel, Some(true));
     stage.turn(&[]);
-    assert!(stage.asks(flow_text::STOP_QUESTION));
-    stage.press(Page::Log.name());
-    stage.turn(&[]);
-    assert_eq!((stage.asks(flow_text::STOP_QUESTION), stage.page()), (false, Some(Page::Log)), "the question is taken back");
-    // The page it was opened over is as good as another.
-    stage.press(flow_text::STOP_ALL);
-    stage.click(Role::Button, &safeguard::BACK.to_string());
-    stage.turn(&[]);
+    assert_eq!(stage.page(), Some(Page::Log));
+    assert!(stage.launcher_has(&stop), "switching to a page disarms Stop all");
+    assert!(!stage.launcher_has(&confirm));
+
+    // Arming Stop all while a page is open keeps that page open.
+    assert_eq!(stage.press(flow_text::STOP_ALL).panel, None);
+    assert!(stage.launcher_has(&confirm));
     assert_eq!(stage.page(), Some(Page::Log));
 }
 

@@ -1179,29 +1179,44 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.released = false;
-    // The question stands over the template dialog, and Escape closes the question alone.
-    let asked = |ctx: &cpui::Context| {
-        let question = astarot_i18n::keys::io_flow::STOP_QUESTION.to_string();
-        ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(question.as_str()))
+    // Inline confirmation arms at the Stop button without nesting a modal over the template
+    // dialog, and Escape disarms it alone.
+    let armed = |ctx: &cpui::Context| {
+        let confirm = astarot_i18n::keys::io_flow::CONFIRM_STOP_ALL.to_string();
+        ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(confirm.as_str()))
     };
-    assert!(asked(&ctx));
+    let mut now = Instant::now();
+    ctx.input.time = Some(now);
+    let _ = ctx.frame(&mut target, &mut app);
+    assert!(armed(&ctx));
     ctx.input.push_key(cpui::Key::Escape);
     for _ in 0..3 {
+        now += Duration::from_millis(16);
+        ctx.input.time = Some(now);
         let _ = ctx.frame(&mut target, &mut app);
     }
-    assert!(!asked(&ctx) && app.node_graph().template_dialog.open);
+    assert!(!armed(&ctx) && app.node_graph().template_dialog.open);
     assert!(fake_capture.connected.load(Ordering::SeqCst) && realtime.snapshot().mic_active);
     (ctx.input.pressed, ctx.input.down) = (true, true);
+    now += Duration::from_millis(16);
+    ctx.input.time = Some(now);
     let _ = ctx.frame(&mut target, &mut app);
     (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+    now += Duration::from_millis(16);
+    ctx.input.time = Some(now);
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.released = false;
-    assert!(asked(&ctx));
-    for key in [cpui::Key::Tab, cpui::Key::Enter] {
-        ctx.input.push_key(key);
-        let _ = ctx.frame(&mut target, &mut app);
-    }
+    assert!(armed(&ctx));
+    now += Duration::from_millis(500);
+    ctx.input.time = Some(now);
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.push_key(cpui::Key::Enter);
+    now += Duration::from_millis(16);
+    ctx.input.time = Some(now);
+    let _ = ctx.frame(&mut target, &mut app);
     wait_until(Duration::from_secs(5), "modal stop disconnects capture", || {
+        now += Duration::from_millis(16);
+        ctx.input.time = Some(now);
         let _ = ctx.frame(&mut target, &mut app);
         !fake_capture.connected.load(Ordering::SeqCst) && !realtime.snapshot().mic_active && !app.node_graph().stop_pending
     });

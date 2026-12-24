@@ -56,7 +56,7 @@ impl Desk {
         self.app().apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
         self.frames(2);
         assert!(stop_question(&self.ctx).is_some());
-        self.ctx.input.push_key(Key::Tab);
+        advance_time(&mut self.ctx, Duration::from_millis(500));
         self.frames(1);
         self.ctx.input.push_key(Key::Enter);
         let app = self.app.take().unwrap();

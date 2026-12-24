@@ -18,6 +18,7 @@ use astarot_i18n::tr;
 mod rows;
 mod strip;
 mod workflows;
+pub use crate::settings::stop_question::{ArmedConfirm, ArmedKind};
 pub use strip::ChatView;
 pub use workflows::WorkflowsView;
 pub(crate) use rows::{menu_field, menu_field_width};
@@ -60,8 +61,10 @@ pub enum PanelAction {
     /// Close the notice of a start or a stop.
     DismissNotice,
     ApplyProject(Box<Project>),
-    /// Stop everything, once the host has asked.
+    /// Arm inline Stop all confirmation.
     StopAll,
+    /// Confirm the armed inline Stop all button.
+    ConfirmStopAll,
     Talk(TalkAction, astarot_platform::TalkTarget),
     /// Mute, or unmute while muted.
     ToggleMute,
@@ -91,8 +94,10 @@ pub enum PanelAction {
     OpenSettings,
     /// Close the panel only: the app goes on.
     Close,
-    /// End the app, as the tray menu's Quit does.
+    /// Arm inline Quit confirmation.
     Quit,
+    /// Confirm the armed inline Quit button.
+    ConfirmQuit,
 }
 
 /// What the panel is drawn from.
@@ -123,6 +128,10 @@ pub struct PanelContext<'a> {
     pub workflows: Option<&'a WorkflowsView>,
     /// The saved phrases with words or audio, while their feature is on.
     pub phrases: &'a [PhraseButton],
+    /// Inline 5-second confirmation state armed on the panel's Stop all or Quit button.
+    pub armed_confirm: Option<crate::settings::stop_question::ArmedConfirm>,
+    /// True when Escape was already consumed this frame to cancel an armed confirmation.
+    pub escape_consumed: bool,
 }
 
 /// A refusal or a failure that the panel says among its switches.
@@ -192,7 +201,7 @@ impl ControlPanel {
         let theme = cx.theme;
         let mut actions = Vec::new();
         let box_had_keyboard = self.message_focused;
-        let confirming = [crate::confirm::STOP_ALL, crate::confirm::QUIT].iter().any(|key| ui.is_dialog_open(key));
+        let confirming = cx.armed_confirm.is_some() || cx.escape_consumed;
         self.stops.begin();
         // A panel high enough keeps the mute, the stop and the foot in place while the workflows
         // scroll between them. A lower one scrolls as a whole, so that no part of it is left
@@ -235,7 +244,7 @@ impl ControlPanel {
                 inner = Some(switches);
             }
             self.message_box(ui, cx, draft, &mut actions);
-            self.footer(ui, margin, &mut actions);
+            self.footer(ui, cx, margin, &mut actions);
         });
         place_toasts(ui, theme, ToastPlacement::Conversation, 0.0, top_bars_height);
         // Tab goes through every control, also the ones scrolled out of view.
@@ -279,6 +288,24 @@ impl ControlPanel {
         }
         if mute.changed() {
             actions.push(PanelAction::ToggleMute);
+        }
+        if let Some(armed) = cx.armed_confirm.as_ref().filter(|armed| armed.kind == crate::settings::stop_question::ArmedKind::StopAll) {
+            let stop = crate::confirm::armed_button(
+                ui,
+                cx.theme,
+                &flow_text::CONFIRM_STOP_ALL.to_string(),
+                Some(&armed.detail),
+                armed.remaining,
+                true,
+            );
+            if armed.focus {
+                ui.focus(&stop);
+            }
+            self.stops.add(&stop);
+            if stop.clicked() && armed.confirmable {
+                actions.push(PanelAction::ConfirmStopAll);
+            }
+            return;
         }
         let Some(view) = cx.workflows else { return };
         let active = cx.ready && (view.audience.any_live() || view.projects.recording || view.projects.saving.is_some() || cx.voice.stop_offered()
@@ -476,7 +503,7 @@ impl ControlPanel {
         });
     }
 
-    fn footer(&mut self, ui: &mut Ui<'_>, margin: f32, actions: &mut Vec<PanelAction>) {
+    fn footer(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, margin: f32, actions: &mut Vec<PanelAction>) {
         let buttons = [
             (companion::OPEN_SETTINGS, PanelAction::OpenSettings),
             (companion::CLOSE, PanelAction::Close),
@@ -487,6 +514,26 @@ impl ControlPanel {
         let past = (ui.theme().spacing * 1.25).min(margin);
         ui.flow().w_fill().mx(-past).justify_between().children(|ui| {
             for (name, action) in buttons {
+                if action == PanelAction::Quit
+                    && let Some(armed) = cx.armed_confirm.as_ref().filter(|armed| armed.kind == crate::settings::stop_question::ArmedKind::Quit)
+                {
+                    let button = crate::confirm::armed_button(
+                        ui,
+                        cx.theme,
+                        &astarot_i18n::keys::cpui::safeguard::CONFIRM_QUIT.to_string(),
+                        Some(&armed.detail),
+                        armed.remaining,
+                        true,
+                    );
+                    if armed.focus {
+                        ui.focus(&button);
+                    }
+                    self.stops.add(&button);
+                    if button.clicked() && armed.confirmable {
+                        actions.push(PanelAction::ConfirmQuit);
+                    }
+                    continue;
+                }
                 let button = ui.button(name.to_string()).small().ghost().response();
                 self.stops.add(&button);
                 if button.clicked() {

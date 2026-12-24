@@ -134,6 +134,10 @@ pub(super) struct Sidebar {
     area: Area,
     /// Where the keyboard comes in on a screen of the sidebar's that is not the graph.
     page_entry: Option<cpui::Response>,
+    /// Inline 5-second confirmation state shown at the bottom-bar Stop all button spot.
+    pub(super) armed_confirm: Option<crate::settings::stop_question::ArmedConfirm>,
+    /// Restores keyboard focus to Stop all on the frame Escape disarms inline confirmation.
+    pub(super) refocus_stop: bool,
 }
 
 impl Sidebar {
@@ -537,7 +541,9 @@ impl NodeGraphViewState {
                 .bg(t.palette.rail)
                 .children_with_response(|ui| {
                     // The bell, the mute and Stop keep their places, whatever is said beside them.
-                    let buttons = if graph { 3. } else { 2. } * (bar.control_height + gap);
+                    let armed = self.sidebar.armed_confirm.clone();
+                    let armed_extra = if armed.is_some() { 96. * growth } else { 0. };
+                    let buttons = if graph { 3. } else { 2. } * (bar.control_height + gap) + armed_extra;
                     let room = cx.width - 2. * super::EDGE - buttons;
                     let kept = self.state_room(ui, cx, workflow);
                     // Nothing is known of a core that does not answer.
@@ -557,28 +563,47 @@ impl NodeGraphViewState {
                             actions.push(NodeGraphAction::ToggleMute);
                         }
                     }
-                    // A red square alone, with the ground of the other buttons under the pointer.
-                    let danger = cpui::Theme { muted: icons.muted, ..danger_theme(&icons, t) };
-                    let scope = ng::STOP_SCOPE.to_string();
-                    let tip = format!("{}\n{scope}", flow_text::STOP_ALL);
-                    let stop = ui.with_theme(danger, |ui| {
-                        ui.button("")
-                            .ghost()
-                            .icon(IconName::Stop)
-                            .icon_only()
-                            .aria_label(tr!(flow_text::STOP_ALL))
-                            .aria_description(&scope)
-                            .tooltip(&tip)
-                            .disabled(pending || self.sidebar.offline)
-                            .response()
+                    let (stop, available, action) = ui.key("bottom-bar-stop", |ui| if let Some(armed) = armed {
+                        let is_quit = armed.kind == crate::settings::stop_question::ArmedKind::Quit;
+                        let label = if is_quit {
+                            astarot_i18n::keys::cpui::safeguard::CONFIRM_QUIT.to_string()
+                        } else {
+                            flow_text::CONFIRM_STOP_ALL.to_string()
+                        };
+                        let stop = crate::confirm::armed_button(ui, t, &label, Some(&armed.detail), armed.remaining, true);
+                        if armed.focus {
+                            ui.focus(&stop);
+                        }
+                        let available = armed.confirmable && (is_quit || !self.sidebar.offline);
+                        let action = if is_quit { NodeGraphAction::ConfirmQuit } else { NodeGraphAction::ConfirmStopAll };
+                        (stop, available, action)
+                    } else {
+                        // A red square alone, with the ground of the other buttons under the pointer.
+                        let danger = cpui::Theme { muted: icons.muted, ..danger_theme(&icons, t) };
+                        let scope = ng::STOP_SCOPE.to_string();
+                        let tip = format!("{}\n{scope}", flow_text::STOP_ALL);
+                        let stop = ui.with_theme(danger, |ui| {
+                            ui.button("")
+                                .ghost()
+                                .icon(IconName::Stop)
+                                .icon_only()
+                                .aria_label(tr!(flow_text::STOP_ALL))
+                                .aria_description(&scope)
+                                .tooltip(&tip)
+                                .disabled(pending || self.sidebar.offline)
+                                .response()
+                        });
+                        if std::mem::take(&mut self.sidebar.refocus_stop) && !pending && !self.sidebar.offline {
+                            ui.focus(&stop);
+                        }
+                        (stop, !pending && !self.sidebar.offline, NodeGraphAction::StopAll)
                     });
-                    // Modal focus scopes consume ordinary widget clicks. Keep only
-                    // Stop reachable across scopes, using the rendered button bounds.
+                    // Modal focus scopes consume ordinary widget clicks. Keep Stop / Quit inline
+                    // confirmation reachable across scopes, using the rendered button bounds.
                     let input = ui.input();
                     let pressed = input.pressed && input.pointer.is_some_and(|(x, y)| stop.rect().contains(x, y));
-                    let available = !pending && !self.sidebar.offline;
                     if self.sidebar.stop_requested(pressed && available, input.down, input.released, stop.clicked()) && available {
-                        actions.push(NodeGraphAction::StopAll);
+                        actions.push(action);
                     }
                     available.then_some(stop)
                 })

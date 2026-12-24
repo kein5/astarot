@@ -34,6 +34,7 @@ use crate::notices::{Notice, NoticeTone, Notices};
 use crate::realtime::RealtimeController;
 use crate::resources_page::{ResourcesPage, ResourcesSnapshot};
 use crate::setting_rows::Writes;
+use crate::settings::stop_question::{CONFIRM_GUARD, armed_progress, what_stops};
 use canvas::Canvas;
 use io::{Io, IoView};
 use launcher::{LauncherPage, LauncherPress};
@@ -136,15 +137,35 @@ impl Shown {
     }
 }
 
-/// A question that waits to be asked on the panel.
+/// A question that waits to be asked on the panel (switching between two workflows).
 #[derive(Debug, Default)]
 struct Ask {
-    stop: bool,
     switch: bool,
-    /// The question before Stop all is on the panel. The one before a start is in the flow.
-    stop_open: bool,
+}
+
+/// Where an inline 5-second Stop all confirmation is armed inside VR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArmedStopTarget {
+    Launcher,
+    WorkflowRow(u64),
+}
+
+/// Active inline 5-second Stop all confirmation inside VR.
+#[derive(Debug, Clone)]
+struct VrArmedStop {
+    target: ArmedStopTarget,
+    armed_at: Instant,
     /// Kept from the last look: the downloads cannot be read while they change.
     downloading: bool,
+}
+
+/// Snapshot drawn on the launcher's Stop all button or a workflow row while armed.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ArmedStopView {
+    pub remaining: f32,
+    pub confirmable: bool,
+    pub next_repaint: Duration,
+    pub detail: String,
 }
 
 /// What [`VrUi::turn`] leaves for the overlay to do.
@@ -175,8 +196,8 @@ pub struct VrUi {
     files_read_at: Option<Instant>,
     /// The page the panel is on, or opens with.
     page: Page,
-    /// The panel was opened only to ask before Stop all, and closes with the answer.
-    only_asks: bool,
+    /// Active inline 5-second confirmation for Stop all (launcher button or a workflow row).
+    armed_stop: Option<VrArmedStop>,
     switches: FeatureSwitches,
     /// The inputs that wait for the core's answers since a workflow was turned on here.
     starts: Option<InputStarts>,
@@ -196,12 +217,12 @@ impl VrUi {
         let shown = Arc::new(Shown::default());
         let launcher = LauncherPage::new(theme, Arc::clone(&shown));
         let memory = ResourcesSnapshot::default();
-        let panel = PanelPage { theme, shown, memory, controller: Arc::clone(&controller), flow: IoFlow::new(), ask: Ask::default(), pressed: None };
+        let panel = PanelPage { theme, shown, memory, controller: Arc::clone(&controller), flow: IoFlow::new(), ask: Ask::default(), armed_stop: None, pressed: None };
         Self {
             controller, fonts, launcher, launcher_canvas: None, panel, panel_canvas: None,
             view: PaneView::default(), revision: 0,
             read_at: None, saved: Vec::new(), held: Vec::new(), files_read_at: None,
-            page: Page::default(), only_asks: false, switches: FeatureSwitches::new(), starts: None, epoch: 0,
+            page: Page::default(), armed_stop: None, switches: FeatureSwitches::new(), starts: None, epoch: 0,
             log: IoLog::default(), heard: Notices::new(), notices: NoticeList::default(),
             resources: ResourcesPage::new(), writes: Writes::new(), log_edited: None,
         }
@@ -239,6 +260,7 @@ impl VrUi {
             if (looked_at(view) || self.launcher_canvas.is_none()) && self.read_at.is_none_or(|at| now.saturating_duration_since(at) >= LOOK_EVERY) {
                 self.read(now);
             }
+            self.sync_armed_stop(now);
             self.draw_launcher(events, now, &mut turn);
             self.draw_panel(events, now, &mut turn);
             turn.wait = if looked_at(view) { LOOK_EVERY } else { REST };
@@ -277,7 +299,7 @@ impl VrUi {
         if self.panel_canvas.take().is_some() {
             // A question that was not answered is taken back.
             self.drop_question();
-            self.only_asks = false;
+            self.disarm_stop_if(|target| matches!(target, ArmedStopTarget::WorkflowRow(_)));
             self.resources.left();
         }
     }
@@ -290,9 +312,97 @@ impl VrUi {
     /// The panel is to be drawn on a new canvas, which knows no question that stood on the last.
     fn renew_panel(&mut self) {
         let page = &mut self.panel;
-        page.ask.stop |= page.ask.stop_open;
         page.ask.switch |= page.flow.asks();
         self.panel_canvas = None;
+    }
+
+    fn disarm_stop(&mut self) {
+        if self.armed_stop.take().is_some() || self.launcher.armed_stop.is_some() || self.panel.armed_stop.is_some() {
+            self.launcher.armed_stop = None;
+            self.panel.armed_stop = None;
+            self.revision += 1;
+        }
+    }
+
+    fn disarm_stop_if(&mut self, pred: impl FnOnce(ArmedStopTarget) -> bool) {
+        if self.armed_stop.as_ref().is_some_and(|armed| pred(armed.target)) {
+            self.disarm_stop();
+        }
+    }
+
+    fn arm_stop(&mut self, target: ArmedStopTarget, now: Instant) {
+        if self.panel.shown.offline || self.panel.shown.busy {
+            return;
+        }
+        self.drop_question();
+        let downloading = self.controller.backend().core().workflow_downloads_idle().is_some_and(|idle| !idle);
+        self.armed_stop = Some(VrArmedStop { target, armed_at: now, downloading });
+        self.revision += 1;
+        self.sync_armed_stop(now);
+    }
+
+    fn sync_armed_stop(&mut self, now: Instant) {
+        let Some(mut armed) = self.armed_stop.take() else {
+            self.launcher.armed_stop = None;
+            self.panel.armed_stop = None;
+            return;
+        };
+        let invalid_target = match armed.target {
+            ArmedStopTarget::Launcher => false,
+            ArmedStopTarget::WorkflowRow(id) => {
+                self.view.panel == PanelView::Closed
+                    || self.page != Page::Workflows
+                    || !self.panel.shown.rows.iter().any(|row| row.id == id)
+            }
+        };
+        if self.panel.shown.offline || self.panel.shown.busy || invalid_target {
+            self.launcher.armed_stop = None;
+            self.panel.armed_stop = None;
+            self.revision += 1;
+            return;
+        }
+        let Some(progress) = armed_progress(now, armed.armed_at, self.panel.theme.motion.reduced) else {
+            self.launcher.armed_stop = None;
+            self.panel.armed_stop = None;
+            self.revision += 1;
+            return;
+        };
+        let core = self.controller.backend().core();
+        if let Some(idle) = core.workflow_downloads_idle() {
+            armed.downloading = !idle;
+        }
+        let view = ArmedStopView {
+            remaining: progress.remaining,
+            confirmable: progress.confirmable,
+            next_repaint: progress.next_repaint,
+            detail: what_stops(core, armed.downloading),
+        };
+        match armed.target {
+            ArmedStopTarget::Launcher => {
+                self.launcher.armed_stop = Some(view);
+                self.panel.armed_stop = None;
+            }
+            ArmedStopTarget::WorkflowRow(id) => {
+                self.launcher.armed_stop = None;
+                self.panel.armed_stop = Some((id, view));
+            }
+        }
+        self.armed_stop = Some(armed);
+    }
+
+    fn confirm_armed_stop(&mut self, target: ArmedStopTarget, now: Instant) {
+        let past_guard = self.armed_stop.as_ref().is_some_and(|armed| {
+            armed.target == target && now.saturating_duration_since(armed.armed_at) >= CONFIRM_GUARD
+        });
+        if !past_guard {
+            return;
+        }
+        self.disarm_stop();
+        if self.panel.shown.offline || self.panel.shown.busy {
+            return;
+        }
+        self.panel.flow.switch(&self.controller, ProjectAction::StopAll);
+        self.controller.wake_windows();
     }
 
     // ---- what is so --------------------------------------------------------------------
@@ -513,7 +623,7 @@ impl VrUi {
 
     /// A page's button: the one that is open closes the panel.
     fn press_page(&mut self, page: Page, turn: &mut Turn) {
-        if self.is_seen() && self.page == page && !self.only_asks {
+        if self.is_seen() && self.page == page {
             turn.panel = Some(false);
         } else {
             self.open_page(page, turn);
@@ -523,30 +633,18 @@ impl VrUi {
     /// Shows `page` where the panel hangs. One the user turned away from comes back before the
     /// eyes.
     fn open_page(&mut self, page: Page, turn: &mut Turn) {
-        self.only_asks = false;
         if self.page != page {
             if self.page == Page::Resources {
                 self.resources.left();
             }
             self.page = page;
             self.drop_question();
+            self.disarm_stop_if(|target| matches!(target, ArmedStopTarget::WorkflowRow(_)));
             self.panel_canvas = None;
         }
         if !self.is_seen() {
             turn.panel = Some(true);
         }
-    }
-
-    /// Asks before Stop all on the panel, which opens for that.
-    fn ask_to_stop(&mut self, turn: &mut Turn) {
-        self.drop_question();
-        self.panel.ask.stop = true;
-        if !self.is_seen() {
-            self.only_asks = true;
-            turn.panel = Some(true);
-        }
-        // The panel draws the question when it is there next.
-        self.revision += 1;
     }
 
     fn draw_launcher(&mut self, events: &[PaneEvent], now: Instant, turn: &mut Turn) {
@@ -558,19 +656,27 @@ impl VrUi {
         for input in due.then_some(None).into_iter().chain(inputs) {
             let Some(press) = self.step_launcher(input, now) else { continue };
             match press {
-                LauncherPress::Page(page) => self.press_page(page, turn),
-                LauncherPress::StopAll => self.ask_to_stop(turn),
-                LauncherPress::Io(io) => self.press_io(io, now, turn),
+                LauncherPress::Page(page) => {
+                    self.disarm_stop();
+                    self.press_page(page, turn);
+                }
+                LauncherPress::StopAll => self.arm_stop(ArmedStopTarget::Launcher, now),
+                LauncherPress::ConfirmStopAll => self.confirm_armed_stop(ArmedStopTarget::Launcher, now),
+                LauncherPress::Io(io) => {
+                    self.disarm_stop();
+                    self.press_io(io, now, turn);
+                }
             }
             self.look_again();
             self.read(now);
+            self.sync_armed_stop(now);
             self.step_launcher(None, now);
         }
         turn.pictures.extend(self.launcher_canvas.as_mut().and_then(Canvas::take_picture).map(|picture| (Pane::Launcher, picture)));
     }
 
     fn step_launcher(&mut self, input: Option<PaneInput>, now: Instant) -> Option<LauncherPress> {
-        self.launcher.open = (self.view.panel != PanelView::Closed && !self.only_asks).then_some(self.page);
+        self.launcher.open = (self.view.panel != PanelView::Closed).then_some(self.page);
         let canvas = self.launcher_canvas.as_mut()?;
         match input {
             Some(input) => canvas.feed(&mut self.launcher, input, now),
@@ -593,7 +699,7 @@ impl VrUi {
             let switching = self.panel.flow.switching();
             let press = self.step_panel(input, now);
             if let Some(press) = press {
-                self.pressed(press, turn);
+                self.pressed(press, now, turn);
             }
             if press.is_some() || self.panel.flow.switching() != switching {
                 if turn.panel == Some(false) {
@@ -601,6 +707,7 @@ impl VrUi {
                 }
                 self.look_again();
                 self.read(now);
+                self.sync_armed_stop(now);
                 self.step_panel(None, now);
                 self.controller.wake_windows();
             }
@@ -618,15 +725,13 @@ impl VrUi {
         self.panel.pressed.take()
     }
 
-    fn pressed(&mut self, press: Press, turn: &mut Turn) {
+    fn pressed(&mut self, press: Press, now: Instant, turn: &mut Turn) {
         self.panel.flow.forget_question();
-        // The answer to the question it was opened for.
-        if matches!(press, Press::StopAll | Press::KeepAll) && std::mem::take(&mut self.only_asks) {
-            turn.panel = Some(false);
-        }
         match press {
-            Press::Close => turn.panel = Some(false),
-            Press::KeepAll => {}
+            Press::Close => {
+                self.disarm_stop_if(|target| matches!(target, ArmedStopTarget::WorkflowRow(_)));
+                turn.panel = Some(false);
+            }
             Press::Change(Change::Edit(log)) => self.log_edited = Some(log),
             Press::Change(change) => {
                 if Tune::send(change, self.controller.link(), &mut self.writes) && self.view.captions_hidden {
@@ -634,9 +739,11 @@ impl VrUi {
                     turn.captions_hidden = Some(false);
                 }
             }
-            // Turning one off stops everything, as on the desktop, so it asks first.
-            Press::Switch(_, false) => self.panel.ask.stop = true,
+            // Turning one off stops everything, as on the desktop, so it arms inline 5s confirmation.
+            Press::Switch(id, false) => self.arm_stop(ArmedStopTarget::WorkflowRow(id), now),
+            Press::ConfirmStopAll(id) => self.confirm_armed_stop(ArmedStopTarget::WorkflowRow(id), now),
             Press::Switch(id, true) => {
+                self.disarm_stop();
                 let project = if id == 0 {
                     Some(self.controller.backend().core().default_project())
                 } else {
@@ -648,7 +755,6 @@ impl VrUi {
                     self.panel.ask.switch = !self.panel.flow.switching();
                 }
             }
-            Press::StopAll => self.panel.flow.switch(&self.controller, ProjectAction::StopAll),
         }
     }
 }

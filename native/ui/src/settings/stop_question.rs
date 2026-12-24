@@ -1,22 +1,79 @@
-//! The question before Stop all: the main window's bar, the switch of a running workflow, the
-//! control panel, the tray menu and the hotkey all ask it, so that none of them ends a recording by
-//! one press.
+//! Inline two-step confirmation for Stop all and Quit (decided on 2026-12-25):
+//! the first press swaps the Stop all / Quit button in place into a danger confirmation button
+//! with a 5-second visual countdown bar and a 0.4-second double-click guard; a second press
+//! within the window executes the action, and Escape (on desktop) or timeout restores the
+//! original button without opening a modal dialog.
 //!
-//! Quitting stops everything too, so it asks in the same way (decided on 2026-12-24).
+//! VR shares [`armed_progress`] and [`what_stops`] from here for the wrist launcher's Stop all
+//! button and running workflow rows on the VR panel.
 use super::*;
-use crate::confirm::{QUIT, STOP_ALL};
 use astarot_core::controller::Core;
 use astarot_i18n::keys::cpui::safeguard;
-use astarot_i18n::keys::{companion, io_flow as words, node_graph::sidebar};
+use astarot_i18n::keys::{io_flow as words, node_graph::sidebar};
 
-/// How often the open question looks again at what runs.
-pub(crate) const LOOK_AGAIN: Duration = Duration::from_millis(500);
+/// How long an armed inline Stop all / Quit confirmation button stays active before reverting.
+pub(crate) const CONFIRM_WINDOW: Duration = Duration::from_secs(5);
 
-/// The window that asks.
+/// Brief guard after arming so an accidental double-click cannot confirm immediately.
+pub(crate) const CONFIRM_GUARD: Duration = Duration::from_millis(400);
+
+/// Repaint interval while the button's visual countdown indicator is animating.
+const COUNTDOWN_TICK: Duration = Duration::from_millis(33);
+const COUNTDOWN_TICK_REDUCED: Duration = Duration::from_millis(250);
+
+/// Countdown snapshot for an armed inline confirmation button.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ArmedProgress {
+    /// Fraction of [`CONFIRM_WINDOW`] remaining (`1.0` just armed -> `0.0` expired).
+    pub remaining: f32,
+    /// True once [`CONFIRM_GUARD`] has elapsed and a second press is accepted.
+    pub confirmable: bool,
+    /// Delay until the next repaint for the shrinking bar or guard/window boundary.
+    pub next_repaint: Duration,
+}
+
+/// Computes the remaining fraction, double-click guard state, and next repaint delay for an
+/// inline confirmation armed at `armed_at`. Returns `None` once [`CONFIRM_WINDOW`] has elapsed.
+pub(crate) fn armed_progress(now: Instant, armed_at: Instant, reduced_motion: bool) -> Option<ArmedProgress> {
+    let elapsed = now.saturating_duration_since(armed_at);
+    if elapsed >= CONFIRM_WINDOW {
+        return None;
+    }
+    let remaining = (1.0 - elapsed.as_secs_f32() / CONFIRM_WINDOW.as_secs_f32()).clamp(0.0, 1.0);
+    let confirmable = elapsed >= CONFIRM_GUARD;
+    let left = CONFIRM_WINDOW.saturating_sub(elapsed);
+    let until_guard = CONFIRM_GUARD.saturating_sub(elapsed);
+    let tick = if reduced_motion { COUNTDOWN_TICK_REDUCED } else { COUNTDOWN_TICK };
+    let next = if confirmable { tick.min(left) } else { tick.min(until_guard).min(left) };
+    Some(ArmedProgress { remaining, confirmable, next_repaint: next.max(Duration::from_millis(1)) })
+}
+
+/// The window that holds the armed inline confirmation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum AskedIn {
     Main,
     Panel,
+}
+
+/// Which destructive action is armed on a desktop button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArmedKind {
+    StopAll,
+    Quit,
+}
+
+/// Snapshot passed to a desktop view while an inline Stop all / Quit confirmation is armed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArmedConfirm {
+    pub kind: ArmedKind,
+    /// Fraction of [`CONFIRM_WINDOW`] remaining (`1.0` just armed -> `0.0` expired).
+    pub remaining: f32,
+    /// True once [`CONFIRM_GUARD`] has elapsed and a second press is accepted.
+    pub confirmable: bool,
+    /// Tooltip / accessible description telling what will stop and how to confirm or cancel.
+    pub detail: String,
+    /// Focus the inline confirm button on this frame (set once when armed).
+    pub focus: bool,
 }
 
 #[derive(Debug)]
@@ -24,10 +81,13 @@ pub(super) struct StopQuestion {
     place: AskedIn,
     /// It is about quitting, which ends the app too.
     quits: bool,
-    /// Whether the window has opened the dialog. Gone after that, it was answered or taken back.
-    shown: bool,
+    /// Frame clock timestamp when the button entered the armed state; `None` until the first frame
+    /// draws it (for out-of-band commands like hotkeys or tray clicks).
+    armed_at: Option<Instant>,
     /// Kept from the last look: the downloads cannot be read while they change.
     downloading: bool,
+    /// Move keyboard focus to the inline confirmation button on the first frame it is drawn.
+    focus_on_arm: bool,
 }
 
 /// What a stop would end now.
@@ -86,24 +146,23 @@ pub(crate) fn what_stops(core: &Core, downloads: bool) -> String {
 }
 
 impl SettingsApp {
-    /// Asks in `place` whether to stop everything. Returns false where there is nothing to ask:
-    /// no core, or a stop that is already on its way.
+    /// Arms inline confirmation in `place` for stopping everything. Returns false where there is
+    /// nothing to stop: no core, or a stop that is already on its way.
     pub(super) fn ask_stop(&mut self, place: AskedIn) -> bool {
         if self.realtime.is_none() || self.io_flow.stopping_all() {
             return false;
         }
         if place == AskedIn::Main {
-            // One question at a time. The other one is about edits, which stay as they are.
+            // One confirmation at a time. Unsaved edits stay as they are.
             self.node_graph.keep_editing();
         }
-        // Asked anew also while it is open: the window may have closed with its dialog since.
-        self.stop_question = Some(StopQuestion { place, quits: false, shown: false, downloading: false });
+        self.stop_question = Some(StopQuestion { place, quits: false, armed_at: None, downloading: false, focus_on_arm: true });
         true
     }
 
-    /// Asks in `place` whether to quit, and brings that window to the front. Unsaved edits have a
-    /// question of their own, which leads back to them too: it stands alone while nothing would be
-    /// cut short, and follows this one otherwise.
+    /// Arms inline confirmation in `place` for quitting, and brings that window to the front.
+    /// Unsaved edits have a question of their own, which leads back to them too: it stands alone
+    /// while nothing would be cut short, and follows this one otherwise.
     pub(super) fn ask_to_quit(&mut self, place: AskedIn) -> CommandEffect {
         if self.node_graph.has_unsaved_changes() && !self.work_in_progress() {
             self.may_leave_workflow(NodeGraphAction::Quit);
@@ -112,20 +171,21 @@ impl SettingsApp {
         if place == AskedIn::Main {
             self.node_graph.keep_editing();
         }
-        self.stop_question = Some(StopQuestion { place, quits: true, shown: false, downloading: false });
+        self.stop_question = Some(StopQuestion { place, quits: true, armed_at: None, downloading: false, focus_on_arm: true });
         match place {
             AskedIn::Main => self.apply_command(AppCommand::ShowMainWindow),
             AskedIn::Panel => CommandEffect::OpenControlPanel,
         }
     }
 
-    /// The tray menu's Quit. A question that the control panel already shows stays there.
+    /// The tray menu's Quit. A confirmation already armed in the control panel stays there.
     pub(super) fn ask_to_quit_from_outside(&mut self) -> CommandEffect {
         self.ask_to_quit(self.stop_question.as_ref().map_or(AskedIn::Main, |asked| asked.place))
     }
 
     /// The press of the hotkey or in the tray menu, from whatever program has the keyboard: the
-    /// window that asks comes to the front. A question the control panel already shows stays there.
+    /// window that holds the inline confirmation comes to the front. A confirmation already armed
+    /// in the control panel stays there.
     pub(super) fn ask_stop_from_outside(&mut self) -> CommandEffect {
         let place = self.stop_question.as_ref().map_or(AskedIn::Main, |asked| asked.place);
         match place {
@@ -135,55 +195,92 @@ impl SettingsApp {
         }
     }
 
-    /// Takes the question back when the window that asks it goes.
+    /// Takes the armed confirmation back when the window that holds it closes.
     pub(super) fn drop_stop_question(&mut self, place: AskedIn) {
         self.stop_question.take_if(|asked| asked.place == place);
     }
 
-    /// Draws the question over everything else in the window of `place`, and stops or quits once it
-    /// is confirmed. Until then nothing has changed.
-    pub(super) fn confirm_stop(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, place: AskedIn) {
+    /// Advances the inline 5-second confirmation timer for `place` and returns the armed state
+    /// to render on the Stop all / Quit button, plus whether Escape was consumed to disarm it.
+    pub(super) fn prepare_armed_confirm(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, place: AskedIn) -> (Option<ArmedConfirm>, bool) {
         let mut asked = self.stop_question.take_if(|asked| asked.place == place)
-            .filter(|asked| asked.quits || self.realtime.is_some() && !self.io_flow.stopping_all());
-        // One question at a time: the one that is not asked goes.
-        for (key, quits) in [(STOP_ALL, false), (QUIT, true)] {
-            if ui.is_dialog_open(key) && asked.as_ref().is_none_or(|asked| asked.quits != quits) {
-                ui.close_dialog(key);
-            }
-        }
-        let Some(asked) = &mut asked else { return };
-        let (key, title, confirm) = if asked.quits {
-            (QUIT, safeguard::QUIT, companion::MENU_QUIT)
-        } else {
-            (STOP_ALL, words::STOP_QUESTION, words::STOP_ALL)
+            .filter(|asked| asked.quits || (self.realtime.is_some() && !self.io_flow.stopping_all()));
+        let Some(asked) = &mut asked else {
+            return (None, false);
         };
-        if !std::mem::replace(&mut asked.shown, true) {
-            ui.open_dialog(key);
+        if ui.take_key(cpui::Key::Escape) {
+            ui.request_repaint();
+            return (None, true);
         }
+        let now = ui.input().time.unwrap_or_else(Instant::now);
+        let armed_at = *asked.armed_at.get_or_insert(now);
+        let Some(progress) = armed_progress(now, armed_at, theme.motion.reduced) else {
+            ui.request_repaint();
+            return (None, false);
+        };
+        ui.request_repaint_after(progress.next_repaint);
+
         let core = self.realtime.as_ref().map(|controller| Arc::clone(controller.backend().core()));
         if let Some(idle) = core.as_ref().and_then(|core| core.workflow_downloads_idle()) {
             asked.downloading = !idle;
         }
-        let detail = if asked.quits { self.what_a_quit_ends(core.as_deref()) } else { core.map(|core| what_stops(&core, asked.downloading)) };
-        if crate::confirm::ask(ui, theme, key, &title.to_string(), detail.as_deref(), &confirm.to_string()) {
-            if !asked.quits {
-                self.stop_from_desktop();
-                // Start background polling even if this was the window's last frame.
-                ui.waker().wake();
-            } else if self.may_leave_workflow(NodeGraphAction::Quit) {
-                self.ending = Some(Ending::Quit);
-            } else {
-                // The question about the edits is in the main window.
-                self.platform.commands.send(AppCommand::ShowMainWindow);
-            }
-            ui.request_repaint();
-        } else if ui.is_dialog_open(key) {
-            ui.request_repaint_after(LOOK_AGAIN);
-            self.stop_question = Some(StopQuestion { ..*asked });
-        }
+        let scope = if asked.quits {
+            self.what_a_quit_ends(core.as_deref())
+        } else {
+            core.map(|core| what_stops(&core, asked.downloading))
+        };
+        let hint = words::CONFIRM_HINT.to_string();
+        let detail = match scope {
+            Some(scope) => format!("{scope}\n{hint}"),
+            None => hint,
+        };
+        let kind = if asked.quits { ArmedKind::Quit } else { ArmedKind::StopAll };
+        let focus = std::mem::take(&mut asked.focus_on_arm);
+        self.stop_question = Some(StopQuestion { ..*asked });
+        (Some(ArmedConfirm { kind, remaining: progress.remaining, confirmable: progress.confirmable, detail, focus }), false)
     }
 
-    /// What quitting would cut short, for the question before it. Nothing where nothing would be.
+    /// Whether the currently armed inline confirmation has passed [`CONFIRM_GUARD`].
+    fn armed_past_guard(&self, ui: &Ui<'_>, quits: bool) -> bool {
+        let Some(asked) = &self.stop_question else { return false };
+        if asked.quits != quits {
+            return false;
+        }
+        let now = ui.input().time.unwrap_or_else(Instant::now);
+        asked.armed_at.is_some_and(|at| now.saturating_duration_since(at) >= CONFIRM_GUARD)
+    }
+
+    /// Executes Stop all after the user confirms the armed inline button.
+    pub(super) fn execute_armed_stop(&mut self, ui: &mut Ui<'_>) {
+        if !self.armed_past_guard(ui, false) {
+            return;
+        }
+        self.stop_question = None;
+        if self.realtime.is_none() || self.io_flow.stopping_all() {
+            return;
+        }
+        self.stop_from_desktop();
+        // Start background polling even if this was the window's last frame.
+        ui.waker().wake();
+        ui.request_repaint();
+    }
+
+    /// Executes Quit after the user confirms the armed inline button.
+    pub(super) fn execute_armed_quit(&mut self, ui: &mut Ui<'_>) {
+        if !self.armed_past_guard(ui, true) {
+            return;
+        }
+        self.stop_question = None;
+        if self.may_leave_workflow(NodeGraphAction::Quit) {
+            self.ending = Some(Ending::Quit);
+        } else {
+            // The question about unsaved workflow edits is in the main window.
+            self.platform.commands.send(AppCommand::ShowMainWindow);
+        }
+        ui.request_repaint();
+    }
+
+    /// What quitting would cut short, for the tooltip before it. Nothing where nothing would be.
     fn what_a_quit_ends(&mut self, core: Option<&Core>) -> Option<String> {
         let downloading = self.downloading();
         let running = core.and_then(|core| Running::read(core, downloading).list());
@@ -197,6 +294,8 @@ impl SettingsApp {
 mod tests {
     use super::*;
     use cpui::{Context, FontSet, Key, Offscreen, accesskit::Role};
+
+    const TEST_DIALOG: &str = "stop-all";
 
     const EVERYTHING: Running =
         Running { switches: [true; 6], talk: true, chat: true, phrase: true, downloads: true, servers: true, files: true };
@@ -249,10 +348,10 @@ mod tests {
     impl App for Question {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             if std::mem::take(&mut self.ask) {
-                ui.open_dialog(STOP_ALL);
+                ui.open_dialog(TEST_DIALOG);
             }
             let (question, confirm) = (words::STOP_QUESTION.to_string(), words::STOP_ALL.to_string());
-            self.confirmed += usize::from(crate::confirm::ask(ui, &self.theme, STOP_ALL, &question, Some(&self.detail), &confirm));
+            self.confirmed += usize::from(crate::confirm::ask(ui, &self.theme, TEST_DIALOG, &question, Some(&self.detail), &confirm));
         }
     }
 
