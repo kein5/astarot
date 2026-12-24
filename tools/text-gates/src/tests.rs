@@ -150,108 +150,7 @@ fn nested_references() {
         ],
     );
 }
-// keys named in the code must exist
-#[test]
-fn legacy_key_references() {
-    source_case(
-        "src-ui/A.jsx",
-        r###"
-        t("main.title"); t("main.files", { count: 2 }); i18n.t("main.list", { returnObjects: true });
-        t("main.missing"); t("main.list"); t(`main.${id}`); t(`nope.${id}`);
-        const KEYS = { a: "voice.ok", b: "voice.gone" }; const file = "voice.pth";
-        const el = <Trans i18nKey="main.absent" />;
-    "###,
-        false,
-        &["ASTAROT"],
-        &[
-            r###"3:11: translation key "main.missing" is not defined in the reference locale"###,
-            r###"3:30: translation key "main.list" names a group of keys, not one text"###,
-            r###"3:63: translation key "nope.${...}" starts with "nope", which is not a group in the reference locale"###,
-            r###"4:42: translation key "voice.gone" is not defined in the reference locale"###,
-            r###"5:35: translation key "main.absent" is not defined in the reference locale"###,
-        ],
-        &[],
-    );
-}
 // CT-40 (docs/spec/contracts.md)
-// text written into JSX, user-facing attributes and option labels is found
-#[test]
-fn displayed_jsx() {
-    source_case(
-        "src-ui/A.jsx",
-        r###"
-        const options = [{ id: "a", label: "First choice" }, { id: "b", label: t("main.title") }];
-        export const A = () => <div title="Close window" aria-label={busy ? "Busy" : t("main.title")} className="Some class">
-            Hello there
-            {"Inline text"}
-            {t("main.title")}
-            <img alt="ASTAROT" />
-            <input placeholder="settings_id" />
-        </div>;
-    "###,
-        false,
-        &["ASTAROT"],
-        &[],
-        &[
-            "2:44:property:label:First choice",
-            "3:43:attribute:title:Close window",
-            "3:77:attribute:aria-label:Busy",
-            "4:13:jsx-text:Hello there",
-            "5:14:jsx-expression:Inline text",
-        ],
-    );
-}
-// terms of exceptions.yml and i18n-exempt comments with a reason are allowed
-#[test]
-fn jsx_exemptions() {
-    source_case(
-        "src-ui/A.jsx",
-        r###"
-        export const A = () => <div>
-            <span>ASTAROT</span>
-            {/* i18n-exempt: shown in English on purpose */}
-            <span>UI Language</span>
-            <span>Still flagged</span>
-            <span>Symbol</span>{/* i18n-exempt: covers this line only */}
-            <span>Next line</span>
-        </div>;
-        // i18n-exempt-start: service names
-        const names = [{ label: "DeepL API" },
-            { label: "Gemini API" }];
-        // i18n-exempt-end
-        // i18n-exempt
-        const x = { label: "No reason" };
-    "###,
-        false,
-        &["ASTAROT"],
-        &["14:9: i18n-exempt needs a reason: // i18n-exempt: <why this text is not translated>"],
-        &[
-            "6:19:jsx-text:Still flagged",
-            "8:19:jsx-text:Next line",
-            "15:28:property:label:No reason",
-        ],
-    );
-}
-// TypeScript files parse, and a file that does not parse is an error
-#[test]
-fn typescript_and_syntax_errors() {
-    source_case(
-        "src-ui/a.ts",
-        "const a: string = t('main.title') as string;",
-        false,
-        &["ASTAROT"],
-        &[],
-        &[],
-    );
-    source_case(
-        "src-ui/A.jsx",
-        "const = ;",
-        false,
-        &["ASTAROT"],
-        &["1:7: cannot parse: Unexpected token (1:6)"],
-        &[],
-    );
-}
 // Rust: Japanese text is found wherever it is written
 #[test]
 fn japanese_anywhere() {
@@ -539,6 +438,8 @@ fn rust_exemptions() {
         // i18n-exempt-end
         // i18n-exempt
         const NO_REASON: &str = "理由なし";
+        // i18n-exempt: a font's own name, after other code
+        const MEIRYO_UI: &str = "メイリオ UI";
     "###,
         false,
         &["ASTAROT", "TTS"],
@@ -591,7 +492,8 @@ fn rust_key_names() {
         &[],
     );
 }
-// Rust: Key::find takes the base of a plural, not one of its forms
+// Rust: Key::find takes the base of a plural, not one of its forms; a key written elsewhere may
+// name a form
 #[test]
 fn plural_base_only() {
     source_case(
@@ -615,11 +517,11 @@ fn plural_base_only() {
         &[],
     );
     source_case(
-        "src-ui/A.jsx",
-        r###"t("main.files_one"); t("main.files"); t("main.jump_other"); t("main.files_few");"###,
+        "native/ui/src/a.rs",
+        r###"const KEYS: [&str; 4] = ["main.files_one", "main.files", "main.jump_other", "main.files_few"];"###,
         true,
         &[],
-        &[r###"1:63: translation key "main.files_few" is not defined in the reference locale"###],
+        &[r###"1:77: translation key "main.files_few" is not defined in the reference locale"###],
         &[],
     );
 }
@@ -1473,9 +1375,9 @@ fn invalid_exemptions() {
 
 #[test]
 fn only_new_or_removed_text_changes_the_baseline() {
-    let item = |s: &str, line| Finding::at("src-ui/A.jsx", line, 1, "").rule("jsx-text", s);
+    let item = |s: &str, line| Finding::at("native/ui/src/a.rs", line, 1, "").rule("rust-text", s);
     let base = counts(&[item("Old", 1), item("Gone", 1)]);
-    assert_eq!(base["src-ui/A.jsx"]["jsx-text|Gone"], 1);
+    assert_eq!(base["native/ui/src/a.rs"]["rust-text|Gone"], 1);
     let mut scan = Scan::default();
     scan.findings.extend([item("Old", 9), item("New", 10)]);
     let problems = compare(&scan, &base, false);
@@ -1486,7 +1388,7 @@ fn only_new_or_removed_text_changes_the_baseline() {
     assert_eq!(
         compare(&scan, &base, false)
             .iter()
-            .filter(|x| x.kind == "jsx-text")
+            .filter(|x| x.kind == "rust-text")
             .count(),
         2
     );
@@ -1667,26 +1569,6 @@ fn missing_and_broken_baselines() {
 
 // Additional coverage for differences found during the migration review.
 #[test]
-fn js_escapes_and_commented_arguments() {
-    source_case(
-        "src-ui/A.tsx",
-        r#"t(/* key */ 'main.\x74itle');
-t('main.list', /* options */ {returnObjects: true});
-t(/* note */ 'missing');
-t(`main.\${missing}`);
-t(`ma\u{69}n.${id}`);
-const x = {label: 'S\x61ve \uD83D\uDE00'};"#,
-        false,
-        &[],
-        &[
-            r#"3:14: translation key "missing" is not defined in the reference locale"#,
-            r#"4:3: translation key "main.${missing}" is not defined in the reference locale"#,
-        ],
-        &["6:19:property:label:Save 😀"],
-    );
-}
-
-#[test]
 fn rust_calls_ignore_spacing_and_comments() {
     source_case(
         "native/ui/src/view.rs",
@@ -1708,15 +1590,15 @@ i18n :: Key /* key */ :: find("unknown.other");
 #[test]
 fn an_exemption_cannot_end_inside_a_word() {
     source_case(
-        "src-ui/A.jsx",
-        "// i18n-exempt-start: names\nconst a = <div>Save</div>;\n// i18n-exempt-ending",
+        "native/ui/src/a.rs",
+        "// i18n-exempt-start: names\nconst A: &str = \"保存\";\n// i18n-exempt-ending",
         false,
         &[],
         &[
             "3:1: i18n-exempt needs a reason: // i18n-exempt: <why this text is not translated>",
             "1:1: i18n-exempt-start without i18n-exempt-end",
         ],
-        &["2:16:jsx-text:Save"],
+        &["2:17:rust-text:保存"],
     );
 }
 #[test]
@@ -1778,85 +1660,4 @@ fn japanese_boundaries_and_utf16_columns() {
         &[],
         &["1:4:ja-long-vowel-er:サーバ", "1:8:ja-long-vowel-er:サーバ"],
     );
-}
-
-#[test]
-fn jsx_attributes_decode_character_references_once_and_keep_backslashes() {
-    for file in ["src-ui/A.jsx", "src-ui/A.tsx"] {
-        source_case(
-            file,
-            r#"const a = <span title="&times;" />;
-const b = <Trans i18nKey="main&#46;title" />;
-const c = <Trans i18nKey='main&#x2e;title' />;
-const d = <span title="Save &amp; close&#33; \n &amp;times;" />;
-const e = <span title="&#x1F600; &unknown; &apos;" />;
-const f = <span title={'Save &amp; close'} />;
-const g = <span title="&frac12; &#128512; &#x000041; now" />;
-const h = <span title={'Literal &frac12;'} />;"#,
-            false,
-            &[],
-            &[],
-            &[
-                r"4:23:attribute:title:Save & close! \n &times;",
-                "5:23:attribute:title:😀 &unknown; '",
-                "6:24:attribute:title:Save &amp; close",
-                "7:23:attribute:title:½ 😀 A now",
-                "8:24:attribute:title:Literal &frac12;",
-            ],
-        );
-    }
-}
-
-#[test]
-fn jsx_bare_ampersands_are_text() {
-    for file in ["src-ui/A.jsx", "src-ui/A.tsx"] {
-        source_case(
-            file,
-            r#"const a = <span title="AT&T">R&D</span>;"#,
-            false,
-            &[],
-            &[],
-            &["1:23:attribute:title:AT&T", "1:30:jsx-text:R&D"],
-        );
-    }
-}
-
-#[test]
-fn jsx_recovery_preserves_javascript_operators() {
-    for file in ["src-ui/A.jsx", "src-ui/A.tsx"] {
-        source_case(
-            file,
-            r#"const bits = 3, flag1 = 1;
-const value = bits &flag1;
-const el = value && <span title="&frac12;" />;"#,
-            false,
-            &[],
-            &[],
-            &[],
-        );
-    }
-}
-
-#[test]
-fn jsx_text_combines_references_until_the_next_element_or_expression() {
-    for file in ["src-ui/A.jsx", "src-ui/A.tsx"] {
-        source_case(
-            file,
-            r#"const a = <span>&#83;&#97;&#118;&#101;</span>;
-const b = <span>Save &amp; close{n}A&#x42;<b>Hi</b>Now</span>;
-const c = <span>
-  &nbsp;Save &amp;amp; close</span>;"#,
-            false,
-            &[],
-            &[],
-            &[
-                "1:17:jsx-text:Save",
-                "2:17:jsx-text:Save & close",
-                "2:36:jsx-text:AB",
-                "2:46:jsx-text:Hi",
-                "2:52:jsx-text:Now",
-                "4:4:jsx-text:Save &amp; close",
-            ],
-        );
-    }
 }

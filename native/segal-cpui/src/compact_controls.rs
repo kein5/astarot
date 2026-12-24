@@ -1,6 +1,6 @@
 //! Controls for a single line of tools or status information.
 use crate::SegalTheme;
-use cpui::{Font, IconName, Response, Side, Ui};
+use cpui::{Color, Font, IconName, Painter, Rect, Response, Side, Theme, Ui};
 use std::time::{Duration, Instant};
 
 /// The widest value a square command shows. Every value takes its size, so a change of digits
@@ -144,17 +144,36 @@ impl IconTools {
         label: &str,
         on: &mut bool,
     ) -> Response {
-        let mut colors = ui.theme();
-        colors.secondary = theme.palette.selected;
-        colors.muted = theme.palette.secondary_hover;
-        colors.muted_foreground = theme.palette.text;
-        colors.spacing = 0.;
+        let colors = toggle_colors(ui, theme);
         // Stretch to the same square as a command. Keep one shared tooltip:
         // icon_only would show a second hint while another command is hovered.
         let (response, anchor) = ui.column().w(colors.control_height_sm).children_with_response(|ui| {
             ui.with_theme(colors, |ui| {
                 ui.toggle(on, "").self_stretch().icon(icon).small().aria_label(label).response()
             })
+        });
+        self.record(anchor, response, label, None)
+    }
+
+    /// [`Self::toggle`] with an icon that is not in CPUI's set. `icon` paints it in the square and
+    /// the color it is given, which are those of the icon of any other toggle.
+    pub fn drawn_toggle(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        icon: impl FnOnce(&mut Painter<'_>, Rect, Color),
+        label: &str,
+        on: &mut bool,
+    ) -> Response {
+        let colors = toggle_colors(ui, theme);
+        let (side, size) = (colors.control_height_sm, colors.font_size_sm + 2.);
+        let at = (side - size) / 2.;
+        let (response, anchor) = ui.stack().w(side).h(side).children_with_response(|ui| {
+            let response = ui.with_theme(colors, |ui| {
+                ui.column().w_fill().children(|ui| ui.toggle(on, "").self_stretch().small().aria_label(label).response())
+            });
+            ui.canvas(side, side).pointer_events_none().paint(|p| icon(p, Rect::new(at, at, size, size), theme.palette.text));
+            response
         });
         self.record(anchor, response, label, None)
     }
@@ -170,6 +189,17 @@ impl IconTools {
         if let Some((response, text)) = self.hovered.or(self.focused) {
             ui.tooltip_with(&response, text).side(side);
         }
+    }
+}
+
+/// The colors of a toggle among commands: its icon has one color, and its ground says what it is.
+fn toggle_colors(ui: &Ui<'_>, theme: &SegalTheme) -> Theme {
+    Theme {
+        secondary: theme.palette.selected,
+        muted: theme.palette.secondary_hover,
+        muted_foreground: theme.palette.text,
+        spacing: 0.,
+        ..ui.theme()
     }
 }
 

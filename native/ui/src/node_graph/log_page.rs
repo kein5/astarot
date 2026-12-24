@@ -260,7 +260,7 @@ impl LogPage {
             let mut chosen = first.changed().then(Vec::new);
             for kind in self.offered() {
                 let mut on = self.kinds.contains(&kind);
-                if tools.toggle(ui, theme, kind.icon(), &kind.name().to_string(), &mut on).changed() {
+                if tools.drawn_toggle(ui, theme, |p, at, color| kind.icon().paint(p, at, color), &kind.name().to_string(), &mut on).changed() {
                     let mut kinds = self.kinds.clone();
                     if on { kinds.push(kind) } else { kinds.retain(|other| *other != kind) }
                     chosen = Some(kinds);
@@ -497,7 +497,7 @@ fn show_row(
             x += columns.time + GAP;
         }
         let icon = columns.icon();
-        p.icon(entry.kind.icon(), Rect::new(x, square(icon), icon, icon), palette.secondary_text);
+        entry.kind.icon().paint(p, Rect::new(x, square(icon), icon, icon), palette.secondary_text);
         x += icon + GAP;
 
         let chevron = columns.icon();

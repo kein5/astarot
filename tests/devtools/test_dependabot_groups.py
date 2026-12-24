@@ -1,4 +1,4 @@
-"""The npm groups of .github/dependabot.yml (the CI audit of 2026-11-22, item 6): the packages
+"""The groups of .github/dependabot.yml (the CI audit of 2026-11-22, item 6): the packages
 whose major versions move together are grouped before the group of every minor and patch update,
 and each package a group names exactly is one the project uses. The GitHub Actions entry covers
 the workflows and every composite action of the repository. Read without a YAML library, as the
@@ -17,10 +17,10 @@ def items(found):
     return [item.strip().strip('"') for item in found.group(1).split(",")] if found else []
 
 
-def npm_groups():
-    """[(name, patterns, update types)] of the npm entry, in their order."""
+def groups_of(ecosystem):
+    """[(name, patterns, update types)] of the entry of `ecosystem`, in their order."""
     text = (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
-    entry = re.search(r"- package-ecosystem: npm\n(.*?)(?=\n  - package-ecosystem:|\Z)", text, re.S).group(1)
+    entry = re.search(rf"- package-ecosystem: {ecosystem}\n(.*?)(?=\n  - package-ecosystem:|\Z)", text, re.S).group(1)
     groups = []
     for name, body in re.findall(r"^      ([\w-]+):\n((?:        .*\n)+)", entry + "\n", re.M):
         patterns = re.search(r"patterns: \[(.*?)\]", body)
@@ -36,8 +36,7 @@ class DependabotGroupTests(unittest.TestCase):
             package = json.loads((ROOT / folder / "package.json").read_text(encoding="utf-8"))
             self.packages.update(package.get("dependencies", {}))
             self.packages.update(package.get("devDependencies", {}))
-        self.groups = npm_groups()
-
+        self.groups = groups_of("npm")
 
     def test_every_package_a_group_names_is_used(self):
         for name, patterns, _ in self.groups:
@@ -46,6 +45,20 @@ class DependabotGroupTests(unittest.TestCase):
                     self.assertTrue(any(fnmatch.fnmatchcase(p, pattern) for p in self.packages), f"{name}: {pattern} matches nothing")
                 else:
                     self.assertIn(pattern, self.packages, f"{name}: {pattern} is not in package.json")
+
+
+class DependabotCargoGroupTests(unittest.TestCase):
+    def test_the_windows_bindings_come_in_one_pull_request(self):
+        # Apart, as in #2474 and #2476, windows and windows-core do not build (#2492). A dependency
+        # goes to the first group it matches, and 0.62 to 0.101 is not a minor update to Dependabot.
+        used = set()
+        for manifest in [ROOT / "Cargo.toml", *(ROOT / "native").glob("*/Cargo.toml")]:
+            used.update(re.findall(r"^(windows(?:-\w+)*) =", manifest.read_text(encoding="utf-8"), re.M))
+        self.assertTrue({"windows", "windows-core", "windows-sys"} <= used, used)
+        name, patterns, types = groups_of("cargo")[0]
+        self.assertEqual((name, types), ("windows-bindings", []))
+        for crate in used:
+            self.assertTrue(any(fnmatch.fnmatchcase(crate, pattern) for pattern in patterns), crate)
 
 
 class DependabotDirectoryTests(unittest.TestCase):

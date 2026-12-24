@@ -53,35 +53,44 @@ impl NodeCardState {
     }
 }
 
-/// Visual kind styling: vector glyph + accent color (from semantic roles, readable on the canvas).
-pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
-    let teal = PORT_AUDIO_COLOR;
-    let purple = PORT_TEXT_COLOR;
-    let amber = theme.palette.state_warning;
-    let blue = Color::hex(0x60a5fa);
-    let rose = Color::hex(0xf472b6);
-    let emerald = Color::hex(0x34d399);
+/// The icon of what a node does. Nodes with the same role share it, whichever engine or runtime
+/// they have: their names tell those apart. The settings pages and the log take theirs from here
+/// too, through [`crate::role_icon::RoleIcon`].
+pub fn kind_glyph(kind: &str) -> CardIconGlyph {
     match kind {
-        "core.mic" => (CardIconGlyph::Mic, teal),
-        "core.speaker" => (CardIconGlyph::SpeakerListen, teal),
-        "core.chat" => (CardIconGlyph::TextInput, purple),
-        "core.ocr" => (CardIconGlyph::Ocr, purple),
-        _ if runtimes::is_recognition(kind) => (CardIconGlyph::Asr, blue),
-        "core.translate" => (CardIconGlyph::Translate, purple),
-        "core.glossary" => (CardIconGlyph::Glossary, emerald),
-        "core.rvc" => (CardIconGlyph::VoiceChanger, rose),
-        "core.talk_ai" => (CardIconGlyph::TalkAi, amber),
-        "core.tts.voicevox_core" | "core.tts.voicevox_app" => (CardIconGlyph::Voicevox, emerald),
-        _ if runtimes::is_speech(kind) => (CardIconGlyph::Irodori, rose),
-        "core.caption" => (CardIconGlyph::Caption, blue),
-        "core.chatbox" => (CardIconGlyph::Chatbox, amber),
-        "core.output" => (CardIconGlyph::VirtualMic, teal),
-        "core.speaker_output" => (CardIconGlyph::SpeakerOut, teal),
-        "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => {
-            (CardIconGlyph::SubtitleFile, purple)
-        }
-        _ => (CardIconGlyph::Plugin, amber),
+        "core.mic" => CardIconGlyph::Mic,
+        "core.speaker" => CardIconGlyph::SpeakerListen,
+        "core.chat" => CardIconGlyph::TextInput,
+        "core.ocr" => CardIconGlyph::Ocr,
+        _ if runtimes::is_recognition(kind) => CardIconGlyph::Asr,
+        "core.translate" => CardIconGlyph::Translate,
+        "core.glossary" => CardIconGlyph::Glossary,
+        "core.rvc" => CardIconGlyph::VoiceChanger,
+        "core.talk_ai" => CardIconGlyph::TalkAi,
+        _ if runtimes::is_speech(kind) => CardIconGlyph::Speech,
+        "core.caption" => CardIconGlyph::Caption,
+        "core.chatbox" => CardIconGlyph::Chatbox,
+        "core.output" => CardIconGlyph::VirtualMic,
+        "core.speaker_output" => CardIconGlyph::SpeakerOut,
+        "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => CardIconGlyph::File,
+        _ => CardIconGlyph::Plugin,
     }
+}
+
+/// The icon of a kind and its color on the canvas. The color follows the role as the icon does.
+/// Functions that hold memory at the same time need different ones: the bars on the resources
+/// page tell their parts apart by it.
+pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
+    let glyph = kind_glyph(kind);
+    let color = match glyph {
+        CardIconGlyph::Mic | CardIconGlyph::SpeakerListen | CardIconGlyph::VirtualMic | CardIconGlyph::SpeakerOut => PORT_AUDIO_COLOR,
+        CardIconGlyph::TextInput | CardIconGlyph::Ocr | CardIconGlyph::Translate | CardIconGlyph::File => PORT_TEXT_COLOR,
+        CardIconGlyph::Asr | CardIconGlyph::Caption => Color::hex(0x60a5fa),
+        CardIconGlyph::Speech | CardIconGlyph::Glossary => Color::hex(0x34d399),
+        CardIconGlyph::VoiceChanger => Color::hex(0xf472b6),
+        CardIconGlyph::TalkAi | CardIconGlyph::Chatbox | CardIconGlyph::Plugin => theme.palette.state_warning,
+    };
+    (glyph, color)
 }
 
 /// Port color fixed strictly by [`PortKind`] (Audio = teal, Text = purple).
@@ -1180,6 +1189,30 @@ mod tests {
         assert!(second >= 8. + 42.);
         assert!(height >= second + 36.);
         assert_eq!(template_layout(14., 12.), (29., 52.));
+    }
+
+    #[test]
+    fn an_icon_and_its_color_follow_what_a_node_does_and_not_what_runs_it() {
+        use astarot_core::controller::messages::plan::free_graph::KNOWN_NODE_KINDS;
+        // The kinds that do the same, in one word each.
+        let role = |kind: &'static str| match kind {
+            _ if runtimes::is_recognition(kind) => RECOGNITION,
+            _ if runtimes::is_speech(kind) => SPEECH,
+            _ if kind.starts_with("core.file.") => "core.file",
+            kind => kind,
+        };
+        let theme = SegalTheme::lilac();
+        let mut icons = BTreeMap::new();
+        for &kind in KNOWN_NODE_KINDS.iter().chain(runtimes::RECOGNITION_KINDS).chain(runtimes::SPEECH_KINDS) {
+            let visual = kind_visual(kind, &theme);
+            assert_eq!(visual.0 == CardIconGlyph::Plugin, kind == "core.plugin", "{kind}");
+            assert_eq!(*icons.entry(role(kind)).or_insert(visual), visual, "{kind} has another icon than its role");
+        }
+        let glyphs: std::collections::BTreeSet<_> = icons.values().map(|(glyph, _)| format!("{glyph:?}")).collect();
+        assert_eq!(glyphs.len(), icons.len(), "two roles share an icon: {icons:?}");
+        // What the bars of the resources page tell apart.
+        assert_ne!(icons[SPEECH].1, icons["core.rvc"].1);
+        assert_ne!(icons[SPEECH].1, icons[RECOGNITION].1);
     }
 
     #[test]
