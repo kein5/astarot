@@ -555,6 +555,105 @@ fn a_closing_turn_closes_the_window_after_the_answer() {
 }
 
 #[test]
+fn a_closing_turn_closes_the_window_when_the_reply_is_blocked() {
+    let mut machine = listening(settings());
+    let end = answered(&mut machine, "Mio?", Some(A), 0);
+    let effects = turn_at(&mut machine, "okay, thanks, bye", Some(A), end + COOLDOWN_MS);
+    assert!(evaluations(&effects)[0].closing);
+    let turn = machine.current_turn().unwrap();
+    let effects = machine.step(reply(turn, "Bye, see https://example.com"), end + COOLDOWN_MS + 2_000);
+    assert!(spoken(&effects).is_empty());
+    assert_eq!(machine.state(), State::Listening);
+    assert!(
+        evaluations(&turn_at(&mut machine, "one more thing", Some(A), end + COOLDOWN_MS + 9_000)).is_empty(),
+        "a blocked reply to a goodbye must still close the window"
+    );
+
+    let mut blocked_deferral = listening(Settings { blocked_words: vec!["本人".into()], ..settings() });
+    let end = answered(&mut blocked_deferral, "みお、いる？", Some(A), 0);
+    let effects = turn_at(&mut blocked_deferral, "ありがとう、本名なんていうの？", Some(A), end + COOLDOWN_MS);
+    assert!(evaluations(&effects).is_empty(), "personal question does not reach the engine");
+    assert!(spoken(&effects).is_empty(), "deferral was blocked");
+    assert!(
+        evaluations(&turn_at(&mut blocked_deferral, "もう一つだけ", Some(A), end + COOLDOWN_MS + 9_000)).is_empty(),
+        "a blocked deferral on a closing turn must still close the window"
+    );
+
+    let mut non_closing = listening(settings());
+    let end = answered(&mut non_closing, "Mio?", Some(A), 0);
+    turn_at(&mut non_closing, "what's the link?", Some(A), end + COOLDOWN_MS);
+    let turn = non_closing.current_turn().unwrap();
+    non_closing.step(reply(turn, "Join https://example.com"), end + COOLDOWN_MS + 2_000);
+    assert_eq!(
+        evaluations(&turn_at(&mut non_closing, "one more thing", Some(A), end + COOLDOWN_MS + 9_000)).len(),
+        1,
+        "a blocked reply to a non-closing turn keeps the window open"
+    );
+}
+
+#[test]
+fn a_closing_turn_closes_the_window_when_the_engine_fails() {
+    let mut machine = listening(settings());
+    let end = answered(&mut machine, "Mio?", Some(A), 0);
+    let effects = turn_at(&mut machine, "okay, thanks, bye", Some(A), end + COOLDOWN_MS);
+    assert!(evaluations(&effects)[0].closing);
+    let turn = machine.current_turn().unwrap();
+    machine.step(Input::EngineFailed { turn, error: EngineError::Timeout }, end + COOLDOWN_MS + 2_000);
+    assert_eq!(machine.state(), State::Listening);
+    assert!(
+        evaluations(&turn_at(&mut machine, "one more thing", Some(A), end + COOLDOWN_MS + 9_000)).is_empty(),
+        "an engine failure on a goodbye must still close the window"
+    );
+
+    let mut non_closing = listening(settings());
+    let end = answered(&mut non_closing, "Mio?", Some(A), 0);
+    turn_at(&mut non_closing, "when will they be back?", Some(A), end + COOLDOWN_MS);
+    let turn = non_closing.current_turn().unwrap();
+    non_closing.step(Input::EngineFailed { turn, error: EngineError::Timeout }, end + COOLDOWN_MS + 2_000);
+    assert_eq!(
+        evaluations(&turn_at(&mut non_closing, "one more thing", Some(A), end + COOLDOWN_MS + 9_000)).len(),
+        1,
+        "an engine failure on a non-closing turn keeps the window open"
+    );
+}
+
+#[test]
+fn a_closing_turn_closes_the_window_when_speech_hits_the_length_limit() {
+    let mut machine = listening(settings());
+    let end = answered(&mut machine, "Mio?", Some(A), 0);
+    let effects = turn_at(&mut machine, "okay, thanks, bye", Some(A), end + COOLDOWN_MS);
+    assert!(evaluations(&effects)[0].closing);
+    let turn = machine.current_turn().unwrap();
+    let spoke_at = end + COOLDOWN_MS + 2_000;
+    machine.step(reply(turn, "Bye!"), spoke_at);
+    machine.step(Input::PlaybackStarted { turn }, spoke_at + 500);
+    let cut_at = spoke_at + 500 + MAX_SPEECH_MS;
+    let effects = machine.step(Input::Tick, cut_at);
+    assert!(effects.contains(&Effect::CancelSpeech { turn }));
+    assert_eq!(machine.state(), State::Listening);
+    assert!(cut_at + COOLDOWN_MS + 1_000 + PAUSE_MS < end + WINDOW_MS, "the old window would still be open");
+    assert!(
+        evaluations(&turn_at(&mut machine, "one more thing", Some(A), cut_at + COOLDOWN_MS + 1_000)).is_empty(),
+        "a closing answer cut at the speech limit must still close the window"
+    );
+
+    let mut non_closing = listening(settings());
+    let end = answered(&mut non_closing, "Mio?", Some(A), 0);
+    turn_at(&mut non_closing, "when will they be back?", Some(A), end + COOLDOWN_MS);
+    let turn = non_closing.current_turn().unwrap();
+    let spoke_at = end + COOLDOWN_MS + 2_000;
+    non_closing.step(reply(turn, "In ten minutes."), spoke_at);
+    non_closing.step(Input::PlaybackStarted { turn }, spoke_at + 500);
+    let cut_at = spoke_at + 500 + MAX_SPEECH_MS;
+    non_closing.step(Input::Tick, cut_at);
+    assert_eq!(
+        evaluations(&turn_at(&mut non_closing, "one more thing", Some(A), cut_at + COOLDOWN_MS + 1_000)).len(),
+        1,
+        "a non-closing answer cut at the speech limit keeps the window open"
+    );
+}
+
+#[test]
 fn the_transcript_keeps_the_last_hundred_lines_until_cleared() {
     let mut machine = listening(Settings { per_minute: 1_000, per_ten_minutes: 1_000, ..settings() });
     let mut at = 0;
