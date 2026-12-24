@@ -1,0 +1,51 @@
+# Diag only, never merged: the workflow tests that hold a file open, with the fix and with the
+# behavior before it.
+name: "Diag: saving workflows another program has open"
+on:
+  push:
+    branches: ['diag/workflow-held-open-windows']
+permissions:
+  contents: read
+concurrency:
+  group: diag-workflow-held-open-windows
+  cancel-in-progress: true
+jobs:
+  measure:
+    timeout-minutes: 13
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [before, after]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.11.14
+          install_args: rust python cargo-nextest
+          cache_save: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: core-integration
+          save-if: false
+      # Without looking again at the applied workflow: only the last of the four tests fails.
+      # Without another try: all four do.
+      - if: matrix.part == 'before'
+        shell: bash
+        run: |
+          W=native/core/src/controller/messages/plan/workflow.rs
+          tests() { cargo nextest run --locked -p astarot-core --lib --no-fail-fast -E 'test(another_program_reads) | test(its_deletion_waits)' 2>&1 | grep -E 'PASS|FAIL|Summary|panicked|not made again|unwrap_err|^error' || true; }
+          sed -i 's/^ *if self.active_project().is_some_and(|p| p.id == project.id) {/if false \&\& project.id == 0 {/' $W
+          git diff --stat; if git diff --quiet; then echo "the check is still on"; exit 1; fi
+          echo "== no second look"; tests; git checkout -q -- $W
+          sed -i 's/config::retry_held_open(/config::once(/' native/core/src/controller/messages/plan.rs $W
+          printf '%s\n' 'pub(crate) fn once(_: &std::path::Path, mut save: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> { save() }' >> native/core/src/config/mod.rs
+          echo "== no other try"; tests
+      - if: matrix.part == 'after'
+        run: cargo nextest run --locked -p astarot-core --lib --no-fail-fast -E "test(config::persistence) | test(messages::plan)"
+      - if: matrix.part == 'after'
+        shell: bash
+        run: |
+          for run in $(seq 30); do echo "run $run"; cargo nextest run --locked -p astarot-core --lib -E 'test(another_program_reads) | test(its_deletion_waits)' 2>&1 | grep -E 'PASS|FAIL|Summary' || exit 1; done
