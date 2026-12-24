@@ -16,7 +16,7 @@ use astarot_test_fakes::asr::FakeAsr;
 use astarot_test_fakes::transcription_capture::FakeCapture;
 use astarot_transcription::capture::Source;
 use astarot_ui::settings::control_panel_window;
-use astarot_ui::{RealtimeController, SettingsApp};
+use astarot_ui::{RealtimeController, RealtimePhase, SettingsApp};
 use cpui::Window;
 use cpui::accesskit::Role;
 use segal_cpui::FontConfig;
@@ -141,6 +141,7 @@ impl Run {
             .with_bench_disabled();
         let theme = app.theme().to_cpui_theme();
         let run = Self { stage: Stage::new(app, theme, 1200., 800.), realtime, window, asr, _dir: dir };
+        support::caption_own_voice(run.realtime.backend().core());
         run.realtime.start_mic_pipeline();
         eventually("Mic input is on", || run.realtime.snapshot().mic_active);
         run
@@ -194,8 +195,9 @@ fn a_caption_window_that_cannot_open_is_told_once_until_a_caption_shows() {
     run.is_shown();
     run.stage.frames(3);
     run.realtime.stop_mic_pipeline();
-    eventually("Mic input is off and the window is closed", || {
-        !run.realtime.snapshot().mic_active && !run.window.open.load(Ordering::SeqCst)
+    // `Stopped` and not only off: the core drops a start that comes before the stop has ended.
+    eventually("Mic input has stopped and the window is closed", || {
+        run.realtime.snapshot().phase == RealtimePhase::Stopped && !run.window.open.load(Ordering::SeqCst)
     });
     run.realtime.start_mic_pipeline();
     eventually("Mic input is on again", || run.realtime.snapshot().mic_active);

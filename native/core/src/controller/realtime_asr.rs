@@ -2320,6 +2320,8 @@ impl Core {
         if !valid() {
             return false;
         }
+        // The window says which lines there are, and the workflow which of them are captions.
+        shown_payload["desktop_caption"] = json!(self.captions_take(spec(source).source()));
         self.run(200, "/run/realtime_caption", shown_payload);
         true
     }

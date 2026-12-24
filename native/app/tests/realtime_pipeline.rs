@@ -774,6 +774,8 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     draft.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap()
         .confirm_consent();
     draft.graph.set_node_enabled("out.chatbox", true).unwrap();
+    // The built-in workflow does not caption the user's own voice.
+    support::lead_own_voice_to_captions(&mut draft.graph);
     draft.sync_runtime_from_graph();
     draft.routes.get_mut("ocr_caption").unwrap().on = false;
     let saved = plans.save(&realtime, draft).unwrap();

@@ -316,6 +316,25 @@ impl Drop for Run {
     }
 }
 
+/// Applies a copy of the built-in workflow in which the user's own voice leads to the captions too.
+/// Sending to the chatbox is confirmed in it.
+pub fn caption_own_voice(core: &astarot_core::controller::Core) {
+    let mut own = core.default_project().duplicate("Own captions".into());
+    own.graph.nodes.iter_mut().find(|node| node.id == "out.chatbox").unwrap().confirm_consent();
+    own.graph.set_node_enabled("out.chatbox", true).unwrap();
+    lead_own_voice_to_captions(&mut own.graph);
+    own.sync_runtime_from_graph();
+    let own = core.save_project(own).unwrap();
+    assert!(core.select_project(own, core.delivery_epoch()));
+}
+
+/// Adds a caption card to `graph`, with what the microphone hears and its translation led to it.
+pub fn lead_own_voice_to_captions(graph: &mut astarot_core::controller::messages::plan::free_graph::FreeGraph) {
+    let captions = graph.add_node("core.caption", [0, 0]).unwrap();
+    graph.connect_ports("asr.mic", "text", &captions, "text").unwrap();
+    graph.connect_ports("tx.mic", "text", &captions, "translated").unwrap();
+}
+
 pub fn eventually(what: &str, mut condition: impl FnMut() -> bool) {
     let deadline = Instant::now() + TIMEOUT;
     while !condition() {

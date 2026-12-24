@@ -274,7 +274,8 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let tell_answer = {
         let notifier = Arc::downgrade(core);
         move |answer: Option<Value>| {
-            if let (Some(answer), Some(core)) = (answer, notifier.upgrade()) {
+            if let (Some(mut answer), Some(core)) = (answer, notifier.upgrade()) {
+                answer["desktop_caption"] = json!(core.captions_take_answers());
                 core.notify(answers::NOTICE, answer);
             }
         }

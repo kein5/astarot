@@ -1876,16 +1876,14 @@ mod tests {
         let _language = astarot_i18n::testing::use_language("en");
         let drawn = |entry: &SettingEntry| entry.section != sections::VOICE_ROUTE && entry.section != sections::VIRTUAL_MIC;
         // What is left is found on the pages that are drawn: the mute sync, the speech of the
-        // microphone and the monitor of the TTS page, the Device page's microphone, the desktop
-        // captions (which show what the microphone heard), the input the voice changer converts, the voice
-        // changer's block length and chat reading (which translates as the microphone does)
-        // speak of the microphone too.
+        // microphone and the monitor of the TTS page, the Device page's microphone, the input the
+        // voice changer converts, the voice changer's block length and chat reading (which
+        // translates as the microphone does) speak of the microphone too.
         let without_voice: Vec<&str> = search("microphone", "en", drawn).iter().map(|entry| entry.id).collect();
         assert_eq!(
             without_voice,
             [
                 "vrchat.vrc_mic_mute_sync",
-                "vr.desktop_overlay",
                 "tts.monitor",
                 "tts.mic_mode",
                 "tts.conversion",

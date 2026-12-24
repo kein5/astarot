@@ -1101,7 +1101,7 @@ fn each_answer_s_words_go_to_the_window_and_to_no_file() {
     let words = |text: &str| say.send(json!({ "type": "response.output_audio_transcript.delta", "item_id": "item", "delta": text }).to_string()).unwrap();
     let audio = |id: &str| say.send(json!({ "type": "response.output_audio.delta", "response_id": id, "item_id": "item", "delta": voice_of_20_ms() }).to_string()).unwrap();
     let done = |id: &str, status: &str| say.send(json!({ "type": "response.done", "response": { "id": id, "status": status } }).to_string()).unwrap();
-    let answer = |id: u64, text: &str, cut: bool| json!({ "session_id": session_id, "id": id, "text": text, "cut": cut });
+    let answer = |id: u64, text: &str, cut: bool| json!({ "session_id": session_id, "id": id, "text": text, "cut": cut, "desktop_caption": false });
     let wait = |what: &str, answer: &serde_json::Value| ui.wait_from(0, what, |line| line["endpoint"] == "/run/talk_ai_answer" && line["result"] == *answer);
 
     started("r1");
@@ -1155,7 +1155,7 @@ fn gemini_live_s_answers_are_told_by_their_turns() {
         let voice = json!({ "parts": [{ "inlineData": { "mimeType": "audio/pcm;rate=24000", "data": voice_of_20_ms() } }] });
         say.send(json!({ "serverContent": { "modelTurn": voice, "outputTranscription": { "text": text } } }).to_string()).unwrap();
     };
-    let answer = |id: u64, text: &str, cut: bool| json!({ "session_id": started["session_id"], "id": id, "text": text, "cut": cut });
+    let answer = |id: u64, text: &str, cut: bool| json!({ "session_id": started["session_id"], "id": id, "text": text, "cut": cut, "desktop_caption": false });
     let wait = |what: &str, answer: &serde_json::Value| ui.wait_from(0, what, |line| line["endpoint"] == "/run/talk_ai_answer" && line["result"] == *answer);
 
     part("はい、");
