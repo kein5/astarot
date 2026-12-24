@@ -1331,6 +1331,20 @@ fn a_connection_that_breaks_or_an_event_too_large_ends_the_session() {
 }
 
 #[test]
+fn audio_that_reaches_recognition_too_late_ends_the_session_as_this_pcs_delay() {
+    // Audio older than 250 ms ends the session, as before. The switch used to say to check the
+    // server, which had nothing to do with it.
+    let run = start(Platform::Linux, json!({}), true);
+    run.capture.set_captured_ago(Source::Mic, Some(Duration::from_millis(400)));
+    let mark = run.ui.send("/set/enable/transcription_send", None);
+    assert_eq!(switch_failure(&run, mark), "realtime_audio_late");
+    eventually("the capture stopped", || run.capture.running(Source::Mic) == 0);
+    let state = run.ui.ok("/get/data/realtime_asr_state", None);
+    assert_eq!((state["mic"]["requested"].clone(), state["mic"]["error_code"].clone()), (json!(false), json!("realtime_audio_late")));
+    run.ui.stop();
+}
+
+#[test]
 fn a_microphone_that_stops_delivering_ends_its_session_and_the_switch_says_so() {
     // [`capture_windows.py`]: no audio 2 s after the last, or 5 s after the open, is a stopped
     // microphone; the user is told instead of seeing no captions.

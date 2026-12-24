@@ -345,6 +345,11 @@ impl Failure {
         Failure::Failed(Code::RealtimeSessionFailed, Some(DiagnosticCause::new(ORIGIN, reason)))
     }
 
+    /// This PC took too long to pass the captured audio on: `realtime_audio_late`.
+    const fn late(reason: &'static str) -> Failure {
+        Failure::Failed(Code::RealtimeAudioLate, Some(DiagnosticCause::new(ORIGIN, reason)))
+    }
+
     /// The server did not finish an utterance in time: `realtime_asr_timeout`.
     const fn timeout(reason: &'static str) -> Failure {
         Failure::Failed(Code::RealtimeAsrTimeout, Some(DiagnosticCause::new(ORIGIN, reason)))
@@ -961,7 +966,7 @@ impl Session {
                             return Err(Failure::Stopped);
                         }
                         // `input_overflow` or `invalid_capture`: the ingress says which.
-                        return Err(Failure::session(reason));
+                        return Err(Failure::late(reason));
                     }
                     ingress.samples = 0;
                     ingress.frames.drain(..).collect()
@@ -979,7 +984,7 @@ impl Session {
                 }
                 for (frame, heard) in frames {
                     if heard.elapsed() > MAX_AGE {
-                        return Err(Failure::session("stale_capture"));
+                        return Err(Failure::late("stale_capture"));
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
                     for block in converted.chunks(480) {

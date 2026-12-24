@@ -1903,6 +1903,7 @@ realtime_toggle:
   realtime_capture_failed: "Audio capture stopped. The device may have been unplugged or changed; check it and turn this on again."
   realtime_session_failed: "Realtime recognition stopped unexpectedly. Check the server in Settings → Speech recognition (ASR), then turn this on again."
   realtime_start_failed: "Realtime recognition could not start. Check the server in Settings → Speech recognition (ASR), then try again."
+  realtime_audio_late: "This PC could not keep up, so speech recognition stopped. Close other apps that use a lot of CPU or GPU, then turn this on again."
   realtime_asr_timeout: "The speech recognition server did not return a result in time. Turn this on again. If it keeps happening, close other GPU apps or choose a smaller model in Settings → Speech recognition (ASR)."
 
 # A Mic input or Listening switch that cannot turn on because speech recognition misses something:

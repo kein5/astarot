@@ -365,7 +365,7 @@ fn stale_capture_and_unreleasable_capture_fail_with_expected_codes() {
         Arc::new(stale_capture),
     );
     session.start().unwrap();
-    assert_eq!(wait_failed(&session, Duration::from_secs(5)), Code::RealtimeSessionFailed);
+    assert_eq!(wait_failed(&session, Duration::from_secs(5)), Code::RealtimeAudioLate);
     assert!(session.close(Duration::from_secs(2)));
 
     // Server drops connection while `capture.stop()` returns false -> `RealtimeCaptureStopFailed`.
