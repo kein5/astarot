@@ -1710,13 +1710,10 @@ fn in_app_readout(answer: Option<&Value>, checking: bool) -> (ReadoutTone, Strin
     }
     let answer = answer.expect("checked above");
     if let Some(code) = answer.get("error_code").and_then(Value::as_str).filter(|c| !c.is_empty()) {
-        let words = if code.starts_with("voicevox_") && code.ends_with("_missing") {
-            Key::find(&format!("voice_ui.voicevox.{code}"))
-                .filter(|k| k.variables().is_empty())
-                .map_or_else(|| voice_code_words(code), |k| k.to_string())
-        } else {
-            voice_code_words(code)
-        };
+        // What in-app VOICEVOX misses has words of its own here.
+        let words = Key::find(&format!("voice_ui.voicevox.{code}"))
+            .filter(|key| key.variables().is_empty())
+            .map_or_else(|| voice_code_words(code), |key| key.to_string());
         return (ReadoutTone::Warning, words);
     }
     if let Some(worker) = answer.get("voicevox").and_then(Value::as_object) {

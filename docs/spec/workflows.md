@@ -278,6 +278,8 @@ It asks before it stops anything (decided on 2026-12-23), because it also ends t
 
 It stops the routes, the recordings to files, the translation, the downloads of models and runtimes, and the speech servers ASTAROT started. No other control ends a recording on its own (decided on 2026-12-23). It disconnects from external servers and leaves them running. The settings of the nodes do not change.
 
+The stop also closes the link to VRChat (OSC). The link opens again for the next message that is to go to the chatbox, for a microphone that starts with mute sync on, and when a workflow that sends to VRChat starts. Typing in the input box opens nothing: the typing indicator does not show until then, and that is not an error. What was accepted before the stop is not sent and does not open the link.
+
 The result has one line for each of the five parts: routes, downloads, speech servers, translation and connections (`StopReport`). Each is stopped, still running or unconfirmed. ASTAROT reports the stop as done only when all five are stopped (CT-26 in [Contracts](contracts.md)).
 
 After a confirmed stop, the upper left of the graph says that everything is stopped and that the nodes are still on or off as they were (decided on 2026-12-23). "Restore before stop" stands beside it and turns the features that were on back on:
@@ -598,6 +600,8 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 ファイルへの記録も一緒に終わるので、止める前に確認を出す（2026-12-23の決定）。「すべて停止しますか？」に、そのとき止まるものを並べ、ファイルに保存中ならそのことも書く。ボトムバー、動作中のワークフローのスイッチ、操作パネル、ホットキーのどれから押しても同じ確認を出す（`SettingsApp::confirm_stop`）。利用者が確定するまで、何も止めない。Escキーか「戻る」で取り消せる。確認は、押したウィンドウに出す。ホットキーはメインウィンドウを前に出して確認を出し、操作パネルに確認が出ているときは操作パネルを前に出す。メインウィンドウに出す確認は一度に1つである。[未保存の編集](#編集と保存)の確認中に押すと、編集をそのまま残してこの確認に替わる。この確認中にアプリの終了か再起動を選ぶと、そちらの確認に替わる。
 
 経路、ファイルへの記録、翻訳、モデルと実行環境のダウンロード、ASTAROTが起動した音声サーバーを止める。記録だけを止める操作はほかにない（2026-12-23の決定）。外部サーバーとは接続だけを切り、サーバーは止めない。ノードの設定は変えない。
+
+VRChatとの接続（OSC）も閉じる。接続は、チャットボックスへ送る次のメッセージ、ミュート連動がオンのマイクの開始、VRChatへ送るワークフローの開始のどれかで開き直す。入力欄に文字を入れただけでは開かない。それまで入力中の表示は出ないが、エラーにはしない。停止より前に受け付けた文は送らず、接続も開かない。
 
 結果は、経路、ダウンロード、音声サーバー、翻訳、外部への接続の5つに分けて出す（`StopReport`）。それぞれ、停止済み、動作中、未確認のどれかである。5つとも停止済みになったときだけ、停止が終わったと知らせる（[契約](contracts.md)のCT-26）。
 

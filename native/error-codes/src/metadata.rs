@@ -180,4 +180,8 @@ pub struct Metadata {
     /// state rather than a failure.
     pub reported_to_telemetry: bool,
     pub family: Family,
+    /// The voice feature the code is about: a [`Family::Failure`]'s area, or the one the row of a
+    /// refusal or a state names. `None` for a code that is about no one voice feature, and for a
+    /// reply, whose [`Category`] says the part of the app.
+    pub feature: Option<Area>,
 }

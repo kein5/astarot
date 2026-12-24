@@ -1364,9 +1364,15 @@ impl SettingsApp {
         self.progress_for(&found)
     }
 
+    /// [`SetupInputs::recognition_coming`](crate::setup_progress::SetupInputs::recognition_coming).
+    fn recognition_coming(&self) -> [bool; 2] {
+        let lists = [self.transcription_page.downloads(), &self.downloads];
+        [Feature::MicInput, Feature::Listening].map(|feature| lists.iter().any(|list| list.complete_recognition(&self.config, feature)))
+    }
+
     fn progress_for(&self, found: &first_run::Found) -> SetupProgress {
         let mut inputs = self.setup_monitor.inputs(&self.config, found);
-        inputs.recognition_coming = [self.transcription_page.downloads(), &self.downloads].iter().any(|downloads| downloads.complete_recognition(&self.config));
+        inputs.recognition_coming = self.recognition_coming();
         let active = self.realtime.as_ref().and_then(|rt| rt.backend().core().active_project());
         crate::setup_progress::for_workflow(inputs, active.as_ref())
     }
@@ -1463,12 +1469,18 @@ impl SettingsApp {
         match page.id() {
             PageId::Transcription => {
                 let readiness = self.setup_monitor.readiness();
-                let mic_input = readiness.recognition_block();
-                if let Some(block) = &mic_input {
-                    status_readout(ui, theme, ReadoutTone::Warning, &recognition_words(block));
+                let [mic_coming, listening_coming] = self.recognition_coming();
+                let told = |feature, coming| readiness.block(feature).map(|block| if coming && crate::setup_progress::asks_for_recognition(&block) {
+                    (ReadoutTone::Info, fr_text::REASON_ASR_DOWNLOADING.to_string())
+                } else {
+                    (ReadoutTone::Warning, recognition_words(&block))
+                });
+                let mic_input = told(Feature::MicInput, mic_coming);
+                if let Some((tone, words)) = &mic_input {
+                    status_readout(ui, theme, *tone, words);
                 }
-                if let Some(block) = readiness.block(Feature::Listening).filter(|block| mic_input.as_ref() != Some(block)) {
-                    status_readout(ui, theme, ReadoutTone::Warning, &format!("{}: {}", Feature::Listening.label(), recognition_words(&block)));
+                if let Some((tone, words)) = told(Feature::Listening, listening_coming).filter(|listening| mic_input.as_ref() != Some(listening)) {
+                    status_readout(ui, theme, tone, &format!("{}: {words}", Feature::Listening.label()));
                 }
                 let mic_missing = matches!(progress.step(SetupStepId::Device).detail, StepDetail::Device { mic: None, mic_required: true, .. })
                     && !self.recognition_has_own_input(crate::device_page::Source::Mic);
@@ -3495,10 +3507,10 @@ impl SettingsApp {
                     status_readout(ui, theme, phase_tone, &summary);
 
                     let changing = self.mic_model_changing();
-                    if changing {
-                        status_readout(ui, theme, ReadoutTone::Info, &text::translation::APPLYING.to_string());
+                    if let Some(wait) = changing {
+                        status_readout(ui, theme, ReadoutTone::Info, &wait.to_string());
                     }
-                    if !changing && let Some(ref err) = snap.last_error {
+                    if changing.is_none() && let Some(ref err) = snap.last_error {
                         status_readout(
                             ui,
                             theme,
@@ -3559,8 +3571,8 @@ impl SettingsApp {
                     let mic = self.switches.view(Feature::MicInput, &inputs, now);
                     let known = self.core_link.is_none() || self.switches.is_known();
                     let waiting_for_logs = self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE));
-                    let desc: &str = &if changing {
-                        text::translation::APPLYING.to_string()
+                    let desc: &str = &if let Some(wait) = changing {
+                        wait.to_string()
                     } else if !known {
                         text::translation::LOADING.to_string()
                     } else if let Some(block) = &mic.block {
@@ -3578,7 +3590,7 @@ impl SettingsApp {
                         |ui| {
                             let mut focused = false;
                             ui.row().gap(6.0).items_center().children(|ui| {
-                                let can_start = !changing && snap.ready && known && mic.block.is_none() && !mic.pending
+                                let can_start = changing.is_none() && snap.ready && known && mic.block.is_none() && !mic.pending
                                     && !waiting_for_logs
                                     && !snap.mic_active
                                     && !matches!(
@@ -3734,6 +3746,7 @@ impl SettingsApp {
             {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
+            self.transcription_page.vad_comes_from_node = self.downloads.coming("vad");
             self.transcription_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), now);
         } else {
             // Another page is shown: a key or an address that was typed is saved, and any
@@ -5236,7 +5249,7 @@ mod tests {
             notices.iter().any(|n| n.key == "log_folder_capture_pending"),
             "expected log_folder_capture_pending notice, got {notices:?}"
         );
-        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: true, mic_model: false });
+        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: true, mic_model: None });
         let _ = link.shutdown(Duration::from_secs(5));
     }
 
@@ -5303,8 +5316,7 @@ mod tests {
         assert!(!app.user_models.models().is_empty(), "user models list loaded");
         assert!(app.user_models.apply(&link, &asr_id, &serde_json::json!({ "model": "" }), Instant::now()));
         assert!(app.user_models.is_busy());
-        assert!(app.mic_model_changing());
-        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: false, mic_model: true });
+        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: false, mic_model: Some(text::translation::APPLYING) });
         assert!(!app.user_models.bundled_proposal().is_switching());
 
         // Navigate away from Advanced settings: only `poll_background_user_models` runs.
@@ -5316,7 +5328,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(!app.user_models.is_busy(), "background poll must drain in-flight apply reply");
-        assert!(!app.mic_model_changing());
         assert_eq!(app.capture_hold(), Default::default());
         assert_eq!(
             app.user_models.bundled_proposal().phase(),

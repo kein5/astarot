@@ -5,16 +5,27 @@
 
 mod support;
 
-use std::sync::Arc;
+use std::io::Cursor;
+use std::path::Path;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use astarot_app::start_realtime_controller;
 use astarot_core::config::{Environment, Platform as CorePlatform};
+use astarot_core::controller::Services;
 use astarot_i18n::Key;
 use astarot_i18n::keys::cpui::realtime::MIC_OPEN_FAILED;
+use astarot_i18n::keys::cpui::settings::{translation::APPLYING, voice_route};
+use astarot_i18n::keys::model_downloads::{self, PHASE_DOWNLOADING, PHASE_QUEUED, bundled_asr_proposal};
 use astarot_i18n::keys::node_graph::INSPECTOR_CLOSE;
-use astarot_i18n::keys::realtime::mic_wait;
+use astarot_i18n::keys::realtime::{LISTENING_MODEL, mic_wait};
 use astarot_i18n::keys::realtime_toggle::{self, listening};
+use astarot_i18n::keys::{model_catalog, source_models};
+use astarot_i18n::tr;
+use astarot_ops::downloads::catalog::{Artifact, Model};
+use astarot_ops::downloads::transport::{Body, Transport};
+use astarot_ops::downloads::{self, Downloads};
 use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
 use astarot_test_fakes::asr::FakeAsr;
@@ -49,6 +60,10 @@ struct Run {
 
 impl Run {
     fn start(graph: bool) -> Self {
+        Self::start_with(graph, |_| {})
+    }
+
+    fn start_with(graph: bool, change: impl FnOnce(&mut Services)) -> Self {
         let asr = FakeAsr::start();
         let capture = FakeCapture::new();
         capture.add_endpoint(Source::Mic, MIC, "USB Mic");
@@ -71,6 +86,7 @@ impl Run {
         let mut services = support::services();
         let mic = capture.clone();
         services.transcription.capture = Arc::new(move |_| Arc::new(mic.clone()));
+        change(&mut services);
         let env = Environment {
             version: "0.10.0-cpui-test".into(),
             state_dir: dir.path().into(),
@@ -190,6 +206,109 @@ fn a_speaker_that_does_not_open_is_not_called_a_microphone() {
         assert!(!of_the_microphone.iter().any(|words| stage.says(words)), "said as the microphone's failure");
         stage.says(&words)
     });
+}
+
+/// A step that waits until the test drops the sender.
+fn held() -> (Arc<dyn Fn() + Send + Sync>, Sender<()>) {
+    let (let_go, go) = mpsc::channel();
+    let go = Mutex::new(go);
+    let wait = move || {
+        let _ = go.lock().unwrap().recv_timeout(support::TIMEOUT);
+    };
+    (Arc::new(wait), let_go)
+}
+
+/// The one model of a catalog. `queued` runs before its download starts and `download` before the
+/// first byte.
+fn one_recognizer(root: &Path, queued: Arc<dyn Fn() + Send + Sync>, download: Arc<dyn Fn() + Send + Sync>) -> Result<Downloads, downloads::Error> {
+    let model = Model {
+        id: "test-asr".into(),
+        target: "asr".into(),
+        name: "Test ASR".into(),
+        provider: "Test".into(),
+        repo: "test/asr".into(),
+        revision: "0123456789abcdef0123456789abcdef01234567".into(),
+        license: "MIT".into(),
+        licenses: vec!["https://example.invalid/LICENSE".into()],
+        notice: "test".into(),
+        artifacts: vec![Artifact {
+            filename: "asr.gguf".into(),
+            size: 64,
+            sha256: "b5b15e9ef45baba45ea245a6986c481a123459e7d328ec8723b1f555d3584bbe".into(),
+            role: "model".into(),
+            remote: None,
+        }],
+    };
+    let transport: Arc<dyn Transport> = Arc::new(move |_: &str| {
+        download();
+        Ok(Box::new(Cursor::new([b"GGUF".as_slice(), &[b'x'; 60]].concat())) as Box<dyn Body>)
+    });
+    let free_space = move |_: &Path| {
+        queued();
+        Ok(1 << 40)
+    };
+    Downloads::with(root, vec![model], transport, downloads::Options { reserve_bytes: 0, free_space: Arc::new(free_space) })
+}
+
+/// A model that is applied once it is here holds Mic input and the choice of a model until then.
+/// A download can take many minutes, and what it is waiting for is not said to be the short apply
+/// after it.
+#[test]
+fn what_waits_for_a_model_tells_its_download_from_its_apply() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let (queued, let_queued_go) = held();
+    let (download, let_download_go) = held();
+    let (apply, let_apply_go) = held();
+    let mut run = Run::start_with(false, |services| {
+        services.ops.model_downloads = Arc::new(move |root| one_recognizer(root, Arc::clone(&queued), Arc::clone(&download)));
+        services.ops.model_target_idle = Arc::new(move |_| {
+            apply();
+            true
+        });
+    });
+    let stage = &mut run.stage;
+    stage.app.open_common_settings();
+    stage.app.settings_frame_mut().open_setting("transcription.downloads");
+    let review = tr!(model_catalog::REVIEW_NAMED, name = "Test ASR").to_string();
+    stage.frames_until("the page lists the model", |stage| stage.find(Role::Button, &review).is_some_and(|n| !n.is_disabled()));
+    stage.click(Role::Button, &review);
+    stage.click(Role::CheckBox, &model_downloads::CONSENT.to_string());
+    stage.click(Role::Button, &model_downloads::START.to_string());
+
+    let start = (Role::Button, voice_route::START.to_string());
+    let choices = [source_models::MIC, LISTENING_MODEL].map(|name| (Role::ComboBox, name.to_string()));
+    let held: Vec<_> = [start].into_iter().chain(choices).collect();
+    let says = |stage: &Stage<SettingsApp>, words: Key| {
+        held.iter().all(|(role, name)| {
+            let node = stage.node(*role, name);
+            node.is_disabled() && node.description().is_some_and(|why| why.contains(&words.to_string()))
+        })
+    };
+    stage.frames_until("the page lists the download that waits to start", |stage| stage.says(&PHASE_QUEUED.to_string()));
+    assert!(says(stage, PHASE_DOWNLOADING) && !stage.says(&APPLYING.to_string()));
+    drop(let_queued_go);
+    stage.frames_until("the download starts", |stage| !stage.says(&PHASE_QUEUED.to_string()));
+    assert!(says(stage, PHASE_DOWNLOADING) && !stage.says(&APPLYING.to_string()));
+
+    // The switch of Mic input answers a press with the same words.
+    stage.ctx.set_windows(control_panel_window(), &[Window::MAIN, control_panel_window()]);
+    let mic = Feature::MicInput.label().to_string();
+    stage.frames_until("the control panel", |stage| stage.find(Role::Switch, &mic).is_some());
+    assert!(!stage.says(&PHASE_DOWNLOADING.to_string()));
+    stage.click(Role::Switch, &mic);
+    assert!(stage.says(&PHASE_DOWNLOADING.to_string()) && !stage.says(&APPLYING.to_string()));
+    assert!(!run.realtime.snapshot().mic_active && !run.realtime.snapshot().mic_request_pending);
+    stage.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+
+    drop(let_download_go);
+    stage.frames_until("the page says that the model is applied", |stage| says(stage, APPLYING));
+    drop(let_apply_go);
+    // The settings use a server of the user's own, so the app offers its own for the new model.
+    let keep = bundled_asr_proposal::DECLINE.to_string();
+    stage.frames_until("the model is applied", |stage| stage.find(Role::Button, &keep).is_some());
+    stage.click(Role::Button, &keep);
+    stage.frames_until("Mic input waits no more", |stage| stage.find(Role::Button, &voice_route::START.to_string()).is_some_and(|n| !n.is_disabled()));
+    assert!(!stage.says(&APPLYING.to_string()));
 }
 
 /// A failure reaches the screen as the answer to the press of the switch, or as a line of its own

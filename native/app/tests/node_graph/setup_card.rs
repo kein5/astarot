@@ -372,3 +372,163 @@ fn the_card_keeps_asking_when_a_download_leaves_something_to_choose() {
     stage.frames_until("the card asks again", |stage| says(stage, CHOOSE));
     run.shutdown();
 }
+
+/// What the recognition page says of the engine and of Silero VAD, in its order.
+fn page_says(stage: &mut Stage<SettingsApp>) -> Vec<String> {
+    stage.frames(1);
+    let told = stage.ctx.accessibility().nodes.into_iter().map(|(_, n)| n).filter(|n| n.role() == Role::Status);
+    told.filter_map(|n| n.label().map(str::to_owned)).filter(|words| [NO_ENGINE, NO_MODELS, COMING, LISTENING_DEVICE, LISTENING_MODELS, LISTENING_FILE, NO_VAD, VAD_COMING].contains(&words.as_str())).collect()
+}
+
+const NO_ENGINE: &str = "音声認識エンジンが未選択です。";
+const NO_MODELS: &str = "ローカルの音声認識に使うモデルがまだ設定されていません。設定の「音声認識（ASR）」→「お使いのPCで動かす（speech.cpp）」で音声認識モデルとSilero VADを取得して適用してください。";
+const COMING: &str = "音声認識に使うモデルを取得中です…";
+const LISTENING_DEVICE: &str = "聞き取り: 以前の版で字幕専用に分けた入力に、デバイスが選ばれていません。設定の「デバイス」で「ここのマイクを使う」か「ここのスピーカーを使う」を押してください。";
+const LISTENING_MODELS: &str = "聞き取り: ローカルの音声認識に使うモデルがまだ設定されていません。設定の「音声認識（ASR）」→「お使いのPCで動かす（speech.cpp）」で音声認識モデルとSilero VADを取得して適用してください。";
+const LISTENING_FILE: &str = "聞き取り: ローカル音声認識のモデルファイルが見つからないか使えません。設定の「音声認識（ASR）」でモデルとSilero VADのファイルを確認してください。";
+const NO_VAD: &str = "発話区間検出（Silero VAD）がまだ設定されていません。ローカルの音声認識を使うには、下の「発話区間の検出（VAD）」から取得して適用してください。";
+const VAD_COMING: &str = "発話区間検出（Silero VAD）は、このあと自動で設定されます。";
+
+#[test]
+fn the_recognition_page_asks_for_nothing_that_is_on_its_way() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let held = Held::default();
+    let (run, mut stage) = first_download(&held);
+    assert_eq!(page_says(&mut stage), [NO_ENGINE, NO_VAD]);
+
+    download(&mut stage, "Test asr");
+    assert_eq!(page_says(&mut stage), [COMING, VAD_COMING]);
+    save_offscreen_png(&stage.target, "recognition-page-download.png");
+    held.let_through("asr");
+    held.let_through("apply");
+    // Given up, Silero VAD has to be asked for again.
+    cancel(&mut stage, "Test vad", |stage| assert_eq!(page_says(stage), [COMING, VAD_COMING]));
+    held.let_through("vad");
+    stage.frames_until("the page asks for Silero VAD", |stage| page_says(stage) == [NO_MODELS, NO_VAD]);
+    run.shutdown();
+}
+
+/// Cancels the download of a model of the page once its button stands still.
+fn cancel(stage: &mut Stage<SettingsApp>, model: &str, mut each_frame: impl FnMut(&mut Stage<SettingsApp>)) {
+    let button = tr!(download_text::CANCEL_NAMED, name = model).to_string();
+    let mut stood = None;
+    stage.frames_until("Cancel stands still", |stage| {
+        each_frame(stage);
+        let stands = stage.find(Role::Button, &button).and_then(|n| n.bounds());
+        stands.is_some() && std::mem::replace(&mut stood, stands) == stands
+    });
+    stage.click(Role::Button, &button);
+    stage.click(Role::Button, &astarot_i18n::keys::cpui::safeguard::STOP_DOWNLOAD.to_string());
+}
+
+/// Agrees to a download in the list of a node and starts it. The app reads that list also while
+/// another page is shown, but not in a frame, so the test does with what this returns.
+fn download_from_node(run: &TestRealtime, stage: &mut Stage<SettingsApp>, id: &str) -> impl Fn(&mut Stage<SettingsApp>) + use<> {
+    let (link, config) = (run.realtime.link().clone(), Arc::clone(run.realtime.backend().core().config()));
+    let (start, chosen) = (link.clone(), Arc::clone(&config));
+    let read = move |stage: &mut Stage<SettingsApp>| { stage.app.downloads_mut().poll_with(&link, Some(&config), Instant::now()); };
+    stage.frames_until("the node lists the model", |stage| {
+        read(stage);
+        !stage.app.downloads_mut().models().is_empty()
+    });
+    let list = stage.app.downloads_mut();
+    assert!(list.prepare_review(id, Some(&chosen)));
+    list.tick_for_test(true, &[]);
+    assert!(list.start_reviewed(&start, Instant::now()));
+    read
+}
+
+#[test]
+fn the_recognition_page_still_asks_for_a_device_that_no_download_brings() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let held = Held::default();
+    let (run, mut stage) = first_download(&held);
+    let config = run.realtime.backend().core().config();
+    config.update("SELECTED_TRANSCRIPTION_ENGINE", |_| "SpeechCpp".into());
+    config.update("REALTIME_ASR_SETTINGS", |saved| {
+        let mut saved = saved.clone();
+        saved["speaker"]["follow_devices"] = false.into();
+        saved["speaker"]["follow_default"] = false.into();
+        saved
+    });
+    let read = download_from_node(&run, &mut stage, "test-asr");
+    stage.frames_until("the page tells the inputs apart", |stage| {
+        read(stage);
+        page_says(stage) == [COMING, LISTENING_DEVICE, VAD_COMING]
+    });
+    held.let_through("asr");
+    held.let_through("apply");
+    held.let_through("vad");
+    run.shutdown();
+}
+
+#[test]
+fn the_recognition_page_still_asks_for_an_engine_while_silero_vad_alone_downloads() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let held = Held::default();
+    let (run, mut stage) = first_download(&held);
+    let read = download_from_node(&run, &mut stage, "test-vad");
+    assert_eq!(page_says(&mut stage), [NO_ENGINE, VAD_COMING]);
+
+    held.let_through("vad");
+    held.let_through("apply");
+    // The engine is chosen with it. The recognizer is left to choose.
+    stage.frames_until("the page asks for a recognizer", |stage| {
+        read(stage);
+        page_says(stage) == [NO_MODELS]
+    });
+    run.shutdown();
+}
+
+#[test]
+fn the_recognition_page_still_asks_for_a_model_of_listening_that_no_download_brings_back() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let held = Held::default();
+    let (run, mut stage) = first_download(&held);
+    let folder = tempfile::tempdir().unwrap();
+    let mic = folder.path().join("mic.gguf");
+    std::fs::write(&mic, b"GGUF").unwrap();
+    let config = run.realtime.backend().core().config();
+    config.update("SELECTED_TRANSCRIPTION_ENGINE", |_| "SpeechCpp".into());
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut saved = saved.clone();
+        saved["profiles"]["asr"]["model"] = mic.to_str().into();
+        saved["profiles"]["asr"]["listening_model"] = folder.path().join("gone.gguf").to_str().into();
+        saved
+    });
+    let read = download_from_node(&run, &mut stage, "test-vad");
+    stage.frames_until("the page tells the inputs apart", |stage| {
+        read(stage);
+        page_says(stage) == [COMING, LISTENING_MODELS, VAD_COMING]
+    });
+    held.let_through("vad");
+    held.let_through("apply");
+    stage.frames_until("the file of Listening is left to choose", |stage| {
+        read(stage);
+        page_says(stage) == [LISTENING_FILE]
+    });
+    run.shutdown();
+}
+
+#[test]
+fn the_recognition_page_asks_again_while_the_download_of_a_node_is_being_cancelled() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let held = Held::default();
+    let (run, mut stage) = first_download(&held);
+    let read = download_from_node(&run, &mut stage, "test-asr");
+    // The page reads the downloads of other lists when it opens.
+    stage.app.settings_frame_mut().open_page(PageId::Device);
+    stage.frames(1);
+    stage.app.settings_frame_mut().open_setting(DOWNLOADS);
+    cancel(&mut stage, "Test asr", |stage| {
+        read(stage);
+        assert_eq!(page_says(stage), [COMING, VAD_COMING]);
+    });
+    // The download is held, so it has yet to end.
+    stage.frames_until("the page asks for the models", |stage| {
+        read(stage);
+        page_says(stage) == [NO_ENGINE, NO_VAD]
+    });
+    held.let_through("asr");
+    run.shutdown();
+}
