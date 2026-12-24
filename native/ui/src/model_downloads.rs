@@ -31,6 +31,7 @@ pub(crate) mod choices;
 mod recommendations;
 
 use astarot_i18n::keys::{model_catalog, model_downloads as text};
+use astarot_i18n::keys::cpui::settings::translation::APPLYING;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::{FontWeight, Ui};
@@ -768,17 +769,25 @@ impl ModelDownloads {
         &mut self.bundled_proposal
     }
 
+    /// What the user waits for while [`Self::is_busy`]. A model is applied by itself after its
+    /// download, which can take many minutes.
+    pub(crate) fn waits_for(&self) -> Key {
+        let downloads = |job: &Job| job.action == "download" && matches!(job.phase.as_str(), "queued" | "downloading");
+        if self.jobs.values().any(downloads) { text::PHASE_DOWNLOADING } else { APPLYING }
+    }
+
     /// Whether the apply was sent and its reply has yet to be consumed.
     pub fn is_applying(&self, id: &str) -> bool {
         self.applying.iter().any(|apply| apply.id == id)
     }
 
-    /// Checking a local selection and applying it are asynchronous. Until the
+    /// Why Mic input waits. Checking a local selection and applying it are asynchronous. Until the
     /// reply arrives the server would still read the previous model's path.
-    pub(crate) fn mic_model_changing(&self) -> bool {
+    pub(crate) fn mic_model_changing(&self) -> Option<Key> {
         let affects_mic = |target: &str| matches!(target, "asr" | "vad");
-        self.pending_apply.as_ref().is_some_and(|p| affects_mic(p.destination()))
-            || self.applying.iter().any(|a| !a.expired && affects_mic(&a.destination))
+        let changing = self.pending_apply.as_ref().is_some_and(|p| affects_mic(p.destination()))
+            || self.applying.iter().any(|a| !a.expired && affects_mic(&a.destination));
+        changing.then(|| self.waits_for())
     }
 
     /// Whether a step the user already agreed to fills the settings field of `target`. Silero VAD's
@@ -2601,14 +2610,30 @@ mod tests {
     }
 
     #[test]
+    fn only_a_download_is_said_to_download() {
+        for (action, phase, words) in [
+            ("download", "queued", text::PHASE_DOWNLOADING),
+            ("download", "downloading", text::PHASE_DOWNLOADING),
+            ("download", "verifying", APPLYING),
+            ("check", "queued", APPLYING),
+            ("verify", "queued", APPLYING),
+        ] {
+            let mut list = ModelDownloads::default();
+            list.set_for_test(&json!({}), &json!({"jobs":{"asr":{"job_id":"a","action":action,"phase":phase}}}));
+            assert_eq!(list.waits_for(), words, "{action} {phase}");
+        }
+    }
+
+    #[test]
     fn mic_start_waits_for_the_selected_recognizer_before_language_validation() {
         let mut list = ModelDownloads::default();
+        list.set_for_test(&json!({}), &json!({"jobs":{"new":{"job_id":"check","action":"verify","phase":"verifying"}}}));
         let selection = PendingApply {
             explicit: true, id: "new".into(), target: "asr".into(), speaker: false, retry_if_busy: false,
             job_id: Some("check".into()), expected: json!({"model":"previous"}),
         };
         list.pending_apply = Some(selection.clone());
-        assert!(list.mic_model_changing());
+        assert_eq!(list.mic_model_changing(), Some(APPLYING));
         list.pending_apply = None;
         let apply = ApplyRequest {
             destination: selection.destination().into(), request_id: RequestId::for_test(1),
@@ -2617,10 +2642,10 @@ mod tests {
             expected: selection.expected,
         };
         list.track_apply(true, apply);
-        assert!(list.mic_model_changing());
+        assert_eq!(list.mic_model_changing(), Some(APPLYING));
         let applied = list.applying.pop().unwrap();
         list.finish_apply(applied, &json!({"jobs":{"new":{"job_id":"check","phase":"applied"}}}));
-        assert!(!list.mic_model_changing());
+        assert_eq!(list.mic_model_changing(), None);
     }
 
     #[test]

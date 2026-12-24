@@ -695,7 +695,7 @@ impl TranscriptionPage {
         let listening_match = self.downloads.find_by_path("asr", &listening_path).map(|model| (model.id.clone(), model.name.clone()));
         let effective = if listening_path.is_empty() { &mic_match } else { &listening_match };
         let listening_reason = effective.as_ref().and_then(|(id, _)| listening_pick?.selected_reason(id));
-        let applying = self.downloads.is_busy();
+        let waiting = self.downloads.is_busy().then(|| self.downloads.waits_for());
         let servers_busy = link.is_some_and(|link| link.backend().core().recognition_models_busy());
 
         // Mic input's model: unset, own file (if saved outside catalog), and downloaded catalog models.
@@ -710,9 +710,9 @@ impl TranscriptionPage {
             mic_path.clone()
         };
         mic_options.extend(downloaded.iter().cloned());
-        let mic_disabled = !ready || applying || servers_busy || downloaded.is_empty();
+        let mic_disabled = !ready || waiting.is_some() || servers_busy || downloaded.is_empty();
         let mic_row = ChoiceRow {
-            blocked: if applying { Some(feedback::APPLYING) } else if servers_busy { Some(feedback::STOP_AUDIO) } else if downloaded.is_empty() { Some(feedback::NO_MODELS) } else { None },
+            blocked: if waiting.is_some() { waiting } else if servers_busy { Some(feedback::STOP_AUDIO) } else if downloaded.is_empty() { Some(feedback::NO_MODELS) } else { None },
             id: rows::MIC_MODEL,
             label: source_models::MIC,
             description: Some(source_models::HELP),
@@ -772,10 +772,10 @@ impl TranscriptionPage {
             listening_options.retain(|(id, _)| id.is_empty() || id == &listening_value);
         }
         let listening_busy = link.is_some_and(|link| link.backend().core().listening_model_busy());
-        let listening_disabled = !ready || applying || listening_pending || listening_busy
+        let listening_disabled = !ready || waiting.is_some() || listening_pending || listening_busy
             || listening_options.len() < 2;
         let listening_row = ChoiceRow {
-            blocked: if applying { Some(feedback::APPLYING) } else if listening_busy || servers_busy { Some(feedback::STOP_AUDIO) } else { None },
+            blocked: if waiting.is_some() { waiting } else if listening_busy || servers_busy { Some(feedback::STOP_AUDIO) } else { None },
             id: rows::LISTENING_MODEL,
             label: realtime_text::LISTENING_MODEL,
             description: Some(realtime_text::LISTENING_MODEL_HELP),

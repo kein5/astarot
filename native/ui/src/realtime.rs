@@ -957,8 +957,9 @@ pub struct RealtimeController {
 pub(crate) struct CaptureHold {
     /// The folder of the logs is being changed.
     pub log_folder: bool,
-    /// The model of the microphone is being changed. It holds the microphone alone.
-    pub mic_model: bool,
+    /// The model of the microphone is being changed, and what that waits for. It holds the
+    /// microphone alone.
+    pub mic_model: Option<Key>,
 }
 
 impl RealtimeController {
