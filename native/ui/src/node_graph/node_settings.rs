@@ -37,7 +37,7 @@ use super::card_frame::{CardField, CardSettingsLayout, card_setting_row, card_se
 use super::inspector::{InspectorAction, InspectorRowLayout};
 use super::search::NodeMeta;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
-use crate::engine_voices::{self, VoiceCheck};
+use crate::engine_voices::{self, TermsButton, VoiceCheck};
 use crate::device_page::{self, DeviceList, Source, device_choices, device_options};
 use crate::language_settings::engine_label;
 use crate::setting_rows::work_of;
@@ -923,7 +923,7 @@ impl NodeSettings {
                     status_readout(ui, theme, ReadoutTone::Failed, &problem);
                 }
                 if row.id == SettingId::EngineVoice {
-                    open = self.under_voice(ui, theme, layout, meta, row);
+                    open = self.under_voice(ui, theme, layout, stacked, meta, row);
                 }
             }
             layout.divider(ui);
@@ -963,7 +963,7 @@ impl NodeSettings {
     /// What stands under the choice of an engine's voice: what the voice asks of its user, the way to
     /// what in-app VOICEVOX lacks, and the check of an installed engine. Its voices are listed by
     /// that check alone, as on the page of text to speech.
-    fn under_voice(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, layout: &InspectorRowLayout<'_>, meta: &NodeMeta, row: &NodeSetting) -> Option<InspectorAction> {
+    fn under_voice(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, layout: &InspectorRowLayout<'_>, stacked: bool, meta: &NodeMeta, row: &NodeSetting) -> Option<InspectorAction> {
         let engine = voices_of(&meta.kind)?;
         let Some(installed) = tts_page::installed_engine(engine) else {
             if !self.voices_read && self.was_ready {
@@ -978,7 +978,7 @@ impl NodeSettings {
             if let Some(voice) = engine_voices::listed(engine_voices::voices(answer), value) {
                 let converted = self.values.voice.get("conversion").and_then(Value::as_str) == Some("on");
                 ui.column().w_fill().py(theme.spacing.xsmall).children(|ui| {
-                    link = engine_voices::show_terms(ui, theme, voice, converted, |ui, credit| credit_hint(ui, theme, credit), &mut |_| ());
+                    link = engine_voices::show_terms(ui, theme, voice, converted, TermsButton::RowEnd { under: stacked }, |ui, credit| credit_hint(ui, theme, credit), &mut |_| ());
                 });
             }
             self.link = link.or(self.link.take());

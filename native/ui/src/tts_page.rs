@@ -39,7 +39,7 @@ use serde_json::{Map, Value, json};
 use astarot_i18n::keys::cpui::settings::translation as feedback;
 use crate::core_link::voice_settings::TtsPatch;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
-use crate::engine_voices::{self, VoiceCheck, code_words};
+use crate::engine_voices::{self, TermsButton, VoiceCheck, code_words};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::runtime_setup::RuntimeSetup;
 use crate::setting_rows::{Again, ChoiceRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, again_button, choice_row, example_placeholder, listed_choice_row, page_pointer, refusal_words, said_under, slider_row, switch_row, text_field, working_choice_row};
@@ -1166,7 +1166,7 @@ impl TtsPage {
         // Decision, item 6(a)).
         if let Some(chosen) = chosen_voice {
             let converted = voice.get("conversion").and_then(Value::as_str) == Some("on");
-            let open = engine_voices::show_terms(ui, theme, chosen, converted, |_, _| (), &mut |button| page.tab_stop(button));
+            let open = engine_voices::show_terms(ui, theme, chosen, converted, TermsButton::AfterCredit, |_, _| (), &mut |button| page.tab_stop(button));
             self.pending_url = open.or(self.pending_url.take());
             if let Some(credit) = chosen.get("credit").and_then(Value::as_str).filter(|credit| !credit.is_empty()) {
                 describe(ui, theme, &tr!(voicevox_text::CREDIT_HINT, credit = credit).to_string());

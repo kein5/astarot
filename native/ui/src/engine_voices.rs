@@ -13,7 +13,7 @@ use astarot_i18n::keys::cpui::settings::tts as own_text;
 use astarot_i18n::keys::node_graph;
 use astarot_i18n::keys::voice_ui::{self, voicevox as voicevox_text};
 use astarot_i18n::{Key, tr};
-use cpui::{FontWeight, Response, Ui};
+use cpui::{Font, FontWeight, Response, Style, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
 use serde_json::{Value, json};
 
@@ -214,6 +214,17 @@ pub(crate) fn code_words(code: &str) -> String {
     }
 }
 
+/// Where the button to a character's terms stands.
+#[derive(Clone, Copy)]
+pub enum TermsButton {
+    /// After the credit, as the buttons of a page start at its left.
+    AfterCredit,
+    /// At the right edge, as the buttons of a node's details are. `under` puts it on a line of its
+    /// own, which the long name of a copy of the terms always has. The credit decides neither. The
+    /// date of a copy moves to the tooltip where the line has no room for it.
+    RowEnd { under: bool },
+}
+
 /// What the voice chosen of in-app VOICEVOX asks of its user: the exact credit, the way to the
 /// character's terms, their conditions and what they limit. `after_credit` draws beside the
 /// credit, `converted` is whether speech goes through the voice conversion, and `stop` sees each
@@ -223,6 +234,7 @@ pub fn show_terms(
     theme: &SegalTheme,
     voice: &Value,
     converted: bool,
+    place: TermsButton,
     after_credit: impl FnOnce(&mut Ui<'_>, &str),
     stop: &mut dyn FnMut(&Response),
 ) -> Option<String> {
@@ -232,23 +244,54 @@ pub fn show_terms(
         .map(|items| items.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let mut open = None;
     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-        ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+        let small = theme.spacing.small;
+        let words = |ui: &mut Ui<'_>| {
             ui.text(tr!(voicevox_text::CREDIT, credit = credit).to_string())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(theme.typography.description);
             after_credit(ui, credit);
-            if let Some(url) = Some(text(voice, "terms")).filter(|url| !url.is_empty()) {
-                let label = match archived_on(url) {
-                    Some(date) => tr!(voicevox_text::TERMS_ARCHIVED, name = speaker, date = date).to_string(),
-                    None => tr!(voicevox_text::TERMS, name = speaker).to_string(),
-                };
-                let button = ui.button(&label).small().outline().response();
-                stop(&button);
-                if button.clicked() {
-                    open = Some(url.to_owned());
+        };
+        let url = text(voice, "terms");
+        let copied = archived_on(url);
+        let mut button = |ui: &mut Ui<'_>| {
+            if url.is_empty() {
+                return;
+            }
+            let mut label = tr!(voicevox_text::TERMS, name = speaker).to_string();
+            let mut copy = None;
+            if let Some(date) = &copied {
+                let whole = tr!(voicevox_text::TERMS_ARCHIVED, name = speaker, date = date).to_string();
+                if matches!(place, TermsButton::RowEnd { .. }) && small_button_width(ui, &whole) > ui.available_width() {
+                    copy = Some(whole);
+                } else {
+                    label = whole;
                 }
             }
-        });
+            let button = ui.button(&label).small().outline();
+            let button = match &copy {
+                Some(whole) => button.aria_label(whole).tooltip(whole).response(),
+                None => button.response(),
+            };
+            stop(&button);
+            if button.clicked() {
+                open = Some(url.to_owned());
+            }
+        };
+        match place {
+            TermsButton::AfterCredit => {
+                ui.flow().w_fill().gap(small).items_center().children(|ui| {
+                    words(ui);
+                    button(ui);
+                });
+            }
+            TermsButton::RowEnd { under } => {
+                let around = if under || copied.is_some() { Style::column().items_end() } else { Style::row().items_center() };
+                ui.container(around.w_fill().gap(small)).children(|ui| {
+                    ui.row().w_fill().gap(small).items_center().children(words);
+                    button(ui);
+                });
+            }
+        }
         if let Some((_, condition)) = VOICEVOX_CONDITIONS.iter().find(|(uuid, _)| *uuid == text(voice, "speaker_uuid"))
             && let Some(words) = Key::find(&format!("voice_ui.voicevox.conditions.{condition}")).filter(|key| key.variables().is_empty())
         {
@@ -265,6 +308,12 @@ pub fn show_terms(
         }
     });
     open
+}
+
+/// The width of CPUI's small button without an icon: the words, a padding and a line on each side.
+fn small_button_width(ui: &Ui<'_>, words: &str) -> f32 {
+    let theme = ui.theme();
+    ui.font_system().measure(Font::ui(theme.font_size_sm).weight(FontWeight::MEDIUM), words).ceil() + 2.0 * (1.25 * theme.spacing + 1.0)
 }
 
 /// Extracts `YYYY-MM-DD` from an Internet Archive Wayback Machine URL (for example WhiteCUL's terms copy).

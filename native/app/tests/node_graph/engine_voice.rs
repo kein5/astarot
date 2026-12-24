@@ -144,16 +144,15 @@ fn a_node_holds_the_voice_chosen_among_those_its_engine_lists() {
     desk.done();
 }
 
-#[test]
-fn the_credit_and_the_terms_of_an_in_app_voice_stand_under_its_choice() {
-    let _lang = astarot_i18n::testing::use_language("ja");
-    let mut desk = Desk::sized(1280.0, 1100.0, 100);
+/// Shows the detail panel of an in-app VOICEVOX node. The voice packs `packs` are there and VOICEVOX
+/// itself is not: the list comes from the packs. Answers the pages it opens.
+fn in_app(desk: &mut Desk, packs: &[&str]) -> Arc<RecordingUrlOpener> {
     let core = Arc::clone(desk.run.realtime.backend().core());
-    // A voice pack is there and VOICEVOX itself is not: the list comes from the packs.
-    let pack = astarot_ops::downloads::catalog::catalog().into_iter().find(|model| model.id == "voicevox-vvm-0").expect("the pack");
-    let folder = core.config().path().parent().unwrap().join("downloaded_models").join(pack.id).join(pack.revision);
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join(&pack.artifacts[0].filename), b"vvm").unwrap();
+    for pack in astarot_ops::downloads::catalog::catalog().into_iter().filter(|model| packs.contains(&&*model.id)) {
+        let folder = core.config().path().parent().unwrap().join("downloaded_models").join(pack.id).join(pack.revision);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(&pack.artifacts[0].filename), b"vvm").unwrap();
+    }
     let opened = Arc::new(RecordingUrlOpener::default());
     desk.app = SettingsApp::new(
         desk.run.realtime.config(),
@@ -165,11 +164,18 @@ fn the_credit_and_the_terms_of_an_in_app_voice_stand_under_its_choice() {
     .with_close_config_on_exit(false)
     .with_bench_disabled();
     desk.frames(4);
-    workflow_with(&mut desk, "core.tts.voicevox_core");
-    open_panel(&mut desk);
+    workflow_with(desk, "core.tts.voicevox_core");
+    open_panel(desk);
+    desk.until("the voices are listed", |desk| !desk.get(Role::ComboBox, &engine_text::VOICE.to_string()).is_disabled());
+    opened
+}
 
+#[test]
+fn the_credit_and_the_terms_of_an_in_app_voice_stand_under_its_choice() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::sized(1280.0, 1100.0, 100);
+    let opened = in_app(&mut desk, &["voicevox-vvm-0"]);
     let list = engine_text::VOICE.to_string();
-    desk.until("the voices are listed", |desk| !desk.get(Role::ComboBox, &list).is_disabled());
     choose(&mut desk, "四国めたん（ノーマル）");
     assert_eq!(own(&desk).map(|(engine, id, ..)| (engine, id)), Some(("voicevox_core", "2".into())));
     save_offscreen_png(&desk.target, "engine-voice-in-app.png");
@@ -221,4 +227,37 @@ fn the_speech_page_leads_to_the_node_whose_engine_has_no_voice() {
     to_page(&mut desk);
     desk.until("the node has its voice from the page", |desk| !desk.labels().contains(&words));
     desk.done();
+}
+
+#[test]
+fn the_button_to_the_terms_ends_where_the_other_buttons_of_the_panel_do() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    // Large text leaves no room beside the words of a row: its button stands under them.
+    for (width, height, scale) in [(1280.0, 1100.0, 100), (1920.0, 1600.0, 150)] {
+        let mut desk = Desk::sized(width, height, scale);
+        in_app(&mut desk, &["voicevox-vvm-6", "voicevox-vvm-8", "voicevox-vvm-11"]);
+        let edge = |desk: &Desk, button: &str| desk.get(Role::Button, button).bounds().unwrap();
+        let terms = |name: &str| tr!(voicevox_text::TERMS, name = name).to_string();
+        let copy = tr!(voicevox_text::TERMS_ARCHIVED, name = "WhiteCUL", date = "2025-01-16").to_string();
+        for (voice, credit, button) in [
+            ("No.7（ノーマル）", "VOICEVOX:No.7", terms("No.7")),
+            ("櫻歌ミコ（ノーマル）", "VOICEVOX:櫻歌ミコ", terms("櫻歌ミコ")),
+            ("ナースロボ＿タイプＴ（ノーマル）", "VOICEVOX:ナースロボ＿タイプＴ", terms("ナースロボ＿タイプＴ")),
+            ("WhiteCUL（ノーマル）", "VOICEVOX:WhiteCUL", copy),
+        ] {
+            choose(&mut desk, voice);
+            save_offscreen_png(&desk.target, &format!("engine-voice-terms-{scale}-{}.png", credit.trim_start_matches("VOICEVOX:")));
+            let place = edge(&desk, &button);
+            let field = desk.get(Role::ComboBox, &engine_text::VOICE.to_string()).bounds().unwrap();
+            for other in [edge(&desk, &ng::settings::USE_COMMON.to_string()), field] {
+                assert!((place.x1 - other.x1).abs() < 0.5, "{scale}% {voice}: {place:?} {other:?}");
+            }
+            let credit = tr!(voicevox_text::CREDIT, credit = credit).to_string();
+            let words = desk.ctx.accessibility().nodes.iter().find(|(_, node)| [node.label(), node.value()].contains(&Some(credit.as_str())))
+                .unwrap_or_else(|| panic!("no {credit}")).1.bounds().unwrap();
+            assert!(place.x0 >= field.x0, "{scale}% {voice}: {place:?} is wider than {field:?}");
+            assert!(words.x1 <= place.x0 || words.y1 <= place.y0, "{scale}% {voice}: {words:?} {place:?}");
+        }
+        desk.done();
+    }
 }
