@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use super::catalog::{self, artifact_url, Model, CATALOG_VERSION};
 use super::guidance::model_guidance;
 use super::speechcpp::{model_profile, speech_model};
-use super::staging::{mark_owned, reclaim_published, recover_owned, RootLease};
+use super::staging::{discard, mark_owned, reclaim_published, recover_owned, RootLease};
 use super::transport::{Aborter, Public, Transport};
 use super::verification::{hex, verify_file_chunked};
 use super::{absolute_root, create_private_dir, directory, is_disk_full, Error};
@@ -844,7 +844,7 @@ impl Inner {
             Err(Stop::Failed(error)) => Some(("failed", Some(failure_code(&error)))),
         };
         if let Some(dir) = staging {
-            if fs::remove_dir_all(&dir).is_err() {
+            if discard(&dir).is_err() {
                 terminal = Some(("failed", Some("partial_cleanup_failed")));
             }
         }

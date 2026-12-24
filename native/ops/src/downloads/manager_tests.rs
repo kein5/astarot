@@ -959,6 +959,52 @@ fn a_live_owners_partial_is_kept_and_a_dead_owners_is_reclaimed() {
     assert_eq!(fs::read_to_string(unknown.join("notes.txt")).unwrap(), "mine");
 }
 
+/// Keeps a file from being deleted until the answer is called: on Windows another program has it
+/// open without sharing its deletion, elsewhere its folder is read-only.
+fn undeletable(file: &Path) -> Box<dyn FnOnce() + Send> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        let held = File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(file).unwrap();
+        Box::new(move || drop(held))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = file.parent().unwrap().to_path_buf();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+        Box::new(move || fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap())
+    }
+}
+
+#[test]
+fn a_folder_that_could_not_be_removed_stops_no_later_download_and_goes_once_it_can() {
+    // Windows lists a folder by name, so this file comes after the marker.
+    let artifact = Artifact { filename: "weights.gguf".into(), ..entry().artifacts.remove(0) };
+    let s = setup_with(Model { artifacts: vec![artifact], ..entry() }, None);
+    let release = Arc::new(Mutex::new(None));
+    let (root, held) = (s.root.clone(), release.clone());
+    s.manager.hooks().sync = Some(Box::new(move |_| {
+        *held.lock().unwrap() = Some(undeletable(&files_named(&root, "weights.gguf")[0]));
+        Err(io::Error::other("the download stops here"))
+    }));
+    start(&s.manager).unwrap();
+    let stopped = finish(&s.manager);
+    assert_eq!((phase(&stopped), text(&stopped, "error_code")), ("failed", "partial_cleanup_failed"));
+    s.manager.hooks().sync = None;
+
+    start(&s.manager).unwrap();
+    let next = finish(&s.manager);
+    assert_eq!((phase(&next), text(&next, "error_code")), ("ready", ""), "while the old folder is still held");
+    assert_eq!(partials(&s.root).len(), 1);
+
+    release.lock().unwrap().take().unwrap()();
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+    assert!(partials(&s.root).is_empty());
+}
+
 #[test]
 fn a_marker_written_by_python_is_recognized() {
     let s = setup();

@@ -143,8 +143,9 @@ fn is_partial_name(name: &str) -> bool {
 ///
 /// Only a `.partial-<32 hex>` directory whose marker names an entry of `entries` exactly, and
 /// that holds nothing but that entry's files, the marker and the receipt (all regular files),
-/// is removed. Links are never followed and anything unrecognized stays. A file that vanishes
-/// meanwhile, or a marker that is not one, skips the directory; any other I/O error stops.
+/// is removed. Links are never followed and anything unrecognized stays. A directory that cannot
+/// be read or removed now, as when another program has a file in it open on Windows, stays for
+/// the next owner and does not stop this one.
 pub fn recover_owned(root: &Path, entries: &[Model], extra_files: &[&str]) -> Result<(), Error> {
     let listing = match fs::read_dir(root) {
         Ok(listing) => listing,
@@ -158,15 +159,17 @@ pub fn recover_owned(root: &Path, entries: &[Model], extra_files: &[&str]) -> Re
         if !name.starts_with(".partial-") {
             continue;
         }
-        let path = item.path();
-        match recover_one(&path, name, entries, extra_files) {
-            Ok(()) => {}
-            Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(Error::Code("skip")) => {}
-            Err(error) => return Err(error),
-        }
+        let _ = recover_one(&item.path(), name, entries, extra_files);
     }
     Ok(())
+}
+
+/// Removes the staging directory of a job that publishes nothing. While a file in it cannot be
+/// removed the marker stays, so that [`recover_owned`] can finish later.
+pub fn discard(path: &Path) -> Result<(), Error> {
+    let children = fs::read_dir(path).and_then(|items| items.map(|item| Ok(item?.path())).collect()).map_err(Error::Io)?;
+    remove_owned_files(children)?;
+    fs::remove_dir_all(path).map_err(Error::Io)
 }
 
 const SKIP: Error = Error::Code("skip");
