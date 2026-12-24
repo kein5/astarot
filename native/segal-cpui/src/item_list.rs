@@ -1,6 +1,7 @@
 //! Fixed-height item lists and pinned status actions. Place the list and card
 //! as siblings in a bounded column. Only the list consumes spare height.
 //! See `cargo run --example items` for the confirmation and persistence boundary.
+use crate::point_menu::{PointMenu, PointMenuItem, PointMenuResult};
 use crate::state_mark::{ItemMark, mark_turn, paint_item_mark};
 use crate::{SegalPalette, SegalTheme, SwitchOptions, danger_theme, scaled_switch};
 use cpui::{Color, Font, IconName, Key, Painter, Rect, Sizing, Ui, accesskit::Role};
@@ -29,8 +30,8 @@ const ROW_CONTROL_GAP: f32 = 4.;
 const ROW_END: f32 = ROW_INSET_X - 8.;
 /// The space between the boxes of two rows. A press there still reaches the name.
 const ROW_GAP: f32 = 4.;
-/// How much of the selection's color the ground of the selected row has. In full it is the color
-/// of a heading over the list, and too light for the groove of a switch that is off.
+/// How much of the selection's color the ground of the selected row has. In full it is too light for
+/// the groove of a switch that is off.
 const SELECTED_GROUND: f32 = 0.65;
 
 /// The ground of the selected row, over the color the list stands on.
@@ -184,100 +185,18 @@ impl<Id> Default for ItemList<Id> {
     }
 }
 
+/// The menu of the row `id`: reordering it, then its commands.
 struct RowMenu<Id> {
     id: Id,
-    at: (f32, f32),
-    focus: Option<usize>,
-}
-
-enum MenuResult<A> {
-    Open,
-    Dismiss,
-    Return,
-    Reorder,
-    Choose(A),
+    menu: PointMenu,
 }
 
 impl<Id: Hash + Copy> RowMenu<Id> {
-    fn show<A: Copy>(
-        &mut self,
-        ui: &mut Ui<'_>,
-        theme: &SegalTheme,
-        labels: ItemLabels<'_>,
-        commands: &[ItemCommand<'_, A>],
-    ) -> MenuResult<A> {
-        if ui.take_key(Key::Escape) {
-            return MenuResult::Return;
-        }
-        let (w, h) = ui.window_size();
-        let width = (210. * scale(theme)).min(w - 12.).max(1.);
-        let mut controls = ui.theme();
-        controls.control_height_sm = controls.control_height_sm.min(44.);
-        controls.font_size_sm = controls.font_size_sm.min(20.);
-        let count = commands.len() + 1;
-        let height = (controls.control_height_sm * count as f32 + 12.).min(h - 12.).max(1.);
-        let x = self.at.0.clamp(0., (w - width - 6.).max(0.));
-        let y = self.at.1.clamp(0., (h - height - 6.).max(0.));
-        let rect = Rect::new(x, y, width, height);
-        if (ui.input().pressed || ui.input().secondary)
-            && self.focus.is_none()
-            && ui.input().pointer.is_some_and(|(px, py)| !rect.contains(px, py))
-        {
-            return MenuResult::Dismiss;
-        }
-        let mut result = MenuResult::Open;
-        ui.key(("row-actions", self.id), |ui| {
-            ui.with_theme(controls, |ui| {
-                ui.overlay(cpui::Place::At(x, y))
-                    .w(width)
-                    .h(height)
-                    .bg(theme.palette.dialog)
-                    .rounded(8.)
-                    .p(6.)
-                    .children(|ui| {
-                        ui.scroll().fill().children(|ui| {
-                            ui.column().w_fill().gap(0.).children(|ui| {
-                                let mut rows = Vec::with_capacity(count);
-                                for i in 0..count {
-                                    let label = if i == 0 { labels.reorder } else { commands[i - 1].label };
-                                    let mut style = ui.theme();
-                                    if i != 0 && commands[i - 1].destructive {
-                                        style.foreground = theme.palette.state_failed;
-                                    }
-                                    let response = ui.with_theme(style, |ui| {
-                                        ui.button(label).small().ghost().w_fill().aria_role(Role::MenuItem).response()
-                                    });
-                                    if response.clicked() {
-                                        result = if i == 0 {
-                                            MenuResult::Reorder
-                                        } else {
-                                            MenuResult::Choose(commands[i - 1].action)
-                                        };
-                                    }
-                                    rows.push(response);
-                                }
-                                if let Some(i) = rows.iter().position(|r| r.focused()) {
-                                    if ui.take_key(Key::Up) {
-                                        self.focus = Some((i + count - 1) % count);
-                                    } else if ui.take_key(Key::Down) {
-                                        self.focus = Some((i + 1) % count);
-                                    } else if ui.take_key(Key::Home) {
-                                        self.focus = Some(0);
-                                    } else if ui.take_key(Key::End) {
-                                        self.focus = Some(count - 1);
-                                    }
-                                } else if self.focus.is_none() && rows.iter().any(|r| r.lost_focus()) {
-                                    result = MenuResult::Dismiss;
-                                }
-                                if let Some(i) = self.focus.take() {
-                                    ui.focus(&rows[i.min(count - 1)]);
-                                }
-                            });
-                        });
-                    });
-            })
-        });
-        result
+    fn show<A>(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, labels: ItemLabels<'_>, commands: &[ItemCommand<'_, A>]) -> PointMenuResult {
+        let reorder = PointMenuItem { label: labels.reorder, destructive: false };
+        let commands = commands.iter().map(|command| PointMenuItem { label: command.label, destructive: command.destructive });
+        let items: Vec<_> = std::iter::once(reorder).chain(commands).collect();
+        self.menu.show(ui, theme, ("row-actions", self.id), &items)
     }
 }
 
@@ -544,7 +463,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                         let r = name.rect();
                         let at =
                             if shortcut { (r.x + 12., r.y + r.h) } else { ui.input().pointer.unwrap_or((r.x, r.y)) };
-                        self.popup = Some(RowMenu { id, at, focus: Some(0) });
+                        self.popup = Some(RowMenu { id, menu: PointMenu::new(at) });
                         ui.request_repaint();
                     }
                 }
@@ -615,16 +534,16 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         {
             let id = popup.id;
             match popup.show(ui, theme, labels, rows[i].commands) {
-                MenuResult::Open => self.popup = Some(popup),
-                MenuResult::Dismiss => {}
-                MenuResult::Return => self.focus_row(id),
-                MenuResult::Reorder => {
+                PointMenuResult::Open => self.popup = Some(popup),
+                PointMenuResult::Dismiss => {}
+                PointMenuResult::Return => self.focus_row(id),
+                PointMenuResult::Choose(0) => {
                     self.moving = Some((id, i));
                     self.focus_row(id);
                 }
-                MenuResult::Choose(action) => {
+                PointMenuResult::Choose(entry) => {
                     self.focus_row(id);
-                    event = Some(ItemEvent::Command { id, action });
+                    event = Some(ItemEvent::Command { id, action: rows[i].commands[entry - 1].action });
                 }
             }
         }

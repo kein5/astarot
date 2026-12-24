@@ -14,7 +14,7 @@ pub(super) const INSET: f32 = 1.;
 pub(super) const GAP: f32 = 4.;
 /// How many screens have a button at the foot of the column.
 pub(super) const PAGES: f32 = 3.;
-/// The size of a screen's name beside its icon and of the workflows' heading, that of a workflow's name.
+/// The size of a screen's name beside its icon and of the list's heading, that of a workflow's name.
 pub(super) const NAME_SIZE: f32 = 14.;
 /// The room between the icon and the name, which then starts where those of the workflows do.
 const NAME_GAP: f32 = 9.;
@@ -90,39 +90,9 @@ impl Column {
         response
     }
 
-    /// Where the button of the heading's words starts: after that of the icon before them, which is
-    /// as wide as the heading is high.
-    pub fn heading_start(self, height: f32) -> f32 {
-        self.center() + height / 2.
-    }
-
-    /// Where the heading's words start: with the names under them, or a hair after those where the
-    /// icon's button reaches as far.
-    pub fn heading_words(self, theme: &SegalTheme, height: f32) -> f32 {
-        self.names(theme).max(self.heading_start(height))
-    }
-
-    /// The words over the list, `height` high, which lead to the graph as the buttons of the other
-    /// screens do to theirs. They start where the names under them do, and are as large: their
-    /// weight makes them a heading.
-    pub fn heading(self, ui: &mut Ui<'_>, theme: &SegalTheme, current: bool, height: f32) -> Response {
-        let words = ng::sidebar::WORKFLOWS.to_string();
-        let selected = if current { ng::sidebar::SELECTED.to_string() } else { String::new() };
-        let font = cpui::Font::ui(NAME_SIZE * (theme.ui_scaling_percent as f32 / 100.).max(1.)).weight(FontWeight::SEMIBOLD);
-        let base = ui.theme();
-        let mut colors = *theme;
-        colors.palette.secondary_hover = base.muted;
-        let left = self.heading_words(theme, height) - self.heading_start(height);
-        ui.with_theme(cpui::Theme { control_height_sm: height, ..base }, |ui| {
-            let face = |p: &mut Painter<'_>| {
-                let (_, h) = p.size();
-                p.text(font, (left, ((h - font.size * 1.35) / 2.).round()), &words, theme.palette.text);
-            };
-            drawn_button(ui, &colors, (cpui::Sizing::FILL, height), face, |ui| {
-                let button = ui.button("").small().ghost().w_fill().aria_label(&words);
-                if selected.is_empty() { button.response() } else { button.aria_description(&selected).response() }
-            })
-        })
+    /// Where the words of the list's heading start: with the icons over and under them.
+    pub fn words(self, theme: &SegalTheme) -> f32 {
+        self.center() - super::sidebar::icon_side(theme) / 2.
     }
 
     /// The side of the small buttons over the list.
@@ -330,9 +300,20 @@ pub(super) mod tests {
             Rect::new(r.x0 as f32, r.y0 as f32, r.width() as f32, r.height() as f32)
         }
 
+        /// The words over the open list.
+        pub fn heading(&self) -> Rect {
+            let nodes = self.1.accessibility().nodes;
+            let r = nodes.iter().find_map(|(_, n)| (n.role() == Role::Heading).then(|| n.bounds()).flatten()).expect("the heading");
+            Rect::new(r.x0 as f32, r.y0 as f32, r.width() as f32, r.height() as f32)
+        }
+
         pub fn click(&mut self, key: astarot_i18n::Key) {
             let r = self.place(key);
-            self.1.input.pointer = Some((r.x + r.w / 2., r.y + r.h / 2.));
+            self.click_at(r.x + r.w / 2., r.y + r.h / 2.);
+        }
+
+        pub fn click_at(&mut self, x: f32, y: f32) {
+            self.1.input.pointer = Some((x, y));
             (self.1.input.pressed, self.1.input.down) = (true, true);
             self.frames(1);
             (self.1.input.pressed, self.1.input.down, self.1.input.released) = (false, false, true);
@@ -446,38 +427,27 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_heading_leads_to_the_graph_with_the_same_word_at_every_width() {
+    fn the_heading_has_the_same_word_in_full_at_every_width() {
         for (language, word) in [("ja", "ワークフロー"), ("en", "Workflows")] {
             let _language = astarot_i18n::testing::use_language(language);
             for (size, scale) in [((1280., 720.), 75), ((1280., 720.), 100), ((800., 600.), 100), ((1920., 1080.), 200), ((1280., 440.), 100)] {
-                let mut shown = open_wide(size, scale);
+                let shown = open_wide(size, scale);
                 assert_eq!(words::WORKFLOWS.to_string(), word);
-                let heading = shown.place(words::WORKFLOWS);
-                // Its word is not cut: there is ink up to its end, and room after that.
+                let (heading, arrow, plus) = (shown.heading(), shown.place(words::FOLD_LIST), shown.place(ng::stage2::NEW_WORKFLOW));
                 let font = cpui::Font::ui(NAME_SIZE * (scale as f32 / 100.).max(1.)).weight(FontWeight::SEMIBOLD);
                 let long = shown.0.view.sidebar.width.needs.heading * font.size / NAME_SIZE;
-                let column = Column::new(&shown.0.theme, pane_inset(&shown.0.theme));
-                let start = column.heading_words(&shown.0.theme, heading.h) - column.heading_start(heading.h);
-                assert!(heading.w >= start + long, "{language} {size:?} {scale}%: {} px for {long} after {start}", heading.w);
-                let ground = shown.pixel(heading.x + heading.w - 1., heading.y + 4.);
-                let inked = |x: f32| (heading.y as u32 + 2..(heading.y + heading.h) as u32 - 2).any(|y| shown.pixel(x, y as f32) != ground);
-                let columns: Vec<u32> = (heading.x as u32..(heading.x + heading.w) as u32).filter(|&x| inked(x as f32)).collect();
-                let (first, last) = (columns[0] as f32 - heading.x - start, columns[columns.len() - 1] as f32 - heading.x - start);
-                assert!(first <= 4. && (last - long).abs() <= 4., "{language} {size:?} {scale}%: {first} to {last} of {long}");
-                // And it stands in the middle of its height.
-                let lines: Vec<u32> = (heading.y as u32..(heading.y + heading.h) as u32)
+                // Its word is not cut: there is ink up to its end, and room after that.
+                let ground = shown.pixel(heading.x - 4., arrow.y + arrow.h / 2.);
+                let inked = |x: u32| (arrow.y as u32 + 2..(arrow.y + arrow.h) as u32 - 2).any(|y| shown.pixel(x as f32, y as f32) != ground);
+                let columns: Vec<u32> = (heading.x as u32 - 2..plus.x as u32).filter(|&x| inked(x)).collect();
+                let (first, last) = (columns[0] as f32 - heading.x, columns[columns.len() - 1] as f32 - heading.x);
+                assert!((-1. ..=4.).contains(&first) && (last - long).abs() <= 4., "{language} {size:?} {scale}%: {first} to {last} of {long}");
+                // And it stands in the middle of its row.
+                let lines: Vec<u32> = (arrow.y as u32..(arrow.y + arrow.h) as u32)
                     .filter(|&y| columns.iter().any(|&x| shown.pixel(x as f32, y as f32) != ground))
                     .collect();
                 let middle = (lines[0] + lines[lines.len() - 1] + 1) as f32 / 2.;
-                assert!((middle - heading.y - heading.h / 2.).abs() <= font.size / 7., "{language} {size:?} {scale}%: {lines:?} in {heading:?}");
-                let selected = |shown: &Shown| shown.button(words::WORKFLOWS).unwrap().description() == Some(&words::SELECTED.to_string());
-                assert!(selected(&shown));
-                for page in [words::RESOURCES, words::LOG] {
-                    shown.click(page);
-                    assert!(!selected(&shown));
-                    shown.click(words::WORKFLOWS);
-                    assert!(selected(&shown) && !shown.0.view.sidebar.shows_resources(), "{language} {size:?} {scale}% {page}");
-                }
+                assert!((middle - arrow.y - arrow.h / 2.).abs() <= font.size / 7., "{language} {size:?} {scale}%: {lines:?} beside {arrow:?}");
             }
         }
     }
@@ -492,23 +462,23 @@ pub(super) mod tests {
     fn the_folded_sidebar_has_the_icon_of_the_list_alone_where_the_heading_is() {
         let _language = astarot_i18n::testing::use_language("ja");
         let mut shown = open_wide((1280., 720.), 100);
-        let open = [words::FOLD_LIST, words::WORKFLOWS, ng::stage2::NEW_WORKFLOW].map(|key| shown.place(key));
+        let arrow = shown.place(words::FOLD_LIST);
         shown.click(words::COLLAPSE);
         shown.0.view.sidebar.collapsed = true;
         shown.frames(3);
         let icon = shown.place(words::WORKFLOWS);
         // One square button in the column, in the line of the heading.
         assert_eq!((icon.x + icon.w / 2., icon.w), (WIDTH / 2., icon.h));
-        assert!((icon.y + icon.h / 2. - (open[0].y + open[0].h / 2.)).abs() <= 4., "{icon:?} for {:?}", open[0]);
+        assert!((icon.y + icon.h / 2. - (arrow.y + arrow.h / 2.)).abs() <= 4., "{icon:?} for {arrow:?}");
         let keys = [words::FOLD_LIST, words::UNFOLD_LIST, words::FIND];
         assert!(keys.iter().all(|&key| shown.button(key).is_none()));
         assert!(shown.place(ng::stage2::NEW_WORKFLOW).y >= icon.y + icon.h, "nothing else is in its line");
     }
 
-    /// The icon that folds the list, the words and the plus stand on one ground with the edges of the
-    /// rows. The icon stands where the rail has it and the words where the names under them do.
+    /// The words, the "+" and the arrow, in this order. The words start with the icons under them and
+    /// the arrow ends over the switches. No ground is under them, on any screen, until the pointer is.
     #[test]
-    fn the_heading_is_one_thing_in_line_with_the_rows() {
+    fn the_heading_is_a_plain_row_in_line_with_the_icons_and_the_switches() {
         let _language = astarot_i18n::testing::use_language("ja");
         let theme = SegalTheme::lilac();
         let near = |a: [u8; 3], b: Color| a.iter().zip([b.r, b.g, b.b]).all(|(a, b)| (f32::from(*a) - b * 255.).abs() < 4.);
@@ -516,34 +486,25 @@ pub(super) mod tests {
             let shown = &mut open_wide(size, scale);
             let nodes = shown.1.accessibility().nodes;
             let row = nodes.iter().find_map(|(_, n)| n.label()?.starts_with("1 / 3  ").then(|| n.bounds()).flatten()).expect("the first row");
-            let switch = nodes.iter().find(|(_, n)| n.role() == Role::Switch).and_then(|(_, n)| n.bounds()).expect("its switch");
-            let [fold, heading, plus] = [words::FOLD_LIST, words::WORKFLOWS, ng::stage2::NEW_WORKFLOW].map(|key| shown.place(key));
-            let middle = plus.y + plus.h / 2.;
-            // Along the top of the heading, over all that stands on it.
-            let top = plus.y + 1.;
-            let (left, right) = (row.x0 as f32, plus.x + plus.w);
-            for x in left as u32 + 10..right as u32 - 10 {
-                assert!(near(shown.pixel(x as f32, top), theme.palette.selected), "{size:?} {scale}%: at {x}");
-            }
-            // It ends where the grounds of the rows do.
-            let first = |y: f32| (0..left as u32 + 20).find(|&x| !near(shown.pixel(x as f32, y), theme.palette.rail)).unwrap();
-            let last = |y: f32| (left as u32..switch.x1 as u32 + 30).take_while(|&x| !near(shown.pixel(x as f32, y), theme.palette.rail)).last().unwrap();
-            let line = (row.y0 + row.y1) as f32 / 2.;
-            assert_eq!((first(middle), last(middle)), (first(line), last(line)), "{size:?} {scale}%");
-            // From the left end: the icon, the words right after it, and the plus.
-            assert!((heading.x - fold.x - fold.w).abs() <= 1., "{size:?} {scale}%: {fold:?} {heading:?}");
-            assert!((heading.x + heading.w - plus.x).abs() <= 1., "{size:?} {scale}%: {heading:?} {plus:?}");
+            let left = row.x0 as f32;
+            let (heading, plus, arrow) = (shown.heading(), shown.place(ng::stage2::NEW_WORKFLOW), shown.place(words::FOLD_LIST));
+            assert!(heading.x + heading.w <= plus.x && plus.x + plus.w <= arrow.x, "{size:?} {scale}%: {heading:?} {plus:?} {arrow:?}");
             let column = Column::new(&shown.0.theme, pane_inset(&shown.0.theme));
-            assert!((fold.x + fold.w / 2. - left - column.center()).abs() <= 1., "{size:?} {scale}%: {fold:?} from {left}");
-            let inked = |x: &u32| (heading.y as u32 + 4..(heading.y + heading.h) as u32 - 4).any(|y| !near(shown.pixel(*x as f32, y as f32), theme.palette.selected));
-            let words = (heading.x as u32..plus.x as u32).find(inked).expect("the words") as f32;
-            let names = column.names(&shown.0.theme) + left;
-            // A letter starts a little after its place.
-            assert!((-1. ..=NAME_SIZE * scale as f32 / 700. + 1.).contains(&(words - names)), "{size:?} {scale}%: {words} for {names}");
-            // On another screen it is plain, as the buttons of the screens are.
-            shown.0.view.sidebar.show_resources();
-            shown.frames(3);
-            assert!(near(shown.pixel(right - 20., top), theme.palette.rail), "{size:?} {scale}%");
+            let icons = left + column.center() - super::super::sidebar::icon_side(&shown.0.theme) / 2.;
+            assert!((heading.x - icons).abs() <= 1., "{size:?} {scale}%: {heading:?} for {icons}");
+            let top = plus.y + 1.;
+            let ground = |shown: &Shown| (left as u32 + 10..(arrow.x + arrow.w) as u32 - 10).map(|x| shown.pixel(x as f32, top)).collect::<Vec<_>>();
+            for page in [None, Some(words::RESOURCES)] {
+                if let Some(page) = page {
+                    shown.click(page);
+                }
+                assert!(ground(shown).iter().all(|&at| near(at, theme.palette.rail)), "{size:?} {scale}% {page:?}");
+                shown.1.input.pointer = Some((heading.x + 4., arrow.y + arrow.h / 2.));
+                shown.frames(2);
+                assert!(ground(shown).iter().all(|&at| near(at, theme.palette.surface)), "{size:?} {scale}% {page:?}: under the pointer");
+                shown.1.input.pointer = None;
+                shown.frames(2);
+            }
         }
     }
 

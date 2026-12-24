@@ -110,7 +110,7 @@ fn the_card_starts_as_an_icon_a_bar_a_count_and_an_arrow_and_unfolds_what_to_do_
         let word = ng::SETUP_SHORT.to_string();
         assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.value() == Some(&word) || n.label() == Some(&word)), "{at}");
         let bar = meter(&ctx);
-        let (list, log) = (button(&ctx, ng::stage2::NEW_WORKFLOW).unwrap(), button(&ctx, ng::sidebar::LOG).unwrap());
+        let (list, log) = (button(&ctx, ng::sidebar::FOLD_LIST).unwrap(), button(&ctx, ng::sidebar::LOG).unwrap());
         assert!((folded.x0 - list.x0).abs() < 1. && bar.x1 <= folded.x0 && folded.y1 <= log.y0, "{at}: {bar:?} {folded:?} {list:?}");
 
         // The icon stands over those of the screens, which are as far from their names.

@@ -3674,9 +3674,9 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
         // The icon of a button with its name stands in the middle of the rail.
         let x = if r.width() > 200. { 47. } else { (r.x0 + r.x1) / 2. };
         let y = (r.y0 + r.y1) / 2.;
-        // The buttons of the heading stand in the rounded ends of the ground under it.
-        let ends = [ng::sidebar::FOLD_LIST, ng::stage2::NEW_WORKFLOW].map(|key| key.to_string());
-        let most = if ends.iter().any(|end| name == end) { 26. } else { 48. };
+        // The arrow of the heading stands in the rounded end of the ground under the pointer.
+        let end = name == ng::sidebar::FOLD_LIST.to_string();
+        let most = if end { 26. } else { 48. };
         let (w, h) = (r.width().min(if r.width() > 200. { 32. } else { most }) / 2., r.height().min(most) / 2.);
         let (drawn, wanted) = (drawn_size(target, cpui::accesskit::Rect::new(x - w, y - h, x + w, y + h)), icon_size(icon, side));
         // The place of an icon in its button may round either edge.
@@ -3702,7 +3702,6 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
             step_frames(&mut ctx, &mut target, &mut app, 4);
         }
         let both = [
-            (ng::stage2::NEW_WORKFLOW, IconName::Plus, side),
             (ng::sidebar::RESOURCES, IconName::Layers, side),
             (ng::sidebar::SETTINGS, IconName::Settings, side),
             (ng::NOTIFICATIONS, IconName::Bell, bar),
@@ -3715,7 +3714,7 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
         let open = [
             (ng::sidebar::COLLAPSE, IconName::Sidebar, side),
             (ng::sidebar::FIND, IconName::Search, side),
-            (ng::sidebar::FOLD_LIST, IconName::List, side),
+            (ng::sidebar::FOLD_LIST, IconName::ChevronUp, side),
         ];
         for (key, icon, side) in both.into_iter().chain(open) {
             check(&target, &ctx, key, icon, side, &format!("{percent}% open"));
@@ -4758,7 +4757,7 @@ fn setup_shortcut_says_what_to_do_and_keeps_the_reason_in_its_description() {
         let row = row.unwrap_or_else(|| panic!("{reason}: no row says {label} with {why}"));
         // The row fits the open sidebar with its arrow.
         let last = tree.nodes.iter().find_map(|(_, n)| {
-            (n.label()? == ng::stage2::NEW_WORKFLOW.to_string()).then(|| n.bounds()).flatten()
+            (n.label()? == ng::sidebar::FOLD_LIST.to_string()).then(|| n.bounds()).flatten()
         }).unwrap();
         assert!(row.x1 <= last.x1, "{reason}: {row:?} {last:?}");
         click_at(&mut ctx, &mut target, &mut app, ((row.x0 + row.x1) / 2.) as f32, ((row.y0 + row.y1) / 2.) as f32);
@@ -4872,7 +4871,7 @@ fn setup_shortcut_fits_the_sidebar(lang: &str) {
                 });
                 let row = bounds(name).unwrap_or_else(|| panic!("{lang} {width} {scale}%: no row for {reason}"));
                 // The content ends 3 px after the button over the switches.
-                (row.x1 - row.x0, row.x1 <= bounds(ng::stage2::NEW_WORKFLOW.to_string()).unwrap().x1 + 3.)
+                (row.x1 - row.x0, row.x1 <= bounds(ng::sidebar::FOLD_LIST.to_string()).unwrap().x1 + 3.)
             })
         };
         // The width it has by itself, and the least the user can give it.
