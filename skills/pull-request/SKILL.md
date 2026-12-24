@@ -23,14 +23,11 @@ Every change goes into main through a pull request. Do not commit or push direct
 
 ## 2. Verify and commit
 
-- Run `python tools/dev.py check --changed --base origin/main` after you commit. It runs the light checks, the scopes that the changed files can fail, and the check of the new commit messages.
-- When you change behavior, add or fix tests.
+The checks to run, the commit messages and the UI text are in `AGENTS.md`. Besides those:
+
 - When you write or revise a document, pass the prose check that the light checks include (`tools/text-gates/src/writing.rs`). Check the rules that a pattern cannot catch against the final checks section of the guidelines in `docs/writing/`, and write in "Verification" in the description that you ran these checks and what they showed. Checking the pull request description itself, with `cargo run --locked -p text-gates -- writing --file <description-file>`, is recommended. It is not required, and its result does not have to go into the description (decision of 2026-12-09).
 - When you change the `src/` of a Rust crate, running mutation testing with `mise run mutation:changed` is recommended (it is not required). In "Verification" in the pull request description, write the counts of Survived and NoCoverage and whether you read them one by one. If you did not run it, you do not have to say why (decision of 2026-12-09). The authoritative rule is "When to run mutation testing" in `docs/development.md`.
-- Commit in steps. Put only what you changed for one reason into one commit.
-- Write commit messages in English, in the Conventional Commits form. The rules for the type, the scope and the footers are in "Commit messages" in `CONTRIBUTING.md`. Before you commit, check the message with `cog verify "<message>"`.
 - CI stops `fixup!`, `squash!` and `amend!` commits, so fold them in before you open the pull request.
-- Update the text shown in the UI in `locales/en.yml` and `locales/ja.yml` in the same pull request.
 - To record a decision, add an ADR following the adr skill.
 
 ## 3. What not to write in public text
@@ -63,18 +60,7 @@ Before you post or update, search the text for people's names and local paths.
    gh pr create --base main --title "<type>(<scope>): <summary>" --body-file <description-file>
    ```
 
-3. Write the description following `.github/pull_request_template.md`. It is in Japanese, with the key points in English at the top of the summary (decision of 2026-12-02). The headings give both languages, English first, as in the template. The Japanese follows `docs/writing/japanese-guideline.md`, and the English follows `docs/writing/english-guideline.md`. Issue bodies and comments that agents write take the same form (`AGENTS.md`). Descriptions written before the decision keep their split form and are not rewritten.
-
-   | Section | What to write |
-   |---|---|
-   | `## Summary / 概要` | First the key points in English, in a few sentences: what changed and why, whether a code owner review is needed (4 below), and each item of "Decisions needed" in one line with its number, or that there are none. Then, in Japanese, what changed and why. Link issues with `Refs #NNN` or `Fixes #NNN` |
-   | `## Decisions needed / 判断が要ること` | The points a maintainer decides, numbered, in the form given in 5. If there are none, omit the section or write 「なし」 |
-   | `## Verification / 確認したこと` | The checks you ran and their results, and the checks you did not run and why. Mutation testing that you did not run needs no reason (section 2). Separate passed, failed, skipped, not run and missing environment. CI passing does not count as a check on a real PC |
-   | `## Unrelated check failures / 変更と無関係なチェックの失敗` | The checks that are not required and that you leave failing when you merge, each with the evidence that its failure is unrelated to this pull request, as given in 6. Until then, or if there are none, write 「なし」 |
-   | `## Platforms / 対応環境` | For a change that depends on the OS. Otherwise 「影響なし」 |
-   | `## Checklist / チェックリスト` | The template's items |
-
-   Apart from the headings, only the key points at the top of the summary are in English. Write the other sections in Japanese only.
+3. Write the description following `.github/pull_request_template.md`. Its comments say what goes in each section. It is in Japanese, with the key points in English at the top of the summary (decision of 2026-12-02). Apart from those key points and the headings, which give both languages, write in Japanese only. The Japanese follows `docs/writing/japanese-guideline.md`, and the English follows `docs/writing/english-guideline.md`. Issue bodies and comments that agents write take the same form (`AGENTS.md`). Descriptions written before the decision keep their split form and are not rewritten.
 
 4. Check whether you changed a file of the code owner (`.github/CODEOWNERS`). This prints each one:
 
