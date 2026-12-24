@@ -1,7 +1,7 @@
 //! How wide the open sidebar is: by itself, or as the user left its right edge. A UI that is
 //! enlarged past the room for the names folds it.
 use super::rail::{self, Column};
-use super::sidebar::{HEADING_OVER_NAMES, LIST_GUTTER, TOOLS_INSET};
+use super::sidebar::{HEADING_OVER_NAMES, LIST_GUTTER, TOOLS_GAP, TOOLS_INSET};
 use super::*;
 use ng::sidebar as words;
 
@@ -69,7 +69,7 @@ fn heading_width(theme: &SegalTheme, base: &cpui::Theme, words: f32) -> f32 {
     let inset = pane_inset(theme);
     let column = Column::new(theme, inset);
     let tool = column.side.min(base.control_height_sm);
-    inset + column.heading_words(theme, tool) + tool + (words * scale(theme)).ceil() + HEADING_OVER_NAMES + TOOLS_INSET
+    inset + column.words(theme) + (words * scale(theme)).ceil() + HEADING_OVER_NAMES + 2. * tool + TOOLS_GAP + TOOLS_INSET
 }
 
 /// `by_hand` is the width the user chose, at 100%.
@@ -307,16 +307,16 @@ mod tests {
             shown.0.view.sidebar.width.needs = Needs::default();
             shown.frames(2);
             let theme = shown.0.theme;
-            let words = shown.0.view.sidebar.width.needs.heading * scale as f32 / 100.;
-            let (heading, plus) = (shown.place(words::WORKFLOWS), shown.place(ng::stage2::NEW_WORKFLOW));
-            assert!(heading.x + heading.w <= plus.x + 0.5, "{language} {scale}%: {heading:?} {plus:?}");
-            let column = Column::new(&theme, pane_inset(&theme));
-            let words = words + column.heading_words(&theme, heading.h) - column.heading_start(heading.h);
-            assert!(heading.w >= words, "{language} {scale}%: {words} in {heading:?}");
+            let needs = shown.0.view.sidebar.width.needs.heading;
+            let (heading, plus) = (shown.heading(), shown.place(ng::stage2::NEW_WORKFLOW));
+            // The words are whole, with room before the button after them.
+            assert!(heading.w >= needs * scale as f32 / 100. - 1., "{language} {scale}%: {needs} in {heading:?}");
+            let room = plus.x - heading.x - heading.w;
+            assert!(room >= HEADING_OVER_NAMES - 1., "{language} {scale}%: {heading:?} {plus:?}");
             // Nor is there more room than that where the heading is what the narrowest width is for.
             let base = theme.to_cpui_theme();
-            if shown.0.view.sidebar.width.fit(&theme, &base, 870.).shown == heading_width(&theme, &base, shown.0.view.sidebar.width.needs.heading) {
-                assert!(heading.w - words <= HEADING_OVER_NAMES + 1., "{language} {scale}%: {words} in {heading:?}");
+            if shown.0.view.sidebar.width.fit(&theme, &base, 870.).shown == heading_width(&theme, &base, needs) {
+                assert!(room <= HEADING_OVER_NAMES + 1., "{language} {scale}%: {heading:?} {plus:?}");
             }
         }
     }
@@ -421,8 +421,8 @@ mod tests {
             let own = width(&shown);
             let (node, place) = edge(&shown).unwrap();
             // Over the room beside the sidebar, on none of its buttons and rows.
-            let plus = shown.place(ng::stage2::NEW_WORKFLOW);
-            assert!(place.x >= plus.x + plus.w && place.w >= 8. && place.h > 600., "{place:?}");
+            let last = shown.place(words::FOLD_LIST);
+            assert!(place.x >= last.x + last.w && place.w >= 8. && place.h > 600., "{place:?}");
             assert_eq!(node.label(), Some(words::RESIZE.to_string()).as_deref());
 
             drag(&mut shown, 60. * factor);
@@ -434,7 +434,8 @@ mod tests {
             // It stops at its limits and saves once a drag.
             drag(&mut shown, -2000.);
             let least = width(&shown).0;
-            assert!(least < own.0 && shown.place(words::WORKFLOWS).w > 80., "{scale}%: {least}");
+            let words = shown.0.view.sidebar.width.needs.heading * factor;
+            assert!(least < own.0 && shown.heading().w >= words - 1., "{scale}%: {least}, {words} in {:?}", shown.heading());
             let saves = shown.0.done.iter().filter(|action| matches!(action, NodeGraphAction::SidebarWidth(_))).count();
             drag(&mut shown, -30.);
             assert_eq!(shown.0.done.iter().filter(|action| matches!(action, NodeGraphAction::SidebarWidth(_))).count(), saves);

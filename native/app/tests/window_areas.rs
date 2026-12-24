@@ -175,8 +175,10 @@ fn goes_round(size: (f32, f32), scale: i64) {
     let (side, pages, screen) = (Some(At::Sidebar), Some(At::Pages), Some(At::Screen));
     // The graph, then the other screens that the sidebar opens, by the button that has the
     // keyboard when it comes into the sidebar.
-    for button in [words::WORKFLOWS, words::LOG, words::RESOURCES] {
-        if button != words::WORKFLOWS {
+    let open = desk.stage.find(Role::Button, &words::COLLAPSE.to_string()).is_some();
+    let graph = if open { words::FOLD_LIST } else { words::WORKFLOWS };
+    for button in [graph, words::LOG, words::RESOURCES] {
+        if button != graph {
             desk.stage.click(Role::Button, &button.to_string());
         }
         desk.to_sidebar(button);

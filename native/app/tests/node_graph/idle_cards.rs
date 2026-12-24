@@ -101,7 +101,9 @@ fn the_words_at_the_foot_of_a_still_card_lead_to_the_setting_that_keeps_it_still
     let config = Arc::clone(desk.run.realtime.backend().core().config());
     config.set("OVERLAY_DESKTOP", json!(true)).unwrap();
     assert!(config.overlay().desktop);
-    desk.press(&ng::sidebar::WORKFLOWS.to_string());
+    // The row of the open workflow leads back to the graph.
+    let row = desk.button("2 / 2").unwrap();
+    desk.press(&row);
     desk.until("the words are gone", |desk| desk.button("2 / 2").is_some() && captions(desk).is_none());
     desk.run.shutdown();
 }

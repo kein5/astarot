@@ -9,6 +9,7 @@ mod edit_session;
 mod idle;
 pub mod inspector;
 mod leave;
+mod list_heading;
 mod list_tools;
 mod list_width;
 mod log_page;

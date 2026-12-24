@@ -89,6 +89,7 @@ pub(super) struct Sidebar {
     pub(super) offline: bool,
     rows: Rows,
     pub(super) tools: ListTools,
+    pub(super) heading: super::list_heading::ListHeading,
     pub(super) collapsed: bool,
     pub(super) width: super::list_width::ListWidth,
     pub(super) running: Option<Project>,
@@ -125,8 +126,17 @@ pub(super) struct Sidebar {
 
 impl Sidebar {
     /// Notes whether `control`, one of the sidebar's, has the keyboard.
-    fn note(&mut self, control: &cpui::Response) {
+    pub(super) fn note(&mut self, control: &cpui::Response) {
         self.area.keys |= control.focused();
+    }
+
+    pub(super) fn page_shows_workflows(&self) -> bool {
+        self.page.shows_workflows()
+    }
+
+    /// The keyboard comes into the sidebar at `control`.
+    pub(super) fn enter_at(&mut self, control: cpui::Response) {
+        self.area.entry = Some(control);
     }
 
     pub(super) fn shows_resources(&self) -> bool {
@@ -180,11 +190,11 @@ const HEADING_OVER: f32 = 2.;
 /// The room right of the last button over the list, which puts its icon over the switches.
 pub(super) const TOOLS_INSET: f32 = 15.;
 
-/// The room beside the words of the heading, which a press on them has too.
+/// The least room between the words of the heading and its buttons.
 pub(super) const HEADING_OVER_NAMES: f32 = 8.;
 
-/// The room between the two buttons of the setup card.
-const TOOLS_GAP: f32 = 2.;
+/// The room between two buttons at the end of a row.
+pub(super) const TOOLS_GAP: f32 = 2.;
 
 /// [`ICON_SIDE`] at the UI size in use. It stops at 20 px, since the rail does not grow with the
 /// UI, and never goes below its own size.
@@ -377,47 +387,18 @@ impl NodeGraphViewState {
                 }
                 let navigation = |ui: &mut Ui<'_>| {
                     if compact {
-                        column.show(ui, |ui| {
-                            self.rail_list(ui, t, column, &shown, blocked);
-                            self.plus(ui, cx, column, blocked);
-                        });
+                        column.show(ui, |ui| self.rail_heading(ui, cx, column, &shown, blocked, actions));
                         if !tight {
                             ui.column().h_fill().children(|_| {});
                         }
                     } else {
-                        // The heading is one thing: its icon, its words and "+" stand on one ground, as
-                        // wide as those of the rows. While the graph is shown, it is the ground the
-                        // icon has in the rail, as that of the other screens' buttons.
-                        let on = self.sidebar.page.shows_workflows();
-                        let tools = column.tool_side(ui);
+                        if self.sidebar.refocus {
+                            self.sidebar.rows.0.focus_row(self.current_plan_id());
+                            self.sidebar.refocus = false;
+                        }
                         // Over the list it is as far from the first row as the rows are from each other.
                         let over = if tight { 0. } else { HEADING_OVER };
-                        ui.row().w_fill().pr(LIST_GUTTER).children(|ui| {
-                            let ground = ui.row().w_fill().h(tools + 2. * over).my(-over).rounded(t.radii.control);
-                            let ground = ground.bg(t.palette.selected.alpha(if on { 1. } else { 0. }));
-                            ground.pr(TOOLS_INSET - LIST_GUTTER).items_center().children(|ui| {
-                                if self.sidebar.refocus {
-                                    self.sidebar.rows.0.focus_row(self.current_plan_id());
-                                    self.sidebar.refocus = false;
-                                }
-                                // Under the pointer a button is a lighter spot of the ground it is on.
-                                let base = ui.theme();
-                                let muted = if on { t.palette.text.alpha(0.16) } else { base.muted };
-                                ui.with_theme(cpui::Theme { muted, ..base }, |ui| {
-                                    self.sidebar.area.keys |= self.sidebar.tools.fold(ui, t, column, tools, blocked);
-                                    let heading = column.heading(ui, t, on, tools);
-                                    self.sidebar.note(&heading);
-                                    if on {
-                                        self.sidebar.area.entry = Some(heading);
-                                    }
-                                    if heading.clicked() && !blocked {
-                                        self.sidebar.page = Page::Graph;
-                                        ui.request_repaint();
-                                    }
-                                    self.plus(ui, cx, column, blocked);
-                                });
-                            });
-                        });
+                        self.list_heading(ui, cx, column, over, blocked, actions);
                         if self.sidebar.tools.folded() {
                             if !tight {
                                 ui.column().h_fill().children(|_| {});
@@ -678,12 +659,14 @@ impl NodeGraphViewState {
     }
 
     /// The button that adds a workflow: one of the `column` in the rail, one of the heading otherwise.
-    fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, column: Column, blocked: bool) {
+    /// It keeps its place, and shows as strongly as `shown`.
+    pub(super) fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, column: Column, shown: f32, blocked: bool) -> cpui::Response {
         let empty = cx.projects.saved.is_empty() && self.session.is_none()
             && !self.sidebar.offline && cx.projects.problems.is_empty();
         let hint = if empty { words::EMPTY } else { ng::stage2::NEW_WORKFLOW }.to_string();
         let name = ng::stage2::NEW_WORKFLOW.to_string();
-        let add = if self.sidebar.compact {
+        // Tab passes over what is wholly clear.
+        let add = ui.column().opacity(shown.max(0.001)).children(|ui| if self.sidebar.compact {
             let say = Words { name: &name, description: &hint, hint: &hint };
             icon_button(ui, cx.theme, column, IconName::Plus, say, false, !cx.projects.busy)
         } else {
@@ -698,7 +681,7 @@ impl NodeGraphViewState {
                     .disabled(cx.projects.busy)
                     .response()
             })
-        };
+        });
         self.sidebar.note(&add);
         if self.sidebar.return_plus && !blocked {
             ui.focus(&add);
@@ -708,6 +691,7 @@ impl NodeGraphViewState {
             self.sidebar.tools.show_all();
             self.open_templates();
         }
+        add
     }
 
     /// What the workflow `id` does, as `item` has it with the changes made to it. `missing` is
@@ -910,9 +894,20 @@ impl NodeGraphViewState {
         });
     }
 
+    /// What the rail has in place of the heading: the icon of the list, with its "+" and its menu.
+    fn rail_heading(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, column: Column, shown: &Shown, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
+        let faded = self.sidebar.heading.follow(ui);
+        let ((list, add), both) = ui.column().w(column.side).gap(rail::GAP).children_with_response(|ui| {
+            let list = self.rail_list(ui, cx.theme, column, shown, blocked);
+            (list, self.plus(ui, cx, column, faded, blocked))
+        });
+        self.sidebar.heading.note(ui, &both, [&list, &add]);
+        self.list_menu(ui, cx, [&both, &add, &list], &list, blocked, actions);
+    }
+
     /// The rail's one icon for all workflows, with the mark of the one that is on. It opens the
     /// list, and leads from there and from the other screens back to the graph.
-    fn rail_list(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, shown: &Shown, blocked: bool) {
+    fn rail_list(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, shown: &Shown, blocked: bool) -> cpui::Response {
         let name = words::WORKFLOWS.to_string();
         let listed = self.sidebar.page == Page::List;
         let current = self.sidebar.page.shows_workflows();
@@ -939,6 +934,7 @@ impl NodeGraphViewState {
             }
             ui.request_repaint();
         }
+        open
     }
 
     pub(super) fn sidebar_page(

@@ -36,6 +36,8 @@ pub use compact_controls::{IconTools,notification_button,percent_slider};
 pub mod tool_strip;
 pub use tool_strip::{ToolStrip, island_cell, island_command, island_height, tool_island};
 pub mod item_list;
+pub mod point_menu;
+pub use point_menu::{PointMenu, PointMenuItem, PointMenuResult};
 pub mod theme_preview;
 mod named_choice;
 pub mod node_card;
