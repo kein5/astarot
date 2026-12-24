@@ -414,6 +414,7 @@ dependencies = [
  "astarot-ops",
  "astarot-overlay",
  "astarot-platform",
+ "astarot-speech-server",
  "astarot-test-fakes",
  "astarot-transcription",
  "astarot-translation",

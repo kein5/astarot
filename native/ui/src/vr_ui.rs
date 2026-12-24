@@ -522,8 +522,9 @@ impl VrUi {
         let snap = controller.snapshot();
         let inputs = SwitchInputs { realtime: Some(&snap), muted: false };
         self.poll_switches(&inputs, now);
-        let epoch = controller.backend().core().delivery_epoch();
-        let Some(wanted) = InputStarts::due(&mut self.starts, epoch, self.switches.is_known()) else { return };
+        let core = controller.backend().core();
+        let can_ask = InputStarts::can_ask(core, &self.switches);
+        let Some(wanted) = InputStarts::due(&mut self.starts, core.delivery_epoch(), can_ask) else { return };
         let (start, blocked) = self.switches.startable(&wanted, &inputs, now);
         for feature in start {
             self.press_switch(feature, now, turn);

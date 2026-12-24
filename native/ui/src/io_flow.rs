@@ -14,9 +14,10 @@
 //!
 //! The project editor shares these readings. Only Apply and Stop interrupt a running project.
 
+use astarot_core::controller::Core;
 use astarot_core::controller::messages::plan::{Project, files};
 use astarot_core::controller::resource_budget::{CpuLoad, Outlook};
-use crate::feature_switches::Feature;
+use crate::feature_switches::{Feature, FeatureSwitches};
 use crate::realtime::RealtimeController;
 use std::time::{Duration, Instant};
 
@@ -766,11 +767,18 @@ pub(crate) struct InputStarts {
 }
 
 impl InputStarts {
-    /// The inputs to start now, once. `waiting` stays until the core's answers about them are
-    /// `known`, and goes with the first start or stop after it. The caller holds the stops.
-    pub(crate) fn due(waiting: &mut Option<Self>, epoch: u64, known: bool) -> Option<Vec<Feature>> {
+    /// The inputs to start now, once. `waiting` stays until the inputs [can be asked
+    /// for](Self::can_ask), and goes with the first start or stop after it. The caller holds the
+    /// stops.
+    pub(crate) fn due(waiting: &mut Option<Self>, epoch: u64, can_ask: bool) -> Option<Vec<Feature>> {
         let _overtaken = waiting.take_if(|starts| starts.epoch != epoch);
-        waiting.take_if(|_| known).map(|starts| starts.inputs)
+        waiting.take_if(|_| can_ask).map(|starts| starts.inputs)
+    }
+
+    /// Whether the core has said what each input misses, and would not refuse one because the
+    /// speech recognition server of the workflow before it is still ending.
+    pub(crate) fn can_ask(core: &Core, switches: &FeatureSwitches) -> bool {
+        switches.is_known() && !core.speech_servers().recognition_ending()
     }
 }
 

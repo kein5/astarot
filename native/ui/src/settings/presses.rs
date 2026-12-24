@@ -138,8 +138,9 @@ impl SettingsApp {
         let snap = controller.snapshot();
         let inputs = SwitchInputs { realtime: Some(&snap), muted: self.voice.state().muted() };
         self.switches.poll(&link, now, &inputs);
-        let epoch = controller.backend().core().delivery_epoch();
-        let Some(wanted) = InputStarts::due(&mut self.input_starts, epoch, self.switches.is_known()) else {
+        let core = controller.backend().core();
+        let can_ask = InputStarts::can_ask(core, &self.switches);
+        let Some(wanted) = InputStarts::due(&mut self.input_starts, core.delivery_epoch(), can_ask) else {
             return self.input_starts.is_some().then_some(Duration::from_millis(40));
         };
         let (start, blocked) = self.switches.startable(&wanted, &inputs, now);
