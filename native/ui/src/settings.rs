@@ -1476,11 +1476,7 @@ impl SettingsApp {
             PageId::Transcription => {
                 let readiness = self.setup_monitor.readiness();
                 let [mic_coming, listening_coming] = self.recognition_coming();
-                let told = |feature, coming| readiness.block(feature).map(|block| if coming && crate::setup_progress::asks_for_recognition(&block) {
-                    (ReadoutTone::Info, fr_text::REASON_ASR_DOWNLOADING.to_string())
-                } else {
-                    (ReadoutTone::Warning, recognition_words(&block))
-                });
+                let told = |feature, coming| readiness.block(feature).map(|block| recognition_told(&block, coming));
                 let mic_input = told(Feature::MicInput, mic_coming);
                 if let Some((tone, words)) = &mic_input {
                     status_readout(ui, theme, *tone, words);
@@ -3521,10 +3517,10 @@ impl SettingsApp {
                     status_readout(ui, theme, phase_tone, &summary);
 
                     let changing = self.mic_model_changing();
-                    if let Some(wait) = changing {
-                        status_readout(ui, theme, ReadoutTone::Info, &wait.to_string());
+                    if changing {
+                        status_readout(ui, theme, ReadoutTone::Info, &text::translation::APPLYING.to_string());
                     }
-                    if changing.is_none() && let Some(ref err) = snap.last_error {
+                    if !changing && let Some(ref err) = snap.last_error {
                         let said = tr!(text::voice_route::ERROR, error = err).to_string();
                         let told = |ui: &mut Ui<'_>, to: &str| crate::way_out::told_with_link(ui, theme, ReadoutTone::Failed, &said, to);
                         if matches!(snap.last_error_code.as_deref(), Some("realtime_language_unsupported" | "realtime_language_auto_unsupported")) {
@@ -3582,12 +3578,12 @@ impl SettingsApp {
                     let mic = self.switches.view(Feature::MicInput, &inputs, now);
                     let known = self.core_link.is_none() || self.switches.is_known();
                     let waiting_for_logs = self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE));
-                    let desc: &str = &if let Some(wait) = changing {
-                        wait.to_string()
+                    let desc: &str = &if changing {
+                        text::translation::APPLYING.to_string()
                     } else if !known {
                         text::translation::LOADING.to_string()
                     } else if let Some(block) = &mic.block {
-                        recognition_words(block)
+                        recognition_told(block, self.recognition_coming()[0]).1
                     } else if waiting_for_logs && !snap.mic_active {
                         astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string()
                     } else {
@@ -3601,7 +3597,7 @@ impl SettingsApp {
                         |ui| {
                             let mut focused = false;
                             ui.row().gap(6.0).items_center().children(|ui| {
-                                let can_start = changing.is_none() && snap.ready && known && mic.block.is_none() && !mic.pending
+                                let can_start = !changing && snap.ready && known && mic.block.is_none() && !mic.pending
                                     && !waiting_for_logs
                                     && !snap.mic_active
                                     && !matches!(
@@ -4594,6 +4590,15 @@ fn recognition_words(block: &Block) -> String {
     block.words()
 }
 
+/// [`recognition_words`], or that what it asks for is being downloaded while that is `coming`.
+fn recognition_told(block: &Block, coming: bool) -> (ReadoutTone, String) {
+    if coming && crate::setup_progress::asks_for_recognition(block) {
+        (ReadoutTone::Info, astarot_i18n::keys::cpui::first_run::REASON_ASR_DOWNLOADING.to_string())
+    } else {
+        (ReadoutTone::Warning, recognition_words(block))
+    }
+}
+
 /// Under a row's control while its change waits for the app to start again: the badge and the
 /// button that restarts now, in the shipping UI's words. Says whether the button has the
 /// keyboard focus, and sets `clicked` when it is pressed.
@@ -5298,7 +5303,7 @@ mod tests {
             notices.iter().any(|n| n.key == "log_folder_capture_pending"),
             "expected log_folder_capture_pending notice, got {notices:?}"
         );
-        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: true, mic_model: None });
+        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: true, mic_model: false });
         let _ = link.shutdown(Duration::from_secs(5));
     }
 
@@ -5365,7 +5370,7 @@ mod tests {
         assert!(!app.user_models.models().is_empty(), "user models list loaded");
         assert!(app.user_models.apply(&link, &asr_id, &serde_json::json!({ "model": "" }), Instant::now()));
         assert!(app.user_models.is_busy());
-        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: false, mic_model: Some(text::translation::APPLYING) });
+        assert_eq!(app.capture_hold(), crate::realtime::CaptureHold { log_folder: false, mic_model: true });
         assert!(!app.user_models.bundled_proposal().is_switching());
 
         // Navigate away from Advanced settings: only `poll_background_user_models` runs.

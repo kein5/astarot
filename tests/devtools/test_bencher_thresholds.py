@@ -1,8 +1,9 @@
-"""The thresholds the default branch's Bencher send keeps (#738, docs/internals/pipeline-latency-tracking.md).
+"""What the Bencher sends keep and how their checks are told apart (#738,
+docs/internals/pipeline-latency-tracking.md).
 
 Only latency-p50 alerts (decided 2026-11-21): latency-p95 is still sent and drawn, but one hiccup
 of a runner makes it jump, and 21 of its first 22 alerts were single jumps. The developer CLI's
-tests use the standard library only, so the step is read from the workflow's text.
+tests use the standard library only, so the steps are read from the workflow's text.
 """
 from pathlib import Path
 import re
@@ -12,8 +13,12 @@ ROOT = Path(__file__).resolve().parents[2]
 STEP = "- name: Send the default branch's times and keep its thresholds"
 
 
+def workflow():
+    return (ROOT / ".github/workflows/pipeline-latency.yml").read_text(encoding="utf-8")
+
+
 def default_branch_send():
-    text = (ROOT / ".github/workflows/pipeline-latency.yml").read_text(encoding="utf-8")
+    text = workflow()
     start = text.index(STEP)
     end = text.find("- name:", start + len(STEP))
     return text[start:end if end != -1 else None]
@@ -28,6 +33,18 @@ class BencherThresholdTests(unittest.TestCase):
         self.assertEqual(re.findall(r"--threshold-measure\s+(\S+)", step), ["latency-p50"])
         # Without the reset, the threshold latency-p95 had would stay on the branch.
         self.assertIn("--thresholds-reset", step)
+
+    def test_each_os_reports_in_a_check_of_its_own(self):
+        # GitHub shows only the newest check of a name. Two systems that share one hide an alert:
+        # the pass that arrives last is all a reader and tools/merge_ready.py see.
+        text = workflow()
+        self.assertIn("os: [ubuntu-latest, windows-latest]", text)
+        self.assertIn("BENCHER_TESTBED: ${{ matrix.os }}", text)
+        sends = [step.split("- name:")[0] for step in text.split("run: >-\n          bencher run ")[1:]]
+        self.assertEqual(len(sends), 2)
+        for send in sends:
+            self.assertIn("--github-actions", send)
+            self.assertIn('--ci-id "$BENCHER_TESTBED"', send)
 
 
 if __name__ == "__main__":

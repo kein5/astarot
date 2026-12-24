@@ -33,7 +33,6 @@ use astarot_error_codes::{Area, DiagnosticCause};
 use astarot_net_transport::{connect_address, Cancel, Url};
 
 pub const RATE: u32 = 24000;
-const MAX_AGE: Duration = Duration::from_millis(250);
 const MAX_EVENT: usize = 1024 * 1024;
 const MAILBOX: usize = 32;
 /// Windows can hold a microphone's open until the user answers its question.
@@ -199,8 +198,10 @@ pub struct Options {
     pub diagnostics: Option<crate::diagnostics::Diagnostics>,
 }
 
-/// How long a session waits for the server. The app keeps [`Limits::default`], Python's values;
-/// tests shorten them (decision 81 in `docs/records/core-integration.md`).
+/// How long a session waits for the server, and for this PC to pass the audio on. The app keeps
+/// [`Limits::default`], Python's values. Tests shorten the waits for the server (decision 81 in
+/// `docs/records/core-integration.md`), and lengthen the two for the audio where a busy computer
+/// is not what they are about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Connecting to `/v1/realtime`, each read while the session is set up, and the setup as a
@@ -210,11 +211,21 @@ pub struct Limits {
     pub first_result: Duration,
     /// The result of each utterance after the first (15 s).
     pub pending: Duration,
+    /// How old captured audio may be when it is taken in and when it is sent (250 ms).
+    pub audio_age: Duration,
+    /// How much captured audio may wait to be sent (200 ms, in at most 20 frames).
+    pub audio_queue: Duration,
 }
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { setup: Duration::from_secs(2), first_result: Duration::from_secs(120), pending: Duration::from_secs(15) }
+        Limits {
+            setup: Duration::from_secs(2),
+            first_result: Duration::from_secs(120),
+            pending: Duration::from_secs(15),
+            audio_age: Duration::from_millis(250),
+            audio_queue: Duration::from_millis(200),
+        }
     }
 }
 
@@ -673,11 +684,13 @@ impl Session {
         if ingress.reason.is_some() {
             return false;
         }
-        if heard.elapsed() > MAX_AGE {
+        let Limits { audio_age, audio_queue, .. } = self.inner.options.limits;
+        if heard.elapsed() > audio_age {
             ingress.reason = Some("invalid_capture");
             return false;
         }
-        if ingress.frames.len() >= 20 || ingress.samples + frame.len() > 48000 / 5 {
+        let queue_ms = audio_queue.as_millis() as usize;
+        if ingress.frames.len() >= queue_ms / 10 || ingress.samples + frame.len() > queue_ms * 48 {
             ingress.reason = Some("input_overflow");
             ingress.frames.clear();
             return false;
@@ -1006,7 +1019,7 @@ impl Session {
                     }
                 }
                 for (frame, heard) in frames {
-                    if heard.elapsed() > MAX_AGE {
+                    if heard.elapsed() > self.inner.options.limits.audio_age {
                         return Err(Failure::late("stale_capture"));
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
@@ -1468,7 +1481,7 @@ mod tests {
         assert_eq!(heard_at(now, None), now);
         assert_eq!(heard_at(now, Some(Duration::from_millis(40))), now - Duration::from_millis(40));
         let held_back = heard_at(now, Some(Duration::from_millis(300)));
-        assert!(held_back.elapsed() > MAX_AGE);
+        assert!(held_back.elapsed() > Limits::default().audio_age);
     }
 
     #[test]
