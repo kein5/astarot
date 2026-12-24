@@ -2643,6 +2643,7 @@ model_downloads:
     bundled_asr_proposal:
         title: "Switch to the bundled ASR server?"
         body: "Speech recognition is currently set to an external server. To use the model you just applied, switch to the bundled server."
+        inputs_stop: "Switching turns off Mic input and Listening if they are using the external server."
         note: "Your external server URL and model stay saved. If you keep the external server, nothing changes and you can switch anytime in Settings → Speech recognition (ASR)."
         accept: "Switch to bundled server"
         decline: "Keep external server"

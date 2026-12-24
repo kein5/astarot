@@ -355,6 +355,13 @@ fn a_model_is_applied_while_mic_input_listens_through_another_server() {
     run.stage.frames_until("the model is applied", |_| saved().ends_with("asr.gguf"));
     assert!(realtime.snapshot().mic_active);
     assert_eq!(run.capture.running(Source::Mic), 1);
+
+    // The app offers its own server for the new model, and says that the switch ends this session.
+    let switch = bundled_asr_proposal::ACCEPT.to_string();
+    run.stage.frames_until("the app offers its own server", |stage| stage.find(Role::Button, &switch).is_some());
+    assert!(run.stage.says(&bundled_asr_proposal::INPUTS_STOP.to_string()));
+    run.stage.click(Role::Button, &switch);
+    run.stage.frames_until("Mic input turns off with the switch", |_| realtime.snapshot().phase == RealtimePhase::Stopped);
 }
 
 /// A failure reaches the screen as the answer to the press of the switch, or as a line of its own
