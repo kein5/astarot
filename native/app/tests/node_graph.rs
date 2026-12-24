@@ -12,6 +12,8 @@ mod idle_cards;
 mod two_screens;
 #[path = "node_graph/setup_card.rs"]
 mod setup_card;
+#[path = "node_graph/said_over_graph.rs"]
+mod said_over_graph;
 #[path = "node_graph/workflow_rows.rs"]
 mod workflow_rows;
 

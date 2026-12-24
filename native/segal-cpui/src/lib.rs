@@ -53,7 +53,7 @@ pub use components::{
     NARROW_BREAKPOINT, ReadoutTone, RowDescription, SETTING_CONTENT_MAX_WIDTH_BASE, TrailingControl,
     lead_description, restart_offer, section_header, setting_content_max_width, setting_group, setting_row,
     setting_row_label_width, setting_row_trailing, setting_row_trailing_with_lead, setting_row_with_focus,
-    setting_row_with_lead, setting_toggle_row, setting_toggle_row_with_lead, status_readout, text_link, trailing_row_label_width,
+    setting_row_with_lead, setting_toggle_row, setting_toggle_row_with_lead, status_readout, text_link, text_link_if, trailing_row_label_width,
 };
 pub use fonts::{
     DEFAULT_LINUX_UI_FONTS, DEFAULT_MACOS_UI_FONTS, DEFAULT_MONO_FONTS, DEFAULT_WINDOWS_UI_FONTS,

@@ -699,12 +699,15 @@ pub fn paint_ghost_card(
         palette.primary.alpha(0.85),
     );
 
-    if zoom >= 0.45 {
-        draw_icon(p, (at.0 + KIND_ICON_AT.0 * zoom, at.1 + KIND_ICON_AT.1 * zoom), icon_color.alpha(0.85));
-        let font = Font::ui((theme.typography.body * zoom).clamp(9.0, 28.0)).weight(FontWeight::SEMIBOLD);
-        let fitted = fit_identifier(p, font, title, (TITLE_W * zoom).max(40.0));
-        p.text(font, (at.0 + TITLE_X * zoom, text_top(at.1 + KIND_ICON_AT.1 * zoom, font)), &fitted, palette.text.alpha(0.85));
-    }
+    // As large as on the card that will stand there.
+    draw_icon(p, (at.0 + KIND_ICON_AT.0 * zoom, at.1 + KIND_ICON_AT.1 * zoom), icon_color.alpha(0.85));
+    let font = ghost_font(theme, zoom);
+    let fitted = fit_identifier(p, font, title, TITLE_W * zoom);
+    p.text(font, (at.0 + TITLE_X * zoom, text_top(at.1 + CARD_HEADER_HEIGHT * 0.5 * zoom, font)), &fitted, palette.text.alpha(0.85));
+}
+
+fn ghost_font(theme: &SegalTheme, zoom: f32) -> Font {
+    Font::ui(theme.typography.subheading * zoom).weight(FontWeight::SEMIBOLD)
 }
 
 #[allow(clippy::too_many_arguments)]
