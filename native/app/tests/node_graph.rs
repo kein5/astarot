@@ -222,6 +222,29 @@ fn click_access_node(ctx: &mut Context, target: &mut Offscreen, app: &mut Settin
     click_at(ctx, target, app, cx, cy);
 }
 
+/// Opens the Resources screen and waits for what the workflow uses.
+fn open_resources(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
+    click_access_node(ctx, target, app, &ng::sidebar::RESOURCES.to_string());
+    let end = Instant::now() + TIMEOUT;
+    while !support::resources_are_in(ctx) {
+        assert!(Instant::now() < end, "the Resources screen never said what the workflow uses");
+        step_frames(ctx, target, app, 1);
+    }
+}
+
+/// Presses a button of the Resources screen, wherever it is by then: the memory in use, which
+/// comes from off the UI thread too, moves it.
+fn press_in_resources(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, name: &str) {
+    let tree = ctx.accessibility();
+    let (button, _) = tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some(name))
+        .unwrap_or_else(|| panic!("expected a button named {name:?}"));
+    assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+        action: cpui::accesskit::Action::Click,
+        target_tree: cpui::accesskit::TreeId::ROOT, target_node: *button, data: None,
+    }));
+    step_frames(ctx, target, app, 6);
+}
+
 /// What Stop all asks before it stops anything, while it asks.
 fn stop_question(ctx: &Context) -> Option<String> {
     let question = flow_text::STOP_QUESTION.to_string();
@@ -3469,9 +3492,9 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     assert_eq!(setup_card::arrow(&ctx).map(|arrow| arrow.1), Some(false));
     assert!(!core.active_features().contains(&true));
     save_offscreen_png(&target, "setup-restored.png");
-    click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
+    open_resources(&mut ctx, &mut target, &mut app);
     assert!(!core.config().read(keys::WORKFLOW_CARD_DISMISSED));
-    click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::CATALOG.to_string());
+    press_in_resources(&mut ctx, &mut target, &mut app, &ng::sidebar::CATALOG.to_string());
     assert_eq!(app.settings_frame().revealed_setting().map(|e|e.id),Some("models.catalog"));
     save_offscreen_png(&target,"model-catalog.png");
     app.open_graph_workspace();
@@ -4974,10 +4997,9 @@ fn workflow_resources_link_matches_the_page_catalog_and_returns_to_graph() {
     ctx.set_window_focused(true);
     let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
     step_frames(&mut ctx, &mut target, &mut app, 4);
-    let resources = ng::sidebar::RESOURCES.to_string();
     let link = ng::sidebar::RESOURCE_SETTINGS.to_string();
     for keyboard in [false, true] {
-        click_access_node(&mut ctx, &mut target, &mut app, &resources);
+        open_resources(&mut ctx, &mut target, &mut app);
         let tree = ctx.accessibility();
         let present = tree.nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(&link));
         assert_eq!(present, PageId::from_id("resources").is_some());
@@ -4991,6 +5013,8 @@ fn workflow_resources_link_matches_the_page_catalog_and_returns_to_graph() {
                 assert_eq!(focused_label(ctx), name);
                 ctx.input.push_key(Key::Enter);
                 step_frames(ctx, target, app, 5);
+            } else if app.is_graph_workspace() {
+                press_in_resources(ctx, target, app, name);
             } else {
                 click_access_node(ctx, target, app, name);
             }

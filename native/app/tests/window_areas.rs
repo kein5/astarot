@@ -181,6 +181,9 @@ fn goes_round(size: (f32, f32), scale: i64) {
         if button != graph {
             desk.stage.click(Role::Button, &button.to_string());
         }
+        if button == words::RESOURCES {
+            desk.stage.frames_until("what the workflow uses", |stage| support::resources_are_in(&stage.ctx));
+        }
         desk.to_sidebar(button);
         assert_eq!(round(&mut desk, false, 3), [screen, side, screen], "{button}: {:?}", desk.control());
         assert_eq!(round(&mut desk, true, 3), [side, screen, side], "{button}: {:?}", desk.control());
