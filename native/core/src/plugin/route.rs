@@ -3,6 +3,7 @@
 //! file can name a program, but cannot provide the permission.
 use super::{Entry, Refusal, registry};
 use crate::controller::messages::plan::{
+    runtimes,
     Project,
     free_graph::{FreeGraph, PluginRequirement},
 };
@@ -124,13 +125,13 @@ impl Route {
                 return Err(Refusal::Off);
             }
             path.push(prev.id.clone());
-            match prev.kind.as_str() {
+            match runtimes::feature_of(&prev.kind) {
                 "core.chat" => break "chat",
                 "core.mic" => break "mic",
                 "core.speaker" if target.kind != "core.chatbox" => break "speaker",
                 "core.ocr" if target.kind != "core.chatbox" => break "ocr",
                 "core.speaker" | "core.ocr" => return Err(Refusal::Received),
-                "core.translate" | "core.asr" | "core.glossary" => cursor = &prev.id,
+                "core.translate" | runtimes::RECOGNITION | "core.glossary" => cursor = &prev.id,
                 _ => return Err(Refusal::Input),
             }
         };

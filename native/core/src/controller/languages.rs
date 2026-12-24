@@ -9,6 +9,7 @@
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
+use super::audio_devices::Source;
 use super::{Core, ok};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::languages::{self, transcription};
@@ -17,6 +18,8 @@ use crate::protocol::input::{EnginesChoice, LanguagesChoice, ObjectSetting};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use crate::config::{Config, LanguageChoice, Setting, SettingValue, SlotsOfTab, TABS, TabSlots, keys};
+
+const SOURCES: [Source; 2] = [Source::Mic, Source::Speaker];
 
 pub use crate::config::LOCAL_ENGINE;
 
@@ -362,7 +365,7 @@ impl Core {
         let _engine = self.transcription_engine_lock.lock().unwrap();
         let config = self.config();
         let previous = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
-        let previous_realtime = self.realtime_toggles();
+        let previous_realtime = SOURCES.map(|source| self.realtime_toggles(source));
         if let Some(requested) = requested {
             let _ = config.write_json(keys::SELECTED_TRANSCRIPTION_ENGINE, requested);
         }
@@ -373,7 +376,7 @@ impl Core {
     /// verification must neither be replaced nor have its session stopped.
     pub(crate) fn select_local_engine_if_empty(&self) -> bool {
         let _engine = self.transcription_engine_lock.lock().unwrap();
-        let previous_realtime = self.realtime_toggles();
+        let previous_realtime = SOURCES.map(|source| self.realtime_toggles(source));
         let saved = self.config().write_json_when(keys::SELECTED_TRANSCRIPTION_ENGINE, |current| {
             current.is_null().then(|| json!(crate::languages::LOCAL_SPEECH_ENGINE))
         });
@@ -383,12 +386,16 @@ impl Core {
         saved.is_ok()
     }
 
-    fn transcription_engine_changed(&self, previous: Value, previous_realtime: bool) {
+    fn transcription_engine_changed(&self, previous: Value, previous_realtime: [bool; 2]) {
         let current = self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
         // What listens through the engine that is no longer selected stops (#394). Python
-        // stopped it only when the route changed; the recorder also kept its old engine.
-        if self.realtime_toggles() != previous_realtime || (current != previous && !previous_realtime) {
-            self.leave_transcription_route(previous_realtime);
+        // stopped it only when the route changed; the recorder also kept its old engine. A source
+        // whose node has an engine of its own goes on.
+        for (source, realtime) in SOURCES.into_iter().zip(previous_realtime) {
+            let follows = self.transcription.node_engine(source).is_none();
+            if follows && (self.realtime_toggles(source) != realtime || (current != previous && !realtime)) {
+                self.leave_transcription_route(source, realtime);
+            }
         }
         if current != previous {
             self.fallback_unsupported_transcription_languages(current.as_str().unwrap_or(""));

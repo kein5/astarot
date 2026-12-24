@@ -26,7 +26,9 @@ pub fn setting_group(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, body: imp
 }
 
 /// The background belongs to the whole row, including the trailing switch and its padding. It
-/// reaches a little past what the row holds, so that the words do not touch its edge.
+/// reaches a little past what the row holds, so that the words do not touch its edge. It is one
+/// neutral shade for the pointer and the keyboard: what goes wrong is said in color on it, and the
+/// control that has the keyboard has its ring.
 pub fn setting_surface(ui: &mut Ui<'_>, theme: &SegalTheme, body: impl FnOnce(&mut Ui<'_>)) {
     ui.column()
         .w_fill()
@@ -34,6 +36,6 @@ pub fn setting_surface(ui: &mut Ui<'_>, theme: &SegalTheme, body: impl FnOnce(&m
         .px(theme.spacing.small)
         .rounded(theme.radii.control)
         .hover(|s| s.bg(theme.palette.secondary_hover))
-        .focus_within(|s| s.bg(theme.palette.selected))
+        .focus_within(|s| s.bg(theme.palette.secondary_hover))
         .children(body);
 }

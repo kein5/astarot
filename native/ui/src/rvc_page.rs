@@ -37,7 +37,7 @@ use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::core_link::voice_settings::Routing;
-use crate::setting_rows::{ChoiceRow, TextSpec, Texts, Writes, choice_row, land, page_pointer, range_placeholder, said_under, text_field};
+use crate::setting_rows::{Again, ChoiceRow, TextSpec, Texts, Writes, choice_row, land, listed_choice_row, page_pointer, range_placeholder, said_under, text_field};
 use crate::settings_frame::{PageId, PageUi, sections};
 
 /// How often the direct voice state is read while the page is shown.
@@ -711,17 +711,17 @@ impl RvcPage {
                 options.extend(self.sources.iter().map(|source| (source.key(), source.label.clone())));
                 let hint = if to_device { voice::INPUT_SELECTION_HINT_DEVICE } else { voice::INPUT_SELECTION_HINT };
                 let value = chosen.clone().unwrap_or_default();
-                if let Some(picked) = choice_row(
+                let (picked, refresh) = listed_choice_row(
                     ui,
                     theme,
                     page,
                     ChoiceRow { blocked: busy.then_some(feedback::STOP_CONVERSION), id: rows::SOURCE, label: voice::INPUT_SOURCE, description: Some(hint), value: &value, options: &options, disabled: busy, refusal: None },
-                ) {
+                    Again { words: voice::REFRESH_INPUTS, disabled: !ready || self.sources_read.is_pending() },
+                );
+                if let Some(picked) = picked {
                     self.choose(picked);
                 }
-                let refresh = ui.button(voice::REFRESH_INPUTS.to_string()).small().outline().disabled(!ready || self.sources_read.is_pending()).response();
-                page.tab_stop(&refresh);
-                if refresh.clicked()
+                if refresh
                     && let Some(link) = link
                 {
                     self.sources_read.send(link, &endpoint::get_data("direct_voice_sources"), None);

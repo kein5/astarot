@@ -30,7 +30,7 @@ pub use persistence::{
     infer_linux_ui_language, linux_ui_language_from_env, to_python_json, version_newer,
 };
 pub use objects::{
-    AvatarParameters, ExperimentalFeatures, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
+    AvatarParameters, EngineVoices, ExperimentalFeatures, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
 };
 pub use service_keys::{
     AuthKeys, KEY_SERVICES, KeyServices, RecognitionServices, ServiceKeys, TRANSCRIPTION_KEY_SERVICES, TranscriptionKeys, TranslationServices,

@@ -8,6 +8,7 @@ pub mod files;
 pub mod free_graph;
 pub mod graph;
 pub mod node_values;
+pub mod runtimes;
 #[cfg(test)]
 mod plugin_tests;
 mod share;
@@ -134,7 +135,8 @@ impl PartialEq for Project {
 impl Project {
     pub fn from_config(config: &crate::config::Config) -> Project {
         let (routes, tab, own, targets, engines) = config.delivery_settings();
-        let graph = free_graph::FreeGraph::canonical(&routes, &tab, [0; 4], &std::collections::HashMap::new());
+        let mut graph = free_graph::FreeGraph::canonical(&routes, &tab, [0; 4], &std::collections::HashMap::new());
+        graph.follow_settings(&runtimes::SettingsEngines::read(config));
         let config_summary = Box::new(free_graph::NodeConfigSummary::from_config(config));
         Project {
             id: 0,
@@ -897,6 +899,7 @@ impl Project {
             } else if legacy_diverged {
                 if canonical_structure_matches {
                     let mut reconciled = free_graph::FreeGraph::canonical(&routes, &tab, files, &saved_xy);
+                    reconciled.keep_runtimes(&parsed_graph.nodes);
                     reconciled.requires = parsed_graph.requires;
                     reconciled.template_origin = parsed_graph.template_origin;
                     reconciled
@@ -1027,6 +1030,16 @@ fn saved(selected: &Option<Project>) -> Option<&Project> {
     selected.as_ref().filter(|project| project.id != 0)
 }
 
+/// What the nodes of a workflow change as it is made the running one.
+struct Changed {
+    /// The sources whose device they change.
+    devices: Vec<super::super::audio_devices::Source>,
+    /// Whether they change how text is read aloud or how the voice is converted.
+    voice: bool,
+    /// Whether they change what recognizes speech.
+    engines: bool,
+}
+
 impl Core {
     pub fn default_project(&self) -> Project {
         Project::from_config(self.config())
@@ -1063,7 +1076,8 @@ impl Core {
 
     fn read_project_raw(&self, id: u64) -> Option<(Project, Value)> {
         let data = crate::config::project_file::read(&self.project_path(id)).ok()?;
-        let item = Project::decode_local(&data, Some(&self.plugin_root())).filter(|item| item.id == id && id != 0 && item.revision > 0)?;
+        let mut item = Project::decode_local(&data, Some(&self.plugin_root())).filter(|item| item.id == id && id != 0 && item.revision > 0)?;
+        item.follow_settings(self.config());
         Some((item, data))
     }
 
@@ -1136,6 +1150,9 @@ impl Core {
             Some(saved_raw)
         };
         draft.sync_graph();
+        let engines = runtimes::SettingsEngines::read(self.config());
+        draft.graph.follow_settings(&engines);
+        draft.graph.own_runtimes(&engines);
         // A plugin removed since its node was turned on leaves the node off.
         draft.graph.programs.retain(|_, program| self.check_plugin(program).is_ok());
         draft.enforce_consent(false);
@@ -1180,22 +1197,22 @@ impl Core {
     }
 
     fn commit_project(&self, candidate: Project, epoch: u64, workflow: bool) -> bool {
-        let Some((devices, voice)) = self.switch_project(candidate, epoch, workflow) else { return false };
+        let Some(Changed { devices, voice, engines }) = self.switch_project(candidate, epoch, workflow) else { return false };
         // The new values count from the switch on. What follows them asks the system for its
         // devices, and so waits for the locks of the switch to go.
         self.audio_devices().follow_node_choices(&devices);
         if voice && let Some(voice) = self.voice() {
             voice.apply_nodes();
         }
-        if voice || !devices.is_empty() {
+        if voice || engines || !devices.is_empty() {
             self.readiness_watch().poke();
         }
         true
     }
 
-    /// Makes `candidate` the running workflow. Answers the sources whose device its nodes change,
-    /// and whether they change the voice, or `None` when it was refused.
-    fn switch_project(&self, mut candidate: Project, epoch: u64, workflow: bool) -> Option<(Vec<super::super::audio_devices::Source>, bool)> {
+    /// Makes `candidate` the running workflow. Answers what its nodes change, or `None` when it was
+    /// refused.
+    fn switch_project(&self, mut candidate: Project, epoch: u64, workflow: bool) -> Option<Changed> {
         let generation = {
             let state = self.delivery.lifecycle.lock().unwrap();
             if state.starting != 0 {
@@ -1240,9 +1257,10 @@ impl Core {
             let values = candidate.node_values();
             let devices = self.audio_devices().set_node_choices([values.mic.clone(), values.speaker.clone()]);
             let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
+            let engines = self.transcription().set_node_engines(values.recognition);
             *selected = (workflow || candidate.id != 0).then_some(candidate);
             state.running = true;
-            changed = Some((devices, voice));
+            changed = Some(Changed { devices, voice, engines });
             true
         };
         let done = match self.adapters().filter(|_| send) {

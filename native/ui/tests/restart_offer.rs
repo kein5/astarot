@@ -61,7 +61,7 @@ fn a_change_that_waits_for_a_restart_is_marked_on_its_row_and_offers_the_restart
         let top = |n: &cpui::accesskit::Node| n.bounds().map_or(0.0, |b| b.y0);
         let mut found = Shown { badges: Vec::new(), buttons: Vec::new(), selects: Vec::new() };
         for (id, node) in &nodes {
-            if node.role() == Role::Label && node.value() == Some("再起動が必要") {
+            if node.role() == Role::Status && node.label() == Some("再起動が必要") {
                 found.badges.push(top(node));
             }
             if node.role() == Role::Button && node.label() == Some("今すぐ再起動") {

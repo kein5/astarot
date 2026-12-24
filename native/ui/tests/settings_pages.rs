@@ -1931,9 +1931,9 @@ fn a_language_the_model_in_use_does_not_take_is_said_at_the_input() {
         ]}),
         &json!({"downloaded":{"european":{"model":"european.gguf"},"japanese":{"model":"japanese.gguf"},"registered":{"model":"registered.gguf"}}}),
     );
-    let unrecognized = "European does not recognize Japanese. Choose another language, or a model that recognizes it.";
+    let unrecognized = "European does not recognize Japanese.";
     let undetected = "Japanese only cannot detect the language. Choose the language, or a model that detects it.";
-    let not_english = "Japanese only does not recognize English. Choose another language, or a model that recognizes it.";
+    let not_english = "Japanese only does not recognize English.";
     let (preset, japanese, detected) = (json!({ "follow_preset": true }), json!({ "language": "ja", "follow_preset": false }), json!({ "language": "auto", "follow_preset": false }));
     // The preset has Japanese for the microphone and English for Listening.
     for (server, mic_model, listening_model, mic, speaker, said) in [

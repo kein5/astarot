@@ -1,4 +1,4 @@
-//! 16-kind node catalog, real config status-line formatter, Add Node / Link Release dialog,
+//! The node catalog, real config status-line formatter, Add Node / Link Release dialog,
 //! and first-time confirmation dialog for consent-requiring node kinds.
 
 use astarot_core::controller::messages::plan::Project;
@@ -6,8 +6,10 @@ use astarot_core::controller::messages::plan::free_graph::{
     ADDABLE_NODE_KINDS, GraphEditError, GraphNode, NodeCategory, NodeConfigSummary, PortKind, WorkflowTemplate,
     category_for_kind, is_server_kind, ports_for_kind, requires_consent_kind,
 };
+use astarot_core::controller::messages::plan::runtimes::{self, RECOGNITION, Runtime, SPEECH};
 use astarot_core::plugin::{Candidate, Entry, Manifest};
 use astarot_i18n::keys::node_graph as ng;
+use astarot_i18n::keys::speech_servers;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
 use cpui::{Color, Font, FontWeight, Key, Sizing, Ui};
@@ -17,10 +19,11 @@ use super::card_frame::{
     CardIconGlyph, PORT_AUDIO_COLOR, PORT_TEXT_COLOR, PortDirection, draw_kind_icon,
     fit_text_width,
 };
-use super::search::normalize_search;
+use super::search::{alias_words, normalize_search};
 use super::workflow_name;
 use crate::language_settings::engine_label;
 use crate::tab_stops::TabStops;
+use crate::{transcription_page, tts_page};
 
 /// Resolved runtime state for a node card's Tier 2 status row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,35 +53,44 @@ impl NodeCardState {
     }
 }
 
-/// Visual kind styling: vector glyph + accent color (from semantic roles, readable on the canvas).
-pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
-    let teal = PORT_AUDIO_COLOR;
-    let purple = PORT_TEXT_COLOR;
-    let amber = theme.palette.state_warning;
-    let blue = Color::hex(0x60a5fa);
-    let rose = Color::hex(0xf472b6);
-    let emerald = Color::hex(0x34d399);
+/// The icon of what a node does. Nodes with the same role share it, whichever engine or runtime
+/// they have: their names tell those apart. The settings pages and the log take theirs from here
+/// too, through [`crate::role_icon::RoleIcon`].
+pub fn kind_glyph(kind: &str) -> CardIconGlyph {
     match kind {
-        "core.mic" => (CardIconGlyph::Mic, teal),
-        "core.speaker" => (CardIconGlyph::SpeakerListen, teal),
-        "core.chat" => (CardIconGlyph::TextInput, purple),
-        "core.ocr" => (CardIconGlyph::Ocr, purple),
-        "core.asr" => (CardIconGlyph::Asr, blue),
-        "core.translate" => (CardIconGlyph::Translate, purple),
-        "core.glossary" => (CardIconGlyph::Glossary, emerald),
-        "core.rvc" => (CardIconGlyph::VoiceChanger, rose),
-        "core.talk_ai" => (CardIconGlyph::TalkAi, amber),
-        "core.tts.voicevox" => (CardIconGlyph::Voicevox, emerald),
-        "core.tts.irodori" | "core.tts" => (CardIconGlyph::Irodori, rose),
-        "core.caption" => (CardIconGlyph::Caption, blue),
-        "core.chatbox" => (CardIconGlyph::Chatbox, amber),
-        "core.output" => (CardIconGlyph::VirtualMic, teal),
-        "core.speaker_output" => (CardIconGlyph::SpeakerOut, teal),
-        "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => {
-            (CardIconGlyph::SubtitleFile, purple)
-        }
-        _ => (CardIconGlyph::Plugin, amber),
+        "core.mic" => CardIconGlyph::Mic,
+        "core.speaker" => CardIconGlyph::SpeakerListen,
+        "core.chat" => CardIconGlyph::TextInput,
+        "core.ocr" => CardIconGlyph::Ocr,
+        _ if runtimes::is_recognition(kind) => CardIconGlyph::Asr,
+        "core.translate" => CardIconGlyph::Translate,
+        "core.glossary" => CardIconGlyph::Glossary,
+        "core.rvc" => CardIconGlyph::VoiceChanger,
+        "core.talk_ai" => CardIconGlyph::TalkAi,
+        _ if runtimes::is_speech(kind) => CardIconGlyph::Speech,
+        "core.caption" => CardIconGlyph::Caption,
+        "core.chatbox" => CardIconGlyph::Chatbox,
+        "core.output" => CardIconGlyph::VirtualMic,
+        "core.speaker_output" => CardIconGlyph::SpeakerOut,
+        "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => CardIconGlyph::File,
+        _ => CardIconGlyph::Plugin,
     }
+}
+
+/// The icon of a kind and its color on the canvas. The color follows the role as the icon does.
+/// Functions that hold memory at the same time need different ones: the bars on the resources
+/// page tell their parts apart by it.
+pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
+    let glyph = kind_glyph(kind);
+    let color = match glyph {
+        CardIconGlyph::Mic | CardIconGlyph::SpeakerListen | CardIconGlyph::VirtualMic | CardIconGlyph::SpeakerOut => PORT_AUDIO_COLOR,
+        CardIconGlyph::TextInput | CardIconGlyph::Ocr | CardIconGlyph::Translate | CardIconGlyph::File => PORT_TEXT_COLOR,
+        CardIconGlyph::Asr | CardIconGlyph::Caption => Color::hex(0x60a5fa),
+        CardIconGlyph::Speech | CardIconGlyph::Glossary => Color::hex(0x34d399),
+        CardIconGlyph::VoiceChanger => Color::hex(0xf472b6),
+        CardIconGlyph::TalkAi | CardIconGlyph::Chatbox | CardIconGlyph::Plugin => theme.palette.state_warning,
+    };
+    (glyph, color)
 }
 
 /// Port color fixed strictly by [`PortKind`] (Audio = teal, Text = purple).
@@ -90,8 +102,50 @@ pub fn port_kind_color(kind: PortKind, theme: &SegalTheme) -> Color {
     }
 }
 
+/// The name of what runs a node, as the settings call it. speech.cpp has no other words there.
+fn runtime_name(runtime: &Runtime) -> String {
+    const SPEECHCPP: &str = "speech.cpp"; // i18n-exempt: the name of the program
+    match runtime.engine {
+        transcription_page::LOCAL_ENGINE | tts_page::SPEECHCPP => SPEECHCPP.to_owned(),
+        // The one in the app has the plain name, as the engine the app recommends of the two.
+        tts_page::VOICEVOX_CORE => installed_name("voicevox"),
+        "voicevox" => ng::runtime::VOICEVOX.to_string(),
+        engine if runtime.feature == RECOGNITION => transcription_page::engine_name(engine),
+        engine => installed_name(engine),
+    }
+}
+
+/// The name of a speech engine that the user installs.
+fn installed_name(engine: &str) -> String {
+    tts_page::installed_engine(engine).map_or(engine, |engine| engine.name).to_owned()
+}
+
+/// The name of a node of `feature` that `runtime` runs.
+fn named_for(feature: &str, runtime: &str) -> String {
+    if feature == RECOGNITION { tr!(ng::runtime::ASR, runtime = runtime) } else { tr!(ng::runtime::TTS, runtime = runtime) }.to_string()
+}
+
+fn runtime_description(runtime: &Runtime) -> String {
+    use ng::runtime as words;
+    // Where the audio goes: the company, not its model.
+    let service = |name: &str| tr!(words::DESC_ASR_SERVICE, service = name).to_string();
+    match runtime.engine {
+        transcription_page::LOCAL_ENGINE => words::DESC_ASR_SPEECHCPP.to_string(),
+        "Groq_Whisper" => service("Groq"), // i18n-exempt: the name of a company
+        "OpenAI_Whisper" => service("OpenAI"), // i18n-exempt: the name of a company
+        "Custom_Whisper" => words::DESC_ASR_CUSTOM.to_string(),
+        engine if runtime.feature == RECOGNITION => service(&transcription_page::engine_name(engine)),
+        tts_page::SPEECHCPP => words::DESC_TTS_SPEECHCPP.to_string(),
+        tts_page::VOICEVOX_CORE => words::DESC_TTS_VOICEVOX.to_string(),
+        _ => words::DESC_TTS_INSTALLED.to_string(),
+    }
+}
+
 /// Localized display name for a node kind (used as default card title and in Add Node dialog).
 pub fn display_kind_name(kind: &str) -> String {
+    if let Some(runtime) = runtimes::runtime_of(kind) {
+        return named_for(runtime.feature, &runtime_name(runtime));
+    }
     match kind {
         "core.mic" => ng::node_kind::MIC.to_string(),
         "core.speaker" => ng::stage2::KIND_SPEAKER_LISTEN.to_string(),
@@ -103,8 +157,6 @@ pub fn display_kind_name(kind: &str) -> String {
         "core.rvc" => ng::stage2::KIND_RVC_SHORT.to_string(),
         "core.talk_ai" => ng::stage2::KIND_TALK_AI.to_string(),
         "core.tts" => ng::node_kind::TTS.to_string(),
-        "core.tts.voicevox" => ng::stage2::KIND_VOICEVOX.to_string(),
-        "core.tts.irodori" => ng::stage2::KIND_IRODORI.to_string(),
         "core.caption" => ng::stage2::KIND_CAPTION_OVERLAY.to_string(),
         "core.chatbox" => ng::stage2::KIND_VRCHAT_CHAT.to_string(),
         "core.output" => ng::stage2::KIND_VIRTUAL_MIC.to_string(),
@@ -118,11 +170,22 @@ pub fn display_kind_name(kind: &str) -> String {
     }
 }
 
+/// The names for a card without room for the full one, the longest first. The last one of a node with a
+/// runtime is what sets it apart from its like: the runtime, beside the icon of the feature.
+pub(super) fn shorter_card_names(kind: &str) -> Vec<String> {
+    let runtime = runtimes::runtime_of(kind).map(|runtime| match runtime.engine {
+        "Custom_Whisper" => ng::runtime::CUSTOM.to_string(),
+        _ => runtime_name(runtime),
+    });
+    short_card_name(kind).into_iter().chain(runtime).collect()
+}
+
 /// Only the painted card may use this label. Search and assistive technology
 /// use the full title, including any name chosen by the user.
 pub(super) fn short_card_name(kind: &str) -> Option<String> {
     use ng::card_name as short;
     let key = match kind {
+        "core.asr.custom" => return Some(named_for(RECOGNITION, &ng::runtime::CUSTOM.to_string())),
         "core.speaker" => short::SPEAKER,
         "core.chat" => short::CHAT,
         "core.ocr" => short::OCR,
@@ -132,8 +195,6 @@ pub(super) fn short_card_name(kind: &str) -> Option<String> {
         "core.rvc" => short::RVC,
         "core.talk_ai" => short::TALK_AI,
         "core.tts" => short::TTS,
-        "core.tts.voicevox" => short::TTS_VOICEVOX,
-        "core.tts.irodori" => short::TTS_IRODORI,
         "core.caption" => short::CAPTION,
         "core.chatbox" => short::CHATBOX,
         "core.output" => short::OUTPUT,
@@ -149,6 +210,9 @@ pub(super) fn short_card_name(kind: &str) -> Option<String> {
 
 /// One-line description of a node kind for the Add Node dialog and detail panel.
 pub fn kind_description(kind: &str) -> String {
+    if let Some(runtime) = runtimes::runtime_of(kind) {
+        return runtime_description(runtime);
+    }
     match kind {
         "core.mic" => ng::stage2::DESC_MIC.to_string(),
         "core.speaker" => ng::stage2::DESC_SPEAKER.to_string(),
@@ -160,8 +224,6 @@ pub fn kind_description(kind: &str) -> String {
         "core.rvc" => ng::stage2::DESC_RVC.to_string(),
         "core.talk_ai" => ng::stage2::DESC_TALK_AI.to_string(),
         "core.tts" => ng::stage2::DESC_TTS.to_string(),
-        "core.tts.voicevox" => ng::stage2::DESC_VOICEVOX.to_string(),
-        "core.tts.irodori" => ng::stage2::DESC_IRODORI.to_string(),
         "core.caption" => ng::stage2::DESC_CAPTION.to_string(),
         "core.chatbox" => ng::stage2::DESC_CHATBOX.to_string(),
         "core.output" => ng::stage2::DESC_VIRTUAL_MIC.to_string(),
@@ -201,17 +263,33 @@ pub(super) fn missing_setup(kind: &str, cfg: &NodeConfigSummary) -> Option<astar
     if !cfg.populated {
         return None;
     }
+    if let Some(runtime) = runtimes::runtime_of(kind) {
+        return missing_in_runtime(runtime, cfg);
+    }
     let unset = |device: &str| device.trim().is_empty() || device == "NoDevice";
     let (missing, words) = match kind {
         "core.mic" => (!cfg.auto_mic_select && unset(&cfg.mic_device), ng::stage2::SUMMARY_DEVICE_UNSET),
         "core.speaker" => (!cfg.auto_speaker_select && unset(&cfg.speaker_device), ng::stage2::SUMMARY_DEVICE_UNSET),
-        "core.asr" => (short_model_label(&cfg.asr_model).is_empty() && cfg.asr_engine.as_deref().is_none_or(str::is_empty), ng::stage2::SUMMARY_MODEL_UNSET),
-        "core.tts.voicevox" => (cfg.voicevox_speaker.trim().is_empty(), ng::stage2::SUMMARY_VOICE_UNSET),
-        "core.tts" if cfg.tts_engine.starts_with("voicevox") => (cfg.voicevox_speaker.trim().is_empty(), ng::stage2::SUMMARY_VOICE_UNSET),
-        "core.tts" | "core.tts.irodori" => (short_model_label(&cfg.irodori_model).is_empty(), ng::stage2::SUMMARY_MODEL_UNSET),
         _ => return None,
     };
     missing.then_some(words)
+}
+
+fn missing_in_runtime(runtime: &Runtime, cfg: &NodeConfigSummary) -> Option<astarot_i18n::Key> {
+    use ng::stage2 as words;
+    let (missing, words) = match (runtime.feature, runtime.engine) {
+        (RECOGNITION, transcription_page::LOCAL_ENGINE) => (cfg.asr_external.is_none() && short_model_label(&cfg.asr_model).is_empty(), words::SUMMARY_MODEL_UNSET),
+        (RECOGNITION, _) if !cfg.services_run => (true, words::SUMMARY_WINDOWS_ONLY),
+        (RECOGNITION, engine) => (!cfg.recognition_services.contains_key(engine), words::SUMMARY_KEY_UNSET),
+        (_, tts_page::SPEECHCPP) => (!cfg.tts_external && short_model_label(&cfg.tts_model).is_empty(), words::SUMMARY_MODEL_UNSET),
+        (_, engine) => (speaker_of(cfg, engine).is_empty(), words::SUMMARY_VOICE_UNSET),
+    };
+    missing.then_some(words)
+}
+
+/// The voice chosen for a speech engine, or nothing.
+fn speaker_of<'a>(cfg: &'a NodeConfigSummary, engine: &str) -> &'a str {
+    cfg.voices.get(engine).map_or("", |voice| voice.speaker.trim())
 }
 
 /// Shortens a model path or catalog filename for display.
@@ -252,17 +330,27 @@ pub(super) fn translation_enabled(node: &GraphNode, project: &Project) -> bool {
 pub(super) fn node_values(node: &GraphNode, project: &Project, cfg: &NodeConfigSummary) -> Vec<(astarot_i18n::Key, String)> {
     use ng::{settings::value, stage2};
     let or = |text: &str, otherwise: astarot_i18n::Key| if text.trim().is_empty() { otherwise.to_string() } else { text.to_owned() };
-    let voicevox = || {
-        let device = if cfg.voicevox_device.is_empty() { "CPU".to_owned() } else { cfg.voicevox_device.clone() };
-        vec![(value::SPEAKER, or(&cfg.voicevox_speaker, stage2::SUMMARY_VOICE_UNSET)), (value::PROCESSOR, device)]
-    };
+    if let Some(runtime) = runtimes::runtime_of(&node.kind) {
+        let model = |model: &str| (value::MODEL, or(&short_model_label(model), stage2::SUMMARY_MODEL_UNSET));
+        let external = |model: &str| vec![(value::MODEL, or(model, speech_servers::EXTERNAL))];
+        return match (runtime.feature, runtime.engine) {
+            (RECOGNITION, transcription_page::LOCAL_ENGINE) => match &cfg.asr_external {
+                Some(model) => external(model),
+                None => vec![model(&cfg.asr_model), (value::PROCESSOR, format_compute_device(&cfg.asr_device))],
+            },
+            (RECOGNITION, engine) => cfg.recognition_services.get(engine).map(|name| (value::MODEL, or(name, stage2::SUMMARY_MODEL_UNSET))).into_iter().collect(),
+            (SPEECH, tts_page::SPEECHCPP) if cfg.tts_external => external(""),
+            (SPEECH, tts_page::SPEECHCPP) => vec![model(&cfg.tts_model), (value::PROCESSOR, format_compute_device(&cfg.tts_device))],
+            (_, engine) => {
+                let speaker = (value::SPEAKER, or(speaker_of(cfg, engine), stage2::SUMMARY_VOICE_UNSET));
+                // The engines that the user starts choose their own.
+                let device = (engine == tts_page::VOICEVOX_CORE).then(|| (value::PROCESSOR, if cfg.voicevox_device.is_empty() { "CPU".to_owned() } else { cfg.voicevox_device.clone() }));
+                [Some(speaker), device].into_iter().flatten().collect()
+            }
+        };
+    }
     match node.kind.as_str() {
         "core.chat" => vec![(value::HOTKEY, cfg.quick_chat_hotkey.clone().unwrap_or_else(|| stage2::SUMMARY_HOTKEY_UNSET.to_string()))],
-        "core.asr" => {
-            let model = short_model_label(&cfg.asr_model);
-            let model = if model.is_empty() { cfg.asr_engine.clone().unwrap_or_default() } else { model };
-            vec![(value::MODEL, or(&model, stage2::SUMMARY_MODEL_UNSET)), (value::PROCESSOR, format_compute_device(&cfg.asr_device))]
-        }
         "core.translate" => vec![(value::TRANSLATOR, engine_label(project.engine_of(project.preset_of_node(node))))],
         "core.glossary" => {
             let counts = tr!(stage2::SUMMARY_GLOSSARY_COUNTS, builtin = cfg.vocabulary_builtin_count, user = cfg.vocabulary_user_count);
@@ -279,12 +367,6 @@ pub(super) fn node_values(node: &GraphNode, project: &Project, cfg: &NodeConfigS
             let avatar = avatar.map(|name| (value::AVATAR, name.to_owned()));
             [(value::PARTNER, partner.to_string())].into_iter().chain(avatar).collect()
         }
-        "core.tts.voicevox" => voicevox(),
-        "core.tts" if cfg.tts_engine.starts_with("voicevox") => voicevox(),
-        "core.tts.irodori" | "core.tts" => vec![
-            (value::MODEL, or(&short_model_label(&cfg.irodori_model), stage2::SUMMARY_MODEL_UNSET)),
-            (value::PROCESSOR, format_compute_device(&cfg.irodori_device)),
-        ],
         "core.caption" => {
             let place = match (cfg.caption_vr, cfg.caption_desktop) {
                 (true, true) => stage2::SUMMARY_CAPTION_VR_DESKTOP,
@@ -449,6 +531,8 @@ pub enum AddDialogAction {
 pub struct AddNodeDialog {
     pub mode: Option<AddDialogMode>,
     pub query: String,
+    /// Whether the recognition services run on this system. The list has their nodes only then.
+    pub services_run: bool,
     focus_search: bool,
 }
 
@@ -483,6 +567,7 @@ impl AddNodeDialog {
         ADDABLE_NODE_KINDS
             .iter()
             .copied()
+            .filter(|kind| self.services_run || !runtimes::is_recognition(kind) || *kind == "core.asr.speechcpp")
             .filter(|kind| {
                 // Link Release mode filters strictly to kinds having a compatible port in the required direction.
                 if let AddDialogMode::LinkRelease(filter) = mode {
@@ -499,11 +584,12 @@ impl AddNodeDialog {
                     return true;
                 }
                 let blob = normalize_search(&format!(
-                    "{} {} {} {}",
+                    "{} {} {} {} {}",
                     kind,
                     display_kind_name(kind),
                     kind_description(kind),
                     category_label(category_for_kind(kind)),
+                    alias_words(kind),
                 ));
                 tokens.iter().all(|tok| blob.contains(tok.as_str()))
             })
@@ -1088,7 +1174,8 @@ pub fn template_flow(tpl: WorkflowTemplate) -> String {
 mod tests {
     use super::*;
     use astarot_core::config::secrets::MemoryStore;
-    use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+    use astarot_core::config::{Config, EngineVoices, Environment, Platform as CorePlatform, SettingValue as _};
+    use serde_json::json;
     use std::collections::BTreeMap;
 
     #[test]
@@ -1097,6 +1184,30 @@ mod tests {
         assert!(second >= 8. + 42.);
         assert!(height >= second + 36.);
         assert_eq!(template_layout(14., 12.), (29., 52.));
+    }
+
+    #[test]
+    fn an_icon_and_its_color_follow_what_a_node_does_and_not_what_runs_it() {
+        use astarot_core::controller::messages::plan::free_graph::KNOWN_NODE_KINDS;
+        // The kinds that do the same, in one word each.
+        let role = |kind: &'static str| match kind {
+            _ if runtimes::is_recognition(kind) => RECOGNITION,
+            _ if runtimes::is_speech(kind) => SPEECH,
+            _ if kind.starts_with("core.file.") => "core.file",
+            kind => kind,
+        };
+        let theme = SegalTheme::lilac();
+        let mut icons = BTreeMap::new();
+        for &kind in KNOWN_NODE_KINDS.iter().chain(runtimes::RECOGNITION_KINDS).chain(runtimes::SPEECH_KINDS) {
+            let visual = kind_visual(kind, &theme);
+            assert_eq!(visual.0 == CardIconGlyph::Plugin, kind == "core.plugin", "{kind}");
+            assert_eq!(*icons.entry(role(kind)).or_insert(visual), visual, "{kind} has another icon than its role");
+        }
+        let glyphs: std::collections::BTreeSet<_> = icons.values().map(|(glyph, _)| format!("{glyph:?}")).collect();
+        assert_eq!(glyphs.len(), icons.len(), "two roles share an icon: {icons:?}");
+        // What the bars of the resources page tell apart.
+        assert_ne!(icons[SPEECH].1, icons["core.rvc"].1);
+        assert_ne!(icons[SPEECH].1, icons[RECOGNITION].1);
     }
 
     #[test]
@@ -1160,9 +1271,13 @@ mod tests {
         Project::from_config(&config)
     }
 
+    fn voice(engine: &str) -> EngineVoices {
+        EngineVoices::from_stored(&json!({ engine: { "id": "1", "speaker": "ずんだもん", "style": "ノーマル" } }))
+    }
+
     #[test]
     fn each_kind_says_what_it_still_has_to_be_given() {
-        use ng::stage2::{SUMMARY_DEVICE_UNSET as DEVICE, SUMMARY_MODEL_UNSET as MODEL, SUMMARY_VOICE_UNSET as VOICE};
+        use ng::stage2::{SUMMARY_DEVICE_UNSET as DEVICE, SUMMARY_KEY_UNSET as KEY, SUMMARY_MODEL_UNSET as MODEL, SUMMARY_VOICE_UNSET as VOICE, SUMMARY_WINDOWS_ONLY as WINDOWS};
         let cfg = |change: fn(&mut NodeConfigSummary)| {
             let mut cfg = NodeConfigSummary { populated: true, ..Default::default() };
             change(&mut cfg);
@@ -1173,18 +1288,26 @@ mod tests {
             ("core.mic", DEVICE, cfg(|cfg| cfg.auto_mic_select = true)),
             ("core.speaker", DEVICE, cfg(|cfg| cfg.speaker_device = "Speaker".into())),
             ("core.speaker", DEVICE, cfg(|cfg| cfg.auto_speaker_select = true)),
-            ("core.asr", MODEL, cfg(|cfg| cfg.asr_model = "a.gguf".into())),
-            ("core.tts.voicevox", VOICE, cfg(|cfg| cfg.voicevox_speaker = "A".into())),
-            ("core.tts.irodori", MODEL, cfg(|cfg| cfg.irodori_model = "a.gguf".into())),
-            ("core.tts", MODEL, cfg(|cfg| cfg.irodori_model = "a.gguf".into())),
+            ("core.asr.speechcpp", MODEL, cfg(|cfg| cfg.asr_model = "a.gguf".into())),
+            ("core.asr.speechcpp", MODEL, cfg(|cfg| cfg.asr_external = Some(String::new()))),
+            ("core.tts.speechcpp", MODEL, cfg(|cfg| cfg.tts_model = "a.gguf".into())),
+            ("core.tts.speechcpp", MODEL, cfg(|cfg| cfg.tts_external = true)),
+            ("core.tts.voicevox_core", VOICE, cfg(|cfg| cfg.voices = voice("voicevox_core"))),
+            ("core.tts.voicevox_app", VOICE, cfg(|cfg| cfg.voices = voice("voicevox"))),
+            ("core.tts.aivis", VOICE, cfg(|cfg| cfg.voices = voice("aivis"))),
         ] {
             assert_eq!(missing_setup(kind, &cfg(|_| ())), Some(words), "{kind}");
             assert_eq!(missing_setup(kind, &given), None, "{kind}");
             assert_eq!(missing_setup(kind, &NodeConfigSummary::default()), None, "{kind}: nothing is read yet");
         }
-        // The speech node reads with the engine that is chosen.
-        let engine = cfg(|cfg| (cfg.tts_engine, cfg.irodori_model) = ("voicevox_core".into(), "a.gguf".into()));
-        assert_eq!(missing_setup("core.tts", &engine), Some(VOICE));
+        // Each engine has a voice of its own.
+        assert_eq!(missing_setup("core.tts.voicevox_app", &cfg(|cfg| cfg.voices = voice("voicevox_core"))), Some(VOICE));
+        // A service needs its key, and Windows.
+        let mut services = cfg(|cfg| cfg.recognition_services = [("Groq_Whisper".to_owned(), String::new())].into());
+        for (runs, groq, deepgram) in [(false, Some(WINDOWS), Some(WINDOWS)), (true, None, Some(KEY))] {
+            services.services_run = runs;
+            assert_eq!([missing_setup("core.asr.groq", &services), missing_setup("core.asr.deepgram", &services)], [groq, deepgram]);
+        }
         assert_eq!(missing_setup("core.mic", &cfg(|cfg| cfg.mic_device = "NoDevice".into())), Some(DEVICE));
         assert_eq!(missing_setup("core.chatbox", &cfg(|_| ())), None);
     }
@@ -1204,10 +1327,11 @@ mod tests {
             rvc_device: "cuda".into(),
             talk_ai_provider: "gemini".into(),
             talk_ai_avatar_model: "avatars/friend.vrm".into(),
-            voicevox_speaker: "ずんだもん".into(),
+            voices: voice("voicevox_core"),
+            recognition_services: [("Groq_Whisper".to_owned(), "whisper-large-v3".to_owned())].into(),
             voicevox_device: "GPU".into(),
-            irodori_model: "models/read.gguf".into(),
-            irodori_device: "auto".into(),
+            tts_model: "models/read.gguf".into(),
+            tts_device: "auto".into(),
             caption_vr: true,
             caption_multiline: true,
             speaker_output_device: "Headphones".into(),
@@ -1221,20 +1345,22 @@ mod tests {
         };
         let named = |name: astarot_i18n::Key, value: &str| format!("{name}: {value}");
         let voicevox = [named(value::SPEAKER, "ずんだもん"), named(value::PROCESSOR, "GPU")];
-        let irodori = [named(value::MODEL, "read"), named(value::PROCESSOR, "GPU/Auto")];
+        let speechcpp = [named(value::MODEL, "read"), named(value::PROCESSOR, "GPU/Auto")];
         let folder = [named(value::FOLDER, "captions")];
         let words = |key: astarot_i18n::Key| key.to_string();
         for (kind, want) in [
             ("core.mic", &[][..]),
             ("core.chat", &[named(value::HOTKEY, "Ctrl+Q")]),
-            ("core.asr", &[named(value::MODEL, "hear"), named(value::PROCESSOR, "CPU")]),
+            ("core.asr.speechcpp", &[named(value::MODEL, "hear"), named(value::PROCESSOR, "CPU")]),
+            ("core.asr.groq", &[named(value::MODEL, "whisper-large-v3")]),
+            ("core.asr.deepgram", &[]),
             ("core.translate", &[named(value::TRANSLATOR, &engine_label(project.engine_of("1")))]),
             ("core.glossary", &[named(value::TERMS, &tr!(ng::stage2::SUMMARY_GLOSSARY_COUNTS, builtin = 12, user = 3).to_string())]),
             ("core.rvc", &[named(value::PROCESSOR, "GPU")]),
             ("core.talk_ai", &[named(value::PARTNER, &words(ng::stage2::SUMMARY_TALK_AI_GEMINI)), named(value::AVATAR, "friend.vrm")]),
-            ("core.tts.voicevox", &voicevox),
-            ("core.tts.irodori", &irodori),
-            ("core.tts", &irodori),
+            ("core.tts.speechcpp", &speechcpp),
+            ("core.tts.voicevox_core", &voicevox),
+            ("core.tts.voicevox_app", &[named(value::SPEAKER, &words(ng::stage2::SUMMARY_VOICE_UNSET))]),
             ("core.caption", &[named(value::SHOWN_ON, &words(ng::stage2::SUMMARY_CAPTION_VR_ONLY)), named(value::LINES, &words(ng::stage2::SUMMARY_CAPTION_MULTILINE))]),
             ("core.chatbox", &[named(value::SENT_BY, &words(ng::stage2::SUMMARY_CHATBOX_OSC))]),
             ("core.speaker_output", &[named(value::OUTPUT, "Headphones")]),
@@ -1244,8 +1370,10 @@ mod tests {
         ] {
             assert_eq!(shown(kind, &project), want, "{kind}");
         }
-        project.config_summary.tts_engine = "voicevox_core".into();
-        assert_eq!(shown("core.tts", &project), voicevox, "the engine that is chosen");
+        // A server that the user runs has a model and a device of its own.
+        (project.config_summary.asr_external, project.config_summary.tts_external) = (Some("own".into()), true);
+        assert_eq!(shown("core.asr.speechcpp", &project), [named(value::MODEL, "own")]);
+        assert_eq!(shown("core.tts.speechcpp", &project), [named(value::MODEL, &speech_servers::EXTERNAL.to_string())]);
         project.config_summary.talk_ai_provider = "vllm_omni".into();
         project.config_summary.talk_ai_avatar_model.clear();
         assert_eq!(shown("core.talk_ai", &project), [named(value::PARTNER, &words(ng::stage2::SUMMARY_TALK_AI_LOCAL))]);
@@ -1254,7 +1382,7 @@ mod tests {
     }
 
     #[test]
-    fn all_16_kinds_produce_non_empty_real_status_lines_and_stop_reason_prefixes() {
+    fn every_kind_produces_non_empty_real_status_lines_and_stop_reason_prefixes() {
         let _lang = astarot_i18n::testing::use_language("ja");
         let project = sample_project_with_config();
         for &kind in ADDABLE_NODE_KINDS {
@@ -1301,7 +1429,9 @@ mod tests {
             drop_graph_xy: [400, 200],
         }));
         let kinds = dialog.filtered_kinds();
-        assert!(kinds.contains(&"core.asr"));
+        // The services recognize on Windows alone.
+        assert!(kinds.contains(&"core.asr.speechcpp"));
+        assert!(!kinds.contains(&"core.asr.groq"));
         assert!(kinds.contains(&"core.rvc"));
         assert!(kinds.contains(&"core.talk_ai"));
         assert!(kinds.contains(&"core.output"));
@@ -1313,11 +1443,23 @@ mod tests {
     }
 
     #[test]
-    fn canonical_tts_and_ocr_use_accurate_engine_neutral_names_and_descriptions() {
+    fn a_node_is_named_and_described_for_what_runs_it() {
         let _lang = astarot_i18n::testing::use_language("ja");
+        let named = runtimes::RUNTIMES.map(|runtime| display_kind_name(runtime.kind));
+        assert_eq!(named, [
+            "ASR（speech.cpp）", "ASR（Groq Whisper）", "ASR（OpenAI Whisper）", "ASR（Deepgram）", "ASR（カスタムWhisperサーバー）",
+            "TTS（speech.cpp）", "TTS（VOICEVOX）", "TTS（外部のVOICEVOX）", "TTS（COEIROINK）", "TTS（AivisSpeech）", "TTS（SHAREVOX）",
+        ]);
+        // The engines that the user starts are told apart by their names alone.
+        for runtime in runtimes::RUNTIMES.iter().filter(|runtime| runtime.feature == runtimes::SPEECH) {
+            assert_eq!(kind_description(runtime.kind).starts_with("自分で起動して"), !runtime.in_app(), "{}", runtime.kind);
+        }
+        // Audio that leaves this PC is said, with the name of who gets it.
+        for (kind, service) in [("core.asr.groq", "Groq"), ("core.asr.openai", "OpenAI"), ("core.asr.deepgram", "Deepgram")] {
+            assert!(kind_description(kind).contains(&format!("{service}へ送って")), "{kind}");
+        }
+        // The names of the features stay for the lines that speak of no node.
         assert_eq!(display_kind_name("core.tts"), ng::node_kind::TTS.to_string());
-        assert_eq!(kind_description("core.tts"), ng::stage2::DESC_TTS.to_string());
-        assert_ne!(kind_description("core.tts"), kind_description("core.tts.irodori"));
         assert_eq!(kind_description("core.ocr"), ng::stage2::DESC_OCR.to_string());
         assert_ne!(kind_description("core.ocr"), kind_description("core.plugin"));
     }

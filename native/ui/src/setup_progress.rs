@@ -12,6 +12,7 @@
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
+use astarot_core::controller::messages::plan::runtimes;
 use serde_json::Value;
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -486,14 +487,14 @@ fn next_feature(features: &[FeatureProgress]) -> Option<&FeatureProgress> {
 pub(crate) fn for_workflow(mut inputs: SetupInputs, active: Option<&astarot_core::controller::messages::plan::Project>) -> SetupProgress {
     let Some(project) = active else { return evaluate(&inputs) };
     let graph = &project.graph;
-    if !graph.nodes.iter().all(|n| match n.kind.as_str() {
+    if !graph.nodes.iter().all(|n| match runtimes::feature_of(&n.kind) {
         "core.mic" | "core.asr" | "core.caption" => true,
         "core.translate" => !graph.node_is_enabled_in_graph(&n.id),
         _ => false,
     }) {
         return evaluate(&inputs);
     }
-    let kind = |id: &str| graph.nodes.iter().find(|n| n.id == id).map(|n| n.kind.as_str());
+    let kind = |id: &str| graph.nodes.iter().find(|n| n.id == id).map(|n| runtimes::feature_of(&n.kind));
     // Templates start with their nodes off. Only the links must be enabled.
     if !graph.edges.iter().any(|edge| {
         edge.is_enabled() && kind(&edge.from[0]) == Some("core.mic") && kind(&edge.to[0]) == Some("core.asr")

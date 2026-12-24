@@ -26,7 +26,7 @@ use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::{voice as voice_text, voice_ui};
 use astarot_i18n::tr;
 use cpui::{Key, Response, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_readout, working_field};
 use serde_json::Value;
 
 use super::edit_session::UNSAVED_ID;
@@ -36,6 +36,7 @@ use super::search::NodeMeta;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::device_page::{self, DeviceList, Source, device_choices, device_options};
 use crate::language_settings::engine_label;
+use crate::setting_rows::work_of;
 use crate::{rvc_page, tts_page};
 
 /// How long a stepped or typed number rests before it is taken: holding a step is one change.
@@ -106,6 +107,13 @@ pub struct NodeSetting {
     pub problem: Option<String>,
     /// Whether the node holds the value itself, and not the common settings or the workflow.
     pub own: bool,
+}
+
+impl NodeSetting {
+    /// Whether what it offers is being read.
+    fn reads(&self) -> bool {
+        self.reason.as_ref().is_some_and(|reason| *reason == feedback::LOADING.to_string())
+    }
 }
 
 /// The capture of the common settings, and the devices to choose from.
@@ -567,8 +575,8 @@ impl NodeSettings {
             "core.translate" if meta.route_id.is_none() => &[SettingId::LanguagePreset],
             "core.translate" => &[SettingId::Translate, SettingId::LanguagePreset],
             "core.rvc" => &[SettingId::RvcPitch, SettingId::RvcBlend],
-            "core.tts.irodori" => &[SettingId::Voice],
-            "core.tts" if tts_page::engine_of(&self.values.voice) == tts_page::SPEECHCPP => &[SettingId::Voice],
+            // The voices of the other engines come with terms to read: the common settings show them.
+            "core.tts.speechcpp" => &[SettingId::Voice],
             "core.output" => &[SettingId::OutputDevice],
             _ => &[],
         }
@@ -797,7 +805,8 @@ impl NodeSettings {
                 if index > 0 {
                     layout.divider(ui);
                 }
-                let below = row.reason.clone().or_else(|| row.hint.clone());
+                // The field says that its list is being read: words under it would move the rows below.
+                let below = row.reason.clone().filter(|_| !row.reads()).or_else(|| row.hint.clone());
                 let mut show = |ui: &mut Ui<'_>| {
                     self.field(ui, theme, meta, true, row, &row.label, true, &mut actions);
                 };
@@ -898,11 +907,14 @@ impl NodeSettings {
                 }
                 SettingInput::Choice { value, options } => {
                     let mut chosen = value.clone();
-                    let mut select = ui.select(&mut chosen, options).small().w_fill().disabled(row.disabled).tab_stop(keyboard).aria_label(name);
-                    if let Some(told) = &told {
-                        select = select.aria_description(told);
-                    }
-                    response = Some(select.response());
+                    let reads = row.reads().then(|| work_of(Some(feedback::LOADING))).flatten();
+                    response = Some(working_field(ui, theme, reads.as_ref(), |ui| {
+                        let mut select = ui.select(&mut chosen, options).small().w_fill().disabled(row.disabled).tab_stop(keyboard).aria_label(name);
+                        if let Some(told) = &told {
+                            select = select.aria_description(told);
+                        }
+                        select.response()
+                    }));
                     if chosen != *value {
                         changed = Some(SettingValue::Choice(chosen));
                     }
@@ -1141,12 +1153,13 @@ mod tests {
         assert_eq!(ids(&shown, "core.translate"), [Translate, LanguagePreset]);
         assert_eq!(ids(&shown, "core.rvc"), [RvcPitch, RvcBlend]);
         assert_eq!(ids(&shown, "core.output"), [OutputDevice]);
-        assert_eq!(ids(&shown, "core.tts.irodori"), [Voice]);
-        assert_eq!(ids(&shown, "core.tts"), [Voice]);
-        // The other engine's voices come with terms to read: the common settings show them.
-        shown.settings.values.voice["japanese_engine"] = json!("voicevox");
-        assert_eq!(ids(&shown, "core.tts"), []);
-        for kind in ["core.asr", "core.tts.voicevox", "core.chatbox", "core.caption", "core.file.wav", "core.talk_ai", "core.plugin", "core.chat", "core.ocr"] {
+        // Whatever engine the common settings use.
+        for engine in ["speechcpp", "voicevox"] {
+            shown.settings.values.voice["japanese_engine"] = json!(engine);
+            assert_eq!(ids(&shown, "core.tts.speechcpp"), [Voice]);
+            assert_eq!(ids(&shown, "core.tts.voicevox_app"), []);
+        }
+        for kind in ["core.asr.speechcpp", "core.asr.groq", "core.tts.voicevox_core", "core.chatbox", "core.caption", "core.file.wav", "core.talk_ai", "core.plugin", "core.chat", "core.ocr"] {
             assert_eq!(ids(&shown, kind), [], "{kind}");
         }
         // A translation of no route has none of its settings.
@@ -1228,7 +1241,7 @@ mod tests {
         let of = |shown: &Shown, kind: &str, id| { let row = shown.row(kind, id, true, true); (row.input, row.own) };
         let voice = |value: &str| SettingInput::Text { value: value.into(), placeholder: voice_ui::VOICE_NONE.to_string() };
         assert_eq!(of(&shown, "core.rvc", SettingId::RvcPitch), (number(4.0), false));
-        assert_eq!(of(&shown, "core.tts", SettingId::Voice), (voice("ryan"), false));
+        assert_eq!(of(&shown, "core.tts.speechcpp", SettingId::Voice), (voice("ryan"), false));
         let options = vec![("a".to_owned(), "A".to_owned()), ("b".to_owned(), "B".to_owned())];
         assert_eq!(of(&shown, "core.output", SettingId::OutputDevice), (SettingInput::Choice { value: "a".into(), options: options.clone() }, false));
 
@@ -1237,7 +1250,7 @@ mod tests {
         shown.own("out.audio", NodeValue::Output { id: "b".into(), name: "B".into() });
         assert_eq!(of(&shown, "core.rvc", SettingId::RvcPitch), (number(-3.0), true));
         assert!(!shown.row("core.rvc", SettingId::RvcBlend, true, true).own, "each setting is the node's own by itself");
-        assert_eq!(of(&shown, "core.tts", SettingId::Voice), (voice(""), true));
+        assert_eq!(of(&shown, "core.tts.speechcpp", SettingId::Voice), (voice(""), true));
         assert_eq!(of(&shown, "core.output", SettingId::OutputDevice), (SettingInput::Choice { value: "b".into(), options: options.clone() }, true));
         // A device that is gone keeps the name it had.
         shown.own("out.audio", NodeValue::Output { id: "c".into(), name: "Desk".into() });

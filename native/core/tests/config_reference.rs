@@ -133,7 +133,8 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // it recognized. ROUTE_SWITCHES (#1077) too: the Python backend had no route switches. SEND_MESSAGE_TO_VRC_CONFIRMED
 // too: the Python backend had no launcher in VR to ask it. SAFE_MODE
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
-const CORE_ONLY_KEYS: [&str; 53] = [
+// TTS_ENGINE_VOICES too: the Python backend kept the voice of the engine in use alone.
+const CORE_ONLY_KEYS: [&str; 54] = [
     "SEND_MESSAGE_TO_VRC_CONFIRMED",
     "WORKFLOW_CARD_DISMISSED",
     "WORKFLOW_SIDEBAR_COLLAPSED",
@@ -187,6 +188,7 @@ const CORE_ONLY_KEYS: [&str; 53] = [
     "VRCHAT_PRESENCE_CHECK",
     "MIC_CONFIRM_BEFORE_SEND",
     "ROUTE_SWITCHES",
+    "TTS_ENGINE_VOICES",
 ];
 const CORE_ONLY_AUTH_KEYS: [&str; 2] = ["Google_Cloud_API", "Papago_API"];
 /// The engines the core adds after DeepL (the official APIs, #277).

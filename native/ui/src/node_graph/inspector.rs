@@ -311,15 +311,9 @@ impl Band {
     fn show(&self, ui: &mut Ui<'_>, theme: &SegalTheme, usage: Option<&str>) -> Option<InspectorAction> {
         let p = theme.palette;
         let warns = matches!(self.mark, ItemMark::Attention | ItemMark::Failed);
-        let (ground, edge) = match self.mark {
-            ItemMark::Attention => (segal_cpui::tint_over(p.warning_tint, p.surface), p.state_warning),
-            ItemMark::Failed => (segal_cpui::tint_over(p.state_failed.alpha(0.12), p.surface), p.state_failed),
-            _ => (p.surface, p.border),
-        };
         let turn = segal_cpui::mark_turn(ui, theme, self.mark);
         let mut open = None;
-        ui.row().w_fill().px(theme.spacing.medium).py(theme.spacing.small).gap(theme.spacing.small).items_start()
-            .bg(ground).border(1.0, edge).rounded(theme.radii.control)
+        ui.row().w_fill().px(theme.spacing.xsmall).py(theme.spacing.xsmall).gap(theme.spacing.small).items_start()
             .children(|ui| {
                 let size = theme.typography.body.round();
                 let mark = self.mark;
@@ -345,7 +339,7 @@ impl Band {
                         ui.text(usage).w_fill().text_size(theme.typography.description).text_color(p.secondary_text);
                     }
                     if let Some((way, label)) = self.way.as_ref().and_then(|way| Some((way, super::idle::way_label(way)?)))
-                        && ui.button(label).small().outline().clicked()
+                        && segal_cpui::text_link(ui, theme, &label, None).clicked()
                     {
                         open = Some(way.clone());
                     }
@@ -410,7 +404,8 @@ pub(super) fn show_inspector(
     let band = Band::of(meta, emergency_stopped);
     // What a node lacks comes before what it would use.
     let usage = if matches!(band.mark, ItemMark::Attention | ItemMark::Failed) && band.way != Some(InspectorAction::OpenResources) { None } else {
-        models.usage(meta, &settings.state.values.voice, meta.card_state == NodeCardState::Running)
+        let listening = node.is_some_and(|node| super::node_models::is_listening(node, &project.graph));
+        models.usage(meta, listening, meta.card_state == NodeCardState::Running)
     };
     // A short panel scrolls everything under its heading.
     let tall = panel.h >= FIXED_PARTS_FROM * scale;

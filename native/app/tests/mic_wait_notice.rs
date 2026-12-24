@@ -348,11 +348,14 @@ fn a_model_is_applied_while_mic_input_listens_through_another_server() {
     run.stage.frames_until("the model downloads", |stage| stage.says(&PHASE_DOWNLOADING.to_string()));
     run.capture.stall(Source::Mic, true);
     run.turn_on();
-    run.stage.frames_until("Mic input turns on during the download", |_| realtime.snapshot().mic_active);
+    // Mic input is on before its microphone has opened.
+    let capture = run.capture.clone();
+    run.stage.frames_until("Mic input records during the download", |_| {
+        realtime.snapshot().mic_active && capture.running(Source::Mic) == 1
+    });
     assert_eq!(saved(), "");
     let opens = |run: &Run| run.capture.opened().iter().filter(|(source, _)| *source == Source::Mic).count();
     let opened = opens(&run);
-    assert!(opened > 0);
 
     drop(let_download_go);
     run.stage.frames_until("the model is applied", |_| saved().ends_with("asr.gguf"));

@@ -35,7 +35,7 @@ use astarot_i18n::keys::cpui::settings::translation::APPLYING;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::{FontWeight, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, fold, progress, separator, status_readout};
+use segal_cpui::{FieldWork, ReadoutTone, SegalTheme, dialog, fold, progress, separator, status_readout};
 use serde_json::{Value, json};
 
 use astarot_core::config::{Config, keys};
@@ -788,6 +788,35 @@ impl ModelDownloads {
             // The answer to the request names its job. What is here already was sent to be checked.
             None => !pending.explicit && !self.is_downloaded(&pending.id),
         }
+    }
+
+    /// What the field that `destination` fills shows while [`Self::is_busy`]: a model of its own on
+    /// its way, with how much of it has come, or that it waits for another one.
+    pub(crate) fn field_work(&self, destination: &str) -> Option<FieldWork> {
+        if !self.is_busy() {
+            return None;
+        }
+        let kind = if destination == "asr_listening" { "asr" } else { destination };
+        // Where an apply waits for a download, it knows better which field that one is for.
+        let fills = |id: &str| match self.pending_apply.as_ref().filter(|pending| pending.id == id) {
+            Some(pending) => pending.destination() == destination,
+            None => destination == kind && self.models.iter().any(|model| model.id == id && model.target == kind),
+        };
+        let coming = self.jobs.iter().find(|(id, job)| {
+            job.action == "download" && matches!(job.phase.as_str(), "queued" | "downloading") && fills(id)
+        });
+        let work = |words: Key, own| FieldWork { words: words.to_string(), fraction: None, with_amount: None, own };
+        let Some((_, job)) = coming else {
+            return Some(if self.coming(destination) { work(APPLYING, true) } else { work(self.waits_for(), false) });
+        };
+        let mut work = work(text::PHASE_DOWNLOADING, true);
+        if job.total_bytes > 0 {
+            let part = (job.received_bytes as f64 / job.total_bytes as f64).clamp(0.0, 1.0);
+            work.fraction = Some(part as f32);
+            // Down to the whole percent: 100% is a download that is done.
+            work.with_amount = Some(tr!(text::PHASE_PERCENT, words = &work.words, percent = (part * 100.0) as u32).to_string());
+        }
+        Some(work)
     }
 
     /// Whether the apply was sent and its reply has yet to be consumed.
@@ -2644,6 +2673,39 @@ mod tests {
             list.set_for_test(&json!({}), &json!({"jobs":{"asr":{"job_id":"a","action":action,"phase":phase}}}));
             assert_eq!(list.waits_for(), words, "{action} {phase}");
         }
+    }
+
+    /// The field that a download fills says how far it is. The others keep what they show.
+    #[test]
+    fn a_field_shows_the_work_of_its_own_model() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let catalog = json!({"models":[
+            {"id":"heard","name":"ASR","target":"asr","total_bytes":200,"license":"MIT"},
+            {"id":"voice","name":"TTS","target":"japanese","total_bytes":200,"license":"MIT"},
+        ]});
+        let job = |id: &str, phase: &str, received: u64| json!({"jobs":{id:{"job_id":"a","action":"download","phase":phase,"received_bytes":received,"total_bytes":200}}});
+        let mut list = ModelDownloads::default();
+        list.set_for_test(&catalog, &json!({"jobs":{}}));
+        assert_eq!(list.field_work("asr"), None);
+
+        list.apply_state(&job("voice", "downloading", 91));
+        let own = list.field_work("japanese").expect("its own model");
+        assert_eq!((own.own, own.fraction, own.with_amount.as_deref()), (true, Some(0.455), Some("Downloading model… (45%)")));
+        for other in ["asr", "asr_listening", "multilingual"] {
+            assert_eq!(list.field_work(other).map(|work| (work.own, work.fraction)), Some((false, None)), "{other}");
+        }
+
+        // A recognizer fills the field it was taken for.
+        list.apply_state(&job("heard", "downloading", 200));
+        assert_eq!(list.field_work("asr").unwrap().with_amount.as_deref(), Some("Downloading model… (100%)"));
+        list.pending_apply = Some(PendingApply {
+            explicit: false, id: "heard".into(), target: "asr".into(), speaker: true, retry_if_busy: false, job_id: Some("a".into()), expected: Value::Null,
+        });
+        assert_eq!(["asr", "asr_listening"].map(|field| list.field_work(field).unwrap().own), [false, true]);
+        // Once it is here it is applied, and nobody can tell how long that takes.
+        list.apply_state(&job("heard", "verifying", 200));
+        let applied = list.field_work("asr_listening").unwrap();
+        assert_eq!((applied.words, applied.fraction, applied.own), (APPLYING.to_string(), None, true));
     }
 
     #[test]

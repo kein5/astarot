@@ -1,5 +1,6 @@
 //! The settings whose value is an object of the core's own, as Rust types (#1477): the
-//! experimental features, the route switches, the avatar link's parameters and the message formats.
+//! experimental features, the route switches, each speech engine's voice, the avatar link's parameters
+//! and the message formats.
 //!
 //! Each setting's check in [`schema`](super::schema) keeps the rules: which fields a request may
 //! change and what the value keeps of a saved file. A type here reads the value the check left,
@@ -9,6 +10,7 @@
 
 use super::schema::{AVATAR_PARAMETER_NAMES, EXPERIMENTAL_FEATURE_IDS};
 use super::typed::SettingValue;
+use astarot_tts::settings::{ENGINES, EngineVoice, SPEECHCPP, VoiceSettings};
 use serde_json::{Map, Value, json};
 
 /// `EXPERIMENTAL_FEATURES`: the experimental features the user turned on (#361), one switch per
@@ -112,6 +114,68 @@ impl SettingValue for RouteSwitches {
             .map(|(id, route)| (id.to_string(), json!({ "on": route.on, "translate": route.translate })))
             .collect();
         Value::Object(routes)
+    }
+    fn holds(value: &Value) -> bool {
+        Self::from_stored(value).to_stored() == *value
+    }
+}
+
+/// `TTS_ENGINE_VOICES`: the voice last chosen for each engine but speech.cpp. The speech settings hold
+/// a voice for the engine they use alone, and a node of a workflow may read with another engine: it
+/// takes the voice here.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EngineVoices(std::collections::BTreeMap<String, EngineVoice>);
+
+impl EngineVoices {
+    pub fn get(&self, engine: &str) -> Option<&EngineVoice> {
+        self.0.get(engine)
+    }
+
+    /// Keeps the voice `settings` read Japanese with, where their engine has voices of its own and
+    /// one is chosen. Answers whether that changed anything.
+    pub(crate) fn remember(&mut self, settings: &VoiceSettings) -> bool {
+        if settings.japanese_engine == SPEECHCPP || settings.engine_voice_id.is_empty() {
+            return false;
+        }
+        let voice = EngineVoice {
+            id: settings.engine_voice_id.clone(),
+            speaker: settings.engine_voice_speaker.clone(),
+            style: settings.engine_voice_style.clone(),
+        };
+        self.0.insert(settings.japanese_engine.clone(), voice.clone()) != Some(voice)
+    }
+
+    /// The value as the setting keeps it, or `None` for one of another shape. An engine this
+    /// version does not know is left out, so a file saved by a later version still loads.
+    pub(crate) fn normalize(value: &Value) -> Option<Value> {
+        let mut voices = Self::default();
+        for (engine, voice) in value.as_object()? {
+            let text = |field: &str| voice.get(field).and_then(Value::as_str).map(str::to_owned);
+            let voice = EngineVoice { id: text("id")?, speaker: text("speaker")?, style: text("style")? };
+            if engine == SPEECHCPP || !ENGINES.contains(&engine.as_str()) {
+                continue;
+            }
+            // The speech settings take the voice as their own.
+            VoiceSettings::from_value(&json!({
+                "engine_voice_id": voice.id, "engine_voice_speaker": voice.speaker, "engine_voice_style": voice.style,
+            })).ok().filter(|settings| !settings.engine_voice_id.is_empty())?;
+            voices.0.insert(engine.clone(), voice);
+        }
+        Some(voices.to_stored())
+    }
+}
+
+impl SettingValue for EngineVoices {
+    fn from_stored(value: &Value) -> Self {
+        let voice = |value: &Value| {
+            let text = |field: &str| value.get(field).and_then(Value::as_str).unwrap_or_default().to_owned();
+            EngineVoice { id: text("id"), speaker: text("speaker"), style: text("style") }
+        };
+        Self(value.as_object().into_iter().flatten().map(|(engine, value)| (engine.clone(), voice(value))).collect())
+    }
+    fn to_stored(&self) -> Value {
+        let voices = self.0.iter().map(|(engine, voice)| (engine.clone(), json!({ "id": voice.id, "speaker": voice.speaker, "style": voice.style })));
+        Value::Object(voices.collect())
     }
     fn holds(value: &Value) -> bool {
         Self::from_stored(value).to_stored() == *value

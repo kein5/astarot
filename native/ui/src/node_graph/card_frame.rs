@@ -14,13 +14,12 @@ pub enum CardIconGlyph {
     Glossary,
     VoiceChanger,
     TalkAi,
-    Voicevox,
-    Irodori,
+    Speech,
     Caption,
     Chatbox,
     VirtualMic,
     SpeakerOut,
-    SubtitleFile,
+    File,
     Plugin,
 }
 
@@ -186,17 +185,22 @@ pub fn draw_kind_icon_zoomed(p: &mut cpui::Painter<'_>, glyph: CardIconGlyph, ce
             p.stroke_path(&path.path, stroke, color);
         }
         CardIconGlyph::TalkAi => {
-            // Four-point sparkle star.
-            path.move_to(cx, cy - 8.0)
-                .cubic_to(cx + 1.0, cy - 1.5, cx + 1.5, cy - 1.0, cx + 8.0, cy)
-                .cubic_to(cx + 1.5, cy + 1.0, cx + 1.0, cy + 1.5, cx, cy + 8.0)
-                .cubic_to(cx - 1.0, cy + 1.5, cx - 1.5, cy + 1.0, cx - 8.0, cy)
-                .cubic_to(cx - 1.5, cy - 1.0, cx - 1.0, cy - 1.5, cx, cy - 8.0)
-                .close();
-            p.fill_path(&path.path, FillRule::NonZero, color.alpha(0.25));
+            // A round bubble with a face: someone to talk with.
+            path.move_to(cx - 4.8, cy + 4.6)
+                .cubic_to(cx - 9.6, cy + 1.2, cx - 8.4, cy - 7.8, cx, cy - 7.8)
+                .cubic_to(cx + 10.0, cy - 7.8, cx + 10.0, cy + 6.2, cx, cy + 6.2)
+                .cubic_to(cx - 0.8, cy + 6.2, cx - 1.6, cy + 6.1, cx - 2.3, cy + 5.9)
+                .line_to(cx - 6.4, cy + 7.8)
+                .close()
+                .move_to(cx - 2.5, cy - 3.0)
+                .line_to(cx - 2.5, cy - 2.2)
+                .move_to(cx + 2.5, cy - 3.0)
+                .line_to(cx + 2.5, cy - 2.2)
+                .move_to(cx - 3.0, cy + 0.9)
+                .cubic_to(cx - 1.6, cy + 2.9, cx + 1.6, cy + 2.9, cx + 3.0, cy + 0.9);
             p.stroke_path(&path.path, stroke, color);
         }
-        CardIconGlyph::Voicevox => {
+        CardIconGlyph::Speech => {
             // Speech bubble with waveform bars inside.
             path.move_to(cx - 7.0, cy - 5.5)
                 .line_to(cx + 7.0, cy - 5.5)
@@ -213,16 +217,6 @@ pub fn draw_kind_icon_zoomed(p: &mut cpui::Painter<'_>, glyph: CardIconGlyph, ce
                 .move_to(cx + 3.0, cy - 1.5)
                 .line_to(cx + 3.0, cy + 0.8);
             p.stroke_path(&path.path, stroke, color);
-        }
-        CardIconGlyph::Irodori => {
-            // Music/voice note with curved wave.
-            path.move_to(cx - 2.0, cy + 5.0)
-                .line_to(cx - 2.0, cy - 6.0)
-                .line_to(cx + 6.0, cy - 7.5)
-                .line_to(cx + 6.0, cy + 3.0);
-            p.stroke_path(&path.path, stroke, color);
-            p.rounded(place(Rect::new(cx - 6.2, cy + 2.5, 5.2, 4.4)), 2.2 * zoom, color);
-            p.rounded(place(Rect::new(cx + 1.8, cy + 0.8, 5.2, 4.4)), 2.2 * zoom, color);
         }
         CardIconGlyph::Caption => {
             // Subtitle frame with two caption lines at bottom.
@@ -270,7 +264,7 @@ pub fn draw_kind_icon_zoomed(p: &mut cpui::Painter<'_>, glyph: CardIconGlyph, ce
             p.rounded(place(Rect::new(cx - 8.2, cy + 0.5, 3.6, 6.2)), 1.5 * zoom, color);
             p.rounded(place(Rect::new(cx + 4.6, cy + 0.5, 3.6, 6.2)), 1.5 * zoom, color);
         }
-        CardIconGlyph::SubtitleFile => {
+        CardIconGlyph::File => {
             // Document outline with folded corner and text lines.
             path.move_to(cx - 5.5, cy - 7.5)
                 .line_to(cx + 2.0, cy - 7.5)

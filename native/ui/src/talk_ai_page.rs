@@ -10,6 +10,7 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
+use crate::way_out::{open_page, told_with_link};
 use crate::core_link::{CoreLink, RequestSlot, endpoint, talk_ai::Phase};
 use crate::setting_rows::{
     ChoiceRow, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, key_placeholder, multiline_field, refusal_words, said_under, switch_row,
@@ -349,9 +350,7 @@ impl TalkAiPage {
         };
         if review.microphone.is_none() {
             blocked = true;
-            status_readout(ui, theme, ReadoutTone::Warning, &text::errors::TALK_MICROPHONE_MISSING.to_string());
-            let label = tr!(astarot_i18n::keys::main_page::feature_settings::OPEN_PAGE, page = PageId::Device.label().to_string()).to_string();
-            let device = ui.button(label).small().outline().response();
+            let device = told_with_link(ui, theme, ReadoutTone::Warning, &text::errors::TALK_MICROPHONE_MISSING.to_string(), &open_page(PageId::Device));
             page.tab_stop(&device);
             if device.clicked() {
                 open = Some(PageId::Device);

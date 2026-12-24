@@ -43,6 +43,7 @@ pub mod quick_settings;
 pub mod realtime;
 mod recognition_language;
 pub mod resources_page;
+mod role_icon;
 pub mod runtime_setup;
 pub mod rvc_page;
 pub mod saved_phrases_page;
@@ -62,6 +63,7 @@ pub mod updater_page;
 pub mod user_models;
 pub mod virtual_mic;
 pub mod vrchat_page;
+mod way_out;
 pub mod voice_controls;
 pub mod vr_ui;
 

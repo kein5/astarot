@@ -10,7 +10,7 @@ use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
     GraphEdge, GraphNode, PortKind, ports_for_kind,
 };
-use astarot_core::controller::messages::plan::view_state::{PAN_LIMIT, ZOOM_FIT_MIN, ZOOM_MAX, ZOOM_MIN};
+use astarot_core::controller::messages::plan::view_state::{PAN_LIMIT, SavedViewport, ZOOM_FIT_MIN, ZOOM_MAX, ZOOM_MIN};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
@@ -424,13 +424,16 @@ struct Glide {
 #[derive(Debug, Default)]
 pub struct GraphCanvas {
     pub camera: Camera,
+    /// How far under the tools the canvas begins: a line may stand between them.
+    lower_by: f32,
     glide: Option<Glide>,
     pub viewport: Rect,
     /// Window-space rectangle currently covered by an overlaid detail or search panel.
     /// Pointer events inside this rectangle belong to the overlay and never pan/zoom the canvas.
     pub overlay_rect: Option<Rect>,
-    /// What stands over the graph and is not a part of it: the notifications, and the words of a stop.
-    pub(super) notice_rects: [Option<Rect>; 4],
+    /// What stands over the graph and is not a part of it: the notifications, the tools of a selection
+    /// and the words of a step under way.
+    pub(super) notice_rects: [Option<Rect>; 5],
     /// Window-space rectangle of the view commands floating over the canvas. A press or the end of
     /// a wire there never reaches the graph under them. The wheel and a pinch zoom as beside them.
     pub(super) tools_rect: Option<Rect>,
@@ -520,6 +523,33 @@ impl GraphCanvas {
     }
 
     /// Moves the camera to `to` over the next frames. [`Self::camera`] stays the only view.
+    /// Lets the canvas begin `by` under the tools. What it shows keeps its place in the window.
+    pub(super) fn begin_lower(&mut self, by: f32) {
+        let up = by - std::mem::replace(&mut self.lower_by, by);
+        if up == 0.0 {
+            return;
+        }
+        self.camera.pan_y -= up;
+        if let Some(glide) = &mut self.glide {
+            for camera in [&mut glide.from, &mut glide.to, &mut glide.shown] {
+                camera.pan_y -= up;
+            }
+        }
+        if let Some(DragGesture::Pan { start_pan, .. }) = &mut self.drag {
+            start_pan.1 -= up;
+        }
+    }
+
+    /// The view of a workflow as it is kept: as if the canvas began right under the tools.
+    pub(super) fn view_to_keep(&self) -> SavedViewport {
+        let camera = self.resting_camera();
+        SavedViewport { zoom: camera.zoom, pan: [camera.pan_x, camera.pan_y + self.lower_by] }
+    }
+
+    pub(super) fn show_kept_view(&mut self, view: SavedViewport) {
+        self.camera = Camera { zoom: view.zoom, pan_x: view.pan[0], pan_y: view.pan[1] - self.lower_by };
+    }
+
     pub(super) fn glide_to(&mut self, to: Camera) {
         self.glide = Some(Glide { from: self.camera, to, start: None, shown: self.camera });
     }
@@ -832,9 +862,10 @@ impl GraphCanvas {
             let (lx, ly) = camera.graph_to_local(snapped.0, snapped.1);
             let (glyph, color) = kind_visual(kind, theme);
             let (in_p, out_p) = ports_for_kind(kind);
-            Some((lx, ly, display_kind_name(kind), glyph, color, in_p.len(), out_p.len()))
+            Some((lx, ly, ghost_name(ui, card_name_size(theme, camera.zoom), kind), glyph, color, in_p.len(), out_p.len()))
         });
-        let theme_copy = *theme;
+        let mut ghost_theme = *theme;
+        ghost_theme.typography.subheading = card_name_size(theme, camera.zoom);
 
         let (_, outer_resp) = ui
             .stack()
@@ -983,13 +1014,14 @@ impl GraphCanvas {
                             paint_temp_wire(p, from_g, to_g, color, camera);
                         }
                         if let Some((lx, ly, ref title, glyph, color, in_c, out_c)) = ghost_preview {
+                            let size = camera.zoom * if camera.zoom >= LOD_DETAIL_THRESHOLD { 1.1 } else { 1.5 };
                             paint_ghost_card(
                                 p,
-                                &theme_copy,
+                                &ghost_theme,
                                 (lx, ly),
                                 camera.zoom,
                                 title,
-                                |p, center, color| super::card_frame::draw_kind_icon(p, glyph, center, color),
+                                |p, center, color| super::card_frame::draw_kind_icon_zoomed(p, glyph, center, size, color),
                                 color,
                                 in_c,
                                 out_c,
@@ -1674,7 +1706,7 @@ impl GraphCanvas {
                                 WIRE_SNAP_RADIUS,
                                 self.camera,
                                 viewport,
-                                &[self.notice_rects[0], self.notice_rects[1], self.notice_rects[2], self.notice_rects[3], self.overlay_rect, self.tools_rect],
+                                &[self.notice_rects.as_slice(), &[self.overlay_rect, self.tools_rect]].concat(),
                             ) {
                                 let (from_node, from_port, to_node, to_port) = match wire.from_dir {
                                     PortDirection::Out => (wire.from_node, wire.from_port, target_node, target_port),
@@ -1877,6 +1909,29 @@ pub fn node_aria_label(meta: &NodeMeta, selected: bool) -> String {
 /// Draws the card of a node as its own focusable CPUI widget inside the transformed graph
 /// container, and its settings while it is open. Answers the response of the card, how its settings
 /// were used, and whether the handle that opens and closes them was pressed.
+/// How large a card writes its name at `zoom`. Drawn small, it is larger than the rest of the card.
+fn card_name_size(theme: &SegalTheme, zoom: f32) -> f32 {
+    if zoom < LOD_DETAIL_THRESHOLD { theme.typography.subheading.max((10. / zoom).min(30.)) } else { theme.typography.subheading }
+}
+
+/// The name a new card of `kind` will have: a short one where the full one has no room.
+fn ghost_name(ui: &Ui<'_>, name_size: f32, kind: &str) -> String {
+    let font = cpui::Font::ui(name_size).weight(cpui::FontWeight::SEMIBOLD);
+    fitting_name(display_kind_name(kind), super::catalog::shorter_card_names(kind), |name| ui.font_system().measure(font, name) <= TITLE_W)
+}
+
+/// The first of a card's names that fits, or else its last one.
+fn fitting_name(full: String, shorter: Vec<String>, fits: impl Fn(&str) -> bool) -> String {
+    let mut name = full;
+    for shorter in shorter {
+        if fits(&name) {
+            break;
+        }
+        name = shorter;
+    }
+    name
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_node_widget(
     ui: &mut Ui<'_>,
@@ -1954,11 +2009,7 @@ fn render_node_widget(
     let ports = in_owned.iter().chain(&out_owned).map(|port| port.1.as_str()).collect::<Vec<_>>().join(", ");
     let aria = if ports.is_empty() { aria } else { format!("{aria}\n{ports}") };
     let title = meta.title.clone();
-    let short = if node.custom_name().is_none() {
-        super::catalog::short_card_name(&node.kind)
-    } else {
-        None
-    };
+    let shorter = if node.custom_name().is_none() { super::catalog::shorter_card_names(&node.kind) } else { Vec::new() };
     let level = meta.level;
     let fields = settings.state.fields(meta);
     let has_settings = !fields.is_empty();
@@ -1984,9 +2035,7 @@ fn render_node_widget(
     let size = theme.typography.description.max((10. / zoom).min(20.));
     theme_copy.typography.description = size;
     // Keep names legible at Fit without changing the card or its hit targets.
-    if !show_detail {
-        theme_copy.typography.subheading = theme.typography.subheading.max((10. / zoom).min(30.));
-    }
+    theme_copy.typography.subheading = card_name_size(theme, zoom);
 
     let settings_full = layout.height(&fields);
     let settings_h = settings_full * grown;
@@ -2039,14 +2088,10 @@ fn render_node_widget(
                     .collect();
 
                 let font = cpui::Font::ui(theme_copy.typography.subheading).weight(cpui::FontWeight::SEMIBOLD);
-                let label = if p.measure(font, &title) > TITLE_W + width - CARD_WIDTH {
-                    short.as_deref().unwrap_or(&title)
-                } else {
-                    &title
-                };
+                let label = fitting_name(title, shorter, |name| p.measure(font, name) <= TITLE_W + width - CARD_WIDTH);
                 let spec = CardFrameSpec {
                     width,
-                    title: label,
+                    title: &label,
                     icon_color,
                     confirmed,
                     toggle_on,
@@ -2475,6 +2520,23 @@ mod tests {
     }
 
     #[test]
+    fn a_card_with_less_room_drops_the_feature_from_its_name_and_never_the_runtime() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let name = |kind: &str, letters: usize| {
+            fitting_name(display_kind_name(kind), super::super::catalog::shorter_card_names(kind), |name| name.chars().count() <= letters)
+        };
+        for (kind, full, middle, least) in [
+            ("core.asr.speechcpp", "ASR（speech.cpp）", "speech.cpp", "speech.cpp"),
+            ("core.asr.custom", "ASR（カスタムWhisperサーバー）", "ASR（カスタム）", "カスタム"),
+            ("core.tts.voicevox_core", "TTS（VOICEVOX）", "VOICEVOX", "VOICEVOX"),
+            ("core.chatbox", "VRChatチャット送信", "VRC送信", "VRC送信"),
+            ("core.mic", "マイク", "マイク", "マイク"),
+        ] {
+            assert_eq!([name(kind, 99), name(kind, 9), name(kind, 1)], [full, middle, least], "{kind}");
+        }
+    }
+
+    #[test]
     fn fit_shows_every_node_in_the_middle_three_quarters_of_the_free_canvas() {
         let near = |a: f32, b: f32| assert!((a - b).abs() < 0.1, "{a} is not {b}");
         // The nodes fill three quarters of the free width, then of the free height.
@@ -2567,6 +2629,26 @@ mod tests {
         assert_eq!(beside(Some(Rect::new(262., 200., 44., 248.)), small), small);
         let wide = Rect::new(0., 0., 120., 400.);
         assert_eq!(beside(Some(Rect::new(262., 200., 44., 248.)), wide), Rect::new(56., 0., 64., 400.));
+    }
+
+    #[test]
+    fn a_line_over_the_canvas_moves_neither_the_cards_nor_the_kept_view() {
+        let (from, to) = (Camera { zoom: 0.4, pan_x: 20., pan_y: -60. }, Camera { zoom: 1.6, pan_x: -900., pan_y: 300. });
+        let mut canvas = GraphCanvas { camera: from, viewport: Rect::new(40., 30., 800., 600.), ..GraphCanvas::new() };
+        canvas.glide_to(to);
+        let kept = canvas.view_to_keep();
+        assert_eq!((kept.zoom, kept.pan), (to.zoom, [to.pan_x, to.pan_y]));
+        canvas.begin_lower(32.);
+        canvas.begin_lower(32.);
+        // The canvas begins 32 px lower, so what it shows stands 32 px higher in it, also at the end of a move.
+        assert_eq!(canvas.camera, Camera { pan_y: -92., ..from });
+        assert_eq!(canvas.resting_camera(), Camera { pan_y: 268., ..to });
+        assert_eq!(canvas.view_to_keep(), kept);
+        canvas.stop_glide();
+        canvas.show_kept_view(kept);
+        assert_eq!(canvas.camera, Camera { pan_y: 268., ..to });
+        canvas.begin_lower(0.);
+        assert_eq!(canvas.camera, to);
     }
 
     #[test]

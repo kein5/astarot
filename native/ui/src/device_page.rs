@@ -34,7 +34,7 @@ use cpui::accesskit::Role;
 use cpui::{Rect, Ui};
 use segal_cpui::{
     ReadoutTone, RowDescription, SegalTheme, SwitchOptions, TrailingControl, scaled_switch, setting_group, setting_row_trailing,
-    setting_row_with_focus, status_readout,
+    setting_row_with_focus, status_readout, working_field,
 };
 use serde_json::{Value, json};
 
@@ -42,7 +42,7 @@ use crate::core_link::output::OutputMute;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::core_link::voice_settings::Routing;
 use crate::setting_rows::{
-    ButtonRow, ChoiceRow, SliderSpec, Sliders, TextSpec, Texts, Writes, button_row, choice_row, land, page_pointer, range_placeholder, refusal_words, said_under, slider_field, text_field,
+    Again, ButtonRow, ChoiceRow, SliderSpec, Sliders, TextSpec, Texts, Writes, again_button, button_row, choice_row, land, page_pointer, range_placeholder, refusal_words, said_under, slider_field, text_field, work_of,
 };
 use crate::settings_frame::{PageId, PageUi, sections};
 
@@ -746,16 +746,6 @@ impl DevicePage {
     /// Draws the page. Returns the page to open, when a row that leads to one was pressed.
     pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) -> Option<PageId> {
         let mut open = None;
-        let reading = self.hosts_read.is_pending() || self.devices_read.iter().any(RequestSlot::is_pending);
-        let off = reading || !link.is_some_and(CoreLink::is_ready);
-        let refresh = ui.button(if reading { feedback::LOADING } else { feedback::REFRESH_DEVICES }).small().outline().disabled(off).response();
-        if !off {
-            page.tab_stop(&refresh);
-            if refresh.clicked() {
-                self.asked = false;
-                ui.request_repaint();
-            }
-        }
         for source in Source::BOTH {
             let (section, heading) = match source {
                 Source::Mic => (sections::DEVICE_MIC, text::SECTION_LABEL_MIC),
@@ -948,25 +938,40 @@ impl DevicePage {
                 let host_changes = source == Source::Mic && (self.writes.is_pending("device.mic_host") || self.devices_read[Source::Mic.at()].is_pending());
                 let disabled = !ready || !list_ready || chosen_by_core || host_changes || self.writes.is_pending(source.device_id()) || !has_choices;
                 let mut chosen = selected_key.clone();
-                let response = ui.select(&mut chosen, devices.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_DEVICE)).row_description(description.as_deref()).response();
-                if !disabled {
-                    page.tab_stop(&response);
-                }
-                focused |= response.focused();
+                let work = work_of(loading.then_some(feedback::LOADING));
+                ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
+                    let response = working_field(ui, theme, work.as_ref(), |ui| {
+                        ui.select(&mut chosen, devices.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_DEVICE)).row_description(description.as_deref()).response()
+                    });
+                    if !disabled {
+                        page.tab_stop(&response);
+                    }
+                    // One press reads the lists of both sources again, as they come from one place.
+                    let reading = self.hosts_read.is_pending() || self.devices_read.iter().any(RequestSlot::is_pending);
+                    let again = Again { words: feedback::REFRESH_DEVICES, disabled: reading || !ready };
+                    let refresh = again_button(ui, page, &label, description.as_deref(), again);
+                    if refresh.clicked() && !again.disabled {
+                        self.asked = false;
+                        ui.request_repaint();
+                    }
+                    focused |= response.focused() || refresh.focused();
+                });
                 if chosen != selected_key && !disabled && (!pipewire || self.devices[source.at()].iter().any(|(id, _)| *id == chosen && !id.is_empty())) {
                     device_chosen = Some(chosen);
                 }
 
                 let host_refusal = if source == Source::Mic { self.writes.refusal("device.mic_host") } else { None };
                 let refusal = self.writes.refusal(source.auto_id()).or(host_refusal).or(self.writes.refusal(source.device_id()));
-                let reason = if loading { Some(feedback::LOADING) } else if failed { Some(feedback::LIST_FAILED) }
-                    else { disconnected };
+                let reason = if loading { None } else if failed { Some(feedback::LIST_FAILED) } else { disconnected };
                 if reason.is_none() && chosen_by_core {
                     // Nothing is wrong: how to choose one is said in the look of a description.
                     ui.text(tr!(feedback::MANUAL_DEVICE)).w_fill()
                         .text_size(theme.typography.description).text_color(theme.palette.description_text);
                 }
-                said_under(ui, theme, reason.map(|k| k.to_string()).as_deref(), refusal);
+                if let Some(reason) = reason {
+                    status_readout(ui, theme, ReadoutTone::Warning, &reason.to_string());
+                }
+                said_under(ui, theme, None, refusal);
             });
             focused
         });
