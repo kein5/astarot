@@ -37,6 +37,7 @@ pub mod tool_strip;
 pub use tool_strip::{ToolStrip, island_cell, island_command, island_height, tool_island};
 pub mod item_list;
 pub mod theme_preview;
+mod named_choice;
 pub mod node_card;
 pub mod themes;
 pub mod title_bar;
@@ -76,6 +77,7 @@ pub use widgets::{
     scaled_switch, separator, sidebar, sidebar_action, sidebar_compact_width, sidebar_entry, sidebar_group,
     sidebar_group_rule, sidebar_item, sidebar_width, tab_panel, tabs, toast,
 };
+pub use named_choice::{NamedOption, named_choice};
 pub use item_list::{
     ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemLine, ItemList, ItemRow, StatusCard, StatusLine,
     item_name_room, item_sidebar_width,

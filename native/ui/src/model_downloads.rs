@@ -2246,11 +2246,15 @@ impl ModelDownloads {
                             if target_busy {
                                 status_readout(ui, theme, ReadoutTone::Info, &error_words("model_target_busy"));
                             }
+                            // The button of what this model is recommended for stands out.
+                            let for_speaker = !need_mic || picks.only_for_listening(model);
                             ui.key("card-use-asr", |ui| {
                                 ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
                                     if need_mic {
                                         let label = tr!(model_catalog::use_for::MIC_NAMED, name = &model.name).to_string();
-                                        let button = ui.button(tr!(model_catalog::use_for::MIC)).small().primary().disabled(!can_apply).aria_label(&label).response();
+                                        let button = ui.button(tr!(model_catalog::use_for::MIC)).small();
+                                        let button = if for_speaker { button.outline() } else { button.primary() };
+                                        let button = button.disabled(!can_apply).aria_label(&label).response();
                                         if can_apply {
                                             stops(&button);
                                         }
@@ -2260,7 +2264,9 @@ impl ModelDownloads {
                                     }
                                     if need_speaker {
                                         let label = tr!(model_catalog::use_for::SPEAKER_NAMED, name = &model.name).to_string();
-                                        let button = ui.button(tr!(model_catalog::use_for::SPEAKER)).small().outline().disabled(!can_apply).aria_label(&label).response();
+                                        let button = ui.button(tr!(model_catalog::use_for::SPEAKER)).small();
+                                        let button = if for_speaker { button.primary() } else { button.outline() };
+                                        let button = button.disabled(!can_apply).aria_label(&label).response();
                                         if can_apply {
                                             stops(&button);
                                         }
@@ -2491,9 +2497,9 @@ impl ModelDownloads {
                                 ui.text(tr!(text::PROVIDER, provider = &entry.provider)).text_size(theme.typography.description);
                             }
                             ui.text(tr!(text::SOURCE)).text_size(theme.typography.description);
-                            links(ui, urls, &entry.sources, &mut review.link_error);
+                            links(ui, theme, urls, &entry.sources, &mut review.link_error);
                             ui.text(tr!(text::LICENSE_LINKS)).text_size(theme.typography.description);
-                            links(ui, urls, &entry.licenses, &mut review.link_error);
+                            links(ui, theme, urls, &entry.licenses, &mut review.link_error);
                             ui.text(tr!(text::DESTINATION)).text_size(theme.typography.description);
                             ui.text(&entry.destination).mono().text_size(theme.typography.description).selectable();
                             for (filename, size) in &entry.artifacts {
@@ -2556,11 +2562,12 @@ fn show_warning(ui: &mut Ui<'_>, theme: &SegalTheme, warning: &Warning) {
     ui.text(warning_words(warning)).text_size(theme.typography.description);
 }
 
-/// The links of a list, one button each. A link that cannot be opened is kept to be shown, so
-/// that it can be copied.
-pub(crate) fn links(ui: &mut Ui<'_>, urls: &dyn UrlOpener, list: &[String], failed: &mut Option<String>) {
+/// The links of a list, a paragraph each: a long address goes on in the next line. A link that
+/// cannot be opened is kept to be shown, so that it can be copied.
+pub(crate) fn links(ui: &mut Ui<'_>, theme: &SegalTheme, urls: &dyn UrlOpener, list: &[String], failed: &mut Option<String>) {
     for url in list {
-        if ui.button(url).link().small().clicked() && urls.open(url).is_err() {
+        let link = ui.rich_text(|text| { text.link(url, ()); }).w_fill().text_size(theme.typography.description);
+        if link.clicked_key().is_some() && urls.open(url).is_err() {
             *failed = Some(url.clone());
         }
     }

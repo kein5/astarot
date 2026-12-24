@@ -596,13 +596,15 @@ const SWITCH_LABEL_GAP: f32 = 8.0;
 
 /// Whether a row's control, `focused` now, took the focus from the keyboard. A click leaves the
 /// focus behind on what it pressed, and the row's words opened there would cover the rows under
-/// it until the next click; the pointer has the row's name for them.
+/// it until the next click; the pointer has the row's name for them. The wheel takes the words away
+/// too: they would stay over the page while their row is scrolled out of it.
 fn focused_from_the_keyboard(ui: &mut Ui<'_>, focused: bool) -> bool {
     let input = ui.input();
     let pressing = input.pressed || input.down || input.released;
+    let turning = input.scroll != 0.0;
     ui.local_mut("focus", || (false, false), |(was_focused, by_pointer)| {
-        if focused && !*was_focused {
-            *by_pointer = pressing;
+        if focused {
+            *by_pointer = if *was_focused { *by_pointer || turning } else { pressing };
         }
         *was_focused = focused;
         focused && !*by_pointer
@@ -978,6 +980,42 @@ mod tests {
             }
             assert!(tops[1] > tops[0] && tops[2] == tops[0], "{kind:?} stacks in the narrow window: {tops:?}");
         }
+    }
+
+    #[test]
+    fn a_rows_words_go_with_the_wheel_and_come_back_with_the_keyboard() {
+        use cpui::Key;
+
+        struct Rows;
+        impl App for Rows {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let theme = SegalTheme::lilac();
+                ui.scroll().fill().children(|ui| {
+                    ui.column().w_fill().children(|ui| for name in ["一", "二", "三", "四", "五", "六"] {
+                        setting_row_with_focus(ui, &theme, name, Some("説明"), |ui| ui.button(name).response().focused());
+                    });
+                });
+            }
+        }
+
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(900.0, 200.0, 1.0).expect("offscreen");
+        let mut frame = |ctx: &mut Context| {
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut Rows);
+            }
+            ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Tooltip)
+        };
+        assert!(!frame(&mut ctx));
+        ctx.input.push_key(Key::Tab);
+        assert!(frame(&mut ctx), "the keyboard is on the row");
+        ctx.input.pointer = Some((450.0, 100.0));
+        ctx.input.scroll = 40.0;
+        assert!(!frame(&mut ctx), "the words would cover the page that moves");
+        assert!(!frame(&mut ctx), "and they stay away");
+        ctx.input.push_key(Key::Tab);
+        assert!(frame(&mut ctx), "the next row has the keyboard");
     }
 
     #[test]

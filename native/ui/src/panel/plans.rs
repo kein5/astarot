@@ -30,7 +30,7 @@ pub(super) fn preview(ui: &mut Ui<'_>, theme: &SegalTheme, item: &Project, revea
     for tab in astarot_core::config::TABS {
         let (own, targets, engine) = item.shared_preset(tab);
         let language = |v: &astarot_core::config::LanguageChoice| {
-            let label = format!("{} ({})", v.language, v.country);
+            let label = crate::language_names::with_country(&v.language, &v.country);
             if v.enable { label } else { tr!(words::SHARE_OFF, language = label).to_string() }
         };
         let from = own.iter().map(|(_, v)| language(v)).collect::<Vec<_>>().join(", ");

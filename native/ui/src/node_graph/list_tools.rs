@@ -10,9 +10,9 @@ use ng::sidebar as words;
 /// The colors and the size of the buttons over the list. They stop growing where those of the rail
 /// do: the list needs the height more.
 pub(super) fn tool_buttons(ui: &Ui<'_>, theme: &SegalTheme, column: Column) -> cpui::Theme {
-    let base = icon_buttons(ui.theme(), icon_side(theme));
+    let base = icon_buttons(ui.theme(), theme, icon_side(theme));
     // One that is not pressed is as plain to see as the others.
-    cpui::Theme { control_height_sm: column.tool_side(ui), muted_foreground: base.foreground, ..base }
+    cpui::Theme { control_height: column.tool_side(ui), muted_foreground: base.foreground, ..base }
 }
 
 /// The room left of the text in the search field.
@@ -101,7 +101,7 @@ impl ListTools {
                 // The field is the ground of the button while it is open.
                 colors.secondary = colors.secondary.alpha(0.);
                 let button = ui.with_theme(colors, |ui| {
-                    ui.toggle(&mut open, "").small().icon(IconName::Search).icon_only().aria_label(&name).tooltip(&name).response()
+                    ui.toggle(&mut open, "").icon(IconName::Search).icon_only().aria_label(&name).tooltip(&name).response()
                 });
                 (field, button)
             });

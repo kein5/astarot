@@ -2577,6 +2577,12 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     stage.key(Key::Down);
     stage.frames_until("the core refuses what is read", |stage| stage.says("The speech settings could not be saved. Choose an output and the server to use."));
     assert_eq!(voice(&stage, "mode"), "off", "nothing was saved");
+    // It is said under the row that was changed, before the next one.
+    let refused: Vec<_> = stage.ctx.accessibility().nodes.iter()
+        .filter(|(_, n)| [n.label(), n.value()].contains(&Some("The speech settings could not be saved. Choose an output and the server to use.")))
+        .filter_map(|(_, n)| n.bounds()).collect();
+    let [row, next] = [mode, "Translation to read aloud"].map(|name| stage.node(Role::ComboBox, name).bounds().expect("bounds"));
+    assert!(!refused.is_empty() && refused.iter().all(|said| said.y0 >= row.y0 && said.y1 <= next.y0), "{refused:?} is not between {row:?} and {next:?}");
     assert_eq!(stage.node(Role::ComboBox, mode).value(), Some("Off / silent send"), "the saved choice again");
 
     // A voice name is saved on Enter; an empty field is no reference recording.
@@ -3435,8 +3441,16 @@ fn the_language_of_each_input_is_chosen_on_the_page_and_saved_alone() {
         });
         assert_eq!(stage.node(Role::ComboBox, label).value(), Some(preset));
         let saved = |language: &str| run.read("realtime_asr_settings")[input]["language"] == language;
-        for (key, shown, language) in [(Key::Down, first, "auto"), (Key::Down, next, code), (Key::Up, first, "auto"), (Key::Down, next, code)] {
-            stage.key(key);
+        // The list opens at what is chosen. A language is found by a part of its name too.
+        for (typed, keys, shown, language) in [
+            ("", [Key::Down, Key::Down].as_slice(), first, "auto"),
+            ("", &[Key::Down, Key::Down], next, code),
+            ("", &[Key::Down, Key::Up], first, "auto"),
+            ("rabi", &[], next, code),
+        ] {
+            stage.type_text(typed);
+            keys.iter().for_each(|key| stage.key(*key));
+            stage.key(Key::Enter);
             stage.frames_until("the page shows the language the core saved", |stage| saved(language) && stage.node(Role::ComboBox, label).value() == Some(shown));
         }
         let mut expected = before.clone();
@@ -3444,7 +3458,9 @@ fn the_language_of_each_input_is_chosen_on_the_page_and_saved_alone() {
         assert_eq!(run.read("realtime_asr_settings"), expected, "the other input keeps its preset");
         // Back to the preset: the settings are as they were.
         for shown in [first, preset] {
-            stage.key(Key::Up);
+            for key in [Key::Down, Key::Up, Key::Enter] {
+                stage.key(key);
+            }
             stage.frames_until("the page shows the choice before", |stage| stage.node(Role::ComboBox, label).value() == Some(shown));
         }
         assert_eq!(run.read("realtime_asr_settings"), before);

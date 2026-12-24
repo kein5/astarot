@@ -193,7 +193,7 @@ pub struct Entry {
 
 impl Entry {
     /// Whether what became of the line is still to come: its outcome, or its speech where that is
-    /// all of it. The core does not say when speech that waited was dropped.
+    /// all of it. The core does not say when speech that waited was dropped for its age.
     fn waits(&self) -> bool {
         match self.outcome {
             Outcome::Working => true,
@@ -201,6 +201,14 @@ impl Entry {
                 self.speech() == Some("queued") && matches!(self.chatbox(), None | Some("off"))
             }
             Outcome::Withheld(_) | Outcome::CutShort | Outcome::Failed => false,
+        }
+    }
+
+    fn follow_stop(&mut self, stopped: Option<Instant>) {
+        if stopped.is_some_and(|from| self.since < from)
+            && let Some(trace) = &mut self.trace
+        {
+            trace.stop_speech();
         }
     }
 
@@ -254,6 +262,7 @@ impl Entry {
             (Some("sent"), _) => Mark::out(text::mark::SENT),
             (_, Some("playing")) => Mark::out(text::mark::SPOKEN),
             (_, Some("queued")) => Mark::new(Tone::Plain, flow::state::QUEUED),
+            (_, Some("stopped")) => Mark::new(Tone::Plain, text::mark::SPEECH_STOPPED),
             _ => Mark::new(Tone::Plain, text::mark::SENDING_OFF),
         })
     }
@@ -274,6 +283,8 @@ impl Entry {
                 (_, Some("failed")) => text::SPEECH_FAILED,
                 (Some("superseded"), _) => said::NOT_SENT_SUPERSEDED,
                 (Some("withheld"), _) => said::NOT_SENT,
+                (Some("sent"), Some("stopped")) => text::SENT_SPEECH_STOPPED,
+                (_, Some("stopped")) => text::SPEECH_STOPPED,
                 (Some("off"), _) => said::SENT_VRCHAT_OFF,
                 _ => return None,
             },
@@ -298,7 +309,11 @@ impl Entry {
     /// Whether the explanation says why the speech was not heard. If it does not, it is about the
     /// chatbox or the whole line.
     pub fn explains_speech(&self) -> bool {
-        self.speech() == Some("failed") && self.chatbox() != Some("failed")
+        match self.speech() {
+            Some("failed") => self.chatbox() != Some("failed"),
+            Some("stopped") => !matches!(self.chatbox(), Some("failed" | "superseded" | "withheld")),
+            _ => false,
+        }
     }
 
     /// Who spoke, where the voices were told apart.
@@ -322,6 +337,8 @@ pub struct IoLog {
     added: u64,
     /// The last line of the core that was read.
     seq: u64,
+    /// When the user last stopped the speech.
+    stopped: Option<Instant>,
 }
 
 /// Says how many entries there are, not what they say: they hold what people said.
@@ -357,6 +374,16 @@ impl IoLog {
         }
         for (_, notice) in notices {
             self.note(notice, at.clone());
+        }
+    }
+
+    /// The user stopped the speech at `from`: what waited then to be read aloud is not read any
+    /// more. Call it after [`Self::poll`], with the last stop each time.
+    pub fn speech_stopped(&mut self, from: Option<Instant>) {
+        let Some(from) = from.filter(|from| self.stopped.is_none_or(|last| *from > last)) else { return };
+        self.stopped = Some(from);
+        for entry in self.entries.iter_mut().filter(|entry| entry.since < from) {
+            entry.follow_stop(Some(from));
         }
     }
 
@@ -527,8 +554,10 @@ impl IoLog {
     /// told by its text.
     fn traced(&mut self, result: &Value, at: &LocalTime) {
         let Some(trace) = Trace::parse(result) else { return };
+        let stopped = self.stopped;
         if let Some(entry) = self.of_line(trace.id()) {
             entry.trace = Some(trace);
+            entry.follow_stop(stopped);
             return;
         }
         let kind = match trace.input() {
@@ -551,6 +580,7 @@ impl IoLog {
         if let Some(entry) = recorded {
             entry.line = Some(line);
             entry.trace = Some(trace);
+            entry.follow_stop(stopped);
             return;
         }
         // Of a realtime line without captions the trace is all there is. What a recorder heard and
@@ -871,6 +901,39 @@ mod tests {
         assert_eq!(log.entries()[1].mark(late).unwrap().text, "読み上げ待ち");
         let later = Instant::now() + SETTLES_WITHIN;
         assert_eq!((log.entries()[1].mark(later).unwrap().text, log.entries()[2].mark(later).unwrap().text), ("結果不明".into(), "送信済み".into()));
+    }
+
+    #[test]
+    fn speech_that_waited_for_a_stop_says_that_it_was_stopped() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let outputs = |chatbox: &str, speech: &str| json!({ "chatbox": { "state": chatbox, "at_ms": null }, "speech": { "state": speech, "at_ms": null } });
+        let mut log = IoLog::default();
+        heard(&mut log, &[
+            trace("m-1", "chat", "あとで", outputs("off", "queued")),
+            trace("m-2", "chat", "いま", outputs("sent", "queued")),
+            trace("m-3", "chat", "読んだ", outputs("off", "playing")),
+            trace("m-4", "chat", "だめ", outputs("failed", "queued")),
+        ]);
+        let told = |log: &IoLog, at: usize| {
+            let entry = &log.entries()[at];
+            (entry.mark(Instant::now()).unwrap().text, entry.explanation(Instant::now()), entry.explains_speech())
+        };
+        let waiting = (0..4).map(|at| told(&log, at)).collect::<Vec<_>>();
+        log.speech_stopped(None);
+        assert_eq!((0..4).map(|at| told(&log, at)).collect::<Vec<_>>(), waiting);
+
+        let stop = Instant::now();
+        log.speech_stopped(Some(stop));
+        assert_eq!(told(&log, 0), ("読み上げ中止".into(), Some("読み上げが始まる前に止めました".into()), true));
+        assert_eq!(told(&log, 1), ("送信済み".into(), Some("VRChatには送信しました。読み上げは始まる前に止めました".into()), true));
+        assert_eq!(told(&log, 2), waiting[2], "it was read before the stop");
+        assert_eq!(told(&log, 3), waiting[3], "that it was not sent comes first");
+        assert!(!log.entries()[0].waits() && log.entries()[0].mark(stop + SETTLES_WITHIN).unwrap().text == "読み上げ中止");
+
+        // The core tells of a line from before the stop again, and of one that came after it.
+        heard(&mut log, &[trace("m-1", "chat", "あとで", outputs("off", "queued")), trace("m-5", "chat", "次", outputs("off", "queued"))]);
+        log.speech_stopped(Some(stop));
+        assert_eq!((told(&log, 0).0.as_str(), told(&log, 4).0.as_str()), ("読み上げ中止", "読み上げ待ち"));
     }
 
     #[test]

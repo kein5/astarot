@@ -1359,7 +1359,7 @@ fn the_volume_and_the_language_preset_are_the_desktops() {
             stage.turn(&[]);
         }
         let core = stage.controller.backend().core();
-        let words = format!("{tab} {}", core.active_project().unwrap_or_else(|| core.default_project()).languages_of(tab));
+        let words = format!("{tab} {}", crate::language_names::preset(&core.active_project().unwrap_or_else(|| core.default_project()).languages_of(tab)));
         let rows = stage.nodes();
         let row = rows.iter().find(|node| node.value().or(node.label()) == Some(&words)).unwrap_or_else(|| panic!("no {words}"));
         let place = middle(row, stage.ui.panel_canvas.as_ref().unwrap().size());

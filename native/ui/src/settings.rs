@@ -58,7 +58,7 @@ use crate::node_graph::{EDGE, FOOT, LiveAudienceSummary, NodeGraphAction, NodeGr
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{CAPTION_WINDOW, MIC_WAIT, Notice, NoticeTone, Notices, caption_window_notice, mic_wait_notice, startup_failure_reason};
-use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
+use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext, PanelRefusal};
 use crate::quick_chat::{QuickChat, QuickChatAction, QuickChatContext, QuickChatState, quick_chat_window};
 use crate::quick_settings::QuickSettings;
 use crate::about_page::AboutPage;
@@ -352,6 +352,8 @@ pub struct SettingsApp {
     notices: Notices,
     /// The last wait for the microphone to open that was said ([`FeatureSwitches::mic_open_wait`]).
     mic_wait_said: Option<String>,
+    /// The last failure the control panel's toasts showed: its key and its words.
+    failure_shown: Option<(String, String)>,
     /// What was last said to be wrong with the desktop captions' window, until it is over.
     caption_window_said: Option<Key>,
     /// The control panel's quick settings.
@@ -697,6 +699,7 @@ impl SettingsApp {
             message: MessageBox::new(),
             notices: Notices::new(),
             mic_wait_said: None,
+            failure_shown: None,
             caption_window_said: None,
             quick: QuickSettings::new(),
             vrchat: {
@@ -2538,9 +2541,11 @@ impl App for SettingsApp {
         // seen: a change of a hotkey that was on its way is waited for here, and the hotkeys are
         // bound again once it is answered; a volume check that was being started as the window
         // went is stopped from here once it is answered.
-        let unseen = self.hidden_in_tray || self.closed_to_tray || self.window_minimized() || !self.main_focused;
-        // The graph has a Resources screen of its own, which measures as the settings' page does.
-        if unseen || self.graph_workspace && !self.node_graph.shows_resources() {
+        let away = self.hidden_in_tray || self.closed_to_tray || self.window_minimized();
+        let unseen = away || !self.main_focused;
+        // The graph has a Resources screen of its own, which measures as the settings' page does:
+        // for as long as the window shows, also beside the window of a game that has the keyboard.
+        if away || self.graph_workspace && !self.node_graph.shows_resources() {
             self.resources.left();
         }
         if unseen || self.graph_workspace {
@@ -2696,7 +2701,8 @@ impl SettingsApp {
         self.follow_avatar(link);
         let read = self.notices.seq();
         let talk_ai = self.config.read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled();
-        self.node_graph.hear(link, read, self.notices.take_history().collect(), talk_ai);
+        let stopped = self.voice.state().stopped_from().max(self.realtime.as_ref().and_then(|realtime| realtime.last_stop().silent_from()));
+        self.node_graph.hear(link, read, self.notices.take_history().collect(), talk_ai, stopped);
     }
 
     /// Does what the avatar's toggles asked for: sets the translation switch, the text to speech
@@ -2763,7 +2769,7 @@ impl SettingsApp {
             let unchanged = current.as_deref() == Some(key.as_str());
             let asked = unchanged || if yours { self.languages.set_yours(link, &key) } else { self.languages.set_target(link, 0, &key) };
             // A change still on its way takes no other: this one is asked again next time.
-            if !asked && self.languages.view().is_some_and(|view| view.languages.iter().any(|(known, _)| *known == key)) {
+            if !asked && self.languages.view().is_some_and(|view| view.languages.iter().any(|known| known.value == key)) {
                 self.avatar_controls.keep_language(yours, key);
             }
             // The next language is chosen from choices read again after this one.
@@ -2892,11 +2898,22 @@ impl SettingsApp {
 
     /// Shows the notices that wait, in the window of the control panel. Each keeps the place of an
     /// earlier one about the same thing; one that tells of a failure that lasts stays until it
-    /// is closed.
-    fn show_notices(&mut self, ui: &mut Ui<'_>) {
+    /// is closed. What the panel says at a switch (`at_switch`) is not said again: the notice
+    /// would lie over the switches.
+    fn show_notices(&mut self, ui: &mut Ui<'_>, at_switch: Option<&str>) {
+        if let Some((key, _)) = self.failure_shown.take_if(|(_, text)| Some(text.as_str()) == at_switch) {
+            ui.close_toast(key);
+        }
         for Notice { tone, text, key, sticky, replaces } in self.notices.take() {
             if let Some(replaced) = replaces {
                 ui.close_toast(replaced);
+            }
+            if tone == NoticeTone::Failed {
+                if Some(text.as_str()) == at_switch {
+                    ui.close_toast(key);
+                    continue;
+                }
+                self.failure_shown = Some((key.clone(), text.clone()));
             }
             ui.request_repaint();
             let tone = match tone {
@@ -2977,18 +2994,14 @@ impl SettingsApp {
         let views = if link.is_some() { self.switches.views(&inputs, now) } else { Vec::new() };
         // A refusal of a switch pressed here, or what the voice pipeline last failed with (a
         // text to speech that could not start). A start the user took back is no failure.
-        let (switch_refusal, switch_refusal_page) = if let Some(refusal) = self.switches.refusal() {
-            (Some(refusal.words()), Some(refusal.page()))
-        } else if let Some(snap) = realtime_snap.as_ref() {
-            if let Some(key) = snap.tts_start_error {
-                (Some(key.to_string()), Some(crate::notices::tts_start_page(key)))
-            } else if snap.last_error_code.as_deref() != Some("tts_enable_cancelled") {
-                (snap.last_error.clone(), snap.last_error_page)
-            } else {
-                (None, None)
-            }
+        let refusal = if let Some(refusal) = self.switches.refusal() {
+            Some(PanelRefusal { feature: Some(refusal.feature), words: refusal.words(), page: Some(refusal.page()) })
+        } else if let Some(key) = realtime_snap.as_ref().and_then(|snap| snap.tts_start_error) {
+            Some(PanelRefusal { feature: Some(Feature::Tts), words: key.to_string(), page: Some(crate::notices::tts_start_page(key)) })
         } else {
-            (None, None)
+            realtime_snap.as_ref().filter(|snap| snap.last_error_code.as_deref() != Some("tts_enable_cancelled")).and_then(|snap| {
+                Some(PanelRefusal { feature: snap.last_error_switch, words: snap.last_error.clone()?, page: snap.last_error_page })
+            })
         };
         // The message box sends through the core, by the saved rules for Enter and the button.
         if let Some(link) = &link {
@@ -3052,8 +3065,7 @@ impl SettingsApp {
                 voice: self.voice.state(),
                 switches: &views,
                 explained: self.switches.explained(),
-                switch_refusal: switch_refusal.as_deref(),
-                switch_refusal_page,
+                switch_refusal: refusal.as_ref(),
                 message,
                 languages: languages.as_ref(),
                 language_refusal: language_refusal.as_deref(),
@@ -3070,7 +3082,7 @@ impl SettingsApp {
             self.say_mic_wait(ui, link);
         }
         self.say_caption_window(ui);
-        self.show_notices(ui);
+        self.show_notices(ui, refusal.as_ref().map(|refusal| refusal.words.as_str()));
         let requested = actions.iter().any(|a| matches!(a, PanelAction::ApplyProject(_)));
         for action in actions {
             match action {
@@ -3387,8 +3399,7 @@ impl SettingsApp {
         if link.is_none() {
             self.resources.left();
         }
-        if self.main_focused
-            && let Some(link) = &link
+        if let Some(link) = &link
             && let Some(wait) = self.resources.poll(link, Instant::now())
         {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
@@ -4185,7 +4196,7 @@ impl SettingsApp {
             page.id() == PageId::Resources && !self.hidden_in_tray && !self.closed_to_tray && !self.window_minimized();
         if resources_visible {
             let link = self.core_link.clone();
-            if self.main_focused && !self.graph_workspace
+            if !self.graph_workspace
                 && let Some(link) = &link
                 && let Some(wait) = self.resources.poll(link, Instant::now())
             {
@@ -4852,6 +4863,43 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_said_at_its_switch_is_no_toast_over_the_switches() {
+        struct Panel(SettingsApp, Option<&'static str>);
+        impl App for Panel {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.0.show_notices(ui, self.1);
+            }
+        }
+        let (_dir, app) = settings_for_test();
+        let mut panel = Panel(app, None);
+        let mut ctx = cpui::Context::new(panel.0.theme().to_cpui_theme());
+        let mut target = cpui::Offscreen::new(340., 520., 1.).unwrap();
+        let start = Instant::now();
+        let mut ms = 0;
+        let mut shown = |panel: &mut Panel, words: &str| {
+            // Long enough for a toast that closes to be gone, and not for one to go by itself.
+            for _ in 0..60 {
+                ms += 16;
+                ctx.input.time = Some(start + Duration::from_millis(ms));
+                let _ = ctx.frame(&mut target, panel);
+            }
+            ctx.accessibility().nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(words)))
+        };
+        let failure = |key: &str, text: &str| Notice { tone: NoticeTone::Failed, text: text.into(), key: key.into(), sticky: false, replaces: None };
+
+        // The core's own line comes before the answer that the switch waits for.
+        panel.0.notices.add(failure("mic", "No microphone"));
+        assert!(shown(&mut panel, "No microphone"));
+        panel.1 = Some("No microphone");
+        assert!(!shown(&mut panel, "No microphone"), "the switch says it now");
+        // Or after it. What else fails is still told.
+        panel.0.notices.add(failure("mic", "No microphone"));
+        panel.0.notices.add(failure("vrchat", "Not sent"));
+        assert!(shown(&mut panel, "Not sent"));
+        assert!(!shown(&mut panel, "No microphone"));
+    }
+
+    #[test]
     fn settings_keep_a_sticky_failure_until_recovery_replaces_it() {
         let _language = astarot_i18n::testing::use_language("en");
         let (_dir, app) = settings_for_test();
@@ -5045,6 +5093,7 @@ mod tests {
             last_error: None,
             last_error_code: None,
             last_error_page: None,
+            last_error_switch: None,
             backend_exit_code: None,
         };
 
@@ -5222,6 +5271,7 @@ mod tests {
             last_error: Some("stale error".into()),
             last_error_code: Some("realtime_models_unavailable".into()),
             last_error_page: Some(PageId::Transcription),
+            last_error_switch: Some(Feature::MicInput),
             backend_exit_code: None,
         };
         let inputs = SwitchInputs { realtime: Some(&snap), muted: false };

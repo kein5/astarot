@@ -109,6 +109,8 @@ pub struct VoiceState {
     stop_since: Option<Instant>,
     /// How many stops the core has answered: tells one stop from the next.
     stops: u64,
+    /// When the last stop that the core has answered was pressed.
+    stopped_from: Option<Instant>,
     refusal: Option<VoiceRefusal>,
 }
 
@@ -269,7 +271,7 @@ impl VoiceState {
         self.checking = false;
         if self.stop == StopPhase::Stopping {
             self.stop = StopPhase::Stopped;
-            self.stop_since = Some(now);
+            self.stopped_from = self.stop_since.replace(now);
             self.stops += 1;
         }
     }
@@ -278,6 +280,12 @@ impl VoiceState {
     /// by it a stop it has said from the one after, also when it saw nothing in between.
     pub fn stops(&self) -> u64 {
         self.stops
+    }
+
+    /// When the last stop that the core has answered was pressed: what waited to be read aloud
+    /// then is not read any more.
+    pub fn stopped_from(&self) -> Option<Instant> {
+        self.stopped_from
     }
 
     /// The stop was refused or could not be sent: idle at once, and the refusal is kept to be
@@ -636,8 +644,11 @@ mod tests {
         assert_eq!(state.stop_phase(), StopPhase::Stopping);
         assert!(!state.press_stop(start), "a second press while stopping is not sent");
 
+        assert_eq!(state.stopped_from(), None);
+
         state.stop_answered(&json!({ "active": false, "queued": 0 }), start + Duration::from_millis(30));
         assert_eq!(state.stop_phase(), StopPhase::Stopped);
+        assert_eq!(state.stopped_from(), Some(start), "what came after the press is still read");
         assert!(state.stop_offered(), "the answer keeps its place while it is said");
         assert!(!state.can_stop());
 
@@ -662,6 +673,7 @@ mod tests {
         assert!(state.press_stop(start));
         state.stop_refused(Some("backend_unavailable"));
         assert_eq!(state.stop_phase(), StopPhase::Idle);
+        assert_eq!(state.stopped_from(), None);
         assert_eq!(
             state.refusal(),
             Some(&VoiceRefusal { action: VoiceAction::Stop, code: "backend_unavailable".into() })

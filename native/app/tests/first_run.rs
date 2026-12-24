@@ -1060,7 +1060,8 @@ mod walkthrough {
         stage.until("first_run_setup_pending turns false", |_| !config.read(keys::FIRST_RUN_SETUP_PENDING));
         assert!(!stage.app.first_run_mut().is_open());
 
-        // Even after Done, the menu, open behind the setup, can still reopen First-run setup.
+        // Even after Done, the menu can still reopen First-run setup. It closed as the setup opened.
+        stage.click(Role::Button, &menu_button());
         stage.click(Role::Button, &text::TITLE.to_string());
         assert!(stage.app.first_run_mut().is_open());
 

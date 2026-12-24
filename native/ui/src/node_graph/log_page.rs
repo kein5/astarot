@@ -114,6 +114,7 @@ impl Columns {
         let widest = [
             words::mark::SENT_AND_SPOKEN,
             words::mark::SPEECH_FAILED,
+            words::mark::SPEECH_STOPPED,
             words::mark::HELD,
             words::mark::SENDING_OFF,
             words::mark::NOT_SENT,

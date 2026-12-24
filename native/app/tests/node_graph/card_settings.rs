@@ -725,9 +725,9 @@ fn each_translation_holds_a_language_preset_that_the_card_the_panel_and_the_file
     let mut desk = Desk::new();
     let core = Arc::clone(desk.run.realtime.backend().core());
     let own = |desk: &Desk| ["tx.mic", "tx.chat", "tx.speaker", "tx.ocr"].map(|id| desk.node(id).own_languages());
-    let option = |desk: &Desk, tab: &str| format!("{tab} {}", desk.project().languages_of(tab));
+    let option = |desk: &Desk, tab: &str| format!("{tab} {}", astarot_ui::language_names::preset(&desk.project().languages_of(tab)));
     // Listening translates into your language.
-    let heard = |desk: &Desk, tab: &str| format!("{tab} {}", desk.project().languages_at(&desk.node("tx.speaker"), tab));
+    let heard = |desk: &Desk, tab: &str| format!("{tab} {}", astarot_ui::language_names::preset(&desk.project().languages_at(&desk.node("tx.speaker"), tab)));
     let on_card = field(TRANSLATE, ng::LANGUAGE_TAB);
     let in_panel = ng::LANGUAGE_TAB.to_string();
     let choose = |desk: &mut Desk, field: &str, option: &str| {

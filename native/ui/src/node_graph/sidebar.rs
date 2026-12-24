@@ -108,7 +108,7 @@ pub(super) struct Sidebar {
     pub(super) report: Option<StopReport>,
     pub(super) report_at: Option<Instant>,
     pub(super) said: super::bar_notices::Said,
-    pub(super) notices: Vec<(Instant, crate::notices::Notice)>,
+    pub(super) notices: Vec<super::bar_notices::Kept>,
     pub(super) notice_query: String,
     pub(super) focus_filter: bool,
     pub(super) unread: bool,
@@ -197,11 +197,11 @@ pub(super) fn bar_icon_side(theme: &SegalTheme) -> f32 {
     (BAR_ICON_SIDE * theme.ui_scaling_percent as f32 / 100.).clamp(BAR_ICON_SIDE, 24.)
 }
 
-/// `base` for buttons that show an icon alone, `side` large. CPUI makes a button's icon 2 px
-/// larger than its words would be.
-pub(super) fn icon_buttons(base: cpui::Theme, side: f32) -> cpui::Theme {
-    let size = side - 2.;
-    cpui::Theme { font_size: size, font_size_sm: size, ..base }
+/// `base` for buttons of the usual size that show an icon alone, `side` large. CPUI makes a button's
+/// icon 2 px larger than its words would be. The small text stays that of the app: their tooltips
+/// have it, as every other one.
+pub(super) fn icon_buttons(base: cpui::Theme, theme: &SegalTheme, side: f32) -> cpui::Theme {
+    cpui::Theme { font_size: side - 2., font_size_sm: theme.typography.description, ..base }
 }
 
 /// Paints `words` with `icon` before or after them, [`icon_side`] large, in the middle of a small
@@ -464,9 +464,13 @@ impl NodeGraphViewState {
     /// Reads what went in and out into the log, whether its page is open or not, up to the core's
     /// line `read`, and takes the notices that came until then, each with the line it came after.
     /// `talk_ai`: whether Talk AI is on, whose answers the log then says it has.
-    pub(crate) fn hear(&mut self, link: &crate::core_link::CoreLink, read: u64, notices: Vec<(u64, crate::notices::Notice)>, talk_ai: bool) {
+    /// `stopped`: when the user last stopped the speech.
+    pub(crate) fn hear(
+        &mut self, link: &crate::core_link::CoreLink, read: u64, notices: Vec<(u64, crate::notices::Notice)>, talk_ai: bool, stopped: Option<Instant>,
+    ) {
         self.sidebar.log.talk_ai = talk_ai;
         self.sidebar.log.log.poll(link, read, &notices);
+        self.sidebar.log.log.speech_stopped(stopped);
         for (_, notice) in notices {
             self.notify(notice);
         }
@@ -492,7 +496,7 @@ impl NodeGraphViewState {
         } else {
             IconName::VolumeHigh
         };
-        let mut colors = icon_buttons(ui.theme(), bar_icon_side(cx.theme));
+        let mut colors = icon_buttons(ui.theme(), cx.theme, bar_icon_side(cx.theme));
         if muted || uncertain {
             colors.secondary = segal_cpui::tint_over(cx.theme.palette.warning_tint, cx.theme.palette.surface);
             colors.foreground = cx.theme.palette.state_warning;
@@ -529,7 +533,7 @@ impl NodeGraphViewState {
         let narrow = cx.width < 500.;
         let gap = if narrow { 2. } else { 6. };
         bar.spacing = 4.;
-        let icons = icon_buttons(bar, bar_icon_side(t));
+        let icons = icon_buttons(bar, t, bar_icon_side(t));
         // What concerns the open workflow alone is said beside it.
         let workflow = graph && matches!(self.sidebar.page, Page::Graph | Page::List);
         let height = bar_height(t);
@@ -687,7 +691,6 @@ impl NodeGraphViewState {
                 ui.button("")
                     .icon(IconName::Plus)
                     .icon_only()
-                    .small()
                     .ghost()
                     .aria_label(&name)
                     .aria_description(&hint)
@@ -1168,7 +1171,7 @@ mod tests {
             capture_detail(project, audience, compute_live_node_ids(project, audience).len())
         };
         // A template starts with every node off, and the speech recognition page can still capture.
-        assert_eq!(detail(&project, &idle), "収音していません  0/4 ノードが動作中");
+        assert_eq!(detail(&project, &idle), "マイクは収音していません  0/4 ノードが動作中");
         assert_eq!(detail(&project, &capturing), "ノード外で収音中");
         // A microphone node alone does not recognize speech: its count stays beside the capture.
         project.graph.set_node_enabled("tpl.mic", true).unwrap();
@@ -1178,7 +1181,7 @@ mod tests {
             project.graph.set_node_enabled(id, true).unwrap();
         }
         assert_eq!(detail(&project, &capturing), "収音中  3/4 ノードが動作中");
-        assert_eq!(detail(&project, &idle), "収音していません  0/4 ノードが動作中");
+        assert_eq!(detail(&project, &idle), "マイクは収音していません  0/4 ノードが動作中");
         let live = compute_live_node_ids(&project, &capturing);
         let cards = search::build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
         assert_eq!(cards.iter().filter(|card| card.card_state == catalog::NodeCardState::Running).count(), 3);
@@ -1635,7 +1638,7 @@ impl NodeGraphViewState {
                 let arrow = ui.with_theme(base, |ui| ui.row().gap(TOOLS_GAP).children(|ui| {
                     if open {
                         let name = words::CLOSE_SETUP.to_string();
-                        let close = ui.button("").small().ghost().icon(IconName::Close).icon_only().disabled(blocked);
+                        let close = ui.button("").ghost().icon(IconName::Close).icon_only().disabled(blocked);
                         let close = close.aria_label(&name).tooltip(&name).response();
                         (closed, keys) = (close.clicked(), close.focused());
                     }
@@ -1647,7 +1650,7 @@ impl NodeGraphViewState {
                         let unpainted = cpui::Theme { muted: base.muted.alpha(0.), secondary: base.secondary.alpha(0.), ..base };
                         // The key keeps the keyboard on the arrow when the button before it comes and goes.
                         ui.with_theme(unpainted, |ui| ui.key("unfold-setup", |ui| ui.column().w(side).children(|ui| {
-                            ui.toggle(&mut open, "").small().self_stretch().aria_label(&title).aria_description(&next).response()
+                            ui.toggle(&mut open, "").self_stretch().aria_label(&title).aria_description(&next).response()
                         })))
                     })
                 }));

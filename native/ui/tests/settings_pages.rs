@@ -1741,7 +1741,7 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
     assert!(stage.node(Role::PasswordInput, "DeepL API key").is_disabled());
     assert!(stage.find(Role::Button, "DeepL API key: Delete the key").is_none(), "no key to delete");
     assert!(stage.find(Role::Button, "DeepL API key: Open the API key management page").is_some());
-    assert!(stage.says("Correct API key required"));
+    assert!(stage.says("Save an API key to choose one."));
 
     // A key that is saved is said to be, and is not shown: the field stays empty.
     stage.app.config.update_key(keys::AUTH_KEYS, "Gemini_API", Some("gemini-secret-that-is-never-shown")).unwrap();
@@ -1981,7 +1981,7 @@ fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
     assert!(stage.find(Role::Button, "Groq Whisper API key: Delete the key").is_none(), "no key to delete");
     assert!(stage.find(Role::Button, "Groq Whisper API key: Open the API key management page").is_some());
     assert!(stage.find(Role::Button, "Custom Whisper server API key: Open the API key management page").is_none(), "one's own server gives no keys");
-    assert!(stage.says("Correct API key required"));
+    assert!(stage.says("Save an API key to choose one."));
 
     // A key that is saved is said to be, and is not shown.
     stage.app.config.update_key(keys::TRANSCRIPTION_AUTH_KEYS, "Deepgram", Some("deepgram-secret-that-is-never-shown")).unwrap();
@@ -2111,6 +2111,8 @@ fn the_words_of_a_recognition_failure_lead_to_a_setting_that_is_there() {
             if let Some(code) = code
                 && !pages.is_empty()
             {
+                // Listening has words of its own for some codes. They lead where the code does.
+                let code = code.strip_prefix("listening.").unwrap_or(code);
                 led.push(code);
                 let opened = astarot_ui::notices::refusal_page(Some(code), None, Some(PageId::Transcription)).expect("a page");
                 if !pages.contains(&opened) {

@@ -43,7 +43,7 @@ use crate::core_link::{CoreLink, endpoint};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::recognition_language;
 use crate::setting_rows::{
-    Destination, ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, key_row, said_under, slider_row, switch_row, text_field,
+    Destination, ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, found_choice_row, example_placeholder, key_row, said_under, slider_row, switch_row, text_field,
 };
 use crate::settings_frame::{PageUi, sections};
 
@@ -712,7 +712,9 @@ impl TranscriptionPage {
         mic_options.extend(downloaded.iter().cloned());
         let mic_disabled = !ready || waiting.is_some() || servers_busy || downloaded.is_empty();
         let mic_row = ChoiceRow {
-            blocked: if waiting.is_some() { waiting } else if servers_busy { Some(feedback::STOP_AUDIO) } else if downloaded.is_empty() { Some(feedback::NO_MODELS) } else { None },
+            blocked: if waiting.is_some() { waiting } else if servers_busy { Some(feedback::STOP_AUDIO) } else if downloaded.is_empty() {
+                Some(if self.downloads.models().is_empty() { feedback::NO_MODELS } else { source_models::NONE_ON_PC })
+            } else { None },
             id: rows::MIC_MODEL,
             label: source_models::MIC,
             description: Some(source_models::HELP),
@@ -815,9 +817,6 @@ impl TranscriptionPage {
         if missing_mic && listening_refusal.is_none() {
             status_readout(ui, theme, ReadoutTone::Info, &source_models::MIC_REQUIRED.to_string());
         }
-        if downloaded.is_empty() && !self.downloads.models().is_empty() {
-            describe(ui, theme, &source_models::NONE_ON_PC.to_string());
-        }
         if vad_path.is_empty() {
             let (tone, note) = if self.vad_comes_from_node || self.downloads.coming("vad") {
                 (ReadoutTone::Info, own_text::VAD_COMING_NOTE)
@@ -845,11 +844,14 @@ impl TranscriptionPage {
         let catalog = self.downloads.models();
         let options = recognition_language::options(model, catalog, &preset, saved);
         let unusable = model.and_then(|model| recognition_language::refusal(model, catalog, &preset, saved));
+        let only = model.and_then(recognition_language::only_language);
         let value = recognition_language::option_of(saved);
         let row = ChoiceRow { blocked: None, id, label, description: Some(description), value, options: &options, disabled: !ready, refusal: self.writes.refusal(id) };
-        let chosen = choice_row(ui, theme, page, row);
+        let chosen = found_choice_row(ui, theme, page, row);
         if let Some(unusable) = unusable {
             status_readout(ui, theme, ReadoutTone::Warning, &unusable);
+        } else if let Some(only) = only {
+            describe(ui, theme, &only);
         }
         if let Some(chosen) = chosen
             && let Some(link) = link
@@ -966,7 +968,7 @@ impl TranscriptionPage {
         let chosen = page.row(ui, service.model_row, theme.spacing.xsmall, |ui, page| {
             let chosen = choice_row(ui, theme, page, row);
             if let Some(blocked) = &blocked {
-                note(ui, theme, blocked, true);
+                note(ui, theme, blocked, false);
             }
             chosen
         });

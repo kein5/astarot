@@ -960,8 +960,12 @@ impl DevicePage {
                 let host_refusal = if source == Source::Mic { self.writes.refusal("device.mic_host") } else { None };
                 let refusal = self.writes.refusal(source.auto_id()).or(host_refusal).or(self.writes.refusal(source.device_id()));
                 let reason = if loading { Some(feedback::LOADING) } else if failed { Some(feedback::LIST_FAILED) }
-                    else if disconnected.is_some() { disconnected }
-                    else if chosen_by_core { Some(feedback::MANUAL_DEVICE) } else { None };
+                    else { disconnected };
+                if reason.is_none() && chosen_by_core {
+                    // Nothing is wrong: how to choose one is said in the look of a description.
+                    ui.text(tr!(feedback::MANUAL_DEVICE)).w_fill()
+                        .text_size(theme.typography.description).text_color(theme.palette.description_text);
+                }
                 said_under(ui, theme, reason.map(|k| k.to_string()).as_deref(), refusal);
             });
             focused

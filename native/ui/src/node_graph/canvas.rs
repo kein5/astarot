@@ -450,6 +450,8 @@ pub struct GraphCanvas {
     pub roving_focus_id: Option<String>,
     /// That node as it was drawn last: where F6 brings the keyboard into the graph.
     pub(super) entry: Option<Response>,
+    /// The words of the card under the pointer or with the keyboard, for [`Self::show_hint`].
+    hint: Option<(Response, String)>,
     /// Currently selected edge (shows thick stroke + red × midpoint button).
     pub selected_edge: Option<EdgeKey>,
     /// Active placement mode kind (`Some("core.asr")` -> crosshair + translucent 10 px ghost card).
@@ -694,6 +696,7 @@ impl GraphCanvas {
     ) -> Vec<CanvasEvent> {
         let mut events = Vec::new();
         self.entry = None;
+        self.hint = None;
         // Ensure roving Tab stop always points to an existing node.
         if self
             .roving_focus_id
@@ -928,6 +931,7 @@ impl GraphCanvas {
                                     meta,
                                     &mut settings,
                                     &mut actions,
+                                    &mut self.hint,
                                     is_selected,
                                     is_multi,
                                     is_roving,
@@ -1774,6 +1778,14 @@ impl GraphCanvas {
         }
     }
 
+    /// Shows the words of the card in use. After the view commands and what else floats over the
+    /// graph: what is declared later lies on top.
+    pub(super) fn show_hint(&mut self, ui: &mut Ui<'_>) {
+        if let Some((card, words)) = self.hint.take() {
+            ui.tooltip(&card, words);
+        }
+    }
+
     fn handle_canvas_shortcuts(&self, ui: &mut Ui<'_>, selected_id: Option<&str>, events: &mut Vec<CanvasEvent>) {
         // Check character shortcuts (+, -, 0, /, ., c) without stealing IME input.
         let text = ui.input().text.clone();
@@ -1874,6 +1886,7 @@ fn render_node_widget(
     meta: &NodeMeta,
     settings: &mut CardSettings<'_>,
     actions: &mut Vec<InspectorAction>,
+    hint: &mut Option<(Response, String)>,
     selected: bool,
     multi_selected: bool,
     roving_tab_stop: bool,
@@ -2059,7 +2072,7 @@ fn render_node_widget(
                 });
             });
             if active_wire.is_none() && !resp.pressed() && (resp.focused() || resp.hovered()) {
-                ui.tooltip(&resp, format!("{aria}\n{}", ng::RESIZE_HINT));
+                *hint = Some((resp, format!("{aria}\n{}", ng::RESIZE_HINT)));
             }
             result = Some(resp);
             // There with and without words that lead somewhere: what follows keeps its state.
@@ -2089,7 +2102,7 @@ fn render_node_widget(
                     used.hovered |= handle.hovered();
                     used.focused |= handle.focused();
                     if active_wire.is_none() && !handle.pressed() && (handle.hovered() || handle.focused()) {
-                        ui.tooltip(&handle, &name);
+                        *hint = Some((handle, name.clone()));
                     }
                 });
             }

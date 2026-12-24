@@ -28,6 +28,7 @@ pub mod hotkey_state;
 pub mod hotkeys_page;
 pub mod io_flow;
 pub mod io_log;
+pub mod language_names;
 pub mod language_settings;
 pub mod message_box;
 pub mod message_format;

@@ -473,7 +473,8 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::KIND_GLOSSARY.to_string());
     assert_eq!(app.node_graph().canvas.placing_kind.as_deref(), Some("core.glossary"));
 
-    // Click on canvas at the empty slot right below in.mic ([32, 188]) -> snapped to 10 px grid, selected, inspector opens!
+    // Click on canvas at the empty slot right below in.mic ([32, 188]) -> snapped to 10 px grid and
+    // selected. The detail panel stays closed: it would cover the node and those to wire it to.
     let vp = app.node_graph().canvas.viewport;
     let (slot_lx, slot_ly) = app.node_graph().canvas.camera.graph_to_local(32.0, 188.0);
     click_at(&mut ctx, &mut target, &mut app, vp.x + slot_lx, vp.y + slot_ly);
@@ -484,6 +485,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
         .expect("placed glossary node selected")
         .to_owned();
     assert!(glossary_id.starts_with("node.glossary."));
+    assert_eq!(app.node_graph().drawer, DetailDrawer::Closed);
 
     // 2. Capture card closeup showing real states side by side (no fabricated Safe Mode state):
     //    - Configured canonical nodes (in.mic, asr.mic) in their real stopped state
@@ -3249,18 +3251,19 @@ fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
         ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&key.to_string()))
     };
     // The current report lives in Notifications. Archived entries remain searchable.
+    // An archived one looks as the current one does, so they are counted.
     let check_report = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, expected| {
         let bell = if has(ctx, ng::UNREAD_NOTIFICATIONS) { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS };
         click_access_node(ctx, target, app, &bell.to_string());
         let tree = ctx.accessibility();
         assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::FILTER_NOTICES.to_string())));
-        assert_eq!(tree.nodes.iter().any(|(_, n)| {
+        assert_eq!(tree.nodes.iter().filter(|(_, n)| {
             n.label().or(n.value()) == Some(&ng::sidebar::REPORT.to_string())
-        }), expected);
+        }).count(), expected);
         ctx.input.push_key(Key::Escape);
         step_frames(ctx, target, app, 2);
     };
-    check_report(&mut ctx, &mut target, &mut app, true);
+    check_report(&mut ctx, &mut target, &mut app, 1);
 
     // CPUI can run several layout passes per frame. Invalidate the request
     // after the key is handled, before a second pass can poll its replies.
@@ -3300,7 +3303,9 @@ fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
         }
         let _ = ctx.frame(&mut target, &mut app);
         assert_eq!(has(&ctx, ng::sidebar::UNCONFIRMED), invalidate);
-        check_report(&mut ctx, &mut target, &mut app, invalidate);
+        // The refused switch leaves the warning beside the result of the first stop. The confirmed
+        // one leaves only what the bell keeps.
+        check_report(&mut ctx, &mut target, &mut app, 1 + usize::from(invalidate));
         assert!(!app.node_graph().has_stop_receipt());
         assert!(!has(&ctx, ng::RESTORE_PREVIOUS));
         assert_eq!(core.running_workflow().as_ref(), (!invalidate).then_some(&saved));
@@ -4999,6 +5004,33 @@ fn workflow_resources_link_matches_the_page_catalog_and_returns_to_graph() {
 }
 
 #[test]
+fn the_resources_are_measured_beside_another_window_that_has_the_keyboard() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(false);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let measuring = astarot_i18n::keys::resource_usage::state::MEASURING.to_string();
+    let waits = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(measuring.as_str())));
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
+    for settings in [false, true] {
+        if settings {
+            click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCE_SETTINGS.to_string());
+            assert_eq!(app.settings_frame().page().id(), "resources");
+        }
+        let deadline = Instant::now() + TIMEOUT;
+        while waits(&ctx) {
+            assert!(Instant::now() < deadline, "nothing was measured (the settings' page: {settings})");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            step_frames(&mut ctx, &mut target, &mut app, 1);
+        }
+    }
+    run.shutdown();
+}
+
+#[test]
 fn graph_output_mute_dispatches_only_the_existing_request_and_waits_for_confirmation() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
@@ -5154,7 +5186,7 @@ fn workflow_row_names_a_capture_outside_its_nodes_as_the_cards_do() {
     // The workflow is applied in every state. A template starts with every node off, and the
     // speech recognition page can still start the capture.
     let states = [
-        ("mic-idle", LiveAudienceSummary { translation_live: true, ..Default::default() }, false, "収音していません  0/4 ノードが動作中".to_string()),
+        ("mic-idle", LiveAudienceSummary { translation_live: true, ..Default::default() }, false, "マイクは収音していません  0/4 ノードが動作中".to_string()),
         ("outside", capturing.clone(), false, ng::sidebar::OUTSIDE_CAPTURE.to_string()),
         ("counted", capturing, true, "収音中  3/4 ノードが動作中".to_string()),
     ];
