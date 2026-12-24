@@ -11,7 +11,7 @@ publish = false
 astarot-app-identity = { path = "../app-identity" }
 # The sockets of the OBS browser source and of OSCQuery, which a stop ends on Windows too (#1343).
 astarot-net-transport = { path = "../net-transport" }
-if-addrs = "=0.15.0"
+if-addrs = "=0.16.0"
 rustls = { workspace = true, features = ["ring", "std", "tls12", "logging"] }
 serde_json = { workspace = true }
 socket2 = { version = "=0.6.5", features = ["all"] }
