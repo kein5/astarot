@@ -255,6 +255,8 @@ pub enum InspectorAction {
     /// Shows one setting in its place on its page.
     OpenSetting(&'static str),
     OpenControlPanel,
+    /// What the workflow saves to files, with the folder.
+    OpenFiles,
     /// Shows the resources in place of the graph.
     OpenResources,
     Catalog,

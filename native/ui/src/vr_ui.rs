@@ -30,7 +30,7 @@ use crate::feature_switches::{Block, Feature, FeatureSwitches, SwitchInputs};
 use crate::io_flow::{FLOW_EVERY, InputStarts, IoFlow, ProjectAction};
 use crate::io_log::IoLog;
 use crate::node_graph::LiveAudienceSummary;
-use crate::node_graph::run_state::{Observed, RunState};
+use crate::node_graph::run_state::{Observed, WorkflowRow};
 use crate::notices::{Notice, NoticeTone, Notices};
 use crate::realtime::RealtimeController;
 use crate::resources_page::{ResourcesPage, ResourcesSnapshot};
@@ -109,20 +109,11 @@ impl Content {
     }
 }
 
-/// A workflow in the panel.
-#[derive(Debug, Clone, PartialEq)]
-struct Row {
-    id: u64,
-    name: String,
-    run: RunState,
-    can_switch: bool,
-}
-
 /// All the pages show. They are drawn again when it changes.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Shown {
     language: &'static str,
-    rows: Vec<Row>,
+    rows: Vec<WorkflowRow>,
     /// A start or a stop is on its way, from here or from the desktop.
     busy: bool,
     /// What there is to say under the rows.
@@ -140,7 +131,7 @@ struct Shown {
 impl Shown {
     /// The workflow the shared icon stands for, as in the sidebar: the one that is on, or the
     /// applied one while it is not known whether that runs.
-    fn lead(&self) -> Option<&Row> {
+    fn lead(&self) -> Option<&WorkflowRow> {
         self.rows.iter().find(|row| row.run.on)
             .or_else(|| self.rows.iter().find(|row| row.id == self.applied && row.run.mark == ItemMark::Failed))
     }
@@ -347,12 +338,7 @@ impl VrUi {
             stop_failed,
             just_stopped: last_stop.is_some_and(|(_, confirmed)| confirmed) && !audience.any_live(),
         };
-        let rows = std::iter::once(&default).chain(&self.saved).map(|project| Row {
-            id: project.id,
-            name: if project.id == 0 { words::DEFAULT_NAME.to_string() } else { project.name.clone() },
-            run: observed.run_state(project.id, project, false),
-            can_switch: !offline && project.unresolved.is_empty(),
-        }).collect();
+        let rows = observed.rows(&self.saved);
         let busy = files.stopping || self.panel.flow.switching();
         // A press that was refused does not hide that something may still be running.
         let notices = if busy {

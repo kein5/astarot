@@ -170,6 +170,7 @@ pub fn display_kind_name(kind: &str) -> String {
     }
 }
 
+
 /// The names for a card without room for the full one, the longest first. The last one of a node with a
 /// runtime is what sets it apart from its like: the runtime, beside the icon of the feature.
 pub(super) fn shorter_card_names(kind: &str) -> Vec<String> {

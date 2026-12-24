@@ -167,7 +167,7 @@ impl SettingsApp {
         let Some(controller) = &self.realtime else {
             return;
         };
-        let projects = self.io_flow.projects(controller, false, false);
+        let projects = self.io_flow.projects(controller, false);
         let audience = self.build_live_audience(Some(&projects));
         let core = controller.backend().core();
         self.node_graph.begin_stop(&projects, &audience);
@@ -192,7 +192,7 @@ impl SettingsApp {
         if !saved.confirmed || saved.attempt.is_some() || !self.node_graph.recovery.available {
             return;
         }
-        let projects = self.io_flow.projects(controller, false, false);
+        let projects = self.io_flow.projects(controller, false);
         if projects.busy {
             return;
         }
@@ -277,7 +277,7 @@ impl SettingsApp {
             && let Some(result) = controller.last_stop().get()
         {
             // A panel-only frame can receive the acknowledgement before the graph reopens.
-            let projects = self.io_flow.projects(controller, false, false);
+            let projects = self.io_flow.projects(controller, false);
             let audience = self.build_live_audience(Some(&projects));
             self.node_graph.observe_stop(self.io_flow.stopping_all(), Some(result), &audience);
         }
@@ -311,7 +311,7 @@ impl SettingsApp {
         }
         let Some(attempt) = &mut saved.attempt else {
             // The way back is told apart before the press, and holds again once the change is undone.
-            let projects = self.io_flow.projects(controller, false, false);
+            let projects = self.io_flow.projects(controller, false);
             self.node_graph.recovery.changed =
                 saved.epoch != projects.epoch || !saved.routes.matches(&RouteState::current(&projects, &self.config));
             return;
@@ -349,7 +349,7 @@ impl SettingsApp {
             if !self.switches.refreshed_since(attempt.revision) {
                 return;
             }
-            let projects = self.io_flow.projects(controller, false, false);
+            let projects = self.io_flow.projects(controller, false);
             if !saved
                 .routes
                 .matches(&RouteState::current(&projects, &self.config))

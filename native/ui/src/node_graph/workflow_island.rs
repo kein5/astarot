@@ -216,6 +216,10 @@ impl NodeGraphViewState {
             if ui.menu_item(ng::DUPLICATE_PLAN.to_string()).icon(IconName::Copy).clicked() {
                 command = Some(Command::Duplicate);
             }
+            let saved = cx.projects.saved.iter().any(|p| p.id == self.current_plan_id());
+            if ui.menu_item(ng::share::EXPORT_ITEM.to_string()).icon(IconName::Upload).disabled(!saved).clicked() {
+                command = Some(Command::Export);
+            }
             ui.menu_separator();
             discard = ui.menu_item(flow_text::DISCARD.to_string()).icon(IconName::RotateCcw).danger()
                 .disabled(!can_discard).clicked();

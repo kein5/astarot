@@ -1,4 +1,4 @@
-//! The language settings of the control panel: the three presets, the language you speak, the
+//! The languages of the default workflow and of new ones: the three presets, the language you speak, the
 //! languages to translate into, and the translator of each preset.
 //!
 //! The rules are the shipping app's (`LanguageSettings.tsx`, `useLanguageSettings.ts`,
@@ -25,6 +25,8 @@ use segal_cpui::NamedOption;
 use serde_json::{Map, Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
+
+mod rows;
 
 /// How often the choices are read while the section is open: an avatar's toggle may
 /// change them too.

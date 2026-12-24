@@ -5,6 +5,8 @@ use segal_cpui::{SegalTheme, danger_theme, dialog};
 
 /// The key of the question before Stop all, which each window asks over everything else in it.
 pub(crate) const STOP_ALL: &str = "stop-all";
+/// The key of the question before the app ends.
+pub(crate) const QUIT: &str = "quit";
 
 /// The answers stand as a pair in the same edge: the one that acts is the app's danger button, with
 /// red words. CPUI's alert draws that answer without an edge and has no way to give it one. This is
@@ -74,7 +76,7 @@ mod tests {
             if std::mem::take(&mut self.open) {
                 ui.open_dialog("test");
             }
-            let (theme, title, scope) = (SegalTheme::lilac(), safeguard::QUIT.to_string(), safeguard::QUIT_SCOPE.to_string());
+            let (theme, title, scope) = (SegalTheme::lilac(), safeguard::QUIT.to_string(), safeguard::QUIT_UNSAVED.to_string());
             self.accepted += usize::from(ask(ui, &theme, "test", &title, Some(&scope), "OK"));
         }
     }

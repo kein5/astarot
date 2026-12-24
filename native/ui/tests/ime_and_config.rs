@@ -829,7 +829,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     let translation = ctx.accessibility().nodes;
     assert_eq!(
         named(&translation, Role::ComboBox),
-        ["翻訳モデル", "AI翻訳の処理デバイス", "処理タイプ", "Plamoモデルを選択", "Geminiモデルを選択", "OpenAIモデルを選択", "Groqモデルを選択", "OpenRouterモデルを選択", "LM Studioモデルを選択", "Ollamaモデルを選択", "サーバーのモデル"]
+        ["言語プリセット", "あなたの言語", "相手の言語", "翻訳モデル", "AI翻訳の処理デバイス", "処理タイプ", "Plamoモデルを選択", "Geminiモデルを選択", "OpenAIモデルを選択", "Groqモデルを選択", "OpenRouterモデルを選択", "LM Studioモデルを選択", "Ollamaモデルを選択", "サーバーのモデル"]
     );
     let fields = named(&translation, Role::TextInput);
     assert_eq!(fields.first().map(String::as_str), Some("設定を検索"));
@@ -1072,12 +1072,18 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
         }
     });
 
-    // A command to quit or to start again ends the screen as closing does: saved first.
+    // A command to start again ends the screen as closing does: saved first. The one to quit asks,
+    // and the question takes the keyboard out of the field.
     for command in [astarot_platform::AppCommand::Quit, astarot_platform::AppCommand::Restart] {
         with_field(&|config, app, target, ctx| {
             let typed = type_text(ctx, target, app, "固有名詞は訳さない");
             assert_eq!(saved(config), SAVED);
             let _ = app.apply_command(command.clone());
+            if command == astarot_platform::AppCommand::Quit {
+                for _ in 0..3 {
+                    assert!(!ctx.frame(target, app).quit, "not before the answer");
+                }
+            }
             assert_eq!(saved(config), typed, "{command:?}");
         });
     }
@@ -1446,7 +1452,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     .with_bench_disabled();
     app.settings_frame_mut().open_page(PageId::Translation);
 
-    let mut target = Offscreen::with_fonts(860.0, 720.0, 1.0, &font_set).expect("offscreen");
+    let mut target = Offscreen::with_fonts(860.0, 1200.0, 1.0, &font_set).expect("offscreen");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     let t0 = Instant::now();
     let frame_at = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, ms: u64| {

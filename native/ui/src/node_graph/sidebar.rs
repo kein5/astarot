@@ -10,6 +10,7 @@ use segal_cpui::{ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemLine, ItemLis
 pub(super) enum Command {
     Rename,
     Duplicate,
+    Export,
     Delete,
 }
 
@@ -26,6 +27,10 @@ enum Prompt {
     Start(u64, Box<StartPrompt>),
     Rename(u64, String),
     Delete(Box<Project>),
+    Import,
+    Export(Box<Project>),
+    /// What the workflow saves to files, and whether the window has opened the dialog.
+    Files(bool),
 }
 const DIALOG: &str = "sidebar-confirm";
 
@@ -94,6 +99,8 @@ pub(super) struct Sidebar {
     pub(super) width: super::list_width::ListWidth,
     pub(super) running: Option<Project>,
     prompt: Option<Prompt>,
+    share: super::share::Share,
+    files: super::save_files::SaveFiles,
     message: Option<astarot_i18n::Key>,
     undo: bool,
     refocus: bool,
@@ -212,6 +219,41 @@ pub(super) fn bar_icon_side(theme: &SegalTheme) -> f32 {
 /// have it, as every other one.
 pub(super) fn icon_buttons(base: cpui::Theme, theme: &SegalTheme, side: f32) -> cpui::Theme {
     cpui::Theme { font_size: side - 2., font_size_sm: theme.typography.description, ..base }
+}
+
+/// The mute of the app's audio output, as an icon. It shows the mute that the core reports, and
+/// keeps no state of its own.
+pub(crate) fn mute_button(ui: &mut Ui<'_>, theme: &SegalTheme, voice: &VoiceState, enabled: bool) -> cpui::Response {
+    let muted = voice.muted();
+    let notice = voice.mute_notice();
+    let scope = tr!(voice_ui::MUTE_ROW_DESCRIPTION, scope = voice.mute_scope().to_string()).to_string();
+    let name = voice_ui::MUTE_ROW.to_string();
+    let (title, description) = match notice {
+        Some(reason) => (name.clone(), format!("{reason}\n{scope}")),
+        None if muted => (voice_ui::TOPBAR_MUTED.to_string(), format!("{}\n{scope}", voice_ui::RESUME_OUTPUT)),
+        None => (name.clone(), scope),
+    };
+    let tip = format!("{title}\n{description}");
+    let uncertain = notice.is_some() && voice.mute_known();
+    let icon = if uncertain {
+        IconName::Alert
+    } else if muted {
+        IconName::VolumeOff
+    } else {
+        IconName::VolumeHigh
+    };
+    let mut colors = icon_buttons(ui.theme(), theme, bar_icon_side(theme));
+    if muted || uncertain {
+        colors.secondary = segal_cpui::tint_over(theme.palette.warning_tint, theme.palette.surface);
+        colors.foreground = theme.palette.state_warning;
+        colors.muted_foreground = colors.foreground;
+    }
+    let mut pressed = muted;
+    ui.with_theme(colors, |ui| {
+        ui.toggle(&mut pressed, "").icon(icon).icon_only()
+            .aria_label(&name).aria_description(&description).tooltip(&tip)
+            .disabled(!enabled).response()
+    })
 }
 
 /// Paints `words` with `icon` before or after them, [`icon_side`] large, in the middle of a small
@@ -457,44 +499,6 @@ impl NodeGraphViewState {
         }
     }
 
-    fn output_mute(ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
-        let voice = cx.voice;
-        let muted = voice.muted();
-        let notice = voice.mute_notice();
-        let scope = tr!(voice_ui::MUTE_ROW_DESCRIPTION, scope = voice.mute_scope().to_string()).to_string();
-        let name = voice_ui::MUTE_ROW.to_string();
-        let (title, description) = match notice {
-            Some(reason) => (name.clone(), format!("{reason}\n{scope}")),
-            None if muted => (voice_ui::TOPBAR_MUTED.to_string(), format!("{}\n{scope}", voice_ui::RESUME_OUTPUT)),
-            None => (name.clone(), scope),
-        };
-        let tip = format!("{title}\n{description}");
-        let uncertain = notice.is_some() && voice.mute_known();
-        let icon = if uncertain {
-            IconName::Alert
-        } else if muted {
-            IconName::VolumeOff
-        } else {
-            IconName::VolumeHigh
-        };
-        let mut colors = icon_buttons(ui.theme(), cx.theme, bar_icon_side(cx.theme));
-        if muted || uncertain {
-            colors.secondary = segal_cpui::tint_over(cx.theme.palette.warning_tint, cx.theme.palette.surface);
-            colors.foreground = cx.theme.palette.state_warning;
-            colors.muted_foreground = colors.foreground;
-        }
-        let enabled = !blocked && cx.voice_ready && !voice.resume_blocked();
-        let mut pressed = muted;
-        let response = ui.with_theme(colors, |ui| {
-            ui.toggle(&mut pressed, "").icon(icon).icon_only()
-                .aria_label(&name).aria_description(&description).tooltip(&tip)
-                .disabled(!enabled).response()
-        });
-        if enabled && response.changed() {
-            actions.push(NodeGraphAction::ToggleMute);
-        }
-    }
-
     /// Draws the bar. Answers its Stop button where it takes a press: it works over a dialog too.
     pub(crate) fn status_bar(
         &mut self,
@@ -541,7 +545,10 @@ impl NodeGraphViewState {
                     lights.show(ui, t, lit);
                     self.bell(ui, cx, icons, blocked);
                     if graph {
-                        Self::output_mute(ui, cx, blocked, actions);
+                        let enabled = !blocked && cx.voice_ready && !cx.voice.resume_blocked();
+                        if mute_button(ui, t, cx.voice, enabled).changed() {
+                            actions.push(NodeGraphAction::ToggleMute);
+                        }
                     }
                     // A red square alone, with the ground of the other buttons under the pointer.
                     let danger = cpui::Theme { muted: icons.muted, ..danger_theme(&icons, t) };
@@ -765,16 +772,23 @@ impl NodeGraphViewState {
         let projects = cx.projects;
         let rename = words::RENAME.to_string();
         let duplicate = ng::DUPLICATE_PLAN.to_string();
+        let export = ng::share::EXPORT_ITEM.to_string();
         let delete = words::REMOVE.to_string();
+        // The default has the second and the third, and one without a file the first two.
         let commands = [
+            ItemCommand {
+                action: Command::Rename,
+                label: &rename,
+                destructive: false,
+            },
             ItemCommand {
                 action: Command::Duplicate,
                 label: &duplicate,
                 destructive: false,
             },
             ItemCommand {
-                action: Command::Rename,
-                label: &rename,
+                action: Command::Export,
+                label: &export,
                 destructive: false,
             },
             ItemCommand {
@@ -803,12 +817,12 @@ impl NodeGraphViewState {
                 } else {
                     None
                 },
-                commands: &commands[..if row.id == 0 {
-                    1
+                commands: &commands[if row.id == 0 {
+                    1..3
                 } else if is_unsaved_plan_id(row.id) || row.missing {
-                    2
+                    0..2
                 } else {
-                    3
+                    0..4
                 }],
             })
             .collect();
@@ -1276,6 +1290,12 @@ impl NodeGraphViewState {
                         self.ask_to_leave(Leaving::Duplicate(other));
                     }
                     Command::Rename => self.sidebar.prompt = Some(Prompt::Rename(id, project.name)),
+                    Command::Export => {
+                        // What is saved: the edits are not in a file yet.
+                        let saved = projects.saved.iter().find(|p| p.id == id).unwrap_or(&projects.default).clone();
+                        actions.push(NodeGraphAction::Files(FileAction::Preview(Box::new(saved.clone()))));
+                        self.sidebar.prompt = Some(Prompt::Export(Box::new(saved)));
+                    }
                     Command::Delete => {
                         if id == self.current_plan_id()
                             || projects.active.as_ref().is_some_and(|p| p.id == id)
@@ -1294,6 +1314,13 @@ impl NodeGraphViewState {
         }
     }
 
+    /// Takes the answers of the file pickers. Call it in every frame of the main window, whatever
+    /// screen it shows.
+    pub(crate) fn collect_paths(&mut self, ui: &mut Ui<'_>) {
+        self.sidebar.share.collect(ui);
+        self.sidebar.files.collect(ui);
+    }
+
     pub(super) fn workflow_dialog_open(&self) -> bool {
         self.sidebar.prompt.is_some()
     }
@@ -1308,7 +1335,48 @@ impl NodeGraphViewState {
             Some(Prompt::Start(id, request)) => self.ask_to_start(ui, cx, id, request, actions),
             Some(Prompt::Rename(id, name)) => self.ask_for_name(ui, cx, id, name),
             Some(Prompt::Delete(project)) => self.ask_to_delete(ui, cx, project, actions),
+            Some(Prompt::Import) => {
+                let done = self.sidebar.share.import(ui, cx, DIALOG, actions);
+                self.end_share(ui, done, Prompt::Import);
+            }
+            Some(Prompt::Export(project)) => {
+                let edited = project.id == self.current_plan_id() && (self.has_unsaved_edits() || self.settings.has_draft());
+                let done = self.sidebar.share.export(ui, cx, DIALOG, &project, edited, actions);
+                self.end_share(ui, done, Prompt::Export(project));
+            }
+            Some(Prompt::Files(opened)) => {
+                if !opened {
+                    ui.open_dialog(DIALOG);
+                }
+                let done = self.sidebar.files.show(ui, cx, DIALOG, actions);
+                self.end_share(ui, done, Prompt::Files(true));
+            }
             None => {}
+        }
+    }
+
+    /// Shows the row of the workflow `id`, with the keyboard on it.
+    pub(super) fn show_workflow_row(&mut self, id: u64) {
+        self.sidebar.rows.0.focus_row(id);
+    }
+
+    pub(super) fn ask_for_import(&mut self, ui: &mut Ui<'_>) {
+        self.sidebar.prompt = Some(Prompt::Import);
+        ui.open_dialog(DIALOG);
+    }
+
+    /// Opens the dialog of the files in the next frame of the main window, unless it asks something
+    /// else already.
+    pub(crate) fn ask_for_files(&mut self) {
+        self.sidebar.prompt.get_or_insert(Prompt::Files(false));
+    }
+
+    fn end_share(&mut self, ui: &mut Ui<'_>, done: bool, prompt: Prompt) {
+        if done {
+            ui.close_dialog(DIALOG);
+            ui.request_repaint();
+        } else {
+            self.sidebar.prompt = Some(prompt);
         }
     }
 

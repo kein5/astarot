@@ -108,6 +108,11 @@ impl TabStops {
         self.stops.push(control.clone());
     }
 
+    /// The stop that has the keyboard in this frame.
+    pub fn keyboard(&self) -> Option<&Response> {
+        self.stops.iter().find(|stop| stop.focused())
+    }
+
     /// Use the last layout, as Response::rect does. The viewport excludes padding.
     pub fn end_in(&mut self, ui: &mut Ui<'_>, area: &Response) -> bool {
         let viewport = ui.scroll_metrics(area).map_or(0.0, |metrics| metrics.viewport);

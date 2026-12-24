@@ -80,15 +80,39 @@ Notices and warnings appear in the bottom bar, one at a time on one line (decide
 The default workflow is always first. The saved workflows follow in the order the user gave them. The open workflow comes last while it has no saved file.
 
 - **Row.** A row holds a mark, the name and the switch. Under the name of the workflow that is on stand the [icons of its inputs and outputs](#what-the-graph-shows-while-it-runs) (decided on 2026-12-23). Rows are plain. Only the row of the open workflow stands on the theme's color, from its mark to its switch (decided on 2026-12-23). A row under the pointer gets a quiet ground. When the keyboard moves to a row, a ring goes around it and its color stays. A press adds no ring. A press in the gap between two rows still reaches a name. The switch is drawn smaller than those of the settings up to a UI size of 100%, and grows to their size at 125%. The area that takes a press is no smaller than theirs. The heading over the rows is as large as the names and differs from them by its weight. It reads "Workflows" at every UI size (decided on 2026-12-24), and its words start in line with the marks. It is no selected row: like the other rows it is plain, with a quiet ground under the pointer (decided on 2026-12-24). Pressing the name opens the workflow. The switch starts or stops it. The [mark](#what-the-graph-shows-while-it-runs) shows the state. A dot follows the name while there are unsaved edits. The tooltip and screen readers give the state in words: the number of nodes, how many of them run, the state of the microphone, and the inputs and outputs by name.
-- **Commands of a row.** A right click or Shift+F10 opens Duplicate, Rename and Delete. The default workflow offers only Duplicate. A workflow that was never saved has no Delete. It goes away when the user leaves it without saving.
+- **Commands of a row.** A right click or Shift+F10 opens "Rename", "Duplicate", "Export to a file" and "Delete workflow". The default workflow offers only "Duplicate" and "Export to a file". A workflow that was never saved offers only "Rename" and "Duplicate". It goes away when the user leaves it without saving.
 - **Order.** The user drags a row, or chooses the move command and uses the arrow keys, Enter and Escape. Only saved workflows move.
 - **Search.** The magnifier opens to its left into a field and is the right end of it while it is open. The magnifier keeps its place, and nothing below it moves. The list then shows only the names that hold every word typed, whatever their case and width, and one line in words when there are none. Escape in the field, or the magnifier again, closes it and shows every row. A row moved while the list is narrowed goes beside the rows it was dropped between, past the ones that are left out.
-- **Heading.** A press anywhere on the heading folds the list under it, and another opens it again (decided on 2026-12-24). It leads to no other screen. The arrow at its right end shows which of the two comes next, and takes the keyboard. "+" shows left of the arrow only while the pointer is on the heading or the keyboard is on one of its two buttons (decided on 2026-12-24). Its room stays, so nothing moves. A right click, or Shift+F10 on one of the buttons, opens the menu of the list (decided on 2026-12-24): "Sort by name", "Sort by newest" and "New workflow". A sort changes the order of the saved workflows once, and "Restore the previous order" is there until that order changes again or the app quits. With fewer than two saved workflows there is nothing to sort, and the menu has "New workflow" alone. In the collapsed sidebar the icon of the workflows has the same menu, and "+" appears below it in the same way. The warnings under the list stay. Folding ends the search, and the search and "+" open the list. The app always starts with the list open. The page that the collapsed sidebar opens has every workflow, whatever is searched for or folded here.
+- **Heading.** A press anywhere on the heading folds the list under it, and another opens it again (decided on 2026-12-24). It leads to no other screen. The arrow at its right end shows which of the two comes next, and takes the keyboard. "+" shows left of the arrow only while the pointer is on the heading or the keyboard is on one of its two buttons (decided on 2026-12-24). Its room stays, so nothing moves. A right click, or Shift+F10 on one of the buttons, opens the menu of the list (decided on 2026-12-24): "Sort by name", "Sort by newest", "New workflow" and "Import from a file". A sort changes the order of the saved workflows once, and "Restore the previous order" is there until that order changes again or the app quits. With fewer than two saved workflows there is nothing to sort, and the menu has only the last two. In the collapsed sidebar the icon of the workflows has the same menu, and "+" appears below it in the same way. The warnings under the list stay. Folding ends the search, and the search and "+" open the list. The app always starts with the list open. The page that the collapsed sidebar opens has every workflow, whatever is searched for or folded here.
 - **Delete.** The workflow that is open or applied, one with unsaved edits, one that cannot be read and one with a node this version does not know are not deleted. "Undo last deletion" brings the last one back until another is deleted or the app quits. The ID of a deleted workflow is never given to another one.
-- **Unreadable file.** A workflow whose file cannot be read has no row. A warning under the list gives its number, and ASTAROT does not write over the file.
+- **Unreadable file.** A workflow whose file cannot be read has no row. A warning under the list gives its number, and ASTAROT does not write over the file. In the control panel and the VR panel, one that is on keeps its row, so it can be turned off there.
 - **Unsupported nodes.** A workflow with a node this version does not know opens read-only, and its file stays as it is.
 
 While a dialog is open, the switches of the rows are disabled.
+
+### Exporting and importing
+
+Both are dialogs of the main window (`node_graph/share.rs`). What a file holds is under [What is remembered](#what-is-remembered).
+
+- **Export** is a command of a row and of the menu beside the name of the open workflow. It writes the saved version, and the dialog says so while there are unsaved edits. The dialog says that the file will hold the routes, and shows the languages and engines and the file outputs that go into it. "Check destination folder" looks up the folder of the path the user gave and shows it. Only then does "Export" write the file.
+- **Import** is a command of the menu of the list. It takes the path of a file and saves its workflow as a new one, which is not started. Sending to VRChat stays off until the user agrees to it again. The graph opens the new workflow, unless that would lose unsaved edits. In that case it stays in the list.
+
+## The control panel
+
+The control panel follows the workflow that is on (decided on 2026-12-24). It shows the running workflow, else the one that is applied, and the default workflow at first (`native/ui/src/panel/workflows.rs`).
+
+It is for quick operation only (decided on 2026-12-24): what needs more than one press is set in the settings or on the nodes.
+
+- **The top.** "Mute" is an icon beside "Stop all", as in the bottom bar of the main window. No button here stops speech alone. The tray menu, its hotkey and the settings window have that, and turning text to speech off here ends it too.
+- **The workflow.** Its row has its name, a button that opens it in the graph, and its switch. Turning the switch on applies the workflow, and turning it off asks what "Stop all" asks.
+- **Its inputs and outputs.** Under the row is a line of icons (`native/ui/src/panel/strip.rs`), with the pictures of the [bottom bar](#what-the-graph-shows-while-it-runs): Mic input, Listening and Chat reading (OCR), then Translation, then the VRChat chat, Text to speech (TTS), Voice changer (RVC), the caption overlay and the files. Each icon shows its state, and a press turns that one on or off. In color on a tint it is on, with a green mark while it runs. Gray, it is off. A turning mark means that it is on its way, a red one that it failed, and a pale icon that something it needs is missing. The name and the state in words are in the tooltip, and screen readers read them. In a saved workflow, only what its switched-on nodes use has an icon. The default workflow stands for the settings and has all of them. Where one line has no room, the icons go on in the next one.
+- **What does not turn on.** Pressing a pale icon says under the icons what is missing, with a link to where it is set up. A refused start is said there too. A refusal that is about no icon stands above them.
+- **Sending to VRChat.** The icon turns `SEND_MESSAGE_TO_VRC` on only when the user has turned it on in the settings before (`SEND_MESSAGE_TO_VRC_CONFIRMED`) and the node of the workflow has its consent. Otherwise nothing is sent, and the line under the icons leads to the setting or to the graph. No consent is given on the panel.
+- **Files.** The icon is there while the workflow has a file output, while files are being saved, and while there is something to say about saved files. It is no switch. A press opens "Saving to files" in the main window (`native/ui/src/node_graph/save_files.rs`), which has the folder, "Check destination folder", "Start saving the selected outputs" and the warnings. Only "Stop all" ends the saving.
+- **Outside the workflow.** A feature that is on although no node of the workflow uses it has its icon too, so it can always be turned off here. So has one that a hotkey asked for and that did not start, with the reason.
+- **Other workflows** opens to a row for each of the rest, with small icons that only show the state of one that runs something.
+
+The panel saves no workflow, and it has no language, device or model settings. A saved workflow keeps its own languages, which are changed in the graph. The languages and the translator of the default workflow, which new ones start with, are set in "Languages of the default workflow" at the top of the Translation page. The saved phrases, the field for a message and the strip of Talk AI do not depend on the workflow.
 
 ## Creating a workflow
 
@@ -190,7 +214,6 @@ Only the nodes of speech.cpp have this list. The models and voices of the other 
 - Pressing it opens a menu with the three presets, their languages and their translators. A workflow takes the languages of the settings when it is made. Changing the settings later does not change them, and the menu says so for a saved or new workflow.
 - "Use current language settings", below the presets, gives the workflow the languages that the settings have now, in all three presets (decided on 2026-12-23). The chosen preset, the presets of the nodes and the translators stay. The default workflow follows the settings and does not have this command.
 - The command is off, and says why, when the workflow already has these languages. It is also off when a preset the workflow uses has another translator in the settings: such a workflow cannot be applied. That is so when its translator does not support the new languages, because the settings then change to local translation. ASTAROT never changes the translator of the workflow here.
-- While a saved workflow is applied, the language settings of the control panel say which languages it uses and name this command.
 - A choice is an edit of the workflow like any other: it can be undone, and it takes effect once the workflow is saved and applied. Choosing the preset in use changes nothing. On the default workflow, a choice makes a copy and changes the copy, and the menu says so.
 - Nodes with their own preset keep it. The menu says so when the workflow has one. "Use workflow's preset" in the details of such a node returns it to this value.
 - The field is off while the workflow cannot be edited.
@@ -198,7 +221,7 @@ Only the nodes of speech.cpp have this list. The models and voices of the other 
 
 ### Editing and saving
 
-Edits stay in memory until the user saves, with up to 64 steps of undo (`MAX_UNDO`). "Save" writes the file, and needs a name. "Discard changes" returns to the saved version after a question. Only the graph edits and saves a workflow. The control panel opens the one it shows in the graph.
+Edits stay in memory until the user saves, with up to 64 steps of undo (`MAX_UNDO`). "Save" writes the file, and needs a name. "Discard changes" returns to the saved version after a question. Only the graph edits and saves a workflow.
 
 There are no drafts. When the user leaves a workflow with unsaved edits, the graph asks whether to save, discard or go back (`leave.rs`). A name or a setting still being typed counts as an edit. These steps leave a workflow:
 
@@ -418,15 +441,39 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 先頭は必ず既定のワークフローである。その下に、保存したワークフローを利用者が決めた順で並べる。開いているワークフローに保存先のファイルがない間は、それを最後に出す。
 
 - **行。** 状態の印、名前、スイッチを置く。オンのワークフローだけは、名前の下に[入力と出力のアイコン](#動作中の表示)を並べる（2026-12-23の決定）。行に地の色は付けない。開いているワークフローの行だけは、印からスイッチまでをテーマの色の地に載せる（2026-12-23の決定）。ポインターの下の行には、控えめな地が付く。キーボードで行へ移ると行のまわりに枠が付き、地の色は変わらない。押しただけでは枠は付かない。行と行の隙間を押しても、名前を押したことになる。スイッチは、表示100%までは設定のスイッチより小さく描き、125%で同じ大きさになる。押せる範囲は設定のスイッチより狭くしない。一覧の見出しの文字は名前と同じ大きさで、太さで見分ける。見出しの言葉は、表示の大きさによらず「ワークフロー」とし（2026-12-24の決定）、文字は印と同じ位置から始める。見出しは選択中の行ではないので、ほかの行と同じく地の色を付けず、ポインターが上にある間だけ控えめな地を付ける（2026-12-24の決定）。名前を押すと開く。スイッチは開始と停止である。[印](#動作中の表示)が状態を示す。未保存の変更がある間は、名前の後ろに点を付ける。ツールチップと読み上げでは、ノードの数、動作中の数、マイクの状態、入力と出力の名前を言葉で伝える。
-- **行の操作。** 右クリックかShift+F10で「複製」「名前を変更」「ワークフローを削除」を開く。既定のワークフローで選べるのは複製だけである。一度も保存していないワークフローに削除はない。保存せずに離れると消える。
+- **行の操作。** 右クリックかShift+F10で「名前を変更」「複製」「ファイルに書き出す」「ワークフローを削除」を開く。既定のワークフローで選べるのは「複製」と「ファイルに書き出す」だけである。一度も保存していないワークフローで選べるのは「名前を変更」と「複製」だけである。保存せずに離れると消える。
 - **並べ替え。** 行をドラッグするか、「並べ替え」を選んで矢印キー、Enter、Escで動かす。動かせるのは保存したワークフローだけである。
 - **検索。** 虫眼鏡を押すと左へ広がって入力欄になり、開いている間は虫眼鏡がその右端になる。虫眼鏡の位置と、下の表示は動かない。一覧には、入力した語をすべて名前に含むワークフローだけを出す。大文字と小文字、全角と半角は区別しない。1つもないときは、その旨を1行で出す。欄でEscを押すか、もう一度虫眼鏡を押すと欄を閉じ、すべての行に戻る。絞り込んでいる間に動かした行は、隠れた行を越えて、置いた場所の前後の行の隣に入る。
-- **見出し。** 見出しのどこを押しても一覧を見出しの下に畳み、もう一度押すと開く（2026-12-24の決定）。ほかの画面へは移らない。右端の矢印が次の動きを示し、キーボードのフォーカスを受ける。「+」は矢印の左に、ポインターが見出しの上にある間か、フォーカスが見出しの2つのボタンのどちらかにある間だけ出す（2026-12-24の決定）。場所は空けておくので、ほかのものは動かない。見出しを右クリックするか、ボタンの上でShift+F10を押すと、一覧の操作のメニューが開く（2026-12-24の決定）。中身は「名前の順に並べ替える」「新しい順に並べ替える」「ワークフローを新規作成」である。並べ替えは、保存したワークフローの順番を1回だけ変える。「元の並びに戻す」は、その順番がまた変わるか、アプリを終了するまで選べる。保存したワークフローが2つに満たなければ並べ替えるものがないので、「ワークフローを新規作成」だけを出す。畳んだサイドバーでは、ワークフローのアイコンに同じメニューがあり、「+」は同じ条件でその下に出る。一覧の下の警告は畳んでも残る。畳むと検索は終わり、検索か「+」を押すと一覧が開く。アプリの起動時は必ず開いている。畳んだサイドバーから開く一覧のページには、ここでの検索や折り畳みに関係なく、すべてのワークフローを出す。
+- **見出し。** 見出しのどこを押しても一覧を見出しの下に畳み、もう一度押すと開く（2026-12-24の決定）。ほかの画面へは移らない。右端の矢印が次の動きを示し、キーボードのフォーカスを受ける。「+」は矢印の左に、ポインターが見出しの上にある間か、フォーカスが見出しの2つのボタンのどちらかにある間だけ出す（2026-12-24の決定）。場所は空けておくので、ほかのものは動かない。見出しを右クリックするか、ボタンの上でShift+F10を押すと、一覧の操作のメニューが開く（2026-12-24の決定）。中身は「名前の順に並べ替える」「新しい順に並べ替える」「ワークフローを新規作成」「ファイルから取り込む」である。並べ替えは、保存したワークフローの順番を1回だけ変える。「元の並びに戻す」は、その順番がまた変わるか、アプリを終了するまで選べる。保存したワークフローが2つに満たなければ並べ替えるものがないので、あとの2つだけを出す。畳んだサイドバーでは、ワークフローのアイコンに同じメニューがあり、「+」は同じ条件でその下に出る。一覧の下の警告は畳んでも残る。畳むと検索は終わり、検索か「+」を押すと一覧が開く。アプリの起動時は必ず開いている。畳んだサイドバーから開く一覧のページには、ここでの検索や折り畳みに関係なく、すべてのワークフローを出す。
 - **削除。** 開いているもの、適用中のもの、未保存の変更があるもの、読めないもの、この版が知らないノードを含むものは削除しない。「直前の削除を取り消す」は、次に削除するかアプリを終了するまで使える。削除したワークフローの番号は、ほかのワークフローに使わない。
-- **読めないファイル。** ファイルを読めないワークフローの行は出ない。一覧の下の警告に番号を出し、ファイルは上書きしない。
+- **読めないファイル。** ファイルを読めないワークフローの行は出ない。一覧の下の警告に番号を出し、ファイルは上書きしない。コントロールパネルとVRのパネルでは、オンになっている間だけ行を残し、そこからオフにできる。
 - **未対応のノード。** この版が知らないノードを含むワークフローは読み取り専用で開き、ファイルを変えない。
 
 ダイアログを開いている間、行のスイッチは押せない。
+
+### 書き出しと取り込み
+
+どちらもメインウィンドウのダイアログで行う（`node_graph/share.rs`）。ファイルに入る内容は[記録するもの](#記録するもの)に書いてある。
+
+- **書き出し**は、行の操作と、開いているワークフローの名前の横のメニューにある。書き出すのは保存済みの版で、未保存の変更があるときはダイアログにそのことを出す。ダイアログには、経路がファイルに入ることを書き、ファイルに入る言語とエンジン、ファイル出力を並べる。「保存先を確認」を押すと、入力したパスのフォルダーを調べて表示する。そのあとの「書き出す」で初めてファイルを書く。
+- **取り込み**は、一覧の操作のメニューにある。ファイルのパスを受け取り、その中のワークフローを新しいワークフローとして保存する。開始はしない。VRChatへの送信は、利用者がもう一度同意するまでオフである。取り込んだワークフローはグラフで開く。未保存の変更が失われるときは開かず、一覧に加えるだけにする。
+
+## コントロールパネル
+
+コントロールパネルは、オンのワークフローに合わせて中身が変わる（2026-12-24の決定）。動作中のワークフローを出し、なければ適用中のものを出す。初めは既定のワークフローである（`native/ui/src/panel/workflows.rs`）。
+
+すぐに済む操作だけを置く（2026-12-24の決定）。1回押すだけで済まないものは、設定かノードで決める。
+
+- **上の操作。** 「ミュート」は、メインウィンドウの下部バーと同じく、「すべて停止」の横のアイコンである。読み上げだけを止めるボタンはここにはない。トレイのメニュー、ホットキー、設定のウィンドウにあり、ここでテキスト読み上げをオフにしても止まる。
+- **ワークフロー。** 行には、名前、グラフで開くボタン、スイッチを置く。スイッチをオンにすると適用し、オフにすると「すべて停止」と同じ確認を出す。
+- **入力と出力。** 行の下に、[下部バー](#動作中の表示)と同じ絵柄のアイコンを1行に並べる（`native/ui/src/panel/strip.rs`）。マイク入力、聞き取り、チャット読み取り（OCR）、次に翻訳、次にVRChatチャット送信、テキスト読み上げ（TTS）、ボイスチェンジャー（RVC）、字幕オーバーレイ、ファイルの順である。アイコンは状態を表し、押すとその1つがオンかオフになる。淡い地に色の付いたアイコンはオンで、動いている間は緑の印が付く。灰色はオフである。回る印は切り替えの途中、赤い印は失敗、薄いアイコンは足りないものがあることを表す。名前と状態の言葉はツールチップに出し、スクリーンリーダーも読み上げる。保存したワークフローでは、オンのノードが使うものだけを出す。既定のワークフローは設定そのものなので、すべて出す。1行に入らないときは次の行に続ける。
+- **オンにならないとき。** 薄いアイコンを押すと、足りないものをアイコンの下に出し、用意する場所へのリンクを添える。断られた開始の理由も同じ場所に出す。どのアイコンのことでもない理由は、アイコンの上に出す。
+- **VRChatへの送信。** アイコンで`SEND_MESSAGE_TO_VRC`をオンにできるのは、利用者が設定で一度オンにしたことがあり（`SEND_MESSAGE_TO_VRC_CONFIRMED`）、ワークフローのノードの同意も済んでいるときだけである。それまでは何も送らず、アイコンの下の行から設定かグラフへ移れるようにする。パネルでは同意を受け付けない。
+- **ファイル。** アイコンは、ワークフローにファイル出力があるとき、ファイルに保存しているとき、保存したファイルについて伝えることがあるときに出す。これはスイッチではない。押すと、メインウィンドウに「ファイルへの保存」を開く（`native/ui/src/node_graph/save_files.rs`）。そこに、フォルダー、「保存先を確認」、「選んだ出力の保存を開始」、警告がある。保存を終えるのは「すべて停止」だけである。
+- **ワークフローの外。** ワークフローのどのノードも使わないのにオンの機能も、アイコンを出す。ここからいつでもオフにできる。ホットキーで頼んで始まらなかった機能も、理由と一緒に出す。
+- **ほかのワークフロー**を開くと、残りのワークフローの行が並ぶ。動いているものがある行の小さなアイコンは、状態を見せるだけである。
+
+パネルではワークフローを保存しない。言語、機器、モデルの設定も置かない。保存したワークフローは自分の言語を持ち、グラフで変える。既定のワークフローと、新しいワークフローの初めの言語と翻訳エンジンは、「翻訳」のページの一番上の「既定のワークフローの言語」で変える。定型文、メッセージの入力欄、おしゃべりAIの帯は、ワークフローによって変わらない。
 
 ## ワークフローの作成
 
@@ -528,7 +575,6 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 - 押すとメニューが開き、3つのプリセットの言語と翻訳エンジンが並ぶ。ワークフローは作ったときに設定の言語を写す。あとから設定を変えても、ワークフローの言語は変わらない。保存したワークフローと新しいワークフローでは、メニューにもそのことを書く。
 - プリセットの下の「いまの言語設定に合わせる」を押すと、3つのプリセットの言語が、いまの設定の言語に変わる（2026-12-23に決定）。選んでいるプリセット、ノードごとのプリセット、翻訳エンジンは変わらない。既定のワークフローは設定に従うので、この項目を出さない。
 - すでに同じ言語のときは押せず、その理由を出す。ワークフローが使うプリセットの翻訳エンジンが設定と違うときも、同じように押せない。そのワークフローは適用できないためである。新しい言語に翻訳エンジンが対応していないと、設定のほうがローカル翻訳に変わるので、この状態になる。ワークフローの翻訳エンジンを、ここで代わりに変えることはしない。
-- 保存したワークフローを適用している間は、コントロールパネルの言語設定に、そのワークフローが使う言語とこの項目の名前を出す。
 - 選ぶとワークフローの編集になる。ほかの編集と同じく元に戻せて、保存して適用すると使われる。今のプリセットを選んでも何も変わらない。既定のワークフローで選ぶとコピーができ、コピーのほうが変わる。メニューにもそのことを書く。
 - 自分のプリセットを持つノードは変わらない。そういうノードがあるときは、メニューにもそのことを書く。ノードの詳細の「ワークフローに合わせる」を押すと、この値に戻る。
 - ワークフローを編集できない間は押せない。
@@ -536,7 +582,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 ### 編集と保存
 
-編集した内容は、保存するまでメモリにだけある。64回まで元に戻せる（`MAX_UNDO`）。「保存」はファイルに書く。名前が要る。「変更を破棄」は、確かめたあと保存済みの版に戻す。ワークフローを編集して保存できるのはグラフだけである。操作パネルからは、表示中のワークフローをグラフで開ける。
+編集した内容は、保存するまでメモリにだけある。64回まで元に戻せる（`MAX_UNDO`）。「保存」はファイルに書く。名前が要る。「変更を破棄」は、確かめたあと保存済みの版に戻す。ワークフローを編集して保存できるのはグラフだけである。
 
 下書きはない。未保存の編集があるワークフローから離れるとき、保存するか、破棄するか、編集に戻るかを聞く（`leave.rs`）。入力途中の名前や設定も編集として数える。離れる操作は次のとおり。
 

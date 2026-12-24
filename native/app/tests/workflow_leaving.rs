@@ -672,11 +672,11 @@ fn the_panel_opens_the_workflow_it_shows_once_the_edits_are_saved_or_discarded()
         panic!("Tab never reached {label}");
     };
     let from_panel = |desk: &mut Desk, name: &str| desk.in_panel(|stage| {
-        if stage.find(Role::Button, name).is_none() {
-            press(stage, &flow_text::OPEN.to_string());
+        let open = format!("{} · {name}", flow_text::OPEN_IN_GRAPH);
+        if stage.find(Role::Button, &open).is_none() {
+            press(stage, &astarot_i18n::keys::companion::OTHERS.to_string());
         }
-        press(stage, name);
-        press(stage, &format!("{} · {name}", flow_text::OPEN_IN_GRAPH));
+        press(stage, &open);
     });
     desk.press("Talk");
     desk.edit();
@@ -693,7 +693,7 @@ fn the_panel_opens_the_workflow_it_shows_once_the_edits_are_saved_or_discarded()
     assert_eq!(desk.saved("Talk").revision, talk.revision + 1);
 
     desk.edit();
-    from_panel(&mut desk, &flow_text::PROJECT_DEFAULT.to_string());
+    from_panel(&mut desk, &ng::sidebar::DEFAULT_NAME.to_string());
     desk.press(&ng::leave::discard::SWITCH.to_string());
     assert_eq!((desk.open(), desk.saved("Stream")), (0, stream.clone()));
 
@@ -714,12 +714,9 @@ fn the_panel_offers_no_save_and_leaves_the_open_edits_alone() {
     desk.press("Talk");
     desk.edit();
     desk.in_panel(|stage| {
-        if stage.find(Role::Button, "Stream").is_none() {
-            stage.click(Role::Button, &flow_text::OPEN.to_string());
-        }
-        stage.click(Role::Button, "Stream");
+        stage.click(Role::Button, &astarot_i18n::keys::companion::OTHERS.to_string());
+        assert!(stage.find(Role::Switch, "Stream").is_some());
         assert!(stage.find(Role::Button, &flow_text::SAVE_PLAN.to_string()).is_none(), "{:?}", stage.labels(Role::Button));
-        assert!(stage.says(&flow_text::EDIT_IN_GRAPH.to_string()));
     });
     assert!(!desk.asks("Talk") && !desk.shows_changer() && desk.can_undo());
     assert_eq!(desk.realtime.backend().core().saved_projects(), saved);

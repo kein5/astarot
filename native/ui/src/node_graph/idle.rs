@@ -50,6 +50,7 @@ pub(super) fn way_label(way: &InspectorAction) -> Option<String> {
     match way {
         InspectorAction::OpenResources => Some(ng::band::OPEN_RESOURCES.to_string()),
         InspectorAction::OpenControlPanel => Some(astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL.to_string()),
+        InspectorAction::OpenFiles => Some(words::FILES_OPEN.to_string()),
         InspectorAction::OpenCommonSettingsPage(page) => open(*page),
         InspectorAction::OpenSetting(id) => open(SettingEntry::find(id)?.page),
         _ => None,
@@ -111,7 +112,7 @@ pub(super) fn explain(project: &Project, cards: &mut [NodeMeta], audience: &Live
                 quiet(words::TALK_AI, words::TALK_AI_DETAIL.to_string(), Some(InspectorAction::OpenCommonSettingsPage(PageId::TalkAi)))
             }
             kind if kind.starts_with("core.file.") && audience.recording_files.is_none() => {
-                quiet(words::FILES, words::FILES_DETAIL.to_string(), Some(InspectorAction::OpenControlPanel))
+                quiet(words::FILES, words::FILES_DETAIL.to_string(), Some(InspectorAction::OpenFiles))
             }
             "core.output" | "core.speaker_output" if audience.tts_live || audience.rvc_live => {
                 if card.kind == "core.output" && !audience.virtual_mic_live {
@@ -208,7 +209,7 @@ mod tests {
                 InspectorAction::OpenSetting("vr.desktop_overlay")),
             (&["core.mic", "core.asr", "core.chatbox"], "core.chatbox", LiveAudienceSummary { chatbox_off: true, ..heard.clone() }, words::CHATBOX,
                 InspectorAction::OpenSetting("vrchat.send_message_to_vrc")),
-            (&["core.mic", "core.asr", "core.file.txt"], "core.file.txt", heard.clone(), words::FILES, panel.clone()),
+            (&["core.mic", "core.asr", "core.file.txt"], "core.file.txt", heard.clone(), words::FILES, InspectorAction::OpenFiles),
             (&["core.chat", "core.tts.voicevox", "core.output"], "core.tts.voicevox", all_off(), words::PANEL, panel.clone()),
             (&["core.chat", "core.tts.voicevox", "core.output"], "core.output", all_off(), words::INPUT, panel.clone()),
             (&["core.chat", "core.tts.voicevox", "core.output"], "core.output", speaks(LiveAudienceSummary { local_speaker_live: true, ..Default::default() }),

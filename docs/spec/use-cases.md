@@ -291,7 +291,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 ## UC-25 See what turning a feature on would add
 
-> **0.8.x screens.** The current version shows the forecast on Resources and in the control panel ([Workflows](workflows.md#the-main-window)). What the core counts still applies.
+> **0.8.x screens.** The current version shows the forecast on Resources ([Workflows](workflows.md#the-main-window)). What the core counts still applies.
 
 - Trigger: In the main window, the user points at a main switch that is off, or moves to it with the keyboard (#1925). A switch that safe mode holds off shows the same in its dialog when it is pressed (#1971).
 - Main flow: The switch's tooltip shows "If you turn it on" with one bar for the GPU memory (VRAM) and one for the main memory (RAM): what is in use now, in grey (what the features on use, with what a process of in-app VOICEVOX's worker that a stop left running holds, #2136, so it can show some use with every switch off), with what this feature adds stacked on it, striped in lilac, amber past the limit that leaves room for VRChat and red past the whole memory, with a mark at the limit and one at the whole memory. Under each bar: what is in use now, what this feature adds, the total, the limit with what it leaves for VRChat, and the whole memory; past the limit or the whole memory, that in words as well. Then the CPU load as light, medium or heavy, and, when the feature would run beside chat reading, that the CPU load can be more than the two added up (up to 85% more when measured). The figures are safe mode's: each model's measured steady maximum, and the limit `RESOURCE_BUDGET_DEDUCTION_GIB` below each memory's size, whether safe mode is on or not. The forecast only displays: it changes no setting and turns nothing on.
@@ -607,7 +607,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 ## UC-25 機能をオンにしたときに増える量を見る
 
-> **0.8.xの画面の記述。** 今の版では「リソース」と操作パネルに見込みを表示する（[ワークフロー](workflows.md#メインウィンドウ)）。中核の数え方は今も同じである。
+> **0.8.xの画面の記述。** 今の版では「リソース」に見込みを表示する（[ワークフロー](workflows.md#メインウィンドウ)）。中核の数え方は今も同じである。
 
 - きっかけ: メイン画面で、オフのメインのスイッチにポインターを重ねるか、キーボードでスイッチに移る（#1925）。安全モードがオンにできなくしているスイッチは、押すとダイアログに同じものが出る（#1971）。
 - 主な流れ: スイッチの吹き出しに「オンにしたときの見込み」と、GPUのメモリ（VRAM）とメインメモリ（RAM）の棒を1本ずつ出す。いま使っている量を灰色で示し（いまオンの機能が使う量と、止めても終わりを確かめられなかったアプリ内のVOICEVOXのワーカーのプロセスの分。#2136。そのため、スイッチがすべてオフでも量が出ることがある）、その上にこの機能で増える分を斜線入りのライラックで積む。VRChatの分を残す上限を超える部分は琥珀色、メモリ全体を超える部分は赤にし、上限とメモリ全体の位置に印を付ける。棒の下に、いま使っている量、この機能で増える量、合計、上限とVRChatに残す量、メモリ全体を示す。上限やメモリ全体を超えるときは、そのことを言葉でも示す。続けて、CPUの負荷を軽い・中くらい・重いで示し、チャット読み取りと同時に使うことになるときは、CPUの負荷が2つを足した分より大きくなりうること（計測では最大85%増）を示す。数字は安全モードのもので、モデルごとに測った定常の最大値と、それぞれのメモリの量から`RESOURCE_BUDGET_DEDUCTION_GIB`を引いた上限を、安全モードのオンとオフにかかわらず使う。表示するだけで、設定は変えず、何もオンにしない。

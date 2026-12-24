@@ -24,6 +24,8 @@ mod resources;
 pub(crate) mod run_line;
 pub(crate) mod run_state;
 pub mod search;
+mod save_files;
+mod share;
 mod sidebar;
 mod lights;
 mod workflow_island;
@@ -51,7 +53,7 @@ use segal_cpui::{
 };
 
 use crate::areas::Area;
-use crate::io_flow::Projects;
+use crate::io_flow::{FileAction, Projects};
 use crate::settings_frame::PageId;
 use crate::tab_stops::TabStops;
 use crate::voice_controls::VoiceState;
@@ -70,7 +72,8 @@ use self::inspector::{InspectorAction, show_inspector};
 use self::leave::Leaving;
 use self::node_settings::{CardSettings, NodeSettings};
 pub(crate) use self::rail::paint_workflows;
-pub(crate) use self::sidebar::route_enabled;
+pub(crate) use self::lights::paint_io_icon;
+pub(crate) use self::sidebar::{mute_button, route_enabled};
 use self::search::{NodeMeta, SearchAction, SearchPanel, build_node_catalog_with_state};
 
 /// App-width breakpoint (logical px) switching the overlay panel from bottom (< 960) to right (>= 960).
@@ -207,6 +210,8 @@ pub enum NodeGraphAction {
     /// The settings on their first page, from the sidebar's button, which stays beside them.
     OpenSettings,
     SaveProject { draft_id: u64, project: Box<Project> },
+    /// Brings a workflow in from a file, or writes one to a file.
+    Files(FileAction),
     ApplyProject(Box<Project>),
     /// Stop everything, once the host has asked.
     StopAll,
@@ -462,11 +467,14 @@ impl NodeGraphViewState {
         self.view_state_dirty = true;
     }
 
-    /// Called by the host when a preset import adds to the plan library. An import always makes
-    /// a new plan, so the open workflow keeps its edits whatever it holds.
-    pub fn on_external_project_saved(&mut self, saved: Project) {
-        if self.current_plan_id() == saved.id {
-            self.follow_saved(Some(&saved));
+    /// Called by the host when an import adds to the library. The new workflow opens, unless the
+    /// open one has edits: those are not asked about for it.
+    pub fn on_imported_project(&mut self, saved: &Project) {
+        self.sidebar.tools.show_all();
+        if self.has_unsaved_edits() || self.settings.has_draft() {
+            self.show_workflow_row(saved.id);
+        } else {
+            self.open_workflow(saved.id);
         }
     }
 
@@ -2460,6 +2468,7 @@ impl NodeGraphViewState {
             InspectorAction::OpenResources => self.sidebar.show_resources(),
             InspectorAction::OpenSetting(id) => actions.push(NodeGraphAction::OpenSetting(id)),
             InspectorAction::OpenControlPanel => actions.push(NodeGraphAction::OpenControlPanel),
+            InspectorAction::OpenFiles => self.ask_for_files(),
             InspectorAction::Catalog => actions.push(NodeGraphAction::OpenSetting("models.catalog")),
             InspectorAction::OpenCommonSettingsPage(page) => {
                 actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
@@ -2819,15 +2828,17 @@ pub(crate) mod tests {
             active: None,
             local_stands_in: false,
             saved: vec![p1, p2],
-            forecast: Vec::new(),
             recording: false,
             saving: None,
             file_updates: Vec::new(),
+            file_finished: None,
+            share_failed: false,
+            saving_notice: None,
             warning_ids: Vec::new(),
             incomplete: false,
             epoch: 0,
             problems: Vec::new(),
-            setup: Vec::new(),
+            file_problems: Vec::new(),
             preview: None,
             prepared: None,
             busy: false,
@@ -2968,7 +2979,6 @@ pub(crate) mod tests {
         projects.saved[0].revision += 1;
         projects.saved[0].name = "External again".into();
         view.follow_library(&projects);
-        view.on_external_project_saved(projects.saved[0].clone());
         assert_eq!(view.current_project(&projects), edited);
         assert_eq!(view.edits().file(), Some(SavedFile::Changed));
         let removed = projects.saved.remove(0);
@@ -3009,12 +3019,13 @@ pub(crate) mod tests {
         moved.set_node_xy("in.mic", [222, 111]);
         view.commit_candidate_edit(moved, &projects);
 
-        // An imported plan leaves the new workflow alone.
+        // An imported workflow opens by itself, but not over edits that no file holds.
         let mut imported = projects.saved[1].clone();
         imported.id = 3;
         projects.saved.push(imported.clone());
-        view.on_external_project_saved(imported);
+        view.on_imported_project(&imported);
         view.follow_library(&projects);
+        assert!(view.leaving.is_none());
         assert_eq!(view.current_plan_id(), copy);
         assert_eq!(view.edits().project.graph.coordinates()["in.mic"], [222, 111]);
 

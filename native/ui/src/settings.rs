@@ -58,9 +58,8 @@ use crate::node_graph::{EDGE, FOOT, LiveAudienceSummary, NodeGraphAction, NodeGr
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{CAPTION_WINDOW, MIC_WAIT, Notice, NoticeTone, Notices, caption_window_notice, mic_wait_notice, startup_failure_reason};
-use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext, PanelRefusal};
+use crate::panel::{ChatView, ControlPanel, MessageView, PanelAction, PanelContext, PanelRefusal, WorkflowsView};
 use crate::quick_chat::{QuickChat, QuickChatAction, QuickChatContext, QuickChatState, quick_chat_window};
-use crate::quick_settings::QuickSettings;
 use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
 use crate::appearance_page::AppearancePage;
@@ -330,7 +329,6 @@ pub struct SettingsApp {
     first_run: FirstRun,
     /// Page-independent onboarding progress monitor (reads core `feature_readiness` and 5 s VRChat presence).
     setup_monitor: SetupMonitor,
-    ask_quit: bool,
     /// The app ends at the end of this frame.
     ending: Option<Ending>,
     stop_question: Option<stop_question::StopQuestion>,
@@ -356,8 +354,6 @@ pub struct SettingsApp {
     failure_shown: Option<(String, String)>,
     /// What was last said to be wrong with the desktop captions' window, until it is over.
     caption_window_said: Option<Key>,
-    /// The control panel's quick settings.
-    quick: QuickSettings,
     /// The VRChat page of the settings.
     vrchat: VrchatPage,
     /// The "Captions and VR" page of the settings.
@@ -426,6 +422,8 @@ pub struct SettingsApp {
     model_wake: Option<mpsc::Sender<Instant>>,
     /// The control panel's screen, drawn in a window of its own ([control_panel_window]).
     panel: ControlPanel,
+    /// The settings that the panel changes by itself: whether messages go to VRChat.
+    panel_writes: crate::setting_rows::Writes,
     /// The theme the control panel's window was last given; none while it is closed.
     panel_theme: Option<cpui::Theme>,
     /// When the control panel last drew a frame. While it is open and shown it draws at least
@@ -461,6 +459,8 @@ pub fn control_panel_window() -> Window {
 const NOTICE_STAYS: Duration = Duration::from_secs(5);
 /// The key of the notice of what became of the way back from a stop.
 const RECOVERY_NOTICE: &str = "graph_recovery";
+/// The change of whether messages go to VRChat, asked for on the panel.
+const PANEL_CHAT: &str = "panel.chat";
 /// How long after its last frame the control panel still counts as showing its notices.
 const PANEL_SHOWS_FOR: Duration = Duration::from_secs(2);
 const STARTUP_FAILURE_DIALOG: &str = "startup-failure";
@@ -687,7 +687,6 @@ impl SettingsApp {
             telemetry: Telemetry::new(),
             first_run: FirstRun::new(),
             setup_monitor: SetupMonitor::new(),
-            ask_quit: false,
             ending: None,
             stop_question: None,
             downloads: ModelDownloads::new().with_proposal_key(crate::bundled_asr_proposal::DOWNLOADS_DIALOG_KEY),
@@ -701,7 +700,6 @@ impl SettingsApp {
             mic_wait_said: None,
             failure_shown: None,
             caption_window_said: None,
-            quick: QuickSettings::new(),
             vrchat: {
                 // The advanced page sets where OSC is sent, and chat reading has a page of its
                 // own: the VRChat page shows the way to both.
@@ -748,6 +746,7 @@ impl SettingsApp {
             voice_clock: None,
             model_wake: None,
             panel: ControlPanel::new(),
+            panel_writes: crate::setting_rows::Writes::new(),
             panel_theme: None,
             panel_drawn: None,
             main_on_top: None,
@@ -1131,7 +1130,8 @@ impl SettingsApp {
                     if !folder_done {
                         folder_done = !self.advanced.poll_folder_at_exit(&self.config, link, until);
                     }
-                    let others = self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.talk_ai.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.saved_phrases.waits(link) || self.experimental.waits(link) || self.rvc.waits(&self.config, link);
+                    self.panel_writes.poll(link);
+                    let others = self.panel_writes.has_pending() || self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.talk_ai.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.saved_phrases.waits(link) || self.experimental.waits(link) || self.rvc.waits(&self.config, link);
                     if folder_done && (!others || Instant::now() >= until) {
                         break;
                     }
@@ -1141,15 +1141,14 @@ impl SettingsApp {
         }
     }
 
-    fn work_in_progress(&mut self) -> bool {
+    /// Whether a changed setting is not in its file yet, or could not be written.
+    fn settings_unsaved(&self) -> bool {
         self.config.holds_unsaved_change() && (!self.pending_rows.is_empty() || self.config.persistence_status().is_failed())
-            || self.io_flow.files_pending()
-            || self.realtime.as_ref().is_some_and(|controller| {
-                let status = controller.backend().core().file_status();
-                status.active.is_some() || status.stopping || !status.finalizing.is_empty()
-            })
-            || self.core_link.as_ref().is_some_and(|link| talk_ai::visible(&link.talk_ai()))
-            || self.updater.fetch_progress().is_some()
+    }
+
+    /// Whether anything is being downloaded or installed.
+    fn downloading(&mut self) -> bool {
+        self.updater.fetch_progress().is_some()
             || self.runtimes.is_busy()
             || self.downloads.busy_on_exit()
             || self.transcription_page.downloads_mut().busy_on_exit()
@@ -1158,21 +1157,20 @@ impl SettingsApp {
             || self.ocr.downloads_mut().busy_on_exit()
     }
 
-    fn confirm_quit(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
-        use astarot_i18n::keys::cpui::safeguard;
-        const QUIT: &str = "quit-busy";
-        if std::mem::take(&mut self.ask_quit) {
-            // One question at a time: quitting stops everything too.
-            self.stop_question = None;
-            ui.open_dialog(QUIT);
-        }
-        if crate::confirm::ask(ui, theme, QUIT, &safeguard::QUIT.to_string(),
-            Some(&safeguard::QUIT_SCOPE.to_string()), &astarot_i18n::keys::companion::MENU_QUIT.to_string()) {
-            if self.may_leave_workflow(NodeGraphAction::Quit) {
-                self.ending = Some(Ending::Quit);
-            }
-            ui.request_repaint();
-        }
+    /// Whether ending the app now would cut something short that does not come back by itself.
+    fn work_in_progress(&mut self) -> bool {
+        self.settings_unsaved()
+            || self.io_flow.files_pending()
+            || self.realtime.as_ref().is_some_and(|controller| {
+                let status = controller.backend().core().file_status();
+                status.active.is_some() || status.stopping || !status.finalizing.is_empty()
+            })
+            || self.core_link.as_ref().is_some_and(|link| talk_ai::visible(&link.talk_ai()))
+            || self.downloading()
+    }
+
+    /// Ends the app where a question or the graph has said so.
+    fn end_when_asked(&mut self, ui: &mut Ui<'_>) {
         // At the end of the frame: the core stops here, and nothing drawn after it may ask it.
         match self.ending.take() {
             Some(Ending::Quit) => self.finish_quit(),
@@ -1556,8 +1554,7 @@ impl App for SettingsApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.check_project_stop();
         if let Some(imported) = self.io_flow.poll_files() {
-            self.node_graph.on_external_project_saved(imported.clone());
-            self.panel.saved_project(imported);
+            self.node_graph.on_imported_project(&imported);
         }
         let was_pending = self.node_graph.recovery.pending;
         if let Some(wait) = self.poll_project_switch() {
@@ -1626,7 +1623,7 @@ impl App for SettingsApp {
             // yet, whatever the one before it was told.
             self.main_on_top = None;
         }
-        // Always on top as it is saved now: the control panel's quick setting changes it too.
+        // Always on top as it is saved now: another screen may have changed it.
         let on_top: bool = self.config.read(keys::ENABLE_FOREGROUND);
         if self.main_on_top != Some(on_top) {
             self.main_on_top = Some(on_top);
@@ -1695,7 +1692,7 @@ impl App for SettingsApp {
             let refresh = self.io_flow.library_refresh_due(now);
             ui.request_repaint_after(crate::io_flow::FLOW_EVERY);
             if let Some(controller) = &self.realtime {
-                let p = self.io_flow.projects(controller, true, refresh);
+                let p = self.io_flow.projects(controller, refresh);
                 let state = controller.backend().core().graph_view_state();
                 self.node_graph.restore_view_state(state, &p);
                 p
@@ -1706,15 +1703,17 @@ impl App for SettingsApp {
                     active: None,
                     local_stands_in: false,
                     saved: Vec::new(),
-                    forecast: Vec::new(),
                     recording: false,
                     saving: None,
                     file_updates: Vec::new(),
+                    file_finished: None,
+                    share_failed: false,
+                    saving_notice: None,
                     warning_ids: Vec::new(),
                     incomplete: false,
                     epoch: 0,
                     problems: Vec::new(),
-                    setup: Vec::new(),
+                    file_problems: Vec::new(),
                     preview: None,
                     prepared: None,
                     busy: false,
@@ -2143,10 +2142,15 @@ impl App for SettingsApp {
                     if let Some(controller) = &self.realtime
                         && let Some(saved) = self.io_flow.save(controller, *project)
                     {
-                        self.node_graph.on_saved_project(draft_id, saved.clone());
-                        self.panel.saved_project(saved);
+                        self.node_graph.on_saved_project(draft_id, saved);
                     }
                     self.node_graph.await_answer();
+                    ui.request_repaint();
+                }
+                NodeGraphAction::Files(action) => {
+                    if let Some(controller) = &self.realtime {
+                        self.io_flow.files(controller, action);
+                    }
                     ui.request_repaint();
                 }
                 NodeGraphAction::ApplyProject(project) => {
@@ -2439,11 +2443,12 @@ impl App for SettingsApp {
             self.show_startup_failure(ui, &theme, &link);
         }
 
-        self.confirm_quit(ui, &theme);
         self.confirm_stop(ui, &theme, AskedIn::Main);
+        self.end_when_asked(ui);
 
         // After everything that may have asked for a picker in this frame.
         self.dialog_pump.pump(ui, self.platform.dialogs.as_ref());
+        self.node_graph.collect_paths(ui);
 
         if self
             .bench
@@ -2484,7 +2489,7 @@ impl App for SettingsApp {
         }
         if !self.close_hides_to_tray() {
             if self.work_in_progress() {
-                self.ask_quit = true;
+                self.ask_to_quit(AskedIn::Main);
                 return false;
             }
             if !self.may_leave_workflow(NodeGraphAction::Quit) {
@@ -2829,8 +2834,9 @@ impl SettingsApp {
         // Starting again is a quit followed by a new run, as for a setting that needs one.
         if retry {
             self.platform.commands.send(AppCommand::Restart);
-        } else if quit {
-            self.platform.commands.send(AppCommand::Quit);
+        } else if quit && self.may_leave_workflow(NodeGraphAction::Quit) {
+            // The press is an answer to a question already.
+            self.ending = Some(Ending::Quit);
         }
     }
 
@@ -3034,32 +3040,29 @@ impl SettingsApp {
             ui.request_repaint_after(Duration::from_millis(50));
         }
         let message = link.as_ref().map(|_| MessageView { rules, waiting_for_logs, sending: self.message.is_sending(), failure: failure.as_deref() });
-        let quick = link.as_ref().map(|link| {
-            self.quick.poll(link);
-            self.quick.view(link, realtime_snap.as_ref())
-        });
-        let quick_refusal = self.quick.refusal().map(str::to_owned);
-        // The language settings are read while the panel is open, and again after each change.
-        if let Some(link) = &link
-            && let Some(wait) = self.languages.poll(link, now)
-        {
-            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        if let Some(link) = &link {
+            self.panel_writes.poll(link);
         }
-        let languages = self.languages.view();
-        // The inputs and outputs keep the times of each message the core reports, and read the
-        // routes and the GPUs' memory only while their section is open.
-        let flow = link.as_ref().map(|link| {
-            let refresh = self.io_flow.refresh_due(now);
-            if let Some(wait) = self.io_flow.poll(link, now, self.panel.is_flow_open()) {
-                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
-            }
-            let mut view = self.io_flow.view();
-            if let Some(controller) = &self.realtime && ready {
-                view.projects = Some(self.io_flow.projects(controller, self.panel.is_flow_open(), refresh));
-            }
-            view
+        let workflows = self.realtime.clone().filter(|_| ready || ended).map(|controller| {
+            ui.request_repaint_after(crate::io_flow::FLOW_EVERY);
+            let refresh = self.io_flow.library_refresh_due(now);
+            let projects = self.io_flow.projects(&controller, refresh);
+            let audience = self.build_live_audience(Some(&projects));
+            let running = controller.backend().core().running_workflow();
+            WorkflowsView { projects, audience, running, offline: ended }
         });
-        let language_refusal = self.languages.refusal().map(str::to_owned);
+        let caption_overlay = realtime_snap.as_ref().filter(|snap| snap.caption_overlay_available).map(|snap| snap.caption_overlay_enabled);
+        // Whether messages go to VRChat, once the workflow is known that decides on it too.
+        let chat_refusal = self.panel_writes.refusal(PANEL_CHAT).map(str::to_owned);
+        let chat = workflows.as_ref().filter(|_| ready).map(|view| {
+            let default = &view.projects.default;
+            let on = crate::io_switch::chat(&self.config, default, view.projects.active.as_ref().unwrap_or(default));
+            let asked = self.panel_writes.is_pending(PANEL_CHAT).then(|| self.panel_writes.switch_value(PANEL_CHAT, on.unwrap_or_default()));
+            ChatView { on, asked, refusal: chat_refusal.as_deref() }
+        });
+        if self.panel_writes.has_pending() {
+            ui.request_repaint_after(Duration::from_millis(50));
+        }
         // The saved phrases with words or audio, while their feature is on.
         let phrases: Vec<crate::panel::PhraseButton> = if crate::saved_phrases_page::is_on(&self.config) {
             crate::saved_phrases_page::SLOTS
@@ -3077,7 +3080,7 @@ impl SettingsApp {
             &PanelContext {
                 theme: &theme,
                 ready,
-                ended: link.as_ref().is_some_and(|link| link.exit_code().is_some()),
+                ended,
                 startup_step: self.notices.startup_step(),
                 talk: link.as_ref().map(|link| link.talk_ai()),
                 voice: self.voice.state(),
@@ -3085,11 +3088,9 @@ impl SettingsApp {
                 explained: self.switches.explained(),
                 switch_refusal: refusal.as_ref(),
                 message,
-                languages: languages.as_ref(),
-                language_refusal: language_refusal.as_deref(),
-                quick,
-                quick_refusal: quick_refusal.as_deref(),
-                flow: flow.as_ref(),
+                chat,
+                caption_overlay,
+                workflows: workflows.as_ref(),
                 phrases: &phrases,
             },
             &mut draft,
@@ -3104,9 +3105,9 @@ impl SettingsApp {
         let requested = actions.iter().any(|a| matches!(a, PanelAction::ApplyProject(_)));
         for action in actions {
             match action {
-                PanelAction::Files(action) => {
+                PanelAction::DismissNotice => {
                     if let Some(controller) = &self.realtime {
-                        self.io_flow.files(controller, action);
+                        self.io_flow.files(controller, crate::io_flow::FileAction::DismissNotice);
                     }
                     ui.request_repaint();
                 }
@@ -3127,49 +3128,26 @@ impl SettingsApp {
                     }
                     ui.request_repaint();
                 }
-                PanelAction::ToggleMuteSync => {
-                    if let Some(link) = &link {
-                        self.quick.toggle_mute_sync(link);
-                    }
-                    ui.request_repaint();
-                }
-                // The language settings: each press asks the core for one change.
-                PanelAction::SetPreset(_)
-                | PanelAction::SetYourLanguage(_)
-                | PanelAction::SetTargetLanguage(..)
-                | PanelAction::AddTarget
-                | PanelAction::RemoveTarget
-                | PanelAction::SwapLanguages
-                | PanelAction::SetTranslator(_) => {
-                    if let Some(link) = &link {
-                        match &action {
-                            PanelAction::SetPreset(preset) => self.languages.set_preset(link, *preset),
-                            PanelAction::SetYourLanguage(key) => self.languages.set_yours(link, key),
-                            PanelAction::SetTargetLanguage(target, key) => self.languages.set_target(link, *target, key),
-                            PanelAction::AddTarget => self.languages.set_target_count(link, true),
-                            PanelAction::RemoveTarget => self.languages.set_target_count(link, false),
-                            PanelAction::SwapLanguages => self.languages.swap(link),
-                            PanelAction::SetTranslator(id) => self.languages.set_engine(link, id),
-                            _ => false,
-                        };
-                    }
-                    ui.request_repaint();
-                }
                 PanelAction::ToggleCaptionOverlay => {
                     // The same switch as on the speech recognition page, with the core's value.
-                    if let (Some(realtime), Some(on)) = (&self.realtime, quick.and_then(|quick| quick.caption_overlay)) {
+                    if let (Some(realtime), Some(on)) = (&self.realtime, caption_overlay) {
                         realtime.set_caption_overlay_enabled(!on);
                     }
                     ui.request_repaint();
                 }
-                PanelAction::ToggleForeground => {
-                    // The setting the appearance page has: saved, and taken up by each window
-                    // in its next frame.
-                    let on: bool = self.config.read(keys::ENABLE_FOREGROUND);
-                    if self.config.write(keys::ENABLE_FOREGROUND, !on).is_err() {
-                        self.record_write_err(&text::display::FOREGROUND.to_string(), text::status::REFUSED_UPDATE);
+                PanelAction::ToggleChat => {
+                    // The same setting as on the VRChat page. Where the first consent is missing
+                    // there is nothing to turn, also when it went away since the press.
+                    let on = chat.and_then(|chat| chat.on.ok());
+                    if let (Some(link), Some(on)) = (&link, on) {
+                        let on = !self.panel_writes.switch_value(PANEL_CHAT, on);
+                        self.panel_writes.send(link, PANEL_CHAT, &crate::core_link::endpoint::set_enabled("send_message_to_vrc", on), None);
                     }
                     ui.request_repaint();
+                }
+                PanelAction::OpenFiles => {
+                    self.node_graph.ask_for_files();
+                    self.platform.commands.send(AppCommand::OpenSettings);
                 }
                 PanelAction::SendMessage => {
                     if let Some(link) = &link {
@@ -3198,10 +3176,6 @@ impl SettingsApp {
                     self.leave_graph_for(Some(page));
                     self.platform.commands.send(AppCommand::OpenSettings);
                 }
-                PanelAction::OpenRouteGraph => {
-                    self.graph_workspace = true;
-                    self.platform.commands.send(AppCommand::OpenSettings);
-                }
                 PanelAction::OpenInGraph(id) => {
                     self.node_graph.open_workflow(id);
                     self.graph_workspace = true;
@@ -3210,21 +3184,18 @@ impl SettingsApp {
                 PanelAction::Talk(control, generation) => {
                     self.apply_command(AppCommand::Talk(control, generation));
                 }
-                PanelAction::StopSpeech => {
-                    // The panel shows the stop's state, so its press is sent only while offered.
-                    if let Some(link) = self.core_link.clone() {
-                        self.voice.press_stop(&link, Instant::now());
-                        self.read_voice();
-                    }
-                    ui.request_repaint();
-                }
                 PanelAction::ToggleMute => {
                     self.apply_command(AppCommand::ToggleMute);
                     ui.request_repaint();
                 }
                 // The app's turn between frames carries these out, as it does for the tray.
                 PanelAction::OpenSettings => self.platform.commands.send(AppCommand::OpenSettings),
-                PanelAction::Quit => self.platform.commands.send(AppCommand::Quit),
+                PanelAction::Quit => {
+                    if self.ask_to_quit(AskedIn::Panel) != CommandEffect::OpenControlPanel {
+                        self.platform.commands.send(AppCommand::ShowMainWindow);
+                    }
+                    ui.request_repaint();
+                }
                 PanelAction::Close => {
                     self.panel_theme = None;
                     self.panel_drawn = None;
@@ -3242,6 +3213,7 @@ impl SettingsApp {
             self.io_flow.confirm_switch(ui, &theme, controller, requested);
         }
         self.confirm_stop(ui, &theme, AskedIn::Panel);
+        self.end_when_asked(ui);
     }
 
     /// Whether the visibility hotkey waits for a frame to minimize the window.
@@ -3302,17 +3274,7 @@ impl SettingsApp {
                 self.hidden_in_tray = false;
                 CommandEffect::None
             }
-            AppCommand::Quit => {
-                if self.work_in_progress() {
-                    self.ask_quit = true;
-                    return self.apply_command(AppCommand::ShowMainWindow);
-                }
-                if !self.may_leave_workflow(NodeGraphAction::Quit) {
-                    return self.apply_command(AppCommand::ShowMainWindow);
-                }
-                self.finish_quit();
-                CommandEffect::Quit
-            }
+            AppCommand::Quit => self.ask_to_quit_from_outside(),
             AppCommand::Restart => {
                 if !self.may_leave_workflow(NodeGraphAction::Restart) {
                     return self.apply_command(AppCommand::ShowMainWindow);
@@ -3769,10 +3731,11 @@ impl SettingsApp {
         if self.hidden_in_tray || self.window_minimized() {
             self.translation_page.left(&self.config, translation_link.as_deref());
         } else if let Some(link) = &translation_link
-            && let Some(wait) = self.translation_page.poll(link, translation_now)
+            && let Some(wait) = [self.translation_page.poll(link, translation_now), self.languages.poll(link, translation_now)].into_iter().flatten().min()
         {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
         }
+        self.languages.show(ui, theme, page, translation_link.as_deref());
         self.translation_page.show_local(ui, theme, page, &self.config, translation_link.as_deref());
         page.section(ui, sections::TRANSLATION, |ui, page| {
         setting_group(ui, theme, &tr!(text::translation::TITLE).to_string(), |ui| {
@@ -4977,13 +4940,15 @@ mod tests {
             "jobs": {"voice": {"job_id":"one", "phase":"downloading", "action":"download"}}
         }));
         for _ in 0..2 {
-            assert_ne!(app.apply_command(AppCommand::Quit), CommandEffect::Quit);
-            assert!(app.ask_quit);
+            assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::FocusMainWindow);
+            assert!(app.stop_question.is_some());
         }
         assert!(!app.close_requested(Window::MAIN));
         assert!(!app.ended);
+        // Closing the window by itself is no question while nothing would be cut short.
         let (_dir, mut idle) = settings_for_test();
-        assert_eq!(idle.apply_command(AppCommand::Quit), CommandEffect::Quit);
+        assert!(idle.close_requested(Window::MAIN));
+        assert!(idle.ended && idle.stop_question.is_none());
     }
 
     #[test]

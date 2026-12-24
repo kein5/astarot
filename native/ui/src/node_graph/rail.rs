@@ -253,6 +253,8 @@ pub(super) mod tests {
                 width: self.size.0,
                 height: self.size.1,
             };
+            // As the main window does in every frame.
+            self.view.collect_paths(ui);
             self.done.extend(self.view.show(ui, &cx));
         }
     }

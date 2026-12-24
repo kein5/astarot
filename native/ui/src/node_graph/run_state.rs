@@ -1,5 +1,5 @@
-//! What a workflow does now. The sidebar, the tools over the graph and the panel inside VR all
-//! say it from here, so that none of them tells another state than the rest.
+//! What a workflow does now. The sidebar, the tools over the graph, the control panel and the panel
+//! inside VR all say it from here, so that none of them tells another state than the rest.
 use super::run_line::{Alert, RunLine};
 use super::*;
 use crate::feature_switches::Feature;
@@ -17,6 +17,16 @@ pub(crate) struct RunState {
     pub line: RunLine,
     /// How much of it runs, or what keeps a part of it from running. None while it is off.
     pub short: Option<String>,
+}
+
+/// A workflow in a list of all of them.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WorkflowRow {
+    pub id: u64,
+    pub name: String,
+    pub run: RunState,
+    /// Whether this version can turn it on and off now.
+    pub can_switch: bool,
 }
 
 /// What is known of the core, for [`RunState`].
@@ -38,6 +48,23 @@ pub(crate) struct Observed<'a> {
 impl Observed<'_> {
     pub fn applied_id(&self) -> u64 {
         self.applied.map_or(0, |p| p.id)
+    }
+
+    /// Every workflow as its file has it: the default one, then the `saved` ones.
+    pub fn rows(&self, saved: &[Project]) -> Vec<WorkflowRow> {
+        let row = |project: &Project, missing| {
+            let run = self.run_state(project.id, project, missing);
+            WorkflowRow {
+                id: project.id,
+                name: if project.id == 0 { words::DEFAULT_NAME.to_string() } else { project.name.clone() },
+                can_switch: !self.offline && project.unresolved.is_empty() && (run.on || !missing),
+                run,
+            }
+        };
+        let listed = std::iter::once(self.default).chain(saved);
+        // The one that is on keeps its row, and its switch, when its file can no longer be read.
+        let lost = self.running.or(self.applied).filter(|current| listed.clone().all(|project| project.id != current.id));
+        listed.map(|project| row(project, false)).chain(lost.map(|project| row(project, true))).collect()
     }
 
     /// What the workflow `id` does, as `item` has it with the changes made to it. `missing` is

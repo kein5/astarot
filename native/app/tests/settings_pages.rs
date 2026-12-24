@@ -18,6 +18,7 @@ use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::experimental_page::{ExperimentalPage, feature_row_id};
 use astarot_ui::hotkeys_page::HotkeysPage;
+use astarot_ui::language_settings::LanguageSettings;
 use astarot_ui::rvc_page::RvcPage;
 use astarot_ui::saved_phrases_page::SavedPhrasesPage;
 use astarot_ui::ocr_page::OcrPage;
@@ -60,6 +61,7 @@ struct Host {
     keys: Arc<KeysOnRecord>,
     ocr: OcrPage,
     translation: TranslationPage,
+    languages: LanguageSettings,
     transcription: TranscriptionPage,
     tts: TtsPage,
     tts_live_servers: Option<serde_json::Value>,
@@ -224,6 +226,8 @@ impl App for Host {
                 PageId::Translation => {
                     let now = Instant::now();
                     self.translation.poll(&link, now);
+                    self.languages.poll(&link, now);
+                    self.languages.show(ui, &theme, page, Some(&link));
                     self.translation.show_local(ui, &theme, page, config, Some(&link));
                     self.translation.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
@@ -287,7 +291,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
     let applied_language = config.read(keys::UI_LANGUAGE);
-    let host = Host { applied_language, frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), tts_live_servers: None, rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
+    let host = Host { applied_language, frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), languages: LanguageSettings::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), tts_live_servers: None, rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -2449,6 +2453,71 @@ fn the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads() {
 }
 
 // ------------------------------------------------------------------------- the Translation page
+
+/// They were on the control panel, which has no settings now.
+#[test]
+fn the_languages_of_the_default_workflow_and_its_translator_are_set_on_the_translation_page() {
+    use astarot_i18n::keys::{cpui::settings::translation as own, io_flow, main_page as text, vr_panel::language::PRESET_NUMBER};
+    let _language = astarot_i18n::testing::use_language("ja");
+    let run = Run::start();
+    run.ready();
+    let core = Arc::clone(run.link.backend().core());
+    let saved = core.save_project(core.default_project().duplicate("字幕のみ".into())).unwrap();
+    let mut stage = stage_on(&run, PageId::Translation);
+    let (yours, target) = (text::YOUR_LANGUAGE.to_string(), text::TARGET_LANGUAGE.to_string());
+    let field = |stage: &Stage<Host>, name: &str| stage.node(Role::ComboBox, name).value().unwrap_or_default().to_owned();
+    stage.frames_until("the choices are read", |stage| !stage.node(Role::ComboBox, &yours).is_disabled());
+    assert!(stage.says(&own::LANGUAGES_TITLE.to_string()) && stage.says(&own::LANGUAGES_DESCRIPTION.to_string()));
+    assert_eq!((field(&stage, &yours), field(&stage, &target)), ("日本語（日本）".into(), "英語（アメリカ）".into()));
+
+    // Typed by its English name on a Japanese screen, and saved with the preset in use.
+    assert!(stage.app.frame.open_setting("translation.your_language"));
+    stage.frames_until("the keyboard is on the language", |stage| stage.focused() == Some((Role::ComboBox, yours.clone())));
+    stage.key(Key::SelectAll);
+    stage.type_text("Korean");
+    stage.key(Key::Enter);
+    let own_language = |stage: &Stage<Host>, preset: &str| stage.app.config().get("SELECTED_YOUR_LANGUAGES")[preset]["1"]["language"].clone();
+    stage.frames_until("the core has the language", |stage| own_language(stage, "1") == "Korean");
+    stage.frames_until("the page shows it", |stage| field(stage, &yours) == "韓国語（韓国）");
+
+    // A second language to translate into, which alone can be removed again.
+    let (add, remove) = (text::ADD_TARGET_LANGUAGE.to_string(), text::REMOVE_TARGET_LANGUAGE.to_string());
+    assert!(stage.find(Role::Button, &remove).is_none());
+    stage.click(Role::Button, &add);
+    stage.frames_until("there are two", |stage| stage.find(Role::ComboBox, &format!("{target} 2")).is_some());
+    stage.frames_until("it can be removed", |stage| stage.find(Role::Button, &remove).is_some_and(|button| !button.is_disabled()));
+    stage.click(Role::Button, &remove);
+    stage.frames_until("there is one", |stage| stage.find(Role::ComboBox, &target).is_some() && stage.find(Role::Button, &remove).is_none());
+
+    let swap = text::SWAP_BUTTON_LABEL.to_string();
+    stage.frames_until("they can be swapped", |stage| !stage.node(Role::Button, &swap).is_disabled());
+    stage.click(Role::Button, &swap);
+    stage.frames_until("they are swapped", |stage| (field(stage, &yours), field(stage, &target)) == ("英語（アメリカ）".into(), "韓国語（韓国）".into()));
+
+    // The translators are in a menu: one that cannot be used now is there, and takes no press.
+    let opener = format!("{}: {}", text::TRANSLATOR, astarot_ui::language_settings::engine_label("CTranslate2"));
+    stage.frames_until("the translator can be chosen", |stage| stage.find(Role::Button, &opener).is_some_and(|button| !button.is_disabled()));
+    stage.click(Role::Button, &opener);
+    let deepl = astarot_ui::language_settings::engine_label("DeepL_API");
+    let listed = |stage: &Stage<Host>| [Role::MenuItem, Role::MenuItemCheckBox, Role::MenuItemRadio].into_iter().find_map(|role| stage.find(role, &deepl));
+    stage.frames_until("the menu is open", |stage| listed(stage).is_some());
+    assert!(listed(&stage).unwrap().is_disabled(), "no key is saved for it");
+    assert!(stage.says(&own::TRANSLATOR_UNAVAILABLE.to_string()));
+    stage.key(Key::Escape);
+
+    // Another preset has languages of its own.
+    assert!(stage.app.frame.open_setting("translation.preset"));
+    let preset = io_flow::LANGUAGE_PRESET.to_string();
+    stage.frames_until("the keyboard is on the preset", |stage| stage.focused() == Some((Role::ComboBox, preset.clone())));
+    stage.key(Key::Down);
+    stage.frames_until("the second preset is in use", |stage| {
+        field(stage, &preset) == astarot_i18n::tr!(PRESET_NUMBER, n = 2).to_string() && field(stage, &yours) == "日本語（日本）"
+    });
+    assert_eq!(own_language(&stage, "1"), "English");
+
+    // A saved workflow keeps its own.
+    assert_eq!(core.saved_projects().into_iter().find(|project| project.id == saved.id).unwrap().languages(), saved.languages());
+}
 
 #[test]
 fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_commercial_license() {

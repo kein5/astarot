@@ -538,15 +538,17 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
         active: None,
         local_stands_in: false,
         saved: vec![],
-        forecast: vec![],
         recording: false,
         saving: None,
         file_updates: vec![],
+        file_finished: None,
+        share_failed: false,
+        saving_notice: None,
         warning_ids: vec![],
         incomplete: false,
         epoch: 0,
         problems: vec![],
-        setup: vec![],
+        file_problems: vec![],
         preview: None,
         prepared: None,
         busy: false,
@@ -1207,15 +1209,17 @@ fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
         active: Some(big.clone()),
         local_stands_in: false,
         saved: vec![big],
-        forecast: Vec::new(),
         recording: false,
         saving: None,
         file_updates: Vec::new(),
+        file_finished: None,
+        share_failed: false,
+        saving_notice: None,
         warning_ids: Vec::new(),
         incomplete: false,
         epoch: 1,
         problems: Vec::new(),
-        setup: Vec::new(),
+        file_problems: Vec::new(),
         preview: None,
         prepared: None,
         busy: false,
@@ -1657,15 +1661,17 @@ fn sidebar_host(run: &TestRealtime) -> LargeGraphHost {
         active: None,
         local_stands_in: false,
         saved,
-        forecast: Vec::new(),
         recording: false,
         saving: None,
         file_updates: Vec::new(),
+        file_finished: None,
+        share_failed: false,
+        saving_notice: None,
         warning_ids: Vec::new(),
         incomplete: false,
         epoch: 1,
         problems: Vec::new(),
-        setup: Vec::new(),
+        file_problems: Vec::new(),
         preview: None,
         prepared: None,
         busy: false,
@@ -2207,7 +2213,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
             ctx.input.shift = false;
             let items: Vec<_> = ctx.accessibility().nodes.into_iter().filter(|(_,n)| n.role() == Role::MenuItem).collect();
-            assert_eq!(items.len(),4);
+            assert_eq!(items.len(),5);
             assert!(items.iter().all(|(_,n)| n.bounds().is_some_and(|r|r.y0>=0. && r.y1<=h as f64 && r.x1<=w as f64)));
             save_offscreen_png(&target,"menu-bottom100.png");
             ctx.input.push_key(Key::Escape);
@@ -2366,14 +2372,14 @@ fn sidebar_distinguishes_directory_errors_from_empty_and_keeps_unsaved_edits() {
         run.shutdown();
         return;
     }
-    let inaccessible = flow.projects(&run.realtime, true, true);
+    let inaccessible = flow.projects(&run.realtime, true);
     step_frames(&mut ctx, &mut target, &mut app, 4);
     mode(0o700);
     save_offscreen_png(&target, "unreadable.png");
     assert!(inaccessible.saved.is_empty() && !inaccessible.problems.is_empty());
     assert!(has(&ctx, &ng::sidebar::UNREADABLE.to_string()));
     assert!(!has(&ctx, &ng::sidebar::EMPTY.to_string()));
-    let recovered = flow.projects(&run.realtime, true, true);
+    let recovered = flow.projects(&run.realtime, true);
     assert!(recovered.problems.is_empty());
     assert_eq!(recovered.saved, [saved]);
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RETRY.to_string());
@@ -3092,11 +3098,25 @@ fn one_window_at_a_time_asks_before_stop_all() {
     assert_eq!(app.apply_command(hotkey()), CommandEffect::FocusMainWindow);
     assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [true, false]);
 
-    // The question before quitting takes its place: quitting stops everything too.
+    // The question before quitting takes its place: quitting stops everything too. It names what
+    // stops, and is asked in the window that was pressed.
+    let quit = astarot_i18n::keys::cpui::safeguard::QUIT.to_string();
+    let quits = |ctx: &Context| {
+        let nodes = ctx.accessibility().nodes;
+        let named = astarot_i18n::keys::main_page::TRANSLATION.to_string();
+        nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&quit))
+            && nodes.iter().any(|(_, n)| n.value().is_some_and(|words| words.starts_with("止まるもの") && words.contains(&named)))
+    };
     assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::FocusMainWindow);
     assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [false, false]);
-    let quit = astarot_i18n::keys::cpui::safeguard::QUIT.to_string();
-    assert!(main.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&quit)));
+    assert!(quits(&main) && !quits(&side));
+    assert_eq!(app.apply_command(hotkey()), CommandEffect::FocusMainWindow);
+    assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [true, false]);
+    assert!(!quits(&main), "the last one asked is the one that shows");
+    click_access_node(&mut side, &mut offscreen_with_jp_fonts(1280.0, 720.0, 1.0), &mut app, &astarot_i18n::keys::companion::QUIT.to_string());
+    assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [false, false]);
+    assert!(quits(&side) && !quits(&main));
+    assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::OpenControlPanel, "it stays where it is asked");
     assert!(core.saving_files());
     assert_eq!((core.delivery_epoch(), core.running_workflow()), (epoch, Some(saved)));
     run.shutdown();
@@ -3229,8 +3249,10 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     ctx.input.shift = true;
     press!(F10);
     ctx.input.shift = false;
-    press!(Up);
-    press!(Up);
+    // Up goes round from the last entry to the first, which renames.
+    for _ in 0..4 {
+        press!(Up);
+    }
     press!(Enter);
     tab!(ng::sidebar::RENAME);
     if !ctx.accessibility().nodes.iter().any(|(id,n)| *id == ctx.accessibility().focus && n.role() == Role::TextInput) {
