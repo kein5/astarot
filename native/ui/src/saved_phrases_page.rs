@@ -682,6 +682,8 @@ impl SavedPhrasesPage {
                             && let Some(link) = link
                         {
                             self.change_audio(link, id, "remove_saved_phrases_audio", json!({ "slot": id }));
+                            // The button goes away with the audio.
+                            page.hand_over(ui, &choose);
                         }
                     }
                 });

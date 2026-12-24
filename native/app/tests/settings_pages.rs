@@ -2007,6 +2007,42 @@ fn saved_hotkey(stage: &Stage<Host>, action: &str) -> serde_json::Value {
     stage.app.config().hotkeys().hotkeys[action].clone()
 }
 
+/// Presses, with the keyboard, a button that goes away with what it removes, and waits until it
+/// has. Left there, the keyboard is lost: the next Tab starts again at the top of the window.
+fn press_away(stage: &mut Stage<Host>, button: &str) {
+    stage.tab_to(Role::Button, button);
+    press_space(stage);
+    stage.frames_until("the button goes away", |stage| stage.find(Role::Button, button).is_none());
+    stage.frames(3);
+}
+
+/// Presses Space as a window delivers it, with the character it types. Held, it comes again like
+/// this: nothing says when it is let go.
+fn press_space(stage: &mut Stage<Host>) {
+    stage.ctx.input.push_shortcut(cpui::Shortcut::new(Key::Space));
+    stage.frames(3);
+}
+
+#[test]
+fn clearing_a_hotkey_leaves_the_keyboard_on_the_hotkey() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["HOTKEYS"] = serde_json::json!({ "stop_voice": ["Ctrl", "1"] }));
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Hotkeys);
+    press_away(&mut stage, "Clear shortcut: Stop speech");
+    assert_eq!(saved_hotkey(&stage, "stop_voice"), serde_json::Value::Null);
+    assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Not set".to_owned())));
+    for _ in 0..3 {
+        press_space(&mut stage);
+        assert!(!stage.says("Esc cancels."), "a Space still held does not start the wait for keys");
+    }
+    // Longer than a keyboard's delay before it repeats.
+    stage.frames(100);
+    press_space(&mut stage);
+    assert!(stage.says("Esc cancels."), "pressed again, it does");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
 #[test]
 fn a_conflict_in_old_settings_does_not_discard_unrelated_desktop_shortcuts() {
     let service = KeysOnRecord {
@@ -2504,7 +2540,51 @@ fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_comme
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+#[test]
+fn deleting_a_key_leaves_the_keyboard_on_the_keys_field() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Translation);
+    let saved = |stage: &Stage<Host>| stage.app.config().read(keys::AUTH_KEYS).has("DeepL_API");
+    stage.app.config().update_key(keys::AUTH_KEYS, "DeepL_API", Some("synthetic-saved")).expect("a key is saved");
+    assert!(stage.app.frame.open_setting("translation.deepl_auth_key"));
+    stage.frames(3);
+    // The question asks first, on the button that keeps the key.
+    stage.tab_to(Role::Button, "DeepL API key: Delete the key");
+    stage.key(Key::Space);
+    assert_eq!(stage.focused(), Some((Role::Button, "DeepL API key: Cancel".to_owned())));
+    press_away(&mut stage, "DeepL API key: Confirm deletion");
+    stage.frames_until("the core deletes the key", |stage| !saved(stage));
+    stage.frames(3);
+    assert_eq!(stage.focused(), Some((Role::PasswordInput, "DeepL API key".to_owned())));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
 // ------------------------------------------------------------------------- the Speech recognition page
+
+#[test]
+fn removing_a_word_leaves_the_keyboard_on_the_next_word_or_the_field_that_adds_more() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["MIC_WORD_FILTER"] = serde_json::json!(["spam", "ham", "eggs"]));
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Transcription);
+    let filter = (Role::TextInput, "Mic input word filter".to_owned());
+    for (word, back, next) in [("ham", 2, (Role::Button, "Remove eggs".to_owned())), ("eggs", 1, filter.clone()), ("spam", 1, filter)] {
+        // The words are before the field that adds more.
+        assert!(stage.app.frame.open_setting("transcription.mic_word_filter"));
+        stage.frames_until("the keyboard is on the field", |stage| stage.focused().is_some_and(|(role, _)| role == Role::TextInput));
+        for _ in 0..back {
+            stage.ctx.input.shift = true;
+            stage.key(Key::Tab);
+            stage.ctx.input.shift = false;
+        }
+        press_away(&mut stage, &format!("Remove {word}"));
+        assert_eq!(stage.focused(), Some(next), "after {word}");
+    }
+    assert!(stage.app.config().transcription().mic_word_filter.is_empty());
+    assert!(run.link.shutdown(TIMEOUT));
+}
 
 #[test]
 fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the_engine() {
@@ -3217,6 +3297,38 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
     stage.frames(3);
     assert!(!stage.app.hotkeys.is_paused());
     let _ = config;
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn removing_a_phrases_audio_leaves_the_keyboard_on_choosing_another() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let id = run.link.request(&endpoint::set_data("experimental_features"), Some(&serde_json::json!({ "saved_phrases": true })));
+    eventually("the feature is on", || run.link.take_reply(id).is_some());
+    let mut stage = stage_on(&run, PageId::SavedPhrases);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let wav = dir.path().join("hello.wav");
+    silent_wav(&wav, 500);
+    let choose = "Audio for saved phrase 2: Choose file";
+    stage.click(Role::Button, choose);
+    let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+    stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![wav]));
+    let remove = "Remove the audio of saved phrase 2";
+    stage.frames_until("the audio can be removed", |stage| stage.find(Role::Button, remove).is_some_and(|button| !button.is_disabled()));
+    press_away(&mut stage, remove);
+    assert_eq!(stage.focused(), Some((Role::Button, choose.to_owned())));
+    press_space(&mut stage);
+    assert!(stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).is_none(), "a Space still held does not open the picker");
+    // Another key says that Space was let go.
+    stage.key(Key::Tab);
+    stage.ctx.input.shift = true;
+    stage.key(Key::Tab);
+    stage.ctx.input.shift = false;
+    assert_eq!(stage.focused(), Some((Role::Button, choose.to_owned())));
+    press_space(&mut stage);
+    assert!(stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).is_some());
     assert!(run.link.shutdown(TIMEOUT));
 }
 

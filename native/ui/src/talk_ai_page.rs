@@ -815,6 +815,7 @@ impl TalkAiPage {
             focused
         });
         if remove && let Some(link) = edit {
+            self.fields.focus(ui, id);
             self.fields.forget(id);
             self.writes.send(link, id, &endpoint::set_data(id), Some(&Value::Null));
         } else if let Some(value) = self.fields.settle(id, saved, focused, submitted)

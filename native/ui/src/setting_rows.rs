@@ -860,6 +860,8 @@ struct TextField {
     problem: Option<String>,
     /// Whether the text was sent and its answer was not taken into the field yet.
     sent: bool,
+    /// The field as it was drawn last, for [`Texts::focus`].
+    drawn: Option<Response>,
 }
 
 impl Texts {
@@ -909,6 +911,14 @@ impl Texts {
         field.sent = false;
         field.text = text.to_owned();
         field.problem = None;
+    }
+
+    /// Gives the keyboard to the field, from a button that goes away with what it removes: left
+    /// there, the keyboard is lost.
+    pub(crate) fn focus(&self, ui: &mut Ui<'_>, id: &str) {
+        if let Some(drawn) = self.fields.get(id).and_then(|field| field.drawn) {
+            ui.focus(&drawn);
+        }
     }
 
     /// What the field holds now.
@@ -1092,6 +1102,7 @@ fn text_field_opts(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, sp
         field.problem = None;
     }
     land(ui, page, spec.id, &response, disabled);
+    field.drawn = Some(response);
     let focused = response.focused();
     // CPUI takes the keyboard out of the field on Escape, in the same frame.
     if (focused || response.lost_focus()) && ui.key_pressed(cpui::Key::Escape) {
@@ -1249,6 +1260,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
     if delete && let Some(link) = link {
         // What was typed over the saved key is given up with it: it is not sent later when the
         // keyboard leaves the row.
+        texts.focus(ui, row.id);
         texts.forget(row.id);
         writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
         ui.request_repaint();

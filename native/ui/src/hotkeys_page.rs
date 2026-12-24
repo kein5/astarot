@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, endpoint};
 use crate::drawn_button::{HotkeyFace, drawn_button};
 use crate::setting_rows::{Writes, land, said_under};
-use crate::settings_frame::{PageUi, sections};
+use crate::settings_frame::{PageUi, REPEAT_GAP, sections};
 
 /// The hotkey actions (the names in `HOTKEYS`) this app carries out. Only these are bound and
 /// shown: a key bound for nothing would be taken from every other program for no effect.
@@ -86,10 +86,6 @@ pub(crate) fn quick_chat_default(saved: &Value) -> Option<Value> {
 }
 /// The actions of the "Window and feature toggles" part, in the page's "More settings" fold.
 const TOGGLES: [&str; 6] = ["toggle_vrct_visibility", "toggle_translation", "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc"];
-
-/// How long after the key that started a wait the same key still counts as held: longer than
-/// a keyboard's delay before it repeats.
-const REPEAT_GAP: std::time::Duration = std::time::Duration::from_millis(1200);
 
 /// Whether `key` presses a button: the key that may have started a wait for keys.
 fn is_starter_key(key: KeyCode) -> bool {
@@ -637,7 +633,11 @@ impl HotkeysPage {
                         page.tab_stop(&clear);
                     }
                     focused |= clear.focused();
-                    cleared.set(clear.clicked() && !disabled);
+                    if clear.clicked() && !disabled {
+                        cleared.set(true);
+                        // The ✕ goes away with the keys.
+                        page.hand_over(ui, &field);
+                    }
                 }
             });
             focused

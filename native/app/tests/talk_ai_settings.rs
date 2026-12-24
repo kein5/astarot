@@ -132,6 +132,7 @@ fn keys_are_separate_masked_and_removed_without_echo() {
         stage.click(Role::Button, &format!("{label}: Confirm deletion"));
         stage.frames_until("key removed", |s| s.find(Role::Button, &remove).is_none());
         assert_eq!(run.read(id)["configured"], false);
+        stage.frames_until("the keyboard is on the field of the key", |s| s.focused() == Some((Role::PasswordInput, label.to_owned())));
     }
 }
 

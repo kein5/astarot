@@ -127,6 +127,10 @@ const ROW_GAP: f32 = 2.0;
 /// The narrowest an open menu stands in two columns, in logical px at 100% UI scaling.
 const MENU_COLUMNS_BASE: f32 = 480.0;
 
+/// How long after a key the same key still counts as held: longer than a keyboard's delay before
+/// it repeats. Nothing says when a key is let go.
+pub(crate) const REPEAT_GAP: Duration = Duration::from_millis(1200);
+
 /// How long a setting a search result led to stays marked.
 const REVEAL_MARK: Duration = Duration::from_millis(2500);
 /// The widest the list of results gets, in logical px at 100% UI scaling.
@@ -241,6 +245,9 @@ pub struct SettingsFrame {
     to_top: bool,
     /// The controls of the page open now, so that Tab goes through them where the page scrolls.
     page_stops: TabStops,
+    /// The key that pressed a button which handed the keyboard over, and when it came last
+    /// ([`PageUi::hand_over`]).
+    held: Option<(Key, Duration)>,
     /// The list of pages with the search, as it was drawn last. The keyboard comes in at the page
     /// that is open.
     menu_area: Area,
@@ -1099,6 +1106,7 @@ impl SettingsFrame {
             notices(ui);
         };
         let mut body = |this: &mut Self, ui: &mut Ui<'_>| {
+            pass_over(&mut this.held, ui);
             // Each page keeps the state of its own widgets.
             ui.key(("settings-page", page.id()), |ui| {
                 let mut page_ui = PageUi {
@@ -1112,6 +1120,7 @@ impl SettingsFrame {
                     folds_open: &mut this.folds_open,
                     reveal: &mut this.reveal,
                     stops: &mut this.page_stops,
+                    held: &mut this.held,
                     anchors: &mut this.page_anchor,
                     has_content: false,
                     waiting_for_content: false,
@@ -1186,11 +1195,24 @@ pub struct PageUi<'f> {
     folds_open: &'f mut HashSet<(PageId, &'static str)>,
     reveal: &'f mut Option<Reveal>,
     stops: &'f mut TabStops,
+    held: &'f mut Option<(Key, Duration)>,
     anchors: &'f mut ScrollAnchor,
     has_content: bool,
     waiting_for_content: bool,
     /// Whether a [row](Self::row) is being drawn: a row in it is part of it.
     in_row: bool,
+}
+
+/// Takes the repeats of a key held since [`PageUi::hand_over`], before the page sees them. A
+/// pause or another key says that it was let go.
+fn pass_over(held: &mut Option<(Key, Duration)>, ui: &mut Ui<'_>) {
+    let Some((key, seen)) = *held else { return };
+    let now = ui.elapsed();
+    if now.saturating_sub(seen) >= REPEAT_GAP || ui.input().keys.iter().any(|other| *other != key) {
+        *held = None;
+    } else if ui.take_key(key) {
+        *held = Some((key, now));
+    }
 }
 
 /// A place of its own for the keyboard, which reads the name of the setting a result led to.
@@ -1347,6 +1369,15 @@ impl<'f> PageUi<'f> {
     /// for controls no setting names. Leave a disabled control out.
     pub fn tab_stop(&mut self, control: &Response) {
         self.stops.add(control);
+    }
+
+    /// Gives the keyboard to the button `control`, from one that goes away when it is pressed:
+    /// left there, the keyboard is lost. The key that pressed it may still be held, and its
+    /// repeats do not press `control`.
+    pub fn hand_over(&mut self, ui: &mut Ui<'_>, control: &Response) {
+        let key = [Key::Space, Key::Enter].into_iter().find(|key| ui.input().keys.contains(key));
+        *self.held = key.map(|key| (key, ui.elapsed()));
+        ui.focus(control);
     }
 
     /// Keeps `part` in view through a change that lays the page out again while the user works
@@ -1669,6 +1700,7 @@ mod tests {
                     folds_open: &mut frame.folds_open,
                     reveal: &mut frame.reveal,
                     stops: &mut frame.page_stops,
+                    held: &mut frame.held,
                     anchors: &mut frame.page_anchor,
                     has_content: false,
                     waiting_for_content: false,
