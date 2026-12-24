@@ -771,7 +771,8 @@ impl ModelDownloads {
     /// What the user waits for while [`Self::is_busy`]. A model is applied by itself after its
     /// download, which can take many minutes.
     pub(crate) fn waits_for(&self) -> Key {
-        if self.jobs.values().any(|job| job.phase == "downloading") { text::PHASE_DOWNLOADING } else { APPLYING }
+        let downloads = |job: &Job| job.action == "download" && matches!(job.phase.as_str(), "queued" | "downloading");
+        if self.jobs.values().any(downloads) { text::PHASE_DOWNLOADING } else { APPLYING }
     }
 
     /// Whether the apply was sent and its reply has yet to be consumed.
@@ -2594,6 +2595,21 @@ mod tests {
             &json!({"downloaded":{"asr":{"model":"/models/asr.gguf"}}}));
         assert_eq!(downloads.find_by_path("asr", "/models/asr.gguf").unwrap().id, "asr");
         assert!(downloads.find_by_path("asr", "/models/asr.gguf ").is_none());
+    }
+
+    #[test]
+    fn only_a_download_is_said_to_download() {
+        for (action, phase, words) in [
+            ("download", "queued", text::PHASE_DOWNLOADING),
+            ("download", "downloading", text::PHASE_DOWNLOADING),
+            ("download", "verifying", APPLYING),
+            ("check", "queued", APPLYING),
+            ("verify", "queued", APPLYING),
+        ] {
+            let mut list = ModelDownloads::default();
+            list.set_for_test(&json!({}), &json!({"jobs":{"asr":{"job_id":"a","action":action,"phase":phase}}}));
+            assert_eq!(list.waits_for(), words, "{action} {phase}");
+        }
     }
 
     #[test]

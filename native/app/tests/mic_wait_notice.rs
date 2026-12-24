@@ -17,7 +17,7 @@ use astarot_core::controller::Services;
 use astarot_i18n::Key;
 use astarot_i18n::keys::cpui::realtime::MIC_OPEN_FAILED;
 use astarot_i18n::keys::cpui::settings::{translation::APPLYING, voice_route};
-use astarot_i18n::keys::model_downloads::{self, PHASE_DOWNLOADING, bundled_asr_proposal};
+use astarot_i18n::keys::model_downloads::{self, PHASE_DOWNLOADING, PHASE_QUEUED, bundled_asr_proposal};
 use astarot_i18n::keys::node_graph::INSPECTOR_CLOSE;
 use astarot_i18n::keys::realtime::{LISTENING_MODEL, mic_wait};
 use astarot_i18n::keys::realtime_toggle::{self, listening};
@@ -218,8 +218,9 @@ fn held() -> (Arc<dyn Fn() + Send + Sync>, Sender<()>) {
     (Arc::new(wait), let_go)
 }
 
-/// The one model of a catalog. `download` runs before its first byte.
-fn one_recognizer(root: &Path, download: Arc<dyn Fn() + Send + Sync>) -> Result<Downloads, downloads::Error> {
+/// The one model of a catalog. `queued` runs before its download starts and `download` before the
+/// first byte.
+fn one_recognizer(root: &Path, queued: Arc<dyn Fn() + Send + Sync>, download: Arc<dyn Fn() + Send + Sync>) -> Result<Downloads, downloads::Error> {
     let model = Model {
         id: "test-asr".into(),
         target: "asr".into(),
@@ -242,8 +243,11 @@ fn one_recognizer(root: &Path, download: Arc<dyn Fn() + Send + Sync>) -> Result<
         download();
         Ok(Box::new(Cursor::new([b"GGUF".as_slice(), &[b'x'; 60]].concat())) as Box<dyn Body>)
     });
-    let options = downloads::Options { reserve_bytes: 0, free_space: Arc::new(|_| Ok(1 << 40)) };
-    Downloads::with(root, vec![model], transport, options)
+    let free_space = move |_: &Path| {
+        queued();
+        Ok(1 << 40)
+    };
+    Downloads::with(root, vec![model], transport, downloads::Options { reserve_bytes: 0, free_space: Arc::new(free_space) })
 }
 
 /// A model that is applied once it is here holds Mic input and the choice of a model until then.
@@ -252,10 +256,11 @@ fn one_recognizer(root: &Path, download: Arc<dyn Fn() + Send + Sync>) -> Result<
 #[test]
 fn what_waits_for_a_model_tells_its_download_from_its_apply() {
     let _language = astarot_i18n::testing::use_language("en");
+    let (queued, let_queued_go) = held();
     let (download, let_download_go) = held();
     let (apply, let_apply_go) = held();
     let mut run = Run::start_with(false, |services| {
-        services.ops.model_downloads = Arc::new(move |root| one_recognizer(root, Arc::clone(&download)));
+        services.ops.model_downloads = Arc::new(move |root| one_recognizer(root, Arc::clone(&queued), Arc::clone(&download)));
         services.ops.model_target_idle = Arc::new(move |_| {
             apply();
             true
@@ -279,8 +284,11 @@ fn what_waits_for_a_model_tells_its_download_from_its_apply() {
             node.is_disabled() && node.description().is_some_and(|why| why.contains(&words.to_string()))
         })
     };
-    stage.frames_until("the page says that the model downloads", |stage| says(stage, PHASE_DOWNLOADING));
-    assert!(!stage.says(&APPLYING.to_string()));
+    stage.frames_until("the page lists the download that waits to start", |stage| stage.says(&PHASE_QUEUED.to_string()));
+    assert!(says(stage, PHASE_DOWNLOADING) && !stage.says(&APPLYING.to_string()));
+    drop(let_queued_go);
+    stage.frames_until("the download starts", |stage| !stage.says(&PHASE_QUEUED.to_string()));
+    assert!(says(stage, PHASE_DOWNLOADING) && !stage.says(&APPLYING.to_string()));
 
     // The switch of Mic input answers a press with the same words.
     stage.ctx.set_windows(control_panel_window(), &[Window::MAIN, control_panel_window()]);
