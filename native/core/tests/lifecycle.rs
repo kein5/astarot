@@ -614,6 +614,31 @@ fn a_failed_save_is_reported_once_and_its_recovery_too() {
     ui.stop();
 }
 
+/// The saves of the workflows take the same lock, and one of them can keep it for longer than a
+/// save of the settings waits. Nothing is wrong with the place the settings are kept in then.
+#[test]
+fn a_save_that_meets_another_save_is_made_soon_after_and_no_failure_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), ..Setup::default() });
+    ui.ready();
+    let other = std::fs::File::create(dir.path().join("config.json.lock")).unwrap();
+    other.lock().unwrap();
+    let mark = ui.lines().len();
+    // Saved at once: the answer comes after the save gave the lock up.
+    ui.ok("/set/data/main_window_geometry", Some(json!({ "x_pos": 5, "y_pos": 1, "width": 900, "height": 700 })));
+    assert_ne!(ui.saved()["MAIN_WINDOW_GEOMETRY"]["x_pos"], 5, "saved without the lock");
+    other.unlock().unwrap();
+    let config = ui.backend.core().config();
+    let deadline = Instant::now() + common::TIMEOUT;
+    while config.holds_unsaved_change() {
+        assert!(Instant::now() < deadline, "not saved: {:?}", ui.on(mark, "/run/config_save_failed"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(ui.saved()["MAIN_WINDOW_GEOMETRY"]["x_pos"], 5);
+    assert!(ui.on(mark, "/run/config_save_failed").is_empty(), "{:?}", ui.on(mark, "/run/config_save_failed"));
+    ui.stop();
+}
+
 /// A local translation whose unload waits until the test lets it go, as a translation in flight
 /// keeps the model until its request ends.
 struct StuckUnload(Arc<(Mutex<bool>, Condvar)>);
