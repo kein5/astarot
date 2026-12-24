@@ -656,12 +656,12 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
 
                 // Optional confirm pill at top-right.
                 let title_font = Font::ui(13.0).weight(FontWeight::SEMIBOLD);
-                let desc_font = Font::ui(11.0);
+                let desc_font = Font::ui(12.0);
                 let badge_reserve = if needs_confirm {
                     let bw = p.measure(desc_font, &confirm_word).ceil() + 10.0;
                     let bx = (w - 10.0 - bw).max(60.0);
                     p.rounded(cpui::Rect::new(bx, 9.0, bw, 17.0), 4.0, palette.state_warning.alpha(0.18));
-                    p.text(desc_font, (bx + 5.0, 11.0), &confirm_word, palette.state_warning);
+                    p.text(desc_font, (bx + 5.0, 9.5), &confirm_word, palette.state_warning);
                     bw + 8.0
                 } else {
                     0.0

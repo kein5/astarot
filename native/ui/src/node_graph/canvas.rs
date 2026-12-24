@@ -838,7 +838,7 @@ impl GraphCanvas {
             .fill()
             .overflow_hidden()
             .bg(super::graph_ground(theme))
-            .rounded(super::PANE_RADIUS)
+            .rounded(theme.radii.group)
             .children_with_response(|ui| {
                 // Layer 1: Background grid + viewport-culled cubic Bezier edges + temporary wire + marquee.
                 const CANVAS_KEYS: [Key; 9] = [

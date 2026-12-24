@@ -50,12 +50,6 @@ typography:
   display:
     fontSize: "24px"
     fontWeight: 600
-  vr-minimum:
-    fontSize: "16px"
-  vr-body:
-    fontSize: "20px"
-  vr-title:
-    fontSize: "24px"
 rounded:
   hairline: "2px"
   small: "4px"
@@ -185,7 +179,7 @@ A color that misses these numbers is fixed by its lightness and keeps its hue.
 
 Keep the user's configured UI font and UI size. CPUI bundles `NotoSansJP[wght].ttf` and falls back to the system's Japanese fonts, with no remote font requests.
 
-Text in the app takes the eight sizes in the front matter's `typography` (#568): 12, 13, 14, 15, 16, 18, 20 and 24px at 100%. They scale with the UI size, from 40% to 200%. A size in between moves to the nearest step and is not added.
+Text in the app takes the eight sizes in the front matter's `typography` (#568): 12, 13, 14, 15, 16, 18, 20 and 24px at 100%. They scale with the UI size, from 40% to 200%. A size in between moves to the nearest step and is not added. The pages inside VR take the same sizes.
 
 A path shown as text and a field for a path are in the monospace face. Its backslash stays a backslash where a Japanese UI face draws it as ¥ (#1535). The tooltip shows the whole path.
 
@@ -662,7 +656,7 @@ Lilacの塗りの上の文字はDark Plumです（5.4:1）。白では3.1:1し�
 
 アプリの文字はfront matterの`typography`にある8つの大きさを使います（#568）。100%で12、13、14、15、16、18、20、24pxです。
 
-UIの大きさに合わせて40%から200%まで変わります。あいだの大きさは足さず、いちばん近い段にします。
+UIの大きさに合わせて40%から200%まで変わります。あいだの大きさは足さず、いちばん近い段にします。VRの中のページも同じ大きさを使います。
 
 文字で示すパスとパスの欄は等幅の書体にします。日本語の書体では`\`が円記号に見えることがあり、それを防ぐためです（#1535）。パスの全体はツールチップに出します。
 
