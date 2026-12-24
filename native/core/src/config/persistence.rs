@@ -881,8 +881,9 @@ impl Config {
         let result = write_config(&self.path(), &Value::Object(snapshot));
         let mut state = self.state.lock().unwrap();
         let found_busy = matches!(&result, Err(error) if error.kind() == io::ErrorKind::WouldBlock);
-        if !found_busy {
-            state.file.busy_since = None;
+        if !found_busy && state.file.busy_since.take().is_some() {
+            // That wait was for the other writer. A failure has a longer one of its own.
+            state.file.retry_due = None;
         }
         match result {
             Ok(()) => {
@@ -953,8 +954,8 @@ impl Config {
     ///
     /// - a setting not in the file: its save is still to come, failed, or will not come because
     ///   the settings were closed before the change ([`Config::close`]). The last save having
-    ///   failed counts by itself, whatever it was to write. Not counted while the file could not
-    ///   be read, as nothing is saved then.
+    ///   failed or found another writer at work counts by itself, whatever it was to write. Not
+    ///   counted while the file could not be read, as nothing is saved then.
     /// - a key not in the store: one the store did not take or did not delete, or one still to
     ///   move there. The store is tried again with every save, also while the file cannot be
     ///   saved, and no longer by itself once the settings are closed.
@@ -965,9 +966,9 @@ impl Config {
     pub fn holds_unsaved_change(&self) -> bool {
         let state = self.state.lock().unwrap();
         let file = &state.file;
-        // A save that failed leaves the file behind also when no setting changed: a key the
-        // store took since is still in it.
-        file.secrets.left() || (file.loaded && (file.save_failed || file.changes != file.changes_saved))
+        // A save that failed, or that another writer holds up, leaves the file behind also when no
+        // setting changed: a key the store took since is still in it.
+        file.secrets.left() || (file.loaded && (file.save_failed || file.busy_since.is_some() || file.changes != file.changes_saved))
     }
 
     /// Stops the saver and saves what is pending. The settings are closed first, under the file's
@@ -1934,6 +1935,53 @@ mod persistence_api_tests {
         config.save_now();
         assert!(!config.persistence_status().is_failed());
         drop(held);
+    }
+
+    /// When the saver makes the save again. It takes the time away just before it does.
+    fn next_try(config: &Config) -> Instant {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(due) = config.state.lock().unwrap().file.retry_due {
+                return due;
+            }
+            assert!(Instant::now() < deadline, "no save is to be made again");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_save_is_made_again_in_1_s_behind_another_writer_and_in_30_s_after_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        let held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        config.set("UI_SCALING", serde_json::json!(140)).unwrap();
+        config.save_now();
+        assert!(next_try(&config) <= Instant::now() + Duration::from_secs(1));
+
+        // The other writer is done, and the save now fails by itself before that second is over.
+        let path = dir.path().join("config.json");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        drop(held);
+        config.save_now();
+        assert!(config.persistence_status().is_failed());
+        assert!(next_try(&config) > Instant::now() + Duration::from_secs(20));
+    }
+
+    // The saver takes the time of a save away before it starts on the save. Settings closed
+    // between the two have no save left to come, so the close has to know that one is missing.
+    #[test]
+    fn close_makes_the_start_up_save_that_another_writer_held_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        assert!(!dir.path().join("config.json").exists());
+        assert!(!config.persistence_status().is_failed());
+        config.state.lock().unwrap().file.retry_due = None;
+        drop(held);
+        config.close();
+        assert!(dir.path().join("config.json").exists());
+        assert!(!config.holds_unsaved_change());
     }
 
     #[test]
