@@ -389,4 +389,12 @@ fn the_tray_shows_what_a_workflow_does_from_its_menu_to_the_stop() {
     run.stage.click(Role::Button, &io_flow::STOP_ALL.to_string());
     run.stage.frames_until("the icon has no mark", |_| tray.icon().0 == TrayState::Off && tray.menu() == menu(None));
     assert!(!run.is_on());
+
+    // The default workflow runs without the chat, which waits for consent there, whatever the
+    // settings have. Nothing says that it is sent to.
+    run.realtime.backend().core().config().set("SEND_MESSAGE_TO_VRC", json!(true)).unwrap();
+    run.stage.app.apply_command(AppCommand::TurnOnWorkflow(0));
+    run.stage.frames_until("the icon says that it runs", |_| tray.icon().0 == TrayState::Running);
+    let said = tray.icon().1;
+    assert!(said.contains("Running: Microphone") && !said.contains("VRChat"), "{said}");
 }
