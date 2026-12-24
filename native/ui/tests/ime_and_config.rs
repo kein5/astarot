@@ -1072,12 +1072,18 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
         }
     });
 
-    // A command to quit or to start again ends the screen as closing does: saved first.
+    // A command to start again ends the screen as closing does: saved first. The one to quit asks,
+    // and the question takes the keyboard out of the field.
     for command in [astarot_platform::AppCommand::Quit, astarot_platform::AppCommand::Restart] {
         with_field(&|config, app, target, ctx| {
             let typed = type_text(ctx, target, app, "固有名詞は訳さない");
             assert_eq!(saved(config), SAVED);
             let _ = app.apply_command(command.clone());
+            if command == astarot_platform::AppCommand::Quit {
+                for _ in 0..3 {
+                    assert!(!ctx.frame(target, app).quit, "not before the answer");
+                }
+            }
             assert_eq!(saved(config), typed, "{command:?}");
         });
     }

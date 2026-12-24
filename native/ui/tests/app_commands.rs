@@ -78,14 +78,37 @@ fn a_window_host_that_shows_its_window_is_asked_instead() {
     config.close();
 }
 
+/// Asks to quit, and answers the question in the main window after `tabs` presses of Tab. Returns
+/// whether the app ends.
+fn quit_and_answer(app: &mut SettingsApp, tabs: usize) -> bool {
+    use cpui::{Context, Key, Offscreen};
+
+    let mut target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut frames = |app: &mut SettingsApp, key: Option<Key>| {
+        if let Some(key) = key {
+            ctx.input.push_key(key);
+        }
+        (0..3).fold(false, |quit, _| ctx.frame(&mut target, app).quit || quit)
+    };
+    assert_ne!(app.apply_command(AppCommand::Quit), CommandEffect::Quit, "nothing ends before the answer");
+    assert!(!frames(app, None));
+    for _ in 0..tabs {
+        assert!(!frames(app, Some(Key::Tab)));
+    }
+    frames(app, Some(Key::Enter))
+}
+
 #[test]
-fn quit_ends_the_window_loop_and_only_restart_asks_for_a_new_run() {
+fn quit_ends_the_window_loop_once_it_is_confirmed_and_only_restart_asks_for_a_new_run() {
     let dir = tempfile::tempdir().expect("tempdir");
     let platform = Platform::noop("0.8.0-cpui-test", false);
     let commands = Arc::clone(&platform.commands);
     let (mut app, config) = app_with(platform, dir.path());
 
-    assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::Quit);
+    assert!(!quit_and_answer(&mut app, 0), "the keyboard starts on the way back");
+    assert!(quit_and_answer(&mut app, 1));
     assert!(!commands.restart_marked(), "a quit is not followed by a new run");
 
     assert_eq!(app.apply_command(AppCommand::Restart), CommandEffect::Quit);
@@ -271,10 +294,10 @@ fn where_no_host_hides_the_window_it_closes_to_the_tray_and_the_tray_opens_it_ag
     assert!(!app.closed_to_tray());
     assert_eq!(app.apply_command(AppCommand::OpenSettings), CommandEffect::FocusMainWindow, "open now: raised");
 
-    // Closed to the tray again, Quit ends the app.
+    // Closed to the tray again, Quit opens it to ask.
     assert!(app.close_requested(Window::MAIN));
     assert!(app.closed_to_tray());
-    assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::Quit);
+    assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::ReopenMainWindow);
     config.close();
 }
 

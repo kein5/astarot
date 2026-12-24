@@ -4338,7 +4338,7 @@ cpui:
         cancel_scope: "The partial file will be deleted. The next download will start from the beginning."
         stop_download: "Cancel download"
         quit: "Quit ASTAROT?"
-        quit_scope: "Downloads, file saves and conversations in progress will stop. If settings cannot be saved, you may lose your changes."
+        quit_unsaved: "Some settings are not saved yet. If you quit now, you may lose those changes."
         return_setup: "Back to setup"
         no_block: "No setup issues found"
         unknown: "Status unavailable"

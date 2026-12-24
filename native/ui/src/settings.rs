@@ -329,7 +329,6 @@ pub struct SettingsApp {
     first_run: FirstRun,
     /// Page-independent onboarding progress monitor (reads core `feature_readiness` and 5 s VRChat presence).
     setup_monitor: SetupMonitor,
-    ask_quit: bool,
     /// The app ends at the end of this frame.
     ending: Option<Ending>,
     stop_question: Option<stop_question::StopQuestion>,
@@ -684,7 +683,6 @@ impl SettingsApp {
             telemetry: Telemetry::new(),
             first_run: FirstRun::new(),
             setup_monitor: SetupMonitor::new(),
-            ask_quit: false,
             ending: None,
             stop_question: None,
             downloads: ModelDownloads::new().with_proposal_key(crate::bundled_asr_proposal::DOWNLOADS_DIALOG_KEY),
@@ -1130,15 +1128,14 @@ impl SettingsApp {
         }
     }
 
-    fn work_in_progress(&mut self) -> bool {
+    /// Whether a changed setting is not in its file yet, or could not be written.
+    fn settings_unsaved(&self) -> bool {
         self.config.holds_unsaved_change() && (!self.pending_rows.is_empty() || self.config.persistence_status().is_failed())
-            || self.io_flow.files_pending()
-            || self.realtime.as_ref().is_some_and(|controller| {
-                let status = controller.backend().core().file_status();
-                status.active.is_some() || status.stopping || !status.finalizing.is_empty()
-            })
-            || self.core_link.as_ref().is_some_and(|link| talk_ai::visible(&link.talk_ai()))
-            || self.updater.fetch_progress().is_some()
+    }
+
+    /// Whether anything is being downloaded or installed.
+    fn downloading(&mut self) -> bool {
+        self.updater.fetch_progress().is_some()
             || self.runtimes.is_busy()
             || self.downloads.busy_on_exit()
             || self.transcription_page.downloads_mut().busy_on_exit()
@@ -1147,21 +1144,20 @@ impl SettingsApp {
             || self.ocr.downloads_mut().busy_on_exit()
     }
 
-    fn confirm_quit(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
-        use astarot_i18n::keys::cpui::safeguard;
-        const QUIT: &str = "quit-busy";
-        if std::mem::take(&mut self.ask_quit) {
-            // One question at a time: quitting stops everything too.
-            self.stop_question = None;
-            ui.open_dialog(QUIT);
-        }
-        if crate::confirm::ask(ui, theme, QUIT, &safeguard::QUIT.to_string(),
-            Some(&safeguard::QUIT_SCOPE.to_string()), &astarot_i18n::keys::companion::MENU_QUIT.to_string()) {
-            if self.may_leave_workflow(NodeGraphAction::Quit) {
-                self.ending = Some(Ending::Quit);
-            }
-            ui.request_repaint();
-        }
+    /// Whether ending the app now would cut something short that does not come back by itself.
+    fn work_in_progress(&mut self) -> bool {
+        self.settings_unsaved()
+            || self.io_flow.files_pending()
+            || self.realtime.as_ref().is_some_and(|controller| {
+                let status = controller.backend().core().file_status();
+                status.active.is_some() || status.stopping || !status.finalizing.is_empty()
+            })
+            || self.core_link.as_ref().is_some_and(|link| talk_ai::visible(&link.talk_ai()))
+            || self.downloading()
+    }
+
+    /// Ends the app where a question or the graph has said so.
+    fn end_when_asked(&mut self, ui: &mut Ui<'_>) {
         // At the end of the frame: the core stops here, and nothing drawn after it may ask it.
         match self.ending.take() {
             Some(Ending::Quit) => self.finish_quit(),
@@ -2429,8 +2425,8 @@ impl App for SettingsApp {
             self.show_startup_failure(ui, &theme, &link);
         }
 
-        self.confirm_quit(ui, &theme);
         self.confirm_stop(ui, &theme, AskedIn::Main);
+        self.end_when_asked(ui);
 
         // After everything that may have asked for a picker in this frame.
         self.dialog_pump.pump(ui, self.platform.dialogs.as_ref());
@@ -2475,7 +2471,7 @@ impl App for SettingsApp {
         }
         if !self.close_hides_to_tray() {
             if self.work_in_progress() {
-                self.ask_quit = true;
+                self.ask_to_quit(AskedIn::Main);
                 return false;
             }
             if !self.may_leave_workflow(NodeGraphAction::Quit) {
@@ -2817,8 +2813,9 @@ impl SettingsApp {
         // Starting again is a quit followed by a new run, as for a setting that needs one.
         if retry {
             self.platform.commands.send(AppCommand::Restart);
-        } else if quit {
-            self.platform.commands.send(AppCommand::Quit);
+        } else if quit && self.may_leave_workflow(NodeGraphAction::Quit) {
+            // The press is an answer to a question already.
+            self.ending = Some(Ending::Quit);
         }
     }
 
@@ -3183,7 +3180,12 @@ impl SettingsApp {
                 }
                 // The app's turn between frames carries these out, as it does for the tray.
                 PanelAction::OpenSettings => self.platform.commands.send(AppCommand::OpenSettings),
-                PanelAction::Quit => self.platform.commands.send(AppCommand::Quit),
+                PanelAction::Quit => {
+                    if self.ask_to_quit(AskedIn::Panel) != CommandEffect::OpenControlPanel {
+                        self.platform.commands.send(AppCommand::ShowMainWindow);
+                    }
+                    ui.request_repaint();
+                }
                 PanelAction::Close => {
                     self.panel_theme = None;
                     self.panel_drawn = None;
@@ -3201,6 +3203,7 @@ impl SettingsApp {
             self.io_flow.confirm_switch(ui, &theme, controller, requested);
         }
         self.confirm_stop(ui, &theme, AskedIn::Panel);
+        self.end_when_asked(ui);
     }
 
     /// Whether the visibility hotkey waits for a frame to minimize the window.
@@ -3261,17 +3264,7 @@ impl SettingsApp {
                 self.hidden_in_tray = false;
                 CommandEffect::None
             }
-            AppCommand::Quit => {
-                if self.work_in_progress() {
-                    self.ask_quit = true;
-                    return self.apply_command(AppCommand::ShowMainWindow);
-                }
-                if !self.may_leave_workflow(NodeGraphAction::Quit) {
-                    return self.apply_command(AppCommand::ShowMainWindow);
-                }
-                self.finish_quit();
-                CommandEffect::Quit
-            }
+            AppCommand::Quit => self.ask_to_quit_from_outside(),
             AppCommand::Restart => {
                 if !self.may_leave_workflow(NodeGraphAction::Restart) {
                     return self.apply_command(AppCommand::ShowMainWindow);
@@ -4936,13 +4929,15 @@ mod tests {
             "jobs": {"voice": {"job_id":"one", "phase":"downloading", "action":"download"}}
         }));
         for _ in 0..2 {
-            assert_ne!(app.apply_command(AppCommand::Quit), CommandEffect::Quit);
-            assert!(app.ask_quit);
+            assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::FocusMainWindow);
+            assert!(app.stop_question.is_some());
         }
         assert!(!app.close_requested(Window::MAIN));
         assert!(!app.ended);
+        // Closing the window by itself is no question while nothing would be cut short.
         let (_dir, mut idle) = settings_for_test();
-        assert_eq!(idle.apply_command(AppCommand::Quit), CommandEffect::Quit);
+        assert!(idle.close_requested(Window::MAIN));
+        assert!(idle.ended && idle.stop_question.is_none());
     }
 
     #[test]
