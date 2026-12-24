@@ -502,6 +502,59 @@ pub fn setting_row_with_lead(
     );
 }
 
+/// Pointer state of a settings row's label and control line (excluding any `under` content).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RowInteraction {
+    /// True when the row itself (its label, info mark, or empty space) was clicked.
+    pub clicked: bool,
+    /// True while the pointer rests on the row's label, info mark, or empty space.
+    pub hovered: bool,
+}
+
+impl RowInteraction {
+    /// Returns whether either `switch` itself changed or an enabled row outside `switch` was
+    /// clicked. Moves focus to `switch` and requests a repaint on a row click, and shows the
+    /// pointer cursor while hovering an enabled row.
+    pub fn toggle_switch(self, ui: &mut Ui<'_>, switch: &Response, disabled: bool) -> bool {
+        if !disabled && self.hovered {
+            ui.set_cursor(cpui::CursorIcon::Pointer);
+        }
+        if disabled {
+            return false;
+        }
+        if switch.changed() {
+            return true;
+        }
+        if self.clicked && !switch.clicked() {
+            ui.focus(switch);
+            ui.request_repaint();
+            return true;
+        }
+        false
+    }
+
+    /// Applies [`Self::toggle_switch`] to a caller-owned boolean `value`: flips `*value` when the
+    /// click landed on the row outside `switch` (`switch.changed()` already flipped `*value`).
+    pub fn apply_to_switch(self, ui: &mut Ui<'_>, switch: &Response, value: &mut bool, disabled: bool) -> bool {
+        if !disabled && self.hovered {
+            ui.set_cursor(cpui::CursorIcon::Pointer);
+        }
+        if disabled {
+            return false;
+        }
+        if switch.changed() {
+            return true;
+        }
+        if self.clicked && !switch.clicked() {
+            *value = !*value;
+            ui.focus(switch);
+            ui.request_repaint();
+            return true;
+        }
+        false
+    }
+}
+
 /// One settings row with a compact trailing control (`Switch` or action `Button`) right-aligned
 /// at the end of the row so the label keeps generous single-line room. Any full-width status or
 /// refusal message is rendered cleanly beneath the row by `under`.
@@ -513,7 +566,7 @@ pub fn setting_row_trailing(
     kind: TrailingControl,
     control: impl FnOnce(&mut Ui<'_>) -> bool,
     under: impl FnOnce(&mut Ui<'_>),
-) {
+) -> RowInteraction {
     render_setting_row(
         ui,
         theme,
@@ -522,7 +575,7 @@ pub fn setting_row_trailing(
         false,
         control,
         under,
-    );
+    )
 }
 
 /// [`setting_row_trailing`] with a persistent lead sentence under the label and its `details` as
@@ -537,7 +590,7 @@ pub fn setting_row_trailing_with_lead(
     kind: TrailingControl,
     control: impl FnOnce(&mut Ui<'_>) -> bool,
     under: impl FnOnce(&mut Ui<'_>),
-) {
+) -> RowInteraction {
     render_setting_row(
         ui,
         theme,
@@ -546,7 +599,7 @@ pub fn setting_row_trailing_with_lead(
         false,
         control,
         under,
-    );
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -581,13 +634,13 @@ impl<'a> RowWords<'a> {
 }
 
 /// A switch row with a compact slot and the full label width.
-pub fn setting_toggle_row(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, description: Option<&str>, control: impl FnOnce(&mut Ui<'_>) -> bool) {
-    setting_row_trailing(ui, theme, label, description, TrailingControl::Switch, control, |_| {});
+pub fn setting_toggle_row(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, description: Option<&str>, control: impl FnOnce(&mut Ui<'_>) -> bool) -> RowInteraction {
+    setting_row_trailing(ui, theme, label, description, TrailingControl::Switch, control, |_| {})
 }
 
 /// A compact switch row with a persistent lead and accessible details.
-pub fn setting_toggle_row_with_lead(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, lead: &str, details: &str, control: impl FnOnce(&mut Ui<'_>) -> bool) {
-    setting_row_trailing_with_lead(ui, theme, label, lead, details, TrailingControl::Switch, control, |_| {});
+pub fn setting_toggle_row_with_lead(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, lead: &str, details: &str, control: impl FnOnce(&mut Ui<'_>) -> bool) -> RowInteraction {
+    setting_row_trailing_with_lead(ui, theme, label, lead, details, TrailingControl::Switch, control, |_| {})
 }
 
 /// The gap CPUI keeps between a switch and its words, also when it has none. A row's switch has
@@ -619,7 +672,7 @@ fn render_setting_row(
     focusable_info: bool,
     control: impl FnOnce(&mut Ui<'_>) -> bool,
     under: impl FnOnce(&mut Ui<'_>),
-) {
+) -> RowInteraction {
     let (window_width, _) = ui.window_size();
     let available = ui.available_width();
     let label_width = match mode {
@@ -630,23 +683,27 @@ fn render_setting_row(
     let trailing = matches!(mode, RowMode::Trailing(_));
     let mut info = None;
     let mut label_resp: Option<Response> = None;
+    let mut row_resp: Option<Response> = None;
     let mut control_focused = false;
 
     let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
+    let min_h = (ROW_MIN_HEIGHT_AT_100 * scale).round();
+    let pad_y = (ROW_PADDING_AT_100 * scale).round();
     crate::setting_surface::setting_surface(ui, theme, |ui| {
         ui.column()
             .w_fill()
-            .min_h((ROW_MIN_HEIGHT_AT_100 * scale).round())
-            .py((ROW_PADDING_AT_100 * scale).round())
-            .justify_center()
             .gap(theme.spacing.xsmall)
             .children(|ui| {
                 match label_width {
                     None => {
-                        ui.column()
+                        let (_, resp) = ui
+                            .column()
                             .w_fill()
+                            .min_h(min_h)
+                            .py(pad_y)
+                            .justify_center()
                             .gap(theme.spacing.xsmall)
-                            .children(|ui| {
+                            .children_with_response(|ui| {
                                 label_resp = row_words(ui, theme, words, None, false, focusable_info, &mut info);
                                 if trailing {
                                     // As deep as at the end of a row: the control keeps its id,
@@ -656,11 +713,12 @@ fn render_setting_row(
                                     control_focused = control(ui);
                                 }
                             });
+                        row_resp = Some(resp);
                     }
                     Some(width) => {
-                        let row = ui.row().w_fill().gap(theme.spacing.medium).items_center();
+                        let row = ui.row().w_fill().min_h(min_h).py(pad_y).gap(theme.spacing.medium).items_center();
                         let row = if trailing { row.justify_between() } else { row };
-                        row.children(|ui| {
+                        let (_, resp) = row.children_with_response(|ui| {
                             label_resp = row_words(ui, theme, words, Some(width), !trailing, focusable_info, &mut info);
                             if trailing {
                                 let end = ui.row().items_center();
@@ -676,12 +734,22 @@ fn render_setting_row(
                                 control_focused = control(ui);
                             }
                         });
+                        row_resp = Some(resp);
                     }
                 }
                 under(ui);
             });
         control_focused = focused_from_the_keyboard(ui, control_focused);
     });
+
+    let interaction = RowInteraction {
+        clicked: row_resp.as_ref().is_some_and(Response::clicked)
+            || label_resp.as_ref().is_some_and(Response::clicked)
+            || info.as_ref().is_some_and(Response::clicked),
+        hovered: row_resp.as_ref().is_some_and(Response::hovered)
+            || label_resp.as_ref().is_some_and(Response::hovered)
+            || info.as_ref().is_some_and(Response::hovered),
+    };
 
     // The tooltip belongs to what carries the info mark: the name, or the sentence after it.
     let description = words.hint();
@@ -704,6 +772,7 @@ fn render_setting_row(
             });
         show_focus_tooltip(ui, resp.rect(), desc, max_w, stacked);
     }
+    interaction
 }
 
 /// The size of a settings row's info mark, after its name or after its sentence.
@@ -968,7 +1037,9 @@ mod tests {
                     button.focused()
                 };
                 ui.column().fill().children(|ui| match self.kind {
-                    Some(kind) => setting_row_trailing(ui, &theme, "項目", Some("説明"), kind, control, |_| {}),
+                    Some(kind) => {
+                        setting_row_trailing(ui, &theme, "項目", Some("説明"), kind, control, |_| {});
+                    }
                     None => setting_row_with_focus(ui, &theme, "項目", Some("説明"), control),
                 });
             }
@@ -1932,5 +2003,123 @@ mod tests {
                 "scale={scale}: switch overflowed row right edge: {switch:?} vs row_right={row_right}"
             );
         }
+    }
+
+    #[test]
+    fn clicking_anywhere_on_a_switch_row_toggles_once_without_triggering_on_under_or_disabled() {
+        use std::time::{Duration, Instant};
+        use crate::{SwitchOptions, scaled_switch};
+
+        struct SwitchRowHarness {
+            theme: SegalTheme,
+            on: bool,
+            disabled: bool,
+            toggles: usize,
+            under_rect: Rect,
+            row_rect: Rect,
+        }
+
+        impl App for SwitchRowHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().p(16.0).children(|ui| {
+                    let (_, row) = ui.column().w_fill().children_with_response(|ui| {
+                        let mut switch_resp = None;
+                        let interaction = setting_row_trailing(
+                            ui,
+                            &self.theme,
+                            "Switch label",
+                            Some("Tooltip details"),
+                            TrailingControl::Switch,
+                            |ui| {
+                                let resp = scaled_switch(
+                                    ui,
+                                    &self.theme,
+                                    &mut self.on,
+                                    "",
+                                    SwitchOptions { disabled: self.disabled, name: Some("Switch label"), at_row_end: true, ..SwitchOptions::default() },
+                                );
+                                let focused = resp.focused();
+                                switch_resp = Some(resp);
+                                focused
+                            },
+                            |ui| {
+                                let (_, under) = ui.row().w_fill().h(24.0).children_with_response(|ui| {
+                                    ui.text("Under note");
+                                });
+                                self.under_rect = under.rect();
+                            },
+                        );
+                        if let Some(switch) = switch_resp.as_ref()
+                            && interaction.apply_to_switch(ui, switch, &mut self.on, self.disabled)
+                        {
+                            self.toggles += 1;
+                        }
+                    });
+                    self.row_rect = row.rect();
+                });
+            }
+        }
+
+        let font_set = crate::FontConfig::default().to_cpui_font_set();
+        let theme = SegalTheme::lilac();
+        let mut target = Offscreen::with_fonts(600.0, 240.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut app = SwitchRowHarness { theme, on: false, disabled: false, toggles: 0, under_rect: Rect::default(), row_rect: Rect::default() };
+        let t0 = Instant::now();
+        let mut step = 1_u64;
+        let tick = |target: &mut Offscreen, step: &mut u64, ctx: &mut Context, app: &mut SwitchRowHarness| {
+            ctx.input.time = Some(t0 + Duration::from_millis(*step * 16));
+            *step += 1;
+            let _ = ctx.frame(target, app);
+        };
+        let click = |target: &mut Offscreen, step: &mut u64, ctx: &mut Context, app: &mut SwitchRowHarness, x: f32, y: f32| {
+            ctx.input.pointer = Some((x, y));
+            ctx.input.pressed = true;
+            ctx.input.down = true;
+            ctx.input.released = false;
+            tick(target, step, ctx, app);
+            ctx.input.pressed = false;
+            ctx.input.down = false;
+            ctx.input.released = true;
+            tick(target, step, ctx, app);
+            ctx.input.released = false;
+            tick(target, step, ctx, app);
+        };
+
+        tick(&mut target, &mut step, &mut ctx, &mut app);
+        tick(&mut target, &mut step, &mut ctx, &mut app);
+        let tree = ctx.accessibility();
+        let label_bounds = tree.nodes.iter().find(|(_, n)| n.role() == Role::Label && n.value() == Some("Switch label")).and_then(|(_, n)| n.bounds()).expect("label");
+        let switch_bounds = tree.nodes.iter().find(|(_, n)| n.role() == Role::Switch).and_then(|(_, n)| n.bounds()).expect("switch");
+
+        // 1. Clicking the label toggles once.
+        click(&mut target, &mut step, &mut ctx, &mut app, ((label_bounds.x0 + label_bounds.x1) * 0.5) as f32, ((label_bounds.y0 + label_bounds.y1) * 0.5) as f32);
+        assert!(app.on, "clicking label should turn switch on");
+        assert_eq!(app.toggles, 1);
+
+        // 2. Clicking the empty middle space of the row toggles once.
+        let mid_x = ((label_bounds.x1 + switch_bounds.x0) * 0.5) as f32;
+        let mid_y = ((switch_bounds.y0 + switch_bounds.y1) * 0.5) as f32;
+        click(&mut target, &mut step, &mut ctx, &mut app, mid_x, mid_y);
+        assert!(!app.on, "clicking empty space on row should turn switch off");
+        assert_eq!(app.toggles, 2);
+
+        // 3. Clicking the switch itself toggles once (no double toggle).
+        click(&mut target, &mut step, &mut ctx, &mut app, (switch_bounds.x0 + 10.0) as f32, mid_y);
+        assert!(app.on, "clicking switch directly should toggle once");
+        assert_eq!(app.toggles, 3);
+
+        // 4. Clicking `under` does not toggle.
+        let under = app.under_rect;
+        click(&mut target, &mut step, &mut ctx, &mut app, under.x + 12.0, under.y + 12.0);
+        assert!(app.on, "clicking under content must not toggle switch");
+        assert_eq!(app.toggles, 3);
+
+        // 5. Clicking a disabled row does not toggle.
+        app.disabled = true;
+        tick(&mut target, &mut step, &mut ctx, &mut app);
+        click(&mut target, &mut step, &mut ctx, &mut app, mid_x, mid_y);
+        assert!(app.on, "clicking disabled switch row must not toggle");
+        assert_eq!(app.toggles, 3);
     }
 }

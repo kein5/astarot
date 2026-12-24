@@ -902,9 +902,17 @@ impl NodeSettings {
                 let mut show = |ui: &mut Ui<'_>| {
                     self.field(ui, theme, meta, true, row, &row.label, true, &mut actions);
                 };
-                // A switch ends where the other switches of the panel do.
-                if matches!(row.input, SettingInput::Switch(_)) {
-                    layout.control_row(ui, &row.label, below.as_deref(), show);
+                // A switch ends where the other switches of the panel do, and clicking anywhere on
+                // an enabled row toggles it.
+                if let SettingInput::Switch(on) = row.input {
+                    let (switch, row_resp) = layout.clickable_control_row(ui, &row.label, below.as_deref(), !row.disabled, |ui| {
+                        self.field(ui, theme, meta, true, row, &row.label, true, &mut actions).0
+                    });
+                    if !row.disabled && row_resp.clicked() && !switch.clicked() {
+                        self.give(ui, meta, row.id, SettingValue::Switch(!on), &mut actions);
+                        ui.focus(&switch);
+                        ui.request_repaint();
+                    }
                 } else if row.id == SettingId::EngineVoice {
                     // The style ends the name of a voice, and only the whole width has room for it.
                     layout.stacked_row(ui, &row.label, below.as_deref(), |ui| {

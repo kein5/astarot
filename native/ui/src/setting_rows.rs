@@ -382,7 +382,7 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
     let disabled = !ready || row.blocked.is_some();
     if writes.is_pending(row.id) { ui.request_repaint_after(Duration::from_millis(100)); }
     let current = writes.switch_value(row.id, row.on);
-    let mut pressed = false;
+    let mut switch_resp = None;
     let refusal = writes.refusal(row.id).map(str::to_owned);
     let control = |ui: &mut Ui<'_>| {
         let mut shown = current;
@@ -394,20 +394,22 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
             SwitchOptions { disabled, name: Some(&label), description: described.as_deref(), at_row_end: true, ..SwitchOptions::default() },
         );
         land(ui, page, row.id, &response, disabled);
-        pressed = response.changed();
-        response.focused()
+        let focused = response.focused();
+        switch_resp = Some(response);
+        focused
     };
     let under = |ui: &mut Ui<'_>| {
         said_under(ui, theme, row.blocked, refusal.as_deref());
     };
-    match &words {
+    let interaction = match &words {
         SwitchWords::Hint(description) => {
-            setting_row_trailing(ui, theme, &label, description.as_deref(), TrailingControl::Switch, control, under);
+            setting_row_trailing(ui, theme, &label, description.as_deref(), TrailingControl::Switch, control, under)
         }
         SwitchWords::Lead { lead, details } => {
-            setting_row_trailing_with_lead(ui, theme, &label, lead, details, TrailingControl::Switch, control, under);
+            setting_row_trailing_with_lead(ui, theme, &label, lead, details, TrailingControl::Switch, control, under)
         }
-    }
+    };
+    let pressed = switch_resp.as_ref().is_some_and(|switch| interaction.toggle_switch(ui, switch, disabled));
     if pressed
         && !disabled
         && let Some(link) = link
