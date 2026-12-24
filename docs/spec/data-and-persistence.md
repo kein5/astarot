@@ -572,7 +572,7 @@ In `<id>.astarot-graph.json`, a Chatbox or Talk AI node needs both `consentConfi
 | `routes` | The switches of the four routes, which have to agree with the nodes |
 
 - **What a node takes along** is a list in the code (`carried`): its name, its width, whether it is on, its translation switch, the language preset, the voice of an engine, the pitch, the retrieval blend and what its place in the graph needs. A setting that the list does not name is left out.
-- **What stays on this PC**: the devices, the reference recording, the program of a plugin node, the name and the number of the workflow, `templateOrigin` and `requires`. The names of the nodes are the only free text in the file. The dialog shows them.
+- **What stays on this PC**: the devices, the reference recording, the program of a plugin node, the name and the number of the workflow, `templateOrigin` and `requires`. The names of the nodes are the only free text the user typed, and the dialog shows them; `engineVoice` also carries the `speaker` and `style` strings of the chosen voice from the engine, which are not listed there.
 - **Consent never travels.** The chatbox, Talk AI and plugin nodes are off in the file and after the import.
 - **The engine of a node** is the one it runs with here. A speech recognition node for which no engine was chosen yet follows the settings of the PC that imports it.
 - **Import accepts only what an export writes.** A file with an unknown field, node kind or value, or with connections that the graph would refuse, is not imported at all. The limit is 64 KB.
@@ -1264,7 +1264,7 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 | `routes` | 4つの経路のスイッチ。ノードの状態と一致している必要がある |
 
 - **ノードの設定のうち書き出すもの**は、コードの一覧（`carried`）で決めます。名前、幅、オンとオフ、翻訳のスイッチ、言語プリセット、エンジンの声、ピッチ、検索結果の混合率と、グラフの構造に要る値です。一覧にない設定は書き出しません。
-- **このPCに残すもの**は、デバイス、参照の録音、プラグインのノードのプログラム、ワークフローの名前と番号、`templateOrigin`、`requires` です。ファイルに入る自由な文はノードの名前だけで、ダイアログに表示します。
+- **このPCに残すもの**は、デバイス、参照の録音、プラグインのノードのプログラム、ワークフローの名前と番号、`templateOrigin`、`requires` です。利用者が手で入力した自由な文でファイルに入るのはノードの名前だけで、ダイアログに表示します。`engineVoice` にはエンジンが返す声の `speaker` と `style` の文字列も含まれますが、名前の一覧には出しません。
 - **同意は渡しません。** チャットボックス、おしゃべりAI、プラグインのノードは、ファイルの中でも、取り込んだあともオフです。
 - **ノードのエンジン**は、書き出すPCで使っているものになります。エンジンをまだ選んでいない音声認識のノードは、取り込んだPCの設定に従います。
 - **取り込めるのは、書き出しが作る形のファイルだけです。** 知らない項目、ノードの種類、値があるファイルや、グラフが断るつなぎ方のファイルは、全体を取り込みません。大きさの上限は64 KBです。

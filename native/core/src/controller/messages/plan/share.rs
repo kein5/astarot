@@ -116,14 +116,28 @@ impl Core {
     /// The text of the file for `project`. Each recognition and text to speech takes the engine
     /// along that it has here.
     pub fn shared_plan(&self, project: &Project) -> io::Result<String> {
+        if !project.unresolved.is_empty() {
+            return Err(InvalidData.into());
+        }
         let engines = self.config().get("SELECTABLE_TRANSLATION_ENGINE_LIST");
         let mut project = project.clone();
         let settings = SettingsEngines::read(self.config());
         project.graph.follow_settings(&settings);
         project.graph.own_runtimes(&settings);
         let data = project.share();
-        // What cannot be read back is not written.
-        decode_preset(&data, String::new(), &engines)?;
+        // What cannot be read back and saved on import is not written.
+        let mut imported = decode_preset(&data, String::new(), &engines)?;
+        imported.id = u64::MAX;
+        imported.revision = 1;
+        // Worst-case 64-char name (4 bytes/char in UTF-8) so import_plan can always save it.
+        imported.name = "\u{1F600}".repeat(64);
+        imported.sync_graph();
+        imported.graph.follow_settings(&settings);
+        imported.graph.own_runtimes(&settings);
+        imported.enforce_consent(false);
+        if crate::config::to_python_json(&imported.encode()).len() as u64 > project_file::LIMIT {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
         text(&data)
     }
 
@@ -434,26 +448,33 @@ mod tests {
     }
 
     #[test]
-    fn a_large_workflow_is_written_short_and_one_over_the_limit_is_not_written() {
+    fn a_large_workflow_near_the_limit_can_be_imported_and_one_over_the_limit_is_not_written() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
         let mut plan = core.default_project();
-        let mut indented = true;
-        while indented {
-            for _ in 0..10 {
-                plan.graph.add_node("core.translate", [0, 0]).unwrap();
-            }
-            indented = core.shared_plan(&plan).unwrap().contains('\n');
-        }
-        let text = core.shared_plan(&plan).unwrap();
-        assert!(text.len() as u64 <= project_file::LIMIT);
-        assert_eq!(read(&core, &text).unwrap().graph.nodes.len(), plan.graph.nodes.len());
+        let mut last_ok = plan.clone();
         while core.shared_plan(&plan).is_ok() {
-            for _ in 0..50 {
+            last_ok = plan.clone();
+            for _ in 0..5 {
                 plan.graph.add_node("core.translate", [0, 0]).unwrap();
             }
         }
         assert_eq!(core.shared_plan(&plan).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+        let text = core.shared_plan(&last_ok).unwrap();
+        assert!(text.len() as u64 <= project_file::LIMIT);
+        let path = dir.path().join("near-limit.json");
+        fs::write(&path, &text).unwrap();
+        let saved = core.import_plan(&path, "あ".repeat(64)).unwrap();
+        assert_eq!(saved.graph.nodes.len(), last_ok.graph.nodes.len());
+    }
+
+    #[test]
+    fn an_unresolved_workflow_is_not_exported() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project();
+        plan.unresolved.push("modified connection".into());
+        assert_eq!(core.shared_plan(&plan).unwrap_err().kind(), InvalidData);
     }
 
     /// As version 0.9 wrote it.
