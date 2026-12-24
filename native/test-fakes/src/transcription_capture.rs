@@ -72,6 +72,8 @@ struct Inner {
     stalled: [AtomicBool; 2],
     /// Optional capture age stamped onto delivered blocks (`captured_ago`).
     captured_ago: Mutex<[Option<Duration>; 2]>,
+    /// Audio the receiver refuses comes back as a failure of the capture, as on Linux.
+    tells_refusals: [AtomicBool; 2],
     /// When set, `Capture::stop` returns `false` (the device could not be confirmed released).
     stop_fails: [AtomicBool; 2],
     endpoints: Mutex<Vec<(Source, Endpoint, String)>>,
@@ -167,6 +169,13 @@ impl FakeCapture {
     /// Reports each delivered block of `source` as captured `age` ago (`None`: delivered live).
     pub fn set_captured_ago(&self, source: Source, age: Option<Duration>) {
         self.0.captured_ago.lock().unwrap()[index(source)] = age;
+    }
+
+    /// With `tells`, audio the receiver refuses ends the capture of `source` with
+    /// `asr_capture_consumer_closed`, as `start_until_audio` does on Linux. A WASAPI capture ends
+    /// without a word, as this one does otherwise.
+    pub fn tell_refusals(&self, source: Source, tells: bool) {
+        self.0.tells_refusals[index(source)].store(tells, Ordering::SeqCst);
     }
 
     /// When `fails` is true, [`Capture::stop`] for `source` returns `false`.
@@ -306,6 +315,9 @@ impl CapturePlatform for FakeCapture {
                     .map(|i| if (i / effective_channels) % 2 == 0 { level } else { -level })
                     .collect();
                 if !on_audio(&samples, rate, channels, captured_ago) {
+                    if inner.tells_refusals[index(source)].load(Ordering::SeqCst) {
+                        on_error(&Code::AsrCaptureConsumerClosed.into());
+                    }
                     break;
                 }
             }

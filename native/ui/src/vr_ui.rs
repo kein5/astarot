@@ -477,8 +477,8 @@ impl VrUi {
             Some(block.words())
         } else if !view.starts_capture() {
             None
-        } else if let Some(wait) = hold.mic_model.filter(|_| feature == Feature::MicInput) {
-            Some(wait.to_string())
+        } else if hold.mic_model && feature == Feature::MicInput {
+            Some(astarot_i18n::keys::cpui::settings::translation::APPLYING.to_string())
         } else {
             hold.log_folder.then(|| astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string())
         };

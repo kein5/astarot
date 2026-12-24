@@ -314,6 +314,11 @@ impl Job {
         matches!(self.phase.as_str(), "queued" | "downloading" | "verifying" | "cancelling")
     }
 
+    /// Whether it is a download whose files are still coming.
+    fn brings_files(&self) -> bool {
+        self.action == "download" && matches!(self.phase.as_str(), "queued" | "downloading")
+    }
+
     /// The phase in words, with how much has come while it runs.
     pub fn words(&self) -> String {
         let verify = (self.action == "verify").then(|| Key::find(&format!("model_downloads.verify.phase_{}", self.phase))).flatten();
@@ -772,8 +777,17 @@ impl ModelDownloads {
     /// What the user waits for while [`Self::is_busy`]. A model is applied by itself after its
     /// download, which can take many minutes.
     pub(crate) fn waits_for(&self) -> Key {
-        let downloads = |job: &Job| job.action == "download" && matches!(job.phase.as_str(), "queued" | "downloading");
-        if self.jobs.values().any(downloads) { text::PHASE_DOWNLOADING } else { APPLYING }
+        if self.jobs.values().any(Job::brings_files) { text::PHASE_DOWNLOADING } else { APPLYING }
+    }
+
+    /// Whether the files that `pending` applies are still coming. Their check, and the apply after
+    /// it, wait until they are here.
+    fn awaits_files(&self, pending: &PendingApply) -> bool {
+        match &pending.job_id {
+            Some(job_id) => self.jobs.get(&pending.id).is_some_and(|job| job.job_id == *job_id && job.brings_files()),
+            // The answer to the request names its job. What is here already was sent to be checked.
+            None => !pending.explicit && !self.is_downloaded(&pending.id),
+        }
     }
 
     /// Whether the apply was sent and its reply has yet to be consumed.
@@ -781,13 +795,14 @@ impl ModelDownloads {
         self.applying.iter().any(|apply| apply.id == id)
     }
 
-    /// Why Mic input waits. Checking a local selection and applying it are asynchronous. Until the
-    /// reply arrives the server would still read the previous model's path.
-    pub(crate) fn mic_model_changing(&self) -> Option<Key> {
+    /// Whether a model of Mic input is being checked or applied, which its start waits for. Both
+    /// are asynchronous. Until the reply arrives the server would still read the previous model's
+    /// path. The download before them can take many minutes and changes nothing yet, so the start
+    /// does not wait for it (decided on 2026-12-24).
+    pub(crate) fn mic_model_changing(&self) -> bool {
         let affects_mic = |target: &str| matches!(target, "asr" | "vad");
-        let changing = self.pending_apply.as_ref().is_some_and(|p| affects_mic(p.destination()))
-            || self.applying.iter().any(|a| !a.expired && affects_mic(&a.destination));
-        changing.then(|| self.waits_for())
+        self.pending_apply.as_ref().is_some_and(|p| affects_mic(p.destination()) && !self.awaits_files(p))
+            || self.applying.iter().any(|a| !a.expired && affects_mic(&a.destination))
     }
 
     /// Whether a step the user already agreed to fills the settings field of `target`. Silero VAD's
@@ -2633,7 +2648,7 @@ mod tests {
             job_id: Some("check".into()), expected: json!({"model":"previous"}),
         };
         list.pending_apply = Some(selection.clone());
-        assert_eq!(list.mic_model_changing(), Some(APPLYING));
+        assert!(list.mic_model_changing());
         list.pending_apply = None;
         let apply = ApplyRequest {
             destination: selection.destination().into(), request_id: RequestId::for_test(1),
@@ -2642,10 +2657,50 @@ mod tests {
             expected: selection.expected,
         };
         list.track_apply(true, apply);
-        assert_eq!(list.mic_model_changing(), Some(APPLYING));
+        assert!(list.mic_model_changing());
         let applied = list.applying.pop().unwrap();
         list.finish_apply(applied, &json!({"jobs":{"new":{"job_id":"check","phase":"applied"}}}));
-        assert_eq!(list.mic_model_changing(), None);
+        assert!(!list.mic_model_changing());
+    }
+
+    #[test]
+    fn mic_start_waits_for_the_check_of_a_download_and_not_for_the_download() {
+        let mut list = ModelDownloads::default();
+        let download = |job: Option<&str>| PendingApply {
+            explicit: false, id: "new".into(), target: "asr".into(), speaker: false, retry_if_busy: true,
+            job_id: job.map(Into::into), expected: json!({"model":""}),
+        };
+        list.pending_apply = Some(download(None));
+        assert!(!list.mic_model_changing(), "the start of the download is not answered yet");
+        list.pending_apply = Some(download(Some("a")));
+        for (phase, waits) in [("queued", false), ("downloading", false), ("verifying", true), ("ready", true)] {
+            list.set_for_test(&json!({}), &json!({"jobs":{"new":{"job_id":"a","action":"download","phase":phase}}}));
+            assert_eq!(list.mic_model_changing(), waits, "{phase}");
+        }
+    }
+
+    /// The other input can have used up the job of a download, and Silero VAD can be here already.
+    /// Both are checked again before they are applied, and the model of another job says nothing
+    /// about them.
+    #[test]
+    fn mic_start_waits_for_a_model_that_is_here_also_while_another_one_downloads() {
+        let mut list = ModelDownloads::default();
+        let pending = |target: &str, job: Option<&str>| PendingApply {
+            explicit: false, id: "here".into(), target: target.into(), speaker: false, retry_if_busy: true,
+            job_id: job.map(Into::into), expected: json!({"model":""}),
+        };
+        let downloaded = json!({"here":{"asr":"/models/here.gguf"}});
+        for target in ["asr", "vad"] {
+            list.set_for_test(&json!({}), &json!({"jobs":{}, "downloaded":downloaded}));
+            list.pending_apply = Some(pending(target, None));
+            assert!(list.mic_model_changing(), "the request to check {target} is not answered yet");
+            list.pending_apply = Some(pending(target, Some("a")));
+            list.set_for_test(&json!({}), &json!({"downloaded":downloaded, "jobs":{
+                "here":{"job_id":"a","action":"verify","phase":"ready"},
+                "other":{"job_id":"b","action":"download","phase":"downloading"},
+            }}));
+            assert!(list.mic_model_changing(), "{target} is checked and waits to be applied");
+        }
     }
 
     #[test]

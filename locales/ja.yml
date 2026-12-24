@@ -1901,6 +1901,7 @@ realtime_toggle:
   realtime_capture_failed: "音声の取り込みが止まりました。デバイスが外れたか変わった可能性があります。確認してからもう一度オンにしてください。"
   realtime_session_failed: "リアルタイム音声認識が予期せず止まりました。設定の「音声認識（ASR）」でサーバーの状態を確かめてから、もう一度オンにしてください。"
   realtime_start_failed: "リアルタイム音声認識を開始できませんでした。設定の「音声認識（ASR）」でサーバーの設定を確かめてから、もう一度試してください。"
+  realtime_audio_late: "PCの処理が追いつかなかったため、音声認識が止まりました。CPUやGPUを多く使うほかのアプリを閉じてから、もう一度オンにしてください。続くときは、設定の「音声認識（ASR）」でサーバーの状態を確かめてください。"
   realtime_asr_timeout: "音声認識サーバーから結果が時間内に返りませんでした。もう一度オンにしてください。続くときは、ほかのGPUアプリを止めるか、設定 → 音声認識（ASR）で小さいモデルを選んでください。"
 
 # A Mic input or Listening switch that cannot turn on because speech recognition misses something:
@@ -2637,6 +2638,7 @@ model_downloads:
     bundled_asr_proposal:
         title: "同梱のASRサーバーに切り替えますか？"
         body: "いま音声認識は外部サーバーを使う設定です。適用したモデルを使うには、同梱サーバーへの切り替えが必要です。"
+        inputs_stop: "外部サーバーで動いているマイク入力と聞き取りは、切り替えると止まります。"
         note: "外部サーバーのURLとモデル名の設定は消えません。外部サーバーのままにしても設定は変わらず、あとから設定の「音声認識（ASR）」で切り替えられます。"
         accept: "同梱サーバーに切り替える"
         decline: "外部サーバーのままにする"

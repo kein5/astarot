@@ -86,6 +86,9 @@ impl Run {
         for (source, name, label) in [(Source::Mic, MIC, "USB Mic"), (Source::Speaker, SPEAKER, "Speakers")] {
             capture.add_endpoint(source, name, label);
             capture.set_default(source, Some(name));
+            // Nothing here listens to what the inputs hear. On a busy computer their sound would
+            // reach the recognition too late, which ends it (`stale_capture`, `input_overflow`).
+            capture.stall(source, true);
         }
         let dir = tempfile::tempdir().unwrap();
         let input = json!({ "language": "ja", "endpoint": null, "follow_default": true, "follow_devices": false });
