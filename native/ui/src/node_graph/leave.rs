@@ -91,7 +91,7 @@ enum Answer {
 }
 
 fn leaves_page(step: &NodeGraphAction) -> bool {
-    matches!(step, NodeGraphAction::OpenSetting(_) | NodeGraphAction::OpenCommonSettings(_))
+    matches!(step, NodeGraphAction::OpenSetting(_) | NodeGraphAction::OpenCommonSettings(_) | NodeGraphAction::OpenSettings)
 }
 
 impl NodeGraphViewState {

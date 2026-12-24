@@ -803,7 +803,7 @@ impl SettingsApp {
         if self.may_leave_workflow(NodeGraphAction::OpenCommonSettings(page)) {
             self.graph_workspace = false;
             if let Some(page) = page {
-                self.frame.open_page(page);
+                self.frame.follow_link(page);
             }
         }
     }
@@ -2106,7 +2106,7 @@ impl App for SettingsApp {
                     self.graph_workspace = false;
                     if !self.frame.open_setting(id) {
                         // Its section is not on this device: the page says why.
-                        self.frame.open_page(crate::settings_frame::SettingEntry::find(id).map_or(PageId::AdvancedSettings, |entry| entry.page));
+                        self.frame.follow_link(crate::settings_frame::SettingEntry::find(id).map_or(PageId::AdvancedSettings, |entry| entry.page));
                     }
                     ui.request_repaint();
                 }
@@ -2130,8 +2130,13 @@ impl App for SettingsApp {
                 NodeGraphAction::OpenCommonSettings(page) => {
                     self.graph_workspace = false;
                     if let Some(p) = page {
-                        self.frame.open_page(p);
+                        self.frame.follow_link(p);
                     }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::OpenSettings => {
+                    self.graph_workspace = false;
+                    self.frame.open_page(PageId::Appearance);
                     ui.request_repaint();
                 }
                 NodeGraphAction::SaveProject { draft_id, project } => {
@@ -2197,7 +2202,7 @@ impl App for SettingsApp {
             if page != PageId::Transcription || self.frame.page() != PageId::TalkAi
                 || !self.frame.open_setting(crate::transcription_page::rows::LISTENING_MODEL)
             {
-                self.frame.open_page(page);
+                self.frame.follow_link(page);
             }
             ui.request_repaint();
         }
@@ -2324,7 +2329,7 @@ impl App for SettingsApp {
         }
 
         if let Some(target) = realtime_actions.open_page {
-            self.frame.open_page(target);
+            self.frame.follow_link(target);
         }
         if realtime_actions.open_mic_model {
             self.frame.open_setting("transcription.mic_model");
