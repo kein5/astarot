@@ -223,10 +223,6 @@ impl Stage {
     }
 }
 
-fn channels(color: cpui::Color) -> [u8; 3] {
-    [color.r, color.g, color.b].map(|channel| (channel * 255.0).round() as u8)
-}
-
 fn speaking(queued: u64) -> VoiceState {
     let mut voice = VoiceState::default();
     voice.apply_status(&json!({ "active": true, "queued": queued }));

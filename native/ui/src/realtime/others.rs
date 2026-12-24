@@ -400,7 +400,7 @@ mod tests {
             "revision": if state == "partial" { text.len() as u64 } else if state == "final" { 100 } else { 101 }, "state": state, "text": text,
             "original": { "message": text }, "translations": translation.iter().map(|t| json!({ "message": t })).collect::<Vec<_>>(),
         });
-        let mut hear = |state: &mut SharedState, row: Value, at: Duration| {
+        let hear = |state: &mut SharedState, row: Value, at: Duration| {
             state.hear("/run/realtime_caption", &row, &desk.overlay, DISPLAY, start + at).map(|push| push.text)
         };
         let secs = Duration::from_secs;
