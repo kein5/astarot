@@ -30,6 +30,8 @@
 //!   old one, under the byte lock of `config.json.lock` that the Python backend also took. Most
 //!   changes are saved 2 s after the last one; a few at once. A failed save is reported once,
 //!   tried again every 30 s while the values stay in memory, and its recovery is reported too.
+//!   A save that only found another writer at work is made again after 1 s, and is reported when
+//!   that has gone on for 10 s.
 //!   At start the file is written only when that changes what it holds (or, on Unix, when others
 //!   may read it): the Python backend wrote it on every start (#560).
 //! - API keys are not written to `config.json` but to a store of their own ([`secrets`]: the OS
@@ -166,6 +168,10 @@ const FIRST_USAGE_PRESETS: [(&str, &[&str]); 5] = [
 const RETIRED_USAGE_PRESETS: [&str; 2] = ["basic", "multilingual"];
 const DEBOUNCE: Duration = Duration::from_secs(2);
 const SAVE_RETRY: Duration = Duration::from_secs(30);
+/// When a save that found another writer at work is made again.
+const BUSY_RETRY: Duration = Duration::from_secs(1);
+/// For how long other writers may keep the settings from being saved before that is told.
+const BUSY_UNTOLD: Duration = Duration::from_secs(10);
 
 /// Where a failed or recovered save is reported.
 pub type SaveFailed = Arc<dyn Fn(&str, &Path) + Send + Sync>;
@@ -225,6 +231,17 @@ enum By {
     Caller,
     /// The saver, which starts no exchange with the store once the settings are closed.
     Saver,
+}
+
+/// What a save makes of another writer at work on the settings folder: a save of a workflow, say,
+/// which takes the same lock and can take longer than a save waits for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Busy {
+    /// The place the settings are kept in is fine, so the saver makes the save again in
+    /// [`BUSY_RETRY`], and nothing is told unless that goes on for [`BUSY_UNTOLD`].
+    Waits,
+    /// It is a failed save.
+    Fails,
 }
 
 /// The keys on their way to or from the store.
@@ -304,6 +321,8 @@ pub(super) struct FileState {
     newest_saving_version: String,
     save_due: Option<Instant>,
     retry_due: Option<Instant>,
+    /// Since when every save has found another writer at work.
+    busy_since: Option<Instant>,
     save_failed: bool,
     failure_reason: Option<String>,
     on_failed: Option<SaveFailed>,
@@ -334,6 +353,7 @@ impl FileState {
             newest_saving_version,
             save_due: None,
             retry_due: None,
+            busy_since: None,
             save_failed: false,
             failure_reason: None,
             on_failed: None,
@@ -798,13 +818,16 @@ impl Config {
 
     /// Writes `config.json` now (`saveConfigToFile`), after handing changed keys to the store.
     pub fn save_now(&self) {
-        let _ = self.save(false);
+        self.save(false);
     }
 
     /// Writes `config.json` now and returns the synchronous persistence outcome without changing
-    /// [`Config::save_now`]'s existing signature.
+    /// [`Config::save_now`]'s existing signature. The caller hears of any failure, so another
+    /// writer at work counts as one at once.
     pub fn try_save_now(&self) -> SaveOutcome {
-        self.save(false)
+        self.flush_secrets_left(By::Caller);
+        let _file = self.file_lock.lock().unwrap();
+        self.save_locked(false, Busy::Fails)
     }
 
     /// The start-up save: as [`Config::save_now`], but the file is left alone when it already
@@ -812,13 +835,13 @@ impl Config {
     /// another one, and does not touch it at all when nothing changed. On Unix a file others may
     /// read is written anyway, so that it becomes the owner's only.
     fn save_if_changed(&self) {
-        let _ = self.save(true);
+        self.save(true);
     }
 
-    fn save(&self, only_if_changed: bool) -> SaveOutcome {
+    fn save(&self, only_if_changed: bool) {
         self.flush_secrets_left(By::Caller);
         let _file = self.file_lock.lock().unwrap();
-        self.save_locked(only_if_changed)
+        let _ = self.save_locked(only_if_changed, Busy::Waits);
     }
 
     /// The saver's save of what is due, unless the settings are closed. [`Config::close`] closes
@@ -829,7 +852,7 @@ impl Config {
         self.flush_secrets_left(By::Saver);
         let _file = self.file_lock.lock().unwrap();
         if !self.state.lock().unwrap().file.closed {
-            let _ = self.save_locked(false);
+            let _ = self.save_locked(false, Busy::Waits);
         }
     }
 
@@ -841,7 +864,7 @@ impl Config {
     }
 
     /// Writes the file; the caller holds the file's mutex.
-    fn save_locked(&self, only_if_changed: bool) -> SaveOutcome {
+    fn save_locked(&self, only_if_changed: bool, busy: Busy) -> SaveOutcome {
         let (snapshot, changes) = {
             let state = self.state.lock().unwrap();
             if !state.file.loaded {
@@ -857,6 +880,10 @@ impl Config {
         };
         let result = write_config(&self.path(), &Value::Object(snapshot));
         let mut state = self.state.lock().unwrap();
+        let found_busy = matches!(&result, Err(error) if error.kind() == io::ErrorKind::WouldBlock);
+        if !found_busy {
+            state.file.busy_since = None;
+        }
         match result {
             Ok(()) => {
                 let recovered = state.file.save_failed;
@@ -876,7 +903,15 @@ impl Config {
             }
             Err(error) => {
                 let reason = failure_reason(&error);
-                self.failed(state, reason, true);
+                let now = Instant::now();
+                // Closed settings have no saver left to make the save again.
+                if found_busy && busy == Busy::Waits && !state.file.closed && now.duration_since(*state.file.busy_since.get_or_insert(now)) < BUSY_UNTOLD {
+                    state.file.retry_due = Some(now + BUSY_RETRY);
+                    drop(state);
+                    self.wake.notify_all();
+                } else {
+                    self.failed(state, reason, true);
+                }
                 SaveOutcome::Failed { reason: reason.to_string() }
             }
         }
@@ -1875,6 +1910,39 @@ mod persistence_api_tests {
         result.unwrap();
         assert!(config.holds_unsaved_change());
         assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+    }
+
+    #[test]
+    fn a_save_another_writer_keeps_waiting_for_long_is_told_as_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        let held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        config.set("UI_SCALING", serde_json::json!(140)).unwrap();
+        config.save_now();
+        assert!(!config.persistence_status().is_failed());
+        assert!(config.holds_unsaved_change());
+
+        config.state.lock().unwrap().file.busy_since = Instant::now().checked_sub(BUSY_UNTOLD);
+        config.save_now();
+        assert_eq!(config.persistence_status().failure_reason.as_deref(), Some("write_failed"));
+
+        // Told, it stays so until a save reaches the file, and the next wait starts anew.
+        drop(held);
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        assert!(!config.persistence_status().is_failed());
+        let held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        config.save_now();
+        assert!(!config.persistence_status().is_failed());
+        drop(held);
+    }
+
+    #[test]
+    fn a_save_a_caller_asks_the_outcome_of_fails_at_once_behind_another_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        let _held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        assert!(matches!(config.try_save_now(), SaveOutcome::Failed { .. }));
+        assert!(config.persistence_status().is_failed());
     }
 
     // A change saved at once leaves its delayed save due, and the saver may be writing that save
