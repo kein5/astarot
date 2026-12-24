@@ -345,6 +345,11 @@ impl Failure {
         Failure::Failed(Code::RealtimeSessionFailed, Some(DiagnosticCause::new(ORIGIN, reason)))
     }
 
+    /// This PC took too long to pass the captured audio on: `realtime_audio_late`.
+    const fn late(reason: &'static str) -> Failure {
+        Failure::Failed(Code::RealtimeAudioLate, Some(DiagnosticCause::new(ORIGIN, reason)))
+    }
+
     /// The server did not finish an utterance in time: `realtime_asr_timeout`.
     const fn timeout(reason: &'static str) -> Failure {
         Failure::Failed(Code::RealtimeAsrTimeout, Some(DiagnosticCause::new(ORIGIN, reason)))
@@ -682,6 +687,11 @@ impl Session {
         true
     }
 
+    /// Why [`Self::push`] refused audio, `input_overflow` or `invalid_capture`, once it has.
+    fn refused_audio(&self) -> Option<&'static str> {
+        self.inner.ingress.lock().unwrap_or_else(|e| e.into_inner()).reason.filter(|reason| *reason != "stopped")
+    }
+
     fn main(&self) {
         let result = self.serve();
         if let Err(Failure::Failed(code, cause)) = result
@@ -905,9 +915,14 @@ impl Session {
         let failing = self.clone();
         let on_error = Box::new(move |error: &CaptureError| {
             if !failing.stopped() {
+                // A Linux capture tells this session's own refusal of late audio back as its failure.
+                let (code, cause) = match failing.refused_audio() {
+                    Some(reason) => (Code::RealtimeAudioLate, DiagnosticCause::new(ORIGIN, reason)),
+                    None => (Code::RealtimeCaptureFailed, capture_cause(error)),
+                };
                 // The capture's thread only keeps the cause: the session's writes it when it ends.
-                failing.fail_with(Code::RealtimeCaptureFailed, Some(capture_cause(error)));
-                crate::report_failure(Area::Realtime, Code::RealtimeCaptureFailed.as_str());
+                failing.fail_with(code, Some(cause));
+                crate::report_failure(Area::Realtime, code.as_str());
             }
         });
         self.status().opening = Some(Instant::now());
@@ -974,7 +989,7 @@ impl Session {
                             return Err(Failure::Stopped);
                         }
                         // `input_overflow` or `invalid_capture`: the ingress says which.
-                        return Err(Failure::session(reason));
+                        return Err(Failure::late(reason));
                     }
                     ingress.samples = 0;
                     ingress.frames.drain(..).collect()
@@ -992,7 +1007,7 @@ impl Session {
                 }
                 for (frame, heard) in frames {
                     if heard.elapsed() > MAX_AGE {
-                        return Err(Failure::session("stale_capture"));
+                        return Err(Failure::late("stale_capture"));
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
                     for block in converted.chunks(480) {

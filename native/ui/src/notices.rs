@@ -477,6 +477,7 @@ mod tests {
             ("SECRET_STORE_FAILED", None),
             // The feature of a failure, a refusal, a state and a crate's code.
             ("realtime_asr_timeout", Some(P::Transcription)),
+            ("realtime_audio_late", Some(P::Transcription)),
             ("realtime_model_required", Some(P::Transcription)),
             ("speech_server_exited", Some(P::Transcription)),
             ("tts_output_missing", Some(P::Tts)),

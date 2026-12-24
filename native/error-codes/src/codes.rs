@@ -264,6 +264,7 @@ codes! {
 
     // Realtime speech recognition ([`Area::Realtime`]).
     RealtimeSessionFailed = "realtime_session_failed" => failure(Realtime),
+    RealtimeAudioLate = "realtime_audio_late" => failure(Realtime),
     RealtimeCaptureFailed = "realtime_capture_failed" => failure(Realtime),
     RealtimeCaptureStopFailed = "realtime_capture_stop_failed" => failure(Realtime),
     RealtimeAsrTimeout = "realtime_asr_timeout" => failure(Realtime),

@@ -1902,6 +1902,7 @@ realtime_toggle:
   realtime_capture_failed: "音声の取り込みが止まりました。デバイスが外れたか変わった可能性があります。確認してからもう一度オンにしてください。"
   realtime_session_failed: "リアルタイム音声認識が予期せず止まりました。設定の「音声認識（ASR）」でサーバーの状態を確かめてから、もう一度オンにしてください。"
   realtime_start_failed: "リアルタイム音声認識を開始できませんでした。設定の「音声認識（ASR）」でサーバーの設定を確かめてから、もう一度試してください。"
+  realtime_audio_late: "PCの処理が追いつかなかったため、音声認識が止まりました。CPUやGPUを多く使うほかのアプリを閉じてから、もう一度オンにしてください。続くときは、設定の「音声認識（ASR）」でサーバーの状態を確かめてください。"
   realtime_asr_timeout: "音声認識サーバーから結果が時間内に返りませんでした。もう一度オンにしてください。続くときは、ほかのGPUアプリを止めるか、設定 → 音声認識（ASR）で小さいモデルを選んでください。"
 
 # A Mic input or Listening switch that cannot turn on because speech recognition misses something:
