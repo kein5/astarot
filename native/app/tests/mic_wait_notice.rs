@@ -52,6 +52,9 @@ impl Run {
         let asr = FakeAsr::start();
         let capture = FakeCapture::new();
         capture.add_endpoint(Source::Mic, MIC, "USB Mic");
+        // Nothing here listens to what the microphone hears. On a busy computer its sound would
+        // reach the recognition too late, which ends it (`stale_capture`, `input_overflow`).
+        capture.stall(Source::Mic, true);
         capture.set_default(Source::Mic, Some(MIC));
         capture.add_endpoint(Source::Speaker, SPEAKER, "Speakers");
         capture.set_default(Source::Speaker, Some(SPEAKER));
