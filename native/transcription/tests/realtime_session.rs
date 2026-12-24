@@ -355,7 +355,7 @@ fn stale_capture_and_unreleasable_capture_fail_with_expected_codes() {
     let asr = FakeAsr::start();
     asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
 
-    // Capture reporting audio older than MAX_AGE (250 ms) triggers `invalid_capture`. A Linux
+    // Capture reporting audio older than `Limits::audio_age` (250 ms) triggers `invalid_capture`. A Linux
     // capture tells the refusal back as its own failure, which must not hide why it was refused.
     for tells in [false, true] {
         let stale_capture = FakeCapture::new();
@@ -429,6 +429,7 @@ fn server_faults_and_utterance_timeouts_fail_with_expected_codes() {
         setup: Duration::from_secs(2),
         first_result: Duration::from_millis(120),
         pending: Duration::from_secs(5),
+        ..Limits::default()
     };
     let session = Session::new(
         Source::Mic,
@@ -450,6 +451,7 @@ fn server_faults_and_utterance_timeouts_fail_with_expected_codes() {
         setup: Duration::from_secs(2),
         first_result: Duration::from_secs(10),
         pending: Duration::from_secs(1),
+        ..Limits::default()
     };
     let session2 = Session::new(
         Source::Mic,

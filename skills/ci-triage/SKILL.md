@@ -30,7 +30,7 @@ Not every red mark or status other than completed is a CI failure.
 
 ## 3. What the Bencher Report is and how to read its warnings
 
-`Bencher Report (astarot)` is an **external performance report** that [docs/internals/pipeline-latency-tracking.md](../../docs/internals/pipeline-latency-tracking.md) and `.github/workflows/pipeline-latency.yml` send, and it is **not a required check** (an alert does not fail CI itself and does not block a merge).
+`Bencher Report (ubuntu-latest)` and `Bencher Report (windows-latest)` are an **external performance report** that `.github/workflows/pipeline-latency.yml` sends for each OS ([docs/internals/pipeline-latency-tracking.md](../../docs/internals/pipeline-latency-tracking.md)). They are **not required checks** (an alert does not fail CI itself and does not block a merge).
 
 When the Bencher Report shows `failure` or a warning, check these three points in order.
 

@@ -371,7 +371,7 @@ The rules for prose are set in [the Japanese writing guideline](writing/japanese
 cargo run --locked -p text-gates -- writing                      # check only
 cargo run --locked -p text-gates -- writing --inventory          # count the findings by rule and by place
 cargo run --locked -p text-gates -- writing --update-baseline    # rewrite the baseline after fixing violations
-cargo run --locked -p text-gates -- writing --file <file>        # check text outside the repository, such as a PR description or a report (--user reads it as user-facing text)
+cargo run --locked -p text-gates -- writing --file <file>        # check text outside the repository (--user reads it as user-facing text)
 ```
 
 - It reads the Markdown that git tracks, the manual's `.mdx` files and the text in `locales/*.yml`. It does not read code blocks, inline code, URLs, link targets, HTML or quotes (lines that start with `>`). Generated files and files brought in from elsewhere are left out through `tools/writing_gate/exceptions.yml`. Code comments fall under the guidelines, but the gate does not read them for now (decision of 2026-11-23).
@@ -940,7 +940,7 @@ mise run mutation:changed -- --dry-run                    # 何を回すかだ�
 cargo run --locked -p text-gates -- writing                      # 検査だけ
 cargo run --locked -p text-gates -- writing --inventory          # 見つかったものを決まりごと、場所ごとに数える
 cargo run --locked -p text-gates -- writing --update-baseline    # 違反を直したあとに基準を書き直す
-cargo run --locked -p text-gates -- writing --file <ファイル>     # PRの本文や報告のように、リポジトリの外の文章を確かめる（--user で利用者向けとして読む）
+cargo run --locked -p text-gates -- writing --file <ファイル>     # リポジトリの外の文章を確かめる（--user で利用者向けとして読む）
 ```
 
 - 読むのは、gitが管理する Markdown、マニュアルの `.mdx`、`locales/*.yml` の文言です。コードブロック、インラインのコード、URL、リンクの行き先、HTML、引用（`>` の行）は読みません。生成するファイルと外から持ってきたファイルは `tools/writing_gate/exceptions.yml` で外します。コードのコメントは、ガイドラインの対象ですが、いまは読みません（2026-11-23 の決定）。
