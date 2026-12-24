@@ -42,7 +42,9 @@ For OpenAI Realtime, the service makes an answer's audio faster than it plays. W
 playing it (`Event::StopPlayback`) and the answer's item is cut where the user stopped hearing
 it (`conversation.item.truncate` with the milliseconds the app reported through
 `Talk::played`), so that the model knows what was said. The cut is never past the audio that
-came.
+came. Each answer is assumed to carry one audio item. If a response sends another audio item,
+tracking moves to the latest item, so interrupting only cuts that last item, and the core writes a
+fixed diagnostic step to `process.log`.
 
 ## Proxy conversation
 
@@ -110,7 +112,7 @@ OpenAI互換の通信について何をどこで確かめたかは、段階1の�
 
 Gemini Liveには途中で切れる項目がありません。アプリが答えを止めたときは、その番の残りを捨てます。
 
-OpenAI Realtimeでは、サービスは答えの音声を再生より速く作ります。利用者が割り込むと、アプリは再生を止め（`Event::StopPlayback`）、利用者が聞いたところまでで答えの項目を切ります（`Talk::played`でアプリが知らせたミリ秒を入れた`conversation.item.truncate`）。これで、モデルは何が話されたかが分かります。届いた音声より先で切ることはありません。
+OpenAI Realtimeでは、サービスは答えの音声を再生より速く作ります。利用者が割り込むと、アプリは再生を止め（`Event::StopPlayback`）、利用者が聞いたところまでで答えの項目を切ります（`Talk::played`でアプリが知らせたミリ秒を入れた`conversation.item.truncate`）。これで、モデルは何が話されたかが分かります。届いた音声より先で切ることはありません。1つの答えに音声の項目は1つという前提で、同じ答えに2つ目の音声の項目が届いた場合は追跡が後の項目へ移るため、割り込み時に切るのは最後の項目だけです。実際に2つ目の項目が届いたときは、中核が固定の文言で`process.log`に記録します。
 
 ## 代理会話
 

@@ -1129,6 +1129,53 @@ fn each_answer_s_words_go_to_the_window_and_to_no_file() {
     assert!(kept.is_empty(), "the answers reached {kept:?}");
 }
 
+#[test]
+fn an_openai_response_with_a_second_audio_item_is_logged_once_without_ids() {
+    let (address, say, server) = scripted_server(Some(r#"{"type":"session.created","session":{}}"#), r#"{"type":"session.updated","session":{}}"#);
+    let folder = tempfile::tempdir().unwrap();
+    let (ui, session_id) = open_conversation(Setup { dir: Some(folder.path().to_path_buf()), ..Setup::default() }, &address);
+    let started = |id: &str| say.send(json!({ "type": "response.created", "response": { "id": id } }).to_string()).unwrap();
+    let audio = |response: &str, item: &str| {
+        say.send(json!({ "type": "response.output_audio.delta", "response_id": response, "item_id": item, "delta": voice_of_20_ms() }).to_string()).unwrap()
+    };
+    let words = |item: &str, text: &str| {
+        say.send(json!({ "type": "response.output_audio_transcript.delta", "item_id": item, "delta": text }).to_string()).unwrap()
+    };
+    let done = |id: &str| say.send(json!({ "type": "response.done", "response": { "id": id, "status": "completed" } }).to_string()).unwrap();
+
+    started("resp-secret-1");
+    audio("resp-secret-1", "item-secret-1");
+    audio("resp-secret-1", "item-secret-2");
+    audio("resp-secret-1", "item-secret-2");
+    words("item-secret-2", "こんにちは");
+    done("resp-secret-1");
+    ui.wait_from(0, "the first answer finishes", |line| {
+        line["endpoint"] == "/run/talk_ai_answer" && line["result"]["session_id"] == session_id && line["result"]["id"] == 1
+    });
+
+    started("resp-secret-2");
+    audio("resp-secret-2", "item-secret-3");
+    words("item-secret-3", "ありがとう");
+    done("resp-secret-2");
+    ui.wait_from(0, "the second answer finishes", |line| {
+        line["endpoint"] == "/run/talk_ai_answer" && line["result"]["session_id"] == session_id && line["result"]["id"] == 2
+    });
+
+    ui.ok("/set/disable/talk_ai", None);
+    drop(say);
+    server.join().unwrap();
+    ui.ok("/run/shutdown", None);
+    ui.flush_log();
+    ui.stop();
+
+    let log = std::fs::read_to_string(folder.path().join("logs").join("process.log")).unwrap();
+    let matches = log.matches("Talk AI: OpenAI response carried more than one audio item").count();
+    assert_eq!(matches, 1, "expected one diagnostic entry in process.log, got {matches}");
+    for secret in ["resp-secret-1", "item-secret-1", "item-secret-2", "こんにちは", "ありがとう"] {
+        assert!(!log.contains(secret), "process.log leaked {secret}");
+    }
+}
+
 /// Gemini Live says no start of an answer, and its words come apart from what the avatar hears.
 #[test]
 fn gemini_live_s_answers_are_told_by_their_turns() {
