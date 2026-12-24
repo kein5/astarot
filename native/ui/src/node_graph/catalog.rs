@@ -170,10 +170,6 @@ pub fn display_kind_name(kind: &str) -> String {
     }
 }
 
-/// The name of what runs a node of `kind`, where its name says it.
-pub(crate) fn runtime_label(kind: &str) -> Option<String> {
-    runtimes::runtime_of(kind).map(runtime_name)
-}
 
 /// The names for a card without room for the full one, the longest first. The last one of a node with a
 /// runtime is what sets it apart from its like: the runtime, beside the icon of the feature.

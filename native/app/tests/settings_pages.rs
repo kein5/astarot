@@ -18,6 +18,7 @@ use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::experimental_page::{ExperimentalPage, feature_row_id};
 use astarot_ui::hotkeys_page::HotkeysPage;
+use astarot_ui::language_settings::LanguageSettings;
 use astarot_ui::rvc_page::RvcPage;
 use astarot_ui::saved_phrases_page::SavedPhrasesPage;
 use astarot_ui::ocr_page::OcrPage;
@@ -60,6 +61,7 @@ struct Host {
     keys: Arc<KeysOnRecord>,
     ocr: OcrPage,
     translation: TranslationPage,
+    languages: LanguageSettings,
     transcription: TranscriptionPage,
     tts: TtsPage,
     tts_live_servers: Option<serde_json::Value>,
@@ -224,6 +226,8 @@ impl App for Host {
                 PageId::Translation => {
                     let now = Instant::now();
                     self.translation.poll(&link, now);
+                    self.languages.poll(&link, now);
+                    self.languages.show(ui, &theme, page, Some(&link));
                     self.translation.show_local(ui, &theme, page, config, Some(&link));
                     self.translation.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
@@ -287,7 +291,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
     let applied_language = config.read(keys::UI_LANGUAGE);
-    let host = Host { applied_language, frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), tts_live_servers: None, rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
+    let host = Host { applied_language, frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), languages: LanguageSettings::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), tts_live_servers: None, rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -2193,14 +2197,14 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     // The same keys for another action are refused, in words, and nothing is sent.
     stage.click(Role::Button, "Mute or unmute ASTAROT's audio output: Not set");
     press_keys(&mut stage, 's', true, true, false);
-    assert!(stage.says("The hotkey (Ctrl + Shift + S) for \"Mute or unmute ASTAROT's audio output\" cannot be registered because it is already in use elsewhere."));
+    assert!(stage.says("Ctrl + Shift + S is already assigned to “Stop speech”. Choose another shortcut, or clear that one first."));
     stage.frames(5);
     assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
 
     // The Quick Chat default participates in the same conflict check.
     stage.click(Role::Button, mute_row);
     press_keys(&mut stage, 'q', true, true, false);
-    assert!(stage.says("The hotkey (Ctrl + Shift + Q) for \"Mute or unmute ASTAROT's audio output\" cannot be registered because it is already in use elsewhere."));
+    assert!(stage.says("Ctrl + Shift + Q is already assigned to “Open quick chat”."));
     assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
 
     // Keys another program holds are refused the same way.
@@ -2243,6 +2247,65 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     stage.frames_until("the page drops the keys", |stage| stage.app.keys.calls() == ["unregister_all"]);
     stage.frames(3);
     assert_eq!(stage.app.keys.calls(), ["unregister_all"]);
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// An action whose experimental feature is off keeps its keys and has no row to clear them in.
+#[test]
+fn keys_of_an_action_whose_feature_is_off_are_refused_with_the_feature_to_turn_on() {
+    let everything_off = serde_json::json!({});
+    let talk_on = serde_json::json!({ "talk_ai_conversation": true });
+    for (language, features, key, row, refusal) in [
+        ("en", &everything_off, '1', "Stop speech: Not set", "Ctrl + 1 is already assigned to “Key for saved phrase 1”. Choose another shortcut, or turn on “Saved phrases” under Settings → “Experimental” and clear that one first."),
+        ("en", &everything_off, '2', "Stop speech: Not set", "Ctrl + 2 is already assigned to “End the Talk AI conversation”. Choose another shortcut, or turn on “Talk AI” under"),
+        ("en", &everything_off, '3', "Stop speech: Not set", "or turn on “Talk AI” under"),
+        ("en", &talk_on, '3', "Stop speech: Not set", "or turn on “Talk AI proxy conversation” under"),
+        ("ja", &everything_off, '1', "読み上げを停止: 未割り当て", "Ctrl + 1は「定型文1のホットキー」に割り当て済みです。別のキーを選ぶか、「設定」→「実験的機能」で「定型文」をオンにしてから、そちらのキーを外してください。"),
+    ] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let run = Run::start_with(|settings, _| {
+            settings["UI_LANGUAGE"] = serde_json::json!(language);
+            settings["EXPERIMENTAL_FEATURES"] = features.clone();
+            settings["HOTKEYS"] = serde_json::json!({ "saved_phrase_1": ["Ctrl", "1"], "talk_ai_stop": ["Ctrl", "2"], "talk_ai_resume": ["Ctrl", "3"] });
+        });
+        run.ready();
+        let mut stage = stage_on(&run, PageId::Hotkeys);
+        stage.click(Role::Button, row);
+        press_keys(&mut stage, key, true, false, false);
+        assert!(stage.says(refusal), "{language} {features} Ctrl+{key}");
+        stage.frames(5);
+        assert_eq!(saved_hotkey(&stage, "stop_voice"), serde_json::Value::Null);
+        assert_eq!(saved_hotkey(&stage, "saved_phrase_1"), serde_json::json!(["Ctrl", "1"]), "the keys of a feature that is off are kept");
+        assert!(run.link.shutdown(TIMEOUT));
+    }
+}
+
+/// The steps the refusal gives lead to the keys: the feature on, its page, the clear button.
+#[test]
+fn the_keys_of_a_feature_that_was_off_can_be_freed_as_the_refusal_says() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["HOTKEYS"] = serde_json::json!({ "saved_phrase_1": ["Ctrl", "1"] }));
+    run.ready();
+    let mut stage = stage_on(&run, PageId::ExperimentalFeatures);
+    stage.click(Role::Switch, "Saved phrases");
+    stage.frames_until("the feature is on", |stage| astarot_ui::saved_phrases_page::is_on(stage.app.config()));
+
+    // From the phrases' page the keys of the Hotkeys page are named too.
+    stage.app.frame.open_page(PageId::SavedPhrases);
+    stage.frames(3);
+    stage.click(Role::Button, "Key for saved phrase 2: Not set");
+    press_keys(&mut stage, 'q', true, true, false);
+    assert!(stage.says("Ctrl + Shift + Q is already assigned to “Open quick chat”. Choose another shortcut, or clear that one first."));
+
+    stage.click(Role::Button, "Clear shortcut: Key for saved phrase 1");
+    stage.frames_until("the core clears the keys", |stage| saved_hotkey(stage, "saved_phrase_1") == serde_json::Value::Null);
+
+    stage.app.frame.open_page(PageId::Hotkeys);
+    let row = "Stop speech: Not set";
+    stage.frames_until("the rows are free", |stage| stage.find(Role::Button, row).is_some_and(|row| !row.is_disabled()));
+    stage.click(Role::Button, row);
+    press_keys(&mut stage, '1', true, false, false);
+    stage.frames_until("the core saves the keys", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "1"]));
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -2354,6 +2417,71 @@ fn the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads() {
 }
 
 // ------------------------------------------------------------------------- the Translation page
+
+/// They were on the control panel, which has no settings now.
+#[test]
+fn the_languages_of_the_default_workflow_and_its_translator_are_set_on_the_translation_page() {
+    use astarot_i18n::keys::{cpui::settings::translation as own, io_flow, main_page as text, vr_panel::language::PRESET_NUMBER};
+    let _language = astarot_i18n::testing::use_language("ja");
+    let run = Run::start();
+    run.ready();
+    let core = Arc::clone(run.link.backend().core());
+    let saved = core.save_project(core.default_project().duplicate("字幕のみ".into())).unwrap();
+    let mut stage = stage_on(&run, PageId::Translation);
+    let (yours, target) = (text::YOUR_LANGUAGE.to_string(), text::TARGET_LANGUAGE.to_string());
+    let field = |stage: &Stage<Host>, name: &str| stage.node(Role::ComboBox, name).value().unwrap_or_default().to_owned();
+    stage.frames_until("the choices are read", |stage| !stage.node(Role::ComboBox, &yours).is_disabled());
+    assert!(stage.says(&own::LANGUAGES_TITLE.to_string()) && stage.says(&own::LANGUAGES_DESCRIPTION.to_string()));
+    assert_eq!((field(&stage, &yours), field(&stage, &target)), ("日本語（日本）".into(), "英語（アメリカ）".into()));
+
+    // Typed by its English name on a Japanese screen, and saved with the preset in use.
+    assert!(stage.app.frame.open_setting("translation.your_language"));
+    stage.frames_until("the keyboard is on the language", |stage| stage.focused() == Some((Role::ComboBox, yours.clone())));
+    stage.key(Key::SelectAll);
+    stage.type_text("Korean");
+    stage.key(Key::Enter);
+    let own_language = |stage: &Stage<Host>, preset: &str| stage.app.config().get("SELECTED_YOUR_LANGUAGES")[preset]["1"]["language"].clone();
+    stage.frames_until("the core has the language", |stage| own_language(stage, "1") == "Korean");
+    stage.frames_until("the page shows it", |stage| field(stage, &yours) == "韓国語（韓国）");
+
+    // A second language to translate into, which alone can be removed again.
+    let (add, remove) = (text::ADD_TARGET_LANGUAGE.to_string(), text::REMOVE_TARGET_LANGUAGE.to_string());
+    assert!(stage.find(Role::Button, &remove).is_none());
+    stage.click(Role::Button, &add);
+    stage.frames_until("there are two", |stage| stage.find(Role::ComboBox, &format!("{target} 2")).is_some());
+    stage.frames_until("it can be removed", |stage| stage.find(Role::Button, &remove).is_some_and(|button| !button.is_disabled()));
+    stage.click(Role::Button, &remove);
+    stage.frames_until("there is one", |stage| stage.find(Role::ComboBox, &target).is_some() && stage.find(Role::Button, &remove).is_none());
+
+    let swap = text::SWAP_BUTTON_LABEL.to_string();
+    stage.frames_until("they can be swapped", |stage| !stage.node(Role::Button, &swap).is_disabled());
+    stage.click(Role::Button, &swap);
+    stage.frames_until("they are swapped", |stage| (field(stage, &yours), field(stage, &target)) == ("英語（アメリカ）".into(), "韓国語（韓国）".into()));
+
+    // The translators are in a menu: one that cannot be used now is there, and takes no press.
+    let opener = format!("{}: {}", text::TRANSLATOR, astarot_ui::language_settings::engine_label("CTranslate2"));
+    stage.frames_until("the translator can be chosen", |stage| stage.find(Role::Button, &opener).is_some_and(|button| !button.is_disabled()));
+    stage.click(Role::Button, &opener);
+    let deepl = astarot_ui::language_settings::engine_label("DeepL_API");
+    let listed = |stage: &Stage<Host>| [Role::MenuItem, Role::MenuItemCheckBox, Role::MenuItemRadio].into_iter().find_map(|role| stage.find(role, &deepl));
+    stage.frames_until("the menu is open", |stage| listed(stage).is_some());
+    assert!(listed(&stage).unwrap().is_disabled(), "no key is saved for it");
+    assert!(stage.says(&own::TRANSLATOR_UNAVAILABLE.to_string()));
+    stage.key(Key::Escape);
+
+    // Another preset has languages of its own.
+    assert!(stage.app.frame.open_setting("translation.preset"));
+    let preset = io_flow::LANGUAGE_PRESET.to_string();
+    stage.frames_until("the keyboard is on the preset", |stage| stage.focused() == Some((Role::ComboBox, preset.clone())));
+    stage.key(Key::Down);
+    stage.frames_until("the second preset is in use", |stage| {
+        field(stage, &preset) == astarot_i18n::tr!(PRESET_NUMBER, n = 2).to_string() && field(stage, &yours) == "日本語（日本）"
+    });
+    assert_eq!(own_language(&stage, "1"), "English");
+
+    // A saved workflow keeps its own.
+    assert_eq!(core.saved_projects().into_iter().find(|project| project.id == saved.id).unwrap().languages(), saved.languages());
+}
 
 #[test]
 fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_commercial_license() {

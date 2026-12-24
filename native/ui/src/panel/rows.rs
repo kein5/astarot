@@ -21,22 +21,14 @@ pub(super) fn card_body(ui: &mut Ui<'_>, theme: &SegalTheme, gap: f32, body: imp
     ui.column().w_fill().px(margin).pt(theme.spacing.xsmall).pb(theme.spacing.small).gap(gap).children(body);
 }
 
-/// A field with its name over it, and what belongs to it under it.
-pub(super) fn field_group(ui: &mut Ui<'_>, theme: &SegalTheme, body: impl FnOnce(&mut Ui<'_>)) {
-    ui.column().w_fill().gap(theme.spacing.xsmall).children(body);
-}
-
 /// The words of a row.
 #[derive(Clone, Copy, Default)]
 pub(super) struct RowWords<'a> {
     pub name: &'a str,
     /// It heads the rows under it.
     pub strong: bool,
-    /// The quiet line under the name. A row keeps its height without one.
-    pub note: Option<&'a str>,
-    /// The microphone's meter, at the end of the quiet line, or under it in a narrow panel.
-    pub level: Option<f32>,
-    /// The inputs and outputs of a workflow, drawn in place of the note.
+    /// The inputs and outputs of a workflow and what needs the user, on the quiet line under the name. A
+    /// row keeps its height without one.
     pub line: Option<&'a RunLine>,
     /// Says more of the words, under the pointer.
     pub hint: Option<&'a str>,
@@ -52,7 +44,6 @@ impl<'a> RowWords<'a> {
 
 /// A row: its words, then `end`.
 fn row<R>(ui: &mut Ui<'_>, theme: &SegalTheme, words: RowWords<'_>, end: impl FnOnce(&mut Ui<'_>) -> R) -> R {
-    let narrow = narrower_than(NARROW_WIDTH, ui.window_size().0, theme);
     let body = |ui: &mut Ui<'_>| {
         let weight = if words.strong { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
         ui.text(words.name).w_fill().text_size(theme.typography.body).font_weight(weight);
@@ -60,21 +51,7 @@ fn row<R>(ui: &mut Ui<'_>, theme: &SegalTheme, words: RowWords<'_>, end: impl Fn
             let size = theme.typography.description;
             let height = (size * 1.5).round();
             ui.canvas(Sizing::FILL, height).pointer_events_none().paint(|p| line.paint(p, theme, Rect::new(0.0, 0.0, p.size().0, height), size));
-            return;
         }
-        if words.note.is_none() && words.level.is_none() {
-            return;
-        }
-        let line = if narrow { ui.column() } else { ui.row().items_center() };
-        line.w_fill().gap(theme.spacing.small).children(|ui| {
-            ui.text(words.note.unwrap_or_default())
-                .w_fill()
-                .text_size(theme.typography.description)
-                .text_color(theme.palette.secondary_text);
-            if let Some(level) = words.level {
-                level_meter(ui, theme, level);
-            }
-        });
     };
     match words.hint {
         Some(hint) => {
@@ -85,12 +62,6 @@ fn row<R>(ui: &mut Ui<'_>, theme: &SegalTheme, words: RowWords<'_>, end: impl Fn
         None => ui.column().w_fill().children(body),
     }
     end(ui)
-}
-
-/// A row that only says something.
-pub(super) fn words_row(ui: &mut Ui<'_>, theme: &SegalTheme, name: &str, note: &str) {
-    let margin = row_margin(ui, theme);
-    ui.row().w_fill().px(margin).py(theme.spacing.xsmall).children(|ui| row(ui, theme, RowWords { note: Some(note), ..RowWords::new(name) }, |_| ()));
 }
 
 /// A button that is an icon alone. `said` is its name where `hint` says less.

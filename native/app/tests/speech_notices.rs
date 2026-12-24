@@ -102,7 +102,7 @@ fn text_to_speech_that_a_mute_holds_back_leads_to_the_page_that_unmutes() {
     realtime.link().request(&endpoint::run("mute_voice"), None);
     stage.frames_until("the panel hears of the mute", |_| realtime.snapshot().tts_generation > before);
     let switch = Feature::Tts.label().to_string();
-    stage.click(Role::Switch, &switch);
+    stage.click(Role::Button, &switch);
     let words = errors::VOICE_ROUTE_MUTED.to_string();
     stage.frames_until("why text to speech is off", |stage| stage.says(&words));
     let devices = astarot_i18n::tr!(OPEN_PAGE, page = PageId::Device.label().to_string()).to_string();

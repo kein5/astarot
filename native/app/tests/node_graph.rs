@@ -3065,11 +3065,25 @@ fn one_window_at_a_time_asks_before_stop_all() {
     assert_eq!(app.apply_command(hotkey()), CommandEffect::FocusMainWindow);
     assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [true, false]);
 
-    // The question before quitting takes its place: quitting stops everything too.
+    // The question before quitting takes its place: quitting stops everything too. It names what
+    // stops, and is asked in the window that was pressed.
+    let quit = astarot_i18n::keys::cpui::safeguard::QUIT.to_string();
+    let quits = |ctx: &Context| {
+        let nodes = ctx.accessibility().nodes;
+        let named = astarot_i18n::keys::main_page::TRANSLATION.to_string();
+        nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&quit))
+            && nodes.iter().any(|(_, n)| n.value().is_some_and(|words| words.starts_with("止まるもの") && words.contains(&named)))
+    };
     assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::FocusMainWindow);
     assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [false, false]);
-    let quit = astarot_i18n::keys::cpui::safeguard::QUIT.to_string();
-    assert!(main.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&quit)));
+    assert!(quits(&main) && !quits(&side));
+    assert_eq!(app.apply_command(hotkey()), CommandEffect::FocusMainWindow);
+    assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [true, false]);
+    assert!(!quits(&main), "the last one asked is the one that shows");
+    click_access_node(&mut side, &mut offscreen_with_jp_fonts(1280.0, 720.0, 1.0), &mut app, &astarot_i18n::keys::companion::QUIT.to_string());
+    assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [false, false]);
+    assert!(quits(&side) && !quits(&main));
+    assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::OpenControlPanel, "it stays where it is asked");
     assert!(core.saving_files());
     assert_eq!((core.delivery_epoch(), core.running_workflow()), (epoch, Some(saved)));
     run.shutdown();

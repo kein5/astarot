@@ -1,10 +1,13 @@
 //! The question before Stop all: the main window's bar, the switch of a running workflow, the
 //! control panel, the tray menu and the hotkey all ask it, so that none of them ends a recording by
 //! one press.
+//!
+//! Quitting stops everything too, so it asks in the same way (decided on 2026-12-24).
 use super::*;
-use crate::confirm::STOP_ALL;
+use crate::confirm::{QUIT, STOP_ALL};
 use astarot_core::controller::Core;
-use astarot_i18n::keys::{io_flow as words, node_graph::sidebar};
+use astarot_i18n::keys::cpui::safeguard;
+use astarot_i18n::keys::{companion, io_flow as words, node_graph::sidebar};
 
 /// How often the open question looks again at what runs.
 pub(crate) const LOOK_AGAIN: Duration = Duration::from_millis(500);
@@ -19,6 +22,8 @@ pub(super) enum AskedIn {
 #[derive(Debug)]
 pub(super) struct StopQuestion {
     place: AskedIn,
+    /// It is about quitting, which ends the app too.
+    quits: bool,
     /// Whether the window has opened the dialog. Gone after that, it was answered or taken back.
     shown: bool,
     /// Kept from the last look: the downloads cannot be read while they change.
@@ -50,7 +55,8 @@ impl Running {
         }
     }
 
-    fn words(&self) -> String {
+    /// What stops, by name. Nothing where nothing runs.
+    fn list(&self) -> Option<String> {
         let switches = Feature::ALL.into_iter().zip(self.switches).map(|(feature, on)| (on, feature.label()));
         let rest = [
             (self.talk, config_page::side_menu_labels::TALK_AI),
@@ -62,10 +68,14 @@ impl Running {
         ];
         let names: Vec<_> = switches.chain(rest).filter(|(on, _)| *on).map(|(_, name)| name.to_string()).collect();
         if names.is_empty() {
-            return words::STOP_NOTHING.to_string();
+            return None;
         }
         let list = tr!(words::STOP_LIST, list = names.join(&words::LIST_SEPARATOR.to_string()));
-        if self.files { format!("{list}\n{}", words::STOP_FILES_END) } else { list.to_string() }
+        Some(if self.files { format!("{list}\n{}", words::STOP_FILES_END) } else { list.to_string() })
+    }
+
+    fn words(&self) -> String {
+        self.list().unwrap_or_else(|| words::STOP_NOTHING.to_string())
     }
 }
 
@@ -87,8 +97,31 @@ impl SettingsApp {
             self.node_graph.keep_editing();
         }
         // Asked anew also while it is open: the window may have closed with its dialog since.
-        self.stop_question = Some(StopQuestion { place, shown: false, downloading: false });
+        self.stop_question = Some(StopQuestion { place, quits: false, shown: false, downloading: false });
         true
+    }
+
+    /// Asks in `place` whether to quit, and brings that window to the front. Unsaved edits have a
+    /// question of their own, which leads back to them too: it stands alone while nothing would be
+    /// cut short, and follows this one otherwise.
+    pub(super) fn ask_to_quit(&mut self, place: AskedIn) -> CommandEffect {
+        if self.node_graph.has_unsaved_changes() && !self.work_in_progress() {
+            self.may_leave_workflow(NodeGraphAction::Quit);
+            return self.apply_command(AppCommand::ShowMainWindow);
+        }
+        if place == AskedIn::Main {
+            self.node_graph.keep_editing();
+        }
+        self.stop_question = Some(StopQuestion { place, quits: true, shown: false, downloading: false });
+        match place {
+            AskedIn::Main => self.apply_command(AppCommand::ShowMainWindow),
+            AskedIn::Panel => CommandEffect::OpenControlPanel,
+        }
+    }
+
+    /// The tray menu's Quit. A question that the control panel already shows stays there.
+    pub(super) fn ask_to_quit_from_outside(&mut self) -> CommandEffect {
+        self.ask_to_quit(self.stop_question.as_ref().map_or(AskedIn::Main, |asked| asked.place))
     }
 
     /// The press of the hotkey or in the tray menu, from whatever program has the keyboard: the
@@ -107,33 +140,56 @@ impl SettingsApp {
         self.stop_question.take_if(|asked| asked.place == place);
     }
 
-    /// Draws the question over everything else in the window of `place`, and stops once it is
-    /// confirmed. Until then nothing has changed.
+    /// Draws the question over everything else in the window of `place`, and stops or quits once it
+    /// is confirmed. Until then nothing has changed.
     pub(super) fn confirm_stop(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, place: AskedIn) {
-        let asked = self.stop_question.take_if(|asked| asked.place == place).filter(|_| !self.io_flow.stopping_all());
-        let (Some(mut asked), Some(controller)) = (asked, &self.realtime) else {
-            if ui.is_dialog_open(STOP_ALL) {
-                ui.close_dialog(STOP_ALL);
+        let mut asked = self.stop_question.take_if(|asked| asked.place == place)
+            .filter(|asked| asked.quits || self.realtime.is_some() && !self.io_flow.stopping_all());
+        // One question at a time: the one that is not asked goes.
+        for (key, quits) in [(STOP_ALL, false), (QUIT, true)] {
+            if ui.is_dialog_open(key) && asked.as_ref().is_none_or(|asked| asked.quits != quits) {
+                ui.close_dialog(key);
             }
-            return;
+        }
+        let Some(asked) = &mut asked else { return };
+        let (key, title, confirm) = if asked.quits {
+            (QUIT, safeguard::QUIT, companion::MENU_QUIT)
+        } else {
+            (STOP_ALL, words::STOP_QUESTION, words::STOP_ALL)
         };
         if !std::mem::replace(&mut asked.shown, true) {
-            ui.open_dialog(STOP_ALL);
+            ui.open_dialog(key);
         }
-        let core = controller.backend().core();
-        if let Some(idle) = core.workflow_downloads_idle() {
+        let core = self.realtime.as_ref().map(|controller| Arc::clone(controller.backend().core()));
+        if let Some(idle) = core.as_ref().and_then(|core| core.workflow_downloads_idle()) {
             asked.downloading = !idle;
         }
-        let detail = what_stops(core, asked.downloading);
-        if crate::confirm::ask(ui, theme, STOP_ALL, &words::STOP_QUESTION.to_string(), Some(&detail), &words::STOP_ALL.to_string()) {
-            self.stop_from_desktop();
-            // Start background polling even if this was the window's last frame.
-            ui.waker().wake();
+        let detail = if asked.quits { self.what_a_quit_ends(core.as_deref()) } else { core.map(|core| what_stops(&core, asked.downloading)) };
+        if crate::confirm::ask(ui, theme, key, &title.to_string(), detail.as_deref(), &confirm.to_string()) {
+            if !asked.quits {
+                self.stop_from_desktop();
+                // Start background polling even if this was the window's last frame.
+                ui.waker().wake();
+            } else if self.may_leave_workflow(NodeGraphAction::Quit) {
+                self.ending = Some(Ending::Quit);
+            } else {
+                // The question about the edits is in the main window.
+                self.platform.commands.send(AppCommand::ShowMainWindow);
+            }
             ui.request_repaint();
-        } else if ui.is_dialog_open(STOP_ALL) {
+        } else if ui.is_dialog_open(key) {
             ui.request_repaint_after(LOOK_AGAIN);
-            self.stop_question = Some(asked);
+            self.stop_question = Some(StopQuestion { ..*asked });
         }
+    }
+
+    /// What quitting would cut short, for the question before it. Nothing where nothing would be.
+    fn what_a_quit_ends(&mut self, core: Option<&Core>) -> Option<String> {
+        let downloading = self.downloading();
+        let running = core.and_then(|core| Running::read(core, downloading).list());
+        let unsaved = self.settings_unsaved().then(|| safeguard::QUIT_UNSAVED.to_string());
+        let lines: Vec<_> = running.into_iter().chain(unsaved).collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 }
 

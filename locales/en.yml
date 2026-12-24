@@ -277,7 +277,7 @@ backend_errors:
     TRANSLATION_VRAM_MIC: "Not enough GPU memory to translate your microphone's speech. Choose CPU as the device under Settings → Translation, or close other GPU apps."
     TRANSLATION_VRAM_SPEAKER: "Not enough GPU memory to translate the speaker's speech. Choose CPU as the device under Settings → Translation, or close other GPU apps."
     TRANSLATION_DISABLED_VRAM: "Translation was turned off because GPU memory ran out."
-    TRANSLATION_MODEL_MISSING: "Translation could not start because the translation model or its tokenizer files are missing. Download it in Settings > Translation, or choose another engine under \"Translator\" in the control panel."
+    TRANSLATION_MODEL_MISSING: "Translation could not start because the translation model or its tokenizer files are missing. Download it in Settings > Translation, or choose another engine under \"Translator\" there."
     TRANSLATION_MODEL_LOAD_FAILED: "Translation could not start because the translation model could not be loaded. Download it again in Settings > Translation, or change the compute device."
     # Recognition failures shown in the message log. A _mic or _speaker key is used for that source.
     AUDIO_OPEN_ERROR: "The audio device could not be opened. Check that it is connected and that no other app holds it, then try again."
@@ -889,7 +889,7 @@ config_page:
 
         deepl_auth_key:
             label: "DeepL API key"
-            desc: "To use it, set {{translator}} in the control panel to \"DeepL API\". Some languages may not be supported."
+            desc: "To use it, set \"{{translator}}\" on this page to \"DeepL API\". Some languages may not be supported."
 
         google_cloud_auth_key:
             label: "Google Cloud API key"
@@ -3341,7 +3341,7 @@ io_flow:
     share_files_none: "No files selected for saving"
     file_finalize_failed: "Could not finalize the WAV file. Check {{file}} in the recording folder before recovering it manually."
     dismiss_notice: "Dismiss message"
-    file_location_check: "Save location changed or unavailable. Check Saving to files on the control panel."
+    file_location_check: "Save location changed or unavailable. Press the icon of the files on the control panel to check it."
     file_location: "Save {{n}} wrote the file, but the selected location could not be confirmed. Last known path or file name: {{file}}"
     file_cleanup: "File saved. Could not remove the temporary file {{file}}."
     file_partial_wav: "Speech stopped unexpectedly. You can play {{file}} to hear the audio saved up to that point."
@@ -3671,11 +3671,12 @@ first_run_setup:
 # Experimental companion form (tray, captions, control panel); Issue #355.
 companion:
     state_starting: "Starting"
-    # The control panel follows the workflow that is on: what is on beside it, and the rest.
-    outside: "Outside the workflow"
+    # Under the icons of the inputs and outputs: what one of them misses, after its name.
+    named_reason: "{{name}}: {{reason}}"
+    files_off: "Off. Press to choose a folder in the main window."
+    chat_first: "This needs your confirmation in the settings first. Once \"{{setting}}\" is on, you can also switch it here."
+    chat_node_first: "This needs your confirmation in the node graph first. Turn on \"{{name}}\", save, and start the workflow again."
     others: "Other workflows"
-    default_languages: "Languages of the default workflow"
-    new_workflow_languages: "New workflows start with these languages."
     "on": "On"
     "off": "Off"
     # A switch whose main switch is greyed out: pressing it shows why in the main window.
@@ -4337,14 +4338,14 @@ cpui:
         cancel_scope: "The partial file will be deleted. The next download will start from the beginning."
         stop_download: "Cancel download"
         quit: "Quit ASTAROT?"
-        quit_scope: "Downloads, file saves and conversations in progress will stop. If settings cannot be saved, you may lose your changes."
+        quit_unsaved: "Some settings are not saved yet. If you quit now, you may lose those changes."
         return_setup: "Back to setup"
         no_block: "No setup issues found"
         unknown: "Status unavailable"
     log_folder_interrupted: "The log folder change could not be confirmed. Check the folder in Advanced settings."
     log_folder_capture_pending: "Wait for the log folder change before starting capture."
     log_folder_pending: "Wait for the log folder change before sending."
-    usage_help: "Your choices filter Settings. The control panel keeps all six switches. Search finds hidden settings too."
+    usage_help: "Your choices filter Settings. The control panel stays the same. Search finds hidden settings too."
     usage_button: "Used for: {{names}}. Choose which settings to show"
     rvc_group: "Voice conversion and output"
     phrase_details: "How saved phrases work"
@@ -4546,6 +4547,9 @@ cpui:
             unsupported: "Hotkeys do not work in this session yet. The keys you set here are saved."
             # The button of a row while it waits for keys.
             quick_chat_conflict: "Ctrl+Shift+Q is already assigned to “{{action}}”. Choose another shortcut for Quick Chat."
+            # Keys another action of ASTAROT has. The second is for an action whose experimental feature is off: it has no row to clear.
+            taken: "{{keys}} is already assigned to “{{action}}”. Choose another shortcut, or clear that one first."
+            taken_while_off: "{{keys}} is already assigned to “{{action}}”. Choose another shortcut, or turn on “{{feature}}” under Settings → “Experimental” and clear that one first."
             recording_hint: "Esc cancels."
             # A key the app cannot listen for, such as a media key.
             key_unusable: "This key cannot be used as a hotkey. Choose another one."
@@ -4615,6 +4619,10 @@ cpui:
             caption_overlay: "Caption overlay"
         translation:
             title: "Translation"
+            # The languages of the default workflow, which new ones start with. A saved workflow has its own.
+            languages_title: "Languages of the default workflow"
+            languages_description: "New workflows start with these languages too."
+            translator_unavailable: "A greyed translator cannot be used with these languages or settings. API keys and servers are further down on this page."
             instructions_description: "Instructions added when an LLM translates"
             instructions_placeholder: "Example: Translate into polite, natural spoken Japanese"
             instructions_control_characters: "Additional instructions cannot use tabs or other control characters. Remove them."
@@ -5176,6 +5184,10 @@ node_graph:
         off: "This workflow is off"
         off_hint: "Running it is expected to take the amounts above."
     # Bringing a workflow in from a file, and writing one to a file.
+    # The dialog of what the workflow saves to files.
+    save_files:
+        ends: "Stop all ends the saving."
+        close: "Close"
     share:
         import_item: "Import from a file"
         import_title: "Import a workflow"
@@ -5584,7 +5596,8 @@ node_graph:
         chatbox: "Sending is off"
         chatbox_detail: "Turn on \"Send message to VRChat\" to send."
         files: "Not saving"
-        files_detail: "Start saving in the control panel to write the files."
+        files_detail: "Start saving to write the files."
+        files_open: "Choose a folder"
         talk_ai: "No conversation"
         talk_ai_detail: "Start a conversation on the Talk AI page to run it."
         virtual_mic: "No virtual mic"
