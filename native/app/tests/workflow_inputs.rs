@@ -285,8 +285,9 @@ fn apply_says_which_inputs_it_starts() {
     assert!(run.is_on());
 }
 
-/// The default workflow runs with its chatbox off, which waits for consent. Its row says that
-/// another version runs only once a change in the settings waits for the next start.
+/// The default workflow runs with its chatbox off, which waits for consent, and in the languages
+/// of the settings. Its row says that another version runs only once a change in the settings
+/// waits for the next start.
 #[test]
 fn the_row_of_the_default_workflow_tells_of_another_version_only_after_a_change() {
     let _language = astarot_i18n::testing::use_language("en");
@@ -303,6 +304,11 @@ fn the_row_of_the_default_workflow_tells_of_another_version_only_after_a_change(
     });
     run.stay(Duration::from_millis(300));
     let other = ng::sidebar::DIFFERENT.to_string();
+    assert!(!row(&run.stage).contains(&other), "{}", row(&run.stage));
+
+    // It follows the language preset of the settings as it runs.
+    run.realtime.backend().core().config().set("SELECTED_TAB_NO", json!("2")).unwrap();
+    run.stay(Duration::from_millis(300));
     assert!(!row(&run.stage).contains(&other), "{}", row(&run.stage));
 
     listening(&run, true);

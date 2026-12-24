@@ -633,10 +633,15 @@ impl Project {
     }
 
     /// Whether this is what runs once `item` is turned on. The default workflow runs with what
-    /// waits for consent off, and that alone makes no other version of it.
+    /// waits for consent off, and in the languages and with the translators that the settings have
+    /// at the time ([`Core::delivery_inputs`]). Neither makes another version of it.
     pub fn is_run_of(&self, item: &Self) -> bool {
         self == item || (item.id == 0 && {
             let mut started = item.clone();
+            started.tab.clone_from(&self.tab);
+            started.take_languages_of(self);
+            started.engines.clone_from(&self.engines);
+            started.sync_graph();
             started.enforce_consent(false);
             *self == started
         })
