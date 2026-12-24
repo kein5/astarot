@@ -194,6 +194,17 @@ pub fn output_required(voice: &Value) -> bool {
     (of("mode") != "off" || of("mic_mode") != "off") && of("routing") != "managed" && of("output_device").is_empty()
 }
 
+/// Where on the page a change of the voice's settings was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Changed {
+    Mode,
+    Slot,
+    Output,
+    #[default]
+    Engines,
+    More,
+}
+
 /// The page over a [`CoreLink`].
 pub struct TtsPage {
     writes: Writes,
@@ -208,6 +219,8 @@ pub struct TtsPage {
     voicevox_auto_opened: bool,
     /// The change of the settings on its way, and why the last one was refused.
     voice_refusal: Option<String>,
+    /// Where the change that `voice_refusal` is about was made: it is said there.
+    voice_changed: Changed,
     /// The output devices the core listed, and why it could not list them.
     devices: RequestSlot,
     device_list: Option<Vec<(String, String)>>,
@@ -256,6 +269,7 @@ impl Default for TtsPage {
             voicevox_open: false,
             voicevox_auto_opened: false,
             voice_refusal: None,
+            voice_changed: Changed::default(),
             devices: RequestSlot::default(),
             device_list: None,
             device_error: None,
@@ -512,7 +526,7 @@ impl TtsPage {
         if !fields.is_empty()
             && let Some(link) = link
         {
-            self.send_voice(link, Value::Object(fields));
+            self.send_voice(link, Value::Object(fields), Changed::default());
         }
         self.sliders.clear();
         self.asked = false;
@@ -553,16 +567,22 @@ impl TtsPage {
     }
 
     /// Sends a change of the settings: only the fields it changes. Later edits wait behind the first patch.
-    fn send_voice(&mut self, link: &CoreLink, fields: Value) -> bool {
+    fn send_voice(&mut self, link: &CoreLink, fields: Value, changed: Changed) -> bool {
         if !link.is_ready() {
             return false;
         }
+        self.voice_changed = changed;
         let Some(patch) = TtsPatch::new(fields) else {
             self.voice_refusal = Some(voice_code_words("VOICE_SETTINGS_INVALID"));
             return false;
         };
         self.voice_refusal = None;
         patch.write(link, &mut self.writes)
+    }
+
+    /// What the core refused of the last change, where it was made at `place`.
+    fn refused_at(&self, place: Changed) -> Option<String> {
+        self.voice_refusal.clone().filter(|_| self.voice_changed == place)
     }
 
     /// Draws what is read aloud, where it plays and the engine that reads Japanese: the rows the
@@ -573,15 +593,17 @@ impl TtsPage {
         let of = |name: &str| voice.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let ready = link.is_some_and(CoreLink::is_ready);
         let off = !ready;
-        let mut change: Option<Value> = None;
+        let mut change: Option<(Changed, Value)> = None;
+        let (mode_refused, slot_refused, output_refused) =
+            (self.refused_at(Changed::Mode), self.refused_at(Changed::Slot), self.refused_at(Changed::Output));
 
         page.section(ui, sections::TTS_MAIN, |ui, page| {
             setting_group(ui, theme, &astarot_i18n::keys::cpui::TTS_GROUP.to_string(), |ui| {
                 describe(ui, theme, &own_text::DESCRIPTION.to_string());
                 let modes = [("off", voice::OFF), ("original", voice::ORIGINAL), ("translated", voice::TRANSLATED)].map(|(id, name)| (id.to_owned(), name.to_string()));
                 let mode = of("mode");
-                if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: None, id: rows::MODE, label: voice::MODE, description: None, value: &mode, options: &modes, disabled: off, refusal: None }) {
-                    change = Some(json!({ "mode": chosen }));
+                if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: None, id: rows::MODE, label: voice::MODE, description: None, value: &mode, options: &modes, disabled: off, refusal: mode_refused.as_deref() }) {
+                    change = Some((Changed::Mode, json!({ "mode": chosen })));
                 }
                 // The slot matters only while something translated is read.
                 let translated = of("mode") == "translated" || of("mic_mode") == "translated";
@@ -589,20 +611,21 @@ impl TtsPage {
                 let targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
                 let slots = translation_slots(targets.tab(&tab));
                 let slot = of("target_slot");
-                if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: (!translated).then_some(feedback::TRANSLATED_ONLY), id: rows::TARGET_SLOT, label: voice::TARGET_SLOT, description: None, value: &slot, options: &slots, disabled: off || !translated, refusal: None }) {
-                    change = Some(json!({ "target_slot": chosen }));
+                if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: (!translated).then_some(feedback::TRANSLATED_ONLY), id: rows::TARGET_SLOT, label: voice::TARGET_SLOT, description: None, value: &slot, options: &slots, disabled: off || !translated, refusal: slot_refused.as_deref() }) {
+                    change = Some((Changed::Slot, json!({ "target_slot": chosen })));
                 }
                 if let Some(fields) = self.show_output(ui, theme, page, &voice, link, off) {
-                    change = Some(fields);
+                    change = Some((Changed::Output, fields));
                 }
+                said_under(ui, theme, None, output_refused.as_deref());
                 if output_required(&voice) {
                     status_readout(ui, theme, ReadoutTone::Warning, &voice_ui::OUTPUT_REQUIRED.to_string());
                 }
             });
         });
 
-        if let (Some(fields), Some(link)) = (change, link)
-            && self.send_voice(link, fields)
+        if let (Some((changed, fields)), Some(link)) = (change, link)
+            && self.send_voice(link, fields, changed)
         {
             ui.request_repaint();
         }
@@ -672,11 +695,11 @@ impl TtsPage {
                     change = Some(fields);
                 }
             });
-            said_under(ui, theme, None, self.voice_refusal.as_deref());
+            said_under(ui, theme, None, self.refused_at(Changed::Engines).as_deref());
         });
 
         if let (Some(fields), Some(link)) = (change, link)
-            && self.send_voice(link, fields)
+            && self.send_voice(link, fields, Changed::Engines)
         {
             ui.request_repaint();
         }
@@ -933,7 +956,7 @@ impl TtsPage {
                     if let Some(fields) = self.show_mic(ui, theme, page, &voice, off) {
                         change = Some(fields);
                     }
-                    said_under(ui, theme, None, self.voice_refusal.as_deref());
+                    said_under(ui, theme, None, self.refused_at(Changed::More).as_deref());
                 });
             });
         });
@@ -948,7 +971,7 @@ impl TtsPage {
             ui.request_repaint();
         }
         if let (Some(fields), Some(link)) = (change, link)
-            && self.send_voice(link, fields)
+            && self.send_voice(link, fields, Changed::More)
         {
             ui.request_repaint();
         }

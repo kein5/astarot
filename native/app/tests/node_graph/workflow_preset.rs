@@ -6,7 +6,7 @@ use astarot_core::controller::messages::plan::node_values::TextSource;
 /// The field with its menu, as a user finds them.
 impl Desk {
     fn preset(&self, tab: &str) -> String {
-        format!("{tab} {}", self.project().languages_of(tab))
+        format!("{tab} {}", astarot_ui::language_names::preset(&self.project().languages_of(tab)))
     }
 
     fn preset_field(&self) -> String {
@@ -298,7 +298,7 @@ fn the_control_panel_says_which_languages_the_applied_workflow_uses_where_the_la
     assert_eq!(told(&desk), None);
 
     let plan = core.save_project(core.default_project().duplicate("字幕のみ".into())).unwrap();
-    let words = notice(plan.languages());
+    let words = notice(astarot_ui::language_names::preset(&plan.languages()));
     assert!(core.select_project(plan.clone(), core.delivery_epoch()));
     desk.until("the panel names the languages", |desk| told(desk).is_some());
     assert_eq!(told(&desk).as_ref(), Some(&words));
@@ -436,8 +436,8 @@ fn a_workflow_that_takes_no_edit_keeps_the_field_off() {
     let mut host = sidebar_host(&run);
     let mut ctx = Context::new(host.theme.to_cpui_theme());
     let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
-    let field = format!("{}: 1 {}", ng::workflow_preset::NAME, host.projects.default.languages_of("1"));
-    let second = format!("2 {}", host.projects.default.languages_of("2"));
+    let field = format!("{}: 1 {}", ng::workflow_preset::NAME, astarot_ui::language_names::preset(&host.projects.default.languages_of("1")));
+    let second = format!("2 {}", astarot_ui::language_names::preset(&host.projects.default.languages_of("2")));
     let find = |ctx: &Context, label: &str| ctx.accessibility().nodes.iter().find(|(_, n)| n.label() == Some(label) && n.role() != Role::Label).map(|(_, n)| n.clone());
     let press = |ctx: &mut Context, target: &mut Offscreen, host: &mut LargeGraphHost| {
         ctx.input.pointer = Some(Desk::center(&find(ctx, &field).unwrap()));

@@ -13,7 +13,7 @@ use astarot_ui::voice_controls::{STOPPED_FOR, VoiceAction, VoiceState};
 use astarot_ui::feature_switches::Block;
 use astarot_ui::settings_frame::PageId;
 use astarot_ui::message_box::SendRules;
-use astarot_ui::panel::{MessageView, PhraseButton};
+use astarot_ui::panel::{MessageView, PanelRefusal, PhraseButton};
 use astarot_ui::io_flow::{FlowView, IoFlow};
 use astarot_ui::language_settings::{EngineChoice, LanguageView};
 use astarot_ui::quick_settings::QuickView;
@@ -33,8 +33,7 @@ struct Host {
     talk: Option<astarot_ui::core_link::talk_ai::Snapshot>,
     switches: Vec<SwitchView>,
     explained: Option<Feature>,
-    switch_refusal: Option<String>,
-    switch_refusal_page: Option<PageId>,
+    switch_refusal: Option<PanelRefusal>,
     message: Option<MessageView<'static>>,
     quick: Option<QuickView>,
     languages: Option<LanguageView>,
@@ -59,8 +58,7 @@ impl App for Host {
                 talk: self.talk.clone(),
                 switches: &self.switches,
                 explained: self.explained,
-                switch_refusal: self.switch_refusal.as_deref(),
-                switch_refusal_page: self.switch_refusal_page,
+                switch_refusal: self.switch_refusal.as_ref(),
                 message: self.message,
                 languages: self.languages.as_ref(),
                 language_refusal: None,
@@ -101,7 +99,6 @@ impl Stage {
             switches: Vec::new(),
             explained: None,
             switch_refusal: None,
-            switch_refusal_page: None,
             message: None,
             quick: None,
             languages: None,
@@ -678,7 +675,7 @@ fn mic_input_says_what_it_is_doing_and_that_it_stays_on_while_muted() {
 fn a_refused_switch_is_said_under_the_switches_and_nothing_is_pressable_before_the_core_is_ready() {
     let _language = astarot_i18n::testing::use_language("ja");
     let mut stage = with_switches(six());
-    stage.app.switch_refusal = Some("refused, in words".into());
+    stage.app.switch_refusal = Some(PanelRefusal { feature: Some(Feature::Tts), words: "refused, in words".into(), page: None });
     stage.app.ready = false;
     stage.frames(3);
     assert!(stage.says("refused, in words"));
@@ -1254,7 +1251,6 @@ fn default_panel_size_shows_all_six_switches_without_clipping() {
             switches: six(),
             explained: None,
             switch_refusal: None,
-            switch_refusal_page: None,
             message: Some(MessageView { waiting_for_logs: false, rules: SendRules::default(), sending: false, failure: None }),
             quick: None,
             languages: None,
@@ -1630,8 +1626,7 @@ fn switch_refusal_with_page_shows_localized_reason_and_settings_button_in_narrow
         let mut stage = Stage::sized(VoiceState::default(), 300.0, 560.0, 100);
         stage.app.switches = six();
         let reason = astarot_i18n::keys::realtime_toggle::REALTIME_MODELS_UNAVAILABLE.to_string();
-        stage.app.switch_refusal = Some(reason.clone());
-        stage.app.switch_refusal_page = Some(PageId::Transcription);
+        stage.app.switch_refusal = Some(PanelRefusal { feature: Some(Feature::MicInput), words: reason.clone(), page: Some(PageId::Transcription) });
         stage.frames(3);
         assert!(stage.says(&reason), "{language}: expected localized refusal");
         let open_label = astarot_i18n::tr!(
@@ -1645,6 +1640,35 @@ fn switch_refusal_with_page_shows_localized_reason_and_settings_button_in_narrow
         stage.key(Key::Space);
         assert_eq!(stage.take_asked(), [PanelAction::OpenSettingsPage(PageId::Transcription)]);
     }
+}
+
+/// A panel of its least height shows the reason where the press was made, not under the last switch
+/// where the message box hides it.
+#[test]
+fn a_refusal_is_said_right_under_the_switch_pressed_and_one_without_a_switch_above_them_all() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 520.0, 100);
+    stage.app.switches = six();
+    stage.frames(3);
+    stage.tab_to(Role::Switch, &name(Feature::MicInput));
+    let open = astarot_i18n::tr!(main_page_text::feature_settings::OPEN_PAGE, page = PageId::Transcription.label().to_string()).to_string();
+    let refusal = |feature| PanelRefusal { feature, words: "refused, in words".into(), page: Some(PageId::Transcription) };
+    stage.app.switch_refusal = Some(refusal(Some(Feature::MicInput)));
+    stage.frames(3);
+    let (pressed, way, next) = (
+        stage.rect(Role::Switch, &name(Feature::MicInput)),
+        stage.rect(Role::Button, &open),
+        stage.rect(Role::Switch, &name(Feature::Listening)),
+    );
+    assert!(pressed.y < way.y && way.y < next.y, "{pressed:?} {way:?} {next:?}");
+    stage.app.switch_refusal = Some(refusal(None));
+    stage.frames(3);
+    let (way, first) = (stage.rect(Role::Button, &open), stage.rect(Role::Switch, &name(Feature::Translation)));
+    assert!(way.y < first.y, "{way:?} {first:?}");
+    // The keyboard stays on the switch that was pressed.
+    stage.take_asked();
+    stage.key(Key::Space);
+    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::MicInput)]);
 }
 
 #[test]

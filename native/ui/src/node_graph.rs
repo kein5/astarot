@@ -273,6 +273,9 @@ impl NodeGraphView {
 #[derive(Debug, Default)]
 pub(crate) struct RecoveryDisplay {
     pub available: bool,
+    /// The settings or the routes are no longer those of what was stopped: the way back does not
+    /// hold, until the change is undone.
+    pub changed: bool,
     pub pending: bool,
     pub message: String,
     pub held: BTreeSet<String>,
@@ -994,7 +997,8 @@ impl NodeGraphViewState {
                         && (shallow || (!right_drawer && cx.height < 432. * scale));
                     let preset_editing = workflow_preset::Editing { can_edit: can_edit_graph, makes_copy: self.current_plan_id() == 0 };
                     let (mut preset_field, mut workflow_menu) = (None, None);
-                    // With the graph in rows, or in a shallow window, the words of a stop stand in a row too.
+                    // With the graph in rows, or in a shallow window, the words of a stop stand in a row
+                    // too, and so do those of a step under way.
                     let stopped_floats = !vertical_mode && !shallow;
                     // A long name in the rows makes the pane wider than a narrow window. The tools go to
                     // another line there.
@@ -1018,7 +1022,9 @@ impl NodeGraphViewState {
                         } else {
                             controls(ui);
                         }
-                        self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
+                        if !stopped_floats {
+                            self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
+                        }
                         });
                     }
 
@@ -1118,13 +1124,25 @@ impl NodeGraphViewState {
                             canvas_events.push(command);
                         }
 
-                        if stopped_floats && !focus_drawer && self.shows_stopped(cx) {
+                        // They lie over the graph, which stays where it is while they come and go.
+                        let stopped = self.shows_stopped(cx);
+                        if stopped_floats && !focus_drawer && (stopped || self.has_banner()) {
                             let free = self.canvas.viewport;
                             let right = active_overlay.filter(|_| right_drawer).map_or(free.x + free.w, |panel| panel.x);
                             let room = right - free.x - 2. * inset;
                             let ((), band) = ui.overlay(Place::At(free.x + inset, free.y + theme.spacing.xsmall))
                                 .max_w(room)
-                                .children_with_response(|ui| self.stopped_band(ui, cx, room, &mut actions));
+                                .gap(theme.spacing.xsmall)
+                                .children_with_response(|ui| {
+                                    if stopped {
+                                        self.stopped_band(ui, cx, room, &mut actions);
+                                    }
+                                    if self.has_banner() {
+                                        ui.column().w(room.max(120.)).gap(theme.spacing.xsmall).children(|ui| {
+                                            self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
+                                        });
+                                    }
+                                });
                             self.stopped_rect = Some(band.rect());
                         }
 
@@ -1179,6 +1197,7 @@ impl NodeGraphViewState {
                                 ui.request_repaint();
                             }
                         }
+                        self.canvas.show_hint(ui);
                     }
 
                     if let Some(more) = workflow_menu {
@@ -1354,7 +1373,10 @@ impl NodeGraphViewState {
 
     /// Whether the graph says that everything is stopped, with the way back.
     fn shows_stopped(&self, cx: &NodeGraphContext<'_>) -> bool {
-        !self.stopping(cx) && (self.recovery.available || (self.recovery.pending && !cx.audience.any_live()))
+        let live = cx.audience.any_live();
+        // With something running again and no way back, there is nothing left to say.
+        let offered = self.recovery.available && !(live && self.recovery.changed);
+        !self.stopping(cx) && (offered || (self.recovery.pending && !live))
     }
 
     /// Says that a stop holds and what it left as it was, and leads back to what ran before it.
@@ -1362,10 +1384,11 @@ impl NodeGraphViewState {
         let t = cx.theme;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
         let live = cx.audience.any_live();
+        let changed = self.recovery.available && self.recovery.changed;
         let title = if self.recovery.pending { ng::RESTORE_PENDING } else if live { ng::RESTORE_OFFER } else { ng::ALL_STOPPED }.to_string();
         // Why the way back failed comes before what the stop did.
         let failed = !self.recovery.message.is_empty();
-        let detail = if failed { self.recovery.message.clone() } else if live || self.recovery.pending { String::new() } else { ng::ALL_STOPPED_DETAIL.to_string() };
+        let detail = if failed { self.recovery.message.clone() } else if changed { ng::RESTORE_CHANGED.to_string() } else if live || self.recovery.pending { String::new() } else { ng::ALL_STOPPED_DETAIL.to_string() };
         let one_line = room >= 620. * scale && !failed;
         let size = t.typography.description.max(12.);
         ui.row().max_w(room.max(120.)).min_h(38. * scale).pl(12.).pr(if self.recovery.available { 4. } else { 14. }).py(3.).gap(10.).items_center()
@@ -1375,9 +1398,9 @@ impl NodeGraphViewState {
                 let words = |ui: &mut Ui<'_>| {
                     ui.text(&title).font_weight(FontWeight::SEMIBOLD).aria_role(cpui::accesskit::Role::Status)
                         .aria_label(&title).aria_description(&detail).truncate().layout_priority(2.0);
-                    if !detail.is_empty() && (one_line || failed) {
+                    if !detail.is_empty() && (one_line || failed || changed) {
                         let text = ui.text(&detail).text_size(size).text_color(if failed { t.palette.state_warning } else { t.palette.secondary_text });
-                        let text = if failed { text.aria_role(cpui::accesskit::Role::Status).aria_label(&detail) } else { text };
+                        let text = if failed || changed { text.aria_role(cpui::accesskit::Role::Status).aria_label(&detail) } else { text };
                         if one_line { text.truncate(); }
                     }
                 };
@@ -1387,7 +1410,7 @@ impl NodeGraphViewState {
                     ui.column().gap(2.).children(words);
                 }
                 if self.recovery.available
-                    && ui.button(tr!(ng::RESTORE_PREVIOUS)).small().outline().disabled(cx.projects.busy).clicked()
+                    && ui.button(tr!(ng::RESTORE_PREVIOUS)).small().outline().disabled(cx.projects.busy || changed).clicked()
                 {
                     actions.push(NodeGraphAction::RestorePrevious);
                 }
@@ -1439,6 +1462,11 @@ impl NodeGraphViewState {
                 undo_target: None,
             });
         }
+    }
+
+    /// Whether a step under way, or several selected nodes, have words and commands to show.
+    fn has_banner(&self) -> bool {
+        self.canvas.placing_kind.is_some() || self.canvas.keyboard_wire.is_some() || self.canvas.multi_selected.len() >= 2
     }
 
     fn render_active_banners(
@@ -1954,14 +1982,22 @@ impl NodeGraphViewState {
                 Ok(new_id) => {
                     draft.project.sync_runtime_from_graph();
                     draft.push_undo(prev);
-                    self.selected_node = Some(new_id.clone());
-                    self.drawer = DetailDrawer::Node(new_id.clone());
-                    self.canvas.roving_focus_id = Some(new_id);
+                    self.show_placed(new_id);
                     self.canvas.selected_edge = None;
                 }
                 Err(err) => self.show_edit_error(err),
             }
         }
+    }
+
+    /// Selects the node `id`, which was placed just now. The detail panel does not open by itself:
+    /// it would cover the node and those to connect it to. Open, it follows the selection.
+    fn show_placed(&mut self, id: String) {
+        if matches!(self.drawer, DetailDrawer::Node(_)) {
+            self.drawer = DetailDrawer::Node(id.clone());
+        }
+        self.selected_node = Some(id.clone());
+        self.canvas.roving_focus_id = Some(id);
     }
 
     /// Single commit point for every graph edit: derives runtime `routes` and `files` purely from
@@ -2043,9 +2079,7 @@ impl NodeGraphViewState {
             Ok(ConnectOutcome::Unchanged) => {}
             Ok(outcome) => {
                 self.commit_wiring(candidate, projects);
-                self.selected_node = Some(new_id.clone());
-                self.drawer = DetailDrawer::Node(new_id.clone());
-                self.canvas.roving_focus_id = Some(new_id);
+                self.show_placed(new_id);
                 if matches!(outcome, ConnectOutcome::Replaced { .. }) {
                     self.set_undo_toast(ReadoutTone::Info, ng::stage2::TOAST_REPLACED_INPUT.to_string());
                 }

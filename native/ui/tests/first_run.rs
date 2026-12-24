@@ -315,11 +315,12 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     stage.click(Role::Button, &text::found::VIRTUAL_MIC_OPEN.to_string());
     assert!(stage.app.outcomes.last().is_some_and(|outcome| outcome.open_virtual_mic_guide));
 
-    // Everything: speech recognition blocked with asr_engine from core feature_readiness, plus all pages.
+    // Everything: speech recognition, plus all pages. The core asks for an engine. None can be
+    // chosen yet, so what is said is what brings one: a model.
     let mut stage = Stage::new(Found::default());
     stage.click(Role::CheckBox, &text::uses::EVERYTHING.to_string());
     stage.click(Role::Button, &text::uses::NEXT.to_string());
-    assert!(stage.says(&astarot_i18n::keys::cpui::first_run::REASON_ASR_ENGINE.to_string()));
+    assert!(stage.says(&astarot_i18n::keys::cpui::first_run::REASON_ASR_MODELS.to_string()));
     for page in [
         "Open the Speech recognition (ASR) page",
         "Open the Translation page",

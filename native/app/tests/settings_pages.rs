@@ -3399,8 +3399,16 @@ fn the_language_of_each_input_is_chosen_on_the_page_and_saved_alone() {
         });
         assert_eq!(stage.node(Role::ComboBox, label).value(), Some(preset));
         let saved = |language: &str| run.read("realtime_asr_settings")[input]["language"] == language;
-        for (key, shown, language) in [(Key::Down, first, "auto"), (Key::Down, next, code), (Key::Up, first, "auto"), (Key::Down, next, code)] {
-            stage.key(key);
+        // The list opens at what is chosen. A language is found by a part of its name too.
+        for (typed, keys, shown, language) in [
+            ("", [Key::Down, Key::Down].as_slice(), first, "auto"),
+            ("", &[Key::Down, Key::Down], next, code),
+            ("", &[Key::Down, Key::Up], first, "auto"),
+            ("rabi", &[], next, code),
+        ] {
+            stage.type_text(typed);
+            keys.iter().for_each(|key| stage.key(*key));
+            stage.key(Key::Enter);
             stage.frames_until("the page shows the language the core saved", |stage| saved(language) && stage.node(Role::ComboBox, label).value() == Some(shown));
         }
         let mut expected = before.clone();
@@ -3408,7 +3416,9 @@ fn the_language_of_each_input_is_chosen_on_the_page_and_saved_alone() {
         assert_eq!(run.read("realtime_asr_settings"), expected, "the other input keeps its preset");
         // Back to the preset: the settings are as they were.
         for shown in [first, preset] {
-            stage.key(Key::Up);
+            for key in [Key::Down, Key::Up, Key::Enter] {
+                stage.key(key);
+            }
             stage.frames_until("the page shows the choice before", |stage| stage.node(Role::ComboBox, label).value() == Some(shown));
         }
         assert_eq!(run.read("realtime_asr_settings"), before);

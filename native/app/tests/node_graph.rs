@@ -3247,18 +3247,19 @@ fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
         ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&key.to_string()))
     };
     // The current report lives in Notifications. Archived entries remain searchable.
+    // An archived one looks as the current one does, so they are counted.
     let check_report = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, expected| {
         let bell = if has(ctx, ng::UNREAD_NOTIFICATIONS) { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS };
         click_access_node(ctx, target, app, &bell.to_string());
         let tree = ctx.accessibility();
         assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::FILTER_NOTICES.to_string())));
-        assert_eq!(tree.nodes.iter().any(|(_, n)| {
+        assert_eq!(tree.nodes.iter().filter(|(_, n)| {
             n.label().or(n.value()) == Some(&ng::sidebar::REPORT.to_string())
-        }), expected);
+        }).count(), expected);
         ctx.input.push_key(Key::Escape);
         step_frames(ctx, target, app, 2);
     };
-    check_report(&mut ctx, &mut target, &mut app, true);
+    check_report(&mut ctx, &mut target, &mut app, 1);
 
     // CPUI can run several layout passes per frame. Invalidate the request
     // after the key is handled, before a second pass can poll its replies.
@@ -3298,7 +3299,9 @@ fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
         }
         let _ = ctx.frame(&mut target, &mut app);
         assert_eq!(has(&ctx, ng::sidebar::UNCONFIRMED), invalidate);
-        check_report(&mut ctx, &mut target, &mut app, invalidate);
+        // The refused switch leaves the warning beside the result of the first stop. The confirmed
+        // one leaves only what the bell keeps.
+        check_report(&mut ctx, &mut target, &mut app, 1 + usize::from(invalidate));
         assert!(!app.node_graph().has_stop_receipt());
         assert!(!has(&ctx, ng::RESTORE_PREVIOUS));
         assert_eq!(core.running_workflow().as_ref(), (!invalidate).then_some(&saved));
@@ -5152,7 +5155,7 @@ fn workflow_row_names_a_capture_outside_its_nodes_as_the_cards_do() {
     // The workflow is applied in every state. A template starts with every node off, and the
     // speech recognition page can still start the capture.
     let states = [
-        ("mic-idle", LiveAudienceSummary { translation_live: true, ..Default::default() }, false, "収音していません  0/4 ノードが動作中".to_string()),
+        ("mic-idle", LiveAudienceSummary { translation_live: true, ..Default::default() }, false, "マイクは収音していません  0/4 ノードが動作中".to_string()),
         ("outside", capturing.clone(), false, ng::sidebar::OUTSIDE_CAPTURE.to_string()),
         ("counted", capturing, true, "収音中  3/4 ノードが動作中".to_string()),
     ];

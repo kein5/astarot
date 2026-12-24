@@ -310,6 +310,10 @@ impl SettingsApp {
             return;
         }
         let Some(attempt) = &mut saved.attempt else {
+            // The way back is told apart before the press, and holds again once the change is undone.
+            let projects = self.io_flow.projects(controller, false, false);
+            self.node_graph.recovery.changed =
+                saved.epoch != projects.epoch || !saved.routes.matches(&RouteState::current(&projects, &self.config));
             return;
         };
         // A stop from inside VR comes before this check or after what is started below, never

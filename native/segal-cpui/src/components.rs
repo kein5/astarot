@@ -596,13 +596,15 @@ const SWITCH_LABEL_GAP: f32 = 8.0;
 
 /// Whether a row's control, `focused` now, took the focus from the keyboard. A click leaves the
 /// focus behind on what it pressed, and the row's words opened there would cover the rows under
-/// it until the next click; the pointer has the row's name for them.
+/// it until the next click; the pointer has the row's name for them. The wheel takes the words away
+/// too: they would stay over the page while their row is scrolled out of it.
 fn focused_from_the_keyboard(ui: &mut Ui<'_>, focused: bool) -> bool {
     let input = ui.input();
     let pressing = input.pressed || input.down || input.released;
+    let turning = input.scroll != 0.0;
     ui.local_mut("focus", || (false, false), |(was_focused, by_pointer)| {
-        if focused && !*was_focused {
-            *by_pointer = pressing;
+        if focused {
+            *by_pointer = if *was_focused { *by_pointer || turning } else { pressing };
         }
         *was_focused = focused;
         focused && !*by_pointer

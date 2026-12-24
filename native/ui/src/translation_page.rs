@@ -717,7 +717,7 @@ impl TranslationPage {
         let chosen = page.row(ui, model.row, theme.spacing.xsmall, |ui, page| {
             let chosen = choice_row(ui, theme, page, row);
             if let Some(blocked) = &blocked {
-                note(ui, theme, blocked, true);
+                note(ui, theme, blocked, false);
             }
             chosen
         });

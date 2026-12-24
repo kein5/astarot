@@ -240,6 +240,9 @@ pub struct SetupInputs {
     /// The downloads the user agreed to bring all that local speech recognition lacks for
     /// `[Mic input, Listening]`.
     pub recognition_coming: [bool; 2],
+    /// No engine of speech recognition can be chosen yet. The core then asks for the engine, but
+    /// the way there is a model: getting one chooses the engine too.
+    pub no_engine_usable: bool,
     pub focus: Focus,
     pub environment: Environment,
     /// The Device page's microphone, or the one a node of the applied workflow holds.
@@ -259,6 +262,7 @@ impl Default for SetupInputs {
         Self {
             readiness: ReadinessSource::Waiting,
             recognition_coming: [false; 2],
+            no_engine_usable: false,
             focus: Focus::default(),
             environment: Environment::Both,
             mic: None,
@@ -335,6 +339,9 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
             ReadinessSource::Loaded(value) => {
                 let entry = &value[feature.id()];
                 if let Some(mut block) = Block::parse(entry) {
+                    if inputs.no_engine_usable && block.reason == "asr_engine" {
+                        block.reason = "asr_models".to_owned();
+                    }
                     if inputs.recognition_coming[usize::from(feature == Feature::Listening)] && asks_for_recognition(&block) {
                         block.reason = ASR_DOWNLOADING.to_owned();
                     }
@@ -654,6 +661,7 @@ impl SetupMonitor {
         SetupInputs {
             readiness: self.readiness.clone(),
             recognition_coming: [false; 2],
+            no_engine_usable: config.offered().transcription_engines.as_object().is_some_and(|engines| engines.values().all(|usable| usable != true)),
             focus: focus_of(picked.as_deref()),
             environment,
             mic: found.mic.clone(),
@@ -748,6 +756,7 @@ mod tests {
                 "rvc": { "ready": false, "reason": "rvc_model", "action": "rvc" },
             })),
             recognition_coming: [false; 2],
+            no_engine_usable: false,
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: None,
@@ -773,6 +782,7 @@ mod tests {
         let ready = evaluate(&SetupInputs {
             readiness: ReadinessSource::Loaded(all_ready_payload()),
             recognition_coming: [false; 2],
+            no_engine_usable: false,
             focus: focus_of(Some(&[Purpose::Translation])),
             environment: Environment::Both,
             mic: Some("USB Mic".into()),

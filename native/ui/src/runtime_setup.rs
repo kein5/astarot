@@ -498,7 +498,7 @@ impl RuntimeSetup {
                     ui.text(no_start.to_string()).text_size(small);
                 }
                 ui.text(tr!(model_text::LICENSE_LINKS)).text_size(small);
-                links(ui, urls, &runtime.licenses, &mut review.link_error);
+                links(ui, theme, urls, &runtime.licenses, &mut review.link_error);
                 if let Some(url) = &review.link_error {
                     status_readout(ui, theme, ReadoutTone::Failed, &tr!(model_text::LINK_ERROR).to_string());
                     ui.text(url).mono().text_size(small).selectable();

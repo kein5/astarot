@@ -52,7 +52,7 @@ fn fit(room: f32, name: f32, whole: f32, scale: f32) -> Fit {
 }
 
 fn words(project: &Project, tab: &str) -> String {
-    format!("{tab} {}", project.languages_of(tab))
+    format!("{tab} {}", crate::language_names::preset(&project.languages_of(tab)))
 }
 
 /// Draws the field and gives what [`show_menu`] opens from. It takes the room that the commands

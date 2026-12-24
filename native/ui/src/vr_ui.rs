@@ -270,6 +270,7 @@ impl VrUi {
         self.heard.poll(link);
         let said: Vec<_> = self.heard.take_history().collect();
         self.log.poll(link, self.heard.seq(), &said);
+        self.log.speech_stopped(self.controller.last_stop().silent_from());
         self.notices.add(self.heard.take());
     }
 

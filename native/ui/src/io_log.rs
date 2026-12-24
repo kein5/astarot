@@ -193,7 +193,7 @@ pub struct Entry {
 
 impl Entry {
     /// Whether what became of the line is still to come: its outcome, or its speech where that is
-    /// all of it. The core does not say when speech that waited was dropped.
+    /// all of it. The core does not say when speech that waited was dropped for its age.
     fn waits(&self) -> bool {
         match self.outcome {
             Outcome::Working => true,
@@ -201,6 +201,14 @@ impl Entry {
                 self.speech() == Some("queued") && matches!(self.chatbox(), None | Some("off"))
             }
             Outcome::Withheld(_) | Outcome::CutShort | Outcome::Failed => false,
+        }
+    }
+
+    fn follow_stop(&mut self, stopped: Option<Instant>) {
+        if stopped.is_some_and(|from| self.since < from)
+            && let Some(trace) = &mut self.trace
+        {
+            trace.stop_speech();
         }
     }
 
@@ -254,6 +262,7 @@ impl Entry {
             (Some("sent"), _) => Mark::out(text::mark::SENT),
             (_, Some("playing")) => Mark::out(text::mark::SPOKEN),
             (_, Some("queued")) => Mark::new(Tone::Plain, flow::state::QUEUED),
+            (_, Some("stopped")) => Mark::new(Tone::Plain, text::mark::SPEECH_STOPPED),
             _ => Mark::new(Tone::Plain, text::mark::SENDING_OFF),
         })
     }
@@ -274,6 +283,8 @@ impl Entry {
                 (_, Some("failed")) => text::SPEECH_FAILED,
                 (Some("superseded"), _) => said::NOT_SENT_SUPERSEDED,
                 (Some("withheld"), _) => said::NOT_SENT,
+                (Some("sent"), Some("stopped")) => text::SENT_SPEECH_STOPPED,
+                (_, Some("stopped")) => text::SPEECH_STOPPED,
                 (Some("off"), _) => said::SENT_VRCHAT_OFF,
                 _ => return None,
             },
@@ -298,7 +309,11 @@ impl Entry {
     /// Whether the explanation says why the speech was not heard. If it does not, it is about the
     /// chatbox or the whole line.
     pub fn explains_speech(&self) -> bool {
-        self.speech() == Some("failed") && self.chatbox() != Some("failed")
+        match self.speech() {
+            Some("failed") => self.chatbox() != Some("failed"),
+            Some("stopped") => !matches!(self.chatbox(), Some("failed" | "superseded" | "withheld")),
+            _ => false,
+        }
     }
 
     /// Who spoke, where the voices were told apart.
@@ -322,6 +337,8 @@ pub struct IoLog {
     added: u64,
     /// The last line of the core that was read.
     seq: u64,
+    /// When the user last stopped the speech.
+    stopped: Option<Instant>,
 }
 
 /// Says how many entries there are, not what they say: they hold what people said.
@@ -357,6 +374,16 @@ impl IoLog {
         }
         for (_, notice) in notices {
             self.note(notice, at.clone());
+        }
+    }
+
+    /// The user stopped the speech at `from`: what waited then to be read aloud is not read any
+    /// more. Call it after [`Self::poll`], with the last stop each time.
+    pub fn speech_stopped(&mut self, from: Option<Instant>) {
+        let Some(from) = from.filter(|from| self.stopped.is_none_or(|last| *from > last)) else { return };
+        self.stopped = Some(from);
+        for entry in self.entries.iter_mut().filter(|entry| entry.since < from) {
+            entry.follow_stop(Some(from));
         }
     }
 
@@ -527,8 +554,10 @@ impl IoLog {
     /// told by its text.
     fn traced(&mut self, result: &Value, at: &LocalTime) {
         let Some(trace) = Trace::parse(result) else { return };
+        let stopped = self.stopped;
         if let Some(entry) = self.of_line(trace.id()) {
             entry.trace = Some(trace);
+            entry.follow_stop(stopped);
             return;
         }
         let kind = match trace.input() {
@@ -551,6 +580,7 @@ impl IoLog {
         if let Some(entry) = recorded {
             entry.line = Some(line);
             entry.trace = Some(trace);
+            entry.follow_stop(stopped);
             return;
         }
         // Of a realtime line without captions the trace is all there is. What a recorder heard and

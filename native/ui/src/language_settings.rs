@@ -75,9 +75,9 @@ impl Language {
         })
     }
 
-    /// The choice in the select: the language, with its country where it has one.
+    /// The choice in the list: the language, with its country where it has one.
     pub fn label(&self) -> String {
-        if self.country.is_empty() { self.language.clone() } else { format!("{} ({})", self.language, self.country) }
+        crate::language_names::with_country(&self.language, &self.country)
     }
 
     /// What names the choice among the others.
@@ -344,6 +344,8 @@ impl LanguageSettings {
                 languages.push((key, label));
             }
         }
+        // In the order of the names shown: the core lists them by the English ones.
+        languages.sort_by(|(_, one), (_, other)| one.cmp(other));
         let engine = self.saved.engines.as_ref().and_then(|engines| engines.get(tab)).and_then(Value::as_str).unwrap_or(LOCAL_ENGINE).to_owned();
         let selectable = self.selectable_engines.clone().unwrap_or_default();
         let can_choose = |id: &str| selectable.iter().any(|known| known == id);

@@ -112,7 +112,7 @@ impl Tune {
             look: look_of(config, log, writes),
             volume: config.read(keys::TTS_OUTPUT_VOLUME),
             preset: project.tab.clone(),
-            languages: TABS.iter().map(|tab| project.languages_of(tab)).collect(),
+            languages: TABS.iter().map(|tab| crate::language_names::preset(&project.languages_of(tab))).collect(),
             fixed,
             refusals: [refusal(show_id(log)).or_else(|| refusal(log.write_id())), refusal(VOLUME), refusal(PRESET)],
         }

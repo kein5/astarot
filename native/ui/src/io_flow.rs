@@ -277,9 +277,17 @@ impl Trace {
         self.chatbox.as_ref().map(|output| output.state.as_str())
     }
 
-    /// What the core says of the speech: "queued", "playing", "not_spoken" or "failed".
+    /// What the core says of the speech: "queued", "playing", "not_spoken" or "failed", or
+    /// "stopped" ([`Self::stop_speech`]).
     pub(crate) fn speech_state(&self) -> Option<&str> {
         self.speech.as_ref().map(|output| output.state.as_str())
+    }
+
+    /// The user stopped the speech while it waited. The core does not say so of the message.
+    pub(crate) fn stop_speech(&mut self) {
+        if let Some(speech) = self.speech.as_mut().filter(|speech| speech.state == "queued") {
+            speech.state = "stopped".into();
+        }
     }
 
     /// The stages measured, as consecutive parts from the origin: which, its start, its length.
@@ -757,7 +765,10 @@ pub(crate) struct LastStop(std::sync::Mutex<Stops>);
 #[derive(Debug, Default)]
 struct Stops {
     begun: u64,
+    begun_at: Option<Instant>,
     ended: Option<(u64, bool)>,
+    /// When the last one that is confirmed began.
+    silent_from: Option<Instant>,
 }
 
 impl LastStop {
@@ -772,7 +783,16 @@ impl LastStop {
 
     pub fn began(&self, epoch: u64) {
         let mut stops = self.stops();
-        stops.begun = stops.begun.max(epoch);
+        if epoch > stops.begun {
+            stops.begun = epoch;
+            stops.begun_at = Some(Instant::now());
+        }
+    }
+
+    /// When the last stop that is confirmed began: what waited to be read aloud then is not read
+    /// any more.
+    pub fn silent_from(&self) -> Option<Instant> {
+        self.stops().silent_from
     }
 
     /// Whether this is what there is to tell: false once a later stop began.
@@ -781,6 +801,9 @@ impl LastStop {
         let last = stops.begun == epoch;
         if last {
             stops.ended = Some((epoch, confirmed));
+            if confirmed {
+                stops.silent_from = stops.begun_at;
+            }
         }
         last
     }

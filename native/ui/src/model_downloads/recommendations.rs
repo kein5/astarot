@@ -42,6 +42,12 @@ impl<'a> Picks<'a> {
         reason
     }
 
+    /// Whether `model` is recommended for what others say, and another one for the user's own voice.
+    pub fn only_for_listening(&self, model: &Model) -> bool {
+        let is = |pick: Option<Pick<'_>>| pick.is_some_and(|pick| pick.model.id == model.id);
+        is(self.listening) && !is(self.mic)
+    }
+
     pub fn for_model(&self, model: &Model) -> Option<Pick<'a>> {
         [self.mic, self.listening, self.voice]
             .into_iter()

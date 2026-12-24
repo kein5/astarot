@@ -126,10 +126,8 @@ pub struct PanelContext<'a> {
     pub switches: &'a [SwitchView],
     /// The blocked switch whose reason is shown.
     pub explained: Option<Feature>,
-    /// What the core refused of the last press of a switch, in words.
-    pub switch_refusal: Option<&'a str>,
-    /// The settings page that resolves `switch_refusal`, when one applies.
-    pub switch_refusal_page: Option<PageId>,
+    /// What the core refused of the last press of a switch, or what a feature last failed with.
+    pub switch_refusal: Option<&'a PanelRefusal>,
     /// The message box; none where the host has no core to send through.
     pub message: Option<MessageView<'a>>,
     /// The language settings; none until the core's choices are in.
@@ -145,6 +143,16 @@ pub struct PanelContext<'a> {
     pub flow: Option<&'a FlowView>,
     /// The saved phrases with words or audio, while their feature is on.
     pub phrases: &'a [PhraseButton],
+}
+
+/// A refusal or a failure that the panel says among its switches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelRefusal {
+    /// The switch it is about: it is said right under that one. Above all of them without one.
+    pub feature: Option<Feature>,
+    pub words: String,
+    /// The settings page that resolves it, when one applies.
+    pub page: Option<PageId>,
 }
 
 /// A saved phrase's button on the panel.
@@ -485,25 +493,19 @@ impl ControlPanel {
                     card(ui, theme, |ui| card_body(ui, theme, theme.spacing.small, |ui| self.talk_controls(ui, cx, view, actions)));
                 });
             }
+            // Above the switches, where a low panel shows it without scrolling.
+            if let Some(refusal) = cx.switch_refusal.filter(|refusal| !cx.switches.iter().any(|switch| Some(switch.feature) == refusal.feature)) {
+                ui.key("refusal", |ui| ui.column().w_fill().gap(theme.spacing.small).children(|ui| self.refusal(ui, theme, refusal, actions)));
+            }
             if !cx.switches.is_empty() {
-                card(ui, theme, |ui| {
+                // By its name: a refusal that comes or goes above leaves the keyboard on its switch.
+                ui.key("switches", |ui| card(ui, theme, |ui| {
                     for switch in cx.switches {
                         // Each row by its feature: a reason that opens or closes under one switch
                         // leaves the identity of the others, and the keyboard on the switch it was on.
                         ui.key(("switch", switch.feature.id()), |ui| self.switch_row(ui, cx, switch, actions));
                     }
-                });
-            }
-            if let Some(refusal) = cx.switch_refusal {
-                status_readout(ui, theme, ReadoutTone::Failed, refusal);
-                if let Some(page) = cx.switch_refusal_page {
-                    let open = tr!(main_page::feature_settings::OPEN_PAGE, page = page.label().to_string()).to_string();
-                    let open = ui.button(open).small().outline().response();
-                    self.stops.add(&open);
-                    if open.clicked() {
-                        actions.push(PanelAction::OpenSettingsPage(page));
-                    }
-                }
+                }));
             }
             if cx.languages.is_some() || cx.quick.is_some() || cx.flow.is_some() {
                 card(ui, theme, |ui| {
@@ -513,6 +515,18 @@ impl ControlPanel {
                 });
             }
         });
+    }
+
+    /// What was refused and the way to the page that resolves it.
+    fn refusal(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, refusal: &PanelRefusal, actions: &mut Vec<PanelAction>) {
+        status_readout(ui, theme, ReadoutTone::Failed, &refusal.words);
+        let Some(page) = refusal.page else { return };
+        let open = tr!(main_page::feature_settings::OPEN_PAGE, page = page.label().to_string()).to_string();
+        let open = ui.button(open).small().outline().response();
+        self.stops.add(&open);
+        if open.clicked() {
+            actions.push(PanelAction::OpenSettingsPage(page));
+        }
     }
 
     /// Whether the inputs and outputs are open: their host reads them from the core only then.
@@ -580,7 +594,7 @@ impl ControlPanel {
             actions.push(PanelAction::OpenInGraph(item.id));
         }
         if !editable { return; }
-        ui.text(item.languages()).w_fill();
+        ui.text(crate::language_names::preset(&item.languages())).w_fill();
         ui.text(tr!(words::PLAN_IMPACT)).w_fill();
         let translator = view.translator_words(item).or_else(|| view.active.as_ref().and_then(|running| view.translator_words(running)));
         if let Some(words) = translator { ui.text(words).w_fill(); }
@@ -783,7 +797,7 @@ impl ControlPanel {
         let small = theme.typography.description;
         let quiet = theme.palette.secondary_text;
         if let Some(applied) = cx.flow.and_then(|flow| flow.projects.as_ref()).and_then(|projects| projects.active.as_ref()) {
-            let words = tr!(workflow_preset::PANEL_NOTICE, languages = applied.languages()).to_string();
+            let words = tr!(workflow_preset::PANEL_NOTICE, languages = crate::language_names::preset(&applied.languages())).to_string();
             status_readout(ui, theme, ReadoutTone::Info, &words);
         }
         ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
@@ -805,7 +819,7 @@ impl ControlPanel {
         field_group(ui, theme, |ui| {
             ui.text(tr!(main_page::YOUR_LANGUAGE)).text_size(small).text_color(quiet);
             let mut yours = view.yours.clone();
-            let field = ui.select(&mut yours, &view.languages).w_fill().disabled(locked).aria_label(tr!(main_page::YOUR_LANGUAGE)).response();
+            let field = ui.combobox(&mut yours, &view.languages).w_fill().disabled(locked).aria_label(tr!(main_page::YOUR_LANGUAGE)).response();
             if !locked {
                 self.stops.add(&field);
             }
@@ -828,7 +842,7 @@ impl ControlPanel {
             for (index, (key, _)) in view.targets.iter().enumerate().filter(|(_, (_, used))| *used) {
                 let mut chosen = key.clone();
                 let said = [main_page::TARGET_LANGUAGE.to_string(), (index + 1).to_string()].join(" ");
-                let field = ui.key(("target-language", index), |ui| ui.select(&mut chosen, &view.languages).w_fill().disabled(locked).aria_label(&said).response());
+                let field = ui.key(("target-language", index), |ui| ui.combobox(&mut chosen, &view.languages).w_fill().disabled(locked).aria_label(&said).response());
                 if !locked {
                     self.stops.add(&field);
                 }
@@ -954,7 +968,9 @@ impl ControlPanel {
         if response.changed() {
             actions.push(PanelAction::Toggle(switch.feature));
         }
-        if let Some(block) = switch.block.as_ref().filter(|_| cx.explained == Some(switch.feature)) {
+        if let Some(refusal) = cx.switch_refusal.filter(|refusal| refusal.feature == Some(switch.feature)) {
+            card_body(ui, theme, theme.spacing.small, |ui| self.refusal(ui, theme, refusal, actions));
+        } else if let Some(block) = switch.block.as_ref().filter(|_| cx.explained == Some(switch.feature)) {
             card_body(ui, theme, theme.spacing.small, |ui| {
                 status_readout(ui, theme, ReadoutTone::Warning, &block.words());
                 let page = block.page(switch.feature);

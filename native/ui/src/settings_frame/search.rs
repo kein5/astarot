@@ -211,6 +211,24 @@ const fn entry(id: &'static str, page: PageId, section: &'static str, label: Key
     SettingEntry { id, page, section, label, description, texts, names: &[], under: None, advanced: false, label_arg: None }
 }
 
+/// What local speech recognition runs with: the server, the voice detection, and the models by the
+/// names their cards show (`native/ops/data/speechcpp_asr.json`).
+pub const RECOGNITION_NAMES: &[&str] = &[
+    "speech.cpp", "Silero VAD", "VAD",
+    "Qwen3-ASR 0.6B",
+    "Qwen3-ASR 1.7B",
+    "ReazonSpeech v2",
+    "Kanaria v1.0",
+    "Parakeet TDT-CTC 0.6B ja",
+    "Parakeet TDT-CTC 0.6B ja dialogue",
+    "Parakeet TDT 0.6B v3",
+    "Haas-ja v1.0",
+    "Haas-ja v1.5",
+    "Nemotron 3.5 Transcribe 30B-A4B",
+    "Cohere Transcribe 2.0",
+    "Cohere Transcribe 2.0 Nano",
+];
+
 /// The names of the runtimes in the core's catalog (`native/voice-conversion/src/runtime.rs`), as
 /// their rows show them. A test with the core's own catalog keeps the two alike.
 pub const RUNTIME_NAMES: &[&str] = &["RVC", "ONNX Runtime · CUDA", "ONNX Runtime · DirectML", "llama.cpp · Vulkan", "VOICEVOX CORE"];
@@ -466,7 +484,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[realtime::AUTO_LANGUAGE, config_page::transcription::speechcpp_section::LABEL],
     ),
     SettingEntry {
-        names: &["speech.cpp", "Silero VAD", "VAD"],
+        names: RECOGNITION_NAMES,
         ..entry(
             "transcription.downloads",
             PageId::Transcription,
@@ -1848,6 +1866,19 @@ mod tests {
         drop(_language);
         let _language = astarot_i18n::testing::use_language("en");
         assert!(found("Review and resume", "en").contains(&"runtimes.catalog"));
+    }
+
+    #[test]
+    fn every_recognition_model_offered_is_found_by_the_name_its_card_shows() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let data: serde_json::Value = serde_json::from_str(include_str!("../../../ops/data/speechcpp_asr.json")).unwrap();
+        let labels: Vec<&str> = data["offers"].as_array().unwrap().iter().map(|offer| offer["label"].as_str().unwrap()).collect();
+        assert!(labels.iter().any(|label| label.starts_with("Qwen3-ASR")));
+        for label in labels {
+            assert!(RECOGNITION_NAMES.contains(&label), "the search does not know {label:?}");
+        }
+        // The name the guidance gives has no size.
+        assert_eq!(found("Qwen3-ASR", "ja"), ["transcription.downloads"]);
     }
 
     #[test]

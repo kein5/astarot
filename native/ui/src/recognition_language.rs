@@ -48,7 +48,7 @@ fn preset_names(preset: &TabSlots, catalog: &[CatalogModel]) -> String {
     let codes: Vec<String> = catalog.iter().filter(|model| model.target == "asr").flat_map(|model| model.languages.iter().cloned()).collect();
     let mut names: Vec<String> = Vec::new();
     for (_, slot) in preset.enabled() {
-        let name = recognition_code(&slot.language, &slot.country, &codes).map_or_else(|| slot.language.clone(), name_of);
+        let name = recognition_code(&slot.language, &slot.country, &codes).map_or_else(|| crate::language_names::language(&slot.language), name_of);
         if !names.contains(&name) {
             names.push(name);
         }
@@ -74,6 +74,13 @@ pub fn options(model: Option<&CatalogModel>, catalog: &[CatalogModel], preset: &
     options.dedup();
     options.insert(0, (PRESET.to_owned(), tr!(text::LANGUAGE_OF_PRESET, languages = preset_names(preset, catalog)).to_string()));
     options
+}
+
+/// That `model` hears one language only, and where a model for the others is. The list has nothing
+/// else to choose then, and does not say why.
+pub fn only_language(model: &CatalogModel) -> Option<String> {
+    let [language] = model.languages.as_slice() else { return None };
+    (!model.detects).then(|| tr!(text::LANGUAGE_ONLY, model = &model.name, language = name_of(language)).to_string())
 }
 
 /// Why an input cannot start with `saved` on `model`, in words.
@@ -129,6 +136,16 @@ mod tests {
         *preset.get_mut("2").unwrap() = LanguageChoice::new("Icelandic", "Iceland", true);
         *preset.get_mut("3").unwrap() = LanguageChoice::new("English", "United Kingdom", true);
         assert_eq!(of_preset(&preset, Some(1), InputLanguage::Preset), ["preset=English, Icelandic (language preset)", "ja=Japanese"]);
+    }
+
+    #[test]
+    fn a_model_of_one_language_says_where_the_others_are() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let downloads = catalog();
+        let models = downloads.models();
+        let said = only_language(&models[1]).expect("it hears Japanese only");
+        assert!(said.contains("Japanese only") && said.contains("日本語"), "{said}");
+        assert_eq!((only_language(&models[0]), only_language(&models[2])), (None, None));
     }
 
     /// A language without a name would be shown by its code, which few people read.

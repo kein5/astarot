@@ -30,6 +30,15 @@ struct Item {
     notice: Notice,
 }
 
+/// What the bell keeps.
+#[derive(Debug)]
+pub(super) struct Kept {
+    at: Instant,
+    notice: Notice,
+    /// The result of a stop, shown line by line as the last one is.
+    report: Option<StopReport>,
+}
+
 /// What is new, the newest first.
 #[derive(Debug, Default)]
 pub(super) struct Said {
@@ -188,7 +197,7 @@ impl NodeGraphViewState {
 
     /// Keeps a notice under the bell.
     fn keep(&mut self, notice: Notice) {
-        self.sidebar.notices.insert(0, (Instant::now(), notice));
+        self.sidebar.notices.insert(0, Kept { at: Instant::now(), notice, report: None });
         self.sidebar.notices.truncate(KEPT);
     }
 
@@ -473,7 +482,7 @@ impl NodeGraphViewState {
                     let query = self.sidebar.notice_query.trim().to_lowercase();
                     let matches = |text: &str| text.to_lowercase().contains(&query);
                     let show_report = (report.is_some() || (failed && !pending)) && matches(&report_text(report));
-                    let count = self.sidebar.notices.iter().filter(|(_, n)| matches(&n.text)).count() + usize::from(show_report);
+                    let count = self.sidebar.notices.iter().filter(|kept| matches(&kept.notice.text)).count() + usize::from(show_report);
                     let mut close = false;
                     ui.row().w_fill().pl(8.).items_center().gap(t.spacing.small).children(|ui| {
                         ui.heading(ng::NOTIFICATIONS.to_string()).w_fill().text_size(t.typography.body).font_weight(FontWeight::SEMIBOLD);
@@ -519,9 +528,12 @@ impl NodeGraphViewState {
                                 let tone = if report.is_some_and(|report| report.complete()) { NoticeTone::Success } else { NoticeTone::Warning };
                                 entry(ui, t, tone, self.sidebar.report_at, |ui| show_report_of(ui, t, report));
                             }
-                            for (at, notice) in self.sidebar.notices.iter().filter(|(_, notice)| matches(&notice.text)) {
-                                entry(ui, t, notice.tone, Some(*at), |ui| {
-                                    ui.text(&notice.text).w_fill();
+                            for Kept { at, notice, report } in self.sidebar.notices.iter().filter(|kept| matches(&kept.notice.text)) {
+                                entry(ui, t, notice.tone, Some(*at), |ui| match report {
+                                    Some(_) => show_report_of(ui, t, *report),
+                                    None => {
+                                        ui.text(&notice.text).w_fill();
+                                    }
                                 });
                             }
                         });
@@ -544,8 +556,8 @@ impl NodeGraphViewState {
                     sticky: false,
                     replaces: None,
                 };
-                let index = self.sidebar.notices.partition_point(|(time, _)| *time > at);
-                self.sidebar.notices.insert(index, (at, archived));
+                let index = self.sidebar.notices.partition_point(|kept| kept.at > at);
+                self.sidebar.notices.insert(index, Kept { at, notice: archived, report: Some(previous) });
                 self.sidebar.notices.truncate(KEPT);
             }
             self.sidebar.report_at = report.map(|_| Instant::now());
@@ -620,7 +632,7 @@ mod tests {
         view.unsay("over");
         assert_eq!(says(&view), None);
         // The bell keeps the edit without calling it unread: the user made it.
-        assert_eq!(view.sidebar.notices.iter().map(|(_, notice)| notice.text.as_str()).collect::<Vec<_>>(), ["edit"]);
+        assert_eq!(view.sidebar.notices.iter().map(|kept| kept.notice.text.as_str()).collect::<Vec<_>>(), ["edit"]);
         assert!(!view.sidebar.unread);
     }
 

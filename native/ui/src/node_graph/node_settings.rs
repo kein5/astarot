@@ -610,7 +610,7 @@ impl NodeSettings {
                 let own = node.and_then(GraphNode::own_languages);
                 let tab = own.unwrap_or(&project.tab);
                 let languages = |tab: &str| node.map_or_else(|| project.languages_of(tab), |node| project.languages_at(node, tab));
-                let options = TABS.iter().map(|tab| ((*tab).to_owned(), format!("{tab} {}", languages(tab)))).collect();
+                let options = TABS.iter().map(|tab| ((*tab).to_owned(), format!("{tab} {}", crate::language_names::preset(&languages(tab))))).collect();
                 NodeSetting {
                     hint: Some(tr!(ng::settings::TRANSLATOR, name = engine_label(project.engine_of(tab))).to_string()),
                     ..row(ng::LANGUAGE_TAB.to_string(), own.is_some(), SettingInput::Choice { value: tab.to_owned(), options })

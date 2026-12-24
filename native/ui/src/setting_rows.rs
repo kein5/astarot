@@ -661,6 +661,15 @@ pub struct ChoiceRow<'a> {
 /// Draws a row with a select. Answers the choice to save when another one was chosen. Its host
 /// sends the change.
 pub fn choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_>) -> Option<String> {
+    choice(ui, theme, page, row, false)
+}
+
+/// [`choice_row`] for a choice among many, found by typing a part of its name.
+pub fn found_choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_>) -> Option<String> {
+    choice(ui, theme, page, row, true)
+}
+
+fn choice(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_>, typed: bool) -> Option<String> {
     let label = row.label.to_string();
     let description = row.description.map(|key| key.to_string());
     let mut chosen = row.value.to_owned();
@@ -670,7 +679,12 @@ pub fn choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, ro
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 let reason = row.blocked.map(|key| key.to_string());
                 let hint = [description.as_deref(), reason.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
-                let response = ui.select(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).row_description((!hint.is_empty()).then_some(hint.as_str())).response();
+                let hint = (!hint.is_empty()).then_some(hint.as_str());
+                let response = if typed {
+                    ui.combobox(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).row_description(hint).response()
+                } else {
+                    ui.select(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).row_description(hint).response()
+                };
                 land(ui, page, row.id, &response, row.disabled);
                 focused = response.focused();
                 said_under(ui, theme, row.blocked.map(|key| key.to_string()).as_deref(), row.refusal);

@@ -911,6 +911,8 @@ impl SettingsFrame {
         let response = menu_row(ui, &self.row_theme(theme), &mut pressed, true, row);
         if pressed {
             self.open_first_run = true;
+            // The list has done its part: it is closed when the setup is left.
+            self.menu_open = false;
             ui.request_repaint();
         }
         response.focused()
