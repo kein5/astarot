@@ -1251,6 +1251,29 @@ impl Core {
         routes.get(id)
     }
 
+    /// Whether the lines of `source` go to the captions on the desktop: the workflow that runs, or
+    /// the built-in one while none does, leads their text there. What is heard and what is read in
+    /// the chat also follow the live switch of their route, as on the logs inside VR.
+    pub fn captions_take(&self, source: TextSource) -> bool {
+        match source {
+            TextSource::Speaker => self.output_route(Some("speaker_caption")).on,
+            TextSource::Ocr => self.output_route(Some("ocr_caption")).on,
+            TextSource::Mic | TextSource::Chat => self.running_graph_leads_to_captions(source.node_kind()),
+        }
+    }
+
+    /// As [`Self::captions_take`], for the answers of Talk AI.
+    pub(crate) fn captions_take_answers(&self) -> bool {
+        self.running_graph_leads_to_captions("core.talk_ai")
+    }
+
+    fn running_graph_leads_to_captions(&self, kind: &str) -> bool {
+        if let Some(project) = self.delivery.selected.read().unwrap().as_ref() {
+            return project.graph.text_reaches_captions(kind);
+        }
+        self.default_project().graph.text_reaches_captions(kind)
+    }
+
     /// What a message of `source` is admitted with. Its languages and its translator are those of
     /// the preset that the applied workflow gives the source.
     pub(crate) fn delivery_inputs(&self, source: TextSource) -> DeliveryInputs {
@@ -1330,6 +1353,49 @@ mod tests {
         project.name = name.into();
         project.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap().confirm_consent();
         project
+    }
+
+    #[test]
+    fn the_captions_take_what_the_running_workflow_leads_there() {
+        use free_graph::WorkflowTemplate;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        // [microphone, typed, heard, read in the chat], and the answers of Talk AI.
+        let taken = || (TextSource::ALL.map(|source| core.captions_take(source)), core.captions_take_answers());
+        let (mic, heard) = ([true, false, false, false], [false, false, true, false]);
+        // No workflow runs: the built-in one says it.
+        assert_eq!(taken(), ([false, false, true, true], false));
+        core.config().set("ROUTE_SWITCHES", json!({ "speaker_caption": { "on": false } })).unwrap();
+        assert_eq!(taken(), ([false, false, false, true], false));
+        core.config().set("ROUTE_SWITCHES", json!({ "speaker_caption": { "on": true } })).unwrap();
+
+        let run = |template: WorkflowTemplate, off: &[&str]| {
+            let mut project = core.default_project().duplicate("Captions".into());
+            project.id = 7;
+            project.graph = template.build_graph("1");
+            for node in project.graph.nodes.iter_mut().filter(|node| node.kind == "core.talk_ai") {
+                node.confirm_consent();
+            }
+            let ids: Vec<_> = project.graph.nodes.iter().map(|node| node.id.clone()).collect();
+            for id in ids {
+                project.graph.set_node_enabled(&id, !off.contains(&id.as_str())).unwrap();
+            }
+            project.sync_runtime_from_graph();
+            *core.delivery.selected.write().unwrap() = Some(project);
+            taken()
+        };
+        assert_eq!(run(WorkflowTemplate::CaptionOnly, &[]), (mic, false));
+        assert_eq!(run(WorkflowTemplate::Listening, &[]), (heard, false));
+        // Without the translation the recognized words still arrive.
+        assert_eq!(run(WorkflowTemplate::CaptionOnly, &["tpl.tx"]), (mic, false));
+        for off in ["tpl.mic", "tpl.asr", "tpl.caption"] {
+            assert_eq!(run(WorkflowTemplate::CaptionOnly, &[off]), ([false; 4], false), "{off} is off");
+        }
+        // Talk AI gives on its answer, and not what the microphone hears.
+        assert_eq!(run(WorkflowTemplate::TalkAi, &[]), ([false; 4], true));
+        // The live switch of the route holds for a saved workflow too.
+        core.config().set("ROUTE_SWITCHES", json!({ "speaker_caption": { "on": false } })).unwrap();
+        assert_eq!(run(WorkflowTemplate::Listening, &[]), ([false; 4], false));
     }
 
     #[test]

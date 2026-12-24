@@ -42,7 +42,7 @@ pub enum TextSource {
 impl TextSource {
     pub const ALL: [Self; 4] = [Self::Mic, Self::Chat, Self::Speaker, Self::Ocr];
 
-    fn node_kind(self) -> &'static str {
+    pub(super) fn node_kind(self) -> &'static str {
         match self {
             Self::Mic => "core.mic",
             Self::Chat => "core.chat",

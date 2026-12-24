@@ -249,6 +249,7 @@ The shape shared by sent messages, microphone and speaker recognition results, a
 | `original` | The original text and its hiragana and romaji readings (`[{orig, hira?, hepburn?}]`, an empty array when off) |
 | `translations` | Translations in the order of the enabled target languages. An empty array when translation is off, or for an empty message |
 | `source` | `"ocr"` for OCR only |
+| `desktop_caption` | Whether the workflow that runs leads the message to the captions on the desktop ([desktop captions](use-cases.md#uc-13-view-and-operate-in-vr)). Not on a `"held"` line |
 | `output_failures` | `[{output, error_code: "MESSAGE_OUTPUT_FAILED"}]` when some outputs raised an exception. The synchronous return value carries the list after all outputs. Usually omitted |
 | `delivery_reason` | `"vrchat_off"` only when one of your own messages (input field or microphone) was not sent to the chatbox because "Send message to VRChat" is off. The other outputs still happen. The UI keeps the row's state at `ok` and shows "Not sent to VRChat (off in settings)" instead of "Sent". `"held"` for a microphone line put in the message box for the user to send (below). `"superseded"` when the chatbox skipped one of your own messages (input field or the conventional microphone) because a message numbered after it had already gone out ([Accepting and outputting messages](cross-cutting.md#accepting-and-outputting-messages)); the other outputs still happen, and the UI shows the row as not sent, "Not sent: newer message sent", as it shows a realtime microphone row skipped this way. Not attached to what the other side says (speaker, OCR) |
 
@@ -263,7 +264,7 @@ The shape shared by sent messages, microphone and speaker recognition results, a
 
 In the built-in plan, stopping microphone captions clears only that session's partials from the large VR log. With captions off, a line held for confirmation arrives through `/run/transcription_send_mic_message`, as it does from the recorder. The main window appends it to the message box for the user to review and send.
 
-Realtime speech recognition is notified with a 200 `/run/realtime_caption`. A row is identified by the combination of `source` (`mic` or `speaker`), `generation`, `namespace`, `streaming` (absent means false) and `item_id`. `revision` is the update number of the same row.
+Realtime speech recognition is notified with a 200 `/run/realtime_caption`. A row is identified by the combination of `source` (`mic` or `speaker`), `generation`, `namespace`, `streaming` (absent means false) and `item_id`. `revision` is the update number of the same row. Every state but `outcome` has `desktop_caption`, with the meaning it has for a message.
 
 For a bundled Haas-ja v1.5 microphone session, a second GPU recognizer can send `streaming: true` with `partial` and `discarded` only. It uses 160 ms chunks and 640 ms of right context. Its completion withdraws its own preview. Only the ordinary recognizer produces finals. The two rows can show the same words briefly. They have independent item IDs and ordering, and the UI never matches them by time. While the second recognizer starts, or if the device, memory or connection check fails, the ordinary recognizer supplies previews.
 
@@ -908,6 +909,7 @@ HTTPでプライベートLANやリンクローカルのアドレスへ接続す�
 | `original` | 元の文と、ひらがな・ローマ字の読み（`[{orig, hira?, hepburn?}]`、オフなら空配列） |
 | `translations` | 有効な相手の言語の順に並んだ訳。翻訳がオフ、または空のメッセージでは空配列 |
 | `source` | OCRのときだけ`"ocr"` |
+| `desktop_caption` | 適用中のワークフローが、このメッセージをデスクトップの字幕につないでいるか（[デスクトップの字幕](use-cases.md#uc-13-vrの中で見る操作する)）。`"held"`の文には付けない |
 | `output_failures` | 出力の一部が例外になったときの`[{output, error_code: "MESSAGE_OUTPUT_FAILED"}]`。同期の戻り値には全出力後の一覧を含める。通常は省略 |
 | `delivery_reason` | 自分のメッセージ（入力欄とマイク）を、「VRChatにメッセージを送信する」がオフのためチャットボックスへ送らなかったときだけ`"vrchat_off"`。ほかの出力は行う。UIは行の状態を`ok`のまま、「送信」の代わりに「VRChatには未送信（設定でオフ）」と表示する。利用者が送るまでメッセージ入力欄に入れたマイクの文は`"held"`（下記）。あとの番号のメッセージが先に出たため、チャットボックスが自分のメッセージ（入力欄と従来のマイク）を省いたときは`"superseded"`（[メッセージの受付と出力](cross-cutting.md#メッセージの受付と出力)）。ほかの出力は行い、UIは、こうして省いたリアルタイムのマイクの行と同じく、行を未送信として「新しいメッセージを先に送ったため送信しませんでした」と表示する。相手の発言（スピーカー、OCR）には付けない |
 
@@ -922,7 +924,7 @@ HTTPでプライベートLANやリンクローカルのアドレスへ接続す�
 
 組み込みの実行計画でマイクの字幕だけを止めると、VRの大きなログからそのセッションの未確定文だけが消える。字幕停止後の確認待ちの文は、従来の録音と同じく`/run/transcription_send_mic_message`で通知する。メイン画面の入力欄に文が加わり、利用者が送信するまでそこに残る。
 
-リアルタイム音声認識は200の`/run/realtime_caption`で通知する。行は`source`（`mic`・`speaker`）、`generation`、`namespace`、`streaming`（省略時はfalse）、`item_id`の組で識別する。`revision`は同じ行の更新番号である。
+リアルタイム音声認識は200の`/run/realtime_caption`で通知する。行は`source`（`mic`・`speaker`）、`generation`、`namespace`、`streaming`（省略時はfalse）、`item_id`の組で識別する。`revision`は同じ行の更新番号である。`outcome`のほかの状態には`desktop_caption`が付き、意味はメッセージと同じである。
 
 同梱の音声サーバーでマイクにHaas-ja v1.5を使うときは、GPUで逐次認識も動かせる。チャンクは160 ms、右文脈は640 msとする。逐次認識の通知には`streaming: true`を付ける。状態は`partial`と`discarded`だけで、認識が終わると逐次字幕を消す。確定文は通常認識だけが出す。2行に同じ言葉が一時的に出ることがある。行ごとに発話のIDと順序を管理し、時刻で対応付けない。通常認識の準備ができた時点で、同じGPUの空きメモリが6.5 GiBに満たなければ逐次認識を起動しない。2026-12-20の実測では2プロセスの同時合計が5,562 MiBで、通常認識の準備直後からGPU全体が最大4,855 MiB増えた。空き5 GiBだと余裕が265 MiBしかないため、6.5 GiBを境目とする。この確認はメモリを確保するものではなく、空きを境目まで実際に減らした試験はしていない。逐次認識の起動中や、GPUや空きメモリの確認に失敗したとき、接続できないときは、通常認識の途中字幕を出す。
 

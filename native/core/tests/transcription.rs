@@ -207,7 +207,7 @@ fn starting_recognition_on_a_new_install_sends_nothing_to_the_chatbox_until_send
     run.capture.hear(Source::Mic, &[quiet(200), speech(900), quiet(1200)]);
     // The line is shown, and its row says a setting kept it from VRChat.
     assert_eq!(run.heard(mark, "/run/transcription_send_mic_message")["result"], json!({
-        "original": { "message": "こんにちは", "transliteration": [] }, "translations": [], "delivery_reason": "vrchat_off",
+        "original": { "message": "こんにちは", "transliteration": [] }, "translations": [], "delivery_reason": "vrchat_off", "desktop_caption": false,
     }));
     run.ui.wait_from(mark, "the flow panel's trace", |l| l["endpoint"] == "/run/io_trace" && l["result"]["input"] == "voice");
 

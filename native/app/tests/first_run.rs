@@ -671,6 +671,7 @@ mod walkthrough {
             config.read(keys::SELECTED_TRANSCRIPTION_ENGINE).as_deref() == Some("OpenAI_Whisper")
                 && s.app.setup_monitor_mut().readiness().is_ready(astarot_ui::Feature::MicInput) == Some(true)
         });
+        support::caption_own_voice(realtime.backend().core());
         realtime.start_mic_pipeline();
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {

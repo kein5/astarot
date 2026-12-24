@@ -930,7 +930,8 @@ fn a_saved_google_engine_leaves_realtime_recognition_as_it_was() {
     assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
     eventually("the capture opened", || run.capture.opened() == vec![(Source::Mic, "alsa.mic".to_string())]);
     run.capture.hear(Source::Mic, &[speech(2000)]);
-    assert_eq!(run.caption(mark, "final")["text"], "こんにちは");
+    let own = run.caption(mark, "final");
+    assert_eq!((&own["text"], &own["desktop_caption"]), (&json!("こんにちは"), &json!(false)));
     assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんにちは"));
     run.ui.ok("/set/disable/transcription_send", None);
     run.ui.stop();
@@ -954,7 +955,9 @@ fn the_settings_page_starts_and_stops_a_session_beside_the_recorder() {
     assert_eq!((answer["status"].clone(), answer["result"]["error_code"].clone()), (json!(409), json!("realtime_already_started")));
 
     run.capture.hear(Source::Speaker, &[speech(2000)]);
-    assert_eq!(run.caption(mark, "final")["source"], "speaker");
+    let heard = run.caption(mark, "final");
+    // The built-in workflow leads what is heard to the captions, and not the microphone.
+    assert_eq!((&heard["source"], &heard["desktop_caption"]), (&json!("speaker"), &json!(true)));
     assert_eq!(run.caption(mark, "outcome")["outcome"], "delivered");
     // Its times are told before its outcome, from when it arrived.
     let traces = run.ui.on(mark, "/run/io_trace");

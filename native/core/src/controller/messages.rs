@@ -1351,7 +1351,9 @@ impl Core {
 
         let push_row = |payload: &Map<String, Value>| {
             if let Some(name) = spec.push.filter(|_| current()) {
-                self.notify(name, Value::Object(payload.clone()));
+                let mut row = payload.clone();
+                row.insert("desktop_caption".into(), json!(self.captions_take(spec.source())));
+                self.notify(name, Value::Object(row));
             }
         };
         if feature_enabled {
@@ -1717,6 +1719,7 @@ impl Core {
             Some(mut result) => {
                 // The id goes back as the UI sent it.
                 result["id"] = id.clone();
+                result["desktop_caption"] = json!(self.captions_take(CHAT.source()));
                 ok(result)
             }
             None => ok(Value::Null),

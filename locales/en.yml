@@ -4789,9 +4789,10 @@ cpui:
             # A voice name the core would refuse is not sent.
             voice_invalid: "A voice name is up to 128 characters, without line breaks, tabs or other control characters. Remove them and try again."
         # The desktop captions' rows on the "Captions and VR" page. The CPUI caption window shows
-        # the latest words of the microphone; it does not move with Ctrl or show the message log.
+        # the latest words the running workflow leads to its captions; it does not move with Ctrl
+        # or show the message log.
         desktop_captions:
-            switch_desc: "Shows what the microphone heard, with its translation, as a caption above other windows. It also shows over VRChat played without a headset. Clicks go through the caption to the window under it."
+            switch_desc: "Shows the words that the workflow in use connects to its captions, with their translation, above other windows. While no workflow is on, it shows what Listening hears and Chat reading reads. It also shows over VRChat played without a headset. Clicks go through the caption to the window under it."
             position_desc: "The edge of the main screen where the caption appears."
             display_desc: "A caption goes away this long after it last changed."
         user_models:
