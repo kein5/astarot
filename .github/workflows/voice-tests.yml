@@ -209,7 +209,7 @@ jobs:
   # (about 25 minutes) and then saves 3 GB (up to 4 more). Cut off before that, it saves nothing,
   # and every later run builds everything again.
   crates:
-    timeout-minutes: 40
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
