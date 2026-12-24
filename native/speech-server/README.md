@@ -23,7 +23,7 @@ The core (`native/core`) inside `native/app` uses this crate to start and stop t
 | [`low_latency.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/low_latency.py) | `standby::LowLatencyStandby` |
 | (not in the Python version) | `builds` (chooses between the two Linux builds) |
 
-The form of the settings file, the state names (`stopped`, `preparing`, `ready`, `stopping`, `failed`) and the error code strings are the same as in the Python version. The error codes are collected in `codes`.
+The form of the settings file, the state names (`stopped`, `preparing`, `ready`, `stopping`, `failed`) and the error code strings are the same as in the Python version. The error codes are collected in `code`.
 
 ## Differences from the Python version
 
@@ -121,7 +121,7 @@ speech.cpp の実行ファイルは従来どおり別プロセスです。この
 | [`low_latency.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/low_latency.py) | `standby::LowLatencyStandby` |
 | （Python 版にはない） | `builds`（Linux の2つのビルドから選ぶ） |
 
-設定ファイルの形、状態名（`stopped`、`preparing`、`ready`、`stopping`、`failed`）、エラーコードの文字列は Python 版と同じです。エラーコードは `codes` にまとめてあります。
+設定ファイルの形、状態名（`stopped`、`preparing`、`ready`、`stopping`、`failed`）、エラーコードの文字列は Python 版と同じです。エラーコードは `code` にまとめてあります。
 
 ## Python 版と違う点
 

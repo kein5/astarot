@@ -66,7 +66,7 @@ Each folder holds one form. Its name is `variant` in `manifest.json` (int8 for s
 
 | Compute type (the value in the settings) | Form chosen |
 |---|---|
-| `auto` | On the CPU: int8, float32, int4, in this order. On a GPU: float16, float32, in this order |
+| `auto` | On the CPU: int8, float32, int4, in this order. On a GPU: float16, float32, int4, int8, in this order, leaving out the forms the execution provider does not take |
 | `float32` | float32 |
 | `float16` | float16 |
 | `int8`, `int8_float32` | int8 (int8 weights and float calculation, the same idea as `int8_float32` in CTranslate2) |
@@ -225,7 +225,7 @@ DirectML は、乱数の小さなモデル（`tools/translation_onnx/tiny.py`）
 
 | 計算型（設定の値） | 選ぶ形 |
 |---|---|
-| `auto` | CPU は int8、float32、int4 の順。GPU は float16、float32 の順 |
+| `auto` | CPU は int8、float32、int4 の順。GPU は float16、float32、int4、int8 の順（その実行プロバイダで使えない形は除く） |
 | `float32` | float32 |
 | `float16` | float16 |
 | `int8`、`int8_float32` | int8（重みが int8、計算は float。CTranslate2 の `int8_float32` と同じ考え方） |

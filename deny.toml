@@ -2,8 +2,8 @@
 # (python tools/dev.py check --scope crates; docs/development.md, "リポジトリの検査").
 #
 # The licenses follow the license ledger, docs/internals/licensing.md ("Rust依存のライセンス文"):
-# permissive licenses for any crate, and MPL-2.0 and CDLA-Permissive-2.0 only for the crates the
-# ledger reviewed. A crate that needs anything else stops the check until the ledger and this file
+# permissive licenses for any crate, and CDLA-Permissive-2.0 only for the crates the ledger
+# reviewed. No crate under MPL-2.0 is allowed at present. A crate that needs anything else stops the check until the ledger and this file
 # both say why it is acceptable.
 
 [graph]
