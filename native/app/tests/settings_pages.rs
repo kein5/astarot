@@ -703,6 +703,42 @@ fn what_the_check_at_start_found_reaches_the_updater_page_and_is_said_once() {
     assert!(link.shutdown(TIMEOUT));
 }
 
+/// The window can be made after the core has started, and is still told what the core tells later.
+#[test]
+fn settings_that_cannot_be_saved_are_told_on_the_main_window_until_they_can_be_saved() {
+    use astarot_core::config::SaveOutcome;
+    use astarot_platform::Platform;
+    use astarot_ui::SettingsApp;
+    use segal_cpui::FontConfig;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let config = Arc::clone(run.link.backend().core().config());
+    let app = SettingsApp::new(Arc::clone(&config), Platform::noop("test", true), FontConfig::default())
+        .with_graph_workspace(true)
+        .with_core_link(Arc::clone(&run.link))
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let theme = app.theme().to_cpui_theme();
+    let mut stage = Stage::new(app, theme, 1280., 720.);
+    // Only the notice of a failed save names the file, whatever the reason is on this system.
+    let file = config.path();
+    let named = file.display().to_string();
+    assert!(!stage.says(&named));
+
+    // A folder where the file goes makes the save fail.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(matches!(config.try_save_now(), SaveOutcome::Failed { .. }));
+    stage.frames_until("the notice that the settings are not saved", |stage| stage.says(&named));
+
+    std::fs::remove_dir(&file).unwrap();
+    assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+    stage.frames_until("the end of that notice", |stage| !stage.says(&named));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
 /// The app's updater as the core asks it: version 9.9.9 is out, and its release has no file this
 /// copy installs.
 struct NewerIsOutByHand;
