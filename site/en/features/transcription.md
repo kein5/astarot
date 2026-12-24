@@ -8,7 +8,7 @@ Under Settings → "Speech recognition (ASR)" → "On your PC (speech.cpp)", dow
 
 You can choose a recognition model for each input. Press "Use for Mic input" or "Use for Listening" on a model's card, or choose it in "Mic input's model" and "Listening's model". At first, recognition listens for the languages of the language preset. To change that, choose a language in "Mic input language" and "Listening language". A model that recognizes one language only does not let you choose another.
 
-When you turn on a workflow with the microphone or listening connected, recognition starts too. To start or stop one of them, use "Mic input" and "Listening" on the control panel.
+When you turn on a workflow with the microphone or listening connected, recognition starts too. To start or stop one of them, press the "Mic input" or "Listening" icon on the control panel.
 
 > **0.9.0** Since 0.9.0, the detailed realtime caption controls below, transfer to a draft and speaker naming in the log are unavailable. In 0.9.0, start recognition with the switches on the control panel.
 

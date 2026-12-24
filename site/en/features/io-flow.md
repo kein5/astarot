@@ -35,7 +35,7 @@ The default workflow runs with the engines chosen in the settings. So does a wor
 
 Press the switch to the right of the workflow's name in the sidebar. **Apply this route** at the upper left of the graph does the same. If another workflow is running, ASTAROT stops it before it switches.
 
-Turning on a workflow also starts the microphone and listening if they are connected to speech recognition. Start translation, speech, the voice changer and chat reading with their switches on the control panel. If something is missing, the workflow stays on and ASTAROT says what is missing.
+Turning on a workflow also starts the microphone and listening if they are connected to speech recognition. Start translation, speech, the voice changer and chat reading with their icons on the control panel. If something is missing, the workflow stays on and ASTAROT says what is missing.
 
 The row of a running workflow shows the inputs and outputs in use as icons.
 
@@ -51,7 +51,7 @@ A card that is not working shows a reason. Press it to open the place where you 
 | Input is off | Turn on the feature connected before it on the control panel |
 | Display is off | Turn on **Show captions on the desktop** |
 | Sending is off | Turn on **Send message to VRChat** |
-| Not saving | Open **Saving to files** on the control panel and start saving |
+| Not saving | Start saving in **Saving to files** |
 
 ### Leave before you save
 
@@ -59,14 +59,17 @@ You make, change and save workflows in the graph only. If you open another workf
 
 ## Use a workflow from the control panel (beta)
 
-The control panel follows the workflow that is on. Its name is at the top, with its inputs and outputs as icons and a switch. Under it are switches for the features its cards use, such as "Mic input" and "Translation". The default workflow has all of them.
+The control panel follows the workflow that is on. Its name is at the top, with its switch. Under it is a row of icons: the inputs that its cards use, then translation, then the outputs. The default workflow has all of them.
+
+An icon in color on a tinted square is on, and a green dot shows that it runs. Press an icon to turn that part on or off. Hover over it to see its name and state.
 
 - To change to another workflow, open **Other workflows** and turn on its switch. ASTAROT stops what is running before it switches.
 - To change its cards, press the **Open in graph** icon beside its name. If the graph holds unsaved edits, ASTAROT asks about them first.
-- To change the languages of the default workflow, open **Language settings**. While a saved workflow is on, its own languages are shown, and those of the default workflow are under **Other workflows**.
-- **Outside the workflow** lists features that are on although no card of the workflow uses them. Turn them off there.
+- A faint icon has something missing. Press it to see what, with a link to the page where you add it.
+- Turn on sending to VRChat for the first time under Settings → "VRChat". After that, you can turn it on and off here.
+- A feature that is on although no card of the workflow uses it has an icon too. You can turn it off there.
 
-The settings of your devices and of VRChat still apply.
+**Stop all** at the top right of the panel and **Quit ASTAROT** at the bottom right ask before they stop anything. To change the languages of the default workflow, see [Translation](./translation).
 
 ## See and change the workflow from the system tray (beta)
 
@@ -89,13 +92,13 @@ In the graph, select an input card in your copy and turn on the formats under **
 
 If speech stops unexpectedly, you can play the WAV file to hear the audio saved up to that point. If no speech audio arrives, ASTAROT does not create a WAV file.
 
-Save the workflow and turn it on. On the control panel, open **Saving to files**, enter the full path to an existing folder or choose one with the folder icon, and press **Check destination folder**. Check the resolved path. If it points to the folder you want, press **Start saving the selected outputs**. Muting the app leaves saving on. TXT and SRT still save any text that arrives. Muting cancels speech synthesis, so no new speech goes to WAV until you unmute. Press **Stop all** to end saving, and confirm it. This also stops the microphone, translation and speech, so turn on what you need again afterwards.
+Save the workflow and turn it on. Press the file icon on the control panel, and **Saving to files** opens in the main window. Enter the full path to an existing folder or choose one with the folder icon, and press **Check destination folder**. Check the resolved path. If it points to the folder you want, press **Start saving the selected outputs**. Muting the app leaves saving on. TXT and SRT still save any text that arrives. Muting cancels speech synthesis, so no new speech goes to WAV until you unmute. Press **Stop all** to end saving, and confirm it. This also stops the microphone, translation and speech, so turn on what you need again afterwards.
 
 Choose a drive that supports hard links. Otherwise, files keep their .part suffix and the app reports them as incomplete. After you press **Stop all**, wait for the save to finish before closing the app or disconnecting the drive. The app still needs to write the last data and finish the files.
 
-**Saving to files** on the control panel shows the numbers of saves still in progress and recent saves that finished. Check the number before disconnecting the drive. Note any missing data times and file locations there before choosing **Dismiss reviewed warnings for completed saves**. Starting another save keeps these warnings. Closing the app clears them.
+**Saving to files** shows the numbers of saves still in progress and recent saves that finished. Check the number before disconnecting the drive. Note any missing data times and file locations there before choosing **Dismiss reviewed warnings for completed saves**. Starting another save keeps these warnings. Closing the app clears them.
 
-Keep the folder in place until saving finishes. If the folder moves while the app finishes a file, check **Saving to files** on the control panel for the last known path or file name. If only the name appears, search for it in your file manager. The app does not track files moved after the check.
+Keep the folder in place until saving finishes. If the folder moves while the app finishes a file, check **Saving to files** for the last known path or file name. If only the name appears, search for it in your file manager. The app does not track files moved after the check.
 
 Before adding file outputs to a workflow you use with an older version, duplicate it and edit the copy. If you already changed the original, clear all file outputs and save the workflow again in this version. This restores the format older versions can read.
 
