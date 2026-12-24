@@ -1267,11 +1267,10 @@ impl Core {
         self.running_graph_leads_to_captions("core.talk_ai")
     }
 
+    /// Asked for every line. The built-in workflow, which holds while none runs, leads only what is
+    /// heard and what is read in the chat to the captions, so it is not built to answer this.
     fn running_graph_leads_to_captions(&self, kind: &str) -> bool {
-        if let Some(project) = self.delivery.selected.read().unwrap().as_ref() {
-            return project.graph.text_reaches_captions(kind);
-        }
-        self.default_project().graph.text_reaches_captions(kind)
+        self.delivery.selected.read().unwrap().as_ref().is_some_and(|project| project.graph.text_reaches_captions(kind))
     }
 
     /// What a message of `source` is admitted with. Its languages and its translator are those of
@@ -1365,6 +1364,12 @@ mod tests {
         let (mic, heard) = ([true, false, false, false], [false, false, true, false]);
         // No workflow runs: the built-in one says it.
         assert_eq!(taken(), ([false, false, true, true], false));
+        let built_in = core.default_project().graph;
+        assert_eq!(
+            TextSource::ALL.map(|source| built_in.text_reaches_captions(source.node_kind())),
+            [false, false, true, true],
+        );
+        assert!(!built_in.text_reaches_captions("core.talk_ai"));
         core.config().set("ROUTE_SWITCHES", json!({ "speaker_caption": { "on": false } })).unwrap();
         assert_eq!(taken(), ([false, false, false, true], false));
         core.config().set("ROUTE_SWITCHES", json!({ "speaker_caption": { "on": true } })).unwrap();
