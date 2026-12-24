@@ -674,6 +674,11 @@ impl Session {
         true
     }
 
+    /// Why [`Self::push`] refused audio, `input_overflow` or `invalid_capture`, once it has.
+    fn refused_audio(&self) -> Option<&'static str> {
+        self.inner.ingress.lock().unwrap_or_else(|e| e.into_inner()).reason.filter(|reason| *reason != "stopped")
+    }
+
     fn main(&self) {
         let result = self.serve();
         if let Err(Failure::Failed(code, cause)) = result
@@ -897,9 +902,14 @@ impl Session {
         let failing = self.clone();
         let on_error = Box::new(move |error: &CaptureError| {
             if !failing.stopped() {
+                // A Linux capture tells this session's own refusal of late audio back as its failure.
+                let (code, cause) = match failing.refused_audio() {
+                    Some(reason) => (Code::RealtimeAudioLate, DiagnosticCause::new(ORIGIN, reason)),
+                    None => (Code::RealtimeCaptureFailed, capture_cause(error)),
+                };
                 // The capture's thread only keeps the cause: the session's writes it when it ends.
-                failing.fail_with(Code::RealtimeCaptureFailed, Some(capture_cause(error)));
-                crate::report_failure(Area::Realtime, Code::RealtimeCaptureFailed.as_str());
+                failing.fail_with(code, Some(cause));
+                crate::report_failure(Area::Realtime, code.as_str());
             }
         });
         self.status().opening = Some(Instant::now());
