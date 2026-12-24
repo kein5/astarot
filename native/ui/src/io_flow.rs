@@ -50,7 +50,7 @@ const STAGES: [(&str, Part); 5] = [
 /// The parts of the app's GPU memory, in the order they are said.
 const PARTS: [&str; 3] = ["speech", "conversion", "other"];
 /// The states of an output a message did not reach.
-const NOT_REACHED: [&str; 5] = ["off", "superseded", "failed", "not_spoken", "queued"];
+const NOT_REACHED: [&str; 6] = ["off", "superseded", "withheld", "failed", "not_spoken", "queued"];
 const ENDPOINT_TRACE: &str = "/run/io_trace";
 
 /// What a message came in by.
@@ -272,7 +272,7 @@ impl Trace {
         self.origin.as_deref().and_then(|origin| errors::key_in(section, origin)).map(|key| key.to_string())
     }
 
-    /// What the core says of the chatbox: "sent", "off", "superseded" or "failed".
+    /// What the core says of the chatbox: "sent", "off", "superseded", "withheld" or "failed".
     pub(crate) fn chatbox_state(&self) -> Option<&str> {
         self.chatbox.as_ref().map(|output| output.state.as_str())
     }

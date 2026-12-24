@@ -526,6 +526,32 @@ fn the_trace_of_a_typed_message_has_all_of_its_text_and_every_translation() {
 }
 
 #[test]
+fn a_message_from_before_a_stop_of_everything_is_not_sent_and_does_not_blame_a_newer_one() {
+    let run = start(json!({}), None);
+    run.translate_with_deepl();
+    let core = run.ui.backend.core().clone();
+    let release = hold_translation(&run.fake, "止める前の文");
+    let before = run.fake.seen_under(TRANSLATE).len();
+    let asked = run.ui.send("/run/send_message_box", Some(json!({ "id": "c-1", "message": "止める前の文" })));
+    eventually("the message is being translated", || run.fake.seen_under(TRANSLATE).len() > before);
+    core.revoke_delivery();
+    core.stop_workflow_resources();
+    release.send(()).unwrap();
+
+    let answer = run.ui.wait_endpoint(asked, "/run/send_message_box");
+    assert_ne!(answer["result"]["delivery_reason"], "superseded", "{answer}");
+    assert!(run.chatbox_text(Duration::from_millis(300)).is_none(), "a message from before the stop went out after it");
+    assert_eq!(run.osc.0.lock().unwrap().len(), 1, "it opened the link again");
+    assert!(run.ui.on(asked, "/run/io_trace").is_empty(), "a message that a stop ended was recorded");
+
+    // The next one is sent.
+    run.chat("c-2", "止めたあとの文");
+    let sent = run.chatbox_text(Duration::from_secs(5)).expect("the message after the stop went out");
+    assert!(sent.contains("止めたあとの文"), "{sent}");
+    run.ui.stop();
+}
+
+#[test]
 fn a_typed_message_that_loses_its_chatbox_turn_says_so_in_its_answer_and_in_the_log() {
     // RR-10 (#1999): typed chat shares the order with the microphone. A typed message waits for
     // its translation while a microphone line taken after it goes out: the typed message is not

@@ -482,7 +482,7 @@ struct ChatboxOrder {
 enum Chatbox {
     /// It went out.
     Sent,
-    /// It was not sent at the last moment: a stop, VRChat or its route turned off, no OSC link.
+    /// It was not sent at the last moment: a stop, or VRChat or its route turned off.
     Withheld,
     /// Message `newer`, admitted after it, had already gone out, so it was not sent (RR-10, #1999).
     Superseded { newer: u64 },
@@ -876,6 +876,9 @@ impl Core {
     pub(super) fn reviewed_chatbox(&self, text: &str, sound: bool, current: impl Fn() -> bool) -> std::io::Result<bool> {
         let _chat = ManualChat::enter(&self.messages().manual_chat);
         let sequence = self.messages().admitted.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some(adapters) = self.adapters() {
+            adapters.reopen_osc(&current);
+        }
         let result = self.messages().chatbox.lock().unwrap().send(sequence, || {
             let Some(adapters) = self.adapters() else { return Ok(false) };
             let _destination = adapters.osc_control.lock().unwrap();
@@ -1240,6 +1243,9 @@ impl Core {
             });
             // A realtime final that reached the chatbox is delivered even if it expires
             // after (`output_progress`, decision 15).
+            if live_route().is_some() && let Some(adapters) = self.adapters() {
+                adapters.reopen_osc(&current);
+            }
             let sent = match output {
                 Some(output) => {
                     let mut sent = Ok(Chatbox::Withheld);
@@ -1253,8 +1259,12 @@ impl Core {
             };
             if let Ok(sent) = &sent {
                 // Switched off while it waited is off, as before the first check.
-                let off = *sent == Chatbox::Withheld && switched_off.get();
-                Self::io_trace_chatbox(trace.as_ref(), (!off).then_some(*sent == Chatbox::Sent));
+                Self::io_trace_chatbox(trace.as_ref(), match sent {
+                    Chatbox::Sent => "sent",
+                    Chatbox::Superseded { .. } => "superseded",
+                    Chatbox::Withheld if switched_off.get() => "off",
+                    Chatbox::Withheld => "withheld",
+                });
             }
             match sent {
                 Ok(Chatbox::Sent) => {}
@@ -1301,7 +1311,7 @@ impl Core {
                 // The route's own switch (#1077) turns its chatbox off as the setting does, and
                 // its translation switch sends the original alone.
                 if !config.read(gate) || !route.on {
-                    Self::io_trace_chatbox(trace.as_ref(), None);
+                    Self::io_trace_chatbox(trace.as_ref(), "off");
                     if spec.format == "SEND" {
                         payload.insert("delivery_reason".into(), json!("vrchat_off"));
                     }
