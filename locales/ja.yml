@@ -277,7 +277,7 @@ backend_errors:
     TRANSLATION_VRAM_MIC: "GPUのメモリが足りず、マイクの音声を翻訳できませんでした。設定の「翻訳」で処理デバイスをCPUにするか、ほかのGPUアプリを止めてください。"
     TRANSLATION_VRAM_SPEAKER: "GPUのメモリが足りず、スピーカーの音声を翻訳できませんでした。設定の「翻訳」で処理デバイスをCPUにするか、ほかのGPUアプリを止めてください。"
     TRANSLATION_DISABLED_VRAM: "GPUのメモリが足りないため、翻訳をオフにしました。"
-    TRANSLATION_MODEL_MISSING: "翻訳モデルまたはトークナイザーがないため、翻訳を開始できませんでした。設定の「翻訳」でモデルをダウンロードするか、コントロールパネルの「翻訳エンジン」でほかのエンジンを選んでください。"
+    TRANSLATION_MODEL_MISSING: "翻訳モデルまたはトークナイザーがないため、翻訳を開始できませんでした。設定の「翻訳」でモデルをダウンロードするか、「翻訳エンジン」でほかのエンジンを選んでください。"
     TRANSLATION_MODEL_LOAD_FAILED: "翻訳モデルを読み込めないため、翻訳を開始できませんでした。設定の「翻訳」でモデルをダウンロードし直すか、処理デバイスを変えてください。"
     # 会話ログに出す音声認識の失敗。_mic や _speaker のキーがあれば、その入力ではそちらを使う。
     AUDIO_OPEN_ERROR: "音声デバイスを開けませんでした。デバイスがつながっているか、ほかのアプリが占有していないかを確かめてから、もう一度試してください。"
@@ -889,7 +889,7 @@ config_page:
 
         deepl_auth_key:
             label: "DeepL APIキー"
-            desc: "使うときは、コントロールパネルの{{translator}}を「DeepL API」にしてください。\n※対応していない言語もあります。"
+            desc: "使うときは、このページの「{{translator}}」を「DeepL API」にしてください。\n※対応していない言語もあります。"
 
         google_cloud_auth_key:
             label: "Google Cloud APIキー"
@@ -3331,7 +3331,7 @@ io_flow:
     share_files_none: "保存するファイルなし"
     file_finalize_failed: "WAVファイルを確定できませんでした。保存先で {{file}} を確認して手動で復旧してください。"
     dismiss_notice: "メッセージを閉じる"
-    file_location_check: "保存先を確認できません。コントロールパネルの「ファイルへの保存」を確認してください。"
+    file_location_check: "保存先を確認できません。コントロールパネルのファイルのアイコンを押して確認してください。"
     file_location: "{{n}}回目のファイルを書き込みましたが、指定した保存先を確認できません。最後に確認できた場所またはファイル名は {{file}} です。"
     file_cleanup: "保存は完了しました。一時ファイル{{file}}を削除できませんでした。"
     file_partial_wav: "読み上げが途中で止まりました。止まるまでの音声を {{file}} に保存しました。そのまま再生できます。"
@@ -3661,11 +3661,12 @@ first_run_setup:
 # 実験中のコンパニオン形態（トレイ、字幕、コントロールパネル）。Issue #355
 companion:
     state_starting: "起動中"
-    # The control panel follows the workflow that is on: what is on beside it, and the rest.
-    outside: "ワークフローの外"
+    # Under the icons of the inputs and outputs: what one of them misses, after its name.
+    named_reason: "{{name}}：{{reason}}"
+    files_off: "オフです。押すと、メイン画面で保存先を選びます。"
+    chat_first: "はじめに設定で確認が要ります。「{{setting}}」をオンにすると、ここでも切り替えられます。"
+    chat_node_first: "はじめにノードグラフで確認が要ります。「{{name}}」をオンにして保存し、ワークフローを開始し直してください。"
     others: "ほかのワークフロー"
-    default_languages: "既定のワークフローの言語"
-    new_workflow_languages: "新しく作るワークフローも、この言語で始まります。"
     "on": "オン"
     "off": "オフ"
     # A switch whose main switch is greyed out: pressing it shows why in the main window.
@@ -4333,7 +4334,7 @@ cpui:
     log_folder_interrupted: "ログの保存先の変更を確認できませんでした。「高度な設定」で保存先を確認してください。"
     log_folder_capture_pending: "ログの保存先を変更中です。完了後に入力を開始できます。"
     log_folder_pending: "ログの保存先を変更中です。完了後に送信できます。"
-    usage_help: "用途に合わせて設定項目を表示します。パネルには6個のスイッチが残ります。非表示の項目も検索できます。"
+    usage_help: "用途に合わせて設定項目を表示します。コントロールパネルは変わりません。非表示の項目も検索できます。"
     usage_button: "用途：{{names}}。表示する設定項目を選びます"
     rvc_group: "声の変換と出力"
     phrase_details: "定型文の送信と再生について"
@@ -4604,6 +4605,10 @@ cpui:
             caption_overlay: "字幕を重ねて表示"
         translation:
             title: "翻訳"
+            # The languages of the default workflow, which new ones start with. A saved workflow has its own.
+            languages_title: "既定のワークフローの言語"
+            languages_description: "新しく作るワークフローも、この言語で始まります。"
+            translator_unavailable: "選べないエンジンは、この言語や今の設定では使えません。APIキーなどは、このページの下にあります。"
             instructions_description: "LLM で翻訳するときに添える指示"
             instructions_placeholder: "例: 丁寧な日本語で自然な会話調に翻訳してください"
             instructions_control_characters: "追加の指示にタブなどの制御文字は使えません。取り除いてください。"
@@ -5163,6 +5168,10 @@ node_graph:
         off: "このワークフローはオフです"
         off_hint: "動かすと、上の量を使う見込みです。"
     # Bringing a workflow in from a file, and writing one to a file.
+    # The dialog of what the workflow saves to files.
+    save_files:
+        ends: "「すべて停止」を押すと保存を終えます。"
+        close: "閉じる"
     share:
         import_item: "ファイルから取り込む"
         import_title: "ワークフローを取り込む"
@@ -5571,7 +5580,8 @@ node_graph:
         chatbox: "送信がオフ"
         chatbox_detail: "「VRChatにメッセージを送信する」をオンにすると送ります。"
         files: "保存していません"
-        files_detail: "コントロールパネルで保存を始めると、ファイルに書き込みます。"
+        files_detail: "保存を始めると、ファイルに書き込みます。"
+        files_open: "保存先を選ぶ"
         talk_ai: "会話していません"
         talk_ai_detail: "おしゃべりAIのページで会話を始めると動きます。"
         virtual_mic: "仮想マイク未設定"

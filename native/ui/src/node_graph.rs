@@ -24,6 +24,7 @@ mod resources;
 pub(crate) mod run_line;
 pub(crate) mod run_state;
 pub mod search;
+mod save_files;
 mod share;
 mod sidebar;
 mod lights;
@@ -71,7 +72,8 @@ use self::inspector::{InspectorAction, show_inspector};
 use self::leave::Leaving;
 use self::node_settings::{CardSettings, NodeSettings};
 pub(crate) use self::rail::paint_workflows;
-pub(crate) use self::sidebar::route_enabled;
+pub(crate) use self::lights::paint_io_icon;
+pub(crate) use self::sidebar::{mute_button, route_enabled};
 use self::search::{NodeMeta, SearchAction, SearchPanel, build_node_catalog_with_state};
 
 /// App-width breakpoint (logical px) switching the overlay panel from bottom (< 960) to right (>= 960).
@@ -2464,6 +2466,7 @@ impl NodeGraphViewState {
             InspectorAction::OpenResources => self.sidebar.show_resources(),
             InspectorAction::OpenSetting(id) => actions.push(NodeGraphAction::OpenSetting(id)),
             InspectorAction::OpenControlPanel => actions.push(NodeGraphAction::OpenControlPanel),
+            InspectorAction::OpenFiles => self.ask_for_files(),
             InspectorAction::Catalog => actions.push(NodeGraphAction::OpenSetting("models.catalog")),
             InspectorAction::OpenCommonSettingsPage(page) => {
                 actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));

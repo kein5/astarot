@@ -277,50 +277,6 @@ fn your_language_counts_and_one_that_a_preset_has_switched_off_does_not() {
 }
 
 #[test]
-fn the_control_panel_says_which_languages_the_applied_workflow_uses_where_the_languages_are_changed() {
-    use astarot_i18n::keys::main_page;
-    let _lang = astarot_i18n::testing::use_language("ja");
-    let mut desk = Desk::sized(480.0, 960.0, 100);
-    let core = Arc::clone(desk.run.realtime.backend().core());
-    let panel = astarot_ui::settings::control_panel_window();
-    desk.ctx.set_windows(panel, &[cpui::Window::MAIN, panel]);
-    let row = main_page::LANGUAGE_SETTINGS.to_string();
-    let languages = |desk: &Desk| desk.ctx.accessibility().nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|label| label.starts_with(&row))).map(|(_, n)| n.clone());
-    desk.until("the languages are read", |desk| languages(desk).is_some());
-    let at = Desk::center(&languages(&desk).unwrap());
-    desk.click(at);
-    desk.until("the languages open", |desk| desk.find(Role::ComboBox, &main_page::YOUR_LANGUAGE.to_string()).is_some());
-
-    // The default workflow follows what is changed here, so nothing is said.
-    let heading = ng::workflow_preset::NAME.to_string();
-    let says = |desk: &Desk, words: &str| desk.ctx.accessibility().nodes.iter().any(|(_, n)| n.value() == Some(words));
-    let told = |desk: &Desk, words: &str| says(desk, &heading) && says(desk, words);
-    assert!(!says(&desk, &heading));
-
-    let plan = core.save_project(core.default_project().duplicate("字幕のみ".into())).unwrap();
-    let words = astarot_ui::language_names::preset(&plan.languages());
-    assert!(core.select_project(plan.clone(), core.delivery_epoch()));
-    desk.until("the panel names the languages", |desk| told(desk, &words));
-    save_offscreen_png(&desk.target, "workflow-languages-panel.png");
-    // Those of the default workflow are changed under a name that says so.
-    let of_default = astarot_i18n::keys::companion::DEFAULT_LANGUAGES.to_string();
-    assert!(languages(&desk).is_none());
-    assert!(desk.labels().iter().any(|label| label.starts_with(&of_default)));
-
-    // Another language in the settings leaves the workflow, and what is said of it, as they were.
-    let mut yours = desk.config("SELECTED_YOUR_LANGUAGES");
-    (yours["1"]["1"]["language"], yours["1"]["1"]["country"]) = (json!("Korean"), json!("South Korea"));
-    core.config().set("SELECTED_YOUR_LANGUAGES", yours).unwrap();
-    desk.frames(20);
-    assert_ne!(core.default_project().languages(), plan.languages());
-    assert!(core.active_project().as_ref() == Some(&plan) && told(&desk, &words));
-
-    assert!(core.select_project(core.default_project(), core.delivery_epoch()));
-    desk.until("the default workflow is applied again", |desk| languages(desk).is_some());
-    desk.done();
-}
-
-#[test]
 fn the_menu_works_by_keyboard_and_what_is_done_in_it_does_not_reach_the_graph() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::new();

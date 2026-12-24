@@ -11,7 +11,7 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, fork_distribution, main_page, model_catalog, model_downloads, quick_chat, realtime, source_models, speech_servers, telemetry_contents, user_models, vc_runtime, virtual_mic, voice, voice_ui, vr_panel};
+use astarot_i18n::keys::{app_update, config_page, fork_distribution, io_flow, main_page, model_catalog, model_downloads, quick_chat, realtime, source_models, speech_servers, telemetry_contents, user_models, vc_runtime, virtual_mic, voice, voice_ui, vr_panel};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -37,6 +37,8 @@ pub mod sections {
     pub const TRANSCRIPTION_SPEAKER: &str = "transcription_speaker";
     /// The translation's instructions and its processing device.
     pub const TRANSLATION: &str = "translation";
+    /// The languages and the translator of the default workflow and of new ones.
+    pub const TRANSLATION_LANGUAGES: &str = "translation_languages";
     /// The model that translates on this PC.
     pub const TRANSLATION_LOCAL: &str = "translation_local";
     /// The downloads of the models that translate on this PC, under it.
@@ -260,6 +262,17 @@ const SEND_FORMAT_TEXTS: &[Key] = &[
 
 /// Every setting the search finds, in the order of the menu's pages and of their rows.
 pub const SETTINGS: &[SettingEntry] = &[
+    entry("translation.preset", PageId::Translation, sections::TRANSLATION_LANGUAGES, io_flow::LANGUAGE_PRESET, None, &[text::translation::LANGUAGES_TITLE]),
+    entry("translation.your_language", PageId::Translation, sections::TRANSLATION_LANGUAGES, main_page::YOUR_LANGUAGE, Some(main_page::YOUR_LANGUAGE_HINT), &[text::translation::LANGUAGES_TITLE]),
+    entry(
+        "translation.target_language",
+        PageId::Translation,
+        sections::TRANSLATION_LANGUAGES,
+        main_page::TARGET_LANGUAGE,
+        Some(main_page::TARGET_LANGUAGE_HINT),
+        &[main_page::SWAP_BUTTON_LABEL, main_page::ADD_TARGET_LANGUAGE],
+    ),
+    entry("translation.translator", PageId::Translation, sections::TRANSLATION_LANGUAGES, main_page::TRANSLATOR, None, &[text::translation::LANGUAGES_TITLE]),
     entry(
         "translation.model",
         PageId::Translation,

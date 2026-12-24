@@ -3,14 +3,12 @@
 use super::*;
 use astarot_core::config::keys;
 use astarot_core::controller::messages::plan::free_graph::ports_for_kind;
-use astarot_platform::{AppCommand, AppCommands};
 use ng::idle as words;
 
 struct Desk {
     app: SettingsApp,
     ctx: Context,
     target: Offscreen,
-    commands: Arc<AppCommands>,
     run: TestRealtime,
 }
 
@@ -31,7 +29,6 @@ impl Desk {
         assert!(core.activate_workflow(saved.clone(), core.revoke_delivery()));
         assert_eq!(core.running_workflow(), Some(saved));
         let platform = Platform::noop("0.10.0-test", true);
-        let commands = Arc::clone(&platform.commands);
         let app = SettingsApp::new(run.realtime.config(), platform, jp_font_config())
             .with_graph_workspace(true)
             .with_realtime(Arc::clone(&run.realtime))
@@ -39,7 +36,7 @@ impl Desk {
             .with_bench_disabled();
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         ctx.set_window_focused(true);
-        let mut desk = Self { app, ctx, target: offscreen_with_jp_fonts(1280., 720., 1.), commands, run };
+        let mut desk = Self { app, ctx, target: offscreen_with_jp_fonts(1280., 720., 1.), run };
         desk.until("the workflow has a row", |desk| desk.button("2 / 2  Captions").is_some());
         desk.press("2 / 2  Captions");
         desk
@@ -109,27 +106,33 @@ fn the_words_at_the_foot_of_a_still_card_lead_to_the_setting_that_keeps_it_still
 }
 
 #[test]
-fn the_keyboard_and_the_details_lead_there_too_and_saving_starts_in_the_control_panel() {
+fn the_keyboard_and_the_details_lead_there_too_and_saving_starts_with_its_folder() {
     let _language = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::new();
-    let panel = astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL.to_string();
-    let saving = way(panel.clone(), words::FILES_DETAIL);
+    let open = words::FILES_OPEN.to_string();
+    let saving = way(open.clone(), words::FILES_DETAIL);
     desk.until("the card says why", |desk| saving(desk).is_some());
-    let commands = Arc::clone(&desk.commands);
-    commands.drain();
     let label = saving(&desk).unwrap();
+    // Each of the three ways opens the dialog with the folder over the graph.
+    let folder_is_asked = |desk: &mut Desk| {
+        let field = astarot_i18n::keys::io_flow::FILE_FOLDER.to_string();
+        let shown = |desk: &Desk| desk.ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::TextInput && n.label() == Some(&field));
+        desk.until("the folder is asked for", shown);
+        desk.key(Key::Escape);
+        desk.until("the dialog is closed", |desk| !shown(desk));
+    };
     desk.press(&label);
-    assert!(commands.drain().contains(&AppCommand::OpenControlPanel));
+    folder_is_asked(&mut desk);
 
     // A press on the card opens its details, which say the same in full.
     let title = display_kind_name("core.file.txt");
     let card = desk.labels().into_iter().find(|label| label.contains(&words::FILES.to_string()) && label.contains(&title)).unwrap();
     desk.press(&card);
-    desk.until("the details have the button", |desk| desk.labels().contains(&panel));
+    desk.until("the details have the button", |desk| desk.labels().contains(&open));
     assert!(desk.ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&words::FILES_DETAIL.to_string()) && l.contains(&words::FILES.to_string()))));
-    let at = desk.ctx.accessibility().nodes.iter().find(|(_, n)| n.label() == Some(panel.as_str())).unwrap().1.bounds().unwrap();
+    let at = desk.ctx.accessibility().nodes.iter().find(|(_, n)| n.label() == Some(open.as_str())).unwrap().1.bounds().unwrap();
     click_at(&mut desk.ctx, &mut desk.target, &mut desk.app, ((at.x0 + at.x1) / 2.) as f32, ((at.y0 + at.y1) / 2.) as f32);
-    assert!(commands.drain().contains(&AppCommand::OpenControlPanel));
+    folder_is_asked(&mut desk);
 
     // From the card, Tab goes to its words, and Enter follows them.
     desk.key(Key::Escape);
@@ -144,7 +147,7 @@ fn the_keyboard_and_the_details_lead_there_too_and_saving_starts_in_the_control_
     assert_eq!(focused_label(&desk.ctx), label);
     assert!(before.contains(&title) && before.contains(&words::FILES.to_string()), "{before}");
     desk.key(Key::Enter);
-    assert!(commands.drain().contains(&AppCommand::OpenControlPanel));
+    folder_is_asked(&mut desk);
     desk.run.shutdown();
 }
 

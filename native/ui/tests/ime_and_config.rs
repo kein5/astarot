@@ -829,7 +829,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     let translation = ctx.accessibility().nodes;
     assert_eq!(
         named(&translation, Role::ComboBox),
-        ["翻訳モデル", "AI翻訳の処理デバイス", "処理タイプ", "Plamoモデルを選択", "Geminiモデルを選択", "OpenAIモデルを選択", "Groqモデルを選択", "OpenRouterモデルを選択", "LM Studioモデルを選択", "Ollamaモデルを選択", "サーバーのモデル"]
+        ["言語プリセット", "あなたの言語", "相手の言語", "翻訳モデル", "AI翻訳の処理デバイス", "処理タイプ", "Plamoモデルを選択", "Geminiモデルを選択", "OpenAIモデルを選択", "Groqモデルを選択", "OpenRouterモデルを選択", "LM Studioモデルを選択", "Ollamaモデルを選択", "サーバーのモデル"]
     );
     let fields = named(&translation, Role::TextInput);
     assert_eq!(fields.first().map(String::as_str), Some("設定を検索"));
@@ -1452,7 +1452,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     .with_bench_disabled();
     app.settings_frame_mut().open_page(PageId::Translation);
 
-    let mut target = Offscreen::with_fonts(860.0, 720.0, 1.0, &font_set).expect("offscreen");
+    let mut target = Offscreen::with_fonts(860.0, 1200.0, 1.0, &font_set).expect("offscreen");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     let t0 = Instant::now();
     let frame_at = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, ms: u64| {

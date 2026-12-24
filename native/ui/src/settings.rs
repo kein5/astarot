@@ -58,7 +58,7 @@ use crate::node_graph::{EDGE, FOOT, LiveAudienceSummary, NodeGraphAction, NodeGr
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{CAPTION_WINDOW, MIC_WAIT, Notice, NoticeTone, Notices, caption_window_notice, mic_wait_notice, startup_failure_reason};
-use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext, PanelRefusal, WorkflowsView};
+use crate::panel::{ChatView, ControlPanel, MessageView, PanelAction, PanelContext, PanelRefusal, WorkflowsView};
 use crate::quick_chat::{QuickChat, QuickChatAction, QuickChatContext, QuickChatState, quick_chat_window};
 use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
@@ -422,6 +422,8 @@ pub struct SettingsApp {
     model_wake: Option<mpsc::Sender<Instant>>,
     /// The control panel's screen, drawn in a window of its own ([control_panel_window]).
     panel: ControlPanel,
+    /// The settings that the panel changes by itself: whether messages go to VRChat.
+    panel_writes: crate::setting_rows::Writes,
     /// The theme the control panel's window was last given; none while it is closed.
     panel_theme: Option<cpui::Theme>,
     /// When the control panel last drew a frame. While it is open and shown it draws at least
@@ -457,6 +459,8 @@ pub fn control_panel_window() -> Window {
 const NOTICE_STAYS: Duration = Duration::from_secs(5);
 /// The key of the notice of what became of the way back from a stop.
 const RECOVERY_NOTICE: &str = "graph_recovery";
+/// The change of whether messages go to VRChat, asked for on the panel.
+const PANEL_CHAT: &str = "panel.chat";
 /// How long after its last frame the control panel still counts as showing its notices.
 const PANEL_SHOWS_FOR: Duration = Duration::from_secs(2);
 const STARTUP_FAILURE_DIALOG: &str = "startup-failure";
@@ -742,6 +746,7 @@ impl SettingsApp {
             voice_clock: None,
             model_wake: None,
             panel: ControlPanel::new(),
+            panel_writes: crate::setting_rows::Writes::new(),
             panel_theme: None,
             panel_drawn: None,
             main_on_top: None,
@@ -1118,7 +1123,8 @@ impl SettingsApp {
                     if !folder_done {
                         folder_done = !self.advanced.poll_folder_at_exit(&self.config, link, until);
                     }
-                    let others = self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.talk_ai.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.saved_phrases.waits(link) || self.experimental.waits(link) || self.rvc.waits(&self.config, link);
+                    self.panel_writes.poll(link);
+                    let others = self.panel_writes.has_pending() || self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.talk_ai.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.saved_phrases.waits(link) || self.experimental.waits(link) || self.rvc.waits(&self.config, link);
                     if folder_done && (!others || Instant::now() >= until) {
                         break;
                     }
@@ -3019,13 +3025,9 @@ impl SettingsApp {
             ui.request_repaint_after(Duration::from_millis(50));
         }
         let message = link.as_ref().map(|_| MessageView { rules, waiting_for_logs, sending: self.message.is_sending(), failure: failure.as_deref() });
-        // The language settings are read while the panel is open, and again after each change.
-        if let Some(link) = &link
-            && let Some(wait) = self.languages.poll(link, now)
-        {
-            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        if let Some(link) = &link {
+            self.panel_writes.poll(link);
         }
-        let languages = self.languages.view();
         let workflows = self.realtime.clone().filter(|_| ready || ended).map(|controller| {
             ui.request_repaint_after(crate::io_flow::FLOW_EVERY);
             let refresh = self.io_flow.library_refresh_due(now);
@@ -3035,7 +3037,17 @@ impl SettingsApp {
             WorkflowsView { projects, audience, running, offline: ended }
         });
         let caption_overlay = realtime_snap.as_ref().filter(|snap| snap.caption_overlay_available).map(|snap| snap.caption_overlay_enabled);
-        let language_refusal = self.languages.refusal().map(str::to_owned);
+        // Whether messages go to VRChat, once the workflow is known that decides on it too.
+        let chat_refusal = self.panel_writes.refusal(PANEL_CHAT).map(str::to_owned);
+        let chat = workflows.as_ref().filter(|_| ready).map(|view| {
+            let default = &view.projects.default;
+            let on = crate::io_switch::chat(&self.config, default, view.projects.active.as_ref().unwrap_or(default));
+            let asked = self.panel_writes.is_pending(PANEL_CHAT).then(|| self.panel_writes.switch_value(PANEL_CHAT, on.unwrap_or_default()));
+            ChatView { on, asked, refusal: chat_refusal.as_deref() }
+        });
+        if self.panel_writes.has_pending() {
+            ui.request_repaint_after(Duration::from_millis(50));
+        }
         // The saved phrases with words or audio, while their feature is on.
         let phrases: Vec<crate::panel::PhraseButton> = if crate::saved_phrases_page::is_on(&self.config) {
             crate::saved_phrases_page::SLOTS
@@ -3061,8 +3073,7 @@ impl SettingsApp {
                 explained: self.switches.explained(),
                 switch_refusal: refusal.as_ref(),
                 message,
-                languages: languages.as_ref(),
-                language_refusal: language_refusal.as_deref(),
+                chat,
                 caption_overlay,
                 workflows: workflows.as_ref(),
                 phrases: &phrases,
@@ -3079,9 +3090,9 @@ impl SettingsApp {
         let requested = actions.iter().any(|a| matches!(a, PanelAction::ApplyProject(_)));
         for action in actions {
             match action {
-                PanelAction::Files(action) => {
+                PanelAction::DismissNotice => {
                     if let Some(controller) = &self.realtime {
-                        self.io_flow.files(controller, action);
+                        self.io_flow.files(controller, crate::io_flow::FileAction::DismissNotice);
                     }
                     ui.request_repaint();
                 }
@@ -3102,34 +3113,26 @@ impl SettingsApp {
                     }
                     ui.request_repaint();
                 }
-                // The language settings: each press asks the core for one change.
-                PanelAction::SetPreset(_)
-                | PanelAction::SetYourLanguage(_)
-                | PanelAction::SetTargetLanguage(..)
-                | PanelAction::AddTarget
-                | PanelAction::RemoveTarget
-                | PanelAction::SwapLanguages
-                | PanelAction::SetTranslator(_) => {
-                    if let Some(link) = &link {
-                        match &action {
-                            PanelAction::SetPreset(preset) => self.languages.set_preset(link, *preset),
-                            PanelAction::SetYourLanguage(key) => self.languages.set_yours(link, key),
-                            PanelAction::SetTargetLanguage(target, key) => self.languages.set_target(link, *target, key),
-                            PanelAction::AddTarget => self.languages.set_target_count(link, true),
-                            PanelAction::RemoveTarget => self.languages.set_target_count(link, false),
-                            PanelAction::SwapLanguages => self.languages.swap(link),
-                            PanelAction::SetTranslator(id) => self.languages.set_engine(link, id),
-                            _ => false,
-                        };
-                    }
-                    ui.request_repaint();
-                }
                 PanelAction::ToggleCaptionOverlay => {
                     // The same switch as on the speech recognition page, with the core's value.
                     if let (Some(realtime), Some(on)) = (&self.realtime, caption_overlay) {
                         realtime.set_caption_overlay_enabled(!on);
                     }
                     ui.request_repaint();
+                }
+                PanelAction::ToggleChat => {
+                    // The same setting as on the VRChat page. Where the first consent is missing
+                    // there is nothing to turn, also when it went away since the press.
+                    let on = chat.and_then(|chat| chat.on.ok());
+                    if let (Some(link), Some(on)) = (&link, on) {
+                        let on = !self.panel_writes.switch_value(PANEL_CHAT, on);
+                        self.panel_writes.send(link, PANEL_CHAT, &crate::core_link::endpoint::set_enabled("send_message_to_vrc", on), None);
+                    }
+                    ui.request_repaint();
+                }
+                PanelAction::OpenFiles => {
+                    self.node_graph.ask_for_files();
+                    self.platform.commands.send(AppCommand::OpenSettings);
                 }
                 PanelAction::SendMessage => {
                     if let Some(link) = &link {
@@ -3165,14 +3168,6 @@ impl SettingsApp {
                 }
                 PanelAction::Talk(control, generation) => {
                     self.apply_command(AppCommand::Talk(control, generation));
-                }
-                PanelAction::StopSpeech => {
-                    // The panel shows the stop's state, so its press is sent only while offered.
-                    if let Some(link) = self.core_link.clone() {
-                        self.voice.press_stop(&link, Instant::now());
-                        self.read_voice();
-                    }
-                    ui.request_repaint();
                 }
                 PanelAction::ToggleMute => {
                     self.apply_command(AppCommand::ToggleMute);
@@ -3721,10 +3716,11 @@ impl SettingsApp {
         if self.hidden_in_tray || self.window_minimized() {
             self.translation_page.left(&self.config, translation_link.as_deref());
         } else if let Some(link) = &translation_link
-            && let Some(wait) = self.translation_page.poll(link, translation_now)
+            && let Some(wait) = [self.translation_page.poll(link, translation_now), self.languages.poll(link, translation_now)].into_iter().flatten().min()
         {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
         }
+        self.languages.show(ui, theme, page, translation_link.as_deref());
         self.translation_page.show_local(ui, theme, page, &self.config, translation_link.as_deref());
         page.section(ui, sections::TRANSLATION, |ui, page| {
         setting_group(ui, theme, &tr!(text::translation::TITLE).to_string(), |ui| {

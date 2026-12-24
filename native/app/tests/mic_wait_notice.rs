@@ -201,8 +201,8 @@ fn a_speaker_that_does_not_open_is_not_called_a_microphone() {
     run.capture.refuse(SPEAKER);
     run.stage.ctx.set_windows(control_panel_window(), &[Window::MAIN, control_panel_window()]);
     let switch = Feature::Listening.label().to_string();
-    run.stage.frames_until("the control panel", |stage| stage.find(Role::Switch, &switch).is_some());
-    run.stage.click(Role::Switch, &switch);
+    run.stage.frames_until("the control panel", |stage| stage.find(Role::Button, &switch).is_some());
+    run.stage.click(Role::Button, &switch);
     let words = listening::ASR_CAPTURE_STREAM_CREATE_FAILED.to_string();
     let of_the_microphone = [MIC_OPEN_FAILED, realtime_toggle::ASR_CAPTURE_STREAM_CREATE_FAILED].map(|key| key.to_string());
     run.stage.frames_until("why Listening is off", |stage| {
@@ -305,10 +305,10 @@ fn a_model_holds_mic_input_only_while_it_is_applied() {
     let panel = |stage: &mut Stage<SettingsApp>| stage.ctx.set_windows(control_panel_window(), &[Window::MAIN, control_panel_window()]);
     let mic = Feature::MicInput.label().to_string();
     panel(stage);
-    stage.frames_until("the control panel", |stage| stage.find(Role::Switch, &mic).is_some());
-    stage.click(Role::Switch, &mic);
+    stage.frames_until("the control panel", |stage| stage.find(Role::Button, &mic).is_some());
+    stage.click(Role::Button, &mic);
     stage.frames_until("Mic input turns on during the download", |_| realtime.snapshot().mic_active);
-    stage.click(Role::Switch, &mic);
+    stage.click(Role::Button, &mic);
     stage.frames_until("Mic input turns off", |_| realtime.snapshot().phase == RealtimePhase::Stopped);
     stage.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
 
@@ -318,9 +318,9 @@ fn a_model_holds_mic_input_only_while_it_is_applied() {
     });
     // The switch of Mic input answers a press with the same words.
     panel(stage);
-    stage.frames_until("the control panel again", |stage| stage.find(Role::Switch, &mic).is_some());
+    stage.frames_until("the control panel again", |stage| stage.find(Role::Button, &mic).is_some());
     assert!(!stage.says(&APPLYING.to_string()));
-    stage.click(Role::Switch, &mic);
+    stage.click(Role::Button, &mic);
     assert!(stage.says(&APPLYING.to_string()));
     assert!(!realtime.snapshot().mic_active && !realtime.snapshot().mic_request_pending);
     stage.ctx.set_windows(Window::MAIN, &[Window::MAIN]);

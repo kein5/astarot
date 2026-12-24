@@ -21,6 +21,19 @@ pub(super) struct Lights {
     outputs: Vec<Light>,
 }
 
+/// Paints the icon of the card `kind` around `center`, `icon` large, and at its corner a mark with
+/// its turn. The control panel draws its icons in the same way.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_io_icon(p: &mut cpui::Painter<'_>, theme: &SegalTheme, kind: &str, center: (f32, f32), icon: f32, color: cpui::Color, mark: Option<(ItemMark, f32)>, ground: cpui::Color) {
+    draw_kind_icon_zoomed(p, kind_visual(kind, theme).0, center, icon / 18., color);
+    let Some((mark, turn)) = mark else { return };
+    // On a round patch of the ground, as the mark of the folded sidebar.
+    let (patch, size) = (icon * 0.3, icon * 0.4);
+    let (x, y) = (center.0 + icon * 0.46, center.1 + icon * 0.42);
+    p.rounded(Rect::new(x - patch, y - patch, 2. * patch, 2. * patch), patch, ground);
+    segal_cpui::paint_item_mark(p, theme, mark, (x - size / 2., y - size / 2.), size, turn);
+}
+
 /// The line between the inputs and the outputs, with the room beside it.
 const DIVIDER: f32 = 9.;
 
@@ -97,14 +110,9 @@ impl Lights {
                     if split == Some(at) {
                         p.rect(Rect::new(left - DIVIDER / 2., (height - icon) / 2., 1., icon), colors.palette.border);
                     }
-                    let (glyph, color) = kind_visual(light.kind, &colors);
+                    let color = kind_visual(light.kind, &colors).1;
                     let center = (left + cell / 2., height / 2.);
-                    draw_kind_icon_zoomed(p, glyph, center, icon / 18., color);
-                    // On a round patch of the bar's own ground, as the mark of the folded sidebar.
-                    let (patch, size) = (icon * 0.3, icon * 0.4);
-                    let (x, y) = (center.0 + icon * 0.46, center.1 + icon * 0.42);
-                    p.rounded(Rect::new(x - patch, y - patch, 2. * patch, 2. * patch), patch, colors.palette.rail);
-                    segal_cpui::paint_item_mark(p, &colors, light.mark, (x - size / 2., y - size / 2.), size, 0.);
+                    paint_io_icon(p, &colors, light.kind, center, icon, color, Some((light.mark, 0.)), colors.palette.rail);
                 }
                 if drawn < all.len() {
                     let (font, more) = (Font::ui(icon * 0.65), format!("+{}", all.len() - drawn));
