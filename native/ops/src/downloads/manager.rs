@@ -25,6 +25,10 @@ use super::{absolute_root, create_private_dir, directory, is_disk_full, Error};
 use crate::json::{Json, Object};
 
 const CHUNK: usize = 1024 * 1024;
+/// How long a finished download waits for another program to close its files, and how often it
+/// tries again ([`held_open`]). Some virus scanners hold a new file for up to a minute.
+const HELD_OPEN_LIMIT: Duration = Duration::from_secs(60);
+const HELD_OPEN_RETRY: Duration = Duration::from_millis(50);
 /// The phases of a job that still owns the root or its files.
 pub const ACTIVE: [&str; 4] = ["queued", "downloading", "verifying", "cancelling"];
 /// Failure codes a job reports as they are; anything else is `download_failed`.
@@ -228,6 +232,10 @@ pub(crate) struct TestHooks {
     pub before_lease_close: Option<Arc<dyn Fn() + Send + Sync>>,
     /// The download's thread cannot be started, as when the system has no thread left to give.
     pub thread_unavailable: bool,
+    /// Called each time a finished download found its files held open ([`held_open`]).
+    pub held_open: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Waits this long for them instead of [`HELD_OPEN_LIMIT`].
+    pub held_open_limit: Option<Duration>,
 }
 
 struct Inner {
@@ -828,6 +836,14 @@ impl Inner {
         file.sync_all()
     }
 
+    fn held_open_limit(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(limit) = self.hooks.lock().unwrap().held_open_limit {
+            return limit;
+        }
+        HELD_OPEN_LIMIT
+    }
+
     fn run(&self, entry: Model, job_id: String, cancel: Arc<AtomicBool>, previous: Option<Worker>, action: Action, asked: u64) {
         // A finished job is reported before its worker releases the root lease.
         if let Some(previous) = previous {
@@ -971,19 +987,39 @@ impl Inner {
             // Written as UTF-8 whatever the system's code page ("·" is not in cp932).
             fs::write(dir.join("receipt.json"), Json::from_serialize(entry).to_python_indented())?;
         }
-        // Cancellation and publication have one linearization point.
-        let mut state = self.state.lock().unwrap();
-        self.checkpoint(cancel)?;
         let replaced = staging.is_some();
-        if let Some(dir) = staging.as_ref() {
+        let finished = Instant::now();
+        // Cancellation and publication have one linearization point.
+        let mut state = loop {
+            let state = self.state.lock().unwrap();
+            self.checkpoint(cancel)?;
+            let Some(dir) = staging.as_ref() else { break state };
             directory(destination.parent().expect("a destination has a parent"))?;
             if fs::symlink_metadata(&destination).is_ok() {
                 return Err(Error::Code("destination_exists").into());
             }
-            fs::rename(dir, &destination)?;
-            *staging = None;
-            super::sync_directory(destination.parent().expect("a destination has a parent"));
-        }
+            match fs::rename(dir, &destination) {
+                Ok(()) => {
+                    *staging = None;
+                    super::sync_directory(destination.parent().expect("a destination has a parent"));
+                    break state;
+                }
+                // Failing here would remove the finished download.
+                Err(error) if held_open(&error) && finished.elapsed() < self.held_open_limit() => {
+                    // Between two tries the lock is free, so a cancellation is taken.
+                    drop(state);
+                    #[cfg(test)]
+                    {
+                        let hook = self.hooks.lock().unwrap().held_open.clone();
+                        if let Some(hook) = hook {
+                            hook();
+                        }
+                    }
+                    thread::sleep(HELD_OPEN_RETRY);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        };
         // Its files are verified again: a server's failure to use them no longer stands. When the
         // files were kept, a failure found after the job was asked for is newer than what it
         // verified (a check or a verification does not try the server), and it stays.
@@ -1029,6 +1065,13 @@ fn acknowledgement(value: &serde_json::Value) -> Option<Vec<&'static str>> {
         kinds.push(kind);
     }
     Some(kinds)
+}
+
+/// Whether a folder could not be renamed because a program has a file in it open, as a virus scanner
+/// does with a file just written. Only Windows refuses that (`ERROR_ACCESS_DENIED`,
+/// `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`).
+fn held_open(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
 }
 
 /// A check that found the published files changed or gone, rather than one that could not run.
