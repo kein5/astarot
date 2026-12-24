@@ -40,7 +40,7 @@ If you still use 0.8.0, read [this page as it was in the 0.8.0 release](https://
 
 ### Choosing what the app shows
 
-- **Used for.** At the top of Settings, choose where you use ASTAROT (VR, desktop or both) and what for. Settings then shows the pages and rows those uses need. "Captions and reading support" is the use for following other people in the same language: it keeps speech recognition, chat reading, captions and devices in sight. The choice turns nothing on or off, and the search in Settings still finds everything.
+- **Used for.** In the settings menu, choose where you use ASTAROT (VR, desktop or both) and what for. Settings then shows the pages and rows those uses need. "Captions and reading support" is the use for following other people in the same language: it keeps speech recognition, chat reading, captions and devices in sight. The choice turns nothing on or off, and the search in Settings still finds everything.
 - **First-run setup.** On a new install, setup first asks the UI language, where you use ASTAROT and what for. One checkbox offers display settings that fit your choices, such as larger text (desktop captions at 36 px and 80% opacity, the window at 120%). It is not ticked for you, and nothing is applied unless you tick it.
 
 ## How the app itself tries to be easy to use
@@ -118,7 +118,7 @@ ASTAROTは字幕と読み上げとチャットの読み取りを1つにまとめ
 
 #### 表示するものを選ぶ
 
-- 用途：設定の上のほうにある「用途」で、ASTAROTを使う場所（VR、デスクトップ、両方）と、何に使うかを選びます。設定画面には選んだ用途で使うページと項目だけが出ます。「字幕・読み取り支援」は同じ言語の相手の話を追うための用途です。音声認識、チャット読み取り、字幕、デバイスのページが出ます。用途を選んでも、機能のオンとオフは変わりません。隠れた項目も設定の検索で見つかります。
+- 用途：設定のメニューの「用途」で、ASTAROTを使う場所（VR、デスクトップ、両方）と、何に使うかを選びます。設定画面には選んだ用途で使うページと項目だけが出ます。「字幕・読み取り支援」は同じ言語の相手の話を追うための用途です。音声認識、チャット読み取り、字幕、デバイスのページが出ます。用途を選んでも、機能のオンとオフは変わりません。隠れた項目も設定の検索で見つかります。
 - 初期設定：新しく入れたときは、初期設定が最初にUIの言語、使う場所、何に使うかを尋ねます。選んだ内容に合う表示の設定は1つのチェックボックスで勧めます。たとえば大きな文字では、デスクトップの字幕が36px・不透明度80%、ウィンドウが120%になります。チェックは最初は入っていません。自分で入れなければ何も変わりません。
 
 ### アプリ自体の配慮
