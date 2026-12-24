@@ -41,7 +41,7 @@ pub const REDETECT_EVERY: Duration = Duration::from_millis(3000);
 const MME_NAME_LIMIT: usize = 31;
 /// The quietest level the meter shows, in dBFS (`METER_FLOOR_DBFS` of the core).
 const METER_FLOOR_DBFS: f64 = -60.0;
-const GUIDE_DIALOG: &str = "virtual-mic-guide";
+pub(crate) const GUIDE_DIALOG: &str = "virtual-mic-guide";
 /// The refusals of a test that have words of their own.
 const CHECK_ERRORS: [&str; 6] = [
     "virtual_mic_voice_muted",

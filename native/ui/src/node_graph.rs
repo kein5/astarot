@@ -455,6 +455,17 @@ impl NodeGraphViewState {
         self.pending_consent.is_some() || self.add_dialog.is_open() || self.template_dialog.open
     }
 
+    /// True while any node-graph modal (custom overlay or CPUI dialog, excluding Stop All / Quit)
+    /// is open. Model-download / proposal dialogs are checked directly via live CPUI dialog state
+    /// in `SettingsApp::has_page_dialog_open` rather than the pre-render `models.dialog_open`
+    /// snapshot.
+    pub(crate) fn any_dialog_open(&self, ui: &Ui<'_>) -> bool {
+        self.own_dialog_open()
+            || ui.is_dialog_open(DISCARD_DIALOG)
+            || self.workflow_dialog_open()
+            || self.leaving.is_some()
+    }
+
 
     /// Loads persisted revisit state (`lastPlanId`, zoom, pan, wheel mode) once on entry.
     pub fn restore_view_state(&mut self, state: GraphViewState, projects: &Projects) {

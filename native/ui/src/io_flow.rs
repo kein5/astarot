@@ -763,22 +763,25 @@ impl IoFlow {
         }
     }
 
+    /// Dialog key for the workflow-switch confirmation modal.
+    pub(crate) const WORKFLOW_SWITCH_DIALOG: &'static str = "workflow-switch";
+
     pub(crate) fn confirm_switch(&mut self, ui: &mut cpui::Ui<'_>, theme: &segal_cpui::SegalTheme,
         controller: &RealtimeController, requested: bool) {
-        const KEY: &str = "workflow-switch";
-        if requested && self.prompt.is_some() { ui.open_dialog(KEY); }
-        if !ui.is_dialog_open(KEY) { return; }
-        let Some(prompt) = self.prompt.take() else { ui.close_dialog(KEY); return };
+        let key = Self::WORKFLOW_SWITCH_DIALOG;
+        if requested && self.prompt.is_some() { ui.open_dialog(key); }
+        if !ui.is_dialog_open(key) { return; }
+        let Some(prompt) = self.prompt.take() else { ui.close_dialog(key); return };
         let name = |p: &Project| if p.id == 0 { text::PROJECT_DEFAULT.to_string() } else { p.name.clone() };
-        let Some(before) = &prompt.stopping else { ui.close_dialog(KEY); return };
+        let Some(before) = &prompt.stopping else { ui.close_dialog(key); return };
         let detail = tr!(text::SWITCH_WORKFLOW, before = name(before), after = name(&prompt.starting)).to_string();
-        if crate::confirm::ask(ui, theme, KEY, &text::APPLY_PLAN.to_string(), Some(&detail), &text::APPLY_PLAN.to_string()) {
+        if crate::confirm::ask(ui, theme, key, &text::APPLY_PLAN.to_string(), Some(&detail), &text::APPLY_PLAN.to_string()) {
             if self.start_workflow(controller, prompt.starting.clone(), Some((&prompt, StartChoice::UseSaved))).is_err() {
                 self.notice = Some(text::INVALID_PROJECT);
                 self.library = None;
             }
             ui.waker().wake();
-        } else if ui.is_dialog_open(KEY) {
+        } else if ui.is_dialog_open(key) {
             self.prompt = Some(prompt);
         }
     }

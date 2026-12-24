@@ -19,13 +19,13 @@ use crate::setting_rows::{
 use crate::settings_frame::{PageId, PageUi};
 
 mod proxy;
-mod transcript;
+pub(crate) mod transcript;
 use proxy::Proxy;
 
 mod avatar;
 mod replies;
 
-const REVIEW_DIALOG: &str = "conversation-output-review";
+pub(crate) const REVIEW_DIALOG: &str = "conversation-output-review";
 const PROVIDER: &str = "talk_ai_provider";
 const VOICE: &str = "talk_ai_voice";
 const INSTRUCTIONS: &str = "talk_ai_instructions";
