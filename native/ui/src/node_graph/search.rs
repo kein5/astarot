@@ -214,6 +214,15 @@ pub(crate) fn open_node_button(ui: &mut Ui<'_>, node: &GraphNode) -> cpui::Respo
     outline_button_in_room(ui, &tr!(astarot_i18n::keys::node_graph::settings::OPEN_NODE, name = node_title(node)).to_string())
 }
 
+/// [`open_node_button`] as the link under what is wrong with `node`.
+pub(crate) fn open_node_link(ui: &mut Ui<'_>, theme: &SegalTheme, node: &GraphNode) -> cpui::Response {
+    let whole = tr!(astarot_i18n::keys::node_graph::settings::OPEN_NODE, name = node_title(node)).to_string();
+    // The paddings of the link, and its arrow.
+    let room = ui.available_width() - 40.0;
+    let shown = segal_cpui::middle_ellipsis(&whole, room, |words| ui.font_system().measure(Font::ui(ui.theme().font_size_sm), words).ceil());
+    segal_cpui::text_link(ui, theme, &shown, (shown != whole).then_some(whole.as_str()))
+}
+
 /// An outlined button that says `whole`. Where that is wider than the room, the button shows its
 /// beginning and its end, and its tooltip and its name say all of it.
 pub(crate) fn outline_button_in_room(ui: &mut Ui<'_>, whole: &str) -> cpui::Response {

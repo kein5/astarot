@@ -26,7 +26,7 @@ use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::{voice as voice_text, voice_ui};
 use astarot_i18n::tr;
 use cpui::{Key, Response, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_readout, working_field};
 use serde_json::Value;
 
 use super::edit_session::UNSAVED_ID;
@@ -36,6 +36,7 @@ use super::search::NodeMeta;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::device_page::{self, DeviceList, Source, device_choices, device_options};
 use crate::language_settings::engine_label;
+use crate::setting_rows::work_of;
 use crate::{rvc_page, tts_page};
 
 /// How long a stepped or typed number rests before it is taken: holding a step is one change.
@@ -106,6 +107,13 @@ pub struct NodeSetting {
     pub problem: Option<String>,
     /// Whether the node holds the value itself, and not the common settings or the workflow.
     pub own: bool,
+}
+
+impl NodeSetting {
+    /// Whether what it offers is being read.
+    fn reads(&self) -> bool {
+        self.reason.as_ref().is_some_and(|reason| *reason == feedback::LOADING.to_string())
+    }
 }
 
 /// The capture of the common settings, and the devices to choose from.
@@ -797,7 +805,8 @@ impl NodeSettings {
                 if index > 0 {
                     layout.divider(ui);
                 }
-                let below = row.reason.clone().or_else(|| row.hint.clone());
+                // The field says that its list is being read: words under it would move the rows below.
+                let below = row.reason.clone().filter(|_| !row.reads()).or_else(|| row.hint.clone());
                 let mut show = |ui: &mut Ui<'_>| {
                     self.field(ui, theme, meta, true, row, &row.label, true, &mut actions);
                 };
@@ -898,11 +907,14 @@ impl NodeSettings {
                 }
                 SettingInput::Choice { value, options } => {
                     let mut chosen = value.clone();
-                    let mut select = ui.select(&mut chosen, options).small().w_fill().disabled(row.disabled).tab_stop(keyboard).aria_label(name);
-                    if let Some(told) = &told {
-                        select = select.aria_description(told);
-                    }
-                    response = Some(select.response());
+                    let reads = row.reads().then(|| work_of(Some(feedback::LOADING))).flatten();
+                    response = Some(working_field(ui, theme, reads.as_ref(), |ui| {
+                        let mut select = ui.select(&mut chosen, options).small().w_fill().disabled(row.disabled).tab_stop(keyboard).aria_label(name);
+                        if let Some(told) = &told {
+                            select = select.aria_description(told);
+                        }
+                        select.response()
+                    }));
                     if chosen != *value {
                         changed = Some(SettingValue::Choice(chosen));
                     }

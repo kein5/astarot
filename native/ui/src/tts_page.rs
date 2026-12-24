@@ -41,7 +41,7 @@ use crate::core_link::voice_settings::TtsPatch;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::runtime_setup::RuntimeSetup;
-use crate::setting_rows::{ChoiceRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, land, page_pointer, refusal_words, said_under, slider_row, switch_row, text_field};
+use crate::setting_rows::{Again, ChoiceRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, again_button, choice_row, example_placeholder, listed_choice_row, page_pointer, refusal_words, said_under, slider_row, switch_row, text_field, working_choice_row};
 use crate::settings_frame::{PageId, PageUi, sections};
 
 /// The rows of the page, by their ids among the settings the search finds.
@@ -618,7 +618,8 @@ impl TtsPage {
                     change = Some((Changed::Output, fields));
                 }
                 said_under(ui, theme, None, output_refused.as_deref());
-                if output_required(&voice) {
+                // A refusal says it already.
+                if output_refused.is_none() && output_required(&voice) {
                     status_readout(ui, theme, ReadoutTone::Warning, &voice_ui::OUTPUT_REQUIRED.to_string());
                 }
             });
@@ -711,36 +712,24 @@ impl TtsPage {
         // The managed route brings its own output.
         let managed = voice.get("routing").and_then(Value::as_str) == Some("managed");
         let options = device_options(self.device_list.as_deref().unwrap_or_default(), &saved, voice::SELECT_OUTPUT);
-        let label = voice::OUTPUT_DEVICE.to_string();
-        let description = voice_ui::OUTPUT_HINT.to_string();
         let disabled = off || managed || self.device_list.is_none();
-        let mut chosen = saved.clone();
-        let mut refresh = false;
-        setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-            let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let response = ui.select(&mut chosen, &options).w_fill().disabled(disabled).aria_label(&label).aria_description(&description).response();
-                land(ui, page, rows::OUTPUT_DEVICE, &response, disabled);
-                focused |= response.focused();
-                let words = voice::REFRESH.to_string();
-                let busy = link.is_none_or(|link| !link.is_ready()) || self.devices.is_pending();
-                let button = ui.button(&words).small().outline().disabled(busy).aria_label(&[label.as_str(), words.as_str()].join(": ")).aria_description(&description).response();
-                if !busy {
-                    page.tab_stop(&button);
-                }
-                refresh = button.clicked() && !busy;
-                focused |= button.focused();
-                if let Some(error) = &self.device_error {
-                    status_readout(ui, theme, ReadoutTone::Failed, error);
-                }
-            });
-            focused
-        });
+        let row = ChoiceRow {
+            blocked: (self.device_list.is_none() && self.device_error.is_none()).then_some(feedback::LOADING),
+            id: rows::OUTPUT_DEVICE,
+            label: voice::OUTPUT_DEVICE,
+            description: Some(voice_ui::OUTPUT_HINT),
+            value: &saved,
+            options: &options,
+            disabled,
+            refusal: self.device_error.as_deref(),
+        };
+        let again = Again { words: voice::REFRESH, disabled: link.is_none_or(|link| !link.is_ready()) || self.devices.is_pending() };
+        let (chosen, refresh) = listed_choice_row(ui, theme, page, row, again);
         if refresh && let Some(link) = link {
             self.read_devices(link);
             ui.request_repaint();
         }
-        (chosen != saved && !disabled).then(|| json!({ "output_device": chosen }))
+        chosen.map(|chosen| json!({ "output_device": chosen }))
     }
 
     /// The server of a role of speech.cpp, its model (when bundled), and its voice. Answers the change.
@@ -1021,7 +1010,7 @@ impl TtsPage {
             disabled,
             refusal: busy_message.as_deref(),
         };
-        let chosen = choice_row(ui, theme, page, row);
+        let chosen = working_choice_row(ui, theme, page, row, self.downloads.field_work(target).as_ref());
         if let Some(reason) = pick.and_then(|pick| pick.selected_reason(&value)) {
             describe(ui, theme, &reason);
         }
@@ -1388,30 +1377,28 @@ impl TtsPage {
         let mut reload = false;
         setting_row_with_focus(ui, theme, &label, None, |ui| {
             let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let state = self.server_state.clone().unwrap_or(Value::Null);
-                let mut roles = Vec::new();
-                if japanese {
-                    roles.push(Role::Japanese);
-                }
-                roles.push(Role::Multilingual);
-                for role in roles {
-                    let words = server_state_words(state.get(role.profile()).and_then(|profile| profile.get("state")).and_then(Value::as_str));
-                    let said = tr!(own_text::SERVER_STATE, server = role.heading().to_string(), state = words.to_string()).to_string();
-                    let tone = match state.get(role.profile()).and_then(|profile| profile.get("state")).and_then(Value::as_str) {
-                        Some("ready") => ReadoutTone::Active,
-                        Some("failed") => ReadoutTone::Failed,
-                        _ => ReadoutTone::Info,
-                    };
-                    status_readout(ui, theme, tone, &said);
-                }
-                let words = speech_servers::RELOAD.to_string();
-                let busy = link.is_none_or(|link| !link.is_ready()) || self.servers.is_pending();
-                let button = ui.button(&words).small().outline().disabled(busy).response();
-                if !busy {
-                    page.tab_stop(&button);
-                }
-                reload = button.clicked() && !busy;
+            ui.row().w_fill().gap(theme.spacing.small).items_start().children(|ui| {
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    let state = self.server_state.clone().unwrap_or(Value::Null);
+                    let mut roles = Vec::new();
+                    if japanese {
+                        roles.push(Role::Japanese);
+                    }
+                    roles.push(Role::Multilingual);
+                    for role in roles {
+                        let words = server_state_words(state.get(role.profile()).and_then(|profile| profile.get("state")).and_then(Value::as_str));
+                        let said = tr!(own_text::SERVER_STATE, server = role.heading().to_string(), state = words.to_string()).to_string();
+                        let tone = match state.get(role.profile()).and_then(|profile| profile.get("state")).and_then(Value::as_str) {
+                            Some("ready") => ReadoutTone::Active,
+                            Some("failed") => ReadoutTone::Failed,
+                            _ => ReadoutTone::Info,
+                        };
+                        status_readout(ui, theme, tone, &said);
+                    }
+                });
+                let again = Again { words: speech_servers::RELOAD, disabled: link.is_none_or(|link| !link.is_ready()) || self.servers.is_pending() };
+                let button = again_button(ui, page, &label, None, again);
+                reload = button.clicked() && !again.disabled;
                 focused |= button.focused();
             });
             focused

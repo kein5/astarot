@@ -30,7 +30,7 @@ use astarot_i18n::tr;
 use cpui::accesskit::Role;
 use cpui::{Color, Font, FontWeight, IconName, LineCap, Path, Rect, Sizing, StrokeStyle, Style, Theme, Ui};
 use segal_cpui::setting_surface::setting_group;
-use segal_cpui::{ReadoutTone, SegalTheme, status_readout, tint_over};
+use segal_cpui::{ReadoutTone, SegalTheme, status_readout, text_link, tint_over};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -972,7 +972,7 @@ fn show_holds(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: 
                 page.tab_stop(&mark);
             });
             let open = ui.key(("hold-open", held.feature.id()), |ui| {
-                ui.button(text::HOLD_OPEN_SETTINGS.to_string()).outline().small().response()
+                text_link(ui, theme, &text::HOLD_OPEN_SETTINGS.to_string(), None)
             });
             page.tab_stop(&open);
             if open.clicked() {

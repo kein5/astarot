@@ -27,7 +27,7 @@ use astarot_i18n::keys::config_page::{others as text, side_menu_labels, vrchat a
 use astarot_i18n::keys::vrchat_presence as presence_text;
 use astarot_i18n::tr;
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout, text_link};
 use serde_json::Value;
 
 use crate::core_link::{CoreLink, Push, RequestSlot, endpoint};
@@ -403,7 +403,7 @@ impl VrchatPage {
         // Reading VRChat's chatbox has a page of its own: this page ends with the way there.
         let chat_reading = tr!(side_menu_labels::OCR).to_string();
         setting_group(ui, theme, &chat_reading, |ui| {
-            let response = ui.button(tr!(astarot_i18n::keys::cpui::OPEN_PAGE, page = &chat_reading)).small().ghost().response();
+            let response = text_link(ui, theme, &tr!(astarot_i18n::keys::cpui::OPEN_PAGE, page = &chat_reading).to_string(), None);
             page.tab_stop(&response);
             if response.clicked() {
                 open = Some(PageId::Ocr);

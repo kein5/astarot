@@ -1076,7 +1076,7 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
                 "{role:?} {name} is described by {words:?}"
             );
         };
-        for button in [route_text::START, route_text::STOP, route_text::REFRESH_DEVICES] {
+        for button in [route_text::START, route_text::STOP] {
             described(Role::Button, button, route_text::START_STOP_DESCRIPTION);
         }
         described(Role::Switch, route_text::AUTO_MIC_SELECT, route_text::AUTO_MIC_SELECT_DESCRIPTION);
@@ -1308,8 +1308,8 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         "音声認識の開始／停止",
         "開始",
         "停止",
-        "デバイス更新",
         "マイクデバイス",
+        "マイクデバイス: デバイス一覧を更新",
         "出力・連携スイッチ",
         "翻訳を有効化",
         "チャットボックスに送信（OSC）",
@@ -1324,8 +1324,8 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         "Start or stop speech recognition",
         "Start",
         "Stop",
-        "Refresh devices",
         "Microphone device",
+        "Microphone device: Refresh devices",
         "Outputs and integrations",
         "Translate",
         "Send to chatbox (OSC)",

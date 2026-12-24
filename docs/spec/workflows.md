@@ -158,7 +158,7 @@ In the one-column view, the width keys, C and the zoom keys do nothing. Escape c
 
 The details stand at the right of the graph, or at the bottom in a window narrower than 960 px. The heading holds the node's switch and the button that closes them. Under it come, from the top:
 
-- The state: whether the node runs, what makes a stopped one run or why it cannot, and the memory it is predicted to use. A node stopped by safe mode also has a button to "Resources".
+- The state: whether the node runs, what makes a stopped one run or why it cannot, and the memory it is predicted to use. Where something is to be put right on another page, a link leads there, such as to "Resources" for a node stopped by safe mode.
 - "Model", for a speech recognition or text to speech node: the models to choose from, described below.
 - "Main settings": the same fields as in the card, for the kinds that have some. A translation node has its language preset (1 to 3) here.
 - "Route & behavior": the destination of the output, and whether the route is on. A translation node also has whether it translates.
@@ -484,7 +484,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 詳細はグラフの右に出る。ウィンドウの幅が960px未満のときは下に出る。見出しにノードのスイッチと閉じるボタンがある。その下は、上から次の順に並ぶ。
 
-- 状態：動いているか、止まっているノードを動かすのに要ること、または動かせない理由と、使う見込みのメモリ。安全モードで止まったノードには「リソース」を開くボタンも出る。
+- 状態：動いているか、止まっているノードを動かすのに要ること、または動かせない理由と、使う見込みのメモリ。別のページで直せることには、そこへのリンクを付ける。安全モードで止まったノードなら「リソース」へ移る。
 - 「モデル」：音声認識と読み上げのノードで、使うモデルを選ぶ一覧。下で説明する。
 - 「主な設定」：カードの中の欄と同じ項目。設定のある種類にだけ出る。翻訳のノードの言語プリセット（1〜3）はここで選ぶ。
 - 「経路と動作」：出力先と、経路を使うか。翻訳のノードでは、翻訳するかも選ぶ。

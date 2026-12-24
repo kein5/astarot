@@ -9,9 +9,9 @@
 
 
 use cpui::accesskit::Role;
-use cpui::{Align, Color, Font, FontWeight, IconName, Place, Rect, Response, Side, Ui, Widget};
+use cpui::{Align, Color, Font, FontWeight, IconName, Place, Rect, Response, Side, Theme, Ui, Widget};
 
-use crate::tokens::{SegalTheme, tint_over};
+use crate::tokens::SegalTheme;
 
 /// Width threshold (logical px) below which [`setting_row`] stacks the control beneath its label
 /// (`DESIGN.md`: "Field labels stack below 700px").
@@ -826,8 +826,7 @@ fn row_label(
     }
 }
 
-/// What a setting shows under its control while its change waits for the app to start again
-/// (`DESIGN.md`: the setting changed carries the warning badge with a plain button under it).
+/// What a setting shows under its control while its change waits for the app to start again.
 ///
 /// `badge` says that a restart is needed and `button` offers it. Nothing restarts by itself:
 /// the caller acts on the returned button's response. Place it in the row's control, under
@@ -835,33 +834,25 @@ fn row_label(
 /// row's other controls do ([`RowDescription`]); `None` outside a row.
 pub fn restart_offer(ui: &mut Ui<'_>, theme: &SegalTheme, badge: &str, button: &str, description: Option<&str>) -> Response {
     let mut response = None;
-    ui.column().items_start().gap(theme.spacing.xsmall).children(|ui| {
-        ui.row()
-            .px(theme.spacing.small)
-            .py(2.0)
-            .bg(tint_over(theme.palette.warning_tint, theme.palette.surface))
-            .border(1.0, theme.palette.state_warning)
-            .rounded(theme.radii.control)
-            .children(|ui| {
-                // Words, not only a color: the amber repeats what the badge says.
-                ui.text(badge)
-                    .text_size(theme.typography.description)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.palette.state_warning);
-            });
+    ui.column().w_fill().items_start().gap(theme.spacing.xsmall).children(|ui| {
+        status_readout(ui, theme, ReadoutTone::Warning, badge);
         response = Some(ui.button(button).small().row_description(description).response());
     });
     response.expect("the column's children run once")
 }
 
-/// Environment/status readout modeled after `DESIGN.md`'s `env-readout` (surface card with a
-/// 3 px colored accent bar on the left).
+/// A state in a line of its own under what it is about: words on the ground they stand on, without
+/// a box. A warning and a failure have a triangle before them, so that the color is not alone in
+/// telling them from a remark.
 ///
 /// One that comes or goes leaves the keyboard and the typing in the control under it. CPUI knows a
 /// container by its place among the containers beside it, and counts widgets apart from them.
 pub fn status_readout(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, text: &str) {
     ui.add(Readout { theme, tone, text });
 }
+
+/// How high a line of a readout is for its text.
+const READOUT_LINE: f32 = 1.35;
 
 struct Readout<'a> {
     theme: &'a SegalTheme,
@@ -872,44 +863,40 @@ struct Readout<'a> {
 impl Widget for Readout<'_> {
     fn show(self, ui: &mut Ui<'_>) -> Response {
         let Self { theme, tone, text } = self;
-        // The readout is the surface, tinted in the tone's color where the tone is a state.
         let p = theme.palette;
-        let (rule_color, text_color, tint) = match tone {
-            ReadoutTone::Info => (p.readout_rule, p.secondary_text, None),
-            ReadoutTone::Active => (p.state_active, p.state_active, Some(p.highlight_tint)),
-            ReadoutTone::Warning => (p.state_warning, p.state_warning, Some(p.warning_tint)),
-            ReadoutTone::Failed => (p.state_failed, p.state_failed, Some(p.failed_tint)),
+        let (color, alert) = match tone {
+            ReadoutTone::Info => (p.secondary_text, false),
+            ReadoutTone::Active => (p.state_active, false),
+            ReadoutTone::Warning => (p.state_warning, true),
+            ReadoutTone::Failed => (p.state_failed, true),
         };
-        let bg_color = tint.map_or(p.surface, |tint| tint_over(tint, p.surface));
-
+        let size = theme.typography.readout;
         let mut words = None;
-        ui.row()
-            .w_fill()
-            .bg(bg_color)
-            .border(1.0, theme.palette.border)
-            .rounded(theme.radii.control)
-            .items_stretch()
-            .children(|ui| {
-                // 3 px vertical rule on the left edge (DESIGN.md: env-readout borderLeft).
-                ui.column()
-                    .w(3.0)
-                    .bg(rule_color)
-                    .rounded(theme.radii.hairline);
-                ui.row()
-                    .w_fill()
-                    .px(12.0)
-                    .py(8.0)
-                    .items_center()
-                    .children(|ui| {
-                        words = Some(ui.text(text).aria_role(Role::Status).aria_label(text)
-                            .text_size(theme.typography.readout)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(text_color)
-                            .response());
-                    });
-            });
+        ui.row().w_fill().py(2.0).gap(theme.spacing.xsmall + 2.0).items_start().children(|ui| {
+            if alert {
+                // As high as a line, so that it stands beside the first one of words that wrap.
+                ui.row().h((size * READOUT_LINE).round()).items_center().children(|ui| {
+                    ui.icon(IconName::Warning).size(size + 1.0).text_color(color);
+                });
+            }
+            words = Some(ui.text(text).w_fill().aria_role(Role::Status).aria_label(text).text_size(size).text_color(color).response());
+        });
         words.expect("the row's children run once")
     }
+}
+
+/// The way to the place that puts right what the line above says: its words and an arrow, without
+/// a frame. A press opens another place, where a button changes something here. `hint` is its
+/// tooltip.
+pub fn text_link(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: Option<&str>) -> Response {
+    let quiet = Theme { accent: theme.palette.secondary_text, accent_hover: theme.palette.text, ..ui.theme() };
+    ui.with_theme(quiet, |ui| {
+        let link = ui.button(words).small().link().icon_end(IconName::ChevronRight);
+        match hint {
+            Some(hint) => link.tooltip(hint).aria_description(hint).response(),
+            None => link.response(),
+        }
+    })
 }
 
 #[cfg(test)]

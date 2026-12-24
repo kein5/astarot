@@ -23,9 +23,10 @@ mod rows;
 pub(crate) use rows::{menu_field, menu_field_width};
 use rows::{RowWords, button_row, card, card_body, field_group, fold_row, switch_row};
 use astarot_platform::{PickKind, TalkAction};
+use crate::way_out::{open_page, told_with_link};
 use crate::core_link::talk_ai::{Mode, Snapshot};
 use cpui::{FontWeight, Key, Rect, Response, Style, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastPlacement, ToastTone, danger_theme, group, idle_danger_theme, place_toasts, progress, scaled_switch, status_readout, toast};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastPlacement, ToastTone, danger_theme, group, idle_danger_theme, place_toasts, progress, scaled_switch, status_readout, text_link, toast};
 
 use crate::feature_switches::{Feature, SwitchView};
 use crate::language_settings::LanguageView;
@@ -520,10 +521,10 @@ impl ControlPanel {
 
     /// What was refused and the way to the page that resolves it.
     fn refusal(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, refusal: &PanelRefusal, actions: &mut Vec<PanelAction>) {
-        status_readout(ui, theme, ReadoutTone::Failed, &refusal.words);
-        let Some(page) = refusal.page else { return };
-        let open = tr!(main_page::feature_settings::OPEN_PAGE, page = page.label().to_string()).to_string();
-        let open = ui.button(open).small().outline().response();
+        let Some(page) = refusal.page else {
+            return status_readout(ui, theme, ReadoutTone::Failed, &refusal.words);
+        };
+        let open = told_with_link(ui, theme, ReadoutTone::Failed, &refusal.words, &open_page(page));
         self.stops.add(&open);
         if open.clicked() {
             actions.push(PanelAction::OpenSettingsPage(page));
@@ -722,8 +723,7 @@ impl ControlPanel {
                 if self.setup_open {
                     for line in &projects.setup { status_readout(ui, theme, ReadoutTone::Warning, line); }
                     if !projects.setup.is_empty() {
-                        let open = tr!(main_page::feature_settings::OPEN_PAGE, page = PageId::Device.label().to_string()).to_string();
-                        let open = ui.button(open).small().outline().response();
+                        let open = text_link(ui, theme, &open_page(PageId::Device), None);
                         self.stops.add(&open);
                         if open.clicked() {
                             actions.push(PanelAction::OpenSettingsPage(PageId::Device));
@@ -967,10 +967,8 @@ impl ControlPanel {
             card_body(ui, theme, theme.spacing.small, |ui| self.refusal(ui, theme, refusal, actions));
         } else if let Some(block) = switch.block.as_ref().filter(|_| cx.explained == Some(switch.feature)) {
             card_body(ui, theme, theme.spacing.small, |ui| {
-                status_readout(ui, theme, ReadoutTone::Warning, &block.words());
                 let page = block.page(switch.feature);
-                let open = tr!(main_page::feature_settings::OPEN_PAGE, page = page.label().to_string()).to_string();
-                let open = ui.button(open).small().outline().response();
+                let open = told_with_link(ui, theme, ReadoutTone::Warning, &block.words(), &open_page(page));
                 self.stops.add(&open);
                 if open.clicked() {
                     actions.push(PanelAction::OpenSettingsPage(page));
