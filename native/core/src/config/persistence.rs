@@ -31,7 +31,8 @@
 //!   changes are saved 2 s after the last one; a few at once. A failed save is reported once,
 //!   tried again every 30 s while the values stay in memory, and its recovery is reported too.
 //!   A save that only found another writer at work is made again after 1 s, and is reported when
-//!   that has gone on for 10 s.
+//!   that has gone on for 10 s. On Windows a save waits a moment for another program that has the
+//!   file open.
 //!   At start the file is written only when that changes what it holds (or, on Unix, when others
 //!   may read it): the Python backend wrote it on every start (#560).
 //! - API keys are not written to `config.json` but to a store of their own ([`secrets`]: the OS
@@ -172,6 +173,14 @@ const SAVE_RETRY: Duration = Duration::from_secs(30);
 const BUSY_RETRY: Duration = Duration::from_secs(1);
 /// For how long other writers may keep the settings from being saved before that is told.
 const BUSY_UNTOLD: Duration = Duration::from_secs(10);
+/// How many times a save is made again while another program has `config.json` open, and how long
+/// it waits before each ([`write_config`]). Chromium's `ImportantFileWriter` does the same.
+#[cfg(not(test))]
+const HELD_OPEN_RETRIES: u32 = 5;
+/// Enough that a stall of the test machine does not decide a test.
+#[cfg(test)]
+const HELD_OPEN_RETRIES: u32 = 300;
+const HELD_OPEN_WAIT: Duration = Duration::from_millis(100);
 
 /// Where a failed or recovered save is reported.
 pub type SaveFailed = Arc<dyn Fn(&str, &Path) + Send + Sync>;
@@ -1471,9 +1480,33 @@ fn owner_only(path: &Path) -> bool {
 }
 
 /// Writes the file under the shared lock, through a fresh temporary file and a rename.
+///
+/// A save that another program may refuse only for a moment ([`may_be_held_open`]) is made again:
+/// nothing does that for the save at exit, and the last changes would be lost. The lock is free
+/// between the tries, because the microphone caption permission is withdrawn under it.
 pub(crate) fn write_config(path: &Path, value: &Value) -> io::Result<()> {
-    let _lock = lock::FileLock::for_save(&path.with_file_name("config.json.lock"))?;
-    replace_locked(path, value)
+    let mut retries = HELD_OPEN_RETRIES;
+    loop {
+        let lock = lock::FileLock::for_save(&path.with_file_name("config.json.lock"))?;
+        match replace_locked(path, value) {
+            Err(error) if retries > 0 && may_be_held_open(&error, path) => {
+                drop(lock);
+                retries -= 1;
+                std::thread::sleep(HELD_OPEN_WAIT);
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Whether `path` could not be replaced because, as far as the error tells, a program has it open,
+/// as virus scanners and backups do for a moment. Only Windows refuses that
+/// (`ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`). It says the first of a missing permission
+/// too, which cannot be told apart, and of a folder and a read-only file, which can.
+fn may_be_held_open(error: &io::Error, path: &Path) -> bool {
+    cfg!(windows)
+        && matches!(error.raw_os_error(), Some(5 | 32))
+        && !fs::metadata(path).is_ok_and(|kept| kept.is_dir() || kept.permissions().readonly())
 }
 
 /// Delete only the original document under the same lock as a save.
@@ -1891,6 +1924,96 @@ mod persistence_api_tests {
         blocked.set("UI_SCALING", serde_json::json!(140)).unwrap();
         assert!(!blocked.holds_unsaved_change());
         blocked.close();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_close_saves_a_change_while_another_program_has_the_file_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        let file = dir.path().join("config.json");
+        let held = hold_open(&file);
+
+        config.set("UI_SCALING", serde_json::json!(140)).unwrap();
+        std::thread::scope(|scope| {
+            let closing = scope.spawn(|| config.close());
+            // Each try writes a temporary file of its own name, so the fourth name follows three
+            // refusals.
+            let mut tries = std::collections::HashSet::new();
+            while tries.len() < 4 && !closing.is_finished() {
+                tries.extend(temporaries(dir.path()));
+                std::thread::yield_now();
+            }
+            drop(held);
+        });
+        let kept: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(kept["UI_SCALING"], serde_json::json!(140));
+        assert!(!config.holds_unsaved_change() && !config.persistence_status().is_failed());
+    }
+
+    /// Another program opens the file without `FILE_SHARE_DELETE`: Windows then lets nothing take
+    /// its place.
+    #[cfg(windows)]
+    fn hold_open(file: &Path) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(file).unwrap()
+    }
+
+    #[cfg(windows)]
+    fn temporaries(folder: &Path) -> Vec<std::ffi::OsString> {
+        fs::read_dir(folder).unwrap().flatten().map(|entry| entry.file_name()).filter(|name| name.to_string_lossy().ends_with(".tmp")).collect()
+    }
+
+    /// The caption permission is a file of its own under the same lock ([`write_project`]).
+    #[cfg(windows)]
+    #[test]
+    fn a_permission_is_withdrawn_while_a_save_waits_for_another_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        let permission = dir.path().join("permission.json");
+        let granted = serde_json::json!({ "granted": true });
+        write_project(&permission, None, &granted).unwrap();
+        let held = hold_open(&dir.path().join("config.json"));
+        std::thread::scope(|scope| {
+            let saving = scope.spawn(|| config.try_save_now());
+            while temporaries(dir.path()).is_empty() && !saving.is_finished() {
+                std::thread::yield_now();
+            }
+            // A slow flush of the save can take the lock's whole wait once, so more than one try.
+            let mut withdrawn = write_project(&permission, Some(&granted), &Value::Null);
+            while withdrawn.is_err() && !saving.is_finished() {
+                withdrawn = write_project(&permission, Some(&granted), &Value::Null);
+            }
+            let still_saving = !saving.is_finished();
+            drop(held);
+            assert!(withdrawn.is_ok() && still_saving, "{withdrawn:?}");
+            assert_eq!(saving.join().unwrap(), SaveOutcome::Saved);
+        });
+        config.close();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_save_does_not_wait_for_a_read_only_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        let file = dir.path().join("config.json");
+        let read_only = |on: bool| {
+            let mut permissions = fs::metadata(&file).unwrap().permissions();
+            permissions.set_readonly(on);
+            fs::set_permissions(&file, permissions).unwrap();
+        };
+        read_only(true);
+        let began = Instant::now();
+        assert_eq!(config.try_save_now(), SaveOutcome::Failed { reason: "permission_denied".into() });
+        assert!(began.elapsed() < HELD_OPEN_WAIT * HELD_OPEN_RETRIES);
+        read_only(false);
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        config.close();
     }
 
     #[test]
