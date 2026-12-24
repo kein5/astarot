@@ -264,6 +264,11 @@ mod tests {
         let picks = downloads.recommendations(None);
         assert_eq!(downloads.model_options("asr", picks.mic)[0].0, "dialogue");
         assert_eq!(downloads.model_options("asr", picks.listening)[0].0, "large");
+        let for_listening = |id: &str| picks.only_for_listening(downloads.models.iter().find(|model| model.id == id).unwrap());
+        assert_eq!(["dialogue", "large", "small"].map(for_listening), [false, true, false]);
+        // One model recommended for both inputs is offered for the user's own voice first.
+        let both = Picks { mic: picks.listening, ..picks };
+        assert!(!both.only_for_listening(both.listening.unwrap().model));
         assert_eq!(downloads.model_options("japanese", picks.voice).len(), 1);
         assert_eq!(downloads.find_by_path("japanese", "saved").unwrap().id, "v4");
         downloads.apply_state(&json!({"downloaded":{"v4":{"model":"saved"}, "v5":{"model":"new"}}}));

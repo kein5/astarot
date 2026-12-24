@@ -669,10 +669,54 @@ pub fn found_choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'
     choice(ui, theme, page, row, true)
 }
 
+/// How long a choice is shown before the core's value follows.
+const FOLLOWS_WITHIN: Duration = Duration::from_secs(1);
+
+/// What was chosen in a [`combo_field`], and the saved value until then.
+struct Asked {
+    from: String,
+    to: String,
+    at: Instant,
+    /// Whether the field took no change since: it waits for the answer.
+    waited: bool,
+}
+
+/// A field with a choice among many, found by typing a part of its name. Answers the choice to
+/// save when another one was chosen.
+///
+/// It shows the choice until `value` follows, or until the field takes a change again without
+/// it: the old name between the two would leave a part of the new one selected.
+pub fn combo_field(ui: &mut Ui<'_>, name: &str, hint: Option<&str>, value: &str, options: &[(String, String)], disabled: bool) -> (Response, Option<String>) {
+    let now = ui.input().time.unwrap_or_else(Instant::now);
+    let asked = ui.local_mut("asked", || None::<Asked>, |asked| {
+        if let Some(it) = asked {
+            let answered = it.waited && !disabled;
+            it.waited |= disabled;
+            if value != it.from || answered || now.saturating_duration_since(it.at) >= FOLLOWS_WITHIN {
+                *asked = None;
+            }
+        }
+        asked.as_ref().map(|it| it.to.clone())
+    });
+    if asked.is_some() {
+        ui.request_repaint_after(FOLLOWS_WITHIN);
+    }
+    let mut shown = asked.unwrap_or_else(|| value.to_owned());
+    let before = shown.clone();
+    let response = ui.combobox(&mut shown, options).w_fill().disabled(disabled).aria_label(name).row_description(hint).response();
+    if shown == before || disabled {
+        return (response, None);
+    }
+    ui.local_mut("asked", || None::<Asked>, |asked| {
+        *asked = Some(Asked { from: value.to_owned(), to: shown.clone(), at: now, waited: false });
+    });
+    (response, Some(shown))
+}
+
 fn choice(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_>, typed: bool) -> Option<String> {
     let label = row.label.to_string();
     let description = row.description.map(|key| key.to_string());
-    let mut chosen = row.value.to_owned();
+    let mut save = None;
     page.row(ui, row.id, 0.0, |ui, page| {
         setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
             let mut focused = false;
@@ -680,10 +724,13 @@ fn choice(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: Choic
                 let reason = row.blocked.map(|key| key.to_string());
                 let hint = [description.as_deref(), reason.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
                 let hint = (!hint.is_empty()).then_some(hint.as_str());
-                let response = if typed {
-                    ui.combobox(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).row_description(hint).response()
+                let response;
+                (response, save) = if typed {
+                    combo_field(ui, &label, hint, row.value, row.options, row.disabled)
                 } else {
-                    ui.select(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).row_description(hint).response()
+                    let mut chosen = row.value.to_owned();
+                    let response = ui.select(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).row_description(hint).response();
+                    (response, (chosen != row.value && !row.disabled).then_some(chosen))
                 };
                 land(ui, page, row.id, &response, row.disabled);
                 focused = response.focused();
@@ -692,7 +739,7 @@ fn choice(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: Choic
             focused
         });
     });
-    (chosen != row.value && !row.disabled).then_some(chosen)
+    save
 }
 
 /// A sample value as an empty field shows it, said to be an example. A field that refuses an
@@ -1155,6 +1202,62 @@ mod tests {
         assert!(!writes.has_pending());
         assert_eq!(writes.list_state("provider", false, false), feedback::LIST_FAILED);
         assert_eq!(writes.refusal("provider"), Some(feedback::SAVE_FAILED.to_string().as_str()));
+    }
+
+    #[test]
+    fn a_choice_stays_in_its_field_until_the_core_has_it_or_refuses_it() {
+        use cpui::{Context, Key as Button, Offscreen};
+
+        struct Field {
+            value: String,
+            busy: bool,
+            asked: Vec<String>,
+        }
+        impl cpui::App for Field {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let options = [("ja", "日本語"), ("en", "英語（アイルランド）"), ("ko", "韓国語")].map(|(id, name)| (id.to_owned(), name.to_owned()));
+                let (_, chosen) = ui.key("field", |ui| combo_field(ui, "言語", None, &self.value, &options, self.busy));
+                if let Some(chosen) = chosen {
+                    self.asked.push(chosen);
+                    self.busy = true;
+                }
+            }
+        }
+        let mut field = Field { value: "ja".into(), busy: false, asked: Vec::new() };
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(400.0, 400.0, 1.0).expect("offscreen");
+        let start = Instant::now();
+        let mut ms = 0;
+        let mut frame = |ctx: &mut Context, field: &mut Field, key: Option<Button>| {
+            ms += 16;
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            if let Some(key) = key {
+                ctx.input.push_key(key);
+            }
+            let _ = ctx.frame(&mut target, field);
+            ctx.accessibility().nodes.iter().find(|(_, n)| n.label() == Some("言語")).and_then(|(_, n)| n.value().map(str::to_owned)).expect("the field")
+        };
+        frame(&mut ctx, &mut field, None);
+        for key in [Button::Tab, Button::Down, Button::Down] {
+            assert_eq!(frame(&mut ctx, &mut field, Some(key)), "日本語");
+        }
+        assert_eq!(frame(&mut ctx, &mut field, Some(Button::Enter)), "英語（アイルランド）");
+        assert_eq!(field.asked, ["en"], "asked once");
+        for _ in 0..3 {
+            assert_eq!(frame(&mut ctx, &mut field, None), "英語（アイルランド）", "the old name does not come back");
+        }
+        (field.value, field.busy) = ("en".into(), false);
+        assert_eq!(frame(&mut ctx, &mut field, None), "英語（アイルランド）");
+
+        // Refused: the field takes a change again, and the core kept what it had.
+        for key in [Button::Down, Button::Down, Button::Enter] {
+            frame(&mut ctx, &mut field, Some(key));
+        }
+        assert_eq!(field.asked, ["en", "ko"]);
+        assert_eq!(frame(&mut ctx, &mut field, None), "韓国語");
+        field.busy = false;
+        assert_eq!(frame(&mut ctx, &mut field, None), "英語（アイルランド）");
     }
 
     #[test]

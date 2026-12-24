@@ -1850,7 +1850,7 @@ source_models:
   title: "Each input's speech recognition model"
   mic: "Mic input's model"
   help: "Choose a downloaded model. You can get more from the list below."
-  none_on_pc: "No speech recognition model is on your PC yet. Download one under “On your PC (speech.cpp)” below, then choose it here."
+  none_on_pc: "No speech recognition model is on your PC yet. Download one from the list below, then choose it here."
   running: "The models cannot change while an ASR server runs. Turn Mic input and Listening off to stop it."
   unset: "Not set"
 
@@ -4752,7 +4752,7 @@ cpui:
             language_of_preset: "{{languages}} (language preset)"
             language_unsupported: "{{model}} does not recognize {{language}}. Choose another language, or a model that recognizes it."
             language_undetected: "{{model}} cannot detect the language. Choose the language, or a model that detects it."
-            language_only: "{{model}} only recognizes {{language}}. To hear another language, download a model that recognizes it under “On your PC (speech.cpp)” below."
+            language_only: "{{model}} only recognizes {{language}}. To hear another language, download a model that recognizes it from the list below."
             choose_engine: "To use the downloaded models, choose “Local (speech.cpp)” as the recognition engine and select the bundled server."
             setup_needs_both: "Local speech recognition needs a speech recognition model and Silero VAD. Download and apply both under \"On your PC (speech.cpp)\" below, or choose an API engine."
             setup_needs_model: "No speech recognition model is set yet. Choose or download one under \"On your PC (speech.cpp)\" below."

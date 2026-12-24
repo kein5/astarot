@@ -904,6 +904,39 @@ mod tests {
     }
 
     #[test]
+    fn speech_that_waited_for_a_stop_says_that_it_was_stopped() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let outputs = |chatbox: &str, speech: &str| json!({ "chatbox": { "state": chatbox, "at_ms": null }, "speech": { "state": speech, "at_ms": null } });
+        let mut log = IoLog::default();
+        heard(&mut log, &[
+            trace("m-1", "chat", "あとで", outputs("off", "queued")),
+            trace("m-2", "chat", "いま", outputs("sent", "queued")),
+            trace("m-3", "chat", "読んだ", outputs("off", "playing")),
+            trace("m-4", "chat", "だめ", outputs("failed", "queued")),
+        ]);
+        let told = |log: &IoLog, at: usize| {
+            let entry = &log.entries()[at];
+            (entry.mark(Instant::now()).unwrap().text, entry.explanation(Instant::now()), entry.explains_speech())
+        };
+        let waiting = (0..4).map(|at| told(&log, at)).collect::<Vec<_>>();
+        log.speech_stopped(None);
+        assert_eq!((0..4).map(|at| told(&log, at)).collect::<Vec<_>>(), waiting);
+
+        let stop = Instant::now();
+        log.speech_stopped(Some(stop));
+        assert_eq!(told(&log, 0), ("読み上げ中止".into(), Some("読み上げが始まる前に止めました".into()), true));
+        assert_eq!(told(&log, 1), ("送信済み".into(), Some("VRChatには送信しました。読み上げは始まる前に止めました".into()), true));
+        assert_eq!(told(&log, 2), waiting[2], "it was read before the stop");
+        assert_eq!(told(&log, 3), waiting[3], "that it was not sent comes first");
+        assert!(!log.entries()[0].waits() && log.entries()[0].mark(stop + SETTLES_WITHIN).unwrap().text == "読み上げ中止");
+
+        // The core tells of a line from before the stop again, and of one that came after it.
+        heard(&mut log, &[trace("m-1", "chat", "あとで", outputs("off", "queued")), trace("m-5", "chat", "次", outputs("off", "queued"))]);
+        log.speech_stopped(Some(stop));
+        assert_eq!((told(&log, 0).0.as_str(), told(&log, 4).0.as_str()), ("読み上げ中止", "読み上げ待ち"));
+    }
+
+    #[test]
     fn the_oldest_entries_give_way_and_the_rest_keep_their_numbers() {
         let mut log = IoLog::default();
         let notice = |text: String| Notice { tone: NoticeTone::Warning, text, key: "k".into(), sticky: false, replaces: None };

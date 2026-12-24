@@ -182,10 +182,10 @@ Every setting saves by itself; there is no save button (#1111). The line under t
 
 Showing and searching language names and country or region names:
 
-- Display names and accessible names on the main screen and in Settings come from `Intl.DisplayNames` with the current i18next UI language. Language tags are split into language, script and region with `Intl.Locale`. The script is kept so that Simplified and Traditional Chinese are told apart. Switching the UI language also updates the display.
+- The names shown in the lists, the summaries and the accessible names come from `language_names` in `locales/`, in the current UI language. Simplified and Traditional Chinese have names of their own. Switching the UI language also updates the display.
 - The Google column of `native/core/data/transcription_languages.json` defines the language tags.
-- If there is no tag, the tag is invalid or the platform cannot return a display name, the original English name is used. The fallbacks for language and region are independent.
-- The language lists on the main screen and in VR are sorted by display name with `Intl.Collator`. Search covers language and region names in the UI language and in English, and ignores case and full-width versus half-width. Enter picks the first candidate shown, but not while the IME is committing a conversion. In VR, nothing changes if the first candidate is already selected or unavailable.
+- A language or a country without a name there is shown by its original English name. The fallbacks for the two are independent.
+- The lists of your language and of the target languages are sorted by the names shown. What is typed in the field filters them by those names, ignoring case, and Enter picks the first candidate. The field shows the new choice while the core saves it, and goes back to the old one if the core refuses it.
 - The VR language list keeps 2 columns, and when there are 50 or more candidates before a search, it draws only the rows near the visible area. The selected candidate is shown when the list opens, and a search goes back to the top. Candidates off screen can still be reached with the initial-letter buttons or Tab, and candidates that are busy or unavailable still cannot be chosen, as before. Sorting happens only when the candidates or the UI language change, and a search filters that sorted result.
 - VR's "Choose from all languages" has buttons that scroll to the first candidate for an initial letter of the language names shown. Japanese uses the ア, カ, サ, タ, ナ, ハ, マ, ヤ, ラ and ワ rows plus "Other" (kanji and other scripts), English uses A to Z and Korean uses the Hangul initial consonants; only groups that have candidates are shown. In Japanese, voiced and semi-voiced kana, small kana, hiragana and half-width katakana are put in their base row, and a leading long-vowel mark is skipped. ン goes in the ワ row. English and Korean also have "Other" for names that cannot be classified. Chinese (Traditional and Simplified) and unsupported UI languages get no jump buttons: readings and stroke counts are not guessed, and the list and search are used instead. The buttons do not change the sort order or the selected value, and they follow filtering and UI language changes. They are not added to the desktop language list.
 - Settings search also matches the language names for OCR, the UI language and downloaded real-time ASR models, in the UI language and in English. Each UI language choice also shows that language's own name for itself.
@@ -524,10 +524,10 @@ VAD の取得開始を再試行するのは、ほかの取得が終わったこ�
 
 言語名と国・地域名の表示・検索:
 
-- メイン画面と設定の表示名とアクセシブル名は、現在のi18nextのUI言語を指定した`Intl.DisplayNames`で求める。言語のタグは`Intl.Locale`で言語・文字体系・地域に分ける。文字体系を残して中国語の簡体字・繁体字を区別する。UI言語を切り替えたら表示も更新する。
+- 一覧、要約、アクセシブル名に出す名前は、`locales/`の`language_names`から、いまのUI言語で取る。中国語の簡体字と繁体字は別の名前を持つ。UI言語を切り替えたら表示も更新する。
 - 言語タグの正本は `native/core/data/transcription_languages.json` の Google 列です。
-- タグがない、タグが不正、またはプラットフォームが表示名を返せない場合は元の英語名に戻す。言語と地域のフォールバックは独立している。
-- メインとVRの言語一覧は`Intl.Collator`で表示名順に並べる。検索はUI言語と英語の言語名・地域名を対象にし、大文字小文字と全角・半角を区別しない。Enterで表示中の先頭候補を選ぶが、IMEの変換確定中は選ばない。VRでは先頭候補が選択済み・利用不可なら変更しない。
+- そこに名前のない言語や国は、元の英語名で出す。言語と国のフォールバックは独立している。
+- 自分の言語と相手の言語の一覧は、表示する名前の順に並べる。欄に入力した文字で、その名前を絞り込む。大文字と小文字は区別しない。Enterで先頭の候補を選ぶ。中核が保存するあいだも、欄には新しい選択を出す。中核が断ったら、元の選択に戻す。
 - VRの言語一覧は2列を保ち、検索前の候補が50件以上なら画面周辺の行だけを描画する。選択済みの候補は一覧を開いたときに表示し、検索すると先頭へ戻す。画面外の候補にも頭文字のボタンやTabで移動でき、処理中や利用不可の候補は従来どおり選べない。並べ替えは候補かUI言語が変わったときだけ行い、検索ではその結果を絞り込む。
 - VRの「すべての言語から選ぶ」には、表示中の言語名の頭文字から先頭候補へスクロールするボタンを置く。日本語はア・カ・サ・タ・ナ・ハ・マ・ヤ・ラ・ワの行と「その他」（漢字や別の文字体系）、英語はA〜Z、韓国語はハングルの初声を使い、候補のあるグループだけ表示する。日本語の濁音・半濁音、小書き、ひらがな、半角カナは元の行にまとめ、先頭の長音符は飛ばす。ンはワ行に含める。英語と韓国語にも分類できない名前の「その他」がある。中国語（繁体字・簡体字）と未対応のUI言語にはジャンプを置かない。読みや画数を推測せず、一覧と検索を使う。ボタンは並び順や選択値を変えず、絞り込みとUI言語の変更に追従する。デスクトップの言語一覧には追加しない。
 - 設定検索もOCR、UI言語、取得済みのリアルタイムASRモデルの言語名をUI言語と英語で検索する。UI言語の選択肢には、その言語の自称も併記する。

@@ -34,6 +34,7 @@ use crate::notices::STARTUP_STEPS;
 use astarot_core::controller::messages::plan::Project;
 use crate::io_flow::{FileAction, Projects, FlowView, GpuView, LaneView, is_failure};
 use crate::quick_settings::QuickView;
+use crate::setting_rows::combo_field;
 use crate::settings_frame::PageId;
 use crate::tab_stops::TabStops;
 use crate::voice_controls::{STOPPED_FOR, StopPhase, VoiceState};
@@ -818,14 +819,11 @@ impl ControlPanel {
         });
         field_group(ui, theme, |ui| {
             ui.text(tr!(main_page::YOUR_LANGUAGE)).text_size(small).text_color(quiet);
-            let mut yours = view.yours.clone();
-            let field = ui.combobox(&mut yours, &view.languages).w_fill().disabled(locked).aria_label(tr!(main_page::YOUR_LANGUAGE)).response();
+            let (field, yours) = combo_field(ui, &main_page::YOUR_LANGUAGE.to_string(), None, &view.yours, &view.languages, locked);
             if !locked {
                 self.stops.add(&field);
             }
-            if yours != view.yours {
-                actions.push(PanelAction::SetYourLanguage(yours));
-            }
+            actions.extend(yours.map(PanelAction::SetYourLanguage));
         });
         field_group(ui, theme, |ui| {
             // The swap stands between the two sides that it swaps.
@@ -840,15 +838,12 @@ impl ControlPanel {
                 }
             });
             for (index, (key, _)) in view.targets.iter().enumerate().filter(|(_, (_, used))| *used) {
-                let mut chosen = key.clone();
                 let said = [main_page::TARGET_LANGUAGE.to_string(), (index + 1).to_string()].join(" ");
-                let field = ui.key(("target-language", index), |ui| ui.combobox(&mut chosen, &view.languages).w_fill().disabled(locked).aria_label(&said).response());
+                let (field, chosen) = ui.key(("target-language", index), |ui| combo_field(ui, &said, None, key, &view.languages, locked));
                 if !locked {
                     self.stops.add(&field);
                 }
-                if chosen != *key {
-                    actions.push(PanelAction::SetTargetLanguage(index, chosen));
-                }
+                actions.extend(chosen.map(|chosen| PanelAction::SetTargetLanguage(index, chosen)));
             }
             ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
                 let counts = [

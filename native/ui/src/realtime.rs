@@ -24,6 +24,7 @@ use cpui::Waker;
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, Hooks};
+use crate::feature_switches::Feature;
 
 const DEFAULT_CAPTION_RECT: OverlayRect = OverlayRect {
     x: 120,
@@ -240,6 +241,8 @@ pub struct RealtimeSnapshot {
     pub last_error: Option<String>,
     pub last_error_code: Option<String>,
     pub last_error_page: Option<crate::settings_frame::PageId>,
+    /// The switch whose press or work failed so, when it is about one.
+    pub last_error_switch: Option<Feature>,
     pub backend_exit_code: Option<i32>,
 }
 
@@ -395,11 +398,13 @@ impl SharedState {
             snap.last_error = Some(tr!(text::BACKEND_EXITED, code = code.to_string()).to_string());
             snap.last_error_code = Some("backend_exited".to_owned());
             snap.last_error_page = None;
+            snap.last_error_switch = None;
         } else if let Some((endpoint, status, result)) = &self.last_error_source {
             let (text, code, page) = extract_error(endpoint, *status, result);
             snap.last_error = Some(text);
             snap.last_error_code = code;
             snap.last_error_page = page;
+            snap.last_error_switch = switch_of(endpoint, result);
         }
         if let Some(key) = self.mute_sync_notice_key {
             snap.mute_sync_notice = Some(key.to_string());
@@ -412,13 +417,15 @@ impl SharedState {
         self.snapshot.last_error = Some(text);
         self.snapshot.last_error_code = code;
         self.snapshot.last_error_page = page;
+        self.snapshot.last_error_switch = switch_of(endpoint, result);
         self.last_error_source = Some((endpoint.to_owned(), status, result.clone()));
     }
 
-    fn set_local_error(&mut self, text: String, page: Option<crate::settings_frame::PageId>) {
+    fn set_local_error(&mut self, text: String, page: Option<crate::settings_frame::PageId>, switch: Option<Feature>) {
         self.snapshot.last_error = Some(text);
         self.snapshot.last_error_code = None;
         self.snapshot.last_error_page = page;
+        self.snapshot.last_error_switch = switch;
         self.last_error_source = None;
     }
 
@@ -426,6 +433,7 @@ impl SharedState {
         self.snapshot.last_error = None;
         self.snapshot.last_error_code = None;
         self.snapshot.last_error_page = None;
+        self.snapshot.last_error_switch = None;
         self.last_error_source = None;
     }
     /// Whether a start is waiting to be sent or unanswered, or a stop is unanswered. Never once
@@ -1047,6 +1055,7 @@ impl RealtimeController {
             last_error: None,
             last_error_code: None,
             last_error_page: None,
+            last_error_switch: None,
             backend_exit_code: None,
         };
 
@@ -1772,6 +1781,23 @@ fn default_page_for_endpoint(endpoint: &str) -> Option<crate::settings_frame::Pa
     }
 }
 
+/// The switch that an answer or a line of `endpoint` is about.
+fn switch_of(endpoint: &str, result: &Value) -> Option<Feature> {
+    match endpoint {
+        "/set/enable/transcription_send" | "/set/disable/transcription_send" => Some(Feature::MicInput),
+        "/run/transcription_recognition_error" if result["source"] == "speaker" => Some(Feature::Listening),
+        "/run/transcription_recognition_error" => Some(Feature::MicInput),
+        "/run/error_device" => match result["error_code"].as_str() {
+            Some("DEVICE_NO_MIC") => Some(Feature::MicInput),
+            Some("DEVICE_NO_SPEAKER") => Some(Feature::Listening),
+            _ => None,
+        },
+        "/run/disable_tts" => Some(Feature::Tts),
+        "/set/enable/translation" | "/set/disable/translation" | "/run/error_translation_mic_vram_overflow" => Some(Feature::Translation),
+        _ => None,
+    }
+}
+
 fn extract_error(endpoint: &str, status: u16, result: &Value) -> (String, Option<String>, Option<crate::settings_frame::PageId>) {
     let code = result
         .as_object()
@@ -2150,7 +2176,7 @@ fn handle_backend_line(
                     if status >= 400 {
                         guard.set_error(endpoint, status, result);
                     } else {
-                        guard.set_local_error(tr!(text::AUTO_MIC_OFF_FAILED).to_string(), Some(crate::settings_frame::PageId::Device));
+                        guard.set_local_error(tr!(text::AUTO_MIC_OFF_FAILED).to_string(), Some(crate::settings_frame::PageId::Device), None);
                     }
                     guard.pending_mic_op = None;
                     guard.mic_op_in_flight = false;
@@ -2226,7 +2252,7 @@ fn handle_backend_line(
                     if status >= 400 {
                         guard.set_error(endpoint, status, result);
                     } else {
-                        guard.set_local_error(tr!(text::MIC_START_FAILED).to_string(), Some(crate::settings_frame::PageId::Transcription));
+                        guard.set_local_error(tr!(text::MIC_START_FAILED).to_string(), Some(crate::settings_frame::PageId::Transcription), Some(Feature::MicInput));
                     }
                 }
             }
@@ -2273,7 +2299,7 @@ fn handle_backend_line(
                         if status >= 400 {
                             guard.set_error(endpoint, status, result);
                         } else {
-                            guard.set_local_error(tr!(text::MIC_STOP_UNCONFIRMED).to_string(), Some(crate::settings_frame::PageId::Transcription));
+                            guard.set_local_error(tr!(text::MIC_STOP_UNCONFIRMED).to_string(), Some(crate::settings_frame::PageId::Transcription), Some(Feature::MicInput));
                         }
                     }
                 }
@@ -2853,6 +2879,7 @@ mod tests {
             last_error: None,
             last_error_code: None,
             last_error_page: None,
+            last_error_switch: None,
             backend_exit_code: None,
         };
         let state = Arc::new(Mutex::new(SharedState { session_epoch: 1, accepting_speech: true, ..SharedState::new(snapshot) }));
@@ -3260,10 +3287,25 @@ mod tests {
             assert_eq!(guard.snapshot.last_error_code.as_deref(), Some("TRANSCRIPTION_DEVICE_LOST"));
             assert!(guard.snapshot.last_error.as_deref().is_some_and(|e| e.contains("TRANSCRIPTION_DEVICE_LOST") && !e.contains("The device went away.")));
             assert_eq!(guard.snapshot.phase, RealtimePhase::Listening, "the listening side is not the microphone's route");
+            assert_eq!(guard.snapshot().last_error_switch, Some(Feature::Listening));
         }
 
         hear(&state, &overlay, &shutting_down, failure("mic"));
-        assert_eq!(state.lock().unwrap().snapshot.phase, RealtimePhase::Error);
+        {
+            let guard = state.lock().unwrap();
+            assert_eq!((guard.snapshot.phase, guard.snapshot().last_error_switch), (RealtimePhase::Error, Some(Feature::MicInput)));
+        }
+        // The panel says each of them at the switch it is about, and what is about none above them.
+        for (endpoint, code, switch) in [
+            ("/set/enable/transcription_send", "realtime_language_unsupported", Some(Feature::MicInput)),
+            ("/run/error_device", "DEVICE_NO_MIC", Some(Feature::MicInput)),
+            ("/run/error_device", "DEVICE_NO_SPEAKER", Some(Feature::Listening)),
+            ("/set/enable/translation", "TRANSLATION_ENGINE_UNAVAILABLE", Some(Feature::Translation)),
+            ("/set/enable/overlay_desktop", "BUSY", None),
+        ] {
+            hear(&state, &overlay, &shutting_down, json!({ "status": 400, "endpoint": endpoint, "result": { "error_code": code, "message": "" } }));
+            assert_eq!(state.lock().unwrap().snapshot().last_error_switch, switch, "{endpoint}: {code}");
+        }
     }
 
     #[test]

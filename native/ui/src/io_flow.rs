@@ -1502,14 +1502,18 @@ mod tests {
         stops.began(1);
         assert!(stops.ended(1, false));
         assert_eq!(stops.get(), Some((1, false)));
+        assert_eq!(stops.silent_from(), None, "it may still be read");
+        let before = Instant::now();
         // Two begin on two threads, and the later one is heard of first.
         stops.began(3);
         stops.began(2);
         assert!(!stops.ended(2, false));
         stops.superseded(2);
         assert_eq!(stops.get(), Some((1, false)), "neither its failure nor its start counts");
+        let after = Instant::now();
         assert!(stops.ended(3, true));
         assert_eq!(stops.get(), Some((3, true)));
+        assert!(stops.silent_from().is_some_and(|from| before <= from && from <= after), "since it began");
         stops.superseded(3);
         assert_eq!(stops.get(), None);
     }

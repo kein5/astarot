@@ -644,8 +644,11 @@ mod tests {
         assert_eq!(state.stop_phase(), StopPhase::Stopping);
         assert!(!state.press_stop(start), "a second press while stopping is not sent");
 
+        assert_eq!(state.stopped_from(), None);
+
         state.stop_answered(&json!({ "active": false, "queued": 0 }), start + Duration::from_millis(30));
         assert_eq!(state.stop_phase(), StopPhase::Stopped);
+        assert_eq!(state.stopped_from(), Some(start), "what came after the press is still read");
         assert!(state.stop_offered(), "the answer keeps its place while it is said");
         assert!(!state.can_stop());
 
@@ -670,6 +673,7 @@ mod tests {
         assert!(state.press_stop(start));
         state.stop_refused(Some("backend_unavailable"));
         assert_eq!(state.stop_phase(), StopPhase::Idle);
+        assert_eq!(state.stopped_from(), None);
         assert_eq!(
             state.refusal(),
             Some(&VoiceRefusal { action: VoiceAction::Stop, code: "backend_unavailable".into() })

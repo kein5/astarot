@@ -826,6 +826,24 @@ mod tests {
     }
 
     #[test]
+    fn with_no_engine_to_choose_the_way_leads_to_a_model() {
+        let reason_with = |no_engine_usable: bool, reason: &str| {
+            let input = json!({ "ready": false, "reason": reason, "action": "transcription" });
+            let progress = evaluate(&SetupInputs {
+                readiness: ReadinessSource::Loaded(json!({ "transcription_send": input, "transcription_receive": input })),
+                no_engine_usable,
+                focus: focus_of(Some(&[Purpose::Translation])),
+                ..SetupInputs::default()
+            });
+            assert_eq!(progress.step(SetupStepId::Models).primary_action, SetupAction::OpenPage(PageId::Transcription));
+            progress.feature(Feature::MicInput).unwrap().block.as_ref().unwrap().reason.clone()
+        };
+        assert_eq!(reason_with(false, "asr_engine"), "asr_engine");
+        assert_eq!(reason_with(true, "asr_engine"), "asr_models");
+        assert_eq!(reason_with(true, "asr_endpoint"), "asr_endpoint", "another reason stays");
+    }
+
+    #[test]
     fn downloading_translation_model_marks_models_step_waiting_when_other_features_ready() {
         let downloading = evaluate(&SetupInputs {
             readiness: ReadinessSource::Loaded(json!({

@@ -2541,6 +2541,12 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     stage.key(Key::Down);
     stage.frames_until("the core refuses what is read", |stage| stage.says("The speech settings could not be saved. Choose an output and the server to use."));
     assert_eq!(voice(&stage, "mode"), "off", "nothing was saved");
+    // It is said under the row that was changed, before the next one.
+    let refused: Vec<_> = stage.ctx.accessibility().nodes.iter()
+        .filter(|(_, n)| [n.label(), n.value()].contains(&Some("The speech settings could not be saved. Choose an output and the server to use.")))
+        .filter_map(|(_, n)| n.bounds()).collect();
+    let [row, next] = [mode, "Translation to read aloud"].map(|name| stage.node(Role::ComboBox, name).bounds().expect("bounds"));
+    assert!(!refused.is_empty() && refused.iter().all(|said| said.y0 >= row.y0 && said.y1 <= next.y0), "{refused:?} is not between {row:?} and {next:?}");
     assert_eq!(stage.node(Role::ComboBox, mode).value(), Some("Off / silent send"), "the saved choice again");
 
     // A voice name is saved on Enter; an empty field is no reference recording.

@@ -127,7 +127,7 @@ A card starts closed, and its height then depends only on the number of its port
 | Drag from a port to another port | Connects them. The wire snaps to a port that can take it |
 | Drag from a port and release over empty space | Opens "Add a node" with the kinds that fit the port |
 | Double-click empty space | Opens "Add a node" at that point |
-| "Add node" and a kind | Waits for a click on the place for the node. Escape cancels |
+| "Add node" and a kind | Waits for a click on the place for the node. Escape cancels. The node is selected once it is placed, and its details stay closed unless they were open |
 | Shift and drag over empty space | Selects several nodes, which can be aligned, duplicated or deleted together |
 | Press a wire, then its × or Delete | Removes the wire |
 | Drag empty space, or drag with the middle button | Moves the view |
@@ -285,7 +285,7 @@ The result has one line for each of the five parts: routes, downloads, speech se
 
 After a confirmed stop, the upper left of the graph says that everything is stopped and that the nodes are still on or off as they were (decided on 2026-12-23). "Restore before stop" stands beside it and turns the features that were on back on:
 
-- It does nothing if the routes or the settings have changed since.
+- If the routes or the settings have changed since, it cannot be pressed, and the reason stands beside it.
 - Talk AI stays off, and so does every feature whose output reaches a node that needs consent. The microphone stays off when it sends to the chatbox.
 - Typed messages are not sent again.
 - To record to files again, the user confirms the folder again.
@@ -451,7 +451,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 | ポートから別のポートへドラッグする | つなぐ。線は、つなげるポートに吸い付く |
 | ポートからドラッグして何もない所で離す | そのポートに合う種類だけを並べた「ノードを追加」を開く |
 | 何もない所を続けて2回押す | その位置で「ノードを追加」を開く |
-| 「ノードを追加」で種類を選ぶ | 続けて、置く位置を押す。Escでやめる |
+| 「ノードを追加」で種類を選ぶ | 続けて、置く位置を押す。Escでやめる。置いたノードは選んだ状態になる。詳細は、開いていなければ閉じたままにする |
 | Shiftを押しながら何もない所をドラッグする | 複数のノードを選ぶ。まとめて揃えたり、複製したり、削除したりできる |
 | 線を押し、×かDeleteを押す | 線を外す |
 | 何もない所をドラッグする、中ボタンでドラッグする | 表示する位置を動かす |
@@ -609,7 +609,7 @@ VRChatとの接続（OSC）も閉じる。接続は、チャットボックス�
 
 停止を確認したあとは、グラフの左上に、すべて停止中であることと、ノードのオンとオフは変わっていないことを出す（2026-12-23の決定）。その横の「止める前に戻す」は、使っていた機能をオンに戻す。
 
-- そのあと経路か設定が変わっていれば、何もしない。
+- そのあと経路か設定が変わっていれば、押せなくし、その理由を横に出す。
 - おしゃべりAIと、同意が要るノードへ出力が流れる機能はオフのままにする。チャットボックスへ送るマイクもオフのままになる。
 - 手入力のメッセージは再送しない。
 - ファイルへの記録を再開するには、保存先をもう一度確かめてもらう。

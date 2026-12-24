@@ -2923,9 +2923,8 @@ impl SettingsApp {
 
     /// Shows the notices that wait, in the window of the control panel. Each keeps the place of an
     /// earlier one about the same thing; one that tells of a failure that lasts stays until it
-    /// is closed.
-    /// What the panel says at a switch (`at_switch`) is not said again: the notice would lie over
-    /// the switches.
+    /// is closed. What the panel says at a switch (`at_switch`) is not said again: the notice
+    /// would lie over the switches.
     fn show_notices(&mut self, ui: &mut Ui<'_>, at_switch: Option<&str>) {
         if let Some((key, _)) = self.failure_shown.take_if(|(_, text)| Some(text.as_str()) == at_switch) {
             ui.close_toast(key);
@@ -3026,7 +3025,7 @@ impl SettingsApp {
             Some(PanelRefusal { feature: Some(Feature::Tts), words: key.to_string(), page: Some(crate::notices::tts_start_page(key)) })
         } else {
             realtime_snap.as_ref().filter(|snap| snap.last_error_code.as_deref() != Some("tts_enable_cancelled")).and_then(|snap| {
-                Some(PanelRefusal { feature: None, words: snap.last_error.clone()?, page: snap.last_error_page })
+                Some(PanelRefusal { feature: snap.last_error_switch, words: snap.last_error.clone()?, page: snap.last_error_page })
             })
         };
         // The message box sends through the core, by the saved rules for Enter and the button.
@@ -4877,6 +4876,43 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_said_at_its_switch_is_no_toast_over_the_switches() {
+        struct Panel(SettingsApp, Option<&'static str>);
+        impl App for Panel {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.0.show_notices(ui, self.1);
+            }
+        }
+        let (_dir, app) = settings_for_test();
+        let mut panel = Panel(app, None);
+        let mut ctx = cpui::Context::new(panel.0.theme().to_cpui_theme());
+        let mut target = cpui::Offscreen::new(340., 520., 1.).unwrap();
+        let start = Instant::now();
+        let mut ms = 0;
+        let mut shown = |panel: &mut Panel, words: &str| {
+            // Long enough for a toast that closes to be gone, and not for one to go by itself.
+            for _ in 0..60 {
+                ms += 16;
+                ctx.input.time = Some(start + Duration::from_millis(ms));
+                let _ = ctx.frame(&mut target, panel);
+            }
+            ctx.accessibility().nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(words)))
+        };
+        let failure = |key: &str, text: &str| Notice { tone: NoticeTone::Failed, text: text.into(), key: key.into(), sticky: false, replaces: None };
+
+        // The core's own line comes before the answer that the switch waits for.
+        panel.0.notices.add(failure("mic", "No microphone"));
+        assert!(shown(&mut panel, "No microphone"));
+        panel.1 = Some("No microphone");
+        assert!(!shown(&mut panel, "No microphone"), "the switch says it now");
+        // Or after it. What else fails is still told.
+        panel.0.notices.add(failure("mic", "No microphone"));
+        panel.0.notices.add(failure("vrchat", "Not sent"));
+        assert!(shown(&mut panel, "Not sent"));
+        assert!(!shown(&mut panel, "No microphone"));
+    }
+
+    #[test]
     fn settings_keep_a_sticky_failure_until_recovery_replaces_it() {
         let _language = astarot_i18n::testing::use_language("en");
         let (_dir, app) = settings_for_test();
@@ -5070,6 +5106,7 @@ mod tests {
             last_error: None,
             last_error_code: None,
             last_error_page: None,
+            last_error_switch: None,
             backend_exit_code: None,
         };
 
@@ -5247,6 +5284,7 @@ mod tests {
             last_error: Some("stale error".into()),
             last_error_code: Some("realtime_models_unavailable".into()),
             last_error_page: Some(PageId::Transcription),
+            last_error_switch: Some(Feature::MicInput),
             backend_exit_code: None,
         };
         let inputs = SwitchInputs { realtime: Some(&snap), muted: false };
