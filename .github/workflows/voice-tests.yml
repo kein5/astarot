@@ -219,7 +219,7 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: 2026.11.14
-          install_args: rust
+          install_args: rust cargo-nextest
           cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -247,9 +247,14 @@ jobs:
       # The CPUI text: every text of locales/*.yml converted to Fluent and shown as i18next shows it.
       - run: cargo test --locked --manifest-path native/i18n/Cargo.toml
       - run: cargo test --locked --manifest-path native/segal-cpui/Cargo.toml
-      - run: cargo test --locked --manifest-path native/ui/Cargo.toml
+      # The language is one for a process, so under cargo test the tests of these two crates that use
+      # it take turns (native/i18n/src/testing.rs). cargo-nextest runs each in a process of its own,
+      # side by side, and leaves the doctests to cargo test.
+      - run: cargo nextest run --locked --manifest-path native/ui/Cargo.toml --profile ci
+      - run: cargo test --doc --locked --manifest-path native/ui/Cargo.toml
       - run: cargo test --locked --manifest-path native/overlay/Cargo.toml
-      - run: cargo test --locked --manifest-path native/app/Cargo.toml
+      - run: cargo nextest run --locked --manifest-path native/app/Cargo.toml --profile ci
+      - run: cargo test --doc --locked --manifest-path native/app/Cargo.toml
   # The line, function and region coverage of each Rust crate with its own tests (#550, decision 1
   # of #871), in this job's summary. It is reported, never held to a threshold: the job never
   # fails the workflow, also when a crate cannot be measured. audio-routing builds against
