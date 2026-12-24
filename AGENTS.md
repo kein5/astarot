@@ -24,8 +24,8 @@ Reading only what is relevant is enough.
 | Features, the API (IPC endpoints), data formats, cross-cutting behavior, contracts | `docs/spec/README.md` (regenerate the lists with `mise run spec`) |
 | The UI's look, operation and accessibility | `DESIGN.md` |
 | The development environment, verification commands, commit format | `docs/development.md` |
-| English text (documents, UI text, release notes, commit messages, pull requests and issues, work reports) | `docs/writing/english-guideline.md` |
-| Japanese text (documents, UI text, pull requests and issues, work reports) | `docs/writing/japanese-guideline.md` |
+| English text (documents, UI text, release notes, commit messages) | `docs/writing/english-guideline.md` |
+| Japanese text (documents, UI text) | `docs/writing/japanese-guideline.md` |
 | Launching, builds, CI, release candidates | `docs/readme_build.md`, `docs/internals/release-candidates.md` |
 | Branches, pull requests, dependencies, models offered for download, text the app shows | `CONTRIBUTING.md` |
 | Licenses of bundled components, models and dependency libraries | `NOTICE.md`, `docs/internals/licensing.md` |
