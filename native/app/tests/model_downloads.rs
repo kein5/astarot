@@ -1909,3 +1909,335 @@ fn settings_app_transcription_review_click_and_vad_download_keep_card_pinned() {
     );
     assert!(run.link.shutdown(TIMEOUT));
 }
+
+struct UserModelsStage {
+    app: astarot_ui::SettingsApp,
+    ctx: cpui::Context,
+    target: cpui::Offscreen,
+    start: Instant,
+    ms: u64,
+}
+
+impl UserModelsStage {
+    fn open(run: &Run) -> Self {
+        let config = Arc::clone(run.link.backend().core().config());
+        let mut app = astarot_ui::SettingsApp::new(
+            config,
+            astarot_platform::Platform::noop("0.10.0-test", true),
+            segal_cpui::FontConfig::default(),
+        )
+        .with_close_config_on_exit(false)
+        .with_bench_disabled()
+        .with_core_link(Arc::clone(&run.link));
+        app.settings_frame_mut().open_page(astarot_ui::settings_frame::PageId::AdvancedSettings);
+        let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let target = cpui::Offscreen::new(1280.0, 1400.0, 1.0).expect("offscreen");
+        let mut stage = Self { app, ctx, target, start: Instant::now(), ms: 0 };
+        stage.frames(3);
+        stage
+    }
+
+    fn frames(&mut self, count: u32) {
+        for _ in 0..count {
+            self.ms += 16;
+            self.ctx.input.time = Some(self.start + Duration::from_millis(self.ms));
+            let _ = self.ctx.frame(&mut self.target, &mut self.app);
+        }
+    }
+
+    fn frames_until(&mut self, what: &str, mut condition: impl FnMut(&Self) -> bool) {
+        let deadline = Instant::now() + TIMEOUT;
+        while !condition(self) {
+            assert!(Instant::now() < deadline, "{what} did not happen within {TIMEOUT:?}");
+            self.frames(2);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn find(&self, role: cpui::accesskit::Role, label: &str) -> Option<(cpui::accesskit::NodeId, cpui::accesskit::Node)> {
+        self.ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == role && n.label() == Some(label))
+    }
+
+    fn says(&self, needle: &str) -> bool {
+        self.ctx
+            .accessibility()
+            .nodes
+            .into_iter()
+            .any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|s| s.contains(needle)))
+    }
+
+    fn focused(&self) -> Option<(cpui::accesskit::Role, String)> {
+        let tree = self.ctx.accessibility();
+        let focus = tree.focus;
+        let (_, node) = tree.nodes.into_iter().find(|(id, _)| *id == focus)?;
+        if node.role() == cpui::accesskit::Role::Window {
+            return None;
+        }
+        Some((node.role(), node.label().unwrap_or_default().to_owned()))
+    }
+
+    fn focus(&mut self, role: cpui::accesskit::Role, label: &str) {
+        let (target_node, _) = self.find(role, label).unwrap_or_else(|| panic!("missing {role:?} {label}"));
+        let ok = self.ctx.accessibility_action(cpui::accesskit::ActionRequest {
+            action: cpui::accesskit::Action::Focus,
+            target_tree: cpui::accesskit::TreeId::ROOT,
+            target_node,
+            data: None,
+        });
+        assert!(ok, "could not focus {role:?} {label}");
+        self.frames(2);
+        assert_eq!(self.focused(), Some((role, label.to_owned())));
+    }
+
+    fn press_space(&mut self) {
+        self.ctx.input.push_shortcut(cpui::Shortcut::new(cpui::Key::Space));
+        self.frames(3);
+    }
+
+    fn key(&mut self, key: cpui::Key) {
+        self.ctx.input.keys.push(key);
+        self.frames(3);
+    }
+
+    fn shift_tab(&mut self) {
+        self.ctx.input.shift = true;
+        self.key(cpui::Key::Tab);
+        self.ctx.input.shift = false;
+    }
+}
+
+fn register_gguf_models(run: &Run, dir: &std::path::Path, target: &str, names: &[&str]) {
+    for name in names {
+        let file = dir.join(format!("{name}.gguf"));
+        std::fs::write(&file, b"GGUF").expect("write model file");
+        let body = json!({ "target": target, "name": name, "paths": { "model": file.to_string_lossy() } });
+        let id = run.link.request(&astarot_ui::core_link::endpoint::run("register_user_model"), Some(&body));
+        eventually("the model is registered", || run.link.take_reply(id).is_some_and(|reply| reply.outcome.is_ok()));
+    }
+}
+
+#[test]
+fn removing_a_registered_model_asks_on_back_and_returns_on_back_or_escape() {
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    let dir = tempfile::tempdir().expect("tempdir");
+    register_gguf_models(&run, dir.path(), "japanese", &["One", "Gone"]);
+    std::fs::remove_file(dir.path().join("Gone.gguf")).expect("delete Gone.gguf");
+
+    let mut stage = UserModelsStage::open(&run);
+    let remove_one = "Remove registration (One)";
+    let remove_gone = "Remove registration (Gone)";
+    stage.frames_until("both models are listed", |stage| {
+        stage.find(Role::Button, remove_one).is_some_and(|(_, b)| !b.is_disabled())
+            && stage.find(Role::Button, remove_gone).is_some_and(|(_, b)| !b.is_disabled())
+    });
+
+    // Opening confirmation on a non-in-use row must land on Back, never on the destructive Remove button.
+    stage.focus(Role::Button, remove_one);
+    stage.press_space();
+    assert!(stage.find(Role::Button, "Remove the registration of One").is_some());
+    assert_eq!(stage.focused(), Some((Role::Button, "Back".to_owned())));
+
+    // A held Space must not immediately press Back or remove the registration.
+    for _ in 0..3 {
+        stage.press_space();
+        assert!(stage.find(Role::Button, "Remove the registration of One").is_some(), "held Space closed confirm");
+        assert_eq!(stage.focused(), Some((Role::Button, "Back".to_owned())));
+    }
+
+    // Pressing Back returns to Remove registration (not Use this model), and held Space does not reopen confirm.
+    stage.key(cpui::Key::Tab);
+    stage.shift_tab();
+    assert_eq!(stage.focused(), Some((Role::Button, "Back".to_owned())));
+    stage.press_space();
+    assert!(stage.find(Role::Button, "Remove the registration of One").is_none());
+    assert_eq!(stage.focused(), Some((Role::Button, remove_one.to_owned())));
+    for _ in 0..3 {
+        stage.press_space();
+        assert!(stage.find(Role::Button, "Remove the registration of One").is_none(), "held Space reopened confirm");
+    }
+
+    // Escape from Back or Confirm cancels confirmation and returns to Remove registration.
+    stage.frames(100);
+    stage.press_space();
+    assert_eq!(stage.focused(), Some((Role::Button, "Back".to_owned())));
+    stage.key(cpui::Key::Escape);
+    assert!(stage.find(Role::Button, "Remove the registration of One").is_none());
+    assert_eq!(stage.focused(), Some((Role::Button, remove_one.to_owned())));
+
+    stage.key(cpui::Key::Enter);
+    assert_eq!(stage.focused(), Some((Role::Button, "Back".to_owned())));
+    // Pressing Enter again (held or after the repeat gap) never deletes the registration.
+    stage.key(cpui::Key::Enter);
+    assert!(stage.says("One.gguf"), "immediate second Enter must not remove the registration");
+    stage.frames(100);
+    stage.key(cpui::Key::Enter);
+    assert!(stage.says("One.gguf"), "delayed second Enter presses Back, not Remove");
+    assert_eq!(stage.focused(), Some((Role::Button, remove_one.to_owned())));
+
+    stage.frames(100);
+    stage.press_space();
+    stage.key(cpui::Key::Tab);
+    assert_eq!(stage.focused(), Some((Role::Button, "Remove the registration of One".to_owned())));
+    stage.key(cpui::Key::Escape);
+    assert!(stage.find(Role::Button, "Remove the registration of One").is_none());
+    assert_eq!(stage.focused(), Some((Role::Button, remove_one.to_owned())));
+
+    // A missing model has a disabled Use button: Back must still return to Remove registration.
+    assert!(stage.find(Role::Button, "Use this model (Gone)").expect("use gone").1.is_disabled());
+    stage.focus(Role::Button, remove_gone);
+    stage.press_space();
+    assert_eq!(stage.focused(), Some((Role::Button, "Back".to_owned())));
+    stage.frames(100);
+    stage.press_space();
+    assert_eq!(stage.focused(), Some((Role::Button, remove_gone.to_owned())));
+
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn confirming_registered_model_removal_moves_focus_to_adjacent_row_or_form() {
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    let dir = tempfile::tempdir().expect("tempdir");
+    register_gguf_models(&run, dir.path(), "japanese", &["One", "Two", "Three"]);
+
+    let mut stage = UserModelsStage::open(&run);
+    stage.frames_until("all three models are listed", |stage| {
+        ["One", "Two", "Three"]
+            .iter()
+            .all(|name| stage.find(Role::Button, &format!("Remove registration ({name})")).is_some_and(|(_, b)| !b.is_disabled()))
+    });
+
+    for (name, next_role, next_label) in [
+        ("One", Role::Button, "Remove registration (Two)"),
+        ("Three", Role::Button, "Remove registration (Two)"),
+        ("Two", Role::ComboBox, "Use for"),
+    ] {
+        let remove = format!("Remove registration ({name})");
+        let confirm = format!("Remove the registration of {name}");
+        stage.focus(Role::Button, &remove);
+        stage.press_space();
+        assert_eq!(stage.focused(), Some((Role::Button, "Back".to_owned())), "before {name}");
+        stage.key(cpui::Key::Tab);
+        assert_eq!(stage.focused(), Some((Role::Button, confirm.clone())), "confirm {name}");
+        stage.press_space();
+        stage.frames_until("the removed model leaves the list", |stage| !stage.says(&format!("{name}.gguf")));
+        stage.frames(3);
+        assert_eq!(stage.focused(), Some((next_role, next_label.to_owned())), "after {name}");
+        // Held Space after confirmation must not open the next row's confirmation.
+        stage.press_space();
+        assert!(!stage.says("Only the registration will be removed."), "held Space opened confirm after {name}");
+        stage.frames(100);
+    }
+
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn using_a_registered_model_moves_focus_to_its_remove_button_without_opening_confirm() {
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    let dir = tempfile::tempdir().expect("tempdir");
+    register_gguf_models(&run, dir.path(), "japanese", &["One"]);
+
+    let mut stage = UserModelsStage::open(&run);
+    let use_one = "Use this model (One)";
+    let remove_one = "Remove registration (One)";
+    stage.frames_until("the model can be used", |stage| {
+        stage.find(Role::Button, use_one).is_some_and(|(_, b)| !b.is_disabled())
+    });
+
+    stage.focus(Role::Button, use_one);
+    stage.press_space();
+    stage.frames_until("the model is in use", |stage| {
+        stage.find(Role::Button, use_one).is_none()
+            && stage.find(Role::Button, remove_one).is_some_and(|(_, b)| !b.is_disabled())
+    });
+    stage.frames(3);
+    assert_eq!(stage.focused(), Some((Role::Button, remove_one.to_owned())));
+    stage.press_space();
+    assert!(!stage.says("Only the registration will be removed."), "held Space opened confirm after Use");
+
+    // In-use row (one button) still focuses Back when Remove registration is activated.
+    stage.frames(100);
+    stage.press_space();
+    assert_eq!(stage.focused(), Some((Role::Button, "Back".to_owned())));
+
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn using_a_registered_model_whose_file_disappeared_lands_on_remove_after_refusal() {
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    let dir = tempfile::tempdir().expect("tempdir");
+    register_gguf_models(&run, dir.path(), "japanese", &["Vanished"]);
+
+    let mut stage = UserModelsStage::open(&run);
+    let use_btn = "Use this model (Vanished)";
+    let remove_btn = "Remove registration (Vanished)";
+    stage.frames_until("the model can be used", |stage| {
+        stage.find(Role::Button, use_btn).is_some_and(|(_, b)| !b.is_disabled())
+    });
+
+    std::fs::remove_file(dir.path().join("Vanished.gguf")).expect("delete Vanished.gguf");
+    stage.focus(Role::Button, use_btn);
+    stage.press_space();
+    stage.frames_until("the refusal refreshes the row to missing", |stage| {
+        stage.says("File not found")
+            && stage.find(Role::Button, use_btn).is_some_and(|(_, b)| b.is_disabled())
+            && stage.find(Role::Button, remove_btn).is_some_and(|(_, b)| !b.is_disabled())
+    });
+    stage.frames(3);
+    assert_eq!(stage.focused(), Some((Role::Button, remove_btn.to_owned())));
+
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn using_a_registered_asr_model_on_external_server_keeps_focus_on_the_bundled_proposal() {
+    use astarot_i18n::keys::model_downloads::bundled_asr_proposal as proposal_text;
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = speech_run();
+    let mut set_ext = astarot_ui::RequestSlot::new();
+    set_ext.send(
+        &run.link,
+        "/set/data/realtime_asr_settings",
+        Some(&json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" })),
+    );
+    eventually("external saved", || set_ext.poll(&run.link).is_some());
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    register_gguf_models(&run, dir.path(), "asr", &["MyASR"]);
+
+    let mut stage = UserModelsStage::open(&run);
+    let use_asr = "Use this model (MyASR)";
+    stage.frames_until("the ASR model can be used", |stage| {
+        stage.find(Role::Button, use_asr).is_some_and(|(_, b)| !b.is_disabled())
+    });
+
+    let title = proposal_text::TITLE.to_string();
+    stage.focus(Role::Button, use_asr);
+    stage.press_space();
+    stage.frames_until("the bundled proposal opens", |stage| stage.says(&title));
+    stage.frames(3);
+    assert_ne!(
+        stage.focused(),
+        Some((Role::Button, "Remove registration (MyASR)".to_owned())),
+        "must not steal focus from the bundled proposal dialog"
+    );
+
+    assert!(run.link.shutdown(TIMEOUT));
+}

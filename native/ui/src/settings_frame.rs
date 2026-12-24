@@ -1234,7 +1234,10 @@ pub struct PageUi<'f> {
 fn pass_over(held: &mut Option<(Key, Duration)>, ui: &mut Ui<'_>) {
     let Some((key, seen)) = *held else { return };
     let now = ui.elapsed();
-    if now.saturating_sub(seen) >= REPEAT_GAP || ui.input().keys.iter().any(|other| *other != key) {
+    if now.saturating_sub(seen) >= REPEAT_GAP
+        || ui.input().pressed
+        || ui.input().keys.iter().any(|other| *other != key)
+    {
         *held = None;
     } else if ui.take_key(key) {
         *held = Some((key, now));
@@ -1413,12 +1416,18 @@ impl<'f> PageUi<'f> {
         self.stops.add(control);
     }
 
+    /// Holds back the repeats of the key that just pressed a control, until the key is let go,
+    /// when the control that will take the keyboard is drawn on a later frame.
+    pub fn hold_repeat(&mut self, ui: &mut Ui<'_>) {
+        let key = [Key::Space, Key::Enter].into_iter().find(|key| ui.input().keys.contains(key));
+        *self.held = key.map(|key| (key, ui.elapsed()));
+    }
+
     /// Gives the keyboard to the button `control`, from one that goes away when it is pressed:
     /// left there, the keyboard is lost. The key that pressed it may still be held, and its
     /// repeats do not press `control`.
     pub fn hand_over(&mut self, ui: &mut Ui<'_>, control: &Response) {
-        let key = [Key::Space, Key::Enter].into_iter().find(|key| ui.input().keys.contains(key));
-        *self.held = key.map(|key| (key, ui.elapsed()));
+        self.hold_repeat(ui);
         ui.focus(control);
     }
 
