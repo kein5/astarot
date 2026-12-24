@@ -438,6 +438,8 @@ fn rust_exemptions() {
         // i18n-exempt-end
         // i18n-exempt
         const NO_REASON: &str = "理由なし";
+        // i18n-exempt: a font's own name, after other code
+        const MEIRYO_UI: &str = "メイリオ UI";
     "###,
         false,
         &["ASTAROT", "TTS"],
