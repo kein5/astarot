@@ -1,4 +1,4 @@
-//! The uses picked at the top of the settings menu, and the pages they show.
+//! The uses picked in the settings menu, and the pages they show.
 //!
 //! A use only chooses what is shown: nothing here turns a
 //! feature on or off, and no device, route or model changes.

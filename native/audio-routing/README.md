@@ -47,8 +47,8 @@ settled and are listed again under "Open questions".
   under each of its hosts (MME, DirectSound, WASAPI, WDM-KS), and the default
   microphone came from MME. WASAPI lists each endpoint once, so the list has only the
   `Windows WASAPI` host. IDs of WASAPI rows are unchanged
-  (`mic:Windows WASAPI:<endpoint id>`); a saved selection from another host no longer
-  resolves.
+  (`mic:Windows WASAPI:<endpoint id>`); at startup the core moves a selection saved
+  under another host to the same device under WASAPI (`migrate_mic`).
 - **Windows speaker IDs (needs a decision).** Python's loopback rows carried
   PortAudio's host index, so their IDs read `speaker:<index>:<endpoint id>`. The
   index is fixed at 2 (`PORTAUDIO_WASAPI_INDEX`, MME, DirectSound, WASAPI, WDM-KS
@@ -158,7 +158,7 @@ Pythonから変えていない時間は次のとおりです。監視のスレ�
 
 どれもネイティブのAPIを使うことによる違いです。**判断が要る**と書いたものは決まっておらず、「未解決の問い」にも挙げています。
 
-- **Windowsのマイクのホスト（判断が要る）**。PortAudioは、すべてのマイクを各ホスト（MME、DirectSound、WASAPI、WDM-KS）の下に並べ、既定のマイクはMMEから取っていました。WASAPIは各エンドポイントを1回だけ並べるので、一覧にあるホストは`Windows WASAPI`だけです。WASAPIの行のID（`mic:Windows WASAPI:<エンドポイントのID>`）は変わりません。ほかのホストで保存した選択は、もう見つかりません。
+- **Windowsのマイクのホスト（判断が要る）**。PortAudioは、すべてのマイクを各ホスト（MME、DirectSound、WASAPI、WDM-KS）の下に並べ、既定のマイクはMMEから取っていました。WASAPIは各エンドポイントを1回だけ並べるので、一覧にあるホストは`Windows WASAPI`だけです。WASAPIの行のID（`mic:Windows WASAPI:<エンドポイントのID>`）は変わりません。ほかのホストで保存した選択は、中核が起動時にWASAPIの同じデバイスへ移します（`migrate_mic`）。
 - **WindowsのスピーカーのID（判断が要る）**。Pythonのループバックの行はPortAudioのホストの番号を持ち、IDは`speaker:<番号>:<エンドポイントのID>`でした。保存したIDが一致し続けるように、番号は2に固定しています（`PORTAUDIO_WASAPI_INDEX`。PyAudioWPatchのビルドではMME、DirectSound、WASAPI、WDM-KSの順）。実際のPCで保存した設定では確かめていません。
 - **Windowsでほかのホストの下に保存した出力（判断が要る）**。Pythonは、PortAudioが示す間はその出力を一覧に残し、そのホストで開いていました。ここでは、同じ名前のWASAPIの出力が1つだけある間は一覧に残し（MMEが31文字で切ることを考慮します）、そのWASAPIの出力を開きます。
 - **Windowsのサンプリング周波数とチャンネルの変換**。PortAudio、soxr、モノラルからステレオへの拡張の代わりに、WASAPIが変換します（`AUTOCONVERTPCM`）。

@@ -156,13 +156,13 @@ Each section, and each release's notes, lists "User-facing Changes" first and "I
 | User-facing | Improvements | Other types marked `Changelog: user` |
 | User-facing | Bug Fixes | `fix` |
 | User-facing | Performance | `perf` |
-| User-facing | Security | `fix(security)`, or any commit marked `Changelog: security` |
+| User-facing | Security | `feat`, `fix` and `perf` with the `security` scope, or any commit marked `Changelog: security` |
 | Internal | Refactoring | `refactor` |
 | Internal | Dependencies | any type with the `deps` scope |
-| Internal | Build & CI | `build`, `ci`, and `feat`/`fix` with the `ci` or `build` scope |
-| Internal | Tests | `test`, and `feat`/`fix` with the `test` or `tests` scope |
-| Internal | Documentation | `docs` |
-| Internal | Maintenance | `chore`, `style`, `revert`, and `feat`/`fix` with the `dev` or `tooling` scope |
+| Internal | Build & CI | `build`, `ci`, and `feat`/`fix`/`perf` with the `ci` or `build` scope |
+| Internal | Tests | `test`, and `feat`/`fix`/`perf` with the `test` or `tests` scope |
+| Internal | Documentation | `docs`, and `feat`/`fix`/`perf` with the `docs` scope |
+| Internal | Maintenance | `chore`, `style`, `revert`, and `feat`/`fix`/`perf` with the `dev` or `tooling` scope |
 
 Start from the type, then check what the change does for users. Add a `Changelog:` footer when the type alone would put a commit in the wrong place:
 
@@ -360,13 +360,13 @@ CI はすべての PR（`release/*` 宛てを含む）のコミットと、`main
 | 利用者向け | Improvements | `Changelog: user` を付けたほかの種別 |
 | 利用者向け | Bug Fixes | `fix` |
 | 利用者向け | Performance | `perf` |
-| 利用者向け | Security | `fix(security)`、または種別を問わず `Changelog: security` を付けたコミット |
+| 利用者向け | Security | スコープが `security` の `feat`、`fix`、`perf`、または種別を問わず `Changelog: security` を付けたコミット |
 | 内部 | Refactoring | `refactor` |
 | 内部 | Dependencies | スコープが `deps` のすべての種別 |
-| 内部 | Build & CI | `build`、`ci`、スコープが `ci` か `build` の `feat` と `fix` |
-| 内部 | Tests | `test`、スコープが `test` か `tests` の `feat` と `fix` |
-| 内部 | Documentation | `docs` |
-| 内部 | Maintenance | `chore`、`style`、`revert`、スコープが `dev` か `tooling` の `feat` と `fix` |
+| 内部 | Build & CI | `build`、`ci`、スコープが `ci` か `build` の `feat`、`fix`、`perf` |
+| 内部 | Tests | `test`、スコープが `test` か `tests` の `feat`、`fix`、`perf` |
+| 内部 | Documentation | `docs`、スコープが `docs` の `feat`、`fix`、`perf` |
+| 内部 | Maintenance | `chore`、`style`、`revert`、スコープが `dev` か `tooling` の `feat`、`fix`、`perf` |
 
 まず種別から考え、次にその変更が利用者に何をするかを確かめます。種別だけではコミットが違う場所に入るときは、`Changelog:` のフッターを付けます。
 

@@ -12,7 +12,7 @@ Where the table says pushes to `main`, it means the pushes that run. Concurrency
 
 | Kind | Tests | What they check | Where they run | When they update |
 |---|---|---|---|---|
-| Unit tests | `native/*/src` | The behavior of one function, state machine, settings parser, routing calculation and the like | CI (`voice-tests.yml`, `build-linux.yml`) | Voice tests on pushes to main. Linux candidates on pull requests after scope checks. Linux builds also run manually |
+| Unit tests | `native/*/src` | The behavior of one function, state machine, settings parser, routing calculation and the like | CI (`voice-tests.yml`) | Pushes to `main` that run |
 | Integration tests | `native/*/tests` | Several parts together: modules, the real core, fake services, PipeWire and UI components | CI (`voice-tests.yml`) | Pushes to `main` that run |
 | E2E tests | `tests/installer/`, `tests/platform/` | A whole sequence in the real app, the real installer and a real headset | CI (`build-linux.yml`, `installer-update-tests.yml`) and real hardware | Installer tests on matching pull requests and manual runs. The acceptance tests on the real app and SERGULATH run at milestones, such as after a beta is published and before a stable release (they do not update on each push) |
 | Developer tools and packaging contracts (separate group) | `tests/devtools/`, `tests/voice/`, `tools/text-gates/src/tests.rs`, `tools/text-gates/tests/cli.rs` | The developer CLI, the catalogs, the packaging policy, the licenses, and the gates for documents and UI text | CI (`voice-tests.yml`) | Pushes to `main` that run |
@@ -55,7 +55,7 @@ The scores do not guarantee quality. They are a measure for finding what the tes
 
 ## Where the shield JSON comes from and how it is updated
 
-The shields for test status, line coverage and mutation score add no outside service: they read JSON on GitHub (the `shields.io` endpoint format). The SonarCloud shields (code quality and maintainability) and the OpenSSF Scorecard shield in the README show the analysis of those services and are not described here. Scorecard's workflow is described in [Development](../development.md#openssf-scorecard). A shield that has no value yet (the E2E results on real hardware) is not added ahead of time.
+The shields for line coverage and mutation score add no outside service: they read JSON on GitHub (the `shields.io` endpoint format). The tests shield in the README reads the state of `voice-tests.yml` on `main` instead. The JSON of the unit and integration tests is still published, but no shield shows it. The SonarCloud shields (code quality and maintainability) and the OpenSSF Scorecard shield in the README show the analysis of those services and are not described here. Scorecard's workflow is described in [Development](../development.md#openssf-scorecard). A shield that has no value yet (the E2E results on real hardware) is not added ahead of time.
 
 ### 1. JSON that CI updates (the `badges` branch)
 
@@ -91,7 +91,7 @@ ASTAROTのテストは、単体テスト・結合テスト・E2Eテストの3種
 
 | 区分 | 対象 | 確認する範囲 | 実行の場所 | 更新のタイミング |
 |---|---|---|---|---|
-| 単体テスト | `native/*/src` | 関数・状態機械・設定パース・ルーティング計算などの単体振る舞い | CI（`voice-tests.yml`、`build-linux.yml`） | 音声試験は実行されるmainへのpushで動きます。Linux候補は範囲を確認したPRで実行。Linux候補は手動実行も可能 |
+| 単体テスト | `native/*/src` | 関数・状態機械・設定パース・ルーティング計算などの単体振る舞い | CI（`voice-tests.yml`） | 実行される`main`へのpush |
 | 結合テスト | `native/*/tests` | 複数モジュール・実コア・偽サービス・PipeWire・画面部品の組み合わせ | CI（`voice-tests.yml`） | 実行される`main`へのpush |
 | E2Eテスト | `tests/installer/`, `tests/platform/` | 実アプリ・実インストーラー・実ヘッドセットでの一連の動作 | CI（`build-linux.yml`、`installer-update-tests.yml`）および実機 | インストーラーは対象のパスを変えたPRと手動実行のみ。実アプリ受け入れとSERGULATHはベータ公開後・安定版前などの節目で実行（pushごとには更新されません） |
 | 開発ツール・配布契約（別区分） | `tests/devtools/`、`tests/voice/`、`tools/text-gates/src/tests.rs`、`tools/text-gates/tests/cli.rs` | 開発CLI、カタログ、配布物ポリシー、ライセンス、文章・文言ゲート | CI（`voice-tests.yml`） | 実行される`main`へのpush |
@@ -134,7 +134,7 @@ E2Eシールドは、SERGULATH実機スイートの結果を記録した時点�
 
 ## シールドJSONの生成元と更新手順
 
-テスト状態・行カバレッジ・ミューテーション率のシールドは外部サービスを増やさず、GitHub上のJSON（`shields.io`のエンドポイント形式）を読みます。READMEのSonarCloudのシールド（コードの品質と保守性）とOpenSSF Scorecardのシールドは、それぞれのサービスの解析結果を表示するもので、この文書では扱いません。Scorecardのワークフローは[開発の文書](../development.md#openssf-scorecardによる計測)にあります。値がまだ無いシールド（実機E2E）は先行して付けません。
+行カバレッジ・ミューテーション率のシールドは外部サービスを増やさず、GitHub上のJSON（`shields.io`のエンドポイント形式）を読みます。READMEのテストのシールドはJSONではなく、`main`での`voice-tests.yml`の状態を読みます。単体テストと結合テストのJSONは今も公開していますが、それを表示するシールドはありません。READMEのSonarCloudのシールド（コードの品質と保守性）とOpenSSF Scorecardのシールドは、それぞれのサービスの解析結果を表示するもので、この文書では扱いません。Scorecardのワークフローは[開発の文書](../development.md#openssf-scorecardによる計測)にあります。値がまだ無いシールド（実機E2E）は先行して付けません。
 
 ### 1. CI自動更新のJSON（`badges`ブランチ）
 

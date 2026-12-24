@@ -615,7 +615,7 @@ config_page:
         appearance: "Log text {{log}}% · opacity {{transparency}}%"
         hotkeys_one: "{{count}} has a key"
         hotkeys_other: "{{count}} have a key"
-    # The usage presets at the top of the settings menu (src-ui/logics/configs/usagePresets.ts, #554).
+    # The usage presets in the settings menu (native/ui/src/settings_frame/usage.rs, #554).
     # Reviewed in #1569 to #1574 (docs/design/information-architecture/usage-presets-review-2026-11-30.md).
     usage_presets:
         title: "Used for"
@@ -3589,9 +3589,9 @@ virtual_mic:
 first_run_setup:
     title: "First-run setup"
     # The first step (#1572): the UI language, where the app is used and what for. They are the
-    # same choices as "Used for" at the top of Settings.
+    # same choices as "Used for" in the settings menu.
     uses:
-        lead: "Choose how you use ASTAROT. You can change this later under Used for at the top of Settings."
+        lead: "Choose how you use ASTAROT. You can change this later under Used for in the settings menu."
         environment: "Where do you use ASTAROT?"
         purposes: "What will you use it for? Pick as many as you like."
         everything: "Show everything"

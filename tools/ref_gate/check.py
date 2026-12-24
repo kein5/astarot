@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 from tools import dev, spec_catalog
 
@@ -159,6 +160,57 @@ def app_ui(name):
     )
 
 
+# The pages that name the version of what the current app does not have. The rule is in
+# "Version notes" of docs/spec/README.md, which itself shows examples.
+OLD_VERSION = re.compile(r"(?<![\w.])0\.[1-9]\.(?:\d+|x)(?![\w.]*\d)", re.ASCII)
+OLD_NOTE = re.compile(r"(?:> )?\*\*" + OLD_VERSION.pattern, re.ASCII)
+OLD_SCREEN = re.compile(r"\bTauri\b|\btauri-plugin-[\w-]+", re.ASCII)
+
+
+def names_versions(name):
+    return name == "docs/internals/model-downloads.md" or (
+        name.startswith("docs/spec/") and name != "docs/spec/README.md" and not name.startswith("docs/spec/reference/"))
+
+
+def of_an_old_version(lines):
+    """The numbers of the lines that may name an old screen: those that name an old version, those under a
+    note ("**0.8.x only.** …") above them in their section, and headings, whose note follows."""
+    marked, sections = set(), []
+    for number, line in enumerate(uncommented(lines), 1):
+        heading = re.match(r"(#+) ", line)
+        if heading:
+            sections = [section for section in sections if section[0] < len(heading[1])]
+            sections.append([len(heading[1]), False])
+        elif sections and OLD_NOTE.match(line):
+            sections[-1][1] = True
+        if heading or OLD_VERSION.search(line) or any(old for _, old in sections):
+            marked.add(number)
+    return marked
+
+
+def planned_controls():
+    """The labels of controls that no screen has yet, from tools/unsent_endpoints.toml. An entry
+    leaves that file when a screen sends its request, and its label goes with it."""
+    groups = tomllib.loads(regular_file(spec_catalog.UNSENT).read_text(encoding="utf-8"))["group"]
+    return tuple(label for group in groups if group["class"] == "planned" for label in group.get("labels", ()))
+
+
+# A command of ours with its options, up to the end of the command.
+TOOL = re.compile(r"(?<![\w./-])((?:tools|tests|native|site)/[\w./-]+\.(?:py|sh|bat|ps1|mjs))((?:[ \t]+[^\s`|&;<>()（）、。]+)+)", re.ASCII)
+OPTION = re.compile(r"(?<![\w-])--[a-z][\w-]*", re.ASCII)
+
+
+def unknown_options(text):
+    """Options that the script named before them does not contain."""
+    for command in TOOL.finditer(text):
+        script = dev.ROOT / command[1]
+        if script.is_file():
+            source = regular_file(script).read_text(encoding="utf-8")
+            for option in OPTION.findall(command[2]):
+                if not re.search(re.escape(option) + r"(?![\w-])", source):
+                    yield f"{command[1]} {option}"
+
+
 def missing_path(name, path, tree, roots, base, explicit_crate=None):
     if explicit_crate:
         return posixpath.normpath(posixpath.join(explicit_crate, path)) not in tree
@@ -183,8 +235,10 @@ def missing_path(name, path, tree, roots, base, explicit_crate=None):
     return path not in tree and all(posixpath.normpath(posixpath.join(folder, path)) not in tree for folder in locations)
 
 
-def scan(name, lines, tree, roots, ignored=(), base=None):
+def scan(name, lines, tree, roots, ignored=(), base=None, planned=()):
     site = name.startswith("site/")
+    versions = names_versions(name)
+    old = of_an_old_version(lines) if versions else ()
     for number, line in visible_lines(name, lines):
         text = LINK.sub(" ", line)
         retired = []
@@ -193,11 +247,20 @@ def scan(name, lines, tree, roots, ignored=(), base=None):
                 continue  # The site has its own npm scripts.
             for match in pattern.finditer(text):
                 retired.append(match.span())
-                yield Finding(name, number, rule, match[0], hint)
+                if number not in old:
+                    yield Finding(name, number, rule, match[0], hint)
         archive_note = text.startswith(">") and re.search(r"archiv|historical|当時|旧版|設計記録", text, re.I)
-        if app_ui(name) and not archive_note:
+        if app_ui(name) and not archive_note and number not in old:
             for match in re.finditer(r"\bReact\b", text, re.ASCII):
                 yield Finding(name, number, "retired app UI", match[0], "describe the native CPUI screen")
+        if versions and number not in old:
+            for match in OLD_SCREEN.finditer(text):
+                yield Finding(name, number, "old screen without its version", match[0],
+                              'name the version ("In 0.8.x, …"), or describe the current app')
+            for label in planned:
+                if label in text:
+                    yield Finding(name, number, "control no screen has", label,
+                                  "no CPUI screen sends its request (tools/unsent_endpoints.toml): name the version that had it")
         for match in BRANCH.finditer(text):
             if re.search(r"(?:no (?:back-merge )?|do not )$", text[:match.start()], re.I):
                 continue
@@ -206,6 +269,8 @@ def scan(name, lines, tree, roots, ignored=(), base=None):
             for match in SCOPE.finditer(text):
                 if match[1] not in dev.SCOPES:
                     yield Finding(name, number, "unknown check scope", match[1], "see python tools/dev.py check --help")
+            for value in unknown_options(text):
+                yield Finding(name, number, "unknown option", value, "see the options of the script")
         # Link labels can name archived sources. Keep offsets for the retired-name spans.
         prose = re.sub(r"\[[^]\n]*(?=\]\()", lambda m: " " * len(m[0]), line)
         prose = LINK.sub(" ", prose)
@@ -280,9 +345,10 @@ def inventory(exception_text=None):
             continue
         if base not in dirs:
             raise ValueError(f"exceptions.yml: {document}: relative_to must be a tracked directory: {base}")
+    planned = planned_controls()
     for name in documents(files, exceptions):
         lines = regular_file(dev.ROOT / name).read_text(encoding="utf-8").splitlines()
-        yield from scan(name, lines, tree, roots, references.get(name, ()), bases.get(name))
+        yield from scan(name, lines, tree, roots, references.get(name, ()), bases.get(name), planned)
     regular_file(spec_catalog.SCHEMA)
     yield from config_findings(regular_file(dev.ROOT / CONFIG).read_text(encoding="utf-8").splitlines(),
                                set(spec_catalog.schema_checks()))

@@ -21,7 +21,7 @@ Since 0.5.0, the app's core (`native/core`) has used this crate to download mode
 - A request has only the three fields `{id, consent, catalog_version}`. Unless `consent` is `true` and the version matches the current catalog, neither files nor the network are touched.
 - A download is written to a work folder, `.partial-<32 hexadecimal digits>`. Once the size and the SHA-256 of every file match, the folder is renamed to `<root>/<id>/<revision>/`, which publishes it. When a download fails, is canceled or is cut off by the app closing, nothing is published, and the work folder is deleted before the result is reported.
 - The root folder is claimed with an ownership mark (`.download.lock`). The lock is the same as the Python version's (`flock` on Linux, a lock on the first byte on Windows), so the two exclude each other even if both run during the migration. The next owner cleans up a work folder left by an interrupted process only when its mark (`owner.json`) matches an entry of the catalog exactly and the folder holds nothing but that entry's files. Links are not followed, and anything unknown is left in place.
-- Downloaded files are verified again before they are used and before they are applied to the settings. A broken one is reported as a failure and is not deleted.
+- Downloaded files are verified again before they are used and before they are applied to the settings. A broken one is reported as a failure. The next download moves it aside and fetches it again when this app wrote everything in its folder, and otherwise keeps it and fails.
 - Communication is HTTPS only, to port 443 of a fixed set of hosts (`downloads::transport::HOSTS`). No proxy is used. Redirects are followed up to five times, and each one passes the same checks first. Canceling closes the socket, which also ends a stalled receive at once.
 - Error codes are the same strings as in the Python version (`consent_required`, `catalog_changed`, `download_busy`, `size_mismatch`, `hash_mismatch`, `insufficient_space`, `partial_cleanup_failed` and others).
 
@@ -78,7 +78,7 @@ The tests do not go out to the network. All HTTP is checked against stand-in ser
 - 要求は `{id, consent, catalog_version}` の3項目だけで、`consent` が `true`、版が現在のカタログと一致しなければ、ファイルにもネットワークにも触れません。
 - 取得は `.partial-<32桁の16進>` の作業フォルダに書き、全ファイルのサイズと SHA-256 が合ってから `<root>/<id>/<revision>/` に名前を変えて公開します。失敗、取り消し、終了のときは何も公開せず、作業フォルダを消してから結果を報告します。
 - 根元のフォルダには所有の印（`.download.lock`）を取ります。Python 版と同じロック（Linux は `flock`、Windows は先頭1バイトのロック）なので、移行中に両方が動いても互いを排除します。中断されたプロセスが残した作業フォルダは、印（`owner.json`）がカタログの項目と完全に一致し、その項目のファイルだけを含む場合に限り、次の所有者が片付けます。リンクはたどらず、見覚えのないものは消しません。
-- 取得済みのものは、使う前と設定に適用する前に再検証します。壊れていたら消さずに失敗として報告します。
+- 取得済みのものは、使う前と設定に適用する前に再検証します。壊れていたら失敗として報告します。次に取得するときは、フォルダーの中身がすべてこのアプリの書いたものなら脇へ移して取り直し、そうでなければ残して失敗にします。
 - 通信は HTTPS で、決まったホスト（`downloads::transport::HOSTS`）の 443 番だけです。プロキシは使わず、リダイレクトは1回ごとに同じ検査をしてから従い、5回までです。取り消しはソケットを閉じて、止まった受信も即座に終わらせます。
 - エラーコードは Python 版と同じ文字列です（`consent_required`、`catalog_changed`、`download_busy`、`size_mismatch`、`hash_mismatch`、`insufficient_space`、`partial_cleanup_failed` など）。
 

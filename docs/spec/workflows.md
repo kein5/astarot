@@ -27,7 +27,7 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 
 | Place | What it does |
 |---|---|
-| Sidebar, list | Chooses, starts, finds and arranges workflows ([The list of workflows](#the-list-of-workflows)). The search is at the right end of the first row. The heading has the button that folds the list at its left end and "+" at its right end (decided on 2026-12-24) |
+| Sidebar, list | Chooses, starts, finds and arranges workflows ([The list of workflows](#the-list-of-workflows)). The search is at the right end of the first row. The heading has the list icon that folds the list at its left end and "+" at its right end (decided on 2026-12-24) |
 | Sidebar, setup card | Shows how far the setup is, above the page buttons, until it is dismissed. It is folded when the app starts, and is then an icon in as many parts as there are steps, a bar, the count of the features that are ready, such as "0/4", and an arrow. The tooltip says that they are of the setup and gives the next step. A press on the row, or Enter or Space on the arrow, unfolds it: "Dismiss setup card" appears as an icon beside the arrow, and below the row stand the shortcut to the setting the next step waits for and "Review setup" (decided on 2026-12-23). In the collapsed sidebar the card is a disc that opens the setup status |
 | Sidebar, page buttons | Open the log (UC-27 in [Use cases](use-cases.md)), Resources and the settings. The open sidebar has their names beside the icons, the collapsed one the icons alone, in the same places (decided on 2026-12-23). In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page. The open sidebar has the heading "Workflows" there, without the icon, and pressing it goes back to the graph (decided on 2026-12-24). The ground the icon has in the collapsed sidebar while the graph is shown is that of the whole heading there |
 | Commands above the canvas | At the upper left, the open workflow in one group (decided on 2026-12-23): its mark, its name with a dot while it has unsaved edits, "Save workflow" and "Apply this route" as icons, and a menu to rename or duplicate it or to discard its changes. The two icons keep their places: the step that comes next has the accent, and one with nothing to do now is faint and gives the reason in its tooltip. The tooltip of the name has the whole name and the state in words. The group is as wide for every workflow, so that what stands after it does not move. Then "Add node" as a button of its own, and undo, redo and search in one group (decided on 2026-12-23). In a narrow window the name is cut and "Add node" shows its icon alone, and then the commands go on a second line. A window too low for that keeps one line in view and scrolls to the rest. The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
@@ -46,7 +46,7 @@ An area without a control that takes the keyboard is passed over. The bottom bar
 
 Resources shows how much GPU memory is in use, how much running everything is expected to need, and a breakdown by node: one line for each node that needs memory, with its state, its amount and a button that opens its details. The breakdown is of the workflow that is on, or of the open one when none is on. Nodes that share one model share one line. Measuring separates the parts of the app but not the nodes, so the amounts in the breakdown are estimates. Below are links to the resource settings and the model catalog. Measuring and the memory budget are in [Cross-cutting behavior](cross-cutting.md#initialization-offline-use-and-missing-capabilities).
 
-In a window narrower than 680 px, or lower than 404 px without its title bar, the sidebar becomes a narrow strip by itself. This does not change the saved choice of the "Collapse workflows" button.
+In a window narrower than 680 px, or lower than 396 px without its title bar, the sidebar becomes a narrow strip by itself. This does not change the saved choice of the "Collapse workflows" button.
 
 The user changes the width of the open sidebar at its right edge (decided on 2026-12-24): by dragging it, or with Left, Right, Home and End while it has the focus. A double click or Shift+Down brings back the width the sidebar has by itself. The width is kept as it is at a UI size of 100% and grows with the UI. It goes from the least that shows the heading and the setup card (`LEAST` in `list_width.rs`) to half the window, up to `MOST`.
 
@@ -83,7 +83,7 @@ The default workflow is always first. The saved workflows follow in the order th
 - **Commands of a row.** A right click or Shift+F10 opens Duplicate, Rename and Delete. The default workflow offers only Duplicate. A workflow that was never saved has no Delete. It goes away when the user leaves it without saving.
 - **Order.** The user drags a row, or chooses the move command and uses the arrow keys, Enter and Escape. Only saved workflows move.
 - **Search.** The magnifier opens to its left into a field and is the right end of it while it is open. The magnifier keeps its place, and nothing below it moves. The list then shows only the names that hold every word typed, whatever their case and width, and one line in words when there are none. Escape in the field, or the magnifier again, closes it and shows every row. A row moved while the list is narrowed goes beside the rows it was dropped between, past the ones that are left out.
-- **Fold.** "^" folds the list under its heading, and "v" opens it again. The warnings under the list stay. Folding ends the search, and the search and "+" open the list. The app always starts with the list open. The page that the collapsed sidebar opens has every workflow, whatever is searched for or folded here.
+- **Fold.** A press on the list icon at the left end of the heading folds the list under it, and another opens it again (decided on 2026-12-24). It is the icon the collapsed sidebar has for the workflows, at the same place. The words of the heading are a button of their own, which leads to the node graph and does not fold the list. The warnings under the list stay. Folding ends the search, and the search and "+" open the list. The app always starts with the list open. The page that the collapsed sidebar opens has every workflow, whatever is searched for or folded here.
 - **Delete.** The workflow that is open or applied, one with unsaved edits, one that cannot be read and one with a node this version does not know are not deleted. "Undo last deletion" brings the last one back until another is deleted or the app quits. The ID of a deleted workflow is never given to another one.
 - **Unreadable file.** A workflow whose file cannot be read has no row. A warning under the list gives its number, and ASTAROT does not write over the file.
 - **Unsupported nodes.** A workflow with a node this version does not know opens read-only, and its file stays as it is.
@@ -347,7 +347,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 | 場所 | すること |
 |---|---|
-| サイドバーの一覧 | ワークフローを選ぶ、始める、探す、並べ替える（[ワークフローの一覧](#ワークフローの一覧)）。検索は最上段の右端に置く。見出しの左端には一覧を折り畳むボタンを、右端には「+」を置く（2026-12-24の決定） |
+| サイドバーの一覧 | ワークフローを選ぶ、始める、探す、並べ替える（[ワークフローの一覧](#ワークフローの一覧)）。検索は最上段の右端に置く。見出しの左端には一覧を折り畳むリストアイコンを、右端には「+」を置く（2026-12-24の決定） |
 | サイドバーの準備カード | 初回設定の進み具合を、ページのボタンの上に示す。閉じると出なくなる。アプリの起動時は畳んだ状態で、手順の数に分かれた丸いアイコン、進み具合の棒、使える機能の数（「0/4」など）、矢印だけを出す。何の進み具合かと次の手順は、ツールチップで示す。この行を押すか、矢印の上でEnterかスペースを押すと開く。開くと、矢印の隣に「初回設定を閉じる」のアイコンが、行の下に次の手順の設定への近道と「設定状況を見る」が出る（2026-12-23の決定）。畳んだサイドバーでは丸い印になり、押すと設定状況を開く |
 | サイドバーのページのボタン | 「ログ」（[ユースケース](use-cases.md)のUC-27）、「リソース」、「設定」を開く。サイドバーを広げているときはアイコンの横に名前を出し、畳んだときはアイコンだけにする。アイコンの位置は変わらない（2026-12-23の決定）。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く。広げたサイドバーでは、同じ所に見出しの「ワークフロー」を出し、アイコンは付けない。見出しを押すとグラフへ戻る（2026-12-24の決定）。グラフを表示している間、畳んだときのアイコンに付く地は、広げると見出しの段全体の地になる |
 | キャンバスの上のコマンド | 左上に、開いているワークフローを1つの群にまとめる（2026-12-23の決定）。状態の印、名前（未保存の編集がある間は点が付く）、アイコンの「ワークフローを保存」と「この経路を適用」、名前の変更・複製・変更の破棄を選ぶメニューが並ぶ。2つのアイコンは位置を変えない。次にすることに強調色を付け、いまできることがないものは薄くして、理由をツールチップに出す。名前のツールチップには、名前の全体と状態の言葉を出す。群の幅はどのワークフローでも同じで、後ろに並ぶものは動かない。続いて、独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索が並ぶ（2026-12-23の決定）。狭いウィンドウでは名前を縮め、「ノードを追加」をアイコンだけにし、それでも足りなければ2行にする。2行にする高さもないウィンドウでは1行だけを見せ、残りはスクロールで出す。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
@@ -366,7 +366,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 「リソース」は、使用中のGPUメモリ、全部を動かしたときに使う見込みの量、ノードごとの内訳を表示する。内訳はメモリを使うノードごとに1行で、状態、量、詳細を開くボタンを並べる。オンのワークフローの内訳を出し、オンのものがなければ開いているワークフローの内訳を出す。1つのモデルを共有するノードは1行にまとめる。測定で分けられるのはアプリの部分ごとまでで、ノードごとには分けられないため、内訳の量は見込みである。下にリソース設定とモデルカタログへのリンクを置く。測定とメモリの上限は[横断的な振る舞い](cross-cutting.md#初期化中オフライン能力の不足)にある。
 
-ウィンドウの幅が680px未満か、タイトルバーを除いた高さが404px未満のとき、サイドバーは自動で細くなる。このとき「一覧を畳む」で保存した選択は変わらない。
+ウィンドウの幅が680px未満か、タイトルバーを除いた高さが396px未満のとき、サイドバーは自動で細くなる。このとき「一覧を畳む」で保存した選択は変わらない。
 
 広げたサイドバーの幅は、右端で変えられる（2026-12-24の決定）。ドラッグするか、右端にフォーカスを置いて左右の矢印、Home、Endを押す。ダブルクリックかShift+下で、元の幅に戻る。幅は表示100%での値で保存し、表示の大きさに合わせて広がる。最も狭い幅は、見出しと準備カードが収まる幅である（`list_width.rs`の`LEAST`）。最も広い幅は、ウィンドウの半分か`MOST`の小さいほうである。
 
@@ -403,7 +403,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 - **行の操作。** 右クリックかShift+F10で「複製」「名前を変更」「ワークフローを削除」を開く。既定のワークフローで選べるのは複製だけである。一度も保存していないワークフローに削除はない。保存せずに離れると消える。
 - **並べ替え。** 行をドラッグするか、「並べ替え」を選んで矢印キー、Enter、Escで動かす。動かせるのは保存したワークフローだけである。
 - **検索。** 虫眼鏡を押すと左へ広がって入力欄になり、開いている間は虫眼鏡がその右端になる。虫眼鏡の位置と、下の表示は動かない。一覧には、入力した語をすべて名前に含むワークフローだけを出す。大文字と小文字、全角と半角は区別しない。1つもないときは、その旨を1行で出す。欄でEscを押すか、もう一度虫眼鏡を押すと欄を閉じ、すべての行に戻る。絞り込んでいる間に動かした行は、隠れた行を越えて、置いた場所の前後の行の隣に入る。
-- **折り畳み。** 「^」で一覧を見出しの下に畳み、「v」で開く。一覧の下の警告は畳んでも残る。畳むと検索は終わり、検索か「+」を押すと一覧が開く。アプリの起動時は必ず開いている。畳んだサイドバーから開く一覧のページには、ここでの検索や折り畳みに関係なく、すべてのワークフローを出す。
+- **折り畳み。** 見出しの左端のリストアイコンを押すと一覧を見出しの下に畳み、もう一度押すと開く（2026-12-24の決定）。畳んだサイドバーがワークフローに使うアイコンと同じもので、位置も同じである。見出しの文字は別のボタンで、押すとノードグラフへ戻り、一覧は畳まない。一覧の下の警告は畳んでも残る。畳むと検索は終わり、検索か「+」を押すと一覧が開く。アプリの起動時は必ず開いている。畳んだサイドバーから開く一覧のページには、ここでの検索や折り畳みに関係なく、すべてのワークフローを出す。
 - **削除。** 開いているもの、適用中のもの、未保存の変更があるもの、読めないもの、この版が知らないノードを含むものは削除しない。「直前の削除を取り消す」は、次に削除するかアプリを終了するまで使える。削除したワークフローの番号は、ほかのワークフローに使わない。
 - **読めないファイル。** ファイルを読めないワークフローの行は出ない。一覧の下の警告に番号を出し、ファイルは上書きしない。
 - **未対応のノード。** この版が知らないノードを含むワークフローは読み取り専用で開き、ファイルを変えない。
