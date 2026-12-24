@@ -622,7 +622,7 @@ impl FeatureSwitches {
     }
 
     fn refuse_rvc_not_ready(&mut self) {
-        let code = if self.direct.to_device { "rvc_not_ready_device" } else { "rvc_not_ready" };
+        let code = if self.direct.to_device { crate::notices::RVC_NOT_READY_DEVICE } else { "rvc_not_ready" };
         self.refusal = Some(SwitchRefusal { feature: Feature::Rvc, code: code.to_owned() });
     }
 

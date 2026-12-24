@@ -22,6 +22,7 @@
 
 use std::collections::VecDeque;
 
+use astarot_core::errors::{Area, Category, Family, UiErrorCode, feature_of, is_output_failure};
 use astarot_i18n::errors::{self, ErrorContext};
 use astarot_i18n::keys::cpui::realtime as realtime_text;
 use astarot_i18n::keys::cpui::settings::updater as updater_text;
@@ -148,55 +149,64 @@ pub fn resolve_error_text(code: Option<&str>, reason: Option<&str>, result: &Val
     (words(errors::unexpected_error_key(), result, &[("code", named)]), true)
 }
 
-/// Maps a refusal code or detailed reason to the Settings page where the user can resolve it.
+/// What the voice changer's switch says when it plays to a device and misses something: the only
+/// code of this screen's own that leads to another page than its feature's.
+pub(crate) const RVC_NOT_READY_DEVICE: &str = "rvc_not_ready_device";
+
+/// The settings page where the user can resolve a refusal or a failure: the page its reason is
+/// about, else the one its code is about, else `fallback`, the page of what asked for it.
 pub fn refusal_page(code: Option<&str>, reason: Option<&str>, fallback: Option<PageId>) -> Option<PageId> {
-    for candidate in [reason, code].into_iter().flatten().filter(|value| !value.is_empty()) {
-        let page = match candidate {
-            "realtime_device_missing"
-            | "realtime_endpoint_required"
-            | "realtime_default_endpoint_missing"
-            | "realtime_default_endpoint_feedback"
-            | "realtime_endpoint_feedback"
-            | "DEVICE_NO_MIC"
-            | "DEVICE_NO_SPEAKER"
-            | "AUDIO_OPEN_ERROR"
-            | "AUDIO_READ_ERROR"
-            | "realtime_capture_failed"
-            | "realtime_capture_stop_failed"
-            | "asr_capture_stream_create_failed"
-            | "asr_capture_start_timeout"
-            | "rvc_route"
-            | "source_bridge_managed_required" => Some(PageId::Device),
-            "speech_server_model_too_new" => Some(PageId::Updater),
-            "rvc_not_ready_device" | "source_bridge_output_required" => Some(PageId::Tts),
-            "resource_budget" => Some(PageId::AdvancedSettings),
-            c if c.starts_with("realtime_")
-                || c.starts_with("speech_server_")
-                || c == "speech_bundle_missing_or_invalid"
-                || c.starts_with("mic_caption_")
-                || c.starts_with("TRANSCRIPTION_")
-                || c.starts_with("VAD_")
-                || c == "ASR_ERROR"
-                || c == "TRANSCRIBER_INIT_ERROR" =>
-            {
-                Some(PageId::Transcription)
-            }
-            c if c.starts_with("TRANSLATION_")
-                || c.starts_with("WEIGHT_CTRANSLATE2_")
-                || c.starts_with("AUTH_") =>
-            {
-                Some(PageId::Translation)
-            }
-            c if c.starts_with("OCR_") => Some(PageId::Ocr),
-            c if c.starts_with("tts_") || c.starts_with("voice_route_") => Some(PageId::Tts),
-            c if c.starts_with("rvc_") || c.starts_with("vc_") || c.starts_with("source_bridge_") => Some(PageId::Rvc),
-            _ => None,
-        };
-        if page.is_some() {
-            return page;
-        }
+    [reason, code].into_iter().flatten().find_map(|code| page_of(code, fallback)).or(fallback)
+}
+
+/// The settings page a code is about, as the tables of the codes say it: its category, or the
+/// voice feature of its row or its crate. The codes named here lead somewhere else than those.
+fn page_of(code: &str, asker: Option<PageId>) -> Option<PageId> {
+    use UiErrorCode as C;
+    if code == RVC_NOT_READY_DEVICE {
+        return Some(PageId::Tts);
     }
-    fallback
+    let known = UiErrorCode::from_wire(code);
+    match known {
+        // The microphone, the speaker or the app's own microphone is what to look at.
+        Some(
+            C::RealtimeDeviceMissing
+            | C::RealtimeEndpointRequired
+            | C::RealtimeEndpointFeedback
+            | C::RealtimeDefaultEndpointMissing
+            | C::RealtimeDefaultEndpointFeedback
+            | C::RealtimeCaptureFailed
+            | C::RealtimeCaptureStopFailed
+            | C::AsrCaptureStreamCreateFailed
+            | C::AsrCaptureStartTimeout
+            | C::SourceBridgeManagedRequired,
+        ) => return Some(PageId::Device),
+        // The device the voice changer plays to is chosen on the page of text to speech.
+        Some(C::SourceBridgeOutputRequired) => return Some(PageId::Tts),
+        // A later version of the app reads the model.
+        Some(C::SpeechServerModelTooNew) => return Some(PageId::Updater),
+        // Something did not end, or the keys could not be kept: no page is about it.
+        Some(C::AudioTrackerStopTimeout | C::CleanupTimeout | C::CredentialReentryRequired | C::SecretStoreFailed) => return None,
+        _ => {}
+    }
+    match known.map(|known| known.metadata().family) {
+        Some(Family::Reply(body)) => match body.category {
+            Category::Device => Some(PageId::Device),
+            Category::Transcription => Some(PageId::Transcription),
+            Category::Translation | Category::Weight | Category::Auth => Some(PageId::Translation),
+            Category::Ocr => Some(PageId::Ocr),
+            _ => None,
+        },
+        // A playback that failed may be any feature's: what asked for it says the page.
+        Some(Family::Failure(Area::Tts)) => None,
+        _ => match feature_of(code)? {
+            // Recognition and text to speech each have a server, and both fail with these codes.
+            Area::SpeechServer if asker == Some(PageId::Tts) => Some(PageId::Tts),
+            Area::SpeechServer | Area::Realtime => Some(PageId::Transcription),
+            Area::VoiceConversion => Some(PageId::Rvc),
+            Area::Tts => Some(PageId::Tts),
+        },
+    }
 }
 
 /// The settings page that `why` text to speech could not start sends the user to.
@@ -334,7 +344,7 @@ pub(crate) fn unread_notice(code: Option<&str>) -> Notice {
         "transport_error" | "server_unavailable" => Some(unread::CONNECTION),
         "first_audio_timeout" | "request_timeout" => Some(unread::TOO_SLOW),
         "language_or_text_unavailable" => Some(unread::NO_TEXT),
-        code if code == "audio_output_error" || code.starts_with("output_") => Some(unread::OUTPUT),
+        code if code == "audio_output_error" || is_output_failure(code) => Some(unread::OUTPUT),
         code => errors::error_key(code, ErrorContext::Voice, &[]).filter(|key| key.variables().is_empty()),
     };
     let text = key.map_or_else(|| tr!(unread::OTHER, code = code.unwrap_or_default()).to_string(), |key| key.to_string());
@@ -452,6 +462,60 @@ mod tests {
         // Chat reading that could not start says why, by the code of its own line.
         let ocr = notice_of(&push(400, "/run/enable_ocr_capture", json!({ "error_code": "OCR_DISABLED_MODEL_MISSING" }))).unwrap();
         assert_eq!(ocr.text, common_error::OCR_MODEL_MISSING.to_string());
+    }
+
+    #[test]
+    fn a_refusal_leads_to_the_page_its_code_is_about() {
+        use PageId as P;
+        for (code, page) in [
+            // The category of a reply.
+            ("DEVICE_NO_MIC", Some(P::Device)),
+            ("VAD_UNAVAILABLE", Some(P::Transcription)),
+            ("TRANSLATION_MODEL_MISSING", Some(P::Translation)),
+            ("AUTH_DEEPL_FAILED", Some(P::Translation)),
+            ("OCR_DISABLED_MODEL_MISSING", Some(P::Ocr)),
+            ("SECRET_STORE_FAILED", None),
+            // The feature of a failure, a refusal, a state and a crate's code.
+            ("realtime_asr_timeout", Some(P::Transcription)),
+            ("realtime_model_required", Some(P::Transcription)),
+            ("speech_server_exited", Some(P::Transcription)),
+            ("tts_output_missing", Some(P::Tts)),
+            ("voice_route_not_ready", Some(P::Tts)),
+            ("tts_engine_voice_unset", Some(P::Tts)),
+            ("vc_worker_failed", Some(P::Rvc)),
+            ("source_bridge_launch_failed", Some(P::Rvc)),
+            // The codes that lead somewhere else than their feature's page.
+            ("realtime_device_missing", Some(P::Device)),
+            ("realtime_default_endpoint_feedback", Some(P::Device)),
+            ("asr_capture_start_timeout", Some(P::Device)),
+            ("source_bridge_managed_required", Some(P::Device)),
+            ("source_bridge_output_required", Some(P::Tts)),
+            ("rvc_not_ready_device", Some(P::Tts)),
+            ("speech_server_model_too_new", Some(P::Updater)),
+            // A code no table holds is not told by how it begins.
+            ("realtime_made_up", None),
+            ("vc_", None),
+            ("output_missing", None),
+            ("", None),
+        ] {
+            assert_eq!(refusal_page(Some(code), None, None), page, "{code}");
+            // What asked for it says the page of a code that says none.
+            assert_eq!(refusal_page(Some(code), None, Some(P::Vrchat)), page.or(Some(P::Vrchat)), "{code}");
+        }
+        // The reason comes before the code, unless it says no page.
+        assert_eq!(refusal_page(Some("TRANSCRIPTION_SEND_NOT_READY"), Some("realtime_device_missing"), None), Some(P::Device));
+        assert_eq!(refusal_page(Some("TRANSCRIPTION_SEND_NOT_READY"), Some("made_up"), None), Some(P::Transcription));
+    }
+
+    /// Recognition and text to speech each run a server, and its failures have the same codes.
+    #[test]
+    fn a_failed_server_leads_to_the_page_of_the_feature_that_asked_for_it() {
+        for code in ["speech_server_exited", "speech_server_out_of_memory", "speech_server_start_failed", "speech_server_not_ready"] {
+            assert_eq!(refusal_page(Some(code), None, Some(PageId::Tts)), Some(PageId::Tts), "{code}");
+            assert_eq!(refusal_page(Some(code), None, Some(PageId::Transcription)), Some(PageId::Transcription), "{code}");
+        }
+        assert_eq!(refusal_page(Some("speech_server_or_settings_not_ready"), None, Some(PageId::Tts)), Some(PageId::Tts));
+        assert_eq!(refusal_page(Some("speech_server_model_too_new"), None, Some(PageId::Tts)), Some(PageId::Updater));
     }
 
     #[test]
