@@ -3329,7 +3329,6 @@ io_flow:
     pick_import: "JSONファイルを選ぶ…"
     pick_export: "新しいJSONファイルの保存先を選ぶ…"
     pick_error: "選択できませんでした。フルパスを入力してください。"
-    share_files_none: "保存するファイルなし"
     file_finalize_failed: "WAVファイルを確定できませんでした。保存先で {{file}} を確認して手動で復旧してください。"
     dismiss_notice: "メッセージを閉じる"
     file_location_check: "保存先を確認できません。コントロールパネルのファイルのアイコンを押して確認してください。"
@@ -5185,7 +5184,8 @@ node_graph:
         export_item: "ファイルに書き出す"
         export_title: "「{{name}}」を書き出す"
         export: "書き出す"
-        export_scope: "経路と、次の設定（オフの言語も）を書き出します。ノードの配置、名前、ノードごとの設定、機器、録音は含みません。"
+        export_scope: "ノード（配置、つなぎ方、名前、ノードごとの設定）と、下の言語プリセット（オフの言語も）を書き出します。デバイス、参照の録音、プラグインの選択、同意は含みません。"
+        node_names: "ノードに付けた名前"
         export_saved: "保存していない変更は含みません。"
     sidebar:
         checklist: "設定状況を見る"

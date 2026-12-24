@@ -1,7 +1,7 @@
 //! The dialogs that bring a workflow in from a file and write one to a file, in a form that holds
 //! nothing of this PC.
 use super::*;
-use crate::io_flow::{FileAction, saved_files};
+use crate::io_flow::FileAction;
 use crate::path_picker::PathPicker;
 use astarot_core::config::{LanguageChoice, TABS};
 use astarot_i18n::keys::main_page::LANGUAGE_PAIR;
@@ -71,6 +71,11 @@ impl Share {
                 }
             });
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                // What the user wrote into the workflow, before it goes to another person.
+                let names: Vec<_> = project.graph.nodes.iter().filter_map(|node| node.custom_name()).collect();
+                if !names.is_empty() {
+                    fact(ui, theme, &words::NODE_NAMES.to_string(), "", &[names.join(&flow_text::LIST_SEPARATOR.to_string())]);
+                }
                 for tab in TABS {
                     let (own, targets, engine) = project.shared_preset(tab);
                     let from = languages(own.iter().map(|(_, language)| language));
@@ -78,11 +83,6 @@ impl Share {
                     let engine = crate::language_settings::engine_label(engine);
                     fact(ui, theme, &tr!(PRESET_NUMBER, n = tab).to_string(), &engine, &[tr!(LANGUAGE_PAIR, from = from, to = to).to_string()]);
                 }
-                let mut files = saved_files(project);
-                if files.is_empty() {
-                    files.push(flow_text::SHARE_FILES_NONE.to_string());
-                }
-                fact(ui, theme, &flow_text::STOP_FILES.to_string(), "", &files);
             });
             let field = self.export.show(ui, None, flow_text::SHARE_PATH, flow_text::PICK_EXPORT, PickKind::Save, free);
             ui.focus_on_open(&field);
@@ -211,11 +211,12 @@ mod tests {
         chosen(&mut shown, words::EXPORT_ITEM);
         let asked = files(&mut shown);
         assert!(!asked.is_empty() && asked.iter().all(|action| *action == FileAction::Preview(Box::new(first.clone()))), "{asked:?}");
-        let json = r#"{"format":"astarot-routes-1"}"#;
+        let json = r#"{"format":"astarot-workflow-1"}"#;
         shown.0.projects.preview = Some((first.clone(), json.into()));
         shown.frames(2);
         assert!(says(&shown, &words::EXPORT_SCOPE.to_string()) && !says(&shown, json));
         assert!(!says(&shown, &words::EXPORT_SAVED.to_string()));
+        assert!(!says(&shown, &words::NODE_NAMES.to_string()), "no node has a name of its own");
         type_path(&mut shown, "/tmp/out.json");
         assert_eq!(files(&mut shown), []);
         shown.click(flow_text::FILE_CHECK);
@@ -241,5 +242,22 @@ mod tests {
         shown.frames(2);
         assert!(says(&shown, &flow_text::SHARE_FAILED.to_string()) && says(&shown, "/tmp/out.json"));
         assert!(!shown.button(flow_text::FILE_CHECK).expect("the answer").is_disabled());
+    }
+
+    #[test]
+    fn the_names_given_to_nodes_are_shown_before_they_go_into_a_file() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut shown = Shown::new((1280., 720.), 100);
+        shown.open();
+        for (id, name) in [("in.mic", "配信用のマイク"), ("asr.mic", "聞き取り")] {
+            shown.0.projects.saved[0].graph.rename_node(id, name).unwrap();
+        }
+        shown.frames(2);
+        let nodes = shown.1.accessibility().nodes;
+        let row = nodes.iter().find(|(_, n)| n.label().is_some_and(|label| label.starts_with("2 / "))).and_then(|(_, n)| n.bounds()).expect("its row");
+        menu_at(&mut shown, row.x0 as f32 + 60., (row.y0 + row.y1) as f32 / 2.);
+        chosen(&mut shown, words::EXPORT_ITEM);
+        shown.frames(2);
+        assert!(says(&shown, &words::NODE_NAMES.to_string()) && says(&shown, "配信用のマイク、聞き取り"));
     }
 }

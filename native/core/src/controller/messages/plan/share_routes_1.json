@@ -1,0 +1,109 @@
+{
+  "format": "astarot-routes-1",
+  "tab": "1",
+  "routes": {
+    "mic_chatbox": {
+      "on": true,
+      "translate": true
+    },
+    "chat_chatbox": {
+      "on": true,
+      "translate": true
+    },
+    "speaker_caption": {
+      "on": true,
+      "translate": false
+    },
+    "ocr_caption": {
+      "on": false,
+      "translate": true
+    }
+  },
+  "own": {
+    "1": {
+      "1": {
+        "language": "Japanese",
+        "country": "Japan",
+        "enable": true
+      }
+    },
+    "2": {
+      "1": {
+        "language": "Japanese",
+        "country": "Japan",
+        "enable": true
+      }
+    },
+    "3": {
+      "1": {
+        "language": "Japanese",
+        "country": "Japan",
+        "enable": true
+      }
+    }
+  },
+  "targets": {
+    "1": {
+      "1": {
+        "language": "English",
+        "country": "United States",
+        "enable": true
+      },
+      "2": {
+        "language": "English",
+        "country": "United States",
+        "enable": false
+      },
+      "3": {
+        "language": "English",
+        "country": "United States",
+        "enable": false
+      }
+    },
+    "2": {
+      "1": {
+        "language": "English",
+        "country": "United States",
+        "enable": true
+      },
+      "2": {
+        "language": "English",
+        "country": "United States",
+        "enable": false
+      },
+      "3": {
+        "language": "English",
+        "country": "United States",
+        "enable": false
+      }
+    },
+    "3": {
+      "1": {
+        "language": "English",
+        "country": "United States",
+        "enable": true
+      },
+      "2": {
+        "language": "English",
+        "country": "United States",
+        "enable": false
+      },
+      "3": {
+        "language": "English",
+        "country": "United States",
+        "enable": false
+      }
+    }
+  },
+  "engines": {
+    "1": "CTranslate2",
+    "2": "CTranslate2",
+    "3": "CTranslate2"
+  },
+  "files": [
+    7,
+    0,
+    1,
+    0
+  ]
+}

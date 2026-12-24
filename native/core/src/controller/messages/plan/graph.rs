@@ -160,10 +160,7 @@ pub fn write_preset(path: &Path, preset: &Value, dry_run: bool) -> Result<Preset
     if fs::symlink_metadata(path).is_ok() {
         return Err(OutputExists);
     }
-    let bytes = serde_json::to_vec_pretty(preset).map_err(|_| Io)?;
-    if bytes.len() as u64 > project_file::LIMIT {
-        return Err(SizeLimitExceeded);
-    }
+    let bytes = share::text(preset).map_err(|e| if e.kind() == io::ErrorKind::FileTooLarge { SizeLimitExceeded } else { Io })?.into_bytes();
     share::decode_preset(preset, String::new(), &engines())?;
     let destination = files::Destination::prepare(files::export_parent(path))?;
     if dry_run {

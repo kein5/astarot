@@ -94,7 +94,7 @@ While a dialog is open, the switches of the rows are disabled.
 
 Both are dialogs of the main window (`node_graph/share.rs`). What a file holds is under [What is remembered](#what-is-remembered).
 
-- **Export** is a command of a row and of the menu beside the name of the open workflow. It writes the saved version, and the dialog says so while there are unsaved edits. The dialog says that the file will hold the routes, and shows the languages and engines and the file outputs that go into it. "Check destination folder" looks up the folder of the path the user gave and shows it. Only then does "Export" write the file.
+- **Export** is a command of a row and of the menu beside the name of the open workflow. It writes the saved version, and the dialog says so while there are unsaved edits. The dialog says that the file will hold the nodes and what it leaves out. It shows the names the user gave to nodes, and the languages and engines of the presets. "Check destination folder" looks up the folder of the path the user gave and shows it. Only then does "Export" write the file.
 - **Import** is a command of the menu of the list. It takes the path of a file and saves its workflow as a new one, which is not started. Sending to VRChat stays off until the user agrees to it again. The graph opens the new workflow, unless that would lose unsaved edits. In that case it stays in the list.
 
 ## The control panel
@@ -356,7 +356,7 @@ A plugin node runs a program that the user registered on this PC. The protocol, 
 
 | What | Where | Shared by export |
 |---|---|---|
-| Nodes, wires, names, positions, widths, consent for Talk AI and the chatbox | `<id>.astarot-graph.json` | Only the routes, the chosen language preset, the languages and engines of all three presets, and the file outputs |
+| Nodes, wires, names, positions, widths, consent for Talk AI and the chatbox | `<id>.astarot-graph.json` | Yes, apart from the consent and what belongs to this PC, such as the devices ([The file of an export](data-and-persistence.md#the-file-of-an-export)). Also the languages and engines of all three presets |
 | Order of the list | `workflow-order.json`, and `workflow-reserved.json` for deleted IDs | No |
 | Workflow opened last, zoom and position of each workflow, wheel behavior, flow animation | `graph-view-state.json` in the state folder | No |
 | Whether the sidebar is collapsed and the setup card closed | `config.json` | No |
@@ -464,7 +464,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 どちらもメインウィンドウのダイアログで行う（`node_graph/share.rs`）。ファイルに入る内容は[記録するもの](#記録するもの)に書いてある。
 
-- **書き出し**は、行の操作と、開いているワークフローの名前の横のメニューにある。書き出すのは保存済みの版で、未保存の変更があるときはダイアログにそのことを出す。ダイアログには、経路がファイルに入ることを書き、ファイルに入る言語とエンジン、ファイル出力を並べる。「保存先を確認」を押すと、入力したパスのフォルダーを調べて表示する。そのあとの「書き出す」で初めてファイルを書く。
+- **書き出し**は、行の操作と、開いているワークフローの名前の横のメニューにある。書き出すのは保存済みの版で、未保存の変更があるときはダイアログにそのことを出す。ダイアログには、ノードがファイルに入ることと、ファイルに含めないものを書く。利用者がノードに付けた名前と、プリセットの言語とエンジンも並べる。「保存先を確認」を押すと、入力したパスのフォルダーを調べて表示する。そのあとの「書き出す」で初めてファイルを書く。
 - **取り込み**は、一覧の操作のメニューにある。ファイルのパスを受け取り、その中のワークフローを新しいワークフローとして保存する。開始はしない。VRChatへの送信は、利用者がもう一度同意するまでオフである。取り込んだワークフローはグラフで開く。未保存の変更が失われるときは開かず、一覧に加えるだけにする。
 
 ## コントロールパネル
@@ -726,7 +726,7 @@ VRChatとの接続（OSC）も閉じる。接続は、チャットボックス�
 
 | 内容 | 場所 | 書き出しに含めるか |
 |---|---|---|
-| ノード、線、名前、位置、幅、おしゃべりAIとチャットボックスの同意 | `<id>.astarot-graph.json` | 経路、選んだ言語プリセット、3つのプリセットの言語とエンジン、ファイル出力だけ |
+| ノード、線、名前、位置、幅、おしゃべりAIとチャットボックスの同意 | `<id>.astarot-graph.json` | 含める。同意と、デバイスのようにこのPCだけのものは除く（[書き出したファイルの形式](data-and-persistence.md#書き出したファイルの形式)）。3つのプリセットの言語とエンジンも入る |
 | 一覧の並び順 | `workflow-order.json`。削除した番号は`workflow-reserved.json` | 含めない |
 | 最後に開いたワークフロー、ワークフローごとの倍率と表示位置、ホイールの働き、流れの表示 | 状態のフォルダーの`graph-view-state.json` | 含めない |
 | サイドバーを畳んだか、初回設定のカードを閉じたか | `config.json` | 含めない |
