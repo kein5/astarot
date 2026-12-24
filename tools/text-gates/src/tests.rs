@@ -591,7 +591,8 @@ fn rust_key_names() {
         &[],
     );
 }
-// Rust: Key::find takes the base of a plural, not one of its forms
+// Rust: Key::find takes the base of a plural, not one of its forms; a key written elsewhere may
+// name a form
 #[test]
 fn plural_base_only() {
     source_case(
@@ -615,11 +616,11 @@ fn plural_base_only() {
         &[],
     );
     source_case(
-        "src-ui/A.jsx",
-        r###"t("main.files_one"); t("main.files"); t("main.jump_other"); t("main.files_few");"###,
+        "native/ui/src/a.rs",
+        r###"const KEYS: [&str; 4] = ["main.files_one", "main.files", "main.jump_other", "main.files_few"];"###,
         true,
         &[],
-        &[r###"1:63: translation key "main.files_few" is not defined in the reference locale"###],
+        &[r###"1:77: translation key "main.files_few" is not defined in the reference locale"###],
         &[],
     );
 }
@@ -1473,9 +1474,9 @@ fn invalid_exemptions() {
 
 #[test]
 fn only_new_or_removed_text_changes_the_baseline() {
-    let item = |s: &str, line| Finding::at("src-ui/A.jsx", line, 1, "").rule("jsx-text", s);
+    let item = |s: &str, line| Finding::at("native/ui/src/a.rs", line, 1, "").rule("rust-text", s);
     let base = counts(&[item("Old", 1), item("Gone", 1)]);
-    assert_eq!(base["src-ui/A.jsx"]["jsx-text|Gone"], 1);
+    assert_eq!(base["native/ui/src/a.rs"]["rust-text|Gone"], 1);
     let mut scan = Scan::default();
     scan.findings.extend([item("Old", 9), item("New", 10)]);
     let problems = compare(&scan, &base, false);
@@ -1486,7 +1487,7 @@ fn only_new_or_removed_text_changes_the_baseline() {
     assert_eq!(
         compare(&scan, &base, false)
             .iter()
-            .filter(|x| x.kind == "jsx-text")
+            .filter(|x| x.kind == "rust-text")
             .count(),
         2
     );
@@ -1708,15 +1709,15 @@ i18n :: Key /* key */ :: find("unknown.other");
 #[test]
 fn an_exemption_cannot_end_inside_a_word() {
     source_case(
-        "src-ui/A.jsx",
-        "// i18n-exempt-start: names\nconst a = <div>Save</div>;\n// i18n-exempt-ending",
+        "native/ui/src/a.rs",
+        "// i18n-exempt-start: names\nconst A: &str = \"保存\";\n// i18n-exempt-ending",
         false,
         &[],
         &[
             "3:1: i18n-exempt needs a reason: // i18n-exempt: <why this text is not translated>",
             "1:1: i18n-exempt-start without i18n-exempt-end",
         ],
-        &["2:16:jsx-text:Save"],
+        &["2:17:rust-text:保存"],
     );
 }
 #[test]
