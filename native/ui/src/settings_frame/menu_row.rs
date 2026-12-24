@@ -1,6 +1,7 @@
 //! A row of the settings menu: an icon, a name and, under it, what the page is set to now.
 
-use cpui::{Align, Font, FontWeight, IconName, Painter, Rect, Response, Side, Sizing, Theme, Ui};
+use crate::role_icon::RoleIcon;
+use cpui::{Align, Font, FontWeight, Painter, Rect, Response, Side, Sizing, Theme, Ui};
 use cpui::accesskit::Role;
 use segal_cpui::{SegalTheme, SegalTypography, middle_ellipsis, sentence_prefix};
 
@@ -18,7 +19,7 @@ const DOT_GAP: f32 = 6.0;
 const LINE: f32 = 1.35;
 
 pub(super) struct MenuRow<'a> {
-    pub icon: IconName,
+    pub icon: RoleIcon,
     pub name: &'a str,
     /// The name for assistive technology, and in the tooltip where the row does not show it all.
     pub full: &'a str,
@@ -72,7 +73,7 @@ fn face(painter: &mut Painter<'_>, theme: &SegalTheme, row: &MenuRow<'_>, factor
     let p = theme.palette;
     let (width, height) = painter.size();
     let icon = (ICON * factor).round();
-    painter.icon(row.icon, Rect::new(ROW_PADDING, ((height - icon) * 0.5).round(), icon, icon), if open { p.text } else { p.secondary_text });
+    row.icon.paint(painter, Rect::new(ROW_PADDING, ((height - icon) * 0.5).round(), icon, icon), if open { p.text } else { p.secondary_text });
     let x = ROW_PADDING + icon + (ICON_GAP * factor).round();
     let room = (width - x - ROW_PADDING).max(0.0);
 

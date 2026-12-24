@@ -107,6 +107,7 @@ Duplicating a workflow also opens an unsaved one. The copy keeps the nodes, wire
 A card has the same parts on every kind of node (decided on 2026-12-23 and 2026-12-24). `native/segal-cpui/src/node_card.rs` draws them.
 
 - **Header.** A darker band holds the icon of the kind of node, its name and its switch at the right.
+- **Icon.** The icon and its color say what the node does. Nodes that do the same share them, whichever engine or runtime they have, and the name says which that is (decided on 2026-12-24). `kind_glyph` in `native/ui/src/node_graph/catalog.rs` gives each role its icon. Every place that stands for a role has the same one: "Add node", the details, the rows of the workflows, the bar at the foot, the VR panel, the menu of the settings and the log.
 - **Ports.** Under it, inputs are on the left edge and outputs on the right one. Each is a filled circle in the color of its type with its name beside it. It looks the same with and without a wire.
 - **Foot.** The mark of the state is at the left. Words follow it only when there is something to say: what is missing or holds the node back, a failure, a start in progress, recording outside the node, or who gets what a running output sends. A card at rest has no words, and never says what is chosen for it. Words with an arrow after them are a button that leads to where what they say is changed. The tooltip and screen readers have the state and the choices of every card in words.
 - **Settings.** The arrow in the lower right corner opens them between the ports and the foot, one row for each: what can be changed as a field, and the choices that are only shown, such as the model, as a value. "v" opens and "^" closes, and the arrow stays in the lower right corner as the card grows. A second press within half a second (`SECOND_PRESS`) at the same place does nothing, as another control has come to stand there. A node with nothing to show has no arrow.
@@ -443,6 +444,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 カードの構成は、どの種類のノードでも同じである（2026-12-23と2026-12-24の決定）。描くのは`native/segal-cpui/src/node_card.rs`である。
 
 - **見出し。** 暗い帯に、左からノードの種類のアイコンと名前を、右端にスイッチを置く。
+- **アイコン。** アイコンとその色は、ノードが何をするかを表す。同じことをするノードは、エンジンやランタイムが違っても同じアイコンと色にし、違いは名前で表す（2026-12-24の決定）。役割ごとのアイコンは、`native/ui/src/node_graph/catalog.rs`の`kind_glyph`が決める。「ノードを追加」、ノードの詳細、ワークフローの行、下部バー、VRのパネル、設定のメニュー、ログのどこでも、同じ役割には同じアイコンを使う。
 - **ポート。** 見出しの下で、入力を左の縁に、出力を右の縁に並べる。型の色で塗った丸の横に名前を出す。線がつながっていてもいなくても、見た目は同じである。
 - **下端。** 左に状態の印を置く。言葉を添えるのは、伝えることがあるときだけである。足りないものや止めている理由、失敗、開始の準備中、ノード外での収音、動いている出力が誰に届くかがこれにあたる。何もないカードには言葉を出さず、選んである内容も書かない。矢印の付いた言葉はボタンで、押すとそこに書いてあることを変えられる場所へ移る。ツールチップと読み上げでは、どのカードの状態と選んである内容も言葉で伝える。
 - **設定。** 右下の矢印で、ポートと下端の間に開く。1項目を1行で出し、変えられるものは欄に、モデルのように表示だけのものは値にする。「v」で開き、「^」で閉じる。カードが伸びても、矢印はいつも右下にある。開閉すると同じ場所に別の操作が来るので、0.5秒以内（`SECOND_PRESS`）に同じ場所をもう一度押しても何も起きない。出すもののないノードに矢印はない。

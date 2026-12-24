@@ -39,6 +39,7 @@ use serde_json::Value;
 use crate::core_link::{CoreLink, Push};
 use crate::io_flow::{Input, Trace};
 use crate::notices::{Notice, NoticeTone};
+use crate::role_icon::RoleIcon;
 
 /// How many entries are kept; the oldest give way.
 pub const KEEP: usize = 500;
@@ -75,14 +76,15 @@ impl Kind {
         }
     }
 
-    pub fn icon(self) -> IconName {
+    /// The icon of the node a line came from.
+    pub(crate) fn icon(self) -> RoleIcon {
         match self {
-            Self::Mic => IconName::Mic,
-            Self::Typed => IconName::Keyboard,
-            Self::Heard => IconName::Headphones,
-            Self::Read => IconName::Eye,
-            Self::Talk => IconName::Sparkle,
-            Self::Notice => IconName::Bell,
+            Self::Mic => RoleIcon::of("core.mic"),
+            Self::Typed => RoleIcon::of("core.chat"),
+            Self::Heard => RoleIcon::of("core.speaker"),
+            Self::Read => RoleIcon::of("core.ocr"),
+            Self::Talk => RoleIcon::of("core.talk_ai"),
+            Self::Notice => IconName::Bell.into(),
         }
     }
 
