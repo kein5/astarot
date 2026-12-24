@@ -629,9 +629,7 @@ impl NodeGraphViewState {
             }
             if settings.clicked() && !blocked && !in_settings {
                 self.sidebar.return_settings = true;
-                actions.push(NodeGraphAction::OpenCommonSettings(Some(
-                    PageId::Appearance,
-                )));
+                actions.push(NodeGraphAction::OpenSettings);
             }
         };
         if compact {

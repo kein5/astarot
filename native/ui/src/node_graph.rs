@@ -204,6 +204,8 @@ pub enum NodeGraphAction {
     UndoDelete,
     StartWorkflow(u64, Box<Project>, Option<(Box<StartPrompt>, StartChoice)>),
     OpenCommonSettings(Option<PageId>),
+    /// The settings on their first page, from the sidebar's button, which stays beside them.
+    OpenSettings,
     SaveProject { draft_id: u64, project: Box<Project> },
     ApplyProject(Box<Project>),
     /// Stop everything, once the host has asked.

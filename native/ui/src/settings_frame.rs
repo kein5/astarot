@@ -71,7 +71,7 @@
 //! Down and Up move through the results, Enter opens the one marked (the first when none is) and
 //! Escape puts the results away and stays in the field. A result opens its page with the folds
 //! around the setting opened, brings the setting's section into view, marks it for a moment and
-//! moves the keyboard there.
+//! moves the keyboard there. A link to a page moves it to the page's name.
 
 mod menu_row;
 pub mod pages;
@@ -205,6 +205,16 @@ struct Reveal {
     until: Option<Duration>,
 }
 
+/// Whether the keyboard is on the name of the page ([`SettingsFrame::follow_link`]).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum OnName {
+    #[default]
+    No,
+    /// It is moved there as soon as the page is drawn.
+    Coming,
+    Yes,
+}
+
 /// The frame's own state. See the [module](self).
 #[derive(Debug, Default)]
 pub struct SettingsFrame {
@@ -259,6 +269,7 @@ pub struct SettingsFrame {
     menu_page: Option<PageId>,
     /// The row of the page open is to take the keyboard.
     focus_open_row: bool,
+    on_name: OnName,
     watch: Watch,
     layout: FrameLayout,
     /// [`FrameContext::in_scroll`] of the last frame.
@@ -286,6 +297,13 @@ impl SettingsFrame {
             self.to_top = true;
             self.reveal = None;
         }
+    }
+
+    /// Opens a page from a link, which goes away with the screen it stands on. The keyboard would
+    /// be lost with the link: it goes to the page's name, and Tab goes on into the page.
+    pub fn follow_link(&mut self, page: PageId) {
+        self.open_page(page);
+        self.on_name = OnName::Coming;
     }
 
     /// Moves the keyboard to the menu's row of the page open, as the Tauri UI does when the
@@ -1080,6 +1098,8 @@ impl SettingsFrame {
         let side = page_side(theme, cx.width);
         let gap = theme.spacing.medium;
         let width = (page_width(theme, cx.width) - 2.0 * side).min(setting_content_max_width(theme)).max(0.0);
+        // The name has another id in the other layout, as the controls of the page have.
+        let mut on_name = if self.moved && self.on_name == OnName::Yes { OnName::Coming } else { self.on_name };
         // The page's name stays in place over what scrolls, with the host's controls at its end.
         let mut head = |ui: &mut Ui<'_>| {
             let height = ui.theme().control_height_sm;
@@ -1090,13 +1110,17 @@ impl SettingsFrame {
             row.children(|ui| {
                 // The page's own name, the bracket included, which assistive technology reads as
                 // the heading.
-                let heading = ui
-                    .heading(page.label())
-                    .w_fill()
-                    .text_size(theme.typography.title)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.palette.text)
-                    .response();
+                let heading = ui.stack().w_fill().children(|ui| {
+                    let heading = ui
+                        .heading(page.label())
+                        .w_fill()
+                        .text_size(theme.typography.title)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.palette.text)
+                        .response();
+                    on_name = land_on_name(ui, page, on_name);
+                    heading
+                });
                 if to_top && cx.in_scroll && !menu_open {
                     // The host's scroll area: the page's head comes into view.
                     ui.scroll_into_view(&heading);
@@ -1153,6 +1177,7 @@ impl SettingsFrame {
                     body(self, ui);
                 });
             });
+            self.on_name = on_name;
             return (response.rect(), menu);
         }
         let (area, outer) = ui.column().w(page_width(theme, cx.width)).h_fill().children_with_response(|ui| {
@@ -1172,6 +1197,7 @@ impl SettingsFrame {
                 }));
             }).1
         });
+        self.on_name = on_name;
         self.page_stops.end_in(ui, &area);
         let reset = std::mem::take(&mut self.anchor_reset);
         self.page_anchor.end_in(ui, &area, reset);
@@ -1218,6 +1244,22 @@ fn pass_over(held: &mut Option<(Key, Duration)>, ui: &mut Ui<'_>) {
 /// A place of its own for the keyboard, which reads the name of the setting a result led to.
 fn landing_place(ui: &mut Ui<'_>, entry: &SettingEntry) -> Response {
     ui.canvas(Sizing::FILL, 1.0).focusable().aria_role(Role::Group).aria_label(entry.label_text()).paint(|_| {})
+}
+
+/// The same over the name of a page a link opened, while the keyboard is there.
+fn land_on_name(ui: &mut Ui<'_>, page: PageId, on_name: OnName) -> OnName {
+    if on_name == OnName::No {
+        return on_name;
+    }
+    let place = ui.row().absolute().inset(0).children(|ui| {
+        ui.canvas(Sizing::FILL, Sizing::FILL).focusable().aria_role(Role::Group).aria_label(page.label()).paint(|_| {})
+    });
+    if on_name == OnName::Coming {
+        ui.focus(&place);
+    } else if !place.focused() {
+        return OnName::No;
+    }
+    OnName::Yes
 }
 
 impl<'f> PageUi<'f> {

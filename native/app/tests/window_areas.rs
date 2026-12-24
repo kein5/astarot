@@ -1,6 +1,6 @@
 //! F6 and Shift+F6 in the main window: from the sidebar to the settings' list of pages, to what the
 //! screen shows, and round again, wherever the keyboard was in each of them. A failure that is said
-//! above the control in use leaves the keyboard there.
+//! above the control in use leaves the keyboard there, and a link takes it along to its page.
 
 mod support;
 
@@ -10,7 +10,9 @@ use std::sync::Arc;
 use astarot_core::backend::Options;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
+use astarot_i18n::keys::config_page::page_link;
 use astarot_i18n::keys::cpui::settings::voice_route;
+use astarot_i18n::keys::first_run_setup;
 use astarot_i18n::keys::node_graph::sidebar as words;
 use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
@@ -31,6 +33,11 @@ enum At {
     Sidebar,
     Pages,
     Screen,
+}
+
+/// The words of a link to a page.
+fn link_to(page: PageId) -> String {
+    astarot_i18n::tr!(page_link::OPEN, page = page.label().to_string()).to_string()
 }
 
 struct Desk {
@@ -111,6 +118,28 @@ impl Desk {
         self.stage.app.open_common_settings();
         self.stage.app.settings_frame_mut().open_page(page);
         self.stage.frames(6);
+    }
+
+    fn button(&self, name: &str) -> Option<NodeId> {
+        self.stage.ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some(name)).map(|(id, _)| id)
+    }
+
+    /// Presses a button with the keyboard, which is on it.
+    fn press(&mut self, name: &str) {
+        let button = self.button(name).unwrap_or_else(|| panic!("no button {name}"));
+        self.focus(button);
+        self.stage.key(Key::Space);
+        self.stage.frames(3);
+    }
+
+    /// The keyboard is on the name of the page that is open, and Tab goes into the page.
+    fn arrived_at(&mut self, page: PageId) {
+        assert!(!self.stage.app.is_graph_workspace());
+        assert_eq!(self.stage.app.settings_frame().page(), page);
+        assert_eq!(self.stage.focused(), Some((Role::Group, page.label().to_string())));
+        self.tab();
+        assert_eq!(self.at(), Some(At::Screen), "{page:?}: {:?}", self.control());
+        assert!(self.stage.find(Role::Group, &page.label().to_string()).is_none(), "Shift+Tab stops there no more");
     }
 
     /// The control that has the keyboard.
@@ -346,6 +375,77 @@ fn f6_leaves_a_dialog_a_composition_and_a_recorded_hotkey_alone() {
     assert!(desk.at() == Some(At::Screen) && recorded.ends_with(": F6"), "{recorded}");
     desk.f6(false);
     assert_eq!(desk.at(), Some(At::Sidebar), "{:?}", desk.control());
+    desk.end();
+}
+
+/// A link goes away with the screen it stands on. The keyboard comes along to the name of the page
+/// it opens, and the next Tab goes into that page, not to the top of the window.
+#[test]
+fn a_link_takes_the_keyboard_to_the_page_it_opens() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    for size in [WIDE, FIRST, (600., 480.)] {
+        let mut desk = Desk::new(size, json!({}));
+        desk.open(PageId::Transcription);
+        desk.press(&link_to(PageId::Device));
+        desk.arrived_at(PageId::Device);
+        // From another screen, also where the page is the one that was open before.
+        for _ in 0..2 {
+            desk.stage.app.open_graph_workspace();
+            desk.stage.frames(3);
+            desk.press(&words::RESOURCES.to_string());
+            desk.press(&words::RESOURCE_SETTINGS.to_string());
+            desk.arrived_at(PageId::Resources);
+        }
+        desk.end();
+    }
+}
+
+/// The name keeps the keyboard while the window is resized, also where the page and the list of
+/// pages go into one scroll area.
+#[test]
+fn the_name_of_the_page_keeps_the_keyboard_when_the_window_is_resized() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::new(WIDE, json!({}));
+    desk.open(PageId::Transcription);
+    desk.press(&link_to(PageId::Device));
+    for (width, height) in [FIRST, (600., 480.), (600., 260.), (1280., 260.), WIDE] {
+        desk.stage.target = cpui::Offscreen::new(width, height, 1.0).expect("offscreen");
+        desk.stage.frames(3);
+        assert_eq!(desk.stage.focused(), Some((Role::Group, PageId::Device.label().to_string())), "{width}x{height}");
+    }
+    desk.arrived_at(PageId::Device);
+    desk.end();
+}
+
+/// The first-run setup is left for the page where something is still to be done, also when it was
+/// opened with a button that is still there.
+#[test]
+fn the_setup_takes_the_keyboard_to_the_page_it_opens() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    for opens_itself in [true, false] {
+        let mut desk = Desk::new(WIDE, json!({ "FIRST_RUN_SETUP_AUTO_OPEN": opens_itself }));
+        if !opens_itself {
+            desk.open(PageId::Appearance);
+            desk.press(&first_run_setup::TITLE.to_string());
+        }
+        let link = link_to(PageId::Transcription);
+        while desk.button(&link).is_none() {
+            desk.press(&first_run_setup::uses::NEXT.to_string());
+        }
+        desk.press(&link);
+        desk.arrived_at(PageId::Transcription);
+        desk.end();
+    }
+}
+
+/// The button of the settings stays beside them, and so does the keyboard.
+#[test]
+fn the_button_of_the_settings_keeps_the_keyboard() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::new(WIDE, json!({}));
+    desk.press(&words::SETTINGS.to_string());
+    assert!(!desk.stage.app.is_graph_workspace());
+    assert_eq!(desk.stage.focused(), Some((Role::Button, words::SETTINGS.to_string())));
     desk.end();
 }
 
