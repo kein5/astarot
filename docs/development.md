@@ -546,7 +546,7 @@ The owner fixes the test or quarantines it, and records which in `tools/flaky_te
 
 | Decision | What to do | Entry in `tools/flaky_tests.toml` |
 |---|---|---|
-| Fix | Find the cause and fix it. Wait for the event the test is about, not for a fixed time (the [testing skill](../skills/testing/SKILL.md), "Write tests that do not flake"). Run the test many times with a workflow on a temporary branch to show that it no longer fails (#861) | `state = "fixed"`, with `fixed` (the day the fix reached main) and `pull_request` |
+| Fix | Find the cause and fix it. Wait for the event the test is about, not for a fixed time. Run the test many times with a workflow on a temporary branch to show that it no longer fails (#861) | `state = "fixed"`, with `fixed` (the day the fix reached main) and `pull_request` |
 | Quarantine | Skip the test, name the tracking issue in the skip's reason or in a comment by it, and keep the issue open until the test runs again | `state = "quarantined"`, with `issue` |
 
 - `#[ignore]` does not skip a test that a CI step runs with `--ignored` (the tests of the real OS key stores and of the private PipeWire graph). Quarantine such a test in the step that runs it.
@@ -1114,7 +1114,7 @@ CIの `core-integration` は、`native/core` の試験をcargo-nextestの `ci` �
 
 | 決めたこと | すること | `tools/flaky_tests.toml` の項目 |
 |---|---|---|
-| 直す | 原因を見つけて直します。決まった時間でなく、試験が確かめる出来事を待ちます（[testingスキル](../skills/testing/SKILL.md)の「揺らがない試験を書く」）。一時的なブランチのワークフローで試験を何度も流し、もう落ちないことを示します（#861） | `state = "fixed"`。`fixed`（直しがmainに入った日）と `pull_request` |
+| 直す | 原因を見つけて直します。決まった時間でなく、試験が確かめる出来事を待ちます。一時的なブランチのワークフローで試験を何度も流し、もう落ちないことを示します（#861） | `state = "fixed"`。`fixed`（直しがmainに入った日）と `pull_request` |
 | 隔離する | 試験を飛ばし、飛ばす理由かそばのコメントに追跡用のIssueを書きます。試験がまた動くまでIssueは閉じません | `state = "quarantined"` と `issue` |
 
 - CIの手順が `--ignored` で流す試験（OSの本物の鍵の保管場所や、専用のPipeWireのグラフの試験）は、`#[ignore]` では飛ばせません。その試験は、流している手順の中で隔離します。
