@@ -695,6 +695,26 @@ fn a_finished_download_whose_files_stay_open_fails_in_the_end() {
     assert!(files_named(&s.root, "model.gguf").is_empty() && partials(&s.root).is_empty());
 }
 
+#[cfg(windows)]
+#[test]
+fn a_finished_download_whose_files_cannot_be_deleted_says_so() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    let s = setup();
+    let held = Arc::new(Mutex::new(None));
+    let (root, handle) = (s.root.clone(), held.clone());
+    s.manager.hooks().sync = Some(Box::new(move |file| {
+        let model = &files_named(&root, "model.gguf")[0];
+        *handle.lock().unwrap() = Some(File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(model)?);
+        file.sync_all()
+    }));
+    s.manager.hooks().held_open_limit = Some(Duration::from_millis(200));
+    start(&s.manager).unwrap();
+    let job = finish(&s.manager);
+    assert_eq!((phase(&job), text(&job, "error_code")), ("failed", "partial_cleanup_failed"));
+    assert_eq!((files_named(&s.root, "model.gguf").len(), partials(&s.root).len()), (1, 1));
+}
+
 #[cfg(unix)]
 #[test]
 fn symlink_destination_cannot_overwrite_outside_file() {
