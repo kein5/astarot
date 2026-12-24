@@ -240,7 +240,9 @@ The row's switch and "Apply this route" do the same (`Core::start_workflow`):
 2. The core stops what runs and waits until the stop is confirmed.
 3. The core checks that the workflow, its version and the translation engine are still the ones the user confirmed, and then applies the workflow. If anything changed, it applies nothing and says so.
 
-**Applying starts no input.** Nothing beside "Apply this route" does either (decided on 2026-12-23). The microphone starts from "Start" on the speech recognition page of the settings or from its switch in the control panel, and each other feature from its own switch in the control panel. The workflow only limits where the results may go.
+**Turning a workflow on starts its microphone and Listening** (decided on 2026-12-24). Once the workflow is applied, each of the two starts if a path of switched-on nodes leads from its node into a speech recognition node (`recorded_inputs` in `native/ui/src/node_graph.rs`). The start has the rules of its switch in the control panel. If something is missing, such as a speech recognition model, the input stays off, a notice says what is missing, and the workflow stays on. A reason that both share is told once. An input that waits for the core's answer does not start if anything was started or stopped in the meantime. The tooltip of "Apply this route" names the inputs that will start.
+
+This holds for the main window, the control panel and the panel in VR. A launch applies the default workflow and starts no input. The two inputs can still be turned on and off by themselves, and there is no button for an input beside "Apply this route" (decided on 2026-12-23). Translation, text to speech, the voice changer, chat reading and Talk AI start only from their own switches. The workflow limits where their results may go.
 
 Turning the row's switch off is [Stop all](#stop-all), with the same question.
 
@@ -560,7 +562,9 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 2. 中核が、動いているものを止め、停止を確認できるまで待つ。
 3. ワークフローとその版、翻訳エンジンが、利用者が確かめたときと同じかを中核が調べてから適用する。どれかが変わっていれば適用せず、そのことを知らせる。
 
-**適用しても入力は始まらない。** 「この経路を適用」の並びにも、入力を始めるボタンは置かない（2026-12-23の決定）。マイクは、設定の音声認識のページの「開始」か、操作パネルのスイッチで始める。ほかの機能は操作パネルのそれぞれのスイッチで始める。ワークフローが決めるのは、結果を流してよい先だけである。
+**ワークフローをオンにすると、そのマイクと聞き取りが始まる**（2026-12-24の決定）。適用が済むと、オンのノードだけを通って音声認識のノードまで線がつながっているほうを始める（`native/ui/src/node_graph.rs`の`recorded_inputs`）。始めるときの決まりは、操作パネルのスイッチと同じである。音声認識モデルがないなど、足りないものがあれば、その入力はオフのままにして、何が足りないかを通知に出す。ワークフローはオンのままになる。2つの理由が同じなら、知らせるのは1回である。中核の返事を待つ間に何かを始めるか止めるかしたときは、入力を始めない。「この経路を適用」のツールチップには、始まる入力の名前を出す。
+
+メインウィンドウ、操作パネル、VRの中のパネルのどれでも同じである。起動したときは既定のワークフローを適用するだけで、入力は始めない。2つの入力は、これまでどおり単独でもオンとオフにできる。「この経路を適用」の並びに、入力を始めるボタンは置かない（2026-12-23の決定）。翻訳、読み上げ、ボイスチェンジャー、チャット読み取り、おしゃべりAIは、それぞれのスイッチでだけ始まる。ワークフローが決めるのは、その結果を流してよい先である。
 
 行のスイッチをオフにすると、[すべて停止](#すべて停止)と同じ確認を出し、同じように止める。
 

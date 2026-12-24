@@ -5234,6 +5234,7 @@ node_graph:
             quit: "破棄して終了"
             restart: "破棄して再起動"
     apply_effect: "適用すると今の経路が止まります。"
+    apply_starts: "適用すると今の経路が止まります。始まる入力：{{inputs}}"
     emergency_stopped_inspector: "停止しました。ノードの設定はそのままです。"
     restore_previous: "止める前に戻す"
     restore_pending: "起動を確認しています。"

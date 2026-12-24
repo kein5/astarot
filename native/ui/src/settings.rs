@@ -53,7 +53,7 @@ use crate::core_link::CoreLink;
 use crate::feature_switches::{Block, Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
 use crate::model_downloads::ModelDownloads;
-use crate::io_flow::{IoFlow, ProjectAction, Projects};
+use crate::io_flow::{InputStarts, IoFlow, ProjectAction, Projects};
 use crate::node_graph::{EDGE, FOOT, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
@@ -413,6 +413,8 @@ pub struct SettingsApp {
     /// The C-plan node graph canvas workspace.
     node_graph: NodeGraphView,
     recovery: Option<Box<recovery::Recovery>>,
+    /// The inputs that wait for the core's answers since a workflow was turned on.
+    input_starts: Option<InputStarts>,
     project_epoch: u64,
     /// Whether the notice of a start-up that failed was shown, and put away, in this run.
     startup_failure_shown: bool,
@@ -759,6 +761,7 @@ impl SettingsApp {
             graph_workspace: false,
             node_graph: NodeGraphView::new(),
             recovery: None,
+            input_starts: None,
             project_epoch: 0,
             startup_failure_shown: false,
             startup_failure_closed: false,

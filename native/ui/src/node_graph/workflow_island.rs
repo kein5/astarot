@@ -1,7 +1,8 @@
 //! The open workflow at the upper left of the graph, before the tools over it: its mark and its
 //! name, then Save and Apply, which keep their places, and a menu (decided on 2026-12-23). The step
 //! that comes next has the accent, and one with nothing to do now is faint: save, then apply.
-//! Applying starts no input, and nothing here does.
+//! Applying also starts the microphone and Listening where the workflow turns them into text
+//! (decided on 2026-12-24), and its hint says which.
 use super::sidebar::Command;
 use super::*;
 use cpui::{Font, Response, accesskit::Role};
@@ -122,7 +123,12 @@ impl NodeGraphViewState {
             else if !project.provider_matches(&projects.default) { Some(flow_text::PROVIDER_CHANGED) }
             else { None };
         let name = if !applied && cx.audience.any_live() { ng::SWITCH_ROUTE } else { ng::APPLY_ROUTE };
-        let apply = step(Do::Apply, IconName::Play, name, waits, ng::APPLY_EFFECT);
+        let mut apply = step(Do::Apply, IconName::Play, name, waits, ng::APPLY_EFFECT);
+        let starts = recorded_inputs(&project).iter().map(|input| input.label().to_string()).collect::<Vec<_>>();
+        if apply.ready && !starts.is_empty() {
+            let inputs = starts.join(&flow_text::LIST_SEPARATOR.to_string());
+            apply.hint = tr!(ng::APPLY_STARTS, inputs = inputs).to_string();
+        }
         Standing { words: words.to_string(), dirty, steps: [keep, apply] }
     }
 

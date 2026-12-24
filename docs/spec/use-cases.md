@@ -301,7 +301,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 ## UC-26 Decide where each input goes with a workflow
 
 - Trigger: In the main window (from 0.10.0), the user presses "+" in the list of workflows and picks a template, or duplicates the default workflow.
-- Main flow: The user connects nodes, turns on the ones to use, saves the workflow and applies it. The chatbox and Talk AI ask for confirmation the first time they are turned on. Then the user starts recognition or another feature, and the results go only where the applied workflow leads them. "Stop all" stops everything at once.
+- Main flow: The user connects nodes, turns on the ones to use, saves the workflow and applies it. The chatbox and Talk AI ask for confirmation the first time they are turned on. Turning it on also starts the microphone and Listening where they lead into speech recognition (decided on 2026-12-24). The user starts the other features, such as translation, from their switches. The results go only where the applied workflow leads them. "Stop all" stops everything at once.
 - When it goes wrong: A wire that the rules do not allow is refused with the reason. If the stop before a switch cannot be confirmed, or the workflow changed in the meantime, nothing is applied.
 - Related: [Workflows](workflows.md) for each operation, CT-26 and CT-35 in [Contracts](contracts.md), `native/ui/src/node_graph.rs`, `native/core/src/controller/messages/plan/`.
 
@@ -617,7 +617,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 ## UC-26 ワークフローで入力ごとの行き先を決める
 
 - きっかけ: メインウィンドウ（0.10.0から）で、ワークフローの一覧の「+」を押してテンプレートを選ぶ。または既定のワークフローを複製する。
-- 主な流れ: ノードをつなぎ、使うものをオンにし、保存して適用する。チャットボックスとおしゃべりAIは、初めてオンにするときに確認を求める。そのあと音声認識などの機能を始めると、結果は適用中のワークフローがつないだ先にだけ流れる。「すべて停止」で全部を一度に止める。
+- 主な流れ: ノードをつなぎ、使うものをオンにし、保存して適用する。チャットボックスとおしゃべりAIは、初めてオンにするときに確認を求める。オンにすると、音声認識につながるマイクと聞き取りも始まる（2026-12-24の決定）。翻訳などほかの機能は、それぞれのスイッチで始める。結果は適用中のワークフローがつないだ先にだけ流れる。「すべて停止」で全部を一度に止める。
 - うまくいかないとき: 決まりに合わない線は、理由を出して断る。切り替える前の停止を確認できないとき、途中でワークフローが変わったときは、何も適用しない。
 - 関係: 操作ごとの説明は[ワークフロー](workflows.md#ワークフロー経路グラフの画面と操作日本語版)、[契約](contracts.md)のCT-26とCT-35、`native/ui/src/node_graph.rs`、`native/core/src/controller/messages/plan/`。
 

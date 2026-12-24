@@ -1,7 +1,7 @@
 //! The pages over a real core, without SteamVR: each step is a turn with what a controller did.
 use super::*;
 use astarot_core::config::{Environment, Platform, secrets::MemoryStore};
-use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
+use astarot_core::controller::messages::plan::free_graph::{FreeGraph, WorkflowTemplate};
 use astarot_i18n::keys::{common, cpui::safeguard};
 use cpui::accesskit::{Node, Role, Toggled};
 use crate::node_graph::run_line::PartState;
@@ -140,11 +140,24 @@ impl Stage {
         stage
     }
 
-    /// Saves a workflow as another window does.
+    /// Saves a workflow as another window does. All of its nodes are off.
     fn save(&self, name: &str) {
+        self.save_graph(name, WorkflowTemplate::CaptionOnly.build_graph("1"));
+    }
+
+    /// Saves a workflow with all of its nodes on.
+    fn save_on(&self, name: &str, template: WorkflowTemplate) {
+        let mut graph = template.build_graph("1");
+        for node in &mut graph.nodes {
+            node.settings.insert("enabled".into(), true.into());
+        }
+        self.save_graph(name, graph);
+    }
+
+    fn save_graph(&self, name: &str, graph: FreeGraph) {
         let core = self.controller.backend().core();
         let mut project = core.default_project().duplicate(name.into());
-        project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
+        project.graph = graph;
         // The core may be saving its settings, and a save waits only half a second for that.
         let deadline = Instant::now() + TIMEOUT;
         while let Err(error) = core.save_project(project.clone()) {
@@ -789,6 +802,48 @@ fn a_press_on_an_input_turns_it_on_through_the_core() {
     assert_eq!((turn.panel, stage.notices()), (None, Vec::new()), "nothing is in the way");
     let snap = stage.controller.snapshot();
     assert!(snap.mic_active || snap.mic_request_pending || snap.last_error.is_some(), "the core was asked: {snap:?}");
+}
+
+/// The inputs of a workflow that was just turned on wait to be started.
+fn just_turned_on(stage: &mut Stage) {
+    let epoch = stage.controller.backend().core().delivery_epoch();
+    stage.ui.starts = Some(InputStarts { epoch, inputs: vec![Feature::MicInput, Feature::Listening] });
+}
+
+#[test]
+fn a_workflow_turned_on_here_starts_its_microphone() {
+    let mut stage = ready_to_listen();
+    stage.save_on("配信用", WorkflowTemplate::CaptionOnly);
+    stage.press_launcher();
+    stage.turn(&[]);
+    stage.press_row("配信用");
+    stage.settle();
+    assert_eq!(stage.running().as_deref(), Some("配信用"));
+    stage.until("it started its inputs", |stage| stage.ui.starts.is_none());
+    let snap = stage.controller.snapshot();
+    assert!(snap.mic_active || snap.mic_request_pending || snap.last_error.is_some(), "the core was asked: {snap:?}");
+    assert_eq!(stage.page(), Some(Page::Workflows));
+}
+
+#[test]
+fn what_an_input_of_a_workflow_misses_is_told_once_and_the_page_stays() {
+    let mut stage = Stage::open(&[]);
+    just_turned_on(&mut stage);
+    stage.until("the core answers", |stage| stage.ui.starts.is_none());
+    let [notice] = stage.notices().try_into().expect("both miss the same");
+    assert!(notice.says(&stage.io(Io::Mic).words), "{notice:?}");
+    assert!(stage.ui.notices.unread, "the button of the notifications has its dot");
+    assert_eq!(stage.page(), Some(Page::Workflows));
+    assert!(!stage.controller.snapshot().mic_request_pending);
+}
+
+#[test]
+fn a_stop_before_the_core_answered_starts_no_input() {
+    let mut stage = Stage::open(&[]);
+    just_turned_on(&mut stage);
+    stage.controller.backend().core().revoke_delivery();
+    stage.know_the_inputs();
+    assert_eq!((&stage.ui.starts, stage.notices()), (&None, vec![]));
 }
 
 #[test]
