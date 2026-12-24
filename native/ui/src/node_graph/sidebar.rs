@@ -1056,6 +1056,10 @@ impl LiveAudienceSummary {
             ..Self::default()
         };
         let core = controller.backend().core();
+        // The default workflow runs without the outputs that wait for consent, which its settings
+        // may have on.
+        let running = core.running_workflow();
+        let project = running.as_ref().unwrap_or(project);
         summary.recording_phrase = core.recording_phrase();
         // Running feature order from `Core::running_features`:
         // [translation, mic_input, listening, chat_reading, tts, rvc]

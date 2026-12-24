@@ -1014,6 +1014,11 @@ impl IoFlow {
         self.library.is_none() || self.library_read.is_none_or(|at| now.saturating_duration_since(at) >= FLOW_EVERY)
     }
 
+    /// Whether the saved workflows were read since a screen that shows them closed.
+    pub(crate) fn has_library(&self) -> bool {
+        self.library.is_some()
+    }
+
     pub(crate) fn refresh_library(&mut self) {
         self.library = None;
     }

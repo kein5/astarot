@@ -13,6 +13,7 @@ pub mod startup_log;
 #[cfg(target_os = "linux")]
 pub mod talk_screen;
 pub mod tray;
+pub mod tray_picture;
 pub mod update;
 pub mod vr_ui;
 pub mod window_chrome;

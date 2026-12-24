@@ -98,6 +98,15 @@ impl RunLine {
 
     /// What the icons say, a line for each state.
     pub fn words(&self) -> Vec<String> {
+        self.words_with(true)
+    }
+
+    /// [`Self::words`] without what does not run, unless nothing does.
+    pub fn words_of_what_counts(&self) -> Vec<String> {
+        self.words_with(self.parts.iter().all(|part| part.state == PartState::Idle))
+    }
+
+    fn words_with(&self, idle: bool) -> Vec<String> {
         let names = |state| {
             let names: Vec<_> = self.parts.iter().filter(|part| part.state == state).map(Part::name).collect();
             (!names.is_empty()).then(|| names.join(&flow_text::LIST_SEPARATOR.to_string()))
@@ -105,7 +114,7 @@ impl RunLine {
         [
             names(PartState::Live).map(|list| tr!(words::PARTS_LIVE, list = list).to_string()),
             names(PartState::Failed).map(|list| tr!(words::PARTS_FAILED, list = list).to_string()),
-            names(PartState::Idle).map(|list| tr!(words::PARTS_IDLE, list = list).to_string()),
+            names(PartState::Idle).filter(|_| idle).map(|list| tr!(words::PARTS_IDLE, list = list).to_string()),
         ].into_iter().flatten().collect()
     }
 

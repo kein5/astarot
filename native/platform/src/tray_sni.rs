@@ -6,7 +6,8 @@
 //! a second object, `com.canonical.dbusmenu`, which the desktop draws itself. No GTK and no
 //! libappindicator are loaded.
 //!
-//! The icon is named, not sent: `astarot`, the icon the packages install for the desktop entry.
+//! The icon is sent as pictures and not named: with the mark of a workflow on it there is no icon of
+//! that name in a theme, and without the desktop entry the plain one is not in a theme either.
 //!
 //! Whether an icon shows is asked, not assumed
 //! ([`TrayService::is_available`](crate::TrayService::is_available)): a watcher must be on the bus, it must have taken the item, and a host must be drawing icons. Without all
@@ -17,10 +18,10 @@
 
 use std::collections::HashMap;
 
-use crate::tray::{TrayAction, TrayMenuEntry};
+use crate::tray::{TrayAction, TrayMenuEntry, TrayPicture};
 
-/// The name of the app's icon in the icon theme: the desktop entry's `Icon`.
-pub const ICON_NAME: &str = "astarot";
+/// The item's id, by which a desktop keeps what the user chose for the icon: the desktop entry's name.
+pub const ITEM_ID: &str = "astarot";
 /// Where the item and its menu are served.
 pub const ITEM_PATH: &str = "/StatusNotifierItem";
 pub const MENU_PATH: &str = "/MenuBar";
@@ -36,21 +37,38 @@ pub enum MenuProperty {
 /// The dbusmenu properties of one line of the tray menu.
 pub fn menu_properties(entry: &TrayMenuEntry) -> HashMap<&'static str, MenuProperty> {
     let mut properties = HashMap::new();
+    // An underscore marks the key of a line, and two of them stand for one that is drawn.
+    let words = |label: &str| MenuProperty::Text(label.replace('_', "__"));
     match entry {
         TrayMenuEntry::Separator => {
             properties.insert("type", MenuProperty::Text("separator".to_owned()));
         }
-        TrayMenuEntry::Item { label, enabled, checked, action } => {
-            properties.insert("label", MenuProperty::Text(label.clone()));
+        TrayMenuEntry::Heading(label) => {
+            properties.insert("label", words(label));
+            properties.insert("enabled", MenuProperty::Flag(false));
+        }
+        TrayMenuEntry::Item { label, enabled, checked, .. } => {
+            properties.insert("label", words(label));
             properties.insert("enabled", MenuProperty::Flag(*enabled));
-            // Only the mute line is a check box: the others never carry a mark.
-            if *action == TrayAction::ToggleMute {
+            if let Some(checked) = checked {
                 properties.insert("toggle-type", MenuProperty::Text("checkmark".to_owned()));
                 properties.insert("toggle-state", MenuProperty::Number(i32::from(*checked)));
             }
         }
     }
     properties
+}
+
+/// A picture as the desktop takes it: width, height, and the pixels with how opaque they are first.
+pub fn icon_pixmap(picture: &TrayPicture) -> (i32, i32, Vec<u8>) {
+    let size = picture.size as i32;
+    (size, size, picture.rgba.chunks_exact(4).flat_map(|p| [p[3], p[0], p[1], p[2]]).collect())
+}
+
+/// The words of a tooltip as a desktop takes them that reads some of them as markup: what a name has
+/// of it is drawn as it is written.
+pub fn tooltip_words(words: &str) -> String {
+    if words.contains('<') { words.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") } else { words.to_owned() }
 }
 
 /// The dbusmenu id of an action's line. An id belongs to its action for good, whatever lines
@@ -66,23 +84,36 @@ pub fn menu_id(action: TrayAction) -> i32 {
         TrayAction::OpenSettings => 4,
         TrayAction::Quit => 5,
         TrayAction::OpenControlPanel => 6,
-        TrayAction::ToggleMicInput => 7,
+        TrayAction::StopAll => 7,
+        // Two of them, so that a press on a line that was drawn as on never turns the microphone
+        // on: it may have been turned off since.
+        TrayAction::TurnOnMic => 8,
+        TrayAction::TurnOffMic => 9,
+        TrayAction::TurnOffWorkflow(id) => workflow_menu_id(id),
     }
 }
 
-/// The ids of the separators start here, numbered in the order they come.
+/// The id of a workflow's line, over those of the conversations. Each workflow has its own, so that a
+/// menu that was drawn before another one took its place turns off neither.
+fn workflow_menu_id(id: u64) -> i32 {
+    const BITS: u32 = 30;
+    // The numbers of the workflows count up from 0.
+    1 << BITS | (id % (1 << BITS)) as i32
+}
+
+/// The ids of the lines that pick nothing start here, numbered in the order they come. The two kinds
+/// share no id: a desktop goes on drawing a line as what it was when it first read that id.
+pub const FIRST_HEADING_ID: i32 = 50;
 pub const FIRST_SEPARATOR_ID: i32 = 100;
 
 /// The dbusmenu id of every line of `menu`, top to bottom.
 pub fn menu_ids(menu: &[TrayMenuEntry]) -> Vec<i32> {
-    let mut separators = 0;
+    let (mut headings, mut separators) = (FIRST_HEADING_ID.., FIRST_SEPARATOR_ID..);
     menu.iter()
-        .map(|entry| match entry {
-            TrayMenuEntry::Item { action, .. } => menu_id(*action),
-            TrayMenuEntry::Separator => {
-                separators += 1;
-                FIRST_SEPARATOR_ID + separators - 1
-            }
+        .filter_map(|entry| match entry {
+            TrayMenuEntry::Item { action, .. } => Some(menu_id(*action)),
+            TrayMenuEntry::Heading(_) => headings.next(),
+            TrayMenuEntry::Separator => separators.next(),
         })
         .collect()
 }
@@ -109,8 +140,10 @@ mod bus {
 
     use zbus::{OwnedVariant as OwnedValue, Structure, Variant as Value};
 
-    use super::{ICON_NAME, ITEM_PATH, MENU_PATH, MenuProperty, action_for_menu_id, menu_ids, menu_properties};
-    use crate::tray::{TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayService, TrayState, TrayVoice, tray_menu};
+    use super::{ITEM_ID, ITEM_PATH, MENU_PATH, MenuProperty, action_for_menu_id, icon_pixmap, menu_ids, menu_properties, tooltip_words};
+    use crate::tray::{
+        TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayPicture, TrayPictures, TrayRun, TrayService, TrayState, TrayVoice, tray_menu,
+    };
 
     const WATCHER: &str = "org.kde.StatusNotifierWatcher";
     const WATCHER_PATH: &str = "/StatusNotifierWatcher";
@@ -121,9 +154,17 @@ mod bus {
     /// How long a call to the bus may wait for its answer.
     const CALL_WAITS: Duration = Duration::from_secs(5);
 
+    /// Width, height and pixels.
+    type Pixmap = (i32, i32, Vec<u8>);
+
     struct State {
         labels: TrayLabels,
         voice: Option<TrayVoice>,
+        run: Option<TrayRun>,
+        mark: TrayState,
+        /// The icon with its mark. Empty without one: the theme's icon shows then.
+        pixmaps: Vec<Pixmap>,
+        title: String,
         tooltip: String,
         visible: bool,
         /// Counts the changes of the menu: a host asks again when it has an older number.
@@ -132,12 +173,26 @@ mod bus {
         fetched: u32,
         /// What changed and the host has not been told yet: the tray's thread sends the signals.
         status_changed: bool,
-        title_changed: bool,
+        icon_changed: bool,
+        tooltip_changed: bool,
         layout_changed: bool,
+    }
+
+    impl State {
+        fn menu(&self) -> Vec<TrayMenuEntry> {
+            tray_menu(&self.labels, self.voice, self.run.as_ref())
+        }
+
+        /// The host is to fetch the menu again.
+        fn renew_menu(&mut self) {
+            self.revision = self.revision.wrapping_add(1);
+            self.layout_changed = true;
+        }
     }
 
     struct Shared {
         state: Mutex<State>,
+        pictures: TrayPictures,
         /// Whether a watcher has the item and a host draws icons.
         shown: AtomicBool,
         handler: TrayHandler,
@@ -149,8 +204,18 @@ mod bus {
         }
 
         fn menu(&self) -> Vec<TrayMenuEntry> {
-            let state = self.state();
-            tray_menu(&state.labels, state.voice)
+            self.state().menu()
+        }
+
+        /// Hands on the press of the line `id`. A desktop turns the check mark of a line over as it
+        /// is pressed, whatever comes of it: a question may keep things as they are.
+        fn press(&self, menu: &[TrayMenuEntry], id: i32) {
+            let Some(action) = action_for_menu_id(menu, id) else { return };
+            let is_check = |entry: &TrayMenuEntry| matches!(entry, TrayMenuEntry::Item { action: listed, checked: Some(_), .. } if *listed == action);
+            if menu.iter().any(is_check) {
+                self.state().renew_menu();
+            }
+            (self.handler)(action);
         }
 
         /// The menu and its revision, taken together, and noted as fetched: a change of the
@@ -158,8 +223,12 @@ mod bus {
         fn fetch_menu(&self) -> (Vec<TrayMenuEntry>, u32) {
             let mut state = self.state();
             state.fetched = state.revision;
-            (tray_menu(&state.labels, state.voice), state.revision)
+            (state.menu(), state.revision)
         }
+    }
+
+    fn pixmaps(pictures: Vec<TrayPicture>) -> Vec<Pixmap> {
+        pictures.iter().map(icon_pixmap).collect()
     }
 
     /// The tray icon on Linux.
@@ -174,19 +243,25 @@ mod bus {
         /// with the watcher, now and whenever a watcher comes (again). `None` when the thread
         /// could not be started. Whether an icon shows is told by `is_available`, a moment
         /// later at the earliest.
-        pub fn install(tooltip: &str, labels: TrayLabels, handler: TrayHandler) -> Option<Self> {
+        pub fn install(title: &str, labels: TrayLabels, pictures: TrayPictures, handler: TrayHandler) -> Option<Self> {
             let shared = Arc::new(Shared {
                 state: Mutex::new(State {
                     labels,
                     voice: None,
-                    tooltip: tooltip.to_owned(),
+                    run: None,
+                    mark: TrayState::Off,
+                    pixmaps: pixmaps(pictures(TrayState::Off)),
+                    title: title.to_owned(),
+                    tooltip: String::new(),
                     visible: true,
                     revision: 1,
                     fetched: 0,
                     status_changed: false,
-                    title_changed: false,
+                    icon_changed: false,
+                    tooltip_changed: false,
                     layout_changed: false,
                 }),
+                pictures,
                 shown: AtomicBool::new(false),
                 handler,
             });
@@ -205,13 +280,23 @@ mod bus {
             self.shared.shown.load(Ordering::SeqCst) && self.shared.state().visible
         }
 
-        fn set_state(&self, _state: TrayState) {}
+        fn set_state(&self, mark: TrayState) {
+            if self.shared.state().mark == mark {
+                return;
+            }
+            // Drawn before the state is held: the host waits for its answers meanwhile.
+            let pixmaps = pixmaps((self.shared.pictures)(mark));
+            let mut state = self.shared.state();
+            state.mark = mark;
+            state.pixmaps = pixmaps;
+            state.icon_changed = true;
+        }
 
         fn set_tooltip(&self, tooltip: &str) {
             let mut state = self.shared.state();
             if state.tooltip != tooltip {
                 state.tooltip = tooltip.to_owned();
-                state.title_changed = true;
+                state.tooltip_changed = true;
             }
         }
 
@@ -228,8 +313,7 @@ mod bus {
             let mut state = self.shared.state();
             if state.labels != labels {
                 state.labels = labels;
-                state.revision = state.revision.wrapping_add(1);
-                state.layout_changed = true;
+                state.renew_menu();
             }
         }
 
@@ -237,8 +321,15 @@ mod bus {
             let mut state = self.shared.state();
             if state.voice != voice {
                 state.voice = voice;
-                state.revision = state.revision.wrapping_add(1);
-                state.layout_changed = true;
+                state.renew_menu();
+            }
+        }
+
+        fn set_run(&self, run: Option<TrayRun>) {
+            let mut state = self.shared.state();
+            if state.run != run {
+                state.run = run;
+                state.renew_menu();
             }
         }
     }
@@ -266,12 +357,12 @@ mod bus {
 
         #[zbus(property)]
         fn id(&self) -> &str {
-            ICON_NAME
+            ITEM_ID
         }
 
         #[zbus(property)]
         fn title(&self) -> String {
-            self.shared.state().tooltip.clone()
+            self.shared.state().title.clone()
         }
 
         #[zbus(property)]
@@ -284,21 +375,22 @@ mod bus {
             0
         }
 
+        /// A host takes the pictures only where there is no name.
         #[zbus(property)]
         fn icon_name(&self) -> &str {
-            ICON_NAME
+            ""
         }
 
-        /// No picture is sent: the icon is the theme's.
         #[zbus(property)]
-        fn icon_pixmap(&self) -> Vec<(i32, i32, Vec<u8>)> {
-            Vec::new()
+        fn icon_pixmap(&self) -> Vec<Pixmap> {
+            self.shared.state().pixmaps.clone()
         }
 
         /// Icon name, icon pictures, title, text.
         #[zbus(property)]
-        fn tool_tip(&self) -> (String, Vec<(i32, i32, Vec<u8>)>, String, String) {
-            (String::new(), Vec::new(), self.shared.state().tooltip.clone(), String::new())
+        fn tool_tip(&self) -> (String, Vec<Pixmap>, String, String) {
+            let state = self.shared.state();
+            (String::new(), Vec::new(), state.title.clone(), tooltip_words(&state.tooltip))
         }
 
         /// A press of the icon shows the main window; the menu is on the other button.
@@ -423,9 +515,7 @@ mod bus {
             if event_id != "clicked" {
                 return;
             }
-            if let Some(action) = action_for_menu_id(&self.shared.menu(), id) {
-                (self.shared.handler)(action);
-            }
+            self.shared.press(&self.shared.menu(), id);
         }
 
         /// Several events at once. Answers the ids that are not lines of the menu.
@@ -437,10 +527,8 @@ mod bus {
                 let known = ids.contains(&id);
                 if !known {
                     unknown.push(id);
-                } else if event_id == "clicked"
-                    && let Some(action) = action_for_menu_id(&menu, id)
-                {
-                    (self.shared.handler)(action);
+                } else if event_id == "clicked" {
+                    self.shared.press(&menu, id);
                 }
             }
             unknown
@@ -509,20 +597,23 @@ mod bus {
     /// Tells the host what changed since it was last told: it reads a property again only
     /// when the item says so.
     fn tell_changes(connection: &zbus::Connection, shared: &Shared) {
-        let (status, title, layout) = {
+        let (status, icon, tooltip, layout) = {
             let mut state = shared.state();
             let status = std::mem::take(&mut state.status_changed).then(|| if state.visible { "Active" } else { "Passive" });
-            let title = std::mem::take(&mut state.title_changed);
+            let icon = std::mem::take(&mut state.icon_changed);
+            let tooltip = std::mem::take(&mut state.tooltip_changed);
             let layout = std::mem::take(&mut state.layout_changed).then_some(state.revision);
-            (status, title, layout)
+            (status, icon, tooltip, layout)
         };
         const ITEM: &str = "org.kde.StatusNotifierItem";
         zbus::block_on(async {
             if let Some(status) = status {
                 let _ = connection.emit_signal(None::<&str>, ITEM_PATH, ITEM, "NewStatus", &(status)).await;
             }
-            if title {
-                let _ = connection.emit_signal(None::<&str>, ITEM_PATH, ITEM, "NewTitle", &()).await;
+            if icon {
+                let _ = connection.emit_signal(None::<&str>, ITEM_PATH, ITEM, "NewIcon", &()).await;
+            }
+            if tooltip {
                 let _ = connection.emit_signal(None::<&str>, ITEM_PATH, ITEM, "NewToolTip", &()).await;
             }
             if let Some(revision) = layout {
@@ -582,46 +673,36 @@ mod bus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tray::{TrayLabels, TrayVoice, tray_menu};
+    use crate::tray::tests::{labels, run};
+    use crate::tray::{TrayMic, TrayVoice, tray_menu};
 
-    fn labels() -> TrayLabels {
-        TrayLabels {
-            open_main: "Open ASTAROT".into(),
-            open_settings: "Open settings".into(),
-            open_panel: "Open the ASTAROT control panel".into(),
-            stop_talk: "End Talk AI".into(),
-            stop_proxy: "End proxy conversation".into(),
-            stop_speech: "Stop speech".into(),
-            mute: "Mute".into(),
-            mic_on: "Turn on mic input".into(),
-            mic_off: "Turn off mic input".into(),
-            quit: "Quit".into(),
-        }
+    fn text(words: &str) -> Option<MenuProperty> {
+        Some(MenuProperty::Text(words.into()))
     }
 
     #[test]
     fn a_menu_line_has_the_properties_a_desktop_draws_it_from() {
-        let voice = TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: true, mic_input: None };
-        let menu = tray_menu(&labels(), Some(voice));
-
-        let stop = menu_properties(&menu[0]);
-        assert_eq!(stop.get("label"), Some(&MenuProperty::Text("Stop speech".into())));
-        assert_eq!(stop.get("enabled"), Some(&MenuProperty::Flag(false)));
-        assert!(!stop.contains_key("toggle-type"), "only the mute line is a check box");
-
-        let mute = menu_properties(&menu[1]);
-        assert_eq!(mute.get("toggle-type"), Some(&MenuProperty::Text("checkmark".into())));
-        assert_eq!(mute.get("toggle-state"), Some(&MenuProperty::Number(1)));
-        assert_eq!(mute.get("enabled"), Some(&MenuProperty::Flag(true)));
-
-        let separator = menu_properties(&menu[2]);
-        assert_eq!(separator.get("type"), Some(&MenuProperty::Text("separator".into())));
-        assert_eq!(separator.len(), 1);
+        let voice = TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: true };
+        let mut named = run();
+        let workflow = named.workflow.as_mut().unwrap();
+        (workflow.name, workflow.mic) = ("my_captions".into(), Some(TrayMic { on: false, can_switch: true }));
+        let menu = tray_menu(&labels(), Some(voice), Some(&named));
+        let line = |at: usize| {
+            let mut properties = menu_properties(&menu[at]);
+            ["label", "enabled", "toggle-type", "toggle-state", "type"].map(|name| properties.remove(name))
+        };
+        let (flag, number) = (|on| Some(MenuProperty::Flag(on)), |n| Some(MenuProperty::Number(n)));
+        assert_eq!(line(0), [text("Stop speech"), flag(false), None, None, None], "no check box");
+        assert_eq!(line(1), [text("Mute"), flag(true), text("checkmark"), number(1), None]);
+        assert_eq!(line(2), [text("Mic input"), flag(true), text("checkmark"), number(0), None]);
+        assert_eq!(line(4), [None, None, None, None, text("separator")]);
+        assert_eq!(line(5), [text("Workflow"), flag(false), None, None, None], "a heading is no check box");
+        assert_eq!(line(6), [text("my__captions"), flag(true), text("checkmark"), number(1), None], "one underscore is drawn");
     }
 
     #[test]
     fn a_stale_conversation_menu_cannot_end_its_replacement() {
-        let menu = |id, proxy| tray_menu(&labels(), Some(TrayVoice { talk: Some((id, proxy)), ..Default::default() }));
+        let menu = |id, proxy| tray_menu(&labels(), Some(TrayVoice { talk: Some((id, proxy)), ..Default::default() }), None);
         let target = crate::TalkTarget::allocate().unwrap();
         let first = menu(target, false);
         let old = menu_ids(&first)[0];
@@ -635,53 +716,63 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_that_was_drawn_before_a_change_does_not_do_the_opposite_of_what_it_shows() {
+        let (drawn, mut changed) = (run(), run());
+        let workflow = changed.workflow.as_mut().unwrap();
+        (workflow.id, workflow.mic) = (4, Some(TrayMic { on: false, can_switch: true }));
+        let [drawn, now] = [drawn, changed].map(|run| tray_menu(&labels(), None, Some(&run)));
+        for (shown, what) in [
+            (TrayAction::TurnOffMic, "it never turns the microphone on"),
+            (TrayAction::TurnOffWorkflow(3), "it never stops the workflow that took its place"),
+        ] {
+            assert_eq!(action_for_menu_id(&drawn, menu_id(shown)), Some(shown));
+            assert_eq!(action_for_menu_id(&now, menu_id(shown)), None, "{what}");
+        }
+    }
+
+    #[test]
     fn a_menu_id_picks_its_own_action_and_never_the_menu_a_separator_or_a_greyed_line() {
-        let voice = TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: false, mic_input: None };
-        let menu = tray_menu(&labels(), Some(voice));
-        assert_eq!(menu_ids(&menu), [1, 2, 100, 3, 4, 7, 101, 6, 102, 5]);
-        assert_eq!(action_for_menu_id(&menu, 7), None, "mic input is greyed out until the core says whether it is on");
-        assert_eq!(action_for_menu_id(&menu, 0), None, "0 is the menu itself");
-        assert_eq!(action_for_menu_id(&menu, -1), None);
-        assert_eq!(action_for_menu_id(&menu, 1), None, "stop speech is greyed out");
-        assert_eq!(action_for_menu_id(&menu, 2), Some(TrayAction::ToggleMute));
-        assert_eq!(action_for_menu_id(&menu, 100), None, "a separator");
-        assert_eq!(action_for_menu_id(&menu, 3), Some(TrayAction::OpenMainWindow));
-        assert_eq!(action_for_menu_id(&menu, 5), Some(TrayAction::Quit));
-        assert_eq!(action_for_menu_id(&menu, 6), Some(TrayAction::OpenControlPanel));
-        assert_eq!(action_for_menu_id(&menu, 8), None, "no such line");
-    }
-
-    #[test]
-    fn an_id_keeps_its_action_when_the_menu_changes_under_a_desktop_that_shows_the_old_one() {
-        let with_voice = tray_menu(&labels(), Some(TrayVoice { talk: None, can_stop_speech: true, can_toggle_mute: true, muted: false, mic_input: None }));
-        let plain = tray_menu(&labels(), None);
-        assert_eq!(menu_ids(&plain), [3, 4, 7, 100, 6, 101, 5]);
-        // The line the user saw as "Open ASTAROT" is the same id in both menus, and never Quit.
-        let open = menu_id(TrayAction::OpenMainWindow);
-        assert_eq!(action_for_menu_id(&with_voice, open), Some(TrayAction::OpenMainWindow));
-        assert_eq!(action_for_menu_id(&plain, open), Some(TrayAction::OpenMainWindow));
-        // A line the menu no longer holds picks nothing.
+        let voice = TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: false };
+        let menu = tray_menu(&labels(), Some(voice), Some(&run()));
+        let ids = menu_ids(&menu);
+        assert_eq!((&ids[..6], &ids[7..]), (&[1, 2, 9, 7, 100, 50][..], &[101, 3, 4, 6, 102, 5][..]));
+        for nothing in [-1, 0, 1, 8, 10, 50, 100, 101] {
+            assert_eq!(action_for_menu_id(&menu, nothing), None, "{nothing}");
+        }
+        for (id, entry) in ids.iter().zip(&menu) {
+            if let TrayMenuEntry::Item { action, enabled: true, .. } = entry {
+                assert_eq!(action_for_menu_id(&menu, *id), Some(*action));
+            }
+        }
+        let unique: std::collections::HashSet<_> = ids.iter().collect();
+        assert_eq!(unique.len(), ids.len());
+        // A line that the menu no longer holds picks nothing, and the others keep their ids.
+        let plain = tray_menu(&labels(), None, None);
+        assert_eq!(menu_ids(&plain), [3, 4, 6, 100, 5]);
+        // Nor does a line turn into another kind of line while the menu grows.
+        let before = tray_menu(&labels(), Some(voice), None);
+        for (id, entry) in menu_ids(&before).iter().zip(&before) {
+            let same = ids.iter().zip(&menu).find(|(other, _)| *other == id).map(|(_, entry)| entry);
+            assert!(same.is_none_or(|same| std::mem::discriminant(same) == std::mem::discriminant(entry)), "{id}");
+        }
         assert_eq!(action_for_menu_id(&plain, menu_id(TrayAction::ToggleMute)), None);
-        // Every action has an id of its own.
-        let ids: std::collections::HashSet<i32> = [
-            TrayAction::OpenMainWindow,
-            TrayAction::OpenSettings,
-            TrayAction::OpenControlPanel,
-            TrayAction::StopSpeech,
-            TrayAction::ToggleMute,
-            TrayAction::ToggleMicInput,
-            TrayAction::Quit,
-        ]
-        .into_iter()
-        .map(menu_id)
-        .collect();
-        assert_eq!(ids.len(), 7);
     }
 
     #[test]
-    fn the_icon_is_the_desktop_entrys() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/appimage/astarot.desktop");
-        let entry = std::fs::read_to_string(path).expect("the desktop entry");
-        assert!(entry.lines().any(|line| line == format!("Icon={ICON_NAME}")));
+    fn a_picture_is_sent_with_how_opaque_it_is_first() {
+        let picture = TrayPicture { size: 1, rgba: vec![1, 2, 3, 4] };
+        assert_eq!(icon_pixmap(&picture), (1, 1, vec![4, 1, 2, 3]));
+    }
+
+    #[test]
+    fn a_name_that_looks_like_markup_is_drawn_as_it_is_written() {
+        assert_eq!(tooltip_words("Me & you\nOff"), "Me & you\nOff");
+        assert_eq!(tooltip_words("<b>Me</b> & you"), "&lt;b&gt;Me&lt;/b&gt; &amp; you");
+    }
+
+    #[test]
+    fn the_item_has_the_name_of_the_desktop_entry() {
+        let entry = format!("../../tools/appimage/{ITEM_ID}.desktop");
+        assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(entry).is_file());
     }
 }

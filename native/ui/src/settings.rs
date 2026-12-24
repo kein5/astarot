@@ -13,6 +13,9 @@ mod recovery;
 mod saving;
 pub(crate) mod stop_question;
 pub(crate) mod talk_ai;
+mod tray;
+
+pub use tray::tray_labels;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -178,26 +181,6 @@ struct ConfigRow {
     display: String,
 }
 
-/// The tray menu's words in the UI language, as the Tauri app's tray menu has them:
-/// `companion.menu_main`, `companion.menu_settings`, `companion.menu_panel` and
-/// `companion.menu_quit` of the locale files, and for the two voice items the names of the
-/// controls they press (`voice_ui.topbar_stop`, `voice_ui.mute_row`).
-pub fn tray_labels() -> TrayLabels {
-    use astarot_i18n::keys::{companion, voice_ui};
-    TrayLabels {
-        open_main: companion::MENU_MAIN.to_string(),
-        open_settings: companion::MENU_SETTINGS.to_string(),
-        open_panel: companion::MENU_PANEL.to_string(),
-        stop_talk: companion::MENU_TALK_AI_STOP.to_string(),
-        stop_proxy: companion::MENU_TALK_AI_PROXY_STOP.to_string(),
-        stop_speech: voice_ui::TOPBAR_STOP.to_string(),
-        mute: voice_ui::MUTE_ROW.to_string(),
-        mic_on: companion::MENU_START.to_string(),
-        mic_off: companion::MENU_STOP.to_string(),
-        quit: companion::MENU_QUIT.to_string(),
-    }
-}
-
 /// Apply only a change the core saved. Both language selectors can lose their pending
 /// requests when the core stops, and neither should have to undo a preview in that case.
 pub fn apply_saved_language(ui: &mut Ui<'_>, config: &Config, applied: &mut String) -> bool {
@@ -341,7 +324,7 @@ pub struct SettingsApp {
     /// menu and the hotkeys.
     voice: VoiceControls,
     /// What the tray menu was last told its voice items can do.
-    tray_voice: Option<TrayVoice>,
+    tray: tray::Tray,
     /// The control panel's six feature switches.
     switches: FeatureSwitches,
     /// The control panel's message box.
@@ -440,12 +423,6 @@ pub struct SettingsApp {
     quick_message: MessageBox,
     quick_chat_theme: Option<cpui::Theme>,
     quick_sent_at: Option<Instant>,
-    /// The start of Mic input that waits in the switches' queue was asked for from the tray:
-    /// once the core's answers are in, a blocked one opens the control panel with why.
-    tray_mic_asked: bool,
-    /// A Mic input start asked for from the tray is currently in flight: if the core refuses it
-    /// at runtime (e.g. an unreachable external ASR server), open the control panel with why.
-    tray_mic_starting: bool,
     /// The main window closed for good: the app ends, whatever other window is open.
     ended: bool,
 }
@@ -693,7 +670,7 @@ impl SettingsApp {
             user_models: crate::user_models::UserModels::new(),
             runtimes: RuntimeSetup::new(),
             voice: VoiceControls::new(),
-            tray_voice: None,
+            tray: Default::default(),
             switches: FeatureSwitches::new(),
             message: MessageBox::new(),
             notices: Notices::new(),
@@ -755,8 +732,6 @@ impl SettingsApp {
             quick_message: MessageBox::new(),
             quick_chat_theme: None,
             quick_sent_at: None,
-            tray_mic_asked: false,
-            tray_mic_starting: false,
             ended: false,
         };
         if crate::advanced_page::take_folder_interruption(&app.config.path()) {
@@ -2342,8 +2317,6 @@ impl App for SettingsApp {
         // An explicit press supersedes a queued start.
         if realtime_actions.start_mic || realtime_actions.stop_mic {
             self.switches.forget_queued(Feature::MicInput);
-            self.tray_mic_asked = false;
-            self.tray_mic_starting = false;
         }
         if let Some(ref realtime) = self.realtime {
             if realtime_actions.start_mic {
@@ -3174,12 +3147,12 @@ impl SettingsApp {
                 // The settings open on the page that provides what the switch misses.
                 PanelAction::OpenSettingsPage(page) => {
                     self.leave_graph_for(Some(page));
-                    self.platform.commands.send(AppCommand::OpenSettings);
+                    self.platform.commands.send(AppCommand::ShowMainWindow);
                 }
                 PanelAction::OpenInGraph(id) => {
                     self.node_graph.open_workflow(id);
                     self.graph_workspace = true;
-                    self.platform.commands.send(AppCommand::OpenSettings);
+                    self.platform.commands.send(AppCommand::ShowMainWindow);
                 }
                 PanelAction::Talk(control, generation) => {
                     self.apply_command(AppCommand::Talk(control, generation));
@@ -3252,8 +3225,12 @@ impl SettingsApp {
     pub fn apply_command(&mut self, command: AppCommand) -> CommandEffect {
         self.check_project_stop();
         match command {
-            // The settings live in this window until they get one of their own.
-            AppCommand::ShowMainWindow | AppCommand::OpenSettings => {
+            // The settings are in this window, beside the graph.
+            AppCommand::OpenSettings => {
+                self.leave_graph_for(None);
+                self.apply_command(AppCommand::ShowMainWindow)
+            }
+            AppCommand::ShowMainWindow => {
                 // Shown on purpose: a minimize that still waits for its frame is taken back.
                 self.visibility_hotkey.shown();
                 self.hidden_in_tray = false;
@@ -3307,40 +3284,8 @@ impl SettingsApp {
                 }
                 CommandEffect::None
             }
-            // The tray menu's Mic input: the same press as the control panel's switch and its
-            // hotkey, with their rules.
-            // When the switch cannot turn on, the control panel opens with why and where to set
-            // it up: nothing else shows it when the press came from the tray.
-            AppCommand::ToggleMicInput => {
-                if let Some(link) = self.core_link.clone() {
-                    let now = Instant::now();
-                    let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
-                    let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
-                    self.switches.poll(&link, now, &inputs);
-                    let queued = self.switches.is_queued(Feature::MicInput);
-                    // Blocked once the answers are in: the panel opens with why. A start that
-                    // waits is taken back by the press below instead, as from anywhere else.
-                    if !queued && self.switches.is_known() && self.switches.view(Feature::MicInput, &inputs, now).block.is_some() {
-                        self.switches.explain(Feature::MicInput);
-                        return CommandEffect::OpenControlPanel;
-                    }
-                    // The switch's own press: on, or on its way, it stops at once; off before the
-                    // core's first answers, the start waits in the switch's queue, and a second
-                    // press from the tray, the panel or a hotkey takes it back.
-                    let starting = !queued && self.switches.is_known() && {
-                        let view = self.switches.view(Feature::MicInput, &inputs, now);
-                        !view.on && !view.pending
-                    };
-                    let sent = self.press_switch_with(Feature::MicInput, &link, &inputs, now);
-                    // A start the tray made wait opens the panel if it turns out blocked.
-                    self.tray_mic_asked = !queued && self.switches.is_queued(Feature::MicInput);
-                    if starting && sent {
-                        self.tray_mic_starting = true;
-                    }
-                    return CommandEffect::None;
-                }
-                CommandEffect::None
-            }
+            AppCommand::SetMicInput(on) => self.set_mic_from_tray(on),
+            AppCommand::StopAll => self.ask_stop_from_outside(),
             AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
         }
     }
@@ -5192,7 +5137,7 @@ mod tests {
     }
 
     #[test]
-    fn tray_toggle_blocked_by_log_folder_guard_does_not_arm_tray_mic_starting() {
+    fn a_start_waits_for_a_change_of_the_log_folder() {
         let dir = tempfile::tempdir().unwrap();
         let env = Environment {
             version: "0.10.0-ui-test".to_string(),
@@ -5256,8 +5201,7 @@ mod tests {
         let inputs = SwitchInputs { realtime: Some(&snap), muted: false };
         // `press_switch_with` must refuse to send, emit the log-folder warning notice, and return false.
         let sent = app.press_switch_with(Feature::MicInput, &link, &inputs, now);
-        assert!(!sent, "log-folder guard must return false so callers do not arm tray_mic_starting");
-        assert!(!app.tray_mic_starting);
+        assert!(!sent);
         let notices = app.notices.take();
         assert!(
             notices.iter().any(|n| n.key == "log_folder_capture_pending"),

@@ -33,9 +33,9 @@ impl WorkflowsView {
         }
     }
 
-    /// The workflow that the panel follows: the one that runs, or the applied one.
+    /// The workflow that the panel follows.
     fn current(&self) -> &Project {
-        self.running.as_ref().or(self.projects.active.as_ref()).unwrap_or(&self.projects.default)
+        self.observed().current()
     }
 
     fn project(&self, id: u64) -> &Project {
@@ -63,13 +63,6 @@ impl WorkflowsView {
         projects.active.as_ref().filter(|project| project.has_files())
             .map(|_| (on_or_off(false).0, companion::FILES_OFF.to_string()))
     }
-}
-
-/// Whether `project` has a node of these kinds that is on. The default workflow is what the
-/// settings are, so all of its nodes count.
-pub(super) fn uses(project: &Project, kinds: &[&str]) -> bool {
-    project.graph.nodes.iter()
-        .any(|node| kinds.contains(&node.kind.as_str()) && (project.id == 0 || project.graph.node_is_enabled_in_graph(&node.id)))
 }
 
 /// The line under the name of a workflow. The icons of the `current` one are the buttons under its

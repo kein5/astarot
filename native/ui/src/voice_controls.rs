@@ -387,8 +387,6 @@ impl VoiceState {
             can_stop_speech: ready && self.can_stop(),
             can_toggle_mute: ready && !self.resume_blocked(),
             muted: self.muted(),
-            // Mic input is the feature switches', which tell it apart.
-            mic_input: None,
         }
     }
 }
@@ -750,12 +748,12 @@ mod tests {
         let state = VoiceState::default();
         assert_eq!(
             state.tray_voice(false),
-            TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: false, muted: false, mic_input: None },
+            TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: false, muted: false },
             "nothing is offered before the core is ready"
         );
         assert_eq!(
             state.tray_voice(true),
-            TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: false, mic_input: None }
+            TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: false }
         );
         assert!(speaking().tray_voice(true).can_stop_speech);
     }
