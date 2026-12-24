@@ -64,9 +64,24 @@ The control panel follows the workflow that is on. Its name is at the top, with 
 - To change to another workflow, open **Other workflows** and turn on its switch. ASTAROT stops what is running before it switches.
 - To change its cards, press the **Open in graph** icon beside its name. If the graph holds unsaved edits, ASTAROT asks about them first.
 - To change the languages of the default workflow, open **Language settings**. While a saved workflow is on, its own languages are shown, and those of the default workflow are under **Other workflows**.
-- **On outside the workflow** lists features that are on although no card of the workflow uses them. Turn them off there.
+- **Outside the workflow** lists features that are on although no card of the workflow uses them. Turn them off there.
 
 The settings of your devices and of VRChat still apply.
+
+## See and change the workflow from the system tray (beta)
+
+The ASTAROT icon in the system tray has a small mark at its lower right for the workflow that is on. Hover over the icon to see its name and the inputs and outputs that run.
+
+| Mark | Meaning |
+|---|---|
+| None | No workflow is on |
+| Green ring with a gap | Starting |
+| Green dot | Running |
+| Orange ring | On, but nothing runs |
+| Orange "!" | Something needs you. Hover over the icon to see what |
+| Red "×" | Something could not start or stopped with an error. The control panel says why |
+
+The menu of the icon (right mouse button) lists up to eight workflows, with a check mark on the one that is on. Choose another one to turn it on. If one is running already, ASTAROT asks before it switches. Choose the one that is on, or **Stop all**, to stop everything.
 
 ## Save text, subtitles or speech (beta)
 
