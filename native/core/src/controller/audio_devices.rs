@@ -579,7 +579,11 @@ impl AudioDevices {
             Reopened::On(device) => self.publish_locked(source, Some(&device), None),
             Reopened::Moved(device, from) => self.publish_locked(source, Some(&device), Some(&from)),
             Reopened::Off => self.publish_locked(source, None, None),
-            Reopened::Unchanged => {}
+            Reopened::Unchanged => {
+                if self.node_choice(source).is_some() {
+                    self.refresh_common(source);
+                }
+            }
         }
         if speaker {
             self.manager().resume_speaker_endpoint_tracker();
@@ -593,9 +597,13 @@ impl AudioDevices {
     }
 
     /// `_queueAudioReconciliation`: after a device or default change.
-    fn queue_reconciliation(&self, source: Source) {
+    fn queue_reconciliation(&self, source: Source, default_only: bool) {
         let generation = {
             let _guard = self.lock(source);
+            if default_only && self.node_choice(source).is_some_and(|own| !own.auto) {
+                self.refresh_common(source);
+                return;
+            }
             if self.owner().is_none() || !self.features_on(source) {
                 self.publish_locked(source, self.target(source, true).as_ref(), None);
                 return;
@@ -608,7 +616,7 @@ impl AudioDevices {
 
     /// `updateMicDeviceList` / `updateSpeakerDeviceList`: the list changed.
     fn device_list_changed(&self, source: Source) {
-        self.queue_reconciliation(source);
+        self.queue_reconciliation(source, false);
         let s = source.as_str();
         self.notify(&format!("/run/selectable_{s}_device_list"), json!(self.device_list(source)));
         let options = self.options(source);
@@ -638,6 +646,34 @@ impl AudioDevices {
 
     // Auto Select
 
+    fn watch_default_locked(self: &Arc<Self>, manager: &Arc<DeviceManager>, source: Source) {
+        let weak = Arc::downgrade(self);
+        manager.update_callbacks(|callbacks| match source {
+            Source::Mic => {
+                callbacks.before_update_mic_devices = None;
+                callbacks.after_update_mic_devices = None;
+                callbacks.default_mic_device = Some(Arc::new(move |_, _| {
+                    if let Some(area) = weak.upgrade() {
+                        area.queue_reconciliation(Source::Mic, true);
+                    }
+                }));
+            }
+            Source::Speaker => {
+                callbacks.before_update_speaker_devices = None;
+                callbacks.after_update_speaker_devices = None;
+                callbacks.default_speaker_device = Some(Arc::new(move |_| {
+                    if let Some(area) = weak.upgrade() {
+                        area.queue_reconciliation(Source::Speaker, true);
+                    }
+                }));
+            }
+        });
+        match source {
+            Source::Mic => manager.set_mic_auto_active(true),
+            Source::Speaker => manager.set_speaker_auto_active(true),
+        }
+    }
+
     /// `applyAutoMicSelect` / `applyAutoSpeakerSelect`.
     fn apply_auto(self: &Arc<Self>, source: Source) {
         let manager = Arc::clone(self.manager());
@@ -646,31 +682,7 @@ impl AudioDevices {
             if !self.follows_default(source) {
                 return;
             }
-            let weak = Arc::downgrade(self);
-            manager.update_callbacks(|callbacks| match source {
-                Source::Mic => {
-                    callbacks.before_update_mic_devices = None;
-                    callbacks.after_update_mic_devices = None;
-                    callbacks.default_mic_device = Some(Arc::new(move |_, _| {
-                        if let Some(area) = weak.upgrade() {
-                            area.queue_reconciliation(Source::Mic);
-                        }
-                    }));
-                }
-                Source::Speaker => {
-                    callbacks.before_update_speaker_devices = None;
-                    callbacks.after_update_speaker_devices = None;
-                    callbacks.default_speaker_device = Some(Arc::new(move |_| {
-                        if let Some(area) = weak.upgrade() {
-                            area.queue_reconciliation(Source::Speaker);
-                        }
-                    }));
-                }
-            });
-            match source {
-                Source::Mic => manager.set_mic_auto_active(true),
-                Source::Speaker => manager.set_speaker_auto_active(true),
-            }
+            self.watch_default_locked(&manager, source);
             self.generation(source)
         };
         // A forced listing does not run the change callbacks: apply it once, then send the names.
@@ -699,38 +711,51 @@ impl AudioDevices {
     }
 
     fn set_auto(self: &Arc<Self>, source: Source, on: bool) -> Reply {
-        let key = device_keys(source).auto;
-        if self.node_choice(source).is_some() {
-            // What runs follows the workflow's node: only the settings change.
-            {
-                let _guard = self.lock(source);
-                let _ = self.config.write(key, on);
-                self.refresh_common(source);
-                if !self.follows_default(source) {
-                    self.stop_following_locked(source);
-                }
-            }
-            if on {
-                self.apply_auto(source);
-            }
-            return ok(self.config.read_json(key));
+        enum Next {
+            CommonRefresh(Arc<DeviceManager>),
+            CommonDone,
+            ReconcileAuto,
+            ReconcileManual(u64),
         }
-        if on {
-            {
-                let _guard = self.lock(source);
-                let _ = self.config.write(key, true);
+        let key = device_keys(source).auto;
+        let next = {
+            let _guard = self.lock(source);
+            let _ = self.config.write(key, on);
+            if self.node_choice(source).is_some() {
+                // What runs follows the workflow's node: only the settings change.
+                if on {
+                    let manager = Arc::clone(self.manager());
+                    self.watch_default_locked(&manager, source);
+                    Next::CommonRefresh(manager)
+                } else {
+                    self.refresh_common(source);
+                    if !self.follows_default(source) {
+                        self.stop_following_locked(source);
+                    }
+                    Next::CommonDone
+                }
+            } else if on {
                 self.advance(source);
-            }
-            self.apply_auto(source);
-        } else {
-            let generation = {
-                let _guard = self.lock(source);
-                let _ = self.config.write(key, false);
+                Next::ReconcileAuto
+            } else {
                 let generation = self.advance(source);
                 self.stop_following_locked(source);
-                generation
-            };
-            self.reconcile(source, Some(generation), false);
+                Next::ReconcileManual(generation)
+            }
+        };
+        match next {
+            Next::CommonRefresh(manager) => {
+                manager.update();
+                {
+                    let _guard = self.lock(source);
+                    self.refresh_common(source);
+                }
+                let s = source.as_str();
+                self.notify(&format!("/run/selectable_{s}_device_list"), json!(self.device_list(source)));
+            }
+            Next::CommonDone => {}
+            Next::ReconcileAuto => self.apply_auto(source),
+            Next::ReconcileManual(generation) => self.reconcile(source, Some(generation), false),
         }
         ok(self.config.read_json(key))
     }
