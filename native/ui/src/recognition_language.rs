@@ -81,7 +81,9 @@ pub fn options(model: Option<&CatalogModel>, catalog: &[CatalogModel], preset: &
     options.sort_by(|one, other| (one.value != AUTO, &one.label, &one.value).cmp(&(other.value != AUTO, &other.label, &other.value)));
     options.dedup();
     let label = tr!(text::LANGUAGE_OF_PRESET, languages = preset_names(preset, catalog)).to_string();
-    options.insert(0, NamedOption { value: PRESET.to_owned(), label, also: Vec::new() });
+    // The core has the languages of a preset by their English names.
+    let also = preset.enabled().map(|(_, slot)| slot.language.clone()).collect();
+    options.insert(0, NamedOption { value: PRESET.to_owned(), label, also });
     options
 }
 
@@ -163,7 +165,7 @@ mod tests {
         let options = options(None, catalog().models(), &TargetLanguages::default().tab("1").clone(), &InputLanguage::Preset);
         let german = options.iter().find(|option| option.value == "de").expect("German");
         assert_eq!((german.label.as_str(), german.also.as_slice()), ("ドイツ語", ["German".to_owned()].as_slice()));
-        assert!(options[0].also.is_empty(), "the preset has no name of its own");
+        assert_eq!((options[0].label.as_str(), options[0].also.as_slice()), ("英語（言語プリセット）", ["English".to_owned()].as_slice()));
     }
 
     /// A language without a name would be shown by its code, which few people read.
