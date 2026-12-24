@@ -10,8 +10,10 @@
 //! The service makes an answer's audio faster than it plays. When the user cuts in, the app stops
 //! playing it, and the service is told where the user stopped hearing it
 //! ([`ProviderCommand::Truncate`]), so that the model knows what was said. The app tells how far it
-//! played each item; the cut is never past the audio that came. The audio of an answer that was
-//! stopped is dropped by the answer's response ID, also when it comes late.
+//! played each item; the cut is never past the audio that came. Each answer is assumed to carry one
+//! audio item: if a response brings a second audio item, tracking moves to the latest item, so
+//! interrupting only truncates that last item. The audio of an answer that was stopped is dropped
+//! by the answer's response ID, also when it comes late.
 //!
 //! Nothing goes to the service before it is there, only the settings go before it took them, and
 //! nothing at all goes once the app stopped the conversation (ADR-018).
@@ -136,7 +138,8 @@ pub enum Effect {
 pub struct Answer {
     /// Known from [`ProviderEvent::ResponseStarted`] (or its first audio).
     pub response_id: String,
-    /// The item its audio belongs to, from its first audio.
+    /// The item its audio belongs to, from its first audio. Each answer is assumed to carry one
+    /// audio item; a later item in the same response replaces the tracked item and its counts.
     pub item_id: Option<String>,
     /// Bytes of audio that came for the item.
     pub received: u64,

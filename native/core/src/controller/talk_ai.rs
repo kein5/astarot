@@ -385,7 +385,9 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
             on_update,
         )
     } else {
-        openai::start(
+        let log = Arc::clone(core.log());
+        let provider_id = if local { VLLM_OMNI.id } else { OPENAI.id };
+        openai::start_observed(
             Service {
                 url: url.as_str().unwrap_or_default().to_owned(),
                 model: (!local).then(|| OPENAI_MODEL.to_owned()),
@@ -401,6 +403,14 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
                 image_detail: (!local).then(|| screen::detail(core)),
                 ..Options::default()
             },
+            Box::new(move |observation| match observation {
+                openai::Observation::MultipleAudioItems => {
+                    log.step(
+                        "Talk AI: OpenAI response carried more than one audio item",
+                        Some(&json!({ "provider": provider_id })),
+                    );
+                }
+            }),
             on_update,
         )
     };
