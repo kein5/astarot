@@ -13,12 +13,23 @@ On the control panel, open **Inputs and outputs** and press **Open node graph**.
 ### Add and connect nodes
 
 1. Press **Add node** and choose what to add.
-2. Press the place for it on the graph. Press Esc to cancel.
+2. Press the place for it on the graph. To stop, press **Cancel** below the graph or Esc.
 3. Drag from the dot of an output to the dot of an input on the next card. Audio connects to audio inputs, and text to text inputs. The captions card has two inputs, **Text (original)** and **Text (translated)**. Hover over a dot to see its name.
 
 One input takes one line. A new line replaces the one before. If you make a mistake, press **Undo**.
 
 A new card starts on, except Talk AI, VRC chat and plugins, which start off. The first time you turn on Talk AI or VRC chat, ASTAROT asks you to confirm what will happen.
+
+### Choose the engine for speech recognition and speech
+
+Speech recognition (ASR) and text to speech (TTS) have a card for each engine. Choose the card of the one you want in **Add node**.
+
+- **ASR (speech.cpp)** turns speech into text on your PC. **ASR (Groq Whisper)**, **ASR (OpenAI Whisper)** and **ASR (Deepgram)** send the audio to that service. **ASR (Custom Whisper server)** sends it to a server you set up. All but speech.cpp are for Windows.
+- **TTS (speech.cpp)** and **TTS (VOICEVOX)** run inside the app. **TTS (external VOICEVOX)** and the cards of COEIROINK, AivisSpeech and SHAREVOX use an engine you start yourself. All but speech.cpp read Japanese, and speech.cpp reads the other languages.
+
+Set the model, the voice and the API key under Settings → "Speech recognition (ASR)" and "Text to speech (TTS)".
+
+The default workflow runs with the engines chosen in the settings. So does a workflow made with an earlier version, until you save it. Saving gives its cards the engines they have at that moment, and later changes in the settings do not affect them. To use another engine, replace the card with the one of that engine.
 
 ### Turn on a workflow
 
@@ -35,7 +46,8 @@ A card that is not working shows a reason. Press it to open the place where you 
 | Reason | What to do and where it opens |
 |---|---|
 | Off in the panel | Turn on that feature on the control panel |
-| No engine selected, No model selected, Model needed | Choose an engine or model on the settings page |
+| No engine selected, No model selected, No voice selected, No API key, Setup needed | Choose or add what is missing on the settings page |
+| Runs on Windows only | Replace the card with **ASR (speech.cpp)** |
 | Input is off | Turn on the feature connected before it on the control panel |
 | Display is off | Turn on **Show captions on the desktop** |
 | Sending is off | Turn on **Send message to VRChat** |
