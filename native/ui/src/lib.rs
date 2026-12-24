@@ -72,7 +72,7 @@ pub mod vr_ui;
 pub use core_link::{CoreError, CoreLink, Push, Reply, RequestId, RequestSlot, Watch};
 pub use dialogs::DialogPump;
 pub use feature_switches::{Feature, FeatureSwitches, SwitchInputs, SwitchView};
-pub use node_graph::{DetailDrawer, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
+pub use node_graph::{BarIo, DetailDrawer, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
 pub use panel::{ControlPanel, PanelAction, PanelContext};
 pub use realtime::{CaptionWindowTrouble, MicDeviceOption, RealtimeController, RealtimePhase, RealtimeSnapshot};
 pub use settings::{LayoutMetrics, SettingsApp, SettingsSnapshot};

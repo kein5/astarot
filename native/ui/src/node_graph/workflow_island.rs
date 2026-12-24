@@ -269,7 +269,7 @@ mod tests {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             let cx = NodeGraphContext {
                 theme: &self.theme, projects: &self.projects, voice: &self.voice, voice_ready: true,
-                audience: &self.audience, width: self.size.0, height: self.size.1,
+                audience: &self.audience, io: None, width: self.size.0, height: self.size.1,
             };
             let actions = self.view.show(ui, &cx);
             self.actions.extend(actions);

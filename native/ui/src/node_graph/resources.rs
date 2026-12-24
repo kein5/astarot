@@ -385,6 +385,7 @@ mod tests {
                 voice: &VoiceState::default(),
                 voice_ready: true,
                 audience: &LiveAudienceSummary::default(),
+                io: None,
                 width: self.2,
                 height: 900.,
             });

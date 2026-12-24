@@ -431,9 +431,9 @@ pub struct GraphCanvas {
     /// Window-space rectangle currently covered by an overlaid detail or search panel.
     /// Pointer events inside this rectangle belong to the overlay and never pan/zoom the canvas.
     pub overlay_rect: Option<Rect>,
-    /// What stands over the graph and is not a part of it: the notifications, the tools of a selection
-    /// and the words of a step under way.
-    pub(super) notice_rects: [Option<Rect>; 5],
+    /// What stands over the graph and is not a part of it: the notifications, the overflow of the
+    /// bottom bar's icons, the tools of a selection and the words of a step under way.
+    pub(super) notice_rects: [Option<Rect>; 6],
     /// Window-space rectangle of the view commands floating over the canvas. A press or the end of
     /// a wire there never reaches the graph under them. The wheel and a pinch zoom as beside them.
     pub(super) tools_rect: Option<Rect>,

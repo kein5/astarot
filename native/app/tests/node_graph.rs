@@ -39,7 +39,7 @@ use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
 use astarot_ui::io_flow::Projects;
 use astarot_ui::node_graph::{
-    DetailDrawer, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView,
+    BarIo, DetailDrawer, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView,
     canvas::{Camera, LOD_DETAIL_THRESHOLD, WireDragState, port_graph_position},
     card_frame::PortDirection,
     catalog::{AddDialogMode, PendingConsent, PluginConsent, display_kind_name, template_name},
@@ -1083,6 +1083,7 @@ impl App for LargeGraphHost {
             voice: &self.voice,
             voice_ready: true,
             audience: &self.audience,
+            io: None,
             width: self.width,
             height: self.height,
         };
@@ -1700,14 +1701,164 @@ fn sidebar_host(run: &TestRealtime) -> LargeGraphHost {
 }
 
 #[test]
+fn the_bottom_bar_io_icons_fit_every_size_and_emit_actions_without_moving_stop() {
+    use astarot_ui::feature_switches::{Block, Feature, SwitchView};
+    use astarot_ui::io_switch::ChatBlock;
+    use astarot_ui::panel::ChatView;
+    use cpui::accesskit::Toggled;
+
+    struct BarHost {
+        view: NodeGraphView,
+        theme: SegalTheme,
+        projects: Projects,
+        voice: VoiceState,
+        audience: LiveAudienceSummary,
+        switches: Vec<SwitchView>,
+        chat: Option<ChatView<'static>>,
+        captions: Option<bool>,
+        explained: Option<Feature>,
+        width: f32,
+        height: f32,
+        asked: Vec<NodeGraphAction>,
+    }
+
+    impl App for BarHost {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let cx = NodeGraphContext {
+                theme: &self.theme,
+                projects: &self.projects,
+                voice: &self.voice,
+                voice_ready: true,
+                audience: &self.audience,
+                io: Some(BarIo {
+                    ready: true,
+                    switches: &self.switches,
+                    explained: self.explained,
+                    switch_refusal: None,
+                    chat: self.chat,
+                    caption_overlay: self.captions,
+                    waiting_for_logs: false,
+                    current_page: None,
+                }),
+                width: self.width,
+                height: self.height,
+            };
+            let actions = self.view.show(ui, &cx);
+            self.asked.extend(actions);
+        }
+    }
+
+    let run = TestRealtime::start();
+    for language in ["ja", "en"] {
+        let _lang = astarot_i18n::testing::use_language(language);
+        let switches: Vec<SwitchView> = Feature::ALL.iter().map(|&feature| SwitchView {
+            feature,
+            on: feature == Feature::MicInput,
+            pending: false,
+            starting: false,
+            waiting: false,
+            block: (feature == Feature::ChatReading).then(|| Block {
+                reason: "ocr_models".into(),
+                action: Some("ocr_models".into()),
+                missing: Vec::new(),
+                budget: None,
+            }),
+            status: None,
+            level: None,
+        }).collect();
+        for (width, scale) in [(1280., 100), (860., 100), (640., 200), (420., 200)] {
+            let mut projects = sidebar_host(&run).projects;
+            projects.saving = Some(1);
+            let theme = SegalTheme::lilac().with_ui_scaling(scale).with_reduced_motion(true);
+            let mut host = BarHost {
+                view: NodeGraphView::new(),
+                theme,
+                projects,
+                voice: VoiceState::default(),
+                audience: LiveAudienceSummary { mic_live: true, ..Default::default() },
+                switches: switches.clone(),
+                chat: Some(ChatView { on: Ok(true), asked: None, refusal: None }),
+                captions: Some(false),
+                explained: None,
+                width,
+                height: 600.,
+                asked: Vec::new(),
+            };
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = offscreen_with_jp_fonts(width, host.height, 1.);
+            for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+            let tree = ctx.accessibility();
+            let bounds_of = |label: &str| tree.nodes.iter()
+                .find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(label)).then(|| n.bounds()).flatten());
+            let bell = bounds_of(&ng::NOTIFICATIONS.to_string()).expect("bell");
+            let mute = bounds_of(&voice_ui::MUTE_ROW.to_string()).expect("mute");
+            let stop = bounds_of(&flow_text::STOP_ALL.to_string()).expect("stop");
+            assert_eq!(stop.x1, f64::from(width), "{language} {width} {scale}");
+            assert!(bell.x1 <= mute.x0 && mute.x1 <= stop.x0, "{language} {width} {scale}");
+            // Every button in the bottom bar stays to the left of the bell and does not overlap.
+            let bar_buttons: Vec<_> = tree.nodes.iter()
+                .filter_map(|(_, n)| {
+                    if n.role() != Role::Button { return None; }
+                    let r = n.bounds()?;
+                    (r.y0 >= stop.y0 - 2. && r.x1 <= bell.x0 + 0.5).then_some(r)
+                })
+                .collect();
+            assert!(!bar_buttons.is_empty(), "{language} {width} {scale}: no IO buttons in bar");
+            for pair in bar_buttons.windows(2) {
+                assert!(pair[0].x1 <= pair[1].x0 + 0.5, "{language} {width} {scale}: overlap {pair:?}");
+            }
+            let click = |ctx: &mut Context, target: &mut Offscreen, host: &mut BarHost, r: cpui::accesskit::Rect| {
+                let (x, y) = (((r.x0 + r.x1) * 0.5) as f32, ((r.y0 + r.y1) * 0.5) as f32);
+                ctx.input.pointer = Some((x, y));
+                let _ = ctx.frame(target, host);
+                (ctx.input.pressed, ctx.input.down) = (true, true);
+                let _ = ctx.frame(target, host);
+                (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+                let _ = ctx.frame(target, host);
+                ctx.input.released = false;
+                ctx.input.pointer = None;
+                for _ in 0..3 { let _ = ctx.frame(target, host); }
+            };
+            if width >= 860. {
+                let mic = tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some(&Feature::MicInput.label().to_string())).unwrap().1.clone();
+                assert_eq!(mic.toggled(), Some(Toggled::True));
+                let files_rect = bounds_of(&flow_text::STOP_FILES.to_string()).expect("files icon");
+                let captions_rect = bounds_of(&ng::stage2::KIND_CAPTION_OVERLAY.to_string()).expect("captions icon");
+                for (r, expected) in [
+                    (captions_rect, NodeGraphAction::ToggleCaptionOverlay),
+                    (files_rect, NodeGraphAction::OpenFiles),
+                ] {
+                    click(&mut ctx, &mut target, &mut host, r);
+                    assert!(host.asked.contains(&expected), "{language}: expected {expected:?}, got {:?}", host.asked);
+                    host.asked.clear();
+                }
+                // Chatbox blocked on node consent shows reason and "Open in graph" link.
+                host.chat = Some(ChatView { on: Err(ChatBlock::Node), asked: None, refusal: None });
+                for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+                let chat_rect = bounds_of(&ng::stage2::KIND_VRCHAT_CHAT.to_string()).expect("chat icon");
+                click(&mut ctx, &mut target, &mut host, chat_rect);
+                assert!(!host.asked.contains(&NodeGraphAction::ToggleChat));
+                let tree = ctx.accessibility();
+                assert!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(&flow_text::OPEN_IN_GRAPH.to_string())), "{language}: missing open-in-graph link");
+            } else if width <= 420. {
+                // Narrow bar keeps active Mic visible and puts overflow behind "+N".
+                assert!(bounds_of(&Feature::MicInput.label().to_string()).is_some(), "{language} {width} {scale}: active mic stays visible");
+                assert!(bounds_of(&ng::lights::MORE.to_string()).is_some(), "{language} {width} {scale}: overflow button missing");
+            } else {
+                // At 640px 200%, all 9 icons fit without needing overflow.
+                assert!(bounds_of(&Feature::MicInput.label().to_string()).is_some(), "{language} {width} {scale}: active mic visible");
+                assert!(bounds_of(&flow_text::STOP_FILES.to_string()).is_some(), "{language} {width} {scale}: files icon visible");
+            }
+        }
+    }
+    run.shutdown();
+}
+
+#[test]
 fn the_status_bar_lights_what_is_live_and_keeps_its_controls_in_place() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
-    let separator = flow_text::LIST_SEPARATOR.to_string();
-    let destinations = [ng::sidebar::CHAT, ng::sidebar::VOICE, ng::sidebar::SPEAKER, ng::sidebar::CAPTIONS, ng::LIVE_AUDIENCE_RECORDING]
-        .map(|key| key.to_string());
-    let inputs = astarot_i18n::tr!(ng::lights::INPUTS, list = ng::CAPTURING.to_string()).to_string();
-    let outputs = astarot_i18n::tr!(ng::lights::OUTPUTS, list = destinations.join(&separator)).to_string();
     for (width, scale) in [(1280., 100), (1280., 200), (860., 100), (860., 200), (640., 100), (640., 200)] {
         let mut host = sidebar_host(&run);
         host.width = width;
@@ -1754,13 +1905,10 @@ fn the_status_bar_lights_what_is_live_and_keeps_its_controls_in_place() {
             eprintln!("bar {width} {scale} {state} {controls:?}");
             assert_eq!(controls.last().unwrap().x1, f64::from(width));
             assert_eq!(baseline.get_or_insert(controls), &controls);
-            // Left of them stand one state of the app and the icons of what is live, or nothing.
+            // Left of them stands one state of the app, or nothing.
             let expected: Vec<_> = match state {
-                "live" => vec![outputs.clone()],
-                "capturing" => vec![inputs.clone()],
-                "recording" => vec![flow_text::RECORDING_NOW.to_string(), inputs.clone()],
-                "failed" => vec![ng::sidebar::UNCONFIRMED.to_string()],
-                "mixed" => vec![ng::sidebar::UNCONFIRMED.to_string(), format!("{inputs} {outputs}")],
+                "recording" => vec![flow_text::RECORDING_NOW.to_string()],
+                "failed" | "mixed" => vec![ng::sidebar::UNCONFIRMED.to_string()],
                 _ => Vec::new(),
             };
             let (mut said, mut edge) = (Vec::new(), 0.);

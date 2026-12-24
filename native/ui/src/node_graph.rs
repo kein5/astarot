@@ -179,6 +179,20 @@ impl LiveAudienceSummary {
     }
 }
 
+/// The inputs and outputs of the workflow, for the main window's bottom bar.
+#[derive(Clone, Copy)]
+pub struct BarIo<'a> {
+    pub ready: bool,
+    pub switches: &'a [crate::feature_switches::SwitchView],
+    pub explained: Option<crate::feature_switches::Feature>,
+    pub switch_refusal: Option<&'a crate::panel::PanelRefusal>,
+    pub chat: Option<crate::panel::ChatView<'a>>,
+    pub caption_overlay: Option<bool>,
+    pub waiting_for_logs: bool,
+    /// The settings page currently open in the main window, if any, so the bar avoids pointing to it.
+    pub current_page: Option<PageId>,
+}
+
 /// Inputs passed to [`NodeGraphView::show`] each frame.
 pub struct NodeGraphContext<'a> {
     pub theme: &'a SegalTheme,
@@ -186,6 +200,7 @@ pub struct NodeGraphContext<'a> {
     pub voice: &'a VoiceState,
     pub voice_ready: bool,
     pub audience: &'a LiveAudienceSummary,
+    pub io: Option<BarIo<'a>>,
     pub width: f32,
     pub height: f32,
 }
@@ -217,6 +232,18 @@ pub enum NodeGraphAction {
     StopAll,
     RestorePrevious,
     ToggleMute,
+    /// A feature icon in the bottom bar was pressed: on, off, or, while blocked, to say why.
+    ToggleFeature(crate::feature_switches::Feature),
+    /// Turn the caption overlay on or off from the bottom bar.
+    ToggleCaptionOverlay,
+    /// Turn sending to VRChat on or off from the bottom bar. Never sent before consent.
+    ToggleChat,
+    /// Open "Saving to files" from the bottom bar.
+    OpenFiles,
+    /// Open this workflow on the graph (e.g. from a chatbox consent reason while in Settings).
+    OpenInGraph(u64),
+    /// Hide the blocked or refused reason shown for a bottom bar icon.
+    DismissIoReason,
     PersistViewState(Box<GraphViewState>),
     /// Ends the app. Returned once the user has decided about unsaved edits ([`NodeGraphViewState::may_leave`]).
     Quit,
@@ -1078,7 +1105,7 @@ impl NodeGraphViewState {
                     };
                     self.canvas.overlay_rect = panel_rect;
                     let [selection, guide] = std::mem::take(&mut self.floating);
-                    self.canvas.notice_rects = [self.sidebar.notice_rect, self.sidebar.said.rect, selection, guide, self.answered_place(ui)];
+                    self.canvas.notice_rects = [self.sidebar.notice_rect, self.sidebar.io_more_rect, self.sidebar.said.rect, selection, guide, self.answered_place(ui)];
                     let show_tools = !vertical_mode && project_snapshot.unresolved.is_empty();
                     self.canvas.tools_rect = show_tools
                         .then(|| self.view_tools(theme, right_drawer, panel_rect))
@@ -2879,6 +2906,7 @@ pub(crate) mod tests {
                     voice: &VoiceState::default(),
                     voice_ready: true,
                     audience: &LiveAudienceSummary::default(),
+                    io: None,
                     width: 1200.0,
                     height: 700.0,
                 });
@@ -2929,6 +2957,7 @@ pub(crate) mod tests {
                     theme: &SegalTheme::lilac(), projects: &self.1,
                     voice: &VoiceState::default(), voice_ready: true,
                     audience: &LiveAudienceSummary { mic_live: true, ..Default::default() },
+                    io: None,
                     width: 1280., height: 720.,
                 });
             }
@@ -3128,6 +3157,7 @@ pub(crate) mod tests {
                     voice: &self.voice,
                     voice_ready: true,
                     audience: &self.audience,
+                    io: None,
                     width: 1200.0,
                     height: 700.0,
                 };
@@ -3195,6 +3225,7 @@ pub(crate) mod tests {
                     voice: &self.voice,
                     voice_ready: true,
                     audience: &self.audience,
+                    io: None,
                     width: 1200.0,
                     height: 700.0,
                 };
@@ -3281,7 +3312,7 @@ pub(crate) mod tests {
                 self.0.show(ui, &NodeGraphContext {
                     theme: &SegalTheme::lilac(), projects: &self.1,
                     voice: &VoiceState::default(), voice_ready: true,
-                    audience: &LiveAudienceSummary::default(), width: 1280., height: 720.,
+                    audience: &LiveAudienceSummary::default(), io: None, width: 1280., height: 720.,
                 });
             }
         }
@@ -3325,6 +3356,7 @@ pub(crate) mod tests {
                     voice: &self.voice,
                     voice_ready: true,
                     audience: &self.audience,
+                    io: None,
                     width: 1200.0,
                     height: 700.0,
                 };
@@ -3643,6 +3675,7 @@ pub(crate) mod tests {
                     voice: &self.voice,
                     voice_ready: true,
                     audience: &self.audience,
+                    io: None,
                     width: 1200.0,
                     height: 700.0,
                 };
@@ -3982,6 +4015,7 @@ pub(crate) mod tests {
                 voice: &VoiceState::default(),
                 voice_ready: true,
                 audience: &LiveAudienceSummary::default(),
+                io: None,
                 width: self.width,
                 height: 700.0,
             });
@@ -4527,6 +4561,7 @@ pub(crate) mod tests {
                     voice: &VoiceState::default(),
                     voice_ready: true,
                     audience: &LiveAudienceSummary::default(),
+                    io: None,
                     width: 420.0,
                     height: 700.0,
                 });
@@ -4673,6 +4708,7 @@ pub(crate) mod tests {
                     voice: &self.voice,
                     voice_ready: true,
                     audience: &self.audience,
+                    io: None,
                     width: 1200.0,
                     height: 700.0,
                 };

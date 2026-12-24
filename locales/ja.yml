@@ -5530,11 +5530,7 @@ node_graph:
         live: "{{live}}/{{count}} 動作中"
     # The inputs and outputs that are live, as icons in the bottom bar.
     lights:
-        inputs: "入力: {{list}}"
-        outputs: "出力: {{list}}"
-        listening: "相手の声を聞き取り中"
-        reading: "チャットを読み取り中"
-        talking: "おしゃべりAIと会話中"
+        more: "ほかの入出力"
     # How the graph is shown, in the menu of the commands over it.
     view:
         options: "表示の設定"

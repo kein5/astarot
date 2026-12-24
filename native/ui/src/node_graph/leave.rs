@@ -410,7 +410,7 @@ mod tests {
             let actions = self.view.show(ui, &NodeGraphContext {
                 theme: &SegalTheme::lilac(), projects: &self.projects,
                 voice: &VoiceState::default(), voice_ready: true,
-                audience: &LiveAudienceSummary::default(), width: 1280., height: 720.,
+                audience: &LiveAudienceSummary::default(), io: None, width: 1280., height: 720.,
             });
             for action in actions {
                 match action {

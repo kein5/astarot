@@ -250,6 +250,7 @@ pub(super) mod tests {
                 voice: &VoiceState::default(),
                 voice_ready: true,
                 audience: &self.audience,
+                io: None,
                 width: self.size.0,
                 height: self.size.1,
             };
