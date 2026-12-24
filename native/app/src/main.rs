@@ -176,9 +176,11 @@ fn main() -> Result<(), cpui::Error> {
     // Global hotkeys: a press leaves its action in the inbox for the UI thread. Only the
     // actions the screen can carry out are bound, from the keys the settings hold.
     platform.hotkeys = install_hotkeys(Arc::clone(&platform.commands), Arc::downgrade(realtime.link()));
+    let mut unbound_hotkeys = Vec::new();
     if platform.hotkeys.is_supported() {
         let saved = config.hotkeys().hotkeys;
-        for (action, error) in bind_saved_hotkeys(platform.hotkeys.as_ref(), &saved, &astarot_ui::hotkeys_page::served_actions(&config)) {
+        unbound_hotkeys = bind_saved_hotkeys(platform.hotkeys.as_ref(), &saved, &astarot_ui::hotkeys_page::served_actions(&config));
+        for (action, error) in &unbound_hotkeys {
             // The action's name and the kind of failure: neither names a key the user typed.
             let reason = match error {
                 HotkeyError::AlreadyRegistered(_) => "already_registered",
@@ -232,6 +234,7 @@ fn main() -> Result<(), cpui::Error> {
         .with_avatar_renderer(std::env::current_exe().unwrap_or_default())
         .with_realtime(Arc::clone(&realtime))
         .with_developer_tools(developer_tools)
+        .with_unbound_hotkeys(unbound_hotkeys)
         // To open the window again where closing to the tray closes it.
         .with_main_window_options(options.clone());
     if CUSTOM_TITLE_BAR {

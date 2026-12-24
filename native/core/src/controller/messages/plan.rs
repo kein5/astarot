@@ -634,6 +634,21 @@ impl Project {
         }
     }
 
+    /// Whether this is what runs once `item` is turned on. The default workflow runs with what
+    /// waits for consent off, and in the languages and with the translators that the settings have
+    /// at the time ([`Core::delivery_inputs`]). Neither makes another version of it.
+    pub fn is_run_of(&self, item: &Self) -> bool {
+        self == item || (item.id == 0 && {
+            let mut started = item.clone();
+            started.tab.clone_from(&self.tab);
+            started.take_languages_of(self);
+            started.engines.clone_from(&self.engines);
+            started.sync_graph();
+            started.enforce_consent(false);
+            *self == started
+        })
+    }
+
     /// Whether the presets this workflow uses have the translators the settings give them now.
     pub fn provider_matches(&self, default: &Self) -> bool {
         self.presets_in_use().into_iter().all(|tab| self.engines.engine(tab) == default.engines.engine(tab))

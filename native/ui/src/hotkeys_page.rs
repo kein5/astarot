@@ -21,6 +21,7 @@ use astarot_core::config::{Config, keys, schema::TALK_AI_HOTKEYS};
 use astarot_i18n::keys::config_page::hotkeys as text;
 use astarot_i18n::keys::cpui::settings::hotkeys as own_text;
 use astarot_i18n::keys::config_page::saved_phrases as phrase_text;
+use astarot_i18n::keys::config_page::experimental_features::items as feature_text;
 use astarot_i18n::keys::{main_page, quick_chat};
 use astarot_i18n::tr;
 use astarot_platform::hotkey::ShortcutStatus;
@@ -214,6 +215,23 @@ pub fn names_of(shortcut: &Shortcut) -> Option<Vec<String>> {
     Some(names)
 }
 
+/// Why keys that `owner` has cannot be given to another action. An action whose experimental feature is
+/// off has no row to clear its keys in, so the words name the feature to turn on first.
+fn taken_words(owner: &str, keys: &str, config: &Config) -> String {
+    let action = action_label(owner);
+    if served_actions(config).contains(&owner) {
+        return tr!(own_text::TAKEN, keys = keys, action = action).to_string();
+    }
+    let feature = if !TALK_AI_HOTKEYS.contains(&owner) {
+        feature_text::saved_phrases::LABEL
+    } else if !config.read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled() {
+        feature_text::talk_ai_conversation::LABEL
+    } else {
+        feature_text::talk_ai_proxy::LABEL
+    };
+    tr!(own_text::TAKEN_WHILE_OFF, keys = keys, action = action, feature = feature.to_string()).to_string()
+}
+
 /// The action other than `action` whose saved keys are the same chord as `chord`.
 pub fn taken_by(saved: &Value, action: &str, chord: &Chord) -> Option<String> {
     let actions = saved.as_object()?;
@@ -221,6 +239,11 @@ pub fn taken_by(saved: &Value, action: &str, chord: &Chord) -> Option<String> {
         let names = saved_keys(saved, name)?;
         (Chord::from_keys(&names).ok()? == *chord).then(|| name.clone())
     })
+}
+
+/// What is said of an action whose saved keys could not be bound.
+pub(crate) fn unbound_words(action: &str, keys: &str) -> String {
+    tr!(text::ERROR_FAILED_TO_REGISTER_AT_LAUNCH, action_name = action_label(action), hotkey = keys).to_string()
 }
 
 /// Replace the saved keys of the actions in `served`. A desktop portal reports
@@ -320,6 +343,8 @@ pub struct HotkeysPage {
     paused: bool,
     /// The actions whose saved keys could not be bound the last time, with the keys.
     unbound: Vec<(String, String)>,
+    /// Those of them whose keys another program holds and that no notice has told yet.
+    newly_unbound: Vec<(String, String)>,
     /// The button that opens Quick Chat was pressed: its host opens the window.
     open_quick_chat: bool,
 }
@@ -342,6 +367,12 @@ impl HotkeysPage {
     /// Whether the button that opens Quick Chat was pressed since the last call.
     pub fn take_open_quick_chat(&mut self) -> bool {
         std::mem::take(&mut self.open_quick_chat)
+    }
+
+    /// The actions whose keys another program turned out to hold since the last call, with the
+    /// keys. One that still could not be bound the next time is not among them again.
+    pub fn take_newly_unbound(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.newly_unbound)
     }
 
     /// Once a frame while the page is shown: takes the core's answers.
@@ -373,14 +404,31 @@ impl HotkeysPage {
             }
         }
         self.paused = false;
+        self.bind(config, hotkeys);
+    }
+
+    fn bind(&mut self, config: &Config, hotkeys: &dyn HotkeyService) {
+        let failed = bind_saved_hotkeys(hotkeys, &config.hotkeys().hotkeys, &served_actions(config));
+        self.could_not_bind(config, failed);
+    }
+
+    /// Keeps which actions [`bind_saved_hotkeys`] could not bind, to say so under their rows.
+    pub fn could_not_bind(&mut self, config: &Config, failed: Vec<(String, HotkeyError)>) {
         let saved = config.hotkeys().hotkeys;
-        self.unbound = bind_saved_hotkeys(hotkeys, &saved, &served_actions(config))
-            .into_iter()
-            .map(|(action, _)| {
-                let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
-                (action, keys)
-            })
-            .collect();
+        let mut unbound = Vec::new();
+        for (action, error) in failed {
+            // No key works in this session: the page says that once, over the rows.
+            if error == HotkeyError::Unsupported {
+                continue;
+            }
+            let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
+            let failed = (action, keys);
+            if matches!(error, HotkeyError::AlreadyRegistered(_)) && !self.unbound.contains(&failed) {
+                self.newly_unbound.push(failed.clone());
+            }
+            unbound.push(failed);
+        }
+        self.unbound = unbound;
     }
 
     /// Another page that sets keys is shown (the Saved phrases page): the hotkeys are paused
@@ -400,40 +448,28 @@ impl HotkeysPage {
     /// paused ([`Self::pause`]): the Saved phrases page draws each phrase's key with it.
     #[allow(clippy::too_many_arguments)]
     pub fn action_row(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, action: &'static str, config: &Config, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
-        let saved = config.hotkeys().hotkeys;
         let ready = link.is_some_and(CoreLink::is_ready);
         let busy = self.writes.has_pending();
-        self.row(ui, theme, page, action, &saved, link, hotkeys, ready, busy);
+        self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
     }
 
     /// Binds the saved keys of the actions served now again, where the page is not shown and the
     /// actions served changed: the Saved phrases feature was turned on or off.
     pub fn rebind(&mut self, config: &Config, hotkeys: &dyn HotkeyService) {
-        if self.paused {
-            return;
+        if !self.paused {
+            self.bind(config, hotkeys);
         }
-        let saved = config.hotkeys().hotkeys;
-        let served = served_actions(config);
-        self.unbound = bind_saved_hotkeys(hotkeys, &saved, &served)
-            .into_iter()
-            .map(|(action, _)| {
-                let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
-                (action, keys)
-            })
-            .collect();
     }
 
     /// Takes the keys `names` for `action`: checks them, tries them, and sends them.
-    fn take(&mut self, action: &'static str, names: Vec<String>, saved: &Value, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
-        let label = action_label(action);
-        let in_use = |keys: &str| tr!(text::ERROR_IN_USE, action_name = &label, hotkey = keys).to_string();
+    fn take(&mut self, action: &'static str, names: Vec<String>, config: &Config, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
         let keys = shown_keys(&names);
         let Ok(chord) = Chord::from_keys(&names) else {
             self.said = Some((action, Said::Refused(own_text::KEY_UNUSABLE.to_string())));
             return;
         };
-        if taken_by(saved, action, &chord).is_some() {
-            self.said = Some((action, Said::Refused(in_use(&keys))));
+        if let Some(owner) = taken_by(&config.hotkeys().hotkeys, action, &chord) {
+            self.said = Some((action, Said::Refused(taken_words(&owner, &keys, config))));
             return;
         }
         // On Windows and X11, the keys are tried first: the system or another
@@ -445,7 +481,8 @@ impl HotkeysPage {
                     let _ = hotkeys.unregister(&trial);
                 }
                 Err(_) => {
-                    self.said = Some((action, Said::Refused(in_use(&keys))));
+                    let words = tr!(text::ERROR_IN_USE, action_name = action_label(action), hotkey = keys).to_string();
+                    self.said = Some((action, Said::Refused(words)));
                     return;
                 }
             }
@@ -472,7 +509,6 @@ impl HotkeysPage {
         } else {
             self.left(config, link, hotkeys);
         }
-        let saved = config.hotkeys().hotkeys;
         let ready = link.is_some_and(CoreLink::is_ready);
         // One change at a time: every row waits while one is on its way.
         let busy = SERVED.iter().any(|action| self.writes.is_pending(row_id(action)));
@@ -488,14 +524,14 @@ impl HotkeysPage {
                 }
                 setting_group(ui, theme, &text::SECTION_LABEL_STOP.to_string(), |ui| {
                     for action in STOP {
-                        self.row(ui, theme, page, action, &saved, link, hotkeys, ready, busy);
+                        self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
                     }
                 });
             });
         });
         page.section(ui, sections::HOTKEYS_QUICK_CHAT, |ui, page| {
             setting_group(ui, theme, &text::SECTION_LABEL_QUICK_CHAT.to_string(), |ui| {
-                self.row(ui, theme, page, QUICK_CHAT, &saved, link, hotkeys, ready, busy);
+                self.row(ui, theme, page, QUICK_CHAT, config, link, hotkeys, ready, busy);
                 // The window opens from here too, with or without a key: as its hotkey
                 // opens it, while the hotkeys are paused for this page.
                 let open = ui.button(quick_chat::OPEN.to_string()).small().outline().response();
@@ -515,11 +551,11 @@ impl HotkeysPage {
                             if action == "talk_ai_resume" {
                                 if features.talk_ai_proxy_enabled() {
                                     page.section(ui, sections::HOTKEYS_PROXY, |ui, page| {
-                                        self.row(ui, theme, page, action, &saved, link, hotkeys, ready, busy);
+                                        self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
                                     });
                                 }
                             } else {
-                                self.row(ui, theme, page, action, &saved, link, hotkeys, ready, busy);
+                                self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
                             }
                         }
                     });
@@ -528,7 +564,7 @@ impl HotkeysPage {
             page.section(ui, sections::HOTKEYS_TOGGLES, |ui, page| {
                 setting_group(ui, theme, &text::SECTION_LABEL_TOGGLES.to_string(), |ui| {
                     for action in TOGGLES {
-                        self.row(ui, theme, page, action, &saved, link, hotkeys, ready, busy);
+                        self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
                     }
                 });
             });
@@ -544,12 +580,13 @@ impl HotkeysPage {
         theme: &SegalTheme,
         page: &mut PageUi<'_>,
         action: &'static str,
-        saved: &Value,
+        config: &Config,
         link: Option<&CoreLink>,
         hotkeys: &dyn HotkeyService,
         ready: bool,
         busy: bool,
     ) {
+        let saved = &config.hotkeys().hotkeys;
         let label = action_label(action);
         let keys = saved_keys(saved, action);
         let id = row_id(action);
@@ -608,7 +645,7 @@ impl HotkeysPage {
         setting_row_trailing(ui, theme, &label, description.as_deref(), TrailingControl::Button, control, |ui| {
             if let Some(field) = pressed.take() {
                 if recording {
-                    self.listen(ui, action, &field, saved, link, hotkeys);
+                    self.listen(ui, action, &field, config, link, hotkeys);
                 } else if field.clicked() && !disabled {
                     // The button waits for keys; it keeps the keyboard, so that the keys
                     // pressed next come to it.
@@ -653,8 +690,7 @@ impl HotkeysPage {
                 status_readout(ui, theme, ReadoutTone::Info, &words);
             }
             if let Some((_, keys)) = self.unbound.iter().find(|(unbound, _)| unbound == action) {
-                let words = tr!(text::ERROR_FAILED_TO_REGISTER_AT_LAUNCH, action_name = &label, hotkey = keys).to_string();
-                status_readout(ui, theme, ReadoutTone::Warning, &words);
+                status_readout(ui, theme, ReadoutTone::Warning, &unbound_words(action, keys));
             }
         });
     }
@@ -662,7 +698,7 @@ impl HotkeysPage {
     /// While the row of `action` waits for keys: takes the first key pressed with the modifiers
     /// held, or stops waiting on Esc, on Tab, on a press of the pointer elsewhere, or on a press
     /// of the button itself.
-    fn listen(&mut self, ui: &mut Ui<'_>, action: &'static str, field: &cpui::Response, saved: &Value, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
+    fn listen(&mut self, ui: &mut Ui<'_>, action: &'static str, field: &cpui::Response, config: &Config, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
         // The first key of the frame that counts ends the wait. The key that started the wait,
         // alone, within REPEAT_GAP of its last coming, is that key repeating while it is held:
         // it is passed over, and the keys after it in the same frame are looked at. Pressed
@@ -689,7 +725,7 @@ impl HotkeysPage {
             self.recording = None;
             if !matches!(shortcut.key, KeyCode::Named(Key::Escape | Key::Tab)) {
                 match names_of(&shortcut) {
-                    Some(names) => self.take(action, names, saved, link, hotkeys),
+                    Some(names) => self.take(action, names, config, link, hotkeys),
                     None => self.said = Some((action, Said::Refused(own_text::KEY_UNUSABLE.to_string()))),
                 }
             }

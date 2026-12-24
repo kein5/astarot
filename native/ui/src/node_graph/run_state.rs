@@ -56,7 +56,7 @@ impl Observed<'_> {
         let unsure = self.offline || (applied && live == 0 && self.stop_failed);
         let problem = if missing {
             Some((words::MISSING_SOURCE, words::MISSING_SOURCE_SHORT, ItemMark::Attention))
-        } else if on && current.is_some_and(|current| current != item) {
+        } else if on && current.is_some_and(|current| !current.is_run_of(item)) {
             Some((words::DIFFERENT, words::DIFFERENT_SHORT, ItemMark::Attention))
         } else if !item.unresolved.is_empty() {
             Some((ng::STATE_READ_ONLY, ng::STATE_READ_ONLY, ItemMark::Attention))
