@@ -3525,6 +3525,7 @@ io_flow:
         not_spoken: "Not spoken"
         off: "Not sent"
         superseded: "Replaced by a newer message"
+        withheld: "Not sent"
         failed: "Failed"
     settings:
         desktop: "Show inputs and outputs on the desktop"

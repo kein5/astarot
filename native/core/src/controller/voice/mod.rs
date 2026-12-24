@@ -2484,15 +2484,11 @@ impl Core {
         })
     }
 
-    /// The chatbox's outcome on a trace: sent, superseded, or off. What others said goes there
-    /// only where the user asked for it, so that it is off is not told.
-    pub(crate) fn io_trace_chatbox(trace: Option<&Arc<IoTrace>>, sent: Option<bool>) {
-        if let Some(trace) = trace.filter(|trace| sent.is_some() || trace.own()) {
-            let state = match sent {
-                Some(true) => "sent",
-                Some(false) => "superseded",
-                None => "off",
-            };
+    /// The chatbox's outcome on a trace: `sent`, `superseded` by a later line, `off`, or
+    /// `withheld` at the last moment, as by a stop. What others said goes there only where the
+    /// user asked for it, so that it is off is not told.
+    pub(crate) fn io_trace_chatbox(trace: Option<&Arc<IoTrace>>, state: &str) {
+        if let Some(trace) = trace.filter(|trace| state != "off" || trace.own()) {
             trace.output("chatbox", state, (state == "sent").then(astarot_tts::clock::monotonic_ns), &[]);
         }
     }

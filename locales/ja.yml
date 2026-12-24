@@ -3515,6 +3515,7 @@ io_flow:
         not_spoken: "読み上げなし"
         off: "送らない"
         superseded: "新しい発言に置き換え"
+        withheld: "送信せず"
         failed: "失敗"
     settings:
         desktop: "入力と出力をデスクトップに表示"

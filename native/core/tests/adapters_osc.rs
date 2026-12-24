@@ -525,3 +525,113 @@ fn workflow_reopen_never_reuses_a_stopped_sender_or_publishes_a_rejected_activat
     assert!(live.stopped.load(Ordering::SeqCst));
     ui.stop();
 }
+
+/// Stops everything, as the user's "Stop all" does, and checks that the link to VRChat closed.
+fn stop_everything(run: &Run) {
+    use astarot_core::controller::messages::plan::workflow::StopState;
+    let core = run.ui.backend.core();
+    let link = run.osc();
+    core.revoke_delivery();
+    assert_eq!(core.stop_workflow_resources().connections, StopState::Stopped);
+    assert!(link.stopped.load(Ordering::SeqCst));
+}
+
+/// How many links the backend has opened.
+fn links(run: &Run) -> usize {
+    run.opened.0.lock().unwrap().len()
+}
+
+/// What the record of the message `id` says of the chatbox.
+fn chatbox_state(ui: &Ui, mark: usize, id: &str) -> Value {
+    ui.wait_from(mark, "the message's record", |l| l["endpoint"] == "/run/io_trace" && l["result"]["id"] == id)["result"]
+        ["outputs"]["chatbox"]["state"]
+        .clone()
+}
+
+#[test]
+fn after_a_stop_of_everything_typing_opens_nothing_and_the_sent_message_arrives() {
+    let (socket, port) = vrchat();
+    let run = start(json!({ "OSC_IP_ADDRESS": DESTINATION, "OSC_PORT": port, "SEND_MESSAGE_TO_VRC": true }), false);
+    let ui = &run.ui;
+    ui.ok("/run/typing_message_box", None);
+    assert_eq!(received(&socket, Duration::from_secs(5)), Some(typing(true)));
+    stop_everything(&run);
+    while received(&socket, Duration::from_millis(100)).is_some() {}
+
+    // Typing is no error, though the indicator has nowhere to go, and it opens nothing by itself.
+    assert_eq!(ui.ok("/run/typing_message_box", None), true);
+    assert_eq!(ui.ok("/run/stop_typing_message_box", None), true);
+    assert_eq!((received(&socket, Duration::from_millis(200)), links(&run)), (None, 1));
+
+    // Sending is what the user asks for: the link opens again, once.
+    for id in ["m-1", "m-2"] {
+        let mark = ui.lines().len();
+        ui.ok("/run/send_message_box", Some(json!({ "id": id, "message": format!("やあ {id}") })));
+        assert_eq!(chatbox_state(ui, mark, id), "sent");
+        let arrived = received(&socket, Duration::from_secs(5)).expect("the message arrived");
+        assert_eq!((arrived[0].address.as_str(), &arrived[0].args[0]), ("/chatbox/input", &OscArg::String(format!("やあ {id}"))));
+    }
+    assert_eq!(links(&run), 2);
+    // The indicator works again with it.
+    ui.ok("/run/typing_message_box", None);
+    assert_eq!(received(&socket, Duration::from_secs(5)), Some(typing(true)));
+    run.ui.stop();
+}
+
+#[test]
+fn a_link_that_cannot_open_again_is_a_failure_and_not_a_newer_message() {
+    let (open, opened) = factory(false);
+    let refuse = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let refused = Arc::clone(&refuse);
+    let services = Setup::default().services.with(|s| {
+        s.adapters.osc = Arc::new(move |ip, port| {
+            if refused.load(Ordering::SeqCst) {
+                return Err(std::io::ErrorKind::AddrNotAvailable.into());
+            }
+            open(ip, port)
+        });
+    });
+    let saved = json!({ "OSC_IP_ADDRESS": DESTINATION, "SEND_MESSAGE_TO_VRC": true });
+    let ui = Ui::with(Setup { saved: Some(saved), services, ..Setup::default() });
+    ui.ready();
+    let run = Run { ui, opened, mic: Mic::default() };
+    stop_everything(&run);
+    refuse.store(true, Ordering::SeqCst);
+
+    let mark = run.ui.lines().len();
+    let answer = run.ui.request("/run/send_message_box", Some(json!({ "id": "m-1", "message": "やあ" })));
+    assert_ne!(answer["result"]["delivery_reason"], "superseded", "{answer}");
+    assert_eq!(chatbox_state(&run.ui, mark, "m-1"), "failed", "{answer}");
+    run.ui.stop();
+}
+
+#[test]
+fn a_microphone_that_waits_for_vrchats_mute_opens_the_link_again_after_a_stop() {
+    let run = start(json!({ "VRC_MIC_MUTE_SYNC": true }), false);
+    eventually("the release at start-up", || run.mic.last() == Some(false));
+    stop_everything(&run);
+    assert_eq!(run.mic.last(), Some(true), "held while VRChat cannot answer");
+
+    run.ui.request("/set/enable/transcription_send", None);
+    assert_eq!(links(&run), 2);
+    eventually("the release on the new link", || run.mic.last() == Some(false));
+    // VRChat's mute is heard on it again.
+    run.osc().vrchat_sends(PARAMETER_MUTE_SELF, vec![OscArg::Bool(true)]);
+    assert_eq!(run.mic.last(), Some(true));
+    run.ui.stop();
+}
+
+#[test]
+fn listening_and_a_microphone_without_mute_sync_open_no_link_after_a_stop() {
+    for (saved, start_of) in [
+        (json!({}), "/set/enable/transcription_send"),
+        (json!({ "VRC_MIC_MUTE_SYNC": true }), "/set/enable/transcription_receive"),
+    ] {
+        let run = start(saved, false);
+        run.ui.wait_endpoint(0, "/run/enable_osc_query");
+        stop_everything(&run);
+        run.ui.request(start_of, None);
+        assert_eq!(links(&run), 1, "{start_of}");
+        run.ui.stop();
+    }
+}
