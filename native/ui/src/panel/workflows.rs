@@ -183,10 +183,13 @@ impl ControlPanel {
         let line = quiet_line(&row.run.line, current);
         let apart = narrower_than(PAIRED_MIN_WIDTH, ui.window_size().0, theme);
         let face = RowWords { strong: current, line: line.as_ref(), hint: row.run.line.alert.map(|_| row.run.detail.as_str()), apart, ..RowWords::new(&row.name) };
-        let switch = switch_row(ui, theme, face, &mut on, Said { name: &row.name, detail: Some(&row.run.detail) }, disabled, |ui| {
+        let (switch, toggled_by_row) = switch_row(ui, theme, face, &mut on, Said { name: &row.name, detail: Some(&row.run.detail) }, disabled, |ui| {
             // i18n-exempt: the name is the user's own
             let said = format!("{} · {}", words::OPEN_IN_GRAPH, row.name);
-            open = Some(icon_button(ui, IconName::ExternalLink, &words::OPEN_IN_GRAPH.to_string(), Some(&said)));
+            let button = icon_button(ui, IconName::ExternalLink, &words::OPEN_IN_GRAPH.to_string(), Some(&said));
+            let clicked = button.clicked();
+            open = Some(button);
+            clicked
         });
         if let Some(open) = open {
             self.stops.add(&open);
@@ -200,8 +203,9 @@ impl ControlPanel {
                 followed.switch = Some(switch.clone());
             }
         }
-        if switch.changed() {
-            self.kept.followed = (switch.focused() && !switch.clicked() && !row.run.on).then(|| Followed { id: row.id, switch: Some(switch.clone()) });
+        if switch.changed() || toggled_by_row {
+            let by_pointer = switch.clicked() || toggled_by_row;
+            self.kept.followed = (switch.focused() && !by_pointer && !row.run.on).then(|| Followed { id: row.id, switch: Some(switch.clone()) });
             actions.push(if row.run.on { PanelAction::StopAll } else { PanelAction::ApplyProject(Box::new(project.clone())) });
         }
         if let Some(told) = translator {

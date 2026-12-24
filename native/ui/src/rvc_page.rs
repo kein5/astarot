@@ -820,19 +820,22 @@ impl RvcPage {
                     self.number_row(ui, theme, page, config, link, "rvc_threads", rows::THREADS, voice::VC_RVC_THREADS, &saved, locked, saving, Some(range_placeholder(0, MAX_THREADS)));
                     let label = voice::VC_RVC_HIGHPASS.to_string();
                     let on = saved["rvc_highpass"].as_bool().unwrap_or(true);
-                    let mut pressed = false;
+                    let mut switch_resp = None;
                     let reason = busy.then(|| feedback::STOP_CONVERSION.to_string());
                     if let Some(words) = &reason {
                         status_readout(ui, theme, ReadoutTone::Info, words);
                     }
-                    setting_toggle_row(ui, theme, &label, reason.as_deref(), |ui| {
+                    let interaction = setting_toggle_row(ui, theme, &label, reason.as_deref(), |ui| {
                         let mut shown = on;
                         let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled: locked, name: Some(&label), description: reason.as_deref(), at_row_end: true, ..SwitchOptions::default() });
                         land(ui, page, rows::HIGHPASS, &response, locked);
-                        pressed = response.changed() && !locked;
-                        response.focused()
+                        let focused = response.focused();
+                        switch_resp = Some(response);
+                        focused
                     });
-                    if pressed && let Some(link) = link {
+                    if switch_resp.as_ref().is_some_and(|switch| interaction.toggle_switch(ui, switch, locked))
+                        && let Some(link) = link
+                    {
                         self.save(config, link, "rvc_highpass", json!(!on));
                     }
                     // The block length is set on the advanced page.

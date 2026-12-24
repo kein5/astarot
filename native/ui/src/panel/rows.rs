@@ -42,8 +42,9 @@ impl<'a> RowWords<'a> {
     }
 }
 
-/// A row: its words, then `end`.
-fn row<R>(ui: &mut Ui<'_>, theme: &SegalTheme, words: RowWords<'_>, end: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+/// A row: its words, then `end`. Also returns the words container's response when a tooltip wraps
+/// them, so a clickable row still receives clicks that land on the label.
+fn row<R>(ui: &mut Ui<'_>, theme: &SegalTheme, words: RowWords<'_>, end: impl FnOnce(&mut Ui<'_>) -> R) -> (R, Option<Response>) {
     let body = |ui: &mut Ui<'_>| {
         let weight = if words.strong { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
         ui.text(words.name).w_fill().text_size(theme.typography.body).font_weight(weight);
@@ -53,15 +54,19 @@ fn row<R>(ui: &mut Ui<'_>, theme: &SegalTheme, words: RowWords<'_>, end: impl Fn
             ui.canvas(Sizing::FILL, height).pointer_events_none().paint(|p| line.paint(p, theme, Rect::new(0.0, 0.0, p.size().0, height), size));
         }
     };
-    match words.hint {
+    let said = match words.hint {
         Some(hint) => {
             let (_, said) = ui.column().w_fill().children_with_response(body);
             ui.tooltip(&said, hint);
+            Some(said)
         }
         // They leave the pointer to the row, which may open something.
-        None => ui.column().w_fill().children(body),
-    }
-    end(ui)
+        None => {
+            ui.column().w_fill().children(body);
+            None
+        }
+    };
+    (end(ui), said)
 }
 
 /// A button that is an icon alone. `said` is its name where `hint` says less.
@@ -80,22 +85,39 @@ pub(super) struct Said<'a> {
     pub detail: Option<&'a str>,
 }
 
-/// A row that ends in a switch, with what `before` draws in front of it. Returns the switch.
-pub(super) fn switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, words: RowWords<'_>, on: &mut bool, said: Said<'_>, disabled: bool, before: impl FnOnce(&mut Ui<'_>)) -> Response {
+/// A row that ends in a switch, with what `before` draws in front of it. Clicking anywhere on an
+/// enabled row outside `before` toggles the switch. Returns the switch response and whether a
+/// click on the row outside the switch toggled it.
+pub(super) fn switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, words: RowWords<'_>, on: &mut bool, said: Said<'_>, disabled: bool, before: impl FnOnce(&mut Ui<'_>) -> bool) -> (Response, bool) {
     // A narrow panel wraps the names, and two wrapped rows need room between them.
     let room = theme.spacing.xsmall * if narrower_than(NARROW_WIDTH, ui.window_size().0, theme) { 1.0 } else { 0.5 };
     let margin = row_margin(ui, theme);
+    let mut before_clicked = false;
     let controls = |ui: &mut Ui<'_>| {
-        before(ui);
+        before_clicked = before(ui);
         ui.row().mr(-SWITCH_LABEL_GAP).children(|ui| {
             scaled_switch(ui, theme, on, "", SwitchOptions { disabled, name: Some(said.name), description: said.detail, at_row_end: true, ..SwitchOptions::default() })
         })
     };
     let line = if words.apart { ui.column().items_end() } else { ui.row().items_center() };
-    line.w_fill().min_h(theme.spacing.section).px(margin).py(room).gap(theme.spacing.small).children(|ui| {
+    let line = line.w_fill().min_h(theme.spacing.section).px(margin).py(room).gap(theme.spacing.small).rounded(theme.radii.control);
+    let line = if disabled { line } else { line.hover(|style| style.bg(theme.palette.secondary_hover)) };
+    let ((switch, words_resp), row_resp) = line.children_with_response(|ui| {
         let apart = words.apart;
         row(ui, theme, words, |ui| if apart { ui.row().gap(theme.spacing.small).items_center().children(controls) } else { controls(ui) })
-    })
+    });
+    let hovered = row_resp.hovered() || words_resp.as_ref().is_some_and(Response::hovered);
+    let clicked = row_resp.clicked() || words_resp.as_ref().is_some_and(Response::clicked);
+    if !disabled && hovered {
+        ui.set_cursor(cpui::CursorIcon::Pointer);
+    }
+    let toggled_by_row = !disabled && clicked && !switch.clicked() && !before_clicked;
+    if toggled_by_row {
+        *on = !*on;
+        ui.focus(&switch);
+        ui.request_repaint();
+    }
+    (switch, toggled_by_row)
 }
 
 /// A row that opens what stands under it: the whole row takes the pointer, and the arrow at its
@@ -114,7 +136,7 @@ pub(super) fn fold_row(ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut TabStops
         .items_center()
         .rounded(theme.radii.control)
         .hover(|style| style.bg(theme.palette.secondary_hover));
-    let (arrow, pressed) = line.children_with_response(|ui| {
+    let ((arrow, words_resp), pressed) = line.children_with_response(|ui| {
         row(ui, theme, words, |ui| {
             // The arrow ends where the switches do; the button around it reaches past that.
             ui.stack().w(side).h(side).mr(-((side - icon) * 0.5).round()).items_center().justify_center().children(|ui| {
@@ -127,7 +149,8 @@ pub(super) fn fold_row(ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut TabStops
             })
         })
     });
-    if pressed.clicked() && !arrow.clicked() {
+    let clicked = pressed.clicked() || words_resp.as_ref().is_some_and(Response::clicked);
+    if clicked && !arrow.clicked() {
         *open = !*open;
         ui.focus(&arrow);
         ui.request_repaint();
@@ -206,4 +229,80 @@ pub(crate) fn menu_field(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, said:
         p.line((x + 1.0, y + 1.0), (x + 5.0, y + 5.0), 1.5, base.muted_foreground);
         p.line((x + 5.0, y + 5.0), (x + 9.0, y + 1.0), 1.5, base.muted_foreground);
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpui::accesskit::Role;
+    use cpui::{App, Context, Offscreen};
+
+    struct PanelSwitchHarness {
+        theme: SegalTheme,
+        on: bool,
+        disabled: bool,
+        hint: Option<&'static str>,
+        toggles: usize,
+        before_clicks: usize,
+    }
+
+    impl App for PanelSwitchHarness {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            ui.column().fill().p(12.0).children(|ui| {
+                let words = RowWords { hint: self.hint, ..RowWords::new("Workflow row") };
+                let (switch, by_row) = switch_row(ui, &self.theme, words, &mut self.on, Said { name: "Workflow row", detail: None }, self.disabled, |ui| {
+                    let button = icon_button(ui, IconName::ExternalLink, "Open in graph", None);
+                    if button.clicked() {
+                        self.before_clicks += 1;
+                        return true;
+                    }
+                    false
+                });
+                if switch.changed() || by_row {
+                    self.toggles += 1;
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn clicking_panel_switch_row_toggles_without_firing_on_before_button() {
+        let font_set = segal_cpui::FontConfig::default().to_cpui_font_set();
+        let theme = SegalTheme::lilac();
+        let mut target = Offscreen::with_fonts(420.0, 120.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut app = PanelSwitchHarness { theme, on: false, disabled: false, hint: Some("Row hint"), toggles: 0, before_clicks: 0 };
+
+        let click = |target: &mut Offscreen, ctx: &mut Context, app: &mut PanelSwitchHarness, x: f32, y: f32| {
+            ctx.input.pointer = Some((x, y));
+            ctx.input.pressed = true;
+            ctx.input.down = true;
+            ctx.input.released = false;
+            let _ = ctx.frame(target, app);
+            ctx.input.pressed = false;
+            ctx.input.down = false;
+            ctx.input.released = true;
+            let _ = ctx.frame(target, app);
+            ctx.input.released = false;
+            let _ = ctx.frame(target, app);
+        };
+
+        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(&mut target, &mut app);
+        let tree = ctx.accessibility();
+        let label = tree.nodes.iter().find(|(_, n)| n.role() == Role::Label && n.value() == Some("Workflow row")).and_then(|(_, n)| n.bounds()).expect("label");
+        let open_btn = tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("Open in graph")).and_then(|(_, n)| n.bounds()).expect("open button");
+
+        // Clicking the workflow name toggles the switch once.
+        click(&mut target, &mut ctx, &mut app, ((label.x0 + label.x1) * 0.5) as f32, ((label.y0 + label.y1) * 0.5) as f32);
+        assert!(app.on);
+        assert_eq!(app.toggles, 1);
+        assert_eq!(app.before_clicks, 0);
+
+        // Clicking the Open in graph icon button fires only that button, not the switch.
+        click(&mut target, &mut ctx, &mut app, ((open_btn.x0 + open_btn.x1) * 0.5) as f32, ((open_btn.y0 + open_btn.y1) * 0.5) as f32);
+        assert!(app.on, "clicking before button must not toggle workflow switch");
+        assert_eq!(app.toggles, 1);
+        assert_eq!(app.before_clicks, 1);
+    }
 }

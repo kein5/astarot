@@ -1067,19 +1067,22 @@ impl DevicePage {
         let check = &self.checks[source.at()];
         let (on, pending, level) = (check.on, check.write.is_pending(), check.level);
         let disabled = !ready || pending;
-        let mut pressed = false;
+        let mut switch_resp = None;
         let switch = |ui: &mut Ui<'_>| {
             let mut shown = on;
             let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&said), at_row_end: true, ..SwitchOptions::default() });
             land(ui, page, source.check_row(), &response, disabled);
-            pressed = response.changed() && !disabled;
-            response.focused()
+            let focused = response.focused();
+            switch_resp = Some(response);
+            focused
         };
-        setting_row_trailing(ui, theme, &label, None, TrailingControl::Switch, switch, |ui| {
+        let interaction = setting_row_trailing(ui, theme, &label, None, TrailingControl::Switch, switch, |ui| {
             level_meter(ui, theme, &meter, if on { level } else { 0 }, level_at, max);
             said_under(ui, theme, None, check.problem.as_deref());
         });
-        if pressed && let Some(link) = link {
+        if switch_resp.as_ref().is_some_and(|switch| interaction.toggle_switch(ui, switch, disabled))
+            && let Some(link) = link
+        {
             let check = &mut self.checks[source.at()];
             check.wanted = !on;
             check.problem = None;

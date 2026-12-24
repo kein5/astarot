@@ -3580,11 +3580,17 @@ impl SettingsApp {
                     // switch is on and then shows the microphone in use.
                     let desc: &str = &tr!(text::voice_route::AUTO_MIC_SELECT_DESCRIPTION).to_string();
                     let label: &str = &tr!(text::voice_route::AUTO_MIC_SELECT).to_string();
-                    setting_toggle_row(ui, theme, label, Some(desc), |ui| {
+                    let mut switch_resp = None;
+                    let interaction = setting_toggle_row(ui, theme, label, Some(desc), |ui| {
                         let response = scaled_switch(ui, theme, &mut self.auto_mic_select, "", SwitchOptions { name: Some(label), description: Some(desc), at_row_end: true, ..SwitchOptions::default() });
                         page.reveal_target(ui, "voice_route.auto_mic_select", &response);
-                        response.focused()
+                        let focused = response.focused();
+                        switch_resp = Some(response);
+                        focused
                     });
+                    if let Some(switch) = switch_resp.as_ref() {
+                        interaction.apply_to_switch(ui, switch, &mut self.auto_mic_select, false);
+                    }
                     let desc: &str = &tr!(text::voice_route::MICROPHONE_DESCRIPTION).to_string();
                     let label: &str = &tr!(text::voice_route::MICROPHONE).to_string();
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
@@ -3987,7 +3993,8 @@ impl SettingsApp {
             let mut switch_row = |ui: &mut Ui<'_>, id: &str, label: Key, desc: Option<Key>, value: &mut bool, changed: &mut bool| {
                 let label = label.to_string();
                 let desc = desc.map(|desc| desc.to_string());
-                setting_row_trailing(
+                let mut switch_resp = None;
+                let interaction = setting_row_trailing(
                     ui,
                     theme,
                     &row_label(id, &label),
@@ -4002,13 +4009,17 @@ impl SettingsApp {
                             SwitchOptions { name: Some(&label), description: desc.as_deref(), at_row_end: true, ..SwitchOptions::default() },
                         );
                         page.reveal_target(ui, id, &response);
-                        if response.changed() {
-                            *changed = true;
-                        }
-                        response.focused()
+                        let focused = response.focused();
+                        switch_resp = Some(response);
+                        focused
                     },
                     |_| {},
                 );
+                if let Some(switch) = switch_resp.as_ref()
+                    && interaction.apply_to_switch(ui, switch, value, false)
+                {
+                    *changed = true;
+                }
             };
             switch_row(ui, "display.foreground", text::display::FOREGROUND, None, &mut self.foreground, foreground_changed);
             switch_row(
@@ -4285,7 +4296,8 @@ impl SettingsApp {
                     let lead: &str = &tr!(telemetry_text::telemetry::LEAD).to_string();
                     let details: &str = &tr!(telemetry_text::telemetry::DESC).to_string();
                     let described = lead_description(lead, details);
-                    setting_row_trailing_with_lead(
+                    let mut switch_resp = None;
+                    let interaction = setting_row_trailing_with_lead(
                         ui,
                         theme,
                         label,
@@ -4295,12 +4307,18 @@ impl SettingsApp {
                         |ui| {
                             // The switch is a stop of Tab also where it has scrolled out of view,
                             // and what a search result leads to.
-                            self.telemetry.show_setting_switch(ui, theme, link.as_deref(), &described, &mut |ui, switch| {
+                            let response = self.telemetry.show_setting_switch(ui, theme, link.as_deref(), &described, &mut |ui, switch| {
                                 page.reveal_target(ui, "usage_data.send", switch);
-                            })
+                            });
+                            let focused = response.focused();
+                            switch_resp = Some(response);
+                            focused
                         },
                         |_| {},
                     );
+                    if let Some(switch) = switch_resp.as_ref() {
+                        self.telemetry.apply_setting_row_click(ui, link.as_deref(), interaction, switch);
+                    }
                     self.telemetry.show_setting_details(ui, theme, link.as_deref());
                 });
             });

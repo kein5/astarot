@@ -426,7 +426,7 @@ impl Telemetry {
         pressed
     }
 
-    /// Draws the switch of the usage-data setting row. Returns whether the switch has focus.
+    /// Draws the switch of the usage-data setting row. Returns the switch response.
     pub fn show_setting_switch(
         &mut self,
         ui: &mut Ui<'_>,
@@ -434,7 +434,7 @@ impl Telemetry {
         link: Option<&CoreLink>,
         description: &str,
         placed: &mut dyn FnMut(&mut Ui<'_>, &cpui::Response),
-    ) -> bool {
+    ) -> cpui::Response {
         let label = tr!(setting_text::telemetry::LABEL).to_string();
         let state = self.state.unwrap_or_default();
         let mut shown = state.shown();
@@ -449,12 +449,23 @@ impl Telemetry {
         if !disabled {
             placed(ui, &switch);
         }
-        if switch.changed()
+        switch
+    }
+
+    /// Handles a switch toggle or full-row click on the usage-data setting row.
+    pub fn apply_setting_row_click(
+        &mut self,
+        ui: &mut Ui<'_>,
+        link: Option<&CoreLink>,
+        interaction: segal_cpui::RowInteraction,
+        switch: &cpui::Response,
+    ) {
+        let disabled = self.state.is_none() || self.is_answering() || link.is_none();
+        if interaction.toggle_switch(ui, switch, disabled)
             && let Some(link) = link
         {
             self.toggle_setting(link);
         }
-        switch.focused()
     }
 
     /// Draws the full-width note and payload fold underneath the usage-data switch row.

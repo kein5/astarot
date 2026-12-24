@@ -368,18 +368,20 @@ impl ExperimentalPage {
             None => description.clone(),
         };
         let disabled = !ready || self.writes.is_pending(id);
-        let mut pressed = false;
+        let mut switch_resp = None;
         let control = |ui: &mut Ui<'_>| {
             let mut shown = on;
             let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: Some(&described), at_row_end: true, ..SwitchOptions::default() });
             land(ui, page, id, &response, disabled);
-            pressed = response.changed() && !disabled;
-            response.focused()
+            let focused = response.focused();
+            switch_resp = Some(response);
+            focused
         };
-        match &lead {
+        let interaction = match &lead {
             Some(lead) => setting_toggle_row_with_lead(ui, theme, &label, lead, &description, control),
             None => setting_toggle_row(ui, theme, &label, Some(&description), control),
-        }
+        };
+        let pressed = switch_resp.as_ref().is_some_and(|switch| interaction.toggle_switch(ui, switch, disabled));
         said_under(ui, theme, None, self.writes.refusal(id));
         pressed.then_some(!on)
     }

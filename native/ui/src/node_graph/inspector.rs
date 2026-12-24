@@ -180,7 +180,42 @@ impl<'a> InspectorRowLayout<'a> {
         });
     }
 
-    /// Single-line toggle row with the switch flush to the right control column.
+    /// Generic control row whose entire bar responds to clicks and hover when `clickable` is true.
+    pub fn clickable_control_row<R>(
+        &self,
+        ui: &mut Ui<'_>,
+        label: &str,
+        subtitle: Option<&str>,
+        clickable: bool,
+        control: impl FnOnce(&mut Ui<'_>) -> R,
+    ) -> (R, Response) {
+        let row = ui
+            .row()
+            .w_fill()
+            .min_h(self.row_min_height)
+            .mx(-self.theme.spacing.xsmall)
+            .px(self.theme.spacing.xsmall)
+            .py(4.0)
+            .gap(self.theme.spacing.small)
+            .items_center()
+            .rounded(self.theme.radii.control);
+        let row = if clickable {
+            row.hover(|style| style.bg(self.theme.palette.secondary_hover))
+        } else {
+            row
+        };
+        let (result, row_resp) = row.children_with_response(|ui| {
+            self.words(ui, label, subtitle);
+            control(ui)
+        });
+        if clickable && row_resp.hovered() {
+            ui.set_cursor(cpui::CursorIcon::Pointer);
+        }
+        (result, row_resp)
+    }
+
+    /// Single-line toggle row with the switch flush to the right control column. Clicking anywhere
+    /// on an enabled row toggles the switch.
     pub fn toggle_row(
         &self,
         ui: &mut Ui<'_>,
@@ -189,11 +224,10 @@ impl<'a> InspectorRowLayout<'a> {
         subtitle: Option<&str>,
         value: &mut bool,
         disabled: bool,
-    ) -> Response {
+    ) -> ToggleRowResponse {
         ui.key(("ng-insp-toggle", id), |ui| {
-            let mut resp = None;
-            self.control_row(ui, label, subtitle, |ui| {
-                resp = Some(scaled_switch(
+            let (switch, row_resp) = self.clickable_control_row(ui, label, subtitle, !disabled, |ui| {
+                scaled_switch(
                     ui,
                     self.theme,
                     value,
@@ -204,9 +238,15 @@ impl<'a> InspectorRowLayout<'a> {
                         at_row_end: true,
                         ..SwitchOptions::default()
                     },
-                ));
+                )
             });
-            resp.expect("toggle row renders switch")
+            let row_toggled = !disabled && row_resp.clicked() && !switch.clicked();
+            if row_toggled {
+                *value = !*value;
+                ui.focus(&switch);
+                ui.request_repaint();
+            }
+            ToggleRowResponse { changed: !disabled && (switch.changed() || row_toggled) }
         })
     }
 
@@ -234,6 +274,18 @@ impl<'a> InspectorRowLayout<'a> {
             });
             resp.expect("action row renders button")
         })
+    }
+}
+
+/// Outcome of [`InspectorRowLayout::toggle_row`].
+#[derive(Clone, Copy, Debug)]
+pub struct ToggleRowResponse {
+    changed: bool,
+}
+
+impl ToggleRowResponse {
+    pub fn changed(&self) -> bool {
+        self.changed
     }
 }
 
@@ -689,5 +741,74 @@ fn source_index_for_node(id: &str) -> Option<usize> {
         "in.speaker" | "asr.speaker" | "tx.speaker" => Some(2),
         "in.ocr" | "tx.ocr" => Some(3),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpui::{App, Context, Offscreen};
+
+    struct InspectorToggleHarness {
+        theme: SegalTheme,
+        on: bool,
+        disabled: bool,
+        changes: usize,
+    }
+
+    impl App for InspectorToggleHarness {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let layout = InspectorRowLayout::new(&self.theme, false);
+            ui.column().fill().p(12.0).children(|ui| {
+                layout.section(ui, "Section", |ui| {
+                    if layout.toggle_row(ui, "route-on", "Route enabled", None, &mut self.on, self.disabled).changed() {
+                        self.changes += 1;
+                    }
+                });
+            });
+        }
+    }
+
+    #[test]
+    fn inspector_toggle_row_clicks_across_the_entire_row() {
+        let font_set = segal_cpui::FontConfig::default().to_cpui_font_set();
+        let theme = SegalTheme::lilac();
+        let mut target = Offscreen::with_fonts(420.0, 140.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut app = InspectorToggleHarness { theme, on: false, disabled: false, changes: 0 };
+
+        let click = |target: &mut Offscreen, ctx: &mut Context, app: &mut InspectorToggleHarness, x: f32, y: f32| {
+            ctx.input.pointer = Some((x, y));
+            ctx.input.pressed = true;
+            ctx.input.down = true;
+            ctx.input.released = false;
+            let _ = ctx.frame(target, app);
+            ctx.input.pressed = false;
+            ctx.input.down = false;
+            ctx.input.released = true;
+            let _ = ctx.frame(target, app);
+            ctx.input.released = false;
+            let _ = ctx.frame(target, app);
+        };
+
+        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(&mut target, &mut app);
+        let tree = ctx.accessibility();
+        let label = tree.nodes.iter().find(|(_, n)| n.role() == Role::Label && n.value() == Some("Route enabled")).and_then(|(_, n)| n.bounds()).expect("label");
+        let switch = tree.nodes.iter().find(|(_, n)| n.role() == Role::Switch).and_then(|(_, n)| n.bounds()).expect("switch");
+
+        click(&mut target, &mut ctx, &mut app, ((label.x0 + label.x1) * 0.5) as f32, ((label.y0 + label.y1) * 0.5) as f32);
+        assert!(app.on);
+        assert_eq!(app.changes, 1);
+
+        click(&mut target, &mut ctx, &mut app, (switch.x0 + 10.0) as f32, ((switch.y0 + switch.y1) * 0.5) as f32);
+        assert!(!app.on);
+        assert_eq!(app.changes, 2);
+
+        app.disabled = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        click(&mut target, &mut ctx, &mut app, ((label.x0 + label.x1) * 0.5) as f32, ((label.y0 + label.y1) * 0.5) as f32);
+        assert!(!app.on);
+        assert_eq!(app.changes, 2);
     }
 }
