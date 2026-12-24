@@ -6,6 +6,7 @@ pub mod canvas;
 pub mod card_frame;
 pub mod catalog;
 mod edit_session;
+mod idle;
 pub mod inspector;
 mod leave;
 mod list_tools;
@@ -114,6 +115,12 @@ pub struct LiveAudienceSummary {
     pub mic_level: Option<f32>,
     pub speaker_level: Option<f32>,
     pub budget_holds: Vec<crate::feature_switches::Feature>,
+    /// The features whose switch is off, with what they miss.
+    pub off: Vec<(crate::feature_switches::Feature, Option<crate::feature_switches::Block>)>,
+    /// Whether the settings show captions nowhere.
+    pub captions_off: bool,
+    /// Whether the settings send nothing to VRChat.
+    pub chatbox_off: bool,
     /// The features on their way to run.
     pub starting: Vec<crate::feature_switches::Feature>,
     /// The features that were started and do not run, with why.
@@ -182,6 +189,7 @@ pub enum NodeGraphAction {
     SetupCard(bool),
     Checklist,
     OpenSetting(&'static str),
+    OpenControlPanel,
     Reorder(Vec<u64>),
     DeleteWorkflow(Box<Project>),
     UndoDelete,
@@ -942,6 +950,13 @@ impl NodeGraphViewState {
             } else if displayed_is_active {
                 card.show_start(cx.audience);
             }
+        }
+        // A workflow that is off has nothing to explain. While a switch is on its way, the next
+        // answer tells more.
+        let on = (any_live && !cx.audience.only_chat_or_phrase())
+            || self.sidebar.running.as_ref().is_some_and(|project| project.id == active_plan_id);
+        if displayed_is_active && on && !self.stop_pending && !cx.projects.stopping && !cx.projects.busy {
+            idle::explain(&project_snapshot, &mut catalog, cx.audience, cx.voice.muted());
         }
         let unlocked = !cx.projects.busy;
         let can_edit_graph =
@@ -2456,6 +2471,8 @@ impl NodeGraphViewState {
                 }
             }
             InspectorAction::OpenResources => self.sidebar.show_resources(),
+            InspectorAction::OpenSetting(id) => actions.push(NodeGraphAction::OpenSetting(id)),
+            InspectorAction::OpenControlPanel => actions.push(NodeGraphAction::OpenControlPanel),
             InspectorAction::Catalog => actions.push(NodeGraphAction::OpenSetting("models.catalog")),
             InspectorAction::OpenCommonSettingsPage(page) => {
                 actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
@@ -2700,6 +2717,7 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
         if (node.kind == "core.translate" && (!catalog::translation_enabled(node, project) || (audience.mic_captions_live && !audience.translation_live)))
             || (node.kind == "core.rvc" && !audience.rvc_live)
             || (TTS_KINDS.contains(&node.kind.as_str()) && !audience.tts_live)
+            || (node.kind == "core.caption" && audience.captions_off)
         {
             live.remove(&node.id);
         }
@@ -2760,6 +2778,7 @@ fn mark_independent_capture(project: &Project, cards: &mut [NodeMeta], audience:
     for card in cards {
         if path.contains(&card.id) && matches!(card.card_state, catalog::NodeCardState::SelfOff | catalog::NodeCardState::StoppedByWorkflow) {
             card.attention = Some(ng::OUTSIDE_CAPTURE.to_string());
+            card.way = None;
             card.status_line = format!("{}  {}", ng::OUTSIDE_CAPTURE, card.status_line);
         } else if card.kind == "core.caption" && audience.mic_captions_live && captions.contains(&card.id)
             && matches!(card.card_state, catalog::NodeCardState::SelfOff | catalog::NodeCardState::StoppedByWorkflow) {

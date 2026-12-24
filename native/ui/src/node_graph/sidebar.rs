@@ -1058,6 +1058,9 @@ impl LiveAudienceSummary {
         let tts_on = active[4];
         let rvc_on = active[5];
         let send_to_chatbox = core.config().read(keys::SEND_MESSAGE_TO_VRC);
+        let overlay = core.config().overlay();
+        summary.captions_off = !(overlay.desktop || overlay.small_log || overlay.large_log);
+        summary.chatbox_off = !send_to_chatbox;
         let default = core.default_project();
         let enabled = |id: &str| route_enabled(&default, project, id);
         let mic_chatbox_route_on = enabled("mic_chatbox");
@@ -1097,7 +1100,7 @@ impl LiveAudienceSummary {
         }
         summary.listening_live = listening_on;
         summary.ocr_live = ocr_on;
-        if summary.mic_captions_live || captions_live(&default, project, listening_on, ocr_on) {
+        if summary.mic_captions_live || (!summary.captions_off && captions_live(&default, project, listening_on, ocr_on)) {
             summary.captions_live = true;
             summary.active_routes.push(words::CAPTIONS.to_string());
         }

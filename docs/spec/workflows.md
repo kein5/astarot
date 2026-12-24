@@ -108,7 +108,7 @@ A card has the same parts on every kind of node (decided on 2026-12-23 and 2026-
 
 - **Header.** A darker band holds the icon of the kind of node, its name and its switch at the right.
 - **Ports.** Under it, inputs are on the left edge and outputs on the right one. Each is a filled circle in the color of its type with its name beside it. It looks the same with and without a wire.
-- **Foot.** The mark of the state is at the left. Words follow it only when there is something to say: what is missing or holds the node back, a failure, a start in progress, recording outside the node, or who gets what a running output sends. A card at rest has no words, and never says what is chosen for it. The tooltip and screen readers have the state and the choices of every card in words.
+- **Foot.** The mark of the state is at the left. Words follow it only when there is something to say: what is missing or holds the node back, a failure, a start in progress, recording outside the node, or who gets what a running output sends. A card at rest has no words, and never says what is chosen for it. Words with an arrow after them are a button that leads to where what they say is changed. The tooltip and screen readers have the state and the choices of every card in words.
 - **Settings.** The arrow in the lower right corner opens them between the ports and the foot, one row for each: what can be changed as a field, and the choices that are only shown, such as the model, as a value. "v" opens and "^" closes, and the arrow stays in the lower right corner as the card grows. A second press within half a second (`SECOND_PRESS`) at the same place does nothing, as another control has come to stand there. A node with nothing to show has no arrow.
 
 A card starts closed, and its height then depends only on the number of its ports.
@@ -268,6 +268,7 @@ The applied workflow is not remembered. After a launch, the default workflow is 
 - The microphone and listening nodes show the level. While the applied workflow has unsaved edits, the mark stays on the nodes that the edits do not change, and the flow along the wires stops.
 - Recording that this workflow did not start is shown as "Recording outside this node".
 - A feature that safe mode holds back says so on its node.
+- A node that is on and does nothing while its workflow is on says why on its card (decided on 2026-12-24), because its feature has a switch of its own in the control panel, and the settings decide whether captions show and whether anything is sent. The words are short, such as "Off in the panel", and lead to the control panel, the setting or the page where that is changed. The tooltip and the details of the node have the whole sentence, and the details have a button that leads to the same place. What the user turned off is gray, and what is missing, such as a model, is orange. A node that waits for the user, such as typed text, gives no reason, and neither does a workflow that is off.
 - An output node that runs says on its card who gets it: the VRChat chatbox, the voice in VRChat, your captions, your speakers or a file. No panel or bar sums the destinations up (decided on 2026-12-23).
 - When the state is unknown, the screen says that others may hear the user. It never shows an unknown state as stopped.
 
@@ -432,7 +433,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 - **見出し。** 暗い帯に、左からノードの種類のアイコンと名前を、右端にスイッチを置く。
 - **ポート。** 見出しの下で、入力を左の縁に、出力を右の縁に並べる。型の色で塗った丸の横に名前を出す。線がつながっていてもいなくても、見た目は同じである。
-- **下端。** 左に状態の印を置く。言葉を添えるのは、伝えることがあるときだけである。足りないものや止めている理由、失敗、開始の準備中、ノード外での収音、動いている出力が誰に届くかがこれにあたる。何もないカードには言葉を出さず、選んである内容も書かない。ツールチップと読み上げでは、どのカードの状態と選んである内容も言葉で伝える。
+- **下端。** 左に状態の印を置く。言葉を添えるのは、伝えることがあるときだけである。足りないものや止めている理由、失敗、開始の準備中、ノード外での収音、動いている出力が誰に届くかがこれにあたる。何もないカードには言葉を出さず、選んである内容も書かない。矢印の付いた言葉はボタンで、押すとそこに書いてあることを変えられる場所へ移る。ツールチップと読み上げでは、どのカードの状態と選んである内容も言葉で伝える。
 - **設定。** 右下の矢印で、ポートと下端の間に開く。1項目を1行で出し、変えられるものは欄に、モデルのように表示だけのものは値にする。「v」で開き、「^」で閉じる。カードが伸びても、矢印はいつも右下にある。開閉すると同じ場所に別の操作が来るので、0.5秒以内（`SECOND_PRESS`）に同じ場所をもう一度押しても何も起きない。出すもののないノードに矢印はない。
 
 カードは初め閉じている。閉じたカードの高さは、ポートの数だけで決まる。
@@ -592,6 +593,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 - マイクと聞き取りのノードには音量を出す。適用中のワークフローに未保存の変更がある間も、変更していないノードの印は残し、線の流れは止める。
 - このワークフローが始めたのではない収音は「ノード外で収音中」と表示する。
 - 安全モードが止めている機能は、そのノードに表示する。
+- ワークフローがオンなのに動いていないオンのノードは、その理由をカードに出す（2026-12-24の決定）。機能のスイッチはコントロールパネルに別にあり、字幕を出すか、VRChatへ送るかは設定で決まるためである。言葉は「パネルでオフ」のように短く、押すとコントロールパネルや、それを変えられる設定やページへ移る。ツールチップとノードの詳細には文の全体を出し、詳細には同じ場所へ移るボタンを置く。利用者がオフにしたものは灰色、モデルのように足りないものは橙で出す。文字入力のように利用者を待っているノードと、オフのワークフローには理由を出さない。
 - 動いている出力のノードは、誰に届くかをカードに出す（VRChatのチャットボックス、VRChatの声、自分の字幕、自分のスピーカー、ファイル）。行き先をまとめるパネルや帯は置かない（2026-12-23の決定）。
 - 状態が分からないときは、相手に聞こえているかもしれないと表示する。分からない状態を停止とは表示しない。
 

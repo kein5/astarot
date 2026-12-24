@@ -46,6 +46,9 @@ const QUIET_SOUND_MS: u32 = 300;
 const SETTINGS_KEY: Setting<RealtimeAsrSettings> = keys::REALTIME_ASR_SETTINGS;
 /// A started server enforces its own start timeout; this only bounds a switch's wait.
 const ASR_SERVER_WAIT: Duration = Duration::from_secs(120 + 5);
+/// How long the switch's stop waits for the caption worker to be seen gone before it answers that
+/// it could not confirm it. What it stops is already told to stop, and no lock is held meanwhile.
+const CONFIRM_STOP: Duration = Duration::from_millis(500);
 const ASR_START_FAILURES: [SpeechCode; 8] = [SpeechCode::SpeechServerOutOfMemory, SpeechCode::SpeechServerStartTimeout,
     SpeechCode::SpeechServerVulkanMissing, SpeechCode::SpeechServerDeviceFailed, SpeechCode::SpeechBundleMissingOrInvalid,
     // #517 and #2006: the three codes of a model file speech.cpp refused, each with its own words.
@@ -1010,6 +1013,8 @@ impl Core {
     /// `_realtimeEnded`: a session's delivery stopped; if it was still wanted, it failed.
     fn realtime_ended(self: &Arc<Self>, source: Source, generation: u64) {
         if !self.realtime_toggles() {
+            // The engine changed while the session was ending: the switch may still show it on.
+            self.publish_realtime_toggle(source, None);
             return;
         }
         let i = index(source);
@@ -1530,11 +1535,12 @@ impl Core {
 
     /// `_disableRealtimeToggle`.
     pub(crate) fn disable_realtime_toggle(self: &Arc<Self>, source: Source) -> Reply {
-        let unconfirmed = {
+        let stopped = {
             let mut state = self.realtime().state();
             self.invalidate_locked(&mut state, source);
-            state.owners[index(source)].as_ref().is_some_and(|owner| owner.session.caption_worker_stopping())
+            state.owners[index(source)].as_ref().map(|owner| owner.session.clone())
         };
+        let unconfirmed = stopped.is_some_and(|session| !session.caption_worker_gone_within(CONFIRM_STOP));
         self.publish_realtime_toggle(source, None);
         // The microphone switch already treats true as an unconfirmed stop.
         ok(json!(unconfirmed))
@@ -3043,6 +3049,39 @@ mod tests {
         check_endpoint_loss(LossOrder::BeforeDeferral);
     }
 
+    // Windows listens through realtime recognition with the local engine alone.
+    #[test]
+    fn leaving_the_local_engine_turns_the_switch_off_when_its_session_ends_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, out) = recorded_core(dir.path(), crate::config::Platform::Windows);
+        // The stop reaches the core through the reference this puts in place.
+        let _ = super::super::routes(&core);
+        core.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some(crate::languages::LOCAL_SPEECH_ENGINE.to_string())).unwrap();
+        let session = place_session(&core, Source::Mic);
+        let generation = core.realtime().state().generation[index(Source::Mic)];
+        {
+            let mut toggle = core.realtime().toggle();
+            toggle.shown[index(Source::Mic)] = true;
+            toggle.asr_owned[server_slot(Profile::Asr)] = Some(AsrHold::Switch(0));
+        }
+        let told = || out.0.lock().unwrap().iter().filter(|(_, endpoint, _)| endpoint.as_deref() == Some("/set/disable/transcription_send")).count();
+
+        session.hold_worker_slot(|| {
+            std::thread::scope(|scope| {
+                scope.spawn(|| core.update_transcription_engine(Some(json!("Groq_Whisper"))));
+            });
+            assert_eq!(told(), 0, "the stop is not confirmed yet");
+        });
+        assert!(!core.realtime_session_on(Source::Mic));
+
+        core.realtime_ended(Source::Mic, generation);
+        assert_eq!(told(), 1);
+        assert!(!core.realtime().toggle().shown[index(Source::Mic)]);
+        assert!(core.realtime().toggle().asr_owned[server_slot(Profile::Asr)].is_none(), "the bundled server is let go");
+        core.realtime_ended(Source::Mic, generation);
+        assert_eq!(told(), 1, "told once");
+    }
+
     enum LossOrder {
         BeforeDeferral,
         Immediate,
@@ -3051,30 +3090,36 @@ mod tests {
         ManualStop,
     }
 
-    fn check_endpoint_loss(order: LossOrder) {
-        struct Record(Mutex<Vec<(u16, Option<String>, Value)>>);
-        impl crate::dispatch::Output for Record {
-            fn answer(&self, status: u16, endpoint: Option<&str>, result: &Value) {
-                self.0.lock().unwrap().push((status, endpoint.map(str::to_owned), result.clone()));
-            }
-            fn received(&self, _: &str, _: &Value) {}
-            fn note(&self, _: &str) {}
-        }
+    struct Record(Mutex<Vec<(u16, Option<String>, Value)>>);
 
-        let dir = tempfile::tempdir().unwrap();
+    impl crate::dispatch::Output for Record {
+        fn answer(&self, status: u16, endpoint: Option<&str>, result: &Value) {
+            self.0.lock().unwrap().push((status, endpoint.map(str::to_owned), result.clone()));
+        }
+        fn received(&self, _: &str, _: &Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    fn recorded_core(dir: &std::path::Path, platform: crate::config::Platform) -> (Arc<Core>, Arc<Record>) {
         let out = Arc::new(Record(Mutex::new(Vec::new())));
         let env = crate::config::Environment {
             version: "0.0.0".into(),
-            state_dir: dir.path().to_path_buf(),
-            app_dir: dir.path().join("app"),
-            data_dir: dir.path().join("data"),
-            platform: crate::config::Platform::Linux,
+            state_dir: dir.to_path_buf(),
+            app_dir: dir.join("app"),
+            data_dir: dir.join("data"),
+            platform,
             compute_devices: vec![crate::config::Environment::cpu_device()],
             devices: None,
             websocket_token: Some("test-token".into()),
         };
         let config = crate::config::Config::open_with(env, crate::config::secrets::MemoryStore::new());
         let core = Core::new(config, Arc::new(crate::log::Log::disabled()), out.clone(), super::super::Services::default());
+        (core, out)
+    }
+
+    fn check_endpoint_loss(order: LossOrder) {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, out) = recorded_core(dir.path(), crate::config::Platform::Linux);
         let session = place_session(&core, Source::Mic);
         assert!(!session.uses_caption_child());
         let old_gen = core.realtime().state().generation[0];
@@ -3411,6 +3456,33 @@ mod tests {
         let owner = Owner { preview_refusal: Default::default(), starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint, preset: None };
         state.owners[i] = Some(owner);
         session
+    }
+
+    #[test]
+    fn a_stop_is_confirmed_once_another_look_at_the_worker_is_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let session = place_session(&core, Source::Mic);
+        let generation = || core.realtime().state().generation[index(Source::Mic)];
+        let before = generation();
+        let (busy, started) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| session.hold_worker_slot(|| {
+                busy.send(()).unwrap();
+                // Until the stop has taken effect and can only be waiting to confirm it.
+                while generation() == before {
+                    std::thread::yield_now();
+                }
+            }));
+            started.recv().unwrap();
+            assert_eq!(core.disable_realtime_toggle(Source::Mic), ok(json!(false)));
+        });
+
+        // A worker that cannot be looked at for longer stays unconfirmed.
+        let session = place_session(&core, Source::Mic);
+        session.hold_worker_slot(|| std::thread::scope(|scope| {
+            scope.spawn(|| assert_eq!(core.disable_realtime_toggle(Source::Mic), ok(json!(true))));
+        }));
     }
 
     #[test]

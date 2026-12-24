@@ -44,6 +44,10 @@ pub struct NodeMeta {
     pub status_line: String,
     /// A stopped node can still need attention. Never infer this from localized text.
     pub(super) attention: Option<String>,
+    /// Why it stands still while its workflow is on.
+    pub(super) idle: Option<super::idle::Idle>,
+    /// Where what keeps it from running is changed ([`NodeMeta::leads`]).
+    pub(super) way: Option<super::inspector::InspectorAction>,
     /// Where a running output goes, then its summary, for the details.
     pub(super) outlet: Option<String>,
     /// The number and the name of the node whose settings run in place of this one's.
@@ -69,7 +73,7 @@ impl NodeMeta {
         let words = match self.card_state {
             NodeCardState::SelfOff | NodeCardState::StoppedByWorkflow | NodeCardState::EmergencyStopped => match &self.attention {
                 Some(reason) => return (ItemMark::Attention, reason.clone()),
-                None => return (ItemMark::Off, String::new()),
+                None => return (ItemMark::Off, self.idle.as_ref().map(|idle| idle.short.clone()).unwrap_or_default()),
             },
             NodeCardState::Running => super::catalog::outlet_words(&self.kind),
             NodeCardState::Starting => Some(ng::stage2::STATUS_PREFIX_STARTING),
@@ -94,13 +98,27 @@ impl NodeMeta {
         let told = if audience.starting.iter().any(|&feature| of_card(feature)) {
             self.card_state = NodeCardState::Starting;
             &self.summary
-        } else if let Some((_, why)) = audience.failed.iter().find(|(feature, _)| of_card(*feature)) {
+        } else if let Some((feature, why)) = audience.failed.iter().find(|(feature, _)| of_card(*feature)) {
             self.card_state = NodeCardState::Failed;
+            self.way = Some(super::inspector::InspectorAction::OpenCommonSettingsPage(feature.page()));
             self.attention.insert(why.lines().next().unwrap_or_default().to_owned())
         } else {
             return;
         };
         self.status_line = format_card_status_line(&self.kind, self.card_state, told);
+    }
+
+    /// Where the words of [`NodeMeta::face`] lead.
+    pub(super) fn leads(&self) -> Option<&super::inspector::InspectorAction> {
+        use NodeCardState::*;
+        self.way.as_ref().filter(|_| !matches!(self.card_state, Running | Starting | ConsentRequired | InputDisconnected))
+    }
+
+    /// Says why the node stands still in place of what is chosen for it.
+    pub(super) fn stands(&mut self, idle: super::idle::Idle, way: Option<super::inspector::InspectorAction>) {
+        self.status_line = format_card_status_line(&self.kind, self.card_state, &idle.short);
+        self.idle = Some(idle);
+        self.way = way;
     }
 }
 
@@ -302,9 +320,15 @@ fn describe_node(
     let needs_confirm = requires_consent_kind(&node.kind);
     // Plugin grants are local to the device. Panel::decorate supplies their failures.
     let pending = needs_confirm && node.kind != "core.plugin" && !node.consent_confirmed();
+    let missing = super::catalog::missing_setup(&node.kind, config_summary).filter(|_| !pending);
+    let settings_page = settings_page_for_kind(&node.kind);
+    let way = match card_state {
+        NodeCardState::StoppedBySafeMode => Some(super::inspector::InspectorAction::OpenResources),
+        _ => settings_page.filter(|_| missing.is_some()).map(super::inspector::InspectorAction::OpenCommonSettingsPage),
+    };
     let attention = if pending {
         Some(ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
-    } else if let Some(missing) = super::catalog::missing_setup(&node.kind, config_summary) {
+    } else if let Some(missing) = missing {
         Some(missing.to_string())
     } else {
         replaced_by.as_ref().map(|name| tr!(ng::settings::USES_OTHER, name = name.as_str()).to_string())
@@ -349,6 +373,8 @@ fn describe_node(
         values: super::catalog::node_values(node, project, config_summary).into_iter().map(|(name, value)| (name.to_string(), value)).collect(),
         status_line,
         attention,
+        idle: None,
+        way,
         outlet,
         replaced_by,
         level: None,
@@ -359,7 +385,7 @@ fn describe_node(
         primary_port,
         enabled,
         route_id,
-        settings_page: settings_page_for_kind(&node.kind),
+        settings_page,
         search_blob,
     }
 }
