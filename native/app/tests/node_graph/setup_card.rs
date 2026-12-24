@@ -381,11 +381,11 @@ fn page_says(stage: &mut Stage<SettingsApp>) -> Vec<String> {
 }
 
 const NO_ENGINE: &str = "音声認識エンジンが未選択です。";
-const NO_MODELS: &str = "ローカルの音声認識に使うモデルがまだ設定されていません。設定の「音声認識（ASR）」→「お使いのPCで動かす（speech.cpp）」で音声認識モデルとSilero VADを取得して適用してください。";
+const NO_MODELS: &str = "音声認識のモデルが設定されていません。設定の「音声認識（ASR）」→「お使いのPCで動かす（speech.cpp）」で音声認識モデルとSilero VADを取得して適用してください。";
 const COMING: &str = "音声認識に使うモデルを取得中です…";
-const LISTENING_DEVICE: &str = "聞き取り: 以前の版で字幕専用に分けた入力に、デバイスが選ばれていません。設定の「デバイス」で「ここのマイクを使う」か「ここのスピーカーを使う」を押してください。";
-const LISTENING_MODELS: &str = "聞き取り: ローカルの音声認識に使うモデルがまだ設定されていません。設定の「音声認識（ASR）」→「お使いのPCで動かす（speech.cpp）」で音声認識モデルとSilero VADを取得して適用してください。";
-const LISTENING_FILE: &str = "聞き取り: ローカル音声認識のモデルファイルが見つからないか使えません。設定の「音声認識（ASR）」でモデルとSilero VADのファイルを確認してください。";
+const LISTENING_DEVICE: &str = "聞き取り: 字幕専用の入力にデバイスがありません。以前の版で分けた入力です。設定の「デバイス」で「ここのマイクを使う」か「ここのスピーカーを使う」を押してください。";
+const LISTENING_MODELS: &str = "聞き取り: 音声認識のモデルが設定されていません。設定の「音声認識（ASR）」→「お使いのPCで動かす（speech.cpp）」で音声認識モデルとSilero VADを取得して適用してください。";
+const LISTENING_FILE: &str = "聞き取り: 音声認識のモデルファイルを使えません。設定の「音声認識（ASR）」でモデルとSilero VADのファイルを確認してください。";
 const NO_VAD: &str = "発話区間検出（Silero VAD）がまだ設定されていません。ローカルの音声認識を使うには、下の「発話区間の検出（VAD）」から取得して適用してください。";
 const VAD_COMING: &str = "発話区間検出（Silero VAD）は、このあと自動で設定されます。";
 

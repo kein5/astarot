@@ -1467,9 +1467,9 @@ impl SettingsApp {
         let suggested = self.first_run.is_suggested();
         let page_bridge = |ui: &mut Ui<'_>, page: &mut PageUi<'_>, target: PageId| -> bool {
             let label = tr!(page_link::OPEN, page = target.label().to_string()).to_string();
-            let button = ui.button(&label).outline().response();
-            page.tab_stop(&button);
-            button.clicked()
+            let link = segal_cpui::text_link(ui, theme, &label, None);
+            page.tab_stop(&link);
+            link.clicked()
         };
 
         match page.id() {
@@ -1505,7 +1505,7 @@ impl SettingsApp {
                         }
                         ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
                             if let Some((project, node)) = &of_node {
-                                let open = crate::node_graph::search::open_node_button(ui, node);
+                                let open = crate::node_graph::search::open_node_link(ui, theme, node);
                                 page.tab_stop(&open);
                                 if open.clicked() {
                                     self.node_graph.open_node(project.id, node.id.clone());
@@ -1556,7 +1556,7 @@ impl SettingsApp {
             }
             PageId::Vr if suggested => {
                 ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                    let open_panel = ui.button(tr!(fr_text::OPEN_CONTROL_PANEL)).outline().response();
+                    let open_panel = segal_cpui::text_link(ui, theme, &tr!(fr_text::OPEN_CONTROL_PANEL).to_string(), None);
                     page.tab_stop(&open_panel);
                     if open_panel.clicked() {
                         self.platform.commands.send(AppCommand::OpenControlPanel);
@@ -3525,23 +3525,20 @@ impl SettingsApp {
                         status_readout(ui, theme, ReadoutTone::Info, &wait.to_string());
                     }
                     if changing.is_none() && let Some(ref err) = snap.last_error {
-                        status_readout(
-                            ui,
-                            theme,
-                            ReadoutTone::Failed,
-                            &tr!(text::voice_route::ERROR, error = err).to_string(),
-                        );
+                        let said = tr!(text::voice_route::ERROR, error = err).to_string();
+                        let told = |ui: &mut Ui<'_>, to: &str| crate::way_out::told_with_link(ui, theme, ReadoutTone::Failed, &said, to);
                         if matches!(snap.last_error_code.as_deref(), Some("realtime_language_unsupported" | "realtime_language_auto_unsupported")) {
-                            let model = ui.button(tr!(astarot_i18n::keys::source_models::MIC)).small().response();
+                            let model = told(ui, &tr!(astarot_i18n::keys::source_models::MIC).to_string());
                             page.tab_stop(&model);
                             realtime_actions.open_mic_model = model.clicked();
                         } else if let Some(target) = snap.last_error_page.filter(|target| *target != page.id()) {
-                            let open = tr!(main_page::feature_settings::OPEN_PAGE, page = target.label().to_string()).to_string();
-                            let button = ui.button(open).small().ghost().response();
+                            let button = told(ui, &crate::way_out::open_page(target));
                             page.tab_stop(&button);
                             if button.clicked() {
                                 realtime_actions.open_page = Some(target);
                             }
+                        } else {
+                            status_readout(ui, theme, ReadoutTone::Failed, &said);
                         }
                     }
                     if let Some(ref note) = snap.mute_sync_notice {
@@ -3633,28 +3630,17 @@ impl SettingsApp {
                                 if stop_resp.clicked() {
                                     realtime_actions.stop_mic = true;
                                 }
-                                let refresh_resp = ui
-                                    .button(tr!(text::voice_route::REFRESH_DEVICES))
-                                    .aria_description(desc)
-                                    .response();
-                                if refresh_resp.clicked() {
-                                    realtime_actions.refresh_mics = true;
-                                }
-                                // A search result lands on the first of the three that can be
-                                // pressed now.
-                                let target = if can_start { &start_resp } else if can_stop { &stop_resp } else { &refresh_resp };
-                                // Tab's stops in their order, without the ones that cannot be
-                                // pressed; the result's target among them.
-                                for (pressable, response) in [(can_start, &start_resp), (can_stop, &stop_resp), (true, &refresh_resp)] {
-                                    if std::ptr::eq(response, target) {
-                                        page.reveal_target(ui, "voice_route.start_stop", response);
-                                    } else if pressable {
-                                        page.tab_stop(response);
+                                // A search result lands on the one of the two that can be pressed
+                                // now. While neither can, it lands on the section's head.
+                                if can_start {
+                                    page.reveal_target(ui, "voice_route.start_stop", &start_resp);
+                                    if can_stop {
+                                        page.tab_stop(&stop_resp);
                                     }
+                                } else if can_stop {
+                                    page.reveal_target(ui, "voice_route.start_stop", &stop_resp);
                                 }
-                                focused = start_resp.focused()
-                                    || stop_resp.focused()
-                                    || refresh_resp.focused();
+                                focused = start_resp.focused() || stop_resp.focused();
                             });
                             focused
                         },
@@ -3673,19 +3659,29 @@ impl SettingsApp {
                     let desc: &str = &tr!(text::voice_route::MICROPHONE_DESCRIPTION).to_string();
                     let label: &str = &tr!(text::voice_route::MICROPHONE).to_string();
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                        let response = ui
-                            .select(&mut self.selected_mic, &self.realtime_mic_options)
-                            .w_fill()
-                            .disabled(self.auto_mic_select)
-                            .aria_label(label)
-                            .aria_description(desc)
-                            .response();
-                        // While the automatic choice is on the select takes no keyboard: the
-                        // result then lands on the section's head, as before.
-                        if !self.auto_mic_select {
-                            page.reveal_target(ui, "voice_route.microphone", &response);
-                        }
-                        response.focused()
+                        let mut focused = false;
+                        ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
+                            let response = ui
+                                .select(&mut self.selected_mic, &self.realtime_mic_options)
+                                .w_fill()
+                                .disabled(self.auto_mic_select)
+                                .aria_label(label)
+                                .aria_description(desc)
+                                .response();
+                            let again = crate::setting_rows::Again { words: text::voice_route::REFRESH_DEVICES, disabled: false };
+                            // While the automatic choice is on the select takes no keyboard: the
+                            // result then lands on the button beside it.
+                            let refresh = crate::setting_rows::again_icon(ui, label, Some(desc), again);
+                            if self.auto_mic_select {
+                                page.reveal_target(ui, "voice_route.microphone", &refresh);
+                            } else {
+                                page.reveal_target(ui, "voice_route.microphone", &response);
+                                page.tab_stop(&refresh);
+                            }
+                            realtime_actions.refresh_mics |= refresh.clicked();
+                            focused = response.focused() || refresh.focused();
+                        });
+                        focused
                     });
 
                     let desc: &str = &tr!(text::voice_route::OUTPUTS_DESCRIPTION).to_string();

@@ -410,7 +410,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         sections::VOICE_ROUTE,
         text::voice_route::START_STOP,
         Some(text::voice_route::START_STOP_DESCRIPTION),
-        &[text::voice_route::START, text::voice_route::STOP, text::voice_route::REFRESH_DEVICES],
+        &[text::voice_route::START, text::voice_route::STOP],
     ),
     entry(
         "voice_route.auto_mic_select",
@@ -426,7 +426,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         sections::VOICE_ROUTE,
         text::voice_route::MICROPHONE,
         Some(text::voice_route::MICROPHONE_DESCRIPTION),
-        &[],
+        &[text::voice_route::REFRESH_DEVICES],
     ),
     entry(
         "voice_route.outputs",

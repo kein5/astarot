@@ -644,7 +644,10 @@ impl HotkeysPage {
                 Some((said_for, Said::Refused(words))) if *said_for == action => Some(words.as_str()),
                 _ => None,
             };
-            said_under(ui, theme, refused, self.writes.refusal(id));
+            if let Some(refused) = refused {
+                status_readout(ui, theme, ReadoutTone::Warning, refused);
+            }
+            said_under(ui, theme, None, self.writes.refusal(id));
             if action == QUICK_CHAT && keys.is_none() && let Some(owner) = quick_chat_conflict(saved) {
                 let words = tr!(own_text::QUICK_CHAT_CONFLICT, action = action_label(&owner)).to_string();
                 status_readout(ui, theme, ReadoutTone::Info, &words);
