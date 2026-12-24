@@ -136,10 +136,9 @@ const UI_SCALING_STEP: u32 = 10;
 /// The UI size the app starts with, and the one "back to 100%" gives.
 const UI_SCALING_DEFAULT: u32 = 100;
 
-/// Thread-safe wake bridge for `Config::set_save_callbacks` and
-/// `Config::set_unreadable_backup_callback` (callbacks only wake the UI; authoritative persistence
-/// state is always queried from `Config::persistence_status()` so delayed failure threads cannot
-/// overwrite a recovered state).
+/// Thread-safe wake bridge for `Config::set_unreadable_backup_callback`. A save that fails or works
+/// again wakes the UI by the core's own line, and its state is read from
+/// `Config::persistence_status()`.
 #[derive(Default)]
 struct SaveCallbackState {
     waker: Option<Waker>,
@@ -584,29 +583,7 @@ impl SettingsApp {
 
         let save_state = Arc::new(Mutex::new(SaveCallbackState::default()));
         {
-            let on_failed_state = Arc::clone(&save_state);
-            let on_recovered_state = Arc::clone(&save_state);
             let on_backup_state = Arc::clone(&save_state);
-            config.set_save_callbacks(
-                Arc::new(move |_reason, _path| {
-                    let waker = on_failed_state
-                        .lock()
-                        .ok()
-                        .and_then(|guard| guard.waker.clone());
-                    if let Some(waker) = waker {
-                        waker.wake();
-                    }
-                }),
-                Arc::new(move || {
-                    let waker = on_recovered_state
-                        .lock()
-                        .ok()
-                        .and_then(|guard| guard.waker.clone());
-                    if let Some(waker) = waker {
-                        waker.wake();
-                    }
-                }),
-            );
             config.set_unreadable_backup_callback(Arc::new(move |backup_path| {
                 let waker = on_backup_state.lock().ok().and_then(|mut guard| {
                     guard.backup_notified = Some(backup_path.to_path_buf());

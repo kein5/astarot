@@ -902,7 +902,8 @@ impl Config {
     }
 
     /// Where failed and recovered saves are reported; a failure before this call is reported now.
-    pub fn set_save_callbacks(&self, on_failed: SaveFailed, on_recovered: SaveRecovered) {
+    /// Only the core calls this: a second call takes the place of the first.
+    pub(crate) fn set_save_callbacks(&self, on_failed: SaveFailed, on_recovered: SaveRecovered) {
         let pending = {
             let mut state = self.state.lock().unwrap();
             state.file.on_failed = Some(on_failed.clone());
