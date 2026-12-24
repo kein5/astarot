@@ -311,7 +311,7 @@ impl Telemetry {
             let small = theme.typography.description;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| match &preview {
                 None => {
-                    ui.text(tr!(contents_text::LOADING)).text_size(small).text_color(quiet);
+                    segal_cpui::loading_readout(ui, theme, &tr!(contents_text::LOADING).to_string(), 2);
                 }
                 Some(Err(())) => status_readout(ui, theme, ReadoutTone::Failed, &tr!(contents_text::UNAVAILABLE).to_string()),
                 Some(Ok(preview)) => {

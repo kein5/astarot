@@ -963,6 +963,52 @@ pub fn restart_offer(ui: &mut Ui<'_>, theme: &SegalTheme, badge: &str, button: &
     response.expect("the column's children run once")
 }
 
+/// Unified loading placeholder for screens waiting on initial data, a list, a probe, or a
+/// connection check: draws the standard rotating arc (`ItemMark::Starting`) beside the status
+/// text with `Role::Status`.
+///
+/// When `reserve_rows > 0`, reserves vertical space matching that many list rows so sections below
+/// stay stable when the loaded items arrive.
+pub fn loading_readout(ui: &mut Ui<'_>, theme: &SegalTheme, text: &str, reserve_rows: usize) {
+    let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
+    let size = theme.typography.readout;
+    let mark_side = (size + 1.0).round();
+    let line_h = (size * READOUT_LINE).round();
+    let turn = crate::state_mark::mark_turn(ui, theme, crate::state_mark::ItemMark::Starting);
+    let colors = *theme;
+    let min_h = if reserve_rows > 0 {
+        (reserve_rows as f32 * ROW_MIN_HEIGHT_AT_100 * scale).round()
+    } else {
+        0.0
+    };
+    let mut outer = ui.column().w_fill().py(2.0);
+    if min_h > 0.0 {
+        outer = outer.min_h(min_h);
+    }
+    outer.children(|ui| {
+        ui.row().w_fill().gap(theme.spacing.xsmall + 2.0).items_start().children(|ui| {
+            ui.row().h(line_h).items_center().children(|ui| {
+                ui.canvas(mark_side, mark_side).pointer_events_none().paint(move |painter| {
+                    crate::state_mark::paint_item_mark(
+                        painter,
+                        &colors,
+                        crate::state_mark::ItemMark::Starting,
+                        (0.0, 0.0),
+                        mark_side,
+                        turn,
+                    );
+                });
+            });
+            ui.text(text)
+                .w_fill()
+                .aria_role(Role::Status)
+                .aria_label(text)
+                .text_size(size)
+                .text_color(theme.palette.secondary_text);
+        });
+    });
+}
+
 /// A state in a line of its own under what it is about: words on the ground they stand on, without
 /// a box. A warning and a failure have a triangle before them, so that the color is not alone in
 /// telling them from a remark.

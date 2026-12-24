@@ -241,7 +241,7 @@ impl TalkAiPage {
         let Some(ready) = self.proxy.ready.as_ref() else {
             self.proxy.review = None;
             if self.proxy.error.is_none() {
-                ui.text(labels::PROXY_CHECKING.to_string()).w_fill();
+                segal_cpui::loading_readout(ui, theme, &labels::PROXY_CHECKING.to_string(), 0);
             }
             return open;
         };

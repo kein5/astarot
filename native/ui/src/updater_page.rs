@@ -665,7 +665,7 @@ impl UpdaterPage {
                     let version_of = |offered: &Option<Offered>| offered.as_ref().map(|offered| offered.version.clone()).unwrap_or_default();
                     match &status {
                         UpdateStatus::Idle => {}
-                        UpdateStatus::Checking => status_readout(ui, theme, ReadoutTone::Info, &tr!(app_update::status::CHECKING).to_string()),
+                        UpdateStatus::Checking => segal_cpui::loading_readout(ui, theme, &tr!(app_update::status::CHECKING).to_string(), 0),
                         UpdateStatus::UpToDate => status_readout(ui, theme, ReadoutTone::Active, &tr!(app_update::status::UP_TO_DATE).to_string()),
                         UpdateStatus::Available => {
                             status_readout(ui, theme, ReadoutTone::Active, &tr!(app_update::status::AVAILABLE, version = version_of(&offered)).to_string());

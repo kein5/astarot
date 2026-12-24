@@ -2024,7 +2024,7 @@ impl ModelDownloads {
                 self.refresh_hardware(link);
             }
             if probing {
-                ui.text(tr!(text::HARDWARE_PROBING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                segal_cpui::loading_readout(ui, theme, &tr!(text::HARDWARE_PROBING).to_string(), 0);
             }
         });
     }

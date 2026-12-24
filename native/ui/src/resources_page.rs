@@ -477,7 +477,7 @@ impl ResourcesPage {
                             && (!self.cached.safe_mode
                                 || self.cached.deduction_gib != snap.deduction_gib)))
                 {
-                    quiet_line(ui, theme, &usage_text::state::MEASURING.to_string());
+                    segal_cpui::loading_readout(ui, theme, &usage_text::state::MEASURING.to_string(), 0);
                 } else {
                     show_holds(ui, theme, page, &snap, &mut action);
                 }
