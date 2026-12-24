@@ -48,7 +48,7 @@ use std::collections::HashMap;
 use std::io::Write as _;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use astarot_audio_routing::graph::{Endpoint, OutputOption};
@@ -418,6 +418,7 @@ struct Seen {
 struct Ui {
     backend: Backend,
     seen: Arc<(Mutex<Seen>, Condvar)>,
+    next_request_id: AtomicU64,
 }
 
 impl Ui {
@@ -444,8 +445,12 @@ impl Ui {
     }
 
     fn request(&self, endpoint: &str, data: Option<Value>, timeout: Duration) -> Value {
-        let mark = self.send(endpoint, data);
-        let (_, answer) = self.wait(mark, timeout, |l| l["endpoint"] == endpoint && l.get("status").is_some()).unwrap_or_else(|| panic!("no answer to {endpoint} within {timeout:?}"));
+        let id = format!("latency-req-{}", self.next_request_id.fetch_add(1, Ordering::Relaxed));
+        let mark = self.seen.0.lock().unwrap().lines.len();
+        self.backend.write_line(&astarot_core::protocol::request_line_with_id(endpoint, data.as_ref(), &id));
+        let (_, answer) = self
+            .wait(mark, timeout, |l| l["endpoint"] == endpoint && l["request_id"] == id)
+            .unwrap_or_else(|| panic!("no answer to {endpoint} ({id}) within {timeout:?}"));
         answer
     }
 
@@ -616,7 +621,7 @@ fn main() {
     astarot_core::resources::use_development_checkout(args.app_dir.clone());
     let started = Instant::now();
     let backend = Backend::start(options, sink);
-    let ui = Ui { backend, seen };
+    let ui = Ui { backend, seen, next_request_id: AtomicU64::new(1) };
     ui.wait(0, Duration::from_secs(180), |l| l["endpoint"] == "/run/initialization_complete").expect("start-up ends");
     eprintln!("[pipeline] core ready in {:.1} s", started.elapsed().as_secs_f64());
 

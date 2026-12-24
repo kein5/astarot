@@ -9,15 +9,15 @@ pub mod fake_osc;
 pub mod fake_tts;
 pub mod fake_voice;
 pub mod net;
-pub mod readiness;
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use astarot_core::config::{Environment, Platform, SaveOutcome};
 use astarot_core::controller::Services;
-use astarot_core::protocol::request_line;
+use astarot_core::protocol::{request_line, request_line_with_id};
 use astarot_core::{Backend, Options, Sink};
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
@@ -32,6 +32,7 @@ struct Seen {
 pub struct Ui {
     pub backend: Backend,
     seen: Arc<(Mutex<Seen>, Condvar)>,
+    next_request_id: AtomicU64,
     pub dir: PathBuf,
     _temp: Option<tempfile::TempDir>,
 }
@@ -166,13 +167,22 @@ impl Ui {
         options.ui_observer = setup.ui_observer;
         options.first_generation = setup.first_generation;
         let backend = Backend::start(options, sink);
-        Ui { backend, seen, dir, _temp: temp }
+        Ui { backend, seen, next_request_id: AtomicU64::new(1), dir, _temp: temp }
     }
 
     pub fn send(&self, endpoint: &str, data: Option<Value>) -> usize {
         let mark = self.seen.0.lock().unwrap().lines.len();
         self.backend.write_line(&request_line(endpoint, data.as_ref()));
         mark
+    }
+
+    /// Sends a request with a monotonic `request_id`, returning the log mark and id so
+    /// [`Ui::wait_reply`] matches only its direct answer and skips unsolicited pushes (#2468).
+    pub fn send_request(&self, endpoint: &str, data: Option<Value>) -> (usize, String) {
+        let id = format!("test-req-{}", self.next_request_id.fetch_add(1, Ordering::Relaxed));
+        let mark = self.seen.0.lock().unwrap().lines.len();
+        self.backend.write_line(&request_line_with_id(endpoint, data.as_ref(), &id));
+        (mark, id)
     }
 
     pub fn send_raw(&self, line: &str) -> usize {
@@ -200,10 +210,17 @@ impl Ui {
         self.wait_from(from, endpoint, |l| l["endpoint"] == endpoint)
     }
 
-    /// Sends a request and returns its answer.
+    /// Waits for the direct reply to a request sent with [`Ui::send_request`].
+    pub fn wait_reply(&self, from: usize, endpoint: &str, request_id: &str) -> Value {
+        self.wait_from(from, &format!("{endpoint} ({request_id})"), |l| {
+            l["endpoint"] == endpoint && l["request_id"] == request_id
+        })
+    }
+
+    /// Sends a request and returns its direct answer, matched by `request_id`.
     pub fn request(&self, endpoint: &str, data: Option<Value>) -> Value {
-        let mark = self.send(endpoint, data);
-        self.wait_endpoint(mark, endpoint)
+        let (mark, id) = self.send_request(endpoint, data);
+        self.wait_reply(mark, endpoint, &id)
     }
 
     /// The result of a request that must succeed.

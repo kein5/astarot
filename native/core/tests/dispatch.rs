@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_core::dispatch::{Dispatcher, IMMEDIATE_ENDPOINTS, Output, Routes, canonical_lock_key};
-use astarot_core::protocol::{Incoming, Reply, ReplyTo, encode_data, parse_line, request_line, response_line_for};
+use astarot_core::protocol::{
+    Incoming, Reply, ReplyTo, encode_data, parse_line, request_line, request_line_with_id, response_line_for,
+};
 
 #[derive(Default)]
 struct Lines(Mutex<Vec<(u16, Option<String>, Value, Instant)>>);
@@ -496,6 +498,29 @@ fn an_answer_repeats_the_request_id_of_its_request() {
         (403, Some("/set/data/osc_port".to_string()), to(Some("relayed"), Some("elsewhere"))),
     ]);
     dispatcher.stop(Duration::from_secs(1));
+}
+
+#[test]
+fn request_line_with_id_round_trips_through_parse_line() {
+    let bare = parse_line(&request_line_with_id("/get/data/feature_readiness", None, "req-1"));
+    match bare {
+        Incoming::Request(request) => {
+            assert_eq!(request.endpoint.as_deref(), Some("/get/data/feature_readiness"));
+            assert_eq!(request.data, Value::Null);
+            assert_eq!(request.reply_to.request_id.as_deref(), Some("req-1"));
+        }
+        other => panic!("expected request: {other:?}"),
+    }
+
+    let with_data = parse_line(&request_line_with_id("/set/data/osc_port", Some(&json!(9001)), "req-2"));
+    match with_data {
+        Incoming::Request(request) => {
+            assert_eq!(request.endpoint.as_deref(), Some("/set/data/osc_port"));
+            assert_eq!(request.data, json!(9001));
+            assert_eq!(request.reply_to.request_id.as_deref(), Some("req-2"));
+        }
+        other => panic!("expected request: {other:?}"),
+    }
 }
 
 #[test]

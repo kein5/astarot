@@ -96,14 +96,26 @@ pub fn encode_data(value: &Value) -> String {
     STANDARD.encode(serde_json::to_string(value).expect("a JSON value serializes"))
 }
 
-/// One request line, as the UI writes it.
-pub fn request_line(endpoint: &str, data: Option<&Value>) -> String {
+fn build_request_line(endpoint: &str, data: Option<&Value>, request_id: Option<&str>) -> String {
     let mut object = Map::new();
     object.insert("endpoint".into(), Value::String(endpoint.to_string()));
     if let Some(data) = data {
         object.insert("data".into(), Value::String(encode_data(data)));
     }
+    if let Some(request_id) = request_id {
+        object.insert("request_id".into(), Value::String(request_id.to_string()));
+    }
     Value::Object(object).to_string()
+}
+
+/// One request line, as the UI writes it.
+pub fn request_line(endpoint: &str, data: Option<&Value>) -> String {
+    build_request_line(endpoint, data, None)
+}
+
+/// One request line carrying a `request_id`, as the UI writes it (#1327).
+pub fn request_line_with_id(endpoint: &str, data: Option<&Value>, request_id: &str) -> String {
+    build_request_line(endpoint, data, Some(request_id))
 }
 
 /// One answer or notification line.

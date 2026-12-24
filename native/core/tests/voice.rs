@@ -124,7 +124,14 @@ fn tts_starts_off_and_its_switch_names_each_blocking_condition() {
 
     // A mode needs an output; a refusal answers what the UI shows and changes nothing.
     let refused = run.settings(json!({ "mode": "original" }));
-    assert_eq!(refused, json!({ "status": 400, "endpoint": "/set/data/voice_settings", "result": { "error_code": "VOICE_SETTINGS_INVALID", "message": "Invalid voice settings; select an output and local server.", "data": null } }));
+    assert_eq!(
+        (refused["status"].clone(), refused["endpoint"].clone(), refused["result"].clone()),
+        (
+            json!(400),
+            json!("/set/data/voice_settings"),
+            json!({ "error_code": "VOICE_SETTINGS_INVALID", "message": "Invalid voice settings; select an output and local server.", "data": null }),
+        ),
+    );
     assert_eq!(error_code(&run.settings(json!({ "routing": "managed", "output_device": OUTPUT }))), "VOICE_SETTINGS_INVALID", "no managed route on Windows");
     assert_eq!(error_code(&run.settings(json!({ "unknown": "x" }))), "VOICE_SETTINGS_INVALID");
     assert_eq!(run.ui.ok("/get/data/voice_settings", None)["mode"], "off");
@@ -808,7 +815,7 @@ fn left_running_counts(machine: Machine, each: (u64, u64), held: (&str, u64)) {
     let changed = run.settings(json!({ "mode": "original", "output_device": OUTPUT, "japanese_engine": "voicevox_core",
         "engine_voice_id": "3", "engine_voice_speaker": "ずんだもん", "engine_voice_style": "ノーマル" }));
     assert_eq!(changed["status"], 200, "{changed}");
-    let tts = || common::readiness::request_readiness(&run.ui)["tts"].clone();
+    let tts = || run.ui.ok("/get/data/feature_readiness", None)["tts"].clone();
     let in_use = || {
         let in_use = run.ui.ok("/get/data/resource_forecast", None)["in_use"].clone();
         (in_use["vram"].as_u64().unwrap(), in_use["ram"].as_u64().unwrap())
