@@ -532,13 +532,24 @@ A node's card can open its main settings. Which cards are open stays in memory f
 | `device` | `core.mic`, `core.speaker` | `{"auto": true}` for the default device of the OS, or `{"auto": false, "id": "...", "name": "...", "host": "..."}` |
 | `device` | `core.output` | `{"id": "...", "name": "..."}` |
 | `languagePreset` | `core.translate` | `"1"`, `"2"` or `"3"`: a language preset of the workflow, with its languages and its translator |
-| `voice` | `core.tts`, `core.tts.irodori` | A name of up to 128 characters. `none` reads without a reference recording |
+| `voice` | `core.tts.speechcpp`, and the text to speech nodes of earlier files | A name of up to 128 characters. `none` reads without a reference recording |
 | `pitch` | `core.rvc` | A whole number of semitones from -24 to 24 |
 | `indexRate` | `core.rvc` | A number from 0 to 1 |
 
 A node without a key, or with a value outside these limits, follows Common settings. A translation follows the preset of its workflow instead (`tab`). Files written before these keys, templates and new nodes have none of them. A version from before the keys leaves them in the file and uses Common settings, and the workflow's preset for every translation. The `tab` in the `settings` of a translation repeats the workflow's preset for those versions and does not name the node's own. Duplicating a node or a workflow copies the values. The `astarot-routes-1` export carries none.
 
-Applying a workflow puts its nodes' values over the common ones while it is applied, and does not write them to `config.json`. The pages of Common settings then name the items that the workflow takes from its nodes. One microphone, one listening capture, one voice, one conversion and one output run at a time. When several nodes of a kind are on, the core takes the settings of one: a node with connected wires goes before one without, and then the node placed first. The others show whose settings run. The device of a `core.output` node waits while the voice route is the managed one.
+Applying a workflow puts its nodes' values over the common ones while it is applied, and does not write them to `config.json`. The pages of Common settings then name the items that the workflow takes from its nodes. One microphone, one listening capture, one voice, one conversion and one output run at a time, and one recognition for each of the two inputs. When several nodes of a feature are on, whatever their runtimes, the core takes one: a node with connected wires goes before one without, and then the node placed first. The others show which one is used instead. The device of a `core.output` node waits while the voice route is the managed one.
+
+The kind of a speech recognition or text to speech node names its engine ([A kind for each runtime](workflows.md#a-kind-for-each-runtime)), and the node's `version` says whether it counts:
+
+- **2 (`OWN_RUNTIME`)**: the node runs with the engine of its kind. Nodes added from "Add a node" have it from the start.
+- **1**: the engine of Common settings runs the node, whatever its kind says. The nodes of files from before the split (`core.asr`, `core.tts`, `core.tts.irodori`, `core.tts.voicevox`) are of this version, and so are those of the default workflow.
+
+Loading a workflow gives a node of version 1 the kind of the engine that Common settings choose now. This happens in memory: the file stays as it is, and changing the engine is not an edit. Saving the workflow writes the kind and version 2, and from then on another engine in Common settings does not change that workflow. While no speech recognition engine has been chosen, a recognition node of version 1 keeps it when it is saved. On Linux, where the engines of the services do not run, such a node is always `core.asr.speechcpp`. An engine this version does not know leaves the node at `core.asr` or `core.tts`.
+
+A version from before the split does not know the new kinds. It opens a workflow that has them read-only and leaves the file as it is.
+
+`TTS_ENGINE_VOICES` in `config.json` holds the voice last chosen for each text to speech engine but speech.cpp, as `{"voicevox_core": {"id": "...", "speaker": "...", "style": "..."}}`. `VOICE_SETTINGS` holds the voice of one engine, the one it uses, and a node that reads with another takes the voice from here. It is a key of its own because earlier versions do not read `VOICE_SETTINGS` when it has a field they do not know.
 
 The translations do not share one preset. A message takes the languages and the translator of the translation its input goes through, for each of the four inputs (`core.mic`, `core.chat`, `core.speaker`, `core.ocr`). One translation serves an input. When several are on and connected to it, the core takes one that leads to an output before one that does not, and then the one placed first. An input without a translation uses the workflow's preset. While a saved workflow is applied, speech recognition listens for the languages of the same preset: your languages for the microphone, the other person's for listening. A workflow can be applied only while every preset it uses has the translator it was saved with.
 
@@ -1193,13 +1204,24 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 | `device` | `core.mic`、`core.speaker` | OSの既定のデバイスなら `{"auto": true}`、選んだデバイスなら `{"auto": false, "id": "...", "name": "...", "host": "..."}` |
 | `device` | `core.output` | `{"id": "...", "name": "..."}` |
 | `languagePreset` | `core.translate` | `"1"`、`"2"`、`"3"`。ワークフローの言語プリセットの番号で、言語と翻訳エンジンが決まる |
-| `voice` | `core.tts`、`core.tts.irodori` | 128文字までの名前。`none` は参照音声なし |
+| `voice` | `core.tts.speechcpp` と、以前のファイルの読み上げのノード | 128文字までの名前。`none` は参照音声なし |
 | `pitch` | `core.rvc` | 半音単位の整数、-24〜24 |
 | `indexRate` | `core.rvc` | 0〜1の数 |
 
 キーのないノードと、範囲外の値のノードは「共通設定」の値に従います。翻訳のノードは、代わりにワークフローのプリセット（`tab`）に従います。このキーができる前のファイル、テンプレート、新しいノードにはキーがありません。キーに対応する前の版は、ファイルのキーを残したまま「共通設定」の値を使い、すべての翻訳にワークフローのプリセットを使います。翻訳のノードの `settings` にある `tab` は、その版のためにワークフローのプリセットを写したもので、ノードの値ではありません。ノードやワークフローを複製すると値も写ります。`astarot-routes-1` の書き出しには含めません。
 
-ワークフローを適用すると、適用中だけノードの値が共通の値より優先されます。`config.json` には書きません。そのあいだ「共通設定」のページは、ワークフローがノードから取る項目の名前を示します。同時に動くのは、マイク、聞き取り、声、声の変換、出力がそれぞれ1つです。同じ種類のノードがいくつもオンのとき、中核は1つの設定を使います。線がつながっているノードを優先し、次に先に置いたノードを選びます。ほかのノードには、どのノードの設定が使われるかを表示します。音声経路が管理対象の仮想マイクのとき、`core.output` のデバイスは使いません。
+ワークフローを適用すると、適用中だけノードの値が共通の値より優先されます。`config.json` には書きません。そのあいだ「共通設定」のページは、ワークフローがノードから取る項目の名前を示します。同時に動くのは、マイク、聞き取り、声、声の変換、出力がそれぞれ1つです。音声認識は、マイクと聞き取りに1つずつ動きます。同じ機能のノードがいくつもオンのとき、中核はランタイムにかかわらず1つを使います。線がつながっているノードを優先し、次に先に置いたノードを選びます。ほかのノードには、代わりにどのノードを使うかを表示します。音声経路が管理対象の仮想マイクのとき、`core.output` のデバイスは使いません。
+
+音声認識と読み上げのノードは、種類がエンジンを表します（[ランタイムごとの種類](workflows.md#ランタイムごとの種類)）。種類のとおりに動くかどうかは、ノードの `version` で決まります。
+
+- **2（`OWN_RUNTIME`）**：種類のとおりのエンジンで動きます。「ノードを追加」で足したノードは、初めからこの値です。
+- **1**：種類が何であっても、「共通設定」のエンジンで動きます。種類を分ける前のファイルのノード（`core.asr`、`core.tts`、`core.tts.irodori`、`core.tts.voicevox`）と、既定のワークフローのノードがこれにあたります。
+
+ワークフローを読み込むと、`version` が1のノードの種類は、いま「共通設定」で選んでいるエンジンのものになります。変えるのはメモリの中だけです。ファイルはそのままで、エンジンを変えても編集とは扱いません。ワークフローを保存すると、その種類と `version` 2を書きます。そのあと「共通設定」のエンジンを変えても、そのワークフローは変わりません。音声認識のエンジンをまだ選んでいない間は、`version` 1の音声認識のノードは保存しても1のままです。Linuxではクラウドのサービスのエンジンが動かないので、このノードはいつも `core.asr.speechcpp` になります。この版が知らないエンジンのときは、`core.asr` か `core.tts` のままにします。
+
+種類を分ける前の版は、新しい種類を知りません。新しい種類のあるワークフローは読み取り専用で開き、ファイルは変えません。
+
+`config.json` の `TTS_ENGINE_VOICES` には、speech.cpp以外の読み上げエンジンごとに、最後に選んだ声を `{"voicevox_core": {"id": "...", "speaker": "...", "style": "..."}}` の形で保存します。`VOICE_SETTINGS` にあるのは、そこで使うエンジン1つの声だけです。別のエンジンで読むノードは、ここの声を使います。独立したキーにしたのは、知らない項目がある `VOICE_SETTINGS` を以前の版が読まないためです。
 
 言語プリセットは翻訳のノードごとに使い分けます。メッセージは、4つの入力（`core.mic`、`core.chat`、`core.speaker`、`core.ocr`）ごとに、その入力が通る翻訳のノードの言語と翻訳エンジンを使います。1つの入力に使う翻訳のノードは1つです。オンのノードがいくつもつながっているときは、出力先までつながっているノードを優先し、次に先に置いたノードを選びます。翻訳のノードを通らない入力には、ワークフローのプリセットを使います。保存したワークフローを適用しているあいだは、音声認識も同じプリセットの言語で聞き取ります。マイクは自分の言語、聞き取りは相手の言語です。ワークフローを適用できるのは、使うプリセットの翻訳エンジンがどれも保存時と同じときだけです。
 

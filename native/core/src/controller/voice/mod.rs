@@ -57,7 +57,7 @@ use astarot_tts::{AudioFrame, CancelToken, SpeechCppTts, SpeechError, TtsError, 
 use astarot_voice_conversion::direct::{ConvertedFactory, PassthroughFactory};
 use astarot_voice_conversion::runtime::{RuntimeSetup, SetupOptions, SetupRequest};
 use astarot_voice_conversion::{Code as VcCode, DeviceRoute, DirectVoice, ManagedRoute, MicrophoneTap, SpeakFailure, VcProcess, VcRoute};
-use crate::config::{Config, Setting, SettingValue, keys};
+use crate::config::{Config, EngineVoices, Setting, SettingValue, keys};
 use crate::protocol::input::{DirectStart, EngineVoicesQuery, RvcAudition, TtsModelQuery, TtsOn, VcRuntimeCancel, VoiceAudition};
 use crate::voice_settings::{DirectMode, DirectSettings};
 
@@ -682,13 +682,31 @@ impl Voice {
     pub(crate) fn apply_nodes(&self) {
         let _settings = self.settings_lock.lock().unwrap();
         let common = self.common.lock().unwrap().clone();
-        self.bus.configure(self.running_settings(&common));
+        let voices = self.core().map(|core| core.config().read(keys::TTS_ENGINE_VOICES)).unwrap_or_default();
+        let settings = self.running_settings(&common, &voices);
+        // The same settings by another way neither cut what is being read nor refuse a start on its
+        // way.
+        if *self.bus.settings() != settings {
+            self.configure_speech(settings);
+        }
+    }
+
+    /// Reads aloud with `settings` from now on. When another engine reads Japanese then, in-app
+    /// VOICEVOX's worker ends. Another voice or device of it starts a measured worker again at its
+    /// next message.
+    fn configure_speech(&self, settings: VoiceSettings) {
+        let in_app = |settings: &VoiceSettings| settings.japanese_engine == tts_settings::VOICEVOX_CORE;
+        let leaves_voicevox = in_app(&self.bus.settings()) && !in_app(&settings);
+        self.bus.configure(settings);
+        if leaves_voicevox {
+            self.voicevox.stop();
+        }
     }
 
     /// `common` with the values of the running workflow's nodes over them, where this platform
-    /// takes them.
-    fn running_settings(&self, common: &VoiceSettings) -> VoiceSettings {
-        let settings = self.nodes().over_voice(common);
+    /// takes them. `voices` are those of the engines the settings do not use.
+    fn running_settings(&self, common: &VoiceSettings, voices: &EngineVoices) -> VoiceSettings {
+        let settings = self.nodes().over_voice(common, voices);
         VoiceSettings::from_value_on(&settings.to_value(), self.tts_platform()).unwrap_or_else(|_| common.clone())
     }
 
@@ -1361,8 +1379,11 @@ impl Voice {
             return invalid();
         }
         let device_route = self.windows;
+        // The voice of an engine stays for the nodes that read with it.
+        let mut voices = core.config().read(keys::TTS_ENGINE_VOICES);
+        let voices_changed = voices.remember(&current) | voices.remember(&settings);
         // A device the workflow's node chose stays: only what speech and the conversion use counts.
-        let (before, after) = (self.bus.settings(), self.running_settings(&settings));
+        let (before, after) = (self.bus.settings(), self.running_settings(&settings, &voices));
         if after.routing != before.routing || (device_route && after.output_device != before.output_device) {
             let direct = self.direct.health();
             if direct.requested || direct.pending || direct.stopping {
@@ -1378,14 +1399,11 @@ impl Voice {
         }
         self.apply_direct_policy(&settings);
         let _ = core.config().write(SETTINGS_KEY, settings.clone());
-        // Another engine reads Japanese now: in-app VOICEVOX's worker ends. Another voice or
-        // device of it starts a measured worker again at its next message.
-        let leaves_voicevox = current.japanese_engine == tts_settings::VOICEVOX_CORE && settings.japanese_engine != tts_settings::VOICEVOX_CORE;
-        *self.common.lock().unwrap() = settings;
-        self.bus.configure(after);
-        if leaves_voicevox {
-            self.voicevox.stop();
+        if voices_changed {
+            let _ = core.config().write(keys::TTS_ENGINE_VOICES, voices);
         }
+        *self.common.lock().unwrap() = settings;
+        self.configure_speech(after);
         ok(core.config().read_json(SETTINGS_KEY))
     }
 
@@ -2526,12 +2544,12 @@ impl Core {
         let status = voice.bus.status();
         let direct = voice.direct.health();
         let realtime_requested = voice.realtime_mic.lock().unwrap().clone().is_some_and(|probe| probe());
-        let realtime = !voice.windows || config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE) == "SpeechCpp";
+        let realtime = self.realtime_toggles(super::audio_devices::Source::Mic);
         let voice_languages = languages(&mic);
         let state = FlowState {
             mic_on: config.read(keys::ENABLE_TRANSCRIPTION_SEND) || realtime_requested,
             realtime,
-            engine: config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
+            engine: json!(self.recognition_engine(super::audio_devices::Source::Mic)),
             mic_language: json!(self.mic_speech_language(voice_languages.source.as_str())),
             voice_languages,
             chat_languages: languages(&chat),

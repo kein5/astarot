@@ -400,18 +400,14 @@ impl Core {
     pub(crate) fn readiness_inputs(&self) -> Inputs {
         let config = self.config();
         let speech_servers = config.read(keys::SPEECH_SERVER_SETTINGS);
-        // The values of the running workflow's nodes count where they stand over the settings.
-        let running = self.voice();
-        let voice = running.map_or_else(|| config.read(keys::VOICE_SETTINGS), |voice| voice.settings_in_use());
-        let direct = running.map_or_else(|| config.read(keys::DIRECT_VOICE_SETTINGS), |voice| voice.conversion_in_use(self));
-        let realtime_toggles = self.realtime_toggles();
-        let engine = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
+        let (voice, direct) = self.voice_settings_in_use();
         let mut realtime = config.read(keys::REALTIME_ASR_SETTINGS);
         // The device a node holds is captured whatever input is chosen for the recognition.
         realtime.mic.follow_devices |= self.audio_devices().node_choice(Source::Mic).is_some();
         realtime.speaker.follow_devices |= self.audio_devices().node_choice(Source::Speaker).is_some();
-        let engine_selected = engine.as_str().is_some_and(filled);
         let recognition = [Source::Mic, Source::Speaker].map(|source| {
+            let (realtime_toggles, engine) = (self.realtime_toggles(source), json!(self.recognition_engine(source)));
+            let engine_selected = !engine.is_null();
             let profile = self.recognition_profile(source);
             let permission_required = realtime_toggles && self.realtime_caption_permission_required(source);
             let bundled_files_valid = if engine_selected && realtime_toggles && realtime.bundled() {
@@ -429,9 +425,18 @@ impl Core {
             voice_changer: Some(voice_changer_readiness(
                 &direct,
                 Some(&voice),
-                running.is_some_and(|voice| voice.output_route_is_device()),
+                self.voice().is_some_and(|voice| voice.output_route_is_device()),
             )),
             budget: self.resource_budget(),
+        }
+    }
+
+    /// The settings of text to speech and of the voice changer, with the values of the running
+    /// workflow's nodes where they stand over the saved ones.
+    pub(crate) fn voice_settings_in_use(&self) -> (VoiceSettings, crate::voice_settings::DirectSettings) {
+        match self.voice() {
+            Some(voice) => (voice.settings_in_use(), voice.conversion_in_use(self)),
+            None => (self.config().read(keys::VOICE_SETTINGS), self.config().read(keys::DIRECT_VOICE_SETTINGS)),
         }
     }
 

@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use astarot_core::controller::messages::plan::Project;
+use astarot_core::controller::messages::plan::runtimes;
 use astarot_core::controller::messages::plan::free_graph::{
     GraphNode, NodeConfigSummary, PortKind, ports_for_kind, requires_consent_kind,
 };
@@ -149,13 +150,13 @@ pub fn route_id_for_node(id: &str) -> Option<&'static str> {
 
 /// Matching Common settings page for a node kind.
 pub fn settings_page_for_kind(kind: &str) -> Option<PageId> {
-    match kind {
+    match runtimes::feature_of(kind) {
         "core.mic" | "core.speaker" | "core.output" | "core.speaker_output" => Some(PageId::Device),
         "core.asr" | "core.glossary" => Some(PageId::Transcription),
         "core.translate" => Some(PageId::Translation),
         "core.chatbox" | "core.chat" => Some(PageId::Vrchat),
         "core.caption" => Some(PageId::Vr),
-        "core.tts" | "core.tts.voicevox" | "core.tts.irodori" => Some(PageId::Tts),
+        "core.tts" => Some(PageId::Tts),
         "core.rvc" => Some(PageId::Rvc),
         "core.ocr" => Some(PageId::Ocr),
         "core.talk_ai" => Some(PageId::TalkAi),
@@ -333,7 +334,8 @@ fn describe_node(
     let settings_page = settings_page_for_kind(&node.kind);
     let way = match card_state {
         NodeCardState::StoppedBySafeMode => Some(super::inspector::InspectorAction::OpenResources),
-        _ => settings_page.filter(|_| missing.is_some()).map(super::inspector::InspectorAction::OpenCommonSettingsPage),
+        // Nothing in the settings makes a service run on this system.
+        _ => settings_page.filter(|_| missing.is_some_and(|missing| missing != ng::stage2::SUMMARY_WINDOWS_ONLY)).map(super::inspector::InspectorAction::OpenCommonSettingsPage),
     };
     let attention = if pending {
         Some(ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
@@ -363,9 +365,7 @@ fn describe_node(
         .map_or(PortKind::Text, |p| p.kind);
 
     // Searchable active-language + English reference terms (Report C §3).
-    let aliases = legacy_alias_key(&node.kind)
-        .map(|k| format!("{} {}", k, k.reference_text()))
-        .unwrap_or_default();
+    let aliases = alias_words(&node.kind);
     let search_blob = normalize_search(&format!(
         "{:02} {} {} {} {} {} {} {} {}",
         number, node.id, node.kind, title, kind_name, destination, summary, status_line, aliases
@@ -399,8 +399,13 @@ fn describe_node(
     }
 }
 
+/// Other words to find a kind by, in the language of the screen and in English.
+pub(super) fn alias_words(kind: &str) -> String {
+    legacy_alias_key(kind).map(|key| format!("{key} {}", key.reference_text())).unwrap_or_default()
+}
+
 fn legacy_alias_key(kind: &str) -> Option<Key> {
-    Some(match kind {
+    Some(match runtimes::feature_of(kind) {
         "core.mic" => ng::aliases::MIC,
         "core.chat" => ng::aliases::CHAT,
         "core.speaker" => ng::aliases::SPEAKER,
@@ -893,9 +898,9 @@ mod tests {
         assert_eq!(cards[chat].face(), (ItemMark::Running, ng::sidebar::CHAT.to_string()), "who gets it");
 
         let mut cfg = NodeConfigSummary { populated: true, ..Default::default() };
-        assert_eq!(super::super::catalog::missing_setup("core.asr", &cfg), Some(ng::stage2::SUMMARY_MODEL_UNSET));
-        cfg.asr_engine = Some("local".into());
-        assert_eq!(super::super::catalog::missing_setup("core.asr", &cfg), None);
+        assert_eq!(super::super::catalog::missing_setup("core.asr.speechcpp", &cfg), Some(ng::stage2::SUMMARY_MODEL_UNSET));
+        cfg.asr_model = "hear.gguf".into();
+        assert_eq!(super::super::catalog::missing_setup("core.asr.speechcpp", &cfg), None);
     }
 
     #[test]

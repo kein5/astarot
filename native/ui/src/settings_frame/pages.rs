@@ -2,9 +2,12 @@
 //! `config_page.side_menu_labels.<id>`, and a group's heading that of
 //! `config_page.side_menu_groups.<id>`, the keys the Tauri UI shows.
 
+use astarot_core::controller::messages::plan::runtimes::{RECOGNITION, SPEECH};
 use astarot_i18n::Key;
 use astarot_i18n::keys::config_page::{side_menu_groups, side_menu_labels};
 use cpui::IconName;
+
+use crate::role_icon::RoleIcon;
 
 /// A group of the settings, in the catalog's order. The menu has its own order, [`MENU`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -191,27 +194,26 @@ impl PageId {
         }
     }
 
-    /// The page's icon in the menu. The Tauri UI draws its own pictures; these are the nearest
-    /// of CPUI's set.
-    pub const fn icon(self) -> IconName {
+    /// The page's icon in the menu: that of the nodes whose settings it holds.
+    pub(crate) fn icon(self) -> RoleIcon {
         match self {
-            PageId::Translation => IconName::Globe,
-            PageId::Transcription => IconName::Mic,
-            PageId::Vrchat => IconName::MessageSquare,
-            PageId::Vr => IconName::Monitor,
-            PageId::TalkAi => IconName::Sparkle,
-            PageId::SavedPhrases => IconName::Send,
-            PageId::Tts => IconName::VolumeHigh,
-            PageId::Rvc => IconName::MusicNote,
-            PageId::Ocr => IconName::Eye,
-            PageId::Device => IconName::Headphones,
-            PageId::Appearance => IconName::Palette,
-            PageId::Hotkeys => IconName::Keyboard,
-            PageId::Updater => IconName::Refresh,
-            PageId::Resources => IconName::Cpu,
-            PageId::AdvancedSettings => IconName::Code,
-            PageId::ExperimentalFeatures => IconName::Lightbulb,
-            PageId::AboutVrct => IconName::Info,
+            PageId::Translation => RoleIcon::of("core.translate"),
+            PageId::Transcription => RoleIcon::of(RECOGNITION),
+            PageId::Vrchat => RoleIcon::of("core.chatbox"),
+            PageId::TalkAi => RoleIcon::of("core.talk_ai"),
+            PageId::Tts => RoleIcon::of(SPEECH),
+            PageId::Rvc => RoleIcon::of("core.rvc"),
+            PageId::Ocr => RoleIcon::of("core.ocr"),
+            PageId::Vr => RoleIcon::of("core.caption"),
+            PageId::SavedPhrases => IconName::Bookmark.into(),
+            PageId::Device => IconName::Headphones.into(),
+            PageId::Appearance => IconName::Palette.into(),
+            PageId::Hotkeys => IconName::Keyboard.into(),
+            PageId::Updater => IconName::Refresh.into(),
+            PageId::Resources => IconName::Cpu.into(),
+            PageId::AdvancedSettings => IconName::Code.into(),
+            PageId::ExperimentalFeatures => IconName::Lightbulb.into(),
+            PageId::AboutVrct => IconName::Info.into(),
         }
     }
 }
@@ -243,6 +245,14 @@ pub fn split_feature_label(label: &str) -> (&str, Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_two_pages_share_an_icon() {
+        let pages: Vec<_> = PageId::all().collect();
+        for (at, page) in pages.iter().enumerate() {
+            assert!(pages[..at].iter().all(|other| other.icon() != page.icon()), "{}", page.id());
+        }
+    }
 
     #[test]
     fn the_first_page_is_the_first_of_the_menu() {

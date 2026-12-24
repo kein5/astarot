@@ -1070,6 +1070,9 @@ pub fn keys() -> Vec<Key> {
         // speech, and DIRECT_VOICE_SETTINGS waits for the conversion to stop.
         key("TTS_OUTPUT_VOLUME", managed(Ty::Int, false, |v, _| is_valid_output_volume(v))),
         key("RVC_OUTPUT_VOLUME", managed(Ty::Int, false, |v, _| is_valid_output_volume(v))),
+        // Core only: the voice last chosen for each speech engine, which the nodes of a workflow
+        // read with. A key of its own, as RVC_BLOCK_MS.
+        key("TTS_ENGINE_VOICES", validated(|v, _| super::EngineVoices::normalize(v))),
         key("REALTIME_ASR_SETTINGS", validated(|v, _| voice_settings::normalize_realtime(v).ok())),
         key("SPEECH_SERVER_SETTINGS", validated(|v, _| astarot_speech_server::settings::normalize_settings(v).ok().map(|s| s.to_json()))),
         key("WEBSOCKET_SERVER", b()),
@@ -1372,6 +1375,7 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("VOICE_SETTINGS", voice),
         ("DIRECT_VOICE_SETTINGS", voice_settings::default_direct()),
         ("RVC_BLOCK_MS", json!(astarot_voice_conversion::worker::DEFAULT_BLOCK_MS)),
+        ("TTS_ENGINE_VOICES", json!({})),
         ("TTS_OUTPUT_VOLUME", json!(astarot_audio_routing::volume::UNITY)),
         ("RVC_OUTPUT_VOLUME", json!(astarot_audio_routing::volume::UNITY)),
         ("REALTIME_ASR_SETTINGS", realtime),

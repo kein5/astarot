@@ -8,6 +8,7 @@ use segal_cpui::SegalTheme;
 
 use crate::io_log::{IoLog, Kind, Tone};
 use crate::notices::{Notice, NoticeTone};
+use crate::role_icon::RoleIcon;
 use crate::resources_page::{ResourcesSnapshot, build_memory_graph, show_memory};
 
 /// How many entries the panel shows of the log. Nobody reads further back with a stick.
@@ -117,7 +118,7 @@ pub(super) fn show_notices(ui: &mut Ui<'_>, theme: &SegalTheme, rows: &[NoticeRo
                 NoticeTone::Info => (IconName::Info, p.secondary_text),
                 NoticeTone::Success => (IconName::Check, p.secondary_text),
             };
-            line(ui, theme, icon, color, &row.time, None, |ui| {
+            line(ui, theme, icon.into(), color, &row.time, None, |ui| {
                 ui.text(&row.text).w_fill().text_size(14.).text_color(p.text);
             });
         }
@@ -125,10 +126,10 @@ pub(super) fn show_notices(ui: &mut Ui<'_>, theme: &SegalTheme, rows: &[NoticeRo
 }
 
 /// One line of a list: what it is, when it came, how it ended, and under that what it says.
-fn line(ui: &mut Ui<'_>, theme: &SegalTheme, icon: IconName, color: cpui::Color, time: &str, end: Option<&(String, Tone)>, says: impl FnOnce(&mut Ui<'_>)) {
+fn line(ui: &mut Ui<'_>, theme: &SegalTheme, icon: RoleIcon, color: cpui::Color, time: &str, end: Option<&(String, Tone)>, says: impl FnOnce(&mut Ui<'_>)) {
     let p = theme.palette;
     ui.row().w_fill().px(4.).py(6.).gap(10.).items_start().children(|ui| {
-        ui.canvas(ICON, ICON).pointer_events_none().paint(move |painter| painter.icon(icon, cpui::Rect::new(0., 0., ICON, ICON), color));
+        ui.canvas(ICON, ICON).pointer_events_none().paint(move |painter| icon.paint(painter, cpui::Rect::new(0., 0., ICON, ICON), color));
         ui.column().w_fill().gap(2.).children(|ui| {
             ui.row().w_fill().gap(8.).children(|ui| {
                 ui.text(time).w_fill().text_size(12.).text_color(p.secondary_text);

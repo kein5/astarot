@@ -854,7 +854,7 @@ impl SettingsFrame {
                     };
                     let icon = if self.more_pages { IconName::ChevronUp } else { IconName::ChevronDown };
                     let hint = tr!(menu_text::MORE_PAGES_HINT).to_string();
-                    let row = MenuRow { icon, name: &words, full: &words, value: None, attention: false, action: Some(&hint) };
+                    let row = MenuRow { icon: icon.into(), name: &words, full: &words, value: None, attention: false, action: Some(&hint) };
                     stops.push(menu_row(ui, &rows, &mut toggle_more, true, row));
                 }
             };
@@ -907,7 +907,7 @@ impl SettingsFrame {
         let words = tr!(astarot_i18n::keys::first_run_setup::TITLE).to_string();
         let hint = tr!(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT).to_string();
         let mut pressed = false;
-        let row = MenuRow { icon: IconName::Settings, name: &words, full: &words, value: None, attention: false, action: Some(&hint) };
+        let row = MenuRow { icon: IconName::Settings.into(), name: &words, full: &words, value: None, attention: false, action: Some(&hint) };
         let response = menu_row(ui, &self.row_theme(theme), &mut pressed, true, row);
         if pressed {
             self.open_first_run = true;
@@ -942,7 +942,7 @@ impl SettingsFrame {
         let open = self.usage_open && usage.purposes.is_some();
         let help = tr!(astarot_i18n::keys::cpui::USAGE_HELP).to_string();
         let mut pressed = false;
-        let row = MenuRow { icon: IconName::Filter, name: &title, full: &name, value: Some(&summary), attention: false, action: Some(&help) };
+        let row = MenuRow { icon: IconName::Filter.into(), name: &title, full: &name, value: Some(&summary), attention: false, action: Some(&help) };
         let response = menu_row(ui, &self.row_theme(theme), &mut pressed, true, row);
         stops.push(response);
         if pressed && usage.purposes.is_some() {

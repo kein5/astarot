@@ -29,18 +29,27 @@ pub(crate) fn core_with_store(dir: &std::path::Path, services: Services, store: 
 
 /// [`core_with_store`] whose notifications go to `output`.
 pub(crate) fn core_telling(dir: &std::path::Path, services: Services, store: Arc<dyn SecretStore>, output: Arc<dyn Output>) -> Arc<Core> {
+    core_as(Platform::current(), dir, services, store, output)
+}
+
+fn core_as(platform: Platform, dir: &std::path::Path, services: Services, store: Arc<dyn SecretStore>, output: Arc<dyn Output>) -> Arc<Core> {
     let env = Environment {
         version: "0.0.0".into(),
         state_dir: dir.to_path_buf(),
         app_dir: dir.join("app"),
         data_dir: dir.join("data"),
-        platform: Platform::current(),
+        platform,
         compute_devices: vec![Environment::cpu_device()],
         devices: None,
         websocket_token: Some("test-token".into()),
     };
     let config = Config::open_with(env, store);
     Core::new(config, Arc::new(Log::disabled()), output, services)
+}
+
+/// A core like [`core`] on `platform`, whatever this PC runs.
+pub(crate) fn core_for(dir: &std::path::Path, platform: Platform) -> Arc<Core> {
+    core_as(platform, dir, Services::default(), crate::config::secrets::MemoryStore::new(), Arc::new(Silent))
 }
 
 /// A core like [`core`] on a PC with the memories of `machine`.

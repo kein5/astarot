@@ -172,12 +172,12 @@ enum AsrHold {
 
 /// The bundled ASR servers the launch starts before any switch (#1154): the server each source
 /// would start if its switch were turned on now, Mic input's first. A source uses the bundled
-/// server when the settings choose it and the switch runs realtime recognition (`realtime`) or
+/// server when the settings choose it and its switch runs realtime recognition (`realtime`) or
 /// records with the VAD (`vad`, decision 84); `profiles` are the servers each source runs on.
-fn launch_servers(bundled: bool, realtime: bool, vad: [bool; 2], profiles: [Profile; 2]) -> Vec<Profile> {
+fn launch_servers(bundled: bool, realtime: [bool; 2], vad: [bool; 2], profiles: [Profile; 2]) -> Vec<Profile> {
     let mut servers = Vec::new();
-    for (uses, profile) in vad.into_iter().zip(profiles) {
-        if bundled && (realtime || uses) && !servers.contains(&profile) {
+    for ((realtime, vad), profile) in realtime.into_iter().zip(vad).zip(profiles) {
+        if bundled && (realtime || vad) && !servers.contains(&profile) {
             servers.push(profile);
         }
     }
@@ -952,7 +952,7 @@ impl Core {
     /// [`Self::publish_realtime_toggle`], answering what the switch shows once it is told, read
     /// under the same lock: a later change tells the switch again.
     fn publish_realtime_toggle_shown(&self, source: Source, reason: Option<(u64, String)>) -> bool {
-        let toggles = self.realtime_toggles();
+        let toggles = self.realtime_toggles(source);
         let (told, shown) = {
             let mut toggle = self.realtime().toggle();
             // A restart tells the switch itself, once its new session has started or failed.
@@ -1012,7 +1012,7 @@ impl Core {
 
     /// `_realtimeEnded`: a session's delivery stopped; if it was still wanted, it failed.
     fn realtime_ended(self: &Arc<Self>, source: Source, generation: u64) {
-        if !self.realtime_toggles() {
+        if !self.realtime_toggles(source) {
             // The engine changed while the session was ending: the switch may still show it on.
             self.publish_realtime_toggle(source, None);
             return;
@@ -1236,7 +1236,7 @@ impl Core {
         let config = self.config();
         let vad = [config.read(keys::MIC_ENABLE_VAD), config.read(keys::SPEAKER_ENABLE_VAD)];
         let profiles = [Source::Mic, Source::Speaker].map(|source| self.recognition_profile(source));
-        launch_servers(bundled, self.realtime_toggles(), vad, profiles)
+        launch_servers(bundled, [Source::Mic, Source::Speaker].map(|source| self.realtime_toggles(source)), vad, profiles)
     }
 
     /// Starts the bundled ASR server `profile` at launch, held until a switch takes it over
@@ -1479,9 +1479,13 @@ impl Core {
         // Keep the same ordering as the non-realtime path: Talk AI conflict, stale generation,
         // and mute-sync / manual-start / stopped-server resume decline come first; starting a new
         // toggle without a selected engine is then refused before opening servers or capture.
-        if !active && self.transcription_engine_unselected() {
+        if !active && self.recognition_engine(source).is_none() {
             self.publish_realtime_toggle(source, None);
             return Reply::error(ErrorReply::new(UiErrorCode::TranscriptionEngineNotSelected, json!(false)));
+        }
+        if !active && self.node_engine_refused(source) {
+            self.publish_realtime_toggle(source, None);
+            return Reply::error(ErrorReply::new(UiErrorCode::TranscriptionEngineUnavailable, json!(false)));
         }
         // Only a start that turned Mic input on counts as its start (#1999). One that found a
         // session running may have come between a loss's count and the loss's stop of it.
@@ -1560,7 +1564,7 @@ impl Core {
         self.step("[asr] could not start the device change worker");
         // The selection has already been saved. Do not keep recording a different input.
         let i = index(source);
-        let toggles = self.realtime_toggles();
+        let toggles = self.realtime_toggles(source);
         let code = Code::RealtimeStartFailed.as_str().to_string();
         // Hold the toggle lock across invalidation and notification so the stopped session's
         // `realtime_ended` cannot publish a reasonless OFF before this failure reaches the UI
@@ -1634,7 +1638,7 @@ impl Core {
 
     fn stop_realtime_for_endpoint_loss(self: &Arc<Self>, source: Source, observed: u64, code: &str) {
         let i = index(source);
-        let toggles = self.realtime_toggles();
+        let toggles = self.realtime_toggles(source);
         // Hold the toggle lock across invalidation and notification so the stopped session's
         // `realtime_ended` cannot win `toggle()` first and emit a reasonless `200 /set/disable/...`
         // before `code` is reported (lock order: `toggle` -> `state`, matching `tell_realtime_toggle`).
@@ -1694,7 +1698,7 @@ impl Core {
         };
         drop(settling);
         let refused = expected.and_then(|expected| {
-            let starter = if self.realtime_toggles() { Starter::Switch } else { Starter::Page };
+            let starter = if self.realtime_toggles(source) { Starter::Switch } else { Starter::Page };
             let mut at = expected;
             let result = match self.prepare_realtime(source, expected, starter, [false; 2]) {
                 Ok(None) => None,
@@ -1715,7 +1719,7 @@ impl Core {
         // the generation on, and the switch shows what that asked for, with no reason (★1 (a) of
         // PR #1702).
         let reason = refused.filter(|(_, code)| code != UiErrorCode::RealtimeStaleStart.as_str());
-        let toggles = self.realtime_toggles();
+        let toggles = self.realtime_toggles(source);
         {
             let mut toggle = self.realtime().toggle();
             toggle.starting -= 1;
@@ -1754,7 +1758,7 @@ impl Core {
         self.realtime().before_outcome();
         let result = match started {
             Ok(()) => {
-                if self.realtime_toggles() {
+                if self.realtime_toggles(source) {
                     self.transcription().mic_started(source, losses);
                 }
                 ok(self.realtime_state())
@@ -1794,7 +1798,7 @@ impl Core {
         if !self.transcription().stop_legacy(source) {
             return Err(UiErrorCode::RealtimeLegacyStopFailed.as_str().into());
         }
-        if !self.realtime_toggles() {
+        if !self.realtime_toggles(source) {
             self.run(200, &format!("/set/disable/transcription_{}", direction(source)), json!(false));
         }
 
@@ -2416,7 +2420,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         b.routes.on_success("/set/enable/transcription_send", Arc::new(move |data, result, send| {
             // Settings can start or lose its session between a resume's handler
             // and its reply (RO-27). Serialize the reply with the switch notices.
-            if data.get("reason").and_then(Value::as_str) == Some("settings_resume") && core.realtime_toggles() {
+            if data.get("reason").and_then(Value::as_str) == Some("settings_resume") && core.realtime_toggles(Source::Mic) {
                 let toggle = core.realtime().toggle();
                 send(&json!(toggle.shown[index(Source::Mic)]));
             } else {
@@ -2639,7 +2643,7 @@ mod tests {
         let core = super::super::test_support::core(dir.path(), super::super::Services::default());
         let _ = super::super::routes(&core);
         core.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some(crate::languages::LOCAL_SPEECH_ENGINE.to_string())).unwrap();
-        assert!(core.realtime_toggles());
+        assert!(core.realtime_toggles(Source::Mic));
         let resume = TranscriptionOn { settings_resume: true, generation: RealtimeGeneration::Unstamped, mute_sync_losses: Some(1) };
         let generation = core.realtime().state().generation[0];
 
@@ -2754,7 +2758,7 @@ mod tests {
 
         // The main switch, where it starts a session instead of the recorder.
         core.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some(crate::languages::LOCAL_SPEECH_ENGINE.to_string())).unwrap();
-        assert!(core.realtime_toggles());
+        assert!(core.realtime_toggles(Source::Mic));
         held.store(true, Ordering::SeqCst);
         let switch = std::thread::spawn({
             let core = Arc::clone(&core);
@@ -2803,7 +2807,7 @@ mod tests {
         let core = super::super::test_support::core(dir.path(), super::super::Services::default());
         let _ = super::super::routes(&core);
         core.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some(crate::languages::LOCAL_SPEECH_ENGINE.to_string())).unwrap();
-        assert!(core.realtime_toggles());
+        assert!(core.realtime_toggles(Source::Mic));
         let generation = core.realtime().state().generation[0];
         core.realtime().state().requested[0] = true;
         let on = TranscriptionOn { settings_resume: false, generation: RealtimeGeneration::Unstamped, mute_sync_losses: Some(1) };
@@ -2995,14 +2999,14 @@ mod tests {
         let apart = [Profile::Asr, Profile::AsrListening];
         let shared = [Profile::Asr, Profile::Asr];
         // Realtime recognition (Linux, or the local engine on Windows) uses a server whatever the VAD.
-        assert_eq!(launch_servers(true, true, [false, false], apart), apart);
-        assert_eq!(launch_servers(true, true, [false, false], shared), [Profile::Asr]);
+        assert_eq!(launch_servers(true, [true; 2], [false, false], apart), apart);
+        assert_eq!(launch_servers(true, [true; 2], [false, false], shared), [Profile::Asr]);
         // Another engine on Windows uses one only for a recording's VAD (decision 84).
-        assert_eq!(launch_servers(true, false, [false, false], apart), []);
-        assert_eq!(launch_servers(true, false, [false, true], apart), [Profile::AsrListening]);
-        assert_eq!(launch_servers(true, false, [true, true], shared), [Profile::Asr]);
+        assert_eq!(launch_servers(true, [false; 2], [false, false], apart), []);
+        assert_eq!(launch_servers(true, [false; 2], [false, true], apart), [Profile::AsrListening]);
+        assert_eq!(launch_servers(true, [false; 2], [true, true], shared), [Profile::Asr]);
         // An external server is the user's to start.
-        assert_eq!(launch_servers(false, true, [true, true], apart), []);
+        assert_eq!(launch_servers(false, [true; 2], [true, true], apart), []);
     }
 
     struct Silent;

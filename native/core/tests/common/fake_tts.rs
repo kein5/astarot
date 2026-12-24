@@ -57,9 +57,10 @@ impl FakeTts {
         })
     }
 
-    /// A VOICEVOX-family engine with one speaker of two styles.
+    /// A VOICEVOX-family engine with one speaker of two styles. It makes no speech:
+    /// [`requests`](Self::requests) holds the paths it was asked for some with.
     pub fn voicevox() -> FakeTts {
-        Self::start(0.1, |_, method, path, _| match (method, path.split('?').next().unwrap_or("")) {
+        Self::start(0.1, |state, method, path, _| match (method, path.split('?').next().unwrap_or("")) {
             ("GET", "/version") => (200, "application/json", Vec::new(), vec![br#""0.26.1""#.to_vec()]),
             ("GET", "/speakers") => (
                 200,
@@ -67,7 +68,10 @@ impl FakeTts {
                 Vec::new(),
                 vec![serde_json::to_vec(&json!([{"name": "Speaker A", "styles": [{"id": 3, "name": "Normal"}, {"id": 7, "name": "Song", "type": "sing"}]}, {"name": "\u{7}bad", "styles": [{"id": 9, "name": "x"}]}])).unwrap()],
             ),
-            _ => (404, "text/plain", Vec::new(), vec![Vec::new()]),
+            _ => {
+                state.requests.lock().unwrap().push(json!(path));
+                (404, "text/plain", Vec::new(), vec![Vec::new()])
+            }
         })
     }
 
