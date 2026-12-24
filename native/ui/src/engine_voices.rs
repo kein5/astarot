@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::tts_page::{InstalledEngine, VOICEVOX_CORE};
 
+/// Stands for a saved voice whose id belongs to another voice now. No engine has such an id.
+const SAVED_APART: &str = "saved";
 const NO_VOICE_CONVERSION: &str = "no_voice_conversion";
 const USE_RESTRICTIONS: [&str; 4] = [
     "personal_non_commercial",
@@ -113,6 +115,28 @@ pub fn listed<'a>(voices: &'a [Value], id: &str) -> Option<&'a Value> {
     voices.iter().find(|voice| text(voice, "id") == id)
 }
 
+/// The voice that `engine` reads with for `saved`. In-app VOICEVOX goes by the id. An installed
+/// engine may give its voices other ids, so there the names count too, as in the reader
+/// (`astarot_tts::engines::find_voice`).
+pub fn read_with<'a>(engine: &str, voices: &'a [Value], saved: &EngineVoice) -> Option<&'a Value> {
+    let by_id = listed(voices, &saved.id);
+    if engine == VOICEVOX_CORE || saved.speaker.is_empty() {
+        return by_id;
+    }
+    let named = |voice: &&Value| text(voice, "speaker") == saved.speaker && text(voice, "style") == saved.style;
+    by_id.filter(named).or_else(|| voices.iter().find(named))
+}
+
+/// The id by which the choices of [`options`] show `saved`.
+pub fn shown_id(engine: &str, voices: &[Value], saved: &EngineVoice) -> String {
+    match read_with(engine, voices, saved) {
+        Some(voice) => text(voice, "id").to_owned(),
+        // Another voice has the id now: the saved one stands apart from it.
+        None if listed(voices, &saved.id).is_some() => SAVED_APART.to_owned(),
+        None => saved.id.clone(),
+    }
+}
+
 /// The voice `id` as it is saved. A voice that is not listed has no names.
 pub fn chosen(voices: &[Value], id: &str) -> EngineVoice {
     let of = |field: &str| listed(voices, id).map(|voice| text(voice, field)).unwrap_or_default().to_owned();
@@ -121,10 +145,10 @@ pub fn chosen(voices: &[Value], id: &str) -> EngineVoice {
 
 /// The choices of a voice: none, the saved one while its engine does not list it, and the listed
 /// ones.
-pub fn options(voices: &[Value], saved: Option<&EngineVoice>) -> Vec<(String, String)> {
+pub fn options(engine: &str, voices: &[Value], saved: Option<&EngineVoice>) -> Vec<(String, String)> {
     let mut options = vec![(String::new(), voice_ui::engine::VOICE_UNSET.to_string())];
-    if let Some(saved) = saved.filter(|saved| !saved.id.is_empty() && listed(voices, &saved.id).is_none()) {
-        options.push((saved.id.clone(), tr!(voice_ui::engine::VOICE_SAVED, speaker = saved.speaker.as_str(), style = saved.style.as_str()).to_string()));
+    if let Some(saved) = saved.filter(|saved| !saved.id.is_empty() && read_with(engine, voices, saved).is_none()) {
+        options.push((shown_id(engine, voices, saved), tr!(voice_ui::engine::VOICE_SAVED, speaker = saved.speaker.as_str(), style = saved.style.as_str()).to_string()));
     }
     options.extend(voices.iter().map(|voice| {
         (text(voice, "id").to_owned(), tr!(own_text::ENGINE_VOICE, speaker = text(voice, "speaker"), style = text(voice, "style")).to_string())

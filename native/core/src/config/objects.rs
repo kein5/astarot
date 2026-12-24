@@ -10,6 +10,7 @@
 
 use super::schema::{AVATAR_PARAMETER_NAMES, EXPERIMENTAL_FEATURE_IDS};
 use super::typed::SettingValue;
+use super::{Config, keys};
 use astarot_tts::settings::{ENGINES, EngineVoice, SPEECHCPP, VoiceSettings};
 use serde_json::{Map, Value, json};
 
@@ -127,6 +128,13 @@ impl SettingValue for RouteSwitches {
 pub struct EngineVoices(std::collections::BTreeMap<String, EngineVoice>);
 
 impl EngineVoices {
+    /// The voice last chosen for each engine, with the one the speech settings read with now.
+    pub fn of(config: &Config) -> Self {
+        let mut voices = config.read(keys::TTS_ENGINE_VOICES);
+        voices.remember(&config.read(keys::VOICE_SETTINGS));
+        voices
+    }
+
     pub fn get(&self, engine: &str) -> Option<&EngineVoice> {
         self.0.get(engine)
     }

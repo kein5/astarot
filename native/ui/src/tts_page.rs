@@ -1068,8 +1068,9 @@ impl TtsPage {
         // off or has changed its list.
         let saved = saved_engine_voice(voice);
         let voices = engine_voices::voices(result.as_ref());
-        let options = engine_voices::options(voices, Some(&saved));
-        let row = ChoiceRow { blocked: (options.len() < 2).then_some(feedback::CHECK_VOICES), id: rows::ENGINE_VOICE, label: voice_ui::engine::VOICE, description: None, value: &saved.id, options: &options, disabled: off || options.len() < 2, refusal: None };
+        let options = engine_voices::options(engine.id, voices, Some(&saved));
+        let shown = engine_voices::shown_id(engine.id, voices, &saved);
+        let row = ChoiceRow { blocked: (options.len() < 2).then_some(feedback::CHECK_VOICES), id: rows::ENGINE_VOICE, label: voice_ui::engine::VOICE, description: None, value: &shown, options: &options, disabled: off || options.len() < 2, refusal: None };
         if let Some(chosen) = choice_row(ui, theme, page, row) {
             change = Some(engine_voice_change(&engine_voices::chosen(voices, &chosen)));
         }
@@ -1147,7 +1148,7 @@ impl TtsPage {
         let saved = saved_engine_voice(voice);
         let voices = engine_voices::voices(result.as_ref());
         let chosen_voice = engine_voices::listed(voices, &saved.id);
-        let options = engine_voices::options(voices, Some(&saved));
+        let options = engine_voices::options(VOICEVOX_CORE, voices, Some(&saved));
         let row = ChoiceRow {
             blocked: (options.len() < 2 && checking).then_some(feedback::LOADING),
             id: rows::VOICEVOX_VOICE,

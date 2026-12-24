@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::time::Duration;
 
-use astarot_core::config::{Config, EngineVoice, TABS, keys};
+use astarot_core::config::{Config, EngineVoice, EngineVoices, TABS, keys};
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::GraphNode;
 use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved, voices_of};
@@ -146,6 +146,8 @@ pub struct CommonValues {
     pub speaker: CommonCapture,
     /// The speech settings (`VOICE_SETTINGS`).
     pub voice: Value,
+    /// The voice last chosen for each engine.
+    pub voices: EngineVoices,
     /// The output devices, once the core has listed them.
     pub outputs: Option<Vec<(String, String)>>,
     pub outputs_failed: bool,
@@ -529,6 +531,7 @@ impl NodeSettings {
             mic: capture(Source::Mic, mic),
             speaker: capture(Source::Speaker, speaker),
             voice: config.get("VOICE_SETTINGS"),
+            voices: EngineVoices::of(config),
             outputs: (!outputs.loading()).then(|| outputs.listed.clone()),
             outputs_failed: outputs.failed,
             direct: rvc_page::with_defaults(&config.read_json(keys::DIRECT_VOICE_SETTINGS)),
@@ -642,7 +645,7 @@ impl NodeSettings {
         let answer = self.voices_answer(engine);
         let voices = engine_voices::voices(answer);
         let saved = own.or(common).filter(|voice| !voice.id.is_empty());
-        let mut options = engine_voices::options(voices, saved);
+        let mut options = engine_voices::options(engine, voices, saved);
         if saved.is_some() {
             // Once a voice is chosen, none is no choice: "Use common settings" takes it back.
             options.remove(0);
@@ -657,7 +660,7 @@ impl NodeSettings {
             engine_voices::in_app_missing(answer).map(|key| key.to_string())
         };
         NodeSetting {
-            input: SettingInput::Choice { value: saved.map(|voice| voice.id.clone()).unwrap_or_default(), options },
+            input: SettingInput::Choice { value: saved.map(|voice| engine_voices::shown_id(engine, voices, voice)).unwrap_or_default(), options },
             disabled: row.disabled || voices.is_empty(),
             reason,
             ..row
@@ -734,7 +737,7 @@ impl NodeSettings {
                 let engine = voices_of(&meta.kind).unwrap_or_default();
                 let own = node.and_then(GraphNode::own_engine_voice).map(|(_, voice)| voice);
                 let row = row(voice_ui::engine::VOICE.to_string(), own.is_some(), SettingInput::Switch(false));
-                self.voice_row(row, engine, own.as_ref(), project.config_summary.voices.get(engine))
+                self.voice_row(row, engine, own.as_ref(), values.voices.get(engine))
             }
             SettingId::OutputDevice => {
                 let own = node.and_then(GraphNode::output_choice);
@@ -1365,13 +1368,36 @@ mod tests {
         assert_eq!(voice(&shown, core).1, [""], "never the voices of another engine");
 
         // The one last chosen for the engine shows until the node holds its own.
-        shown.project.config_summary.voices = std::mem::take(&mut shown.project.config_summary.voices)
+        shown.settings.values.voices = std::mem::take(&mut shown.settings.values.voices)
             .with("voicevox", EngineVoice { id: "8".into(), speaker: "春日部つむぎ".into(), style: "ノーマル".into() });
         assert_eq!(voice(&shown, app), ("8".into(), vec!["8".into(), "10".into(), "3".into()], false, None));
         let taken = shown.settings.node_value(SettingId::EngineVoice, SettingValue::Choice("3".into()));
         let zundamon = EngineVoice { id: "3".into(), speaker: "ずんだもん".into(), style: "ノーマル".into() };
         assert_eq!(taken, Some(NodeValue::EngineVoice(zundamon)));
         assert_eq!(shown.settings.node_value(SettingId::EngineVoice, SettingValue::Choice("99".into())), None);
+
+        // The engine gave its voices other ids: the names find the voice that is read with, and the
+        // voice that has the id now is another choice.
+        let mut moved = answer("voicevox");
+        (moved["voices"][0]["id"], moved["voices"][1]["id"]) = (json!("3"), json!("7"));
+        let saved = |shown: &mut Shown, speaker: &str| {
+            let voice = EngineVoice { id: "3".into(), speaker: speaker.into(), style: "ノーマル".into() };
+            shown.settings.values.voices = std::mem::take(&mut shown.settings.values.voices).with("voicevox", voice);
+        };
+        shown.settings.voices.set_for_test("voicevox", "http://127.0.0.1:50021", moved);
+        saved(&mut shown, "ずんだもん");
+        assert_eq!(voice(&shown, app), ("7".into(), vec!["3".into(), "7".into()], false, None));
+        saved(&mut shown, "春日部つむぎ");
+        let (value, options, ..) = voice(&shown, app);
+        assert!(value != "3" && options == [value.as_str(), "3", "7"], "{value} {options:?}");
+
+        // In-app VOICEVOX reads by the id alone, and so do its credit and its terms.
+        shown.settings.voices.set_for_test("voicevox_core", "", answer("voicevox_core"));
+        let renamed = EngineVoice { id: "10".into(), speaker: "ずんだもん".into(), style: "ノーマル".into() };
+        shown.settings.values.voices = std::mem::take(&mut shown.settings.values.voices).with("voicevox_core", renamed);
+        assert_eq!(voice(&shown, core).0, "10");
+        shown.settings.values.voices = Default::default();
+        shown.settings.voices.set_for_test("voicevox", "http://127.0.0.1:50021", answer("voicevox"));
 
         // After a change of the address the voices of the address before are not offered.
         shown.settings.values.voice["voicevox_url"] = json!("http://127.0.0.1:50099");

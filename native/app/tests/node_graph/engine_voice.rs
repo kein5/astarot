@@ -141,6 +141,14 @@ fn a_node_holds_the_voice_chosen_among_those_its_engine_lists() {
     desk.click_on(Role::Button, &ng::settings::USE_COMMON.to_string());
     desk.frames(3);
     assert_eq!(own(&desk), None);
+
+    // The details follow the voice that the common settings read with, while the edit is open too.
+    let chosen = json!({ "japanese_engine": "voicevox", "voicevox_url": engine.url, "engine_voice_id": "1", "engine_voice_speaker": "ずんだもん", "engine_voice_style": "あまあま" });
+    let link = Arc::clone(desk.run.realtime.link());
+    link.request("/set/data/voice_settings", Some(&chosen));
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    desk.until("the details show the common voice", |desk| shown(desk, Role::ComboBox, &list).contains("あまあま"));
+    assert_eq!(own(&desk), None);
     desk.done();
 }
 
