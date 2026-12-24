@@ -20,7 +20,7 @@ use astarot_i18n::keys::{cpui::settings::placeholders as placeholder_text, voice
 use astarot_i18n::{Key, errors, tr};
 use cpui::{IconName, Response, Ui};
 use segal_cpui::{
-    FieldWork, ReadoutTone, RowDescription, SegalTheme, SwitchOptions, TrailingControl, lead_description, scaled_switch,
+    FieldWork, NamedOption, ReadoutTone, RowDescription, SegalTheme, SwitchOptions, TrailingControl, lead_description, named_choice, scaled_switch,
     setting_row_trailing, setting_row_trailing_with_lead, setting_row_with_focus, status_readout, working_field,
 };
 use serde_json::Value;
@@ -641,8 +641,8 @@ pub fn slider_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, sliders: &mut Slider
     Slid { focused, shown, save }
 }
 
-/// A row with one choice among a few.
-pub struct ChoiceRow<'a> {
+/// A row with one choice. Each option of a [`choice_row`] is what is saved and what is shown.
+pub struct ChoiceRow<'a, O = (String, String)> {
     /// Why the control cannot be used. Shown at the control and read with it.
     pub blocked: Option<Key>,
     /// The row's id among the settings the search finds.
@@ -651,8 +651,8 @@ pub struct ChoiceRow<'a> {
     pub description: Option<Key>,
     /// The choice to show: the saved one.
     pub value: &'a str,
-    /// The choices: what is saved, and what is shown.
-    pub options: &'a [(String, String)],
+    /// The choices.
+    pub options: &'a [O],
     /// Whether the row takes no change now.
     pub disabled: bool,
     /// What the core refused of the last change, in words.
@@ -662,12 +662,14 @@ pub struct ChoiceRow<'a> {
 /// Draws a row with a select. Answers the choice to save when another one was chosen. Its host
 /// sends the change.
 pub fn choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_>) -> Option<String> {
-    choice(ui, theme, page, row, Beside::default()).0
+    let field = select_field(&row);
+    choice(ui, theme, page, row, Beside::default(), field).0
 }
 
-/// [`choice_row`] for a choice among many, found by typing a part of its name.
-pub fn found_choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_>) -> Option<String> {
-    choice(ui, theme, page, row, Beside { typed: true, ..Beside::default() }).0
+/// [`choice_row`] for a choice among many, found by typing a part of one of its names.
+pub fn found_choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_, NamedOption<String>>) -> Option<String> {
+    let (saved, options, disabled) = (row.value, row.options, row.disabled);
+    choice(ui, theme, page, row, Beside::default(), |ui, label, hint| combo_field(ui, label, hint, saved, options, disabled)).0
 }
 
 /// How long a choice is shown before the core's value follows.
@@ -682,12 +684,12 @@ struct Asked {
     waited: bool,
 }
 
-/// A field with a choice among many, found by typing a part of its name. Answers the choice to
-/// save when another one was chosen.
+/// A field with a choice among many, found by typing a part of one of its names. Answers the
+/// choice to save when another one was chosen.
 ///
 /// It shows the choice until `value` follows, or until the field takes a change again without
 /// it: the old name between the two would leave a part of the new one selected.
-pub fn combo_field(ui: &mut Ui<'_>, name: &str, hint: Option<&str>, value: &str, options: &[(String, String)], disabled: bool) -> (Response, Option<String>) {
+pub fn combo_field(ui: &mut Ui<'_>, name: &str, hint: Option<&str>, value: &str, options: &[NamedOption<String>], disabled: bool) -> (Response, Option<String>) {
     let now = ui.input().time.unwrap_or_else(Instant::now);
     let asked = ui.local_mut("asked", || None::<Asked>, |asked| {
         if let Some(it) = asked {
@@ -704,7 +706,7 @@ pub fn combo_field(ui: &mut Ui<'_>, name: &str, hint: Option<&str>, value: &str,
     }
     let mut shown = asked.unwrap_or_else(|| value.to_owned());
     let before = shown.clone();
-    let response = ui.combobox(&mut shown, options).w_fill().disabled(disabled).aria_label(name).row_description(hint).response();
+    let response = named_choice(ui, name, hint, &mut shown, options, disabled);
     if shown == before || disabled {
         return (response, None);
     }
@@ -717,8 +719,6 @@ pub fn combo_field(ui: &mut Ui<'_>, name: &str, hint: Option<&str>, value: &str,
 /// What a row with a choice has besides the choice.
 #[derive(Default)]
 struct Beside<'a> {
-    /// The choice is found by typing.
-    typed: bool,
     /// Why it takes no choice for now: work that is under way.
     work: Option<&'a FieldWork>,
     /// The button that reads the choices again.
@@ -735,13 +735,15 @@ pub struct Again {
 
 /// [`choice_row`] for a choice that waits for work: the work shows in the field.
 pub fn working_choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_>, work: Option<&FieldWork>) -> Option<String> {
-    choice(ui, theme, page, row, Beside { work, ..Beside::default() }).0
+    let field = select_field(&row);
+    choice(ui, theme, page, row, Beside { work, ..Beside::default() }, field).0
 }
 
 /// [`choice_row`] with a button beside the field that reads the choices again. Answers whether it
 /// was pressed too.
 pub fn listed_choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_>, again: Again) -> (Option<String>, bool) {
-    choice(ui, theme, page, row, Beside { again: Some(again), ..Beside::default() })
+    let field = select_field(&row);
+    choice(ui, theme, page, row, Beside { again: Some(again), ..Beside::default() }, field)
 }
 
 /// The reasons that are work under way and not something to put right: what the field offers is
@@ -768,7 +770,25 @@ pub fn again_icon(ui: &mut Ui<'_>, name: &str, description: Option<&str>, again:
         .aria_label([name, words.as_str()].join(": ")).row_description(description).response()
 }
 
-fn choice(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_>, beside: Beside<'_>) -> (Option<String>, bool) {
+/// The select of a row: what draws it from the row's name and what describes it.
+fn select_field<'a>(row: &ChoiceRow<'a>) -> impl FnOnce(&mut Ui<'_>, &str, Option<&str>) -> (Response, Option<String>) + use<'a> {
+    let (saved, options, disabled) = (row.value, row.options, row.disabled);
+    move |ui, label, hint| {
+        let mut chosen = saved.to_owned();
+        let response = ui.select(&mut chosen, options).w_fill().disabled(disabled).aria_label(label).row_description(hint).response();
+        (response, (chosen != saved && !disabled).then_some(chosen))
+    }
+}
+
+/// The row of a choice. `field` draws its control from its name and what describes it.
+fn choice<O>(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    page: &mut PageUi<'_>,
+    row: ChoiceRow<'_, O>,
+    beside: Beside<'_>,
+    field: impl FnOnce(&mut Ui<'_>, &str, Option<&str>) -> (Response, Option<String>),
+) -> (Option<String>, bool) {
     let label = row.label.to_string();
     let description = row.description.map(|key| key.to_string());
     let (mut save, mut again_pressed) = (None, false);
@@ -784,14 +804,7 @@ fn choice(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: Choic
                 let hint = (!hint.is_empty()).then_some(hint.as_str());
                 ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
                     let response;
-                    (response, save) = working_field(ui, theme, work, |ui| {
-                        if beside.typed {
-                            return combo_field(ui, &label, hint, row.value, row.options, row.disabled);
-                        }
-                        let mut chosen = row.value.to_owned();
-                        let response = ui.select(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).row_description(hint).response();
-                        (response, (chosen != row.value && !row.disabled).then_some(chosen))
-                    });
+                    (response, save) = working_field(ui, theme, work, |ui| field(ui, &label, hint));
                     land(ui, page, row.id, &response, row.disabled);
                     focused = response.focused();
                     if let Some(again) = beside.again {
@@ -1281,7 +1294,7 @@ mod tests {
         }
         impl cpui::App for Field {
             fn ui(&mut self, ui: &mut Ui<'_>) {
-                let options = [("ja", "日本語"), ("en", "英語（アイルランド）"), ("ko", "韓国語")].map(|(id, name)| (id.to_owned(), name.to_owned()));
+                let options = [("ja", "日本語"), ("en", "英語（アイルランド）"), ("ko", "韓国語")].map(|(id, name)| NamedOption { value: id.to_owned(), label: name.to_owned(), also: Vec::new() });
                 let (_, chosen) = ui.key("field", |ui| combo_field(ui, "言語", None, &self.value, &options, self.busy));
                 if let Some(chosen) = chosen {
                     self.asked.push(chosen);
@@ -1305,8 +1318,13 @@ mod tests {
             ctx.accessibility().nodes.iter().find(|(_, n)| n.label() == Some("言語")).and_then(|(_, n)| n.value().map(str::to_owned)).expect("the field")
         };
         frame(&mut ctx, &mut field, None);
+        // While the list is open, a reader hears the option the arrows are on.
+        for (key, heard) in [(Button::Tab, "日本語"), (Button::Down, "日本語"), (Button::Down, "英語（アイルランド）"), (Button::Escape, "日本語")] {
+            assert_eq!(frame(&mut ctx, &mut field, Some(key)), heard);
+        }
+        assert!(field.asked.is_empty(), "nothing was chosen yet");
         for key in [Button::Tab, Button::Down, Button::Down] {
-            assert_eq!(frame(&mut ctx, &mut field, Some(key)), "日本語");
+            frame(&mut ctx, &mut field, Some(key));
         }
         assert_eq!(frame(&mut ctx, &mut field, Some(Button::Enter)), "英語（アイルランド）");
         assert_eq!(field.asked, ["en"], "asked once");
