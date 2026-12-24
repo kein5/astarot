@@ -9,13 +9,13 @@
     "render": "node render.mjs"
   },
   "devDependencies": {
-    "@remotion/bundler": "4.0.548",
-    "@remotion/cli": "4.0.548",
-    "@remotion/renderer": "4.0.548",
+    "@remotion/bundler": "4.0.549",
+    "@remotion/cli": "4.0.549",
+    "@remotion/renderer": "4.0.549",
     "gsap": "3.15.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "remotion": "4.0.548"
+    "remotion": "4.0.549"
   },
   "overrides": {
     "@remotion/renderer": {
