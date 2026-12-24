@@ -181,6 +181,9 @@ const HELD_OPEN_RETRIES: u32 = 5;
 #[cfg(test)]
 const HELD_OPEN_RETRIES: u32 = 300;
 const HELD_OPEN_WAIT: Duration = Duration::from_millis(100);
+/// The files whose save was refused and is made again, for the tests that hold one open.
+#[cfg(all(test, windows))]
+pub(crate) static REFUSED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// Where a failed or recovered save is reported.
 pub type SaveFailed = Arc<dyn Fn(&str, &Path) + Send + Sync>;
@@ -1499,6 +1502,8 @@ pub(crate) fn retry_held_open(path: &Path, mut save: impl FnMut() -> io::Result<
         match save() {
             Err(error) if retries > 0 && may_be_held_open(&error, path) => {
                 retries -= 1;
+                #[cfg(all(test, windows))]
+                REFUSED.lock().unwrap().push(path.into());
                 std::thread::sleep(HELD_OPEN_WAIT);
             }
             result => return result,

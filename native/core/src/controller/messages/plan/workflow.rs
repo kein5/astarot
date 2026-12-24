@@ -134,7 +134,13 @@ impl Core {
         let ids: Vec<_> = self.saved_projects().iter().map(|p| p.id).collect();
         self.store_order(&ids)?;
         let path = self.project_path(project.id);
-        config::retry_held_open(&path, || config::delete_project(&path, &data))?;
+        config::retry_held_open(&path, || {
+            // The panel inside VR can start it between the tries.
+            if self.active_project().is_some_and(|p| p.id == project.id) {
+                return Err(ErrorKind::InvalidInput.into());
+            }
+            config::delete_project(&path, &data)
+        })?;
         *deleted = Some((project.id, data));
         Ok(())
     }
@@ -881,18 +887,21 @@ mod tests {
 
     /// Runs `change` while another program has `file` open without `FILE_SHARE_DELETE`, as a virus
     /// scanner or a backup does for a moment. Windows then lets nothing replace or remove it.
+    /// Once `change` was refused, `meanwhile` runs and the other program closes the file.
     #[cfg(windows)]
-    fn while_another_program_reads<T: Send>(file: &Path, change: impl FnOnce() -> T + Send) -> T {
+    fn while_another_program_reads<T: Send>(file: &Path, change: impl FnOnce() -> T + Send, meanwhile: impl FnOnce()) -> T {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
         let held = fs::File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(file).unwrap();
         std::thread::scope(|scope| {
             let changing = scope.spawn(change);
-            let began = Instant::now();
-            // A change that gives up at the first refusal ends while the file is still open.
-            while !changing.is_finished() && began.elapsed() < std::time::Duration::from_millis(250) {
+            let refused = || config::REFUSED.lock().unwrap().iter().any(|refused| refused == file);
+            // A change that gives up at the first refusal ends without being made again.
+            while !changing.is_finished() && !refused() {
                 std::thread::yield_now();
             }
+            assert!(refused(), "the change was not made again");
+            meanwhile();
             drop(held);
             changing.join().unwrap()
         })
@@ -910,7 +919,7 @@ mod tests {
         let c = core(dir.path(), Services::default());
         let mut a = save(&c, "A");
         a.name = "Edited".into();
-        while_another_program_reads(&c.project_path(a.id), || c.save_project(a)).unwrap();
+        while_another_program_reads(&c.project_path(a.id), || c.save_project(a), || ()).unwrap();
         assert_eq!(names(&c), ["Edited"]);
     }
 
@@ -921,7 +930,7 @@ mod tests {
         let c = core(dir.path(), Services::default());
         let [a, b] = ["A", "B"].map(|name| save(&c, name).id);
         c.reorder_workflows(&[a, b]).unwrap();
-        while_another_program_reads(&dir.path().join(ORDER), || c.reorder_workflows(&[b, a])).unwrap();
+        while_another_program_reads(&dir.path().join(ORDER), || c.reorder_workflows(&[b, a]), || ()).unwrap();
         assert_eq!(names(&c), ["B", "A"]);
     }
 
@@ -931,8 +940,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let c = core(dir.path(), Services::default());
         let [a, _] = ["A", "B"].map(|name| save(&c, name));
-        while_another_program_reads(&c.project_path(a.id), || c.delete_workflow(&a)).unwrap();
+        while_another_program_reads(&c.project_path(a.id), || c.delete_workflow(&a), || ()).unwrap();
         assert_eq!(names(&c), ["B"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_workflow_that_starts_while_its_deletion_waits_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let a = save(&c, "A");
+        let start = || assert!(c.activate_workflow(a.clone(), c.delivery_epoch()));
+        while_another_program_reads(&c.project_path(a.id), || c.delete_workflow(&a), start).unwrap_err();
+        assert_eq!(c.active_project(), Some(a));
+        assert_eq!(names(&c), ["A"]);
     }
 
     #[test]
