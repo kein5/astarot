@@ -38,7 +38,6 @@ These are the document-specific rules in force now.
 | [`DESIGN.md`](../../DESIGN.md), "The user guide (site/)" | How the user guide is laid out |
 | [Spec update rules](../spec/README.md#update-rules) | How the files in `docs/spec/` are split and written |
 | `CONTRIBUTING.md` and the i18n quality gate (#515) | UI string keys, matching Japanese and English, placeholder checks |
-| `AGENTS.md`, "Verification and completion reports" | What a report has to contain |
 
 When you find a conflict between this document and a document-specific rule, resolve it by adding an exception to this document.
 
@@ -282,7 +281,6 @@ Between a number and a unit symbol, follow the rules in [Numbers and units](#num
 - Do not write the same thing in two places. Choose one reference and link to it from the others.
 - Point to files and functions by file name and name. Do not give line numbers, because they change.
 - Keep adopted policies apart from proposals and options under consideration. ADRs show this in their status field.
-- Write pull request and issue text in this order: purpose, change, verification, remaining issues. Leave out people's names, who is in charge and the environment used for the work.
 - Code comments give the reason and the constraints, and do not repeat what reading the code tells you.
 
 ## User-facing text
@@ -334,20 +332,6 @@ Release notes are in English only from 0.7.0 (decision of 2026-11-29), so this d
 ### User guide (site/ja)
 
 The layout follows `DESIGN.md`, "The user guide (site/)". The text follows the rules of this section. Which version a page describes, and how to mark a beta, are in section 5 of the [docs skill](../../skills/docs/SKILL.md).
-
-## Agent reports
-
-`AGENTS.md`, "Verification and completion reports", decides what a report contains. This section decides how to write it.
-
-- Put the outcome in the first one or two sentences. Make it clear from the start whether the work is done, stopped or waiting for a decision.
-- Keep what you verified apart from what you infer. Do not settle something you did not verify with 「〜のはずです」 ("it should be ..."); write 「確かめていません」 ("not verified") and give the reason.
-- Write 「完了しました」 ("done") or 「直りました」 ("fixed") only after a check confirmed it.
-- Do not write stock openers and closers (「承知しました」 "Understood", 「いかがでしょうか」 "What do you think?", 「ほかに何かあればお知らせください」 "Let me know if there is anything else"). <!-- writing-exempt: quotes the forms to avoid as bad examples -->
-- Quote only the relevant lines of command output, in a code block. Do not paste long logs as they are.
-- Give counts, file names and pull request or issue numbers that you counted or checked.
-- When you ask for a decision, give the options, the effect of each and the one you recommend. Do not ask questions the decision does not need.
-- Do not put people's names, who is in charge or the environment used for the work in public text (pull requests, issues, comments, release notes).
-- Do not leave relative words such as 「今回」 ("this time") and 「先ほど」 ("a moment ago") in public text. Write a date, a version or a pull request number.
 
 ## Checks after writing
 
@@ -410,7 +394,6 @@ When you finish writing, revise with yomiyasu, then check the points below. The 
 | [`DESIGN.md`](../../DESIGN.md)の「The user guide (site/)」 | 利用者向けガイドの組み方 |
 | [機能仕様書の更新の決まり](../spec/README.md#更新の決まり) | `docs/spec/`の文書の分け方と書き方 |
 | `CONTRIBUTING.md`と、i18nの品質ゲート（#515） | 画面の文言のキー、日英の対応、補間変数の検査 |
-| `AGENTS.md`の「Verification and completion reports」 | 報告に書く項目 |
 
 この文書と個別のルールの食い違いに気づいたら、この文書の側に例外を書き足して解消します。
 
@@ -654,7 +637,6 @@ When you finish writing, revise with yomiyasu, then check the points below. The 
 - 同じことを2か所に書きません。正本を1つに決め、ほかからはリンクします。
 - ファイルや関数の場所は、ファイル名と名前で書きます。行番号は変わるので書きません。
 - 採用した方針と、提案や検討中の案を区別して書きます。ADRは状態の欄で示します。
-- PRとIssueの本文は、目的、変更、検証、残っている課題の順に書きます。人の名前、担当、作業に使った環境は書きません。
 - コードのコメントは、コードを読めば分かることを繰り返さず、理由と制約を書きます。
 
 ## 利用者向け文書
@@ -706,20 +688,6 @@ When you finish writing, revise with yomiyasu, then check the points below. The 
 ### 利用者向けのガイド（site/ja）
 
 組み方は`DESIGN.md`の「The user guide (site/)」に従います。文章にはこの章の決まりを当てはめます。どの版を説明するかとベータの印の付け方は、[docsスキル](../../skills/docs/SKILL.md)の5章に従います。
-
-## エージェントの報告文
-
-報告に書く項目は`AGENTS.md`の「Verification and completion reports」が正本です。この章はその書き方を決めます。
-
-- 結論を最初の1〜2文に書きます。終わったのか、止まっているのか、判断を待っているのかが最初に分かるようにします。
-- 確かめたことと推測を分けて書きます。確かめていないことを「〜のはずです」で済ませず、「確かめていません」と書いて理由を添えます。
-- 「完了しました」「直りました」は検証で確かめたときだけ書きます。
-- 前置きと締めの定型（「承知しました」「いかがでしょうか」「ほかに何かあればお知らせください」）を書きません。 <!-- writing-exempt: 悪い例として避ける形を挙げている -->
-- コマンドの出力は要点だけをコードブロックで引用します。長いログをそのまま貼りません。
-- 件数、ファイル名、PRやIssueの番号は、数えたり確かめたりした結果を書きます。
-- 判断を頼むときは、選択肢、それぞれの影響、推す案を添えます。判断に要らない質問はしません。
-- 公開される文章（PR、Issue、コメント、リリースノート）には、人の名前、担当、作業に使った環境を書きません。
-- 「今回」「先ほど」のような相対の言葉を公開される文章に残しません。日付、版、PRの番号で書きます。
 
 ## 書いたあとの確認
 
