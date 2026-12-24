@@ -2,7 +2,10 @@
 //! inside VR all say it from here, so that none of them tells another state than the rest.
 use super::run_line::{Alert, RunLine};
 use super::*;
-use crate::feature_switches::Feature;
+use crate::feature_switches::{Block, Feature};
+use crate::{RealtimeController, RealtimeSnapshot};
+use astarot_core::controller::Core;
+use astarot_core::controller::messages::plan::files::FileStatus;
 use ng::sidebar as words;
 use segal_cpui::ItemMark;
 
@@ -45,9 +48,68 @@ pub(crate) struct Observed<'a> {
     pub just_stopped: bool,
 }
 
-impl Observed<'_> {
+/// What the core has now, read apart from any window: for the panel inside VR and for the tray.
+pub(crate) struct CoreState {
+    pub default: Project,
+    pub applied: Option<Project>,
+    pub running: Option<Project>,
+    pub audience: LiveAudienceSummary,
+    pub files: FileStatus,
+    offline: bool,
+    last_stop: Option<(u64, bool)>,
+}
+
+impl CoreState {
+    /// `held` is what safe mode [holds back](held_back). It may have been read a moment before.
+    pub fn read(controller: &RealtimeController, snap: &RealtimeSnapshot, held: &[Feature]) -> Self {
+        let core = controller.backend().core();
+        let (active, runs) = (core.active_features(), core.running_features());
+        let (default, applied, running) = (core.default_project(), core.active_project(), core.running_workflow());
+        let files = core.file_status();
+        let mut audience = LiveAudienceSummary::read(controller, applied.as_ref().unwrap_or(&default), files.active);
+        audience.tell_failures(snap);
+        (audience.starting, audience.budget_holds) = not_running(active, runs, held);
+        let last_stop = controller.last_stop().get();
+        Self { default, applied, running, audience, files, offline: snap.backend_exit_code.is_some(), last_stop }
+    }
+
+    pub fn observed(&self) -> Observed<'_> {
+        Observed {
+            default: &self.default,
+            applied: self.applied.as_ref(),
+            running: self.running.as_ref(),
+            audience: &self.audience,
+            offline: self.offline,
+            stop_failed: self.last_stop.is_some_and(|(_, confirmed)| !confirmed),
+            just_stopped: self.last_stop.is_some_and(|(_, confirmed)| confirmed) && !self.audience.any_live(),
+        }
+    }
+}
+
+/// The features that safe mode holds back.
+pub(crate) fn held_back(core: &Core) -> Vec<Feature> {
+    let readiness = core.feature_readiness();
+    let held = |feature: &Feature| Block::parse(&readiness[feature.id()]).is_some_and(|block| block.budget.is_some());
+    Feature::ALL.into_iter().filter(held).collect()
+}
+
+/// The features that start, and those that safe mode holds back. `held` was read a moment before
+/// the switches: a feature that is on by now is held no more.
+fn not_running(active: [bool; 6], running: [bool; 6], held: &[Feature]) -> (Vec<Feature>, Vec<Feature>) {
+    let which = |what: &dyn Fn(usize, Feature) -> bool| {
+        Feature::ALL.into_iter().enumerate().filter(|&(index, feature)| what(index, feature)).map(|(_, feature)| feature).collect()
+    };
+    (which(&|index, _| active[index] && !running[index]), which(&|index, feature| !active[index] && held.contains(&feature)))
+}
+
+impl<'a> Observed<'a> {
     pub fn applied_id(&self) -> u64 {
         self.applied.map_or(0, |p| p.id)
+    }
+
+    /// The workflow there is something to say of: the one that runs, or the applied one.
+    pub fn current(&self) -> &'a Project {
+        self.running.or(self.applied).unwrap_or(self.default)
     }
 
     /// Every workflow as its file has it: the default one, then the `saved` ones.
@@ -195,5 +257,13 @@ mod tests {
         // What is not known goes before what failed.
         let both = Observed { audience: &failed, ..observed };
         assert_eq!(line(&both, &edited, false).2, Some((words::DIFFERENT_SHORT, false)));
+    }
+
+    #[test]
+    fn a_feature_that_is_on_starts_until_it_runs_and_is_held_only_while_off() {
+        let [first, second, third, ..] = Feature::ALL;
+        let active = [true, true, false, false, false, false];
+        let running = [true, false, false, false, false, false];
+        assert_eq!(not_running(active, running, &[first, third]), (vec![second], vec![third]));
     }
 }

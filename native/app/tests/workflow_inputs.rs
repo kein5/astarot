@@ -4,7 +4,7 @@
 mod support;
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 #[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -16,7 +16,7 @@ use astarot_core::controller::Services;
 use astarot_i18n::keys::{io_flow, main_page::switch_blocked, node_graph as ng, realtime_toggle};
 use astarot_i18n::tr;
 use astarot_overlay::OverlayError;
-use astarot_platform::{AppCommand, HotkeyId, Platform};
+use astarot_platform::{AppCommand, HotkeyId, Platform, TrayService, TrayState, TrayWorkflows};
 use astarot_test_fakes::asr::FakeAsr;
 use astarot_test_fakes::transcription_capture::FakeCapture;
 use astarot_transcription::capture::Source;
@@ -31,8 +31,42 @@ const MIC: &str = "alsa.mic";
 const SPEAKER: &str = "alsa.speaker";
 const NAME: &str = "Captions of both";
 
+/// What the tray was last told.
+#[derive(Default)]
+struct Tray(Mutex<(TrayState, String, TrayWorkflows)>);
+
+impl Tray {
+    /// Each workflow of the menu with its check mark, and whether Stop all can be pressed.
+    fn menu(&self) -> (Vec<(String, bool)>, bool) {
+        let told = self.0.lock().unwrap();
+        (told.2.listed.iter().map(|listed| (listed.name.clone(), listed.on)).collect(), told.2.can_stop_all)
+    }
+
+    fn icon(&self) -> (TrayState, String) {
+        let told = self.0.lock().unwrap();
+        (told.0, told.1.clone())
+    }
+}
+
+impl TrayService for Tray {
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn set_state(&self, state: TrayState) {
+        self.0.lock().unwrap().0 = state;
+    }
+    fn set_tooltip(&self, tooltip: &str) {
+        self.0.lock().unwrap().1 = tooltip.to_owned();
+    }
+    fn set_visible(&self, _: bool) {}
+    fn set_workflows(&self, workflows: Option<TrayWorkflows>) {
+        self.0.lock().unwrap().2 = workflows.unwrap_or_default();
+    }
+}
+
 struct Run {
     stage: Stage<SettingsApp>,
+    tray: Arc<Tray>,
     realtime: Arc<RealtimeController>,
     capture: FakeCapture,
     _asr: Option<FakeAsr>,
@@ -130,7 +164,10 @@ impl Run {
         // The core may be saving its settings, and a save waits only half a second for that.
         eventually("the workflow is saved", || core.save_project(project.clone()).is_ok());
 
-        let app = SettingsApp::new(realtime.config(), Platform::noop("test", true), FontConfig::default())
+        let tray = Arc::new(Tray::default());
+        let mut platform = Platform::noop("test", true);
+        platform.tray = tray.clone();
+        let app = SettingsApp::new(realtime.config(), platform, FontConfig::default())
             .with_realtime(Arc::clone(&realtime))
             .with_close_config_on_exit(false)
             .with_graph_workspace(true)
@@ -138,7 +175,7 @@ impl Run {
         let theme = app.theme().to_cpui_theme();
         let mut stage = Stage::new(app, theme, 1280., 800.);
         stage.frames_until("the workflow has a row", |stage| stage.find(Role::Switch, NAME).is_some());
-        Self { stage, realtime, capture, _asr: None, _dir: dir }
+        Self { stage, tray, realtime, capture, _asr: None, _dir: dir }
     }
 
     fn is_on(&self) -> bool {
@@ -313,4 +350,43 @@ fn the_row_of_the_default_workflow_tells_of_another_version_only_after_a_change(
 
     listening(&run, true);
     run.stage.frames_until("the row tells of the change", |stage| row(stage).contains(&other));
+}
+
+#[test]
+fn the_tray_shows_what_a_workflow_does_from_its_menu_to_the_stop() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut run = Run::start("haas-ja", WorkflowTemplate::CaptionOnly, &[]);
+    let tray = Arc::clone(&run.tray);
+    let default = || ng::sidebar::DEFAULT_NAME.to_string();
+    let menu = |on: Option<&str>| {
+        let listed = [default(), NAME.to_owned()].map(|name| (name.clone(), on == Some(name.as_str())));
+        (listed.to_vec(), on.is_some())
+    };
+    run.stage.frames_until("the menu has the workflows", |_| tray.menu() == menu(None));
+    assert_eq!(tray.icon(), (TrayState::Off, format!("{}\nOff", default())));
+
+    let id = run.realtime.backend().core().workflow_library().0[0].id;
+    run.stage.app.apply_command(AppCommand::TurnOnWorkflow(id));
+    assert_eq!(run.recording(1), [Source::Mic]);
+    run.stage.frames_until("the icon says that it runs", |_| tray.icon().0 == TrayState::Running);
+    assert_eq!(tray.icon().1, format!("{NAME}\nRunning: Microphone"));
+    assert_eq!(tray.menu(), menu(Some(NAME)));
+    // A menu that was drawn before asks for it once more: it is on already.
+    run.stage.app.apply_command(AppCommand::TurnOnWorkflow(id));
+    run.stage.frames(3);
+    assert!(run.stage.find(Role::Button, &io_flow::APPLY_PLAN.to_string()).is_none());
+
+    // Another one asks before this one makes way.
+    run.stage.app.apply_command(AppCommand::TurnOnWorkflow(0));
+    run.stage.frames(3);
+    assert!(run.stage.says(&tr!(io_flow::SWITCH_WORKFLOW, before = NAME, after = io_flow::PROJECT_DEFAULT.to_string()).to_string()));
+    assert!(run.is_on());
+    // And so does the stop, which takes the place of that question.
+    run.stage.key(cpui::Key::Escape);
+    run.stage.app.apply_command(AppCommand::StopAll);
+    run.stage.frames(3);
+    assert!(run.is_on(), "nothing stops before the answer");
+    run.stage.click(Role::Button, &io_flow::STOP_ALL.to_string());
+    run.stage.frames_until("the icon has no mark", |_| tray.icon().0 == TrayState::Off && tray.menu() == menu(None));
+    assert!(!run.is_on());
 }

@@ -3693,9 +3693,8 @@ companion:
     saved_phrase_send: "Send saved phrase {{number}}: {{text}}"
     # A phrase whose audio plays instead of reading it aloud (#1746).
     saved_phrase_send_audio: "Send saved phrase {{number}} with its audio: {{text}}"
-    # The tray menu reads on its own (#1234): the main switch it turns on and off, by its name there.
-    menu_start: "Turn on Mic input"
-    menu_stop: "Turn off Mic input"
+    # Under the name of a workflow, while the pointer is on the tray icon.
+    tray_off: "Off"
     # ASTAROT's own panel, not the system's Control Panel.
     menu_panel: "Open the ASTAROT control panel"
     menu_main: "Open ASTAROT"

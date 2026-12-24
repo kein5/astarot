@@ -45,7 +45,7 @@ impl SettingsApp {
                 CommandEffect::None
             }
             // The same presses as the control panel's two buttons and the tray menu's two items.
-            "stop_all" => self.ask_stop_by_hotkey(),
+            "stop_all" => self.apply_command(AppCommand::StopAll),
             "stop_voice" => self.apply_command(AppCommand::StopSpeech),
             "toggle_voice_mute" => self.apply_command(AppCommand::ToggleMute),
             // The same presses as the control panel's switches, with their rules: a switch that
@@ -147,6 +147,9 @@ impl SettingsApp {
         for feature in start {
             self.press_switch_with(feature, &link, &inputs, now);
         }
+        if !blocked.is_empty() {
+            self.tell_failed_start(now);
+        }
         for (feature, words) in blocked {
             self.tell_blocked(feature, words);
         }
@@ -197,14 +200,6 @@ impl SettingsApp {
             return false;
         }
         let pressed = self.switches.press(feature, link, self.realtime.as_deref(), inputs, now);
-        // Mic input's start that waited and was taken back, from wherever: the tray no longer
-        // asked for it.
-        if feature == Feature::MicInput && !self.switches.is_queued(Feature::MicInput) {
-            self.tray_mic_asked = false;
-        }
-        if feature == Feature::MicInput && (self.realtime.as_ref().is_some_and(|r| r.snapshot().mic_active) || !pressed) {
-            self.tray_mic_starting = false;
-        }
         if !pressed {
             return false;
         }
@@ -232,16 +227,10 @@ impl SettingsApp {
     }
 
     /// Makes the press that waited for the core's first answers, once they are in.
-    /// Returns `true` when a queued Mic input press actually sent a start request.
-    fn press_queued_switch(&mut self, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) -> bool {
-        let mut mic_sent = false;
+    fn press_queued_switch(&mut self, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
         for feature in self.switches.take_queued(inputs, now) {
-            let sent = self.press_switch_with(feature, link, inputs, now);
-            if feature == Feature::MicInput && sent {
-                mic_sent = true;
-            }
+            self.press_switch_with(feature, link, inputs, now);
         }
-        mic_sent
     }
 
     /// Stop speech and Mute as the core has them now, for the control panel and the tray menu.
@@ -280,8 +269,6 @@ impl SettingsApp {
             let epoch = controller.backend().core().delivery_epoch();
             if self.project_epoch != epoch {
                 self.project_epoch = epoch;
-                self.tray_mic_asked = false;
-                self.tray_mic_starting = false;
                 self.translation_hotkey = Default::default();
                 self.tts_hotkey = Default::default();
                 self.switches.cancel_project_starts();
@@ -318,31 +305,7 @@ impl SettingsApp {
         for code in self.voice.take_unread() {
             self.notices.add(crate::notices::unread_notice(code.as_deref()));
         }
-        let mut tray_voice = self.voice.state().tray_voice(link.is_ready());
-        let talk = link.talk_ai();
-        if talk.allows(TalkAction::Stop) {
-            tray_voice.talk = Some((talk.generation, talk.mode == Some(crate::core_link::talk_ai::Mode::Proxy)));
-        }
-        // The menu's Mic input says what a press does, once the core is ready to take it.
-        // A start on its way counts as on: a press then takes it back, as the panel's switch does.
-        tray_voice.mic_input = self.realtime.as_ref().filter(|_| link.is_ready()).map(|realtime| {
-            let snap = realtime.snapshot();
-            if self.tray_mic_starting {
-                if snap.mic_active {
-                    self.tray_mic_starting = false;
-                } else if !snap.mic_request_pending && snap.phase != RealtimePhase::Starting {
-                    self.tray_mic_starting = false;
-                    if snap.phase == RealtimePhase::Error && snap.last_error.is_some() {
-                        self.platform.commands.send(AppCommand::OpenControlPanel);
-                    }
-                }
-            }
-            snap.mic_active || snap.mic_request_pending || snap.phase == RealtimePhase::Starting
-        });
-        if self.tray_voice != Some(tray_voice) {
-            self.tray_voice = Some(tray_voice);
-            self.platform.tray.set_voice(Some(tray_voice));
-        }
+        self.tell_tray(self.voice.state().tray_voice(link.is_ready()), now);
         Some(self.voice.next_poll(now))
     }
 
@@ -357,32 +320,7 @@ impl SettingsApp {
             let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
             let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
             self.switches.poll(&link, now, &inputs);
-            // The tray's Mic input waits in the switch's own queue, so that a second press from
-            // anywhere takes it back. Once the answers are in, a blocked one is not pressed: the
-            // control panel opens with why, as nothing else shows it for a press from the tray.
-            let mut mic_blocked = false;
-            let mut tray_mic_starting = false;
-            if self.tray_mic_asked && self.switches.is_known() {
-                self.tray_mic_asked = false;
-                // The press that waits makes the switch look on its way: the reason is read as
-                // the switch would show it without that press.
-                if self.switches.block_unqueued(Feature::MicInput, &inputs, now).is_some() {
-                    self.switches.forget_queued(Feature::MicInput);
-                    mic_blocked = true;
-                } else {
-                    tray_mic_starting = true;
-                }
-            }
-            let mic_sent = self.press_queued_switch(&link, &inputs, now);
-            if tray_mic_starting && mic_sent {
-                self.tray_mic_starting = true;
-            }
-            // Said after the other presses that waited: each of them may show its own reason,
-            // and the panel opened for the tray's press shows Mic input's.
-            if mic_blocked {
-                self.switches.explain(Feature::MicInput);
-                self.platform.commands.send(AppCommand::OpenControlPanel);
-            }
+            self.press_queued_switch(&link, &inputs, now);
         }
     }
 }

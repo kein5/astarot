@@ -46,8 +46,8 @@ pub use screen_share::{
     ScreenShareService, ScreenShareStarted, ScreenShareSupport,
 };
 pub use tray::{
-    TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayOutcome, TrayService, TrayState, TrayVoice,
-    tray_menu,
+    TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayOutcome, TrayPicture, TrayPictures, TrayService, TrayState,
+    TrayVoice, TrayWorkflow, TrayWorkflows, tray_menu,
 };
 pub use updater::{UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateInstallResult, UpdateMode, UpdateService};
 pub use window_chrome::{
@@ -161,6 +161,9 @@ mod tests {
             TrayAction::OpenControlPanel,
             TrayAction::StopSpeech,
             TrayAction::ToggleMute,
+            TrayAction::TurnOnWorkflow(1),
+            TrayAction::TurnOffWorkflow(1),
+            TrayAction::StopAll,
             TrayAction::Quit,
         ] {
             assert_eq!(platform.tray_action(action), TrayOutcome::ForApp(action));

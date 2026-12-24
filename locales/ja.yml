@@ -3683,9 +3683,8 @@ companion:
     saved_phrase_send: "定型文{{number}}を送る: {{text}}"
     # 読み上げの代わりに音声を流す定型文（#1746）。
     saved_phrase_send_audio: "定型文{{number}}を音声つきで送る: {{text}}"
-    # The tray menu reads on its own (#1234): the main switch it turns on and off, by its name there.
-    menu_start: "マイク入力をオンにする"
-    menu_stop: "マイク入力をオフにする"
+    # Under the name of a workflow, while the pointer is on the tray icon.
+    tray_off: "オフ"
     # ASTAROT's own panel, not the system's Control Panel.
     menu_panel: "ASTAROTのコントロールパネルを開く"
     menu_main: "ASTAROTを開く"

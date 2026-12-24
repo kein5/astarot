@@ -26,11 +26,10 @@ use segal_cpui::{ItemMark, SegalTheme};
 
 use crate::caption_look::Log;
 use crate::core_link::endpoint;
-use crate::feature_switches::{Block, Feature, FeatureSwitches, SwitchInputs};
+use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::io_flow::{FLOW_EVERY, InputStarts, IoFlow, ProjectAction};
 use crate::io_log::IoLog;
-use crate::node_graph::LiveAudienceSummary;
-use crate::node_graph::run_state::{Observed, WorkflowRow};
+use crate::node_graph::run_state::{CoreState, WorkflowRow, held_back};
 use crate::notices::{Notice, NoticeTone, Notices};
 use crate::realtime::RealtimeController;
 use crate::resources_page::{ResourcesPage, ResourcesSnapshot};
@@ -303,43 +302,26 @@ impl VrUi {
         let controller = Arc::clone(&self.controller);
         let core = controller.backend().core();
         let snap = controller.snapshot();
-        let (active, running) = (core.active_features(), core.running_features());
         if self.files_read_at.is_none_or(|at| now.saturating_duration_since(at) >= FLOW_EVERY) {
             self.files_read_at = Some(now);
             self.saved = core.workflow_library().0;
-            let readiness = core.feature_readiness();
-            let held = |feature: &Feature| Block::parse(&readiness[feature.id()]).is_some_and(|block| block.budget.is_some());
-            self.held = Feature::ALL.into_iter().filter(held).collect();
+            self.held = held_back(core);
         }
-        let (default, applied, runs) = (core.default_project(), core.active_project(), core.running_workflow());
-        let files = core.file_status();
-        let mut audience = LiveAudienceSummary::read(&controller, applied.as_ref().unwrap_or(&default), files.active);
-        audience.tell_failures(&snap);
-        (audience.starting, audience.budget_holds) = not_running(active, running, &self.held);
-        let offline = snap.backend_exit_code.is_some();
+        let state = CoreState::read(&controller, &snap, &self.held);
+        let observed = state.observed();
+        let (offline, stop_failed) = (observed.offline, observed.stop_failed);
         let ios = {
             let inputs = SwitchInputs { realtime: Some(&snap), muted: false };
             {
                 let _no_stop = controller.hold_stops();
                 self.poll_switches(&inputs, now);
             }
-            let (switches, writes, audience, captions_hidden) = (&self.switches, &self.writes, &audience, self.view.captions_hidden);
-            let chat = io::chat(core.config(), &default, applied.as_ref().unwrap_or(&default));
+            let (switches, writes, audience, captions_hidden) = (&self.switches, &self.writes, observed.audience, self.view.captions_hidden);
+            let chat = io::chat(core.config(), observed.default, observed.applied.unwrap_or(observed.default));
             io::Reading { controller: &controller, switches, inputs: &inputs, audience, writes, chat, captions_hidden, offline, now }.all()
         };
-        let last_stop = controller.last_stop().get();
-        let stop_failed = last_stop.is_some_and(|(_, confirmed)| !confirmed);
-        let observed = Observed {
-            default: &default,
-            applied: applied.as_ref(),
-            running: runs.as_ref(),
-            audience: &audience,
-            offline,
-            stop_failed,
-            just_stopped: last_stop.is_some_and(|(_, confirmed)| confirmed) && !audience.any_live(),
-        };
         let rows = observed.rows(&self.saved);
-        let busy = files.stopping || self.panel.flow.switching();
+        let busy = state.files.stopping || self.panel.flow.switching();
         // A press that was refused does not hide that something may still be running.
         let notices = if busy {
             vec![flow_text::STOPPING]
@@ -669,15 +651,6 @@ impl VrUi {
             Press::StopAll => self.panel.flow.switch(&self.controller, ProjectAction::StopAll),
         }
     }
-}
-
-/// The features that start, and those that safe mode holds back. `held` was read a moment before
-/// the switches: a feature that is on by now is held no more.
-fn not_running(active: [bool; 6], running: [bool; 6], held: &[Feature]) -> (Vec<Feature>, Vec<Feature>) {
-    let which = |what: &dyn Fn(usize, Feature) -> bool| {
-        Feature::ALL.into_iter().enumerate().filter(|&(index, feature)| what(index, feature)).map(|(_, feature)| feature).collect()
-    };
-    (which(&|index, _| active[index] && !running[index]), which(&|index, feature| !active[index] && held.contains(&feature)))
 }
 
 /// The theme of the desktop. The size of the UI set there is for its monitor: a page inside VR is

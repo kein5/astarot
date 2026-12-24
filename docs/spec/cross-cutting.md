@@ -310,7 +310,24 @@ The table below gives a rough estimate of the wait before falling back. It assum
 - In the 0.9.0 CPUI, activating the tray icon opens the main window. The control panel has a separate menu item. In 0.8.x Tauri, a left click opens or closes the control panel. The main window opens from the menu, and from the panel's button.
 - The 0.9.0 CPUI shows the main window at startup with or without a tray. The 0.8.x Tauri app starts in the tray without showing the main window when the tray is available. The main window is still created, and it keeps starting the backend and driving the desktop captions. Where no tray icon can be made or seen (below), the main window shows at startup.
 - With a working tray, closing the main window (including Alt+F4) leaves the app running. To exit, choose "Quit" in the tray menu or "Quit ASTAROT" in the control panel (#1538).
-- In the 0.9.0 CPUI, if the tray's "Mic input" command is blocked, the control panel opens and explains why. This also applies when the request was queued until the core reported the switch state.
+- From 0.10.0 the tray shows the workflow that is on, or the last one that was. At most one workflow is on at a time, so the icon has one mark. The mark is in the lower right corner and follows the marks of [the workflow list](workflows.md#what-the-graph-shows-while-it-runs) in shape and color. The words come from the same reading of the core (`CoreState`), which the app takes at least once a second, also while no window is open.
+
+  | Mark on the icon | State |
+  |---|---|
+  | None | Off |
+  | A green ring with a gap | On its way to run |
+  | A green dot | Running |
+  | An orange ring | On, with nothing running |
+  | An orange "!" | Something needs the user, such as another version running |
+  | A red "×" | A part could not start or failed, or its state is not known |
+
+- The tooltip has the name of that workflow, what needs the user, and the inputs and outputs that run. On Linux the app sends the icon as pictures in five sizes, so it needs no installed icon theme.
+- From 0.10.0 the tray menu has these lines, from the top. Before the core is ready, it has only the three that open a window and "Quit".
+  - What stops or silences: ending the Talk AI or proxy conversation (only while one is open), "Stop speech", "Mute ASTAROT's audio output", and "Stop all", which is gray while no workflow is on.
+  - The workflows in the order of the sidebar, up to eight (`LISTED`), with a check mark on the one that is on. The one that is on is always among them. Choosing another one turns it on, with the same question as in the main window when it takes the place of a running one. Choosing the one that is on asks what "Stop all" asks.
+  - Open ASTAROT, open the settings, and open ASTAROT's control panel. "Open settings" goes to the settings page, and asks about unsaved edits of a workflow first.
+  - Quit.
+- The menu has no "Mic input" since 0.10.0, because the workflow starts the microphone ([Workflows](workflows.md#applying-and-starting)). If a workflow that was turned on from the menu fails within 30 seconds (`STARTS_WITHIN`), the control panel opens and says why.
 - In 0.8.x Tauri, closing the main window puts it away in the tray. While the window is put away, it is brought to the front when the main window opens a dialog (such as consent for recognition) and when startup fails. It is also brought to the front when a feature toggled from the tray or the control panel cannot be used. For a feature whose main screen switch is blocked with a reason, the feature is not toggled and the reason is notified. When the backend refuses, an error notification raised within 30 seconds of the toggle is taken as the refusal.
 - In 0.8.x Tauri on Windows, pressing and releasing Alt alone, or F10, does not put any of the app's windows into menu mode. The windows have no menu, so menu mode would show nothing on the screen, and while it lasted the page and IPC stopped, the UI stopped feeding the watchdog and the core stopped itself after 60 seconds (#2144). Alt+Space still opens the window menu (`src-tauri/src/key_menu.rs`).
 - On Linux, the 0.9.0 CPUI provides a `StatusNotifierItem` on the D-Bus session bus without loading libappindicator. About every 3 seconds (`LOOK_EVERY`), the app checks registration with the `StatusNotifierWatcher` and whether a host can display icons. When the main window closes, the app uses the last result and the icon's current visibility flag. If the tray is unavailable by those checks, the app quits.
@@ -655,7 +672,24 @@ VAD の取得開始を再試行するのは、ほかの取得が終わったこ�
 - 0.9.0のCPUI版ではトレイアイコンを選ぶとメイン画面が開く。コントロールパネルは別のメニュー項目から開く。0.8.xのTauri版では左クリックでコントロールパネルを開閉する。メイン画面はメニューと、パネルのボタンから開く。
 - 0.9.0のCPUI版はトレイの有無にかかわらず起動時にメイン画面を開く。0.8.xのTauri版はトレイが使えるときはメイン画面を出さずにトレイで始まる。メイン画面はそのまま作られ、バックエンドの起動とデスクトップ字幕の駆動を続ける。トレイのアイコンを作れないか見えない環境（下）では、起動時にメイン画面を出す。
 - トレイが使えるときは、閉じるボタンやAlt+F4でメイン画面を閉じてもアプリは動き続ける。終了するにはトレイメニューの「終了」かコントロールパネルの「ASTAROTを終了」を選ぶ（#1538）。
-- 0.9.0のCPUI版でトレイから「マイク入力」を切り替えられないときは、コントロールパネルが開いて理由を示す。中核からスイッチの状態が届くまで操作を保留し、届いた時点で切り替えられないと分かった場合も同じである。
+- 0.10.0からは、オンのワークフロー（なければ最後にオンだったもの）の状況をトレイに出す。同時にオンにできるワークフローは1つなので、アイコンに付く印も1つである。印はアイコンの右下に付き、形と色は[ワークフローの一覧](workflows.md#動作中の表示)の印に合わせている。中核から読み取る元（`CoreState`）も一覧と同じである。ウィンドウを1つも開いていない間も、少なくとも1秒に1回は読み取る。
+
+  | アイコンの印 | 状態 |
+  |---|---|
+  | なし | オフ |
+  | 切れ目のある緑の輪 | 開始の準備中 |
+  | 緑の点 | 動作中 |
+  | 橙の輪 | オンだが何も動いていない |
+  | 橙の「!」 | 利用者の対応が要る（別の版が動いているなど） |
+  | 赤い「×」 | 開始できなかった部分か失敗した部分がある。または、状態が分からない |
+
+- ツールチップには、そのワークフローの名前、利用者の対応が要ること、動いている入力と出力を出す。Linuxではアイコンを5つの大きさの画像として送るので、アイコンテーマに登録されていなくても表示できる。
+- 0.10.0からのトレイメニューの項目は、上から次のとおりである。中核の準備ができるまでは、ウィンドウを開く3つと「終了」だけを出す。
+  - 止める操作と黙らせる操作。おしゃべりAIか代理会話を終える項目（会話中だけ）、「読み上げを停止」、「ASTAROTの音声出力をミュート」、「すべて停止」。「すべて停止」は、オンのワークフローがない間は灰色になる。
+  - ワークフロー。サイドバーと同じ順に8つまで並べ（`LISTED`）、オンのものに印を付ける。オンのものは必ず入る。ほかのワークフローを選ぶとオンになり、動作中のものと入れ替わるときはメイン画面と同じ確認を出す。オンのものを選ぶと「すべて停止」と同じ確認を出す。
+  - ASTAROTを開く、設定を開く、ASTAROTのコントロールパネルを開く。「設定を開く」は設定のページへ移る。ワークフローに未保存の編集があれば、先に確認を出す。
+  - 終了。
+- 0.10.0からはワークフローがマイクを開始するので（[ワークフロー](workflows.md#適用と開始)）、メニューに「マイク入力」はない。メニューからオンにしたワークフローが30秒以内（`STARTS_WITHIN`）に失敗すると、コントロールパネルが開いて理由を示す。
 - 0.8.xのTauri版は、メイン画面を閉じるとトレイにしまう。しまってある間にメイン画面がダイアログを開いたとき（認識の同意など）と起動に失敗したときは、メイン画面を前に出す。トレイやコントロールパネルで切り替えた機能が使えないときも前に出す。メイン画面のスイッチが理由を示して押せなくしている機能は、切り替えずに理由を通知する。バックエンドが拒否したときは、切り替えから30秒以内に出たエラーの通知を拒否の答えとみなす。
 - 0.8.xのTauri版をWindowsで使うときは、Alt単独またはF10を押して離してもアプリのどのウィンドウもメニューを選ぶ状態に入らない。どのウィンドウにもメニューがないので、その状態に入っても画面には何も出ない。以前は入っている間ページと IPC が止まり、UI が watchdog への知らせを送れなくなって、60 秒後に中核が止まった（#2144）。Alt+Space でウィンドウのメニューは開く（`src-tauri/src/key_menu.rs`）。
 - 0.9.0のLinux用CPUI版はlibappindicatorを読み込まず、D-Busのセッションバスに`StatusNotifierItem`を公開する。約3秒ごとに`StatusNotifierWatcher`への登録状況とアイコンを表示するホストの有無を確認する（`LOOK_EVERY`）。メイン画面を閉じるときは直近の確認結果とアイコンの表示フラグを使う。トレイが使えないと判定すればアプリを終了する。

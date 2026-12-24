@@ -38,9 +38,9 @@ impl WorkflowsView {
         }
     }
 
-    /// The workflow that the panel follows: the one that runs, or the applied one.
+    /// The workflow that the panel follows.
     fn current(&self) -> &Project {
-        self.running.as_ref().or(self.projects.active.as_ref()).unwrap_or(&self.projects.default)
+        self.observed().current()
     }
 
     fn project(&self, id: u64) -> &Project {

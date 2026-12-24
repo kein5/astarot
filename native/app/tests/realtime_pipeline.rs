@@ -2277,8 +2277,20 @@ fn check_talk_with_avatar(share: bool, refuse_open: bool, avatar: bool) {
     assert_eq!(run.received().iter().filter(|name| *name == "/set/enable/talk_ai_audio").count(), 1);
 }
 
+/// A tray whose icon shows.
+struct ShownTray;
+
+impl astarot_platform::TrayService for ShownTray {
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn set_state(&self, _: astarot_platform::TrayState) {}
+    fn set_tooltip(&self, _: &str) {}
+    fn set_visible(&self, _: bool) {}
+}
+
 #[test]
-fn tray_and_hotkey_surface_localized_recognition_guidance_on_block_and_runtime_refusal() {
+fn a_workflow_turned_on_from_the_tray_opens_the_panel_where_its_microphone_cannot_start() {
     let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -2354,7 +2366,8 @@ fn tray_and_hotkey_surface_localized_recognition_guidance_on_block_and_runtime_r
     let link = Arc::clone(realtime.link());
     wait_until(Duration::from_secs(10), "core ready", || link.is_ready());
 
-    let platform = Platform::noop("0.10.0-cpui-test", true);
+    let mut platform = Platform::noop("0.10.0-cpui-test", true);
+    platform.tray = Arc::new(ShownTray);
     let commands = Arc::clone(&platform.commands);
     let mut app = SettingsApp::new(realtime.config(), platform, FontConfig::default())
         .with_realtime(Arc::clone(&realtime))
@@ -2362,9 +2375,11 @@ fn tray_and_hotkey_surface_localized_recognition_guidance_on_block_and_runtime_r
         .with_bench_disabled();
 
     // 1. Static block: external server without a model name -> tray opens Control Panel.
-    let first = app.apply_command(astarot_platform::AppCommand::ToggleMicInput);
-    let mut opened = first == astarot_ui::settings::CommandEffect::OpenControlPanel;
+    let turn_on = || astarot_platform::AppCommand::TurnOnWorkflow(0);
+    assert_eq!(app.apply_command(turn_on()), astarot_ui::settings::CommandEffect::None);
+    let mut opened = false;
     wait_until(Duration::from_secs(10), "tray opens control panel for static block", || {
+        app.poll_project_switch();
         app.sync_voice();
         opened |= commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel);
         opened
@@ -2392,18 +2407,19 @@ fn tray_and_hotkey_surface_localized_recognition_guidance_on_block_and_runtime_r
         realtime.backend().core().feature_readiness()["transcription_send"]["ready"] == true
     });
 
-    // Advance past feature_switches POLL_EVERY so ToggleMicInput refreshes readiness to unblocked.
+    let mut flow = astarot_ui::io_flow::IoFlow::new();
+    flow.switch(&realtime, astarot_ui::io_flow::ProjectAction::StopAll);
+    wait_until(Duration::from_secs(10), "the workflow is off", || !flow.finish_switch(&realtime));
+    assert!(realtime.backend().core().running_workflow().is_none());
+
+    // Advance past feature_switches POLL_EVERY so that the readiness is read again.
     std::thread::sleep(astarot_ui::feature_switches::POLL_EVERY + Duration::from_millis(50));
-    let mut started = false;
+    commands.drain();
+    assert_eq!(app.apply_command(turn_on()), astarot_ui::settings::CommandEffect::None);
     let mut opened_on_error = false;
     wait_until(Duration::from_secs(10), "tray runtime refusal opens control panel", || {
+        app.poll_project_switch();
         app.sync_voice();
-        if !started {
-            let effect = app.apply_command(astarot_platform::AppCommand::ToggleMicInput);
-            if effect == astarot_ui::settings::CommandEffect::None {
-                started = true;
-            }
-        }
         opened_on_error |= commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel);
         opened_on_error && realtime.snapshot().phase == RealtimePhase::Error
     });

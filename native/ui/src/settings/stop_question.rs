@@ -1,5 +1,6 @@
 //! The question before Stop all: the main window's bar, the switch of a running workflow, the
-//! control panel and the hotkey all ask it, so that none of them ends a recording by one press.
+//! control panel, the tray menu and the hotkey all ask it, so that none of them ends a recording by
+//! one press.
 use super::*;
 use crate::confirm::STOP_ALL;
 use astarot_core::controller::Core;
@@ -90,9 +91,9 @@ impl SettingsApp {
         true
     }
 
-    /// The hotkey's press, from whatever program has the keyboard: the window that asks comes to
-    /// the front. A question the control panel already shows stays there.
-    pub(super) fn ask_stop_by_hotkey(&mut self) -> CommandEffect {
+    /// The press of the hotkey or in the tray menu, from whatever program has the keyboard: the
+    /// window that asks comes to the front. A question the control panel already shows stays there.
+    pub(super) fn ask_stop_from_outside(&mut self) -> CommandEffect {
         let place = self.stop_question.as_ref().map_or(AskedIn::Main, |asked| asked.place);
         match place {
             _ if !self.ask_stop(place) => CommandEffect::None,

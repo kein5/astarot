@@ -1,5 +1,6 @@
 //! The pages over a real core, without SteamVR: each step is a turn with what a controller did.
 use super::*;
+use crate::node_graph::LiveAudienceSummary;
 use astarot_core::config::{Environment, Platform, secrets::MemoryStore};
 use astarot_core::controller::messages::plan::free_graph::{FreeGraph, WorkflowTemplate};
 use astarot_i18n::keys::{common, cpui::safeguard};
@@ -417,14 +418,6 @@ fn the_panel_grows_with_its_rows_until_half_a_row_tells_of_more() {
     // The room a question needs, a heading with four rows and a message, and six rows and a half.
     assert_eq!([1, 3, 4, 9, 50].map(|rows| panel_height(Page::Workflows, rows)), [300., 300., 356., 432., 432.]);
     assert_eq!(panel_height(Page::Log, 1), 432., "what scrolls has the most room");
-}
-
-#[test]
-fn a_feature_that_is_on_starts_until_it_runs_and_is_held_only_while_off() {
-    let [first, second, third, ..] = Feature::ALL;
-    let active = [true, true, false, false, false, false];
-    let running = [true, false, false, false, false, false];
-    assert_eq!(not_running(active, running, &[first, third]), (vec![second], vec![third]));
 }
 
 // CT-24 (docs/spec/contracts.md): the panel inside VR asks before it stops everything.
