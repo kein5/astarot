@@ -5687,6 +5687,7 @@ node_graph:
         page_notice: "The applied workflow \"{{name}}\" sets these in its nodes: {{items}}. Changing them here does not affect that workflow."
         mic_missing: "The microphone chosen in a node of the applied workflow \"{{name}}\" was not found. Reconnect it, or choose another one in that node."
         speaker_missing: "The speaker chosen in a node of the applied workflow \"{{name}}\" was not found. Reconnect it, or choose another one in that node."
+        voice_unset: "No voice is chosen in the text to speech node of the applied workflow \"{{name}}\". Choose one in that node."
         open_node: "Open the node \"{{name}}\""
         item_separator: ", "
         translate: "Translate"
@@ -5696,6 +5697,9 @@ node_graph:
         blend_hint: "0 to 1. Above 0 needs a retrieval index."
         translator: "Translator: {{name}}"
         voice: "Japanese voice"
+        credit_hint: "How to write the credit"
+        voicevox_runtime_missing: "The VOICEVOX runtime is not set up."
+        voicevox_pack_missing: "No voice pack is downloaded."
         managed: "The audio route \"Managed virtual microphone (Linux)\" sets the output device."
         read_only: "Duplicate the default workflow to change this."
         # What is chosen for a node and only shown on its card, under its settings.

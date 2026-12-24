@@ -536,7 +536,9 @@ pub(super) fn show_inspector(
                                 // The rows of the card that are the node's own: the card and this panel
                                 // show one value of each.
                                 let own = settings.state.of(meta, project, can_edit, settings.unlocked);
-                                settings.state.show_in_panel(ui, theme, &rows, panel.w, meta, &own, settings.unlocked);
+                                if let Some(way) = settings.state.show_in_panel(ui, theme, &rows, panel.w, meta, &own, settings.unlocked) {
+                                    action = Some(way);
+                                }
                                 route_section(ui, &rows, project, meta, can_edit, &mut action);
                                 file_section(ui, &rows, project, meta, can_edit, &mut action);
                                 layout_section(ui, &rows, node, meta, can_edit, &mut action);

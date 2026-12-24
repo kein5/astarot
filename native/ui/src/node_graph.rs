@@ -2324,6 +2324,12 @@ impl NodeGraphViewState {
         self.tell(GraphToast { tone, message, can_undo: false, undo_target: None });
     }
 
+    /// The browser did not open for `url`: says so with the address.
+    pub(crate) fn say_link_failed(&mut self, url: &str) {
+        let message = [astarot_i18n::keys::model_downloads::LINK_ERROR.to_string(), url.to_owned()].join("\n");
+        self.tell(GraphToast { tone: ReadoutTone::Failed, message, can_undo: false, undo_target: None });
+    }
+
     /// Renames the open workflow while recording undo history, advancing
     /// `edit_seq`, and invalidating any prior delete/rewire toast Undo so clicking the old toast
     /// Undo button can never revert the new workflow name.

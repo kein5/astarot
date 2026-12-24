@@ -145,6 +145,18 @@ impl EngineVoices {
         self.0.insert(settings.japanese_engine.clone(), voice.clone()) != Some(voice)
     }
 
+    /// Whether the speech settings take `voice` as their own.
+    pub(crate) fn takes(voice: &EngineVoice) -> bool {
+        let settings = json!({ "engine_voice_id": voice.id, "engine_voice_speaker": voice.speaker, "engine_voice_style": voice.style });
+        VoiceSettings::from_value(&settings).is_ok_and(|settings| !settings.engine_voice_id.is_empty())
+    }
+
+    /// The same voices with `voice` for `engine`.
+    pub fn with(mut self, engine: &str, voice: EngineVoice) -> Self {
+        self.0.insert(engine.to_owned(), voice);
+        self
+    }
+
     /// The value as the setting keeps it, or `None` for one of another shape. An engine this
     /// version does not know is left out, so a file saved by a later version still loads.
     pub(crate) fn normalize(value: &Value) -> Option<Value> {
@@ -155,10 +167,9 @@ impl EngineVoices {
             if engine == SPEECHCPP || !ENGINES.contains(&engine.as_str()) {
                 continue;
             }
-            // The speech settings take the voice as their own.
-            VoiceSettings::from_value(&json!({
-                "engine_voice_id": voice.id, "engine_voice_speaker": voice.speaker, "engine_voice_style": voice.style,
-            })).ok().filter(|settings| !settings.engine_voice_id.is_empty())?;
+            if !Self::takes(&voice) {
+                return None;
+            }
             voices.0.insert(engine.clone(), voice);
         }
         Some(voices.to_stored())

@@ -32,6 +32,7 @@ pub use persistence::{
 pub use objects::{
     AvatarParameters, EngineVoices, ExperimentalFeatures, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
 };
+pub use astarot_tts::settings::EngineVoice;
 pub use service_keys::{
     AuthKeys, KEY_SERVICES, KeyServices, RecognitionServices, ServiceKeys, TRANSCRIPTION_KEY_SERVICES, TranscriptionKeys, TranslationServices,
 };
