@@ -5625,6 +5625,7 @@ node_graph:
         page_notice: "適用中のワークフロー「{{name}}」は、次の項目をノードで決めています：{{items}}。ここで変えても、そのワークフローには反映されません。"
         mic_missing: "適用中のワークフロー「{{name}}」のノードで選んだマイクが見つかりません。つなぎ直すか、そのノードで選び直してください。"
         speaker_missing: "適用中のワークフロー「{{name}}」のノードで選んだスピーカーが見つかりません。つなぎ直すか、そのノードで選び直してください。"
+        voice_unset: "適用中のワークフロー「{{name}}」の読み上げのノードで、声が選ばれていません。そのノードで選んでください。"
         open_node: "ノード「{{name}}」を開く"
         item_separator: "、"
         translate: "翻訳する"
@@ -5634,6 +5635,9 @@ node_graph:
         blend_hint: "0〜1。0より大きい値には検索インデックスが必要です。"
         translator: "翻訳エンジン：{{name}}"
         voice: "日本語の声"
+        credit_hint: "クレジットの書き方"
+        voicevox_runtime_missing: "VOICEVOXの実行環境が準備されていません。"
+        voicevox_pack_missing: "声のパックが取得されていません。"
         managed: "音声経路が「管理対象の仮想マイク（Linux）」のため、出力デバイスは変更できません。"
         read_only: "既定のワークフローを複製すると変更できます。"
         # What is chosen for a node and only shown on its card, under its settings.

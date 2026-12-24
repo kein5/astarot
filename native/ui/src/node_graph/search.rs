@@ -258,6 +258,9 @@ fn own_values<'a>(common: &'a NodeConfigSummary, node: &GraphNode) -> Cow<'a, No
     if let Some(pitch) = node.own_pitch() {
         own.rvc_pitch = pitch;
     }
+    if let Some((engine, voice)) = node.own_engine_voice() {
+        own.voices = std::mem::take(&mut own.voices).with(engine, voice);
+    }
     Cow::Owned(own)
 }
 
@@ -334,8 +337,11 @@ fn describe_node(
     let settings_page = settings_page_for_kind(&node.kind);
     let way = match card_state {
         NodeCardState::StoppedBySafeMode => Some(super::inspector::InspectorAction::OpenResources),
-        // Nothing in the settings makes a service run on this system.
-        _ => settings_page.filter(|_| missing.is_some_and(|missing| missing != ng::stage2::SUMMARY_WINDOWS_ONLY)).map(super::inspector::InspectorAction::OpenCommonSettingsPage),
+        // Nothing in the settings makes a service run on this system, and the details of the node
+        // have the voices to choose from.
+        _ => settings_page
+            .filter(|_| missing.is_some_and(|missing| ![ng::stage2::SUMMARY_WINDOWS_ONLY, ng::stage2::SUMMARY_VOICE_UNSET].contains(&missing)))
+            .map(super::inspector::InspectorAction::OpenCommonSettingsPage),
     };
     let attention = if pending {
         Some(ng::stage2::STATUS_CONSENT_REQUIRED.to_string())

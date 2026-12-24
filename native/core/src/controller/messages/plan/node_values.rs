@@ -2,6 +2,10 @@
 //! language preset of a translation, the voice of a speech node, and the pitch and the blend of a
 //! voice changer.
 //!
+//! The voice of a speech node is a reference recording for speech.cpp, and one of the engine's own
+//! voices for the others. A node holds the latter with the engine it is of, and never reads with
+//! the voice of another one.
+//!
 //! - They are kept in [`GraphNode::settings`], and so in the workflow's file. The schema stays 3:
 //!   an older version keeps the keys it does not know and uses its common settings.
 //! - A node without a value follows the common settings, and a translation the preset of its
@@ -27,6 +31,7 @@ const TRANSLATION_KINDS: &[&str] = &["core.translate"];
 const DEVICE: &str = "device";
 const LANGUAGES: &str = "languagePreset";
 const VOICE: &str = "voice";
+const ENGINE_VOICE: &str = "engineVoice";
 const PITCH: &str = "pitch";
 const INDEX_RATE: &str = "indexRate";
 /// The limits of the common settings for the same values.
@@ -67,6 +72,8 @@ pub enum NodeValue {
     Languages(String),
     /// The voice of a speech node; `none` reads without a reference recording.
     Voice(String),
+    /// A voice of the engine a speech node runs with, for every engine but speech.cpp.
+    EngineVoice(EngineVoice),
     /// In semitones.
     Pitch(i64),
     /// From 0 to 1.
@@ -80,6 +87,8 @@ pub struct NodeValues {
     pub speaker: Option<Saved>,
     pub output: Option<String>,
     pub voice: Option<String>,
+    /// The voice of an engine, with the engine it is of.
+    pub engine_voice: Option<(&'static str, EngineVoice)>,
     pub pitch: Option<i64>,
     pub index_rate: Option<f64>,
     /// The recognition engine of the microphone and of the speaker.
@@ -108,13 +117,19 @@ fn one_of(kind: &str) -> &'static [&'static str] {
 fn keys(kind: &str) -> &'static [&'static str] {
     match kind {
         "core.mic" | "core.speaker" | "core.output" => &[DEVICE],
-        // A reference recording of speech.cpp. The voices of the other engines are in the settings.
         SPEECH | "core.tts.irodori" => &[VOICE],
         kind if runtime_of(kind).is_some_and(|runtime| runtime.engine == SPEECHCPP) => &[VOICE],
+        kind if voices_of(kind).is_some() => &[ENGINE_VOICE],
         "core.rvc" => &[PITCH, INDEX_RATE],
         "core.translate" => &[LANGUAGES],
         _ => &[],
     }
+}
+
+/// The engine whose voices a speech node of `kind` reads with. `None` for speech.cpp, which reads
+/// with a reference recording, and for what is no speech node.
+pub fn voices_of(kind: &str) -> Option<&'static str> {
+    runtime_of(kind).filter(|runtime| runtime.feature == SPEECH && runtime.engine != SPEECHCPP).map(|runtime| runtime.engine)
 }
 
 impl GraphNode {
@@ -150,6 +165,15 @@ impl GraphNode {
         self.own(VOICE)?.as_str().filter(|voice| !voice.trim().is_empty() && plain(voice, VOICE_CHARS))
     }
 
+    /// The voice of its engine that a speech node holds, with that engine.
+    pub fn own_engine_voice(&self) -> Option<(&'static str, EngineVoice)> {
+        let held = self.own(ENGINE_VOICE)?;
+        let text = |field: &str| held.get(field)?.as_str().map(str::to_owned);
+        let engine = voices_of(&self.kind).filter(|engine| text("engine").as_deref() == Some(*engine))?;
+        let voice = EngineVoice { id: text("id")?, speaker: text("speaker")?, style: text("style")? };
+        EngineVoices::takes(&voice).then_some((engine, voice))
+    }
+
     pub fn own_pitch(&self) -> Option<i64> {
         self.own(PITCH)?.as_i64().filter(|pitch| PITCHES.contains(pitch))
     }
@@ -167,6 +191,10 @@ impl GraphNode {
             NodeValue::Output { id, name } => (DEVICE, json!({ "id": id, "name": name })),
             NodeValue::Languages(tab) => (LANGUAGES, json!(tab)),
             NodeValue::Voice(voice) => (VOICE, json!(voice)),
+            NodeValue::EngineVoice(voice) => (
+                ENGINE_VOICE,
+                json!({ "engine": voices_of(&self.kind), "id": voice.id, "speaker": voice.speaker, "style": voice.style }),
+            ),
             NodeValue::Pitch(pitch) => (PITCH, json!(pitch)),
             NodeValue::IndexRate(rate) => (INDEX_RATE, json!(rate)),
         };
@@ -180,6 +208,7 @@ impl GraphNode {
             NodeValue::Output { .. } => next.output_choice().is_some(),
             NodeValue::Languages(_) => next.own_languages().is_some(),
             NodeValue::Voice(_) => next.own_voice().is_some(),
+            NodeValue::EngineVoice(_) => next.own_engine_voice().is_some(),
             NodeValue::Pitch(_) => next.own_pitch().is_some(),
             NodeValue::IndexRate(_) => next.own_index_rate().is_some(),
         };
@@ -192,7 +221,7 @@ impl GraphNode {
     /// Whether the node holds a setting of its own.
     pub fn has_own(&self) -> bool {
         self.capture_choice().is_some() || self.output_choice().is_some() || self.own_languages().is_some()
-            || self.own_voice().is_some() || self.own_pitch().is_some() || self.own_index_rate().is_some()
+            || self.own_voice().is_some() || self.own_engine_voice().is_some() || self.own_pitch().is_some() || self.own_index_rate().is_some()
     }
 
     /// Drops the node's own settings: it follows the common ones again. Answers whether it had any.
@@ -206,6 +235,7 @@ impl GraphNode {
 
     fn same_own(&self, other: &Self) -> bool {
         self.own_engine() == other.own_engine() && self.capture_choice() == other.capture_choice() && self.output_choice() == other.output_choice() && self.own_voice() == other.own_voice()
+            && self.own_engine_voice() == other.own_engine_voice()
             && self.own_pitch() == other.own_pitch() && self.own_index_rate() == other.own_index_rate()
     }
 }
@@ -352,6 +382,7 @@ impl Project {
             speaker: of("core.speaker").and_then(GraphNode::capture_choice),
             output: of("core.output").and_then(GraphNode::output_choice).map(|(id, _)| id.to_owned()),
             voice: speech.and_then(GraphNode::own_voice).map(str::to_owned),
+            engine_voice: speech.and_then(GraphNode::own_engine_voice),
             pitch: conversion.and_then(GraphNode::own_pitch),
             index_rate: conversion.and_then(GraphNode::own_index_rate),
             recognition: [heard(TextSource::Mic), heard(TextSource::Speaker)],
@@ -370,7 +401,8 @@ impl NodeValues {
     /// The speech settings with the nodes' voice and output device over them. On the managed route
     /// (Linux) speech plays on the route itself, and the device waits.
     ///
-    /// Another engine than the common one reads with the voice last chosen for it, in `voices`.
+    /// An engine reads with the node's voice of it. Without one, another engine than the common one
+    /// reads with the voice last chosen for it, in `voices`.
     pub(crate) fn over_voice(&self, common: &VoiceSettings, voices: &EngineVoices) -> VoiceSettings {
         let mut settings = common.clone();
         if let Some(engine) = self.speech {
@@ -386,6 +418,11 @@ impl NodeValues {
         }
         if let Some(voice) = &self.voice {
             settings.japanese_voice.clone_from(voice);
+        }
+        if let Some((_, voice)) = self.engine_voice.as_ref().filter(|(engine, _)| *engine == settings.japanese_engine) {
+            settings.engine_voice_id.clone_from(&voice.id);
+            settings.engine_voice_speaker.clone_from(&voice.speaker);
+            settings.engine_voice_style.clone_from(&voice.style);
         }
         if let Some(device) = self.output.as_ref().filter(|_| settings.routing != "managed") {
             settings.output_device.clone_from(device);
@@ -623,6 +660,7 @@ mod tests {
             speaker: Some(Saved { auto: true, ..Saved::default() }),
             output: Some("headphones".into()),
             voice: Some("aoi".into()),
+            engine_voice: None,
             pitch: Some(3),
             index_rate: Some(0.5),
             recognition: [Some("SpeechCpp"); 2],
@@ -699,6 +737,41 @@ mod tests {
         assert_eq!(read("voicevox", &voice("aivis", "8")).1, "3", "never a voice of another engine");
         assert_eq!(read("coeiroink", &voice("aivis", "8")), expected("coeiroink", "", ""), "none is chosen yet");
         assert_eq!(read(SPEECHCPP, &voice("aivis", "8")).0, SPEECHCPP);
+    }
+
+    #[test]
+    fn a_node_reads_with_its_own_voice_of_its_engine_alone() {
+        let voice = |id: &str| EngineVoice { id: id.into(), speaker: "ずんだもん".into(), style: "ノーマル".into() };
+        let mut plan = Project { graph: canonical(), ..core(tempfile::tempdir().unwrap().path(), Services::default()).default_project() };
+        let set = |plan: &mut Project, kind: &str| {
+            let speech = node(&mut plan.graph, "tts.self");
+            (speech.kind, speech.version) = (kind.into(), super::super::runtimes::OWN_RUNTIME);
+        };
+        set(&mut plan, "core.tts.speechcpp");
+        assert!(!node(&mut plan.graph, "tts.self").set_own(&NodeValue::EngineVoice(voice("3"))), "speech.cpp reads with a recording");
+        set(&mut plan, "core.tts.voicevox_app");
+        for id in ["", "a", "3\n"] {
+            assert!(!node(&mut plan.graph, "tts.self").set_own(&NodeValue::EngineVoice(voice(id))), "{id:?}");
+        }
+        assert!(node(&mut plan.graph, "tts.self").set_own(&NodeValue::EngineVoice(voice("3"))));
+        assert!(!node(&mut plan.graph, "tts.self").set_own(&NodeValue::EngineVoice(voice("3"))) && node(&mut plan.graph, "tts.self").has_own());
+        let read = |plan: &Project, engine: &str| {
+            let common = VoiceSettings { japanese_engine: engine.into(), engine_voice_id: "8".into(), engine_voice_speaker: "四国めたん".into(), ..VoiceSettings::default() };
+            let over = plan.node_values().over_voice(&common, &EngineVoices::default());
+            (over.japanese_engine, over.engine_voice_id, over.engine_voice_speaker)
+        };
+        let own = ("voicevox".to_owned(), "3".to_owned(), "ずんだもん".to_owned());
+        assert_eq!([read(&plan, "voicevox"), read(&plan, "aivis")], [own.clone(), own]);
+
+        // The node runs with another engine now: the voice is not of it, and its own is not known.
+        set(&mut plan, "core.tts.aivis");
+        assert!(!node(&mut plan.graph, "tts.self").has_own());
+        assert_eq!(read(&plan, "aivis").1, "8", "the voice of the settings");
+        assert_eq!(read(&plan, "voicevox").1, "", "none is chosen for this engine");
+        // It is still the node's if the engine comes back, until the node follows the settings.
+        set(&mut plan, "core.tts.voicevox_app");
+        assert!(node(&mut plan.graph, "tts.self").clear_own());
+        assert_eq!(read(&plan, "voicevox").1, "8");
     }
 
     #[test]

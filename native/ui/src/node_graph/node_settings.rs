@@ -9,24 +9,27 @@
 //! - What is typed is kept only while its field has the keyboard ([`Draft`]). Enter, leaving the
 //!   field or a step takes it once; Escape drops it.
 //! - A node has a row only for what one press can change. The models have a list of their own in the
-//!   panel ([`node_models`](super::node_models)), and a permission or the terms of a voice stay in
-//!   the settings that show them.
+//!   panel ([`node_models`](super::node_models)), and a permission stays in the settings that show it.
+//! - A voice of VOICEVOX and the other engines comes with a credit and terms, which have to stand
+//!   under its choice. The panel has room for them, so it alone changes the voice
+//!   ([`SettingId::on_card`]); the card says which one is chosen.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::time::Duration;
 
-use astarot_core::config::{Config, TABS, keys};
+use astarot_core::config::{Config, EngineVoice, EngineVoices, TABS, keys};
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::GraphNode;
-use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved};
+use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved, voices_of};
 use astarot_i18n::keys::config_page::device as device_text;
 use astarot_i18n::keys::cpui::settings::{translation as feedback, tts as tts_text};
 use astarot_i18n::keys::node_graph as ng;
+use astarot_i18n::keys::voice_ui::voicevox as voicevox_text;
 use astarot_i18n::keys::{voice as voice_text, voice_ui};
 use astarot_i18n::tr;
 use cpui::{Key, Response, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_readout, working_field};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_readout, text_link, working_field};
 use serde_json::Value;
 
 use super::edit_session::UNSAVED_ID;
@@ -34,9 +37,11 @@ use super::card_frame::{CardField, CardSettingsLayout, card_setting_row, card_se
 use super::inspector::{InspectorAction, InspectorRowLayout};
 use super::search::NodeMeta;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::engine_voices::{self, TermsButton, VoiceCheck};
 use crate::device_page::{self, DeviceList, Source, device_choices, device_options};
 use crate::language_settings::engine_label;
 use crate::setting_rows::work_of;
+use crate::settings_frame::PageId;
 use crate::{rvc_page, tts_page};
 
 /// How long a stepped or typed number rests before it is taken: holding a step is one change.
@@ -55,6 +60,8 @@ pub enum SettingId {
     RvcPitch,
     RvcBlend,
     Voice,
+    /// A voice of the engine that a speech node runs with, for every engine but speech.cpp.
+    EngineVoice,
     OutputDevice,
 }
 
@@ -64,12 +71,17 @@ impl SettingId {
         self == Self::Translate
     }
 
+    /// Whether the card has its field too. The others are in the detail panel alone.
+    fn on_card(self) -> bool {
+        self != Self::EngineVoice
+    }
+
     /// The space its field takes on a card.
     fn card_field(self) -> CardField {
         match self {
             Self::MicAuto | Self::SpeakerAuto | Self::Translate => CardField::Switch,
             Self::RvcPitch | Self::RvcBlend => CardField::Number,
-            Self::MicDevice | Self::SpeakerDevice | Self::LanguagePreset | Self::Voice | Self::OutputDevice => CardField::Words,
+            Self::MicDevice | Self::SpeakerDevice | Self::LanguagePreset | Self::Voice | Self::EngineVoice | Self::OutputDevice => CardField::Words,
         }
     }
 }
@@ -134,6 +146,8 @@ pub struct CommonValues {
     pub speaker: CommonCapture,
     /// The speech settings (`VOICE_SETTINGS`).
     pub voice: Value,
+    /// The voice last chosen for each engine.
+    pub voices: EngineVoices,
     /// The output devices, once the core has listed them.
     pub outputs: Option<Vec<(String, String)>>,
     pub outputs_failed: bool,
@@ -202,6 +216,14 @@ pub struct NodeSettings {
     pub values: CommonValues,
     /// The lists of the microphones, the speakers and the outputs.
     lists: [DeviceRead; 3],
+    /// The voices of the engine whose node the detail panel shows.
+    voices: VoiceCheck,
+    /// The engine to ask for its voices before the next frame, with its address.
+    ask_voices: Option<(&'static str, String)>,
+    /// Whether the list of in-app VOICEVOX was read since the panel opened.
+    voices_read: bool,
+    /// The page of a voice's terms that was pressed.
+    link: Option<String>,
     push_seq: u64,
     was_ready: bool,
     draft: Option<Draft>,
@@ -345,6 +367,18 @@ impl NodeSettings {
             list.asked &= !list.failed;
         }
         self.lists[2].asked = false;
+        self.voices_read = false;
+    }
+
+    /// Another screen is shown in place of the graph. What was downloaded there is read again as the
+    /// graph comes back.
+    pub(crate) fn left(&mut self) {
+        self.voices_read = false;
+    }
+
+    /// The page to open for the user.
+    pub(crate) fn take_link(&mut self) -> Option<String> {
+        self.link.take()
     }
 
     /// How much taller the settings make each opened card.
@@ -362,7 +396,7 @@ impl NodeSettings {
     /// The rows on the card of a node, for the space they take: the settings that are changed there,
     /// then what is only shown. A card without any has nothing to open.
     pub(super) fn fields(&self, meta: &NodeMeta) -> Vec<CardField> {
-        self.ids(meta).iter().map(|id| id.card_field()).chain(meta.values.iter().map(|_| CardField::Value)).collect()
+        self.ids(meta).iter().filter(|id| id.on_card()).map(|id| id.card_field()).chain(meta.values.iter().map(|_| CardField::Value)).collect()
     }
 
     /// The order to draw the cards in: the opened ones last, over the cards they reach, and the
@@ -448,6 +482,8 @@ impl NodeSettings {
         if ready != self.was_ready {
             self.was_ready = ready;
             self.lists = Default::default();
+            self.voices = VoiceCheck::default();
+            self.voices_read = false;
             self.push_seq = link.map_or(0, CoreLink::push_seq);
         }
         if let Some(link) = link.filter(|_| ready) {
@@ -457,6 +493,10 @@ impl NodeSettings {
     }
 
     fn read_lists(&mut self, link: &CoreLink) {
+        if let Some((engine, url)) = self.ask_voices.take() {
+            self.voices.ask(link, engine, &url);
+        }
+        self.voices.poll(link);
         let [mic, speaker, outputs] = &mut self.lists;
         mic.poll(link, "selectable_mic_device_options", device_options);
         speaker.poll(link, "selectable_speaker_device_options", device_options);
@@ -491,6 +531,7 @@ impl NodeSettings {
             mic: capture(Source::Mic, mic),
             speaker: capture(Source::Speaker, speaker),
             voice: config.get("VOICE_SETTINGS"),
+            voices: EngineVoices::of(config),
             outputs: (!outputs.loading()).then(|| outputs.listed.clone()),
             outputs_failed: outputs.failed,
             direct: rvc_page::with_defaults(&config.read_json(keys::DIRECT_VOICE_SETTINGS)),
@@ -515,6 +556,11 @@ impl NodeSettings {
             }
             (SettingId::LanguagePreset, SettingValue::Choice(tab)) => NodeValue::Languages(tab),
             (SettingId::Voice, SettingValue::Text(name)) => NodeValue::Voice(name),
+            (SettingId::EngineVoice, SettingValue::Choice(id)) => {
+                let listed = engine_voices::voices(self.voices.last());
+                engine_voices::listed(listed, &id)?;
+                NodeValue::EngineVoice(engine_voices::chosen(listed, &id))
+            }
             (SettingId::OutputDevice, SettingValue::Choice(device)) => {
                 let listed = self.values.outputs.iter().flatten().find(|(id, _)| *id == device);
                 NodeValue::Output { name: listed.map(|(_, name)| name.clone()).unwrap_or_default(), id: device }
@@ -575,10 +621,49 @@ impl NodeSettings {
             "core.translate" if meta.route_id.is_none() => &[SettingId::LanguagePreset],
             "core.translate" => &[SettingId::Translate, SettingId::LanguagePreset],
             "core.rvc" => &[SettingId::RvcPitch, SettingId::RvcBlend],
-            // The voices of the other engines come with terms to read: the common settings show them.
             "core.tts.speechcpp" => &[SettingId::Voice],
+            kind if voices_of(kind).is_some() => &[SettingId::EngineVoice],
             "core.output" => &[SettingId::OutputDevice],
             _ => &[],
+        }
+    }
+
+    /// The address an engine is asked at. In-app VOICEVOX has none.
+    fn address_of(&self, engine: &str) -> String {
+        tts_page::installed_engine(engine).map_or_else(String::new, |installed| {
+            self.values.voice.get(installed.url_field).and_then(Value::as_str).unwrap_or(installed.example).to_owned()
+        })
+    }
+
+    /// The voices of `engine` as it answered last.
+    fn voices_answer(&self, engine: &str) -> Option<&Value> {
+        self.voices.answer(engine, &self.address_of(engine))
+    }
+
+    /// The row of the voice of `engine`: the node's `own`, or the one last chosen for the engine.
+    fn voice_row(&self, row: NodeSetting, engine: &str, own: Option<&EngineVoice>, common: Option<&EngineVoice>) -> NodeSetting {
+        let answer = self.voices_answer(engine);
+        let voices = engine_voices::voices(answer);
+        let saved = own.or(common).filter(|voice| !voice.id.is_empty());
+        let mut options = engine_voices::options(engine, voices, saved);
+        if saved.is_some() {
+            // Once a voice is chosen, none is no choice: "Use common settings" takes it back.
+            options.remove(0);
+        }
+        let reason = if self.voices.is_pending() || answer.is_none() && engine == tts_page::VOICEVOX_CORE {
+            Some(feedback::LOADING.to_string())
+        } else if let Some(installed) = tts_page::installed_engine(engine) {
+            let (tone, words) = engine_voices::installed_readout(installed, answer, false);
+            let without = answer.and_then(engine_voices::no_voices).map(|(_, words)| words.to_string());
+            if tone == ReadoutTone::Active { without } else { Some(words) }
+        } else {
+            engine_voices::in_app_missing(answer).map(|key| key.to_string())
+        };
+        NodeSetting {
+            input: SettingInput::Choice { value: saved.map(|voice| engine_voices::shown_id(engine, voices, voice)).unwrap_or_default(), options },
+            disabled: row.disabled || voices.is_empty(),
+            reason,
+            ..row
         }
     }
 
@@ -648,6 +733,12 @@ impl NodeSettings {
                 let input = SettingInput::Text { value: tts_page::voice_shown(own.unwrap_or(common)).to_owned(), placeholder: voice_ui::VOICE_NONE.to_string() };
                 NodeSetting { hint: Some(voice_ui::VOICE_LIST_HINT.to_string()), ..row(ng::settings::VOICE.to_string(), own.is_some(), input) }
             }
+            SettingId::EngineVoice => {
+                let engine = voices_of(&meta.kind).unwrap_or_default();
+                let own = node.and_then(GraphNode::own_engine_voice).map(|(_, voice)| voice);
+                let row = row(voice_ui::engine::VOICE.to_string(), own.is_some(), SettingInput::Switch(false));
+                self.voice_row(row, engine, own.as_ref(), values.voices.get(engine))
+            }
             SettingId::OutputDevice => {
                 let own = node.and_then(GraphNode::output_choice);
                 let common = values.voice.get("output_device").and_then(Value::as_str).unwrap_or_default();
@@ -710,7 +801,7 @@ impl NodeSettings {
     ) -> RowsUse {
         self.want_lists(ui, rows);
         let mut seen = RowsUse::default();
-        for row in rows {
+        for row in rows.iter().filter(|row| row.id.on_card()) {
             let mut field = None;
             let ground = card_setting_row(ui, theme, layout, width, &row.label, row.id.card_field(), |ui| {
                 let name = format!("{}: {}", meta.title, row.label);
@@ -779,10 +870,10 @@ impl NodeSettings {
 
     /// Draws the rows that no other section of the detail panel has: the settings of the node's own.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn show_in_panel(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, layout: &InspectorRowLayout<'_>, panel_width: f32, meta: &NodeMeta, rows: &[NodeSetting], unlocked: bool) {
+    pub(super) fn show_in_panel(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, layout: &InspectorRowLayout<'_>, panel_width: f32, meta: &NodeMeta, rows: &[NodeSetting], unlocked: bool) -> Option<InspectorAction> {
         let rows: Vec<NodeSetting> = rows.iter().filter(|row| !row.id.is_of_route()).cloned().collect();
         if rows.is_empty() {
-            return;
+            return None;
         }
         self.drew.panel = true;
         if self.panel.as_ref() != Some(&meta.id) {
@@ -793,6 +884,7 @@ impl NodeSettings {
         let stacked = layout.stacks_in(panel_width);
         // These rows change the node by its edits, never by an action of the panel.
         let mut actions = Vec::new();
+        let mut open = None;
         let translation = meta.kind == "core.translate";
         layout.section(ui, &ng::settings::SECTION.to_string(), |ui| {
             if meta.replaced_by.is_some() {
@@ -813,6 +905,11 @@ impl NodeSettings {
                 // A switch ends where the other switches of the panel do.
                 if matches!(row.input, SettingInput::Switch(_)) {
                     layout.control_row(ui, &row.label, below.as_deref(), show);
+                } else if row.id == SettingId::EngineVoice {
+                    // The style ends the name of a voice, and only the whole width has room for it.
+                    layout.stacked_row(ui, &row.label, below.as_deref(), |ui| {
+                        ui.column().w_fill().children(show);
+                    });
                 } else {
                     // Two languages and the number of their preset need more than a number does.
                     let wide = if row.id == SettingId::LanguagePreset && !stacked { 1.1 } else { 1.0 };
@@ -827,6 +924,9 @@ impl NodeSettings {
                 }
                 if let Some(problem) = self.problem_of(row) {
                     status_readout(ui, theme, ReadoutTone::Failed, &problem);
+                }
+                if row.id == SettingId::EngineVoice {
+                    open = self.under_voice(ui, theme, layout, stacked, meta, row);
                 }
             }
             layout.divider(ui);
@@ -860,6 +960,50 @@ impl NodeSettings {
                 });
             }
         });
+        open
+    }
+
+    /// What stands under the choice of an engine's voice: what the voice asks of its user, the way to
+    /// what in-app VOICEVOX lacks, and the check of an installed engine. Its voices are listed by
+    /// that check alone, as on the page of text to speech.
+    fn under_voice(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, layout: &InspectorRowLayout<'_>, stacked: bool, meta: &NodeMeta, row: &NodeSetting) -> Option<InspectorAction> {
+        let engine = voices_of(&meta.kind)?;
+        let Some(installed) = tts_page::installed_engine(engine) else {
+            if !self.voices_read && self.was_ready {
+                self.voices_read = true;
+                self.ask_voices = Some((engine, String::new()));
+                ui.request_repaint();
+            }
+            let answer = self.voices_answer(engine);
+            let missing = engine_voices::in_app_missing(answer).is_some();
+            let SettingInput::Choice { value, .. } = &row.input else { return None };
+            let mut link = None;
+            if let Some(voice) = engine_voices::listed(engine_voices::voices(answer), value) {
+                let converted = self.values.voice.get("conversion").and_then(Value::as_str) == Some("on");
+                ui.column().w_fill().py(theme.spacing.xsmall).children(|ui| {
+                    link = engine_voices::show_terms(ui, theme, voice, converted, TermsButton::RowEnd { under: stacked }, |ui, credit| credit_hint(ui, theme, credit), &mut |_| ());
+                });
+            }
+            self.link = link.or(self.link.take());
+            let way = InspectorAction::OpenCommonSettingsPage(PageId::Tts);
+            let label = super::idle::way_label(&way).filter(|_| missing)?;
+            return text_link(ui, theme, &label, None).clicked().then_some(way);
+        };
+        let url = self.address_of(engine);
+        if let Some(credit) = engine_voices::engine_credit(engine) {
+            ui.text(credit).w_fill().my(theme.spacing.xsmall).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+        }
+        layout.divider(ui);
+        let (tone, words) = engine_voices::installed_readout(installed, self.voices_answer(engine), false);
+        let again = voice_ui::engine::RECHECK.to_string();
+        let spoken = [installed.name, again.as_str()].join(": ");
+        let off = !self.was_ready || self.voices.is_pending();
+        let connected = (tone == ReadoutTone::Active).then_some(words);
+        if layout.action_row(ui, "check-engine", installed.name, connected.as_deref(), &again, Some(&spoken), false, off).clicked() {
+            self.ask_voices = Some((engine, url));
+            ui.request_repaint();
+        }
+        None
     }
 
     /// Draws the field of a row and takes what the user does with it. Answers its response, and
@@ -1063,6 +1207,12 @@ impl NodeSettings {
     }
 }
 
+/// The mark beside a credit, whose tooltip says where the credit has to be written.
+fn credit_hint(ui: &mut Ui<'_>, theme: &SegalTheme, credit: &str) {
+    let hint = [tr!(voicevox_text::CREDIT_HINT, credit = credit).to_string(), voicevox_text::READING_TERMS.to_string()].join("\n");
+    super::log_times::info_mark(ui, theme, theme.typography.body.round(), &ng::settings::CREDIT_HINT.to_string(), &hint);
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::search::build_node_catalog;
@@ -1157,9 +1307,10 @@ mod tests {
         for engine in ["speechcpp", "voicevox"] {
             shown.settings.values.voice["japanese_engine"] = json!(engine);
             assert_eq!(ids(&shown, "core.tts.speechcpp"), [Voice]);
-            assert_eq!(ids(&shown, "core.tts.voicevox_app"), []);
+            assert_eq!(ids(&shown, "core.tts.voicevox_app"), [SettingId::EngineVoice]);
+            assert_eq!(ids(&shown, "core.tts.voicevox_core"), [SettingId::EngineVoice]);
         }
-        for kind in ["core.asr.speechcpp", "core.asr.groq", "core.tts.voicevox_core", "core.chatbox", "core.caption", "core.file.wav", "core.talk_ai", "core.plugin", "core.chat", "core.ocr"] {
+        for kind in ["core.asr.speechcpp", "core.asr.groq", "core.chatbox", "core.caption", "core.file.wav", "core.talk_ai", "core.plugin", "core.chat", "core.ocr"] {
             assert_eq!(ids(&shown, kind), [], "{kind}");
         }
         // A translation of no route has none of its settings.
@@ -1189,6 +1340,91 @@ mod tests {
         let row = shown.row("core.mic", SettingId::MicDevice, true, true);
         assert_eq!((row.disabled, row.reason), (true, Some(feedback::LOADING.to_string())));
         assert!(!shown.row("core.mic", SettingId::MicAuto, true, true).disabled);
+    }
+
+    /// Two voices as the core answers them, the first with terms of its own.
+    fn answer(engine: &str) -> Value {
+        json!({ "engine": engine, "connected": true, "version": "1", "error_code": null, "voices": [
+            { "id": "10", "speaker": "雨晴はう", "style": "ノーマル", "credit": "VOICEVOX:雨晴はう", "terms": "https://amehau.com/?page_id=225", "restrictions": ["no_voice_conversion"] },
+            { "id": "3", "speaker": "ずんだもん", "style": "ノーマル", "credit": "VOICEVOX:ずんだもん", "terms": "https://zunko.jp/con_ongen_kiyaku.html", "restrictions": [] },
+        ] })
+    }
+
+    #[test]
+    fn a_node_chooses_among_the_voices_of_its_own_engine() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut shown = Shown::new();
+        let (app, core) = ("core.tts.voicevox_app", "core.tts.voicevox_core");
+        let voice = |shown: &Shown, kind: &str| {
+            let row = shown.row(kind, SettingId::EngineVoice, true, true);
+            let SettingInput::Choice { value, options } = row.input else { panic!("a choice") };
+            (value, options.into_iter().map(|(id, _)| id).collect::<Vec<_>>(), row.disabled, row.reason)
+        };
+        // An installed engine lists its voices once the user checks it, and in-app VOICEVOX by itself.
+        assert_eq!(voice(&shown, app), (String::new(), vec![String::new()], true, Some(tts_text::CHECK_ON_REQUEST.to_string())));
+        assert_eq!(voice(&shown, core).3, Some(feedback::LOADING.to_string()));
+        shown.settings.voices.set_for_test("voicevox", "http://127.0.0.1:50021", answer("voicevox"));
+        assert_eq!(voice(&shown, app), (String::new(), vec!["".into(), "10".into(), "3".into()], false, None));
+        assert_eq!(voice(&shown, core).1, [""], "never the voices of another engine");
+
+        // The one last chosen for the engine shows until the node holds its own.
+        shown.settings.values.voices = std::mem::take(&mut shown.settings.values.voices)
+            .with("voicevox", EngineVoice { id: "8".into(), speaker: "春日部つむぎ".into(), style: "ノーマル".into() });
+        assert_eq!(voice(&shown, app), ("8".into(), vec!["8".into(), "10".into(), "3".into()], false, None));
+        let taken = shown.settings.node_value(SettingId::EngineVoice, SettingValue::Choice("3".into()));
+        let zundamon = EngineVoice { id: "3".into(), speaker: "ずんだもん".into(), style: "ノーマル".into() };
+        assert_eq!(taken, Some(NodeValue::EngineVoice(zundamon)));
+        assert_eq!(shown.settings.node_value(SettingId::EngineVoice, SettingValue::Choice("99".into())), None);
+
+        // The engine gave its voices other ids: the names find the voice that is read with, and the
+        // voice that has the id now is another choice.
+        let mut moved = answer("voicevox");
+        (moved["voices"][0]["id"], moved["voices"][1]["id"]) = (json!("3"), json!("7"));
+        let saved = |shown: &mut Shown, speaker: &str| {
+            let voice = EngineVoice { id: "3".into(), speaker: speaker.into(), style: "ノーマル".into() };
+            shown.settings.values.voices = std::mem::take(&mut shown.settings.values.voices).with("voicevox", voice);
+        };
+        shown.settings.voices.set_for_test("voicevox", "http://127.0.0.1:50021", moved);
+        saved(&mut shown, "ずんだもん");
+        assert_eq!(voice(&shown, app), ("7".into(), vec!["3".into(), "7".into()], false, None));
+        saved(&mut shown, "春日部つむぎ");
+        let (value, options, ..) = voice(&shown, app);
+        assert!(value != "3" && options == [value.as_str(), "3", "7"], "{value} {options:?}");
+
+        // In-app VOICEVOX reads by the id alone, and so do its credit and its terms.
+        shown.settings.voices.set_for_test("voicevox_core", "", answer("voicevox_core"));
+        let renamed = EngineVoice { id: "10".into(), speaker: "ずんだもん".into(), style: "ノーマル".into() };
+        shown.settings.values.voices = std::mem::take(&mut shown.settings.values.voices).with("voicevox_core", renamed);
+        assert_eq!(voice(&shown, core).0, "10");
+        shown.settings.values.voices = Default::default();
+        shown.settings.voices.set_for_test("voicevox", "http://127.0.0.1:50021", answer("voicevox"));
+
+        // After a change of the address the voices of the address before are not offered.
+        shown.settings.values.voice["voicevox_url"] = json!("http://127.0.0.1:50099");
+        assert!(voice(&shown, app).2);
+        let said = |shown: &mut Shown, kind: &str, answer: Value| {
+            let (engine, url) = if kind == core { ("voicevox_core", "") } else { ("voicevox", "http://127.0.0.1:50099") };
+            shown.settings.voices.set_for_test(engine, url, answer);
+            voice(shown, kind).3
+        };
+        let gone = json!({ "engine": "voicevox", "connected": false, "error_code": "tts_engine_not_ready", "voices": [] });
+        assert_eq!(said(&mut shown, app, gone), Some(voice_ui::engine::NOT_CONNECTED.to_string()));
+        let empty = json!({ "engine": "voicevox", "connected": true, "error_code": null, "voices": [] });
+        assert_eq!(said(&mut shown, app, empty), Some(voice_ui::engine::NO_VOICES.to_string()));
+        // In-app VOICEVOX lists the voices of its packs before its runtime is set up.
+        let mut unready = answer("voicevox_core");
+        unready["error_code"] = json!("voicevox_runtime_missing");
+        assert_eq!(said(&mut shown, core, unready), Some(ng::settings::VOICEVOX_RUNTIME_MISSING.to_string()));
+        assert!(!voice(&shown, core).2, "a voice can be chosen before that");
+    }
+
+    #[test]
+    fn the_card_says_the_voice_and_the_panel_alone_changes_it() {
+        let shown = Shown::new();
+        let meta = shown.meta("core.tts.voicevox_app");
+        assert_eq!(shown.settings.ids(&meta), [SettingId::EngineVoice]);
+        assert_eq!(shown.settings.fields(&meta).len(), meta.values.len(), "its credit and its terms have no room on the card");
+        assert!(shown.settings.fields(&shown.meta("core.tts.speechcpp")).contains(&CardField::Words));
     }
 
     #[test]

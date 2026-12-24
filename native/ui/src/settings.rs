@@ -27,6 +27,8 @@ use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, key
 use astarot_core::controller::audio_devices::Source as MicSource;
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::GraphNode;
+use astarot_core::controller::messages::plan::node_values::voices_of;
+use astarot_core::controller::messages::plan::runtimes::SettingsEngines;
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
 use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
@@ -1297,10 +1299,18 @@ impl SettingsApp {
         Some((project, node))
     }
 
+    /// The speech node of the applied workflow, with its workflow, when it reads with the voices of
+    /// another engine than the common settings.
+    fn node_of_another_voice(&self) -> Option<(Project, GraphNode)> {
+        let project = self.core_link.as_ref()?.backend().core().active_project()?;
+        let (_, other) = project.node_values().other_engines(&SettingsEngines::read(&self.config));
+        let node = project.graph.node_in_use("core.tts").filter(|node| other && voices_of(&node.kind).is_some())?.clone();
+        Some((project, node))
+    }
+
     /// Says on a page of the common settings that the applied workflow does not take its values,
     /// where a node holds its own.
     fn tell_node_values(&self, ui: &mut Ui<'_>, theme: &SegalTheme, page: PageId) {
-        use astarot_core::controller::messages::plan::runtimes::SettingsEngines;
         use astarot_i18n::keys::config_page::{device as device_text, transcription::select_transcription_engine};
         use astarot_i18n::keys::{node_graph::settings as node_text, voice as voice_text, voice_ui};
         if !matches!(page, PageId::Transcription | PageId::Device | PageId::Tts | PageId::Rvc) {
@@ -1313,7 +1323,7 @@ impl SettingsApp {
         let items: &[(bool, astarot_i18n::Key)] = match page {
             PageId::Transcription => &[(recognition, select_transcription_engine::LABEL), (values.mic.is_some(), device_text::SECTION_LABEL_MIC)],
             PageId::Device => &[(values.mic.is_some(), device_text::SECTION_LABEL_MIC), (values.speaker.is_some(), device_text::SECTION_LABEL_SPEAKER)],
-            PageId::Tts => &[(speech, voice_ui::engine::LABEL), (values.output.is_some(), voice_text::OUTPUT_DEVICE), (values.voice.is_some(), node_text::VOICE)],
+            PageId::Tts => &[(speech, voice_ui::engine::LABEL), (values.output.is_some(), voice_text::OUTPUT_DEVICE), (values.voice.is_some() || values.engine_voice.is_some(), node_text::VOICE)],
             _ => &[(values.pitch.is_some(), voice_text::VC_RVC_PITCH), (values.index_rate.is_some(), voice_text::VC_RVC_INDEX_RATE)],
         };
         let items: Vec<String> = items.iter().filter(|(own, _)| *own).map(|(_, label)| label.to_string()).collect();
@@ -1497,6 +1507,21 @@ impl SettingsApp {
                                 self.page_to_open = Some(PageId::Vr);
                             }
                         });
+                    });
+                }
+            }
+            PageId::Tts => {
+                // This page lists the voices of its own engine. The node of another one has its own list.
+                let block = self.setup_monitor.readiness().block(Feature::Tts);
+                let unset = block.is_some_and(|block| std::iter::once(&block.reason).chain(&block.missing).any(|item| item == "tts_engine_voice"));
+                if let Some((project, node)) = if unset { self.node_of_another_voice() } else { None } {
+                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        status_readout(ui, theme, ReadoutTone::Warning, &tr!(node_text::VOICE_UNSET, name = project.name.as_str()).to_string());
+                        let open = crate::node_graph::search::open_node_link(ui, theme, &node);
+                        page.tab_stop(&open);
+                        if open.clicked() {
+                            self.node_graph.open_node(project.id, node.id.clone());
+                        }
                     });
                 }
             }
@@ -1875,6 +1900,9 @@ impl App for SettingsApp {
             }
             self.node_graph.settings.frame(&self.config, self.core_link.as_deref());
             graph_actions = self.node_graph.show(ui, &workspace_cx);
+            if let Some(url) = self.node_graph.settings.take_link() && self.platform.urls.open(&url).is_err() {
+                self.node_graph.say_link_failed(&url);
+            }
             // The review of a download and its other dialogs, over the graph.
             let mut open_transcription = false;
             self.downloads.after_rows_with_navigation(
@@ -2540,6 +2568,9 @@ impl App for SettingsApp {
         // for as long as the window shows, also beside the window of a game that has the keyboard.
         if away || self.graph_workspace && !self.node_graph.shows_resources() {
             self.resources.left();
+        }
+        if !self.graph_workspace {
+            self.node_graph.settings.left();
         }
         if unseen || self.graph_workspace {
             self.saved_phrases.left(&self.config, self.core_link.as_deref());

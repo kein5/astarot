@@ -155,7 +155,7 @@ pub(super) fn chart(ui: &mut Ui<'_>, theme: &SegalTheme, steps: &[Step], trace: 
         ui.flow().w_fill().gap(8. * scale).gap_y(2. * scale).items_center().children(|ui| {
             ui.row().gap(6. * scale).items_center().children(|ui| {
                 ui.text(&heading).text_size(small).text_color(theme.palette.secondary_text);
-                info_mark(ui, theme, (16. * scale).round(), &hint.join("\n"));
+                info_mark(ui, theme, (16. * scale).round(), &words::TIME_HINT.to_string(), &hint.join("\n"));
             });
             if let Some(origin) = trace.and_then(|trace| trace.origin_in("node_graph.log.time_origin")) {
                 ui.text(&origin).text_size(small).text_color(theme.palette.description_text);
@@ -166,14 +166,14 @@ pub(super) fn chart(ui: &mut Ui<'_>, theme: &SegalTheme, steps: &[Step], trace: 
 }
 
 /// An info mark as a heading has: its hint opens under the pointer and with the keyboard on it.
-fn info_mark(ui: &mut Ui<'_>, theme: &SegalTheme, side: f32, hint: &str) {
+pub(super) fn info_mark(ui: &mut Ui<'_>, theme: &SegalTheme, side: f32, name: &str, hint: &str) {
     let color = theme.palette.description_text;
     let mark = ui
         .canvas(side, side)
         .rounded(side / 2.)
         .focusable()
         .aria_role(Role::Button)
-        .aria_label(words::TIME_HINT.to_string())
+        .aria_label(name)
         .aria_description(hint)
         .paint(|p| {
             let lit = p.response().focused() || p.response().hovered();

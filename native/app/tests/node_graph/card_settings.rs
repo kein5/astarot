@@ -1,6 +1,7 @@
 //! The accordion of the node cards: a node's main settings, on its card and in its detail panel,
 //! over a real core.
 
+mod engine_voice;
 mod workflow_preset;
 
 use super::*;

@@ -205,7 +205,7 @@ The list has one row for each model, with its license, the size of the download,
 - "Get" opens the [confirmation of the download](../internals/model-downloads.md) with the license and the size. Nothing is downloaded before the user agrees there.
 - While the server that uses the setting runs, no model can be chosen, and the list says why. It also says when speech.cpp is an external server in the settings, so that these models are not in use.
 
-Only the nodes of speech.cpp have this list. The models and voices of the other nodes, and the engine of translation, are set on the settings pages, and the card shows the choice in use. A device, a language preset, a voice, the pitch and the retrieval blend belong to the node. The card and the details change the same value ([Data formats and storage](data-and-persistence.md#workflow-preferences-and-consent)).
+Only the nodes of speech.cpp have this list. The models of the other nodes, and the engine of translation, are set on the settings pages, and the card shows the choice in use. A device, a language preset, a voice, the pitch and the retrieval blend belong to the node. The card and the details change the same value ([Data formats and storage](data-and-persistence.md#workflow-preferences-and-consent)).
 
 ### Language preset of the workflow
 
@@ -256,10 +256,19 @@ Speech recognition and text to speech have one kind of node for each runtime, an
 
 - A node runs with the engine of its kind, whatever engine Common settings choose. The model, the processor, the address and the API key of that engine are those of Common settings. While the applied workflow uses another engine than the page of the feature shows, that page says so.
 - The two inputs, "Microphone" and "Listening", can be recognized with different engines.
-- The engine of a text to speech node reads Japanese. speech.cpp reads the other languages with every kind. An engine with voices of its own reads with the one last chosen for it on the "Text to speech (TTS)" page.
+- The engine of a text to speech node reads Japanese. speech.cpp reads the other languages with every kind. An engine with voices of its own reads with the voice of its node (below).
 - The services and "Custom" recognize on Windows only. On Linux "Add a node" does not offer them, and a node of a workflow made on Windows says so and does not start.
 - A node of a service sends nothing until its API key is saved on the "Speech recognition (ASR)" page. Without one the card says "No API key" and the node does not start.
 - The default workflow, the recognition of a template and the workflows saved before the split follow the engine of Common settings, and their nodes have the name of that engine. Saving a workflow gives its nodes the engines they have at that moment ([Data formats and storage](data-and-persistence.md#workflow-preferences-and-consent)).
+
+### The voice of a text to speech node
+
+A node of VOICEVOX, COEIROINK, AivisSpeech or SHAREVOX reads with one of the voices of its engine, and its detail panel has the choice (`SettingId::EngineVoice` in `native/ui/src/node_graph/node_settings.rs`, decided on 2026-12-24). The voice belongs to the node, like its device or its pitch.
+
+- A node without a voice of its own reads with the one last chosen for its engine, and shows that one. "Use Common settings" takes the node back to it. A node never reads with the voice of another engine. With no voice at all, the card says "No voice selected" and the node does not start.
+- What a voice asks of its user stands right under the choice: for in-app VOICEVOX the credit, the button to the terms, the conditions of the character and the limits, and for an engine that the user installed the reminder of the credit. The card has no room for them, so it only names the voice.
+- An engine that the user installed is asked for its voices only when "Check again" is pressed. The list of in-app VOICEVOX is read from the voice packs on the PC when the panel opens. When a pack or the runtime is missing, the panel says so and leads to the "Text to speech (TTS)" page.
+- That page lists the voices of the engine chosen there. While the node of the applied workflow has another engine and no voice, the page says so and leads to the node.
 
 ### Consent
 
@@ -566,7 +575,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 - 「取得」は、ライセンスと大きさを示す[ダウンロードの確認](../internals/model-downloads.md#設定画面からの既定モデル取得日本語版)を開く。そこで同意するまで何も取得しない。
 - その設定を使うサーバーが動いているあいだはモデルを選べず、一覧に理由を出す。設定でspeech.cppを外部サーバーにしていて、このモデルを使っていないときも、そう書く。
 
-この一覧があるのはspeech.cppのノードだけである。ほかのノードのモデルと声、翻訳のエンジンは設定のページで決め、カードには今の選択を表示する。機器、言語プリセット、声、ピッチ、検索結果の混合率はノードごとの設定である。カードと詳細のどちらで変えても同じ値になる（[データ形式と保存](data-and-persistence.md#ワークフローの設定と同意)）。
+この一覧があるのはspeech.cppのノードだけである。ほかのノードのモデルと、翻訳のエンジンは設定のページで決め、カードには今の選択を表示する。機器、言語プリセット、声、ピッチ、検索結果の混合率はノードごとの設定である。カードと詳細のどちらで変えても同じ値になる（[データ形式と保存](data-and-persistence.md#ワークフローの設定と同意)）。
 
 ### ワークフローの言語プリセット
 
@@ -617,10 +626,19 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 - ノードは自分の種類のエンジンで動く。「共通設定」で選んだエンジンには左右されない。モデル、処理デバイス、接続先、APIキーは「共通設定」のそのエンジンの値を使う。適用中のワークフローのエンジンが設定のページの選択と違う間は、そのページで知らせる。
 - 「マイク」と「聞き取り」は、別々のエンジンで認識できる。
-- 読み上げのノードのエンジンが読むのは日本語である。ほかの言語は、どの種類でもspeech.cppが読む。声を自分で持つエンジンは、「テキスト読み上げ（TTS）」のページでそのエンジンに最後に選んだ声で読む。
+- 読み上げのノードのエンジンが読むのは日本語である。ほかの言語は、どの種類でもspeech.cppが読む。声を自分で持つエンジンは、ノードの声で読む（次の節）。
 - クラウドのサービスと「カスタム」の音声認識はWindowsでだけ動く。Linuxの「ノードを追加」には出ない。Windowsで作ったワークフローにあるときは、カードにそう書き、開始しない。
 - クラウドのサービスのノードは、「音声認識（ASR）」のページでAPIキーを保存するまで何も送らない。キーがないときは、カードに「APIキー未設定」と出て開始しない。
 - 既定のワークフロー、テンプレートの音声認識、種類を分ける前に保存したワークフローは、「共通設定」のエンジンに従い、ノードの名前もそのエンジンのものになる。ワークフローを保存すると、そのときのエンジンがノードに決まる（[データ形式と保存](data-and-persistence.md#ワークフローの設定と同意)）。
+
+### 読み上げのノードの声
+
+VOICEVOX、COEIROINK、AivisSpeech、SHAREVOXのノードは、そのエンジンの声の1つで読み上げる。声はノードの詳細で選ぶ（`native/ui/src/node_graph/node_settings.rs`の`SettingId::EngineVoice`、2026-12-24の決定）。デバイスやピッチと同じく、声はノードごとの設定である。
+
+- 声を持たないノードは、そのエンジンに最後に選んだ声で読み、その声を表示する。「共通設定に合わせる」を押すと、この状態に戻る。ほかのエンジンの声で読むことはない。どの声も選ばれていなければ、カードに「話者未選択」と出て開始しない。
+- 声を使うときの条件は、選択のすぐ下に出す。アプリ内のVOICEVOXではクレジット、利用規約を開くボタン、人物ごとの条件と制限を出し、自分で入れたエンジンではクレジットの案内を出す。カードには置く場所がないので、声の名前だけを出す。
+- 自分で入れたエンジンに声の一覧を問い合わせるのは、「再確認」を押したときだけである。アプリ内のVOICEVOXの一覧は、詳細を開いたときにPCにある声のパックから読む。パックか実行環境がなければ、そのことを書き、「テキスト読み上げ（TTS）」のページへ案内する。
+- 「テキスト読み上げ（TTS）」のページに並ぶのは、そのページで選んだエンジンの声である。適用中のワークフローのノードが別のエンジンで、声が選ばれていないときは、ページにそう書き、そのノードへ案内する。
 
 ### 同意
 

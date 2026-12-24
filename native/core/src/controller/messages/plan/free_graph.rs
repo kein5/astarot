@@ -265,9 +265,6 @@ impl NodeConfigSummary {
                 (runtime.engine.to_owned(), model.unwrap_or_default())
             })
             .collect();
-        let mut voices = voice.engine_voices;
-        voices.remember(&voice.speech);
-
         Self {
             populated: true,
             mic_device: audio.mic_device,
@@ -289,7 +286,7 @@ impl NodeConfigSummary {
             talk_ai_provider: talk_ai.provider,
             talk_ai_avatar_model: talk_ai.avatar_model,
             talk_ai_proxy_notice_ack: talk_ai.proxy_notice_ack,
-            voices,
+            voices: EngineVoices::of(config),
             voicevox_device,
             tts_model: tts_profile.model.clone(),
             tts_device: tts_profile.device.clone(),
