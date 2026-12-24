@@ -27,6 +27,7 @@ Each row has this metadata (`Metadata`):
 | `status_class` | How the code reaches the UI: `BadRequest` (status 400), `Conflict` (status 409), `Forbidden` (status 403) or `Event` (not the answer to a request) |
 | `reported_to_telemetry` | Whether the code is sent as a usage event. False for a code that answers an expected state rather than a failure |
 | `family` | Which kind of code it is, below |
+| `feature` | The voice feature the code is about (`Area`): a failure's area, or the one that the row of a refusal or a state names. None for a code that is about no one voice feature, and for a `Reply`, whose category says the part of the app |
 
 | Family | Status | Shape of the answer | Usage event | Wire string |
 |---|---|---|---|---|
@@ -60,7 +61,7 @@ Other crates write their few codes in a `match` on their error enum (`Failure::c
 - A crate raises its own codes as variants of its table, never as string literals. A code that another crate raised is carried as it is: as that crate's error where the crate depends on it (`astarot_voice_conversion::Error` and the capture's `CaptureError` hold the audio route's errors), or as its wire string where it does not (`SpeechError` of `astarot-tts` holds an output device's or the voice changer's code that way, and the server VAD's `Unusable` a speech server's code that the core gave as the reason it has no server).
 - A code may be a row of more than one table when more than one crate raises it, with the same wire string in each: `vc_block_expired` in the voice changer's and the audio route's, and seven codes of the capture's in the audio route's, which raises them too, in its own captures and when it reads the system's default. Two of the seven, `asr_capture_start_timeout` and `asr_capture_stream_create_failed`, are realtime recognition's too, which reports them as its own.
 - A crate's code reaches the UI and the usage events by its wire string. The core's table decides how: a failure code reported under its area, a refusal answered with its row's status, or neither. A crate's code that the UI must tell apart needs a row in the core's table too.
-- Do not classify codes at a boundary by a prefix of their string (`starts_with("vc_")`) or by a hand-written list. Use what the tables say: the family and area of the core's table, or the group or stage of the crate's.
+- Do not classify codes at a boundary by a prefix of their string (`starts_with("vc_")`) or by a hand-written list. Use what the tables say: the family, category and feature of the core's table, or the group or stage of the crate's. `errors::feature_of` in the core gives the voice feature of any code, from its row or from the crate whose table holds it. The UI picks the settings page of a failure by it (`refusal_page` in `native/ui/src/notices.rs`).
 
 ## Causes
 
@@ -129,6 +130,7 @@ Rustのクレート（`native/`）が失敗をどう表すかを決める（#135
 | `status_class` | コードがUIに届く形。`BadRequest`（状態400）、`Conflict`（状態409）、`Forbidden`（状態403）、`Event`（要求への応答ではない）のどれか |
 | `reported_to_telemetry` | 利用状況の通知として送るか。失敗ではなく想定した状態に答えるコードでは偽 |
 | `family` | コードの種類。下の表のとおり |
+| `feature` | コードが何の音声の機能のものか（`Area`）。失敗では領域、断りと状態では行が挙げる機能。1つの音声の機能に決まらないコードと、分類がアプリの部分を示す`Reply`にはない |
 
 | 種類 | 状態 | 応答の形 | 利用状況の通知 | 通信の文字列 |
 |---|---|---|---|---|
@@ -162,7 +164,7 @@ Rustのクレート（`native/`）が失敗をどう表すかを決める（#135
 - クレートは自分のコードを表の列挙子で出し、文字列のリテラルでは出さない。ほかのクレートが出したコードは、そのまま運ぶ。そのクレートに依存しているならそのクレートのエラーとして運び（`astarot_voice_conversion::Error`と録音の`CaptureError`は音声経路のエラーを持つ）、依存していないなら通信の文字列として運ぶ（`astarot-tts`の`SpeechError`は、出力の機器やボイスチェンジャーのコードをそうして持つ。サーバーのVADの`Unusable`は、サーバーがない理由として中核が返した音声サーバーのコードをそうして持つ）。
 - 2つ以上のクレートが出すコードは、それぞれの表の行になってよい。通信の文字列は同じにする。ボイスチェンジャーと音声経路の`vc_block_expired`と、録音の表の7つのコードがそうである。この7つは、音声経路も自分の録音とシステムの既定の読み取りで出すので、音声経路の表にも行がある。そのうち`asr_capture_start_timeout`と`asr_capture_stream_create_failed`の2つは、リアルタイム認識が自分のコードとして報告するので、リアルタイム認識の表にも行がある。
 - クレートのコードは、通信の文字列でUIと利用状況の通知に届く。どう扱うかは中核の表が決める。領域の失敗のコードとして報告するか、行の状態で答える断りか、どちらでもないかである。UIが見分ける必要のあるクレートのコードには、中核の表にも行が要る。
-- 境界でコードを文字列の接頭辞（`starts_with("vc_")`）や手書きの一覧で分類しない。表が持つこと、つまり中核の表の種類と領域、クレートの表のグループや段階を使う。
+- 境界でコードを文字列の接頭辞（`starts_with("vc_")`）や手書きの一覧で分類しない。表が持つこと、つまり中核の表の種類と分類と機能、クレートの表のグループや段階を使う。中核の`errors::feature_of`は、どのコードについても、行か、表にそのコードを持つクレートから音声の機能を返す。UIは失敗から開く設定のページをこれで選ぶ（`native/ui/src/notices.rs`の`refusal_page`）。
 
 ## 原因
 
