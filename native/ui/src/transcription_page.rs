@@ -1032,6 +1032,10 @@ impl TranscriptionPage {
                     }
                     if button.clicked() && !off {
                         remove = Some(word.clone());
+                        // The next word takes the place of the button, and the keyboard with it.
+                        if listed.last() == Some(word) {
+                            self.texts.focus(ui, rows::MIC_WORD_FILTER);
+                        }
                     }
                     focused |= button.focused();
                 }

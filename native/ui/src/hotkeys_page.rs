@@ -637,7 +637,11 @@ impl HotkeysPage {
                         page.tab_stop(&clear);
                     }
                     focused |= clear.focused();
-                    cleared.set(clear.clicked() && !disabled);
+                    if clear.clicked() && !disabled {
+                        cleared.set(true);
+                        // The ✕ goes away with the keys.
+                        ui.focus(&field);
+                    }
                 }
             });
             focused
