@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use astarot_i18n::errors;
 use astarot_i18n::keys::config_page::translation as translation_text;
+use segal_cpui::NamedOption;
 use serde_json::{Map, Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -80,6 +81,12 @@ impl Language {
         crate::language_names::with_country(&self.language, &self.country)
     }
 
+    /// The choice as the list has it. It is found by its English name too, which is the core's.
+    fn option(&self) -> NamedOption<String> {
+        let english = if self.country.is_empty() { self.language.clone() } else { format!("{} ({})", self.language, self.country) };
+        NamedOption { value: self.key(), label: self.label(), also: vec![english] }
+    }
+
     /// What names the choice among the others.
     pub fn key(&self) -> String {
         format!("{}\u{1f}{}", self.language, self.country)
@@ -95,8 +102,8 @@ pub struct LanguageView {
     pub yours: String,
     /// The three targets by their keys, and whether each is in use.
     pub targets: Vec<(String, bool)>,
-    /// Every language that can be chosen: its key and its label.
-    pub languages: Vec<(String, String)>,
+    /// Every language that can be chosen, by its key.
+    pub languages: Vec<NamedOption<String>>,
     /// The translator of the preset in use.
     pub engine: String,
     /// Every translator, in the shipping app's order: the ones that cannot be chosen now are
@@ -141,8 +148,8 @@ impl LanguageView {
     pub fn label_of(&self, key: &str) -> String {
         self.languages
             .iter()
-            .find(|(known, _)| known == key)
-            .map_or_else(|| key.split('\u{1f}').next().unwrap_or_default().to_owned(), |(_, label)| label.clone())
+            .find(|option| option.value == key)
+            .map_or_else(|| key.split('\u{1f}').next().unwrap_or_default().to_owned(), |option| option.label.clone())
     }
 
     /// Your language and the first target, for the line that names the pair.
@@ -335,17 +342,16 @@ impl LanguageSettings {
             // The first target is always in use.
             .map(|(index, (language, used))| (language.key(), used || index == 0))
             .collect();
-        let mut languages: Vec<(String, String)> = self.languages.iter().map(|language| (language.key(), language.label())).collect();
+        let mut languages: Vec<NamedOption<String>> = self.languages.iter().map(Language::option).collect();
         // A saved language the list does not hold is still shown as what is chosen.
-        for (key, label) in std::iter::once((yours.key(), yours.label())).chain(
-            PRESETS.iter().filter_map(|slot| choice(self.saved.targets.as_ref(), tab, slot)).map(|(language, _)| (language.key(), language.label())),
-        ) {
-            if !languages.iter().any(|(known, _)| *known == key) {
-                languages.push((key, label));
+        let saved = PRESETS.iter().filter_map(|slot| choice(self.saved.targets.as_ref(), tab, slot)).map(|(language, _)| language.option());
+        for option in std::iter::once(yours.option()).chain(saved) {
+            if !languages.iter().any(|known| known.value == option.value) {
+                languages.push(option);
             }
         }
         // In the order of the names shown: the core lists them by the English ones.
-        languages.sort_by(|(_, one), (_, other)| one.cmp(other));
+        languages.sort_by(|one, other| one.label.cmp(&other.label));
         let engine = self.saved.engines.as_ref().and_then(|engines| engines.get(tab)).and_then(Value::as_str).unwrap_or(LOCAL_ENGINE).to_owned();
         let selectable = self.selectable_engines.clone().unwrap_or_default();
         let can_choose = |id: &str| selectable.iter().any(|known| known == id);
@@ -538,6 +544,14 @@ mod tests {
     }
 
     #[test]
+    fn a_language_is_found_by_its_english_name_on_a_japanese_screen() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let view = settings().view().expect("loaded");
+        let french = view.languages.iter().find(|option| option.also == ["French (France)"]).expect("its English name");
+        assert_eq!(french.label, "フランス語（フランス）");
+    }
+
+    #[test]
     fn the_view_is_the_preset_in_use_with_its_languages_and_translator() {
         let _language = astarot_i18n::testing::use_language("en");
         let view = settings().view().expect("loaded");
@@ -547,7 +561,7 @@ mod tests {
         assert_eq!(used, [true, false, false], "only the first target is in use");
         assert!(view.can_add_target() && !view.can_remove_target());
         // A saved language the list does not hold is still among the choices.
-        assert!(view.languages.iter().any(|(_, label)| label == "French (France)"));
+        assert!(view.languages.iter().any(|option| option.label == "French (France)"));
         assert_eq!(view.engine, "CTranslate2");
         // Every translator is listed, in the shipping app's order; the two the core offers can
         // be chosen, and the others are there as ones that cannot.

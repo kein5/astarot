@@ -20,7 +20,7 @@ use astarot_ui::quick_settings::QuickView;
 use astarot_ui::{ControlPanel, Feature, PanelAction, PanelContext, SwitchView};
 use cpui::accesskit::{Node, NodeId, Role, Toggled};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
-use segal_cpui::SegalTheme;
+use segal_cpui::{NamedOption, SegalTheme};
 use serde_json::json;
 
 struct Host {
@@ -1024,15 +1024,16 @@ fn the_inputs_and_outputs_open_from_a_button_and_say_the_routes_the_times_and_th
 
 fn language_view() -> LanguageView {
     let key = |language: &str, country: &str| format!("{language}\u{1f}{country}");
+    let named = |language: &str, country: &str| NamedOption { value: key(language, country), label: format!("{language} ({country})"), also: Vec::new() };
     LanguageView {
         preset: 0,
         yours: key("Japanese", "Japan"),
         targets: vec![(key("English", "United States"), true), (key("Korean", "South Korea"), false), (key("French", "France"), false)],
         languages: vec![
-            (key("Japanese", "Japan"), "Japanese (Japan)".into()),
-            (key("English", "United States"), "English (United States)".into()),
-            (key("Korean", "South Korea"), "Korean (South Korea)".into()),
-            (key("French", "France"), "French (France)".into()),
+            named("Japanese", "Japan"),
+            named("English", "United States"),
+            named("Korean", "South Korea"),
+            named("French", "France"),
         ],
         engine: "CTranslate2".into(),
         engines: vec![
@@ -1070,6 +1071,30 @@ fn the_language_settings_open_from_a_button_that_names_the_pair_in_use() {
     // One target is in use: there is none to remove, and one select for it.
     assert!(stage.node(Role::Button, "Remove the last target language").is_disabled());
     assert!(stage.says("Engines you cannot select do not work with these languages or your current settings. Check API keys and other setup in Settings > Translation."));
+}
+
+#[test]
+fn a_language_is_found_by_its_english_name_on_a_japanese_screen() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
+    let mut view = language_view();
+    let names = ["日本語（日本）", "英語（アメリカ合衆国）", "韓国語（韓国）", "フランス語（フランス）"];
+    for (option, name) in view.languages.iter_mut().zip(names) {
+        option.also = vec![std::mem::replace(&mut option.label, name.to_owned())];
+    }
+    stage.app.languages = Some(view);
+    stage.frames(3);
+    stage.tab_to(Role::Button, "言語設定 · 日本語（日本） → 英語（アメリカ合衆国）");
+    stage.key(Key::Space);
+    let field = astarot_i18n::keys::main_page::YOUR_LANGUAGE.to_string();
+    stage.tab_to(Role::ComboBox, &field);
+    stage.ctx.input.text.push_str("Korean");
+    stage.frames(2);
+    let listed: Vec<String> = stage.names().into_iter().filter(|(role, _)| *role == Role::ListBoxOption).map(|(_, name)| name).collect();
+    assert_eq!(listed, ["韓国語（韓国）"]);
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [PanelAction::SetYourLanguage("Korean\u{1f}South Korea".into())]);
+    assert_eq!(stage.node(Role::ComboBox, &field).value(), Some("韓国語（韓国）"));
 }
 
 #[test]
