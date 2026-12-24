@@ -876,7 +876,11 @@ impl Core {
 
     /// Whether Mic input, and Listening, recognizes with the local engine.
     fn local_recognition(&self) -> [bool; 2] {
-        [Source::Mic, Source::Speaker].map(|source| self.recognition_engine(source).as_deref() == Some(crate::languages::LOCAL_SPEECH_ENGINE))
+        [Source::Mic, Source::Speaker].map(|source| {
+            self.realtime_toggles(source)
+                && self.recognition_engine(source).is_some()
+                && !self.node_engine_refused(source)
+        })
     }
 
     /// Short human-readable label of the model or engine configured for each switch in
@@ -1079,10 +1083,11 @@ impl Core {
         // Disabling translation keeps the loaded model for reuse. The next start
         // may use different settings, so count the actual weight here.
         let after_stop = left_running.add(retained.as_deref().and_then(translation_load).unwrap_or_default());
-        // speech.cpp recognizes until an engine is chosen, and always on Linux.
+        // speech.cpp recognizes until an engine is chosen, and always on Linux unless a node pins
+        // a Windows-only service.
         let services_run = config.environment().platform == Platform::Windows;
         let recognition = |source| {
-            let engine = self.recognition_engine(source).filter(|_| services_run);
+            let engine = self.recognition_engine(source).filter(|_| services_run || self.node_engine_refused(source));
             runtimes::kind_of(runtimes::RECOGNITION, engine.as_deref().unwrap_or(crate::languages::LOCAL_SPEECH_ENGINE))
         };
         let kinds = [None, recognition(Source::Mic), recognition(Source::Speaker), None, runtimes::kind_of(runtimes::SPEECH, &speech.japanese_engine), None];
