@@ -12,6 +12,10 @@ const ORDER: &str = "workflow-order.json";
 
 const RESERVED: &str = "workflow-reserved.json";
 
+fn write_file(path: &Path, expected: Option<&Value>, value: &Value) -> io::Result<()> {
+    config::retry_held_open(path, || config::write_project(path, expected, value))
+}
+
 fn read_ids(path: &Path) -> io::Result<(Option<Value>, Vec<u64>)> {
     let data = match project_file::read(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok((None, vec![])),
@@ -110,9 +114,9 @@ impl Core {
         }
         let backup = dir.join(RESERVED);
         let (previous, _) = read_ids(&backup)?;
-        config::write_project(&dir.join(ORDER), before.as_ref(), &value)?;
+        write_file(&dir.join(ORDER), before.as_ref(), &value)?;
         // No deletion is allowed until both copies reserve the number.
-        config::write_project(&backup, previous.as_ref(), &value)
+        write_file(&backup, previous.as_ref(), &value)
     }
 
     /// Keep one original document in memory. The retained order entry also reserves its id.
@@ -129,7 +133,8 @@ impl Core {
         }
         let ids: Vec<_> = self.saved_projects().iter().map(|p| p.id).collect();
         self.store_order(&ids)?;
-        config::delete_project(&self.project_path(project.id), &data)?;
+        let path = self.project_path(project.id);
+        config::retry_held_open(&path, || config::delete_project(&path, &data))?;
         *deleted = Some((project.id, data));
         Ok(())
     }
@@ -138,7 +143,7 @@ impl Core {
         let mut deleted = self.delivery.deleted.lock().unwrap();
         let (id, data) = deleted.as_ref().ok_or(ErrorKind::NotFound)?;
         let project = Project::decode(data).ok_or(ErrorKind::InvalidData)?;
-        config::write_project(&self.project_path(*id), None, data)?;
+        write_file(&self.project_path(*id), None, data)?;
         *deleted = None;
         Ok(project)
     }
@@ -872,6 +877,62 @@ mod tests {
         edited = saved;
         edited.take_languages_of(&started);
         assert!(c.workflow_differs(&edited));
+    }
+
+    /// Runs `change` while another program has `file` open without `FILE_SHARE_DELETE`, as a virus
+    /// scanner or a backup does for a moment. Windows then lets nothing replace or remove it.
+    #[cfg(windows)]
+    fn while_another_program_reads<T: Send>(file: &Path, change: impl FnOnce() -> T + Send) -> T {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        let held = fs::File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(file).unwrap();
+        std::thread::scope(|scope| {
+            let changing = scope.spawn(change);
+            let began = Instant::now();
+            // A change that gives up at the first refusal ends while the file is still open.
+            while !changing.is_finished() && began.elapsed() < std::time::Duration::from_millis(250) {
+                std::thread::yield_now();
+            }
+            drop(held);
+            changing.join().unwrap()
+        })
+    }
+
+    #[cfg(windows)]
+    fn names(c: &Core) -> Vec<String> {
+        c.saved_projects().into_iter().map(|p| p.name).collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_workflow_is_saved_while_another_program_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let mut a = save(&c, "A");
+        a.name = "Edited".into();
+        while_another_program_reads(&c.project_path(a.id), || c.save_project(a)).unwrap();
+        assert_eq!(names(&c), ["Edited"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_workflow_is_moved_while_another_program_reads_the_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let [a, b] = ["A", "B"].map(|name| save(&c, name).id);
+        c.reorder_workflows(&[a, b]).unwrap();
+        while_another_program_reads(&dir.path().join(ORDER), || c.reorder_workflows(&[b, a])).unwrap();
+        assert_eq!(names(&c), ["B", "A"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_workflow_is_deleted_while_another_program_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let [a, _] = ["A", "B"].map(|name| save(&c, name));
+        while_another_program_reads(&c.project_path(a.id), || c.delete_workflow(&a)).unwrap();
+        assert_eq!(names(&c), ["B"]);
     }
 
     #[test]

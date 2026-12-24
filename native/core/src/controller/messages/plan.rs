@@ -1149,10 +1149,11 @@ impl Core {
         }
         let path = self.project_path(draft.id);
         let write = || crate::config::write_project(&path, expected.as_ref(), &data);
-        match previous {
-            Some(saved) => self.plugins.save_routes(&saved, &draft, write)?,
-            None => write()?,
-        }
+        // Around the plugins too: a stop waits for the locks that they hold for the write.
+        crate::config::retry_held_open(&path, || match &previous {
+            Some(saved) => self.plugins.save_routes(saved, &draft, write),
+            None => write(),
+        })?;
         Ok(draft)
     }
 

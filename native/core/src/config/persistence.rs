@@ -173,8 +173,8 @@ const SAVE_RETRY: Duration = Duration::from_secs(30);
 const BUSY_RETRY: Duration = Duration::from_secs(1);
 /// For how long other writers may keep the settings from being saved before that is told.
 const BUSY_UNTOLD: Duration = Duration::from_secs(10);
-/// How many times a save is made again while another program has `config.json` open, and how long
-/// it waits before each ([`write_config`]). Chromium's `ImportantFileWriter` does the same.
+/// How many times a save is made again while another program has its file open, and how long it
+/// waits before each ([`retry_held_open`]). Chromium's `ImportantFileWriter` does the same.
 #[cfg(not(test))]
 const HELD_OPEN_RETRIES: u32 = 5;
 /// Enough that a stall of the test machine does not decide a test.
@@ -1481,16 +1481,23 @@ fn owner_only(path: &Path) -> bool {
 
 /// Writes the file under the shared lock, through a fresh temporary file and a rename.
 ///
-/// A save that another program may refuse only for a moment ([`may_be_held_open`]) is made again:
-/// nothing does that for the save at exit, and the last changes would be lost. The lock is free
-/// between the tries, because the microphone caption permission is withdrawn under it.
+/// A save that another program may refuse only for a moment is made again: nothing does that for
+/// the save at exit, and the last changes would be lost.
 pub(crate) fn write_config(path: &Path, value: &Value) -> io::Result<()> {
+    retry_held_open(path, || {
+        let _lock = lock::FileLock::for_save(&path.with_file_name("config.json.lock"))?;
+        replace_locked(path, value)
+    })
+}
+
+/// Makes `save` again while another program may have `path` open ([`may_be_held_open`]). `save`
+/// takes the lock of the settings folder for itself, so that the lock is free between the tries:
+/// the microphone caption permission is withdrawn under it.
+pub(crate) fn retry_held_open(path: &Path, mut save: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let mut retries = HELD_OPEN_RETRIES;
     loop {
-        let lock = lock::FileLock::for_save(&path.with_file_name("config.json.lock"))?;
-        match replace_locked(path, value) {
+        match save() {
             Err(error) if retries > 0 && may_be_held_open(&error, path) => {
-                drop(lock);
                 retries -= 1;
                 std::thread::sleep(HELD_OPEN_WAIT);
             }
