@@ -254,6 +254,15 @@ fn stop_all(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
     confirm_stop_all(ctx, target, app);
 }
 
+/// Draws frames until the graph hears that Stop all, which runs off the UI thread, has ended.
+fn wait_for_stop(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
+    let end = Instant::now() + TIMEOUT;
+    while !app.node_graph().has_stop_receipt() {
+        assert!(Instant::now() < end, "Stop all never ended");
+        step_frames(ctx, target, app, 1);
+    }
+}
+
 /// The name of the open workflow's row in the sidebar, the way from the resources and the settings
 /// back to the graph.
 fn open_workflow_row(ctx: &Context) -> String {
@@ -739,7 +748,7 @@ fn idle_emergency_stop_hides_restore_preserves_snapshot_and_avoids_fabricated_sa
 
     // Stop everything with the button that is always on the bar.
     stop_all(&mut ctx, &mut target, &mut app);
-    assert!(app.node_graph().has_stop_receipt());
+    wait_for_stop(&mut ctx, &mut target, &mut app);
     assert!(app.node_graph().has_pre_stop_snapshot());
     let captured_ids = app
         .node_graph()
@@ -1445,7 +1454,7 @@ fn overlay_geometry_open_close_minimal_pan_compact_680_and_emergency_stop() {
 
     // 5. Stop confirmation stays in the status bar. Open details on the moved card.
     stop_all(&mut ctx, &mut target, &mut app);
-    assert!(app.node_graph().has_stop_receipt());
+    wait_for_stop(&mut ctx, &mut target, &mut app);
     click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
     assert!(astarot_ui::node_graph::is_unsaved_plan_id(app.node_graph().current_plan_id()));
     assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::EMERGENCY_STOPPED_INSPECTOR.to_string())),
@@ -2912,6 +2921,7 @@ fn stop_all_hotkey_is_unassigned_and_stops_without_restarting_the_workflow() {
     confirm_stop_all(&mut ctx, &mut target, &mut app);
     assert_ne!(epoch, core.delivery_epoch());
     assert!(stop_question(&ctx).is_none());
+    wait_for_stop(&mut ctx, &mut target, &mut app);
     step_frames(&mut ctx, &mut target, &mut app, 4);
     assert!(core.running_workflow().is_none());
     assert_eq!(core.active_project(), Some(saved));
