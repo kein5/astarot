@@ -40,6 +40,8 @@ struct Host {
     chat: Option<ChatView<'static>>,
     workflows: Option<WorkflowsView>,
     phrases: Vec<PhraseButton>,
+    armed_confirm: Option<astarot_ui::panel::ArmedConfirm>,
+    escape_consumed: bool,
     draft: String,
     /// Everything the panel asked for, in order.
     asked: Vec<PanelAction>,
@@ -65,6 +67,8 @@ impl App for Host {
                 caption_overlay: self.captions,
                 workflows: self.workflows.as_ref(),
                 phrases: &self.phrases,
+                armed_confirm: self.armed_confirm.clone(),
+                escape_consumed: self.escape_consumed,
             },
             &mut self.draft,
         );
@@ -103,6 +107,8 @@ impl Stage {
             chat: None,
             workflows: None,
             phrases: Vec::new(),
+            armed_confirm: None,
+            escape_consumed: false,
             draft: String::new(),
             asked: Vec::new(),
         };
@@ -1499,4 +1505,60 @@ fn pressing_blocked_vrchat_send_replaces_blocked_mic_guidance_without_stacking()
     assert!(stage.take_asked().contains(&PanelAction::DismissExplained));
     assert!(!stage.says(&mic_told), "previous mic guidance must not stack with VRChat send guidance");
     assert!(stage.says(&chat), "VRChat send guidance shown");
+}
+
+#[test]
+fn inline_armed_stop_and_quit_replace_buttons_in_place_and_respect_guard() {
+    use astarot_ui::panel::{ArmedConfirm, ArmedKind};
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = plan_stage(340., 520.);
+    stage.app.switches[0].on = true;
+    stage.frames(3);
+    let stop_label = astarot_i18n::keys::io_flow::STOP_ALL.to_string();
+    let confirm_stop = astarot_i18n::keys::io_flow::CONFIRM_STOP_ALL.to_string();
+    let quit_label = companion::QUIT.to_string();
+    let confirm_quit = astarot_i18n::keys::cpui::safeguard::CONFIRM_QUIT.to_string();
+    assert!(stage.find(Role::Button, &stop_label).is_some());
+    assert!(stage.find(Role::Button, &quit_label).is_some());
+
+    // Armed Stop all during 400 ms guard: button replaces Stop all in place, click ignored.
+    stage.app.armed_confirm = Some(ArmedConfirm {
+        kind: ArmedKind::StopAll,
+        remaining: 0.95,
+        confirmable: false,
+        detail: "止まるもの：翻訳".into(),
+        focus: true,
+    });
+    stage.frames(2);
+    assert!(stage.find(Role::Button, &stop_label).is_none());
+    assert!(stage.find(Role::Button, &confirm_stop).is_some());
+    stage.click(Role::Button, &confirm_stop);
+    assert!(stage.take_asked().is_empty(), "press inside double-click guard must not confirm");
+
+    // Once past guard: click emits ConfirmStopAll.
+    stage.app.armed_confirm.as_mut().unwrap().confirmable = true;
+    stage.app.armed_confirm.as_mut().unwrap().remaining = 0.7;
+    stage.frames(2);
+    stage.click(Role::Button, &confirm_stop);
+    assert_eq!(stage.take_asked(), [PanelAction::ConfirmStopAll]);
+
+    // Armed Quit replaces footer Quit in place and confirms once past guard.
+    stage.app.armed_confirm = Some(ArmedConfirm {
+        kind: ArmedKind::Quit,
+        remaining: 0.8,
+        confirmable: true,
+        detail: "止まるもの：翻訳".into(),
+        focus: true,
+    });
+    stage.frames(2);
+    assert!(stage.find(Role::Button, &quit_label).is_none());
+    assert!(stage.find(Role::Button, &confirm_quit).is_some());
+    stage.click(Role::Button, &confirm_quit);
+    assert_eq!(stage.take_asked(), [PanelAction::ConfirmQuit]);
+
+    // Escape consumed by disarming must not close the panel.
+    stage.app.armed_confirm = None;
+    stage.app.escape_consumed = true;
+    stage.key(Key::Escape);
+    assert!(!stage.take_asked().contains(&PanelAction::Close));
 }

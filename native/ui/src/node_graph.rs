@@ -228,8 +228,12 @@ pub enum NodeGraphAction {
     /// Brings a workflow in from a file, or writes one to a file.
     Files(FileAction),
     ApplyProject(Box<Project>),
-    /// Stop everything, once the host has asked.
+    /// Arm inline Stop all confirmation.
     StopAll,
+    /// Confirm the armed inline Stop all button.
+    ConfirmStopAll,
+    /// Confirm the armed inline Quit button.
+    ConfirmQuit,
     RestorePrevious,
     ToggleMute,
     /// A feature icon in the bottom bar was pressed: on, off, or, while blocked, to say why.
@@ -777,6 +781,12 @@ impl NodeGraphViewState {
         self.tell(GraphToast { tone, message, can_undo: target.is_some(), undo_target: target });
     }
 
+    /// Sets the armed inline confirmation state shown on the bottom bar's right-end button.
+    pub(crate) fn set_armed_confirm(&mut self, armed: Option<crate::settings::stop_question::ArmedConfirm>, refocus_stop: bool) {
+        self.sidebar.armed_confirm = armed;
+        self.sidebar.refocus_stop |= refocus_stop;
+    }
+
     /// Takes the Undo button off a notice whose step is no longer in the history.
     fn retire_undo_toast(&mut self) {
         if let Some(toast) = &mut self.toast {
@@ -907,7 +917,7 @@ impl NodeGraphViewState {
         // Escape priority order (Dialog -> Placement/InlineRename/KeyboardWire -> Panel/Selection)
         // plus Ctrl+Z / Ctrl+Shift+Z Undo/Redo when not editing text.
         let discard_open = ui.is_dialog_open(DISCARD_DIALOG) || self.workflow_dialog_open() || self.leaving.is_some()
-            || ui.is_dialog_open(crate::confirm::STOP_ALL) || self.models.dialog_open;
+            || self.models.dialog_open;
         let modal_open = self.own_dialog_open();
         self.canvas.input_blocked = modal_open || discard_open;
         if !self.canvas.input_blocked && self.sidebar.notifications_open && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {

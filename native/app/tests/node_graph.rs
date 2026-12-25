@@ -159,7 +159,7 @@ impl TestRealtime {
 }
 
 fn step_frames(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, count: u32) {
-    let base = Instant::now();
+    let base = ctx.input.time.map_or_else(Instant::now, |now| now + Duration::from_millis(16));
     for i in 0..count {
         ctx.input.time = Some(base + Duration::from_millis(u64::from(i) * 16));
         let _ = ctx.frame(target, app);
@@ -248,30 +248,37 @@ fn press_in_resources(ctx: &mut Context, target: &mut Offscreen, app: &mut Setti
     step_frames(ctx, target, app, 6);
 }
 
-/// What Stop all asks before it stops anything, while it asks.
-fn stop_question(ctx: &Context) -> Option<String> {
-    let question = flow_text::STOP_QUESTION.to_string();
-    let tree = ctx.accessibility();
-    let (_, dialog) = tree.nodes.iter().find(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&question))?;
-    let (mut inside, mut words) = (dialog.children().to_vec(), Vec::new());
-    while let Some(id) = inside.pop() {
-        let (_, node) = tree.nodes.iter().find(|(n, _)| *n == id)?;
-        inside.extend(node.children());
-        words.extend(node.value().map(str::to_owned));
-    }
-    Some(words.join("\n"))
+/// Advances the synthetic CPUI frame clock so timed inline confirmations can be tested deterministically.
+fn advance_time(ctx: &mut Context, delta: Duration) {
+    let base = ctx.input.time.unwrap_or_else(Instant::now);
+    ctx.input.time = Some(base + delta);
 }
 
-/// Confirms the question of Stop all.
+/// The description of the inline Stop all confirmation button while armed (and ensures no modal
+/// dialog opened for it).
+fn stop_question(ctx: &Context) -> Option<String> {
+    let question = flow_text::STOP_QUESTION.to_string();
+    let confirm = flow_text::CONFIRM_STOP_ALL.to_string();
+    let tree = ctx.accessibility();
+    assert!(
+        !tree.nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&question)),
+        "Stop all must use inline button confirmation instead of a modal dialog"
+    );
+    let (_, button) = tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some(&confirm))?;
+    Some(button.description().unwrap_or_default().to_owned())
+}
+
+/// Confirms the armed inline Stop all button (after the 400 ms double-click guard elapses).
 fn confirm_stop_all(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
     step_frames(ctx, target, app, 2);
     assert!(stop_question(ctx).is_some(), "Stop all has to ask first");
-    let name = flow_text::STOP_ALL.to_string();
-    // The dialog is drawn last, over the button that opened it.
+    advance_time(ctx, Duration::from_millis(500));
+    step_frames(ctx, target, app, 1);
+    let name = flow_text::CONFIRM_STOP_ALL.to_string();
     let confirm = ctx.accessibility().nodes.iter().rev().find_map(|(_, n)| {
         (n.role() == Role::Button && n.label() == Some(&name)).then(|| n.bounds()).flatten()
     });
-    let (x, y) = middle(confirm.expect("the button that confirms"));
+    let (x, y) = middle(confirm.expect("the inline button that confirms"));
     click_at(ctx, target, app, x, y);
 }
 
@@ -3164,22 +3171,37 @@ fn every_way_to_stop_all_asks_before_it_ends_a_file_recording() {
             }
         };
         let epoch = core.delivery_epoch();
-        // The keyboard starts on the button that takes the question back.
-        for back in [Key::Escape, Key::Enter] {
-            press(&mut ctx, &mut target, &mut app);
-            step_frames(&mut ctx, &mut target, &mut app, 2);
-            let detail = stop_question(&ctx).unwrap_or_else(|| panic!("{way:?} stops without asking"));
-            for named in [astarot_i18n::keys::main_page::TRANSLATION, flow_text::STOP_FILES, flow_text::STOP_FILES_END] {
-                assert!(detail.contains(&named.to_string()), "{way:?}: {detail}");
-            }
-            ctx.input.push_key(back);
-            assert!(!ctx.frame(&mut target, &mut app).close_window, "{way:?}: Escape is the dialog's");
-            step_frames(&mut ctx, &mut target, &mut app, 2);
-            assert_eq!(stop_question(&ctx), None, "{way:?} {back:?}");
-            assert!(core.saving_files() && core.active_features()[0], "{way:?} {back:?}");
-            assert_eq!((core.delivery_epoch(), core.running_workflow().as_ref()), (epoch, Some(&saved)), "{way:?} {back:?}");
-            assert!(!app.node_graph().stop_pending && !app.node_graph().has_pre_stop_snapshot(), "{way:?} {back:?}");
+        // Arm inline confirmation: verify description names what stops, double-click within 400 ms
+        // is ignored, Escape disarms without closing the window, and 5 s timeout reverts cleanly.
+        press(&mut ctx, &mut target, &mut app);
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+        let detail = stop_question(&ctx).unwrap_or_else(|| panic!("{way:?} stops without asking"));
+        for named in [astarot_i18n::keys::main_page::TRANSLATION, flow_text::STOP_FILES, flow_text::STOP_FILES_END] {
+            assert!(detail.contains(&named.to_string()), "{way:?}: {detail}");
         }
+        // Double-click guard: pressing immediately (before 400 ms) must not stop.
+        ctx.input.push_key(Key::Enter);
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+        assert!(stop_question(&ctx).is_some(), "{way:?}: double-click guard keeps armed");
+        assert!(core.saving_files() && core.active_features()[0], "{way:?}: guard blocked stop");
+        // Escape disarms without closing the panel.
+        ctx.input.push_key(Key::Escape);
+        assert!(!ctx.frame(&mut target, &mut app).close_window, "{way:?}: Escape disarms instead of closing");
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+        assert_eq!(stop_question(&ctx), None, "{way:?} Escape");
+        assert!(core.saving_files() && core.active_features()[0], "{way:?} Escape");
+        assert_eq!((core.delivery_epoch(), core.running_workflow().as_ref()), (epoch, Some(&saved)), "{way:?} Escape");
+        assert!(!app.node_graph().stop_pending && !app.node_graph().has_pre_stop_snapshot(), "{way:?} Escape");
+
+        // Timeout after 5 s reverts the button back to Stop all without stopping.
+        press(&mut ctx, &mut target, &mut app);
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+        assert!(stop_question(&ctx).is_some(), "{way:?}: armed before timeout");
+        advance_time(&mut ctx, Duration::from_secs(5));
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+        assert_eq!(stop_question(&ctx), None, "{way:?}: expired after 5 s");
+        assert!(core.saving_files() && core.active_features()[0], "{way:?}: timeout did not stop");
+
         press(&mut ctx, &mut target, &mut app);
         confirm_stop_all(&mut ctx, &mut target, &mut app);
         assert!(!core.saving_files(), "{way:?}");
@@ -3246,14 +3268,19 @@ fn one_window_at_a_time_asks_before_stop_all() {
     assert_eq!(app.apply_command(hotkey()), CommandEffect::FocusMainWindow);
     assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [true, false]);
 
-    // The question before quitting takes its place: quitting stops everything too. It names what
-    // stops, and is asked in the window that was pressed.
-    let quit = astarot_i18n::keys::cpui::safeguard::QUIT.to_string();
+    // Inline confirmation before quitting takes its place: quitting stops everything too. It names
+    // what stops in its description, uses no modal dialog, and shows in the window that was pressed.
+    let quit_dialog = astarot_i18n::keys::cpui::safeguard::QUIT.to_string();
+    let confirm_quit = astarot_i18n::keys::cpui::safeguard::CONFIRM_QUIT.to_string();
     let quits = |ctx: &Context| {
         let nodes = ctx.accessibility().nodes;
         let named = astarot_i18n::keys::main_page::TRANSLATION.to_string();
-        nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&quit))
-            && nodes.iter().any(|(_, n)| n.value().is_some_and(|words| words.starts_with("止まるもの") && words.contains(&named)))
+        assert!(!nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&quit_dialog)), "Quit must not open a modal");
+        nodes.iter().any(|(_, n)| {
+            n.role() == Role::Button
+                && n.label() == Some(&confirm_quit)
+                && n.description().is_some_and(|words| words.starts_with("止まるもの") && words.contains(&named))
+        })
     };
     assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::FocusMainWindow);
     assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [false, false]);
@@ -3445,7 +3472,7 @@ fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
     app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
     step_frames(&mut ctx, &mut target, &mut app, 2);
     assert!(stop_question(&ctx).is_some());
-    ctx.input.push_key(Key::Tab);
+    advance_time(&mut ctx, Duration::from_millis(500));
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.push_key(Key::Enter);
     let mut confirm = Start { app, epoch: core.delivery_epoch(), invalidate: true };
@@ -3551,7 +3578,7 @@ fn running_workflow_row_asks_and_then_stops_delivery_in_the_same_frame() {
         step_frames(&mut ctx, &mut target, &mut app, 2);
         assert!(stop_question(&ctx).is_some(), "{screen:?}");
         assert_eq!((core.delivery_epoch(), core.running_workflow().as_ref()), (epoch, Some(&saved)));
-        ctx.input.push_key(Key::Tab);
+        advance_time(&mut ctx, Duration::from_millis(500));
         let _ = ctx.frame(&mut target, &mut app);
         ctx.input.push_key(Key::Enter);
         let _ = ctx.frame(&mut target, &mut app);
@@ -5597,16 +5624,18 @@ fn tab_stays_in_a_graph_dialog_and_on_stop_all() {
         let expected: Vec<_> = round.iter().rev().cloned().collect();
         assert_eq!(back, expected);
 
-        // Stop answers the keyboard over the dialog, and its question has Tab to itself.
+        // Stop answers the keyboard over the dialog, arming inline confirmation in place without
+        // opening a nested modal; Escape disarms it and returns focus to Stop while keeping the
+        // underlying dialog open.
         assert_eq!(press(&mut ctx, Key::Tab, true), close);
         assert_eq!(press(&mut ctx, Key::Tab, true), stop);
-        press(&mut ctx, Key::Enter, false);
-        let asked: std::collections::BTreeSet<_> = (0..6).map(|_| press(&mut ctx, Key::Tab, false)).collect();
-        assert!(asked.iter().all(|label| !round.contains(label) || *label == stop), "{asked:?}");
-        assert!(asked.contains(&astarot_i18n::keys::cpui::safeguard::BACK.to_string()), "{asked:?}");
+        assert_eq!(press(&mut ctx, Key::Enter, false), flow_text::CONFIRM_STOP_ALL.to_string());
+        assert!(stop_question(&ctx).is_some());
         press(&mut ctx, Key::Escape, false);
         step_frames(&mut ctx, &mut target, &mut app, 3);
+        assert_eq!(stop_question(&ctx), None);
         assert_eq!(focused_label(&ctx), stop);
+        assert!(app.node_graph().template_dialog.open || app.node_graph().add_dialog.is_open());
 
         // Create takes no press without a name, and Tab goes on past it.
         if app.node_graph().template_dialog.open {
@@ -5683,11 +5712,12 @@ fn tab_stays_in_the_consent_dialog_and_on_stop_all() {
         let expected: Vec<_> = round.iter().rev().cycle().skip(1).take(round.len()).cloned().collect();
         assert_eq!(back, expected, "{kind} at {height}");
 
-        // Stop answers the keyboard over the dialog, and its question has Tab to itself.
-        assert_eq!(press(&mut ctx, Key::Enter, false), astarot_i18n::keys::cpui::safeguard::BACK.to_string());
-        let asked: std::collections::BTreeSet<_> = (0..6).map(|_| press(&mut ctx, Key::Tab, false)).collect();
-        assert!(asked.iter().all(|label| !round.contains(label) || *label == stop), "{asked:?}");
+        // Stop answers the keyboard over the consent dialog, arming inline confirmation in place
+        // without opening a nested modal; Escape disarms it and keeps the consent dialog open.
+        assert_eq!(press(&mut ctx, Key::Enter, false), flow_text::CONFIRM_STOP_ALL.to_string());
+        assert!(stop_question(&ctx).is_some());
         press(&mut ctx, Key::Escape, false);
+        assert_eq!(stop_question(&ctx), None);
         assert_eq!(focused_label(&ctx), stop);
 
         for check in checks {

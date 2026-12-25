@@ -237,16 +237,18 @@ fn stop_works_with_the_question_up_and_goes_back_to_the_edits() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut desk = Desk::with_saved(&["Talk", "Stream"]);
     let talk = desk.saved("Talk");
-    let question = flow_text::STOP_QUESTION.to_string();
+    let confirm_stop = flow_text::CONFIRM_STOP_ALL.to_string();
     desk.press("Talk");
     desk.edit();
     let stop = desk.stage.node(Role::Button, &flow_text::STOP_ALL.to_string()).bounds().expect("bounds");
     desk.press("Stream");
     assert!(desk.asks("Talk"));
     desk.stage.press_at(stop);
-    assert_eq!(desk.stage.labels(Role::Dialog), [question.clone()]);
+    assert_eq!(desk.stage.labels(Role::Dialog), [""; 0], "Stop all uses inline confirmation, not a modal");
+    assert!(desk.stage.find(Role::Button, &confirm_stop).is_some());
     desk.stage.key(Key::Escape);
     assert_eq!(desk.stage.labels(Role::Dialog), [""; 0], "one question at a time");
+    assert!(desk.stage.find(Role::Button, &confirm_stop).is_none());
     assert!(!desk.stage.app.node_graph().has_stop_receipt());
 
     // Closing the app stops everything too: its question takes the place of the other.
@@ -261,12 +263,11 @@ fn stop_works_with_the_question_up_and_goes_back_to_the_edits() {
     desk.press("Stream");
     assert!(desk.asks("Talk"));
     let _ = desk.stage.app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
-    desk.stage.frames(3);
-    assert_eq!(desk.stage.labels(Role::Dialog), [question]);
-    // The dialog is drawn over the button that opened it.
-    let confirm = desk.stage.ctx.accessibility().nodes.into_iter().rev()
-        .find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(&flow_text::STOP_ALL.to_string())).then(|| n.bounds())?);
-    desk.stage.press_at(confirm.expect("the button that confirms"));
+    // Advance past the 400 ms double-click guard (30 * 16 ms = 480 ms).
+    desk.stage.frames(30);
+    assert_eq!(desk.stage.labels(Role::Dialog), [""; 0]);
+    let confirm = desk.stage.node(Role::Button, &confirm_stop).bounds().expect("the button that confirms");
+    desk.stage.press_at(confirm);
     desk.stage.frames_until("the stop", |stage| stage.app.node_graph().has_stop_receipt());
     assert_eq!(desk.stage.labels(Role::Dialog), [""; 0]);
     assert_eq!((desk.open(), desk.shows_changer()), (talk.id, false));

@@ -78,26 +78,30 @@ fn a_window_host_that_shows_its_window_is_asked_instead() {
     config.close();
 }
 
-/// Asks to quit, and answers the question in the main window after `tabs` presses of Tab. Returns
-/// whether the app ends.
-fn quit_and_answer(app: &mut SettingsApp, tabs: usize) -> bool {
+/// Arms inline Quit confirmation in the main window, waits `elapsed`, and presses Enter.
+/// Returns whether the app ends.
+fn quit_and_answer(app: &mut SettingsApp, elapsed: std::time::Duration) -> bool {
     use cpui::{Context, Key, Offscreen};
 
     let mut target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     ctx.set_window_focused(true);
-    let mut frames = |app: &mut SettingsApp, key: Option<Key>| {
+    let mut now = std::time::Instant::now();
+    let mut frames = |app: &mut SettingsApp, key: Option<Key>, now: &mut std::time::Instant| {
         if let Some(key) = key {
             ctx.input.push_key(key);
         }
-        (0..3).fold(false, |quit, _| ctx.frame(&mut target, app).quit || quit)
+        (0..3).fold(false, |quit, _| {
+            *now += std::time::Duration::from_millis(16);
+            ctx.input.time = Some(*now);
+            ctx.frame(&mut target, app).quit || quit
+        })
     };
     assert_ne!(app.apply_command(AppCommand::Quit), CommandEffect::Quit, "nothing ends before the answer");
-    assert!(!frames(app, None));
-    for _ in 0..tabs {
-        assert!(!frames(app, Some(Key::Tab)));
-    }
-    frames(app, Some(Key::Enter))
+    assert!(!frames(app, None, &mut now));
+    now += elapsed;
+    assert!(!frames(app, None, &mut now));
+    frames(app, Some(Key::Enter), &mut now)
 }
 
 #[test]
@@ -107,8 +111,8 @@ fn quit_ends_the_window_loop_once_it_is_confirmed_and_only_restart_asks_for_a_ne
     let commands = Arc::clone(&platform.commands);
     let (mut app, config) = app_with(platform, dir.path());
 
-    assert!(!quit_and_answer(&mut app, 0), "the keyboard starts on the way back");
-    assert!(quit_and_answer(&mut app, 1));
+    assert!(!quit_and_answer(&mut app, std::time::Duration::ZERO), "double-click guard blocks immediate confirm");
+    assert!(quit_and_answer(&mut app, std::time::Duration::from_millis(500)));
     assert!(!commands.restart_marked(), "a quit is not followed by a new run");
 
     assert_eq!(app.apply_command(AppCommand::Restart), CommandEffect::Quit);

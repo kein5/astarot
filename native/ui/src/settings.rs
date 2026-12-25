@@ -1869,6 +1869,8 @@ impl App for SettingsApp {
         let setup = (!dismissed).then(|| self.setup_progress());
         self.node_graph.guidance(setup, self.io_flow.stop_report);
         self.node_graph.sidebar_online(graph_online);
+        let (armed_main, refocus_stop) = self.prepare_armed_confirm(ui, &theme, AskedIn::Main);
+        self.node_graph.set_armed_confirm(armed_main, refocus_stop);
         frame.set_news(MenuNews {
             update: self.updater.offered().map(|offered| offered.version.clone()),
             usage_data_unanswered: self.telemetry.state().is_some_and(|state| state.pending),
@@ -2233,6 +2235,13 @@ impl App for SettingsApp {
                 }
                 NodeGraphAction::StopAll => {
                     self.ask_stop(AskedIn::Main);
+                    ui.request_repaint();
+                }
+                NodeGraphAction::ConfirmStopAll => {
+                    self.execute_armed_stop(ui);
+                }
+                NodeGraphAction::ConfirmQuit => {
+                    self.execute_armed_quit(ui);
                 }
                 NodeGraphAction::ToggleMute => {
                     toggle_mute_clicked = true;
@@ -2542,7 +2551,6 @@ impl App for SettingsApp {
             self.show_startup_failure(ui, &theme, &link);
         }
 
-        self.confirm_stop(ui, &theme, AskedIn::Main);
         self.end_when_asked(ui);
 
         // After everything that may have asked for a picker in this frame.
@@ -3161,6 +3169,7 @@ impl SettingsApp {
         } else {
             Vec::new()
         };
+        let (armed_panel, escape_consumed) = self.prepare_armed_confirm(ui, &theme, AskedIn::Panel);
         let mut draft = std::mem::take(&mut self.message.text);
         let actions = self.panel.show(
             ui,
@@ -3179,6 +3188,8 @@ impl SettingsApp {
                 caption_overlay,
                 workflows: workflows.as_ref(),
                 phrases: &phrases,
+                armed_confirm: armed_panel,
+                escape_consumed,
             },
             &mut draft,
         );
@@ -3200,6 +3211,10 @@ impl SettingsApp {
                 }
                 PanelAction::StopAll => {
                     self.ask_stop(AskedIn::Panel);
+                    ui.request_repaint();
+                }
+                PanelAction::ConfirmStopAll => {
+                    self.execute_armed_stop(ui);
                 }
                 PanelAction::ApplyProject(project) => {
                     if let Some(controller) = &self.realtime {
@@ -3287,6 +3302,9 @@ impl SettingsApp {
                     }
                     ui.request_repaint();
                 }
+                PanelAction::ConfirmQuit => {
+                    self.execute_armed_quit(ui);
+                }
                 PanelAction::Close => {
                     self.panel_theme = None;
                     self.panel_drawn = None;
@@ -3303,7 +3321,6 @@ impl SettingsApp {
         if let Some(controller) = &self.realtime {
             self.io_flow.confirm_switch(ui, &theme, controller, requested);
         }
-        self.confirm_stop(ui, &theme, AskedIn::Panel);
         self.end_when_asked(ui);
     }
 
@@ -5051,28 +5068,43 @@ mod tests {
         let theme = app.theme().to_cpui_theme();
         let mut ctx = cpui::Context::new(theme);
         let mut target = cpui::Offscreen::new(1280.0, 720.0, 1.0).unwrap();
-        let mut frame = |ctx: &mut cpui::Context, app: &mut SettingsApp| {
+        let mut now = Instant::now();
+        let mut frame = |ctx: &mut cpui::Context, app: &mut SettingsApp, now: &mut Instant| {
             let mut quit = false;
-            for _ in 0..4 { quit |= ctx.frame(&mut target, app).quit; }
+            for _ in 0..4 {
+                *now += Duration::from_millis(16);
+                ctx.input.time = Some(*now);
+                quit |= ctx.frame(&mut target, app).quit;
+            }
             quit
         };
         let dialogs = |ctx: &cpui::Context| ctx.accessibility().nodes.into_iter()
             .filter(|(_, n)| n.role() == Role::Dialog).map(|(_, n)| n.label().unwrap_or_default().to_owned()).collect::<Vec<_>>();
-        frame(&mut ctx, &mut app);
+        frame(&mut ctx, &mut app, &mut now);
         app.node_graph.create_workflow_from_template("New".into(), WorkflowTemplate::CaptionOnly, &crate::node_graph::tests::sample_projects());
         assert!(!app.close_requested(Window::MAIN));
-        assert!(!frame(&mut ctx, &mut app));
-        assert_eq!(dialogs(&ctx), [safeguard::QUIT.to_string()]);
-        // Yes to the first question: the second follows.
+        assert!(!frame(&mut ctx, &mut app, &mut now));
+        assert!(dialogs(&ctx).is_empty(), "Quit uses inline confirmation instead of a modal");
+        let confirm_quit = safeguard::CONFIRM_QUIT.to_string();
         let quit = ctx.accessibility().nodes.into_iter()
-            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(&astarot_i18n::keys::companion::MENU_QUIT.to_string()))
-            .and_then(|(_, n)| n.bounds()).expect("quit button");
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(&confirm_quit))
+            .and_then(|(_, n)| n.bounds()).expect("inline confirm quit button");
+        // Double-click guard: pressing within 400 ms does not execute quit.
         ctx.input.pointer = Some((((quit.x0 + quit.x1) / 2.0) as f32, ((quit.y0 + quit.y1) / 2.0) as f32));
-        frame(&mut ctx, &mut app);
         (ctx.input.pressed, ctx.input.down) = (true, true);
-        frame(&mut ctx, &mut app);
-        (ctx.input.released, ctx.input.down) = (true, false);
-        assert!(!frame(&mut ctx, &mut app));
+        frame(&mut ctx, &mut app, &mut now);
+        (ctx.input.pressed, ctx.input.released, ctx.input.down) = (false, true, false);
+        assert!(!frame(&mut ctx, &mut app, &mut now));
+        ctx.input.released = false;
+        assert!(dialogs(&ctx).is_empty(), "press inside double-click guard must not confirm");
+
+        // After the 400 ms guard: confirming opens the unsaved-edits dialog next.
+        now += crate::settings::stop_question::CONFIRM_GUARD + Duration::from_millis(50);
+        frame(&mut ctx, &mut app, &mut now);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        frame(&mut ctx, &mut app, &mut now);
+        (ctx.input.pressed, ctx.input.released, ctx.input.down) = (false, true, false);
+        assert!(!frame(&mut ctx, &mut app, &mut now));
         assert_eq!(dialogs(&ctx), [tr!(astarot_i18n::keys::node_graph::leave::TITLE_NEW, name = "New").to_string()]);
     }
 

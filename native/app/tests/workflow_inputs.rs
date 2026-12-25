@@ -200,8 +200,9 @@ impl Run {
 
     fn stop_all(&mut self) {
         self.stage.app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
-        self.stage.frames(3);
-        self.stage.click(Role::Button, &io_flow::STOP_ALL.to_string());
+        // Advance past the 400 ms double-click guard (30 * 16 ms = 480 ms).
+        self.stage.frames(30);
+        self.stage.click(Role::Button, &io_flow::CONFIRM_STOP_ALL.to_string());
         let (realtime, capture) = (Arc::clone(&self.realtime), self.capture.clone());
         self.stage.frames_until("everything is off", |_| {
             realtime.backend().core().running_workflow().is_none()
@@ -418,9 +419,9 @@ fn the_tray_shows_what_a_workflow_does_from_its_menu_to_the_stop() {
     }
 
     run.stage.app.apply_command(AppCommand::StopAll);
-    run.stage.frames(3);
+    run.stage.frames(30);
     assert!(run.is_on(), "nothing stops before the answer");
-    run.stage.click(Role::Button, &io_flow::STOP_ALL.to_string());
+    run.stage.click(Role::Button, &io_flow::CONFIRM_STOP_ALL.to_string());
     run.stage.frames_until("the icon has no mark", |_| tray.icon().0 == TrayState::Off && tray.menu().is_none());
     assert!(!run.is_on());
 

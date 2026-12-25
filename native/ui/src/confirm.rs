@@ -1,12 +1,7 @@
 //! Destructive actions share the same safe initial focus and Escape behavior.
 use astarot_i18n::keys::cpui::safeguard;
-use cpui::{Theme, Ui};
+use cpui::{Rect, Sizing, Theme, Ui};
 use segal_cpui::{SegalTheme, danger_theme, dialog};
-
-/// The key of the question before Stop all, which each window asks over everything else in it.
-pub(crate) const STOP_ALL: &str = "stop-all";
-/// The key of the question before the app ends.
-pub(crate) const QUIT: &str = "quit";
 
 /// The answers stand as a pair in the same edge: the one that acts is the app's danger button, with
 /// red words. CPUI's alert draws that answer without an edge and has no way to give it one. This is
@@ -58,6 +53,57 @@ pub(crate) fn ask(
 pub(crate) fn answers<R>(ui: &mut Ui<'_>, theme: &SegalTheme, body: impl FnOnce(&mut Ui<'_>) -> R) -> R {
     let base = ui.theme();
     ui.with_theme(Theme { surface: theme.palette.dialog, ..base }, |ui| ui.flow().w_fill().gap(base.spacing).justify_end().children(body))
+}
+
+/// Inline confirmation button that replaces Stop all or Quit in place for a short window.
+/// `remaining` is `1.0` when just armed and shrinks to `0.0` as the timeout elapses, drawn
+/// directly on the button as a subtle wash and a bottom countdown bar.
+pub(crate) fn armed_button(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    label: &str,
+    description: Option<&str>,
+    remaining: f32,
+    small: bool,
+) -> cpui::Response {
+    let base_danger = danger_theme(&ui.theme(), theme);
+    let accent = base_danger.foreground;
+    let scoped = Theme {
+        surface: segal_cpui::tint_over(accent.alpha(0.18), base_danger.surface),
+        border: accent.alpha(0.8),
+        border_strong: accent,
+        foreground: accent,
+        ..base_danger
+    };
+    let radius = scoped.radius;
+    let remaining = remaining.clamp(0.0, 1.0);
+    ui.stack().children(|ui| {
+        let response = ui.with_theme(scoped, |ui| {
+            let mut button = ui.button(label).outline().aria_label(label);
+            if small {
+                button = button.small();
+            }
+            if let Some(desc) = description {
+                let tip = format!("{label}\n{desc}");
+                button = button.aria_description(desc).tooltip(tip);
+            }
+            button.response()
+        });
+        ui.canvas(Sizing::FILL, Sizing::FILL)
+            .pointer_events_none()
+            .rounded(radius)
+            .paint(move |p| {
+                let (w, h) = p.size();
+                if w <= 0.0 || h <= 0.0 || remaining <= 0.0 {
+                    return;
+                }
+                let fill_w = (w * remaining).clamp(0.0, w);
+                p.rect(Rect::new(0.0, 0.0, fill_w, h), accent.alpha(0.16));
+                let bar_h = 3.5_f32.min(h);
+                p.rect(Rect::new(0.0, h - bar_h, fill_w, bar_h), accent);
+            });
+        response
+    })
 }
 
 #[cfg(test)]
