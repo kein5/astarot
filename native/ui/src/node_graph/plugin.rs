@@ -8,17 +8,36 @@ use crate::plugins_page::PluginsEvent;
 use crate::settings_frame::PageId;
 use astarot_core::{
     controller::{Core, messages::plan::Project},
-    plugin::{Entry, Fault, Refusal},
+    plugin::{Entry, Fault, ParamKind, ParamSpec, Refusal, params as plugin_params},
 };
 use astarot_i18n::{keys::node_graph::{self as ng, stage2 as t}, tr};
-use segal_cpui::{SegalTheme, status_readout};
+use cpui::Key;
+use segal_cpui::{SegalTheme, SwitchOptions, scaled_switch, status_readout};
 use std::{
     collections::{BTreeSet, HashMap},
     io::ErrorKind,
     sync::{Arc, Weak},
+    time::Duration,
 };
 
-const ENTRIES_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+const ENTRIES_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+const PARAM_NUMBER_REST: Duration = Duration::from_millis(300);
+
+#[derive(Debug, Clone)]
+enum ParamDraftValue {
+    Text(String),
+    Number(f64),
+}
+
+#[derive(Debug, Clone)]
+struct ParamDraft {
+    plan: u64,
+    node: String,
+    key: String,
+    value: ParamDraftValue,
+    at: Duration,
+    problem: Option<String>,
+}
 
 #[derive(Debug, Default)]
 pub(super) struct Panel {
@@ -26,6 +45,7 @@ pub(super) struct Panel {
     pub(super) entries: Option<Vec<Entry>>,
     entries_failed_at: Option<std::time::Instant>,
     command: Option<Command>,
+    param_draft: Option<ParamDraft>,
     checked: Option<((u64, u64, u64), std::time::Instant)>,
     checking: Option<std::thread::JoinHandle<HashMap<String, ErrorKind>>>,
     unavailable: HashMap<String, String>,
@@ -39,6 +59,56 @@ enum Command {
         entry: Entry,
         declared_node: Option<String>,
     },
+    SetParam {
+        entry: Entry,
+        key: String,
+        value: serde_json::Value,
+    },
+    ResetParams,
+}
+
+fn float_decimals(step: f64) -> usize {
+    let s = format!("{step:.6}");
+    let frac = s.split('.').nth(1).unwrap_or("").trim_end_matches('0');
+    frac.len().clamp(1, 4)
+}
+
+fn render_param_row(
+    rows: &InspectorRowLayout<'_>,
+    ui: &mut cpui::Ui<'_>,
+    stacked: bool,
+    label: &str,
+    subtitle: Option<&str>,
+    render: impl FnOnce(&mut cpui::Ui<'_>),
+) {
+    if stacked {
+        rows.stacked_row(ui, label, subtitle, |ui| {
+            ui.column().w_fill().children(render);
+        });
+    } else {
+        rows.control_row(ui, label, subtitle, |ui| {
+            ui.column().w(rows.control_col_width).children(render);
+        });
+    }
+}
+
+struct NumberParamInput {
+    saved: f64,
+    lo: f64,
+    hi: f64,
+    step: f64,
+    decimals: usize,
+}
+
+struct ParamRowContext<'a> {
+    rows: &'a InspectorRowLayout<'a>,
+    stacked: bool,
+    plan_id: u64,
+    node_id: &'a str,
+    entry: &'a Entry,
+    spec: &'a ParamSpec,
+    subtitle: Option<&'a str>,
+    locked: bool,
 }
 /// Whether applying the workflow again is what a stopped plugin waits for.
 fn restarts(fault: Option<Fault>) -> bool {
@@ -171,13 +241,15 @@ impl Panel {
             }
         }
     }
-    /// Shows the simplified plugin node inspector (Decision 2): node selection from already
-    /// registered plugins, runtime status, and a button to open the Plugins page in Settings.
+    /// Shows the plugin node inspector: declared parameter controls (stage 2), node selection
+    /// from already registered plugins, runtime status, and a button to open Settings > Plugins.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn show(
         &mut self,
         ui: &mut cpui::Ui<'_>,
         theme: &SegalTheme,
         rows: &InspectorRowLayout<'_>,
+        panel_width: f32,
         p: &Project,
         m: &NodeMeta,
         enabled: bool,
@@ -199,6 +271,32 @@ impl Panel {
         let selected_declared = node
             .and_then(|n| n.settings.get("pluginNodeId"))
             .and_then(|v| v.as_str());
+
+        if let Some(entry) = selected_plugin
+            .and_then(|pid| entries.iter().find(|e| e.manifest.id == pid))
+            && let Some(decl_id) = selected_declared
+            && let Some(decl) = entry.manifest.declared_node(decl_id)
+            && !decl.params.is_empty()
+        {
+            self.show_params_section(
+                ui,
+                theme,
+                rows,
+                panel_width,
+                p.id,
+                &m.id,
+                entry,
+                &decl.params,
+                node.and_then(|n| n.settings.get("pluginParams")),
+                locked,
+            );
+        } else if self
+            .param_draft
+            .as_ref()
+            .is_some_and(|d| d.plan == p.id && d.node == m.id)
+        {
+            self.param_draft = None;
+        }
 
         rows.section(ui, &t::PLUGIN_RUN.to_string(), |ui| {
             rows.info_row(ui, &t::PLUGIN_COMMAND.to_string(), &m.summary);
@@ -308,6 +406,440 @@ impl Panel {
             ui.text(&advice.unwrap_or_else(|| t::PLUGIN_WIRE.to_string())).w_fill();
         }
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn show_params_section(
+        &mut self,
+        ui: &mut cpui::Ui<'_>,
+        theme: &SegalTheme,
+        rows: &InspectorRowLayout<'_>,
+        panel_width: f32,
+        plan_id: u64,
+        node_id: &str,
+        entry: &Entry,
+        specs: &[ParamSpec],
+        stored: Option<&serde_json::Value>,
+        locked: bool,
+    ) {
+        if self
+            .param_draft
+            .as_ref()
+            .is_some_and(|d| d.plan != plan_id || d.node != node_id)
+        {
+            self.param_draft = None;
+        }
+        let resolved = plugin_params::resolve_params(specs, stored);
+        let has_overrides = stored
+            .and_then(|v| v.as_object())
+            .is_some_and(|obj| !obj.is_empty());
+        let stacked = rows.stacks_in(panel_width);
+
+        rows.section(ui, &t::PLUGIN_PARAMS_SECTION.to_string(), |ui| {
+            for (idx, spec) in specs.iter().enumerate() {
+                if idx > 0 {
+                    rows.divider(ui);
+                }
+                let subtitle = (!spec.description.trim().is_empty())
+                    .then_some(spec.description.as_str());
+                let active_draft = self
+                    .param_draft
+                    .as_ref()
+                    .filter(|d| d.plan == plan_id && d.node == node_id && d.key == spec.key)
+                    .cloned();
+
+                ui.key(("plugin-param", node_id, spec.key.as_str()), |ui| {
+                    match &spec.kind {
+                        ParamKind::Bool { .. } => {
+                            let mut on = resolved
+                                .get(&spec.key)
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                            let (switch, row_resp) = rows.clickable_control_row(
+                                ui,
+                                &spec.label,
+                                subtitle,
+                                !locked,
+                                |ui| {
+                                    scaled_switch(
+                                        ui,
+                                        theme,
+                                        &mut on,
+                                        "",
+                                        SwitchOptions {
+                                            disabled: locked,
+                                            name: Some(&spec.label),
+                                            description: subtitle,
+                                            at_row_end: true,
+                                            ..SwitchOptions::default()
+                                        },
+                                    )
+                                },
+                            );
+                            let row_toggled = !locked && row_resp.clicked() && !switch.clicked();
+                            if row_toggled {
+                                on = !on;
+                                ui.focus(&switch);
+                            }
+                            if !locked && (switch.changed() || row_toggled) {
+                                self.set_param_command(
+                                    ui,
+                                    entry,
+                                    &spec.key,
+                                    serde_json::Value::Bool(on),
+                                );
+                            }
+                        }
+                        ParamKind::Select { options, .. } => {
+                            let saved = resolved
+                                .get(&spec.key)
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default()
+                                .to_owned();
+                            let mut chosen = saved.clone();
+                            let choices: Vec<(String, String)> = options
+                                .iter()
+                                .map(|o| (o.value.clone(), o.label.clone()))
+                                .collect();
+                            render_param_row(rows, ui, stacked, &spec.label, subtitle, |ui| {
+                                let mut sel = ui
+                                    .select(&mut chosen, &choices)
+                                    .small()
+                                    .w_fill()
+                                    .disabled(locked)
+                                    .aria_label(&spec.label);
+                                if let Some(desc) = subtitle {
+                                    sel = sel.aria_description(desc);
+                                }
+                                let _ = sel.response();
+                            });
+                            if !locked && chosen != saved {
+                                self.set_param_command(
+                                    ui,
+                                    entry,
+                                    &spec.key,
+                                    serde_json::Value::String(chosen),
+                                );
+                            }
+                        }
+                        ParamKind::Int { min, max, step, .. } => {
+                            let saved = resolved
+                                .get(&spec.key)
+                                .and_then(|v| v.as_i64())
+                                .unwrap_or(0);
+                            let ctx = ParamRowContext {
+                                rows,
+                                stacked,
+                                plan_id,
+                                node_id,
+                                entry,
+                                spec,
+                                subtitle,
+                                locked,
+                            };
+                            let input = NumberParamInput {
+                                saved: saved as f64,
+                                lo: min.unwrap_or(-1_000_000) as f64,
+                                hi: max.unwrap_or(1_000_000) as f64,
+                                step: step.unwrap_or(1) as f64,
+                                decimals: 0,
+                            };
+                            self.render_number_param(ui, &ctx, active_draft.as_ref(), input, |v| {
+                                let mut rounded = v.round() as i64;
+                                if let Some(m_lo) = min {
+                                    rounded = rounded.max(*m_lo);
+                                }
+                                if let Some(m_hi) = max {
+                                    rounded = rounded.min(*m_hi);
+                                }
+                                (rounded != saved).then(|| serde_json::json!(rounded))
+                            });
+                        }
+                        ParamKind::Float { min, max, step, .. } => {
+                            let saved = resolved
+                                .get(&spec.key)
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(0.0);
+                            let lo = min.map_or(-1_000_000.0, |v| v.get());
+                            let hi = max.map_or(1_000_000.0, |v| v.get());
+                            let step_f = step.map_or(0.1, |v| v.get());
+                            let ctx = ParamRowContext {
+                                rows,
+                                stacked,
+                                plan_id,
+                                node_id,
+                                entry,
+                                spec,
+                                subtitle,
+                                locked,
+                            };
+                            let input = NumberParamInput {
+                                saved,
+                                lo,
+                                hi,
+                                step: step_f,
+                                decimals: float_decimals(step_f),
+                            };
+                            self.render_number_param(ui, &ctx, active_draft.as_ref(), input, |v| {
+                                let clamped = v.clamp(lo, hi);
+                                let normalized = if clamped == 0.0 { 0.0 } else { clamped };
+                                if normalized.is_finite()
+                                    && normalized.to_bits() != saved.to_bits()
+                                {
+                                    serde_json::Number::from_f64(normalized)
+                                        .map(serde_json::Value::Number)
+                                } else {
+                                    None
+                                }
+                            });
+                        }
+                        ParamKind::String {
+                            max_length,
+                            placeholder,
+                            ..
+                        } => {
+                            let saved = resolved
+                                .get(&spec.key)
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default()
+                                .to_owned();
+                            let effective_max =
+                                max_length.unwrap_or(plugin_params::MAX_PARAM_STRING_CHARS);
+                            let mut text = match &active_draft {
+                                Some(ParamDraft {
+                                    value: ParamDraftValue::Text(s),
+                                    ..
+                                }) => s.clone(),
+                                _ => saved.clone(),
+                            };
+                            let mut resp = None;
+                            render_param_row(rows, ui, stacked, &spec.label, subtitle, |ui| {
+                                let mut input = ui
+                                    .text_input(&mut text)
+                                    .small()
+                                    .w_fill()
+                                    .placeholder(placeholder)
+                                    .disabled(locked)
+                                    .aria_label(&spec.label);
+                                if let Some(desc) = subtitle {
+                                    input = input.aria_description(desc);
+                                }
+                                resp = Some(input.response());
+                            });
+                            let resp = resp.expect("string input rendered");
+                            if !locked && resp.changed() {
+                                self.record_param_draft(
+                                    plan_id,
+                                    node_id,
+                                    &spec.key,
+                                    ParamDraftValue::Text(text),
+                                    ui.elapsed(),
+                                );
+                            }
+                            if self.is_draft_for(plan_id, node_id, &spec.key)
+                                && !self.cancel_draft_on_escape(ui, &resp)
+                                && let Some(draft) = self.param_draft.as_mut()
+                            {
+                                let composing = !ui.input().preedit.is_empty();
+                                let left = !resp.focused() && !ui.input().down;
+                                if !composing
+                                    && (left || resp.submitted())
+                                    && draft.problem.is_none()
+                                    && let ParamDraftValue::Text(typed) = draft.value.clone()
+                                {
+                                    match spec.normalize_value(&serde_json::Value::String(typed)) {
+                                        Some(normalized) => {
+                                            self.param_draft = None;
+                                            if !locked
+                                                && normalized.as_str() != Some(saved.as_str())
+                                            {
+                                                self.set_param_command(
+                                                    ui,
+                                                    entry,
+                                                    &spec.key,
+                                                    normalized,
+                                                );
+                                            }
+                                        }
+                                        None => {
+                                            draft.problem = Some(
+                                                tr!(
+                                                    t::PLUGIN_PARAMS_INVALID_LENGTH,
+                                                    max = effective_max
+                                                )
+                                                .to_string(),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(problem) = self
+                                .param_draft
+                                .as_ref()
+                                .filter(|d| {
+                                    d.plan == plan_id && d.node == node_id && d.key == spec.key
+                                })
+                                .and_then(|d| d.problem.as_deref())
+                            {
+                                status_readout(ui, theme, ReadoutTone::Failed, problem);
+                            }
+                        }
+                    }
+                });
+            }
+
+            if has_overrides {
+                rows.divider(ui);
+                let hint = t::PLUGIN_PARAMS_RESET_HINT.to_string();
+                let btn = t::PLUGIN_PARAMS_RESET.to_string();
+                let mut reset_clicked = false;
+                let render_btn = |ui: &mut cpui::Ui<'_>| {
+                    reset_clicked = ui
+                        .button(&btn)
+                        .small()
+                        .outline()
+                        .disabled(locked)
+                        .clicked();
+                };
+                if stacked {
+                    rows.stacked_row(ui, &btn, Some(&hint), render_btn);
+                } else {
+                    rows.control_row(ui, &btn, Some(&hint), render_btn);
+                }
+                if !locked && reset_clicked {
+                    self.param_draft = None;
+                    self.command = Some(Command::ResetParams);
+                    ui.request_repaint();
+                }
+            }
+        });
+    }
+
+    fn set_param_command(
+        &mut self,
+        ui: &mut cpui::Ui<'_>,
+        entry: &Entry,
+        key: &str,
+        value: serde_json::Value,
+    ) {
+        self.command = Some(Command::SetParam {
+            entry: entry.clone(),
+            key: key.to_owned(),
+            value,
+        });
+        ui.request_repaint();
+    }
+
+    fn record_param_draft(
+        &mut self,
+        plan_id: u64,
+        node_id: &str,
+        key: &str,
+        value: ParamDraftValue,
+        at: Duration,
+    ) {
+        self.param_draft = Some(ParamDraft {
+            plan: plan_id,
+            node: node_id.to_owned(),
+            key: key.to_owned(),
+            value,
+            at,
+            problem: None,
+        });
+    }
+
+    fn is_draft_for(&self, plan_id: u64, node_id: &str, key: &str) -> bool {
+        self.param_draft
+            .as_ref()
+            .is_some_and(|d| d.plan == plan_id && d.node == node_id && d.key == key)
+    }
+
+    fn cancel_draft_on_escape(&mut self, ui: &mut cpui::Ui<'_>, resp: &cpui::Response) -> bool {
+        if (resp.focused() || resp.lost_focus()) && ui.key_pressed(Key::Escape) {
+            ui.take_key(Key::Escape);
+            self.param_draft = None;
+            ui.request_repaint();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn render_number_param(
+        &mut self,
+        ui: &mut cpui::Ui<'_>,
+        ctx: &ParamRowContext<'_>,
+        active_draft: Option<&ParamDraft>,
+        input: NumberParamInput,
+        commit_value: impl FnOnce(f64) -> Option<serde_json::Value>,
+    ) {
+        let mut num = match active_draft {
+            Some(ParamDraft {
+                value: ParamDraftValue::Number(v),
+                ..
+            }) => *v,
+            _ => input.saved,
+        };
+        let mut resp = None;
+        render_param_row(
+            ctx.rows,
+            ui,
+            ctx.stacked,
+            &ctx.spec.label,
+            ctx.subtitle,
+            |ui| {
+                let mut field = ui
+                    .number_input(&mut num, input.lo..=input.hi)
+                    .step(input.step)
+                    .decimals(input.decimals)
+                    .steppers_around()
+                    .small()
+                    .w_fill()
+                    .disabled(ctx.locked)
+                    .aria_label(&ctx.spec.label);
+                if let Some(desc) = ctx.subtitle {
+                    field = field.aria_description(desc);
+                }
+                resp = Some(field.response());
+            },
+        );
+        let resp = resp.expect("number input rendered");
+        if !ctx.locked && resp.changed() {
+            self.record_param_draft(
+                ctx.plan_id,
+                ctx.node_id,
+                &ctx.spec.key,
+                ParamDraftValue::Number(num),
+                ui.elapsed(),
+            );
+        }
+        if !self.is_draft_for(ctx.plan_id, ctx.node_id, &ctx.spec.key)
+            || self.cancel_draft_on_escape(ui, &resp)
+        {
+            return;
+        }
+        let Some(draft) = self.param_draft.as_ref() else {
+            return;
+        };
+        let rested = ui.elapsed().saturating_sub(draft.at);
+        let left = !resp.focused() && !ui.input().down;
+        let commit = left || resp.submitted() || (rested >= PARAM_NUMBER_REST && !ui.input().down);
+        if commit {
+            if let ParamDraftValue::Number(v) = draft.value {
+                self.param_draft = None;
+                if !ctx.locked
+                    && let Some(value) = commit_value(v)
+                {
+                    self.set_param_command(ui, ctx.entry, &ctx.spec.key, value);
+                }
+            }
+        } else {
+            ui.request_repaint_after(
+                PARAM_NUMBER_REST
+                    .saturating_sub(rested)
+                    .max(Duration::from_millis(16)),
+            );
+        }
+    }
 }
 impl NodeGraphViewState {
     pub(super) fn plugin_warning(&mut self, message: String) {
@@ -379,8 +911,8 @@ impl NodeGraphViewState {
             self.plugins.command = None;
             return;
         };
-        if let Some(Command::Bind { entry, declared_node }) = self.plugins.command.take() {
-            match core.check_plugin(&entry) {
+        match self.plugins.command.take() {
+            Some(Command::Bind { entry, declared_node }) => match core.check_plugin(&entry) {
                 Err(Refusal::NotAllowed(entry)) => {
                     let asked = PluginConsent::Allow {
                         entry: *entry,
@@ -395,7 +927,20 @@ impl NodeGraphViewState {
                         self.plugin_warning(refusal(&why).to_string());
                     }
                 }
+            },
+            Some(Command::SetParam { entry, key, value }) => {
+                let mut p = self.current_project(projects);
+                if p.set_plugin_param(&id, &entry, &key, value).is_ok_and(|changed| changed) {
+                    self.commit_candidate_edit(p, projects);
+                }
             }
+            Some(Command::ResetParams) => {
+                let mut p = self.current_project(projects);
+                if p.reset_plugin_params(&id) {
+                    self.commit_candidate_edit(p, projects);
+                }
+            }
+            None => {}
         }
     }
 
@@ -1144,6 +1689,321 @@ mod tests {
         assert_eq!(card_after.title, "文の変換（整形ツール）");
         assert!(card_after.search_blob.contains("整形ツール"));
 
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn example_plugin_inspector_edits_save_per_workflow_and_pass_to_runtime_without_reconsent() {
+        use cpui::{Context, Offscreen, accesskit::Role};
+        let _lang = astarot_i18n::testing::use_language("en");
+        let (_dir, link) = setup();
+        let core = link.backend().core().clone();
+        let entry = core.install_plugin(&Candidate::example(), None).unwrap().entry;
+
+        // Build two separate saved workflows using the bundled example plugin.
+        let make_wired = |name: &str| {
+            let mut p = core.default_project().duplicate(name.into());
+            let pid = p.graph.add_node("core.plugin", [300, 400]).unwrap();
+            let out = p.graph.add_node("core.file.srt", [600, 400]).unwrap();
+            p.graph.connect_ports("in.chat", "text", &pid, "text").unwrap();
+            p.graph.connect_ports(&pid, "text", &out, "text").unwrap();
+            entry.bind(&mut p, &pid).unwrap();
+            let mut p = core.save_project(p).unwrap();
+            core.enable_plugin(&mut p, &pid).unwrap();
+            let p = core.save_project(p).unwrap();
+            (p, pid)
+        };
+        let (p1, id1) = make_wired("Flow One");
+        let (p2, id2) = make_wired("Flow Two");
+        let mut projects = super::super::tests::sample_projects();
+        projects.default = core.default_project();
+        projects.saved = vec![p1.clone(), p2.clone()];
+        projects.active = Some(p1.clone());
+
+        let mut view = super::super::NodeGraphView::new();
+        view.open_plan(p1.id, &projects);
+        view.selected_node = Some(id1.clone());
+        view.plugin_frame(&core, &projects);
+
+        // Render the plugin inspector offscreen (both wide and narrow) and verify all declared controls exist.
+        struct InspectorHarness {
+            panel: Panel,
+            project: Project,
+            meta: NodeMeta,
+            theme: SegalTheme,
+            width: f32,
+        }
+        impl cpui::App for InspectorHarness {
+            fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+                let rows = InspectorRowLayout::new(&self.theme, self.width < 400.0);
+                let mut action = None;
+                self.panel.show(ui, &self.theme, &rows, self.width, &self.project, &self.meta, true, &mut action);
+            }
+        }
+        let cards = super::super::search::build_node_catalog(&p1);
+        let meta1 = cards.into_iter().find(|c| c.id == id1).unwrap();
+        let mut harness = InspectorHarness {
+            panel: Panel {
+                core: Arc::downgrade(&core),
+                ..Default::default()
+            },
+            project: p1.clone(),
+            meta: meta1,
+            theme: SegalTheme::lilac(),
+            width: 480.0,
+        };
+        let mut ctx = Context::new(harness.theme.to_cpui_theme());
+        let mut wide = Offscreen::new(520.0, 900.0, 1.0).unwrap();
+        let _ = ctx.frame(&mut wide, &mut harness);
+        let labels: Vec<(Role, String)> = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| Some((n.role(), n.label()?.to_owned())))
+            .collect();
+        assert!(labels.iter().any(|(r, l)| *r == Role::TextInput && l == "Prefix text"), "{labels:?}");
+        assert!(labels.iter().any(|(_, l)| l == "Repeat count"), "{labels:?}");
+        assert!(labels.iter().any(|(r, l)| *r == Role::Switch && l == "Uppercase"), "{labels:?}");
+        assert!(labels.iter().any(|(_, l)| l == "Placement"), "{labels:?}");
+
+        // Narrow window layout stacks cleanly without panicking.
+        harness.width = 280.0;
+        let mut narrow = Offscreen::new(300.0, 900.0, 1.0).unwrap();
+        let _ = ctx.frame(&mut narrow, &mut harness);
+
+        // Toggle the "Uppercase" switch via UI click -> emits Command::SetParam with no consent modal.
+        harness.width = 480.0;
+        let _ = ctx.frame(&mut wide, &mut harness);
+        let switch_bounds = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .find_map(|(_, n)| (n.role() == Role::Switch && n.label() == Some("Uppercase")).then(|| n.bounds()).flatten())
+            .expect("Uppercase switch bounds");
+        let pos = (((switch_bounds.x0 + switch_bounds.x1) * 0.5) as f32, ((switch_bounds.y0 + switch_bounds.y1) * 0.5) as f32);
+        ctx.input.pointer = Some(pos);
+        let _ = ctx.frame(&mut wide, &mut harness);
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        let _ = ctx.frame(&mut wide, &mut harness);
+        ctx.input.pressed = false;
+        ctx.input.down = false;
+        ctx.input.released = true;
+        let _ = ctx.frame(&mut wide, &mut harness);
+        ctx.input.released = false;
+        let _ = ctx.frame(&mut wide, &mut harness);
+        assert!(matches!(
+            harness.panel.command,
+            Some(Command::SetParam { ref key, ref value, .. }) if key == "uppercase" && *value == serde_json::json!(true)
+        ));
+
+        // Feed the UI commands through NodeGraphViewState::plugin_frame -> save -> run in core!
+        view.plugins.command = harness.panel.command.take();
+        view.plugin_frame(&core, &projects);
+        assert!(view.pending_consent.is_none(), "param edit must not ask for re-consent");
+        view.plugins.command = Some(Command::SetParam {
+            entry: entry.clone(),
+            key: "prefix".into(),
+            value: serde_json::json!("[UI-1] "),
+        });
+        view.plugin_frame(&core, &projects);
+        view.plugins.command = Some(Command::SetParam {
+            entry: entry.clone(),
+            key: "repeat".into(),
+            value: serde_json::json!(2),
+        });
+        view.plugin_frame(&core, &projects);
+        let run_chat_srt = |plan: &Project, input: &str, expected: &str| -> String {
+            let out_dir = tempfile::tempdir().unwrap();
+            assert!(core.select_project(plan.clone(), core.delivery_epoch()));
+            core.start_files(plan, out_dir.path(), core.delivery_epoch()).unwrap();
+            core.process_message(
+                &astarot_core::controller::messages::CHAT,
+                input,
+                None,
+                None,
+                None,
+                None,
+            );
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let content = loop {
+                core.stop_files();
+                if let Some(srt_path) = std::fs::read_dir(out_dir.path())
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.path())
+                    .find(|p| p.to_string_lossy().ends_with("chat.srt"))
+                    && let Ok(text) = std::fs::read_to_string(&srt_path)
+                    && text.contains(expected)
+                {
+                    break text;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out waiting for chat.srt containing '{expected}'"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            content
+        };
+
+        let saved_p1 = core.save_project(view.current_project(&projects)).unwrap();
+        projects.saved[0] = saved_p1.clone();
+        assert!(run_chat_srt(&saved_p1, "hello", "[UI-1] [UI-1] HELLO").contains("[UI-1] [UI-1] HELLO"));
+
+        // Workflow 2 remains completely independent with its own parameter values.
+        view.open_plan(p2.id, &projects);
+        view.selected_node = Some(id2.clone());
+        view.plugins.command = Some(Command::SetParam {
+            entry: entry.clone(),
+            key: "prefix".into(),
+            value: serde_json::json!(" [END]"),
+        });
+        view.plugin_frame(&core, &projects);
+        view.plugins.command = Some(Command::SetParam {
+            entry,
+            key: "position".into(),
+            value: serde_json::json!("end"),
+        });
+        view.plugin_frame(&core, &projects);
+        assert!(view.pending_consent.is_none());
+        let saved_p2 = core.save_project(view.current_project(&projects)).unwrap();
+        assert!(run_chat_srt(&saved_p2, "hello", "hello [END]").contains("hello [END]"));
+
+        // Reset command restores defaults on workflow 2.
+        projects.saved[1] = saved_p2;
+        view.session = None;
+        view.open_plan(p2.id, &projects);
+        view.selected_node = Some(id2);
+        view.plugins.command = Some(Command::ResetParams);
+        view.plugin_frame(&core, &projects);
+        let reset_p2 = core.save_project(view.current_project(&projects)).unwrap();
+        assert!(run_chat_srt(&reset_p2, "hello", "[ASTAROT] hello").contains("[ASTAROT] hello"));
+
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn inspector_renders_all_five_param_types_including_float_and_consent_lists_bundled_files() {
+        use cpui::{Context, Offscreen, accesskit::Role};
+
+        let _lang = astarot_i18n::testing::use_language("en");
+        let (_dir, link) = setup();
+        let core = link.backend().core().clone();
+        let src = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "five.exe" } else { "five" };
+        let dict = b"alpha\tbeta\n";
+        let dict_hash = "1778ba8613711587f5da4d0db683e4d5b32e2cfe45f520ac755e5fc0866edb22";
+        std::fs::create_dir_all(src.path().join("data")).unwrap();
+        std::fs::write(src.path().join("data/dict.tsv"), dict).unwrap();
+        std::fs::write(src.path().join(prog), b"#!/bin/sh\necho '{\"text\":\"ok\"}'\n").unwrap();
+        let manifest = serde_json::json!({
+            "id": "org.example.allfive",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [{
+                "id": "n1",
+                "name": "AllFive",
+                "kind": "text.final",
+                "params": [
+                    {"key": "s", "label": "Text Param", "type": "string", "default": "abc", "max_length": 16},
+                    {"key": "i", "label": "Int Param", "type": "int", "default": 3, "min": 0, "max": 10, "step": 1},
+                    {"key": "f", "label": "Float Param", "type": "float", "default": 0.25, "min": 0.0, "max": 1.0, "step": 0.25},
+                    {"key": "b", "label": "Bool Param", "type": "bool", "default": false},
+                    {"key": "c", "label": "Select Param", "type": "select", "default": "x", "options": [{"value": "x", "label": "X"}, {"value": "y", "label": "Y"}]}
+                ]
+            }],
+            "files": [{"path": "data/dict.tsv", "sha256": dict_hash}]
+        });
+        std::fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+        let candidate = Candidate::read(src.path()).unwrap();
+
+        // Consent body lists both declared nodes and bundled files.
+        struct ConsentHarness {
+            consent: PluginConsent,
+            checks: Vec<bool>,
+            theme: SegalTheme,
+        }
+        impl cpui::App for ConsentHarness {
+            fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+                let _ = super::super::catalog::show_plugin_consent_body(
+                    ui,
+                    &self.theme,
+                    None,
+                    &self.consent,
+                    &mut self.checks,
+                );
+            }
+        }
+        let mut consent_app = ConsentHarness {
+            consent: PluginConsent::Register {
+                program: candidate.clone(),
+                replace: None,
+            },
+            checks: Vec::new(),
+            theme: SegalTheme::lilac(),
+        };
+        let mut ctx = Context::new(consent_app.theme.to_cpui_theme());
+        let mut screen = Offscreen::new(540.0, 900.0, 1.0).unwrap();
+        let _ = ctx.frame(&mut screen, &mut consent_app);
+        let consent_texts: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
+            .collect();
+        assert!(consent_texts.iter().any(|s| s.contains("Bundled files")), "{consent_texts:?}");
+        assert!(consent_texts.iter().any(|s| s.contains("data/dict.tsv")), "{consent_texts:?}");
+
+        // Install and render all 5 parameter types in the inspector.
+        let entry = core.install_plugin(&candidate, None).unwrap().entry;
+        let mut p = core.default_project().duplicate("AllFivePlan".into());
+        let nid = p.graph.add_node("core.plugin", [200, 200]).unwrap();
+        entry.bind_node(&mut p, &nid, Some("n1")).unwrap();
+        let cards = super::super::search::build_node_catalog(&p);
+        let meta = cards.into_iter().find(|c| c.id == nid).unwrap();
+
+        struct FiveHarness {
+            panel: Panel,
+            project: Project,
+            meta: NodeMeta,
+            theme: SegalTheme,
+        }
+        impl cpui::App for FiveHarness {
+            fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+                let rows = InspectorRowLayout::new(&self.theme, false);
+                let mut action = None;
+                self.panel.show(ui, &self.theme, &rows, 480.0, &self.project, &self.meta, true, &mut action);
+            }
+        }
+        let mut five_app = FiveHarness {
+            panel: Panel {
+                core: Arc::downgrade(&core),
+                ..Default::default()
+            },
+            project: p,
+            meta,
+            theme: SegalTheme::lilac(),
+        };
+        let mut ctx2 = Context::new(five_app.theme.to_cpui_theme());
+        let _ = ctx2.frame(&mut screen, &mut five_app);
+        let labels: Vec<(Role, String)> = ctx2
+            .accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| Some((n.role(), n.label()?.to_owned())))
+            .collect();
+        for expected in ["Text Param", "Int Param", "Float Param", "Bool Param", "Select Param"] {
+            assert!(
+                labels.iter().any(|(_, l)| l == expected),
+                "missing control '{expected}' in {labels:?}"
+            );
+        }
         let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 }

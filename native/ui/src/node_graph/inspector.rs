@@ -600,7 +600,7 @@ pub(super) fn show_inspector(
                                 let can_edit = is_editable_copy && unlocked;
 
                                 if meta.kind == "core.plugin" {
-                                    plugins.show(ui, theme, &rows, project, meta, can_edit, &mut action);
+                                    plugins.show(ui, theme, &rows, panel.w, project, meta, can_edit, &mut action);
                                 }
                                 models.show(ui, theme, &rows, rows.stacks_in(panel.w), meta, &mut action);
                                 if !is_editable_copy {
