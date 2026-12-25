@@ -936,7 +936,10 @@ impl Inner {
                     }
                     // Only a download may replace files published by this app.
                     if !reclaim_published(&self.root, &destination, entry)? {
-                        return Err(Stop::Failed(error));
+                        return Err(Stop::Failed(match error {
+                            Error::Io(e) if e.kind() == io::ErrorKind::NotFound => Error::Code("size_mismatch"),
+                            other => other,
+                        }));
                     }
                     published = false;
                     // The download counts its own bytes, not those the check hashed.
