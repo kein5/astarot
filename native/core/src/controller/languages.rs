@@ -91,18 +91,20 @@ impl Core {
             .collect()
     }
 
+    fn selectable_translation_engines_for(&self, your: &TabSlots, target: &TabSlots, status: &Value) -> Vec<String> {
+        if same_language(your, target) {
+            return if status[LOCAL_ENGINE] == true { vec![LOCAL_ENGINE.to_string()] } else { Vec::new() };
+        }
+        self.find_translation_engines(your, target, status)
+    }
+
     /// `getTranslationEngines`: the engines offered for the current tab.
     pub fn selectable_translation_engines(&self) -> Vec<String> {
         let config = self.config();
         let tab = config.read(keys::SELECTED_TAB_NO);
         let (your, target) = (config.read(keys::SELECTED_YOUR_LANGUAGES), config.read(keys::SELECTED_TARGET_LANGUAGES));
-        let (your, target) = (your.tab(&tab), target.tab(&tab));
         let status = config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS);
-        let mut engines = self.find_translation_engines(your, target, &status);
-        if same_language(your, target) {
-            engines = if status[LOCAL_ENGINE] == true { vec![LOCAL_ENGINE.to_string()] } else { Vec::new() };
-        }
-        engines
+        self.selectable_translation_engines_for(your.tab(&tab), target.tab(&tab), &status)
     }
 
     /// Whether a recognition engine can listen for the language (`isLanguageSupportedByTranscriptionEngine`).
@@ -272,6 +274,20 @@ impl Core {
         }
         if self.fallback_unsupported_languages(&tab, &engine) {
             selectable = self.selectable_translation_engines();
+        }
+        if let Some(project) = self.active_project() {
+            let status = config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS);
+            let engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+            for preset in project.presets_in_use() {
+                let preset_engine = engines.engine(preset);
+                if preset_engine == LOCAL_ENGINE {
+                    continue;
+                }
+                let (own, targets, _) = project.shared_preset(preset);
+                if !self.selectable_translation_engines_for(own, targets, &status).iter().any(|e| e == preset_engine) {
+                    self.put_local_in_place(preset);
+                }
+            }
         }
         self.notify("selected_translation_engines", config.read_json(keys::SELECTED_TRANSLATION_ENGINES));
         self.notify("translation_engines", json!(selectable));
