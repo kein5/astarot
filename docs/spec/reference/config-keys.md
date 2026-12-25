@@ -210,7 +210,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 | Key | Rust type | Type and validation | Default | Handling | Description |
 |---|---|---|---|---|---|
-| `VERSION` | `String` |  | `"0.10.0-beta.3"` | read-only |  |
+| `VERSION` | `String` |  | `"0.10.0"` | read-only |  |
 | `PATH_LOCAL` | `String` |  | `"<app>"` | read-only |  |
 | `PATH_DATA` | `String` |  | `"<data>"` | read-only |  |
 | `PATH_CONFIG` | `String` |  | `"<state>/config.json"` | read-only |  |
@@ -464,7 +464,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 | キー | Rustの型 | 型・検証 | 既定値 | 扱い | 説明（英語） |
 |---|---|---|---|---|---|
-| `VERSION` | `String` |  | `"0.10.0-beta.3"` | 読み取り専用 |  |
+| `VERSION` | `String` |  | `"0.10.0"` | 読み取り専用 |  |
 | `PATH_LOCAL` | `String` |  | `"<app>"` | 読み取り専用 |  |
 | `PATH_DATA` | `String` |  | `"<data>"` | 読み取り専用 |  |
 | `PATH_CONFIG` | `String` |  | `"<state>/config.json"` | 読み取り専用 |  |
