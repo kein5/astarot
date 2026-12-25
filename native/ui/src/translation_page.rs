@@ -911,37 +911,39 @@ impl TranslationPage {
 
             let label = text::chatgpt_plan::ACCOUNT_LABEL.to_string();
             let (mut do_sign_in, mut do_sign_out, mut do_open_usage) = (false, false, false);
-            setting_row_with_focus(ui, theme, &label, None, |ui| {
-                let mut focused = false;
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    let (tone, state_text) = if rate_limited {
-                        (ReadoutTone::Warning, text::chatgpt_plan::STATUS_RATE_LIMITED)
-                    } else if signed_in && has_direct_scope {
-                        (ReadoutTone::Active, text::chatgpt_plan::STATUS_SIGNED_IN)
-                    } else if signed_in {
-                        (ReadoutTone::Warning, text::chatgpt_plan::STATUS_SCOPE_MISSING)
-                    } else {
-                        (ReadoutTone::Info, text::chatgpt_plan::STATUS_SIGNED_OUT)
-                    };
-                    status_readout(ui, theme, tone, &state_text.to_string());
-                    ui.row().gap(theme.spacing.small).children(|ui| {
-                        let sign_in_off = !ready || account_busy || !saved_consent;
-                        let sign_in_btn = ui.button(tr!(text::chatgpt_plan::SIGN_IN)).small().outline().disabled(sign_in_off).response();
-                        land(ui, page, rows::CHATGPT_PLAN_ACCOUNT, &sign_in_btn, sign_in_off);
-                        do_sign_in = sign_in_btn.clicked() && !sign_in_off;
-                        focused |= sign_in_btn.focused();
+            page.row(ui, rows::CHATGPT_PLAN_ACCOUNT, theme.spacing.xsmall, |ui, page| {
+                setting_row_with_focus(ui, theme, &label, None, |ui| {
+                    let mut focused = false;
+                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        let (tone, state_text) = if rate_limited {
+                            (ReadoutTone::Warning, text::chatgpt_plan::STATUS_RATE_LIMITED)
+                        } else if signed_in && has_direct_scope {
+                            (ReadoutTone::Active, text::chatgpt_plan::STATUS_SIGNED_IN)
+                        } else if signed_in {
+                            (ReadoutTone::Warning, text::chatgpt_plan::STATUS_SCOPE_MISSING)
+                        } else {
+                            (ReadoutTone::Info, text::chatgpt_plan::STATUS_SIGNED_OUT)
+                        };
+                        status_readout(ui, theme, tone, &state_text.to_string());
+                        ui.row().gap(theme.spacing.small).children(|ui| {
+                            let sign_in_off = !ready || account_busy || !saved_consent;
+                            let sign_in_btn = ui.button(tr!(text::chatgpt_plan::SIGN_IN)).small().outline().disabled(sign_in_off).response();
+                            land(ui, page, rows::CHATGPT_PLAN_ACCOUNT, &sign_in_btn, sign_in_off);
+                            do_sign_in = sign_in_btn.clicked() && !sign_in_off;
+                            focused |= sign_in_btn.focused();
 
-                        let sign_out_off = !ready || account_busy || !signed_in;
-                        let sign_out_btn = ui.button(tr!(text::chatgpt_plan::SIGN_OUT)).small().outline().disabled(sign_out_off).response();
-                        do_sign_out = sign_out_btn.clicked() && !sign_out_off;
-                        focused |= sign_out_btn.focused();
+                            let sign_out_off = !ready || account_busy || !signed_in;
+                            let sign_out_btn = ui.button(tr!(text::chatgpt_plan::SIGN_OUT)).small().outline().disabled(sign_out_off).response();
+                            do_sign_out = sign_out_btn.clicked() && !sign_out_off;
+                            focused |= sign_out_btn.focused();
+                        });
+                        let usage_btn = ui.button(tr!(text::chatgpt_plan::USAGE_LINK)).small().outline().response();
+                        do_open_usage = usage_btn.clicked();
+                        focused |= usage_btn.focused();
+                        said_under(ui, theme, None, self.writes.refusal(rows::CHATGPT_PLAN_ACCOUNT));
                     });
-                    let usage_btn = ui.button(tr!(text::chatgpt_plan::USAGE_LINK)).small().outline().response();
-                    do_open_usage = usage_btn.clicked();
-                    focused |= usage_btn.focused();
-                    said_under(ui, theme, None, self.writes.refusal(rows::CHATGPT_PLAN_ACCOUNT));
+                    focused
                 });
-                focused
             });
             if do_sign_in && let Some(link) = link {
                 self.writes.send(link, rows::CHATGPT_PLAN_ACCOUNT, &endpoint::run("chatgpt_plan_sign_in"), None);
@@ -1106,20 +1108,22 @@ impl TranslationPage {
             let test_busy = self.writes.is_pending(rows::EXTERNAL_CLI_TEST);
             let test_label = text::external_cli::TEST_LABEL.to_string();
             let mut run_test = false;
-            setting_row_with_focus(ui, theme, &test_label, None, |ui| {
-                let mut focused = false;
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    if self.external_cli_test_ok && !test_busy && self.writes.refusal(rows::EXTERNAL_CLI_TEST).is_none() {
-                        status_readout(ui, theme, ReadoutTone::Active, &text::external_cli::TEST_OK.to_string());
-                    }
-                    let off = !ready || test_busy || !cfg.consent_confirmed || cfg.effective_executable().is_empty();
-                    let btn = ui.button(tr!(text::external_cli::TEST_BUTTON)).small().outline().disabled(off).response();
-                    land(ui, page, rows::EXTERNAL_CLI_TEST, &btn, off);
-                    run_test = btn.clicked() && !off;
-                    focused = btn.focused();
-                    said_under(ui, theme, None, self.writes.refusal(rows::EXTERNAL_CLI_TEST));
+            page.row(ui, rows::EXTERNAL_CLI_TEST, theme.spacing.xsmall, |ui, page| {
+                setting_row_with_focus(ui, theme, &test_label, None, |ui| {
+                    let mut focused = false;
+                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        if self.external_cli_test_ok && !test_busy && self.writes.refusal(rows::EXTERNAL_CLI_TEST).is_none() {
+                            status_readout(ui, theme, ReadoutTone::Active, &text::external_cli::TEST_OK.to_string());
+                        }
+                        let off = !ready || test_busy || !cfg.consent_confirmed || cfg.effective_executable().is_empty();
+                        let btn = ui.button(tr!(text::external_cli::TEST_BUTTON)).small().outline().disabled(off).response();
+                        land(ui, page, rows::EXTERNAL_CLI_TEST, &btn, off);
+                        run_test = btn.clicked() && !off;
+                        focused = btn.focused();
+                        said_under(ui, theme, None, self.writes.refusal(rows::EXTERNAL_CLI_TEST));
+                    });
+                    focused
                 });
-                focused
             });
             if run_test && let Some(link) = link {
                 self.external_cli_test_ok = false;
