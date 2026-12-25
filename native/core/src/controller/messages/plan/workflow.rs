@@ -651,9 +651,9 @@ mod tests {
             fs::write(&path, doc.to_string()).unwrap();
             let p = c.read_project(1).unwrap();
             assert_eq!(p.routes.get("chat_chatbox").on, allowed);
-            let op = graph::Edit::Set {
-                key: "route.chat_chatbox.on".into(),
-                value: "true".into(),
+            let op = graph::GraphOp::SetNodeEnabled {
+                id: "out.chatbox".into(),
+                enabled: true,
             };
             let result = cli.execute(
                 graph::Request::MutateGraph {

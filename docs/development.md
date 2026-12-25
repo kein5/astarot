@@ -218,21 +218,21 @@ The crates in `native/` and the text checks in `tools/text-gates` are the member
 
 ## Editing delivery plans offline
 
-The experimental developer tool `astarot-graph` edits saved copies without starting ASTAROT. Packages omit it. The JSON interface may change. Run this example in a fresh shell on Linux. It creates two copies in a temporary directory and leaves both stopped.
+The command-line tool `astarot-cli` (`astarot-cli-1`, [CLI protocol](spec/cli-protocol.md)) edits saved Schema 3 workflows without starting ASTAROT. Run this example in a fresh shell on Linux. It creates two copies in a temporary directory and leaves both stopped.
 
 ```sh
 (
 set -e
-cargo build --locked -p astarot-graph
+cargo build --locked -p astarot-cli
 ASTAROT_CONFIG_DIR=$(mktemp -d) || exit 1
 [ -n "$ASTAROT_CONFIG_DIR" ] || exit 1
 export ASTAROT_CONFIG_DIR
-target/debug/astarot-graph plan save default --name Demo
-target/debug/astarot-graph graph add 1 file.srt --set source=chat
-target/debug/astarot-graph graph set 1 translate.tab=2 route.mic_chatbox.translate=false
-target/debug/astarot-graph graph json 1 | target/debug/astarot-graph graph validate -
-target/debug/astarot-graph plan save 1 --preset "$ASTAROT_CONFIG_DIR/demo.json"
-target/debug/astarot-graph plan apply --preset "$ASTAROT_CONFIG_DIR/demo.json"
+target/debug/astarot-cli plan save default --name Demo
+target/debug/astarot-cli graph add 1 core.file.srt --xy 820,260 --name "Chat Subtitles"
+target/debug/astarot-cli graph set 1 translate.tab=2
+target/debug/astarot-cli graph json 1 --with-ports | target/debug/astarot-cli graph validate -
+target/debug/astarot-cli plan save 1 --preset "$ASTAROT_CONFIG_DIR/demo.json"
+target/debug/astarot-cli plan apply --preset "$ASTAROT_CONFIG_DIR/demo.json"
 )
 ```
 
@@ -787,21 +787,21 @@ Pythonは専用venvを優先し、次に既存の `.venv` を探します。`--p
 
 ## アプリを起動せずに計画を編集する
 
-開発用の実験ツール`astarot-graph`で、ASTAROTを起動せずに保存済みの計画の複製を編集できます。配布物には含めません。JSONの形式は変わることがあります。Linuxで新しいシェルを開いて次の例を実行すると、一時フォルダーに複製を2つ作ります。どちらも停止したままです。
+コマンドラインツール`astarot-cli`（`astarot-cli-1`、[CLIプロトコル](spec/cli-protocol.md#cliプロトコルastarot-cli-1日本語版)）で、ASTAROTを起動せずに保存済みのSchema 3ワークフローの複製を編集できます。Linuxで新しいシェルを開いて次の例を実行すると、一時フォルダーに複製を2つ作ります。どちらも停止したままです。
 
 ```sh
 (
 set -e
-cargo build --locked -p astarot-graph
+cargo build --locked -p astarot-cli
 ASTAROT_CONFIG_DIR=$(mktemp -d) || exit 1
 [ -n "$ASTAROT_CONFIG_DIR" ] || exit 1
 export ASTAROT_CONFIG_DIR
-target/debug/astarot-graph plan save default --name Demo
-target/debug/astarot-graph graph add 1 file.srt --set source=chat
-target/debug/astarot-graph graph set 1 translate.tab=2 route.mic_chatbox.translate=false
-target/debug/astarot-graph graph json 1 | target/debug/astarot-graph graph validate -
-target/debug/astarot-graph plan save 1 --preset "$ASTAROT_CONFIG_DIR/demo.json"
-target/debug/astarot-graph plan apply --preset "$ASTAROT_CONFIG_DIR/demo.json"
+target/debug/astarot-cli plan save default --name Demo
+target/debug/astarot-cli graph add 1 core.file.srt --xy 820,260 --name "Chat Subtitles"
+target/debug/astarot-cli graph set 1 translate.tab=2
+target/debug/astarot-cli graph json 1 --with-ports | target/debug/astarot-cli graph validate -
+target/debug/astarot-cli plan save 1 --preset "$ASTAROT_CONFIG_DIR/demo.json"
+target/debug/astarot-cli plan apply --preset "$ASTAROT_CONFIG_DIR/demo.json"
 )
 ```
 

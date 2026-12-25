@@ -1,29 +1,56 @@
-//! Experimental offline operations. No Core, settings saver, device or key store is started.
-mod projection;
-use super::{Project, RouteSwitches, SettingValue, TABS, TabEngines, TargetLanguages, YourLanguages, files, share};
+//! Schema 3 free-graph editing engine shared by offline file mode and live RPC mode.
+use super::{
+    Project, RouteSwitches, SettingValue, TABS, TabEngines, files,
+    free_graph::{
+        ConnectOutcome, FREE_GRAPH_SCHEMA, FreeGraph, GraphEdge, GraphEditError, GraphNode,
+        GraphRequires, GraphValidationError, PortSpec, is_known_kind, is_public_sink_kind,
+        ports_for_kind, requires_consent_kind,
+    },
+    node_values::{NodeValue, Saved},
+    share,
+};
 use crate::config::project_file;
 use PlanError::*;
+use astarot_tts::settings::EngineVoice;
 pub use files::PresetLocation;
-pub use projection::{Edge, Graph};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Serialize, Deserialize)]
+/// Forbidden node setting keys that CLI callers can never mutate directly.
+const FORBIDDEN_NODE_SETTING_KEYS: &[&str] = &[
+    "consentConfirmed",
+    "consentVersion",
+    "guard",
+    "bypassGuard",
+    "requiredGuard",
+    "enabled",
+    "programs",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlanError {
     NotFound,
     RevisionConflict,
+    EditorDirty,
     LockTimeout,
+    Timeout,
     OutputExists,
     UnresolvedNodes,
     ValidationFailed(Vec<String>),
-    UnsupportedInSchema,
+    GraphEditError(String),
+    ConsentRequired(String),
     SizeLimitExceeded,
     PolicyDenied,
     LiveUnavailable,
+    LiveDisabled,
+    CapabilityDenied(String),
+    ProtocolMismatch,
+    WorkflowBusy(Vec<String>),
     Io,
 }
 pub type Result<T> = std::result::Result<T, PlanError>;
@@ -34,50 +61,192 @@ impl From<io::Error> for PlanError {
             io::ErrorKind::InvalidData => invalid("invalid document or non-regular file"),
             io::ErrorKind::AlreadyExists => RevisionConflict,
             io::ErrorKind::WouldBlock => LockTimeout,
+            io::ErrorKind::TimedOut => Timeout,
             // Document limits are checked before writing. OS file limits are I/O failures.
             _ => Io,
         }
     }
 }
-fn invalid(reason: &str) -> PlanError {
+
+fn invalid(reason: impl Into<String>) -> PlanError {
     ValidationFailed(vec![reason.into()])
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub enum Edit {
-    Add {
+fn map_graph_edit_error(err: GraphEditError) -> PlanError {
+    match err {
+        GraphEditError::SafetyGuardBypass(ref reason) if reason.ends_with("consent_required") => {
+            ConsentRequired(reason.clone())
+        }
+        GraphEditError::UnknownNodeKind(kind) => GraphEditError(format!("unknown node kind: {kind}")),
+        GraphEditError::MissingNode(id) => GraphEditError(format!("missing node: {id}")),
+        GraphEditError::UnknownPort { node, port } => {
+            GraphEditError(format!("unknown port {port} on node {node}"))
+        }
+        GraphEditError::SelfConnection => GraphEditError("cannot connect a node to itself".into()),
+        GraphEditError::IncompatiblePortTypes { from, to } => {
+            GraphEditError(format!("incompatible port types: {from:?} -> {to:?}"))
+        }
+        GraphEditError::CycleDetected => GraphEditError("connection would create a cycle".into()),
+        GraphEditError::PrivateSourceToPublicSink { source_kind, sink_kind } => {
+            GraphEditError(format!("private source {source_kind} cannot reach public sink {sink_kind}"))
+        }
+        GraphEditError::SafetyGuardBypass(reason) => {
+            GraphEditError(format!("safety guard bypass refused: {reason}"))
+        }
+        GraphEditError::CanonicalFileSourceMismatch { expected_source } => {
+            GraphEditError(format!("canonical file output requires source {expected_source}"))
+        }
+        GraphEditError::SharedFileOutput => {
+            GraphEditError("cannot modify shared file output directly".into())
+        }
+        GraphEditError::UpstreamUnavailable => {
+            GraphEditError("required upstream node is unavailable".into())
+        }
+        GraphEditError::SpliceAmbiguousInputs => {
+            GraphEditError("splice refused: ambiguous multiple inputs into single-input port".into())
+        }
+        GraphEditError::AutoFallbackForbidden => {
+            GraphEditError("automatic fallback is forbidden".into())
+        }
+    }
+}
+
+fn annotate_step(step: usize, err: PlanError) -> PlanError {
+    let prefix = |msg: String| format!("step {step}: {msg}");
+    match err {
+        GraphEditError(msg) => GraphEditError(prefix(msg)),
+        ConsentRequired(msg) => ConsentRequired(prefix(msg)),
+        ValidationFailed(issues) => {
+            ValidationFailed(issues.into_iter().map(prefix).collect())
+        }
+        other => other,
+    }
+}
+
+/// Atomic Schema 3 graph and workflow editing operation, shared between file and live modes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum GraphOp {
+    AddNode {
         kind: String,
-        id: Option<String>,
-        source: Option<String>,
+        #[serde(default)]
+        xy: Option<[i32; 2]>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        alias: Option<String>,
     },
-    Remove {
+    DuplicateNode {
         id: String,
+        #[serde(default)]
+        offset: Option<[i32; 2]>,
+        #[serde(default)]
+        alias: Option<String>,
+    },
+    RemoveNode {
+        id: String,
+        #[serde(default)]
+        splice: bool,
     },
     Connect {
         from: String,
         to: String,
-        on: bool,
     },
-    Set {
+    Disconnect {
+        from: String,
+        to: String,
+    },
+    SetNodeEnabled {
+        id: String,
+        enabled: bool,
+    },
+    SetNodeSetting {
+        id: String,
+        key: String,
+        value: String,
+    },
+    ClearNodeSettings {
+        id: String,
+    },
+    RenameNode {
+        id: String,
+        name: String,
+    },
+    MoveNode {
+        id: String,
+        xy: [i32; 2],
+    },
+    SetPlanField {
         key: String,
         value: String,
     },
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+/// Structured per-operation outcome returned after applying a batch of [`GraphOp`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum OpOutcome {
+    AddNode {
+        #[serde(rename = "nodeId")]
+        node_id: String,
+    },
+    DuplicateNode {
+        #[serde(rename = "nodeId")]
+        node_id: String,
+    },
+    RemoveNode {
+        #[serde(rename = "nodeId")]
+        node_id: String,
+        splice: bool,
+    },
+    Connect {
+        outcome: String,
+    },
+    Disconnect {
+        from: String,
+        to: String,
+    },
+    SetNodeEnabled {
+        #[serde(rename = "nodeId")]
+        node_id: String,
+        enabled: bool,
+    },
+    SetNodeSetting {
+        #[serde(rename = "nodeId")]
+        node_id: String,
+        key: String,
+    },
+    ClearNodeSettings {
+        #[serde(rename = "nodeId")]
+        node_id: String,
+    },
+    RenameNode {
+        #[serde(rename = "nodeId")]
+        node_id: String,
+    },
+    MoveNode {
+        #[serde(rename = "nodeId")]
+        node_id: String,
+    },
+    SetPlanField {
+        key: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Request {
     ListPlans,
     GetPlan(u64),
-    GetGraph { id: u64, raw: bool },
+    GetGraph { id: u64, with_ports: bool },
     ValidatePlan(u64),
     ValidateDocument { bytes: Vec<u8>, graph: bool },
-    MutateGraph { id: u64, ops: Vec<Edit> },
+    MutateGraph { id: u64, ops: Vec<GraphOp> },
     SavePlan { id: u64, name: String },
     ExportPreset(u64),
     ImportPreset { bytes: Vec<u8>, name: String },
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub id: u64,
@@ -88,11 +257,10 @@ pub struct Summary {
     pub unresolved: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Response {
     Plans(Vec<Summary>),
-    Graph(Graph),
     Valid { valid: bool },
     Document(Value),
 }
@@ -101,7 +269,228 @@ fn engines() -> Value {
     json!(crate::languages::translation_engines())
 }
 
+fn encode_port(spec: &PortSpec) -> Value {
+    json!({
+        "id": spec.id,
+        "kind": spec.kind,
+        "cardinality": spec.cardinality,
+    })
+}
+
+fn ports_metadata_for_kind(kind: &str) -> Value {
+    let (inputs, outputs) = ports_for_kind(kind);
+    json!({
+        "inputs": inputs.iter().map(encode_port).collect::<Vec<_>>(),
+        "outputs": outputs.iter().map(encode_port).collect::<Vec<_>>(),
+    })
+}
+
+fn resolve_node_ref(raw: &str, created: &[String], aliases: &HashMap<String, String>) -> Result<String> {
+    if let Some(rest) = raw.strip_prefix('$') {
+        if let Some(target) = aliases.get(rest) {
+            return Ok(target.clone());
+        }
+        if let Some(idx_str) = rest.strip_prefix("new")
+            && let Ok(idx) = idx_str.parse::<usize>()
+            && let Some(target) = created.get(idx)
+        {
+            return Ok(target.clone());
+        }
+        return Err(GraphEditError(format!("unknown batch node reference: {raw}")));
+    }
+    Ok(raw.to_owned())
+}
+
+fn split_endpoint(
+    raw: &str,
+    created: &[String],
+    aliases: &HashMap<String, String>,
+) -> Result<(String, String)> {
+    let (node_raw, port) = raw
+        .rsplit_once(':')
+        .filter(|(n, p)| !n.is_empty() && !p.is_empty())
+        .ok_or_else(|| invalid(format!("expected NODE_ID:PORT, got `{raw}`")))?;
+    let node = resolve_node_ref(node_raw, created, aliases)?;
+    Ok((node, port.to_owned()))
+}
+
+fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
+    if FORBIDDEN_NODE_SETTING_KEYS.contains(&key) {
+        if matches!(key, "consentConfirmed" | "consentVersion") {
+            return Err(ConsentRequired(format!("setting `{key}` cannot be modified from CLI")));
+        }
+        return Err(PolicyDenied);
+    }
+    match key {
+        "device" => {
+            if matches!(kind, "core.mic" | "core.speaker") {
+                if value == "auto" {
+                    return Ok(NodeValue::Capture(Saved {
+                        auto: true,
+                        ..Saved::default()
+                    }));
+                }
+                let parsed: Value = serde_json::from_str(value)
+                    .map_err(|_| invalid("device for mic/speaker must be `auto` or a JSON object"))?;
+                let auto = parsed.get("auto").and_then(Value::as_bool).unwrap_or(false);
+                if auto {
+                    return Ok(NodeValue::Capture(Saved {
+                        auto: true,
+                        ..Saved::default()
+                    }));
+                }
+                let id = parsed
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| invalid("device object requires string `id`"))?
+                    .to_owned();
+                let name = parsed
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| invalid("device object requires string `name`"))?
+                    .to_owned();
+                let host = parsed
+                    .get("host")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                Ok(NodeValue::Capture(Saved { host, name, id, auto: false }))
+            } else if kind == "core.output" {
+                let parsed: Value = serde_json::from_str(value)
+                    .map_err(|_| invalid("device for core.output must be a JSON object with `id` and `name`"))?;
+                let id = parsed
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| invalid("output device requires string `id`"))?
+                    .to_owned();
+                let name = parsed
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                Ok(NodeValue::Output { id, name })
+            } else {
+                Err(invalid(format!("node kind `{kind}` does not accept `device`")))
+            }
+        }
+        "languagePreset" => {
+            if !TABS.contains(&value) {
+                return Err(invalid("languagePreset must be one of 1, 2, 3"));
+            }
+            Ok(NodeValue::Languages(value.to_owned()))
+        }
+        "voice" => Ok(NodeValue::Voice(value.to_owned())),
+        "engineVoice" => {
+            let parsed: Value = serde_json::from_str(value)
+                .map_err(|_| invalid("engineVoice must be a JSON object with `id`, `speaker`, and `style`"))?;
+            let id = parsed
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| invalid("engineVoice requires string `id`"))?
+                .to_owned();
+            let speaker = parsed
+                .get("speaker")
+                .and_then(Value::as_str)
+                .ok_or_else(|| invalid("engineVoice requires string `speaker`"))?
+                .to_owned();
+            let style = parsed
+                .get("style")
+                .and_then(Value::as_str)
+                .ok_or_else(|| invalid("engineVoice requires string `style`"))?
+                .to_owned();
+            Ok(NodeValue::EngineVoice(EngineVoice { id, speaker, style }))
+        }
+        "pitch" => {
+            let pitch = value
+                .parse::<i64>()
+                .map_err(|_| invalid("pitch must be an integer in -24..=24"))?;
+            if !(-24..=24).contains(&pitch) {
+                return Err(invalid("pitch must be in -24..=24"));
+            }
+            Ok(NodeValue::Pitch(pitch))
+        }
+        "indexRate" => {
+            let rate = value
+                .parse::<f64>()
+                .map_err(|_| invalid("indexRate must be a number in 0..=1"))?;
+            if !rate.is_finite() || !(0.0..=1.0).contains(&rate) {
+                return Err(invalid("indexRate must be a finite number in 0..=1"));
+            }
+            Ok(NodeValue::IndexRate(rate))
+        }
+        _ => Err(invalid(format!("unsupported node setting key: `{key}`"))),
+    }
+}
+
+fn node_matches_value(node: &GraphNode, value: &NodeValue) -> bool {
+    match value {
+        NodeValue::Capture(saved) => node.capture_choice().as_ref() == Some(saved),
+        NodeValue::Output { id, name } => node.output_choice() == Some((id.as_str(), name.as_str())),
+        NodeValue::Languages(tab) => node.own_languages() == Some(tab.as_str()),
+        NodeValue::Voice(voice) => node.own_voice() == Some(voice.as_str()),
+        NodeValue::EngineVoice(voice) => node.own_engine_voice().is_some_and(|(_, cur)| &cur == voice),
+        NodeValue::Pitch(pitch) => node.own_pitch() == Some(*pitch),
+        NodeValue::IndexRate(rate) => node.own_index_rate() == Some(*rate),
+    }
+}
+
+fn incoming_edges_signature(graph: &FreeGraph, node_id: &str) -> BTreeSet<(String, String, String)> {
+    graph
+        .edges
+        .iter()
+        .filter(|e| e.to[0] == node_id && e.is_enabled())
+        .map(|e| (e.from[0].clone(), e.from[1].clone(), e.to[1].clone()))
+        .collect()
+}
+
+fn reachable_sources(graph: &FreeGraph, node_id: &str) -> BTreeSet<String> {
+    graph
+        .nodes
+        .iter()
+        .filter(|n| {
+            matches!(
+                n.kind.as_str(),
+                "core.mic" | "core.chat" | "core.speaker" | "core.ocr"
+            ) && graph.is_reachable(&n.id, node_id)
+        })
+        .map(|n| n.id.clone())
+        .collect()
+}
+
 impl Project {
+    /// Serializes this workflow as a Schema 3 graph JSON object, optionally embedding port specs.
+    pub fn schema3_graph_json(&self, with_ports: bool) -> Value {
+        let nodes: Vec<Value> = self
+            .graph
+            .nodes
+            .iter()
+            .map(|node| {
+                let mut val = serde_json::to_value(node).unwrap_or(Value::Null);
+                if with_ports && let Some(obj) = val.as_object_mut() {
+                    obj.insert("ports".into(), ports_metadata_for_kind(&node.kind));
+                }
+                val
+            })
+            .collect();
+        let mut doc = json!({
+            "schema": FREE_GRAPH_SCHEMA,
+            "projectId": self.id,
+            "revision": self.revision,
+            "name": self.name,
+            "nodes": nodes,
+            "edges": self.graph.edges,
+            "requires": self.graph.requires,
+            "tab": self.tab,
+            "own": self.own.to_stored(),
+            "targets": self.targets.to_stored(),
+            "engines": self.engines.to_stored(),
+        });
+        if let Some(origin) = &self.graph.template_origin {
+            doc["templateOrigin"] = json!(origin);
+        }
+        doc
+    }
+
     fn checked(self) -> Result<Self> {
         if !self.unresolved.is_empty() {
             return Err(UnresolvedNodes);
@@ -116,10 +505,350 @@ impl Project {
         if !self.portable(&engines()) {
             return Err(invalid("check the tab, languages, engines and file formats"));
         }
-        if self.graph.validate().is_err() || !self.is_runtime_in_sync_with_graph() {
-            return Err(UnsupportedInSchema);
+        if let Err(err) = self.graph.validate() {
+            return match err {
+                GraphValidationError::UnknownKinds(_) => Err(UnresolvedNodes),
+                GraphValidationError::Invalid(reason) => Err(invalid(reason)),
+            };
+        }
+        if !self.is_runtime_in_sync_with_graph() {
+            return Err(invalid("runtime state is out of sync with the graph"));
         }
         Ok(self)
+    }
+
+    fn set_plan_field(&mut self, key: &str, value: &str) -> Result<()> {
+        let boolean = || value.parse::<bool>().map_err(|_| invalid("expected true or false"));
+        let parts: Vec<_> = key.split('.').collect();
+        match parts.as_slice() {
+            ["plan", "name"] => {
+                self.name = value.trim().into();
+                if !self.valid_name() {
+                    return Err(invalid("invalid workflow name"));
+                }
+            }
+            ["translate", "tab"] => {
+                if !TABS.contains(&value) {
+                    return Err(invalid("translate.tab must be 1, 2, or 3"));
+                }
+                self.tab = value.into();
+                for node in &mut self.graph.nodes {
+                    if node.kind == "core.translate" && node.settings.contains_key("tab") {
+                        node.settings.insert("tab".into(), json!(value));
+                    }
+                }
+            }
+            ["translate", tab, field @ ..] => {
+                let tab = tab
+                    .strip_prefix("tab")
+                    .filter(|t| TABS.contains(t))
+                    .ok_or_else(|| invalid("unknown tab"))?;
+                match field {
+                    ["engine"] => {
+                        self.engines
+                            .set(tab, if value == "DeepL" { "DeepL_API" } else { value });
+                    }
+                    [group, slot, attr] => {
+                        let choice = match *group {
+                            "own" => self.own.tab_mut(tab),
+                            "targets" => self.targets.tab_mut(tab),
+                            _ => None,
+                        }
+                        .and_then(|slots| slots.get_mut(slot))
+                        .ok_or_else(|| invalid("unknown language slot"))?;
+                        match *attr {
+                            "language" => choice.language = value.into(),
+                            "country" => choice.country = value.into(),
+                            "enable" => choice.enable = boolean()?,
+                            _ => return Err(invalid(format!("unknown plan field: {key}"))),
+                        }
+                    }
+                    _ => return Err(invalid(format!("unknown plan field: {key}"))),
+                }
+            }
+            _ => return Err(invalid(format!("unsupported workflow field: {key}"))),
+        }
+        Ok(())
+    }
+
+    /// Applies an atomic transaction of Schema 3 [`GraphOp`] steps.
+    ///
+    /// On any error, `self` is left completely untouched.
+    pub fn apply_ops(&mut self, ops: &[GraphOp]) -> Result<Vec<OpOutcome>> {
+        if ops.is_empty() {
+            return Err(invalid("at least one graph operation is required"));
+        }
+        let original = self.clone();
+        let mut candidate = self.clone();
+        let mut created: Vec<String> = Vec::new();
+        let mut aliases: HashMap<String, String> = HashMap::new();
+        let mut outcomes: Vec<OpOutcome> = Vec::with_capacity(ops.len());
+        let mut enabled_consent_nodes: BTreeSet<String> = BTreeSet::new();
+
+        for (step, op) in ops.iter().enumerate() {
+            let outcome = candidate
+                .apply_single_op(op, &mut created, &mut aliases, &mut enabled_consent_nodes)
+                .map_err(|err| annotate_step(step, err))?;
+            outcomes.push(outcome);
+        }
+
+        // Cross-step guard bypass check against the original graph:
+        // a batch must not disconnect a required guard from a public sink and then wire around it.
+        for orig_guard in original.graph.nodes.iter().filter(|n| n.is_required_guard()) {
+            let Some(cand_guard) = candidate.graph.nodes.iter().find(|n| n.id == orig_guard.id) else {
+                return Err(GraphEditError(format!(
+                    "required guard `{}` cannot be removed",
+                    orig_guard.id
+                )));
+            };
+            if !cand_guard.is_required_guard() {
+                return Err(GraphEditError(format!(
+                    "required guard flag on `{}` cannot be cleared",
+                    orig_guard.id
+                )));
+            }
+            for orig_sink in original
+                .graph
+                .nodes
+                .iter()
+                .filter(|n| is_public_sink_kind(&n.kind) && original.graph.is_reachable(&orig_guard.id, &n.id))
+            {
+                if candidate.graph.nodes.iter().any(|n| n.id == orig_sink.id)
+                    && candidate.graph.nodes.iter().any(|n| {
+                        n.id != orig_guard.id
+                            && matches!(
+                                n.kind.as_str(),
+                                "core.mic" | "core.chat" | "core.speaker" | "core.ocr"
+                            )
+                            && candidate.graph.is_reachable_enabled(&n.id, &orig_sink.id)
+                    })
+                    && !candidate.graph.is_reachable_enabled(&orig_guard.id, &orig_sink.id)
+                {
+                    return Err(GraphEditError(format!(
+                        "batch bypassed required guard `{}` into `{}`",
+                        orig_guard.id, orig_sink.id
+                    )));
+                }
+            }
+        }
+        if candidate.graph.has_public_sink_guard_bypass() {
+            return Err(GraphEditError("batch bypassed a required safety guard".into()));
+        }
+
+        // Do not reuse prior consent when incoming wiring or sources of a consent-requiring node changed.
+        let revoke_consent_ids: Vec<String> = candidate
+            .graph
+            .nodes
+            .iter()
+            .filter(|node| requires_consent_kind(&node.kind))
+            .filter(|node| {
+                original
+                    .graph
+                    .nodes
+                    .iter()
+                    .find(|orig| orig.id == node.id)
+                    .is_some_and(|orig| orig.consent_confirmed())
+            })
+            .filter(|node| {
+                incoming_edges_signature(&original.graph, &node.id)
+                    != incoming_edges_signature(&candidate.graph, &node.id)
+                    || reachable_sources(&original.graph, &node.id)
+                        != reachable_sources(&candidate.graph, &node.id)
+            })
+            .map(|node| node.id.clone())
+            .collect();
+        for node_id in revoke_consent_ids {
+            if let Some(node) = candidate.graph.nodes.iter_mut().find(|n| n.id == node_id) {
+                node.settings.remove("consentConfirmed");
+                node.settings.remove("consentVersion");
+                node.settings.insert("enabled".into(), json!(false));
+            }
+            if enabled_consent_nodes.contains(&node_id) {
+                return Err(ConsentRequired(format!(
+                    "route to `{node_id}` changed; re-confirm consent in the app before enabling"
+                )));
+            }
+        }
+
+        candidate.sync_runtime_from_graph();
+        candidate.sync_graph();
+        candidate.enforce_consent(false);
+        candidate = candidate.checked()?;
+        *self = candidate;
+        Ok(outcomes)
+    }
+
+    fn apply_single_op(
+        &mut self,
+        op: &GraphOp,
+        created: &mut Vec<String>,
+        aliases: &mut HashMap<String, String>,
+        enabled_consent_nodes: &mut BTreeSet<String>,
+    ) -> Result<OpOutcome> {
+        match op {
+            GraphOp::AddNode {
+                kind,
+                xy,
+                name,
+                alias,
+            } => {
+                let id = self
+                    .graph
+                    .add_node(kind, xy.unwrap_or([200, 200]))
+                    .map_err(map_graph_edit_error)?;
+                if let Some(name) = name {
+                    let changed = self
+                        .graph
+                        .rename_node(&id, name)
+                        .map_err(map_graph_edit_error)?;
+                    if !changed && name.trim().chars().filter(|c| !c.is_control()).count() == 0 {
+                        return Err(invalid("node name cannot be empty"));
+                    }
+                }
+                created.push(id.clone());
+                if let Some(alias) = alias {
+                    if alias.is_empty() || alias.starts_with('$') {
+                        return Err(invalid("invalid node alias"));
+                    }
+                    aliases.insert(alias.clone(), id.clone());
+                }
+                Ok(OpOutcome::AddNode { node_id: id })
+            }
+            GraphOp::DuplicateNode { id, offset, alias } => {
+                let target = resolve_node_ref(id, created, aliases)?;
+                let new_id = self
+                    .graph
+                    .duplicate_node(&target, offset.unwrap_or([40, 40]))
+                    .map_err(map_graph_edit_error)?;
+                self.graph.programs.remove(&new_id);
+                created.push(new_id.clone());
+                if let Some(alias) = alias {
+                    if alias.is_empty() || alias.starts_with('$') {
+                        return Err(invalid("invalid node alias"));
+                    }
+                    aliases.insert(alias.clone(), new_id.clone());
+                }
+                Ok(OpOutcome::DuplicateNode { node_id: new_id })
+            }
+            GraphOp::RemoveNode { id, splice } => {
+                let target = resolve_node_ref(id, created, aliases)?;
+                let res = if *splice {
+                    self.graph.try_splice_remove_node(&target)
+                } else {
+                    self.graph.remove_node(&target)
+                };
+                res.map_err(map_graph_edit_error)?;
+                self.graph.programs.remove(&target);
+                Ok(OpOutcome::RemoveNode {
+                    node_id: target,
+                    splice: *splice,
+                })
+            }
+            GraphOp::Connect { from, to } => {
+                let (from_node, from_port) = split_endpoint(from, created, aliases)?;
+                let (to_node, to_port) = split_endpoint(to, created, aliases)?;
+                let outcome = self
+                    .graph
+                    .connect_ports(&from_node, &from_port, &to_node, &to_port)
+                    .map_err(map_graph_edit_error)?;
+                let label = match outcome {
+                    ConnectOutcome::Added => "added",
+                    ConnectOutcome::Replaced { .. } => "replaced",
+                    ConnectOutcome::Unchanged => "unchanged",
+                };
+                Ok(OpOutcome::Connect {
+                    outcome: label.into(),
+                })
+            }
+            GraphOp::Disconnect { from, to } => {
+                let (from_node, from_port) = split_endpoint(from, created, aliases)?;
+                let (to_node, to_port) = split_endpoint(to, created, aliases)?;
+                self.graph
+                    .disconnect_edge(&from_node, &from_port, &to_node, &to_port)
+                    .ok_or_else(|| {
+                        GraphEditError(format!(
+                            "edge not found: {from_node}:{from_port} -> {to_node}:{to_port}"
+                        ))
+                    })?;
+                Ok(OpOutcome::Disconnect {
+                    from: format!("{from_node}:{from_port}"),
+                    to: format!("{to_node}:{to_port}"),
+                })
+            }
+            GraphOp::SetNodeEnabled { id, enabled } => {
+                let target = resolve_node_ref(id, created, aliases)?;
+                self.graph
+                    .set_node_enabled(&target, *enabled)
+                    .map_err(map_graph_edit_error)?;
+                if *enabled
+                    && self
+                        .graph
+                        .nodes
+                        .iter()
+                        .find(|n| n.id == target)
+                        .is_some_and(|n| requires_consent_kind(&n.kind))
+                {
+                    enabled_consent_nodes.insert(target.clone());
+                }
+                Ok(OpOutcome::SetNodeEnabled {
+                    node_id: target,
+                    enabled: *enabled,
+                })
+            }
+            GraphOp::SetNodeSetting { id, key, value } => {
+                let target = resolve_node_ref(id, created, aliases)?;
+                let node = self
+                    .graph
+                    .nodes
+                    .iter_mut()
+                    .find(|n| n.id == target)
+                    .ok_or_else(|| GraphEditError(format!("missing node: {target}")))?;
+                let parsed = parse_node_value(&node.kind, key, value)?;
+                if !node_matches_value(node, &parsed) && !node.set_own(&parsed) {
+                    return Err(invalid(format!(
+                        "setting `{key}` with value `{value}` is not valid for node `{target}` ({})",
+                        node.kind
+                    )));
+                }
+                Ok(OpOutcome::SetNodeSetting {
+                    node_id: target,
+                    key: key.clone(),
+                })
+            }
+            GraphOp::ClearNodeSettings { id } => {
+                let target = resolve_node_ref(id, created, aliases)?;
+                let node = self
+                    .graph
+                    .nodes
+                    .iter_mut()
+                    .find(|n| n.id == target)
+                    .ok_or_else(|| GraphEditError(format!("missing node: {target}")))?;
+                node.clear_own();
+                Ok(OpOutcome::ClearNodeSettings { node_id: target })
+            }
+            GraphOp::RenameNode { id, name } => {
+                let target = resolve_node_ref(id, created, aliases)?;
+                if name.trim().chars().filter(|c| !c.is_control()).count() == 0 {
+                    return Err(invalid("node name cannot be empty"));
+                }
+                self.graph
+                    .rename_node(&target, name)
+                    .map_err(map_graph_edit_error)?;
+                Ok(OpOutcome::RenameNode { node_id: target })
+            }
+            GraphOp::MoveNode { id, xy } => {
+                let target = resolve_node_ref(id, created, aliases)?;
+                if !self.graph.nodes.iter().any(|n| n.id == target) {
+                    return Err(GraphEditError(format!("missing node: {target}")));
+                }
+                self.graph.set_node_xy(&target, *xy);
+                Ok(OpOutcome::MoveNode { node_id: target })
+            }
+            GraphOp::SetPlanField { key, value } => {
+                self.set_plan_field(key, value)?;
+                Ok(OpOutcome::SetPlanField { key: key.clone() })
+            }
+        }
     }
 }
 
@@ -130,13 +859,126 @@ fn parse(bytes: &[u8]) -> Result<Value> {
     project_file::parse_json(bytes).map_err(|_| invalid("invalid JSON or duplicate key"))
 }
 
+fn looks_like_legacy_projection(data: &Value) -> bool {
+    let schema = data.get("schema").and_then(Value::as_u64);
+    if matches!(schema, Some(1 | 2)) {
+        return true;
+    }
+    if data
+        .get("nodes")
+        .and_then(Value::as_array)
+        .is_some_and(|nodes| nodes.iter().any(|n| n.get("id").and_then(Value::as_str) == Some("tx.translate")))
+    {
+        return true;
+    }
+    if data
+        .get("edges")
+        .and_then(Value::as_array)
+        .is_some_and(|edges| edges.iter().any(|e| e.get("from").is_some_and(Value::is_string)))
+    {
+        return true;
+    }
+    false
+}
+
+fn validate_schema3_graph_document(data: &Value) -> Result<()> {
+    if looks_like_legacy_projection(data) {
+        return Err(invalid(
+            "legacy schema 1/2 projection is no longer supported; re-export from the saved workflow with `astarot-cli graph json <PLAN>`",
+        ));
+    }
+    let Some(obj) = data.as_object() else {
+        return Err(invalid("expected a JSON object"));
+    };
+    const ALLOWED_KEYS: &[&str] = &[
+        "schema",
+        "projectId",
+        "revision",
+        "name",
+        "nodes",
+        "edges",
+        "requires",
+        "templateOrigin",
+        "tab",
+        "routes",
+        "own",
+        "targets",
+        "engines",
+        "files",
+    ];
+    for key in obj.keys() {
+        if !ALLOWED_KEYS.contains(&key.as_str()) {
+            return Err(invalid(format!("unexpected top-level field: {key}")));
+        }
+    }
+    if obj.get("schema").and_then(Value::as_u64) != Some(FREE_GRAPH_SCHEMA) {
+        return Err(invalid("expected schema 3 graph document"));
+    }
+    let Some(raw_nodes) = obj.get("nodes").and_then(Value::as_array) else {
+        return Err(invalid("missing `nodes` array"));
+    };
+    let mut nodes: Vec<GraphNode> = Vec::with_capacity(raw_nodes.len());
+    for raw_node in raw_nodes {
+        let Some(node_obj) = raw_node.as_object() else {
+            return Err(invalid("each node must be a JSON object"));
+        };
+        let mut cleaned: Map<String, Value> = node_obj.clone();
+        let attached_ports = cleaned.remove("ports");
+        let node: GraphNode = serde_json::from_value(Value::Object(cleaned))
+            .map_err(|_| invalid("invalid Schema 3 node structure"))?;
+        if !is_known_kind(&node.kind) {
+            return Err(UnresolvedNodes);
+        }
+        if let Some(ports) = attached_ports
+            && ports != ports_metadata_for_kind(&node.kind)
+        {
+            return Err(invalid(format!(
+                "port metadata on node `{}` does not match kind `{}`",
+                node.id, node.kind
+            )));
+        }
+        nodes.push(node);
+    }
+    let edges: Vec<GraphEdge> = serde_json::from_value(
+        obj.get("edges")
+            .cloned()
+            .ok_or_else(|| invalid("missing `edges` array"))?,
+    )
+    .map_err(|_| invalid("invalid Schema 3 edges array"))?;
+    let requires: GraphRequires = match obj.get("requires") {
+        Some(v) => serde_json::from_value(v.clone()).map_err(|_| invalid("invalid `requires`"))?,
+        None => GraphRequires::default(),
+    };
+    let template_origin = match obj.get("templateOrigin") {
+        Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| invalid("invalid `templateOrigin`"))?),
+        None => None,
+    };
+    let graph = FreeGraph {
+        nodes,
+        edges,
+        requires,
+        template_origin,
+        programs: BTreeMap::new(),
+    };
+    graph.validate().map_err(|err| match err {
+        GraphValidationError::UnknownKinds(_) => UnresolvedNodes,
+        GraphValidationError::Invalid(reason) => invalid(reason),
+    })?;
+    if graph.has_public_sink_guard_bypass() {
+        return Err(invalid("graph bypasses a required safety guard"));
+    }
+    Ok(())
+}
+
 fn check_document_path(path: &Path, export: bool) -> Result<()> {
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if matches!(name.as_str(), "config.json" | "secrets.json") || (export && name.ends_with(".astarot-graph.json")) {
+    if matches!(name.as_str(), "config.json" | "secrets.json")
+        || (export && name.ends_with(".astarot-graph.json"))
+    {
         return Err(invalid(
             "choose a separate preset file, outside the settings and saved plan names",
         ));
@@ -160,18 +1002,23 @@ pub fn write_preset(path: &Path, preset: &Value, dry_run: bool) -> Result<Preset
     if fs::symlink_metadata(path).is_ok() {
         return Err(OutputExists);
     }
-    let bytes = share::text(preset).map_err(|e| if e.kind() == io::ErrorKind::FileTooLarge { SizeLimitExceeded } else { Io })?.into_bytes();
+    let bytes = share::text(preset)
+        .map_err(|e| if e.kind() == io::ErrorKind::FileTooLarge { SizeLimitExceeded } else { Io })?
+        .into_bytes();
     let imported = share::decode_preset(preset, String::new(), &engines())?;
-    share::check_saved_size(imported, None).map_err(|e| if e.kind() == io::ErrorKind::FileTooLarge { SizeLimitExceeded } else { Io })?;
+    share::check_saved_size(imported, None)
+        .map_err(|e| if e.kind() == io::ErrorKind::FileTooLarge { SizeLimitExceeded } else { Io })?;
     let destination = files::Destination::prepare(files::export_parent(path))?;
     if dry_run {
         return Ok(PresetLocation::Requested);
     }
-    files::export_json(path, &destination, &bytes).map_err(
-        |e| {
-            if e.kind() == io::ErrorKind::AlreadyExists { OutputExists } else { e.into() }
-        },
-    )
+    files::export_json(path, &destination, &bytes).map_err(|e| {
+        if e.kind() == io::ErrorKind::AlreadyExists {
+            OutputExists
+        } else {
+            e.into()
+        }
+    })
 }
 
 // Deserialize only the five delivery settings. Opening Config would migrate
@@ -202,7 +1049,9 @@ impl Library<'_> {
     fn default_plan(&self) -> Result<Project> {
         let path = self.directory.join("config.json");
         let s: Settings = match project_file::open_regular(&path, u64::MAX) {
-            Ok(file) => serde_json::from_reader(io::BufReader::new(file)).map_err(|_| invalid("invalid config.json"))?,
+            Ok(file) => {
+                serde_json::from_reader(io::BufReader::new(file)).map_err(|_| invalid("invalid config.json"))?
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Settings::default(),
             Err(e) => return Err(e.into()),
         };
@@ -221,7 +1070,8 @@ impl Library<'_> {
             .unwrap_or(TABS[0])
             .into();
         let routes: RouteSwitches = setting(s.route_switches);
-        let graph = super::free_graph::FreeGraph::canonical(&routes, &tab, [0; 4], &std::collections::HashMap::new());
+        let graph =
+            super::free_graph::FreeGraph::canonical(&routes, &tab, [0; 4], &std::collections::HashMap::new());
         Project {
             id: 0,
             revision: 0,
@@ -243,7 +1093,9 @@ impl Library<'_> {
         let Some((number, suffix)) = name.split_once('.') else {
             return Ok(None);
         };
-        let Ok(id) = number.parse::<u64>() else { return Ok(None) };
+        let Ok(id) = number.parse::<u64>() else {
+            return Ok(None);
+        };
         if id == 0 || number != id.to_string() || !suffix.eq_ignore_ascii_case("astarot-graph.json") {
             return Ok(None);
         }
@@ -336,7 +1188,14 @@ impl Library<'_> {
         Some(p.provider_matches(&self.default_plan().ok()?))
     }
 
-    fn save(&self, mut p: Project, previous: Option<Value>, dry_run: bool, check: impl FnOnce() -> Result<()>) -> Result<Response> {
+    fn save(
+        &self,
+        mut p: Project,
+        previous: Option<Value>,
+        dry_run: bool,
+        outcomes: Option<Vec<OpOutcome>>,
+        check: impl FnOnce() -> Result<()>,
+    ) -> Result<Response> {
         p.name = p.name.trim().into();
         if previous.is_none() {
             let last = self
@@ -347,6 +1206,7 @@ impl Library<'_> {
                 .unwrap_or(0);
             p.id = self.next_id_after(last.max(super::workflow::highest(self.directory)?))?;
         }
+        p.sync_runtime_from_graph();
         p.sync_graph();
         p.enforce_consent(false);
         p.revision = p.revision.checked_add(1).ok_or(RevisionConflict)?;
@@ -360,9 +1220,24 @@ impl Library<'_> {
             crate::config::write_project_checked(&path, previous.as_ref(), &data, check)?;
         }
         if dry_run {
-            Ok(Response::Document(json!({"before":previous,"after":data,"valid":true})))
+            let mut preview = json!({"before": previous, "after": data, "valid": true});
+            if let Some(outcomes) = outcomes {
+                preview["outcomes"] = json!(outcomes);
+            }
+            Ok(Response::Document(preview))
         } else {
-            Ok(Response::Document(data))
+            let mut response = data;
+            if let Some(outcomes) = outcomes {
+                if let [OpOutcome::AddNode { node_id } | OpOutcome::DuplicateNode { node_id }] =
+                    outcomes.as_slice()
+                {
+                    response["nodeId"] = json!(node_id);
+                } else if let [OpOutcome::Connect { outcome }] = outcomes.as_slice() {
+                    response["connectOutcome"] = json!(outcome);
+                }
+                response["outcomes"] = json!(outcomes);
+            }
+            Ok(Response::Document(response))
         }
     }
 
@@ -405,29 +1280,30 @@ impl Library<'_> {
                 data["unresolved"] = json!(false);
                 Ok(Response::Document(data))
             }
-            GetGraph { id, raw } => {
-                let (p, data) = read(id)?;
-                Ok(if raw {
-                    Response::Document(data)
-                } else {
-                    Response::Graph(p.graph())
-                })
+            GetGraph { id, with_ports } => {
+                let (p, _) = read(id)?;
+                Ok(Response::Document(p.schema3_graph_json(with_ports)))
             }
             ValidatePlan(id) => {
-                read(id)?.0.graph().validate()?;
+                let (p, _) = read(id)?;
+                p.graph.validate().map_err(|err| match err {
+                    GraphValidationError::UnknownKinds(_) => UnresolvedNodes,
+                    GraphValidationError::Invalid(reason) => invalid(reason),
+                })?;
                 Ok(Response::Valid { valid: true })
             }
             ValidateDocument { bytes, graph } => {
                 let data = parse(&bytes)?;
-                if graph {
-                    let view = serde_json::from_value::<Graph>(data.clone()).map_err(|_| invalid("invalid graph structure"))?;
-                    if json!(view) != data {
-                        return Err(invalid("unexpected graph fields or null parameters"));
-                    }
-                    view.validate()?;
-                } else if data.get("format").is_some() {
+                if data.get("format").is_some() {
                     share::decode_preset(&data, String::new(), &engines())?;
+                } else if graph {
+                    validate_schema3_graph_document(&data)?;
                 } else {
+                    if looks_like_legacy_projection(&data) && data.get("nodes").is_some() {
+                        return Err(invalid(
+                            "legacy schema 1/2 projection is no longer supported; re-export from the saved workflow with `astarot-cli graph json <PLAN>`",
+                        ));
+                    }
                     Project::decode(&data)
                         .filter(|p| p.id != 0)
                         .ok_or_else(|| invalid("invalid saved plan"))?
@@ -440,14 +1316,14 @@ impl Library<'_> {
                     return Err(PolicyDenied);
                 }
                 let (mut p, old) = read(id)?;
-                for op in ops {
-                    p.edit(op)?;
-                }
-                self.save(p, Some(old), dry_run, check)
+                let outcomes = p.apply_ops(&ops)?;
+                self.save(p, Some(old), dry_run, Some(outcomes), check)
             }
-            SavePlan { id, name } => self.save(read(id)?.0.duplicate(name), None, dry_run, check),
+            SavePlan { id, name } => self.save(read(id)?.0.duplicate(name), None, dry_run, None, check),
             ExportPreset(id) => Ok(Response::Document(read(id)?.0.share())),
-            ImportPreset { bytes, name } => self.save(share::decode_preset(&parse(&bytes)?, name, &engines())?, None, dry_run, check),
+            ImportPreset { bytes, name } => {
+                self.save(share::decode_preset(&parse(&bytes)?, name, &engines())?, None, dry_run, None, check)
+            }
         }
     }
 }
@@ -494,8 +1370,6 @@ mod tests {
     fn write_preset_rejects_a_shared_file_whose_saved_form_exceeds_the_limit() {
         let dir = tempfile::tempdir().unwrap();
         let mut project = Library { directory: dir.path() }.default_plan().unwrap();
-        // Add nodes until compact share::text still fits within LIMIT while the 4-space saved
-        // document checked on import exceeds LIMIT.
         let mut preset = project.share();
         let mut count = 0usize;
         while share::text(&preset).is_ok() {
@@ -515,5 +1389,156 @@ mod tests {
             write_preset(&dir.path().join("too-big-to-import.json"), &preset, true),
             Err(SizeLimitExceeded)
         ));
+    }
+
+    #[test]
+    fn schema3_batch_supports_new_node_aliases_and_rolls_back_on_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library { directory: dir.path() };
+        library
+            .execute(
+                Request::SavePlan {
+                    id: 0,
+                    name: "Batch".into(),
+                },
+                None,
+                false,
+            )
+            .unwrap();
+        let before = fs::read(library.path(1)).unwrap();
+
+        // Failing step 2 must roll back step 0 and step 1 completely.
+        let err = library
+            .execute(
+                Request::MutateGraph {
+                    id: 1,
+                    ops: vec![
+                        GraphOp::AddNode {
+                            kind: "core.glossary".into(),
+                            xy: Some([420, 120]),
+                            name: Some("Glossary".into()),
+                            alias: Some("gl".into()),
+                        },
+                        GraphOp::Connect {
+                            from: "asr.mic:text".into(),
+                            to: "$gl:text".into(),
+                        },
+                        GraphOp::SetNodeSetting {
+                            id: "$gl".into(),
+                            key: "consentConfirmed".into(),
+                            value: "true".into(),
+                        },
+                    ],
+                },
+                Some(1),
+                false,
+            )
+            .unwrap_err();
+        assert!(matches!(err, ConsentRequired(ref msg) if msg.starts_with("step 2:")), "{err:?}");
+        assert_eq!(fs::read(library.path(1)).unwrap(), before);
+
+        // Valid batch with $new0 and node setting succeeds in one revision.
+        let Response::Document(doc) = library
+            .execute(
+                Request::MutateGraph {
+                    id: 1,
+                    ops: vec![
+                        GraphOp::AddNode {
+                            kind: "core.translate".into(),
+                            xy: Some([500, 180]),
+                            name: Some("Second Tx".into()),
+                            alias: None,
+                        },
+                        GraphOp::SetNodeSetting {
+                            id: "$new0".into(),
+                            key: "languagePreset".into(),
+                            value: "2".into(),
+                        },
+                        GraphOp::Connect {
+                            from: "asr.mic:text".into(),
+                            to: "$new0:text".into(),
+                        },
+                    ],
+                },
+                Some(1),
+                false,
+            )
+            .unwrap()
+        else {
+            panic!("expected document");
+        };
+        assert_eq!(doc["revision"], 2);
+        assert_eq!(doc["outcomes"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn disconnect_then_bypass_required_guard_in_batch_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library { directory: dir.path() };
+        let mut plan = library.default_plan().unwrap().duplicate("Guarded".into());
+        plan.id = 1;
+        plan.revision = 1;
+        let guard = plan.graph.add_node("core.glossary", [900, 84]).unwrap();
+        plan.graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == guard)
+            .unwrap()
+            .settings
+            .insert("requiredGuard".into(), json!(true));
+        plan.graph.disconnect_edge("tx.send", "text", "out.chatbox", "text").unwrap();
+        plan.graph.connect_ports("tx.send", "text", &guard, "text").unwrap();
+        plan.graph.connect_ports(&guard, "text", "out.chatbox", "text").unwrap();
+        plan.sync_runtime_from_graph();
+        fs::write(library.path(1), plan.encode().to_string()).unwrap();
+
+        let err = library
+            .execute(
+                Request::MutateGraph {
+                    id: 1,
+                    ops: vec![
+                        GraphOp::Disconnect {
+                            from: format!("{guard}:text"),
+                            to: "out.chatbox:text".into(),
+                        },
+                        GraphOp::Connect {
+                            from: "tx.send:text".into(),
+                            to: "out.chatbox:text".into(),
+                        },
+                    ],
+                },
+                Some(1),
+                false,
+            )
+            .unwrap_err();
+        assert!(matches!(err, GraphEditError(_)), "{err:?}");
+    }
+
+    #[test]
+    fn legacy_projection_json_is_rejected_with_migration_guidance() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library { directory: dir.path() };
+        let legacy = json!({
+            "schema": 1,
+            "projectId": 1,
+            "revision": 1,
+            "name": "Old",
+            "nodes": [{"id": "tx.translate", "tab": "1"}],
+            "edges": [{"from": "in.mic:text", "to": "out.chatbox:text", "translate": true}]
+        });
+        let err = library
+            .execute(
+                Request::ValidateDocument {
+                    bytes: legacy.to_string().into_bytes(),
+                    graph: true,
+                },
+                None,
+                false,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, ValidationFailed(ref issues) if issues.iter().any(|s| s.contains("astarot-cli graph json"))),
+            "{err:?}"
+        );
     }
 }

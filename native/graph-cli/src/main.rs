@@ -1,5 +1,7 @@
-//! Terminal adapter for the experimental file-only plan operations.
-use astarot_core::controller::messages::plan::graph::{self, Edit, Library, PlanError, Request, Response, Summary};
+//! Command-line workflow editor and live controller for ASTAROT (`astarot-cli-1`).
+use astarot_core::controller::messages::plan::graph::{
+    self, GraphOp, Library, PlanError, Request, Response, Summary,
+};
 use serde_json::{Value, json};
 use std::{
     env,
@@ -8,25 +10,34 @@ use std::{
     process::ExitCode,
 };
 
-const HELP: &str = r#"astarot-graph [--config-dir DIR] [--json] [--dry-run] [--expected-rev N]
+const SCHEMA_VERSION: &str = "astarot-cli-1";
+
+const HELP: &str = r#"astarot-cli [--config-dir DIR] [--mode file|live] [--json] [--dry-run] [--expected-rev N]
   plan list | show PLAN | validate PLAN_OR_FILE
   plan save PLAN (--name NAME | --preset FILE.json)
   plan apply --preset FILE.json [--name NAME]
-  graph json PLAN [--raw] | validate PLAN_OR_STDIN
-  graph add PLAN file.FORMAT [--id out.file.SOURCE.FORMAT] [--set source=SOURCE]
-  graph rm PLAN out.file.SOURCE.FORMAT
-  graph connect|disconnect PLAN FROM:PORT TO:PORT
+  plan apply PLAN (live mode only)
+  graph json PLAN [--with-ports]
+  graph validate PLAN_OR_STDIN
+  graph add PLAN KIND [--xy X,Y] [--name NAME]
+  graph dup PLAN NODE_ID [--offset DX,DY]
+  graph rm PLAN NODE_ID [--splice]
+  graph connect PLAN FROM:PORT TO:PORT
+  graph disconnect PLAN FROM:PORT TO:PORT
+  graph node enable|disable PLAN NODE_ID
+  graph node set PLAN NODE_ID KEY=VALUE ...
+  graph node clear PLAN NODE_ID
+  graph node rename PLAN NODE_ID NAME
+  graph node mv PLAN NODE_ID X Y
   graph set PLAN KEY=VALUE ...
+  graph batch PLAN -
   plugin validate FOLDER
 PLAN is default, an ID or a unique name. Resolve conflicts with id:2, name:2,
 id:0 (the default) or name:default. Use file:PATH to validate a file explicitly.
-Use - for graph JSON on stdin. Before applying a saved plan, match the
-translation engine on its selected tab to the same tab in the app.
-FORMAT is txt, srt, translated_srt or wav. SOURCE defaults to mic.
-Example: graph set 1 translate.tab=2 route.mic_chatbox.translate=false
-Experimental file mode only. No plan is activated.
-Exit codes: 0 success, 2 usage, 3 invalid input or plan, 4 conflict,
-5 live mode unavailable, 6 lock timeout or I/O error."#;
+Use - for Schema 3 graph JSON or batch ops JSON array on stdin. Before applying
+a saved plan, match the translation engine on its selected tab to the app.
+Exit codes: 0 success, 2 usage, 3 invalid input/plan/policy, 4 conflict,
+5 live unavailable/disabled/denied/busy, 6 timeout or I/O error."#;
 
 #[derive(Debug)]
 enum Error {
@@ -44,40 +55,107 @@ impl From<PlanError> for Error {
 impl Error {
     fn report(self, json_mode: bool) -> ExitCode {
         use PlanError::*;
-        let (status, code, message) = match &self {
-            Usage => (2, "Usage", "Invalid arguments. Run astarot-graph --help."),
+        let (status, code, message, details) = match self {
+            Usage => (
+                2,
+                "Usage",
+                "Invalid arguments. Run astarot-cli --help.".to_owned(),
+                Value::Null,
+            ),
             Error::Plan(e) => match e {
-                NotFound => (3, "NotFound", "No such plan."),
-                RevisionConflict => (4, "RevisionConflict", "The plan or its name changed. Check plan list before retrying."),
-                OutputExists => (4, "OutputExists", "Choose a new preset file."),
-                UnresolvedNodes => (3, "UnresolvedNodes", "Unknown or invalid plan. The original is read-only."),
-                ValidationFailed(_) => (3, "ValidationFailed", "Validation failed."),
-                UnsupportedInSchema => (
-                    3,
-                    "UnsupportedInSchema",
-                    "Unsupported node, parameter or connection in schema 1 or 2.",
+                NotFound => (3, "NotFound", "No such plan.".to_owned(), Value::Null),
+                RevisionConflict => (
+                    4,
+                    "RevisionConflict",
+                    "The plan or its name changed. Check plan list before retrying.".to_owned(),
+                    Value::Null,
                 ),
-                SizeLimitExceeded => (3, "SizeLimitExceeded", "The document exceeds 64 KiB."),
-                PolicyDenied => (3, "PolicyDenied", "First run plan save default --name <name>."),
+                EditorDirty => (
+                    4,
+                    "EditorDirty",
+                    "The workflow has unsaved edits in the app. Save or discard them first.".to_owned(),
+                    Value::Null,
+                ),
+                OutputExists => (4, "OutputExists", "Choose a new preset file.".to_owned(), Value::Null),
+                UnresolvedNodes => (
+                    3,
+                    "UnresolvedNodes",
+                    "Unknown or invalid plan. The original is read-only.".to_owned(),
+                    Value::Null,
+                ),
+                ValidationFailed(issues) => (3, "ValidationFailed", "Validation failed.".to_owned(), json!(issues)),
+                GraphEditError(reason) => (3, "GraphEditError", reason.clone(), json!({"reason": reason})),
+                ConsentRequired(reason) => (
+                    3,
+                    "ConsentRequired",
+                    "Consent must be confirmed in the app before enabling this node.".to_owned(),
+                    json!({"reason": reason}),
+                ),
+                SizeLimitExceeded => (
+                    3,
+                    "SizeLimitExceeded",
+                    "The document exceeds 64 KiB.".to_owned(),
+                    Value::Null,
+                ),
+                PolicyDenied => (
+                    3,
+                    "PolicyDenied",
+                    "Operation refused by policy. First run plan save default --name <name>.".to_owned(),
+                    Value::Null,
+                ),
                 LiveUnavailable => (
                     5,
                     "LiveUnavailable",
-                    "Live selection is unavailable. Use plan apply --preset FILE to import a copy.",
+                    "Live mode is unavailable. Enable live CLI in ASTAROT or use --mode file.".to_owned(),
+                    Value::Null,
                 ),
-                LockTimeout => (6, "LockTimeout", "Timed out waiting for the settings lock. Retry the save."),
-                Io => (6, "Io", "Cannot read or write the requested file."),
+                LiveDisabled => (
+                    5,
+                    "LiveDisabled",
+                    "Live CLI is disabled in ASTAROT settings.".to_owned(),
+                    Value::Null,
+                ),
+                CapabilityDenied(cap) => (
+                    5,
+                    "CapabilityDenied",
+                    "This live operation is not allowed by current ASTAROT settings.".to_owned(),
+                    json!({"capability": cap}),
+                ),
+                ProtocolMismatch => (
+                    5,
+                    "ProtocolMismatch",
+                    "CLI protocol version does not match the running ASTAROT instance.".to_owned(),
+                    Value::Null,
+                ),
+                WorkflowBusy(reasons) => (
+                    5,
+                    "WorkflowBusy",
+                    "A feature is running. Stop it in the app before switching workflows.".to_owned(),
+                    json!({"reasons": reasons}),
+                ),
+                LockTimeout => (
+                    6,
+                    "LockTimeout",
+                    "Timed out waiting for the settings lock. Retry the save.".to_owned(),
+                    Value::Null,
+                ),
+                Timeout => (6, "Timeout", "Operation timed out.".to_owned(), Value::Null),
+                Io => (6, "Io", "Cannot read or write the requested file.".to_owned(), Value::Null),
             },
-        };
-        let details = match self {
-            Error::Plan(ValidationFailed(issues)) => json!(issues),
-            Error::Plan(UnsupportedInSchema) => json!({"schema":2}),
-            _ => Value::Null,
         };
         if json_mode {
             let _ = writeln!(
                 io::stdout(),
                 "{}",
-                json!({"ok":false,"error":{"code":code,"message":message,"details":details}})
+                json!({
+                    "ok": false,
+                    "schema": SCHEMA_VERSION,
+                    "error": {
+                        "code": code,
+                        "message": message,
+                        "details": details,
+                    }
+                })
             );
         } else {
             eprintln!("{code}: {message}");
@@ -98,21 +176,31 @@ struct Args {
     rev: Option<u64>,
     help: bool,
     dry: bool,
-    raw: bool,
+    with_ports: bool,
+    splice: bool,
     name: Option<String>,
     preset: Option<PathBuf>,
-    id: Option<String>,
-    sets: Vec<String>,
+    xy: Option<[i32; 2]>,
+    offset: Option<[i32; 2]>,
 }
 
 fn once<T>(slot: &mut Option<T>, v: T) -> Result<()> {
     if slot.replace(v).is_some() { Err(Usage) } else { Ok(()) }
 }
 
+fn parse_pair(raw: &str) -> Result<[i32; 2]> {
+    let (x, y) = raw.split_once(',').ok_or(Usage)?;
+    Ok([x.parse().map_err(|_| Usage)?, y.parse().map_err(|_| Usage)?])
+}
+
+fn parse_i32_token(raw: &str) -> Result<i32> {
+    raw.parse::<i32>().map_err(|_| Usage)
+}
+
 impl Args {
     fn parse(args: Vec<String>) -> Result<Self> {
         let mut a = Self::default();
-        let mut iter = args.into_iter();
+        let mut iter = args.into_iter().peekable();
         let mut mode = None;
         while let Some(arg) = iter.next() {
             let mut value = || iter.next().filter(|v| !v.is_empty() && !v.starts_with("--")).ok_or(Usage);
@@ -121,14 +209,25 @@ impl Args {
                 "--expected-rev" => once(&mut a.rev, value()?.parse().map_err(|_| Usage)?)?,
                 "--name" => once(&mut a.name, value()?)?,
                 "--preset" => once(&mut a.preset, value()?.into())?,
-                "--id" => once(&mut a.id, value()?)?,
-                "--set" => a.sets.push(value()?),
+                "--xy" => once(&mut a.xy, parse_pair(&value()?)?)?,
+                "--offset" => once(&mut a.offset, parse_pair(&value()?)?)?,
                 "--help" | "-h" => a.help = true,
-                "--raw" => a.raw = true,
+                "--with-ports" => a.with_ports = true,
+                "--splice" => a.splice = true,
                 "--dry-run" => a.dry = true,
                 "--json" => (),
                 "--mode" => once(&mut mode, value()?)?,
                 "-" => a.words.push(arg),
+                // Allow negative coordinates for `graph node mv PLAN NODE X Y`.
+                s if s.starts_with('-')
+                    && s.len() > 1
+                    && s[1..].chars().all(|c| c.is_ascii_digit())
+                    && a.words.first().map(String::as_str) == Some("graph")
+                    && a.words.get(1).map(String::as_str) == Some("node")
+                    && a.words.get(2).map(String::as_str) == Some("mv") =>
+                {
+                    a.words.push(arg);
+                }
                 s if s.starts_with('-') => return Err(Usage),
                 _ => a.words.push(arg),
             }
@@ -147,9 +246,12 @@ impl Args {
             return Err(Usage);
         };
         let operation = (*axis, *action);
-        if (self.raw && operation != ("graph", "json"))
-            || ((self.id.is_some() || !self.sets.is_empty()) && operation != ("graph", "add"))
-            || ((self.name.is_some() || self.preset.is_some()) && !matches!(operation, ("plan", "save" | "apply")))
+        if (self.with_ports && operation != ("graph", "json"))
+            || (self.splice && operation != ("graph", "rm"))
+            || (self.xy.is_some() && operation != ("graph", "add"))
+            || (self.offset.is_some() && operation != ("graph", "dup"))
+            || (self.preset.is_some() && !matches!(operation, ("plan", "save" | "apply")))
+            || (self.name.is_some() && !matches!(operation, ("plan", "save" | "apply") | ("graph", "add")))
             || (self.rev.is_some() && operation == ("plan", "apply"))
         {
             return Err(Usage);
@@ -172,7 +274,9 @@ impl Args {
                         Ok(id) => ValidatePlan(id),
                         Err(Error::Plan(PlanError::NotFound))
                             if !s.starts_with("name:")
-                                && (Path::new(s).is_file() || s.ends_with(".json") || s.contains(std::path::is_separator)) =>
+                                && (Path::new(s).is_file()
+                                    || s.ends_with(".json")
+                                    || s.contains(std::path::is_separator)) =>
                         {
                             file(s)?
                         }
@@ -182,7 +286,10 @@ impl Args {
             }
             (("graph", "validate"), ["-"]) => {
                 let mut bytes = Vec::new();
-                io::stdin().take(65537).read_to_end(&mut bytes).map_err(|_| PlanError::Io)?;
+                io::stdin()
+                    .take(65537)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| PlanError::Io)?;
                 ValidateDocument { bytes, graph: true }
             }
             (("graph", "validate"), [s]) => ValidatePlan(resolve(s)?),
@@ -203,36 +310,93 @@ impl Args {
             }
             (("graph", "json"), [s]) => GetGraph {
                 id: resolve(s)?,
-                raw: self.raw,
+                with_ports: self.with_ports,
             },
+            (("graph", "node"), [sub, plan, params @ ..]) => {
+                let id = resolve(plan)?;
+                let ops = match (*sub, params) {
+                    ("enable", [node_id]) => vec![GraphOp::SetNodeEnabled {
+                        id: (*node_id).into(),
+                        enabled: true,
+                    }],
+                    ("disable", [node_id]) => vec![GraphOp::SetNodeEnabled {
+                        id: (*node_id).into(),
+                        enabled: false,
+                    }],
+                    ("set", [node_id, pairs @ ..]) if !pairs.is_empty() => pairs
+                        .iter()
+                        .map(|pair| {
+                            let (key, value) = pair.split_once('=').ok_or(Usage)?;
+                            Ok(GraphOp::SetNodeSetting {
+                                id: (*node_id).into(),
+                                key: key.into(),
+                                value: value.into(),
+                            })
+                        })
+                        .collect::<Result<_>>()?,
+                    ("clear", [node_id]) => vec![GraphOp::ClearNodeSettings {
+                        id: (*node_id).into(),
+                    }],
+                    ("rename", [node_id, new_name]) => vec![GraphOp::RenameNode {
+                        id: (*node_id).into(),
+                        name: (*new_name).into(),
+                    }],
+                    ("mv", [node_id, x, y]) => vec![GraphOp::MoveNode {
+                        id: (*node_id).into(),
+                        xy: [parse_i32_token(x)?, parse_i32_token(y)?],
+                    }],
+                    _ => return Err(Usage),
+                };
+                MutateGraph { id, ops }
+            }
+            (("graph", "batch"), [plan, "-"]) => {
+                let id = resolve(plan)?;
+                let mut bytes = Vec::new();
+                io::stdin()
+                    .take(262_145)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| PlanError::Io)?;
+                if bytes.len() > 262_144 {
+                    return Err(PlanError::SizeLimitExceeded.into());
+                }
+                let ops: Vec<GraphOp> = serde_json::from_slice(&bytes)
+                    .map_err(|e| PlanError::ValidationFailed(vec![format!("invalid batch JSON: {e}")]))?;
+                MutateGraph { id, ops }
+            }
             (("graph", action), [s, params @ ..]) => {
                 let ops = match (action, params) {
                     ("set", [_, ..]) => params
                         .iter()
                         .map(|pair| {
                             let (key, value) = pair.split_once('=').ok_or(Usage)?;
-                            Ok(Edit::Set {
+                            Ok(GraphOp::SetPlanField {
                                 key: key.into(),
                                 value: value.into(),
                             })
                         })
                         .collect::<Result<_>>()?,
-                    ("add", [kind]) => {
-                        let mut source = None;
-                        for param in &self.sets {
-                            once(&mut source, param.strip_prefix("source=").ok_or(Usage)?.into())?;
-                        }
-                        vec![Edit::Add {
-                            kind: (*kind).into(),
-                            id: self.id.clone(),
-                            source,
-                        }]
-                    }
-                    ("rm", [node]) => vec![Edit::Remove { id: (*node).into() }],
-                    ("connect" | "disconnect", [from, to]) => vec![Edit::Connect {
+                    ("add", [kind]) => vec![GraphOp::AddNode {
+                        kind: (*kind).into(),
+                        xy: self.xy,
+                        name: self.name.clone(),
+                        alias: None,
+                    }],
+                    ("dup", [node]) => vec![GraphOp::DuplicateNode {
+                        id: (*node).into(),
+                        offset: self.offset,
+                        alias: None,
+                    }],
+                    ("rm", [node]) => vec![GraphOp::RemoveNode {
+                        id: (*node).into(),
+                        splice: self.splice,
+                    }],
+                    ("connect", [from, to]) => vec![GraphOp::Connect {
                         from: (*from).into(),
                         to: (*to).into(),
-                        on: action == "connect",
+                    }],
+                    ("disconnect", [from, to]) => vec![GraphOp::Disconnect {
+                        from: (*from).into(),
+                        to: (*to).into(),
                     }],
                     _ => return Err(Usage),
                 };
@@ -240,6 +404,15 @@ impl Args {
             }
             _ => return Err(Usage),
         })
+    }
+
+    fn plan_selector_word(&self) -> Option<&str> {
+        let words: Vec<&str> = self.words.iter().map(String::as_str).collect();
+        match words.as_slice() {
+            ["graph", "node", _, plan, ..] => Some(*plan),
+            [_, _, plan, ..] => Some(*plan),
+            _ => None,
+        }
     }
 }
 
@@ -274,7 +447,10 @@ fn resolve_candidates(
         _ => None,
     };
     if matches.next().is_some() || matches!((numbered, named), (Some(id), Some(plan)) if id != plan.id) {
-        return Err(PlanError::ValidationFailed(vec!["ambiguous plan, use id:NUMBER or name:NAME".into()]).into());
+        return Err(PlanError::ValidationFailed(vec![
+            "ambiguous plan, use id:NUMBER or name:NAME".into(),
+        ])
+        .into());
     }
     let selected = numbered.or_else(|| named.map(|p| p.id)).ok_or(PlanError::NotFound)?;
     // A concurrent rename after the listing must not redirect this edit.
@@ -286,7 +462,8 @@ fn resolve_candidates(
 fn running(dir: &Path) -> bool {
     let path = dir.join(format!(".{}.instance.lock", astarot_app_identity::APP_ID.current()));
     path.is_file()
-        && std::fs::File::open(path).is_ok_and(|file| matches!(file.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
+        && std::fs::File::open(path)
+            .is_ok_and(|file| matches!(file.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
 #[cfg(windows)]
@@ -316,7 +493,7 @@ fn execute(library: &Library, a: &Args, request: Request, observed: Option<u64>)
     };
     Ok(library.execute_checked(request, a.rev.or(observed), a.dry, || {
         let Some(id) = source else { return Ok(()) };
-        let selector = a.words.get(2).ok_or(PlanError::RevisionConflict)?;
+        let selector = a.plan_selector_word().ok_or(PlanError::RevisionConflict)?;
         if selector.starts_with("id:") {
             return Ok(());
         }
@@ -344,11 +521,12 @@ fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
     if a.dir.is_some()
         || a.rev.is_some()
         || a.dry
-        || a.raw
+        || a.with_ports
+        || a.splice
         || a.name.is_some()
         || a.preset.is_some()
-        || a.id.is_some()
-        || !a.sets.is_empty()
+        || a.xy.is_some()
+        || a.offset.is_some()
     {
         return Err(Usage);
     }
@@ -382,7 +560,7 @@ fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
             "{}",
             json!({
                 "ok": true,
-                "schema": "graph-cli-exp-1",
+                "schema": SCHEMA_VERSION,
                 "data": {
                     "id": m.id,
                     "version": m.version,
@@ -454,12 +632,13 @@ fn run(args: Vec<String>, json_mode: bool) -> Result<()> {
         return Err(PlanError::RevisionConflict.into());
     }
     let response = execute(&library, &a, request, observed)?;
-    let mut warning = None;
+    let mut warnings: Vec<Value> = Vec::new();
     if export
         && let Response::Document(data) = &response
-        && let graph::PresetLocation::Changed(location) = graph::write_preset(a.preset.as_deref().ok_or(Usage)?, data, a.dry)?
+        && let graph::PresetLocation::Changed(location) =
+            graph::write_preset(a.preset.as_deref().ok_or(Usage)?, data, a.dry)?
     {
-        warning = Some(preset_warning(location.as_deref(), json_mode));
+        warnings.push(preset_warning(location.as_deref(), json_mode));
     }
     if update && !a.dry {
         if let Response::Document(data) = &response
@@ -478,9 +657,9 @@ fn run(args: Vec<String>, json_mode: bool) -> Result<()> {
         }
     }
     let text = if json_mode {
-        let mut result = json!({"ok":true,"schema":"graph-cli-exp-1","data":response});
-        if let Some(warning) = warning {
-            result["warning"] = warning;
+        let mut result = json!({"ok": true, "schema": SCHEMA_VERSION, "data": response});
+        if !warnings.is_empty() {
+            result["warnings"] = json!(warnings);
         }
         result.to_string()
     } else if let Response::Plans(rows) = response {
@@ -564,30 +743,57 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = Library { directory: dir.path() };
         for name in ["other", "target", "target"] {
-            library.execute(Request::SavePlan { id: 0, name: name.into() }, None, false).unwrap();
+            library
+                .execute(
+                    Request::SavePlan {
+                        id: 0,
+                        name: name.into(),
+                    },
+                    None,
+                    false,
+                )
+                .unwrap();
         }
         let list = || {
-            let Response::Plans(rows) = library.execute(Request::ListPlans, None, false).unwrap() else { unreachable!() };
+            let Response::Plans(rows) = library.execute(Request::ListPlans, None, false).unwrap() else {
+                unreachable!()
+            };
             rows
         };
-        // Read row 1 before the renames and the rest afterwards. At every
-        // instant at least two rows have the name, but this list shows one.
         let mut rows = list();
-        let rename = |id, name: &str| Request::MutateGraph { id, ops: vec![Edit::Set { key: "plan.name".into(), value: name.into() }] };
+        let rename = |id, name: &str| Request::MutateGraph {
+            id,
+            ops: vec![GraphOp::SetPlanField {
+                key: "plan.name".into(),
+                value: name.into(),
+            }],
+        };
         library.execute(rename(1, "target"), None, false).unwrap();
         library.execute(rename(3, "other"), None, false).unwrap();
         rows.truncate(2);
         rows.extend(list().into_iter().skip(2));
-        let args = Args::parse(["graph", "set", "name:target", "plan.name=changed"].map(String::from).to_vec()).unwrap();
+        let args = Args::parse(
+            ["graph", "set", "name:target", "plan.name=changed"]
+                .map(String::from)
+                .to_vec(),
+        )
+        .unwrap();
         let mut observed = None;
         let selected = resolve_candidates(&library, &rows, None, "target", &mut observed).unwrap();
         let request = rename(selected, "changed");
         let result = execute(&library, &args, request, observed);
         assert!(matches!(result, Err(Error::Plan(PlanError::RevisionConflict))), "{result:?}");
-        let Response::Document(plan) = library.execute(Request::GetPlan(2), None, false).unwrap() else { panic!() };
+        let Response::Document(plan) = library.execute(Request::GetPlan(2), None, false).unwrap() else {
+            panic!()
+        };
         assert_eq!(plan["name"], "target");
         assert_eq!(plan["revision"], 1);
-        let explicit = Args::parse(["graph", "set", "id:2", "plan.name=changed"].map(String::from).to_vec()).unwrap();
+        let explicit = Args::parse(
+            ["graph", "set", "id:2", "plan.name=changed"]
+                .map(String::from)
+                .to_vec(),
+        )
+        .unwrap();
         let request = explicit.request(&library, &mut None).unwrap();
         execute(&library, &explicit, request, None).unwrap();
     }
