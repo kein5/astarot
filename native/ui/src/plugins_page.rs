@@ -3,10 +3,15 @@
 //! Registering, listing, inspecting status, updating, removing and installing the bundled example
 //! all live here (ADR-023, Decision 2). Permission is asked once before anything is copied, with
 //! every declared node name and functional type listed in the dialog (Decision 3).
+//!
+//! Listing and SHA-256 verification run on a background thread so the UI thread never blocks on
+//! disk I/O or hashing. Leaving the page invalidates the revisit flag so returning to the page
+//! reloads once and resumes any pending old-copy cleanup.
 
 use std::collections::HashMap;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use astarot_core::controller::Core;
 use astarot_core::plugin::{Candidate, Entry, Refusal};
@@ -23,6 +28,9 @@ use crate::settings_frame::{PageUi, sections};
 pub const CONSENT_DIALOG: &str = "plugins-consent";
 const PICKER_KEY: &str = "settings-plugins";
 const EXAMPLE_ID: &str = "org.astarot.prefix";
+const FAILED_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+
+type LoadOutput = io::Result<(Vec<Entry>, HashMap<String, Result<(), Refusal>>)>;
 
 /// Change committed by [`PluginsPage`] that the node graph workspace should synchronize with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,11 +50,30 @@ struct PendingPluginConsent {
     checks: Vec<bool>,
 }
 
+#[derive(Debug, Default)]
+enum ListState {
+    /// No completed load yet; the next poll starts one asynchronously.
+    #[default]
+    Unloaded,
+    /// Last load succeeded with these registered entries and their verification status.
+    Loaded {
+        entries: Vec<Entry>,
+        statuses: HashMap<String, Result<(), Refusal>>,
+    },
+    /// Last load failed (e.g. unreadable `registry.json`), kept distinct from an empty list.
+    Failed { at: Instant },
+}
+
 /// State of the Plugins management page in Settings.
 #[derive(Debug, Default)]
 pub struct PluginsPage {
-    entries: Option<Vec<Entry>>,
-    statuses: HashMap<String, Result<(), Refusal>>,
+    state: ListState,
+    generation: u64,
+    loading: Option<(u64, std::thread::JoinHandle<LoadOutput>)>,
+    /// True while `PageId::Plugins` is the active page; leaving flips it to false and requests
+    /// one fresh reload on the next visit.
+    in_page: bool,
+    needs_revisit_reload: bool,
     picker: Option<Option<Entry>>,
     pending_consent: Option<PendingPluginConsent>,
     deleting: Option<Entry>,
@@ -59,22 +86,38 @@ impl PluginsPage {
         Self::default()
     }
 
-    /// Invalidates the cached list so the next frame reloads from the core.
+    /// Invalidates the cached list so the next frame reloads asynchronously from the core.
     pub fn refresh(&mut self) {
-        self.entries = None;
-        self.statuses.clear();
+        self.generation = self.generation.wrapping_add(1);
+        self.state = ListState::Unloaded;
+        self.needs_revisit_reload = false;
+    }
+
+    /// Whether a background listing/verification scan is currently running.
+    pub fn is_loading(&self) -> bool {
+        self.loading.is_some()
     }
 
     /// Number of currently registered plugins, for the Settings menu summary.
-    pub fn registered_count(&mut self, core: Option<&Core>) -> usize {
-        if let Some(entries) = &self.entries {
-            return entries.len();
+    /// Never blocks the UI thread: kicks off an asynchronous scan when needed.
+    pub fn registered_count(&mut self, core: Option<&Arc<Core>>) -> usize {
+        self.poll_load();
+        if let Some(core) = core
+            && self.loading.is_none()
+        {
+            let should_load = match self.state {
+                ListState::Unloaded => true,
+                ListState::Failed { at } => at.elapsed() >= FAILED_RETRY_INTERVAL,
+                ListState::Loaded { .. } => false,
+            };
+            if should_load {
+                self.start_load(core);
+            }
         }
-        let Some(core) = core else {
-            return 0;
-        };
-        self.reload(core);
-        self.entries.as_ref().map_or(0, Vec::len)
+        match &self.state {
+            ListState::Loaded { entries, .. } => entries.len(),
+            ListState::Unloaded | ListState::Failed { .. } => 0,
+        }
     }
 
     /// Drains committed plugin events so `SettingsApp` can synchronize open workflows.
@@ -87,18 +130,53 @@ impl PluginsPage {
         self.pending_consent.is_some()
     }
 
-    /// Resets transient confirmation state when leaving the page.
+    /// Resets transient confirmation state when leaving the page and marks the list to reload
+    /// once when the user revisits (so pending old-copy cleanup in `registry::list` resumes).
     pub fn left(&mut self) {
         self.deleting = None;
+        if std::mem::take(&mut self.in_page) {
+            self.needs_revisit_reload = true;
+        }
     }
 
-    fn reload(&mut self, core: &Core) {
-        let entries = core.plugins().unwrap_or_default();
-        self.statuses = entries
-            .iter()
-            .map(|entry| (entry.manifest.id.clone(), core.check_plugin(entry)))
-            .collect();
-        self.entries = Some(entries);
+    fn poll_load(&mut self) -> bool {
+        let finished = self
+            .loading
+            .as_ref()
+            .is_some_and(|(_, job)| job.is_finished());
+        if !finished {
+            return false;
+        }
+        let (job_gen, job) = self.loading.take().unwrap();
+        if job_gen != self.generation {
+            return true;
+        }
+        match job.join() {
+            Ok(Ok((entries, statuses))) => {
+                self.state = ListState::Loaded { entries, statuses };
+            }
+            Ok(Err(_)) | Err(_) => {
+                self.state = ListState::Failed { at: Instant::now() };
+            }
+        }
+        true
+    }
+
+    fn start_load(&mut self, core: &Arc<Core>) {
+        self.generation = self.generation.wrapping_add(1);
+        let job_gen = self.generation;
+        let core = Arc::clone(core);
+        self.loading = std::thread::Builder::new()
+            .spawn(move || {
+                let entries = core.plugins()?;
+                let statuses = entries
+                    .iter()
+                    .map(|entry| (entry.manifest.id.clone(), core.check_plugin(entry)))
+                    .collect();
+                Ok((entries, statuses))
+            })
+            .ok()
+            .map(|handle| (job_gen, handle));
     }
 
     fn poll_picker(&mut self, ui: &mut Ui<'_>, dialogs: &dyn DialogService) {
@@ -143,19 +221,37 @@ impl PluginsPage {
         core: Option<&Arc<Core>>,
         dialogs: &dyn DialogService,
     ) {
+        let entered = !std::mem::replace(&mut self.in_page, true);
         self.poll_picker(ui, dialogs);
+        if self.poll_load() {
+            ui.request_repaint();
+        }
 
-        if let Some(core) = core && self.entries.is_none() {
-            self.reload(core);
+        if let Some(core) = core {
+            let need_reload = self.needs_revisit_reload
+                || matches!(self.state, ListState::Unloaded)
+                || (entered && matches!(self.state, ListState::Failed { .. }));
+            if need_reload && self.loading.is_none() {
+                self.needs_revisit_reload = false;
+                self.start_load(core);
+            }
+        }
+        if self.loading.is_some() {
+            ui.request_repaint_after(Duration::from_millis(50));
         }
 
         let locked = core.is_none() || self.picker.is_some();
-        let entries = self.entries.clone().unwrap_or_default();
-        let statuses = self.statuses.clone();
+        let checking = self.loading.is_some();
+        let load_failed = matches!(self.state, ListState::Failed { .. });
+        let (entries, statuses) = match &self.state {
+            ListState::Loaded { entries, statuses } => (Some(entries.clone()), statuses.clone()),
+            ListState::Unloaded | ListState::Failed { .. } => (None, HashMap::new()),
+        };
         let deleting = self.deleting.clone();
 
         let mut pick: Option<Option<Entry>> = None;
         let mut register_example = false;
+        let mut retry_load = false;
         let mut allow_existing: Option<Entry> = None;
         let mut ask_delete: Option<Entry> = None;
         let mut cancel_delete = false;
@@ -193,7 +289,10 @@ impl PluginsPage {
                             }
                         });
 
-                    if !entries.iter().any(|entry| entry.manifest.id == EXAMPLE_ID) {
+                    let example_registered = entries
+                        .as_ref()
+                        .is_some_and(|list| list.iter().any(|entry| entry.manifest.id == EXAMPLE_ID));
+                    if !example_registered {
                         ui.row()
                             .w_fill()
                             .flex_wrap()
@@ -218,150 +317,176 @@ impl PluginsPage {
             });
 
             setting_group(ui, theme, &t::PLUGIN_REGISTERED_SECTION.to_string(), |ui| {
-                if entries.is_empty() {
-                    ui.text(tr!(t::PLUGIN_EMPTY_LIST))
-                        .w_fill()
-                        .text_size(theme.typography.description)
-                        .text_color(theme.palette.description_text);
-                } else {
-                    ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
-                        for entry in &entries {
-                            let status = statuses.get(&entry.manifest.id);
-                            let is_deleting = deleting.as_ref() == Some(entry);
-                            let declared = plugin_declared_node_lines(&entry.manifest);
-                            ui.key(("settings-plugin-entry", &entry.manifest.id), |ui| {
-                                ui.column()
-                                    .w_fill()
-                                    .bg(theme.palette.surface)
-                                    .rounded(theme.radii.control)
-                                    .border(1.0, theme.palette.border)
-                                    .p(theme.spacing.small)
-                                    .gap(theme.spacing.xsmall)
-                                    .children(|ui| {
-                                        let meta = format!(
-                                            "{} {} · {} · {}",
-                                            entry.manifest.id,
-                                            entry.manifest.version,
-                                            entry.manifest.license,
-                                            tr!(t::PLUGIN_PROTOCOL_LABEL, version = entry.manifest.protocol)
-                                        );
-                                        ui.text(&meta)
-                                            .w_fill()
-                                            .font_weight(FontWeight::SEMIBOLD);
-                                        ui.text(&entry.manifest.program)
-                                            .w_fill()
-                                            .mono()
-                                            .text_size(theme.typography.description)
-                                            .text_color(theme.palette.secondary_text);
-
-                                        match status {
-                                            Some(Ok(())) => {
-                                                status_readout(ui, theme, ReadoutTone::Info, &t::PLUGIN_READY.to_string());
-                                            }
-                                            Some(Err(Refusal::NotAllowed(_))) => {
-                                                status_readout(ui, theme, ReadoutTone::Warning, &t::PLUGIN_MISSING.to_string());
-                                            }
-                                            Some(Err(_)) => {
-                                                status_readout(ui, theme, ReadoutTone::Failed, &t::PLUGIN_STATUS_DAMAGED.to_string());
-                                            }
-                                            None => {}
-                                        }
-
-                                        ui.column().w_fill().gap(2.0).children(|ui| {
-                                            ui.text(tr!(t::PLUGIN_DECLARED_NODES))
-                                                .w_fill()
-                                                .text_size(theme.typography.description)
-                                                .font_weight(FontWeight::SEMIBOLD);
-                                            for (idx, (name, kind)) in declared.iter().enumerate() {
-                                                ui.key(("declared-node", idx), |ui| {
-                                                    let desc = entry
-                                                        .manifest
-                                                        .nodes
-                                                        .get(idx)
-                                                        .map(|n| n.description.trim())
-                                                        .filter(|d| !d.is_empty());
-                                                    let line = match desc {
-                                                        Some(desc) => format!("{name} · {kind} — {desc}"),
-                                                        None => format!("{name} · {kind}"),
-                                                    };
-                                                    ui.text(&line)
-                                                        .w_fill()
-                                                        .text_size(theme.typography.description)
-                                                        .text_color(theme.palette.secondary_text);
-                                                });
-                                            }
-                                        });
-
-                                        ui.row()
-                                            .w_fill()
-                                            .flex_wrap()
-                                            .gap(theme.spacing.small)
-                                            .children(|ui| {
-                                                if matches!(status, Some(Err(Refusal::NotAllowed(_)))) {
-                                                    let allow = ui
-                                                        .button(t::PLUGIN_ALLOW_EXISTING.to_string())
-                                                        .small()
-                                                        .primary()
-                                                        .disabled(locked)
-                                                        .response();
-                                                    page.tab_stop(&allow);
-                                                    if allow.clicked() && !locked {
-                                                        allow_existing = Some(entry.clone());
-                                                    }
-                                                }
-                                                if entry.manifest.id != EXAMPLE_ID {
-                                                    let update = ui
-                                                        .button(t::PLUGIN_REPLACE.to_string())
-                                                        .small()
-                                                        .outline()
-                                                        .disabled(locked)
-                                                        .response();
-                                                    page.tab_stop(&update);
-                                                    if update.clicked() && !locked {
-                                                        pick = Some(Some(entry.clone()));
-                                                    }
-                                                }
-                                                let remove = ui
-                                                    .button(
-                                                        if is_deleting {
-                                                            t::PLUGIN_DELETE_CONFIRM
-                                                        } else {
-                                                            t::PLUGIN_REMOVE
-                                                        }
-                                                        .to_string(),
-                                                    )
-                                                    .small()
-                                                    .outline()
-                                                    .disabled(locked)
-                                                    .response();
-                                                page.tab_stop(&remove);
-                                                if remove.clicked() && !locked {
-                                                    if is_deleting {
-                                                        confirm_delete = Some(entry.clone());
-                                                    } else {
-                                                        ask_delete = Some(entry.clone());
-                                                    }
-                                                }
-                                                if is_deleting {
-                                                    let cancel = ui
-                                                        .button(t::CONSENT_CANCEL.to_string())
-                                                        .small()
-                                                        .outline()
-                                                        .response();
-                                                    page.tab_stop(&cancel);
-                                                    if cancel.clicked() {
-                                                        cancel_delete = true;
-                                                    }
-                                                }
-                                            });
-                                    });
-                            });
+                if checking {
+                    status_readout(ui, theme, ReadoutTone::Info, &t::PLUGIN_CHECKING.to_string());
+                }
+                if load_failed {
+                    ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                        status_readout(ui, theme, ReadoutTone::Failed, &t::PLUGIN_LOAD_FAILED.to_string());
+                        let retry = ui
+                            .button(t::PLUGIN_RETRY.to_string())
+                            .small()
+                            .outline()
+                            .disabled(locked || checking)
+                            .response();
+                        page.tab_stop(&retry);
+                        if retry.clicked() && !locked && !checking {
+                            retry_load = true;
                         }
                     });
+                } else if let Some(entries) = &entries {
+                    if entries.is_empty() {
+                        ui.text(tr!(t::PLUGIN_EMPTY_LIST))
+                            .w_fill()
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.description_text);
+                    } else {
+                        ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
+                            for entry in entries {
+                                let status = statuses.get(&entry.manifest.id);
+                                let is_deleting = deleting.as_ref() == Some(entry);
+                                let declared = plugin_declared_node_lines(&entry.manifest);
+                                ui.key(("settings-plugin-entry", &entry.manifest.id), |ui| {
+                                    ui.column()
+                                        .w_fill()
+                                        .bg(theme.palette.surface)
+                                        .rounded(theme.radii.control)
+                                        .border(1.0, theme.palette.border)
+                                        .p(theme.spacing.small)
+                                        .gap(theme.spacing.xsmall)
+                                        .children(|ui| {
+                                            let meta = format!(
+                                                "{} {} · {} · {}",
+                                                entry.manifest.id,
+                                                entry.manifest.version,
+                                                entry.manifest.license,
+                                                tr!(t::PLUGIN_PROTOCOL_LABEL, version = entry.manifest.protocol)
+                                            );
+                                            ui.text(&meta)
+                                                .w_fill()
+                                                .font_weight(FontWeight::SEMIBOLD);
+                                            ui.text(&entry.manifest.program)
+                                                .w_fill()
+                                                .mono()
+                                                .text_size(theme.typography.description)
+                                                .text_color(theme.palette.secondary_text);
+
+                                            match status {
+                                                Some(Ok(())) => {
+                                                    status_readout(ui, theme, ReadoutTone::Info, &t::PLUGIN_READY.to_string());
+                                                }
+                                                Some(Err(Refusal::NotAllowed(_))) => {
+                                                    status_readout(ui, theme, ReadoutTone::Warning, &t::PLUGIN_MISSING.to_string());
+                                                }
+                                                Some(Err(_)) => {
+                                                    status_readout(ui, theme, ReadoutTone::Failed, &t::PLUGIN_STATUS_DAMAGED.to_string());
+                                                }
+                                                None => {
+                                                    status_readout(ui, theme, ReadoutTone::Info, &t::PLUGIN_CHECKING.to_string());
+                                                }
+                                            }
+
+                                            ui.column().w_fill().gap(2.0).children(|ui| {
+                                                ui.text(tr!(t::PLUGIN_DECLARED_NODES))
+                                                    .w_fill()
+                                                    .text_size(theme.typography.description)
+                                                    .font_weight(FontWeight::SEMIBOLD);
+                                                for (idx, (name, kind)) in declared.iter().enumerate() {
+                                                    ui.key(("declared-node", idx), |ui| {
+                                                        let desc = entry
+                                                            .manifest
+                                                            .nodes
+                                                            .get(idx)
+                                                            .map(|n| n.description.trim())
+                                                            .filter(|d| !d.is_empty());
+                                                        let line = match desc {
+                                                            Some(desc) => format!("{name} · {kind} — {desc}"),
+                                                            None => format!("{name} · {kind}"),
+                                                        };
+                                                        ui.text(&line)
+                                                            .w_fill()
+                                                            .text_size(theme.typography.description)
+                                                            .text_color(theme.palette.secondary_text);
+                                                    });
+                                                }
+                                            });
+
+                                            ui.row()
+                                                .w_fill()
+                                                .flex_wrap()
+                                                .gap(theme.spacing.small)
+                                                .children(|ui| {
+                                                    if matches!(status, Some(Err(Refusal::NotAllowed(_)))) {
+                                                        let allow = ui
+                                                            .button(t::PLUGIN_ALLOW_EXISTING.to_string())
+                                                            .small()
+                                                            .primary()
+                                                            .disabled(locked)
+                                                            .response();
+                                                        page.tab_stop(&allow);
+                                                        if allow.clicked() && !locked {
+                                                            allow_existing = Some(entry.clone());
+                                                        }
+                                                    }
+                                                    if entry.manifest.id != EXAMPLE_ID {
+                                                        let update = ui
+                                                            .button(t::PLUGIN_REPLACE.to_string())
+                                                            .small()
+                                                            .outline()
+                                                            .disabled(locked)
+                                                            .response();
+                                                        page.tab_stop(&update);
+                                                        if update.clicked() && !locked {
+                                                            pick = Some(Some(entry.clone()));
+                                                        }
+                                                    }
+                                                    let remove = ui
+                                                        .button(
+                                                            if is_deleting {
+                                                                t::PLUGIN_DELETE_CONFIRM
+                                                            } else {
+                                                                t::PLUGIN_REMOVE
+                                                            }
+                                                            .to_string(),
+                                                        )
+                                                        .small()
+                                                        .outline()
+                                                        .disabled(locked)
+                                                        .response();
+                                                    page.tab_stop(&remove);
+                                                    if remove.clicked() && !locked {
+                                                        if is_deleting {
+                                                            confirm_delete = Some(entry.clone());
+                                                        } else {
+                                                            ask_delete = Some(entry.clone());
+                                                        }
+                                                    }
+                                                    if is_deleting {
+                                                        let cancel = ui
+                                                            .button(t::CONSENT_CANCEL.to_string())
+                                                            .small()
+                                                            .outline()
+                                                            .response();
+                                                        page.tab_stop(&cancel);
+                                                        if cancel.clicked() {
+                                                            cancel_delete = true;
+                                                        }
+                                                    }
+                                                });
+                                        });
+                                });
+                            }
+                        });
+                    }
                 }
             });
         });
 
+        if retry_load && let Some(core) = core {
+            self.needs_revisit_reload = false;
+            self.start_load(core);
+            ui.request_repaint();
+        }
         if let Some(replace) = pick {
             if dialogs
                 .request(DialogKey::new(PICKER_KEY), PickRequest::new(PickKind::Folder))
@@ -385,7 +510,14 @@ impl PluginsPage {
         }
         if let Some(entry) = allow_existing {
             self.notice = None;
-            self.open_consent(ui, PluginConsent::Allow { entry, turn_on: false });
+            self.open_consent(
+                ui,
+                PluginConsent::Allow {
+                    entry,
+                    turn_on: false,
+                    declared_node: None,
+                },
+            );
         }
         if let Some(entry) = ask_delete {
             self.deleting = Some(entry);
@@ -401,7 +533,8 @@ impl PluginsPage {
                 match core.remove_plugin(&entry) {
                     Ok(()) => {
                         self.notice = None;
-                        self.reload(core);
+                        self.remove_cached_entry(&entry.manifest.id);
+                        self.start_load(core);
                         self.events.push(PluginsEvent::Removed(entry));
                     }
                     Err(_) => {
@@ -448,13 +581,44 @@ impl PluginsPage {
         }
     }
 
-    fn commit_consent(&mut self, core: &Core, asked: PluginConsent) {
+    fn upsert_cached_entry(&mut self, entry: Entry) {
+        let id = entry.manifest.id.clone();
+        match &mut self.state {
+            ListState::Loaded { entries, statuses } => {
+                if let Some(existing) = entries.iter_mut().find(|e| e.manifest.id == id) {
+                    *existing = entry;
+                } else {
+                    entries.push(entry);
+                    entries.sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
+                }
+                statuses.insert(id, Ok(()));
+            }
+            ListState::Unloaded | ListState::Failed { .. } => {
+                let mut statuses = HashMap::new();
+                statuses.insert(id, Ok(()));
+                self.state = ListState::Loaded {
+                    entries: vec![entry],
+                    statuses,
+                };
+            }
+        }
+    }
+
+    fn remove_cached_entry(&mut self, id: &str) {
+        if let ListState::Loaded { entries, statuses } = &mut self.state {
+            entries.retain(|e| e.manifest.id != id);
+            statuses.remove(id);
+        }
+    }
+
+    fn commit_consent(&mut self, core: &Arc<Core>, asked: PluginConsent) {
         match asked {
             PluginConsent::Register { program, replace } => {
                 let is_update = replace.is_some();
                 match core.install_plugin(&program, replace.as_ref()) {
                     Ok(installed) => {
-                        self.reload(core);
+                        self.upsert_cached_entry(installed.entry.clone());
+                        self.start_load(core);
                         if installed.cleanup_error.is_some() {
                             self.notice = Some((ReadoutTone::Warning, t::PLUGIN_CLEANUP_PENDING.to_string()));
                         } else {
@@ -477,7 +641,8 @@ impl PluginsPage {
             PluginConsent::Allow { entry, .. } => match core.allow_plugin(&entry) {
                 Ok(()) => {
                     self.notice = None;
-                    self.reload(core);
+                    self.upsert_cached_entry(entry.clone());
+                    self.start_load(core);
                     self.events.push(PluginsEvent::Allowed(entry));
                 }
                 Err(_) => {
@@ -527,7 +692,7 @@ mod tests {
             let config = self.link.backend().core().config().clone();
             let core = self.link.backend().core().clone();
             let dialogs = Arc::clone(&self.dialogs);
-            let theme = self.theme.clone();
+            let theme = self.theme;
             let cx = FrameContext {
                 theme: &theme,
                 config: &config,
@@ -540,9 +705,24 @@ mod tests {
             self.frame.show(ui, &cx, &mut |ui, page_ui| {
                 if page_ui.id() == PageId::Plugins {
                     self.page.show(ui, &theme, page_ui, Some(&core), dialogs.as_ref());
+                } else {
+                    self.page.left();
                 }
             });
         }
+    }
+
+    fn settle(ctx: &mut Context, target: &mut Offscreen, app: &mut Harness) {
+        let start = Instant::now();
+        for _ in 0..3 {
+            let _ = ctx.frame(target, app);
+        }
+        while app.page.is_loading() {
+            assert!(start.elapsed().as_secs() < 5, "background plugin scan timed out");
+            std::thread::sleep(Duration::from_millis(5));
+            let _ = ctx.frame(target, app);
+        }
+        let _ = ctx.frame(target, app);
     }
 
     fn click_label(ctx: &mut Context, target: &mut Offscreen, app: &mut Harness, role: Role, label: &str) {
@@ -587,9 +767,7 @@ mod tests {
         };
         let mut ctx = Context::new(app.theme.to_cpui_theme());
         let mut target = Offscreen::new(960.0, 720.0, 1.0).unwrap();
-        for _ in 0..3 {
-            let _ = ctx.frame(&mut target, &mut app);
-        }
+        settle(&mut ctx, &mut target, &mut app);
 
         // Click "Register" for the bundled example -> opens consent modal without copying yet.
         click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_REGISTER.to_string());
@@ -633,6 +811,7 @@ mod tests {
             let _ = ctx.frame(&mut target, &mut app);
         }
         click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_ALLOW.to_string());
+        settle(&mut ctx, &mut target, &mut app);
         assert!(!app.page.has_pending_consent());
         assert_eq!(core.plugins().unwrap().len(), 1);
         assert_eq!(app.page.registered_count(Some(&core)), 1);
@@ -643,6 +822,7 @@ mod tests {
         click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_REMOVE.to_string());
         assert_eq!(core.plugins().unwrap().len(), 1);
         click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_DELETE_CONFIRM.to_string());
+        settle(&mut ctx, &mut target, &mut app);
         assert!(core.plugins().unwrap().is_empty());
         let events = app.page.take_events();
         assert!(matches!(events.as_slice(), [PluginsEvent::Removed(_)]));
@@ -685,9 +865,7 @@ mod tests {
         };
         let mut ctx = Context::new(app.theme.to_cpui_theme());
         let mut target = Offscreen::new(960.0, 720.0, 1.0).unwrap();
-        for _ in 0..3 {
-            let _ = ctx.frame(&mut target, &mut app);
-        }
+        settle(&mut ctx, &mut target, &mut app);
         click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_CHOOSE.to_string());
         let (key, _req) = dialogs.next_request(MAIN_WINDOW_SCOPE).expect("folder picker requested");
         dialogs.finish(&key, DialogOutcome::Picked(vec![src.path().to_path_buf()]));
@@ -704,6 +882,131 @@ mod tests {
         assert!(labels.iter().any(|l| l.contains("Alpha Transform") && l.contains(&t::PLUGIN_KIND_TEXT_FINAL.to_string())), "{labels:?}");
         assert!(labels.iter().any(|l| l.contains("Beta Cleanup") && l.contains(&t::PLUGIN_KIND_TEXT_FINAL.to_string())), "{labels:?}");
 
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn revisiting_plugins_page_reloads_list_and_resumes_pending_cleanup() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let (dir, link) = setup();
+        let core = link.backend().core().clone();
+        let _entry = core.install_plugin(&Candidate::example(), None).unwrap().entry;
+        let dialogs = Arc::new(QueuedDialogs::new());
+        let mut frame = SettingsFrame::new();
+        frame.open_page(PageId::Plugins);
+        let mut app = Harness {
+            frame,
+            page: PluginsPage::new(),
+            link: Arc::clone(&link),
+            dialogs: Arc::clone(&dialogs),
+            theme: SegalTheme::lilac(),
+        };
+        let mut ctx = Context::new(app.theme.to_cpui_theme());
+        let mut target = Offscreen::new(960.0, 720.0, 1.0).unwrap();
+        settle(&mut ctx, &mut target, &mut app);
+        assert_eq!(app.page.registered_count(Some(&core)), 1);
+
+        // Simulate a retired copy left behind for cleanup on the next registry::list() call.
+        let retired_id = "0123456789abcdef0123456789abcdef";
+        let retired_dir = dir.path().join("plugins").join(retired_id);
+        std::fs::create_dir_all(&retired_dir).unwrap();
+        let reg_path = dir.path().join("plugins/registry.json");
+        let mut raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
+        let mut retired_record = raw["org.astarot.prefix"].clone();
+        retired_record["installation"] = serde_json::json!(retired_id);
+        raw[format!("!cleanup-{retired_id}")] = retired_record;
+        std::fs::write(&reg_path, serde_json::to_string(&raw).unwrap()).unwrap();
+        assert!(retired_dir.exists());
+
+        // Leaving and revisiting PageId::Plugins triggers one reload which resumes cleanup.
+        app.frame.open_page(PageId::Appearance);
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(retired_dir.exists(), "leaving alone must not reload every frame");
+        app.frame.open_page(PageId::Plugins);
+        settle(&mut ctx, &mut target, &mut app);
+        assert!(!retired_dir.exists(), "revisiting Plugins must resume pending cleanup");
+
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn load_failure_is_shown_distinct_from_empty_list_and_recovers_on_retry() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let (dir, link) = setup();
+        let core = link.backend().core().clone();
+        let _entry = core.install_plugin(&Candidate::example(), None).unwrap().entry;
+        // Temporarily replace `registry.json` with a directory so `core.plugins()` fails on all platforms.
+        let reg_path = dir.path().join("plugins/registry.json");
+        let backup_path = dir.path().join("plugins/registry.json.bak");
+        std::fs::rename(&reg_path, &backup_path).unwrap();
+        std::fs::create_dir(&reg_path).unwrap();
+
+        let dialogs = Arc::new(QueuedDialogs::new());
+        let mut frame = SettingsFrame::new();
+        frame.open_page(PageId::Plugins);
+        let mut app = Harness {
+            frame,
+            page: PluginsPage::new(),
+            link: Arc::clone(&link),
+            dialogs: Arc::clone(&dialogs),
+            theme: SegalTheme::lilac(),
+        };
+        let mut ctx = Context::new(app.theme.to_cpui_theme());
+        let mut target = Offscreen::new(960.0, 720.0, 1.0).unwrap();
+        settle(&mut ctx, &mut target, &mut app);
+
+        let labels: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
+            .collect();
+        assert!(
+            labels.iter().any(|l| l.contains(&t::PLUGIN_LOAD_FAILED.to_string())),
+            "failed load must show load error: {labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|l| l.contains(&t::PLUGIN_EMPTY_LIST.to_string())),
+            "failed load must not show empty-list message"
+        );
+
+        // Restore `registry.json` and click Retry -> registered plugin appears and count recovers.
+        std::fs::remove_dir(&reg_path).unwrap();
+        std::fs::rename(&backup_path, &reg_path).unwrap();
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_RETRY.to_string());
+        settle(&mut ctx, &mut target, &mut app);
+        assert_eq!(app.page.registered_count(Some(&core)), 1);
+        let labels_after: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
+            .collect();
+        assert!(
+            labels_after.iter().any(|l| l.contains("org.astarot.prefix")),
+            "recovered list must show registered plugin: {labels_after:?}"
+        );
+
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn registered_count_scans_asynchronously_without_blocking_ui_thread() {
+        let (_dir, link) = setup();
+        let core = link.backend().core().clone();
+        let _entry = core.install_plugin(&Candidate::example(), None).unwrap().entry;
+        let mut page = PluginsPage::new();
+        // First call schedules the background scan and returns immediately.
+        assert_eq!(page.registered_count(Some(&core)), 0);
+        assert!(page.is_loading());
+        let start = Instant::now();
+        while page.registered_count(Some(&core)) == 0 {
+            assert!(start.elapsed().as_secs() < 5, "async count scan timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(page.registered_count(Some(&core)), 1);
+        assert!(!page.is_loading());
         let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 }

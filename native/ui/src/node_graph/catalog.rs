@@ -860,9 +860,14 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
 pub enum PluginConsent {
     /// Nothing is copied before the user agrees.
     Register { program: Candidate, replace: Option<Entry> },
-    /// A copy from 0.10.0-beta.2, where registering did not ask. `turn_on` is whether the question
-    /// came up at the node's switch.
-    Allow { entry: Entry, turn_on: bool },
+    /// A copy whose permission is missing or out of date. `turn_on` is whether the question
+    /// came up at the node's switch. `declared_node` keeps the chosen protocol-2 node across
+    /// re-consent when `turn_on` is false.
+    Allow {
+        entry: Entry,
+        turn_on: bool,
+        declared_node: Option<String>,
+    },
 }
 
 impl PluginConsent {
