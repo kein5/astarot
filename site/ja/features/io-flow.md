@@ -21,7 +21,7 @@ ASTAROTを開くとグラフが出ます。既定のワークフローをコピ�
 音声認識（ASR）と読み上げ（TTS）は、何で動かすかごとにカードが分かれています。「ノードを追加」で、使うもののカードを選びます。
 
 - 「ASR（speech.cpp）」はお使いのPCで音声を文字にします。「ASR（Groq Whisper）」「ASR（OpenAI Whisper）」「ASR（Deepgram）」は、音声をそのサービスへ送ります。「ASR（カスタムWhisperサーバー）」は、自分で用意したサーバーへ送ります。speech.cppのほかは、Windowsで使えます。
-- 「TTS（speech.cpp）」と「TTS（VOICEVOX）」はアプリの中で動きます。「TTS（外部のVOICEVOX）」とCOEIROINK、AivisSpeech、SHAREVOXのカードは、自分で起動したエンジンを使います。speech.cppのほかが読むのは日本語で、ほかの言語はspeech.cppが読みます。
+- 「TTS（speech.cpp）」と「TTS（VOICEVOX）」はアプリの中で動きます。「TTS（外部のVOICEVOX）」「TTS（COEIROINK）」「TTS（AivisSpeech）」「TTS（SHAREVOX）」は自分で起動したエンジンを使います（[VOICEVOXなどのエンジンで読み上げる](./tts#voicevoxなどのエンジンで読み上げる)）。speech.cppのほかが読むのは日本語で、ほかの言語はspeech.cppが読みます。
 
 モデルとAPIキーは「設定」の「音声認識（ASR）」と「テキスト読み上げ（TTS）」で決めます。声は、読み上げのカードを選んで、右に開く詳細でも選べます。詳細で選んだ声は、そのカードだけが使います。VOICEVOXなどの声では、クレジットと利用規約が選択の下に出ます。
 

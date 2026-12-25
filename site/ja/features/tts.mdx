@@ -61,21 +61,69 @@ route: tts
 
 ### VOICEVOXなどのエンジンで読み上げる
 
-日本語は自分で入れて起動した音声合成エンジンの声でも読み上げられます。使えるのはVOICEVOX、COEIROINK、AivisSpeech、SHAREVOXです。アプリはエンジンを入れたり起動したりしません。
+日本語は自分で入れて起動したエンジンでも読み上げられます。使えるのはVOICEVOX（外部）、COEIROINK、AivisSpeech、SHAREVOXです。ASTAROTはエンジンを入れたり起動したりしないため、読み上げ中はエンジンを起動したままにしてください。
 
-1. エンジンを入れて起動します。
+| エンジン | 公式サイト | 既定のURL | ワークフローのカード |
+|---|---|---|---|
+| VOICEVOX（外部） | [VOICEVOX](https://voicevox.hiroshiba.jp/) | `http://127.0.0.1:50021` | TTS（外部のVOICEVOX） |
+| COEIROINK（v2） | [COEIROINK](https://coeiroink.com/) | `http://127.0.0.1:50032` | TTS（COEIROINK） |
+| AivisSpeech | [AivisSpeech](https://aivis-project.com/) | `http://127.0.0.1:10101` | TTS（AivisSpeech） |
+| SHAREVOX | [SHAREVOX](https://www.sharevox.app/) | `http://127.0.0.1:50025` | TTS（SHAREVOX） |
+
+#### ASTAROTで接続する
+
+1. 使うエンジンを入れて起動します（手順は下のエンジンごとの説明にあります）。起動が終わるまで待ちます。
 2. 「設定」→「テキスト読み上げ（TTS）」の「日本語TTS」で、「日本語を読み上げるエンジン」にそのエンジンを選びます。
-3. ページの下の「外部のサーバーとエンジン」に、そのエンジンの欄が出ます。「接続しています」と出たら、「声」で使う声を選びます。「未接続です」と出たときは、エンジンが起動しているかと「エンジンのURL」を確かめてから「再確認」を押します。URLはふつうエンジンの既定のままで使えます。使えるのはASTAROTと同じPCを指すアドレス（`127.0.0.1`、`localhost`、`::1`）だけです。
-4. 選んだものはすぐに保存されます。コントロールパネルの「テキスト読み上げ（TTS）」をオンにします。
+3. ページの下にある「外部のサーバーとエンジン」を開きます。エンジンを選ぶと接続を確かめます。あとからエンジンを起動したときや「エンジンのURL」を変えたときは「再確認」を押してください（設定画面を開いただけでは接続しません）。
+4. 「接続しています」と出たら「声」で使う声を選びます。選んだ内容はすぐに保存されます。
+5. コントロールパネルの「テキスト読み上げ（TTS）」をオンにします。
 
-VOICEVOX、AivisSpeech、SHAREVOXでは「（エンジン名）の読み方」で話速、音量、音高、抑揚を、COEIROINKでは「COEIROINKの読み方」で話速、音量、音高を変えられます。保存すると次の読み上げから使います。
+「エンジンのURL」に使えるのは、ASTAROTと同じPCを指す`http://`のアドレス（`127.0.0.1`、`localhost`、`::1`）だけです。パスやクエリは付けられません。エンジンのポート番号を変えていなければ既定のURLのままで使えます。
 
-0.10.0では、保存したワークフローはカードのエンジンで読みます。声は、カードの詳細で選んだものを使います。選んでいないときは、ここでそのエンジンに最後に選んだものを使います（[音声認識と読み上げのエンジンを選ぶ](./io-flow#音声認識と読み上げのエンジンを選ぶ)）。
+設定画面で別のエンジンを選ぶと、それまで選んでいた声は消えます。エンジンを起動したまま声を足したときは、ASTAROTで「再確認」を押して一覧を読み直してください。
 
-エンジンを選んでいる間は、日本語の読み上げにspeech.cppのサーバーとモデルを使いません。ほかの言語は今までどおりspeech.cppで読み上げます。
+0.10.0では、保存したワークフローはカードのエンジン（「TTS（外部のVOICEVOX）」「TTS（COEIROINK）」「TTS（AivisSpeech）」「TTS（SHAREVOX）」）で読み上げます。グラフでカードを選び、エンジンを起動した状態で右側の詳細にある「再確認」を押すと、そのカードだけで使う「声」を選べます。詳細で未選択のときは設定画面で最後に選んだ声を使います。
+
+「エンジンのURL」は「設定」→「テキスト読み上げ（TTS）」→「外部のサーバーとエンジン」で設定します（[音声認識と読み上げのエンジンを選ぶ](./io-flow#音声認識と読み上げのエンジンを選ぶ)）。外部のエンジンを選んでいる間は、日本語の読み上げにspeech.cppのサーバーとモデルを使いません。ほかの言語は今までどおりspeech.cppで読み上げます。
+
+#### COEIROINK
+
+[COEIROINKの公式サイト](https://coeiroink.com/)からCOEIROINK v2をダウンロードします。ASTAROTが対応しているのはv2だけで、v1は使えません。公式の配布物はインストーラーのないZIP形式（WindowsはCPU・DirectML・CUDA版、LinuxはCPU・CUDA版）です。
+
+WindowsではZIPを展開し、中に自己解凍ファイルがあれば実行して展開を終えてから`COEIROINKv2.exe`を起動します。LinuxではZIPを展開して`coeiroink-v2`（または`engine`フォルダー内のエンジン）を起動します。既定のURLは`http://127.0.0.1:50032`です。
+
+- 最初は同梱の声（つくよみちゃんなど）だけが出ます。COEIROINK v2で公式の声やMYCOEIROINKを追加したあとは、ASTAROTで「再確認」を押して一覧を更新してください。
+- COEIROINK v2のプライバシーポリシーにあるとおり、起動時に最新の声のモデル情報を確認するため`coeiroink.com`へ通信します。
+- [COEIROINKの利用規約](https://coeiroink.com/terms)により、生成した音声には「COEIROINK:声の名前」のクレジットが必要です。声ごとの規約にも従ってください。
+
+#### AivisSpeech
+
+デスクトップアプリは[AivisSpeechの公式サイト](https://aivis-project.com/)または[GitHubのリリース](https://github.com/Aivis-Project/AivisSpeech/releases)から入手できます。Windows向けは`.exe`インストーラーと`.zip`、Linux向けは`.7z.001`形式のAppImageがあります。
+
+編集画面なしでエンジンだけ動かすときは、[AivisSpeech-Engineのリリース](https://github.com/Aivis-Project/AivisSpeech-Engine/releases)からWindows版かLinux版の`.7z.001`を入手します。
+
+AivisSpeechのアプリを起動すると、ローカルのエンジンも`http://127.0.0.1:10101`で自動で起動します。`AivisSpeech-Engine`を単体で使うときは、7-Zipなど`.7z`を開けるソフトで`.7z.001`を展開します。展開した中にある`run.exe`（Windows）または`run`（Linux）を実行してください。
+
+- 初回起動時は既定の声のモデルと読み上げに使うモデル（合計約1.3 GB）を自動でダウンロードします。インターネット接続と十分な空き容量のほか、1.5 GB以上の空きメモリが必要です。ダウンロードが終わるまでASTAROTは「未接続です」と表示するため、起動が終わってから「再確認」を押してください。
+- ASTAROT 0.10.0では、スタイルIDが10桁のAivisSpeechの声を選んでも保存できません。AivisSpeechのスタイルIDは最大10桁で、既定の声「コハク」（`1878365376`）を含む約半数の声が該当します。0.10.0ではスタイルIDが9桁以下の声を選んでください。
+- AivisSpeechに`.aivmx`モデルを追加したあとは、ASTAROTで「再確認」を押すと「声」の一覧に出ます。
+- AivisSpeech Engine本体（LGPL-3.0）にクレジット表記は不要です。声のモデル（`.aivmx`）には[ACML](https://github.com/Aivis-Project/ACML)や非商用のACML-NC、CC0、独自規約など個別のライセンスがあるため、使う前に条件と禁止事項を確かめてください。
+
+#### SHAREVOX
+
+デスクトップアプリは[SHAREVOXの公式サイト](https://www.sharevox.app/)または[GitHubのリリース](https://github.com/SHAREVOX/sharevox/releases)から入手できます。Windows向けは`Web.Setup.exe`インストーラーと`.zip`、Linux向けは`.tar.gz`と`.7z.001`形式のAppImageがあります。
+
+エンジン単体は[sharevox_engineのリリース](https://github.com/SHAREVOX/sharevox_engine/releases)から`.7z.001`を入手します。
+
+SHAREVOXのアプリを起動するか、`sharevox_engine`を展開してWindowsでは`run.exe`、Linuxでは`run`を実行します。既定のURLは`http://127.0.0.1:50025`です。
+
+- SHAREVOXは2023年以降更新が止まっています（最新の安定版は2023年8月公開の0.2.1）。新しいOSやGPUドライバーでGPU版（CUDA・DirectML）が起動しないときは、CPU版を試してください。
+- 公式の全9キャラクターの声でクレジット表記が必要です（例: `SHAREVOX:小春音アミ`、`SHAREVOX:つくよみちゃん`）。そのうち3名（風花ゆき、安倍広葉、鈴乃）は企業が関わる利用の前に権利者への確認も必要です。使う前に[SHAREVOXの利用規約](https://www.sharevox.app/terms)と各キャラクターの規約を確かめてください。
 
 ::: warning 声の利用規約とクレジット
-声ごとに利用規約があります。動画や配信で使うときは、その声の規約に従ってクレジットを書いてください（例: `VOICEVOX:ずんだもん`）。COEIROINKの声には「COEIROINK:声の名前」のクレジットが必要です。VRChatでVOICEVOXの声を聞かせるときは、VRChatのプロフィールなど、聞く人が見られる場所にクレジットを書いてください。アプリ内のVOICEVOXでは、選んだ声のクレジットと規約を声の選択の下に、すべてのクレジットを「設定」→「ASTAROTについて」に示します。
+声ごとに利用規約があります。動画や配信で使うときは、その声の規約に従ってクレジットを書いてください（例: `VOICEVOX:ずんだもん`、`COEIROINK:声の名前`、`SHAREVOX:小春音アミ`）。AivisSpeech Engine本体はクレジット不要ですが、声のモデル（`.aivmx`）ごとにACMLやACML-NCなどのライセンスがあります。
+
+VRChatでVOICEVOXの声を聞かせるときは、VRChatのプロフィールなど聞く人が見られる場所にクレジットを書いてください。アプリ内のVOICEVOXでは選んだ声のクレジットと規約を声の選択の下に、すべてのクレジットを「設定」→「ASTAROTについて」に示します。
 :::
 
 ### VRChatへ声を届ける
