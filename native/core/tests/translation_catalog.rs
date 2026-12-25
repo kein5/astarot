@@ -127,23 +127,38 @@ fn an_api_entry_keeps_its_key_in_the_store_and_switches_the_compatible_engine() 
     assert_eq!(refused(&ui, register, request("LAN server", &url, json!("lan-key"))), (409, "translation_catalog_exists".into()));
 
     // Using it checks the address with the key, then points the compatible engine at it.
+    let before_use = ui.on(0, "/run/selected_openai_compatible_model").len();
     let catalog = ui.ok("/run/use_translation_catalog_entry", Some(json!({ "id": id })));
     assert_eq!(user_entries(&catalog, "api")[0]["in_use"], true);
     assert!(catalog.get("warning").is_none(), "{catalog}");
     assert_eq!(ui.ok("/get/data/openai_compatible_url", None), json!(url));
     assert_eq!(ui.ok("/get/data/selected_openai_compatible_model", None), "qwen");
+    let pushed: Vec<Value> = ui.on(0, "/run/selected_openai_compatible_model").into_iter().skip(before_use).map(|line| line["result"].clone()).collect();
+    assert_eq!(pushed.last(), Some(&json!("qwen")), "the UI is notified of the entry's selected model: {pushed:?}");
     let compatible = catalog["api"].as_array().unwrap().iter().find(|e| e["id"] == "OpenAI_Compatible").cloned().unwrap();
     assert_eq!((compatible["origin"].clone(), compatible["available"].clone()), (json!("builtin"), json!(true)));
 
     // A model the endpoint does not list: switched, with a warning, on another model.
     let other = ui.ok(register, Some(json!({ "group": "api", "name": "Other", "protocol": "openai_compatible", "url": url, "model": "gone", "auth_key": "lan-key" })));
     let other_id = user_entries(&other, "api")[1]["id"].as_str().unwrap().to_string();
+    let before_other = ui.on(0, "/run/selected_openai_compatible_model").len();
     let catalog = ui.ok("/run/use_translation_catalog_entry", Some(json!({ "id": other_id })));
     assert_eq!(catalog["warning"], "translation_catalog_model_not_listed");
+    let pushed_other: Vec<Value> = ui.on(0, "/run/selected_openai_compatible_model").into_iter().skip(before_other).map(|line| line["result"].clone()).collect();
+    assert_eq!(pushed_other, vec![json!("qwen")], "an unlisted model is not pushed as selected: {pushed_other:?}");
+
+    // An entry without a model keeps the connection's model and does not push an empty choice.
+    let any_model = ui.ok(register, Some(json!({ "group": "api", "name": "Any model", "protocol": "openai_compatible", "url": url, "model": "", "auth_key": "lan-key" })));
+    let any_id = user_entries(&any_model, "api")[2]["id"].as_str().unwrap().to_string();
+    let before_any = ui.on(0, "/run/selected_openai_compatible_model").len();
+    let catalog = ui.ok("/run/use_translation_catalog_entry", Some(json!({ "id": any_id })));
+    assert!(catalog.get("warning").is_none(), "{catalog}");
+    let pushed_any: Vec<Value> = ui.on(0, "/run/selected_openai_compatible_model").into_iter().skip(before_any).map(|line| line["result"].clone()).collect();
+    assert_eq!(pushed_any, vec![json!("qwen")], "an empty entry model does not push an empty choice: {pushed_any:?}");
 
     // Removing forgets the entry and its key, and leaves the engine as it is.
     let catalog = ui.ok("/run/remove_translation_catalog_entry", Some(json!({ "id": id })));
-    assert_eq!(user_entries(&catalog, "api").len(), 1);
+    assert_eq!(user_entries(&catalog, "api").len(), 2);
     assert_eq!(store.read(&format!("TRANSLATION_CATALOG/{id}")).unwrap(), None);
     assert_eq!(in_vault(&vault, temp.path(), &id), None);
     assert_eq!(ui.ok("/get/data/openai_compatible_url", None), json!(url));
