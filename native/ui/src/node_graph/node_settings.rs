@@ -1308,7 +1308,7 @@ mod tests {
         let ids = |shown: &Shown, kind: &str| shown.settings.ids(&shown.meta(kind)).to_vec();
         assert_eq!(ids(&shown, "core.mic"), [MicAuto, MicDevice]);
         assert_eq!(ids(&shown, "core.speaker"), [SpeakerAuto, SpeakerDevice]);
-        assert_eq!(ids(&shown, "core.translate"), [Translate, LanguagePreset]);
+        assert_eq!(ids(&shown, "core.translate"), [LanguagePreset]);
         assert_eq!(ids(&shown, "core.rvc"), [RvcPitch, RvcBlend]);
         assert_eq!(ids(&shown, "core.output"), [OutputDevice]);
         // Whatever engine the common settings use.
@@ -1321,19 +1321,32 @@ mod tests {
         for kind in ["core.asr.speechcpp", "core.asr.groq", "core.chatbox", "core.caption", "core.file.wav", "core.talk_ai", "core.plugin", "core.chat", "core.ocr"] {
             assert_eq!(ids(&shown, kind), [], "{kind}");
         }
-        // A translation of no route has none of its settings.
-        let mut free = shown.meta("core.translate");
-        free.route_id = None;
-        assert_eq!(shown.settings.ids(&free), [LanguagePreset]);
+        // A legacy single-route translation still carries its route's Translate switch.
+        let mut single_route = shown.meta("core.translate");
+        single_route.route_id = Some("mic_chatbox");
+        assert_eq!(shown.settings.ids(&single_route), [Translate, LanguagePreset]);
     }
 
     #[test]
     fn a_setting_that_takes_no_change_now_says_why() {
         let _lang = astarot_i18n::testing::use_language("en");
         let mut shown = Shown::new();
-        let row = shown.row("core.translate", SettingId::Translate, false, true);
+        let mut single_route = shown.meta("core.translate");
+        single_route.route_id = Some("mic_chatbox");
+        let row = shown
+            .settings
+            .of(&single_route, &shown.project, false, true)
+            .into_iter()
+            .find(|row| row.id == SettingId::Translate)
+            .unwrap();
         assert_eq!((row.disabled, row.reason), (true, Some(ng::settings::READ_ONLY.to_string())));
-        assert!(!shown.row("core.translate", SettingId::Translate, true, true).disabled);
+        let editable = shown
+            .settings
+            .of(&single_route, &shown.project, true, true)
+            .into_iter()
+            .find(|row| row.id == SettingId::Translate)
+            .unwrap();
+        assert!(!editable.disabled);
         // The node's own settings can be changed in the default workflow too: a copy takes them.
         for (kind, id) in [("core.translate", SettingId::LanguagePreset), ("core.rvc", SettingId::RvcPitch), ("core.rvc", SettingId::RvcBlend)] {
             assert!(!shown.row(kind, id, false, true).disabled);
@@ -1458,7 +1471,8 @@ mod tests {
         shown.settings.show_plan(0);
         let common = shown.catalog.iter().find(|meta| meta.kind == "core.translate" && meta.id != node).unwrap();
         let rows = shown.settings.of(common, &shown.project, false, true);
-        assert_eq!(shown.settings.whose(&rows[1]), ng::settings::COMMON_OF_DEFAULT);
+        let preset_row = rows.iter().find(|row| row.id == SettingId::LanguagePreset).unwrap();
+        assert_eq!(shown.settings.whose(preset_row), ng::settings::COMMON_OF_DEFAULT);
     }
 
     #[test]

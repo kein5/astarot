@@ -3001,6 +3001,15 @@ mod tests {
         // Nothing told apart: nothing labelled.
         let plain = [said("chat", "hi", None), said("mic", "yo", None)];
         assert_eq!(labels(&labelled_history(&plain, None)), ["hi:", "yo:"]);
+        // Multi-input incoming merge (`speaker` + `ocr` into shared `tx.receive`): OCR carries no
+        // speaker label space, and two distinct speaker sessions never mix their "A" labels.
+        let merged = [
+            said("speaker", "first", Some(("sess-1", &["A"]))),
+            said("ocr", "from-ocr", None),
+            said("speaker", "second", Some(("sess-2", &["A"]))),
+        ];
+        assert_eq!(labels(&labelled_history(&merged, Some("sess-1"))), ["first:A", "from-ocr:", "second:"]);
+        assert_eq!(labels(&labelled_history(&merged, Some("sess-2"))), ["first:", "from-ocr:", "second:A"]);
     }
 
     #[test]

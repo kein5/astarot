@@ -1368,8 +1368,8 @@ fn a_workflow_translates_each_source_by_the_language_preset_of_its_translation()
     }
     let core = run.ui.backend.core();
     let mut plan = core.default_project().duplicate("Two languages".into());
-    let speaker = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.speaker").unwrap();
-    assert!(speaker.set_own(&NodeValue::Languages("2".into())));
+    let receive = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.receive").unwrap();
+    assert!(receive.set_own(&NodeValue::Languages("2".into())));
     let plan = core.save_project(plan).unwrap();
     assert!(core.select_project(plan, core.revoke_delivery()));
     assert_eq!(run.ui.ok("/set/enable/translation", None), true);

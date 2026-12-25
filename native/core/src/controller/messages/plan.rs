@@ -156,34 +156,45 @@ impl Project {
 
     const ROUTE_IDS: [&'static str; 4] = ["mic_chatbox", "chat_chatbox", "speaker_caption", "ocr_caption"];
 
-    fn route_for_canonical_edge(edge: &free_graph::GraphEdge) -> Option<&'static str> {
+    fn routes_for_canonical_edge(edge: &free_graph::GraphEdge) -> &'static [&'static str] {
         match (edge.from[0].as_str(), edge.to[0].as_str()) {
             ("in.mic", "asr.mic")
+            | ("asr.mic", "tx.send")
+            | ("asr.mic", "out.chatbox")
+            | ("asr.mic", "tts.self")
             | ("asr.mic", "tx.mic")
             | ("tx.mic", "out.chatbox")
-            | ("tx.mic", "tts.self") => Some("mic_chatbox"),
-            ("in.chat", "tx.chat")
+            | ("tx.mic", "tts.self") => &["mic_chatbox"],
+            ("in.chat", "tx.send")
+            | ("in.chat", "out.chatbox")
+            | ("in.chat", "tts.self")
+            | ("in.chat", "tx.chat")
             | ("tx.chat", "out.chatbox")
-            | ("tx.chat", "tts.self") => Some("chat_chatbox"),
+            | ("tx.chat", "tts.self") => &["chat_chatbox"],
+            ("tx.send", "out.chatbox") | ("tx.send", "tts.self") => &["mic_chatbox", "chat_chatbox"],
             ("in.speaker", "asr.speaker")
+            | ("asr.speaker", "tx.receive")
+            | ("asr.speaker", "out.caption")
             | ("asr.speaker", "tx.speaker")
-            | ("tx.speaker", "out.caption") => Some("speaker_caption"),
-            ("in.ocr", "tx.ocr") | ("tx.ocr", "out.caption") => Some("ocr_caption"),
-            _ => None,
+            | ("tx.speaker", "out.caption") => &["speaker_caption"],
+            ("in.ocr", "tx.receive")
+            | ("in.ocr", "out.caption")
+            | ("in.ocr", "tx.ocr")
+            | ("tx.ocr", "out.caption") => &["ocr_caption"],
+            ("tx.receive", "out.caption") => &["speaker_caption", "ocr_caption"],
+            _ => &[],
         }
     }
 
     fn has_canonical_route_nodes(&self, route_id: &str) -> bool {
-        let required: &[&str] = match route_id {
-            "mic_chatbox" => &["in.mic", "tx.mic", "out.chatbox"],
-            "chat_chatbox" => &["in.chat", "tx.chat", "out.chatbox"],
-            "speaker_caption" => &["in.speaker", "tx.speaker", "out.caption"],
-            "ocr_caption" => &["in.ocr", "tx.ocr", "out.caption"],
-            _ => return false,
-        };
-        required
-            .iter()
-            .all(|id| self.graph.nodes.iter().any(|n| n.id == *id))
+        let has = |id: &str| self.graph.nodes.iter().any(|n| n.id == id);
+        match route_id {
+            "mic_chatbox" => has("in.mic") && has("out.chatbox") && (has("tx.send") || has("tx.mic")),
+            "chat_chatbox" => has("in.chat") && has("out.chatbox") && (has("tx.send") || has("tx.chat")),
+            "speaker_caption" => has("in.speaker") && has("out.caption") && (has("tx.receive") || has("tx.speaker")),
+            "ocr_caption" => has("in.ocr") && has("out.caption") && (has("tx.receive") || has("tx.ocr")),
+            _ => false,
+        }
     }
 
     fn route_kinds(route_id: &str) -> Option<(&'static str, &'static str)> {
@@ -245,7 +256,12 @@ impl Project {
             return;
         }
         let (derived_routes, derived_files, _) = self.graph.derive_runtime_state(&self.routes);
-        let canonical = free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates());
+        let is_legacy_four_tx = self.graph.has_legacy_four_tx_nodes();
+        let canonical = if is_legacy_four_tx {
+            free_graph::FreeGraph::canonical_legacy_four_tx(&self.routes, &self.tab, self.files, &self.graph.coordinates())
+        } else {
+            free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates())
+        };
         let mut added_file_nodes = std::collections::BTreeSet::new();
         let mut remove_file_nodes = std::collections::BTreeSet::new();
 
@@ -268,28 +284,173 @@ impl Project {
         }
         // Follow the same translator selection as derive_runtime_state. A detached
         // canonical translator retains its own setting while a custom path is active.
-        for rid in Self::ROUTE_IDS {
-            let Some((src_kind, sink_kind)) = Self::route_kinds(rid) else {
-                continue;
-            };
-            let canonical_tx = match rid {
-                "mic_chatbox" => "tx.mic",
-                "chat_chatbox" => "tx.chat",
-                "speaker_caption" => "tx.speaker",
-                _ => "tx.ocr",
-            };
-            let active = derived_routes.get(rid).on;
-            let route_nodes = self.graph.nodes_between_kinds(&[src_kind], &[sink_kind], active);
-            let want_translate = self.routes.get(rid).translate;
-            if (!active || route_nodes.contains(canonical_tx))
-                && let Some(node) = self.graph.nodes.iter_mut().find(|n| n.id == canonical_tx)
-            {
-                node.settings.insert("translate".into(), json!(want_translate));
-                continue;
-            }
-            for node in &mut self.graph.nodes {
-                if node.kind == "core.translate" && route_nodes.contains(&node.id) {
+        if is_legacy_four_tx {
+            for rid in Self::ROUTE_IDS {
+                let Some((src_kind, sink_kind)) = Self::route_kinds(rid) else {
+                    continue;
+                };
+                let canonical_tx = match rid {
+                    "mic_chatbox" => "tx.mic",
+                    "chat_chatbox" => "tx.chat",
+                    "speaker_caption" => "tx.speaker",
+                    _ => "tx.ocr",
+                };
+                let active = derived_routes.get(rid).on;
+                let route_nodes = self.graph.nodes_between_kinds(&[src_kind], &[sink_kind], active);
+                let want_translate = self.routes.get(rid).translate;
+                if (!active || route_nodes.contains(canonical_tx))
+                    && let Some(node) = self.graph.nodes.iter_mut().find(|n| n.id == canonical_tx)
+                {
                     node.settings.insert("translate".into(), json!(want_translate));
+                    continue;
+                }
+                for node in &mut self.graph.nodes {
+                    if node.kind == "core.translate" && route_nodes.contains(&node.id) {
+                        node.settings.insert("translate".into(), json!(want_translate));
+                    }
+                }
+            }
+        } else {
+            let sync_custom_tx = |graph: &mut free_graph::FreeGraph,
+                                      rid: &str,
+                                      exclude_id: Option<&str>,
+                                      want_translate: bool| -> bool {
+                let Some((src_kind, sink_kind)) = Self::route_kinds(rid) else {
+                    return false;
+                };
+                let active = derived_routes.get(rid).on;
+                let route_nodes = graph.nodes_between_kinds(&[src_kind], &[sink_kind], active);
+                let mut updated = false;
+                for node in &mut graph.nodes {
+                    if node.kind == "core.translate"
+                        && exclude_id != Some(node.id.as_str())
+                        && route_nodes.contains(&node.id)
+                    {
+                        node.settings.insert("translate".into(), json!(want_translate));
+                        updated = true;
+                    }
+                }
+                updated
+            };
+            const LANES: [(&str, [&str; 2]); 2] = [
+                ("tx.send", ["mic_chatbox", "chat_chatbox"]),
+                ("tx.receive", ["speaker_caption", "ocr_caption"]),
+            ];
+            for (lane_tx, lane_routes) in LANES {
+                let has_lane_tx = self.graph.nodes.iter().any(|n| n.id == lane_tx);
+                if !has_lane_tx {
+                    for rid in lane_routes {
+                        sync_custom_tx(&mut self.graph, rid, None, self.routes.get(rid).translate);
+                    }
+                    continue;
+                }
+                let mut needs_canonical_lane_sync = false;
+                for rid in lane_routes {
+                    if derived_routes.get(rid).translate != self.routes.get(rid).translate {
+                        let updated_custom = sync_custom_tx(
+                            &mut self.graph,
+                            rid,
+                            Some(lane_tx),
+                            self.routes.get(rid).translate,
+                        );
+                        if !updated_custom {
+                            needs_canonical_lane_sync = true;
+                        }
+                    }
+                }
+                if needs_canonical_lane_sync {
+                    let lane_split = self.routes.get(lane_routes[0]).translate
+                        != self.routes.get(lane_routes[1]).translate;
+                    let had_direct_chatbox = lane_tx == "tx.send"
+                        && self.graph.edges.iter().any(|e| {
+                            matches!(e.from[0].as_str(), "asr.mic" | "in.chat" | "tx.send")
+                                && e.to[0] == "out.chatbox"
+                        });
+                    let had_direct_tts = lane_tx == "tx.send"
+                        && self.graph.edges.iter().any(|e| {
+                            matches!(e.from[0].as_str(), "asr.mic" | "in.chat" | "tx.send")
+                                && e.to[0] == "tts.self"
+                        });
+                    if lane_tx == "tx.send" && lane_split && !had_direct_chatbox {
+                        // A split translate bypass cannot be spliced into `out.chatbox` when the
+                        // direct canonical wire was replaced by a custom or guarded path.
+                        continue;
+                    }
+                    let mut candidate_graph = self.graph.clone();
+                    if let Some(cn) = canonical.nodes.iter().find(|n| n.id == lane_tx)
+                        && let Some(val) = cn.settings.get("translate")
+                        && let Some(existing) = candidate_graph.nodes.iter_mut().find(|n| n.id == lane_tx)
+                    {
+                        existing.settings.insert("translate".into(), val.clone());
+                    }
+                    let is_lane_route_edge = |e: &free_graph::GraphEdge| -> bool {
+                        if lane_tx == "tx.send" {
+                            matches!(
+                                (e.from[0].as_str(), e.to[0].as_str()),
+                                ("asr.mic" | "in.chat", "tx.send" | "out.chatbox" | "tts.self")
+                                    | ("tx.send", "out.chatbox" | "tts.self")
+                            )
+                        } else {
+                            matches!(
+                                (e.from[0].as_str(), e.to[0].as_str(), e.to[1].as_str()),
+                                ("asr.speaker" | "in.ocr", "tx.receive", "text")
+                                    | ("tx.receive", "out.caption", "translated")
+                            )
+                        }
+                    };
+                    let insert_at = candidate_graph
+                        .edges
+                        .iter()
+                        .position(is_lane_route_edge)
+                        .unwrap_or(candidate_graph.edges.len());
+                    candidate_graph.edges.retain(|e| !is_lane_route_edge(e));
+                    let replacement: Vec<_> = canonical
+                        .edges
+                        .iter()
+                        .filter(|ce| {
+                            is_lane_route_edge(ce)
+                                && (lane_tx != "tx.send" || had_direct_chatbox || ce.to[0] != "out.chatbox")
+                                && (lane_tx != "tx.send" || had_direct_tts || ce.to[0] != "tts.self")
+                                && candidate_graph.nodes.iter().any(|n| n.id == ce.from[0])
+                                && candidate_graph.nodes.iter().any(|n| n.id == ce.to[0])
+                        })
+                        .cloned()
+                        .collect();
+                    let insert_at = insert_at.min(candidate_graph.edges.len());
+                    candidate_graph.edges.splice(insert_at..insert_at, replacement);
+
+                    // Re-point existing canonical text-file edges in this lane (including disabled
+                    // cards whose `self.files` bit is currently 0) in place instead of dropping them.
+                    let lane_file_specs: [(&str, &str, bool); 2] = if lane_tx == "tx.send" {
+                        let mic_tx = !lane_split || self.routes.get("mic_chatbox").translate;
+                        let chat_tx = !lane_split || self.routes.get("chat_chatbox").translate;
+                        [("out.file.mic.", "asr.mic", mic_tx), ("out.file.chat.", "in.chat", chat_tx)]
+                    } else {
+                        let spk_tx = !lane_split || self.routes.get("speaker_caption").translate;
+                        let ocr_tx = !lane_split || self.routes.get("ocr_caption").translate;
+                        [("out.file.speaker.", "asr.speaker", spk_tx), ("out.file.ocr.", "in.ocr", ocr_tx)]
+                    };
+                    let existing_nodes: std::collections::BTreeSet<String> =
+                        candidate_graph.nodes.iter().map(|n| n.id.clone()).collect();
+                    for edge in &mut candidate_graph.edges {
+                        if edge.to[0].ends_with(".wav") {
+                            continue;
+                        }
+                        for (prefix, direct_up, uses_tx) in lane_file_specs {
+                            if edge.to[0].starts_with(prefix)
+                                && (edge.from[0] == lane_tx || edge.from[0] == direct_up)
+                            {
+                                let next_up = if uses_tx { lane_tx } else { direct_up };
+                                if existing_nodes.contains(next_up) {
+                                    edge.from[0] = next_up.to_owned();
+                                }
+                            }
+                        }
+                    }
+
+                    if !candidate_graph.has_public_sink_guard_bypass() {
+                        self.graph = candidate_graph;
+                    }
                 }
             }
         }
@@ -308,7 +469,9 @@ impl Project {
                         && let Some(cn) = canonical.nodes.iter().find(|n| n.id == node_id)
                     {
                         let mut node_to_add = cn.clone();
-                        let has_upstream = free_graph::canonical_file_upstream(&node_id)
+                        let has_upstream = self
+                            .graph
+                            .canonical_file_upstream_in_graph(&node_id)
                             .is_some_and(|(_, up)| self.graph.nodes.iter().any(|n| n.id == up));
                         if !has_upstream {
                             node_to_add.settings.insert("standalone".into(), json!(true));
@@ -360,8 +523,9 @@ impl Project {
                         && e.to[1] == "text")
             });
             if let Some(existing) = matching_edge {
-                if let Some(rid) = Self::route_for_canonical_edge(ce)
-                    && route_edge_sync_needed.contains(rid)
+                if Self::routes_for_canonical_edge(ce)
+                    .iter()
+                    .any(|rid| route_edge_sync_needed.contains(rid))
                     && existing.is_enabled() != ce.is_enabled()
                 {
                     existing.enabled = ce.enabled;
@@ -524,10 +688,10 @@ impl Project {
         };
         if on {
             let chain: &[&str] = match route_id {
-                "mic_chatbox" => &["in.mic", "asr.mic", "tx.mic", "out.chatbox"],
-                "chat_chatbox" => &["in.chat", "tx.chat", "out.chatbox"],
-                "speaker_caption" => &["in.speaker", "asr.speaker", "tx.speaker", "out.caption"],
-                "ocr_caption" => &["in.ocr", "tx.ocr", "out.caption"],
+                "mic_chatbox" => &["in.mic", "asr.mic", "tx.send", "tx.mic", "out.chatbox"],
+                "chat_chatbox" => &["in.chat", "tx.send", "tx.chat", "out.chatbox"],
+                "speaker_caption" => &["in.speaker", "asr.speaker", "tx.receive", "tx.speaker", "out.caption"],
+                "ocr_caption" => &["in.ocr", "tx.receive", "tx.ocr", "out.caption"],
                 _ => return Err(free_graph::GraphEditError::UpstreamUnavailable),
             };
             if self.needs_chatbox_consent(route_id) {
@@ -898,7 +1062,11 @@ impl Project {
                 parsed_graph
             } else if legacy_diverged {
                 if canonical_structure_matches {
-                    let mut reconciled = free_graph::FreeGraph::canonical(&routes, &tab, files, &saved_xy);
+                    let mut reconciled = if parsed_graph.has_legacy_four_tx_nodes() {
+                        free_graph::FreeGraph::canonical_legacy_four_tx(&routes, &tab, files, &saved_xy)
+                    } else {
+                        free_graph::FreeGraph::canonical(&routes, &tab, files, &saved_xy)
+                    };
                     reconciled.keep_runtimes(&parsed_graph.nodes);
                     reconciled.requires = parsed_graph.requires;
                     reconciled.template_origin = parsed_graph.template_origin;
@@ -1530,8 +1698,8 @@ mod tests {
         config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines.clone());
 
         let mut plan = core.default_project().duplicate("Two languages".into());
-        let speaker = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.speaker").unwrap();
-        assert!(speaker.set_own(&node_values::NodeValue::Languages("2".into())));
+        let receive = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.receive").unwrap();
+        assert!(receive.set_own(&node_values::NodeValue::Languages("2".into())));
         let saved = core.save_project(plan).unwrap();
         let first = |slots: &TabSlots| slots.first().unwrap().language.clone();
         let admitted = |spec: &Spec| {
@@ -1543,7 +1711,7 @@ mod tests {
         assert_eq!([MIC, CHAT, SPEAKER, OCR].map(|spec| admitted(&spec)), [one.clone(), one.clone(), one.clone(), one.clone()]);
         assert_eq!(core.translators_in_use(), ["CTranslate2"]);
         assert!(core.select_project(saved.clone(), core.delivery_epoch()));
-        assert_eq!([MIC, CHAT, SPEAKER, OCR].map(|spec| admitted(&spec)), [one.clone(), one.clone(), two, one]);
+        assert_eq!([MIC, CHAT, SPEAKER, OCR].map(|spec| admitted(&spec)), [one.clone(), one.clone(), two.clone(), two]);
         assert_eq!(core.translators_in_use(), ["CTranslate2", "DeepL_API"]);
         // The microphone is heard in your language, and the others in the languages they speak.
         let heard = |source| first(&core.heard_languages(source));
@@ -1601,7 +1769,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
         let mut draft = core.default_project().duplicate("Moved".into());
-        assert!(draft.set_node_xy("tx.mic", [640, 120]));
+        assert!(draft.set_node_xy("tx.send", [640, 120]));
         assert!(draft.set_node_xy("out.caption", [920, 480]));
         let saved = core.save_project(draft).unwrap();
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(core.project_path(saved.id)).unwrap()).unwrap();
@@ -1610,7 +1778,7 @@ mod tests {
         assert!(raw["routes"].is_object() && raw["tab"].is_string() && raw["files"].is_array());
         let reloaded = core.saved_projects().pop().unwrap();
         assert_eq!(reloaded, saved);
-        assert_eq!(reloaded.graph.coordinates().get("tx.mic"), Some(&[640, 120]));
+        assert_eq!(reloaded.graph.coordinates().get("tx.send"), Some(&[640, 120]));
         assert_eq!(reloaded.graph.coordinates().get("out.caption"), Some(&[920, 480]));
     }
 
@@ -1649,7 +1817,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
         let mut draft = approved(&core, "Compat");
-        assert!(draft.set_node_xy("tx.mic", [700, 90]));
+        assert!(draft.set_node_xy("tx.send", [700, 90]));
         let saved = core.save_project(draft).unwrap();
         let path = core.project_path(saved.id);
         let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -1664,13 +1832,13 @@ mod tests {
         assert!(!reconciled.routes.get("mic_chatbox").on);
         assert!(!reconciled.routes.get("mic_chatbox").translate);
         assert_eq!(reconciled.tab, "2");
-        assert_eq!(reconciled.graph.coordinates().get("tx.mic"), Some(&[700, 90]));
-        // The reconciled graph edge reflects the legacy edit.
+        assert_eq!(reconciled.graph.coordinates().get("tx.send"), Some(&[700, 90]));
+        // The reconciled graph edge reflects the legacy edit (asr.mic bypasses tx.send, disabled).
         let mic_edge = reconciled
             .graph
             .edges
             .iter()
-            .find(|e| e.from[0] == "tx.mic" && e.to[0] == "out.chatbox")
+            .find(|e| e.from[0] == "asr.mic" && e.to[0] == "out.chatbox")
             .unwrap();
         assert!(!mic_edge.is_enabled());
     }
@@ -1697,7 +1865,7 @@ mod tests {
         let glossary = draft.graph.add_node("core.glossary", [520, 120]).unwrap();
         draft.graph.rename_node(&glossary, "VRChat用語集").unwrap();
         let srt = draft.graph.add_node("core.file.srt", [860, 120]).unwrap();
-        draft.graph.connect_ports("tx.mic", "text", &glossary, "text").unwrap();
+        draft.graph.connect_ports("tx.send", "text", &glossary, "text").unwrap();
         draft.graph.connect_ports(&glossary, "text", &srt, "text").unwrap();
 
         let saved = core.save_project(draft).unwrap();
@@ -1872,14 +2040,14 @@ mod tests {
         doc2["edges"]
             .as_array_mut()
             .unwrap()
-            .push(json!({"from": ["in.mic", "audio"], "to": ["out.audio", "audio"]}));
+            .push(json!({"from": ["asr.mic", "text"], "to": ["out.chatbox", "text"]}));
         std::fs::write(&path, doc2.to_string()).unwrap();
         let mut custom_edge_loaded = core.saved_projects().pop().unwrap();
         assert!(custom_edge_loaded.unresolved.is_empty());
-        assert!(custom_edge_loaded.graph.edges.iter().any(|e| e.from[0] == "in.mic" && e.to[0] == "out.audio"));
+        assert!(custom_edge_loaded.graph.edges.iter().any(|e| e.from[0] == "asr.mic" && e.to[0] == "out.chatbox"));
         custom_edge_loaded.name = "RenamedCustomEdge".into();
         let saved_custom = core.save_project(custom_edge_loaded).unwrap();
-        assert!(saved_custom.graph.edges.iter().any(|e| e.from[0] == "in.mic" && e.to[0] == "out.audio"));
+        assert!(saved_custom.graph.edges.iter().any(|e| e.from[0] == "asr.mic" && e.to[0] == "out.chatbox"));
 
         // 2a. Custom extra edge + legacy divergence cannot reconcile losslessly -> read-only.
         let mut doc_diverged: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -1968,17 +2136,19 @@ mod tests {
         let core = core(dir.path(), Services::default());
         let mut plan = core.default_project().duplicate("Translation".into());
         plan.routes.get_mut("speaker_caption").unwrap().translate = false;
+        plan.routes.get_mut("ocr_caption").unwrap().translate = false;
         plan.sync_graph();
+        plan.graph.disconnect_edge("asr.speaker", "text", "tx.receive", "text").unwrap();
         let tx = plan.graph.add_node("core.translate", [0, 0]).unwrap();
         plan.graph.nodes.iter_mut().find(|n| n.id == tx).unwrap().settings.insert("translate".into(), json!(true));
         plan.graph.connect_ports("asr.speaker", "text", &tx, "text").unwrap();
-        plan.graph.connect_ports(&tx, "text", "out.caption", "text").unwrap();
+        plan.graph.connect_ports(&tx, "text", "out.caption", "translated").unwrap();
         plan.sync_runtime_from_graph();
         assert!(plan.routes.get("speaker_caption").translate);
         let saved = core.save_project(plan).unwrap();
         let mut loaded = core.saved_projects().pop().unwrap();
         assert_eq!(saved, loaded);
-        let detached = loaded.graph.nodes.iter().find(|n| n.id == "tx.speaker").unwrap();
+        let detached = loaded.graph.nodes.iter().find(|n| n.id == "tx.receive").unwrap();
         assert_eq!(detached.settings["translate"], false);
         assert!(core.select_project(loaded.clone(), core.delivery_epoch()));
         assert!(core.output_route(Some("speaker_caption")).translate);
@@ -2180,8 +2350,8 @@ mod tests {
             if direct {
                 plan.graph.connect_ports("in.chat", "text", "out.chatbox", "text").unwrap();
             } else {
-                plan.graph.connect_ports("tx.chat", "text", "out.chatbox", "text").unwrap();
-                plan.graph.connect_ports("in.chat", "text", "tx.chat", "text").unwrap();
+                plan.graph.connect_ports("tx.send", "text", "out.chatbox", "text").unwrap();
+                plan.graph.connect_ports("in.chat", "text", "tx.send", "text").unwrap();
             }
             assert_eq!(plan.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap().explicit_enabled(), Some(false));
             plan.sync_runtime_from_graph();
@@ -2264,10 +2434,10 @@ mod tests {
         let mut plan = core.default_project().duplicate("Mic".into());
         plan.files[0] |= files::SRT;
         plan.sync_graph();
-        plan.graph.remove_node("tx.mic").unwrap();
+        plan.graph.remove_node("tx.send").unwrap();
         let original = plan.graph.clone();
         assert!(matches!(
-            plan.graph.connect_ports("tx.chat", "text", "out.file.mic.srt", "text"),
+            plan.graph.connect_ports("in.chat", "text", "out.file.mic.srt", "text"),
             Err(free_graph::GraphEditError::CanonicalFileSourceMismatch { expected_source }) if expected_source == "mic"
         ));
         assert_eq!(plan.graph, original);
@@ -2278,15 +2448,15 @@ mod tests {
             Err(free_graph::GraphEditError::UpstreamUnavailable)
         );
         let glossary = plan.graph.add_node("core.glossary", [300, 240]).unwrap();
-        plan.graph.connect_ports("tx.chat", "text", &glossary, "text").unwrap();
+        plan.graph.connect_ports("in.chat", "text", &glossary, "text").unwrap();
         assert!(matches!(
             plan.graph.connect_ports(&glossary, "text", "out.file.mic.srt", "text"),
             Err(free_graph::GraphEditError::CanonicalFileSourceMismatch { .. })
         ));
         // A detached translator cannot prove the recording source either.
-        plan.graph.disconnect_edge("in.chat", "text", "tx.chat", "text").unwrap();
+        let detached_tx = plan.graph.add_node("core.translate", [300, 320]).unwrap();
         assert!(matches!(
-            plan.graph.connect_ports("tx.chat", "text", "out.file.mic.srt", "text"),
+            plan.graph.connect_ports(&detached_tx, "text", "out.file.mic.srt", "text"),
             Err(free_graph::GraphEditError::CanonicalFileSourceMismatch { .. })
         ));
     }
@@ -2300,25 +2470,30 @@ mod tests {
         draft.sync_graph();
         assert!(draft.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
 
-        // 1a. Cross-source rewiring (`tx.chat -> out.file.mic.srt`) is rejected because runtime
-        //     `Project.files` records `mic`, not `chat`.
+        // 1a. Cross-source rewiring (`in.chat -> out.file.mic.srt`, `tx.receive -> out.file.mic.srt`)
+        //     is rejected because runtime `Project.files` records `mic`, not `chat` or `speaker/ocr`.
         assert!(matches!(
-            draft.graph.connect_ports("tx.chat", "text", "out.file.mic.srt", "text"),
+            draft.graph.connect_ports("in.chat", "text", "out.file.mic.srt", "text"),
+            Err(free_graph::GraphEditError::CanonicalFileSourceMismatch { .. })
+        ));
+        assert!(matches!(
+            draft.graph.connect_ports("tx.receive", "text", "out.file.mic.srt", "text"),
             Err(free_graph::GraphEditError::CanonicalFileSourceMismatch { .. })
         ));
 
-        // 1b. Same-source intermediate rewiring (`tx.mic -> glossary -> out.file.mic.srt`) keeps
-        //     the new input edge on save without re-adding the direct `tx.mic` edge, AND rejects
-        //     later rewiring of `glossary`'s input to `tx.chat` (Thread 4 regression).
+        // 1b. Same-source intermediate rewiring (`tx.send -> glossary -> out.file.mic.srt`) keeps
+        //     the new input edge on save without re-adding the direct `tx.send` edge, AND rejects
+        //     later rewiring of `glossary`'s input to `in.chat` directly (bypassing `tx.send`).
         let glossary = draft.graph.add_node("core.glossary", [900, 32]).unwrap();
-        draft.graph.connect_ports("tx.mic", "text", &glossary, "text").unwrap();
+        draft.graph.disconnect_edge("tx.send", "text", "out.file.mic.srt", "text").unwrap();
+        draft.graph.connect_ports("tx.send", "text", &glossary, "text").unwrap();
         draft.graph.connect_ports(&glossary, "text", "out.file.mic.srt", "text").unwrap();
         assert!(
             matches!(
-                draft.graph.connect_ports("tx.chat", "text", &glossary, "text"),
+                draft.graph.connect_ports("in.chat", "text", &glossary, "text"),
                 Err(free_graph::GraphEditError::CanonicalFileSourceMismatch { ref expected_source }) if expected_source == "mic"
             ),
-            "rewiring intermediate node upstream of canonical mic SRT to tx.chat must be refused before commit"
+            "wiring direct chat bypass into intermediate node upstream of canonical mic SRT must be refused before commit"
         );
         let saved_rewired = core.save_project(draft).unwrap();
         let file_inputs: Vec<&free_graph::GraphEdge> = saved_rewired
@@ -2359,14 +2534,14 @@ mod tests {
         assert_eq!(saved_del.files[0] & files::SRT, 0);
         assert!(!saved_del.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
 
-        // 3. Disconnecting mic -> chatbox and syncing turns off routes.mic_chatbox.on while keeping
-        //    canonical mic SRT active even when `tx.mic` has no explicit `enabled` flag (Thread 3 regression).
+        // 3. Disconnecting send -> chatbox and syncing turns off routes.mic_chatbox.on while keeping
+        //    canonical mic SRT active even when `tx.send` has no explicit `enabled` flag (Thread 3 regression).
         let mut draft_disc = saved_del;
         draft_disc.files[0] |= files::SRT;
         draft_disc.sync_graph();
         assert!(draft_disc.routes.get("mic_chatbox").on);
-        assert!(draft_disc.graph.nodes.iter().find(|n| n.id == "tx.mic").unwrap().explicit_enabled().is_none());
-        assert!(draft_disc.graph.disconnect_edge("tx.mic", "text", "out.chatbox", "text").is_some());
+        assert!(draft_disc.graph.nodes.iter().find(|n| n.id == "tx.send").unwrap().explicit_enabled().is_none());
+        assert!(draft_disc.graph.disconnect_edge("tx.send", "text", "out.chatbox", "text").is_some());
         draft_disc.sync_runtime_from_graph();
         assert!(!draft_disc.routes.get("mic_chatbox").on);
         assert_eq!(
@@ -2383,7 +2558,15 @@ mod tests {
     fn explicit_enabled_true_and_legacy_ocr_edge_decode_losslessly() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
-        let saved = core.save_project(approved(&core, "ExplicitEnabled")).unwrap();
+        let mut legacy = approved(&core, "ExplicitEnabled");
+        legacy.graph = free_graph::FreeGraph::canonical_legacy_four_tx(
+            &legacy.routes,
+            &legacy.tab,
+            legacy.files,
+            &std::collections::HashMap::new(),
+        );
+        legacy.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap().confirm_consent();
+        let saved = core.save_project(legacy).unwrap();
         let path = core.project_path(saved.id);
         let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         // Mark an enabled canonical edge with explicit `"enabled": true` and downgrade OCR edge to legacy `text`.
@@ -2446,7 +2629,7 @@ mod tests {
         // Disable `in.mic`, disconnect `out.file.mic.txt`, disable `out.file.mic.srt`.
         let mut edited = saved1;
         edited.graph.set_node_enabled("in.mic", false).unwrap();
-        assert!(edited.graph.disconnect_edge("tx.mic", "text", "out.file.mic.txt", "text").is_some());
+        assert!(edited.graph.disconnect_edge("tx.send", "text", "out.file.mic.txt", "text").is_some());
         edited.graph.set_node_enabled("out.file.mic.srt", false).unwrap();
         edited.sync_runtime_from_graph();
         let saved2 = core.save_project(edited).unwrap();
@@ -2526,7 +2709,7 @@ mod tests {
 
         // When disconnected, Inspector SRT ON must refuse before save instead of creating a broken bit.
         let mut p1_disc = p1_reloaded;
-        assert!(p1_disc.graph.disconnect_edge("tx.mic", "text", "out.file.mic.srt", "text").is_some());
+        assert!(p1_disc.graph.disconnect_edge("tx.send", "text", "out.file.mic.srt", "text").is_some());
         p1_disc.sync_runtime_from_graph();
         assert_eq!(
             p1_disc.set_file_output_enabled(0, files::SRT, true),
@@ -2719,14 +2902,15 @@ mod tests {
         assert!(core.select_project(reloaded_standalone.clone(), core.delivery_epoch()));
         assert_eq!(core.active_project().unwrap().files[1] & files::SRT, files::SRT);
 
-        // --- Thread 7 (Minor): Disabling an inserted intermediate node (`asr.mic -> glossary -> tx.mic -> out.file.mic.srt`)
+        // --- Thread 7 (Minor): Disabling an inserted intermediate node (`asr.mic -> glossary -> tx.send -> out.file.mic.srt`)
         //     clears mic SRT bit; re-enabling restores it; disconnecting chatbox keeps SRT active. ---
         let mut p_mid = core.default_project().duplicate("MidUpstream".into());
         p_mid.files[0] |= files::SRT;
         p_mid.sync_graph();
         let gl = p_mid.graph.add_node("core.glossary", [540, 32]).unwrap();
+        p_mid.graph.disconnect_edge("asr.mic", "text", "tx.send", "text").unwrap();
         p_mid.graph.connect_ports("asr.mic", "text", &gl, "text").unwrap();
-        p_mid.graph.connect_ports(&gl, "text", "tx.mic", "text").unwrap();
+        p_mid.graph.connect_ports(&gl, "text", "tx.send", "text").unwrap();
         p_mid.sync_runtime_from_graph();
         assert_eq!(p_mid.files[0] & files::SRT, files::SRT);
 
@@ -2740,7 +2924,7 @@ mod tests {
         assert_eq!(core.active_project().unwrap().files[0] & files::SRT, 0);
 
         reloaded_mid_off.graph.set_node_enabled(&gl, true).unwrap();
-        assert!(reloaded_mid_off.graph.disconnect_edge("tx.mic", "text", "out.chatbox", "text").is_some());
+        assert!(reloaded_mid_off.graph.disconnect_edge("tx.send", "text", "out.chatbox", "text").is_some());
         reloaded_mid_off.sync_runtime_from_graph();
         assert!(!reloaded_mid_off.routes.get("mic_chatbox").on);
         assert_eq!(
@@ -2784,7 +2968,8 @@ mod tests {
             p.files = [files::SRT, 0, 0, 0];
             p.sync_graph();
             let gl_c = p.graph.add_node("core.glossary", [560, 80]).unwrap();
-            p.graph.connect_ports("tx.mic", "text", &gl_c, "text").unwrap();
+            p.graph.disconnect_edge("tx.send", "text", "out.file.mic.srt", "text").unwrap();
+            p.graph.connect_ports("tx.send", "text", &gl_c, "text").unwrap();
             p.graph.connect_ports(&gl_c, "text", "out.file.mic.srt", "text").unwrap();
             p.sync_runtime_from_graph();
             p
@@ -2826,5 +3011,177 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn legacy_four_translate_schema3_workflow_loads_without_rewriting_and_keeps_per_node_presets() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut legacy = approved(&core, "LegacyFourTx");
+        legacy.routes.get_mut("mic_chatbox").unwrap().translate = true;
+        legacy.routes.get_mut("chat_chatbox").unwrap().translate = false;
+        legacy.files = [files::SRT, 0, 0, 0];
+        legacy.graph = free_graph::FreeGraph::canonical_legacy_four_tx(
+            &legacy.routes,
+            &legacy.tab,
+            legacy.files,
+            &std::collections::HashMap::new(),
+        );
+        legacy.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap().confirm_consent();
+        // Give each legacy translator its own preset and exercise both node version 1 and version 2.
+        for (id, preset) in [("tx.mic", "1"), ("tx.chat", "2"), ("tx.speaker", "3"), ("tx.ocr", "2")] {
+            let node = legacy.graph.nodes.iter_mut().find(|n| n.id == id).unwrap();
+            node.set_own(&node_values::NodeValue::Languages(preset.into()));
+        }
+        let asr = legacy.graph.nodes.iter_mut().find(|n| n.id == "asr.mic").unwrap();
+        asr.kind = "core.asr.speechcpp".into();
+        asr.version = runtimes::OWN_RUNTIME;
+
+        let saved = core.save_project(legacy).unwrap();
+        let path = core.project_path(saved.id);
+        let raw_on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(raw_on_disk.contains("\"tx.mic\"") && raw_on_disk.contains("\"tx.ocr\""));
+        assert!(!raw_on_disk.contains("\"tx.send\"") && !raw_on_disk.contains("\"tx.receive\""));
+
+        // Reading must keep all 4 legacy translators untouched without rewriting the file on disk.
+        let mut loaded = core.saved_projects().into_iter().find(|p| p.id == saved.id).unwrap();
+        assert!(loaded.unresolved.is_empty(), "legacy 4-tx plan must stay editable: {:?}", loaded.unresolved);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw_on_disk);
+        assert_eq!(
+            TextSource::ALL.map(|src| loaded.preset_of(src)),
+            ["1", "2", "3", "2"]
+        );
+        assert!(loaded.routes.get("mic_chatbox").translate);
+        assert!(!loaded.routes.get("chat_chatbox").translate);
+        assert_eq!(loaded.files[0] & files::SRT, files::SRT);
+
+        // Cross-source rewiring on a legacy 4-tx plan is still rejected.
+        assert!(matches!(
+            loaded.graph.connect_ports("tx.chat", "text", "out.file.mic.srt", "text"),
+            Err(free_graph::GraphEditError::CanonicalFileSourceMismatch { expected_source }) if expected_source == "mic"
+        ));
+
+        // Explicit re-save keeps the user's legacy 4-translate nodes intact (no silent migration).
+        loaded.set_node_xy("tx.mic", [710, 48]);
+        let resaved = core.save_project(loaded).unwrap();
+        assert!(resaved.graph.nodes.iter().any(|n| n.id == "tx.mic"));
+        assert!(resaved.graph.nodes.iter().any(|n| n.id == "tx.chat"));
+        assert!(!resaved.graph.nodes.iter().any(|n| n.id == "tx.send"));
+        assert_eq!(resaved.graph.coordinates().get("tx.mic"), Some(&[710, 48]));
+    }
+
+    #[test]
+    fn chatbox_consent_stays_node_level_when_adding_second_sending_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = approved(&core, "NodeLevelConsent");
+        // Confirm Chatbox once at the node level.
+        let extra_chat = plan.graph.add_node("core.chat", [380, 320]).unwrap();
+        assert_eq!(
+            plan.graph.connect_ports(&extra_chat, "text", "out.chatbox", "text"),
+            Ok(free_graph::ConnectOutcome::Added)
+        );
+        // Existing confirmed Chatbox stays confirmed and enabled (no per-source re-confirmation).
+        let chatbox = plan.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap();
+        assert!(chatbox.consent_confirmed());
+        assert!(plan.graph.node_is_enabled_in_graph("out.chatbox"));
+        assert!(!chatbox.settings.contains_key("consentedSources"));
+        // Existing `tx.send -> out.chatbox` wire remains alongside the newly added wire.
+        assert!(plan.graph.edges.iter().any(|e| e.from[0] == "tx.send" && e.to[0] == "out.chatbox"));
+        assert!(plan.graph.edges.iter().any(|e| e.from[0] == extra_chat && e.to[0] == "out.chatbox"));
+
+        // Duplicating or sharing still clears node-level consent.
+        let copy = plan.duplicate("Copy".into());
+        let copy_cb = copy.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap();
+        assert!(!copy_cb.consent_confirmed());
+        assert_eq!(copy_cb.explicit_enabled(), Some(false));
+    }
+
+    #[test]
+    fn disabled_canonical_file_card_keeps_rewired_upstream_across_lane_translate_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = approved(&core, "DisabledFileLaneSync");
+
+        assert_eq!(plan.set_file_output_enabled(0, files::SRT, true), Ok(true));
+        assert_eq!(plan.files[0] & files::SRT, files::SRT);
+
+        // Turn the file card OFF via graph toggle so its bit clears while the card stays on canvas.
+        plan.graph.set_node_enabled("out.file.mic.srt", false).unwrap();
+        plan.sync_runtime_from_graph();
+        assert_eq!(plan.files[0] & files::SRT, 0);
+
+        // CLI disables mic translation (splitting the shared `tx.send` lane): the disabled file card
+        // must keep its incoming wire updated to `asr.mic`, stay OFF, and resume cleanly later.
+        plan.edit(graph::Edit::Set {
+            key: "route.mic_chatbox.translate".into(),
+            value: "false".into(),
+        })
+        .unwrap();
+        assert_eq!(plan.files[0] & files::SRT, 0, "disabled file card must not turn on by itself");
+        assert!(
+            plan.graph
+                .edges
+                .iter()
+                .any(|e| e.from[0] == "asr.mic" && e.to[0] == "out.file.mic.srt"),
+            "disabled file card must re-point to the lane's new upstream"
+        );
+        assert_eq!(plan.set_file_output_enabled(0, files::SRT, true), Ok(true));
+        assert_eq!(plan.files[0] & files::SRT, files::SRT);
+    }
+
+    #[test]
+    fn lane_translate_sync_never_restores_direct_chatbox_wire_around_required_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = approved(&core, "GuardedLaneSync");
+
+        // Replace direct `tx.send -> out.chatbox` with `tx.send -> g(requiredGuard) -> out.chatbox`.
+        let guard = plan.graph.add_node("core.glossary", [900, 84]).unwrap();
+        plan.graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == guard)
+            .unwrap()
+            .settings
+            .insert("requiredGuard".into(), json!(true));
+        plan.graph.disconnect_edge("tx.send", "text", "out.chatbox", "text").unwrap();
+        plan.graph.connect_ports("tx.send", "text", &guard, "text").unwrap();
+        plan.graph.connect_ports(&guard, "text", "out.chatbox", "text").unwrap();
+        plan.sync_runtime_from_graph();
+        assert!(plan.graph.validate().is_ok());
+
+        // Splitting `mic_chatbox.translate = false` via CLI cannot bypass `tx.send` without
+        // bypassing the required guard, so it must be refused and leave the guarded graph intact.
+        let before = plan.clone();
+        assert!(matches!(
+            plan.edit(graph::Edit::Set {
+                key: "route.mic_chatbox.translate".into(),
+                value: "false".into(),
+            }),
+            Err(graph::PlanError::UnsupportedInSchema)
+        ));
+        assert_eq!(plan, before);
+        assert!(!plan.graph.edges.iter().any(|e| e.from[0] == "asr.mic" && e.to[0] == "out.chatbox"));
+        assert!(!plan.graph.edges.iter().any(|e| e.from[0] == "tx.send" && e.to[0] == "out.chatbox"));
+
+        // Turning BOTH routes in the lane to `translate = false` updates `tx.send` in place
+        // without restoring a direct `tx.send -> out.chatbox` bypass wire.
+        plan.routes.get_mut("mic_chatbox").unwrap().translate = false;
+        plan.routes.get_mut("chat_chatbox").unwrap().translate = false;
+        plan.sync_graph();
+        assert!(plan.graph.validate().is_ok());
+        assert!(!plan.graph.edges.iter().any(|e| e.from[0] == "tx.send" && e.to[0] == "out.chatbox"));
+        assert!(plan.graph.edges.iter().any(|e| e.from[0] == guard && e.to[0] == "out.chatbox"));
+        assert_eq!(
+            plan.graph
+                .nodes
+                .iter()
+                .find(|n| n.id == "tx.send")
+                .unwrap()
+                .settings
+                .get("translate"),
+            Some(&json!(false))
+        );
     }
 }

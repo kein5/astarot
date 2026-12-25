@@ -377,8 +377,8 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
 
     // 2. Selecting a node opens the right overlay drawer at 1280x720 without pushing canvas.
     let canvas_w_before = app.node_graph().metrics.canvas_w;
-    click_access_node(&mut ctx, &mut target, &mut app, "03 翻訳");
-    assert_eq!(app.node_graph().selected_node_id(), Some("tx.mic"));
+    click_access_node(&mut ctx, &mut target, &mut app, "04 翻訳");
+    assert_eq!(app.node_graph().selected_node_id(), Some("tx.send"));
     assert!(app.node_graph().metrics.drawer_open);
     assert!(app.node_graph().metrics.right_drawer);
     assert!((app.node_graph().metrics.canvas_w - canvas_w_before).abs() < 0.5, "overlay must not push canvas");
@@ -539,7 +539,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     step_frames(&mut ctx, &mut target, &mut app, 3);
     save_offscreen_png(&target, "02-card-closeup-states-1280x720.png");
 
-    // 3. Pointer wiring + magnetic snap: drag from tx.mic output to glossary input (slightly offset to prove snapping).
+    // 3. Pointer wiring + magnetic snap: drag from asr.mic output to glossary input (slightly offset to prove snapping).
     let base_projects = Projects {
         default: run.realtime.backend().core().default_project(),
         active: None,
@@ -582,9 +582,9 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     app.node_graph_mut().canvas.preview_wire_override = None;
     step_frames(&mut ctx, &mut target, &mut app, 2);
 
-    // Actually drag wire from tx.mic:text -> glossary_id:text (with 14 px snap offset).
+    // Actually drag wire from asr.mic:text -> glossary_id:text (with 14 px snap offset).
     let proj_now = app.node_graph().current_project(&base_projects);
-    let from_pt = port_screen_pos(&app, &proj_now, "tx.mic", PortDirection::Out, "text");
+    let from_pt = port_screen_pos(&app, &proj_now, "asr.mic", PortDirection::Out, "text");
     let to_pt = port_screen_pos(&app, &proj_now, &glossary_id, PortDirection::In, "text");
     drag_between(&mut ctx, &mut target, &mut app, from_pt, (to_pt.0 - 12.0, to_pt.1 + 8.0));
     let after_wire = app.node_graph().current_project(&base_projects);
@@ -593,30 +593,28 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
             .graph
             .edges
             .iter()
-            .any(|e| e.from[0] == "tx.mic" && e.to[0] == glossary_id),
-        "magnetic snap drag should connect tx.mic -> {glossary_id}"
+            .any(|e| e.from[0] == "asr.mic" && e.to[0] == glossary_id),
+        "magnetic snap drag should connect asr.mic -> {glossary_id}"
     );
 
-    // Single-input replacement: drag tx.chat:text -> glossary_id:text -> replaces old wire + toast!
-    let from_chat = port_screen_pos(&app, &after_wire, "tx.chat", PortDirection::Out, "text");
+    // Multi-input addition: drag in.chat:text -> glossary_id:text -> keeps BOTH wires!
+    let from_chat = port_screen_pos(&app, &after_wire, "in.chat", PortDirection::Out, "text");
     let to_gloss = port_screen_pos(&app, &after_wire, &glossary_id, PortDirection::In, "text");
     drag_between(&mut ctx, &mut target, &mut app, from_chat, to_gloss);
-    let after_replace = app.node_graph().current_project(&base_projects);
-    assert!(after_replace.graph.edges.iter().any(|e| e.from[0] == "tx.chat" && e.to[0] == glossary_id));
-    assert!(!after_replace.graph.edges.iter().any(|e| e.from[0] == "tx.mic" && e.to[0] == glossary_id));
-    assert_eq!(
-        app.node_graph().toast_message(),
-        Some(ng::stage2::TOAST_REPLACED_INPUT.to_string().as_str())
-    );
+    let after_add = app.node_graph().current_project(&base_projects);
+    assert!(after_add.graph.edges.iter().any(|e| e.from[0] == "in.chat" && e.to[0] == glossary_id));
+    assert!(after_add.graph.edges.iter().any(|e| e.from[0] == "asr.mic" && e.to[0] == glossary_id));
 
-    // Undo restores tx.mic -> glossary_id! Redo brings back tx.chat -> glossary_id!
+    // Undo removes in.chat -> glossary_id while keeping asr.mic -> glossary_id; Redo restores both!
     click_access_node(&mut ctx, &mut target, &mut app, &ng::UNDO.to_string());
     assert!(app.node_graph().toast_message().is_none());
     let after_undo = app.node_graph().current_project(&base_projects);
-    assert!(after_undo.graph.edges.iter().any(|e| e.from[0] == "tx.mic" && e.to[0] == glossary_id));
+    assert!(after_undo.graph.edges.iter().any(|e| e.from[0] == "asr.mic" && e.to[0] == glossary_id));
+    assert!(!after_undo.graph.edges.iter().any(|e| e.from[0] == "in.chat" && e.to[0] == glossary_id));
     click_access_node(&mut ctx, &mut target, &mut app, &ng::REDO.to_string());
     let after_redo = app.node_graph().current_project(&base_projects);
-    assert!(after_redo.graph.edges.iter().any(|e| e.from[0] == "tx.chat" && e.to[0] == glossary_id));
+    assert!(after_redo.graph.edges.iter().any(|e| e.from[0] == "in.chat" && e.to[0] == glossary_id));
+    assert!(after_redo.graph.edges.iter().any(|e| e.from[0] == "asr.mic" && e.to[0] == glossary_id));
 
     // 4. Safety boundary via pointer wiring: dragging in.speaker:audio -> out.audio:audio MUST be rejected!
     let spk_pt = port_screen_pos(&app, &after_redo, "in.speaker", PortDirection::Out, "audio");
@@ -937,7 +935,7 @@ fn emergency_stop_restore_checks_real_switch_replies_budget_retry_and_panel_stop
     assert!(app.node_graph().has_pre_stop_snapshot());
     assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::stage2::STATUS_PREFIX_SAFE_MODE.to_string()))));
     save_offscreen_png(&target, "budget.png");
-    app.node_graph_mut().drawer = DetailDrawer::Node("tx.chat".into());
+    app.node_graph_mut().drawer = DetailDrawer::Node("tx.send".into());
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::stage2::INSPECTOR_STATUS_SAFE_MODE);
     save_offscreen_png(&target, "budget-inspector.png");
     ctx.input.push_key(Key::Escape);
@@ -1422,9 +1420,9 @@ fn overlay_geometry_open_close_minimal_pan_compact_680_and_emergency_stop() {
     assert_eq!(app.node_graph().drawer, DetailDrawer::Closed);
     assert_eq!(app.node_graph().selected_node_id(), Some("in.mic"), "× close must keep selection");
 
-    // Clicking node occluded under right overlay (09 仮想マイク on the far right) pans minimally to reveal it.
+    // Clicking node occluded under right overlay (08 仮想マイク on the far right) pans minimally to reveal it.
     let pan_before_occluded = app.node_graph().canvas.camera.pan_x;
-    click_access_node(&mut ctx, &mut target, &mut app, "09 仮想マイク");
+    click_access_node(&mut ctx, &mut target, &mut app, "08 仮想マイク");
     assert_eq!(app.node_graph().drawer, DetailDrawer::Node("out.audio".into()));
     let pan_after_occluded = app.node_graph().canvas.camera.pan_x;
     assert!(
@@ -1435,8 +1433,8 @@ fn overlay_geometry_open_close_minimal_pan_compact_680_and_emergency_stop() {
         .accessibility()
         .nodes
         .iter()
-        .find_map(|(_, n)| (n.role() == Role::Button && n.label()?.contains("09 仮想マイク")).then(|| n.bounds()).flatten())
-        .expect("09 output visible");
+        .find_map(|(_, n)| (n.role() == Role::Button && n.label()?.contains("08 仮想マイク")).then(|| n.bounds()).flatten())
+        .expect("08 output visible");
     let panel_now = app.node_graph().metrics.panel_rect.expect("panel rect");
     assert!(
         (out_bounds.x1 as f32) <= panel_now.x + 2.0,

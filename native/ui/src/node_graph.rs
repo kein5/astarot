@@ -3657,8 +3657,9 @@ pub(crate) mod tests {
         assert_eq!(auto_summary, ng::stage2::SUMMARY_AUTO_DEVICE.to_string());
 
         project.routes.get_mut("mic_chatbox").unwrap().translate = false;
+        project.routes.get_mut("chat_chatbox").unwrap().translate = false;
         project.sync_graph();
-        let tx_node = project.graph.nodes.iter().find(|n| n.id == "tx.mic").unwrap();
+        let tx_node = project.graph.nodes.iter().find(|n| n.id == "tx.send").unwrap();
         let tx_summary = catalog::real_status_summary(tx_node, &project, &project.config_summary);
         assert_eq!(
             tx_summary,
@@ -3789,21 +3790,24 @@ pub(crate) mod tests {
     fn translation_alone_marks_only_enabled_translation_cards_live() {
         let mut project = sample_projects().default;
         project.routes.get_mut("speaker_caption").unwrap().translate = false;
+        project.routes.get_mut("ocr_caption").unwrap().translate = false;
         project.sync_graph();
-        project.graph.set_node_enabled("tx.mic", false).unwrap();
-        project.graph.set_node_enabled("tx.chat", true).unwrap();
+        let extra = project.graph.add_node("core.translate", [728, 280]).unwrap();
+        project.graph.connect_ports("in.chat", "text", &extra, "text").unwrap();
+        project.graph.set_node_enabled("tx.send", false).unwrap();
+        project.graph.set_node_enabled(&extra, true).unwrap();
         let audience = LiveAudienceSummary { translation_live: true, ..Default::default() };
         let live = compute_live_node_ids(&project, &audience);
-        assert!(live.contains("tx.chat"));
-        assert!(!live.contains("tx.mic"));
-        assert!(!live.contains("tx.speaker"), "the route passes text through untranslated");
+        assert!(live.contains(&extra));
+        assert!(!live.contains("tx.send"));
+        assert!(!live.contains("tx.receive"), "the route passes text through untranslated");
         let listening = LiveAudienceSummary { listening_live: true, ..audience.clone() };
         let path = compute_live_node_ids(&project, &listening);
-        assert!(path.contains("out.caption") && !path.contains("tx.speaker"));
+        assert!(path.contains("out.caption") && !path.contains("tx.receive"));
         let cards = build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
         let state = |id: &str| cards.iter().find(|c| c.id == id).unwrap().card_state;
-        assert_eq!(state("tx.chat"), catalog::NodeCardState::Running);
-        assert_eq!(state("tx.mic"), catalog::NodeCardState::SelfOff);
+        assert_eq!(state(&extra), catalog::NodeCardState::Running);
+        assert_eq!(state("tx.send"), catalog::NodeCardState::SelfOff);
         assert!(project.graph.nodes.iter().filter(|n| live.contains(&n.id)).all(|n| n.kind == "core.translate"));
     }
 
@@ -3870,8 +3874,8 @@ pub(crate) mod tests {
         project.graph.set_node_enabled(&talk, true).unwrap();
         let typed = LiveAudienceSummary { manual_chat_live: true, ..Default::default() };
         let live = compute_live_node_ids(&project, &typed);
-        assert!(live.contains("in.chat") && live.contains("tx.chat") && live.contains("out.chatbox"));
-        assert!(!live.contains("tx.mic") && !live.contains(&talk));
+        assert!(live.contains("in.chat") && live.contains("tx.send") && live.contains("out.chatbox"));
+        assert!(!live.contains("in.mic") && !live.contains("asr.mic") && !live.contains(&talk));
         let ai = LiveAudienceSummary { talk_live: true, ..Default::default() };
         assert_eq!(compute_live_node_ids(&project, &ai), BTreeSet::from([talk]));
     }
@@ -3913,9 +3917,9 @@ pub(crate) mod tests {
         assert!(live.contains("out.caption"));
         assert!(live.contains("in.speaker"));
         assert!(live.contains("asr.speaker"));
-        assert!(live.contains("tx.speaker"));
+        assert!(live.contains("tx.receive"));
         assert!(!live.contains("in.ocr"), "idle OCR must not be marked live when only listening runs");
-        assert!(!live.contains("tx.ocr"), "idle OCR translate must not be marked live when only listening runs");
+        assert!(!live.contains("tx.send"), "idle outgoing translate must not be marked live when only listening runs");
         assert!(!live.contains("tts.self"), "idle TTS must not be marked live when only captions run");
         assert!(!live.contains("rvc.self"), "idle RVC must not be marked live when only captions run");
         assert!(!live.contains("out.audio"), "idle virtual mic must not be marked live when only captions run");
@@ -3931,7 +3935,7 @@ pub(crate) mod tests {
         let ocr_live = compute_live_node_ids(&projects.default, &ocr_only);
         assert!(ocr_live.contains("out.caption"));
         assert!(ocr_live.contains("in.ocr"));
-        assert!(ocr_live.contains("tx.ocr"));
+        assert!(ocr_live.contains("tx.receive"));
         assert!(!ocr_live.contains("in.speaker"), "idle speaker must not be marked live when only OCR runs");
 
         // 3. Caption label without listening_live/ocr_live flags must NOT fabricate live state.
@@ -3945,8 +3949,8 @@ pub(crate) mod tests {
         assert!(!unknown_live.contains("in.speaker"));
         assert!(!unknown_live.contains("in.ocr"));
 
-        // 4. Thread 10 regression: mic-only chatbox live must NOT mark typed chat (`in.chat`/`tx.chat`)
-        //    as live or include them in `pre_stop_snapshot`, even when both routes are ON.
+        // 4. Thread 10 regression: mic-only chatbox live must NOT mark typed chat (`in.chat`)
+        //    as live or include it in `pre_stop_snapshot`, even when both routes are ON.
         let mic_chatbox_only = LiveAudienceSummary {
             active_routes: vec![ng::sidebar::CHAT.to_string()],
             mic_chatbox_live: true,
@@ -3955,12 +3959,11 @@ pub(crate) mod tests {
         let mic_live = compute_live_node_ids(&projects.default, &mic_chatbox_only);
         assert!(mic_live.contains("in.mic"));
         assert!(mic_live.contains("asr.mic"));
-        assert!(mic_live.contains("tx.mic"));
+        assert!(mic_live.contains("tx.send"));
         assert!(mic_live.contains("out.chatbox"));
         assert!(!mic_live.contains("in.chat"), "idle typed chat must not be marked live when only mic runs");
-        assert!(!mic_live.contains("tx.chat"), "idle typed chat translate must not be marked live when only mic runs");
         let mic_snap = NodeGraphViewState::capture_stop_snapshot_for_audience(&projects.default, &mic_chatbox_only);
-        assert!(!mic_snap.active_node_ids.iter().any(|id| id == "in.chat" || id == "tx.chat"));
+        assert!(!mic_snap.active_node_ids.iter().any(|id| id == "in.chat"));
 
         // 5. Thread 8 regression: when `audience.any_live()` is true (listening live) on a graph with
         //    no enabled speaker->caption path, `capture_stop_snapshot_for_audience` must store an
@@ -4150,7 +4153,7 @@ pub(crate) mod tests {
     fn aligning_a_selection_moves_only_its_nodes_along_one_axis_in_one_undo_step() {
         let _lang = astarot_i18n::testing::use_language("en");
         // Neither the leftmost nor the topmost node comes first or last in the selection.
-        let start = [("asr.mic", [400, 300]), ("in.chat", [90, 260]), ("in.mic", [700, 40]), ("tx.mic", [500, 520])];
+        let start = [("asr.mic", [400, 300]), ("in.chat", [90, 260]), ("in.mic", [700, 40]), ("tx.send", [500, 520])];
         let ids = start.map(|(id, _)| id);
         for (button, aligned) in [
             (ng::stage2::SELECTION_ALIGN_LEFT, [[90, 300], [90, 260], [90, 40], [90, 520]]),
@@ -4215,9 +4218,9 @@ pub(crate) mod tests {
     #[test]
     fn deleting_a_selection_takes_its_wires_and_switches_off_the_route_through_it() {
         let _lang = astarot_i18n::testing::use_language("en");
-        let gone = ["asr.mic", "tx.mic"];
+        let gone = ["in.mic", "asr.mic"];
         // The details of a node that stays remain open. Those of a node that goes close.
-        for (inspected, stays) in [("tx.mic", false), ("tx.chat", true)] {
+        for (inspected, stays) in [("asr.mic", false), ("tx.send", true)] {
             let mut stage = EditStage::open(agree_to_chatbox);
             let before = stage.plan();
             assert!(before.routes.get("mic_chatbox").on && before.routes.get("chat_chatbox").on);
@@ -4248,25 +4251,25 @@ pub(crate) mod tests {
         let _lang = astarot_i18n::testing::use_language("en");
         let mut stage = EditStage::open(|plan| {
             for node in &mut plan.graph.nodes {
-                if matches!(node.id.as_str(), "tx.mic" | "tx.chat") {
+                if matches!(node.id.as_str(), "tx.send" | "tx.receive") {
                     node.settings.insert("requiredGuard".into(), true.into());
                 }
             }
         });
         let before = stage.plan();
-        stage.select(&["out.audio", "tx.mic"]);
+        stage.select(&["out.audio", "tx.send"]);
         stage.press_in_toolbox(ng::stage2::SELECTION_DELETE);
         let expected = without_nodes(&before, &["out.audio"]);
         assert_eq!(stage.plan(), expected);
         let removed = tr!(ng::stage2::TOAST_NODES_DELETED, count = 1).to_string();
         assert_eq!(stage.toast(), Some(removed.as_str()));
 
-        stage.select(&["tx.chat", "tx.mic"]);
+        stage.select(&["tx.receive", "tx.send"]);
         stage.press_in_toolbox(ng::stage2::SELECTION_DELETE);
         assert_eq!(stage.plan(), expected);
         assert_eq!(stage.toast(), Some(ng::stage2::TOAST_GUARD_BYPASS.to_string().as_str()));
         assert!(!stage.page.view.toast.as_ref().unwrap().can_undo);
-        assert_eq!(stage.selection(), ["tx.chat", "tx.mic"]);
+        assert_eq!(stage.selection(), ["tx.receive", "tx.send"]);
         // The refusal is no edit: one Undo goes back to before the first press.
         stage.key(Key::Undo);
         assert_eq!(stage.plan(), before);
@@ -4300,16 +4303,16 @@ pub(crate) mod tests {
         let mut stage = EditStage::open(agree_to_chatbox);
         let before = stage.plan();
         let wire = EdgeKey {
-            from_node: "tx.mic".into(),
+            from_node: "asr.mic".into(),
             from_port: "text".into(),
-            to_node: "out.chatbox".into(),
+            to_node: "tx.send".into(),
             to_port: "text".into(),
         };
         let end = |id: &str, dir| {
             let node = before.graph.nodes.iter().find(|n| n.id == id).unwrap();
             canvas::port_graph_position(node, dir, "text").unwrap()
         };
-        let (from, to) = (end("tx.mic", PortDirection::Out), end("out.chatbox", PortDirection::In));
+        let (from, to) = (end("asr.mic", PortDirection::Out), end("tx.send", PortDirection::In));
         let middle = stage.on_screen(((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0));
         stage.drag(middle, middle);
         assert_eq!(stage.page.view.canvas.selected_edge.as_ref(), Some(&wire));
@@ -4422,7 +4425,7 @@ pub(crate) mod tests {
         project.sync_graph();
         let audience = LiveAudienceSummary { recording_files: Some(1), ..Default::default() };
         let ids = compute_live_node_ids(&project, &audience);
-        for id in ["in.mic", "asr.mic", "tx.mic", "out.file.mic.srt"] {
+        for id in ["in.mic", "asr.mic", "tx.send", "out.file.mic.srt"] {
             assert!(ids.contains(id), "{id}: {ids:?}");
         }
         assert!(!ids.contains("out.chatbox"));

@@ -1494,8 +1494,8 @@ fn a_node_preset_on_another_tab_falls_back_to_local_on_failure_and_key_deletion(
 
         let core = ui.backend.core();
         let mut plan = core.default_project().duplicate("Node preset".into());
-        let chat = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.chat").unwrap();
-        assert!(chat.set_own(&NodeValue::Languages("2".into())));
+        let send = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.send").unwrap();
+        assert!(send.set_own(&NodeValue::Languages("2".into())));
         let saved = core.save_project(plan).unwrap();
         ui.ok("/set/disable/translation", None);
         assert!(core.activate_workflow(saved, core.revoke_delivery()));
@@ -1548,8 +1548,8 @@ fn a_saved_workflow_falls_back_even_when_common_languages_changed_and_settles_si
 
     let core = ui.backend.core();
     let mut plan = core.default_project().duplicate("Shared provider".into());
-    let chat = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.chat").unwrap();
-    assert!(chat.set_own(&NodeValue::Languages("2".into())));
+    let send = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.send").unwrap();
+    assert!(send.set_own(&NodeValue::Languages("2".into())));
     let saved = core.save_project(plan).unwrap();
     ui.ok("/set/disable/translation", None);
     assert!(core.activate_workflow(saved, core.revoke_delivery()));

@@ -511,8 +511,8 @@ mod tests {
             ("in.mic", NodeValue::Output { id: "a".into(), name: "A".into() }),
             ("in.mic", NodeValue::Capture(Saved { id: "a\nb".into(), ..fixed("desk") })),
             ("in.mic", NodeValue::Languages("2".into())),
-            ("tx.mic", NodeValue::Languages("4".into())),
-            ("tx.mic", NodeValue::Languages(String::new())),
+            ("tx.send", NodeValue::Languages("4".into())),
+            ("tx.send", NodeValue::Languages(String::new())),
             ("out.audio", NodeValue::Capture(fixed("desk"))),
             ("out.audio", NodeValue::Output { id: "x".repeat(513), name: String::new() }),
             ("tts.self", NodeValue::Voice("x".repeat(129))),
@@ -549,25 +549,25 @@ mod tests {
         let mut plan = core.default_project().duplicate("Two languages".into());
         let presets = |plan: &Project| TextSource::ALL.map(|source| plan.preset_of(source).to_owned());
         assert_eq!((presets(&plan), plan.presets_in_use()), (["1", "1", "1", "1"].map(String::from), vec!["1"]));
-        assert!(node(&mut plan.graph, "tx.speaker").set_own(&NodeValue::Languages("2".into())));
-        assert!(node(&mut plan.graph, "tx.ocr").set_own(&NodeValue::Languages("3".into())));
-        assert_eq!((presets(&plan), plan.presets_in_use()), (["1", "1", "2", "3"].map(String::from), vec!["1", "2", "3"]));
-        assert_eq!(plan.languages(), ["1", "2", "3"].map(|tab| plan.languages_of(tab)).join(" / "));
+        assert!(node(&mut plan.graph, "tx.receive").set_own(&NodeValue::Languages("2".into())));
+        assert_eq!((presets(&plan), plan.presets_in_use()), (["1", "1", "2", "2"].map(String::from), vec!["1", "2"]));
+        assert_eq!(plan.languages(), ["1", "2"].map(|tab| plan.languages_of(tab)).join(" / "));
         // A translation of what others say goes the other way.
         let at = |plan: &Project, id: &str| plan.languages_at(plan.graph.nodes.iter().find(|node| node.id == id).unwrap(), "2");
-        assert_eq!(["tx.mic", "tx.chat", "tx.speaker", "tx.ocr"].map(|id| at(&plan, id)), ["Japanese → English", "Japanese → English", "English → Japanese", "English → Japanese"]);
+        assert_eq!(["tx.send", "tx.receive"].map(|id| at(&plan, id)), ["Japanese → English", "English → Japanese"]);
         // The workflow's preset moves the translations without one of their own.
         plan.tab = "3".into();
         plan.sync_graph();
-        assert_eq!((presets(&plan), plan.presets_in_use()), (["3", "3", "2", "3"].map(String::from), vec!["2", "3"]));
+        assert_eq!((presets(&plan), plan.presets_in_use()), (["3", "3", "2", "2"].map(String::from), vec!["2", "3"]));
         assert!(plan.is_runtime_in_sync_with_graph());
         // A route that is off keeps the languages of its translation.
         plan.routes.get_mut("speaker_caption").unwrap().on = false;
+        plan.routes.get_mut("ocr_caption").unwrap().on = false;
         plan.sync_graph();
-        assert!(!plan.graph.node_is_enabled_in_graph("tx.speaker"));
+        assert!(!plan.graph.node_is_enabled_in_graph("tx.receive"));
         assert_eq!(plan.preset_of(Speaker), "2");
         for broken in [json!("4"), json!(2), Value::Null] {
-            node(&mut plan.graph, "tx.speaker").settings.insert(LANGUAGES.into(), broken.clone());
+            node(&mut plan.graph, "tx.receive").settings.insert(LANGUAGES.into(), broken.clone());
             assert_eq!(plan.preset_of(Speaker), "3", "{broken}");
         }
         // A source without a translation follows the workflow, and one that is not there uses none.
@@ -587,31 +587,28 @@ mod tests {
         let mut plan = core.default_project().duplicate("Two translations".into());
         node(&mut plan.graph, "out.chatbox").confirm_consent();
         plan.graph.set_node_enabled("out.chatbox", true).unwrap();
-        let second = plan.graph.duplicate_node("tx.mic", [40, 40]).unwrap();
+        let second = plan.graph.duplicate_node("tx.send", [40, 40]).unwrap();
         plan.graph.set_node_enabled(&second, true).unwrap();
         node(&mut plan.graph, &second).set_own(&NodeValue::Languages("2".into()));
         assert!(plan.used_instead(&second).is_none(), "nothing reaches it: its card says so");
         plan.graph.connect_ports("asr.mic", "text", &second, "text").unwrap();
         let instead = |plan: &Project, id: &str| plan.used_instead(id).map(|node| node.id.clone());
-        assert_eq!((plan.preset_of(TextSource::Mic), instead(&plan, &second).as_deref()), ("1", Some("tx.mic")));
-        assert_eq!(instead(&plan, "tx.mic"), None);
+        assert_eq!((plan.preset_of(TextSource::Mic), instead(&plan, &second).as_deref()), ("1", Some("tx.send")));
+        assert_eq!(instead(&plan, "tx.send"), None);
         assert_eq!(plan.languages_at(plan.graph.nodes.iter().find(|node| node.id == second).unwrap(), "1"), plan.languages_of("1"));
         // With the same languages it makes no difference which one is used.
         node(&mut plan.graph, &second).set_own(&NodeValue::Languages("1".into()));
         assert_eq!(instead(&plan, &second), None);
-        // Typed chat goes through it too, and through no other: it is in use. A press on a port
-        // replaces its wire, and a file can hold more of them.
+        // Typed chat goes through `second` too, and through no other: it is in use.
         node(&mut plan.graph, &second).set_own(&NodeValue::Languages("2".into()));
         plan.graph.connect_ports(&second, "text", "out.chatbox", "text").unwrap();
-        let mut typed = plan.graph.edges.iter().find(|edge| edge.to[0] == second).unwrap().clone();
-        typed.from[0] = "in.chat".into();
-        plan.graph.edges.retain(|edge| edge.from[0] != "in.chat");
-        plan.graph.edges.push(typed);
+        plan.graph.disconnect_edge("in.chat", "text", "tx.send", "text").unwrap();
+        plan.graph.connect_ports("in.chat", "text", &second, "text").unwrap();
         assert_eq!((plan.preset_of(TextSource::Chat), plan.preset_of(TextSource::Mic)), ("2", "1"));
         assert_eq!(instead(&plan, &second), None);
         // The first one goes nowhere: the microphone takes the second too.
-        plan.graph.edges.retain(|edge| edge.from[0] != "tx.mic");
-        assert_eq!((plan.preset_of(TextSource::Mic), instead(&plan, "tx.mic")), ("2", Some(second)));
+        plan.graph.edges.retain(|edge| edge.from[0] != "tx.send");
+        assert_eq!((plan.preset_of(TextSource::Mic), instead(&plan, "tx.send")), ("2", Some(second)));
     }
 
     #[test]
@@ -659,7 +656,7 @@ mod tests {
             ("rvc.self", NodeValue::Pitch(3)),
             ("rvc.self", NodeValue::IndexRate(0.5)),
             (copy.as_str(), NodeValue::Pitch(-5)),
-            ("tx.speaker", NodeValue::Languages("2".into())),
+            ("tx.receive", NodeValue::Languages("2".into())),
             ("out.audio", NodeValue::Output { id: "headphones".into(), name: "Headphones".into() }),
         ] {
             assert!(node(&mut plan.graph, id).set_own(&value), "{id} {value:?}");
@@ -688,7 +685,7 @@ mod tests {
         assert_eq!(stored("in.speaker")["device"], json!({ "auto": true }));
         assert_eq!((read.preset_of(TextSource::Speaker), read.preset_of(TextSource::Mic)), ("2", "1"));
         // An older version reads the preset of the workflow here, and one on every translation.
-        assert_eq!((stored("tx.speaker")["languagePreset"].clone(), stored("tx.speaker")["tab"].clone(), raw["tab"].clone()), (json!("2"), json!("1"), json!("1")));
+        assert_eq!((stored("tx.receive")["languagePreset"].clone(), stored("tx.receive")["tab"].clone(), raw["tab"].clone()), (json!("2"), json!("1"), json!("1")));
         assert_eq!((stored("rvc.self")["pitch"].clone(), stored("rvc.self")["indexRate"].clone()), (json!(3), json!(0.5)));
         // A shared file leaves the devices and the names of this PC behind.
         let shared = read.share();
