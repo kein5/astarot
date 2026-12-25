@@ -366,6 +366,7 @@ enum DragGesture {
     /// stays true while the button is held, and a frame can build the canvas more than once.
     Switch { id: String },
     Wire(WireDragState),
+    CancelledWire,
     Marquee {
         start_local: (f32, f32),
         current_local: (f32, f32),
@@ -847,6 +848,10 @@ impl GraphCanvas {
 
         let camera = self.camera;
         let palette = theme.palette;
+        // Cancel before computing the preview, even if Escape and release share a frame.
+        if matches!(self.drag, Some(DragGesture::Wire(_))) && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
+            self.drag = Some(DragGesture::CancelledWire);
+        }
         let active_wire = self.active_wire().cloned();
         let kb_wire = self.keyboard_wire.clone();
         let placing_kind = self.placing_kind.clone();
@@ -970,6 +975,19 @@ impl GraphCanvas {
                 None
             };
 
+        let badge_layout = wire_preview.as_ref().filter(|tp| tp.mode != WirePreviewMode::Connect).and_then(|tp| {
+            let anchor = if active_wire.as_ref().is_some_and(|w| w.from_dir == PortDirection::In) { &tp.from_node } else { &tp.to_node };
+            let local = |node: &GraphNode| {
+                let r = self.card(node);
+                let (x, y) = camera.graph_to_local(r.x, r.y);
+                Rect::new(x, y, r.w * camera.zoom, r.h * camera.zoom)
+            };
+            let card = local(nodes_by_id.get(anchor.as_str())?);
+            let name = &meta_by_id.get(anchor.as_str())?.title;
+            let mut occupied: Vec<_> = project.graph.nodes.iter().map(local).collect();
+            occupied.extend(wire_covers.iter().flatten().map(|r| Rect::new(r.x - self.viewport.x, r.y - self.viewport.y, r.w, r.h)));
+            Some((card, occupied, name))
+        });
         let pointer_for_ghost = ui.input().pointer;
         let viewport_prev = self.viewport;
         let ghost_preview = placing_kind.as_ref().and_then(|kind| {
@@ -1078,7 +1096,6 @@ impl GraphCanvas {
                                 }
                             }
 
-                            let shared_peers = super::catalog::shared_server_peers(project, catalog, &meta.id);
                             let mut actions = Vec::new();
                             let (resp, rows, toggled) = ui.key(("ng-node", meta.id.as_str()), |ui| {
                                 render_node_widget(
@@ -1087,7 +1104,7 @@ impl GraphCanvas {
                                     project,
                                     node,
                                     meta,
-                                    &shared_peers,
+                                    catalog,
                                     &mut settings,
                                     &mut actions,
                                     &mut self.hint,
@@ -1141,8 +1158,9 @@ impl GraphCanvas {
                     let _overlay = ui.canvas(Sizing::FILL, Sizing::FILL).paint(|p| {
                         if let Some((from_g, to_g, color, badge)) = temp_wire_preview {
                             paint_temp_wire(p, from_g, to_g, color, camera);
-                            if let Some((mode, at_g)) = badge {
-                                paint_wire_preview_badge(p, &badge_theme, at_g, mode, camera);
+                            if let (Some((mode, at_g)), Some((card, occupied, name))) = (badge, &badge_layout) {
+                                let (x, _) = camera.graph_to_local(at_g.0, at_g.1);
+                                paint_wire_preview_badge(p, &badge_theme, mode, x, *card, occupied, name);
                             }
                         }
                         if let Some((lx, ly, ref title, glyph, color, in_c, out_c)) = ghost_preview {
@@ -1769,6 +1787,13 @@ impl GraphCanvas {
         // 5. Continue or finish active drag gesture.
         if let Some(gesture) = self.drag.clone() {
             match gesture {
+                DragGesture::CancelledWire => {
+                    // CPUI keeps the source pressed until release. Do not start another gesture.
+                    if !ui.input().down {
+                        self.drag = None;
+                    }
+                    return;
+                }
                 DragGesture::Resize { .. } => return,
                 DragGesture::Pan { start_pointer, start_pan, mut moved, middle } => {
                     let still_down = if middle { ui.input().middle_down } else { ui.input().down };
@@ -2110,7 +2135,7 @@ fn render_node_widget(
     project: &Project,
     node: &GraphNode,
     meta: &NodeMeta,
-    shared_peers: &[String],
+    catalog: &[NodeMeta],
     settings: &mut CardSettings<'_>,
     actions: &mut Vec<InspectorAction>,
     hint: &mut Option<(Response, String)>,
@@ -2180,7 +2205,11 @@ fn render_node_widget(
         })
         .collect();
 
-    let ports = in_owned.iter().chain(&out_owned).map(|port| port.1.as_str()).collect::<Vec<_>>().join(", ");
+    let ports = if node.kind == "core.translate" {
+        ng::multi_input::TEXT_IN_OUT.to_string()
+    } else {
+        in_owned.iter().chain(&out_owned).map(|port| port.1.as_str()).collect::<Vec<_>>().join(", ")
+    };
     let aria = if ports.is_empty() { aria } else { format!("{aria}\n{ports}") };
     let title = meta.title.clone();
     let shorter = if node.custom_name().is_none() { super::catalog::shorter_card_names(&node.kind) } else { Vec::new() };
@@ -2293,7 +2322,17 @@ fn render_node_widget(
                 });
             });
             if active_wire.is_none() && !resp.pressed() && (resp.focused() || resp.hovered()) {
-                let mut tip = format!("{aria}\n{}", ng::RESIZE_HINT);
+                let rect = resp.rect();
+                let on_edge = ui.input().pointer.is_some_and(|(x, y)| {
+                    let x = (x - rect.x) / zoom.max(CARD_ZOOM_MIN) - PORT_OVERHANG;
+                    let y = (y - rect.y) / zoom.max(CARD_ZOOM_MIN);
+                    (x - width).abs() <= 9.0 && !matches!(hit_test_at(width, x, y, in_specs.len(), out_specs.len()), CardHitZone::Port { .. })
+                });
+                let mut tip = aria.strip_prefix(&format!("{:02} ", meta.number)).unwrap_or(&aria).to_owned();
+                if (resp.hovered() && on_edge) || (resp.focused() && !resp.hovered()) {
+                    tip = format!("{tip}\n{}", ng::RESIZE_HINT);
+                }
+                let shared_peers = super::catalog::shared_server_peers(project, catalog, &meta.id);
                 if !shared_peers.is_empty() {
                     let sep = astarot_i18n::keys::io_flow::LIST_SEPARATOR.to_string();
                     let shared = tr!(ng::multi_input::SHARED_SERVER_WITH, names = shared_peers.join(&sep)).to_string();
@@ -2725,13 +2764,28 @@ fn paint_temp_wire(
     );
 }
 
-/// Paints a compact pill badge beside the snapped target port indicating add vs replace during wiring.
+/// Try the space above and below the card before falling back to the foot of the canvas.
+fn badge_position(port_x: f32, card: Rect, occupied: &[Rect], (vw, vh): (f32, f32), (w, h): (f32, f32)) -> Option<(f32, f32)> {
+    if vw < w + 12.0 {
+        return None;
+    }
+    let x = (port_x - w * 0.5).clamp(6.0, vw - w - 6.0);
+    [card.y - h - 8.0, card.y + card.h + 8.0].into_iter().find_map(|y| {
+        let clear = y >= 6.0 && y + h <= vh - 6.0 && occupied.iter().all(|r| {
+            x + w + 4.0 <= r.x || r.x + r.w + 4.0 <= x || y + h + 4.0 <= r.y || r.y + r.h + 4.0 <= y
+        });
+        clear.then_some((x, y))
+    })
+}
+
 fn paint_wire_preview_badge(
     p: &mut cpui::Painter<'_>,
     theme: &SegalTheme,
-    at_g: (f32, f32),
     mode: WirePreviewMode,
-    camera: Camera,
+    port_x: f32,
+    card: Rect,
+    occupied: &[Rect],
+    name: &str,
 ) {
     let (label, accent) = match mode {
         WirePreviewMode::Add => (ng::multi_input::WIRE_ADD_BADGE.to_string(), theme.palette.primary),
@@ -2739,15 +2793,21 @@ fn paint_wire_preview_badge(
         WirePreviewMode::AlreadyConnected => (ng::multi_input::WIRE_ALREADY_CONNECTED.to_string(), theme.palette.secondary_text),
         WirePreviewMode::Connect => return,
     };
-    let (lx, ly) = camera.graph_to_local(at_g.0, at_g.1);
+
     let font = cpui::Font::ui(theme.typography.description.clamp(11.0, 14.0)).weight(FontWeight::SEMIBOLD);
-    let text_w = p.measure(font, &label).ceil();
     let pad_x = 8.0;
-    let pill_w = text_w + pad_x * 2.0;
-    let pill_h = (font.size + 8.0).ceil();
     let (vw, vh) = p.size();
-    let x = (lx - pill_w * 0.5).clamp(6.0, (vw - pill_w - 6.0).max(6.0));
-    let y = (ly - pill_h - 14.0).clamp(6.0, (vh - pill_h - 6.0).max(6.0));
+    let pill_h = (font.size + 8.0).ceil();
+    let width = p.measure(font, &label).ceil() + pad_x * 2.0;
+    let (label, x, y, pill_w) = if let Some((x, y)) = badge_position(port_x, card, occupied, (vw, vh), (width, pill_h)) {
+        (label, x, y, width)
+    } else {
+        let room = (vw - width - 28.0).max(0.0);
+        let title = segal_cpui::middle_ellipsis(name, room, |s| p.measure(font, s));
+        let words = format!("{title}  {label}");
+        let width = p.measure(font, &words).ceil() + pad_x * 2.0;
+        (words, ((vw - width) * 0.5).max(0.0), (vh - pill_h - 8.0).max(0.0), width)
+    };
     let r = pill_h * 0.5;
     p.rounded(Rect::new(x - 1.0, y - 1.0, pill_w + 2.0, pill_h + 2.0), r + 1.0, accent.alpha(0.85));
     p.rounded(Rect::new(x, y, pill_w, pill_h), r, theme.palette.surface_elevated);
@@ -3312,6 +3372,68 @@ mod tests {
                 find_nearest_compatible_port_visible(&nodes_by_id, &wire, WIRE_SNAP_RADIUS, cam, viewport, &covers),
                 None
             );
+        }
+    }
+
+    #[test]
+    fn preview_avoids_cards_or_uses_the_footer() {
+        let card = Rect::new(160., 60., 200., 90.);
+        let above = Rect::new(120., 0., 100., 60.);
+        let below = Rect::new(120., 150., 100., 60.);
+        let place = |occupied: &[Rect]| badge_position(160., card, occupied, (500., 300.), (80., 24.));
+        assert_eq!(place(&[card]), Some((120., 28.)));
+        assert_eq!(place(&[card, above]), Some((120., 158.)));
+        assert_eq!(place(&[card, above, below]), None);
+    }
+
+    #[test]
+    fn escape_discards_a_drag_before_add_replace_or_link_release() {
+        struct Host {
+            canvas: GraphCanvas,
+            project: Project,
+            settings: NodeSettings,
+            events: Vec<CanvasEvent>,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let catalog = super::super::search::build_node_catalog(&self.project);
+                let settings = CardSettings { state: &mut self.settings, can_edit: true, unlocked: true };
+                self.events.extend(self.canvas.show(ui, &SegalTheme::lilac(), &self.project, &catalog, None, true, true, false, false, settings));
+            }
+        }
+        for (kind, port, destination, expected) in [
+            ("core.chat", "text", "tx.send", Some(WirePreviewMode::Add)),
+            ("core.mic", "audio", "asr.mic", Some(WirePreviewMode::Replace)),
+            ("core.chat", "text", "tx.send", None),
+        ] {
+            let mut project = sample_project();
+            let source = project.graph.add_node(kind, [0, 600]).unwrap();
+            let node = project.graph.nodes.iter().find(|n| n.id == destination).unwrap();
+            let at = port_graph_position(node, PortDirection::In, port).unwrap();
+            let mut host = Host { canvas: GraphCanvas::default(), project, settings: NodeSettings::default(), events: vec![] };
+            let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::new(900., 600., 1.).unwrap();
+            host.canvas.camera = Camera::looking_at(at, 1., (450., 300.));
+            let _ = ctx.frame(&mut target, &mut host);
+            let pointer = if expected.is_some() { (450., 300.) } else { (450., 24.) };
+            ctx.input.pointer = Some(pointer);
+            ctx.input.down = true;
+            host.canvas.drag = Some(DragGesture::Wire(WireDragState {
+                from_node: source, from_port: port.into(), from_dir: PortDirection::Out,
+                port_kind: if port == "text" { PortKind::Text } else { PortKind::Audio },
+                current_graph: host.canvas.camera.local_to_graph(pointer.0, pointer.1),
+            }));
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.canvas.wire_preview.as_ref().map(|w| w.mode), expected);
+            ctx.input.push_key(Key::Escape);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert!(host.canvas.active_wire().is_none() && host.canvas.wire_preview.is_none());
+            ctx.input.down = false;
+            ctx.input.released = true;
+            let _ = ctx.frame(&mut target, &mut host);
+            assert!(host.canvas.drag.is_none());
+            assert!(!host.events.iter().any(|e| matches!(e, CanvasEvent::ConnectPorts { .. } | CanvasEvent::LinkRelease(_))));
         }
     }
 
