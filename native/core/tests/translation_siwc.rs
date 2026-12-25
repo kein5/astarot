@@ -340,7 +340,7 @@ fn chatgpt_plan_503_preserves_credentials_and_stop_all_cancels_in_flight() {
     assert_eq!(status_after_503["rate_limited"], false);
     assert!(vault.snapshot().values().any(|v| v.contains("initial-access-tok")));
 
-    // CT-17: Stop All cancels an in-flight SIWC request promptly.
+    // Stop All cancels an in-flight SIWC request promptly.
     *mock.responses_status.lock().unwrap() = 200;
     let gate = Arc::new(std::sync::Barrier::new(2));
     *mock.responses_gate.lock().unwrap() = Some(Arc::clone(&gate));
