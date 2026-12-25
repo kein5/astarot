@@ -411,6 +411,25 @@ impl PluginsPage {
                                                 }
                                             });
 
+                                            if !entry.manifest.files.is_empty() {
+                                                ui.column().w_fill().gap(2.0).children(|ui| {
+                                                    ui.text(tr!(t::PLUGIN_BUNDLED_FILES))
+                                                        .w_fill()
+                                                        .text_size(theme.typography.description)
+                                                        .font_weight(FontWeight::SEMIBOLD);
+                                                    for (idx, file) in entry.manifest.files.iter().enumerate() {
+                                                        ui.key(("bundled-file", idx), |ui| {
+                                                            let short = &file.sha256[..file.sha256.len().min(12)];
+                                                            ui.text(&format!("{} · {short}…", file.path))
+                                                                .w_fill()
+                                                                .mono()
+                                                                .text_size(theme.typography.description)
+                                                                .text_color(theme.palette.secondary_text);
+                                                        });
+                                                    }
+                                                });
+                                            }
+
                                             ui.row()
                                                 .w_fill()
                                                 .flex_wrap()

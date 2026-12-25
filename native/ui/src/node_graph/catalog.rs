@@ -1112,6 +1112,32 @@ pub fn show_plugin_consent_body(
             }
         });
 
+    if !info.files.is_empty() {
+        ui.column()
+            .w_fill()
+            .bg(theme.palette.surface)
+            .rounded(theme.radii.control)
+            .border(1.0, theme.palette.border)
+            .p(theme.spacing.small)
+            .gap(theme.spacing.xsmall)
+            .children(|ui| {
+                ui.text(ng::stage2::PLUGIN_BUNDLED_FILES)
+                    .w_fill()
+                    .text_size(theme.typography.description)
+                    .font_weight(FontWeight::SEMIBOLD);
+                for (idx, file) in info.files.iter().enumerate() {
+                    ui.key(("plugin-consent-file", idx), |ui| {
+                        let short = &file.sha256[..file.sha256.len().min(12)];
+                        ui.text(&format!("{} · {short}…", file.path))
+                            .w_fill()
+                            .mono()
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.secondary_text);
+                    });
+                }
+            });
+    }
+
     let items = [
         ng::stage2::PLUGIN_DATA.to_string(),
         ng::stage2::PLUGIN_RIGHTS.to_string(),
