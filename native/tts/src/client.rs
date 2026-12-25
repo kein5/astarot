@@ -32,6 +32,7 @@ pub struct SpeechCppTts {
     host: String,
     port: u16,
     loopback: bool,
+    auth_key: Option<String>,
     timeout: Duration,
     first_audio_timeout: Duration,
     adaptive_reads: bool,
@@ -63,6 +64,7 @@ impl SpeechCppTts {
             host,
             port: parsed.port,
             loopback,
+            auth_key: None,
             base_url,
             timeout,
             first_audio_timeout,
@@ -70,6 +72,19 @@ impl SpeechCppTts {
             monitors: listener_monitors().clone(),
             probe: std::sync::Arc::new(listener_missing),
         })
+    }
+
+    /// Optional `Authorization: Bearer` key sent to an external speech server (ADR-030).
+    /// Empty or invalid keys are ignored so no header is sent.
+    pub fn with_auth_key(mut self, key: Option<String>) -> Self {
+        self.auth_key = key
+            .map(|k| k.trim().to_owned())
+            .filter(|k| !k.is_empty() && k.len() <= 4096 && k.bytes().all(|b| b.is_ascii_graphic()));
+        self
+    }
+
+    fn auth_header(&self) -> Option<String> {
+        self.auth_key.as_ref().map(|key| format!("Bearer {key}"))
     }
 
     /// Use another listener registry and probe (tests, or a second runtime).
@@ -104,7 +119,9 @@ impl SpeechCppTts {
         token.check()?;
         connection.set_deadline(Some(Instant::now() + self.first_audio_timeout));
         let body = serde_json::json!({ "input": WARM_UP_TEXT, "voice": voice, "language": language, "response_format": "pcm", "max_seconds": WARM_UP_SECONDS });
-        connection.send("POST", "/v1/audio/speech", &[], Some(("application/json", body.to_string().as_bytes()))).map_err(failed)?;
+        let auth = self.auth_header();
+        let headers: Vec<(&str, &str)> = auth.as_deref().map(|v| ("Authorization", v)).into_iter().collect();
+        connection.send("POST", "/v1/audio/speech", &headers, Some(("application/json", body.to_string().as_bytes()))).map_err(failed)?;
         let mut response = connection.response().map_err(failed)?;
         if response.status != 200 {
             return Err(SpeechError::http_status(response.status));
@@ -149,7 +166,9 @@ impl SpeechCppTts {
         if Instant::now() >= deadline {
             return Err(SpeechError::new(error_code));
         }
-        connection.send("GET", path, &[], None).map_err(|_| fail(token))?;
+        let auth = self.auth_header();
+        let headers: Vec<(&str, &str)> = auth.as_deref().map(|v| ("Authorization", v)).into_iter().collect();
+        connection.send("GET", path, &headers, None).map_err(|_| fail(token))?;
         let mut response = connection.response().map_err(|_| fail(token))?;
         let body = response.read_body(limit).map_err(|_| fail(token))?;
         token.check()?;
@@ -338,7 +357,9 @@ impl PcmStream {
         token.check()?;
         let body = serde_json::to_vec(&SpeechBody { model, input: &input, voice: &voice, language: &language, response_format: "pcm", seed, instructions, voice_caption, codec_decoder })
             .expect("strings and integers always serialize");
-        connection.send("POST", "/v1/audio/speech", &[], Some(("application/json", &body))).map_err(|e| transport(e, false))?;
+        let auth = client.auth_header();
+        let headers: Vec<(&str, &str)> = auth.as_deref().map(|v| ("Authorization", v)).into_iter().collect();
+        connection.send("POST", "/v1/audio/speech", &headers, Some(("application/json", &body))).map_err(|e| transport(e, false))?;
         let requested_at = Instant::now();
         let first_audio_deadline = requested_at + client.first_audio_timeout;
         connection.set_timeout(Some(client.first_audio_timeout));
@@ -550,5 +571,51 @@ mod tests {
         let _ = server.join();
         assert_eq!(err.code(), Code::SpeechServerNotReady.as_str());
         assert!(elapsed < Duration::from_millis(1200), "check_health waited {elapsed:?}");
+    }
+
+    #[test]
+    fn optional_bearer_auth_is_sent_on_requests_and_redacted_in_debug() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let recorded = seen.clone();
+        let server = std::thread::spawn(move || {
+            for idx in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                recorded.lock().unwrap().push(req);
+                let reply: &[u8] = match idx {
+                    0 | 1 => b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"status\":\"ok\"}",
+                    _ => b"HTTP/1.1 200 OK\r\nContent-Type: audio/pcm\r\nX-Sample-Rate: 24000\r\nContent-Length: 4\r\nConnection: close\r\n\r\n\x01\x00\x02\x00",
+                };
+                stream.write_all(reply).unwrap();
+            }
+        });
+
+        let base = format!("http://127.0.0.1:{port}");
+        let plain = SpeechCppTts::new(&base).unwrap();
+        plain.check_health().unwrap();
+
+        let key = "test-bearer-value";
+        let authed = SpeechCppTts::new(&base).unwrap().with_auth_key(Some(key.into()));
+        assert!(!format!("{authed:?}").contains(key));
+        authed.check_health().unwrap();
+        authed.warm_up("v", "ja", &CancelToken::new()).unwrap();
+        let frames: Vec<_> = authed.synthesize_stream("hello", "v", "ja", &CancelToken::new(), &SynthesisOptions::default()).collect();
+        assert_eq!(frames.len(), 1);
+        assert!(frames[0].is_ok());
+
+        server.join().unwrap();
+        let requests = seen.lock().unwrap();
+        assert!(!requests[0].to_ascii_lowercase().contains("authorization:"), "plain request must omit Authorization");
+        let expected_header = format!("Authorization: Bearer {key}\r\n");
+        for (i, req) in requests[1..].iter().enumerate() {
+            assert!(req.contains(&expected_header), "request {} missing Bearer header: {req}", i + 1);
+        }
     }
 }

@@ -28,7 +28,10 @@ impl Api for OpenRouter {
     /// Checks a key with `/auth/key`.
     fn reach(transport: &Transport, a: &Access<'_>) -> Result<(), Error> {
         let url = join(a.base, "/auth/key");
-        let request = Request::get(&url).header("Authorization", Self::authorization(a.key));
+        let mut request = Request::get(&url);
+        if let Some(auth) = Self::authorization(a.key) {
+            request = request.header("Authorization", auth);
+        }
         let response = transport(&request, DISCOVERY)?;
         if response.status == 200 {
             Ok(())

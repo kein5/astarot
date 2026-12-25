@@ -9,11 +9,15 @@
 //! [`src-python/controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 
 use super::audio_devices::Source;
+use super::credentials::{
+    REALTIME_ASR_SECRET, apply_speech_remote_key, has_saved_speech_secret, parse_speech_remote_key_value,
+    read_speech_remote_key, speech_secret_status,
+};
 use super::messages::{MicLineCheck, REALTIME_MIC, REALTIME_SPEAKER, Snapshot};
 use super::microphone::Ticket;
 use super::routes::{Builder, OPEN};
 use super::transcription::{direction, flags, index};
-use super::{Core, PreviewMemoryRefusal, ok};
+use super::{Core, PreviewMemoryRefusal, error, ok};
 use crate::errors::{ErrorReply, Family, UiErrorCode};
 use crate::protocol::Reply;
 use crate::protocol::input::{
@@ -29,7 +33,7 @@ use astarot_audio_routing::selection::{self, Saved};
 use astarot_audio_routing::snapshot::LOOPBACK_SUFFIX;
 use astarot_transcription::capture::{CaptureError, CapturePlatform, Code as CaptureCode};
 use astarot_speech_server::{Code as SpeechCode, Profile};
-use astarot_transcription::realtime::{Admission, Code, Delivery, Options, Session};
+use astarot_transcription::realtime::{Admission, AuthKey, Code, Delivery, Options, Session};
 use astarot_transcription::realtime::delivery::{Display, FinalTranscript, Current};
 use astarot_transcription::server_vad::{self, ServerVad, Unusable};
 use astarot_transcription::speechcpp;
@@ -118,6 +122,7 @@ struct Prepared {
     starter: Starter,
     resume: Option<Resume>,
     options: Options,
+    auth_key: Option<AuthKey>,
     bundled: Option<AsrSelection>,
     preset: Option<FollowedPreset>,
     /// What the session records that this one takes over from in another language.
@@ -468,12 +473,12 @@ impl Core {
         let weak = Arc::downgrade(self);
         let profile = self.recognition_profile(source);
         let user = VadUser::new(self, profile);
-        let resolve: server_vad::Resolve = Arc::new({
+        let resolve: server_vad::ResolveAuth = Arc::new({
             let weak = weak.clone();
             move || {
                 let _holds = &user;
                 let core = weak.upgrade().ok_or(Unusable::Code(UiErrorCode::RealtimeSessionFailed))?;
-                core.vad_server_url(profile).map_err(|code| Unusable::from_code(&code))
+                core.vad_server_url_and_auth(profile).map_err(|code| Unusable::from_code(&code))
             }
         });
         let report: server_vad::Report = Arc::new(move |why: &Unusable| {
@@ -481,16 +486,16 @@ impl Core {
                 core.vad_unavailable(source, why.code());
             }
         });
-        Some(Vad(Arc::new(ServerVad::new(resolve, report, server_vad::PYTHON))))
+        Some(Vad(Arc::new(ServerVad::new_with_auth(resolve, report, server_vad::PYTHON))))
     }
 
     /// The speech.cpp server the recorder's VAD uses: the bundled one of its source (`profile`,
     /// #1242), which a recording starts and waits for (decision 84; always since #1396), or the
-    /// external one of the settings. Called where the VAD opens its session, not on the
-    /// recording's thread.
-    fn vad_server_url(&self, profile: Profile) -> Result<String, String> {
+    /// external one of the settings (with optional Bearer key, ADR-030). Never sends a key to a
+    /// bundled server. Called where the VAD opens its session, not on the recording's thread.
+    fn vad_server_url_and_auth(&self, profile: Profile) -> Result<(String, Option<String>), String> {
         let settings = self.vad_server_settings();
-        let base = if settings.bundled() {
+        let (base, auth_key) = if settings.bundled() {
             let row = self.speech_servers().state()[profile.name()].clone();
             let ready = row["state"] == "ready";
             if ready {
@@ -499,11 +504,13 @@ impl Core {
             if !ready && let Some(code) = self.ensure_asr_server(profile, &|| !self.realtime().state().closed, self.speech_servers().settings_guard()) {
                 return Err(code);
             }
-            self.speech_servers().hub().binding(profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?
+            let url = self.speech_servers().hub().binding(profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?;
+            (url, None)
         } else {
-            settings.base_url
+            (settings.base_url, read_speech_remote_key(self.config(), REALTIME_ASR_SECRET))
         };
-        speechcpp::local_url(&base).ok_or_else(|| UiErrorCode::RealtimeBaseUrlInvalid.to_string())
+        let url = speechcpp::local_url(&base).ok_or_else(|| UiErrorCode::RealtimeBaseUrlInvalid.to_string())?;
+        Ok((url, auth_key))
     }
 
     /// The realtime settings as saved. Read from the settings, not the realtime state, so that a
@@ -774,6 +781,10 @@ impl Core {
                 return refused(400, UiErrorCode::RealtimeSettingsInvalid.as_str());
             };
             let settings = RealtimeAsrSettings::from_stored(&settings);
+            let old_url = self.realtime().state().settings.base_url.clone();
+            if settings.base_url != old_url && has_saved_speech_secret(self.config(), REALTIME_ASR_SECRET) {
+                return error(UiErrorCode::CredentialReentryRequired, saved);
+            }
             if !self.expire_caption_permission(&settings) {
                 return refused(409, UiErrorCode::RealtimeSettingsInvalid.as_str());
             }
@@ -854,8 +865,13 @@ impl Core {
             }
         }
         let base = result["base_url"].as_str().and_then(speechcpp::local_url);
+        let auth_key = (server != RealtimeServer::Bundled)
+            .then(|| read_speech_remote_key(self.config(), REALTIME_ASR_SECRET))
+            .flatten();
         let wait = self.services().transcription.realtime_limits.models;
-        let models = base.and_then(|base| speechcpp::survey(&self.services().translation.transport, &base, wait, None).ok());
+        let models = base.and_then(|base| {
+            speechcpp::survey_with_auth(&self.services().translation.transport, &base, auth_key.as_deref(), wait, None).ok()
+        });
         match models {
             Some((models, _)) => result["models"] = Value::Array(models.iter().map(speechcpp::Model::to_json).collect()),
             None => result["error_code"] = json!(UiErrorCode::RealtimeModelsUnavailable.as_str()),
@@ -1379,7 +1395,14 @@ impl Core {
             state.cancels[index(source)].clone()
         };
         let limits = self.services().transcription.realtime_limits;
-        let listed = speechcpp::survey(&self.services().translation.transport, &base, limits.models, Some(&cancel));
+        let auth_key = (!bundled).then(|| read_speech_remote_key(self.config(), REALTIME_ASR_SECRET)).flatten();
+        let listed = speechcpp::survey_with_auth(
+            &self.services().translation.transport,
+            &base,
+            auth_key.as_deref(),
+            limits.models,
+            Some(&cancel),
+        );
         if !self.realtime_start_current(source, expected) {
             return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
         }
@@ -1414,7 +1437,15 @@ impl Core {
             limits: limits.session,
             diagnostics: Some(self.transcription().diagnostics.clone()),
         };
-        Ok(Some(Prepared { starter, resume: None, options, bundled: selection, preset, recorded: None }))
+        Ok(Some(Prepared {
+            starter,
+            resume: None,
+            options,
+            auth_key: auth_key.map(AuthKey::new),
+            bundled: selection,
+            preset,
+            recorded: None,
+        }))
     }
 
     /// `_enableRealtimeToggle`. `losses`: how many times mute sync had been lost when the ON came.
@@ -1809,7 +1840,7 @@ impl Core {
     fn start_realtime_attempt(self: &Arc<Self>, source: Source, at: &mut u64, prepared: Prepared, microphone: &Ticket<'_>) -> Result<(), String> {
         let expected = *at;
         let i = index(source);
-        let Prepared { starter, resume, options: prepared, bundled, preset, recorded } = prepared;
+        let Prepared { starter, resume, options: prepared, auth_key, bundled, preset, recorded } = prepared;
         let lifecycle = self.audio_devices().lock_source(source);
         let precheck = |state: &State| -> Result<(), String> {
             if state.closed || expected != state.generation[i] || resume.as_ref().is_some_and(|r| !r.guard.current(self)) {
@@ -1956,9 +1987,9 @@ impl Core {
         } else if let Some(returning) = &resume {
             let core = Arc::downgrade(self);
             let guard = returning.guard;
-            session.with_start_guard(move || core.upgrade().is_some_and(|core| core.check_mic_return(generation, guard)))
+            session.with_auth_key(auth_key).with_start_guard(move || core.upgrade().is_some_and(|core| core.check_mic_return(generation, guard)))
         } else {
-            session
+            session.with_auth_key(auth_key)
         };
         let plan = (source == Source::Mic && self.services().transcription.caption_plan).then(caption_plan::Shared::default);
         let delivery = self.realtime_delivery(source, generation, &session, detect, language, hint, plan.clone());
@@ -2328,6 +2359,73 @@ impl Core {
         true
     }
 
+    /// Optional Bearer key for an external realtime ASR server (ADR-013, ADR-030).
+    /// Accepts a string (set), `null` / blank string (delete), or paired `{"url", "auth_key"}`
+    /// to change URL and key together without hitting `CREDENTIAL_REENTRY_REQUIRED`.
+    fn set_realtime_auth_key(self: &Arc<Self>, data: &Value) -> Reply {
+        if let Some(object) = data.as_object() {
+            if object.len() != 2 || !object.contains_key("url") || !object.contains_key("auth_key") {
+                return refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str());
+            }
+            let Some(raw_url) = object["url"].as_str() else {
+                return refused(400, UiErrorCode::RealtimeBaseUrlInvalid.as_str());
+            };
+            let Some(normalized) = speechcpp::local_url(raw_url) else {
+                return refused(400, UiErrorCode::RealtimeBaseUrlInvalid.as_str());
+            };
+            let Ok(key) = parse_speech_remote_key_value(&object["auth_key"]) else {
+                return refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str());
+            };
+            let vad = self.vad_available();
+            let (configured, stored) = {
+                let _settings = self.realtime().settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+                let _cred = self.credential_lock.lock().unwrap();
+                let mut settings = self.realtime().state().settings.clone();
+                settings.base_url = normalized.clone();
+                if !self.expire_caption_permission(&settings) {
+                    return refused(409, UiErrorCode::RealtimeSettingsInvalid.as_str());
+                }
+                {
+                    let mut state = self.realtime().state();
+                    for source in [Source::Mic, Source::Speaker] {
+                        self.invalidate_locked(&mut state, source);
+                    }
+                    state.settings = settings.clone();
+                }
+                let _ = self.config().write(SETTINGS_KEY, settings);
+                apply_speech_remote_key(self.config(), REALTIME_ASR_SECRET, key.as_deref())
+            };
+            self.vad_available_since(vad);
+            for source in [Source::Mic, Source::Speaker] {
+                self.publish_realtime_toggle(source, None);
+            }
+            return ok(json!({ "url": normalized, "configured": configured, "stored": stored }));
+        }
+        let Ok(key) = parse_speech_remote_key_value(data) else {
+            return refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str());
+        };
+        let (configured, stored) = {
+            let _settings = self.realtime().settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let _cred = self.credential_lock.lock().unwrap();
+            let (configured, stored) = apply_speech_remote_key(self.config(), REALTIME_ASR_SECRET, key.as_deref());
+            let mut state = self.realtime().state();
+            if !state.settings.bundled() {
+                for source in [Source::Mic, Source::Speaker] {
+                    self.invalidate_locked(&mut state, source);
+                }
+            }
+            (configured, stored)
+        };
+        for source in [Source::Mic, Source::Speaker] {
+            self.publish_realtime_toggle(source, None);
+        }
+        ok(json!({ "configured": configured, "stored": stored }))
+    }
+
+    fn delete_realtime_auth_key(self: &Arc<Self>) -> Reply {
+        self.set_realtime_auth_key(&Value::Null)
+    }
+
     /// The end of a bundled ASR server (`_speechServerEnded` for "asr", and for Listening's own,
     /// #1242): sessions that used that run stop; a crash is told on the switch.
     pub(crate) fn asr_server_ended(self: &Arc<Self>, profile: Profile, run: Option<u64>, stopped: bool) {
@@ -2437,6 +2535,9 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     }));
     b.with("/get/data/realtime_asr_settings", OPEN, |core, _| core.get_realtime_settings());
     b.command("/set/data/realtime_asr_settings", OPEN, |core, settings| core.set_realtime_settings(settings));
+    b.with("/get/data/realtime_asr_auth_key", OPEN, |core, _| speech_secret_status(core.config(), REALTIME_ASR_SECRET));
+    b.with("/set/data/realtime_asr_auth_key", OPEN, |core, data| core.set_realtime_auth_key(data));
+    b.with("/delete/data/realtime_asr_auth_key", OPEN, |core, _| core.delete_realtime_auth_key());
     b.command("/get/data/realtime_asr_endpoints", OPEN, |core, source| core.realtime_endpoints(source));
     b.command("/get/data/realtime_asr_models", OPEN, |core, source| core.realtime_models(source));
     // The built-in VRChat terms as the app ships them (#792): the settings page lists them to be

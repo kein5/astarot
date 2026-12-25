@@ -122,7 +122,7 @@ impl Preview {
         }
         let config = &session.inner.options;
         let (mut socket, deadline) =
-            Link::open(None, &url, &config.model.id, config.limits.setup, cancel, &wire::Worker::default())
+            Link::open(None, &url, &config.model.id, None, config.limits.setup, cancel, &wire::Worker::default())
                 .ok_or("preview_connect_failed")?;
         let result = self.listen(session, ns, boundary, &mut socket, deadline, rx, live);
         socket.close();

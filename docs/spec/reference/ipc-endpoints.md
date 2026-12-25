@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (568: get 253, set 144, delete 13, enable 50, disable 53, run 55)
+## Requests (578: get 256, set 147, delete 16, enable 50, disable 53, run 56)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -488,6 +488,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/lmstudio_url` | set | waits |  |
 | `/set/data/openai_compatible_auth_key` | set | waits | masked in the log |
 | `/set/data/openai_compatible_auth_key_and_url` | set | waits | masked in the log |
+| `/run/openai_compatible_connection` | run | waits |  |
 | `/set/data/selected_openai_compatible_model` | set | waits |  |
 | `/get/data/connected_ollama` | get | accepted |  |
 | `/run/ollama_connection` | run | waits |  |
@@ -551,6 +552,9 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/deepgram_auth_key` | set | waits | masked in the log |
 | `/get/data/realtime_asr_settings` | get | accepted |  |
 | `/set/data/realtime_asr_settings` | set | accepted |  |
+| `/get/data/realtime_asr_auth_key` | get | accepted | masked in the log |
+| `/set/data/realtime_asr_auth_key` | set | accepted | masked in the log |
+| `/delete/data/realtime_asr_auth_key` | delete | accepted | masked in the log |
 | `/get/data/realtime_asr_endpoints` | get | accepted |  |
 | `/get/data/realtime_asr_models` | get | accepted |  |
 | `/get/data/builtin_vocabulary` | get | accepted | masked in the log |
@@ -558,6 +562,12 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/run/start_realtime_asr` | run | accepted |  |
 | `/run/stop_realtime_asr` | run | accepted | immediate (skips the queue) |
 | `/set/data/voice_settings` | set | accepted | masked in the log |
+| `/get/data/tts_japanese_auth_key` | get | accepted | masked in the log |
+| `/set/data/tts_japanese_auth_key` | set | accepted | masked in the log |
+| `/delete/data/tts_japanese_auth_key` | delete | accepted | masked in the log |
+| `/get/data/tts_multilingual_auth_key` | get | accepted | masked in the log |
+| `/set/data/tts_multilingual_auth_key` | set | accepted | masked in the log |
+| `/delete/data/tts_multilingual_auth_key` | delete | accepted | masked in the log |
 | `/get/data/voice_status` | get | accepted |  |
 | `/get/data/tts_model_options` | get | accepted |  |
 | `/get/data/tts_engine_voices` | get | accepted |  |
@@ -731,7 +741,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（568件: 取得 253、設定 144、削除 13、有効化 50、無効化 53、実行 55）
+## 要求（578件: 取得 256、設定 147、削除 16、有効化 50、無効化 53、実行 56）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1207,6 +1217,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/lmstudio_url` | 設定 | 待つ |  |
 | `/set/data/openai_compatible_auth_key` | 設定 | 待つ | ログで伏せる |
 | `/set/data/openai_compatible_auth_key_and_url` | 設定 | 待つ | ログで伏せる |
+| `/run/openai_compatible_connection` | 実行 | 待つ |  |
 | `/set/data/selected_openai_compatible_model` | 設定 | 待つ |  |
 | `/get/data/connected_ollama` | 取得 | 可 |  |
 | `/run/ollama_connection` | 実行 | 待つ |  |
@@ -1270,6 +1281,9 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/deepgram_auth_key` | 設定 | 待つ | ログで伏せる |
 | `/get/data/realtime_asr_settings` | 取得 | 可 |  |
 | `/set/data/realtime_asr_settings` | 設定 | 可 |  |
+| `/get/data/realtime_asr_auth_key` | 取得 | 可 | ログで伏せる |
+| `/set/data/realtime_asr_auth_key` | 設定 | 可 | ログで伏せる |
+| `/delete/data/realtime_asr_auth_key` | 削除 | 可 | ログで伏せる |
 | `/get/data/realtime_asr_endpoints` | 取得 | 可 |  |
 | `/get/data/realtime_asr_models` | 取得 | 可 |  |
 | `/get/data/builtin_vocabulary` | 取得 | 可 | ログで伏せる |
@@ -1277,6 +1291,12 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/run/start_realtime_asr` | 実行 | 可 |  |
 | `/run/stop_realtime_asr` | 実行 | 可 | 即時（キューを通らない） |
 | `/set/data/voice_settings` | 設定 | 可 | ログで伏せる |
+| `/get/data/tts_japanese_auth_key` | 取得 | 可 | ログで伏せる |
+| `/set/data/tts_japanese_auth_key` | 設定 | 可 | ログで伏せる |
+| `/delete/data/tts_japanese_auth_key` | 削除 | 可 | ログで伏せる |
+| `/get/data/tts_multilingual_auth_key` | 取得 | 可 | ログで伏せる |
+| `/set/data/tts_multilingual_auth_key` | 設定 | 可 | ログで伏せる |
+| `/delete/data/tts_multilingual_auth_key` | 削除 | 可 | ログで伏せる |
 | `/get/data/voice_status` | 取得 | 可 |  |
 | `/get/data/tts_model_options` | 取得 | 可 |  |
 | `/get/data/tts_engine_voices` | 取得 | 可 |  |

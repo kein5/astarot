@@ -1,6 +1,6 @@
 //! Private app-to-child protocol. Only the child talks WebSocket. One pipe
 //! per connection makes the process lifetime the mute and session boundary.
-use super::{Cancel, Duration, Instant, Message, Socket, Value, base64, json, open_socket};
+use super::{Cancel, Duration, Instant, Message, Socket, Value, base64, json, open_socket, open_socket_with_auth};
 use astarot_ops::process::OwnedChild;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::{
@@ -195,13 +195,14 @@ impl Link {
         worker: Option<super::CaptionWorker>,
         url: &str,
         id: &str,
+        auth_key: Option<&str>,
         wait: Duration,
         cancel: &Cancel,
         owner: &Worker,
     ) -> Option<(Self, Instant)> {
         let Some(executable) = worker else {
             let deadline = Instant::now() + wait;
-            return open_socket(url, Some(id), wait, Some(cancel)).map(|s| (Self::Direct(Box::new(s)), deadline));
+            return open_socket_with_auth(url, Some(id), auth_key, wait, Some(cancel)).map(|s| (Self::Direct(Box::new(s)), deadline));
         };
         if !caption_address(url) {
             return None;

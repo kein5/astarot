@@ -1005,6 +1005,100 @@ impl Core {
         ok(json!(key))
     }
 
+    /// Connects the OpenAI-compatible endpoint at the saved URL, using the saved key when present
+    /// or keyless when the URL points to this PC or the LAN (ADR-030). Public HTTPS URLs still
+    /// require an API key.
+    fn check_compatible_server(&self) -> Reply {
+        let engine = "OpenAI_Compatible";
+        let snapshot = || {
+            (
+                self.config().read(keys::OPENAI_COMPATIBLE_URL),
+                self.config().read(keys::AUTH_KEYS).get(engine).filter(|k| !k.is_empty()).map(str::to_owned),
+                self.config().read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL),
+            )
+        };
+        let previous = {
+            let _guard = self.credential_lock.lock().unwrap();
+            snapshot()
+        };
+        let (url, key, selected) = &previous;
+        if validate_api_url(url, false).is_err() {
+            return error(UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, json!(false));
+        }
+        if key.is_none() && !providers::openai_compatible::is_local(url) {
+            return error(UiErrorCode::AuthOpenaiCompatibleInvalid, json!(false));
+        }
+        let connected = match self.connect(Provider::OpenAiCompatible, url, key.as_deref(), selected.as_str()) {
+            Ok(connected) => connected,
+            Err(failure) => {
+                self.step("OpenAI-compatible endpoint: connection check failed");
+                self.log().diagnostic(UiErrorCode::AuthOpenaiCompatibleFailed, &provider_cause(failure));
+                let _guard = self.credential_lock.lock().unwrap();
+                if snapshot() == previous {
+                    self.translation.forget(Provider::OpenAiCompatible);
+                    self.local_server_failed(Provider::OpenAiCompatible);
+                }
+                return error(UiErrorCode::AuthOpenaiCompatibleFailed, json!(false));
+            }
+        };
+        let _guard = self.credential_lock.lock().unwrap();
+        if snapshot() != previous {
+            return error(UiErrorCode::AuthOpenaiCompatibleFailed, json!(false));
+        }
+        self.translation.commit(Provider::OpenAiCompatible, &connected, self.config().history_generation());
+        self.publish_compatible(&connected);
+        ok(json!(true))
+    }
+
+    /// Switches the OpenAI-compatible endpoint to a keyless local/LAN URL (for translation catalog
+    /// API entries with no key, ADR-030). Checks the server before saving the URL and clearing any
+    /// previous key.
+    pub(super) fn set_compatible_url_keyless(&self, raw_url: &str) -> Reply {
+        let engine = "OpenAI_Compatible";
+        let url = raw_url.trim().to_string();
+        if validate_api_url(&url, false).is_err() || !providers::openai_compatible::is_local(&url) {
+            return error(UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, self.config().read_json(keys::OPENAI_COMPATIBLE_URL));
+        }
+        let snapshot = || {
+            (
+                self.config().read_json(keys::OPENAI_COMPATIBLE_URL),
+                self.config().read(keys::AUTH_KEYS).get(engine).map(str::to_owned),
+                self.config().read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL),
+            )
+        };
+        let previous = {
+            let _guard = self.credential_lock.lock().unwrap();
+            snapshot()
+        };
+        let connected = match self.connect(Provider::OpenAiCompatible, &url, None, previous.2.as_str()) {
+            Ok(connected) => connected,
+            Err(failure) => {
+                self.step("OpenAI-compatible endpoint: keyless LAN connection failed");
+                self.log().diagnostic(UiErrorCode::AuthOpenaiCompatibleFailed, &provider_cause(failure));
+                return error(UiErrorCode::AuthOpenaiCompatibleFailed, Value::Null);
+            }
+        };
+        let _guard = self.credential_lock.lock().unwrap();
+        if snapshot() != previous {
+            return error(UiErrorCode::AuthOpenaiCompatibleFailed, Value::Null);
+        }
+        let save = || {
+            if self.config().write_json(keys::OPENAI_COMPATIBLE_URL, json!(url)).is_err() {
+                return false;
+            }
+            if self.config().update_key(keys::AUTH_KEYS, engine, None).is_ok() {
+                return true;
+            }
+            let _ = self.config().write_json(keys::OPENAI_COMPATIBLE_URL, previous.0.clone());
+            false
+        };
+        if !self.swap_then_save(Provider::OpenAiCompatible, &connected, save) {
+            return Reply::status(500, "Internal error");
+        }
+        self.publish_compatible(&connected);
+        ok(json!({ "url": url, "auth_key": Value::Null }))
+    }
+
     /// The rest of `_commitOpenAICompatibleCandidate` once the key's session is in and the key
     /// saved ([`Core::swap_then_save`]), under the credential lock: the engine, its models and
     /// the selection, told to the UI.
@@ -2078,19 +2172,24 @@ impl Core {
         self.check_keyed(provider, &self.keyed_basis(engine, provider, keys))
     }
 
-    /// Connects an engine with a key with the settings in `basis`, apart from any live session.
+    /// Connects an engine with a key (or a keyless local/LAN OpenAI-compatible server, ADR-030)
+    /// with the settings in `basis`, apart from any live session.
     fn check_keyed(&self, provider: Provider, basis: &KeyedBasis) -> Checked {
         let none = Checked::NONE;
-        let Some(key) = basis.key.as_deref() else { return none };
         let selected = basis.selected.as_str();
         let connected = match provider {
             Provider::OpenAiCompatible => {
                 if basis.url.is_empty() {
                     return none;
                 }
-                self.connect(provider, &basis.url, Some(key), selected)
+                let key = basis.key.as_deref();
+                if key.is_none() && !providers::openai_compatible::is_local(&basis.url) {
+                    return none;
+                }
+                self.connect(provider, &basis.url, key, selected)
             }
             Provider::Papago => {
+                let Some(key) = basis.key.as_deref() else { return none };
                 if basis.client_id.is_empty() {
                     return none;
                 }
@@ -2098,6 +2197,7 @@ impl Core {
                 self.translation.connect(provider, &base, Some(key), Some(&basis.client_id), None)
             }
             _ => {
+                let Some(key) = basis.key.as_deref() else { return none };
                 let base = fixed_url(&self.translation.endpoints, provider, key);
                 self.connect(provider, &base, Some(key), selected)
             }
@@ -2162,6 +2262,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
     b.command("/set/data/openai_compatible_auth_key", WAIT, |core, key| core.set_compatible_key(key));
     b.with("/set/data/openai_compatible_auth_key_and_url", WAIT, |core, data| core.set_compatible_key_and_url(data));
+    b.with("/run/openai_compatible_connection", WAIT, |core, _| core.check_compatible_server());
     b.command("/set/data/selected_openai_compatible_model", WAIT, |core, model| core.set_model(Provider::OpenAiCompatible, model));
 
     b.with("/get/data/connected_ollama", OPEN, |core, _| {
