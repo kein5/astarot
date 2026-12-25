@@ -590,39 +590,30 @@ pub const fn source_kind_for_index(src_idx: usize) -> Option<&'static str> {
     }
 }
 
-/// Returns `(source_name, canonical_upstream_node_id)` for a canonical `out.file.<source>.<fmt>` node.
-pub fn canonical_file_upstream(node_id: &str) -> Option<(&'static str, &'static str)> {
+fn parse_canonical_file_upstream(
+    node_id: &str,
+    text_upstreams: [&'static str; 4],
+) -> Option<(&'static str, &'static str)> {
     let rest = node_id.strip_prefix("out.file.")?;
     let (source, fmt) = rest.split_once('.')?;
     let src_idx = files::SOURCES.iter().position(|s| *s == source)?;
     let (_, _, _, port_kind) = FILE_FORMATS.iter().find(|(f, ..)| *f == fmt)?;
     let upstream = if *port_kind == PortKind::Audio {
         "tts.self"
-    } else if src_idx < 2 {
-        "tx.send"
     } else {
-        "tx.receive"
+        text_upstreams[src_idx]
     };
     Some((files::SOURCES[src_idx], upstream))
 }
 
+/// Returns `(source_name, canonical_upstream_node_id)` for a canonical `out.file.<source>.<fmt>` node.
+pub fn canonical_file_upstream(node_id: &str) -> Option<(&'static str, &'static str)> {
+    parse_canonical_file_upstream(node_id, ["tx.send", "tx.send", "tx.receive", "tx.receive"])
+}
+
 /// Legacy 4-translate upstream node ID for `out.file.<source>.<fmt>` (`tx.mic`..`tx.ocr`).
 pub(crate) fn legacy_file_upstream(node_id: &str) -> Option<(&'static str, &'static str)> {
-    let rest = node_id.strip_prefix("out.file.")?;
-    let (source, fmt) = rest.split_once('.')?;
-    let src_idx = files::SOURCES.iter().position(|s| *s == source)?;
-    let (_, _, _, port_kind) = FILE_FORMATS.iter().find(|(f, ..)| *f == fmt)?;
-    let upstream = if *port_kind == PortKind::Audio {
-        "tts.self"
-    } else {
-        match src_idx {
-            0 => "tx.mic",
-            1 => "tx.chat",
-            2 => "tx.speaker",
-            _ => "tx.ocr",
-        }
-    };
-    Some((files::SOURCES[src_idx], upstream))
+    parse_canonical_file_upstream(node_id, ["tx.mic", "tx.chat", "tx.speaker", "tx.ocr"])
 }
 
 /// Default coordinates for the canonical built-in nodes, sized for 284 px × 118..144 px cards
@@ -723,6 +714,104 @@ pub enum GraphEditError {
     AutoFallbackForbidden,
 }
 
+fn canonical_translate_node(
+    id: &str,
+    route: Option<&str>,
+    tab: &str,
+    translate: bool,
+    saved_xy: &HashMap<String, [i32; 2]>,
+) -> GraphNode {
+    let mut settings = BTreeMap::from([
+        ("tab".into(), json!(tab)),
+        ("translate".into(), json!(translate)),
+    ]);
+    if let Some(r) = route {
+        settings.insert("route".into(), json!(r));
+    }
+    node(id, "core.translate", saved_xy, settings)
+}
+
+fn canonical_base_nodes(
+    tab: &str,
+    saved_xy: &HashMap<String, [i32; 2]>,
+    tx_after_asr_mic: Option<GraphNode>,
+    tx_after_chat: GraphNode,
+    tx_after_asr_speaker: Option<GraphNode>,
+    tx_after_ocr: GraphNode,
+) -> Vec<GraphNode> {
+    let mut nodes = Vec::with_capacity(15);
+    nodes.push(node("in.mic", "core.mic", saved_xy, BTreeMap::from([("deviceRole".into(), json!("mic"))])));
+    nodes.push(node("asr.mic", "core.asr", saved_xy, BTreeMap::from([("source".into(), json!("mic"))])));
+    if let Some(tx) = tx_after_asr_mic {
+        nodes.push(tx);
+    }
+    nodes.push(node("in.chat", "core.chat", saved_xy, BTreeMap::from([("source".into(), json!("chat"))])));
+    nodes.push(tx_after_chat);
+    nodes.push(node(
+        "out.chatbox",
+        "core.chatbox",
+        saved_xy,
+        BTreeMap::from([("guard".into(), json!("confirm_and_filter"))]),
+    ));
+    nodes.push(node("tts.self", "core.tts", saved_xy, BTreeMap::from([("tab".into(), json!(tab))])));
+    nodes.push(node("rvc.self", "core.rvc", saved_xy, BTreeMap::new()));
+    nodes.push(node(
+        "out.audio",
+        "core.output",
+        saved_xy,
+        BTreeMap::from([("deviceRole".into(), json!("voice_output"))]),
+    ));
+    nodes.push(node(
+        "in.speaker",
+        "core.speaker",
+        saved_xy,
+        BTreeMap::from([("deviceRole".into(), json!("speaker"))]),
+    ));
+    nodes.push(node("asr.speaker", "core.asr", saved_xy, BTreeMap::from([("source".into(), json!("speaker"))])));
+    if let Some(tx) = tx_after_asr_speaker {
+        nodes.push(tx);
+    }
+    nodes.push(node("in.ocr", "core.ocr", saved_xy, BTreeMap::from([("source".into(), json!("ocr"))])));
+    nodes.push(tx_after_ocr);
+    nodes.push(node("out.caption", "core.caption", saved_xy, BTreeMap::new()));
+    nodes
+}
+
+fn finish_canonical(
+    mut nodes: Vec<GraphNode>,
+    mut edges: Vec<GraphEdge>,
+    files_bits: [u8; 4],
+    text_upstreams: [&str; 4],
+    saved_xy: &HashMap<String, [i32; 2]>,
+) -> FreeGraph {
+    for (i, source) in files::SOURCES.iter().enumerate() {
+        for (fmt, kind, bit, port_kind) in FILE_FORMATS {
+            if files_bits[i] & bit == 0 {
+                continue;
+            }
+            let id = format!("out.file.{source}.{fmt}");
+            let settings = BTreeMap::from([
+                ("source".into(), json!(source)),
+                ("format".into(), json!(fmt)),
+            ]);
+            nodes.push(node(&id, kind, saved_xy, settings));
+            let (from_node, from_port, to_port) = match port_kind {
+                PortKind::Audio => ("tts.self", "audio", "audio"),
+                PortKind::Text | PortKind::Event => (text_upstreams[i], "text", "text"),
+            };
+            edges.push(edge(from_node, from_port, &id, to_port, true));
+        }
+    }
+
+    FreeGraph {
+        nodes,
+        edges,
+        programs: BTreeMap::new(),
+        requires: GraphRequires::default(),
+        template_origin: None,
+    }
+}
+
 impl FreeGraph {
     /// Builds the canonical free-placement graph for a plan's routes, active language tab,
     /// and file outputs, preserving any previously saved `[x, y]` coordinates by node ID.
@@ -749,52 +838,14 @@ impl FreeGraph {
         let speaker_uses_tx = speaker.translate == ocr.translate || speaker.translate;
         let ocr_uses_tx = speaker.translate == ocr.translate || ocr.translate;
 
-        let mut nodes = vec![
-            node("in.mic", "core.mic", saved_xy, BTreeMap::from([("deviceRole".into(), json!("mic"))])),
-            node("asr.mic", "core.asr", saved_xy, BTreeMap::from([("source".into(), json!("mic"))])),
-            node("in.chat", "core.chat", saved_xy, BTreeMap::from([("source".into(), json!("chat"))])),
-            node(
-                "tx.send",
-                "core.translate",
-                saved_xy,
-                BTreeMap::from([
-                    ("tab".into(), json!(tab)),
-                    ("translate".into(), json!(send_translate)),
-                ]),
-            ),
-            node(
-                "out.chatbox",
-                "core.chatbox",
-                saved_xy,
-                BTreeMap::from([("guard".into(), json!("confirm_and_filter"))]),
-            ),
-            node("tts.self", "core.tts", saved_xy, BTreeMap::from([("tab".into(), json!(tab))])),
-            node("rvc.self", "core.rvc", saved_xy, BTreeMap::new()),
-            node(
-                "out.audio",
-                "core.output",
-                saved_xy,
-                BTreeMap::from([("deviceRole".into(), json!("voice_output"))]),
-            ),
-            node(
-                "in.speaker",
-                "core.speaker",
-                saved_xy,
-                BTreeMap::from([("deviceRole".into(), json!("speaker"))]),
-            ),
-            node("asr.speaker", "core.asr", saved_xy, BTreeMap::from([("source".into(), json!("speaker"))])),
-            node("in.ocr", "core.ocr", saved_xy, BTreeMap::from([("source".into(), json!("ocr"))])),
-            node(
-                "tx.receive",
-                "core.translate",
-                saved_xy,
-                BTreeMap::from([
-                    ("tab".into(), json!(tab)),
-                    ("translate".into(), json!(receive_translate)),
-                ]),
-            ),
-            node("out.caption", "core.caption", saved_xy, BTreeMap::new()),
-        ];
+        let nodes = canonical_base_nodes(
+            tab,
+            saved_xy,
+            None,
+            canonical_translate_node("tx.send", None, tab, send_translate, saved_xy),
+            None,
+            canonical_translate_node("tx.receive", None, tab, receive_translate, saved_xy),
+        );
 
         let mut edges = vec![edge("in.mic", "audio", "asr.mic", "audio", mic.on)];
         if mic_uses_tx {
@@ -827,39 +878,13 @@ impl FreeGraph {
         let tx_receive_on = (speaker_uses_tx && speaker.on) || (ocr_uses_tx && ocr.on);
         edges.push(edge("tx.receive", "text", "out.caption", "translated", tx_receive_on));
 
-        for (i, source) in files::SOURCES.iter().enumerate() {
-            for (fmt, kind, bit, port_kind) in FILE_FORMATS {
-                if files_bits[i] & bit == 0 {
-                    continue;
-                }
-                let id = format!("out.file.{source}.{fmt}");
-                let mut settings = BTreeMap::new();
-                settings.insert("source".into(), json!(source));
-                settings.insert("format".into(), json!(fmt));
-                nodes.push(node(&id, kind, saved_xy, settings));
-                let (from_node, from_port, to_port) = match port_kind {
-                    PortKind::Audio => ("tts.self", "audio", "audio"),
-                    PortKind::Text | PortKind::Event => {
-                        let upstream = match i {
-                            0 => if mic_uses_tx { "tx.send" } else { "asr.mic" },
-                            1 => if chat_uses_tx { "tx.send" } else { "in.chat" },
-                            2 => if speaker_uses_tx { "tx.receive" } else { "asr.speaker" },
-                            _ => if ocr_uses_tx { "tx.receive" } else { "in.ocr" },
-                        };
-                        (upstream, "text", "text")
-                    }
-                };
-                edges.push(edge(from_node, from_port, &id, to_port, true));
-            }
-        }
-
-        Self {
-            nodes,
-            edges,
-            programs: BTreeMap::new(),
-            requires: GraphRequires::default(),
-            template_origin: None,
-        }
+        let text_upstreams = [
+            if mic_uses_tx { "tx.send" } else { "asr.mic" },
+            if chat_uses_tx { "tx.send" } else { "in.chat" },
+            if speaker_uses_tx { "tx.receive" } else { "asr.speaker" },
+            if ocr_uses_tx { "tx.receive" } else { "in.ocr" },
+        ];
+        finish_canonical(nodes, edges, files_bits, text_upstreams, saved_xy)
     }
 
     /// Builds the legacy 4-translate canonical graph (`tx.mic`, `tx.chat`, `tx.speaker`, `tx.ocr`)
@@ -876,76 +901,16 @@ impl FreeGraph {
         let speaker = routes.get("speaker_caption");
         let ocr = routes.get("ocr_caption");
 
-        let mut nodes = vec![
-            node("in.mic", "core.mic", saved_xy, BTreeMap::from([("deviceRole".into(), json!("mic"))])),
-            node("asr.mic", "core.asr", saved_xy, BTreeMap::from([("source".into(), json!("mic"))])),
-            node(
-                "tx.mic",
-                "core.translate",
-                saved_xy,
-                BTreeMap::from([
-                    ("route".into(), json!("mic_chatbox")),
-                    ("tab".into(), json!(tab)),
-                    ("translate".into(), json!(mic.translate)),
-                ]),
-            ),
-            node("in.chat", "core.chat", saved_xy, BTreeMap::from([("source".into(), json!("chat"))])),
-            node(
-                "tx.chat",
-                "core.translate",
-                saved_xy,
-                BTreeMap::from([
-                    ("route".into(), json!("chat_chatbox")),
-                    ("tab".into(), json!(tab)),
-                    ("translate".into(), json!(chat.translate)),
-                ]),
-            ),
-            node(
-                "out.chatbox",
-                "core.chatbox",
-                saved_xy,
-                BTreeMap::from([("guard".into(), json!("confirm_and_filter"))]),
-            ),
-            node("tts.self", "core.tts", saved_xy, BTreeMap::from([("tab".into(), json!(tab))])),
-            node("rvc.self", "core.rvc", saved_xy, BTreeMap::new()),
-            node(
-                "out.audio",
-                "core.output",
-                saved_xy,
-                BTreeMap::from([("deviceRole".into(), json!("voice_output"))]),
-            ),
-            node(
-                "in.speaker",
-                "core.speaker",
-                saved_xy,
-                BTreeMap::from([("deviceRole".into(), json!("speaker"))]),
-            ),
-            node("asr.speaker", "core.asr", saved_xy, BTreeMap::from([("source".into(), json!("speaker"))])),
-            node(
-                "tx.speaker",
-                "core.translate",
-                saved_xy,
-                BTreeMap::from([
-                    ("route".into(), json!("speaker_caption")),
-                    ("tab".into(), json!(tab)),
-                    ("translate".into(), json!(speaker.translate)),
-                ]),
-            ),
-            node("in.ocr", "core.ocr", saved_xy, BTreeMap::from([("source".into(), json!("ocr"))])),
-            node(
-                "tx.ocr",
-                "core.translate",
-                saved_xy,
-                BTreeMap::from([
-                    ("route".into(), json!("ocr_caption")),
-                    ("tab".into(), json!(tab)),
-                    ("translate".into(), json!(ocr.translate)),
-                ]),
-            ),
-            node("out.caption", "core.caption", saved_xy, BTreeMap::new()),
-        ];
+        let nodes = canonical_base_nodes(
+            tab,
+            saved_xy,
+            Some(canonical_translate_node("tx.mic", Some("mic_chatbox"), tab, mic.translate, saved_xy)),
+            canonical_translate_node("tx.chat", Some("chat_chatbox"), tab, chat.translate, saved_xy),
+            Some(canonical_translate_node("tx.speaker", Some("speaker_caption"), tab, speaker.translate, saved_xy)),
+            canonical_translate_node("tx.ocr", Some("ocr_caption"), tab, ocr.translate, saved_xy),
+        );
 
-        let mut edges = vec![
+        let edges = vec![
             edge("in.mic", "audio", "asr.mic", "audio", mic.on),
             edge("asr.mic", "text", "tx.mic", "text", mic.on),
             edge("tx.mic", "text", "out.chatbox", "text", mic.on),
@@ -962,39 +927,7 @@ impl FreeGraph {
             edge("tx.ocr", "text", "out.caption", "translated", ocr.on),
         ];
 
-        for (i, source) in files::SOURCES.iter().enumerate() {
-            for (fmt, kind, bit, port_kind) in FILE_FORMATS {
-                if files_bits[i] & bit == 0 {
-                    continue;
-                }
-                let id = format!("out.file.{source}.{fmt}");
-                let mut settings = BTreeMap::new();
-                settings.insert("source".into(), json!(source));
-                settings.insert("format".into(), json!(fmt));
-                nodes.push(node(&id, kind, saved_xy, settings));
-                let (from_node, from_port, to_port) = match port_kind {
-                    PortKind::Audio => ("tts.self", "audio", "audio"),
-                    PortKind::Text | PortKind::Event => {
-                        let tx_id = match i {
-                            0 => "tx.mic",
-                            1 => "tx.chat",
-                            2 => "tx.speaker",
-                            _ => "tx.ocr",
-                        };
-                        (tx_id, "text", "text")
-                    }
-                };
-                edges.push(edge(from_node, from_port, &id, to_port, true));
-            }
-        }
-
-        Self {
-            nodes,
-            edges,
-            programs: BTreeMap::new(),
-            requires: GraphRequires::default(),
-            template_origin: None,
-        }
+        finish_canonical(nodes, edges, files_bits, ["tx.mic", "tx.chat", "tx.speaker", "tx.ocr"], saved_xy)
     }
 
     /// Whether this graph uses any legacy 4-translate canonical node ID (`tx.mic`..`tx.ocr`).
@@ -1569,33 +1502,7 @@ impl FreeGraph {
     /// Returns true if there is a directed path from `start_id` to `target_id` traversing only
     /// enabled nodes ([`Self::node_is_enabled_in_graph`]) and enabled edges.
     pub fn has_enabled_path_in_graph(&self, start_id: &str, target_id: &str) -> bool {
-        if !self.node_is_enabled_in_graph(start_id) || !self.node_is_enabled_in_graph(target_id) {
-            return false;
-        }
-        if start_id == target_id {
-            return true;
-        }
-        let mut visited = BTreeSet::new();
-        let mut queue = VecDeque::new();
-        visited.insert(start_id);
-        queue.push_back(start_id);
-        while let Some(cur) = queue.pop_front() {
-            for e in &self.edges {
-                if e.from[0] == cur && e.is_enabled() {
-                    let next = e.to[0].as_str();
-                    if !self.node_is_enabled_in_graph(next) {
-                        continue;
-                    }
-                    if next == target_id {
-                        return true;
-                    }
-                    if visited.insert(next) {
-                        queue.push_back(next);
-                    }
-                }
-            }
-        }
-        false
+        self.bfs_reaches(start_id, target_id, GraphEdge::is_enabled, |id| self.node_is_enabled_in_graph(id))
     }
 
     /// Returns true if there is a directed path from `start_id` to `target_id` traversing only
@@ -1946,8 +1853,14 @@ impl FreeGraph {
         })
     }
 
-    /// Returns true if `target_id` is reachable from `start_id` following enabled directed edges only.
-    pub fn is_reachable_enabled(&self, start_id: &str, target_id: &str) -> bool {
+    fn bfs_reaches<FEdge, FNode>(&self, start_id: &str, target_id: &str, allow_edge: FEdge, allow_node: FNode) -> bool
+    where
+        FEdge: Fn(&GraphEdge) -> bool,
+        FNode: Fn(&str) -> bool,
+    {
+        if !allow_node(start_id) || !allow_node(target_id) {
+            return false;
+        }
         if start_id == target_id {
             return true;
         }
@@ -1957,8 +1870,11 @@ impl FreeGraph {
         queue.push_back(start_id);
         while let Some(cur) = queue.pop_front() {
             for e in &self.edges {
-                if e.from[0] == cur && e.is_enabled() {
+                if e.from[0] == cur && allow_edge(e) {
                     let next = e.to[0].as_str();
+                    if !allow_node(next) {
+                        continue;
+                    }
                     if next == target_id {
                         return true;
                     }
@@ -1969,6 +1885,11 @@ impl FreeGraph {
             }
         }
         false
+    }
+
+    /// Returns true if `target_id` is reachable from `start_id` following enabled directed edges only.
+    pub fn is_reachable_enabled(&self, start_id: &str, target_id: &str) -> bool {
+        self.bfs_reaches(start_id, target_id, GraphEdge::is_enabled, |_| true)
     }
 
     /// Returns true if any enabled root/source node (no incoming enabled edges) can reach
@@ -2004,59 +1925,13 @@ impl FreeGraph {
 
     /// Returns true if `target_id` is reachable from `start_id` following directed edges.
     pub fn is_reachable(&self, start_id: &str, target_id: &str) -> bool {
-        if start_id == target_id {
-            return true;
-        }
-        let mut visited = BTreeSet::new();
-        let mut queue = VecDeque::new();
-        visited.insert(start_id);
-        queue.push_back(start_id);
-        while let Some(cur) = queue.pop_front() {
-            for e in &self.edges {
-                if e.from[0] == cur {
-                    let next = e.to[0].as_str();
-                    if next == target_id {
-                        return true;
-                    }
-                    if visited.insert(next) {
-                        queue.push_back(next);
-                    }
-                }
-            }
-        }
-        false
+        self.bfs_reaches(start_id, target_id, |_| true, |_| true)
     }
 
     /// Returns true if `target_id` is reachable from `start_id` following directed edges
     /// without passing through `excluded_id`.
     fn is_reachable_without(&self, start_id: &str, target_id: &str, excluded_id: &str) -> bool {
-        if start_id == excluded_id || target_id == excluded_id {
-            return false;
-        }
-        if start_id == target_id {
-            return true;
-        }
-        let mut visited = BTreeSet::new();
-        let mut queue = VecDeque::new();
-        visited.insert(start_id);
-        queue.push_back(start_id);
-        while let Some(cur) = queue.pop_front() {
-            for e in &self.edges {
-                if e.from[0] == cur {
-                    let next = e.to[0].as_str();
-                    if next == excluded_id {
-                        continue;
-                    }
-                    if next == target_id {
-                        return true;
-                    }
-                    if visited.insert(next) {
-                        queue.push_back(next);
-                    }
-                }
-            }
-        }
-        false
+        self.bfs_reaches(start_id, target_id, |_| true, |id| id != excluded_id)
     }
 
     /// Detects any directed path from a private/incoming source (`core.speaker`, `core.ocr`)
@@ -2844,27 +2719,25 @@ mod tests {
 
     #[test]
     fn splice_remove_handles_single_and_multi_input_downstream_ports_and_is_order_independent() {
+        fn build_splice_case(
+            from_a: &str,
+            from_b: &str,
+            dst_kind: &str,
+            enabled_first: bool,
+        ) -> (FreeGraph, String, String) {
+            let mut g = FreeGraph::canonical(&RouteSwitches::default(), "1", [0; 4], &HashMap::new());
+            let gl = g.add_node("core.glossary", [500, 120]).unwrap();
+            let dst = g.add_node(dst_kind, [820, 120]).unwrap();
+            g.edges.push(edge(from_a, "text", &gl, "text", enabled_first));
+            g.edges.push(edge(from_b, "text", &gl, "text", !enabled_first));
+            g.edges.push(edge(&gl, "text", &dst, "text", true));
+            (g, gl, dst)
+        }
+
         // 1. Two distinct upstream inputs meeting at an intermediate node CANNOT be spliced
         //    losslessly into a Single-input downstream port (`core.plugin`) in either order.
         for enabled_first in [true, false] {
-            let mut g = FreeGraph::canonical(&RouteSwitches::default(), "1", [0; 4], &HashMap::new());
-            let gl = g.add_node("core.glossary", [500, 120]).unwrap();
-            let plugin = g.add_node("core.plugin", [820, 120]).unwrap();
-            g.edges.push(GraphEdge {
-                from: ["asr.mic".into(), "text".into()],
-                to: [gl.clone(), "text".into()],
-                enabled: (!enabled_first).then_some(false),
-            });
-            g.edges.push(GraphEdge {
-                from: ["in.chat".into(), "text".into()],
-                to: [gl.clone(), "text".into()],
-                enabled: enabled_first.then_some(false),
-            });
-            g.edges.push(GraphEdge {
-                from: [gl.clone(), "text".into()],
-                to: [plugin.clone(), "text".into()],
-                enabled: None,
-            });
+            let (mut g, gl, _) = build_splice_case("asr.mic", "in.chat", "core.plugin", enabled_first);
             let before = g.clone();
             assert_eq!(
                 g.try_splice_remove_node(&gl),
@@ -2877,24 +2750,7 @@ mod tests {
         // 2. Two distinct upstream inputs meeting at an intermediate node CAN be spliced losslessly
         //    into a Multi-input downstream port (`core.file.srt`), preserving each branch's enabled state.
         for enabled_first in [true, false] {
-            let mut g = FreeGraph::canonical(&RouteSwitches::default(), "1", [0; 4], &HashMap::new());
-            let gl = g.add_node("core.glossary", [500, 120]).unwrap();
-            let srt = g.add_node("core.file.srt", [820, 120]).unwrap();
-            g.edges.push(GraphEdge {
-                from: ["asr.mic".into(), "text".into()],
-                to: [gl.clone(), "text".into()],
-                enabled: (!enabled_first).then_some(false),
-            });
-            g.edges.push(GraphEdge {
-                from: ["in.chat".into(), "text".into()],
-                to: [gl.clone(), "text".into()],
-                enabled: enabled_first.then_some(false),
-            });
-            g.edges.push(GraphEdge {
-                from: [gl.clone(), "text".into()],
-                to: [srt.clone(), "text".into()],
-                enabled: None,
-            });
+            let (mut g, gl, srt) = build_splice_case("asr.mic", "in.chat", "core.file.srt", enabled_first);
             g.try_splice_remove_node(&gl).unwrap();
             let mic_edge = g.edges.iter().find(|e| e.from[0] == "asr.mic" && e.to[0] == srt).unwrap();
             let chat_edge = g.edges.iter().find(|e| e.from[0] == "in.chat" && e.to[0] == srt).unwrap();
@@ -2905,24 +2761,7 @@ mod tests {
         // 3. Duplicate edges from the SAME upstream `(node, port)` (one enabled, one disabled) keep
         //    the enabled path regardless of edge order.
         for enabled_first in [true, false] {
-            let mut g = FreeGraph::canonical(&RouteSwitches::default(), "1", [0; 4], &HashMap::new());
-            let gl = g.add_node("core.glossary", [500, 120]).unwrap();
-            let srt = g.add_node("core.file.srt", [820, 120]).unwrap();
-            g.edges.push(GraphEdge {
-                from: ["tx.send".into(), "text".into()],
-                to: [gl.clone(), "text".into()],
-                enabled: (!enabled_first).then_some(false),
-            });
-            g.edges.push(GraphEdge {
-                from: ["tx.send".into(), "text".into()],
-                to: [gl.clone(), "text".into()],
-                enabled: enabled_first.then_some(false),
-            });
-            g.edges.push(GraphEdge {
-                from: [gl.clone(), "text".into()],
-                to: [srt.clone(), "text".into()],
-                enabled: None,
-            });
+            let (mut g, gl, srt) = build_splice_case("tx.send", "tx.send", "core.file.srt", enabled_first);
             g.try_splice_remove_node(&gl).unwrap();
             let direct = g
                 .edges
