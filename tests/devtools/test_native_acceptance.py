@@ -29,12 +29,15 @@ def by_name(rows):
 class NativeAcceptancePlanTests(unittest.TestCase):
     def test_a_packaged_build_runs_the_image_itself(self):
         rows = by_name(subject.plan(args()))
-        self.assertEqual(set(rows), {"appimage", "ui"})
+        self.assertEqual(set(rows), {"appimage", "ui", "plugins"})
         self.assertIn("::test_appimage_cpui_app_starts_and_draws_its_window", rows["appimage"][0][0])
         self.assertEqual(rows["ui"][0], ["tests/platform/test_cpui_settings.py"])
+        self.assertEqual(rows["plugins"][0], ["tests/platform/test_cpui_plugins.py"])
         self.assertEqual(rows["appimage"][1]["ASTAROT_TEST_APPIMAGE"], str(IMAGE))
         self.assertEqual(rows["ui"][1]["ASTAROT_TEST_APP"], str(COPY))
         self.assertEqual(rows["ui"][1]["APPIMAGE_EXTRACT_AND_RUN"], "1")
+        self.assertEqual(rows["plugins"][1]["ASTAROT_TEST_APP"], str(COPY))
+        self.assertEqual(rows["plugins"][1]["APPIMAGE_EXTRACT_AND_RUN"], "1")
         for _, env, reason in rows.values():
             self.assertIsNone(reason)
             self.assertEqual(env["ASTAROT_TEST_CPUI_GUI"], "1")
@@ -43,9 +46,13 @@ class NativeAcceptancePlanTests(unittest.TestCase):
         rows = by_name(subject.plan(args(appimage=None, app=DEV, copy=None)))
         self.assertEqual(rows["appimage"][2], "needs --appimage")
         self.assertIsNone(rows["ui"][2])
+        self.assertIsNone(rows["plugins"][2])
         self.assertEqual(rows["ui"][1]["ASTAROT_TEST_APP"], str(DEV))
+        self.assertEqual(rows["plugins"][1]["ASTAROT_TEST_APP"], str(DEV))
         self.assertNotIn("ASTAROT_TEST_APPIMAGE", rows["ui"][1])
         self.assertNotIn("APPIMAGE_EXTRACT_AND_RUN", rows["ui"][1])
+        self.assertNotIn("ASTAROT_TEST_APPIMAGE", rows["plugins"][1])
+        self.assertNotIn("APPIMAGE_EXTRACT_AND_RUN", rows["plugins"][1])
 
     def test_skips_and_absent_reports_do_not_pass_cpui_acceptance(self):
         with tempfile.TemporaryDirectory() as output, patch.object(subject.subprocess, "check_output", return_value=""), \
