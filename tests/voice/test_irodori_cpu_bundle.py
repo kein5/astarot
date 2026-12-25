@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sys
 import tarfile
 
 import pytest
@@ -47,6 +48,7 @@ def test_manifest_and_notices_match_pinned_hashes():
         assert hashlib.sha256(data).hexdigest() == row['sha256']
 
 
+@pytest.mark.skipif(sys.platform == 'win32', reason='Valid Linux bundle staging requires POSIX executable mode')
 def test_stage_and_verify_bundle_from_local_archive(tmp_path):
     archive = tmp_path / 'irodori-cpu-0.2.1-linux-x64.tar.gz'
     asset = _make_archive(archive, 'linux-x64')
@@ -60,6 +62,7 @@ def test_stage_and_verify_bundle_from_local_archive(tmp_path):
     assert irodori_cpu_bundle.replaceable(output)
 
 
+@pytest.mark.skipif(sys.platform == 'win32', reason='Valid Linux bundle staging requires POSIX executable mode')
 def test_tampered_binary_or_stray_file_fails_verification(tmp_path):
     archive = tmp_path / 'irodori-cpu-0.2.1-linux-x64.tar.gz'
     asset = _make_archive(archive, 'linux-x64')
