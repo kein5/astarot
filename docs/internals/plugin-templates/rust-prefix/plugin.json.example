@@ -1,0 +1,61 @@
+{
+  "id": "org.example.rust_prefix",
+  "version": "1",
+  "license": "MIT",
+  "os": "linux",
+  "arch": "x86_64",
+  "program": "rust_prefix",
+  "protocol": 2,
+  "kind": "text.final",
+  "nodes": [
+    {
+      "id": "prefix_replace",
+      "name": "Prefix and Dictionary",
+      "description": "Applies data/dict.tsv replacements and adds a configurable tag.",
+      "category": "transform",
+      "kind": "text.final",
+      "params": [
+        {
+          "key": "prefix",
+          "label": "Prefix text",
+          "description": "Text added before or after each sentence.",
+          "type": "string",
+          "default": "[TAG] ",
+          "max_length": 64,
+          "placeholder": "[TAG] "
+        },
+        {
+          "key": "repeat",
+          "label": "Repeat count",
+          "type": "int",
+          "default": 1,
+          "min": 1,
+          "max": 3,
+          "step": 1
+        },
+        {
+          "key": "uppercase",
+          "label": "Uppercase",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "key": "position",
+          "label": "Placement",
+          "type": "select",
+          "default": "start",
+          "options": [
+            { "value": "start", "label": "Before text" },
+            { "value": "end", "label": "After text" }
+          ]
+        }
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": "data/dict.tsv",
+      "sha256": "57099702c35dd85cd1039eaf42fac7a0227a27052fcece97606a19766cbaefda"
+    }
+  ]
+}

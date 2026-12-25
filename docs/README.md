@@ -43,6 +43,7 @@ To find what to read for a change, start from the table in [`AGENTS.md`](../AGEN
 | [`linux-build-pipeline.md`](internals/linux-build-pipeline.md), [`appimage.md`](internals/appimage.md) | Linux packages and GUI tests on a real machine |
 | [`platform-constraints.md`](internals/platform-constraints.md), [`platform-verification.md`](internals/platform-verification.md) | What each platform requires, and what was checked on it |
 | [`pipeline-latency-tracking.md`](internals/pipeline-latency-tracking.md) | Continuous measurement of the voice pipeline's latency |
+| [`plugin-development.md`](internals/plugin-development.md) | Authoring, packaging and validating `protocol: 2` final-text plugins, with minimal Rust and Go templates |
 
 ## Documents in `design/`
 
@@ -123,6 +124,7 @@ Add it to the table of its folder here. A document without a row or a link from 
 | [`linux-build-pipeline.md`](internals/linux-build-pipeline.md)、[`appimage.md`](internals/appimage.md) | Linuxの配布物と、実機でのGUIの試験 |
 | [`platform-constraints.md`](internals/platform-constraints.md)、[`platform-verification.md`](internals/platform-verification.md) | 対応環境ごとの制約と、確認の記録 |
 | [`pipeline-latency-tracking.md`](internals/pipeline-latency-tracking.md) | 音声パイプラインの遅延の継続計測 |
+| [`plugin-development.md`](internals/plugin-development.md) | `protocol: 2` 確定文プラグインの作成・パッケージ構成・検証手順とRust・Goの最小テンプレート |
 
 ## `design/` の文書
 
