@@ -27,7 +27,7 @@ use crate::config::Kept;
 use crate::errors::UiErrorCode;
 use crate::net_policy::validate_api_url;
 use crate::protocol::Reply;
-use crate::protocol::input::{Text, WeightChoice};
+use crate::protocol::input::WeightChoice;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use astarot_ops::downloads::Error;
@@ -323,13 +323,19 @@ impl Core {
             Err(_) => return failure(UiErrorCode::TranslationCatalogKeyUnreadable.as_str()),
         };
         let url = entry["url"].clone();
-        if self.set_compatible_key_and_url(&json!({ "url": url, "auth_key": key })).status != 200 {
+        let used = self.set_compatible_key_and_url(&json!({ "url": url, "auth_key": key }));
+        if used.status != 200 {
             return failure(UiErrorCode::TranslationCatalogConnectFailed.as_str());
         }
         // The connection chose a model already (the saved one if listed, else the first); the
         // entry's model replaces it when the endpoint lists it.
         let model = entry["model"].as_str().unwrap_or_default();
-        let listed = model.is_empty() || self.set_model(Provider::OpenAiCompatible, Text(model.to_string())).status == 200;
+        let Some(listed) = self.choose_compatible_entry_model(model, &used.result) else {
+            return ok(self.translation_catalog_view());
+        };
+        if listed && !model.is_empty() {
+            self.notify("selected_openai_compatible_model", json!(model));
+        }
         let mut view = self.translation_catalog_view();
         if !listed {
             view["warning"] = json!(UiErrorCode::TranslationCatalogModelNotListed.as_str());
