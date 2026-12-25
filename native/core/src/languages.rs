@@ -197,7 +197,7 @@ mod tests {
             translation_engines(),
             [
                 "DeepL_API", "Google_Cloud_API", "Papago_API", "CTranslate2", "Plamo_API", "Gemini_API", "OpenAI_API",
-                "ChatGPT_Plan", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API",
+                "ChatGPT_Plan", "External_CLI", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API",
             ]
         );
     }
