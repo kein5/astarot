@@ -63,7 +63,7 @@ pub mod rows {
 /// The certificate and the key are one change: both fields wait for its one answer.
 const TLS_PAIR: &str = "advanced.websocket_tls";
 /// The question before a new connection key is made.
-const TOKEN_DIALOG: &str = "advanced-websocket-token";
+pub(crate) const TOKEN_DIALOG: &str = "advanced-websocket-token";
 /// The pickers of the certificate and of the key, in the window the settings are drawn in.
 const CERT_PICKER: &str = "advanced.tls-cert";
 const KEY_PICKER: &str = "advanced.tls-key";

@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 
-const NOTICE_DIALOG: &str = "telemetry-notice";
+pub(crate) const NOTICE_DIALOG: &str = "telemetry-notice";
 /// The fields of an event that are shown as they are sent.
 const PLAIN_FIELDS: [&str; 7] = ["timestamp", "app_version", "os", "os_version", "locale", "error_code", "v"];
 const GPU_KNOWN: [&str; 4] = ["name", "kind", "vram_gb", "driver"];

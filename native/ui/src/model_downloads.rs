@@ -568,9 +568,9 @@ pub(crate) struct Review {
 }
 
 /// What the list asks its host to do this frame; nothing is done by the list itself.
-const REVIEW_DIALOG: &str = "model-download-review";
+pub(crate) const REVIEW_DIALOG: &str = "model-download-review";
 /// The question before a download is stopped.
-const CANCEL_DIALOG: &str = "cancel-model-download";
+pub(crate) const CANCEL_DIALOG: &str = "cancel-model-download";
 /// A gap between two looks this long means the list was not shown in between.
 const SHOWN_AGAIN: Duration = Duration::from_secs(1);
 
@@ -2454,8 +2454,13 @@ impl ModelDownloads {
         if let (Some((id, speaker)), Some(link), Some(config)) = (pressed.apply, link, config) {
             self.use_model(link, &id, speaker, config, now);
         }
-        self.show_review(ui, theme, link, urls, now);
-        self.show_bundled_proposal(ui, theme, link, config, on_open_transcription);
+        // Keep CANCEL_DIALOG, REVIEW_DIALOG, and the bundled-ASR proposal mutually exclusive.
+        if !ui.is_dialog_open(CANCEL_DIALOG) {
+            self.show_review(ui, theme, link, urls, now);
+            if !ui.is_dialog_open(REVIEW_DIALOG) {
+                self.show_bundled_proposal(ui, theme, link, config, on_open_transcription);
+            }
+        }
     }
 
     /// Draws the post-ASR-apply bundled-server proposal dialog when active.

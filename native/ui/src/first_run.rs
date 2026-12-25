@@ -38,7 +38,7 @@ use crate::settings_frame::usage::{Environment, Purpose, picked_purposes, save_e
 pub use crate::setup_progress::{Focus, focus_of};
 use crate::setup_progress::{FeatureProgress, SetupProgress, SetupStep, SetupStepId, Speaker, StepDetail, StepStatus};
 
-const SETUP_DIALOG: &str = "first-run-setup";
+pub(crate) const SETUP_DIALOG: &str = "first-run-setup";
 /// What "larger text" sets, at least: the desktop captions' size and opacity, the window's size.
 pub const LARGER_TEXT_FONT_SIZE: u64 = 36;
 pub const LARGER_TEXT_OPACITY: f64 = 0.8;

@@ -5,7 +5,7 @@ use crate::core_link::talk_ai::Mode;
 use text::proxy::transcript as words;
 
 const GET: &str = "/get/data/talk_ai_proxy_transcript";
-const CLEAR: &str = "/set/data/talk_ai_proxy_clear_transcript";
+pub(crate) const CLEAR: &str = "/set/data/talk_ai_proxy_clear_transcript";
 
 #[derive(Default)]
 pub(super) struct Transcript {

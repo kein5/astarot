@@ -35,7 +35,7 @@ use crate::core_link::CoreLink;
 use crate::fetch_flow::{self, Fetch, UNCONFIRMED, review_buttons, review_in};
 use crate::model_downloads::{file_size, links};
 
-const REVIEW_DIALOG: &str = "runtime-setup-review";
+pub(crate) const REVIEW_DIALOG: &str = "runtime-setup-review";
 
 /// The key of a runtime's own words where it has some (`<key>_<notice>`), else the common one.
 fn words_for(key: &str, notice: &str) -> Option<Key> {
