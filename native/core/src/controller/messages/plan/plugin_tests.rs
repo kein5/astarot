@@ -1863,3 +1863,53 @@ fn pre_and_post_translate_plugins_enforce_total_depth_and_safety_boundaries() {
         assert_eq!(c.enable_plugin(&mut multi, &pre_a), Err(Refusal::SameOutput));
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn pre_tts_plugin_blocks_received_sources_and_triggers_crossing_warning_for_virtual_mic() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = example(&c);
+
+    // 1. Received source (speaker -> asr) cannot feed core.tts.* through a plugin.
+    let mut recv_tts = c.default_project().duplicate("recv-tts".into());
+    recv_tts.graph.nodes.clear();
+    recv_tts.graph.edges.clear();
+    let spk = recv_tts.graph.add_node("core.speaker", [0, 0]).unwrap();
+    let asr = recv_tts.graph.add_node("core.asr.speechcpp", [150, 0]).unwrap();
+    let rp = recv_tts.graph.add_node("core.plugin", [320, 0]).unwrap();
+    let tts = recv_tts.graph.add_node("core.tts.speechcpp", [500, 0]).unwrap();
+    entry.bind(&mut recv_tts, &rp).unwrap();
+    recv_tts.graph.connect_ports(&spk, "audio", &asr, "audio").unwrap();
+    recv_tts.graph.connect_ports(&asr, "text", &rp, "text").unwrap();
+    recv_tts.graph.connect_ports(&rp, "text", &tts, "text").unwrap();
+    assert_eq!(c.enable_plugin(&mut recv_tts, &rp), Err(Refusal::Received));
+
+    // 2. Same plugin on speaker->caption AND chat->tts->core.output (virtual mic) triggers crossing warning.
+    let mut cross = c.default_project().duplicate("cross-tts".into());
+    cross.graph.nodes.clear();
+    cross.graph.edges.clear();
+    let spk = cross.graph.add_node("core.speaker", [0, 0]).unwrap();
+    let asr = cross.graph.add_node("core.asr.speechcpp", [150, 0]).unwrap();
+    let p_recv = cross.graph.add_node("core.plugin", [320, 0]).unwrap();
+    let cap = cross.graph.add_node("core.caption", [500, 0]).unwrap();
+    let chat = cross.graph.add_node("core.chat", [0, 200]).unwrap();
+    let p_tts = cross.graph.add_node("core.plugin", [200, 200]).unwrap();
+    let tts = cross.graph.add_node("core.tts.speechcpp", [400, 200]).unwrap();
+    let vmic = cross.graph.add_node("core.output", [600, 200]).unwrap();
+    entry.bind(&mut cross, &p_recv).unwrap();
+    entry.bind(&mut cross, &p_tts).unwrap();
+    cross.graph.connect_ports(&spk, "audio", &asr, "audio").unwrap();
+    cross.graph.connect_ports(&asr, "text", &p_recv, "text").unwrap();
+    cross.graph.connect_ports(&p_recv, "text", &cap, "text").unwrap();
+    cross.graph.connect_ports(&chat, "text", &p_tts, "text").unwrap();
+    cross.graph.connect_ports(&p_tts, "text", &tts, "text").unwrap();
+    c.enable_plugin(&mut cross, &p_recv).unwrap();
+    c.enable_plugin(&mut cross, &p_tts).unwrap();
+    // Without core.output connected, tts does not reach other people in VRChat yet.
+    assert!(cross.plugin_crossings().is_empty());
+    // Connecting tts -> core.output (virtual mic) makes it public and triggers crossing warning.
+    cross.graph.connect_ports(&tts, "audio", &vmic, "audio").unwrap();
+    let crossings = cross.plugin_crossings();
+    assert!(crossings.contains(&p_recv) && crossings.contains(&p_tts), "{crossings:?}");
+}

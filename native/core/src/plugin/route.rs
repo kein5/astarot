@@ -181,6 +181,21 @@ impl Route {
                     });
                     Ok(())
                 }
+                kind if runtimes::is_speech(kind) => {
+                    let reaches_virtual_mic = g
+                        .nodes
+                        .iter()
+                        .any(|n| n.kind == "core.output" && g.is_reachable(&target.id, &n.id));
+                    out.push(RouteDestination {
+                        target: target.id.clone(),
+                        sink: target.kind.clone(),
+                        entering_node: current_id.to_owned(),
+                        reaches_public: reaches_virtual_mic,
+                        via_translate,
+                        downstream_plugins: downstream_plugins.clone(),
+                    });
+                    Ok(())
+                }
                 "core.chatbox" => {
                     if !target.consent_confirmed()
                         || target
@@ -355,6 +370,8 @@ impl Route {
         let all_files = !destinations.is_empty()
             && destinations.iter().all(|d| is_file_sink(&d.sink));
         let reaches_public = destinations.iter().any(|d| d.reaches_public);
+        let reaches_speech = destinations.iter().any(|d| runtimes::is_speech(&d.sink));
+        let blocks_received = reaches_public || reaches_speech;
 
         // Walk upstream to find the single source and any upstream plugins.
         let mut upstream_path = Vec::new();
@@ -378,8 +395,8 @@ impl Route {
             match runtimes::feature_of(&prev.kind) {
                 "core.chat" => break "chat",
                 "core.mic" => break "mic",
-                "core.speaker" if !reaches_public => break "speaker",
-                "core.ocr" if !reaches_public => break "ocr",
+                "core.speaker" if !blocks_received => break "speaker",
+                "core.ocr" if !blocks_received => break "ocr",
                 "core.speaker" | "core.ocr" => return Err(Refusal::Received),
                 "core.translate" => {
                     after_translate = true;
@@ -466,9 +483,12 @@ impl Route {
             let other_inputs = g.edges.iter().filter(|e| {
                 e.to[0] == dest.target
                     && e.from[0] != dest.entering_node
-                    && (dest.sink != "core.caption" || e.is_enabled())
+                    && ((dest.sink != "core.caption" && !runtimes::is_speech(&dest.sink))
+                        || e.is_enabled())
             });
-            if matches!(dest.sink.as_str(), "core.chatbox" | "core.caption") {
+            if matches!(dest.sink.as_str(), "core.chatbox" | "core.caption")
+                || runtimes::is_speech(&dest.sink)
+            {
                 let same_source_competes = other_inputs.into_iter().any(|e| {
                     g.nodes
                         .iter()
@@ -651,6 +671,23 @@ impl FreeGraph {
             r.source == source
                 && r.destinations.iter().any(|d| {
                     d.sink == "core.caption"
+                        && !d.via_translate
+                        && d.downstream_plugins.is_empty()
+                        && self.node_is_enabled_in_graph(&d.target)
+                })
+        })?;
+        let after_translate = leaf.after_translate;
+        let chain = self.assemble_stage_chain(leaf)?;
+        Some((chain, after_translate))
+    }
+    /// Resolves the ordered chain of enabled plugin [`Route`]s feeding `core.tts.*` directly
+    /// (not through `core.translate`) from `source`, along with whether the chain sits after
+    /// `core.translate`.
+    pub(crate) fn plugin_tts_chain(&self, source: &str) -> Option<(Vec<Route>, bool)> {
+        let leaf = self.plugin_routes().find(|r| {
+            r.source == source
+                && r.destinations.iter().any(|d| {
+                    runtimes::is_speech(&d.sink)
                         && !d.via_translate
                         && d.downstream_plugins.is_empty()
                         && self.node_is_enabled_in_graph(&d.target)

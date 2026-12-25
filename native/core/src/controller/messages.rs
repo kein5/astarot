@@ -579,6 +579,40 @@ impl CaptionTask {
     }
 }
 
+/// A pre-TTS plugin chain running asynchronously beside the other outputs (Tier 4, ADR-032).
+struct TtsTask {
+    branch: Arc<Branch>,
+    stage: SpeechStage,
+    answer: std::io::Result<std::thread::JoinHandle<Result<String, Fault>>>,
+}
+
+impl TtsTask {
+    fn start(
+        branch: Branch,
+        stage: SpeechStage,
+        text: String,
+        budget: std::time::Duration,
+    ) -> Self {
+        let branch = Arc::new(branch);
+        let worker = Arc::clone(&branch);
+        Self {
+            branch,
+            stage,
+            answer: std::thread::Builder::new()
+                .name("tts-plugin".into())
+                .spawn(move || worker.run_with_budget(&text, budget).map(|(out, _)| out)),
+        }
+    }
+
+    fn finish(self) -> (Arc<Branch>, SpeechStage, Result<String, Fault>) {
+        let answer = self
+            .answer
+            .map_err(|_| Fault::Exit)
+            .and_then(|worker| worker.join().unwrap_or(Err(Fault::Exit)));
+        (self.branch, self.stage, answer)
+    }
+}
+
 /// An output-only sink plugin chain running asynchronously beside the other outputs.
 struct SinkTask {
     cancelled: Arc<AtomicBool>,
@@ -1202,26 +1236,53 @@ impl Core {
         let speaks = plan.map_or_else(|| matches!(spec.kind, "chat" | "mic"), |p| p.speech);
         let translate = plan.map_or(snapshot.translation_enabled, |p| p.translate);
         let mic_original = mic_voice.filter(|mic| mic.snapshot.speaks_original());
+        let tts_plugin = active_project
+            .as_ref()
+            .filter(|_| current())
+            .and_then(|p| self.plugin_tts_branch(p, spec.kind));
+        let mut tts_task: Option<TtsTask> = None;
+        let mut tts_post_plugin: Option<Branch> = None;
+        let mut skip_sync_original_tts = false;
+        if let Some(tts) = tts_plugin {
+            let branch = tts.branch.with_cache(Arc::clone(&stage_cache));
+            if tts.after_translate && translate {
+                tts_post_plugin = Some(branch);
+                // Do not bypass a post-translation pre-TTS plugin with untransformed original speech.
+                skip_sync_original_tts = true;
+            } else {
+                skip_sync_original_tts = true;
+                if speaks || mic_original.is_some() {
+                    tts_task = Some(TtsTask::start(
+                        branch,
+                        SpeechStage::Original,
+                        message.to_owned(),
+                        MAX_CHAIN_TIMEOUT,
+                    ));
+                }
+            }
+        }
         // The speech server gets ready while the text is translated, so that the translation's
         // speech starts sooner (#556).
         if mic_original.is_none() && translate && (speaks || mic_voice.is_some()) {
             self.warm_speech(mic_voice.is_some(), snapshot.destinations());
         }
-        if let Some(mic) = mic_original {
-            self.publish_mic_voice(
-                &mic.snapshot,
-                &mic.update,
-                &snapshot.tab,
-                snapshot.source_language.as_deref(),
-                &snapshot.target,
-                &[],
-                &[],
-                &[],
-                &current,
-            );
-        }
-        if speaks {
-            self.speak(SpeechStage::Original, spec, &snapshot, id.as_ref(), message, &[], voice, &current, &mut failures);
+        if !skip_sync_original_tts {
+            if let Some(mic) = mic_original {
+                self.publish_mic_voice(
+                    &mic.snapshot,
+                    &mic.update,
+                    &snapshot.tab,
+                    snapshot.source_language.as_deref(),
+                    &snapshot.target,
+                    &[],
+                    &[],
+                    &[],
+                    &current,
+                );
+            }
+            if speaks {
+                self.speak(SpeechStage::Original, spec, &snapshot, id.as_ref(), message, &[], voice, &current, &mut failures);
+            }
         }
 
         // Pre-translation plugin chain (Tier 3, ADR-032): transforms text before `core.translate`
@@ -1629,25 +1690,43 @@ impl Core {
         // picture takes tens of milliseconds, and the voice would wait for it (#556). Each request
         // checks that the message is still current, and a stop drops speech already queued by its
         // generation, as before.
-        if speaks {
-            let outcome: Vec<_> = outcomes.clone();
-            self.speak_translated(spec, &snapshot, id.as_ref(), message, &outcome, voice, &current, &mut failures);
-        }
-        if let Some(mic_voice) = mic_voice.filter(|mic| !mic.snapshot.speaks_original()) {
-            let translations: Vec<String> = outcomes.iter().map(|o| o.text.clone()).collect();
-            let success: Vec<bool> = outcomes.iter().map(|o| o.success).collect();
-            let provenance: Vec<&str> = outcomes.iter().map(|o| o.provenance).collect();
-            self.publish_mic_voice(
-                &mic_voice.snapshot,
-                &mic_voice.update,
-                &snapshot.tab,
-                snapshot.source_language.as_deref(),
-                &snapshot.target,
-                &translations,
-                &success,
-                &provenance,
-                &current,
-            );
+        if let Some(branch) = tts_post_plugin {
+            if !pre_translate_failed
+                && current()
+                && (speaks || mic_voice.is_some_and(|mic| !mic.snapshot.speaks_original()))
+                && let Some(first_ok) = outcomes
+                    .iter()
+                    .find(|o| o.success && !o.text.trim().is_empty())
+                    .map(|o| o.text.clone())
+            {
+                tts_task = Some(TtsTask::start(
+                    branch,
+                    SpeechStage::Translated,
+                    first_ok,
+                    post_translate_budget,
+                ));
+            }
+        } else if !skip_sync_original_tts {
+            if speaks {
+                let outcome: Vec<_> = outcomes.clone();
+                self.speak_translated(spec, &snapshot, id.as_ref(), message, &outcome, voice, &current, &mut failures);
+            }
+            if let Some(mic_voice) = mic_voice.filter(|mic| !mic.snapshot.speaks_original()) {
+                let translations: Vec<String> = outcomes.iter().map(|o| o.text.clone()).collect();
+                let success: Vec<bool> = outcomes.iter().map(|o| o.success).collect();
+                let provenance: Vec<&str> = outcomes.iter().map(|o| o.provenance).collect();
+                self.publish_mic_voice(
+                    &mic_voice.snapshot,
+                    &mic_voice.update,
+                    &snapshot.tab,
+                    snapshot.source_language.as_deref(),
+                    &snapshot.target,
+                    &translations,
+                    &success,
+                    &provenance,
+                    &current,
+                );
+            }
         }
 
         let push_row = |payload: &Map<String, Value>| {
@@ -1891,6 +1970,99 @@ impl Core {
             && let (Some(id), Some(branch)) = (&id, &caption_guard_branch)
         {
             self.store_realtime_caption_branch(id, Arc::clone(branch));
+        }
+        if let Some(task) = tts_task {
+            let (branch, stage, result) = task.finish();
+            let accepted = result
+                .ok()
+                .filter(|text| current() && branch.accepts_output(text));
+            if let Some(text) = accepted {
+                if branch.delivery_guard().is_some() {
+                    match stage {
+                        SpeechStage::Original => {
+                            if let Some(mic) = mic_original {
+                                let mut updated = mic.update.clone();
+                                updated.text = text.clone();
+                                self.publish_mic_voice(
+                                    &mic.snapshot,
+                                    &updated,
+                                    &snapshot.tab,
+                                    snapshot.source_language.as_deref(),
+                                    &snapshot.target,
+                                    &[],
+                                    &[],
+                                    &[],
+                                    &current,
+                                );
+                            }
+                            if speaks {
+                                self.speak(
+                                    SpeechStage::Original,
+                                    spec,
+                                    &snapshot,
+                                    id.as_ref(),
+                                    &text,
+                                    &[],
+                                    voice,
+                                    &current,
+                                    &mut failures,
+                                );
+                            }
+                        }
+                        SpeechStage::Translated => {
+                            let replaced_outcomes: Vec<super::translation::Translated> = outcomes
+                                .iter()
+                                .map(|o| {
+                                    if o.success {
+                                        super::translation::Translated {
+                                            text: text.clone(),
+                                            success: true,
+                                            provenance: o.provenance,
+                                        }
+                                    } else {
+                                        o.clone()
+                                    }
+                                })
+                                .collect();
+                            if speaks {
+                                self.speak_translated(
+                                    spec,
+                                    &snapshot,
+                                    id.as_ref(),
+                                    message,
+                                    &replaced_outcomes,
+                                    voice,
+                                    &current,
+                                    &mut failures,
+                                );
+                            }
+                            if let Some(mic_voice) = mic_voice.filter(|mic| !mic.snapshot.speaks_original()) {
+                                let translations: Vec<String> =
+                                    replaced_outcomes.iter().map(|o| o.text.clone()).collect();
+                                let success: Vec<bool> =
+                                    replaced_outcomes.iter().map(|o| o.success).collect();
+                                let provenance: Vec<&str> =
+                                    replaced_outcomes.iter().map(|o| o.provenance).collect();
+                                self.publish_mic_voice(
+                                    &mic_voice.snapshot,
+                                    &mic_voice.update,
+                                    &snapshot.tab,
+                                    snapshot.source_language.as_deref(),
+                                    &snapshot.target,
+                                    &translations,
+                                    &success,
+                                    &provenance,
+                                    &current,
+                                );
+                            }
+                        }
+                    }
+                } else if current() {
+                    self.output_failed("tts", spec, id.as_ref(), &current, &mut failures);
+                }
+            } else if current() {
+                self.output_failed("tts", spec, id.as_ref(), &current, &mut failures);
+            }
         }
         if deferred_push {
             let _notify_guard = match &caption_guard_branch {

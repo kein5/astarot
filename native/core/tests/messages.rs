@@ -2630,3 +2630,132 @@ fn pre_translate_failure_suppresses_translated_caption_and_removing_pre_plugin_w
     );
     run.ui.stop();
 }
+
+#[cfg(unix)]
+#[test]
+fn plugin_before_tts_transforms_speech_runs_async_and_never_falls_back_on_filter_failure_or_stop() {
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "MIC_WORD_FILTER": ["forbidden"],
+        }),
+        None,
+    );
+    let core = run.ui.backend.core().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let gate = dir.path().join("tts.go");
+    let manifest = json!({
+        "id": "org.example.ttsplugin",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "tts_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "tts_ok", "name": "TTS OK", "category": "transform", "kind": "text.final"},
+            {"id": "tts_filter", "name": "TTS Filter", "category": "transform", "kind": "text.final"},
+            {"id": "tts_fail", "name": "TTS Fail", "category": "transform", "kind": "text.final"},
+            {"id": "tts_hang", "name": "TTS Hang", "category": "transform", "kind": "text.final"}
+        ]
+    });
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("tts_plugin"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"tts_fail\"'; then\n  exit 1\nfi\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"tts_hang\"'; then\n  /bin/sleep 10\n  printf '{{\"text\":\"late\"}}\\n'\n  exit 0\nfi\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"tts_filter\"'; then\n  printf '{{\"text\":\"contains forbidden\"}}\\n'\n  exit 0\nfi\nwhile [ ! -f '{}' ]; do /bin/sleep 0.02; done\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nprintf '{{\"text\":\"[SPEAK] %s\"}}\\n' \"$text\"\n",
+            gate.display(),
+        ),
+    )
+    .unwrap();
+    let entry = core
+        .install_plugin(&astarot_core::plugin::Candidate::read(dir.path()).unwrap(), None)
+        .unwrap()
+        .entry;
+
+    let build = |declared: &str| {
+        let mut p = core.default_project().duplicate(format!("tts-{declared}"));
+        p.graph.nodes.clear();
+        p.graph.edges.clear();
+        let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+        let plug = p.graph.add_node("core.plugin", [200, 0]).unwrap();
+        let tts = p.graph.add_node("core.tts.speechcpp", [450, 0]).unwrap();
+        let vmic = p.graph.add_node("core.output", [700, 0]).unwrap();
+        let cb = p.graph.add_node("core.chatbox", [450, 180]).unwrap();
+        let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+        cb_node.confirm_consent();
+        cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+        cb_node.settings.insert("enabled".into(), json!(true));
+        entry.bind_node(&mut p, &plug, Some(declared)).unwrap();
+        p.graph.connect_ports(&chat, "text", &plug, "text").unwrap();
+        p.graph.connect_ports(&plug, "text", &tts, "text").unwrap();
+        p.graph.connect_ports(&tts, "audio", &vmic, "audio").unwrap();
+        p.graph.connect_ports(&chat, "text", &cb, "text").unwrap();
+        core.enable_plugin(&mut p, &plug).unwrap();
+        core.save_project(p).unwrap()
+    };
+
+    let (speech_tx, speech_rx) = channel();
+    core.set_message_hooks(
+        None,
+        Some(Arc::new(move |event: &SpokenMessage| {
+            speech_tx.send(event.clone()).unwrap();
+            Ok(())
+        })),
+    );
+
+    // 1. Slow pre-TTS plugin transforms spoken text asynchronously without blocking chatbox.
+    let p_ok = build("tts_ok");
+    assert!(core.select_project(p_ok, core.delivery_epoch()));
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "t1", "message": "hello"})));
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("hello"));
+    assert!(speech_rx.try_recv().is_err(), "speech waits for plugin while chatbox already sent");
+    std::fs::write(&gate, "go").unwrap();
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    let spoken = speech_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(spoken.stage, SpeechStage::Original);
+    assert_eq!(spoken.message, "[SPEAK] hello");
+    assert!(speech_rx.try_recv().is_err(), "no extra untransformed speech event");
+
+    // 2. Word-filtered result before TTS stops the branch without speaking original text.
+    let p_filter = build("tts_filter");
+    assert!(core.select_project(p_filter, core.delivery_epoch()));
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "t2", "message": "clean"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert!(
+        reply["result"]["output_failures"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|f| f["output"] == "tts")),
+        "{reply}"
+    );
+    assert!(speech_rx.try_recv().is_err(), "filtered TTS plugin must not speak original text");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("clean"));
+
+    // 3. Failing pre-TTS plugin stops the branch without speaking original text.
+    let p_fail = build("tts_fail");
+    assert!(core.select_project(p_fail, core.delivery_epoch()));
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "t3", "message": "safe"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert!(
+        reply["result"]["output_failures"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|f| f["output"] == "tts")),
+        "{reply}"
+    );
+    assert!(speech_rx.try_recv().is_err(), "failed TTS plugin must not speak original text");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("safe"));
+
+    // 4. Stop All immediately terminates a running pre-TTS plugin and queues no speech.
+    let p_hang = build("tts_hang");
+    assert!(core.select_project(p_hang, core.delivery_epoch()));
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "t4", "message": "stopme"})));
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("stopme"));
+    let stop_started = std::time::Instant::now();
+    core.stop_plugins();
+    let _reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert!(stop_started.elapsed() < Duration::from_secs(2), "stop_plugins reaped hanging pre-TTS child promptly");
+    assert!(speech_rx.try_recv().is_err(), "stopped pre-TTS plugin must not queue speech");
+    run.ui.stop();
+}
