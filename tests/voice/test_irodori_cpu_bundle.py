@@ -1,4 +1,4 @@
-"""Pinned Linux irodori-cpu binary bundle staging and verification (ADR-029)."""
+"""Pinned Linux irodori-cpu binary bundle staging and verification (ADR-031)."""
 import hashlib
 import io
 import json

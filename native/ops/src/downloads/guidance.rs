@@ -63,7 +63,7 @@ pub fn model_guidance(id: &str) -> Json {
         // whole card's increase while the bundled speech.cpp 0.16.0 read 20 Japanese sentences on
         // 2026-12-11, 3,180 MiB, against 1,918 MiB once loaded and v5's 3,819 MiB on the same run.
         "irodori-v5-mf-q8" => guidance("standard", Some(2_018_634_629), validation("passed", Some("tts_speechcpp_0160_vulkan"), Some(RTX_4080_SUPER), Some(3_334_471_680))),
-        // Fast 24 kHz codec decoder for irodori-cpu (ADR-029): ~837 MiB peak RSS with v5 Small MF on Linux x64 CPU.
+        // Fast 24 kHz codec decoder for irodori-cpu (ADR-031): ~837 MiB peak RSS with v5 Small MF on Linux x64 CPU.
         "irodori-fast-24k" => guidance("compact", Some(36_973_632), validation("passed", Some("tts_irodori_cpu_021_linux"), Some(RYZEN_9_9950X3D), Some(877_342_720))),
         "rvc-saisho" => guidance("voice", None, validation("passed", Some("rvc_runtime"), None, None)),
         // The translation's catalog id (publish.py), not the CTranslate2 weight's name.

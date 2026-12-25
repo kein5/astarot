@@ -24,7 +24,7 @@ pub use entries::{AFTER_RECOGNIZERS, BEFORE_RECOGNIZERS};
 pub const TARGETS: [&str; 8] = ["japanese", "multilingual", "asr", "vad", "diarization", "rvc", OCR_TARGET, CODEC_DECODER_TARGET];
 /// The target of chat reading's entries.
 pub const OCR_TARGET: &str = "ocr";
-/// The target of optional TTS codec decoders (such as `fast-24k` for `irodori-cpu`, ADR-029).
+/// The target of optional TTS codec decoders (such as `fast-24k` for `irodori-cpu`, ADR-031).
 pub const CODEC_DECODER_TARGET: &str = "codec_decoder";
 /// The target of the local translation models. Their entries are the reviewed data of
 /// `native/ops/data/translation_models.json`, not of this table.
@@ -170,7 +170,7 @@ pub const DETECTOR_REVISION: &str = "3febea9f3ad213738730177c7907cc434dca2267";
 pub const DETECTOR_SIZE: u64 = 20184371;
 pub const DETECTOR_SHA256: &str = "160c4a505bee87d101564c569dff7f0bacd416b9006ec5aa70f8c9d221470ffd";
 
-/// The four Irodori-TTS v5 GGUF models supported by `irodori-cpu` (ADR-029).
+/// The four Irodori-TTS v5 GGUF models supported by `irodori-cpu` (ADR-031).
 pub const IRODORI_V5_MODEL_IDS: [&str; 4] = [
     "irodori-v5-q8",
     "irodori-v5-mf-q8",
@@ -183,7 +183,7 @@ pub fn is_irodori_v5_model(id: &str) -> bool {
     IRODORI_V5_MODEL_IDS.contains(&id)
 }
 
-// Semantic-DACVAE-Japanese-32dim Fast Decoder (`fast-24k`, MIT), used by `irodori-cpu` (ADR-029).
+// Semantic-DACVAE-Japanese-32dim Fast Decoder (`fast-24k`, MIT), used by `irodori-cpu` (ADR-031).
 // ASTAROT downloads the pinned checkpoint after consent and extracts the verified `fast-24k.gguf`
 // locally so `irodori-cpu` never auto-downloads weights at run time.
 pub const IRODORI_FAST_24K_ID: &str = "irodori-fast-24k";

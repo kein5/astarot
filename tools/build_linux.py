@@ -70,7 +70,7 @@ SHIPPED_DOCS = ('licensing.md', 'linux-build-pipeline.md')
 # Both speech.cpp builds ship in one package, each in its own folder of _internal/build
 # (app_resources.SPEECH_BUNDLES): (pinned variant, folder).
 SPEECH_BUILDS = (('linux-x64-vulkan', 'speechcpp'), ('linux-x64-cpu', 'speechcpp-cpu'))
-# Linux-only fast CPU TTS runtime (ADR-029): (pinned variant, folder).
+# Linux-only fast CPU TTS runtime (ADR-031): (pinned variant, folder).
 IRODORI_CPU_BUILD = ('linux-x64', 'irodori-cpu')
 # The package's own name part: one package per architecture, with both builds.
 PACKAGE_VARIANT = 'linux-x64'

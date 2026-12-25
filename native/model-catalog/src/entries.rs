@@ -224,7 +224,7 @@ pub const AFTER_RECOGNIZERS: &[Model] = &[
     },
     irodori_pdd!(4, "555e378bc9b97d75ea17888bfc2c03dcd256d479", 1759757216, "33b87bec3b9bcc7d777b7ecdaebd2b987584883098e119949f9aaf40cb3ad25d"),
     irodori_pdd!(2, "e74afc94f947742e59ffbbcd85f5ce6c851b72a5", 1759669920, "de80a83609274d9808ea59ddcafdf5ec6208b5e7c73aa273493a7b4250f59976"),
-    // Lightweight 24 kHz codec decoder for Irodori-TTS v5 on `irodori-cpu` (ADR-029).
+    // Lightweight 24 kHz codec decoder for Irodori-TTS v5 on `irodori-cpu` (ADR-031).
     Model {
         id: IRODORI_FAST_24K_ID,
         target: CODEC_DECODER_TARGET,

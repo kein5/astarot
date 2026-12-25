@@ -17,7 +17,7 @@ separate third-party notices. Windows builds carry its Vulkan build and the GGML
 for the CPU and Vulkan. Linux builds
 carry its CPU build and its Vulkan build of the same release side by side, each
 with the same notices, plus the pinned `irodori-cpu` Linux binary bundle (Apache-2.0,
-ADR-029; Windows is not supported upstream) in `_internal/build/irodori-cpu/` with its
+ADR-031; Windows is not supported upstream) in `_internal/build/irodori-cpu/` with its
 notices. RVC voice conversion is the fork's own
 reimplementation (`native/rvc-runtime`, MIT), shipped as `astarot-rvc-worker`; its
 Rust dependencies are listed with the app's (see "Rust crates in ASTAROT

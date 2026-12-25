@@ -41,7 +41,7 @@ LINUX_HELPERS = ('astarot-voice-gate', 'astarot-source-bridge', 'astarot-screen-
 # build only; Linux ships the Vulkan build and the CPU build, and the user chooses in the
 # settings which one runs (native/speech-server/src/builds.rs).
 SPEECH_BUNDLES = {'windows': ('speechcpp',), 'linux': ('speechcpp', 'speechcpp-cpu')}
-# Linux-only fast CPU TTS runtime for Irodori-TTS v5 (irodori_cpu_bundle.py, ADR-029).
+# Linux-only fast CPU TTS runtime for Irodori-TTS v5 (irodori_cpu_bundle.py, ADR-031).
 IRODORI_CPU_BUNDLE = 'irodori-cpu'
 
 # The readings' dictionary and the texts its license asks to ship with it (sudachi_dictionary.py).
