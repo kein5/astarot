@@ -235,7 +235,7 @@ pub struct NodeSettings {
     panel: Option<String>,
     pub(super) wiring_hint: super::inspector::WiringHint,
     /// A shorter list can put another disconnect button under the same pointer.
-    pub(super) last_disconnect: Option<(std::time::Instant, cpui::Rect)>,
+    pub(super) last_disconnect: Option<super::inspector::DisconnectPress>,
     /// What this frame drew: the panel's rows, a field to type in, the field of the draft, and a
     /// field to type in that has the keyboard.
     drew: Drew,

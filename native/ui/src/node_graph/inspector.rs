@@ -669,6 +669,20 @@ fn guard_notice(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &str) {
     status_readout(ui, theme, tone, &words.to_string());
 }
 
+pub(super) struct DisconnectPress {
+    plan: u64,
+    node: String,
+    at: std::time::Instant,
+    rect: Rect,
+}
+
+impl DisconnectPress {
+    fn blocks(&self, plan: u64, node: &str, now: std::time::Instant, (x, y): (f32, f32)) -> bool {
+        self.plan == plan && self.node == node && self.rect.contains(x, y)
+            && now.saturating_duration_since(self.at) < std::time::Duration::from_millis(400)
+    }
+}
+
 /// Connected incoming wires for a node that accepts multiple inputs on at least one port.
 /// Lists each upstream node with its icon, status mark, arbitration rule, and right-aligned
 /// "Jump to input" and "Disconnect" buttons.
@@ -787,13 +801,13 @@ fn connected_inputs_section(
                             if disc.clicked() && can_edit {
                                 let now = ui.input().time.unwrap_or_else(std::time::Instant::now);
                                 let pointer = ui.input().pointer.filter(|&(x, y)| disc.rect().contains(x, y));
-                                if let Some((x, y)) = pointer {
-                                    if last_disconnect.is_some_and(|(at, rect)| {
-                                        rect.contains(x, y) && now.saturating_duration_since(at) < std::time::Duration::from_millis(400)
-                                    }) {
+                                if let Some(point) = pointer {
+                                    if last_disconnect.as_ref().is_some_and(|press| press.blocks(project.id, &meta.id, now, point)) {
                                         return;
                                     }
-                                    *last_disconnect = Some((now, disc.rect()));
+                                    *last_disconnect = Some(DisconnectPress {
+                                        plan: project.id, node: meta.id.clone(), at: now, rect: disc.rect(),
+                                    });
                                 }
                                 *action = Some(InspectorAction::DisconnectEdge(edge_key.clone()));
                             }
@@ -1022,6 +1036,17 @@ mod tests {
         assert!(!hint.offer("tx.receive"));
         hint.begin_frame();
         assert!(!hint.offer("tx.send"));
+    }
+
+    #[test]
+    fn a_repeat_press_only_blocks_the_same_node_in_the_same_workflow() {
+        let at = std::time::Instant::now();
+        let press = DisconnectPress { plan: 1, node: "tx.send".into(), at, rect: Rect::new(10., 20., 60., 30.) };
+        let now = at + std::time::Duration::from_millis(180);
+        let point = (40., 35.);
+        assert!(press.blocks(1, "tx.send", now, point));
+        assert!(!press.blocks(1, "tx.receive", now, point));
+        assert!(!press.blocks(2, "tx.send", now, point));
     }
 
     #[test]

@@ -986,7 +986,8 @@ impl GraphCanvas {
             let name = &meta_by_id.get(anchor.as_str())?.title;
             let mut occupied: Vec<_> = project.graph.nodes.iter().map(local).collect();
             occupied.extend(wire_covers.iter().flatten().map(|r| Rect::new(r.x - self.viewport.x, r.y - self.viewport.y, r.w, r.h)));
-            Some((card, occupied, name))
+            let drawer = self.overlay_rect.map(|r| Rect::new(r.x - self.viewport.x, r.y - self.viewport.y, r.w, r.h));
+            Some(BadgeLayout { card, occupied, drawer, name })
         });
         let pointer_for_ghost = ui.input().pointer;
         let viewport_prev = self.viewport;
@@ -1158,9 +1159,9 @@ impl GraphCanvas {
                     let _overlay = ui.canvas(Sizing::FILL, Sizing::FILL).paint(|p| {
                         if let Some((from_g, to_g, color, badge)) = temp_wire_preview {
                             paint_temp_wire(p, from_g, to_g, color, camera);
-                            if let (Some((mode, at_g)), Some((card, occupied, name))) = (badge, &badge_layout) {
+                            if let (Some((mode, at_g)), Some(layout)) = (badge, &badge_layout) {
                                 let (x, _) = camera.graph_to_local(at_g.0, at_g.1);
-                                paint_wire_preview_badge(p, &badge_theme, mode, x, *card, occupied, name);
+                                paint_wire_preview_badge(p, &badge_theme, mode, x, layout);
                             }
                         }
                         if let Some((lx, ly, ref title, glyph, color, in_c, out_c)) = ghost_preview {
@@ -2778,14 +2779,30 @@ fn badge_position(port_x: f32, card: Rect, occupied: &[Rect], (vw, vh): (f32, f3
     })
 }
 
+struct BadgeLayout<'a> {
+    card: Rect,
+    occupied: Vec<Rect>,
+    drawer: Option<Rect>,
+    name: &'a str,
+}
+
+/// The drawer covers the bottom or right of the canvas. Keep the footer in the
+/// larger of the two remaining strips, including when shortening the title.
+fn badge_footer((w, h): (f32, f32), drawer: Option<Rect>) -> (f32, f32) {
+    let Some(panel) = drawer else { return (w, h) };
+    if panel.x * h > panel.y * w {
+        (panel.x.clamp(0., w), h)
+    } else {
+        (w, panel.y.clamp(0., h))
+    }
+}
+
 fn paint_wire_preview_badge(
     p: &mut cpui::Painter<'_>,
     theme: &SegalTheme,
     mode: WirePreviewMode,
     port_x: f32,
-    card: Rect,
-    occupied: &[Rect],
-    name: &str,
+    layout: &BadgeLayout<'_>,
 ) {
     let (label, accent) = match mode {
         WirePreviewMode::Add => (ng::multi_input::WIRE_ADD_BADGE.to_string(), theme.palette.primary),
@@ -2799,11 +2816,12 @@ fn paint_wire_preview_badge(
     let (vw, vh) = p.size();
     let pill_h = (font.size + 8.0).ceil();
     let width = p.measure(font, &label).ceil() + pad_x * 2.0;
-    let (label, x, y, pill_w) = if let Some((x, y)) = badge_position(port_x, card, occupied, (vw, vh), (width, pill_h)) {
+    let (label, x, y, pill_w) = if let Some((x, y)) = badge_position(port_x, layout.card, &layout.occupied, (vw, vh), (width, pill_h)) {
         (label, x, y, width)
     } else {
+        let (vw, vh) = badge_footer((vw, vh), layout.drawer);
         let room = (vw - width - 28.0).max(0.0);
-        let title = segal_cpui::middle_ellipsis(name, room, |s| p.measure(font, s));
+        let title = segal_cpui::middle_ellipsis(layout.name, room, |s| p.measure(font, s));
         let words = format!("{title}  {label}");
         let width = p.measure(font, &words).ceil() + pad_x * 2.0;
         (words, ((vw - width) * 0.5).max(0.0), (vh - pill_h - 8.0).max(0.0), width)
@@ -3384,6 +3402,14 @@ mod tests {
         assert_eq!(place(&[card]), Some((120., 28.)));
         assert_eq!(place(&[card, above]), Some((120., 158.)));
         assert_eq!(place(&[card, above, below]), None);
+
+        let bottom = Rect::new(12., 160., 776., 176.);
+        let high = Rect::new(160., 10., 200., 140.);
+        assert_eq!(badge_position(160., high, &[high, bottom], (800., 348.), (80., 24.)), None);
+        assert_eq!(badge_footer((800., 348.), Some(bottom)), (800., 160.));
+        let right = Rect::new(588., 14., 398., 572.);
+        assert_eq!(badge_footer((1000., 600.), Some(right)), (588., 600.));
+        assert_eq!(badge_footer((800., 348.), None), (800., 348.));
     }
 
     #[test]
