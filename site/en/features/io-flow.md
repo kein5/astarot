@@ -6,11 +6,13 @@ Choose which inputs to send to the VRChat chatbox and VR subtitles. You can save
 
 ASTAROT opens on the graph. To copy the default workflow, press the **Edit a copy** icon at the upper left of the graph. To copy another one, open its menu in the list with the right mouse button or Shift+F10 and choose **Duplicate**. **New workflow** starts from a template. Turn on the cards you want, and select a card to change its details, such as the language preset on a translation. The **Save workflow** icon at the upper left of the graph leaves the current conversation running.
 
+![Two inputs connected to translation and listed on the right](/screenshots/en/io-flow.webp)
+
 ### Add and connect nodes
 
 1. Press **Add node** and choose what to add.
 2. Press the place for it on the graph. To stop, press **Cancel** below the graph or Esc.
-3. Drag from the dot of an output to the dot of an input on the next card. Audio connects to audio inputs, and text to text inputs. The captions card has two inputs, **Text (original)** and **Text (translated)**. Hover over a dot to see its name.
+3. Drag from an output port to an input port on the next card. Audio connects to audio inputs, and text to text inputs. The captions card has two inputs, **Text (original)** and **Text (translated)**. Hover over a port to see its name.
 
 A translation input accepts several wires. A plugin input accepts only one. If you replace a wire by mistake, press **Undo**.
 
@@ -56,6 +58,8 @@ You make, change and save workflows in the graph only. If you open another workf
 ## Use a workflow from the control panel
 
 The control panel follows the workflow that is on. Its name is at the top, with its switch. Under it is a row of icons: the inputs that its cards use, then translation, then the outputs. The default workflow has all of them.
+
+![The control panel open over the route graph](/screenshots/en/flow-on-screen.webp)
 
 An icon in color on a tinted square is on, and a green dot shows that it runs. Press an icon to turn that part on or off. Hover over it to see its name and state.
 

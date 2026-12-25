@@ -72,7 +72,7 @@ export function HomeShot() {
   if (!shot) return null
   return (
     <div className={styles.shot}>
-      <img src={withBase(shot.src)} alt={shot.alt} width={1200} height={850} />
+      <img src={withBase(shot.src)} alt={shot.alt} width={2480} height={1120} />
     </div>
   )
 }

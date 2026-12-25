@@ -4,7 +4,7 @@ In Advanced, enable the OBS browser source or WebSocket server you want to use. 
 
 You can pass translations and captions to streaming software or your own tools. The settings are under Settings → "Advanced". By default, both can be reached only from the PC that runs ASTAROT (`127.0.0.1`).
 
-![Settings → Advanced](/screenshots/en/advanced.webp)
+![OBS Browser Source URL and display settings](/screenshots/en/advanced.webp)
 
 ## What you need
 

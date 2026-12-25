@@ -28,16 +28,14 @@ Open Settings → "Captions and VR" to adjust the VR overlay. Send sample text t
 
 ### Show captions over the screen (desktop caption overlay)
 
-Turn on "Show captions on the desktop" under Settings → "Captions and VR" → "Desktop caption overlay". The lines of the message log are drawn above other windows.
+Turn on "Show captions on the desktop" under Settings → "Captions and VR" → "Desktop caption overlay".
 
-![Captions at the bottom of the screen. Two other speakers are marked A and B, and your own words are blue](/screenshots/en/captions-on-screen.webp)
+![Typed text shown as a caption at the bottom of the screen](/screenshots/en/captions-on-screen.webp)
 
-The background is a drawing for this page. In use, the captions sit above whatever is on your screen, such as VRChat.
+This example connects Text input directly to Text (original) on the Caption overlay card.
 
 ![The desktop caption overlay section of Settings → Captions and VR](/screenshots/en/desktop-captions.webp)
 
-- Your own words (microphone or typing) are blue and the other side's (speakers or chat reading) are purple, the same colours as the message log. The coloured bar beside each line sits at the right for your own words and at the left for the other side.
-- When [telling speakers apart](transcription#tell-speakers-apart) is in use, a game audio caption starts with a letter for who spoke (A, B, …) and each person gets their own colour (purple, amber, green, rose, then the same colours again from the fifth person).
 - You can click through the captions to the window underneath, and they never take keyboard input away from it.
 - You can change where they appear (bottom or top of the screen), the text size, the display duration and how dark the background is.
 - "Show only translated messages" applies to these captions too.
