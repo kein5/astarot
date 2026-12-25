@@ -91,7 +91,7 @@ fn round_trip_preserves_disconnected_routes_and_portable_fields() {
     let preset = d.join("preset.json");
     let path = preset.to_str().unwrap();
     let shared = run(d, &["plan", "save", "1", "--preset", path], 0);
-    assert_eq!(shared["format"], "astarot-routes-1");
+    assert_eq!(shared["format"], "astarot-workflow-1");
     assert!(shared.get("name").is_none());
     run(d, &["plan", "save", "1", "--preset", path], 4);
     run(d, &["plan", "validate", path], 0);

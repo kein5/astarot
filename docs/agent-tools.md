@@ -18,7 +18,7 @@ For skills installed separately, the links below identify reference versions. Co
 - Get [pbakaus/impeccable 4.13.11](https://github.com/pbakaus/impeccable/tree/d1820ca390ed5b71e9368bedfff946e2848848dd/.agents/skills/impeccable) for UI work. Check the [14-day waiting period](development.md) before installing or upgrading the tool, including when fetching it directly from GitHub.
 - What it does: audits and critiques the UI. It finds problems in the look, the operation and the accessibility.
 - When to use it: when you build, fix or finish screens (`native/ui/`) or the user-facing site. Audit the current state before a change, and critique the result after it.
-- Source: [DESIGN.md](../DESIGN.md) and `.impeccable/design.json`.
+- Source: [DESIGN.md](../DESIGN.md).
 
 ### unslop for removing an AI-made look
 
@@ -36,7 +36,7 @@ For skills installed separately, the links below identify reference versions. Co
 ### tsuzuri for planning Japanese documents
 
 - What it does: records a Japanese document's requirements, structure and sentence-by-sentence writing intent before drafting ([MaryCache/tsuzuri](https://github.com/MaryCache/tsuzuri)).
-- When to use it: before drafting developer documents, user-facing text, or pull request and issue text in Japanese (not for short notes, ordinary replies, or English-only release notes and changelogs).
+- When to use it: before drafting developer documents or user-facing text in Japanese (not for pull requests, issues, work reports, short notes, ordinary replies, or English-only release notes and changelogs).
 - Source: the jp-writing skill ([skills/jp-writing/SKILL.md](../skills/jp-writing/SKILL.md)) for when and how to run it (for installation, follow the pinned commit below rather than the bare repository name) and [docs/writing/japanese-guideline.md](writing/japanese-guideline.md) for the prose rules. When tsuzuri's conventions and the Japanese writing guideline disagree, follow the guideline.
 - Version and installation: `tsuzuri` is pinned to `v1.0.0` (`1ee82cb91424ad793fca0d64f55a9d6c271805c4`, published `2026-11-23T10:06:50Z`, the earliest release in `MaryCache/tsuzuri`), and the `skills` CLI is pinned to `1.9.0` (published `2026-11-16`). Before reading `~/.claude/skills/tsuzuri/SKILL.md` (`$CLAUDE_CONFIG_DIR/skills/tsuzuri/SKILL.md` when `CLAUDE_CONFIG_DIR` is set), check `~/.agents/.skill-lock.json` (`$XDG_STATE_HOME/skills/.skill-lock.json` when `XDG_STATE_HOME` is set) and confirm that `skills.tsuzuri.commit` is `1ee82cb91424ad793fca0d64f55a9d6c271805c4`. When `tsuzuri` is not installed, has no lock entry, or points to another commit, skip it until 14 full days have passed since `v1.0.0` was published (`2026-12-07T10:06:50Z`, per "Versions of the tools" in [docs/development.md](development.md)), and after that install or replace it with `npx skills@1.9.0 add https://github.com/MaryCache/tsuzuri/tree/1ee82cb91424ad793fca0d64f55a9d6c271805c4 -g -a claude-code --skill tsuzuri -y` rather than an unpinned command or `npx skills update` (`-a claude-code` writes to Claude Code's skill directory even when run from Codex or another agent; pass additional `-a <agent>` flags alongside it if needed). When updating either `skills` or `MaryCache/tsuzuri`, pick the latest release that has been public for at least 14 days (except for security fixes), review the diff from the previous pinned version or commit (`SKILL.md` and bundled files), and update the version, 40-character commit SHA and release date here in a pull request.
 
@@ -45,13 +45,28 @@ For skills installed separately, the links below identify reference versions. Co
 - For English, use the root folder of [blader/humanizer 4.0.0](https://github.com/blader/humanizer/tree/71aef30c9260c0404c5292473a198af81af4c535) as the `humanizer` skill directory.
 - For Japanese, get [nanaism/yomiyasu 3.3.0](https://github.com/nanaism/yomiyasu/tree/ddf365b5d5b36a7aa4ffab798dce1b694dbb1afd/skills/yomiyasu).
 - What they do: revise text. Use humanizer for English and yomiyasu for Japanese.
-- When to use them: when you finish writing text that people read, such as documents, UI text, release notes and pull request descriptions.
+- When to use them: when you finish writing text that people read, such as documents, UI text and release notes. They are not for pull requests, issues and work reports.
 - Source: [docs/writing/english-guideline.md](writing/english-guideline.md) for English and [docs/writing/japanese-guideline.md](writing/japanese-guideline.md) for Japanese. When a tool's findings and the writing rules disagree, follow the writing rules.
+
+### touten-gate and breaks-gate for published Japanese
+
+- What they do: count the places in a Japanese text that are worth a second look, without changing the text. touten-gate lists the sentences with three or more commas (「、」). breaks-gate lists the paragraphs with more than 250 characters or with four or more sentences, the sentences with more than 120 characters, and the stretches of more than 1,200 characters without a heading.
+- When to use them: on Japanese text that users read, such as the user guide, announcements and UI text, after you revise it with yomiyasu and before it is published. They are not for pull requests and issues (decision of 2026-12-24), or for internal documents such as the specification, ADRs and verification records.
+- How to read the results: a finding marks a place to look at, and the text there may be fine as it is. Commas between listed items and inside parentheses may stay. Both scripts exit with 1 when they list anything, so that exit code does not mean the check failed. In your report, say which findings you left and why.
+- Source: [docs/writing/japanese-guideline.md](writing/japanese-guideline.md). When a finding and the guideline disagree, follow the guideline.
+- Version: neither tool is published or has a version number. A maintainer provides the files, and this document identifies them by SHA-256. Compare the files with the table before you run them. When a file changes, read the diff and update its hash here in a pull request.
+
+| File | SHA-256 |
+|---|---|
+| `touten-gate/SKILL.md` | `dd3f6e80aa67594d4295dbadc4e4f41e94dd8b09d3e7cabeefaa5fd98e9d109b` |
+| `touten-gate/scripts/touten_check.py` | `3106dba1f296657411762eb6f87d5adf6dd59c65a1db0602fecb159e55dd3574` |
+| `breaks-gate/SKILL.md` | `eb87733b66a5833c8a587111394041fa382fe3dde47745718935350874598ac2` |
+| `breaks-gate/scripts/breaks_check.py` | `107b791b3f4e6cca828e018bac57afaf2a35f47f1f75270ee10784a67432881d` |
 
 ### Cua Driver on a real Windows machine
 
 - What it does: on a real Windows machine, reads the structure of the app's screens (the accessibility tree) and operates it. It can read setting values and what is shown without bringing the window to the front or taking the focus.
-- When to use it: in verification on the real app, to confirm that setting values take effect and what the screens show. It is not for the inside of the VR UI.
+- When to use it: in verification on the real app, to confirm that setting values take effect and what the screens show. It is not for the VR overlays.
 - Source: the steps for checking a release on a real Windows PC, including the check of the settings screen with `cua-driver` and the form of the report, are in the real-machine-check skill ([skills/real-machine-check/SKILL.md](../skills/real-machine-check/SKILL.md)). Outside those steps, report as "Verification and completion reports" in [AGENTS.md](../AGENTS.md) says. GUI tests on a real Linux machine are covered in [docs/internals/linux-build-pipeline.md](internals/linux-build-pipeline.md). Do not copy conversation text or audio content that you read into records or reports.
 
 ### Mermaid diagrams
@@ -59,12 +74,6 @@ For skills installed separately, the links below identify reference versions. Co
 - What it is: diagrams written inside Markdown. GitHub shows them as they are.
 - When to use it: when you present a proposed or actual change to the architecture as the connections between components or as the flow of processing.
 - Source: follow the style of the diagrams in the developer specification ([docs/spec/overview.md](spec/overview.md), [docs/spec/sequences.md](spec/sequences.md)). How to choose a diagram for the specification is in [docs/spec/README.md](spec/README.md).
-
-### Mutation testing
-
-- Use cargo-mutants to check which changes to Rust code the tests catch.
-- Run `mise run mutation:changed` for changes to Rust crates.
-- See [Mutation testing for changed code](development.md#mutation-testing-for-changed-code).
 
 ### Before updating an external skill pin
 

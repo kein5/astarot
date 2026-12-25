@@ -16,13 +16,13 @@
 use std::time::Duration;
 
 use astarot_core::config::Config;
-use astarot_i18n::keys::main_page;
 use astarot_i18n::keys::model_downloads::bundled_asr_proposal as text;
 use astarot_i18n::tr;
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, status_readout, text_link};
 use serde_json::{Value, json};
 
+use crate::way_out::open_page;
 use crate::core_link::{CoreError, CoreLink, RequestSlot, endpoint};
 use crate::notices;
 use crate::settings_frame::PageId;
@@ -262,6 +262,7 @@ impl BundledAsrProposal {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| match &phase {
                 Phase::Ask => {
                     ui.text(tr!(text::BODY)).w_fill();
+                    ui.text(tr!(text::INPUTS_STOP)).w_fill();
                     ui.text(tr!(text::NOTE))
                         .w_fill()
                         .text_size(theme.typography.description)
@@ -288,16 +289,15 @@ impl BundledAsrProposal {
                         .w_fill()
                         .text_size(theme.typography.description)
                         .text_color(theme.palette.secondary_text);
+                    if has_open_page {
+                        open_page_clicked = text_link(ui, theme, &open_page(PageId::Transcription), None).clicked();
+                    }
                     ui.row().w_fill().flex_wrap().gap(theme.spacing.small).justify_end().children(|ui| {
                         let decline = ui.button(tr!(text::DECLINE)).outline().response();
                         if !ready {
                             focus_when_shown(ui, &decline);
                         }
                         decline_clicked = decline.clicked();
-                        if has_open_page {
-                            let label = tr!(main_page::feature_settings::OPEN_PAGE, page = PageId::Transcription.label().to_string()).to_string();
-                            open_page_clicked = ui.button(label).outline().clicked();
-                        }
                         let retry = ui.button(tr!(text::RETRY)).primary().disabled(!ready).response();
                         if ready {
                             focus_when_shown(ui, &retry);

@@ -1,6 +1,7 @@
-//! The speech.cpp servers over the connection the UI uses (`tests/voice/test_speech_server_controls.py`
-//! and the controller parts of the other speech server tests). A small stand-in executable
-//! (`tests/fixture/fake_speech.rs`) plays speech.cpp: no model, GPU or audio.
+//! The speech.cpp servers over the connection the UI uses. Ported from the Python backend's
+//! `tests/voice/test_speech_server_controls.py` and the controller parts of its other speech server
+//! tests (v0.5.2). A small stand-in executable (`tests/fixture/fake_speech.rs`) plays speech.cpp:
+//! no model, GPU or audio.
 
 mod common;
 
@@ -710,7 +711,7 @@ fn a_new_owned_server_invalidates_the_stop_result_and_survives_a_late_stop() {
     ui.ready();
     let core = ui.backend.core();
     ui.ok("/set/data/speech_server_settings", Some(models.settings("tts_gate", "asr")));
-    let targets = core.workflow_stop_targets(None);
+    let targets = core.workflow_stop_targets(core.delivery_epoch(), None);
     let mut report = core.stop_workflow_targets(targets);
     assert_eq!(report.speech_servers, StopState::Stopped);
     let generation = state(&ui)["japanese"]["generation"].clone();

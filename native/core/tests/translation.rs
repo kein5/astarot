@@ -1074,6 +1074,81 @@ fn the_fallback_waits_for_a_loaded_model_only() {
     ui.stop();
 }
 
+/// A saved workflow sends its text to no translator but its own. The one exception is the local
+/// model that the core itself put in the place of a translator it could not use.
+#[test]
+fn a_saved_workflow_goes_on_with_the_local_model_only_where_the_core_chose_it() {
+    for deleted in [false, true] {
+        let fake = FakeProviders::start();
+        let (ui, local) = deepl_with_local_behind(&fake);
+        let groq = format!("gsk{}", "q".repeat(40));
+        fake.key("/groq/v1", &groq).models("/groq/v1", &["llama"]);
+        ui.ok("/set/data/groq_auth_key", Some(json!(groq)));
+        let core = ui.backend.core();
+        let saved = core.save_project(core.default_project().duplicate("Copy".into())).unwrap();
+        ui.ok("/set/disable/translation", None);
+        assert!(core.activate_workflow(saved, core.revoke_delivery()));
+        assert_eq!(ui.ok("/set/enable/translation", None), true);
+        let translated = |text: &str| {
+            let sent = ui.ok("/run/send_message_box", Some(json!({ "id": text, "message": text })));
+            // What the screens show of the workflow follows what it does with a message.
+            assert_eq!(ui.ok("/get/data/io_flow", None)["chat"]["translation"]["on"], !sent["translations"].as_array().unwrap().is_empty());
+            sent["translations"].as_array().unwrap().iter().map(|t| t["message"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let choose = |engine: &str| {
+            let mut engines = ui.ok("/get/data/selected_translation_engines", None);
+            engines["1"] = json!(engine);
+            assert_eq!(ui.ok("/set/data/selected_translation_engines", Some(engines))["1"], engine);
+        };
+        let deepl = translated("one");
+        assert!(deepl[0].starts_with("deepl-free:"), "{deepl:?}");
+        assert!(!core.local_stands_in());
+
+        // The core changes the translator when the key goes, and when the local model fails a text
+        // after the translator did.
+        let mark = ui.lines().len();
+        let setup = local.loaded();
+        if deleted {
+            ui.ok("/delete/data/deepl_auth_key", None);
+        } else {
+            fake.fail("/deepl-free", 400);
+            *local.loaded.lock().unwrap() = None;
+            assert_eq!(translated("two"), ["two"]);
+            local.loaded.lock().unwrap().clone_from(&setup);
+        }
+        assert_eq!(ui.wait_endpoint(mark, "/run/selected_translation_engines")["result"]["1"], "CTranslate2");
+        let asked = fake.seen().len();
+        assert!(translated("three")[0].starts_with("local:"), "deleted: {deleted}");
+        assert!(core.local_stands_in());
+        // A text that the local model fails too leaves the next ones to it.
+        *local.loaded.lock().unwrap() = None;
+        assert_eq!(translated("four"), ["four"]);
+        *local.loaded.lock().unwrap() = setup;
+        assert!(translated("five")[0].starts_with("local:"), "deleted: {deleted}");
+        assert_eq!(fake.seen().len(), asked, "a text went out of this PC");
+
+        // Another preset's translator is no choice for this one.
+        let mut engines = ui.ok("/get/data/selected_translation_engines", None);
+        engines["2"] = json!("Groq_API");
+        ui.ok("/set/data/selected_translation_engines", Some(engines));
+        assert!(translated("six")[0].starts_with("local:"), "deleted: {deleted}");
+
+        // What the user chooses stops the translation, the local model included.
+        for engine in ["Groq_API", "CTranslate2"] {
+            choose(engine);
+            assert!(translated(engine).is_empty(), "deleted: {deleted}, {engine}");
+            assert!(!core.local_stands_in());
+        }
+        fake.recover("/deepl-free");
+        ui.ok("/set/data/deepl_auth_key", Some(json!(format!("{}:fx", "d".repeat(36)))));
+        choose("DeepL_API");
+        assert!(translated("seven")[0].starts_with("deepl-free:"), "deleted: {deleted}");
+        choose("CTranslate2");
+        assert!(translated("eight").is_empty(), "deleted: {deleted}");
+        ui.stop();
+    }
+}
+
 #[test]
 fn a_language_no_engine_has_is_sent_as_it_is_without_a_failure() {
     // [`test_model_get_translate_unsupported_language.py`], [`test_translation_unsupported_language.py`].
@@ -1394,5 +1469,117 @@ fn safe_mode_counts_the_local_model_from_its_load() {
     assert_eq!(after_stop(), 674 * MIB);
     assert_eq!(ui.ok("/set/disable/translation", None), false);
     assert_eq!(after_stop(), 674 * MIB, "disabling translation keeps the model loaded");
+    ui.stop();
+}
+
+#[test]
+fn a_node_preset_on_another_tab_falls_back_to_local_on_failure_and_key_deletion() {
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+    for deleted in [false, true] {
+        let fake = FakeProviders::start();
+        let (ui, local) = deepl_with_local_behind(&fake);
+        let groq = format!("gsk{}", "q".repeat(40));
+        fake.key("/groq/v1", &groq).models("/groq/v1", &["llama"]);
+        ui.ok("/set/data/groq_auth_key", Some(json!(groq)));
+        let setup = local.loaded();
+        let mut engines = ui.ok("/get/data/selected_translation_engines", None);
+        engines["1"] = json!("Groq_API");
+        engines["2"] = json!("DeepL_API");
+        engines["3"] = json!("DeepL_API");
+        assert_eq!(
+            ui.ok("/set/data/selected_translation_engines", Some(engines)),
+            json!({ "1": "Groq_API", "2": "DeepL_API", "3": "DeepL_API" })
+        );
+        *local.loaded.lock().unwrap() = setup.clone();
+
+        let core = ui.backend.core();
+        let mut plan = core.default_project().duplicate("Node preset".into());
+        let send = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.send").unwrap();
+        assert!(send.set_own(&NodeValue::Languages("2".into())));
+        let saved = core.save_project(plan).unwrap();
+        ui.ok("/set/disable/translation", None);
+        assert!(core.activate_workflow(saved, core.revoke_delivery()));
+        assert_eq!(ui.ok("/set/enable/translation", None), true);
+        let translated = |text: &str| {
+            let sent = ui.ok("/run/send_message_box", Some(json!({ "id": text, "message": text })));
+            sent["translations"].as_array().unwrap().iter().map(|t| t["message"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+
+        assert!(translated("one")[0].starts_with("deepl-free:"), "deleted: {deleted}");
+        assert!(!core.local_stands_in());
+
+        let mark = ui.lines().len();
+        if deleted {
+            ui.ok("/delete/data/deepl_auth_key", None);
+        } else {
+            fake.fail("/deepl-free", 400);
+            *local.loaded.lock().unwrap() = None;
+            assert_eq!(translated("two"), ["two"]);
+            *local.loaded.lock().unwrap() = setup;
+        }
+        let updated = ui.wait_endpoint(mark, "/run/selected_translation_engines")["result"].clone();
+        assert_eq!(updated["1"], "Groq_API", "a healthy sibling provider stays selected, deleted: {deleted}");
+        assert_eq!(updated["2"], "CTranslate2", "deleted: {deleted}");
+        assert_eq!(updated["3"], "DeepL_API", "unused tab keeps its saved engine, deleted: {deleted}");
+        assert!(core.local_stands_in(), "deleted: {deleted}");
+
+        let asked = fake.seen().len();
+        assert!(translated("three")[0].starts_with("local:"), "deleted: {deleted}");
+        assert_eq!(fake.seen().len(), asked, "no further requests go to the failed provider, deleted: {deleted}");
+        ui.stop();
+    }
+}
+
+#[test]
+fn a_saved_workflow_falls_back_even_when_common_languages_changed_and_settles_sibling_presets() {
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+    let fake = FakeProviders::start();
+    let (ui, local) = deepl_with_local_behind(&fake);
+    let setup = local.loaded();
+    let mut engines = ui.ok("/get/data/selected_translation_engines", None);
+    engines["1"] = json!("DeepL_API");
+    engines["2"] = json!("DeepL_API");
+    engines["3"] = json!("DeepL_API");
+    assert_eq!(
+        ui.ok("/set/data/selected_translation_engines", Some(engines)),
+        json!({ "1": "DeepL_API", "2": "DeepL_API", "3": "DeepL_API" })
+    );
+    *local.loaded.lock().unwrap() = setup.clone();
+
+    let core = ui.backend.core();
+    let mut plan = core.default_project().duplicate("Shared provider".into());
+    let send = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.send").unwrap();
+    assert!(send.set_own(&NodeValue::Languages("2".into())));
+    let saved = core.save_project(plan).unwrap();
+    ui.ok("/set/disable/translation", None);
+    assert!(core.activate_workflow(saved, core.revoke_delivery()));
+
+    // Edit common settings' languages after the workflow is active: the saved workflow keeps its
+    // own languages, and a failure must still match the workflow's preset rather than common ones.
+    let french = json!({ "language": "French", "country": "France", "enable": true });
+    ui.ok("/set/data/selected_target_languages", Some(json!({ "1": { "1": french }, "2": { "1": french } })));
+    assert_eq!(ui.ok("/set/enable/translation", None), true);
+
+    let translated = |text: &str| {
+        let sent = ui.ok("/run/send_message_box", Some(json!({ "id": text, "message": text })));
+        sent["translations"].as_array().unwrap().iter().map(|t| t["message"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert!(translated("one")[0].starts_with("deepl-free:"));
+
+    let mark = ui.lines().len();
+    fake.fail("/deepl-free", 400);
+    *local.loaded.lock().unwrap() = None;
+    assert_eq!(translated("two"), ["two"]);
+    *local.loaded.lock().unwrap() = setup;
+
+    let updated = ui.wait_endpoint(mark, "/run/selected_translation_engines")["result"].clone();
+    assert_eq!(updated["1"], "CTranslate2");
+    assert_eq!(updated["2"], "CTranslate2");
+    assert_eq!(updated["3"], "DeepL_API", "unused tab keeps its saved engine");
+    assert!(core.local_stands_in());
+
+    let asked = fake.seen().len();
+    assert!(translated("three")[0].starts_with("local:"));
+    assert_eq!(fake.seen().len(), asked);
     ui.stop();
 }

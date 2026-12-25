@@ -24,7 +24,10 @@ pub fn command_for(action: TrayAction) -> AppCommand {
         TrayAction::StopTalk(id) => AppCommand::Talk(astarot_platform::TalkAction::Stop, id),
         TrayAction::StopSpeech => AppCommand::StopSpeech,
         TrayAction::ToggleMute => AppCommand::ToggleMute,
-        TrayAction::ToggleMicInput => AppCommand::ToggleMicInput,
+        TrayAction::TurnOnMic => AppCommand::SetMicInput(true),
+        TrayAction::TurnOffMic => AppCommand::SetMicInput(false),
+        // One workflow runs at a time, and turning it off stops all there is, as its switch does.
+        TrayAction::TurnOffWorkflow(_) | TrayAction::StopAll => AppCommand::StopAll,
         TrayAction::Quit => AppCommand::Quit,
     }
 }
@@ -46,35 +49,37 @@ pub enum TrayError {
 /// [`TrayService::is_available`] says whether it does (the shell may not be up yet, in which
 /// case the icon is added once it is).
 pub fn install_tray(
-    tooltip: &str,
+    title: &str,
     labels: TrayLabels,
     handler: TrayHandler,
 ) -> Result<Arc<dyn TrayService>, TrayError> {
     #[cfg(windows)]
     {
-        win32::Win32Tray::install(tooltip, labels, handler).map(|tray| Arc::new(tray) as Arc<dyn TrayService>)
+        win32::Win32Tray::install(title, labels, handler).map(|tray| Arc::new(tray) as Arc<dyn TrayService>)
     }
     #[cfg(target_os = "linux")]
     {
-        astarot_platform::tray_sni::SniTray::install(tooltip, labels, handler)
+        astarot_platform::tray_sni::SniTray::install(title, labels, crate::tray_picture::tray_pictures, handler)
             .map(|tray| Arc::new(tray) as Arc<dyn TrayService>)
             .ok_or(TrayError::Failed(None))
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
-        let _ = (tooltip, labels, handler);
+        let _ = (title, labels, handler);
         Err(TrayError::Unsupported)
     }
 }
 
 #[cfg(windows)]
 pub mod win32 {
+    use std::cell::Cell;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
     use std::thread::JoinHandle;
 
     use astarot_platform::{
-        TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayService, TrayState, TrayVoice, tray_menu,
+        TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayPicture, TrayRun, TrayService, TrayState, TrayVoice,
+        tray_menu,
     };
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -85,17 +90,15 @@ pub mod win32 {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CREATESTRUCTW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
         DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetCursorPos, GetMessageW,
-        GetWindowLongPtrW, HICON, KillTimer, LR_DEFAULTCOLOR, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
+        GetSystemMetrics, GetWindowLongPtrW, HICON, KillTimer, LR_DEFAULTCOLOR, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
         PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
-        SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
+        SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, SM_CXSMICON, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
         WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_NULL, WM_TIMER, WM_USER,
         WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
     };
 
     use super::TrayError;
 
-    /// The tray icon: the window's icon, which the tray scales to its size.
-    const ICON_PNG: &[u8] = crate::WINDOW_ICON_PNG;
     /// The icon's number among this window's icons.
     const ICON_ID: u32 = 1;
     /// What the shell sends the hidden window when something happens on the icon.
@@ -114,7 +117,10 @@ pub mod win32 {
     struct State {
         labels: TrayLabels,
         voice: Option<TrayVoice>,
-        state: TrayState,
+        run: Option<TrayRun>,
+        mark: TrayState,
+        title: String,
+        /// What the workflow does, under the title.
         tooltip: String,
         visible: bool,
     }
@@ -142,13 +148,15 @@ pub mod win32 {
     }
 
     impl Win32Tray {
-        pub(super) fn install(tooltip: &str, labels: TrayLabels, handler: TrayHandler) -> Result<Self, TrayError> {
+        pub(super) fn install(title: &str, labels: TrayLabels, handler: TrayHandler) -> Result<Self, TrayError> {
             let shared = Arc::new(Shared {
                 state: Mutex::new(State {
                     labels,
                     voice: None,
-                    state: TrayState::default(),
-                    tooltip: tooltip.to_owned(),
+                    run: None,
+                    mark: TrayState::default(),
+                    title: title.to_owned(),
+                    tooltip: String::new(),
                     visible: true,
                 }),
                 added: AtomicBool::new(false),
@@ -191,7 +199,8 @@ pub mod win32 {
         }
 
         fn set_state(&self, state: TrayState) {
-            self.shared.state().state = state;
+            self.shared.state().mark = state;
+            self.refresh();
         }
 
         fn set_tooltip(&self, tooltip: &str) {
@@ -212,6 +221,10 @@ pub mod win32 {
             // Read when the menu next opens.
             self.shared.state().voice = voice;
         }
+
+        fn set_run(&self, run: Option<TrayRun>) {
+            self.shared.state().run = run;
+        }
     }
 
     impl Drop for Win32Tray {
@@ -226,6 +239,34 @@ pub mod win32 {
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// The words of a line as a menu takes them: an ampersand marks the key of a line, and two of
+    /// them stand for one that is drawn.
+    pub fn menu_words(label: &str) -> String {
+        label.replace('&', "&&")
+    }
+
+    /// The picture the tray draws at `wanted` pixels: the next larger one, which the shell scales
+    /// down, or the largest there is.
+    pub fn picture_for(mut pictures: Vec<TrayPicture>, wanted: u32) -> Option<TrayPicture> {
+        let at = pictures.iter().position(|picture| picture.size >= wanted).unwrap_or(pictures.len().checked_sub(1)?);
+        Some(pictures.swap_remove(at))
+    }
+
+    /// The icon with the mark of `state`, or null where it cannot be made.
+    fn make_icon(state: TrayState) -> HICON {
+        // SAFETY: a plain query.
+        let wanted = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32;
+        let png = picture_for(crate::tray_picture::tray_pictures(state), wanted).and_then(|picture| {
+            let image = image::RgbaImage::from_raw(picture.size, picture.size, picture.rgba)?;
+            let mut png = std::io::Cursor::new(Vec::new());
+            image.write_to(&mut png, image::ImageFormat::Png).ok()?;
+            Some(png.into_inner())
+        });
+        let Some(png) = png else { return std::ptr::null_mut() };
+        // SAFETY: the bytes outlive the call. A PNG is a valid icon resource since Windows Vista.
+        unsafe { CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, 0x0003_0000, 0, 0, LR_DEFAULTCOLOR) }
     }
 
     /// The tooltip as the shell takes it: cut to what fits, at a character's boundary, and
@@ -262,7 +303,8 @@ pub mod win32 {
 
     struct Window {
         shared: Arc<Shared>,
-        icon: HICON,
+        /// The icon the shell was last given, and its mark.
+        icon: Cell<(TrayState, HICON)>,
         /// The message the shell broadcasts when the taskbar is made again (Explorer restarted):
         /// the icon is gone then and has to be added again.
         taskbar_created: u32,
@@ -276,17 +318,24 @@ pub mod win32 {
         data.uID = ICON_ID;
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         data.uCallbackMessage = WM_TRAY_ICON;
-        data.hIcon = window.icon;
+        data.hIcon = window.icon.get().1;
         data.szTip = tip_units(tooltip);
         data
     }
 
     /// Adds, changes or removes the icon so that the shell shows what the state says.
     fn sync_icon(hwnd: HWND, window: &Window) {
-        let (visible, tooltip) = {
+        let (visible, mark, tooltip) = {
             let state = window.shared.state();
-            (state.visible, state.tooltip.clone())
+            let lines = [&state.title, &state.tooltip].into_iter().filter(|line| !line.is_empty());
+            (state.visible, state.mark, lines.map(String::as_str).collect::<Vec<_>>().join("\n"))
         };
+        // The one before is let go once the shell has the new one.
+        let (drawn, before) = window.icon.get();
+        let changed = (drawn != mark).then(|| make_icon(mark)).filter(|icon| !icon.is_null());
+        if let Some(icon) = changed {
+            window.icon.set((mark, icon));
+        }
         let added = window.shared.added.load(Ordering::SeqCst);
         let mut data = icon_data(hwnd, window, &tooltip);
         // SAFETY: `data` is a filled structure of the size it states and outlives each call.
@@ -309,6 +358,9 @@ pub mod win32 {
                 }
                 (false, false) => {}
             }
+            if changed.is_some() && !before.is_null() {
+                DestroyIcon(before);
+            }
         }
     }
 
@@ -321,7 +373,7 @@ pub mod win32 {
     fn show_menu(hwnd: HWND, shared: &Shared) -> Option<TrayAction> {
         let menu = {
             let state = shared.state();
-            tray_menu(&state.labels, state.voice)
+            tray_menu(&state.labels, state.voice, state.run.as_ref())
         };
         // SAFETY: the menu handle is used only here and destroyed before returning; the strings
         // outlive the calls that read them.
@@ -335,15 +387,19 @@ pub mod win32 {
                     TrayMenuEntry::Separator => {
                         AppendMenuW(popup, MF_SEPARATOR, 0, std::ptr::null());
                     }
+                    TrayMenuEntry::Heading(label) => {
+                        let text = wide(&menu_words(label));
+                        AppendMenuW(popup, MF_STRING | MF_GRAYED, index + 1, text.as_ptr());
+                    }
                     TrayMenuEntry::Item { label, enabled, checked, .. } => {
                         let mut flags = MF_STRING;
                         if !*enabled {
                             flags |= MF_GRAYED;
                         }
-                        if *checked {
+                        if *checked == Some(true) {
                             flags |= MF_CHECKED;
                         }
-                        let text = wide(label);
+                        let text = wide(&menu_words(label));
                         AppendMenuW(popup, flags, index + 1, text.as_ptr());
                     }
                 }
@@ -415,8 +471,9 @@ pub mod win32 {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                     // SAFETY: the box made in `run`; nothing reads the pointer after this.
                     let window = Box::from_raw(pointer);
-                    if !window.icon.is_null() {
-                        DestroyIcon(window.icon);
+                    let (_, icon) = window.icon.get();
+                    if !icon.is_null() {
+                        DestroyIcon(icon);
                     }
                     PostQuitMessage(0);
                 }
@@ -482,16 +539,7 @@ pub mod win32 {
         unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
 
-            // A PNG is a valid icon resource since Windows Vista.
-            let icon = CreateIconFromResourceEx(
-                ICON_PNG.as_ptr(),
-                ICON_PNG.len() as u32,
-                1,
-                0x0003_0000,
-                0,
-                0,
-                LR_DEFAULTCOLOR,
-            );
+            let icon = Cell::new((TrayState::Off, make_icon(TrayState::Off)));
             let taskbar_created = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
             let window = Box::into_raw(Box::new(Window { shared, icon, taskbar_created }));
             // A hidden top-level window, not a message-only one: only top-level windows hear
@@ -513,8 +561,9 @@ pub mod win32 {
             if hwnd.is_null() {
                 let code = std::io::Error::last_os_error().raw_os_error();
                 let window = Box::from_raw(window);
-                if !window.icon.is_null() {
-                    DestroyIcon(window.icon);
+                let (_, icon) = window.icon.get();
+                if !icon.is_null() {
+                    DestroyIcon(icon);
                 }
                 let _ = ready.send(Err(code));
                 return;
@@ -550,8 +599,6 @@ mod tests {
                 ("menu_main", &labels.open_main),
                 ("menu_settings", &labels.open_settings),
                 ("menu_panel", &labels.open_panel),
-                ("menu_start", &labels.mic_on),
-                ("menu_stop", &labels.mic_off),
                 ("menu_quit", &labels.quit),
             ]
         {
@@ -566,31 +613,43 @@ mod tests {
         assert_eq!(command_for(TrayAction::OpenControlPanel), AppCommand::OpenControlPanel);
         assert_eq!(command_for(TrayAction::StopSpeech), AppCommand::StopSpeech);
         assert_eq!(command_for(TrayAction::ToggleMute), AppCommand::ToggleMute);
-        assert_eq!(command_for(TrayAction::ToggleMicInput), AppCommand::ToggleMicInput);
+        assert_eq!(command_for(TrayAction::TurnOnMic), AppCommand::SetMicInput(true));
+        assert_eq!(command_for(TrayAction::TurnOffMic), AppCommand::SetMicInput(false));
+        assert_eq!(command_for(TrayAction::TurnOffWorkflow(3)), AppCommand::StopAll);
+        assert_eq!(command_for(TrayAction::StopAll), AppCommand::StopAll);
         assert_eq!(command_for(TrayAction::Quit), AppCommand::Quit);
     }
 
     #[cfg(windows)]
     #[test]
     fn a_menu_number_picks_its_line_and_never_a_separator_or_a_greyed_line() {
-        use astarot_platform::{TrayVoice, tray_menu};
+        use astarot_platform::{TrayMenuEntry, TrayMic, TrayRun, TrayVoice, TrayWorkflow, tray_menu};
         use win32::action_for_command;
 
-        let voice = TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: false, mic_input: None };
-        let menu = tray_menu(&default_labels(), Some(voice));
+        let voice = TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: false };
+        let mine = TrayWorkflow { id: 3, name: "Captions".into(), mic: Some(TrayMic { on: true, can_switch: false }) };
+        let run = TrayRun { workflow: Some(mine), can_stop_all: true };
+        let menu = tray_menu(&default_labels(), Some(voice), Some(&run));
         assert_eq!(action_for_command(&menu, 0), None, "0 is the menu closed without a pick");
-        assert_eq!(action_for_command(&menu, 1), None, "stop speech is greyed out");
-        assert_eq!(action_for_command(&menu, 2), Some(TrayAction::ToggleMute));
-        assert_eq!(action_for_command(&menu, 3), None, "a separator");
-        assert_eq!(action_for_command(&menu, 4), Some(TrayAction::OpenMainWindow));
-        assert_eq!(action_for_command(&menu, 5), Some(TrayAction::OpenSettings));
-        assert_eq!(action_for_command(&menu, 6), None, "mic input is greyed out until the core says whether it is on");
-        assert_eq!(action_for_command(&menu, 7), None, "a separator");
-        assert_eq!(action_for_command(&menu, 8), Some(TrayAction::OpenControlPanel));
-        assert_eq!(action_for_command(&menu, 10), Some(TrayAction::Quit));
-        assert_eq!(action_for_command(&menu, 11), None, "past the end");
-        let on = tray_menu(&default_labels(), Some(TrayVoice { mic_input: Some(true), ..voice }));
-        assert_eq!(action_for_command(&on, 6), Some(TrayAction::ToggleMicInput));
+        assert_eq!(action_for_command(&menu, menu.len() as u32 + 1), None, "past the end");
+        for (entry, command) in menu.iter().zip(1..) {
+            let expected = match entry {
+                TrayMenuEntry::Item { action, enabled: true, .. } => Some(*action),
+                _ => None,
+            };
+            assert_eq!(action_for_command(&menu, command), expected, "{entry:?}");
+        }
+        assert_eq!(menu.iter().filter(|entry| matches!(entry, TrayMenuEntry::Item { enabled: false, .. })).count(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_name_is_drawn_with_its_ampersand_and_the_icon_in_the_size_of_the_tray() {
+        use win32::{menu_words, picture_for};
+
+        assert_eq!(menu_words("Me & you"), "Me && you");
+        let picked = |wanted| picture_for(crate::tray_picture::tray_pictures(astarot_platform::TrayState::Running), wanted).unwrap().size;
+        assert_eq!([16, 20, 24, 32, 40, 256].map(picked), [16, 24, 24, 32, 48, 64]);
     }
 
     #[cfg(windows)]

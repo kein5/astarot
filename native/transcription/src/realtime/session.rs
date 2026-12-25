@@ -33,7 +33,6 @@ use astarot_error_codes::{Area, DiagnosticCause};
 use astarot_net_transport::{connect_address, Cancel, Url};
 
 pub const RATE: u32 = 24000;
-const MAX_AGE: Duration = Duration::from_millis(250);
 const MAX_EVENT: usize = 1024 * 1024;
 const MAILBOX: usize = 32;
 /// Windows can hold a microphone's open until the user answers its question.
@@ -138,7 +137,7 @@ const CAPTURE_WAIT_HINT: Duration = Duration::from_secs(3);
 
 /// The failure a failed open is told by (#1300). Windows holds a microphone's open until its
 /// permission question is answered, and refuses the microphone when the question was left
-/// unanswered or another of its questions is open (docs/internals/local-setup-windows.md): the
+/// unanswered or another of its questions is open (site/en/guide/troubleshooting.mdx): the
 /// first ends in [`NEVER_STARTED`], the second in `asr_capture_stream_create_failed`, and the screen
 /// has words for both. Any other failure stays `realtime_capture_failed`, with the capture's own
 /// code as its cause. The two are rows of this table and of the capture's (and the audio
@@ -177,7 +176,7 @@ fn log_cause(code: Code, cause: &DiagnosticCause) {
 pub struct Options {
     pub base_url: String,
     /// The recognition model, as the server listed it when the start was checked. The session
-    /// does not ask for the list again (decision 81 in `docs/internals/core-integration.md`):
+    /// does not ask for the list again (decision 81 in `docs/records/core-integration.md`):
     /// a model the server no longer has is refused when the session connects.
     pub model: speechcpp::Model,
     /// A code, or "auto".
@@ -199,8 +198,10 @@ pub struct Options {
     pub diagnostics: Option<crate::diagnostics::Diagnostics>,
 }
 
-/// How long a session waits for the server. The app keeps [`Limits::default`], Python's values;
-/// tests shorten them (decision 81 in `docs/internals/core-integration.md`).
+/// How long a session waits for the server, and for this PC to pass the audio on. The app keeps
+/// [`Limits::default`], Python's values. Tests shorten the waits for the server (decision 81 in
+/// `docs/records/core-integration.md`), and lengthen the two for the audio where a busy computer
+/// is not what they are about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Connecting to `/v1/realtime`, each read while the session is set up, and the setup as a
@@ -210,11 +211,21 @@ pub struct Limits {
     pub first_result: Duration,
     /// The result of each utterance after the first (15 s).
     pub pending: Duration,
+    /// How old captured audio may be when it is taken in and when it is sent (250 ms).
+    pub audio_age: Duration,
+    /// How much captured audio may wait to be sent (200 ms, in at most 20 frames).
+    pub audio_queue: Duration,
 }
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { setup: Duration::from_secs(2), first_result: Duration::from_secs(120), pending: Duration::from_secs(15) }
+        Limits {
+            setup: Duration::from_secs(2),
+            first_result: Duration::from_secs(120),
+            pending: Duration::from_secs(15),
+            audio_age: Duration::from_millis(250),
+            audio_queue: Duration::from_millis(200),
+        }
     }
 }
 
@@ -343,6 +354,11 @@ impl Failure {
     /// The server or the connection to it failed: `realtime_session_failed`, with how.
     const fn session(reason: &'static str) -> Failure {
         Failure::Failed(Code::RealtimeSessionFailed, Some(DiagnosticCause::new(ORIGIN, reason)))
+    }
+
+    /// This PC took too long to pass the captured audio on: `realtime_audio_late`.
+    const fn late(reason: &'static str) -> Failure {
+        Failure::Failed(Code::RealtimeAudioLate, Some(DiagnosticCause::new(ORIGIN, reason)))
     }
 
     /// The server did not finish an utterance in time: `realtime_asr_timeout`.
@@ -485,6 +501,19 @@ impl Session {
     /// A stop request alone cannot confirm the child has closed its socket.
     pub fn caption_worker_stopping(&self) -> bool {
         self.stopped() && self.inner.worker.pending()
+    }
+
+    /// Whether [`Self::caption_worker_stopping`] turns false within `timeout`. Another stop that
+    /// looks at the worker at the same moment hides for that moment that there is none.
+    pub fn caption_worker_gone_within(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while self.caption_worker_stopping() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
     }
 
     /// Recheck permission to start before and after opening the first device.
@@ -655,11 +684,13 @@ impl Session {
         if ingress.reason.is_some() {
             return false;
         }
-        if heard.elapsed() > MAX_AGE {
+        let Limits { audio_age, audio_queue, .. } = self.inner.options.limits;
+        if heard.elapsed() > audio_age {
             ingress.reason = Some("invalid_capture");
             return false;
         }
-        if ingress.frames.len() >= 20 || ingress.samples + frame.len() > 48000 / 5 {
+        let queue_ms = audio_queue.as_millis() as usize;
+        if ingress.frames.len() >= queue_ms / 10 || ingress.samples + frame.len() > queue_ms * 48 {
             ingress.reason = Some("input_overflow");
             ingress.frames.clear();
             return false;
@@ -667,6 +698,11 @@ impl Session {
         ingress.samples += frame.len();
         ingress.frames.push_back((frame, heard));
         true
+    }
+
+    /// Why [`Self::push`] refused audio, `input_overflow` or `invalid_capture`, once it has.
+    fn refused_audio(&self) -> Option<&'static str> {
+        self.inner.ingress.lock().unwrap_or_else(|e| e.into_inner()).reason.filter(|reason| *reason != "stopped")
     }
 
     fn main(&self) {
@@ -892,9 +928,14 @@ impl Session {
         let failing = self.clone();
         let on_error = Box::new(move |error: &CaptureError| {
             if !failing.stopped() {
+                // A Linux capture tells this session's own refusal of late audio back as its failure.
+                let (code, cause) = match failing.refused_audio() {
+                    Some(reason) => (Code::RealtimeAudioLate, DiagnosticCause::new(ORIGIN, reason)),
+                    None => (Code::RealtimeCaptureFailed, capture_cause(error)),
+                };
                 // The capture's thread only keeps the cause: the session's writes it when it ends.
-                failing.fail_with(Code::RealtimeCaptureFailed, Some(capture_cause(error)));
-                crate::report_failure(Area::Realtime, Code::RealtimeCaptureFailed.as_str());
+                failing.fail_with(code, Some(cause));
+                crate::report_failure(Area::Realtime, code.as_str());
             }
         });
         self.status().opening = Some(Instant::now());
@@ -961,7 +1002,7 @@ impl Session {
                             return Err(Failure::Stopped);
                         }
                         // `input_overflow` or `invalid_capture`: the ingress says which.
-                        return Err(Failure::session(reason));
+                        return Err(Failure::late(reason));
                     }
                     ingress.samples = 0;
                     ingress.frames.drain(..).collect()
@@ -978,8 +1019,8 @@ impl Session {
                     }
                 }
                 for (frame, heard) in frames {
-                    if heard.elapsed() > MAX_AGE {
-                        return Err(Failure::session("stale_capture"));
+                    if heard.elapsed() > self.inner.options.limits.audio_age {
+                        return Err(Failure::late("stale_capture"));
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
                     for block in converted.chunks(480) {
@@ -1440,7 +1481,7 @@ mod tests {
         assert_eq!(heard_at(now, None), now);
         assert_eq!(heard_at(now, Some(Duration::from_millis(40))), now - Duration::from_millis(40));
         let held_back = heard_at(now, Some(Duration::from_millis(300)));
-        assert!(held_back.elapsed() > MAX_AGE);
+        assert!(held_back.elapsed() > Limits::default().audio_age);
     }
 
     #[test]

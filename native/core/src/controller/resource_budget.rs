@@ -23,20 +23,20 @@
 //!   how hard the switch works the processor ([`CpuLoad`]).
 
 use super::Core;
-use crate::config::keys;
+use crate::config::{Platform, keys};
 use crate::gpu_memory::{Gpu, largest_separate};
 use crate::voice_settings::{DirectMode, DirectSettings, RealtimeAsrSettings};
 use astarot_speech_server::Profile;
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_tts::settings::VoiceSettings;
 use serde::Serialize;
-use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use super::audio_devices::Source;
+use super::messages::plan::runtimes;
 use super::readiness::Feature;
 
 const MIB: u64 = 1 << 20;
@@ -60,7 +60,7 @@ impl Load {
 
     /// The load where its VRAM is not on the GPU of the line: run on the CPU or an integrated
     /// GPU, which works in the main memory, the model is held there.
-    fn in_ram(self) -> Self {
+    pub fn in_ram(self) -> Self {
         Self { vram: 0, ram: self.vram.saturating_add(self.ram) }
     }
 }
@@ -93,6 +93,13 @@ const TTS_LOADS: [(&str, Load); 5] = [
     ("irodori-v5-q8", Load::mib(2888, 219)),
     ("irodori-v5-mf-q8", Load::mib(3019, 204)),
 ];
+
+/// What a speech recognition or text to speech model on the bundled server uses on the GPU, by its
+/// catalog id. `None` for a model that is not measured.
+pub fn measured_model_load(id: &str) -> Option<Load> {
+    ASR_LOADS.iter().chain(&TTS_LOADS).find(|(name, _)| *name == id).map(|(_, load)| *load)
+}
+
 /// The in-app VOICEVOX after its first speech (DirectML).
 const VOICEVOX_IN_APP: Load = Load::mib(162, 142);
 /// The RVC worker, by its execution provider. Automatic is counted as DirectML, the smaller.
@@ -470,7 +477,8 @@ pub struct Settings<'a> {
     /// The same folder as the OS resolves it, where that is written otherwise (`resolved`): a
     /// start loads its model by the resolved path.
     pub models_root_resolved: Option<&'a Path>,
-    pub transcription_engine: &'a Value,
+    /// Whether Mic input, and Listening, recognizes with the local engine.
+    pub local_recognition: [bool; 2],
     /// Whether the VAD of Mic input's and of Listening's recorder is on (`MIC_ENABLE_VAD`,
     /// `SPEAKER_ENABLE_VAD`): under a cloud engine it runs on the bundled recognition server.
     pub vad: (bool, bool),
@@ -550,13 +558,12 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
     // A source uses the bundled recognition server when the local engine listens through it, and
     // also under a cloud engine while its recorder's VAD (Silero on that server) is on, or its
     // realtime session (started from Settings) listens through it.
-    let local_engine = settings.transcription_engine.as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE);
-    let uses_server = |vad: bool, session: bool| settings.realtime.bundled() && (local_engine || vad || session);
+    let uses_server = |local: bool, vad: bool, session: bool| settings.realtime.bundled() && (local || vad || session);
     let asr = settings.speech_servers.profile(Profile::Asr);
-    let recognition = if uses_server(settings.vad.0, settings.realtime_sessions.0) { speech(Profile::Asr, &asr.model, &asr.device, &ASR_LOADS) } else { Prediction::default() };
+    let recognition = if uses_server(settings.local_recognition[0], settings.vad.0, settings.realtime_sessions.0) { speech(Profile::Asr, &asr.model, &asr.device, &ASR_LOADS) } else { Prediction::default() };
     // Listening with a model of its own runs it on a server of its own, on the `asr` profile's
     // device (#1242).
-    let listening = if !uses_server(settings.vad.1, settings.realtime_sessions.1) {
+    let listening = if !uses_server(settings.local_recognition[1], settings.vad.1, settings.realtime_sessions.1) {
         Prediction::default()
     } else if listening_apart(settings) {
         speech(Profile::AsrListening, &asr.listening_model, &asr.device, &ASR_LOADS)
@@ -872,8 +879,7 @@ impl Core {
     pub fn configured_model_labels(&self) -> [Option<String>; 6] {
         let config = self.config();
         let speech_servers = config.read(keys::SPEECH_SERVER_SETTINGS);
-        let voice = config.read(keys::VOICE_SETTINGS);
-        let direct = config.read(keys::DIRECT_VOICE_SETTINGS);
+        let (voice, direct) = self.voice_settings_in_use();
         let realtime = config.read(keys::REALTIME_ASR_SETTINGS);
         let models_root = config.environment().state_dir.join(DOWNLOADED_MODELS);
         let models_root_resolved = resolved(&models_root);
@@ -898,14 +904,15 @@ impl Core {
             None
         };
 
-        let local_asr = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE);
+        let [mic_local, listening_local] = self.local_recognition();
+        let [mic_vad, listening_vad] = self.recorder_vad_active();
         let asr = speech_servers.profile(Profile::Asr);
-        let mic_label = if realtime.bundled() && (local_asr || config.read(keys::MIC_ENABLE_VAD)) {
+        let mic_label = if realtime.bundled() && (mic_local || mic_vad) {
             speech_name(&asr.model, &ASR_LOADS)
         } else {
             None
         };
-        let listening_label = if realtime.bundled() && (local_asr || config.read(keys::SPEAKER_ENABLE_VAD)) {
+        let listening_label = if realtime.bundled() && (listening_local || listening_vad) {
             if asr.listening_apart() {
                 speech_name(&asr.listening_model, &ASR_LOADS)
             } else {
@@ -1032,24 +1039,27 @@ impl Core {
         // A realtime session listens through the bundled server whatever the engine: also one
         // started from Settings while the main switch shows off.
         let sessions = (self.realtime_session_counted(Source::Mic), self.realtime_session_counted(Source::Speaker));
+        let (speech, direct) = self.voice_settings_in_use();
+        let [mic_local, listening_local] = self.local_recognition();
+        let [mic_vad, listening_vad] = self.recorder_vad_active();
         let settings = Settings {
             models_root: &models_root,
             models_root_resolved: models_root_resolved.as_deref(),
-            transcription_engine: &config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
-            vad: (config.read(keys::MIC_ENABLE_VAD), config.read(keys::SPEAKER_ENABLE_VAD)),
+            local_recognition: [mic_local, listening_local],
+            vad: (mic_vad, listening_vad),
             realtime_sessions: sessions,
             listening_server: self.realtime_server(Source::Speaker),
             realtime: &config.read(keys::REALTIME_ASR_SETTINGS),
             speech_servers: &speech_servers,
             running: &running,
-            voice: &config.read(keys::VOICE_SETTINGS),
+            voice: &speech,
             tts_roles: &voice.tts_roles,
             spoken_roles: &voice.spoken_roles,
             tts_on: voice.tts_on,
             voicevox_on_gpu: voice.voicevox_on_gpu,
             voicevox_other_model: voice.voicevox_other_model,
             voicevox_asked: &voice.voicevox_asked,
-            direct: &config.read(keys::DIRECT_VOICE_SETTINGS),
+            direct: &direct,
             conversion: voice.conversion.as_ref(),
             local_translation_weight: weight.as_deref(),
             local_translation_off_cpu,
@@ -1059,15 +1069,22 @@ impl Core {
         // Both sources use the one bundled server only with the local engine, or under a cloud
         // engine with the VAD of each recorder on or its realtime session, and Listening without a
         // model of its own.
-        let local_engine = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE);
-        let uses = |vad: bool, session: bool| local_engine || vad || session;
-        let both_use_server = uses(config.read(keys::MIC_ENABLE_VAD), sessions.0) && uses(config.read(keys::SPEAKER_ENABLE_VAD), sessions.1);
+        let both_use_server = (mic_local || mic_vad || sessions.0)
+            && (listening_local || listening_vad || sessions.1);
         let recognition_apart = listening_apart(&settings) || !both_use_server;
         let left_running = left_running(&running, machine.gpu.is_some());
         // Disabling translation keeps the loaded model for reuse. The next start
         // may use different settings, so count the actual weight here.
         let after_stop = left_running.add(retained.as_deref().and_then(translation_load).unwrap_or_default());
-        Some(Outlook { machine, vram_limit, ram_limit, predictions, on, recognition_apart, left_running, after_stop })
+        // speech.cpp recognizes until an engine is chosen, and always on Linux unless a node pins
+        // a Windows-only service.
+        let services_run = config.environment().platform == Platform::Windows;
+        let recognition = |source| {
+            let engine = self.recognition_engine(source).filter(|_| services_run || self.node_engine_refused(source));
+            runtimes::kind_of(runtimes::RECOGNITION, engine.as_deref().unwrap_or(crate::languages::LOCAL_SPEECH_ENGINE))
+        };
+        let kinds = [None, recognition(Source::Mic), recognition(Source::Speaker), None, runtimes::kind_of(runtimes::SPEECH, &speech.japanese_engine), None];
+        Some(Outlook { machine, vram_limit, ram_limit, predictions, kinds, on, recognition_apart, left_running, after_stop })
     }
 }
 
@@ -1080,6 +1097,8 @@ pub struct Outlook {
     pub vram_limit: Option<u64>,
     pub ram_limit: Option<u64>,
     pub predictions: [Prediction; 6],
+    /// The kind of node each prediction is of, where the feature has a kind for each runtime.
+    pub kinds: [Option<&'static str>; 6],
     pub on: [bool; 6],
     pub recognition_apart: bool,
     /// [`left_running`].
@@ -1092,6 +1111,11 @@ fn translation_load(weight: &str) -> Option<Load> {
 }
 
 impl Outlook {
+    /// Whether the prediction at `index` is of a node of `kind`.
+    pub fn predicts(&self, index: usize, kind: &str) -> bool {
+        self.kinds[index].is_none_or(|own| own == kind)
+    }
+
     /// What the gate reads of it.
     pub fn budget(&self) -> Budget {
         let switches = std::array::from_fn(|index| Switch { on: self.on[index], load: self.predictions[index].load });
@@ -1103,7 +1127,7 @@ impl Outlook {
 mod tests {
     use super::*;
     use crate::config::SettingValue;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn gpu(total: Option<u64>, integrated: bool) -> Gpu {
         Gpu { name: "GPU".into(), total, used: None, app: crate::gpu_memory::AppUsage::default(), app_shared: None, integrated }
@@ -1238,12 +1262,11 @@ mod tests {
         let realtime = RealtimeAsrSettings::from_stored(&json!({ "server": "bundled" }));
         let voice = VoiceSettings::read_fields(&json!({ "japanese_engine": "speechcpp", "japanese_server": "bundled", "multilingual_server": "external" })).unwrap();
         let direct = DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": "cuda" }));
-        let engine = json!("SpeechCpp");
         let none = Running::default();
         let settings = Settings {
             models_root: Path::new(root),
             models_root_resolved: None,
-            transcription_engine: &engine,
+            local_recognition: [true; 2],
             vad: (false, false),
             realtime_sessions: (false, false),
             listening_server: None,
@@ -1279,17 +1302,16 @@ mod tests {
         assert_eq!((cpu_only[1], cpu_only[4], cpu_only[5]), (ASR.in_ram(), TTS.in_ram(), Load::default()));
         // A model that is not measured, a cloud engine and the external servers count as nothing.
         let unmeasured = speech_servers(json!({ "japanese": { "model": model("irodori-v41-q8", "x.gguf") }, "asr": { "model": "/elsewhere/own.gguf" } }));
-        let cloud = json!("Deepgram");
-        let quiet = loads(&Settings { speech_servers: &unmeasured, transcription_engine: &cloud, local_translation_weight: None, ..settings }, true);
+        let quiet = loads(&Settings { speech_servers: &unmeasured, local_recognition: [false; 2], local_translation_weight: None, ..settings }, true);
         assert_eq!(quiet[..2], [Load::default(), Load::default()]);
         // Under a cloud engine, a recorder whose VAD is on uses the bundled server and its model.
-        let vad = loads(&Settings { transcription_engine: &cloud, vad: (true, false), ..settings }, true);
+        let vad = loads(&Settings { local_recognition: [false; 2], vad: (true, false), ..settings }, true);
         assert_eq!(vad[1..3], [ASR, Load::default()]);
         // So does a source whose realtime session, started from Settings, listens through it.
-        let session = loads(&Settings { transcription_engine: &cloud, realtime_sessions: (false, true), ..settings }, true);
+        let session = loads(&Settings { local_recognition: [false; 2], realtime_sessions: (false, true), ..settings }, true);
         assert_eq!(session[1..3], [Load::default(), ASR]);
         let external = RealtimeAsrSettings::from_stored(&json!({ "server": "external" }));
-        let session_elsewhere = loads(&Settings { transcription_engine: &cloud, realtime_sessions: (true, true), realtime: &external, ..settings }, true);
+        let session_elsewhere = loads(&Settings { local_recognition: [false; 2], realtime_sessions: (true, true), realtime: &external, ..settings }, true);
         assert_eq!(session_elsewhere[1..3], [Load::default(), Load::default()], "a session on an external server");
         assert_eq!(quiet[4], Load::default());
         let voicevox = VoiceSettings::read_fields(&json!({ "japanese_engine": "voicevox_core", "multilingual_server": "external" })).unwrap();
@@ -1309,7 +1331,7 @@ mod tests {
         // settings since does not move it. Its own model, taken away since, still runs on the GPU.
         let own = Running { servers: vec![(Profile::AsrListening, RunningServer { model: model("reazonspeech-v2-q8", "r.gguf"), on_cpu: false })], ..Running::default() };
         let taken_away = speech_servers(json!({ "asr": { "model": model("qwen3-asr-06b-q8", "q.gguf"), "device": "cpu" } }));
-        let session = Settings { transcription_engine: &cloud, realtime_sessions: (false, true), speech_servers: &taken_away, running: &own, ..settings };
+        let session = Settings { local_recognition: [false; 2], realtime_sessions: (false, true), speech_servers: &taken_away, running: &own, ..settings };
         assert_eq!(loads(&Settings { listening_server: Some(Profile::AsrListening), ..session }, true)[1..3], [Load::default(), Load::mib(715, 127)]);
         assert_eq!(loads(&session, true)[1..3], [Load::default(), ASR.in_ram()], "no session: as a start would run with the saved settings");
         // One on Mic input's server keeps it, though a model of its own is saved since.
@@ -1337,12 +1359,11 @@ mod tests {
         let voice = VoiceSettings::read_fields(&json!({ "japanese_engine": "speechcpp", "japanese_server": "bundled", "multilingual_server": "bundled" })).unwrap();
         let rvc = |device: &str| DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": device }));
         let cuda = rvc("cuda");
-        let engine = json!("SpeechCpp");
         let none = Running::default();
         let settings = Settings {
             models_root: Path::new(root),
             models_root_resolved: None,
-            transcription_engine: &engine,
+            local_recognition: [true; 2],
             vad: (false, false),
             realtime_sessions: (false, false),
             listening_server: None,
@@ -1394,8 +1415,7 @@ mod tests {
         let voicevox = VoiceSettings::read_fields(&json!({ "japanese_engine": "voicevox_core", "multilingual_server": "external" })).unwrap();
         assert_eq!(predictions(&Settings { voice: &voicevox, voicevox_on_gpu: false, ..settings }, true)[4], measured(VOICEVOX_IN_APP.in_ram(), CpuLoad::Medium));
         // A cloud engine without the VAD leaves the recognition server off.
-        let cloud = json!("Deepgram");
-        assert_eq!(predictions(&Settings { transcription_engine: &cloud, ..settings }, true)[1..3], [Prediction::default(), Prediction::default()]);
+        assert_eq!(predictions(&Settings { local_recognition: [false; 2], ..settings }, true)[1..3], [Prediction::default(), Prediction::default()]);
         // The gate's loads are the predictions' memory, measured or not.
         assert_eq!(loads(&settings, false), cpu_only.map(|prediction| prediction.load));
     }
@@ -1468,7 +1488,6 @@ mod tests {
         realtime: RealtimeAsrSettings,
         voice: VoiceSettings,
         direct: DirectSettings,
-        engine: Value,
     }
 
     fn downloaded(id: &str) -> String {
@@ -1486,7 +1505,6 @@ mod tests {
                 realtime: RealtimeAsrSettings::from_stored(&json!({ "server": "bundled" })),
                 voice: VoiceSettings::read_fields(&json!({ "japanese_engine": "speechcpp", "japanese_server": "bundled", "multilingual_server": "external" })).unwrap(),
                 direct: DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": "cuda" })),
-                engine: json!("SpeechCpp"),
             }
         }
 
@@ -1494,7 +1512,7 @@ mod tests {
             Settings {
                 models_root: Path::new(DOWNLOADED_MODELS),
                 models_root_resolved: None,
-                transcription_engine: &self.engine,
+                local_recognition: [true; 2],
                 vad: (false, false),
                 realtime_sessions: (false, false),
                 listening_server: None,

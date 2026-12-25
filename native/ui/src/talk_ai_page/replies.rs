@@ -151,7 +151,7 @@ mod tests {
     fn muted_request_is_disabled_and_explains_how_to_resume() {
         for locale in ["en", "ja"] {
             let _language = astarot_i18n::testing::use_language(locale);
-            let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+            let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
             let mut target = Offscreen::new(320., 180., 1.).unwrap();
             let _ = ctx.frame(&mut target, &mut Muted);
             let nodes = ctx.accessibility().nodes;

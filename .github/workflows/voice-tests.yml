@@ -67,7 +67,7 @@ jobs:
       # not given (decision 89) and, heard through the managed microphone, keeps speech audible
       # while it suppresses the direct voice; a conversion on the managed route captures its
       # microphone and plays into the managed VC input (decision 11;
-      # docs/internals/core-integration.md).
+      # docs/records/core-integration.md).
       # libclang: the crate binds libpipewire-0.3.
       - name: Voice gate helper and managed conversion devices on a private PipeWire graph
         if: runner.os == 'Linux'
@@ -78,6 +78,11 @@ jobs:
       - name: audio-routing's unit tests
         if: runner.os == 'Linux'
         run: cargo test --locked --manifest-path native/audio-routing/Cargo.toml
+      # The WASAPI modules (src/wasapi/) compile on Windows alone, so their unit tests run here and
+      # in no Linux step. The library alone: tests/wasapi_live.rs needs a playback device.
+      - name: audio-routing's unit tests on Windows
+        if: runner.os == 'Windows'
+        run: cargo test --locked --manifest-path native/audio-routing/Cargo.toml --lib
       - run: uv run --locked --no-build --only-group voice-test python tools/dev.py check --scope tooling
       - run: uv run --locked --no-build --only-group voice-test python tools/dev.py check --scope voice
       - run: uv run --locked --no-build --only-group voice-test python tools/dev.py check --scope lint
@@ -92,8 +97,8 @@ jobs:
       # The core on the same kind of graph, with its own voice platform and the real
       # astarot-voice-gate (#746): typed chat is heard once on the managed microphone, and a stop,
       # a mute, the switch and a failed speech server silence it; a conversion plays into the
-      # managed VC input (decision 11). Until 0.6.0 the app's window checked the speech in
-      # tests/platform/test_native_voice.py, with the Python backend's PipeWire parts.
+      # managed VC input (decision 11). Until 0.6.0 a test of the app's window checked the speech
+      # with the Python backend's PipeWire parts (tests/platform/test_native_voice.py in v0.5.2).
       # Each job caches the root Cargo workspace's target/ (#1353) with what it builds.
       - if: runner.os == 'Linux'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -200,8 +205,11 @@ jobs:
   # RVC worker's runtime and the talk AI's connection to its conversation service (#388).
   # ocr-runtime and rvc-runtime link the ONNX Runtime that ort downloads at
   # build time (pyke's mirror, not ONNX Runtime's GitHub releases).
+  # The limit leaves room for a Windows run on main that restores no cache: it builds everything
+  # (about 25 minutes) and then saves 3 GB (up to 4 more). Cut off before that, it saves nothing,
+  # and every later run builds everything again.
   crates:
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -214,7 +222,7 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: 2026.11.14
-          install_args: rust
+          install_args: rust cargo-nextest
           cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -242,10 +250,14 @@ jobs:
       # The CPUI text: every text of locales/*.yml converted to Fluent and shown as i18next shows it.
       - run: cargo test --locked --manifest-path native/i18n/Cargo.toml
       - run: cargo test --locked --manifest-path native/segal-cpui/Cargo.toml
-      - run: cargo test --locked --manifest-path native/ui/Cargo.toml
-      - run: cargo test --locked --manifest-path native/ui-vr/Cargo.toml
+      # The language is one for a process, so under cargo test the tests of these two crates that use
+      # it take turns (native/i18n/src/testing.rs). cargo-nextest runs each in a process of its own,
+      # side by side, and leaves the doctests to cargo test.
+      - run: cargo nextest run --locked --manifest-path native/ui/Cargo.toml --profile ci
+      - run: cargo test --doc --locked --manifest-path native/ui/Cargo.toml
       - run: cargo test --locked --manifest-path native/overlay/Cargo.toml
-      - run: cargo test --locked --manifest-path native/app/Cargo.toml
+      - run: cargo nextest run --locked --manifest-path native/app/Cargo.toml --profile ci
+      - run: cargo test --doc --locked --manifest-path native/app/Cargo.toml
   # The line, function and region coverage of each Rust crate with its own tests (#550, decision 1
   # of #871), in this job's summary. It is reported, never held to a threshold: the job never
   # fails the workflow, also when a crate cannot be measured. audio-routing builds against

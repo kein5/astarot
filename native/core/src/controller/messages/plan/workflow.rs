@@ -12,6 +12,10 @@ const ORDER: &str = "workflow-order.json";
 
 const RESERVED: &str = "workflow-reserved.json";
 
+fn write_file(path: &Path, expected: Option<&Value>, value: &Value) -> io::Result<()> {
+    config::retry_held_open(path, || config::write_project(path, expected, value))
+}
+
 fn read_ids(path: &Path) -> io::Result<(Option<Value>, Vec<u64>)> {
     let data = match project_file::read(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok((None, vec![])),
@@ -66,6 +70,12 @@ impl Core {
         Ok(())
     }
 
+    /// `width` is in logical pixels at a UI size of 100%, or 0 for the one the app picks.
+    pub fn set_sidebar_width(&self, width: i64) -> Result<(), config::Invalid> {
+        self.config().write(keys::WORKFLOW_SIDEBAR_WIDTH, width)?;
+        Ok(())
+    }
+
     pub fn set_setup_card_dismissed(&self, dismissed: bool) -> Result<(), config::Invalid> {
         self.config()
             .write(keys::WORKFLOW_CARD_DISMISSED, dismissed)?;
@@ -104,9 +114,9 @@ impl Core {
         }
         let backup = dir.join(RESERVED);
         let (previous, _) = read_ids(&backup)?;
-        config::write_project(&dir.join(ORDER), before.as_ref(), &value)?;
+        write_file(&dir.join(ORDER), before.as_ref(), &value)?;
         // No deletion is allowed until both copies reserve the number.
-        config::write_project(&backup, previous.as_ref(), &value)
+        write_file(&backup, previous.as_ref(), &value)
     }
 
     /// Keep one original document in memory. The retained order entry also reserves its id.
@@ -123,7 +133,14 @@ impl Core {
         }
         let ids: Vec<_> = self.saved_projects().iter().map(|p| p.id).collect();
         self.store_order(&ids)?;
-        config::delete_project(&self.project_path(project.id), &data)?;
+        let path = self.project_path(project.id);
+        config::retry_held_open(&path, || {
+            // The panel inside VR can start it between the tries.
+            if self.active_project().is_some_and(|p| p.id == project.id) {
+                return Err(ErrorKind::InvalidInput.into());
+            }
+            config::delete_project(&path, &data)
+        })?;
         *deleted = Some((project.id, data));
         Ok(())
     }
@@ -132,7 +149,7 @@ impl Core {
         let mut deleted = self.delivery.deleted.lock().unwrap();
         let (id, data) = deleted.as_ref().ok_or(ErrorKind::NotFound)?;
         let project = Project::decode(data).ok_or(ErrorKind::InvalidData)?;
-        config::write_project(&self.project_path(*id), None, data)?;
+        write_file(&self.project_path(*id), None, data)?;
         *deleted = None;
         Ok(project)
     }
@@ -176,7 +193,7 @@ impl Core {
     }
 
     pub fn workflow_differs(&self, editor: &Project) -> bool {
-        self.running_workflow().is_some_and(|p| p != *editor)
+        self.running_workflow().is_some_and(|p| !p.is_run_of(editor))
     }
 
     pub fn start_workflow(
@@ -304,9 +321,11 @@ pub struct StopTargets {
 }
 
 impl Core {
-    pub fn workflow_stop_targets(&self, deadline: Option<Instant>) -> StopTargets {
+    /// `epoch` is that of the stop of the routes. Once something is started or stopped after it,
+    /// these owners are no longer what was to stop, and they stay as they are.
+    pub fn workflow_stop_targets(&self, epoch: u64, deadline: Option<Instant>) -> StopTargets {
         StopTargets {
-            epoch: self.delivery_epoch(),
+            epoch,
             deadline,
             speech: self.speech_servers().hub().next_owner(),
             models: self.download_generation(),
@@ -315,7 +334,7 @@ impl Core {
     }
 
     pub fn stop_workflow_resources(&self) -> StopReport {
-        self.stop_workflow_targets(self.workflow_stop_targets(None))
+        self.stop_workflow_targets(self.workflow_stop_targets(self.delivery_epoch(), None))
     }
 
     /// Runs off the UI thread. Check the same deadline as the receiving UI
@@ -411,6 +430,7 @@ impl Core {
 mod tests {
     use super::super::{free_graph::WorkflowTemplate, graph};
     use super::*;
+    use crate::config::LanguageChoice;
     use crate::controller::{Services, test_support::core};
     use std::fs;
 
@@ -565,10 +585,15 @@ mod tests {
             c.set_sidebar_collapsed(SidebarChange::Manual(true))
                 .unwrap();
             c.set_sidebar_collapsed(SidebarChange::Automatic).unwrap();
+            // The app picks the width until the user does.
+            assert_eq!(c.config().read(keys::WORKFLOW_SIDEBAR_WIDTH), 0);
+            c.set_sidebar_width(312).unwrap();
+            assert!(c.set_sidebar_width(-1).is_err());
             c.config().save_now();
             let new = core(dir.path(), Services::default());
             assert!(new.config().read(keys::WORKFLOW_CARD_DISMISSED));
             assert!(new.config().read(keys::WORKFLOW_SIDEBAR_COLLAPSED));
+            assert_eq!(new.config().read(keys::WORKFLOW_SIDEBAR_WIDTH), 312);
             new.set_sidebar_collapsed(SidebarChange::Manual(false))
                 .unwrap();
             new.set_sidebar_collapsed(SidebarChange::Automatic).unwrap();
@@ -790,6 +815,166 @@ mod tests {
         assert!(c.active_project().is_none());
     }
 
+    #[test]
+    fn what_waits_for_consent_makes_no_other_version_of_the_default_workflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let captions = |on: bool| c.config().set("ROUTE_SWITCHES", json!({ "speaker_caption": { "on": on } })).unwrap();
+        captions(false);
+        for send in [false, true] {
+            c.config().write(keys::SEND_MESSAGE_TO_VRC, send).unwrap();
+            assert!(c.activate_workflow(c.default_project(), c.revoke_delivery()));
+            // It runs with the chatbox off, and turning it on again would change nothing.
+            assert_ne!(c.running_workflow(), Some(c.default_project()));
+            assert!(!c.output_route(Some("mic_chatbox")).on && !c.output_route(Some("chat_chatbox")).on, "{send}");
+            assert!(!c.workflow_differs(&c.default_project()));
+        }
+        // A route that was off then stays off until the workflow is turned on again.
+        captions(true);
+        assert!(!c.output_route(Some("speaker_caption")).on);
+        assert!(c.workflow_differs(&c.default_project()));
+        assert!(c.activate_workflow(c.default_project(), c.revoke_delivery()));
+        assert!(!c.workflow_differs(&c.default_project()));
+
+        // Consent given in a saved workflow while it runs changes what is sent.
+        let saved = save(&c, "A");
+        assert!(c.activate_workflow(saved.clone(), c.revoke_delivery()));
+        let mut agreed = saved;
+        agreed.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap().confirm_consent();
+        assert!(c.workflow_differs(&agreed));
+    }
+
+    #[test]
+    fn languages_alone_make_no_other_version_of_the_default_workflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let mut routes = json!({ "speaker_caption": { "on": false }, "ocr_caption": { "translate": false } });
+        c.config().set("ROUTE_SWITCHES", routes.clone()).unwrap();
+        assert!(c.activate_workflow(c.default_project(), c.revoke_delivery()));
+        let started = c.running_workflow().unwrap();
+
+        // The settings lead its languages and its translator while it runs.
+        c.config().write(keys::SELECTED_TAB_NO, "2".into()).unwrap();
+        let preset = c.default_project();
+        let mut targets = c.config().read(keys::SELECTED_TARGET_LANGUAGES);
+        *targets.tab_mut("2").unwrap().first_mut().unwrap() = LanguageChoice::new("French", "France", true);
+        c.config().write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+        let languages = c.default_project();
+        let mut engines = c.config().read(keys::SELECTED_TRANSLATION_ENGINES);
+        engines.set("2", "DeepL_API");
+        c.config().store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        let translator = c.default_project();
+        for (before, now) in [(&started, &preset), (&preset, &languages), (&languages, &translator)] {
+            assert_ne!(before, now);
+            assert!(!c.workflow_differs(now), "{}", now.languages());
+        }
+        // A route that waits for the next start is still told beside them.
+        routes["speaker_caption"]["on"] = json!(true);
+        c.config().set("ROUTE_SWITCHES", routes).unwrap();
+        assert!(c.workflow_differs(&c.default_project()));
+
+        // A saved workflow keeps its languages until it is applied again.
+        let saved = save(&c, "A");
+        assert!(c.activate_workflow(saved.clone(), c.revoke_delivery()));
+        let mut edited = saved.clone();
+        edited.tab = "1".into();
+        edited.sync_graph();
+        assert!(c.workflow_differs(&edited));
+        edited = saved;
+        edited.take_languages_of(&started);
+        assert!(c.workflow_differs(&edited));
+    }
+
+    /// Runs `change` while another program has `file` open without `FILE_SHARE_DELETE`, as a virus
+    /// scanner or a backup does for a moment. Windows then lets nothing replace or remove it.
+    /// Once `change` was refused, `meanwhile` runs and the other program closes the file.
+    #[cfg(windows)]
+    fn while_another_program_reads<T: Send>(file: &Path, change: impl FnOnce() -> T + Send, meanwhile: impl FnOnce()) -> T {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        let held = fs::File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(file).unwrap();
+        std::thread::scope(|scope| {
+            let changing = scope.spawn(change);
+            let refused = || config::REFUSED.lock().unwrap().iter().any(|refused| refused == file);
+            // A change that gives up at the first refusal ends without being made again.
+            while !changing.is_finished() && !refused() {
+                std::thread::yield_now();
+            }
+            assert!(refused(), "the change was not made again");
+            meanwhile();
+            drop(held);
+            changing.join().unwrap()
+        })
+    }
+
+    #[cfg(windows)]
+    fn names(c: &Core) -> Vec<String> {
+        c.saved_projects().into_iter().map(|p| p.name).collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_workflow_is_saved_while_another_program_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let mut a = save(&c, "A");
+        a.name = "Edited".into();
+        while_another_program_reads(&c.project_path(a.id), || c.save_project(a), || ()).unwrap();
+        assert_eq!(names(&c), ["Edited"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_workflow_is_moved_while_another_program_reads_the_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let [a, b] = ["A", "B"].map(|name| save(&c, name).id);
+        c.reorder_workflows(&[a, b]).unwrap();
+        while_another_program_reads(&dir.path().join(ORDER), || c.reorder_workflows(&[b, a]), || ()).unwrap();
+        assert_eq!(names(&c), ["B", "A"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_workflow_is_deleted_while_another_program_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let [a, _] = ["A", "B"].map(|name| save(&c, name));
+        while_another_program_reads(&c.project_path(a.id), || c.delete_workflow(&a), || ()).unwrap();
+        assert_eq!(names(&c), ["B"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_workflow_that_starts_while_its_deletion_waits_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let a = save(&c, "A");
+        let start = || assert!(c.activate_workflow(a.clone(), c.delivery_epoch()));
+        while_another_program_reads(&c.project_path(a.id), || c.delete_workflow(&a), start).unwrap_err();
+        assert_eq!(c.active_project(), Some(a));
+        assert_eq!(names(&c), ["A"]);
+    }
+
+    #[test]
+    fn an_answer_stops_nothing_that_started_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let [a, b] = ["A", "B"].map(|name| save(&c, name));
+        assert!(c.activate_workflow(a, c.revoke_delivery()));
+        let asked = c.delivery_epoch();
+        // Another screen switches to B before the stop that the answer allowed.
+        assert!(c.activate_workflow(b.clone(), c.revoke_delivery()));
+        let now = c.delivery_epoch();
+        assert_eq!(c.revoke_delivery_since(asked), None);
+        assert_eq!((c.delivery_epoch(), c.running_workflow()), (now, Some(b)));
+        assert_eq!(c.revoke_delivery_since(now), Some(now + 1));
+        assert_eq!(c.delivery_epoch(), now + 1);
+        // The resources of a stop that a later one overtook stay as they are too.
+        let overtaken = c.workflow_stop_targets(now, None);
+        assert_eq!(c.stop_workflow_targets(overtaken), StopReport::default());
+    }
+
     // CT-26
     #[test]
     fn stop_is_session_only_and_unknown_is_not_success() {
@@ -805,7 +990,7 @@ mod tests {
         drop(start);
         assert!(!c.finish_stop_generation(epoch, before));
         assert_eq!(c.running_workflow(), Some(p.clone()));
-        let expired = c.workflow_stop_targets(Some(Instant::now()));
+        let expired = c.workflow_stop_targets(c.delivery_epoch(), Some(Instant::now()));
         assert_eq!(c.stop_workflow_targets(expired), StopReport::default());
         let mut report = c.stop_workflow_resources();
         assert!(!report.complete());

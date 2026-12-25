@@ -1,15 +1,16 @@
 //! Single-instance guard for `astarot-app`.
 //!
-//! Prevents concurrent launches from opening and overwriting the same `config.json` profile
-//! (including coexistence with the shipping Tauri host `src-tauri`).
+//! Prevents concurrent launches from opening and overwriting the same `config.json` profile,
+//! including a launch of a 0.8.x copy on the same PC (the Tauri app, `src-tauri` in v0.8.0).
 //!
-//! - Enablement mirrors `src-tauri/src/single_instance.rs`: active in release builds using the
-//!   default state directory, disabled in debug builds or when an explicit `ASTAROT_CONFIG_DIR` /
-//!   `VRCT_CONFIG_DIR` is set so worktrees and isolated tests can run concurrently.
+//! - Enablement keeps the rule of 0.8.x (`src-tauri/src/single_instance.rs` in v0.8.0): active in
+//!   release builds using the default state directory, disabled in debug builds or when an explicit
+//!   `ASTAROT_CONFIG_DIR` / `VRCT_CONFIG_DIR` is set so worktrees and isolated tests can run
+//!   concurrently.
 //! - On Windows, uses the exact same named mutex (`{id}-sim`), hidden message window
 //!   (`{id}-sic` / `{id}-siw`), and `WM_COPYDATA` (`1543` / `1542`) protocol as
-//!   `tauri-plugin-single-instance`, providing bidirectional interoperability with `src-tauri`:
-//!   a second launch forwards its arguments to the running instance (restoring its main window)
+//!   `tauri-plugin-single-instance`, which 0.8.x used, so that each version finds the other:
+//!   a second launch wakes the running instance (restoring its main window)
 //!   and exits cleanly before touching `config.json`.
 //! - On Unix platforms, acquires a non-blocking exclusive advisory file lock inside `state_dir`.
 
@@ -18,7 +19,8 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-/// Application identifier matching `src-tauri/tauri.conf.json` (`identifier`).
+/// Application identifier, the same as 0.8.x's (`identifier` of `src-tauri/tauri.conf.json` in
+/// v0.8.0).
 pub const APP_IDENTIFIER: &str = "io.github.kein5.astarot";
 
 /// Callback invoked on the primary instance when a secondary launch forwards its arguments.
@@ -26,8 +28,8 @@ pub type SecondInstanceCallback = Arc<dyn Fn(Vec<String>, String) + Send + Sync>
 
 /// Returns whether single-instance locking should be active for this launch.
 ///
-/// Mirrors `src-tauri/src/single_instance.rs`: debug builds and runs with an explicit non-empty
-/// config directory stay independent.
+/// The rule of 0.8.x (`src-tauri/src/single_instance.rs` in v0.8.0): debug builds and runs with an
+/// explicit non-empty config directory stay independent.
 pub fn single_instance_enabled(debug_build: bool, config_dir: Option<&OsStr>) -> bool {
     !debug_build && config_dir.is_none_or(OsStr::is_empty)
 }
@@ -231,8 +233,8 @@ mod win_impl {
                 AllowSetForegroundWindow(pid);
             }
 
-            // Both `astarot-app` and `src-tauri` discard forwarded arguments/cwd and only restore
-            // the running window, so send a minimal empty wake payload rather than exposing
+            // `astarot-app` and the Tauri app of 0.8.x both discard forwarded arguments/cwd and only
+            // restore the running window, so send a minimal empty wake payload rather than exposing
             // command-line arguments or working directory over Windows messaging.
             let cds = COPYDATASTRUCT {
                 dwData: WMCOPYDATA_SINGLE_INSTANCE_DATA_NUL,
@@ -660,7 +662,7 @@ mod unix_impl {
                         }),
                         Err(zbus::Error::NameTaken) => {
                             worker_slot.mark_name_taken();
-                            // Another instance (`src-tauri` or `astarot-app`) owns the well-known
+                            // Another instance (`astarot-app`, or 0.8.x) owns the well-known
                             // name. Send a minimal empty wake payload to `ExecuteCallback` so the
                             // running primary restores its window without exposing argv or cwd.
                             let notified = match zbus::Connection::session().await {

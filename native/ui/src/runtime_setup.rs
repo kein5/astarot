@@ -35,7 +35,7 @@ use crate::core_link::CoreLink;
 use crate::fetch_flow::{self, Fetch, UNCONFIRMED, review_buttons, review_in};
 use crate::model_downloads::{file_size, links};
 
-const REVIEW_DIALOG: &str = "runtime-setup-review";
+pub(crate) const REVIEW_DIALOG: &str = "runtime-setup-review";
 
 /// The key of a runtime's own words where it has some (`<key>_<notice>`), else the common one.
 fn words_for(key: &str, notice: &str) -> Option<Key> {
@@ -420,8 +420,15 @@ impl RuntimeSetup {
             let (_, row_resp) = ui.key(("runtime-row", &runtime.id), |ui| {
                 ui.container(style).children_with_response(|ui| {
                     ui.text(&name).font_weight(FontWeight::SEMIBOLD);
-                    let facts = [runtime.license.clone(), runtime.size_words()].join(" · ");
-                    ui.text(facts).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                    ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                        if !runtime.license.is_empty() {
+                            ui.text(&runtime.license).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                        }
+                        let size = runtime.size_words();
+                        if !size.is_empty() {
+                            ui.text(size).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                        }
+                    });
                     if let Some(job) = job {
                         status_readout(ui, theme, job.tone(), &job.words(&runtime.notice));
                         if job.is_active() && job.phase != "cancelling" {
@@ -498,7 +505,7 @@ impl RuntimeSetup {
                     ui.text(no_start.to_string()).text_size(small);
                 }
                 ui.text(tr!(model_text::LICENSE_LINKS)).text_size(small);
-                links(ui, urls, &runtime.licenses, &mut review.link_error);
+                links(ui, theme, urls, &runtime.licenses, &mut review.link_error);
                 if let Some(url) = &review.link_error {
                     status_readout(ui, theme, ReadoutTone::Failed, &tr!(model_text::LINK_ERROR).to_string());
                     ui.text(url).mono().text_size(small).selectable();

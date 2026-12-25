@@ -1,8 +1,8 @@
 //! The pages of the settings against a running core: a row's change reaches the core and is
 //! saved, a refusal is said in words, and a page asks nothing that its settings rule out.
 //!
-//! The core runs in-process with stand-ins (`support`): no audio device, a fake VR, and settings
-//! that send nothing to a VRChat that may run on this PC.
+//! The core runs in-process with stand-ins (`support`): no audio device, no screen to read, a
+//! fake VR, and settings that send nothing to a VRChat that may run on this PC.
 
 mod support;
 
@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use astarot_core::config::{Config, keys};
+use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved};
 use astarot_platform::{DialogOutcome, DialogService, MAIN_WINDOW_SCOPE, QueuedDialogs, RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateMode, UpdateService};
 use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::appearance_page::AppearancePage;
@@ -17,6 +18,7 @@ use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::experimental_page::{ExperimentalPage, feature_row_id};
 use astarot_ui::hotkeys_page::HotkeysPage;
+use astarot_ui::language_settings::LanguageSettings;
 use astarot_ui::rvc_page::RvcPage;
 use astarot_ui::saved_phrases_page::SavedPhrasesPage;
 use astarot_ui::ocr_page::OcrPage;
@@ -59,6 +61,7 @@ struct Host {
     keys: Arc<KeysOnRecord>,
     ocr: OcrPage,
     translation: TranslationPage,
+    languages: LanguageSettings,
     transcription: TranscriptionPage,
     tts: TtsPage,
     tts_live_servers: Option<serde_json::Value>,
@@ -223,6 +226,8 @@ impl App for Host {
                 PageId::Translation => {
                     let now = Instant::now();
                     self.translation.poll(&link, now);
+                    self.languages.poll(&link, now);
+                    self.languages.show(ui, &theme, page, Some(&link));
                     self.translation.show_local(ui, &theme, page, config, Some(&link));
                     self.translation.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
@@ -282,11 +287,11 @@ fn page_opened(_: PageId) {}
 fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let config = run.link.backend().core().config();
     config.write(keys::USAGE_PRESETS, vec!["all".to_string()]).expect("uses");
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
     let applied_language = config.read(keys::UI_LANGUAGE);
-    let host = Host { applied_language, frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), tts_live_servers: None, rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
+    let host = Host { applied_language, frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), languages: LanguageSettings::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), tts_live_servers: None, rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -526,6 +531,25 @@ fn the_captions_page_turns_the_headsets_captions_on_with_the_keyboard() {
 }
 
 #[test]
+fn the_launcher_inside_vr_starts_on_and_is_saved_apart_from_the_captions() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Vr);
+    let launcher = "Show a launcher on your wrist";
+    assert_eq!(stage.node(Role::Switch, launcher).toggled(), Some(Toggled::True));
+    for on in [false, true] {
+        stage.click(Role::Switch, launcher);
+        stage.frames_until("the core saves it", |stage| stage.app.config().read(keys::VR_LAUNCHER) == on);
+        stage.frames_until("the row is free again", |stage| !stage.node(Role::Switch, launcher).is_disabled());
+        assert_eq!(stage.node(Role::Switch, launcher).toggled(), Some(if on { Toggled::True } else { Toggled::False }));
+    }
+    let config = stage.app.config();
+    assert!(!config.read(keys::OVERLAY_SMALL_LOG) && !config.read(keys::OVERLAY_LARGE_LOG), "the captions have switches of their own");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
     use astarot_ui::caption_look::{Log, default_look};
 
@@ -606,7 +630,8 @@ fn the_desktop_captions_are_turned_on_through_the_switch_and_their_look_is_saved
     assert_eq!(stage.node(Role::Switch, "Show captions on the desktop").toggled(), Some(Toggled::True));
 
     // A step by the keyboard is saved at once, with the rest of the look as it was.
-    stage.click(Role::Button, "More settings");
+    stage.tab_to(Role::Button, "More settings");
+    stage.key(Key::Space);
     stage.tab_to(Role::Slider, "Caption text size");
     stage.key(Key::Right);
     stage.frames_until("the core saves the size", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["font_size"] == serde_json::json!(30));
@@ -680,6 +705,42 @@ fn what_the_check_at_start_found_reaches_the_updater_page_and_is_said_once() {
     notices.poll(link);
     assert!(notices.take().is_empty());
     assert!(link.shutdown(TIMEOUT));
+}
+
+/// The window can be made after the core has started, and is still told what the core tells later.
+#[test]
+fn settings_that_cannot_be_saved_are_told_on_the_main_window_until_they_can_be_saved() {
+    use astarot_core::config::SaveOutcome;
+    use astarot_platform::Platform;
+    use astarot_ui::SettingsApp;
+    use segal_cpui::FontConfig;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let config = Arc::clone(run.link.backend().core().config());
+    let app = SettingsApp::new(Arc::clone(&config), Platform::noop("test", true), FontConfig::default())
+        .with_graph_workspace(true)
+        .with_core_link(Arc::clone(&run.link))
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let theme = app.theme().to_cpui_theme();
+    let mut stage = Stage::new(app, theme, 1280., 720.);
+    // Only the notice of a failed save names the file, whatever the reason is on this system.
+    let file = config.path();
+    let named = file.display().to_string();
+    assert!(!stage.says(&named));
+
+    // A folder where the file goes makes the save fail.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(matches!(config.try_save_now(), SaveOutcome::Failed { .. }));
+    stage.frames_until("the notice that the settings are not saved", |stage| stage.says(&named));
+
+    std::fs::remove_dir(&file).unwrap();
+    assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+    stage.frames_until("the end of that notice", |stage| !stage.says(&named));
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 /// The app's updater as the core asks it: version 9.9.9 is out, and its release has no file this
@@ -890,6 +951,78 @@ fn a_fetch_of_the_channel_before_does_not_use_up_what_the_check_of_the_new_chann
     });
     assert_eq!(*page.status(), UpdateStatus::Available);
     assert_eq!(page.offered().expect("the offer of the beta channel").version, "9.9.9");
+    assert!(link.shutdown(TIMEOUT));
+}
+
+/// A copy that installs its updates, on which 9.9.10 is out.
+struct InstallsAnother;
+
+impl UpdateService for InstallsAnother {
+    fn current_version(&self) -> &str {
+        "0.8.0"
+    }
+    fn can_self_update(&self) -> bool {
+        false
+    }
+    fn check_for_update(&self, _: UpdateChannel) -> UpdateCheckResult {
+        UpdateCheckResult::Available { version: "9.9.10".into(), notes_url: None, installable: true }
+    }
+    fn mode(&self) -> UpdateMode {
+        UpdateMode::Install
+    }
+    fn fetch_update(
+        &self,
+        _: UpdateChannel,
+        version: &str,
+        _: &(dyn Fn(astarot_platform::UpdateFetchProgress) + Sync),
+        _: &std::sync::atomic::AtomicBool,
+    ) -> astarot_platform::UpdateFetchResult {
+        astarot_platform::UpdateFetchResult::Verified { version: version.into(), path: "ASTAROT_setup.exe".into() }
+    }
+    fn install_update(&self, version: &str) -> astarot_platform::UpdateInstallResult {
+        astarot_platform::UpdateInstallResult::Ready { version: version.into() }
+    }
+}
+
+#[test]
+fn an_update_that_waits_for_the_restart_gives_way_to_no_other_version_or_channel() {
+    use astarot_ui::updater_page::UPDATE_INFO_LINE;
+
+    let run = Run::start_with(|settings, services| {
+        settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
+        services.software_updates = Arc::new(NewerIsOutAsAsked);
+    });
+    run.ready();
+    let link = &run.link;
+    let config = link.backend().core().config();
+    let updater: Arc<dyn UpdateService> = Arc::new(InstallsAnother);
+    let mut page = UpdaterPage::new();
+    let until_free = |page: &mut UpdaterPage| {
+        eventually("what the page started ends", || {
+            page.poll(None, config);
+            *page.status() == UpdateStatus::Installing || !page.is_busy()
+        });
+    };
+    assert!(page.check(&updater, UpdateChannel::Stable, true));
+    until_free(&mut page);
+    assert!(page.fetch(&updater, UpdateChannel::Stable));
+    until_free(&mut page);
+    assert!(page.install(&updater, None));
+    eventually("the install is ready", || {
+        page.poll(None, config);
+        page.take_restart()
+    });
+    page.put_off_restart();
+
+    // Another channel is chosen meanwhile, and the core finds another version on it.
+    link.send(&endpoint::set_data("release_channel"), Some(&serde_json::json!("beta")));
+    eventually("the core checks the beta channel", || {
+        config.read(keys::SELECTED_RELEASE_CHANNEL) == "beta" && link.latest_push(UPDATE_INFO_LINE).is_some_and(|said| said.result["channel"] == "beta")
+    });
+    page.poll(Some(link), config);
+    assert_eq!(*page.status(), UpdateStatus::Verified);
+    assert_eq!(page.offered().expect("the version that waits").version, "9.9.10");
+    assert!(page.install(&updater, None) && page.take_restart());
     assert!(link.shutdown(TIMEOUT));
 }
 
@@ -1261,23 +1394,23 @@ fn the_block_length_is_chosen_from_its_list_and_the_gpu_check_starts_on_a_press(
     // Safe mode memory deduction also uses a Select control that closes on Escape.
     let budget_label = "Memory to leave for VRChat and the rest of the PC";
     stage.frames_until("the budget select takes a press", |stage| !stage.node(Role::ComboBox, budget_label).is_disabled());
-    assert_eq!(stage.node(Role::ComboBox, budget_label).value(), Some("4 GB"));
-    stage.frames_until("the default memory limits", |stage| stage.says("VRAM 4.0 GB") && stage.says("RAM 12.0 GB"));
+    assert_eq!(stage.node(Role::ComboBox, budget_label).value(), Some("4 GiB"));
+    stage.frames_until("the default memory limits", |stage| stage.says("VRAM 4.0 GiB") && stage.says("RAM 12.0 GiB"));
     stage.click(Role::ComboBox, budget_label);
-    assert!(has_item(&stage, "2 GB"), "select popup should list 2 GB");
+    assert!(has_item(&stage, "2 GiB"), "select popup should list 2 GiB");
     stage.key(Key::Escape);
     stage.frames(3);
-    assert!(!has_item(&stage, "2 GB"), "Escape closes the safe-mode budget select popup");
+    assert!(!has_item(&stage, "2 GiB"), "Escape closes the safe-mode budget select popup");
     assert_eq!(stage.focused(), Some((Role::ComboBox, budget_label.to_owned())));
     stage.click(Role::ComboBox, budget_label);
-    let role = item(&stage, "2 GB");
-    stage.click(role, "2 GB");
+    let role = item(&stage, "2 GiB");
+    stage.click(role, "2 GiB");
     stage.frames_until("the core saves the budget deduction", |stage| stage.app.config().read(keys::RESOURCE_BUDGET_DEDUCTION_GIB) == 2);
     stage.frames_until("the budget select says it", |stage| {
-        stage.find(Role::ComboBox, budget_label).is_some_and(|combo| combo.value() == Some("2 GB") && !combo.is_disabled())
+        stage.find(Role::ComboBox, budget_label).is_some_and(|combo| combo.value() == Some("2 GiB") && !combo.is_disabled())
     });
 
-    stage.frames_until("both limits rise after saving", |stage| stage.says("VRAM 6.0 GB") && stage.says("RAM 14.0 GB"));
+    stage.frames_until("both limits rise after saving", |stage| stage.says("VRAM 6.0 GiB") && stage.says("RAM 14.0 GiB"));
 
     // Nothing asked for the state of the GPU check but once, and no check runs before a press.
     assert!(stage.says("Run the check"));
@@ -1431,7 +1564,7 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
     });
     assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Speaker A"), "the system's default");
     let reads_before_refresh = run.received();
-    stage.tab_to(Role::Button, "Refresh devices");
+    stage.tab_to(Role::Button, "Microphone device: Refresh devices");
     stage.key(Key::Space);
     stage.frames(2);
     let received = run.received();
@@ -1479,7 +1612,7 @@ fn refreshing_devices_keeps_the_missing_speaker_until_reselected_without_startin
     });
     assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Disconnected · Headset"));
     let mark = run.received().len();
-    stage.tab_to(Role::Button, "Refresh devices");
+    stage.tab_to(Role::Button, "Speaker device: Refresh devices");
     stage.key(Key::Space);
     stage.frames(2);
     assert_eq!(run.received()[mark..].iter().filter(|p| *p == "/get/data/selectable_speaker_device_options").count(), 1);
@@ -1498,6 +1631,110 @@ fn refreshing_devices_keeps_the_missing_speaker_until_reselected_without_startin
     assert_eq!(stage.app.device.checks_sent(Source::Speaker), 0);
     assert!(!stage.app.device.is_checking(Source::Speaker));
     assert!(!run.received()[mark..].iter().any(|p| matches!(p.as_str(), "/set/enable/check_speaker_threshold" | "/set/enable/transcription_receive")));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// Versions up to 0.8 let the realtime captions listen to an input of their own. No page offers
+/// that choice any more, so a saved one is given up on the Device page.
+#[test]
+fn an_input_chosen_for_the_captions_alone_gives_way_to_the_device_page() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let own = |name: &str, media_class: &str| {
+        serde_json::json!({ "endpoint": { "cookie": "7", "serial": "100", "name": name, "media_class": media_class }, "follow_default": false })
+    };
+    let run = Run::start_with(|config, services| {
+        services.audio = Arc::new(support::TwoOfEach);
+        // The microphone is connected, the output is not; the computer's own devices are not read.
+        let capture = astarot_test_fakes::transcription_capture::FakeCapture::new();
+        capture.add_endpoint(astarot_transcription::capture::Source::Mic, "alsa.mic", "Headset");
+        services.transcription.capture = Arc::new(move |_| Arc::new(capture.clone()));
+        config["REALTIME_ASR_SETTINGS"] = serde_json::json!({ "mic": own("alsa.mic", "Audio/Source"), "speaker": own("alsa.out", "Audio/Sink") });
+    });
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Device);
+    let own_inputs = |stage: &Stage<Host>| {
+        let saved = stage.app.config().read(keys::REALTIME_ASR_SETTINGS);
+        [saved.mic, saved.speaker].map(|input| (!input.follow_devices, input.endpoint.is_some()))
+    };
+    assert_eq!(own_inputs(&stage), [(true, true); 2], "what an earlier version saved is kept until it is given up");
+    let microphone = "Realtime captions microphone: Use this page's microphone";
+    let speaker = "Realtime captions listening: Use this page's speaker";
+
+    stage.frames_until("both inputs are named from the list", |stage| {
+        ["Headset", "the output chosen, which is not connected"].iter().all(|device| stage.says(&format!("Speech recognition listens to: {device}")))
+    });
+    stage.tab_to(Role::Button, microphone);
+    stage.key(Key::Space);
+    stage.frames_until("the microphone's row is gone", |stage| stage.find(Role::Button, microphone).is_none());
+    stage.frames(1);
+    assert_eq!(stage.focused(), Some((Role::Switch, "Microphone device: Auto select".into())), "the keyboard goes on from the choice above");
+    assert_eq!(own_inputs(&stage), [(false, false), (true, true)], "the other input is untouched");
+
+    stage.click(Role::Button, speaker);
+    stage.frames_until("the speaker's row is gone", |stage| stage.find(Role::Button, speaker).is_none());
+    assert_eq!(own_inputs(&stage), [(false, false); 2]);
+    assert!(!stage.says("Speech recognition listens to:"));
+    assert!(!run.received().iter().any(|name| name.starts_with("/set/enable/transcription")), "nothing starts to listen");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// Only a change that was taken moves the keyboard on: not the refusal, nor the row going later for
+/// another reason.
+#[test]
+fn a_refused_change_of_the_captions_input_does_not_move_the_keyboard() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|config, services| {
+        services.audio = Arc::new(support::TwoOfEach);
+        config["REALTIME_ASR_SETTINGS"] = serde_json::json!({ "mic": { "follow_default": true, "follow_devices": false } });
+    });
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Device);
+    let button = "Realtime captions microphone: Use this page's microphone";
+    stage.tab_to(Role::Button, button);
+    let row = astarot_ui::device_page::rows::MIC_OF_CAPTIONS;
+    stage.app.device.writes_mut().hold_for_test(row);
+    stage.app.device.writes_mut().answer_for_test(row, Some("The change was refused"));
+    stage.frames(3);
+    assert!(stage.says("The change was refused"));
+    assert_eq!(stage.focused(), Some((Role::Button, button.into())), "it can be pressed again");
+    let speaker = "Speaker device: Auto select";
+    stage.tab_to(Role::Switch, speaker);
+
+    let mut realtime = stage.app.config().read(keys::REALTIME_ASR_SETTINGS);
+    realtime.mic.follow_devices = true;
+    stage.app.config().write(keys::REALTIME_ASR_SETTINGS, realtime).unwrap();
+    stage.frames(3);
+    assert!(stage.find(Role::Button, button).is_none());
+    assert_eq!(stage.focused(), Some((Role::Switch, speaker.into())));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// The core listens to the device a node of the applied workflow holds before the captions' own:
+/// neither what the row says nor what its button promises is true then.
+#[test]
+fn the_captions_own_input_is_not_shown_while_a_node_of_the_workflow_holds_the_device() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|config, services| {
+        services.audio = Arc::new(support::TwoOfEach);
+        let own = serde_json::json!({ "endpoint": null, "follow_default": true, "follow_devices": false });
+        config["REALTIME_ASR_SETTINGS"] = serde_json::json!({ "mic": own, "speaker": own });
+    });
+    run.ready();
+    let core = Arc::clone(run.link.backend().core());
+    let mut plan = core.default_project().duplicate("Headset".into());
+    let mic = Saved { host: support::AUDIO_SYSTEM.into(), name: "Mic B".into(), id: "endpoint-Mic B".into(), auto: false };
+    assert!(plan.graph.nodes.iter_mut().find(|node| node.id == "in.mic").unwrap().set_own(&NodeValue::Capture(mic)));
+    let plan = core.save_project(plan).unwrap();
+    let mut stage = stage_on(&run, PageId::Device);
+    let rows = |stage: &Stage<Host>| {
+        ["Realtime captions microphone: Use this page's microphone", "Realtime captions listening: Use this page's speaker"]
+            .map(|button| stage.find(Role::Button, button).is_some())
+    };
+    for (project, shown) in [(plan, [false, true]), (core.default_project(), [true, true])] {
+        assert!(core.select_project(project, core.delivery_epoch()));
+        stage.frames(3);
+        assert_eq!(rows(&stage), shown);
+    }
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -1600,14 +1837,14 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     run.ready();
     let mut stage = stage_on(&run, PageId::Appearance);
     let theme_of = |stage: &Stage<Host>| stage.app.config().read(keys::THEME);
-    stage.tab_to(Role::Button, "Theme  Dark Plum");
+    stage.tab_to(Role::Button, "Theme  Graphite");
     stage.key(Key::Space);
-    stage.frames_until("the rows take a change", |stage| !stage.node(Role::Button, "Dark Plum").is_disabled());
+    stage.frames_until("the rows take a change", |stage| !stage.node(Role::Button, "Graphite").is_disabled());
 
     // A preset, with the keyboard: the user's own colors stay as they are.
     let own = theme_of(&stage)["custom"].clone();
-    assert_eq!(theme_of(&stage)["preset"], "dark_plum");
-    assert_eq!(stage.node(Role::Button, "Dark Plum").toggled(), Some(Toggled::True));
+    assert_eq!(theme_of(&stage)["preset"], "graphite");
+    assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::True));
     stage.tab_to(Role::Button, "Midnight");
     stage.key(Key::Space);
     stage.frames_until("the core saves the theme", |stage| theme_of(stage)["preset"] == "midnight");
@@ -1772,6 +2009,42 @@ fn press_keys(stage: &mut Stage<Host>, key: impl Into<cpui::KeyCode>, ctrl: bool
 
 fn saved_hotkey(stage: &Stage<Host>, action: &str) -> serde_json::Value {
     stage.app.config().hotkeys().hotkeys[action].clone()
+}
+
+/// Presses, with the keyboard, a button that goes away with what it removes, and waits until it
+/// has. Left there, the keyboard is lost: the next Tab starts again at the top of the window.
+fn press_away(stage: &mut Stage<Host>, button: &str) {
+    stage.tab_to(Role::Button, button);
+    press_space(stage);
+    stage.frames_until("the button goes away", |stage| stage.find(Role::Button, button).is_none());
+    stage.frames(3);
+}
+
+/// Presses Space as a window delivers it, with the character it types. Held, it comes again like
+/// this: nothing says when it is let go.
+fn press_space(stage: &mut Stage<Host>) {
+    stage.ctx.input.push_shortcut(cpui::Shortcut::new(Key::Space));
+    stage.frames(3);
+}
+
+#[test]
+fn clearing_a_hotkey_leaves_the_keyboard_on_the_hotkey() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["HOTKEYS"] = serde_json::json!({ "stop_voice": ["Ctrl", "1"] }));
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Hotkeys);
+    press_away(&mut stage, "Clear shortcut: Stop speech");
+    assert_eq!(saved_hotkey(&stage, "stop_voice"), serde_json::Value::Null);
+    assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Not set".to_owned())));
+    for _ in 0..3 {
+        press_space(&mut stage);
+        assert!(!stage.says("Esc cancels."), "a Space still held does not start the wait for keys");
+    }
+    // Longer than a keyboard's delay before it repeats.
+    stage.frames(100);
+    press_space(&mut stage);
+    assert!(stage.says("Esc cancels."), "pressed again, it does");
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -1946,8 +2219,8 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
 
     // The button waits for keys; the first key pressed with the modifiers held is taken.
     stage.click(Role::Button, "Stop speech: Not set");
-    assert!(stage.says("Press the keys to use. Esc cancels."));
-    assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Press a key combination".to_owned())));
+    assert!(stage.says("Esc cancels."));
+    assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Press a key…".to_owned())));
     press_keys(&mut stage, 's', true, true, false);
     stage.frames_until("the core saves the keys", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));
     // The core saves the keys before it answers: the rows take the next press once it has.
@@ -1960,14 +2233,14 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     // The same keys for another action are refused, in words, and nothing is sent.
     stage.click(Role::Button, "Mute or unmute ASTAROT's audio output: Not set");
     press_keys(&mut stage, 's', true, true, false);
-    assert!(stage.says("The hotkey (Ctrl + Shift + S) for \"Mute or unmute ASTAROT's audio output\" cannot be registered because it is already in use elsewhere."));
+    assert!(stage.says("Ctrl + Shift + S is already assigned to “Stop speech”. Choose another shortcut, or clear that one first."));
     stage.frames(5);
     assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
 
     // The Quick Chat default participates in the same conflict check.
     stage.click(Role::Button, mute_row);
     press_keys(&mut stage, 'q', true, true, false);
-    assert!(stage.says("The hotkey (Ctrl + Shift + Q) for \"Mute or unmute ASTAROT's audio output\" cannot be registered because it is already in use elsewhere."));
+    assert!(stage.says("Ctrl + Shift + Q is already assigned to “Open quick chat”."));
     assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
 
     // Keys another program holds are refused the same way.
@@ -1980,7 +2253,7 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     // Esc stops waiting: nothing is taken, and the row says its keys again.
     stage.click(Role::Button, "Mute or unmute ASTAROT's audio output: Not set");
     press_keys(&mut stage, cpui::Key::Escape, false, false, false);
-    assert!(!stage.says("Press the keys to use."));
+    assert!(!stage.says("Esc cancels."));
     press_keys(&mut stage, 'm', true, false, false);
     stage.frames(5);
     assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
@@ -2013,6 +2286,65 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+/// An action whose experimental feature is off keeps its keys and has no row to clear them in.
+#[test]
+fn keys_of_an_action_whose_feature_is_off_are_refused_with_the_feature_to_turn_on() {
+    let everything_off = serde_json::json!({});
+    let talk_on = serde_json::json!({ "talk_ai_conversation": true });
+    for (language, features, key, row, refusal) in [
+        ("en", &everything_off, '1', "Stop speech: Not set", "Ctrl + 1 is already assigned to “Key for saved phrase 1”. Choose another shortcut, or turn on “Saved phrases” under Settings → “Experimental” and clear that one first."),
+        ("en", &everything_off, '2', "Stop speech: Not set", "Ctrl + 2 is already assigned to “End the Talk AI conversation”. Choose another shortcut, or turn on “Talk AI” under"),
+        ("en", &everything_off, '3', "Stop speech: Not set", "or turn on “Talk AI” under"),
+        ("en", &talk_on, '3', "Stop speech: Not set", "or turn on “Talk AI proxy conversation” under"),
+        ("ja", &everything_off, '1', "読み上げを停止: 未割り当て", "Ctrl + 1は「定型文1のホットキー」に割り当て済みです。別のキーを選ぶか、「設定」→「実験的機能」で「定型文」をオンにしてから、そちらのキーを外してください。"),
+    ] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let run = Run::start_with(|settings, _| {
+            settings["UI_LANGUAGE"] = serde_json::json!(language);
+            settings["EXPERIMENTAL_FEATURES"] = features.clone();
+            settings["HOTKEYS"] = serde_json::json!({ "saved_phrase_1": ["Ctrl", "1"], "talk_ai_stop": ["Ctrl", "2"], "talk_ai_resume": ["Ctrl", "3"] });
+        });
+        run.ready();
+        let mut stage = stage_on(&run, PageId::Hotkeys);
+        stage.click(Role::Button, row);
+        press_keys(&mut stage, key, true, false, false);
+        assert!(stage.says(refusal), "{language} {features} Ctrl+{key}");
+        stage.frames(5);
+        assert_eq!(saved_hotkey(&stage, "stop_voice"), serde_json::Value::Null);
+        assert_eq!(saved_hotkey(&stage, "saved_phrase_1"), serde_json::json!(["Ctrl", "1"]), "the keys of a feature that is off are kept");
+        assert!(run.link.shutdown(TIMEOUT));
+    }
+}
+
+/// The steps the refusal gives lead to the keys: the feature on, its page, the clear button.
+#[test]
+fn the_keys_of_a_feature_that_was_off_can_be_freed_as_the_refusal_says() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["HOTKEYS"] = serde_json::json!({ "saved_phrase_1": ["Ctrl", "1"] }));
+    run.ready();
+    let mut stage = stage_on(&run, PageId::ExperimentalFeatures);
+    stage.click(Role::Switch, "Saved phrases");
+    stage.frames_until("the feature is on", |stage| astarot_ui::saved_phrases_page::is_on(stage.app.config()));
+
+    // From the phrases' page the keys of the Hotkeys page are named too.
+    stage.app.frame.open_page(PageId::SavedPhrases);
+    stage.frames(3);
+    stage.click(Role::Button, "Key for saved phrase 2: Not set");
+    press_keys(&mut stage, 'q', true, true, false);
+    assert!(stage.says("Ctrl + Shift + Q is already assigned to “Open quick chat”. Choose another shortcut, or clear that one first."));
+
+    stage.click(Role::Button, "Clear shortcut: Key for saved phrase 1");
+    stage.frames_until("the core clears the keys", |stage| saved_hotkey(stage, "saved_phrase_1") == serde_json::Value::Null);
+
+    stage.app.frame.open_page(PageId::Hotkeys);
+    let row = "Stop speech: Not set";
+    stage.frames_until("the rows are free", |stage| stage.find(Role::Button, row).is_some_and(|row| !row.is_disabled()));
+    stage.click(Role::Button, row);
+    press_keys(&mut stage, '1', true, false, false);
+    stage.frames_until("the core saves the keys", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "1"]));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
 #[test]
 fn keys_that_come_with_the_starting_keys_repeat_in_one_frame_are_taken() {
     let _language = astarot_i18n::testing::use_language("en");
@@ -2025,12 +2357,12 @@ fn keys_that_come_with_the_starting_keys_repeat_in_one_frame_are_taken() {
     // Space comes as a key and as a shortcut, as the keyboard gives it.
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
     stage.key(cpui::Key::Space);
-    assert!(stage.says("Press the keys to use. Esc cancels."));
+    assert!(stage.says("Esc cancels."));
     // A frame of the repeat alone, as a shortcut and as a key that presses the button: the wait
     // goes on.
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
     stage.key(cpui::Key::Space);
-    assert!(stage.says("Press the keys to use. Esc cancels."), "a repeat does not end the wait");
+    assert!(stage.says("Esc cancels."), "a repeat does not end the wait");
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods { cmd: false, ctrl: true, alt: false, shift: true }, key: 's'.into() });
     stage.frames_until("the core saves the keys after the repeat", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));
@@ -2122,6 +2454,71 @@ fn the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads() {
 
 // ------------------------------------------------------------------------- the Translation page
 
+/// They were on the control panel, which has no settings now.
+#[test]
+fn the_languages_of_the_default_workflow_and_its_translator_are_set_on_the_translation_page() {
+    use astarot_i18n::keys::{cpui::settings::translation as own, io_flow, main_page as text, vr_panel::language::PRESET_NUMBER};
+    let _language = astarot_i18n::testing::use_language("ja");
+    let run = Run::start();
+    run.ready();
+    let core = Arc::clone(run.link.backend().core());
+    let saved = core.save_project(core.default_project().duplicate("字幕のみ".into())).unwrap();
+    let mut stage = stage_on(&run, PageId::Translation);
+    let (yours, target) = (text::YOUR_LANGUAGE.to_string(), text::TARGET_LANGUAGE.to_string());
+    let field = |stage: &Stage<Host>, name: &str| stage.node(Role::ComboBox, name).value().unwrap_or_default().to_owned();
+    stage.frames_until("the choices are read", |stage| !stage.node(Role::ComboBox, &yours).is_disabled());
+    assert!(stage.says(&own::LANGUAGES_TITLE.to_string()) && stage.says(&own::LANGUAGES_DESCRIPTION.to_string()));
+    assert_eq!((field(&stage, &yours), field(&stage, &target)), ("日本語（日本）".into(), "英語（アメリカ）".into()));
+
+    // Typed by its English name on a Japanese screen, and saved with the preset in use.
+    assert!(stage.app.frame.open_setting("translation.your_language"));
+    stage.frames_until("the keyboard is on the language", |stage| stage.focused() == Some((Role::ComboBox, yours.clone())));
+    stage.key(Key::SelectAll);
+    stage.type_text("Korean");
+    stage.key(Key::Enter);
+    let own_language = |stage: &Stage<Host>, preset: &str| stage.app.config().get("SELECTED_YOUR_LANGUAGES")[preset]["1"]["language"].clone();
+    stage.frames_until("the core has the language", |stage| own_language(stage, "1") == "Korean");
+    stage.frames_until("the page shows it", |stage| field(stage, &yours) == "韓国語（韓国）");
+
+    // A second language to translate into, which alone can be removed again.
+    let (add, remove) = (text::ADD_TARGET_LANGUAGE.to_string(), text::REMOVE_TARGET_LANGUAGE.to_string());
+    assert!(stage.find(Role::Button, &remove).is_none());
+    stage.click(Role::Button, &add);
+    stage.frames_until("there are two", |stage| stage.find(Role::ComboBox, &format!("{target} 2")).is_some());
+    stage.frames_until("it can be removed", |stage| stage.find(Role::Button, &remove).is_some_and(|button| !button.is_disabled()));
+    stage.click(Role::Button, &remove);
+    stage.frames_until("there is one", |stage| stage.find(Role::ComboBox, &target).is_some() && stage.find(Role::Button, &remove).is_none());
+
+    let swap = text::SWAP_BUTTON_LABEL.to_string();
+    stage.frames_until("they can be swapped", |stage| !stage.node(Role::Button, &swap).is_disabled());
+    stage.click(Role::Button, &swap);
+    stage.frames_until("they are swapped", |stage| (field(stage, &yours), field(stage, &target)) == ("英語（アメリカ）".into(), "韓国語（韓国）".into()));
+
+    // The translators are in a menu: one that cannot be used now is there, and takes no press.
+    let opener = format!("{}: {}", text::TRANSLATOR, astarot_ui::language_settings::engine_label("CTranslate2"));
+    stage.frames_until("the translator can be chosen", |stage| stage.find(Role::Button, &opener).is_some_and(|button| !button.is_disabled()));
+    stage.click(Role::Button, &opener);
+    let deepl = astarot_ui::language_settings::engine_label("DeepL_API");
+    let listed = |stage: &Stage<Host>| [Role::MenuItem, Role::MenuItemCheckBox, Role::MenuItemRadio].into_iter().find_map(|role| stage.find(role, &deepl));
+    stage.frames_until("the menu is open", |stage| listed(stage).is_some());
+    assert!(listed(&stage).unwrap().is_disabled(), "no key is saved for it");
+    assert!(stage.says(&own::TRANSLATOR_UNAVAILABLE.to_string()));
+    stage.key(Key::Escape);
+
+    // Another preset has languages of its own.
+    assert!(stage.app.frame.open_setting("translation.preset"));
+    let preset = io_flow::LANGUAGE_PRESET.to_string();
+    stage.frames_until("the keyboard is on the preset", |stage| stage.focused() == Some((Role::ComboBox, preset.clone())));
+    stage.key(Key::Down);
+    stage.frames_until("the second preset is in use", |stage| {
+        field(stage, &preset) == astarot_i18n::tr!(PRESET_NUMBER, n = 2).to_string() && field(stage, &yours) == "日本語（日本）"
+    });
+    assert_eq!(own_language(&stage, "1"), "English");
+
+    // A saved workflow keeps its own.
+    assert_eq!(core.saved_projects().into_iter().find(|project| project.id == saved.id).unwrap().languages(), saved.languages());
+}
+
 #[test]
 fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_commercial_license() {
     let _language = astarot_i18n::testing::use_language("en");
@@ -2212,7 +2609,51 @@ fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_comme
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+#[test]
+fn deleting_a_key_leaves_the_keyboard_on_the_keys_field() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Translation);
+    let saved = |stage: &Stage<Host>| stage.app.config().read(keys::AUTH_KEYS).has("DeepL_API");
+    stage.app.config().update_key(keys::AUTH_KEYS, "DeepL_API", Some("synthetic-saved")).expect("a key is saved");
+    assert!(stage.app.frame.open_setting("translation.deepl_auth_key"));
+    stage.frames(3);
+    // The question asks first, on the button that keeps the key.
+    stage.tab_to(Role::Button, "DeepL API key: Delete the key");
+    stage.key(Key::Space);
+    assert_eq!(stage.focused(), Some((Role::Button, "DeepL API key: Cancel".to_owned())));
+    press_away(&mut stage, "DeepL API key: Confirm deletion");
+    stage.frames_until("the core deletes the key", |stage| !saved(stage));
+    stage.frames(3);
+    assert_eq!(stage.focused(), Some((Role::PasswordInput, "DeepL API key".to_owned())));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
 // ------------------------------------------------------------------------- the Speech recognition page
+
+#[test]
+fn removing_a_word_leaves_the_keyboard_on_the_next_word_or_the_field_that_adds_more() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["MIC_WORD_FILTER"] = serde_json::json!(["spam", "ham", "eggs"]));
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Transcription);
+    let filter = (Role::TextInput, "Mic input word filter".to_owned());
+    for (word, back, next) in [("ham", 2, (Role::Button, "Remove eggs".to_owned())), ("eggs", 1, filter.clone()), ("spam", 1, filter)] {
+        // The words are before the field that adds more.
+        assert!(stage.app.frame.open_setting("transcription.mic_word_filter"));
+        stage.frames_until("the keyboard is on the field", |stage| stage.focused().is_some_and(|(role, _)| role == Role::TextInput));
+        for _ in 0..back {
+            stage.ctx.input.shift = true;
+            stage.key(Key::Tab);
+            stage.ctx.input.shift = false;
+        }
+        press_away(&mut stage, &format!("Remove {word}"));
+        assert_eq!(stage.focused(), Some(next), "after {word}");
+    }
+    assert!(stage.app.config().transcription().mic_word_filter.is_empty());
+    assert!(run.link.shutdown(TIMEOUT));
+}
 
 #[test]
 fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the_engine() {
@@ -2342,8 +2783,14 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     assert!(stage.app.frame.open_setting("tts.mode"));
     stage.frames_until("the keyboard is on what is read", |stage| stage.focused() == Some((Role::ComboBox, mode.to_owned())));
     stage.key(Key::Down);
-    stage.frames_until("the core refuses what is read", |stage| stage.says("The speech settings could not be saved. Choose an output and the server to use."));
+    stage.frames_until("the core refuses what is read", |stage| stage.says("Not saved. Choose an output and the server to use."));
     assert_eq!(voice(&stage, "mode"), "off", "nothing was saved");
+    // It is said under the row that was changed, before the next one.
+    let refused: Vec<_> = stage.ctx.accessibility().nodes.iter()
+        .filter(|(_, n)| [n.label(), n.value()].contains(&Some("Not saved. Choose an output and the server to use.")))
+        .filter_map(|(_, n)| n.bounds()).collect();
+    let [row, next] = [mode, "Translation to read aloud"].map(|name| stage.node(Role::ComboBox, name).bounds().expect("bounds"));
+    assert!(!refused.is_empty() && refused.iter().all(|said| said.y0 >= row.y0 && said.y1 <= next.y0), "{refused:?} is not between {row:?} and {next:?}");
     assert_eq!(stage.node(Role::ComboBox, mode).value(), Some("Off / silent send"), "the saved choice again");
 
     // A voice name is saved on Enter; an empty field is no reference recording.
@@ -2922,6 +3369,38 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+#[test]
+fn removing_a_phrases_audio_leaves_the_keyboard_on_choosing_another() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let id = run.link.request(&endpoint::set_data("experimental_features"), Some(&serde_json::json!({ "saved_phrases": true })));
+    eventually("the feature is on", || run.link.take_reply(id).is_some());
+    let mut stage = stage_on(&run, PageId::SavedPhrases);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let wav = dir.path().join("hello.wav");
+    silent_wav(&wav, 500);
+    let choose = "Audio for saved phrase 2: Choose file";
+    stage.click(Role::Button, choose);
+    let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+    stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![wav]));
+    let remove = "Remove the audio of saved phrase 2";
+    stage.frames_until("the audio can be removed", |stage| stage.find(Role::Button, remove).is_some_and(|button| !button.is_disabled()));
+    press_away(&mut stage, remove);
+    assert_eq!(stage.focused(), Some((Role::Button, choose.to_owned())));
+    press_space(&mut stage);
+    assert!(stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).is_none(), "a Space still held does not open the picker");
+    // Another key says that Space was let go.
+    stage.key(Key::Tab);
+    stage.ctx.input.shift = true;
+    stage.key(Key::Tab);
+    stage.ctx.input.shift = false;
+    assert_eq!(stage.focused(), Some((Role::Button, choose.to_owned())));
+    press_space(&mut stage);
+    assert!(stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).is_some());
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
 // ------------------------------------------------------------------------- the Experimental page
 
 #[test]
@@ -3186,6 +3665,50 @@ fn the_recognition_server_can_be_changed_by_keyboard_without_starting_a_download
 }
 
 #[test]
+fn the_language_of_each_input_is_chosen_on_the_page_and_saved_alone() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let before = run.read("realtime_asr_settings");
+    let mut stage = stage_on(&run, PageId::Transcription);
+    for (setting, label, input, preset, first, next, code) in [
+        ("transcription.mic_language", "Mic input language", "mic", "Japanese (language preset)", "Detect automatically (auto)", "Arabic", "ar"),
+        ("transcription.listening_language", "Listening language", "speaker", "English (language preset)", "Detect automatically (auto)", "Arabic", "ar"),
+    ] {
+        assert!(stage.app.frame.open_setting(setting), "{setting}");
+        stage.frames_until("the choice has the keyboard and the catalog's languages", |stage| {
+            stage.focused() == Some((Role::ComboBox, label.to_owned())) && !stage.app.transcription.downloads_mut().models().is_empty()
+        });
+        assert_eq!(stage.node(Role::ComboBox, label).value(), Some(preset));
+        let saved = |language: &str| run.read("realtime_asr_settings")[input]["language"] == language;
+        // The list opens at what is chosen. A language is found by a part of its name too.
+        for (typed, keys, shown, language) in [
+            ("", [Key::Down, Key::Down].as_slice(), first, "auto"),
+            ("", &[Key::Down, Key::Down], next, code),
+            ("", &[Key::Down, Key::Up], first, "auto"),
+            ("rabi", &[], next, code),
+        ] {
+            stage.type_text(typed);
+            keys.iter().for_each(|key| stage.key(*key));
+            stage.key(Key::Enter);
+            stage.frames_until("the page shows the language the core saved", |stage| saved(language) && stage.node(Role::ComboBox, label).value() == Some(shown));
+        }
+        let mut expected = before.clone();
+        expected[input]["language"] = serde_json::json!(code);
+        assert_eq!(run.read("realtime_asr_settings"), expected, "the other input keeps its preset");
+        // Back to the preset: the settings are as they were.
+        for shown in [first, preset] {
+            for key in [Key::Down, Key::Up, Key::Enter] {
+                stage.key(key);
+            }
+            stage.frames_until("the page shows the choice before", |stage| stage.node(Role::ComboBox, label).value() == Some(shown));
+        }
+        assert_eq!(run.read("realtime_asr_settings"), before);
+    }
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn listening_can_clear_a_whitespace_only_override_with_the_keyboard() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
@@ -3381,6 +3904,7 @@ fn microphone_caption_permission_can_be_repaired_from_the_keyboard() {
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+// CT-14 (docs/spec/contracts.md), in part: an address the user took back is never sent the key.
 #[test]
 fn cancelled_destinations_never_receive_a_key_even_on_blur_or_page_exit() {
     let _language = astarot_i18n::testing::use_language("en");
@@ -3435,4 +3959,107 @@ fn cancelled_destinations_never_receive_a_key_even_on_blur_or_page_exit() {
         assert!(if page == PageId::Translation { stage.app.config().read(keys::AUTH_KEYS).has(service) }
             else { stage.app.config().read(keys::TRANSCRIPTION_AUTH_KEYS).has(service) });
     }
+}
+
+// ------------------------------------------------------------------------- where a result leads
+
+/// The settings over the core of `run`, in a window of the default size: a long page scrolls.
+fn stage_in_the_default_window(run: &Run) -> Stage<Host> {
+    let mut stage = stage_on(run, PageId::Translation);
+    stage.target = cpui::Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+    stage
+}
+
+/// Opens a setting from another page, as a search result or the setup card does, and draws until
+/// its page has what it asks the core.
+fn open_from_another_page(run: &Run, stage: &mut Stage<Host>, id: &str, page: PageId) {
+    stage.app.frame.open_page(if page == PageId::Appearance { PageId::Translation } else { PageId::Appearance });
+    stage.frames(2);
+    assert!(stage.app.frame.open_setting(id), "{id}");
+    for _ in 0..2 {
+        stage.frames(2);
+        assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    }
+    stage.frames(3);
+}
+
+/// What is in view of the page open: from under its name to its end.
+fn view(stage: &Stage<Host>) -> std::ops::RangeInclusive<f64> {
+    let page = stage.app.frame.layout().page;
+    let name = stage.node(Role::Heading, &stage.app.frame.page().label().to_string());
+    name.bounds().expect("bounds").y1..=f64::from(page.y + page.h) + 0.5
+}
+
+/// The setup card leads to these settings when a model is missing. The list of the models stands
+/// under other rows of its part of the page.
+#[test]
+fn a_setting_that_names_a_list_of_models_opens_on_what_can_be_downloaded() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["SELECTED_TRANSCRIPTION_ENGINE"] = serde_json::json!("SpeechCpp"));
+    run.ready();
+    let mut stage = stage_in_the_default_window(&run);
+    for (id, page) in [("transcription.downloads", PageId::Transcription), ("translation.downloads", PageId::Translation), ("tts.downloads", PageId::Tts)] {
+        open_from_another_page(&run, &mut stage, id, page);
+        let view = view(&stage);
+        let tree = stage.ctx.accessibility();
+        let in_view = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|label| label.starts_with("Review download")))
+            .filter_map(|(_, n)| n.bounds()).filter(|b| view.contains(&b.y0) && view.contains(&b.y1)).count();
+        // Two: the first of the Speech recognition page is the voice activity detector's.
+        assert!(in_view >= 2, "{id}: {in_view} models can be downloaded from what is in view");
+        // The keyboard starts at the list too, and not at the rows over it.
+        stage.key(Key::Tab);
+        assert_eq!(stage.focused(), Some((Role::Button, "Grid".to_owned())), "{id}");
+    }
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// Whatever keeps a setting from being changed now, what a result leads to is the setting: it is
+/// in view, and so is the place of the keyboard.
+#[test]
+fn every_setting_the_page_draws_is_in_view_when_a_result_leads_to_it() {
+    use astarot_ui::settings_frame::SETTINGS;
+    let _language = astarot_i18n::testing::use_language("ja");
+    let run = Run::start_with(|settings, services| {
+        settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "saved_phrases": true, "talk_ai_conversation": true, "talk_ai_proxy": true, "avatar_parameters": true });
+        services.audio = Arc::new(support::TwoOfEach);
+    });
+    run.ready();
+    let mut stage = stage_in_the_default_window(&run);
+    stage.app.desktop = Some(true);
+    let (mut drawn, mut hidden, mut lost) = (0, Vec::new(), Vec::new());
+    for entry in SETTINGS {
+        open_from_another_page(&run, &mut stage, entry.id, entry.page);
+        let (name, view) = (entry.label_text(), view(&stage));
+        let tree = stage.ctx.accessibility();
+        // The place at the head of a section, 1 px high, is named as the setting too.
+        let row = |n: &cpui::accesskit::Node| n.bounds().filter(|b| b.y1 - b.y0 > 1.5 && b.y0 >= *view.start());
+        let named: Vec<_> = tree.nodes.iter().filter(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|said| said.contains(&name)))
+            .filter_map(|(_, n)| row(n)).collect();
+        if named.is_empty() || stage.app.frame.revealed_setting().is_none() {
+            continue;
+        }
+        drawn += 1;
+        // The control with the keyboard is the setting's, by whatever name.
+        let focused = tree.nodes.iter().find(|(id, n)| *id == tree.focus && n.role() != Role::Window).map(|(_, n)| n);
+        if focused.and_then(cpui::accesskit::Node::bounds).is_none_or(|b| !view.contains(&b.y0) || !view.contains(&b.y1)) {
+            lost.push(entry.id);
+        }
+        let focused = focused.and_then(row);
+        if !named.into_iter().chain(focused).any(|b| view.contains(&b.y1)) {
+            hidden.push(entry.id);
+        }
+    }
+    assert!(hidden.is_empty() && lost.is_empty(), "out of view: {hidden:?}, keyboard lost or out of view: {lost:?}");
+    assert!(drawn >= 150, "only {drawn} settings were found on their pages");
+
+    // What has to be done first is said under the control: it is in view with it.
+    open_from_another_page(&run, &mut stage, "translation.select_openai_model", PageId::Translation);
+    let view = view(&stage);
+    let model = stage.node(Role::ComboBox, "OpenAIモデルを選択").bounds().expect("bounds");
+    let why = astarot_i18n::keys::config_page::common::CORRECT_AUTH_KEY_REQUIRED.to_string();
+    let tree = stage.ctx.accessibility();
+    let said = tree.nodes.iter().filter(|(_, n)| n.value() == Some(&why) || n.label() == Some(&why)).filter_map(|(_, n)| n.bounds())
+        .find(|b| b.y0 >= model.y1).expect("the reason under the control");
+    assert!(view.contains(&said.y1), "{said:?} in {view:?}");
+    assert!(run.link.shutdown(TIMEOUT));
 }

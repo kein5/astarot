@@ -6,9 +6,9 @@
 mod common;
 
 use common::Ui;
-use common::readiness::{ENDPOINT, readiness_reply, request_readiness, send_readiness};
 use serde_json::{Value, json};
 
+const ENDPOINT: &str = "/get/data/feature_readiness";
 const SWITCHES: [&str; 6] = ["translation", "transcription_send", "transcription_receive", "ocr", "tts", "rvc"];
 
 /// The first answer on the endpoint after `from` whose result matches.
@@ -17,30 +17,59 @@ fn readiness_after(ui: &Ui, from: usize, what: &str, matches: impl Fn(&Value) ->
 }
 
 #[test]
-fn readiness_reply_skips_a_push_and_an_earlier_reply() {
+fn ui_request_echoes_distinct_request_ids_for_direct_replies() {
+    let ui = Ui::start();
+    ui.ready();
+    let first = ui.request(ENDPOINT, None);
+    let second = ui.request(ENDPOINT, None);
+    let write = ui.request("/set/data/voice_settings", Some(json!({ "mode": "off" })));
+    assert_eq!(first["status"], 200);
+    assert_eq!(second["status"], 200);
+    assert_eq!(write["status"], 200);
+    let first_id = first["request_id"].as_str().expect("Ui::request reply carries request_id");
+    let second_id = second["request_id"].as_str().expect("Ui::request reply carries request_id");
+    let write_id = write["request_id"].as_str().expect("Ui::request reply with data carries request_id");
+    assert!(!first_id.is_empty());
+    assert_ne!(first_id, second_id);
+    assert_ne!(second_id, write_id);
+    ui.stop();
+}
+
+#[test]
+fn ui_wait_reply_skips_a_push_and_an_earlier_reply() {
     let ui = Ui::start();
     ui.ready();
     // Start the search before a real watch push so it is always ahead of both replies.
     let from = ui.send("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": "Speakers" })));
     readiness_after(&ui, from, "reading enabled", |r| r["tts"]["reason"] != "tts_source");
-    let (_, earlier) = send_readiness(&ui);
-    assert_ne!(readiness_reply(&ui, from, &earlier)["tts"]["reason"], "tts_source");
+    let (_, earlier) = ui.send_request(ENDPOINT, None);
+    let earlier_reply = ui.wait_reply(from, ENDPOINT, &earlier);
+    assert_eq!(earlier_reply["status"], 200);
+    assert_ne!(earlier_reply["result"]["tts"]["reason"], "tts_source");
 
     ui.ok("/set/data/voice_settings", Some(json!({ "mode": "off" })));
-    let (_, current) = send_readiness(&ui);
-    assert_eq!(readiness_reply(&ui, from, &current)["tts"]["reason"], "tts_source");
+    let (_, current) = ui.send_request(ENDPOINT, None);
+    let current_reply = ui.wait_reply(from, ENDPOINT, &current);
+    assert_eq!(current_reply["status"], 200);
+    assert_eq!(current_reply["result"]["tts"]["reason"], "tts_source");
+    ui.stop();
 }
 
 #[test]
-fn readiness_reply_skips_an_earlier_reply_even_without_a_leading_push() {
+fn ui_wait_reply_skips_an_earlier_reply_even_without_a_leading_push() {
     let ui = Ui::start();
     ui.ready();
-    let (from, earlier) = send_readiness(&ui);
-    assert_eq!(readiness_reply(&ui, from, &earlier)["tts"]["reason"], "tts_source");
+    let (from, earlier) = ui.send_request(ENDPOINT, None);
+    let earlier_reply = ui.wait_reply(from, ENDPOINT, &earlier);
+    assert_eq!(earlier_reply["status"], 200);
+    assert_eq!(earlier_reply["result"]["tts"]["reason"], "tts_source");
 
     ui.ok("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": "Speakers" })));
-    let (_, current) = send_readiness(&ui);
-    assert_ne!(readiness_reply(&ui, from, &current)["tts"]["reason"], "tts_source");
+    let (_, current) = ui.send_request(ENDPOINT, None);
+    let current_reply = ui.wait_reply(from, ENDPOINT, &current);
+    assert_eq!(current_reply["status"], 200);
+    assert_ne!(current_reply["result"]["tts"]["reason"], "tts_source");
+    ui.stop();
 }
 
 #[test]
@@ -60,7 +89,7 @@ fn the_start_up_carries_every_switch_and_a_request_reads_the_same() {
             None => panic!("{id}: {switch}"),
         }
     }
-    assert_eq!(request_readiness(&ui), readiness);
+    assert_eq!(ui.ok(ENDPOINT, None), readiness);
 }
 
 #[test]
@@ -72,7 +101,7 @@ fn a_setting_that_changes_what_a_switch_needs_sends_it_again() {
     // without a request for it.
     let mark = ui.send("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": "Speakers" })));
     let reading = readiness_after(&ui, mark, "text to speech with something to read", |result| result["tts"]["reason"] != "tts_source");
-    assert_eq!(request_readiness(&ui), reading);
+    assert_eq!(ui.ok(ENDPOINT, None), reading);
     // Nothing to read again: held off, said first, leading to its page.
     let mark = ui.send("/set/data/voice_settings", Some(json!({ "mode": "off" })));
     let held = readiness_after(&ui, mark, "text to speech held off", |result| result["tts"]["reason"] == "tts_source");
@@ -167,7 +196,7 @@ fn safe_mode_holds_a_switch_over_the_limit_until_it_is_turned_off() {
     ui.ok("/set/data/resource_budget_deduction_gib", Some(json!(4)));
     let mark = ui.send("/set/enable/safe_mode", None);
     ui.wait_from(mark, "safe mode on", |line| line["endpoint"] == "/set/enable/safe_mode");
-    assert_eq!(request_readiness(&ui)["transcription_send"], json!({ "ready": true }));
+    assert_eq!(ui.ok(ENDPOINT, None)["transcription_send"], json!({ "ready": true }));
     // A deduction out of range is refused and the saved one stays.
     let refused = ui.request("/set/data/resource_budget_deduction_gib", Some(json!(65)));
     assert_eq!(refused["result"]["error_code"], "VALIDATION_CONFIG_VALUE_INVALID", "{refused}");
@@ -471,7 +500,7 @@ fn apply_user_model_backfills_on_reload_only_when_both_asr_and_vad_are_applied()
         // While running before reload, engine is still unselected, so readiness reports asr_engine
         // and direct enable is refused even though both models are present.
         assert_eq!(ui.ok("/get/data/selected_transcription_engine", None), Value::Null);
-        let readiness = request_readiness(&ui);
+        let readiness = ui.ok(ENDPOINT, None);
         assert_eq!(readiness["transcription_send"]["reason"], "asr_engine");
         assert_eq!(readiness["transcription_receive"]["reason"], "asr_engine");
         let refused = ui.request("/set/enable/transcription_send", None);
@@ -559,7 +588,7 @@ fn manual_external_server_and_model_paths_backfill_only_when_working_asr_is_conf
         );
         // Before reload, engine is still null -> blocked with asr_engine and refused on start.
         assert_eq!(ui.ok("/get/data/selected_transcription_engine", None), Value::Null);
-        assert_eq!(request_readiness(&ui)["transcription_send"]["reason"], "asr_engine");
+        assert_eq!(ui.ok(ENDPOINT, None)["transcription_send"]["reason"], "asr_engine");
         let refused = ui.request("/set/enable/transcription_send", None);
         assert_eq!(refused["status"], 400, "{refused}");
         assert_eq!(refused["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{refused}");
@@ -790,7 +819,8 @@ fn linux_unselected_engine_progresses_to_next_prerequisite_and_preserves_refusal
     let next = readiness_after(&ui, mark, "selecting engine reveals next missing prerequisites", |r| {
         r["transcription_send"]["reason"] == "asr_endpoint" && r["transcription_receive"]["reason"] == "asr_models"
     });
-    assert_eq!(next["transcription_send"]["action"], "transcription");
+    // The Device page is where the captions' own input is given up for the microphone chosen there.
+    assert_eq!(next["transcription_send"]["action"], "device");
     assert_eq!(next["transcription_receive"]["action"], "recognition_setup");
     ui.stop();
 }
@@ -843,7 +873,7 @@ fn readiness_marks_corrupted_catalog_asr_and_tts_downloads_unreadable_without_ma
     );
 
     // Valid GGUF files: ready and NOTHING marked unreadable.
-    let ok_readiness = request_readiness(&ui);
+    let ok_readiness = ui.ok(ENDPOINT, None);
     assert_eq!(ok_readiness["transcription_send"], json!({ "ready": true }));
     assert_eq!(ok_readiness["tts"], json!({ "ready": true }));
     assert_eq!(ui.ok("/get/data/model_download_state", None)["unreadable"], json!([]));
@@ -852,12 +882,516 @@ fn readiness_marks_corrupted_catalog_asr_and_tts_downloads_unreadable_without_ma
     // both downloads unreadable, while the still-valid VAD download is NOT marked.
     std::fs::write(&asr_path, b"NOTGcorrupted").unwrap();
     std::fs::write(&ja_tts_path, b"NOTGcorrupted").unwrap();
-    let bad_readiness = request_readiness(&ui);
+    let bad_readiness = ui.ok(ENDPOINT, None);
     assert_eq!(bad_readiness["transcription_send"]["reason"], "asr_model_invalid");
     assert_eq!(bad_readiness["tts"]["reason"], "tts_model");
     let unreadable = ui.ok("/get/data/model_download_state", None)["unreadable"].as_array().unwrap().clone();
     assert!(unreadable.contains(&json!(asr_id)), "corrupted ASR catalog model must be marked unreadable: {unreadable:?}");
     assert!(unreadable.contains(&json!(ja_tts_id)), "corrupted TTS catalog model must be marked unreadable: {unreadable:?}");
     assert!(!unreadable.contains(&json!(vad_id)), "valid VAD catalog model must not be marked unreadable: {unreadable:?}");
+    ui.stop();
+}
+
+#[test]
+fn linux_safe_mode_and_forecast_count_bundled_asr_even_with_cloud_engine_saved() {
+    use astarot_core::config::Platform;
+    use astarot_core::controller::resource_budget::Machine;
+    use std::sync::Arc;
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+
+    let setup_dir = || {
+        let dir = tempfile::tempdir().unwrap();
+        let models = dir.path().join("downloaded_models");
+        let model = |id: &str, file: &str| {
+            let path = models.join(id).join("rev").join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"GGUFtest").unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let asr = model("qwen3-asr-06b-q8", "Qwen3-ASR-0.6B-Q8_0.gguf");
+        let vad = model("silero-vad-v62", "v.gguf");
+        (dir, asr, vad)
+    };
+    let make_ui = |platform: Platform, engine: Value, with_vad: bool| {
+        let (dir, asr, vad) = setup_dir();
+        let vad_path = if with_vad { vad } else { String::new() };
+        let saved = json!({
+            "SELECTED_TRANSCRIPTION_ENGINE": engine,
+            "MIC_ENABLE_VAD": false,
+            "SPEAKER_ENABLE_VAD": false,
+            "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+            "SPEECH_SERVER_SETTINGS": { "version": 1, "profiles": { "asr": { "model": asr, "vad_model": vad_path } } },
+        });
+        let services = common::Setup::default().services.with(|s| {
+            s.machine_memory = Arc::new(|| Machine { gpu: Some(5 * GIB), ram: Some(16 * GIB) });
+        });
+        let ui = Ui::with(common::Setup {
+            saved: Some(saved),
+            services,
+            platform,
+            dir: Some(dir.path().to_path_buf()),
+            ..common::Setup::default()
+        });
+        ui.ready();
+        (dir, ui)
+    };
+    let wait_forecast_ready = |ui: &Ui| {
+        let deadline = std::time::Instant::now() + common::TIMEOUT;
+        loop {
+            let forecast = ui.ok("/get/data/resource_forecast", None);
+            if forecast["state"] == "ready" {
+                return forecast;
+            }
+            assert!(std::time::Instant::now() < deadline, "resource_forecast never became ready: {forecast}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+
+    let (_linux_dir, linux) = make_ui(Platform::Linux, json!("OpenAI_Whisper"), true);
+    let mark = linux.send("/set/data/resource_budget_deduction_gib", Some(json!(5)));
+    let held = readiness_after(&linux, mark, "Linux holds bundled ASR under safe mode", |r| {
+        r["transcription_send"]["reason"] == "resource_budget"
+    });
+    let expected_hold = json!({
+        "ready": false,
+        "reason": "resource_budget",
+        "action": "advanced_settings",
+        "budget": { "resource": "vram", "predicted_bytes": 1007 * MIB, "limit_bytes": 0 }
+    });
+    assert_eq!(held["transcription_send"], expected_hold);
+    assert_eq!(held["transcription_receive"], expected_hold);
+    let forecast = wait_forecast_ready(&linux);
+    assert_eq!(forecast["features"]["transcription_send"]["adds"], json!({ "vram": 1007 * MIB, "ram": 168 * MIB }));
+    assert_eq!(forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 1007 * MIB, "ram": 168 * MIB }));
+    let outlook = linux.backend.core().resource_outlook().unwrap();
+    assert!(!outlook.recognition_apart, "both switches share the bundled ASR server");
+    assert_eq!(outlook.kinds[1..3], [Some("core.asr.speechcpp"), Some("core.asr.speechcpp")]);
+    assert_eq!(
+        linux.backend.core().configured_model_labels()[1..3],
+        [Some("qwen3-asr-06b-q8".to_owned()), Some("qwen3-asr-06b-q8".to_owned())]
+    );
+    linux.stop();
+
+    let (_unset_dir, unset) = make_ui(Platform::Linux, Value::Null, false);
+    assert_eq!(unset.ok("/get/data/selected_transcription_engine", None), Value::Null);
+    let unset_forecast = wait_forecast_ready(&unset);
+    assert_eq!(unset_forecast["features"]["transcription_send"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(unset_forecast["features"]["transcription_send"]["measured"], true);
+    assert_eq!(unset_forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(unset.backend.core().configured_model_labels()[1..3], [None, None]);
+    unset.stop();
+
+    let (_win_dir, windows) = make_ui(Platform::Windows, json!("OpenAI_Whisper"), true);
+    windows.ok("/set/data/resource_budget_deduction_gib", Some(json!(5)));
+    let win_forecast = wait_forecast_ready(&windows);
+    assert_eq!(win_forecast["features"]["transcription_send"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(win_forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    let win_outlook = windows.backend.core().resource_outlook().unwrap();
+    assert_eq!(win_outlook.kinds[1..3], [Some("core.asr.openai"), Some("core.asr.openai")]);
+    assert_eq!(windows.backend.core().configured_model_labels()[1..3], [None, None]);
+    let win_readiness = windows.ok(ENDPOINT, None);
+    assert_eq!(win_readiness["transcription_send"], json!({ "ready": true }));
+    assert_eq!(win_readiness["transcription_receive"], json!({ "ready": true }));
+    windows.stop();
+}
+
+#[test]
+fn linux_refused_cloud_asr_node_does_not_claim_speechcpp_budget_or_kind() {
+    use astarot_core::config::Platform;
+    use astarot_core::controller::messages::plan::runtimes::OWN_RUNTIME;
+    use astarot_core::controller::resource_budget::Machine;
+    use std::sync::Arc;
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+
+    let dir = tempfile::tempdir().unwrap();
+    let models = dir.path().join("downloaded_models");
+    let model = |id: &str, file: &str| {
+        let path = models.join(id).join("rev").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"GGUFtest").unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let saved = json!({
+        "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
+        "MIC_ENABLE_VAD": false,
+        "SPEAKER_ENABLE_VAD": false,
+        "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+        "SPEECH_SERVER_SETTINGS": { "version": 1, "profiles": { "asr": {
+            "model": model("qwen3-asr-06b-q8", "Qwen3-ASR-0.6B-Q8_0.gguf"),
+            "vad_model": model("silero-vad-v62", "v.gguf")
+        } } },
+    });
+    let services = common::Setup::default().services.with(|s| {
+        s.machine_memory = Arc::new(|| Machine { gpu: Some(5 * GIB), ram: Some(16 * GIB) });
+    });
+    let ui = Ui::with(common::Setup {
+        saved: Some(saved),
+        services,
+        platform: Platform::Linux,
+        dir: Some(dir.path().to_path_buf()),
+        ..common::Setup::default()
+    });
+    ui.ready();
+
+    let core = ui.backend.core();
+    let mut plan = core.default_project().duplicate("Mixed Linux".into());
+    for (id, kind) in [("asr.mic", "core.asr.groq"), ("asr.speaker", "core.asr.speechcpp")] {
+        let node = plan.graph.nodes.iter_mut().find(|node| node.id == id).unwrap();
+        (node.kind, node.version) = (kind.into(), OWN_RUNTIME);
+    }
+    let saved_plan = core.save_project(plan).unwrap();
+    assert!(core.select_project(saved_plan, core.delivery_epoch()));
+
+    let mark = ui.send("/set/data/resource_budget_deduction_gib", Some(json!(5)));
+    let held = readiness_after(&ui, mark, "Listening held while refused mic node is not", |r| {
+        r["transcription_receive"]["reason"] == "resource_budget"
+    });
+    assert_ne!(held["transcription_send"]["reason"], "resource_budget");
+    let forecast = ui.ok("/get/data/resource_forecast", None);
+    assert_eq!(forecast["features"]["transcription_send"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 1007 * MIB, "ram": 168 * MIB }));
+    let outlook = core.resource_outlook().unwrap();
+    assert!(outlook.recognition_apart);
+    assert_eq!(outlook.kinds[1..3], [Some("core.asr.groq"), Some("core.asr.speechcpp")]);
+    assert!(!outlook.predicts(1, "core.asr.speechcpp"));
+    assert!(outlook.predicts(2, "core.asr.speechcpp"));
+    assert_eq!(core.configured_model_labels()[1..3], [None, Some("qwen3-asr-06b-q8".to_owned())]);
+    ui.stop();
+}
+
+#[test]
+fn recorder_vad_does_not_claim_bundled_asr_budget_without_a_cloud_recorder() {
+    use astarot_core::config::Platform;
+    use astarot_core::controller::messages::plan::runtimes::OWN_RUNTIME;
+    use astarot_core::controller::resource_budget::Machine;
+    use std::sync::Arc;
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+
+    let make_ui = |platform: Platform, engine: Value, mic_vad: bool, speaker_vad: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let models = dir.path().join("downloaded_models");
+        let model = |id: &str, file: &str| {
+            let path = models.join(id).join("rev").join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"GGUFtest").unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let saved = json!({
+            "SELECTED_TRANSCRIPTION_ENGINE": engine,
+            "MIC_ENABLE_VAD": mic_vad,
+            "SPEAKER_ENABLE_VAD": speaker_vad,
+            "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+            "SPEECH_SERVER_SETTINGS": { "version": 1, "profiles": { "asr": {
+                "model": model("qwen3-asr-06b-q8", "Qwen3-ASR-0.6B-Q8_0.gguf"),
+                "vad_model": model("silero-vad-v62", "v.gguf")
+            } } },
+        });
+        let services = common::Setup::default().services.with(|s| {
+            s.machine_memory = Arc::new(|| Machine { gpu: Some(5 * GIB), ram: Some(16 * GIB) });
+        });
+        let ui = Ui::with(common::Setup {
+            saved: Some(saved),
+            services,
+            platform,
+            dir: Some(dir.path().to_path_buf()),
+            ..common::Setup::default()
+        });
+        ui.ready();
+        (dir, ui)
+    };
+    let wait_forecast_ready = |ui: &Ui| {
+        let deadline = std::time::Instant::now() + common::TIMEOUT;
+        loop {
+            let forecast = ui.ok("/get/data/resource_forecast", None);
+            if forecast["state"] == "ready" {
+                return forecast;
+            }
+            assert!(std::time::Instant::now() < deadline, "resource_forecast never became ready: {forecast}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+
+    let (_win_unset_dir, win_unset) = make_ui(Platform::Windows, Value::Null, true, true);
+    let win_unset_forecast = wait_forecast_ready(&win_unset);
+    assert_eq!(win_unset_forecast["features"]["transcription_send"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(win_unset_forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert!(win_unset.backend.core().resource_outlook().unwrap().recognition_apart);
+    assert_eq!(win_unset.backend.core().configured_model_labels()[1..3], [None, None]);
+    win_unset.stop();
+
+    let (_linux_unset_dir, linux_unset) = make_ui(Platform::Linux, json!("UnknownEngine"), true, true);
+    assert_eq!(linux_unset.ok("/get/data/selected_transcription_engine", None), Value::Null);
+    let linux_unset_forecast = wait_forecast_ready(&linux_unset);
+    assert_eq!(linux_unset_forecast["features"]["transcription_send"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(linux_unset_forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert!(linux_unset.backend.core().resource_outlook().unwrap().recognition_apart);
+    assert_eq!(linux_unset.backend.core().configured_model_labels()[1..3], [None, None]);
+    linux_unset.stop();
+
+    let (_linux_refused_dir, linux_refused) = make_ui(Platform::Linux, json!("SpeechCpp"), true, true);
+    let core = linux_refused.backend.core();
+    let mut plan = core.default_project().duplicate("Refused mic with VAD".into());
+    for (id, kind) in [("asr.mic", "core.asr.groq"), ("asr.speaker", "core.asr.speechcpp")] {
+        let node = plan.graph.nodes.iter_mut().find(|node| node.id == id).unwrap();
+        (node.kind, node.version) = (kind.into(), OWN_RUNTIME);
+    }
+    let saved_plan = core.save_project(plan).unwrap();
+    assert!(core.select_project(saved_plan, core.delivery_epoch()));
+    let refused_forecast = wait_forecast_ready(&linux_refused);
+    assert_eq!(refused_forecast["features"]["transcription_send"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(refused_forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 1007 * MIB, "ram": 168 * MIB }));
+    assert!(core.resource_outlook().unwrap().recognition_apart);
+    assert_eq!(core.configured_model_labels()[1..3], [None, Some("qwen3-asr-06b-q8".to_owned())]);
+    linux_refused.stop();
+
+    let (_win_cloud_dir, win_cloud) = make_ui(Platform::Windows, json!("OpenAI_Whisper"), true, false);
+    let win_cloud_forecast = wait_forecast_ready(&win_cloud);
+    assert_eq!(win_cloud_forecast["features"]["transcription_send"]["adds"], json!({ "vram": 1007 * MIB, "ram": 168 * MIB }));
+    assert_eq!(win_cloud_forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert!(win_cloud.backend.core().resource_outlook().unwrap().recognition_apart);
+    assert_eq!(win_cloud.backend.core().configured_model_labels()[1..3], [Some("qwen3-asr-06b-q8".to_owned()), None]);
+    win_cloud.stop();
+}
+
+#[test]
+fn failed_translation_download_clears_translation_downloading_without_polling() {
+    use astarot_ops::downloads::catalog::{Artifact, CATALOG_VERSION, Model};
+    use astarot_ops::downloads::transport::{Body, Transport};
+    use astarot_ops::downloads::{Downloads, Error, Options};
+    use std::path::Path;
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+
+    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    let gate_for_transport = Arc::clone(&gate);
+    let transport: Arc<dyn Transport> = Arc::new(move |_url: &str| -> Result<Box<dyn Body>, Error> {
+        let (lock, cond) = &*gate_for_transport;
+        let mut state = lock.lock().unwrap();
+        state.0 = true;
+        cond.notify_all();
+        while !state.1 {
+            state = cond.wait(state).unwrap();
+        }
+        Err(Error::Code("download_http_error"))
+    });
+    let entry = Model {
+        id: "m2m100-418m-onnx-int8".into(),
+        target: "translation".into(),
+        name: "Test M2M100".into(),
+        provider: "Test".into(),
+        repo: "test/models".into(),
+        revision: "0123456789abcdef0123456789abcdef01234567".into(),
+        license: "MIT".into(),
+        licenses: vec!["https://example.invalid/LICENSE".into()],
+        notice: "translation".into(),
+        artifacts: vec![Artifact {
+            filename: "manifest.json".into(),
+            size: 64,
+            sha256: "b5b15e9ef45baba45ea245a6986c481a123459e7d328ec8723b1f555d3584bbe".into(),
+            role: "manifest".into(),
+            remote: None,
+        }],
+    };
+    let options = Options { reserve_bytes: 0, free_space: Arc::new(|_| Ok(1 << 40)) };
+    let services = common::Setup::default().services.with(|s| {
+        let entries = vec![entry.clone()];
+        let transport = Arc::clone(&transport);
+        let options = options.clone();
+        s.ops.model_downloads = Arc::new(move |root: &Path| {
+            Downloads::with(root, entries.clone(), Arc::clone(&transport), options.clone())
+        });
+    });
+    let ui = Ui::with(common::Setup {
+        saved: Some(json!({ "CTRANSLATE2_WEIGHT_TYPE": "m2m100_418M-ct2-int8" })),
+        services,
+        ..common::Setup::default()
+    });
+    let initial = ui.ready()[ENDPOINT].clone();
+    assert_eq!(initial["translation"], json!({ "ready": false, "reason": "translation_model", "action": "translation" }));
+
+    let start_mark = ui.send(
+        "/run/start_model_download",
+        Some(json!({
+            "id": "m2m100-418m-onnx-int8",
+            "consent": true,
+            "catalog_version": CATALOG_VERSION,
+        })),
+    );
+    let downloading = readiness_after(&ui, start_mark, "translation switches to downloading", |result| {
+        result["translation"]["reason"] == "translation_downloading"
+    });
+    assert_eq!(downloading["translation"], json!({ "ready": false, "reason": "translation_downloading", "action": null }));
+
+    {
+        let (lock, cond) = &*gate;
+        let mut state = lock.lock().unwrap();
+        while !state.0 {
+            state = cond.wait(state).unwrap();
+        }
+    }
+    const WATCH_PACE_SETTLE: Duration = Duration::from_millis(250);
+    std::thread::sleep(WATCH_PACE_SETTLE);
+
+    let after_downloading = ui.lines().len();
+    {
+        let (lock, cond) = &*gate;
+        lock.lock().unwrap().1 = true;
+        cond.notify_all();
+    }
+
+    let recovered = readiness_after(&ui, after_downloading, "failed translation download returns to retryable model block", |result| {
+        result["translation"]["reason"] == "translation_model"
+    });
+    assert_eq!(recovered["translation"], json!({ "ready": false, "reason": "translation_model", "action": "translation" }));
+    ui.stop();
+}
+
+#[test]
+fn completed_ocr_model_download_marks_chat_reading_ready_without_polling() {
+    use astarot_ops::downloads::catalog::{Artifact, CATALOG_VERSION, Model};
+    use astarot_ops::downloads::transport::{Body, Transport};
+    use astarot_ops::downloads::{Downloads, Error, Options};
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    use std::path::Path;
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+
+    struct Zeros(u64);
+
+    impl Read for Zeros {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = (self.0 as usize).min(buf.len());
+            buf[..n].fill(0);
+            self.0 -= n as u64;
+            Ok(n)
+        }
+    }
+
+    impl Body for Zeros {}
+
+    fn zeros_sha256(size: u64) -> String {
+        let mut hasher = Sha256::new();
+        let chunk = [0u8; 64 * 1024];
+        let mut left = size;
+        while left > 0 {
+            let n = (left as usize).min(chunk.len());
+            hasher.update(&chunk[..n]);
+            left -= n as u64;
+        }
+        hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let models_root = dir.path().join("downloaded_models");
+
+    let base_entry = astarot_model_catalog::of_target("ocr")
+        .find(|entry| entry.id == "ppocrv6-small")
+        .expect("base OCR catalog entry");
+    let base_dir = models_root.join(base_entry.id).join(base_entry.revision);
+    std::fs::create_dir_all(&base_dir).unwrap();
+    for artifact in base_entry.artifacts {
+        let file = std::fs::File::create(base_dir.join(artifact.filename)).unwrap();
+        file.set_len(artifact.size).unwrap();
+    }
+
+    let thai_entry = astarot_model_catalog::of_target("ocr")
+        .find(|entry| entry.id == "ppocrv5-thai")
+        .expect("Thai OCR catalog entry");
+    let test_artifacts: Vec<Artifact> = thai_entry
+        .artifacts
+        .iter()
+        .map(|artifact| Artifact {
+            filename: artifact.filename.into(),
+            size: artifact.size,
+            sha256: zeros_sha256(artifact.size),
+            role: artifact.role.into(),
+            remote: None,
+        })
+        .collect();
+    let sizes: Vec<(String, u64)> = test_artifacts
+        .iter()
+        .map(|artifact| (artifact.filename.clone(), artifact.size))
+        .collect();
+    let entry = Model {
+        id: thai_entry.id.into(),
+        target: "ocr".into(),
+        name: thai_entry.name.into(),
+        provider: thai_entry.provider.into(),
+        repo: thai_entry.repo.into(),
+        revision: thai_entry.revision.into(),
+        license: thai_entry.license.into(),
+        licenses: thai_entry.licenses.iter().map(|s| (*s).into()).collect(),
+        notice: thai_entry.notice.into(),
+        artifacts: test_artifacts,
+    };
+
+    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    let gate_for_transport = Arc::clone(&gate);
+    let transport: Arc<dyn Transport> = Arc::new(move |url: &str| -> Result<Box<dyn Body>, Error> {
+        let (lock, cond) = &*gate_for_transport;
+        let mut state = lock.lock().unwrap();
+        state.0 = true;
+        cond.notify_all();
+        while !state.1 {
+            state = cond.wait(state).unwrap();
+        }
+        let size = sizes
+            .iter()
+            .find(|(name, _)| url.ends_with(name.as_str()))
+            .map(|(_, size)| *size)
+            .expect("artifact URL matches Thai OCR file");
+        Ok(Box::new(Zeros(size)))
+    });
+    let options = Options { reserve_bytes: 0, free_space: Arc::new(|_| Ok(1 << 40)) };
+    let services = common::Setup::default().services.with(|s| {
+        let entries = vec![entry.clone()];
+        let transport = Arc::clone(&transport);
+        let options = options.clone();
+        s.ops.model_downloads = Arc::new(move |root: &Path| {
+            Downloads::with(root, entries.clone(), Arc::clone(&transport), options.clone())
+        });
+    });
+    let ui = Ui::with(common::Setup {
+        saved: Some(json!({ "OCR_SOURCE_LANGUAGE": "Thai" })),
+        services,
+        dir: Some(dir.path().to_path_buf()),
+        ..common::Setup::default()
+    });
+    let initial = ui.ready()[ENDPOINT].clone();
+    assert_eq!(initial["ocr"], json!({ "ready": false, "reason": "ocr_models", "action": "ocr_models" }));
+
+    ui.ok(
+        "/run/start_model_download",
+        Some(json!({
+            "id": "ppocrv5-thai",
+            "consent": true,
+            "catalog_version": CATALOG_VERSION,
+        })),
+    );
+    {
+        let (lock, cond) = &*gate;
+        let mut state = lock.lock().unwrap();
+        while !state.0 {
+            state = cond.wait(state).unwrap();
+        }
+    }
+    const WATCH_PACE_SETTLE: Duration = Duration::from_millis(250);
+    std::thread::sleep(WATCH_PACE_SETTLE);
+
+    let after_start = ui.lines().len();
+    {
+        let (lock, cond) = &*gate;
+        lock.lock().unwrap().1 = true;
+        cond.notify_all();
+    }
+
+    let ready = readiness_after(&ui, after_start, "OCR becomes ready once its missing model finishes downloading", |result| {
+        result["ocr"]["ready"] == true
+    });
+    assert_eq!(ready["ocr"], json!({ "ready": true }));
     ui.stop();
 }

@@ -9,7 +9,7 @@
 //! user's text.
 //!
 //! A request given a [`Cancel`] ends within about 20 ms of its cancel, whether it is connecting
-//! or waiting for the answer (decision 81 in `docs/internals/core-integration.md`).
+//! or waiting for the answer (decision 81 in `docs/records/core-integration.md`).
 //!
 //! [`models/network_policy.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/network_policy.py
 
@@ -28,8 +28,8 @@ pub use astarot_net_transport::url::{is_local_host, is_local_ip, Url};
 /// Stops the requests and connections it is given: a connection being made is given up, and a
 /// read waiting for the peer ends, within about 20 ms. Clones share it; a cancel is final.
 pub use astarot_net_transport::Cancel;
-/// A connection opened by [`open_stream`]: plain on this PC and the LAN, TLS with the Mozilla
-/// roots everywhere else.
+/// A connection to a request's host: plain on this PC and the LAN, TLS with the Mozilla roots
+/// everywhere else.
 pub use astarot_net_transport::Stream;
 
 /// The most a response body may have. A model list or a translation is far smaller.
@@ -174,14 +174,6 @@ impl<'a> Request<'a> {
         self.cancel = Some(cancel.clone());
         self
     }
-}
-
-/// Opens a connection to the URL's host for a protocol of its own over it (a WebSocket), under the
-/// same rules as a request: plain HTTP only to this PC and the LAN, TLS with the Mozilla roots
-/// otherwise, and an HTTPS one through `proxy` when given. Each read waits at most
-/// `timeouts.read`; a `cancel` gives the connection up and ends a read within about 20 ms.
-pub fn open_stream(url: &Url, timeouts: Timeouts, cancel: Option<&Cancel>, proxy: Option<&Proxy>) -> Result<Stream, HttpError> {
-    open_url(url, timeouts, cancel, proxy).map_err(from_open)
 }
 
 /// Sends one request and reads the whole answer. A request whose [`Cancel`] is cancelled fails
@@ -465,13 +457,23 @@ mod tests {
         assert_eq!(Cancel::new().run(|| 7), Some(7));
     }
 
+    /// A loopback port where a connection attempt just failed. A port the OS chose for port 0 and
+    /// that was let go can be chosen again at once, for the listener of another test or as the
+    /// local port of the very connection made to it, which then reaches itself; either way a
+    /// request to it gets a socket instead of a refusal. This one is below the ranges the OS
+    /// picks ports from by default (Linux from 32768, Windows from 49152) and above the ports
+    /// the core's tests give their servers (`free_port` in `native/core/tests/common/net.rs`).
+    fn closed_port() -> u16 {
+        let refuses = |port: &u16| Cancel::new().connect(SocketAddr::from(([127, 0, 0, 1], *port)), Duration::from_secs(1)).is_err();
+        (32000..32768).find(refuses).expect("a loopback port nothing listens on")
+    }
+
     #[test]
     fn a_cancel_gives_up_a_connection_to_a_closed_loopback_port() {
         // Linux refuses a closed loopback port at once, and so does Windows now (the shared
         // transport's connect). Either way the request ends soon after the cancel instead of
         // waiting out the connection's timeout.
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let url = format!("http://127.0.0.1:{port}/v1/models");
+        let url = format!("http://127.0.0.1:{}/v1/models", closed_port());
         let cancel = Cancel::new();
         let timer = cancel_after(&cancel, Duration::from_millis(50));
         let started = Instant::now();

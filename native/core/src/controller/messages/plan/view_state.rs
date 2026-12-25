@@ -15,9 +15,12 @@ use crate::config::project_file;
 const VIEW_STATE_FILE: &str = "graph-view-state.json";
 const VIEW_STATE_SCHEMA: u32 = 1;
 
-/// Allowed zoom bounds in the canvas viewport (22%..=180%, per screen rules).
+/// The zoom the user sets in the canvas viewport (22%..=180%, per screen rules).
 pub const ZOOM_MIN: f32 = 0.22;
 pub const ZOOM_MAX: f32 = 1.80;
+/// Fit View goes on under [`ZOOM_MIN`] until every node shows. This shows nodes at both ends of the
+/// allowed coordinates in a canvas 64 px wide.
+pub const ZOOM_FIT_MIN: f32 = 0.0004;
 /// Allowed viewport pan bounds (covers allowed node coordinates `±50_000` at `ZOOM_MAX` plus viewport margin).
 pub const PAN_LIMIT: f32 = 120_000.0;
 
@@ -36,7 +39,7 @@ impl SavedViewport {
             return None;
         }
         Some(Self {
-            zoom: self.zoom.clamp(ZOOM_MIN, ZOOM_MAX),
+            zoom: self.zoom.clamp(ZOOM_FIT_MIN, ZOOM_MAX),
             pan: [self.pan[0].clamp(-PAN_LIMIT, PAN_LIMIT), self.pan[1].clamp(-PAN_LIMIT, PAN_LIMIT)],
         })
     }
@@ -153,6 +156,11 @@ mod tests {
         assert_eq!(loaded.last_plan_id, 3);
         assert!(!loaded.animate_edges);
         assert_eq!(loaded.viewport_for(3), Some(SavedViewport { zoom: 1.35, pan: [-120.0, 48.0] }));
+
+        // A view of a large graph comes back as it was. One no camera can show does not.
+        for (saved, shown) in [(0.09, Some(0.09)), (ZOOM_FIT_MIN, Some(ZOOM_FIT_MIN)), (0.0, Some(ZOOM_FIT_MIN)), (7.0, Some(ZOOM_MAX)), (f32::NAN, None)] {
+            assert_eq!(SavedViewport { zoom: saved, pan: [0.0; 2] }.sanitized().map(|view| view.zoom), shown, "{saved}");
+        }
 
         // Corrupt file gracefully falls back to default without panicking.
         fs::write(GraphViewState::path_in(dir.path()), b"{corrupt").unwrap();

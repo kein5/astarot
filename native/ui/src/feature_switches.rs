@@ -204,14 +204,18 @@ impl SwitchRefusal {
     /// The refusal in the UI language: the words of the code where it has some, otherwise the
     /// code and the settings page to check, as the shipping app's notice says it.
     pub fn words(&self) -> String {
-        let names = [
-            format!("voice_ui.errors.{}", self.code),
-            format!("voice.input_errors.{}", self.code),
-            format!("realtime_toggle.{}", self.code),
-            format!("voice_ui.{}", self.code),
-            format!("backend_errors.{}", self.code),
-        ];
-        if let Some(key) = names.iter().find_map(|name| Key::find(name)).filter(|key| key.variables().is_empty()) {
+        if self.feature == Feature::Listening
+            && let Some(words) = crate::notices::listening_words(&self.code)
+        {
+            return words;
+        }
+        // The bundled servers of speech recognition and of text to speech fail with the same codes:
+        // a feature that recognizes speech looks in its own words first.
+        let mut groups = ["voice_ui.errors", "voice.input_errors", "realtime_toggle", "voice_ui", "backend_errors"];
+        if matches!(self.feature, Feature::MicInput | Feature::Listening) {
+            groups[..3].rotate_right(1);
+        }
+        if let Some(key) = groups.iter().find_map(|group| Key::find(&format!("{group}.{}", self.code))).filter(|key| key.variables().is_empty()) {
             return key.to_string();
         }
         if let Some(key) = astarot_i18n::errors::notice_key(&self.code).filter(|key| key.variables().is_empty()) {
@@ -430,6 +434,13 @@ impl FeatureSwitches {
         self.readiness_revision
     }
 
+    /// Takes what the switches miss as unknown until the core has said it again.
+    pub(crate) fn read_again(&mut self) {
+        self.readiness.cancel();
+        self.readiness_known = false;
+        self.asked = None;
+    }
+
     pub(crate) fn refreshed_since(&self, revision: u64) -> bool {
         self.is_known() && self.readiness_revision != revision
     }
@@ -571,6 +582,12 @@ impl FeatureSwitches {
 
     /// How long until [`Self::poll`] has something to read, for a frame to be drawn then.
     pub fn next_poll(&self, now: Instant) -> Duration {
+        // Nothing is read from a core that is starting or has ended, and the link wakes the
+        // screen when it gets ready. "Due now" would draw frame after frame until then, and
+        // for good after an end.
+        if !self.was_ready {
+            return POLL_EVERY;
+        }
         let due = |asked: Option<Instant>, every: Duration| {
             asked.map_or(Duration::ZERO, |asked| (asked + every).saturating_duration_since(now))
         };
@@ -612,7 +629,7 @@ impl FeatureSwitches {
     }
 
     fn refuse_rvc_not_ready(&mut self) {
-        let code = if self.direct.to_device { "rvc_not_ready_device" } else { "rvc_not_ready" };
+        let code = if self.direct.to_device { crate::notices::RVC_NOT_READY_DEVICE } else { "rvc_not_ready" };
         self.refusal = Some(SwitchRefusal { feature: Feature::Rvc, code: code.to_owned() });
     }
 
@@ -675,6 +692,25 @@ impl FeatureSwitches {
             .or(self.speaker_level)
             .filter(|v| v.is_finite() && *v >= 0.0)
             .map(|v| (v / LEVEL_MAX).clamp(0.0, 1.0) as f32)
+    }
+
+    /// Keeps the captions' state read while Mic input is on or on its way, on a page that shows no
+    /// switches too. Returns whether it is.
+    pub(crate) fn follow_mic(&mut self, link: &CoreLink, now: Instant, inputs: &SwitchInputs<'_>) -> bool {
+        let on = link.is_ready() && inputs.realtime.is_some_and(mic_on_or_pending);
+        if on {
+            self.poll(link, now, inputs);
+        }
+        on
+    }
+
+    /// The connection whose microphone takes longer to open than one usually does
+    /// (`capture_waiting`, #1300), by its namespace: each open is made for a new one. An unmute
+    /// opens the microphone again while the captions stay ready.
+    pub(crate) fn mic_open_wait(&self) -> Option<&str> {
+        let mic = self.captions.get("mic")?;
+        let opens = matches!(mic["state"].as_str(), Some("starting" | "ready"));
+        mic["namespace"].as_str().filter(|_| opens && mic["capture_waiting"] == true)
     }
 
     /// Mic input's words under its name and its level: from the captions while they run, and
@@ -812,15 +848,6 @@ impl FeatureSwitches {
         self.queued.contains(&feature)
     }
 
-    /// Why `feature` cannot turn on, as its view would say with no press of it waiting: a press
-    /// that waits counts as on its way, and the view says no reason then.
-    pub fn block_unqueued(&mut self, feature: Feature, inputs: &SwitchInputs<'_>, now: Instant) -> Option<Block> {
-        let queued = std::mem::take(&mut self.queued);
-        let block = self.view(feature, inputs, now).block;
-        self.queued = queued;
-        block
-    }
-
     /// Takes back the press of `feature` that waits for the core's first answers: it was
     /// started or stopped another way since, and the press would undo that.
     pub fn forget_queued(&mut self, feature: Feature) {
@@ -862,6 +889,25 @@ impl FeatureSwitches {
             .collect()
     }
 
+    /// Which of `wanted` a press turns on, and why others stay off. What is on or on its way is in
+    /// neither: a press would turn it off. A reason that two of them share is given once. For a
+    /// host that has the core's answers ([`Self::is_known`]).
+    pub(crate) fn startable(&self, wanted: &[Feature], inputs: &SwitchInputs<'_>, now: Instant) -> (Vec<Feature>, Vec<(Feature, String)>) {
+        let (mut start, mut blocked) = (Vec::new(), Vec::<(Feature, String)>::new());
+        for feature in wanted.iter().copied() {
+            let view = self.view(feature, inputs, now);
+            if view.on || view.pending {
+                continue;
+            }
+            match view.block.map(|block| block.words()) {
+                None => start.push(feature),
+                Some(words) if blocked.iter().any(|(_, told)| *told == words) => {}
+                Some(words) => blocked.push((feature, words)),
+            }
+        }
+        (start, blocked)
+    }
+
     /// What the press on its way asked of Translation or Text to speech, for whatever else
     /// presses the same switch (a hotkey) to start from.
     pub fn asked_of(&self, feature: Feature) -> Option<bool> {
@@ -890,6 +936,11 @@ impl FeatureSwitches {
         }
     }
 
+    /// Takes away whichever switch refusal was kept.
+    pub fn clear_refusal(&mut self) {
+        self.refusal = None;
+    }
+
     /// The refusal of the last press, until the next press.
     pub fn refusal(&self) -> Option<&SwitchRefusal> {
         self.refusal.as_ref()
@@ -904,6 +955,12 @@ impl FeatureSwitches {
     /// it away when it is shown already: for a press from the tray, which opens the panel.
     pub fn explain(&mut self, feature: Feature) {
         self.explained = Some(feature);
+    }
+
+    /// Clears the currently shown blocked-switch explanation (for example when another control
+    /// panel icon takes over the guidance area).
+    pub fn clear_explained(&mut self) {
+        self.explained = None;
     }
 
     /// The input the voice changer's page chose, by its id; none leaves it to the one the core
@@ -926,12 +983,6 @@ impl FeatureSwitches {
         self.direct = DirectState::parse(direct);
         self.captions = captions.clone();
         self.readiness_known = true;
-    }
-
-    /// Shows or hides a blocked switch's reason, for a screen drawn without a core.
-    #[doc(hidden)]
-    pub fn explain_for_test(&mut self, feature: Option<Feature>) {
-        self.explained = feature;
     }
 }
 
@@ -996,6 +1047,32 @@ mod tests {
     }
 
     #[test]
+    fn a_workflow_presses_only_the_switches_that_are_off_and_tells_a_shared_reason_once() {
+        let mut switches = FeatureSwitches::new();
+        let wanted = [Feature::MicInput, Feature::Listening];
+        let ask = |switches: &FeatureSwitches| switches.startable(&wanted, &no_inputs(), Instant::now());
+        let known = |mic: Value, listening: Value| json!({ "transcription_send": mic, "transcription_receive": listening });
+        let (ready, engine) = (json!({ "ready": true }), json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }));
+        let models = json!({ "ready": false, "reason": "asr_models", "action": "recognition_setup" });
+        let words = |block: &Value| Block::parse(block).unwrap().words();
+
+        switches.set_for_test(&known(ready.clone(), ready.clone()), &Value::Null, &Value::Null);
+        assert_eq!(ask(&switches), (wanted.to_vec(), vec![]));
+        switches.set_for_test(&known(engine.clone(), engine.clone()), &Value::Null, &Value::Null);
+        assert_eq!(ask(&switches), (vec![], vec![(Feature::MicInput, words(&engine))]));
+        switches.set_for_test(&known(engine.clone(), models.clone()), &Value::Null, &Value::Null);
+        assert_eq!(ask(&switches), (vec![], vec![(Feature::MicInput, words(&engine)), (Feature::Listening, words(&models))]));
+        switches.set_for_test(&known(ready.clone(), engine.clone()), &Value::Null, &Value::Null);
+        assert_eq!(ask(&switches), (vec![Feature::MicInput], vec![(Feature::Listening, words(&engine))]));
+
+        // A second press would turn Listening off.
+        switches.set_for_test(&known(ready.clone(), ready), &Value::Null, &Value::Null);
+        switches.listening.on = true;
+        assert_eq!(ask(&switches), (vec![Feature::MicInput], vec![]));
+        assert_eq!(switches.startable(&[], &no_inputs(), Instant::now()), (vec![], vec![]));
+    }
+
+    #[test]
     fn a_block_is_said_in_the_shipping_words_and_text_to_speech_names_all_it_misses() {
         let _language = astarot_i18n::testing::use_language("en");
         let engine = Block::parse(&json!({ "ready": false, "reason": "asr_engine", "action": "transcription" })).unwrap();
@@ -1034,15 +1111,15 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(held.budget, Some(Budget { vram: true, predicted_bytes: 11 * GIB / 2, limit_bytes: 5 * GIB }));
-        assert_eq!(held.words(), tr!(main_page::switch_blocked::RESOURCE_BUDGET_VRAM, predicted = "5.5 GB", limit = "5.0 GB").to_string());
-        assert!(held.words().contains("5.5 GB") && held.words().contains("5.0 GB"), "{}", held.words());
+        assert_eq!(held.words(), tr!(main_page::switch_blocked::RESOURCE_BUDGET_VRAM, predicted = "5.5 GiB", limit = "5.0 GiB").to_string());
+        assert!(held.words().contains("5.5 GiB") && held.words().contains("5.0 GiB"), "{}", held.words());
         assert_eq!(held.page(Feature::Rvc), PageId::Resources);
         let ram = Block::parse(&json!({
             "ready": false, "reason": "resource_budget", "action": "advanced_settings",
             "budget": { "resource": "ram", "predicted_bytes": GIB, "limit_bytes": GIB / 2 },
         }))
         .unwrap();
-        assert_eq!(ram.words(), tr!(main_page::switch_blocked::RESOURCE_BUDGET_RAM, predicted = "1.0 GB", limit = "512 MB").to_string());
+        assert_eq!(ram.words(), tr!(main_page::switch_blocked::RESOURCE_BUDGET_RAM, predicted = "1.0 GiB", limit = "512 MiB").to_string());
         // Without its numbers the hold is still said, in its general words.
         let bare = Block::parse(&json!({ "ready": false, "reason": "resource_budget", "action": "advanced_settings" })).unwrap();
         assert_eq!(bare.words(), main_page::switch_blocked::RESOURCE_BUDGET.to_string());
@@ -1074,6 +1151,18 @@ mod tests {
         let unknown = SwitchRefusal { feature: Feature::ChatReading, code: "made_up_code".into() };
         assert!(unknown.words().starts_with("made_up_code\n"), "{}", unknown.words());
         assert!(unknown.words().contains("Chat reading"), "{}", unknown.words());
+    }
+
+    /// Both of the bundled servers fail with the same codes, and each feature has its own words
+    /// for them: Listening is turned on again and fixed on another page than text to speech.
+    #[test]
+    fn a_failed_server_is_said_in_the_words_of_the_feature_that_asked_for_it() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let listening = SwitchRefusal { feature: Feature::Listening, code: "speech_server_out_of_memory".into() };
+        assert_eq!(listening.words(), astarot_i18n::keys::realtime_toggle::SPEECH_SERVER_OUT_OF_MEMORY.to_string());
+        assert_eq!(listening.page(), PageId::Transcription);
+        let reading = SwitchRefusal { feature: Feature::Tts, code: "speech_server_out_of_memory".into() };
+        assert_eq!(reading.words(), voice_ui::errors::SPEECH_SERVER_OUT_OF_MEMORY.to_string());
     }
 
     #[test]
@@ -1143,20 +1232,17 @@ mod tests {
     }
 
     #[test]
-    fn a_press_that_waits_hides_the_reason_but_the_reason_is_still_found() {
+    fn a_press_that_waits_hides_the_reason_until_it_is_taken_back() {
         let now = Instant::now();
         let mut switches = FeatureSwitches { queued: vec![Feature::MicInput], ..FeatureSwitches::default() };
         let block = Block { reason: "transcription_model".into(), action: None, missing: Vec::new(), budget: None };
-        switches.blocks.insert(Feature::MicInput.id().to_owned(), block.clone());
+        switches.blocks.insert(Feature::MicInput.id().to_owned(), block);
         // The waiting press counts as on its way: the view says no reason.
         let view = switches.view(Feature::MicInput, &no_inputs(), now);
         assert!(view.waiting && view.pending && view.block.is_none());
-        // Without it, the switch is blocked, and the press still waits.
-        assert_eq!(switches.block_unqueued(Feature::MicInput, &no_inputs(), now), Some(block));
-        assert!(switches.is_queued(Feature::MicInput));
-        // Taken back, it is gone.
         switches.forget_queued(Feature::MicInput);
         assert!(!switches.is_queued(Feature::MicInput));
+        assert!(switches.view(Feature::MicInput, &no_inputs(), now).block.is_some());
     }
 
     #[test]
@@ -1184,9 +1270,26 @@ mod tests {
     }
 
     #[test]
+    fn an_open_of_the_microphone_waits_until_it_ends_or_mic_input_stops() {
+        let wait = |state: &str, waiting: bool| {
+            let mut switches = FeatureSwitches::default();
+            let mic = json!({ "state": state, "namespace": "n1", "capture_waiting": waiting });
+            switches.set_for_test(&json!({}), &json!({}), &json!({ "mic": mic }));
+            switches.mic_open_wait().map(str::to_owned)
+        };
+        assert_eq!(wait("starting", true).as_deref(), Some("n1"));
+        assert_eq!(wait("ready", true).as_deref(), Some("n1"), "opened again after an unmute");
+        for (state, waiting) in [("starting", false), ("ready", false), ("stopping", true), ("failed", true)] {
+            assert_eq!(wait(state, waiting), None, "{state}, {waiting}");
+        }
+    }
+
+    #[test]
     fn the_next_read_is_due_as_often_as_the_captions_are_read() {
         let now = Instant::now();
-        let switches = FeatureSwitches { asked: Some(now), level_asked: Some(now), level_every: POLL_EVERY, ..FeatureSwitches::default() };
+        let ready = FeatureSwitches { was_ready: true, ..FeatureSwitches::default() };
+        assert_eq!(ready.next_poll(now), Duration::ZERO, "the first read of a ready core is due at once");
+        let switches = FeatureSwitches { asked: Some(now), level_asked: Some(now), level_every: POLL_EVERY, ..ready };
         assert_eq!(switches.next_poll(now), POLL_EVERY, "no frame twice a second while nothing shows a level");
         let switches = FeatureSwitches { level_every: LEVEL_EVERY, ..switches };
         assert_eq!(switches.next_poll(now), LEVEL_EVERY);

@@ -78,14 +78,41 @@ fn a_window_host_that_shows_its_window_is_asked_instead() {
     config.close();
 }
 
+/// Arms inline Quit confirmation in the main window, waits `elapsed`, and presses Enter.
+/// Returns whether the app ends.
+fn quit_and_answer(app: &mut SettingsApp, elapsed: std::time::Duration) -> bool {
+    use cpui::{Context, Key, Offscreen};
+
+    let mut target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut now = std::time::Instant::now();
+    let mut frames = |app: &mut SettingsApp, key: Option<Key>, now: &mut std::time::Instant| {
+        if let Some(key) = key {
+            ctx.input.push_key(key);
+        }
+        (0..3).fold(false, |quit, _| {
+            *now += std::time::Duration::from_millis(16);
+            ctx.input.time = Some(*now);
+            ctx.frame(&mut target, app).quit || quit
+        })
+    };
+    assert_ne!(app.apply_command(AppCommand::Quit), CommandEffect::Quit, "nothing ends before the answer");
+    assert!(!frames(app, None, &mut now));
+    now += elapsed;
+    assert!(!frames(app, None, &mut now));
+    frames(app, Some(Key::Enter), &mut now)
+}
+
 #[test]
-fn quit_ends_the_window_loop_and_only_restart_asks_for_a_new_run() {
+fn quit_ends_the_window_loop_once_it_is_confirmed_and_only_restart_asks_for_a_new_run() {
     let dir = tempfile::tempdir().expect("tempdir");
     let platform = Platform::noop("0.8.0-cpui-test", false);
     let commands = Arc::clone(&platform.commands);
     let (mut app, config) = app_with(platform, dir.path());
 
-    assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::Quit);
+    assert!(!quit_and_answer(&mut app, std::time::Duration::ZERO), "double-click guard blocks immediate confirm");
+    assert!(quit_and_answer(&mut app, std::time::Duration::from_millis(500)));
     assert!(!commands.restart_marked(), "a quit is not followed by a new run");
 
     assert_eq!(app.apply_command(AppCommand::Restart), CommandEffect::Quit);
@@ -167,6 +194,19 @@ fn quick_chats_hotkey_and_the_hotkeys_pages_button_open_its_window_without_a_cor
     config.close();
 }
 
+#[test]
+fn quick_chat_opens_without_a_title_bar_above_the_other_windows() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (app, config) = app_with(Platform::noop("0.8.0-cpui-test", false), dir.path());
+    let options = app.quick_chat_options();
+    assert!(!options.decorations && !options.integrated_title_bar, "its own ground moves it");
+    assert!(options.resizable, "its edges still size it");
+    assert!(options.always_on_top && options.skip_taskbar && options.focused);
+    // A transparent window has neither the system's shadow nor its round corners on Windows.
+    assert_eq!(options.transparent, !cfg!(windows));
+    config.close();
+}
+
 /// A window host that knows the primary monitor's work area, as the Windows one does.
 struct AreaChrome;
 
@@ -211,11 +251,13 @@ fn the_control_panel_opens_beside_the_tray_where_the_work_area_is_known() {
 }
 
 #[test]
-fn the_tray_menus_mic_input_does_nothing_without_a_core() {
+fn the_tray_menus_microphone_and_stop_do_nothing_without_a_core() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (mut app, config) = app_with(Platform::noop("0.8.0-cpui-test", false), dir.path());
     let before = app.snapshot();
-    assert_eq!(app.apply_command(AppCommand::ToggleMicInput), CommandEffect::None);
+    for command in [AppCommand::SetMicInput(true), AppCommand::SetMicInput(false), AppCommand::StopAll] {
+        assert_eq!(app.apply_command(command), CommandEffect::None);
+    }
     assert_eq!(app.snapshot(), before);
     config.close();
 }
@@ -258,10 +300,10 @@ fn where_no_host_hides_the_window_it_closes_to_the_tray_and_the_tray_opens_it_ag
     assert!(!app.closed_to_tray());
     assert_eq!(app.apply_command(AppCommand::OpenSettings), CommandEffect::FocusMainWindow, "open now: raised");
 
-    // Closed to the tray again, Quit ends the app.
+    // Closed to the tray again, Quit opens it to ask.
     assert!(app.close_requested(Window::MAIN));
     assert!(app.closed_to_tray());
-    assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::Quit);
+    assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::ReopenMainWindow);
     config.close();
 }
 

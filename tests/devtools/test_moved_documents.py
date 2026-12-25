@@ -34,7 +34,6 @@ MOVED = {
     "rvc-base-artifacts.proposal.json": "docs/records",
     "rvc-execution-providers-2026-11-20.md": "docs/records",
     "rvc-low-latency-2026-11-20.md": "docs/records",
-    "seed-vc-poc-artifacts.json": "docs/records",
     "single-package.md": "docs/records",
     "speaker-diarization-2026-11-13.md": "docs/records",
     "speechcpp-bundle-report.md": "docs/records",
@@ -49,13 +48,12 @@ MOVED = {
     "talk-ai-proxy-conversation-2026-11-30.md": "docs/design",
     "appimage-tools.json": "tools/appimage",
     "speechcpp-bundle-artifacts.json": "tools",
+    # The record of the port from Python, in docs/internals until 2026-12-23.
+    "core-integration.md": "docs/records",
     # The current references stayed together; the folder was renamed.
     "appimage.md": NEW,
-    "core-integration.md": NEW,
     "licensing.md": NEW,
     "linux-build-pipeline.md": NEW,
-    "local-setup-linux.md": NEW,
-    "local-setup-windows.md": NEW,
     "model-downloads.md": NEW,
     "pipeline-latency-tracking.md": NEW,
     "platform-constraints.md": NEW,
@@ -63,8 +61,6 @@ MOVED = {
     "project-rename.md": NEW,
     "publication-and-upstream.md": NEW,
     "release-candidates.md": NEW,
-    "troubleshooting.md": NEW,
-    "tts-quickstart-ja.md": NEW,
 }
 HISTORY = {"CHANGELOG.md"}
 # Files that name the folder itself as history: where something was at the time.

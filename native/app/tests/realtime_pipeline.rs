@@ -713,7 +713,7 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
         secret_store: Arc::new(|_| MemoryStore::new()),
         audio: Arc::new(audio_for_service),
         voice: Arc::new(voice_for_service),
-        ..Services::default()
+        ..without_steamvr()
     };
     // This test draws the settings: the one-time notice about usage data would stand over them.
     // The notice has its own tests (`telemetry_notice.rs`).
@@ -774,6 +774,8 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     draft.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap()
         .confirm_consent();
     draft.graph.set_node_enabled("out.chatbox", true).unwrap();
+    // The built-in workflow does not caption the user's own voice.
+    support::lead_own_voice_to_captions(&mut draft.graph);
     draft.sync_runtime_from_graph();
     draft.routes.get_mut("ocr_caption").unwrap().on = false;
     let saved = plans.save(&realtime, draft).unwrap();
@@ -1015,7 +1017,7 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     .with_bench_disabled();
     // The voice route is on the speech recognition page of the settings.
     app.settings_frame_mut().open_page(astarot_ui::PageId::Transcription);
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut target = Offscreen::with_fonts(860.0, 640.0, 1.25, &FontConfig::default().to_cpui_font_set())
         .expect("offscreen");
     let mut ctx = Context::new(theme.to_cpui_theme());
@@ -1074,7 +1076,7 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
                 "{role:?} {name} is described by {words:?}"
             );
         };
-        for button in [route_text::START, route_text::STOP, route_text::REFRESH_DEVICES] {
+        for button in [route_text::START, route_text::STOP] {
             described(Role::Button, button, route_text::START_STOP_DESCRIPTION);
         }
         described(Role::Switch, route_text::AUTO_MIC_SELECT, route_text::AUTO_MIC_SELECT_DESCRIPTION);
@@ -1087,17 +1089,40 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     // While the microphone can be stopped, the speech recognition page stays in the menu even if
     // the user switches uses to voice_changer and moves to another page.
     let transcription_label = astarot_ui::PageId::Transcription.label().to_string();
-    let menu_has_transcription = |ctx: &mut Context| {
-        ctx.accessibility()
+    // This window is too narrow to keep the menu beside the page, so a button opens it.
+    let menu_button = astarot_i18n::keys::config_page::SIDE_MENU_LABEL.to_string();
+    let press_menu_button = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp| {
+        let tree = ctx.accessibility();
+        let button = tree.nodes.iter().find(|(_, n)| n.label() == Some(menu_button.as_str())).map(|(id, _)| *id);
+        assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+            action: cpui::accesskit::Action::Click,
+            target_tree: cpui::accesskit::TreeId::ROOT,
+            target_node: button.expect("the button of the settings menu"),
+            data: None,
+        }));
+        for _ in 0..2 {
+            let _ = ctx.frame(target, app);
+        }
+    };
+    let menu_has_transcription = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp| {
+        press_menu_button(ctx, target, app);
+        let links: Vec<String> = ctx
+            .accessibility()
             .nodes
             .iter()
-            .any(|(_, n)| n.role() == cpui::accesskit::Role::Link && n.label() == Some(transcription_label.as_str()))
+            .filter(|(_, n)| n.role() == cpui::accesskit::Role::Link)
+            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .collect();
+        press_menu_button(ctx, target, app);
+        let device = astarot_ui::PageId::Device.label().to_string();
+        assert!(links.contains(&device), "the menu is open: {links:?}");
+        links.contains(&transcription_label)
     };
     realtime.config().write(astarot_core::config::keys::USAGE_PRESETS, vec!["voice_changer".to_string()]).expect("uses");
     app.settings_frame_mut().open_page(astarot_ui::settings_frame::PageId::Device);
     let _ = ctx.frame(&mut target, &mut app);
     let _ = ctx.frame(&mut target, &mut app);
-    assert!(menu_has_transcription(&mut ctx), "speech recognition stays in the menu while running");
+    assert!(menu_has_transcription(&mut ctx, &mut target, &mut app), "speech recognition stays in the menu while running");
 
     // 10. Returning to the default must stop the same pipeline and keep the copy.
     let default = core.default_project();
@@ -1116,7 +1141,7 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     // Once stopped, the menu returns to the usage filter while another page is open.
     let _ = ctx.frame(&mut target, &mut app);
     let _ = ctx.frame(&mut target, &mut app);
-    assert!(!menu_has_transcription(&mut ctx), "speech recognition follows the usage filter once stopped");
+    assert!(!menu_has_transcription(&mut ctx, &mut target, &mut app), "speech recognition follows the usage filter once stopped");
     app.settings_frame_mut().open_page(astarot_ui::settings_frame::PageId::Transcription);
     // Nothing runs any more: there is nothing to stop, as on the Tauri app's stop button.
     let _ = ctx.frame(&mut target, &mut app);
@@ -1151,7 +1176,47 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     ctx.input.pressed = true;
     ctx.input.down = true;
     let _ = ctx.frame(&mut target, &mut app);
+    (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.released = false;
+    // Inline confirmation arms at the Stop button without nesting a modal over the template
+    // dialog, and Escape disarms it alone.
+    let armed = |ctx: &cpui::Context| {
+        let confirm = astarot_i18n::keys::io_flow::CONFIRM_STOP_ALL.to_string();
+        ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(confirm.as_str()))
+    };
+    let mut now = Instant::now();
+    ctx.input.time = Some(now);
+    let _ = ctx.frame(&mut target, &mut app);
+    assert!(armed(&ctx));
+    ctx.input.push_key(cpui::Key::Escape);
+    for _ in 0..3 {
+        now += Duration::from_millis(16);
+        ctx.input.time = Some(now);
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    assert!(!armed(&ctx) && app.node_graph().template_dialog.open);
+    assert!(fake_capture.connected.load(Ordering::SeqCst) && realtime.snapshot().mic_active);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    now += Duration::from_millis(16);
+    ctx.input.time = Some(now);
+    let _ = ctx.frame(&mut target, &mut app);
+    (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+    now += Duration::from_millis(16);
+    ctx.input.time = Some(now);
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.released = false;
+    assert!(armed(&ctx));
+    now += Duration::from_millis(500);
+    ctx.input.time = Some(now);
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.push_key(cpui::Key::Enter);
+    now += Duration::from_millis(16);
+    ctx.input.time = Some(now);
+    let _ = ctx.frame(&mut target, &mut app);
     wait_until(Duration::from_secs(5), "modal stop disconnects capture", || {
+        now += Duration::from_millis(16);
+        ctx.input.time = Some(now);
         let _ = ctx.frame(&mut target, &mut app);
         !fake_capture.connected.load(Ordering::SeqCst) && !realtime.snapshot().mic_active && !app.node_graph().stop_pending
     });
@@ -1187,7 +1252,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
     let mut services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
         audio: Arc::new(fake_audio),
-        ..Services::default()
+        ..without_steamvr()
     };
     // This test draws the settings: the one-time notice about usage data would stand over them.
     services.ops.telemetry_forced_off = Arc::new(|| true);
@@ -1218,13 +1283,14 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
     assert!(!snap.caption_overlay_available);
     assert!(
         snap.caption_overlay_note
-            .as_deref()
-            .is_some_and(|n| n.contains("wayland layer-shell")),
+            .as_ref()
+            .is_some_and(|trouble| trouble.detail.contains("wayland layer-shell")),
         "unsupported overlay reason must be surfaced: {:?}",
         snap.caption_overlay_note
     );
 
     // Attempting to start without an engine must transition cleanly to Error with clear error code.
+    let english = astarot_i18n::testing::use_language("en");
     realtime.start_mic_pipeline();
     wait_until(Duration::from_secs(5), "error state", || {
         realtime.snapshot().phase == RealtimePhase::Error
@@ -1243,6 +1309,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         "expected localized error message, got: {:?}",
         err_snap.last_error
     );
+    drop(english);
     assert_eq!(err_snap.last_error_page, Some(astarot_ui::PageId::Transcription));
 
     // SettingsApp must render both the danger error banner and warning overlay note cleanly,
@@ -1252,12 +1319,12 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         "リアルタイム音声",
         "状態: エラー | 発話: 0件 | 字幕: 非対応 | Chatbox: ",
         "音声経路エラー: ",
-        "字幕オーバーレイ注記: ",
+        "このデスクトップではデスクトップ字幕を表示できません。詳細: ",
         "音声認識の開始／停止",
         "開始",
         "停止",
-        "デバイス更新",
         "マイクデバイス",
+        "マイクデバイス: デバイス一覧を更新",
         "出力・連携スイッチ",
         "翻訳を有効化",
         "チャットボックスに送信（OSC）",
@@ -1268,12 +1335,12 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         "Realtime voice",
         "State: Error | Utterances: 0 | Captions: Not supported | Chatbox: ",
         "Voice route error: ",
-        "Caption overlay: ",
+        "Desktop captions cannot be shown on this desktop. Details: ",
         "Start or stop speech recognition",
         "Start",
         "Stop",
-        "Refresh devices",
         "Microphone device",
+        "Microphone device: Refresh devices",
         "Outputs and integrations",
         "Translate",
         "Send to chatbox (OSC)",
@@ -1291,12 +1358,12 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         .with_close_config_on_exit(false)
         .with_bench_disabled();
         app.settings_frame_mut().open_page(astarot_ui::PageId::Transcription);
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.25, &FontConfig::default().to_cpui_font_set())
             .expect("offscreen");
         let mut ctx = Context::new(theme.to_cpui_theme());
         let mut start_disabled = false;
-        let expected_block = astarot_i18n::keys::main_page::switch_blocked::ASR_ENGINE.to_string();
+        let expected_block = astarot_i18n::keys::cpui::first_run::REASON_ASR_ENGINE.to_string();
         let mut nodes = Vec::new();
         wait_until(Duration::from_secs(5), "start blocked by core feature_readiness", || {
             let _ = ctx.frame(&mut target, &mut app);
@@ -1379,12 +1446,12 @@ fn check_host_audio(required: Option<&str>) {
         websocket_token: None,
     };
 
-    // Uses real host `Services::default()` (real OS audio device enumeration) without starting
+    // Uses the host's own services (real OS audio device enumeration) but SteamVR, without starting
     // capture, so no hardware stream is opened and no permission prompt is triggered.
     let realtime = start_realtime_controller(
         env,
         true,
-        None,
+        Some(without_steamvr()),
         Err(OverlayError::Unsupported("headless test")),
     );
     assert!(
@@ -1481,7 +1548,7 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
     let mut services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
         audio: Arc::new(fake_audio),
-        ..Services::default()
+        ..without_steamvr()
     };
     services.transcription.capture = Arc::new(move |_| {
         Arc::new(capture_for_service.clone()) as Arc<dyn CapturePlatform>
@@ -1785,7 +1852,7 @@ fn stop_cancels_inflight_speechcpp_start_without_error() {
     let mut services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
         audio: Arc::new(fake_audio),
-        ..Services::default()
+        ..without_steamvr()
     };
     services.transcription.capture = Arc::new(move |_| {
         Arc::new(capture_for_service.clone()) as Arc<dyn CapturePlatform>
@@ -1871,7 +1938,7 @@ fn caption_overlay_switch_initializes_from_config_and_persists_toggles() {
         let services = Services {
             secret_store: Arc::new(|_| MemoryStore::new()),
             audio: Arc::new(FakeAudio::with_mics(&[("Mic A", "{a}")], Some("{a}"), &[])),
-            ..Services::default()
+            ..without_steamvr()
         };
         let env = Environment {
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -1936,7 +2003,7 @@ fn caption_overlay_switch_initializes_from_config_and_persists_toggles() {
         let services2 = Services {
             secret_store: Arc::new(|_| MemoryStore::new()),
             audio: Arc::new(FakeAudio::with_mics(&[("Mic A", "{a}")], Some("{a}"), &[])),
-            ..Services::default()
+            ..without_steamvr()
         };
         let env2 = Environment {
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -2003,7 +2070,7 @@ fn shutdown_immediately_after_caption_overlay_disable_still_persists_false() {
     let services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
         audio: Arc::new(FakeAudio::with_mics(&[("Mic A", "{a}")], Some("{a}"), &[])),
-        ..Services::default()
+        ..without_steamvr()
     };
     let env = Environment {
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -2035,6 +2102,12 @@ fn shutdown_immediately_after_caption_overlay_disable_still_persists_false() {
 }
 
 mod support;
+
+/// The host's services but SteamVR: the launcher is on from the start, so a test would show it in
+/// the headset of whoever runs SteamVR on this PC.
+fn without_steamvr() -> Services {
+    Services::default().with(|s| s.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default()))
+}
 #[path = "support/talk_page.rs"]
 mod talk_page;
 
@@ -2219,8 +2292,20 @@ fn check_talk_with_avatar(share: bool, refuse_open: bool, avatar: bool) {
     assert_eq!(run.received().iter().filter(|name| *name == "/set/enable/talk_ai_audio").count(), 1);
 }
 
+/// A tray whose icon shows.
+struct ShownTray;
+
+impl astarot_platform::TrayService for ShownTray {
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn set_state(&self, _: astarot_platform::TrayState) {}
+    fn set_tooltip(&self, _: &str) {}
+    fn set_visible(&self, _: bool) {}
+}
+
 #[test]
-fn tray_and_hotkey_surface_localized_recognition_guidance_on_block_and_runtime_refusal() {
+fn mic_input_turned_on_from_the_tray_opens_the_panel_where_it_cannot_start() {
     let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -2269,7 +2354,7 @@ fn tray_and_hotkey_surface_localized_recognition_guidance_on_block_and_runtime_r
 
     let mut services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
-        ..Services::default()
+        ..without_steamvr()
     };
     services.transcription.capture = Arc::new(move |_| {
         Arc::new(capture_for_service.clone()) as Arc<dyn CapturePlatform>
@@ -2296,7 +2381,8 @@ fn tray_and_hotkey_surface_localized_recognition_guidance_on_block_and_runtime_r
     let link = Arc::clone(realtime.link());
     wait_until(Duration::from_secs(10), "core ready", || link.is_ready());
 
-    let platform = Platform::noop("0.10.0-cpui-test", true);
+    let mut platform = Platform::noop("0.10.0-cpui-test", true);
+    platform.tray = Arc::new(ShownTray);
     let commands = Arc::clone(&platform.commands);
     let mut app = SettingsApp::new(realtime.config(), platform, FontConfig::default())
         .with_realtime(Arc::clone(&realtime))
@@ -2304,9 +2390,21 @@ fn tray_and_hotkey_surface_localized_recognition_guidance_on_block_and_runtime_r
         .with_bench_disabled();
 
     // 1. Static block: external server without a model name -> tray opens Control Panel.
-    let first = app.apply_command(astarot_platform::AppCommand::ToggleMicInput);
-    let mut opened = first == astarot_ui::settings::CommandEffect::OpenControlPanel;
+    // The workflow is on without its microphone.
+    let mut flow = astarot_ui::io_flow::IoFlow::new();
+    let default = realtime.backend().core().default_project();
+    flow.switch(&realtime, astarot_ui::io_flow::ProjectAction::Apply(Box::new(default)));
+    wait_until(Duration::from_secs(10), "the workflow is on", || {
+        !flow.finish_switch(&realtime) && realtime.backend().core().running_workflow().is_some()
+    });
+    app.poll_project_switch();
+    app.sync_voice();
+    commands.drain();
+    let turn_on = || astarot_platform::AppCommand::SetMicInput(true);
+    assert_eq!(app.apply_command(turn_on()), astarot_ui::settings::CommandEffect::None);
+    let mut opened = false;
     wait_until(Duration::from_secs(10), "tray opens control panel for static block", || {
+        app.poll_project_switch();
         app.sync_voice();
         opened |= commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel);
         opened
@@ -2334,18 +2432,13 @@ fn tray_and_hotkey_surface_localized_recognition_guidance_on_block_and_runtime_r
         realtime.backend().core().feature_readiness()["transcription_send"]["ready"] == true
     });
 
-    // Advance past feature_switches POLL_EVERY so ToggleMicInput refreshes readiness to unblocked.
-    std::thread::sleep(astarot_ui::feature_switches::POLL_EVERY + Duration::from_millis(50));
-    let mut started = false;
+    // The app last read what the microphone misses before the settings changed.
+    commands.drain();
+    assert_eq!(app.apply_command(turn_on()), astarot_ui::settings::CommandEffect::None);
     let mut opened_on_error = false;
     wait_until(Duration::from_secs(10), "tray runtime refusal opens control panel", || {
+        app.poll_project_switch();
         app.sync_voice();
-        if !started {
-            let effect = app.apply_command(astarot_platform::AppCommand::ToggleMicInput);
-            if effect == astarot_ui::settings::CommandEffect::None {
-                started = true;
-            }
-        }
         opened_on_error |= commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel);
         opened_on_error && realtime.snapshot().phase == RealtimePhase::Error
     });

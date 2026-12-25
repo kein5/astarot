@@ -1,9 +1,11 @@
 //! Node metadata, localized labels, and coordinate-independent Search & List drawer
 //! for the C-plan node graph canvas.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use astarot_core::controller::messages::plan::Project;
+use astarot_core::controller::messages::plan::runtimes;
 use astarot_core::controller::messages::plan::free_graph::{
     GraphNode, NodeConfigSummary, PortKind, ports_for_kind, requires_consent_kind,
 };
@@ -11,7 +13,7 @@ use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::{Key, tr};
 use cpui::accesskit::Role;
 use cpui::{Font, FontWeight, Key as CpuiKey, Sizing, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
+use segal_cpui::{ItemMark, ReadoutTone, SegalTheme, status_readout};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::settings_frame::PageId;
@@ -38,12 +40,24 @@ pub struct NodeMeta {
     pub kind_name: String,
     pub destination: String,
     pub summary: String,
+    /// What is chosen, each with its name, as the card shows it under its settings.
+    pub(super) values: Vec<(String, String)>,
     pub status_line: String,
     /// A stopped node can still need attention. Never infer this from localized text.
     pub(super) attention: Option<String>,
+    /// Why it stands still while its workflow is on.
+    pub(super) idle: Option<super::idle::Idle>,
+    /// Where what keeps it from running is changed ([`NodeMeta::leads`]).
+    pub(super) way: Option<super::inspector::InspectorAction>,
+    /// Where a running output goes, then its summary, for the details.
+    pub(super) outlet: Option<String>,
+    /// The number and the name of the node whose settings run in place of this one's.
+    pub(super) replaced_by: Option<String>,
     pub level: Option<f32>,
     pub card_state: NodeCardState,
     pub needs_confirm: bool,
+    /// Whether a node that asks before it is switched on has been confirmed.
+    pub confirmed: bool,
     pub lane: NodeLane,
     pub primary_port: PortKind,
     pub enabled: bool,
@@ -53,19 +67,59 @@ pub struct NodeMeta {
 }
 
 impl NodeMeta {
-    /// The compact face is independent of the full search, tooltip and AccessKit text.
-    pub(super) fn face(&self) -> (super::card_frame::CardStatusTone, &str) {
-        use super::card_frame::CardStatusTone;
-        match self.card_state {
-            NodeCardState::SelfOff | NodeCardState::StoppedByWorkflow | NodeCardState::EmergencyStopped => {
-                if let Some(reason) = &self.attention {
-                    (CardStatusTone::Warning, reason)
-                } else {
-                    (CardStatusTone::Inactive, "")
-                }
-            }
-            state => (state.tone(), &self.status_line),
+    /// The mark at the foot of the card and the words beside it. There are words only when something
+    /// is to be done or awaited, or when others get what the node sends: the mark and the switch tell
+    /// the rest, and what is chosen stands under the settings.
+    pub(super) fn face(&self) -> (ItemMark, String) {
+        let words = match self.card_state {
+            NodeCardState::SelfOff | NodeCardState::StoppedByWorkflow | NodeCardState::EmergencyStopped => match &self.attention {
+                Some(reason) => return (ItemMark::Attention, reason.clone()),
+                None => return (ItemMark::Off, self.idle.as_ref().map(|idle| idle.short.clone()).unwrap_or_default()),
+            },
+            NodeCardState::Running => super::catalog::outlet_words(&self.kind),
+            NodeCardState::Starting => Some(ng::stage2::STATUS_PREFIX_STARTING),
+            NodeCardState::Failed => match &self.attention {
+                Some(why) => return (ItemMark::Failed, why.clone()),
+                None => Some(ng::stage2::STATUS_PREFIX_FAILED),
+            },
+            NodeCardState::ConsentRequired => Some(ng::RESTORE_CARD),
+            NodeCardState::StoppedBySafeMode => Some(ng::stage2::STATUS_PREFIX_SAFE_MODE),
+            NodeCardState::InputDisconnected => Some(ng::stage2::STATUS_PREFIX_DISCONNECTED),
+        };
+        (self.card_state.mark(), words.map(|words| words.to_string()).unwrap_or_default())
+    }
+
+    /// A node that is on and stands still in the applied workflow says when its feature is on its
+    /// way, or why it did not start.
+    pub(super) fn show_start(&mut self, audience: &super::LiveAudienceSummary) {
+        if self.card_state != NodeCardState::StoppedByWorkflow {
+            return;
         }
+        let of_card = |feature| super::feature_kinds(feature).contains(&self.kind.as_str());
+        let told = if audience.starting.iter().any(|&feature| of_card(feature)) {
+            self.card_state = NodeCardState::Starting;
+            &self.summary
+        } else if let Some((feature, why)) = audience.failed.iter().find(|(feature, _)| of_card(*feature)) {
+            self.card_state = NodeCardState::Failed;
+            self.way = Some(super::inspector::InspectorAction::OpenCommonSettingsPage(feature.page()));
+            self.attention.insert(why.lines().next().unwrap_or_default().to_owned())
+        } else {
+            return;
+        };
+        self.status_line = format_card_status_line(&self.kind, self.card_state, told);
+    }
+
+    /// Where the words of [`NodeMeta::face`] lead.
+    pub(super) fn leads(&self) -> Option<&super::inspector::InspectorAction> {
+        use NodeCardState::*;
+        self.way.as_ref().filter(|_| !matches!(self.card_state, Running | Starting | ConsentRequired | InputDisconnected))
+    }
+
+    /// Says why the node stands still in place of what is chosen for it.
+    pub(super) fn stands(&mut self, idle: super::idle::Idle, way: Option<super::inspector::InspectorAction>) {
+        self.status_line = format_card_status_line(&self.kind, self.card_state, &idle.short);
+        self.idle = Some(idle);
+        self.way = way;
     }
 }
 
@@ -74,12 +128,7 @@ pub fn normalize_search(text: &str) -> String {
     text.nfkc().collect::<String>().to_lowercase()
 }
 
-/// Localized display name for a built-in node `kind`.
-pub fn kind_title(kind: &str) -> String {
-    display_kind_name(kind)
-}
-
-/// Localized display name for a [`PortKind`].
+/// The name of a type of port. Every port's own name starts with it.
 pub fn port_label(kind: PortKind) -> Key {
     match kind {
         PortKind::Audio => ng::PORT_AUDIO,
@@ -101,13 +150,13 @@ pub fn route_id_for_node(id: &str) -> Option<&'static str> {
 
 /// Matching Common settings page for a node kind.
 pub fn settings_page_for_kind(kind: &str) -> Option<PageId> {
-    match kind {
+    match runtimes::feature_of(kind) {
         "core.mic" | "core.speaker" | "core.output" | "core.speaker_output" => Some(PageId::Device),
         "core.asr" | "core.glossary" => Some(PageId::Transcription),
         "core.translate" => Some(PageId::Translation),
         "core.chatbox" | "core.chat" => Some(PageId::Vrchat),
         "core.caption" => Some(PageId::Vr),
-        "core.tts" | "core.tts.voicevox" | "core.tts.irodori" => Some(PageId::Tts),
+        "core.tts" => Some(PageId::Tts),
         "core.rvc" => Some(PageId::Rvc),
         "core.ocr" => Some(PageId::Ocr),
         "core.talk_ai" => Some(PageId::TalkAi),
@@ -138,9 +187,14 @@ pub fn build_node_catalog_with_state(
         let Some(node) = project.graph.nodes.iter().find(|n| &n.id == id) else {
             continue;
         };
+        let replaced_by = project.used_instead(id).map(|used| {
+            let at = order.iter().position(|other| *other == used.id).map_or(0, |at| at + 1);
+            format!("{at:02} {}", node_title(used))
+        });
         catalog.push(describe_node(
             project,
-            config_summary,
+            &own_values(config_summary, node),
+            replaced_by,
             node,
             idx + 1,
             emergency_stopped,
@@ -151,9 +205,70 @@ pub fn build_node_catalog_with_state(
     catalog
 }
 
+pub(crate) fn node_title(node: &GraphNode) -> String {
+    node.custom_name().map(str::to_owned).unwrap_or_else(|| display_kind_name(&node.kind))
+}
+
+/// A button that opens `node`. Words too long for the line are cut in the middle, where the name
+/// is; the hint and assistive technology have them whole.
+pub(crate) fn open_node_button(ui: &mut Ui<'_>, node: &GraphNode) -> cpui::Response {
+    outline_button_in_room(ui, &tr!(astarot_i18n::keys::node_graph::settings::OPEN_NODE, name = node_title(node)).to_string())
+}
+
+/// [`open_node_button`] as the link under what is wrong with `node`.
+pub(crate) fn open_node_link(ui: &mut Ui<'_>, theme: &SegalTheme, node: &GraphNode) -> cpui::Response {
+    let whole = tr!(astarot_i18n::keys::node_graph::settings::OPEN_NODE, name = node_title(node)).to_string();
+    // The paddings of the link, and its arrow.
+    let room = ui.available_width() - 40.0;
+    let shown = segal_cpui::middle_ellipsis(&whole, room, |words| ui.font_system().measure(Font::ui(ui.theme().font_size_sm), words).ceil());
+    segal_cpui::text_link(ui, theme, &shown, (shown != whole).then_some(whole.as_str()))
+}
+
+/// An outlined button that says `whole`. Where that is wider than the room, the button shows its
+/// beginning and its end, and its tooltip and its name say all of it.
+pub(crate) fn outline_button_in_room(ui: &mut Ui<'_>, whole: &str) -> cpui::Response {
+    let theme = ui.theme();
+    // CPUI's button: a padding and a line on each side.
+    let room = ui.available_width() - 2.0 * (1.75 * theme.spacing + 1.0);
+    let shown = segal_cpui::middle_ellipsis(whole, room, |words| ui.font_system().measure(Font::ui(theme.font_size), words).ceil());
+    let button = ui.button(&shown).outline().aria_label(whole);
+    if shown == whole { button.response() } else { button.tooltip(whole).response() }
+}
+
+/// The common settings with what the node holds for itself over them, for the words on its card.
+fn own_values<'a>(common: &'a NodeConfigSummary, node: &GraphNode) -> Cow<'a, NodeConfigSummary> {
+    if !node.has_own() {
+        return Cow::Borrowed(common);
+    }
+    let mut own = common.clone();
+    if let Some(device) = node.capture_choice() {
+        let (name, auto) = match node.kind.as_str() {
+            "core.mic" => (&mut own.mic_device, &mut own.auto_mic_select),
+            _ => (&mut own.speaker_device, &mut own.auto_speaker_select),
+        };
+        // While both follow the default, the common settings know the device.
+        if !(device.auto && *auto) {
+            *name = device.name;
+            *auto = device.auto;
+        }
+    }
+    if let Some((id, name)) = node.output_choice().filter(|_| own.voice_routing != "managed") {
+        own.virtual_mic_device = if name.is_empty() { id } else { name }.to_owned();
+    }
+    if let Some(pitch) = node.own_pitch() {
+        own.rvc_pitch = pitch;
+    }
+    if let Some((engine, voice)) = node.own_engine_voice() {
+        own.voices = std::mem::take(&mut own.voices).with(engine, voice);
+    }
+    Cow::Owned(own)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn describe_node(
     project: &Project,
     config_summary: &NodeConfigSummary,
+    replaced_by: Option<String>,
     node: &GraphNode,
     number: usize,
     emergency_stopped: bool,
@@ -168,7 +283,7 @@ fn describe_node(
         NodeLane::Files
     } else if matches!(
         node.id.as_str(),
-        "in.speaker" | "asr.speaker" | "tx.speaker" | "in.ocr" | "tx.ocr" | "out.caption"
+        "in.speaker" | "asr.speaker" | "tx.receive" | "tx.speaker" | "in.ocr" | "tx.ocr" | "out.caption"
     ) || matches!(node.kind.as_str(), "core.speaker" | "core.ocr" | "core.caption")
     {
         NodeLane::Incoming
@@ -177,8 +292,8 @@ fn describe_node(
     };
 
     let destination = match node.id.as_str() {
-        "in.mic" | "asr.mic" | "tx.mic" | "in.chat" | "tx.chat" | "out.chatbox" => ng::dest::CHATBOX.to_string(),
-        "in.speaker" | "asr.speaker" | "tx.speaker" | "in.ocr" | "tx.ocr" | "out.caption" => ng::dest::CAPTION.to_string(),
+        "in.mic" | "asr.mic" | "tx.send" | "tx.mic" | "in.chat" | "tx.chat" | "out.chatbox" => ng::dest::CHATBOX.to_string(),
+        "in.speaker" | "asr.speaker" | "tx.receive" | "tx.speaker" | "in.ocr" | "tx.ocr" | "out.caption" => ng::dest::CAPTION.to_string(),
         "tts.self" | "rvc.self" | "out.audio" => ng::dest::VOICE_OUTPUT.to_string(),
         id if id.starts_with("out.file.") => ng::dest::FILE_OUTPUT.to_string(),
         _ => match node.kind.as_str() {
@@ -191,10 +306,7 @@ fn describe_node(
     };
 
     let kind_name = display_kind_name(&node.kind);
-    let title = node
-        .custom_name()
-        .map(str::to_owned)
-        .unwrap_or_else(|| kind_name.clone());
+    let title = node_title(node);
 
     let summary = real_status_summary(node, project, config_summary);
 
@@ -221,17 +333,33 @@ fn describe_node(
     let needs_confirm = requires_consent_kind(&node.kind);
     // Plugin grants are local to the device. Panel::decorate supplies their failures.
     let pending = needs_confirm && node.kind != "core.plugin" && !node.consent_confirmed();
+    let missing = super::catalog::missing_setup(&node.kind, config_summary).filter(|_| !pending);
+    let settings_page = settings_page_for_kind(&node.kind);
+    let way = match card_state {
+        NodeCardState::StoppedBySafeMode => Some(super::inspector::InspectorAction::OpenResources),
+        // Nothing in the settings makes a service run on this system, and the details of the node
+        // have the voices to choose from.
+        _ => settings_page
+            .filter(|_| missing.is_some_and(|missing| ![ng::stage2::SUMMARY_WINDOWS_ONLY, ng::stage2::SUMMARY_VOICE_UNSET].contains(&missing)))
+            .map(super::inspector::InspectorAction::OpenCommonSettingsPage),
+    };
     let attention = if pending {
         Some(ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
-    } else if super::catalog::missing_setup(&node.kind, config_summary) {
-        Some(summary.clone())
+    } else if let Some(missing) = missing {
+        Some(missing.to_string())
     } else {
-        None
+        replaced_by.as_ref().map(|name| tr!(ng::settings::USES_OTHER, name = name.as_str()).to_string())
     };
-    let status_line = if pending && card_state.tone() == super::card_frame::CardStatusTone::Inactive {
+    let outlet = (card_state == NodeCardState::Running)
+        .then(|| super::catalog::outlet_words(&node.kind)).flatten()
+        .map(|words| format!("{words} ・ {summary}"));
+    let status_line = if pending && card_state.mark() == ItemMark::Off {
         format_card_status_line(&node.kind, card_state, &ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
+    } else if let Some(told) = attention.as_ref().filter(|_| replaced_by.is_some() && card_state != NodeCardState::InputDisconnected) {
+        // An unconnected input is the first thing to fix, and two reasons do not fit on the line.
+        format_card_status_line(&node.kind, card_state, told)
     } else if card_state == NodeCardState::Running {
-        format!("{}  {summary}", ng::STATE_RUNNING)
+        format!("{}  {}", ng::STATE_RUNNING, outlet.as_ref().unwrap_or(&summary))
     } else {
         format_card_status_line(&node.kind, card_state, &summary)
     };
@@ -243,9 +371,7 @@ fn describe_node(
         .map_or(PortKind::Text, |p| p.kind);
 
     // Searchable active-language + English reference terms (Report C §3).
-    let aliases = legacy_alias_key(&node.kind)
-        .map(|k| format!("{} {}", k, k.reference_text()))
-        .unwrap_or_default();
+    let aliases = alias_words(&node.kind);
     let search_blob = normalize_search(&format!(
         "{:02} {} {} {} {} {} {} {} {}",
         number, node.id, node.kind, title, kind_name, destination, summary, status_line, aliases
@@ -259,22 +385,33 @@ fn describe_node(
         kind_name,
         destination,
         summary,
+        values: super::catalog::node_values(node, project, config_summary).into_iter().map(|(name, value)| (name.to_string(), value)).collect(),
         status_line,
         attention,
+        idle: None,
+        way,
+        outlet,
+        replaced_by,
         level: None,
         card_state,
         needs_confirm,
+        confirmed: node.consent_confirmed(),
         lane,
         primary_port,
         enabled,
         route_id,
-        settings_page: settings_page_for_kind(&node.kind),
+        settings_page,
         search_blob,
     }
 }
 
+/// Other words to find a kind by, in the language of the screen and in English.
+pub(super) fn alias_words(kind: &str) -> String {
+    legacy_alias_key(kind).map(|key| format!("{key} {}", key.reference_text())).unwrap_or_default()
+}
+
 fn legacy_alias_key(kind: &str) -> Option<Key> {
-    Some(match kind {
+    Some(match runtimes::feature_of(kind) {
         "core.mic" => ng::aliases::MIC,
         "core.chat" => ng::aliases::CHAT,
         "core.speaker" => ng::aliases::SPEAKER,
@@ -382,7 +519,7 @@ impl SearchPanel {
     ) -> Option<SearchAction> {
         let scale = theme.ui_scaling_percent as f32 / 100.;
         // Keep three full-height rows when a wide, shallow drawer can share its header.
-        let inline = rect.h < 170. * scale || (rect.w >= 400. * scale && rect.h < 200. * scale);
+        let inline = rect.h < 170. * scale || (rect.w >= 400. * scale && rect.h < 212. * scale);
         let condensed = inline && rect.w < 400. * scale;
         let stacked = !inline && rect.w < 300. * scale;
         let gap = if inline { 2. } else { theme.spacing.small };
@@ -402,7 +539,7 @@ impl SearchPanel {
             .py(gap)
             .gap(gap)
             .bg(theme.palette.surface_elevated)
-            .children(|ui| {
+            .children(segal_cpui::on_raised(theme, |ui| {
                 let title = |ui: &mut Ui<'_>| {
                     ui.text(tr!(ng::SEARCH_LIST))
                         .text_size(theme.typography.subheading)
@@ -700,7 +837,7 @@ impl SearchPanel {
                         }
                     }
                 }
-            });
+            }));
 
         action
     }
@@ -733,31 +870,60 @@ mod tests {
     }
 
     #[test]
-    fn only_idle_cards_without_actionable_reasons_drop_the_visual_line() {
+    fn a_card_has_words_only_for_what_is_to_be_done_awaited_or_sent_to_others() {
         let _lang = astarot_i18n::testing::use_language("en");
-        use super::super::card_frame::CardStatusTone;
         let project = sample_project();
         let mut cards = build_node_catalog(&project);
-        let chat = cards.iter().find(|m| m.kind == "core.chatbox").unwrap();
-        assert!(chat.attention.is_some());
+        let chat = cards.iter().position(|m| m.kind == "core.chatbox").unwrap();
+        assert!(cards[chat].attention.is_some());
         let m = &mut cards[0];
         m.attention = None;
         for state in [NodeCardState::SelfOff, NodeCardState::StoppedByWorkflow, NodeCardState::EmergencyStopped] {
             m.card_state = state;
-            assert_eq!(m.face(), (CardStatusTone::Inactive, ""));
-            assert!(super::super::canvas::node_aria_label(m, false).contains(&m.status_line));
+            assert_eq!(m.face(), (ItemMark::Off, String::new()), "the switch and the mark tell it");
+            assert!(super::super::canvas::node_aria_label(m, false).contains(&m.status_line), "assistive technology has it in words");
         }
         m.attention = Some("reason".into());
-        assert_eq!(m.face(), (CardStatusTone::Warning, "reason"));
+        assert_eq!(m.face(), (ItemMark::Attention, "reason".into()));
+        m.card_state = NodeCardState::Failed;
+        assert_eq!(m.face(), (ItemMark::Failed, "reason".into()));
         m.attention = None;
-        for state in [NodeCardState::Running, NodeCardState::ConsentRequired, NodeCardState::InputDisconnected, NodeCardState::StoppedBySafeMode] {
+        for (state, words) in [
+            (NodeCardState::Starting, ng::stage2::STATUS_PREFIX_STARTING),
+            (NodeCardState::Failed, ng::stage2::STATUS_PREFIX_FAILED),
+            (NodeCardState::ConsentRequired, ng::RESTORE_CARD),
+            (NodeCardState::InputDisconnected, ng::stage2::STATUS_PREFIX_DISCONNECTED),
+            (NodeCardState::StoppedBySafeMode, ng::stage2::STATUS_PREFIX_SAFE_MODE),
+        ] {
             m.card_state = state;
-            assert_eq!(m.face(), (state.tone(), m.status_line.as_str()));
+            assert_eq!(m.face(), (state.mark(), words.to_string()));
         }
+        m.card_state = NodeCardState::Running;
+        assert_eq!(m.face(), (ItemMark::Running, String::new()));
+        cards[chat].card_state = NodeCardState::Running;
+        assert_eq!(cards[chat].face(), (ItemMark::Running, ng::sidebar::CHAT.to_string()), "who gets it");
+
         let mut cfg = NodeConfigSummary { populated: true, ..Default::default() };
-        assert!(super::super::catalog::missing_setup("core.asr", &cfg));
-        cfg.asr_engine = Some("local".into());
-        assert!(!super::super::catalog::missing_setup("core.asr", &cfg));
+        assert_eq!(super::super::catalog::missing_setup("core.asr.speechcpp", &cfg), Some(ng::stage2::SUMMARY_MODEL_UNSET));
+        cfg.asr_model = "hear.gguf".into();
+        assert_eq!(super::super::catalog::missing_setup("core.asr.speechcpp", &cfg), None);
+    }
+
+    #[test]
+    fn a_card_never_says_what_is_chosen_outside_its_settings() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let project = sample_project();
+        let empty = BTreeSet::new();
+        let all: BTreeSet<String> = project.graph.nodes.iter().map(|node| node.id.clone()).collect();
+        for live in [&empty, &all] {
+            for card in build_node_catalog_with_state(&project, &project.config_summary, false, &empty, live) {
+                let (_, words) = card.face();
+                for (name, value) in &card.values {
+                    let missing = super::super::catalog::missing_setup(&card.kind, &project.config_summary).map(|key| key.to_string());
+                    assert!(missing.as_ref() == Some(value) || !words.contains(value.as_str()), "{}: {name} in {words:?}", card.kind);
+                }
+            }
+        }
     }
 
     #[test]
@@ -767,9 +933,9 @@ mod tests {
         let catalog = build_node_catalog(&project);
         // Full-width "Ｔｅｍｐｅｒａｔｕｒｅ" matches translation nodes via NFKC folding.
         let found = filter_catalog(&catalog, "Ｔｅｍｐｅｒａｔｕｒｅ");
-        assert_eq!(found.len(), 4);
-        assert!(found.iter().any(|m| m.id == "tx.mic"));
-        assert!(found.iter().any(|m| m.id == "tx.speaker"));
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().any(|m| m.id == "tx.send"));
+        assert!(found.iter().any(|m| m.id == "tx.receive"));
         // Empty query preserves logical order starting with in.mic.
         let all = filter_catalog(&catalog, "");
         assert_eq!(all.first().map(|m| m.id.as_str()), Some("in.mic"));
@@ -781,7 +947,7 @@ mod tests {
         let _lang = astarot_i18n::testing::use_language("ja");
         let project = sample_project();
         let catalog = build_node_catalog(&project);
-        let theme = SegalTheme::dark_studio();
+        let theme = SegalTheme::lilac();
         struct Host {
             panel: SearchPanel,
             catalog: Vec<NodeMeta>,
@@ -797,7 +963,7 @@ mod tests {
         }
         let mut host = Host { panel: SearchPanel::default(), catalog, theme, last_action: None };
         host.panel.request_focus();
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(420.0, 400.0, 1.0).unwrap();
         for _ in 0..3 {
@@ -826,7 +992,7 @@ mod tests {
         let _ = ctx.frame(&mut target, &mut host);
         assert_eq!(
             host.last_action,
-            Some(SearchAction::JumpToNode("tx.mic".into())),
+            Some(SearchAction::JumpToNode("tx.send".into())),
             "Enter on the visible match must jump to the first filtered translation node, not in.mic"
         );
     }
@@ -841,7 +1007,7 @@ mod tests {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             let rect = cpui::Rect::new(0., 0., self.width, self.height);
             ui.column().w(rect.w).h(rect.h).children(|ui| {
-                if let Some(action) = self.panel.show_in_rect(ui, &SegalTheme::dark_studio(), &self.catalog, None, rect) {
+                if let Some(action) = self.panel.show_in_rect(ui, &SegalTheme::lilac(), &self.catalog, None, rect) {
                     self.action = Some(action);
                 }
             });
@@ -857,7 +1023,7 @@ mod tests {
             action: None,
         };
         host.panel.request_focus();
-        let mut ctx = cpui::Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = cpui::Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = cpui::Offscreen::new(540., 360., 1.).unwrap();
         for _ in 0..3 {
@@ -896,9 +1062,9 @@ mod tests {
                 ctx.input.push_key(cpui::Key::Enter);
             }
             let _ = ctx.frame(&mut target, &mut host);
-            assert_eq!(host.action.take(), Some(SearchAction::JumpToNode("tx.mic".into())));
+            assert_eq!(host.action.take(), Some(SearchAction::JumpToNode("tx.send".into())));
             let tree = ctx.accessibility();
-            let number = host.catalog.iter().find(|node| node.id == "tx.mic").unwrap().number;
+            let number = host.catalog.iter().find(|node| node.id == "tx.send").unwrap().number;
             let prefix = format!("{number:02} ");
             let first = tree.nodes.iter().find_map(|(_, n)| {
                 (n.role() == Role::Button && n.label()?.starts_with(&prefix)).then(|| n.bounds()).flatten()
@@ -975,7 +1141,7 @@ mod tests {
             width: 540., height: 320., action: None,
         };
         host.panel.request_focus();
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(540., 360., 1.).unwrap();
         for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
@@ -1007,7 +1173,7 @@ mod tests {
             width: 540., height: 128., action: None,
         };
         host.panel.request_focus();
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(540., 360., 1.).unwrap();
         for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }

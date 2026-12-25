@@ -12,7 +12,13 @@ Release notes are the text users read to decide whether to update, written by ha
 1. Decide which pull requests the notes cover. Under `release/X.Y` branches (ADR-020), earlier release tags live on their own `release/X.Y` branches rather than as ancestors of `main` or the next `release/X.Y` branch, so the previous tag is the highest earlier release tag by semantic version:
    - Stable release or patch: the pull requests merged from the previous stable release's tag up to the commit being released, excluding commits already cherry-picked into that previous release
    - Beta: the pull requests merged from the previous release tag by semantic version (the previous beta, or the previous stable release for the first beta) up to the commit being released, excluding commits already cherry-picked into it
-2. Compare the range with `python tools/changelog.py print` (for both stable releases and betas) alongside `git log --first-parent --merges <previous tag>..<commit>`. `changelog.py` drops commits that already shipped in `<previous tag>` via `git cherry-pick -x` or patch-id, whereas raw `git log` still lists their `main` pull requests. For a stable release or patch, start `docs/release-notes/<version>.md` with `python tools/changelog.py scaffold-notes` (`mise run changelog:notes`), which lists the pull requests in range under `## 🔧 Internal changes` in three groups (compatibility-changing, user-facing and internal-only) without overwriting an existing file. When running `print` or `scaffold-notes` before `package.json` is bumped, pass `--version <version>` (otherwise both default to `package.json`'s current version and fail if its tag already exists).
+2. Compare the range with `python tools/changelog.py print` (for both stable releases and betas) alongside the pull requests in the history:
+
+   ```sh
+   git log --merges --format=%s <previous tag>..<commit> | grep -E '^Merge pull request #|\(#[0-9]+\)$'
+   ```
+
+   Do not add `--first-parent`. `main` comes into `release/X.Y` as one merge, and `--first-parent` shows only that merge. `scaffold-notes` follows the first parent too, so it puts every commit from `main` under the number of the pull request that merged `main`; take the numbers from the list above. `changelog.py` drops commits that already shipped in `<previous tag>` via `git cherry-pick -x` or patch-id, whereas raw `git log` still lists their `main` pull requests. For a stable release or patch, start `docs/release-notes/<version>.md` with `python tools/changelog.py scaffold-notes` (`mise run changelog:notes`), which lists the pull requests in range under `## 🔧 Internal changes` in three groups (compatibility-changing, user-facing and internal-only) without overwriting an existing file. When running `print` or `scaffold-notes` before the version bump, pass `--version <version>` (otherwise both take the version in `native/app/Cargo.toml` and fail if its tag already exists).
 3. Candidates and the draft are built from the tip of `release/X.Y` after the version bump pull request is merged. When you drafted the notes earlier, add any pull requests that merged beforehand (and, for a stable release or patch, update the `CHANGELOG.md` date anchor in `docs/release-notes/<version>.md` if `scaffold-notes` ran before `changelog.py write` and the section's date differs, landing that update on `release/X.Y` via pull request before building the candidates) before putting the notes in the draft.
 4. Check where the notes go. For a stable release or patch, write `docs/release-notes/<version>.md` on `release/X.Y`, use it as the body of the GitHub release, and bring it back into `main` with `CHANGELOG.md` after publishing (the release skill). For a beta, write the notes neither in `docs/release-notes/` nor in `CHANGELOG.md`; they are only the body of the prerelease.
 
@@ -33,14 +39,12 @@ Do not write about a feature that is not implemented as if it were. When only th
 
 ## 3. Put the notes together
 
-The structure follows the authoritative format. Only the main points are listed here.
+The structure is in the authoritative format, for a beta's body as well ("The body of a beta" lists what differs), and `check-notes` in section 6 checks what a pattern can tell of it. These points need your judgment:
 
-- Write the notes in English only, under the title `# ASTAROT <version>`. Do not add a Japanese version, a link to one or a divider (`---`) for one. A beta's notes are in English only too (decision of 2026-11-29, which replaces the bilingual beta notes of the decision of 2026-11-25).
-- Write the opening paragraph without a heading, in 2 to 4 sentences, about the biggest change in the version. If there is a privacy or security fix, mention it in the opening paragraph too.
-- For each change that matters to users, make a heading of "one emoji + a short title" and write the body in paragraphs. Use a list only when you list three or more things.
-- Do not add a `## Breaking Changes` heading (unlike `CHANGELOG.md` and the initial draft skeleton). Describe user-visible changes under their item headings, put what is no longer compatible and what users must do when updating from the previous stable release under `## ⚠️ When you update`, and put limitations and what could not be checked before publishing (on real machines, with headsets and so on) under `## 🐞 Known issues`. Place both after the other items and before the internal changes, and leave out either section when there is nothing to write.
-- Under `## 🔧 Internal changes`, make each item one short line and end it with the pull request numbers. Write the numbers as `(#1, #2)`, and combine consecutive numbers as in `#1121〜#1123`.
-- At the end of the section, a stable release puts a link to this version's section of `CHANGELOG.md`. A beta puts a note that it is not in `CHANGELOG.md` and a link to the page that compares it with the previous version's tag. Both then end with the Code signing policy line that the format gives.
+- If there is a privacy or security fix, mention it in the opening paragraph too.
+- Write the body in paragraphs. Use a list only when you list three or more things.
+- Describe user-visible changes under their item headings, not under a `## Breaking Changes` heading as in `CHANGELOG.md`. What is no longer compatible, and what users must do, goes under "When you update". Limitations, and what could not be checked before publishing (on real machines, with headsets and so on), go under "Known issues".
+- Combine consecutive pull request numbers, as in `(#1121〜#1123)`.
 
 In a beta's notes, write these three things in the paragraph after the opening paragraph.
 
@@ -68,15 +72,21 @@ Readers have no knowledge of audio processing or programming. Follow "User-facin
 
 ## 6. Check
 
-1. Pass the prose check with `--user`. The check treats a file as release notes only when its path starts with `docs/release-notes/`: it then allows emoji in headings and also checks the form of line breaks (`tools/text-gates/src/writing.rs`).
+1. Check the form. Pass the file of a beta's notes, which may have any name.
+
+   ```sh
+   python tools/changelog.py check-notes docs/release-notes/<version>.md
+   ```
+
+2. Pass the prose check with `--user`. The check treats a file as release notes only when its path starts with `docs/release-notes/`: it then allows emoji in headings and also checks the form of line breaks (`tools/text-gates/src/writing.rs`).
 
    ```sh
    cargo run --locked -p text-gates -- writing --file docs/release-notes/<version>.md --user
    ```
 
    A beta's notes are not kept in the repository, so copy them into `docs/release-notes/` in the worktree for the check and delete them right after. Do not commit them.
-2. Check that the text the notes quote in "" is in `locales/en.yml` exactly as written. Check names from before a change in `locales/en.yml` at the previous version's tag.
-3. For a stable release, check the links with `python tools/dev.py check --scope links`. Some links to the comparison page and to the release cannot be opened until the release is published.
+3. Check that the text the notes quote in "" is in `locales/en.yml` exactly as written. Check names from before a change in `locales/en.yml` at the previous version's tag.
+4. For a stable release, check the links with `python tools/dev.py check --scope links`. Some links to the comparison page and to the release cannot be opened until the release is published.
 
 ## 7. Put the notes into the draft
 

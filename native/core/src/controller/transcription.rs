@@ -16,6 +16,7 @@
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
 use super::audio_devices::{CaptureOwner, Reopened, Source, SourceGuard};
+use super::messages::plan::node_values::TextSource;
 use super::messages::{Guard, Recognized};
 use super::routes::{Builder, OPEN, WAIT};
 use super::{Core, ok};
@@ -162,6 +163,10 @@ pub struct Transcription {
     /// start that turned it on counts, not one that failed or found it on.
     mic_on_losses: AtomicU64,
     pub(crate) realtime: super::realtime_asr::Realtime,
+    /// The engines of the running workflow's recognition nodes, of the microphone and of the
+    /// speaker. `None` follows the settings. Set as the workflow is switched, while nothing
+    /// listens; nothing else is locked under it.
+    node_engines: Mutex<[Option<&'static str>; 2]>,
     /// `utterance_diagnostics`: the speech timings of both paths, summed up in `process.log`
     /// (decision 15).
     pub(crate) diagnostics: Diagnostics,
@@ -186,9 +191,22 @@ impl Transcription {
                 mute_sync_losses: AtomicU64::new(0),
                 mic_on_losses: AtomicU64::new(0),
                 realtime: super::realtime_asr::Realtime::new(config),
+                node_engines: Mutex::default(),
                 diagnostics: Diagnostics::new(log),
             }
         })
+    }
+
+    /// Takes the engines of the recognition nodes, as their workflow is made the running one.
+    /// Answers whether they changed.
+    pub(crate) fn set_node_engines(&self, engines: [Option<&'static str>; 2]) -> bool {
+        let mut held = self.node_engines.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::replace(&mut *held, engines) != engines
+    }
+
+    /// The engine the running workflow's node recognizes `source` with, where it has one.
+    pub(crate) fn node_engine(&self, source: Source) -> Option<&'static str> {
+        self.node_engines.lock().unwrap_or_else(|e| e.into_inner())[index(source)]
     }
 
     /// How many times mute sync has been lost ([`Core::lose_mute_sync`]).
@@ -257,7 +275,7 @@ impl Transcription {
         super::MicMuteHooks { held_back, sync_lost }
     }
 
-    fn core(&self) -> Option<Arc<Core>> {
+    pub(super) fn core(&self) -> Option<Arc<Core>> {
         self.core.get().and_then(Weak::upgrade)
     }
 
@@ -399,15 +417,49 @@ impl Core {
         }
     }
 
-    /// `_realtimeToggles`: the main switches start realtime recognition (Linux always, Windows
-    /// with the local engine) instead of the recorder.
-    pub(crate) fn realtime_toggles(&self) -> bool {
+    /// The engine that recognizes `source`: the one of the running workflow's node, or the one
+    /// the settings choose for a node without one. `None` until one is chosen.
+    pub(crate) fn recognition_engine(&self, source: Source) -> Option<String> {
+        match self.transcription.node_engine(source) {
+            Some(engine) => Some(engine.to_owned()),
+            None => self.config().read(keys::SELECTED_TRANSCRIPTION_ENGINE).filter(|engine| !engine.trim().is_empty()),
+        }
+    }
+
+    /// `_realtimeToggles`: the main switch of `source` starts realtime recognition (Linux always,
+    /// Windows with the local engine) instead of the recorder.
+    pub(crate) fn realtime_toggles(&self, source: Source) -> bool {
         match self.config().environment().platform {
             crate::config::Platform::Linux => true,
-            crate::config::Platform::Windows => {
-                self.config().read(keys::SELECTED_TRANSCRIPTION_ENGINE).unwrap_or_default() == crate::languages::LOCAL_SPEECH_ENGINE
-            }
+            crate::config::Platform::Windows => self.recognition_engine(source).as_deref() == Some(crate::languages::LOCAL_SPEECH_ENGINE),
         }
+    }
+
+    /// Why the engine of the running workflow's node cannot recognize `source` on this PC. The
+    /// recorder of the services' engines is Windows only: on Linux a node of one is refused, as
+    /// speech.cpp would run under its name.
+    pub(crate) fn node_engine_refused(&self, source: Source) -> bool {
+        self.config().environment().platform == crate::config::Platform::Linux
+            && self.transcription.node_engine(source).is_some_and(|engine| engine != crate::languages::LOCAL_SPEECH_ENGINE)
+    }
+
+    /// Whether Mic input, and Listening, recognizes with the local engine when turned on.
+    pub(crate) fn local_recognition(&self) -> [bool; 2] {
+        [Source::Mic, Source::Speaker].map(|source| {
+            self.realtime_toggles(source)
+                && self.recognition_engine(source).is_some()
+                && !self.node_engine_refused(source)
+        })
+    }
+
+    /// Whether Mic input's, and Listening's, legacy recorder runs with VAD enabled when turned on.
+    pub(crate) fn recorder_vad_active(&self) -> [bool; 2] {
+        let config = self.config();
+        [(Source::Mic, keys::MIC_ENABLE_VAD), (Source::Speaker, keys::SPEAKER_ENABLE_VAD)].map(|(source, key)| {
+            !self.realtime_toggles(source)
+                && self.recognition_engine(source).is_some()
+                && config.read(key)
+        })
     }
 
     /// `_disableTranscriptionAfterPipelineErrorLocked`: both switches off, told to the UI.
@@ -468,15 +520,10 @@ impl Core {
         payload
     }
 
-    /// The candidate languages of a source (`_transcribe`): its enabled own or target slots.
+    /// The candidate languages of a source (`_transcribe`): its enabled own or target slots, of the
+    /// language preset that translates what it says.
     fn candidates(&self, source: Source, engine: &str) -> Vec<Candidate> {
-        let config = self.config();
-        let tab = config.read(keys::SELECTED_TAB_NO);
-        let slots = if source == Source::Mic {
-            config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab).clone()
-        } else {
-            config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab).clone()
-        };
+        let slots = self.heard_languages(if source == Source::Mic { TextSource::Mic } else { TextSource::Speaker });
         let mut candidates = Vec::new();
         for (_, slot) in slots.enabled() {
             let (language, country) = (slot.language.as_str(), slot.country.as_str());
@@ -492,12 +539,12 @@ impl Core {
         candidates
     }
 
-    /// The configured engine (`_resolve_api_transcription_kwargs` and the checks of
+    /// The engine of `source` (`_resolve_api_transcription_kwargs` and the checks of
     /// `AudioTranscriber.__init__`); `Err` names why it cannot start.
-    fn recognizer(&self) -> Result<Recognizer, UiErrorCode> {
+    fn recognizer(&self, source: Source) -> Result<Recognizer, UiErrorCode> {
         let config = self.config();
-        let engine = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
-        let Some(engine) = engine.as_str() else { return Err(UiErrorCode::TranscriptionEngineNotSelected) };
+        let engine = self.recognition_engine(source);
+        let Some(engine) = engine.as_deref() else { return Err(UiErrorCode::TranscriptionEngineNotSelected) };
         let endpoints = &self.services().transcription.endpoints;
         let key = |name: &str| config.read(keys::TRANSCRIPTION_AUTH_KEYS).get(name).unwrap_or_default().to_owned();
         let selected = |name: Setting<Option<String>>| config.read(name).unwrap_or_default();
@@ -636,7 +683,7 @@ impl Core {
             return Err(StartError::Device);
         };
         let recognize = if new_transcript {
-            match self.recognizer() {
+            match self.recognizer(source) {
                 Ok(recognizer) => {
                     let core = Arc::downgrade(self);
                     // `asr_attempts` and `asr_successes` of this recorder, for `[ASR-stats]`.
@@ -752,6 +799,7 @@ impl Core {
                     language: transcript.language,
                     id: None,
                     asr_ms: Some(transcript.asr_ms),
+                    reading: None,
                 };
                 let source = match source {
                     Source::Mic => super::messages::Source::Mic,
@@ -867,20 +915,18 @@ impl Core {
         }
     }
 
-    /// Whether `SELECTED_TRANSCRIPTION_ENGINE` is unset (`null`, empty, or whitespace-only).
-    pub(crate) fn transcription_engine_unselected(&self) -> bool {
-        self.config()
-            .read_json(keys::SELECTED_TRANSCRIPTION_ENGINE)
-            .as_str()
-            .is_none_or(|value| value.trim().is_empty())
-    }
-
     /// `setEnableTranscriptionSend` / `setEnableTranscriptionReceive`.
     pub(crate) fn set_enable_transcription(self: &Arc<Self>, source: Source, on: TranscriptionOn) -> Reply {
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
         let Ok(microphone) = self.microphone.recognition(source) else {
             return Reply::conflict(super::microphone::IN_USE.as_str());
         };
+        // A stop of everything closes the link to VRChat, and mute sync holds the microphone back
+        // until VRChat answers on it.
+        if source == Source::Mic && self.config().read(keys::VRC_MIC_MUTE_SYNC) && let Some(adapters) = self.adapters() {
+            let epoch = self.delivery_epoch();
+            adapters.reopen_osc(&|| self.delivery_epoch() == epoch);
+        }
         // Mic input's ON counts the losses of mute sync from when it was received; one that did
         // not come through the queue counts from here. A loss since then stops a start on the
         // recorder (RR-03), and a loss since Mic input last started declines Settings' resume
@@ -888,10 +934,19 @@ impl Core {
         let losses = on.mute_sync_losses.unwrap_or_else(|| self.transcription.mute_sync_losses());
         // Safe mode counts it as on while its start waits for the server and the device (#1971),
         // and a realtime session it starts as listening through the bundled server.
-        let realtime = self.realtime_toggles();
+        let realtime = self.realtime_toggles(source);
         let _start = if realtime { self.budget_realtime_start(source) } else { self.budget_start(super::readiness::Feature::transcription(source)) };
         if realtime {
             return self.enable_realtime_toggle(source, on, losses, &microphone);
+        }
+        // The engine of a node may never have been selected in the settings, which is when it is
+        // checked otherwise (#457). Asked before the source is locked: one that cannot be used leaves the
+        // settings too, and what listens through it stops under that lock.
+        if let Some(engine) = self.transcription.node_engine(source)
+            && self.config().read(keys::SELECTED_TRANSCRIPTION_ENGINE).as_deref() != Some(engine)
+            && !self.ensure_transcription_engine(engine)
+        {
+            return Reply::error(ErrorReply::new(UiErrorCode::TranscriptionEngineUnavailable, json!(false)));
         }
         let key = flags(source).0;
         let guard = self.audio_devices().lock_source(source);
@@ -904,7 +959,7 @@ impl Core {
         if self.transcription.resume_declined(source, on.settings_resume, losses) {
             return ok(self.config().read_json(key));
         }
-        if self.transcription_engine_unselected() {
+        if self.recognition_engine(source).is_none() {
             return Reply::error(ErrorReply::new(UiErrorCode::TranscriptionEngineNotSelected, json!(false)));
         }
         // Only a start that turned Mic input on counts as its start (#1999). An ON that found it on
@@ -961,7 +1016,7 @@ impl Core {
                 self.cancel_mic_return();
             }
         }
-        if self.realtime_toggles() {
+        if self.realtime_toggles(source) {
             self.note_realtime_pause(source, off.settings_pause);
             if !self.config().read(key) {
                 return self.disable_realtime_toggle(source);
@@ -1009,7 +1064,7 @@ impl Core {
     /// the UI hears the switch off again, since a start that ran meanwhile may have answered on.
     /// When a switch request turned Mic input on after the loss, its recorder stays.
     fn after_mute_sync_lost(self: &Arc<Self>) {
-        if self.realtime_toggles() {
+        if self.realtime_toggles(Source::Mic) {
             self.set_disable_transcription(Source::Mic, TranscriptionOff { settings_pause: false });
         }
         let _guard = self.audio_devices().lock_source(Source::Mic);
@@ -1059,21 +1114,15 @@ impl Core {
     /// `_leaveTranscriptionRoute` and an engine change on the recorder: what listens through
     /// the engine that was selected stops, and the switches show off. Turning one on again
     /// starts the newly selected engine. `realtime` is the route of the previous engine.
-    pub(crate) fn leave_transcription_route(&self, realtime: bool) {
+    pub(crate) fn leave_transcription_route(&self, source: Source, realtime: bool) {
         let Some(core) = self.transcription.core() else { return };
         if realtime {
-            for source in [Source::Mic, Source::Speaker] {
-                core.transcription.revoke(source);
-                core.stop_realtime_for_recorder(source);
-            }
-            return;
-        }
-        for source in [Source::Mic, Source::Speaker] {
-            if core.config().read(flags(source).0) {
-                // The recorder stops as one, whatever the engine now is.
-                core.set_disable_transcription(source, TranscriptionOff { settings_pause: false });
-                core.run(200, &format!("/set/disable/transcription_{}", direction(source)), json!(false));
-            }
+            core.transcription.revoke(source);
+            core.stop_realtime_for_recorder(source);
+        } else if core.config().read(flags(source).0) {
+            // The recorder stops as one, whatever the engine now is.
+            core.set_disable_transcription(source, TranscriptionOff { settings_pause: false });
+            core.run(200, &format!("/set/disable/transcription_{}", direction(source)), json!(false));
         }
     }
 
@@ -1663,6 +1712,56 @@ mod tests {
         // Nothing goes to VRChat from a test.
         core.config().write(keys::SEND_MESSAGE_TO_VRC, false).unwrap();
         core
+    }
+
+    #[test]
+    fn each_source_is_recognized_by_the_engine_of_its_node() {
+        use crate::controller::messages::plan::runtimes::OWN_RUNTIME;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Arc::new(Told::default()));
+        let engines = |core: &Arc<Core>| [Source::Mic, Source::Speaker].map(|source| (core.recognition_engine(source).unwrap_or_default(), core.realtime_toggles(source)));
+        let openai = ("OpenAI_Whisper".to_owned(), false);
+        assert_eq!(engines(&core), [openai.clone(), openai.clone()]);
+        let mut plan = core.default_project().duplicate("Two engines".into());
+        for (id, kind) in [("asr.mic", "core.asr.speechcpp"), ("asr.speaker", "core.asr.deepgram")] {
+            let node = plan.graph.nodes.iter_mut().find(|node| node.id == id).unwrap();
+            (node.kind, node.version) = (kind.into(), OWN_RUNTIME);
+        }
+        let plan = core.save_project(plan).unwrap();
+        assert_eq!(engines(&core), [openai.clone(), openai], "saved, and not the running workflow");
+        assert!(core.select_project(plan, core.delivery_epoch()));
+        let own = [("SpeechCpp".to_owned(), true), ("Deepgram".to_owned(), false)];
+        assert_eq!(engines(&core), own);
+        assert_eq!(core.recognizer(Source::Speaker).unwrap().engine.name(), "Deepgram");
+
+        // Another choice in the settings neither changes nor stops what a node runs.
+        let listening = keys::ENABLE_TRANSCRIPTION_RECEIVE;
+        core.config().write(listening, true).unwrap();
+        core.update_transcription_engine(Some(json!("Groq_Whisper")));
+        assert_eq!(engines(&core), own);
+        assert!(core.config().read(listening));
+        core.config().write(listening, false).unwrap();
+
+        // The built-in workflow follows the settings, and what listens through them stops.
+        assert!(core.select_project(core.default_project(), core.delivery_epoch()));
+        let groq = ("Groq_Whisper".to_owned(), false);
+        assert_eq!(engines(&core), [groq.clone(), groq]);
+        core.config().write(listening, true).unwrap();
+        core.update_transcription_engine(Some(json!("Deepgram")));
+        assert!(!core.config().read(listening));
+    }
+
+    #[test]
+    fn linux_refuses_a_node_of_a_service_and_never_runs_speech_cpp_under_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::controller::test_support::core_for(dir.path(), Platform::Linux);
+        let _ = crate::controller::routes(&core);
+        core.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_string())).unwrap();
+        assert!(core.transcription.set_node_engines([Some("Groq_Whisper"), Some("SpeechCpp")]));
+        assert_eq!([Source::Mic, Source::Speaker].map(|source| core.node_engine_refused(source)), [true, false]);
+        let answer = turn_on(&core, Source::Mic);
+        assert_eq!(answer["error_code"], UiErrorCode::TranscriptionEngineUnavailable.as_str(), "{answer}");
+        assert!(!core.config().read(keys::ENABLE_TRANSCRIPTION_SEND));
     }
 
     // RR-01 (#1999): turning Mic input off revoked the delivery epoch, then waited for the

@@ -72,6 +72,43 @@ fn check_restart_order(height: f32) {
     assert!(commands.drain().is_empty(), "moving focus must not restart the app");
 }
 
+/// Each step of the size draws the settings anew, and some of them in another layout.
+#[test]
+fn the_keyboard_sets_the_ui_size_from_end_to_end() {
+    use cpui::Key;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    // The default window, and one that is wide at 100% and narrow at 200%.
+    for (width, height) in [(870.0, 654.0), (1280.0, 720.0)] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = open_temp_config(dir.path());
+        let fonts = FontConfig::default();
+        let mut target = Offscreen::with_fonts(width, height, 1.0, &fonts.to_cpui_font_set()).unwrap();
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("test", true), fonts).with_bench_disabled();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut press = |ctx: &mut Context, app: &mut SettingsApp, key: Key| {
+            ctx.input.push_key(key);
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, app);
+            }
+            let tree = ctx.accessibility();
+            tree.nodes.iter().find(|(id, _)| *id == tree.focus).and_then(|(_, node)| node.label().map(str::to_owned))
+        };
+        app.settings_frame_mut().open_page(PageId::Appearance);
+        assert!((0..80).any(|_| press(&mut ctx, &mut app, Key::Tab).as_deref() == Some("UIサイズ")));
+        for (key, end) in [(Key::Right, 200), (Key::Left, 40), (Key::Right, 100)] {
+            while config.read(keys::UI_SCALING) != end {
+                let before = config.read(keys::UI_SCALING);
+                let focused = press(&mut ctx, &mut app, key);
+                let now = config.read(keys::UI_SCALING);
+                assert_eq!(focused.as_deref(), Some("UIサイズ"), "{width}×{height}, from {before}% to {now}%");
+                assert_ne!(now, before, "{width}×{height}: the key changes the size");
+            }
+        }
+    }
+}
+
 /// The UI size slider saves when it is let go (`DESIGN.md`): while the pointer holds it, the
 /// number follows the pointer and neither the setting nor the screen's size changes.
 #[test]
@@ -220,5 +257,63 @@ fn the_slider_and_reset_fit_after_narrowing_at_double_size() {
         assert!(slider.width() >= 80.0 && slider.x1 <= width as f64, "{slider:?}");
         assert!(reset.x1 <= width as f64 && reset.width() > 0.0, "{reset:?}");
         assert!(nodes.iter().any(|(_, n)| n.value() == Some("200%")));
+    }
+}
+
+/// A new size lays the page out again, with the rows over the slider taller or shorter. The
+/// slider and the way back to 100% stay where the user can go on with them, also in a window that
+/// is too low for the page to scroll on its own at the new size.
+#[test]
+fn the_slider_and_reset_stay_in_view_when_the_size_changes() {
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    // With a smaller size the slider is further down than the lower window is high.
+    for (from, to, height) in [(100, 150, 654.0), (100, 200, 654.0), (200, 120, 480.0)] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = open_temp_config(dir.path());
+        config.write(keys::UI_SCALING, from).unwrap();
+        let fonts = FontConfig::default();
+        let mut target = Offscreen::with_fonts(870.0, height, 1.0, &fonts.to_cpui_font_set()).unwrap();
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("test", true), fonts).with_bench_disabled();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        assert!(app.settings_frame_mut().open_setting("display.scaling"));
+        for _ in 0..4 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let place = |ctx: &Context, role: Role| {
+            let nodes = ctx.accessibility().nodes;
+            let label = if role == Role::Slider { "UIサイズ" } else { "100%に戻す" };
+            nodes.iter().find(|(_, n)| n.role() == role && n.label() == Some(label)).unwrap().1.bounds().unwrap()
+        };
+        // The thumb is 16 px wide and stays inside the track.
+        let track = place(&ctx, Role::Slider);
+        let x = track.x0 + 8.0 + (track.width() - 16.0) * f64::from(to - 40) / 160.0;
+        ctx.input.pointer = Some((x as f32, ((track.y0 + track.y1) / 2.0) as f32));
+        for (pressed, down, released) in [(true, true, false), (false, false, true), (false, false, false)] {
+            (ctx.input.pressed, ctx.input.down, ctx.input.released) = (pressed, down, released);
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let saved: i64 = config.read(keys::UI_SCALING);
+        assert_eq!(saved, i64::from(to));
+        let body = app.last_layout().unwrap().body_rect;
+        for role in [Role::Slider, Role::Button] {
+            let at = place(&ctx, role);
+            let (top, bottom) = (f64::from(body.y), f64::from(body.y + body.h));
+            assert!(at.y0 >= top && at.y1 <= bottom, "{from}% to {to}%: {role:?} at {at:?} in {body:?}");
+        }
+        // Only the change brings it into view: the page scrolls on from there.
+        let kept = place(&ctx, Role::Slider);
+        ctx.input.pointer = Some((body.x + 8.0, body.y + body.h / 2.0));
+        ctx.input.scroll = -2000.0;
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let scrolled = place(&ctx, Role::Slider);
+        assert!(scrolled.y0 > kept.y0 + 1.0, "{from}% to {to}%: the wheel moves {kept:?} to {scrolled:?}");
+        config.close();
     }
 }

@@ -1,6 +1,7 @@
 //! The managed route on a private PipeWire graph with the real `astarot-voice-gate`, heard through
-//! the managed microphone (`test_private_direct_suppression_keeps_tts_audible_and_requires_resume`
-//! of `tests/voice/test_spoken_route_native.py`, decision 1 of #732): a tone stands for the
+//! the managed microphone (ported from
+//! `test_private_direct_suppression_keeps_tts_audible_and_requires_resume` of the Python backend's
+//! `tests/voice/test_spoken_route_native.py`, v0.5.2; decision 1 of #732): a tone stands for the
 //! converted voice in the VC input (440 Hz) and another for speech in the TTS input (880 Hz).
 //!
 //! - Suppressing the direct voice keeps speech audible and silences the VC input; without it
@@ -142,6 +143,7 @@ fn node(name: &str, media_class: &str) -> Endpoint {
 }
 
 /// One graph for every step: the environment that points at it is the process's.
+// CT-23 (docs/spec/contracts.md): a route that is not as expected is muted.
 #[test]
 #[ignore = "starts a private PipeWire and WirePlumber and builds astarot-voice-gate; the Linux CI runs it"]
 fn suppressing_the_direct_voice_keeps_speech_audible_and_a_drift_mutes_the_route() {

@@ -207,7 +207,7 @@ fn starting_recognition_on_a_new_install_sends_nothing_to_the_chatbox_until_send
     run.capture.hear(Source::Mic, &[quiet(200), speech(900), quiet(1200)]);
     // The line is shown, and its row says a setting kept it from VRChat.
     assert_eq!(run.heard(mark, "/run/transcription_send_mic_message")["result"], json!({
-        "original": { "message": "こんにちは", "transliteration": [] }, "translations": [], "delivery_reason": "vrchat_off",
+        "original": { "message": "こんにちは", "transliteration": [] }, "translations": [], "delivery_reason": "vrchat_off", "desktop_caption": false,
     }));
     run.ui.wait_from(mark, "the flow panel's trace", |l| l["endpoint"] == "/run/io_trace" && l["result"]["input"] == "voice");
 
@@ -344,6 +344,13 @@ fn the_speaker_is_heard_through_a_whisper_api_at_44_1_khz() {
     // One target language (the default English): the request names it.
     assert!(fields.iter().any(|f| f == "model=distil-whisper&language=en&response_format=verbose_json"), "{fields:?}");
     assert!(run.chatbox_text(Duration::from_millis(500)).is_none(), "received messages stay off the chatbox by default");
+    // What was heard is timed too, from the start of its recognition. That it did not go to the
+    // chatbox is what the user expects, and is not told.
+    let trace = run.ui.wait_from(mark, "the line's times", |l| l["endpoint"] == "/run/io_trace")["result"].clone();
+    assert_eq!((trace["input"].as_str(), trace["origin"].as_str(), trace["text"].as_str()), (Some("speaker"), Some("recognition"), Some("こんにちは")));
+    assert!(trace["stages"]["recognition"].is_u64() && trace["stages"]["deliver"].is_u64(), "{trace}");
+    assert_eq!(trace["outputs"], json!({}), "{trace}");
+    assert!(!run.process_log().contains("こんにちは"), "recognised text reached process.log");
     run.ui.stop();
 }
 

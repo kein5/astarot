@@ -32,12 +32,12 @@ use astarot_i18n::keys::{path_picker, speech_servers, voice, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest};
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, setting_group_with_hint, setting_row_with_focus, setting_toggle_row, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::core_link::voice_settings::Routing;
-use crate::setting_rows::{ChoiceRow, TextSpec, Texts, Writes, choice_row, land, page_pointer, range_placeholder, said_under, text_field};
+use crate::setting_rows::{Again, ChoiceRow, TextSpec, Texts, Writes, choice_row, land, listed_choice_row, page_pointer, range_placeholder, said_under, text_field};
 use crate::settings_frame::{PageId, PageUi, sections};
 
 /// How often the direct voice state is read while the page is shown.
@@ -572,10 +572,12 @@ impl RvcPage {
         let source = chosen.as_ref().and_then(|key| self.sources.iter().find(|source| source.key() == *key)).cloned();
 
         page.section(ui, sections::RVC, |ui, page| {
-            setting_group(ui, theme, &astarot_i18n::keys::cpui::RVC_GROUP.to_string(), |ui| {
-                ui.text(voice::VC_RVC_HINT.to_string()).text_size(theme.typography.description).text_color(theme.palette.description_text);
-                ui.text(voice_ui::RVC_LATENCY_HINT.to_string()).text_size(theme.typography.description).text_color(theme.palette.description_text);
+            let group_hint = format!("{}\n{}", voice::VC_RVC_HINT, voice_ui::RVC_LATENCY_HINT);
+            setting_group_with_hint(ui, theme, &astarot_i18n::keys::cpui::RVC_GROUP.to_string(), Some(&group_hint), |ui| {
                 status_readout(ui, theme, status.tone(), &status.words());
+                if saved["rvc_device"].as_str().is_none_or(|device| matches!(device, "" | "auto" | "cpu")) {
+                    status_readout(ui, theme, ReadoutTone::Warning, &voice_ui::RVC_CPU_LOAD_WARNING.to_string());
+                }
                 if self.state.get("notice").and_then(Value::as_str) == Some("seed_vc_moved_to_rvc") {
                     status_readout(ui, theme, ReadoutTone::Info, &voice_ui::SEED_VC_MOVED_TO_RVC.to_string());
                 }
@@ -608,12 +610,13 @@ impl RvcPage {
                 } else {
                     voice_ui::MIC_UNREADY
                 };
+                let sep = tr!(astarot_i18n::keys::companion::LIST_SEPARATOR).to_string();
                 let setup = [
                     if runtime_set { voice_ui::RUNTIME_SET } else { voice_ui::RUNTIME_UNSET }.to_string(),
                     if model_set { speech_servers::MODEL_SET } else { speech_servers::MODEL_UNSET }.to_string(),
                     route_words.to_string(),
                 ]
-                .join(" · ");
+                .join(&sep);
                 let tone = if runtime_set && model_set && route_ready { ReadoutTone::Info } else { ReadoutTone::Warning };
                 status_readout(ui, theme, tone, &setup);
                 // The runtimes and the models offered for download are fetched, each after its
@@ -653,31 +656,33 @@ impl RvcPage {
                     let label = label.to_string();
                     let saved_path = saved[name].as_str().unwrap_or_default().to_owned();
                     let (mut focused, mut submitted) = (false, false);
-                    setting_row_with_focus(ui, theme, &label, None, |ui| {
-                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                                let spec = TextSpec { blocked: busy.then_some(feedback::STOP_CONVERSION), range: None, id, name: &label, description: None, saved: &saved_path, placeholder: Some(&placeholder), width: None, disabled: locked, pending: saving };
-                                (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
-                                let words = if extension.is_some() { path_picker::CHOOSE_FILE } else { path_picker::CHOOSE_FOLDER }.to_string();
-                                let pick_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(name));
-                                let pick = ui.button(&words).small().outline().disabled(pick_off).aria_label([label.as_str(), words.as_str()].join(": ")).response();
-                                if !pick_off {
-                                    page.tab_stop(&pick);
-                                }
-                                focused |= pick.focused();
-                                if pick.clicked() && !pick_off {
-                                    let request = match extension {
-                                        Some(extension) => PickRequest::new(PickKind::File).title(words.clone()).filter(FileFilter::new(extension, &[extension])),
-                                        None => PickRequest::new(PickKind::Folder).title(words.clone()),
-                                    };
-                                    if dialogs.request(picker(name), request).is_err() && !dialogs.is_pending(&picker(name)) {
-                                        self.picker_missing = true;
+                    page.row(ui, id, 0.0, |ui, page| {
+                        setting_row_with_focus(ui, theme, &label, None, |ui| {
+                            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                                    let spec = TextSpec { blocked: busy.then_some(feedback::STOP_CONVERSION), range: None, id, name: &label, description: None, saved: &saved_path, placeholder: Some(&placeholder), width: None, disabled: locked, pending: saving };
+                                    (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                                    let words = if extension.is_some() { path_picker::CHOOSE_FILE } else { path_picker::CHOOSE_FOLDER }.to_string();
+                                    let pick_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(name));
+                                    let pick = ui.button(&words).small().outline().disabled(pick_off).aria_label([label.as_str(), words.as_str()].join(": ")).response();
+                                    if !pick_off {
+                                        page.tab_stop(&pick);
                                     }
-                                }
+                                    focused |= pick.focused();
+                                    if pick.clicked() && !pick_off {
+                                        let request = match extension {
+                                            Some(extension) => PickRequest::new(PickKind::File).title(words.clone()).filter(FileFilter::new(extension, &[extension])),
+                                            None => PickRequest::new(PickKind::Folder).title(words.clone()),
+                                        };
+                                        if dialogs.request(picker(name), request).is_err() && !dialogs.is_pending(&picker(name)) {
+                                            self.picker_missing = true;
+                                        }
+                                    }
+                                });
+                                said_under(ui, theme, None, self.texts.problem(id));
                             });
-                            said_under(ui, theme, None, self.texts.problem(id));
+                            focused
                         });
-                        focused
                     });
                     if let Some(typed) = self.texts.settle(id, &saved_path, focused, submitted)
                         && let Some(link) = link
@@ -709,17 +714,17 @@ impl RvcPage {
                 options.extend(self.sources.iter().map(|source| (source.key(), source.label.clone())));
                 let hint = if to_device { voice::INPUT_SELECTION_HINT_DEVICE } else { voice::INPUT_SELECTION_HINT };
                 let value = chosen.clone().unwrap_or_default();
-                if let Some(picked) = choice_row(
+                let (picked, refresh) = listed_choice_row(
                     ui,
                     theme,
                     page,
                     ChoiceRow { blocked: busy.then_some(feedback::STOP_CONVERSION), id: rows::SOURCE, label: voice::INPUT_SOURCE, description: Some(hint), value: &value, options: &options, disabled: busy, refusal: None },
-                ) {
+                    Again { words: voice::REFRESH_INPUTS, disabled: !ready || self.sources_read.is_pending() },
+                );
+                if let Some(picked) = picked {
                     self.choose(picked);
                 }
-                let refresh = ui.button(voice::REFRESH_INPUTS.to_string()).small().outline().disabled(!ready || self.sources_read.is_pending()).response();
-                page.tab_stop(&refresh);
-                if refresh.clicked()
+                if refresh
                     && let Some(link) = link
                 {
                     self.sources_read.send(link, &endpoint::get_data("direct_voice_sources"), None);
@@ -783,8 +788,8 @@ impl RvcPage {
         // How the worker converts: read at Start, tuned rarely.
         page.advanced(ui, |ui, page| {
             page.section(ui, sections::RVC_WORKER, |ui, page| {
-                setting_group(ui, theme, &voice_ui::RVC_WORKER_TITLE.to_string(), |ui| {
-                    ui.text(voice_ui::RVC_WORKER_HINT.to_string()).text_size(theme.typography.description).text_color(theme.palette.description_text);
+                let worker_hint = voice_ui::RVC_WORKER_HINT.to_string();
+                setting_group_with_hint(ui, theme, &voice_ui::RVC_WORKER_TITLE.to_string(), Some(&worker_hint), |ui| {
                     let device_words = Key::find(&format!("voice.vc_rvc_device_{}", saved["rvc_device"].as_str().unwrap_or("auto")))
                         .map_or_else(|| saved["rvc_device"].as_str().unwrap_or("auto").to_owned(), |key| key.to_string());
                     let threads = match saved["rvc_threads"].as_u64() {
@@ -818,19 +823,22 @@ impl RvcPage {
                     self.number_row(ui, theme, page, config, link, "rvc_threads", rows::THREADS, voice::VC_RVC_THREADS, &saved, locked, saving, Some(range_placeholder(0, MAX_THREADS)));
                     let label = voice::VC_RVC_HIGHPASS.to_string();
                     let on = saved["rvc_highpass"].as_bool().unwrap_or(true);
-                    let mut pressed = false;
+                    let mut switch_resp = None;
                     let reason = busy.then(|| feedback::STOP_CONVERSION.to_string());
                     if let Some(words) = &reason {
                         status_readout(ui, theme, ReadoutTone::Info, words);
                     }
-                    setting_row_with_focus(ui, theme, &label, reason.as_deref(), |ui| {
+                    let interaction = setting_toggle_row(ui, theme, &label, reason.as_deref(), |ui| {
                         let mut shown = on;
-                        let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled: locked, name: Some(&label), description: reason.as_deref(), ..SwitchOptions::default() });
+                        let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled: locked, name: Some(&label), description: reason.as_deref(), at_row_end: true, ..SwitchOptions::default() });
                         land(ui, page, rows::HIGHPASS, &response, locked);
-                        pressed = response.changed() && !locked;
-                        response.focused()
+                        let focused = response.focused();
+                        switch_resp = Some(response);
+                        focused
                     });
-                    if pressed && let Some(link) = link {
+                    if switch_resp.as_ref().is_some_and(|switch| interaction.toggle_switch(ui, switch, locked))
+                        && let Some(link) = link
+                    {
                         self.save(config, link, "rvc_highpass", json!(!on));
                     }
                     // The block length is set on the advanced page.

@@ -285,14 +285,18 @@ impl App {
     }
 
     fn closed(&self) -> Closed {
-        match self.heard("the conversation ends", |u| matches!(u, Update::Closed(_))) {
-            Update::Closed(closed) => closed,
+        self.closed_with_playing().0
+    }
+
+    fn closed_with_playing(&self) -> (Closed, bool) {
+        match self.heard("the conversation ends", |u| matches!(u, Update::Closed { .. })) {
+            Update::Closed { reason, playing } => (reason, playing),
             _ => unreachable!(),
         }
     }
 
     fn is_open(&self) -> bool {
-        !self.updates.lock().unwrap().iter().any(|u| matches!(u, Update::Closed(_)))
+        !self.updates.lock().unwrap().iter().any(|u| matches!(u, Update::Closed { .. }))
     }
 
     /// The items whose audio the app heard, with how many milliseconds of each part.
@@ -559,4 +563,35 @@ fn selected_images_replace_only_images_and_recheck_permission_before_writing() {
     app.talk().interrupt_then(move || { tx.send(()).unwrap(); });
     rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(writes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn closing_reports_whether_a_completed_answer_was_still_playing() {
+    for kind in BOTH {
+        let (service, mut app) = App::ready(kind);
+        let item = kind.answer(&service, 0, 500);
+        app.heard_audio_of(&item);
+        match kind {
+            Kind::OpenAi => service.say(json!({ "type": "response.done", "response": { "id": "resp_0", "status": "completed" } })),
+            Kind::Gemini => service.say(json!({ "serverContent": { "turnComplete": true } })),
+        }
+        app.heard("answer done", |u| *u == Update::Event(Event::AnswerDone { status: Status::Completed }));
+        assert!(app.talk.take().unwrap().stop(Duration::from_secs(5)));
+        assert_eq!(app.closed_with_playing(), (Closed::Stopped, true), "{kind:?}: stopped while playing");
+
+        let (service, mut app) = App::ready(kind);
+        let item = kind.answer(&service, 0, 500);
+        app.heard_audio_of(&item);
+        match kind {
+            Kind::OpenAi => service.say(json!({ "type": "response.done", "response": { "id": "resp_0", "status": "completed" } })),
+            Kind::Gemini => service.say(json!({ "serverContent": { "turnComplete": true } })),
+        }
+        app.heard("answer done", |u| *u == Update::Event(Event::AnswerDone { status: Status::Completed }));
+        app.talk().played(&item, 500);
+        let (done, wait) = mpsc::channel();
+        app.talk().interrupt_then(move || done.send(()).unwrap());
+        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(app.talk.take().unwrap().stop(Duration::from_secs(5)));
+        assert_eq!(app.closed_with_playing(), (Closed::Stopped, false), "{kind:?}: stopped after playback finished");
+    }
 }

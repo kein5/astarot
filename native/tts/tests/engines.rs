@@ -1,5 +1,5 @@
-//! The installed engines' clients (ADR-008) against fake engines on loopback: the Rust side of
-//! `tests/voice/test_external_speech_engines.py` (the clients).
+//! The installed engines' clients (ADR-008) against fake engines on loopback. Ported from the
+//! clients' part of the Python backend's `tests/voice/test_external_speech_engines.py` (v0.5.2).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

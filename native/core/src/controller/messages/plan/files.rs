@@ -257,25 +257,14 @@ impl Core {
         self.file_status().gaps
     }
 
-    pub fn stop_file_run(&self, id: u64) {
-        self.close_files(Some(id));
-    }
-
     pub fn stop_files(&self) {
-        self.close_files(None);
-    }
-
-    fn close_files(&self, expected: Option<u64>) {
         let mut state = self.delivery.files.state.lock().unwrap();
-        if expected.is_some_and(|id| id != state.sequence) {
-            return;
-        }
         self.delivery.files.enabled.store(false, Relaxed);
         state.run = None;
     }
 
     /// Shutdown may wait briefly after closing admission. Neither the audio
-    /// worker nor the Stop button waits here.
+    /// worker nor Stop all waits here.
     pub(crate) fn finish_files(&self) {
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
@@ -805,8 +794,8 @@ mod tests {
     fn plugin_disconnect_before_file_write_withholds_the_cue() {
         let dir = tempfile::tempdir().unwrap();
         let c = core(dir.path(), Services::default());
-        let entry = c.install_plugin(None, None).unwrap();
-        let (p, id, out) = super::super::plugin_tests::approved(&c, &entry);
+        let entry = super::super::plugin_tests::example(&c);
+        let (p, id, out) = super::super::plugin_tests::turned_on(&c, &entry);
         let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
         branch.before_file_write = Some(Box::new(move || {
             let mut draft = p.clone();
@@ -828,13 +817,13 @@ mod tests {
     fn plugin_recording_case(action: &str) {
         let dir = tempfile::tempdir().unwrap();
         let c = core(dir.path(), Services::default());
-        let entry = c.install_plugin(None, None).unwrap();
-        let (p, _, _) = super::super::plugin_tests::approved(&c, &entry);
+        let entry = super::super::plugin_tests::example(&c);
+        let (p, _, _) = super::super::plugin_tests::turned_on(&c, &entry);
         assert!(c.select_project(p.clone(), c.delivery_epoch()));
         let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
         match action {
             "remove" => branch.before_file_write = Some(Box::new(move || c.remove_plugin(&entry).unwrap())),
-            "replace" => branch.before_file_write = Some(Box::new(move || { c.install_plugin(None, Some(&entry)).unwrap(); })),
+            "replace" => branch.before_file_write = Some(Box::new(move || { c.install_plugin(&crate::plugin::Candidate::example(), Some(&entry)).unwrap(); })),
             "filter" => c.config().set("MIC_WORD_FILTER", serde_json::json!(["ASTAROT"])).map(drop).unwrap(),
             "stop" => branch.after_file_guard = Some(Box::new(move || { c.revoke_delivery(); })),
             _ => unreachable!(),
@@ -870,8 +859,8 @@ mod tests {
     fn stop_during_publication(when: StopAt, switch: bool) {
         let dir = tempfile::tempdir().unwrap();
         let c = core(dir.path(), Services::default());
-        let entry = c.install_plugin(None, None).unwrap();
-        let (p, _, _) = super::super::plugin_tests::approved(&c, &entry);
+        let entry = super::super::plugin_tests::example(&c);
+        let (p, _, _) = super::super::plugin_tests::turned_on(&c, &entry);
         assert!(c.select_project(p.clone(), c.delivery_epoch()));
         let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
         let (done, stopped) = sync_channel(1);
@@ -928,12 +917,12 @@ mod tests {
         for action in ["remove", "replace", "disconnect"] {
             let dir = tempfile::tempdir().unwrap();
             let c = core(dir.path(), Services::default());
-            let entry = c.install_plugin(None, None).unwrap();
-            let (p, id, out) = super::super::plugin_tests::approved(&c, &entry);
+            let entry = super::super::plugin_tests::example(&c);
+            let (p, id, out) = super::super::plugin_tests::turned_on(&c, &entry);
             let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
             branch.before_publish = Some(Box::new(move || match action {
                 "remove" => c.remove_plugin(&entry).unwrap(),
-                "replace" => { c.install_plugin(None, Some(&entry)).unwrap(); }
+                "replace" => { c.install_plugin(&crate::plugin::Candidate::example(), Some(&entry)).unwrap(); }
                 _ => {
                     let mut draft = p.clone();
                     draft.graph.disconnect_edge(&id, "text", &out, "text").unwrap();
@@ -959,8 +948,8 @@ mod tests {
     fn plugin_switch_never_delivers_a_pending_cue_to_the_new_workflow() {
         let dir = tempfile::tempdir().unwrap();
         let c = core(dir.path(), Services::default());
-        let entry = c.install_plugin(None, None).unwrap();
-        let (p, _, _) = super::super::plugin_tests::approved(&c, &entry);
+        let entry = super::super::plugin_tests::example(&c);
+        let (p, _, _) = super::super::plugin_tests::turned_on(&c, &entry);
         assert!(c.select_project(p.clone(), c.delivery_epoch()));
         let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
         let calls = std::sync::atomic::AtomicUsize::new(0);
@@ -1080,7 +1069,7 @@ mod tests {
     }
 
     #[test]
-    fn a_delayed_stop_cannot_close_the_next_run_and_publication_is_reported() {
+    fn each_run_reports_its_own_publication() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
         let mut p = core.default_project().duplicate("copy".into());
@@ -1089,13 +1078,12 @@ mod tests {
         assert!(core.select_project(p.clone(), core.delivery_epoch()));
         core.start_files(&p, dir.path(), core.delivery_epoch()).unwrap();
         let first = core.file_status().active.unwrap();
-        core.stop_file_run(first);
+        core.stop_files();
         core.start_files(&p, dir.path(), core.delivery_epoch()).unwrap();
         let second = core.file_status().active.unwrap();
-        core.stop_file_run(first);
-        assert_eq!(core.file_status().active, Some(second));
+        assert_ne!(first, second);
         core.file_text("chat", Instant::now(), None, Some("second"), false);
-        core.stop_file_run(second);
+        core.stop_files();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let status = core.file_status();

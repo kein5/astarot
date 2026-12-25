@@ -48,7 +48,7 @@ pub fn check(ex: &Exceptions, scan: &mut Scan) -> Result<usize> {
         scan,
     )?;
     let mut files_to_scan = vec![];
-    for dir in ["app", "i18n", "overlay", "platform", "segal-cpui", "ui", "ui-vr"] {
+    for dir in ["app", "i18n", "overlay", "platform", "segal-cpui", "ui"] {
         files(
             Path::new(&format!("native/{dir}/src")),
             ex,
@@ -130,17 +130,9 @@ impl Context<'_> {
         if self.ignored(f.line) {
             return;
         }
-        let label = match kind {
-            "jsx-text" | "rust-text" => "text".into(),
-            _ => kind.trim_start_matches("rust-").replacen(':', " ", 1),
-        };
-        let translate = if kind.starts_with("rust-") {
-            "tr!()"
-        } else {
-            "t()"
-        };
+        let label = kind.trim_start_matches("rust-").replacen(':', " ", 1);
         f.message = format!(
-            "hard-coded {label} \"{value}\": move it to locales/en.yml and locales/ja.yml and use {translate}, or mark it // i18n-exempt: <reason>"
+            "hard-coded {label} \"{value}\": move it to locales/en.yml and locales/ja.yml and use tr!(), or mark it // i18n-exempt: <reason>"
         );
         self.scan.findings.push(f.rule(kind, value));
     }
@@ -183,9 +175,7 @@ impl Context<'_> {
                     self.exempt.insert(end);
                     let before =
                         &self.code[n.start_byte() - n.start_position().column..n.start_byte()];
-                    if before.trim().is_empty()
-                        || (!self.file.ends_with(".rs") && before.trim() == "{")
-                    {
+                    if before.trim().is_empty() {
                         self.exempt.insert(end + 1);
                     }
                     return false;
@@ -210,10 +200,9 @@ pub fn collapse(s: &str) -> String {
 pub fn identifier(s: &str) -> bool {
     re!(r"^[a-z0-9_.\-:/#?=&%]+$").is_match(s)
 }
-pub fn looks_like_key(key: &str, index: &Index, rust: bool) -> bool {
+pub fn looks_like_key(key: &str, index: &Index) -> bool {
     re!(r"^[a-z][a-z0-9_]*(\.[A-Za-z0-9_]+)+$").is_match(key)
- &&!re!(r"(?i)\.(pth|index|gguf|onnx|bin|pt|ckpt|safetensors|json|ya?ml|txt|wav|mp3|ogg|flac|png|jpe?g|svg|ico|exe|dll|so|zip|tar|gz|log|md|html|css|js|ts)$").is_match(key)
- &&!(rust&&re!(r"(?i)\.(rs|toml|lock|ftl|ttf|ttc|otf)$").is_match(key))
+ &&!re!(r"(?i)\.(pth|index|gguf|onnx|bin|pt|ckpt|safetensors|json|ya?ml|txt|wav|mp3|ogg|flac|png|jpe?g|svg|ico|exe|dll|so|zip|tar|gz|log|md|html|css|js|ts|rs|toml|lock|ftl|ttf|ttc|otf)$").is_match(key)
  &&key.split_once('.').is_some_and(|(ns,_)|index.branches.contains(ns)||index.leaves.contains(ns))
 }
 pub fn scan_file(
@@ -224,24 +213,8 @@ pub fn scan_file(
     scan: &mut Scan,
 ) -> Result<()> {
     let mut parser = Parser::new();
-    #[cfg(test)]
-    let rust = file.ends_with(".rs");
-    #[cfg(not(test))]
-    let lang = tree_sitter_rust::LANGUAGE.into();
-    #[cfg(test)]
-    let lang = if rust {
-        tree_sitter_rust::LANGUAGE.into()
-    } else {
-        legacy::language(file)
-    };
-    parser.set_language(&lang)?;
+    parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
     let tree = parser.parse(code, None).ok_or("source parse interrupted")?;
-    #[cfg(test)]
-    let tree = if !rust && tree.root_node().has_error() {
-        legacy::parse_jsx_references(&mut parser, code).unwrap_or(tree)
-    } else {
-        tree
-    };
     let root = tree.root_node();
     let mut ctx = Context {
         file,
@@ -252,11 +225,6 @@ pub fn scan_file(
         exempt: HashSet::new(),
     };
     ctx.exemptions(root);
-    #[cfg(test)]
-    if !rust {
-        legacy::scan(root, &mut ctx);
-        return Ok(());
-    }
     rust::scan(root, &mut ctx);
     Ok(())
 }

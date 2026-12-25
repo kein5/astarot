@@ -7,7 +7,9 @@
 //! the instructions go with each answer this crate asks for as well as with the session.
 //!
 //! Audio is 16-bit PCM, mono, little-endian, at 24 kHz, both ways: the only PCM either service
-//! takes. Pictures go as JPEG data URLs.
+//! takes. Pictures go as JPEG data URLs. The conversation state machine assumes one audio item per
+//! response; [`OpenAi`] reports [`Observation::MultipleAudioItems`] if a response carries another
+//! audio item so the caller can record a diagnostic entry without changing behavior.
 
 use crate::connection::{self, Network, Service};
 use crate::conversation::{ProviderCommand, ProviderEvent, RATE, Status, TurnTaking};
@@ -36,11 +38,34 @@ impl Default for Options {
     }
 }
 
+/// Diagnostic events from an OpenAI Realtime session. Never carries conversation text, credentials
+/// or server IDs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Observation {
+    /// One response delivered audio under more than one item ID. Because the conversation assumes
+    /// one audio item per answer, interrupting only truncates the latest item.
+    MultipleAudioItems,
+}
+
+pub type Observer = Box<dyn FnMut(Observation) + Send>;
+
 /// Connects and opens a conversation with an OpenAI Realtime service (OpenAI, or vLLM-Omni on
 /// the user's own machine). `on_update` hears [`crate::Event::Ready`] once the settings were
 /// taken, and [`crate::Update::Closed`] when it ends.
 pub fn start(service: Service, settings: SessionSettings, options: Options, on_update: OnUpdate) -> Talk {
     let provider = OpenAi::new(settings, options.keep_images, options.image_detail);
+    session::start(Box::new(provider), options.wait, move |cancel| connection::open(&service, options.network, options.wait, POLL, cancel), on_update)
+}
+
+/// [`start`], with an observer for diagnostic events on the OpenAI Realtime connection.
+pub fn start_observed(
+    service: Service,
+    settings: SessionSettings,
+    options: Options,
+    observer: Observer,
+    on_update: OnUpdate,
+) -> Talk {
+    let provider = OpenAi::new(settings, options.keep_images, options.image_detail).with_observer(observer);
     session::start(Box::new(provider), options.wait, move |cancel| connection::open(&service, options.network, options.wait, POLL, cancel), on_update)
 }
 
@@ -265,10 +290,15 @@ impl SessionSettings {
     }
 }
 
+struct ResponseAudio {
+    response_id: String,
+    first_item: Option<String>,
+    multiple_reported: bool,
+}
+
 /// OpenAI Realtime's side of a conversation: its events read as [`ProviderEvent`]s, and the
 /// conversation's [`ProviderCommand`]s written as its events. It holds the session's settings and
 /// the pictures in the conversation.
-#[derive(Clone, Debug)]
 pub struct OpenAi {
     settings: SessionSettings,
     /// How many of the latest pictures stay in the conversation (at least 1).
@@ -277,11 +307,64 @@ pub struct OpenAi {
     /// The pictures in the conversation, oldest first.
     images: VecDeque<String>,
     image_count: u64,
+    response_audio: Option<ResponseAudio>,
+    observer: Option<Observer>,
 }
 
 impl OpenAi {
     pub fn new(settings: SessionSettings, keep_images: usize, image_detail: Option<ImageDetail>) -> OpenAi {
-        OpenAi { settings, keep_images: keep_images.max(1), image_detail, images: VecDeque::new(), image_count: 0 }
+        OpenAi {
+            settings,
+            keep_images: keep_images.max(1),
+            image_detail,
+            images: VecDeque::new(),
+            image_count: 0,
+            response_audio: None,
+            observer: None,
+        }
+    }
+
+    pub fn with_observer(mut self, observer: Observer) -> OpenAi {
+        self.observer = Some(observer);
+        self
+    }
+
+    fn observe(&mut self, observation: Observation) {
+        if let Some(observer) = &mut self.observer {
+            observer(observation);
+        }
+    }
+
+    fn note_audio_item(&mut self, response_id: &str, item_id: &str) {
+        let same_response = self
+            .response_audio
+            .as_ref()
+            .is_some_and(|current| current.response_id.is_empty() || current.response_id == response_id);
+        if !same_response {
+            self.response_audio = Some(ResponseAudio {
+                response_id: response_id.to_owned(),
+                first_item: Some(item_id.to_owned()),
+                multiple_reported: false,
+            });
+            return;
+        }
+        let mut multiple = false;
+        if let Some(current) = &mut self.response_audio {
+            if current.response_id.is_empty() {
+                current.response_id = response_id.to_owned();
+            }
+            match &current.first_item {
+                None => current.first_item = Some(item_id.to_owned()),
+                Some(first) if first != item_id && !current.multiple_reported => {
+                    current.multiple_reported = true;
+                    multiple = true;
+                }
+                _ => {}
+            }
+        }
+        if multiple {
+            self.observe(Observation::MultipleAudioItems);
+        }
     }
 
     /// The picture joins the conversation, and the oldest ones beyond what is kept leave it, so
@@ -319,10 +402,27 @@ impl TalkProvider for OpenAi {
             // it on the service's side.
             ServerEvent::SpeechStarted => vec![ProviderEvent::SpeechStarted, ProviderEvent::Interrupted],
             ServerEvent::SpeechStopped | ServerEvent::Other => Vec::new(),
-            ServerEvent::ResponseCreated { response_id } => vec![ProviderEvent::ResponseStarted { response_id }],
-            ServerEvent::Audio { response_id, item_id, pcm } => vec![ProviderEvent::AudioDelta { response_id, item_id, pcm }],
+            ServerEvent::ResponseCreated { response_id } => {
+                self.response_audio = Some(ResponseAudio {
+                    response_id: response_id.clone(),
+                    first_item: None,
+                    multiple_reported: false,
+                });
+                vec![ProviderEvent::ResponseStarted { response_id }]
+            }
+            ServerEvent::Audio { response_id, item_id, pcm } => {
+                if !pcm.is_empty() {
+                    self.note_audio_item(&response_id, &item_id);
+                }
+                vec![ProviderEvent::AudioDelta { response_id, item_id, pcm }]
+            }
             ServerEvent::Transcript { item_id, text } => vec![ProviderEvent::Transcript { item_id, text }],
-            ServerEvent::ResponseDone { response_id, status } => vec![ProviderEvent::ResponseDone { response_id, status }],
+            ServerEvent::ResponseDone { response_id, status } => {
+                if self.response_audio.as_ref().is_some_and(|current| current.response_id == response_id) {
+                    self.response_audio = None;
+                }
+                vec![ProviderEvent::ResponseDone { response_id, status }]
+            }
             ServerEvent::Error { code } => vec![ProviderEvent::Error { code }],
         })
     }
@@ -482,6 +582,43 @@ mod tests {
         let mut one = OpenAi::new(settings(Turns::server_vad()), 0, None);
         one.write(ProviderCommand::SendImage(vec![1]));
         assert_eq!(one.write(ProviderCommand::SendImage(vec![2]))[1..], [delete_item("img_1")]);
+    }
+
+    #[test]
+    fn a_second_audio_item_in_one_response_is_observed_once_per_response() {
+        use std::sync::{Arc, Mutex};
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let mut openai = OpenAi::new(settings(Turns::server_vad()), 1, None)
+            .with_observer(Box::new(move |observation| sink.lock().unwrap().push(observation)));
+        let audio = |response: &str, item: &str, delta: &str| {
+            json!({ "type": "response.output_audio.delta", "response_id": response, "item_id": item, "delta": delta }).to_string()
+        };
+
+        openai.read(&json!({ "type": "response.created", "response": { "id": "r1" } }).to_string()).unwrap();
+        openai.read(&audio("r1", "item_1", "AQACAA==")).unwrap();
+        openai.read(&audio("r1", "item_1", "AQACAA==")).unwrap();
+        openai.read(&audio("r1", "item_2", "")).unwrap();
+        openai.read(&json!({ "type": "response.done", "response": { "id": "r0", "status": "completed" } }).to_string()).unwrap();
+        assert!(seen.lock().unwrap().is_empty(), "same item, empty delta or another response's done does not report or reset");
+
+        openai.read(&audio("r1", "item_2", "AQACAA==")).unwrap();
+        openai.read(&audio("r1", "item_2", "AQACAA==")).unwrap();
+        openai.read(&audio("r1", "item_3", "AQACAA==")).unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec![Observation::MultipleAudioItems], "reported once per response");
+
+        openai.read(&json!({ "type": "response.done", "response": { "id": "r1", "status": "completed" } }).to_string()).unwrap();
+        openai.read(&audio("r1", "item_4", "AQACAA==")).unwrap();
+        openai.read(&audio("r1", "item_5", "AQACAA==")).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2, "response.done clears the previous response state");
+
+        openai.read(&audio("r2", "item_6", "AQACAA==")).unwrap();
+        openai.read(&audio("r3", "item_7", "AQACAA==")).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2, "separate responses with one item each are not reported");
+
+        openai.read(&audio("r3", "item_8", "AQACAA==")).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 3, "a response started directly with audio reports its second item");
     }
 
     proptest! {

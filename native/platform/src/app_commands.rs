@@ -60,7 +60,7 @@ pub enum AppCommand {
     /// is to do: the UI thread only learns of it. It must not ask again, or a window the user
     /// closed meanwhile would come back.
     MainWindowShown,
-    /// Open the settings.
+    /// Show the main window as [`Self::ShowMainWindow`] does, with the settings in it.
     OpenSettings,
     /// Open the control panel, or bring it to the front when it is open.
     OpenControlPanel,
@@ -72,8 +72,10 @@ pub enum AppCommand {
     Talk(TalkAction, TalkTarget),
     /// Mute, or unmute while muted.
     ToggleMute,
-    /// Turn Mic input on, or off while it is on, as the control panel's switch does.
-    ToggleMicInput,
+    /// Turn Mic input on or off, as the control panel's switch does. Nothing where it is so already.
+    SetMicInput(bool),
+    /// Ask whether to stop everything, as every other way to it does.
+    StopAll,
     /// End the app, as closing its last window does.
     Quit,
     /// End the app and start it again, for a setting that applies from the next start.

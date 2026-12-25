@@ -359,6 +359,7 @@ impl CaptionLook {
 
                 // Sample text in the headset while the look is adjusted: only with an overlay on.
                 let needs_overlay = text::sample_text_button::NEEDS_OVERLAY.to_string();
+                let sample_desc = text::sample_text_button::DESC.to_string();
                 toggle_sample = button_row(
                     ui,
                     theme,
@@ -368,7 +369,7 @@ impl CaptionLook {
                     ButtonRow {
                         id: "vr.sample_text",
                         label: text::sample_text_button::LABEL,
-                        description: Some(text::sample_text_button::DESC),
+                        description: Some(&sample_desc),
                         button: if sampling { text::sample_text_button::STOP } else { text::sample_text_button::START },
                         blocked: (!any_on).then_some(needs_overlay.as_str()),
                     },

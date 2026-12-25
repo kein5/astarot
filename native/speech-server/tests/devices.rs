@@ -122,10 +122,12 @@ fn a_bundle_is_admitted_only_with_its_pinned_executable() {
 }
 
 /// With ASTAROT_SPEECHCPP_BUNDLE naming a real `build/speechcpp`, the pinned executable is
-/// admitted and lists this PC's devices. Skipped without it: the bundle is 30 MB.
+/// admitted and lists this PC's devices. Ignored, because the bundle is 30 MB. `--ignored` runs it,
+/// and it fails when the variable is missing.
 #[test]
+#[ignore = "requires ASTAROT_SPEECHCPP_BUNDLE"]
 fn the_real_bundle_is_admitted_and_lists_devices() {
-    let Some(bundle) = std::env::var_os("ASTAROT_SPEECHCPP_BUNDLE") else { return };
+    let bundle = std::env::var_os("ASTAROT_SPEECHCPP_BUNDLE").expect("set ASTAROT_SPEECHCPP_BUNDLE");
     let binary = bundled_binary(&PathBuf::from(bundle)).unwrap();
     let rows = device_rows(&binary, &None).unwrap();
     assert!(rows.iter().any(|row| row["kind"] == "cpu"), "{rows:?}");

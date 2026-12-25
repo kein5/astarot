@@ -382,7 +382,7 @@ fn runtime_with(target: Target, gpu: bool, source: OrtSource) -> Runtime {
 }
 
 /// The runtime that holds ONNX Runtime with its CUDA provider for the app's own ONNX Runtime
-/// (local translation and chat reading; decision 2 (c) of docs/internals/core-integration.md).
+/// (local translation and chat reading; decision 2 (c) of docs/records/core-integration.md).
 pub const ONNX_CUDA: &str = "onnxruntime-cuda";
 /// The runtime that holds the DirectML build of ONNX Runtime and DirectML (Windows, optional).
 pub const ONNX_DIRECTML: &str = "onnxruntime-directml";
@@ -2254,6 +2254,37 @@ mod tests {
             assert!(!first.is_empty() && first.iter().all(|name| !name.contains("onnxruntime")), "{first:?}");
             assert!(names(&own).contains(&onnx_runtime_library(target).to_string()));
         }
+    }
+
+    /// The files the maintainer approved for the setup to fetch (#322), with their pins.
+    const APPROVAL_RECORD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/records/rvc-base-artifacts.proposal.json");
+
+    #[test]
+    fn the_setup_fetches_exactly_the_rvc_files_the_approval_record_lists() {
+        let text = fs::read_to_string(APPROVAL_RECORD).unwrap_or_else(|error| panic!("{APPROVAL_RECORD}: {error}"));
+        let record: serde_json::Value = serde_json::from_str(&text).unwrap();
+        // The size and SHA-256 of a file; one in Git LFS has its SHA-256 under `lfs`.
+        let pin = |file: &serde_json::Value| (file["size"].as_u64().unwrap(), file["sha256"].as_str().or(file["lfs"]["sha256"].as_str()).unwrap().to_owned());
+        let files = |key: &str| record[key].as_array().unwrap().clone();
+
+        assert_eq!(record["status"], "approved_for_app_fetch_after_user_consent");
+        let approved: Vec<_> = files("files")
+            .iter()
+            .map(|file| {
+                let word = |key: &str| file[key].as_str().unwrap();
+                (format!("https://huggingface.co/{}/resolve/{}/{}", word("repo"), word("revision"), word("rfilename")), pin(file))
+            })
+            .collect();
+        let fetched: Vec<_> = rvc_assets().into_iter().map(|asset| (asset.url, (asset.size, asset.sha256))).collect();
+        assert_eq!(fetched, approved, "rvc_assets() and {APPROVAL_RECORD} differ. A file the record does not list needs the maintainer's approval first");
+        assert_eq!(record["total_bytes"].as_u64(), Some(approved.iter().map(|(_, (size, _))| size).sum()));
+
+        // What the earlier runtime fetched, known only to be removed; `engine.zip` was not a model.
+        let mut earlier: Vec<_> = files("earlier_files").iter().map(pin).collect();
+        let mut removed: Vec<_> = EARLIER_RVC_FILES.iter().filter_map(|(_, size, sha256)| Some(((*size)?, (*sha256)?.to_owned()))).collect();
+        earlier.sort();
+        removed.sort();
+        assert_eq!(removed, earlier);
     }
 
     #[test]

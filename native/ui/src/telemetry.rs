@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 
-const NOTICE_DIALOG: &str = "telemetry-notice";
+pub(crate) const NOTICE_DIALOG: &str = "telemetry-notice";
 /// The fields of an event that are shown as they are sent.
 const PLAIN_FIELDS: [&str; 7] = ["timestamp", "app_version", "os", "os_version", "locale", "error_code", "v"];
 const GPU_KNOWN: [&str; 4] = ["name", "kind", "vram_gb", "driver"];
@@ -121,7 +121,7 @@ pub fn sent_lines(preview: &Value) -> Vec<String> {
                 Some(code) => format!("{kind} ({code})"),
                 None => kind,
             };
-            [at, arrived.to_string(), what].join(" · ")
+            [at, arrived.to_string(), what].join(" / ")
         })
         .collect()
 }
@@ -311,7 +311,7 @@ impl Telemetry {
             let small = theme.typography.description;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| match &preview {
                 None => {
-                    ui.text(tr!(contents_text::LOADING)).text_size(small).text_color(quiet);
+                    segal_cpui::loading_readout(ui, theme, &tr!(contents_text::LOADING).to_string(), 2);
                 }
                 Some(Err(())) => status_readout(ui, theme, ReadoutTone::Failed, &tr!(contents_text::UNAVAILABLE).to_string()),
                 Some(Ok(preview)) => {
@@ -426,7 +426,7 @@ impl Telemetry {
         pressed
     }
 
-    /// Draws the switch of the usage-data setting row. Returns whether the switch has focus.
+    /// Draws the switch of the usage-data setting row. Returns the switch response.
     pub fn show_setting_switch(
         &mut self,
         ui: &mut Ui<'_>,
@@ -434,7 +434,7 @@ impl Telemetry {
         link: Option<&CoreLink>,
         description: &str,
         placed: &mut dyn FnMut(&mut Ui<'_>, &cpui::Response),
-    ) -> bool {
+    ) -> cpui::Response {
         let label = tr!(setting_text::telemetry::LABEL).to_string();
         let state = self.state.unwrap_or_default();
         let mut shown = state.shown();
@@ -444,17 +444,28 @@ impl Telemetry {
             theme,
             &mut shown,
             "",
-            SwitchOptions { disabled, name: Some(&label), description: Some(description), at_row_end: true },
+            SwitchOptions { disabled, name: Some(&label), description: Some(description), at_row_end: true, ..SwitchOptions::default() },
         );
         if !disabled {
             placed(ui, &switch);
         }
-        if switch.changed()
+        switch
+    }
+
+    /// Handles a switch toggle or full-row click on the usage-data setting row.
+    pub fn apply_setting_row_click(
+        &mut self,
+        ui: &mut Ui<'_>,
+        link: Option<&CoreLink>,
+        interaction: segal_cpui::RowInteraction,
+        switch: &cpui::Response,
+    ) {
+        let disabled = self.state.is_none() || self.is_answering() || link.is_none();
+        if interaction.toggle_switch(ui, switch, disabled)
             && let Some(link) = link
         {
             self.toggle_setting(link);
         }
-        switch.focused()
     }
 
     /// Draws the full-width note and payload fold underneath the usage-data switch row.
@@ -464,24 +475,6 @@ impl Telemetry {
             status_readout(ui, theme, ReadoutTone::Info, &tr!(setting_text::telemetry::UNANSWERED).to_string());
         }
         self.show_contents(ui, theme, link, true);
-    }
-
-    /// Draws the setting's row content: the switch, the note while the notice is unanswered,
-    /// and what gets sent.
-    pub fn show_setting(
-        &mut self,
-        ui: &mut Ui<'_>,
-        theme: &SegalTheme,
-        link: Option<&CoreLink>,
-        description: &str,
-        placed: &mut dyn FnMut(&mut Ui<'_>, &cpui::Response),
-    ) -> bool {
-        let mut focused = false;
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            focused = self.show_setting_switch(ui, theme, link, description, placed);
-            self.show_setting_details(ui, theme, link);
-        });
-        focused
     }
 }
 
@@ -550,8 +543,8 @@ mod tests {
         assert_eq!(
             sent_lines(&preview),
             [
-                "2026-12-08T09:00:00Z · Did not arrive · An error happened (DEVICE_NO_MIC)",
-                "2026-12-07T10:00:00Z · Sent · The app started",
+                "2026-12-08T09:00:00Z / Did not arrive / An error happened (DEVICE_NO_MIC)",
+                "2026-12-07T10:00:00Z / Sent / The app started",
             ]
         );
         assert!(sent_lines(&json!({})).is_empty());

@@ -20,6 +20,8 @@ libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
+    # The event handles WSAWaitForMultipleEvents takes, for the connect (src/socket.rs).
+    "Win32_Foundation",
     "Win32_Networking_WinSock",
     # The proxy of the Internet Settings (src/proxy.rs).
     "Win32_System_Registry",

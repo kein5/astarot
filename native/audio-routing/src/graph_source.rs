@@ -248,10 +248,6 @@ impl GraphSource {
     pub fn is_running(&self) -> bool {
         lock(&self.state).thread.as_ref().is_some_and(Worker::is_alive)
     }
-
-    pub fn is_closed(&self) -> bool {
-        lock(&self.state).closed
-    }
 }
 
 fn work(source: &std::sync::Weak<GraphSource>, factory: &SnapshotterFactory, stop: &Event) {

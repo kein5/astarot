@@ -2,8 +2,8 @@
 # (python tools/dev.py check --scope crates; docs/development.md, "リポジトリの検査").
 #
 # The licenses follow the license ledger, docs/internals/licensing.md ("Rust依存のライセンス文"):
-# permissive licenses for any crate, and MPL-2.0 and CDLA-Permissive-2.0 only for the crates the
-# ledger reviewed. A crate that needs anything else stops the check until the ledger and this file
+# permissive licenses for any crate, and CDLA-Permissive-2.0 only for the crates the ledger
+# reviewed. No crate under MPL-2.0 is allowed at present. A crate that needs anything else stops the check until the ledger and this file
 # both say why it is acceptable.
 
 [graph]
@@ -43,6 +43,35 @@ multiple-versions = "allow"
 # A dependency must name its version; this repository's own path crates need not.
 wildcards = "deny"
 allow-wildcard-paths = true
+# Each reason names the decision that would have to change first, with an ADR for the exception.
+# Naming the low-level crate of an engine also stops the crates built on it.
+deny = [
+    # Audio AI runs in the bundled speech.cpp; OCR, local translation and RVC share ONNX Runtime.
+    { crate = "ort", wrappers = ["astarot-ocr-runtime", "astarot-onnx-runtime", "astarot-rvc-runtime", "astarot-translate-onnx"], reason = "ADR-012: only OCR, local translation and RVC use ONNX Runtime; a new audio AI model goes to speech.cpp" },
+    { crate = "burn-core", reason = "ADR-012: no second inference runtime" },
+    { crate = "candle-core", reason = "ADR-012: no second inference runtime" },
+    { crate = "ct2rs", reason = "ADR-012: no second inference runtime" },
+    { crate = "deep_filter", reason = "ADR-012: AI speech enhancement goes to speech.cpp" },
+    { crate = "ggml-sys", reason = "ADR-012: no second inference runtime" },
+    { crate = "llama-cpp-sys-2", reason = "ADR-012 and ADR-015: llama.cpp runs as a separate server, not in the app" },
+    { crate = "mlx-sys", reason = "ADR-012: no second inference runtime" },
+    { crate = "nnnoiseless", reason = "ADR-012: AI speech enhancement goes to speech.cpp" },
+    { crate = "openvino-sys", reason = "ADR-012: no second inference runtime" },
+    { crate = "rten", reason = "ADR-012: no second inference runtime" },
+    { crate = "sherpa-onnx-sys", reason = "ADR-012: audio AI goes to speech.cpp" },
+    { crate = "sherpa-rs-sys", reason = "ADR-012: audio AI goes to speech.cpp" },
+    { crate = "tensorflow-sys", reason = "ADR-012: no second inference runtime" },
+    { crate = "torch-sys", reason = "ADR-012: no second inference runtime" },
+    { crate = "tract-core", reason = "ADR-012: no second inference runtime" },
+    { crate = "vosk-sys", reason = "ADR-012: audio AI goes to speech.cpp" },
+    { crate = "whisper-rs-sys", reason = "ADR-012: audio AI goes to speech.cpp" },
+    # The UI is native Rust on CPUI and needs no browser engine.
+    { crate = "tauri", reason = "ADR-021: the UI is native, without a WebView" },
+    { crate = "webkit2gtk-sys", reason = "ADR-021: the UI is native, without a WebView" },
+    { crate = "webkit6-sys", reason = "ADR-021: the UI is native, without a WebView" },
+    { crate = "webview2-com-sys", reason = "ADR-021: the UI is native, without a WebView" },
+    { crate = "wry", reason = "ADR-021: the UI is native, without a WebView" },
+]
 
 [sources]
 unknown-registry = "deny"

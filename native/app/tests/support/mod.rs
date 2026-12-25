@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,16 +14,31 @@ use astarot_audio_routing::platform::AudioPlatform;
 use astarot_audio_routing::report::Reporter;
 use astarot_audio_routing::snapshot::{DefaultMic, RawLists};
 use astarot_audio_routing::tracker::{Flow, MeterFactory, MeterSource};
-use astarot_audio_routing::virtual_mic::CableDevices;
+use astarot_audio_routing::router::Output;
+use astarot_audio_routing::virtual_mic::{CableDevices, CablePair, LevelInput};
 use astarot_core::Options;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::Services;
+use astarot_core::controller::ocr::OcrPlatform;
+use astarot_ocr_runtime::failure::{Clock, Log, MonotonicClock};
+use astarot_ocr_runtime::pipeline::{CaptureFactory, CaptureStatus, Detector, ReaderFactory};
 use astarot_ui::core_link::{CoreLink, Hooks, endpoint};
 use serde_json::{Value, json};
 
 /// How long a wait may take on a busy machine before the test says what it saw.
 pub const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Whether the Resources screen says what the workflow uses. That comes from off the UI thread, and
+/// its card goes in over the buttons of the screen: they lose a press and the keyboard as it does.
+pub fn resources_are_in(ctx: &cpui::Context) -> bool {
+    let words = astarot_i18n::tr!(astarot_i18n::keys::node_graph::resources::BREAKDOWN, name = "|").to_string();
+    let (before, after) = words.split_once('|').expect("the name of the workflow in the words");
+    ctx.accessibility().nodes.iter().any(|(_, n)| {
+        n.role() == cpui::accesskit::Role::Heading && n.label().is_some_and(|l| l.starts_with(before) && l.ends_with(after))
+    })
+}
+
 // ------------------------------------------------------------------------- stand-ins
 
 struct NoMeters;
@@ -40,7 +56,7 @@ impl DeviceWatch for NoWatch {}
 
 /// A PC with no audio device.
 #[derive(Clone)]
-struct NoAudio;
+pub struct NoAudio;
 
 impl DeviceBackend for NoAudio {
     fn enumerate(&self) -> RawLists {
@@ -81,8 +97,11 @@ impl AudioPlatform for NoAudio {
 #[derive(Clone)]
 pub enum TestAudio {
     TwoOfEach,
+    /// [`TwoOfEach`] where the virtual microphone can be looked for, and no cable is installed.
+    TwoOfEachWithoutCable,
     PipeWireSpeaker,
 }
+#[allow(unused_imports)]
 pub use TestAudio::TwoOfEach;
 
 /// The audio system the microphones of [`TwoOfEach`] are listed under.
@@ -132,7 +151,49 @@ impl AudioPlatform for TestAudio {
         Ok(Vec::new())
     }
     fn cables(&self) -> Option<Arc<dyn CableDevices>> {
+        matches!(self, Self::TwoOfEachWithoutCable).then(|| Arc::new(NoCable) as Arc<dyn CableDevices>)
+    }
+}
+
+struct NoCable;
+
+impl CableDevices for NoCable {
+    fn find_cables(&self) -> astarot_audio_routing::Result<Vec<CablePair>> {
+        Ok(Vec::new())
+    }
+    fn open_output(&self, _: &str) -> astarot_audio_routing::Result<Box<dyn Output>> {
+        unreachable!("no cable is listed to open")
+    }
+    fn open_input(&self, _: &str) -> astarot_audio_routing::Result<Box<dyn LevelInput>> {
+        unreachable!("no cable is listed to open")
+    }
+}
+
+/// Chat reading on a PC with neither ONNX Runtime nor VRChat. The real one looks through the
+/// windows of this PC and loads the libraries of ONNX Runtime and OpenVR, however long that takes.
+struct NoChatReading;
+
+impl OcrPlatform for NoChatReading {
+    fn engine_available(&self) -> bool {
+        false
+    }
+    fn probe_capture(&self, _: &str, _: Arc<dyn Log>) -> CaptureStatus {
+        CaptureStatus::WindowNotFound
+    }
+    fn available_sources(&self, _: Arc<dyn Log>) -> Vec<&'static str> {
+        vec!["window"]
+    }
+    fn capture_factory(&self, _: Arc<dyn Log>) -> CaptureFactory {
+        unreachable!("chat reading does not start without its engine")
+    }
+    fn readers(&self, _: &Path) -> Arc<dyn ReaderFactory> {
+        unreachable!("chat reading does not start without its engine")
+    }
+    fn detector(&self, _: &Path, _: &Arc<dyn Log>) -> Option<Box<dyn Detector>> {
         None
+    }
+    fn clock(&self) -> Arc<dyn Clock> {
+        Arc::new(MonotonicClock::default())
     }
 }
 
@@ -147,7 +208,12 @@ pub fn services() -> Services {
     services.translation.endpoints = astarot_translation::providers::Endpoints::all_at("http://provider.invalid");
     services.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at("http://provider.invalid");
     services.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
+    services.ocr.platform = Arc::new(NoChatReading);
     services.ops.telemetry_forced_off = Arc::new(|| true);
+    // A busy computer passes the stand-in inputs' sound on later than the app accepts, which ends
+    // the recognition under a test of something else.
+    let limits = &mut services.transcription.realtime_limits.session;
+    (limits.audio_age, limits.audio_queue) = (TIMEOUT, TIMEOUT);
     // SteamVR cannot start this app, whatever stands beside the test's executable: the tests
     // that expect no such setting do not depend on where they are built.
     services.vr.steamvr_install = None;
@@ -209,14 +275,12 @@ impl Run {
             devices: None,
             websocket_token: None,
         });
-        options.watchdog = None;
         options.services = services;
         let link = CoreLink::start(options, hooks);
         Self { link, dir: Some(dir) }
     }
 
     pub fn restart(mut self) -> Self {
-        let platform = self.link.backend().core().config().environment().platform;
         assert!(self.link.shutdown(TIMEOUT));
         let dir = self.dir.take().unwrap();
         let platform = self.link.backend().core().config().environment().platform;
@@ -267,6 +331,25 @@ impl Drop for Run {
     }
 }
 
+/// Applies a copy of the built-in workflow in which the user's own voice leads to the captions too.
+/// Sending to the chatbox is confirmed in it.
+pub fn caption_own_voice(core: &astarot_core::controller::Core) {
+    let mut own = core.default_project().duplicate("Own captions".into());
+    own.graph.nodes.iter_mut().find(|node| node.id == "out.chatbox").unwrap().confirm_consent();
+    own.graph.set_node_enabled("out.chatbox", true).unwrap();
+    lead_own_voice_to_captions(&mut own.graph);
+    own.sync_runtime_from_graph();
+    let own = core.save_project(own).unwrap();
+    assert!(core.select_project(own, core.delivery_epoch()));
+}
+
+/// Adds a caption card to `graph`, with what the microphone hears and its translation led to it.
+pub fn lead_own_voice_to_captions(graph: &mut astarot_core::controller::messages::plan::free_graph::FreeGraph) {
+    let captions = graph.add_node("core.caption", [0, 0]).unwrap();
+    graph.connect_ports("asr.mic", "text", &captions, "text").unwrap();
+    graph.connect_ports("tx.send", "text", &captions, "translated").unwrap();
+}
+
 pub fn eventually(what: &str, mut condition: impl FnMut() -> bool) {
     let deadline = Instant::now() + TIMEOUT;
     while !condition() {
@@ -284,6 +367,8 @@ pub struct Stage<A: cpui::App> {
     pub app: A,
     /// What the last press put on the clipboard.
     pub clipboard: Option<String>,
+    /// Whether a frame ended the app.
+    pub quit: bool,
     start: Instant,
     ms: u64,
 }
@@ -293,7 +378,7 @@ impl<A: cpui::App> Stage<A> {
         let mut ctx = cpui::Context::new(theme);
         ctx.set_window_focused(true);
         let target = cpui::Offscreen::new(width, height, 1.0).expect("offscreen");
-        let mut stage = Self { ctx, target, app, clipboard: None, start: Instant::now(), ms: 0 };
+        let mut stage = Self { ctx, target, app, clipboard: None, quit: false, start: Instant::now(), ms: 0 };
         stage.frames(3);
         stage
     }
@@ -307,6 +392,7 @@ impl<A: cpui::App> Stage<A> {
             if output.clipboard.is_some() {
                 self.clipboard = output.clipboard;
             }
+            self.quit |= output.quit;
         }
     }
 
@@ -335,7 +421,12 @@ impl<A: cpui::App> Stage<A> {
 
     /// Presses and releases in the middle of a widget, then takes the pointer away.
     pub fn click(&mut self, role: cpui::accesskit::Role, label: &str) {
-        let b = self.node(role, label).bounds().expect("bounds");
+        self.press_at(self.node(role, label).bounds().expect("bounds"));
+    }
+
+    /// As [`Self::click`], where the accessibility tree does not name the widget any more: a dialog
+    /// leaves only its own there.
+    pub fn press_at(&mut self, b: cpui::accesskit::Rect) {
         self.ctx.input.pointer = Some((((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
         self.frames(1);
         (self.ctx.input.pressed, self.ctx.input.down) = (true, true);

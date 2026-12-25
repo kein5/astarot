@@ -223,6 +223,22 @@ enum Sent {
     Apply { target: String },
 }
 
+/// Where the keyboard should land once the control it moves to is drawn and enabled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FocusAfter {
+    Back(String),
+    Remove(String),
+    AfterRemove { removed: String, next: Option<String>, prev: Option<String> },
+    AfterApply(String),
+}
+
+enum FocusTarget {
+    Back(String),
+    Remove(String),
+    UseOrRemove(String),
+    FormTarget,
+}
+
 /// The registrations over a [`CoreLink`], and the form that adds one.
 pub struct UserModels {
     models: Vec<Registered>,
@@ -241,6 +257,7 @@ pub struct UserModels {
     refusal: Option<String>,
     /// The registration whose removal is being confirmed.
     removing: Option<String>,
+    focus_after: Option<FocusAfter>,
     was_ready: bool,
     // The form.
     target: String,
@@ -267,6 +284,7 @@ impl Default for UserModels {
             sent_at: None,
             refusal: None,
             removing: None,
+            focus_after: None,
             was_ready: false,
             target: String::new(),
             name: String::new(),
@@ -321,8 +339,11 @@ impl UserModels {
     pub fn poll(&mut self, link: &CoreLink, dialogs: &dyn DialogService, now: Instant) -> Option<Duration> {
         // The list is read again each time it is shown anew: a drive put back while another page
         // was shown makes a missing file usable again.
-        if self.polled_at.is_none_or(|polled| now.saturating_duration_since(polled) >= SHOWN_AGAIN) && !self.read.is_pending() {
-            self.read_at = None;
+        if self.polled_at.is_none_or(|polled| now.saturating_duration_since(polled) >= SHOWN_AGAIN) {
+            self.focus_after = None;
+            if !self.read.is_pending() {
+                self.read_at = None;
+            }
         }
         self.polled_at = Some(now);
         let ready = link.is_ready();
@@ -482,6 +503,29 @@ impl UserModels {
         self.take_state(state);
     }
 
+    fn take_focus_target(&mut self, ready: bool) -> Option<FocusTarget> {
+        if !ready || self.is_busy() {
+            return None;
+        }
+        let waits_for_read = matches!(self.focus_after, Some(FocusAfter::AfterRemove { .. } | FocusAfter::AfterApply(_)));
+        if waits_for_read && self.read.is_pending() {
+            return None;
+        }
+        match self.focus_after.take()? {
+            FocusAfter::Back(id) => Some(FocusTarget::Back(id)),
+            FocusAfter::Remove(id) => Some(FocusTarget::Remove(id)),
+            FocusAfter::AfterRemove { removed, next, prev } => {
+                let row = [Some(removed), next, prev]
+                    .into_iter()
+                    .flatten()
+                    .find(|id| self.models.iter().any(|model| model.id == *id))
+                    .or_else(|| self.models.first().map(|model| model.id.clone()));
+                Some(row.map_or(FocusTarget::FormTarget, FocusTarget::Remove))
+            }
+            FocusAfter::AfterApply(id) => (!self.bundled_proposal.is_open_or_pending()).then_some(FocusTarget::UseOrRemove(id)),
+        }
+    }
+
     /// Draws the registrations and the form, under the model list of the advanced page.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
@@ -515,6 +559,7 @@ impl UserModels {
     ) {
         let ready = link.is_some_and(CoreLink::is_ready);
         let busy = self.is_busy();
+        let focus_target = self.take_focus_target(ready);
         let small = theme.typography.description;
         let quiet = theme.palette.description_text;
         let mut apply: Option<(String, Value)> = None;
@@ -535,81 +580,121 @@ impl UserModels {
                     if self.models.is_empty() {
                         ui.text(tr!(own::NONE)).text_size(small).text_color(quiet);
                     }
-                    for model in &self.models {
+                    for (index, model) in self.models.iter().enumerate() {
                         let expected = expected_of(config, &model.target);
                         let status = status_of(model, expected.as_ref());
                         let group = group_words(&model.target);
-                        ui.column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.xsmall).children(|ui| {
-                            ui.text(&model.name).font_weight(FontWeight::SEMIBOLD);
-                            // i18n-exempt: the use, the mark and the status joined as the catalog's facts are
-                            let facts = [group.clone(), text::BADGE.to_string(), status.key().to_string()].join(" · ");
-                            ui.text(facts).text_size(small).text_color(theme.palette.secondary_text);
-                            let roles = uses.iter().find(|model_use| model_use.target == model.target).map(|model_use| model_use.files.clone()).unwrap_or_default();
-                            for (role, path) in &model.paths {
-                                if !roles.is_empty() && !roles.iter().any(|(name, _)| name == role) {
-                                    continue;
+                        ui.key(("user-model", model.id.as_str()), |ui| {
+                            ui.column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.xsmall).children(|ui| {
+                                ui.text(&model.name).font_weight(FontWeight::SEMIBOLD);
+                                ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                                    ui.text(&group).text_size(small).text_color(theme.palette.secondary_text);
+                                    ui.text(text::BADGE.to_string()).text_size(small).text_color(theme.palette.secondary_text);
+                                    ui.text(status.key().to_string()).text_size(small).text_color(theme.palette.secondary_text);
+                                });
+                                let roles = uses.iter().find(|model_use| model_use.target == model.target).map(|model_use| model_use.files.clone()).unwrap_or_default();
+                                for (role, path) in &model.paths {
+                                    if !roles.is_empty() && !roles.iter().any(|(name, _)| name == role) {
+                                        continue;
+                                    }
+                                    let label = Key::find(&format!("user_models.file.{role}")).map_or_else(|| role.clone(), |key| key.to_string());
+                                    ui.text(label).text_size(small);
+                                    ui.text(path).mono().text_size(small).selectable();
                                 }
-                                let label = Key::find(&format!("user_models.file.{role}")).map_or_else(|| role.clone(), |key| key.to_string());
-                                ui.text(label).text_size(small);
-                                ui.text(path).mono().text_size(small).selectable();
-                            }
-                            ui.text(format!("{}: {}", text::SIZE, file_size(model.total_bytes))).text_size(small);
-                            match status {
-                                Status::Missing => status_readout(ui, theme, ReadoutTone::Warning, &text::status_help::MISSING.to_string()),
-                                Status::Changed => status_readout(ui, theme, ReadoutTone::Warning, &text::status_help::CHANGED.to_string()),
-                                _ => {}
-                            }
-                            if self.removing.as_deref() == Some(model.id.as_str()) {
-                                // Removing asks first, in the row.
-                                ui.text(tr!(text::REMOVE_CONFIRM)).text_size(small);
-                                ui.row().gap(theme.spacing.small).children(|ui| {
-                                    let back = ui.button(tr!(download_text::BACK)).small().outline().response();
-                                    page.tab_stop(&back);
-                                    if back.clicked() {
-                                        self.removing = None;
-                                    }
-                                    let label = tr!(text::REMOVE_CONFIRM_LABEL, name = &model.name).to_string();
-                                    let off = !ready || busy;
-                                    let confirm = danger_button(
-                                        ui,
-                                        theme,
-                                        tr!(text::REMOVE_DO),
-                                        DangerButton { small: true, disabled: off, idle: false, name: Some(&label) },
-                                    );
-                                    if !off {
-                                        page.tab_stop(&confirm);
-                                    }
-                                    if confirm.clicked() && !off {
-                                        remove = Some(model.id.clone());
-                                    }
-                                });
-                            } else {
-                                ui.row().gap(theme.spacing.small).children(|ui| {
-                                    if status != Status::InUse {
-                                        let label = tr!(model_catalog::USE_NAMED, name = &model.name).to_string();
-                                        let off = !ready || busy || status != Status::Registered || expected.is_none();
-                                        let button = ui.button(tr!(text::USE)).small().primary().disabled(off).aria_label(&label).response();
-                                        if !off {
-                                            page.tab_stop(&button);
-                                        }
-                                        if button.clicked()
-                                            && !off
-                                            && let Some(expected) = &expected
-                                        {
-                                            apply = Some((model.id.clone(), expected.clone()));
-                                        }
-                                    }
-                                    let label = tr!(text::REMOVE_NAMED, name = &model.name).to_string();
-                                    let off = !ready || busy;
-                                    let button = ui.button(tr!(text::REMOVE)).small().outline().disabled(off).aria_label(&label).response();
-                                    if !off {
-                                        page.tab_stop(&button);
-                                    }
-                                    if button.clicked() && !off {
-                                        self.removing = Some(model.id.clone());
-                                    }
-                                });
-                            }
+                                ui.text(format!("{}: {}", text::SIZE, file_size(model.total_bytes))).text_size(small);
+                                match status {
+                                    Status::Missing => status_readout(ui, theme, ReadoutTone::Warning, &text::status_help::MISSING.to_string()),
+                                    Status::Changed => status_readout(ui, theme, ReadoutTone::Warning, &text::status_help::CHANGED.to_string()),
+                                    _ => {}
+                                }
+                                if self.removing.as_deref() == Some(model.id.as_str()) {
+                                    ui.key("confirm", |ui| {
+                                        ui.text(tr!(text::REMOVE_CONFIRM)).text_size(small);
+                                        ui.row().gap(theme.spacing.small).children(|ui| {
+                                            let back = ui.button(tr!(download_text::BACK)).small().outline().response();
+                                            page.tab_stop(&back);
+                                            if matches!(&focus_target, Some(FocusTarget::Back(id)) if id == &model.id) {
+                                                ui.focus(&back);
+                                            }
+                                            let label = tr!(text::REMOVE_CONFIRM_LABEL, name = &model.name).to_string();
+                                            let off = !ready || busy;
+                                            let confirm = danger_button(
+                                                ui,
+                                                theme,
+                                                tr!(text::REMOVE_DO),
+                                                DangerButton { small: true, disabled: off, idle: false, name: Some(&label) },
+                                            );
+                                            if !off {
+                                                page.tab_stop(&confirm);
+                                            }
+                                            let escaped = (back.focused() || confirm.focused())
+                                                && ui.input().preedit.is_empty()
+                                                && ui.take_key(cpui::Key::Escape);
+                                            if back.clicked() || escaped {
+                                                self.removing = None;
+                                                self.focus_after = Some(FocusAfter::Remove(model.id.clone()));
+                                                if back.clicked() {
+                                                    page.hold_repeat(ui);
+                                                }
+                                                ui.request_repaint();
+                                            } else if confirm.clicked() && !off {
+                                                let next = self.models.get(index + 1).map(|m| m.id.clone());
+                                                let prev = index.checked_sub(1).and_then(|i| self.models.get(i)).map(|m| m.id.clone());
+                                                self.focus_after = Some(FocusAfter::AfterRemove { removed: model.id.clone(), next, prev });
+                                                page.hold_repeat(ui);
+                                                remove = Some(model.id.clone());
+                                            }
+                                        });
+                                    });
+                                } else {
+                                    ui.key("actions", |ui| {
+                                        ui.row().gap(theme.spacing.small).children(|ui| {
+                                            let mut use_focused = false;
+                                            if status != Status::InUse {
+                                                let label = tr!(model_catalog::USE_NAMED, name = &model.name).to_string();
+                                                let off = !ready || busy || status != Status::Registered || expected.is_none();
+                                                let button = ui.key("use", |ui| {
+                                                    ui.button(tr!(text::USE)).small().primary().disabled(off).aria_label(&label).response()
+                                                });
+                                                if !off {
+                                                    page.tab_stop(&button);
+                                                    if matches!(&focus_target, Some(FocusTarget::UseOrRemove(id)) if id == &model.id) {
+                                                        ui.focus(&button);
+                                                        use_focused = true;
+                                                    }
+                                                }
+                                                if button.clicked()
+                                                    && !off
+                                                    && let Some(expected) = &expected
+                                                {
+                                                    self.focus_after = Some(FocusAfter::AfterApply(model.id.clone()));
+                                                    page.hold_repeat(ui);
+                                                    apply = Some((model.id.clone(), expected.clone()));
+                                                }
+                                            }
+                                            let label = tr!(text::REMOVE_NAMED, name = &model.name).to_string();
+                                            let off = !ready || busy;
+                                            let button = ui.key("remove", |ui| {
+                                                ui.button(tr!(text::REMOVE)).small().outline().disabled(off).aria_label(&label).response()
+                                            });
+                                            if !off {
+                                                page.tab_stop(&button);
+                                                let land_here = matches!(&focus_target, Some(FocusTarget::Remove(id)) if id == &model.id)
+                                                    || (!use_focused && matches!(&focus_target, Some(FocusTarget::UseOrRemove(id)) if id == &model.id));
+                                                if land_here {
+                                                    ui.focus(&button);
+                                                }
+                                            }
+                                            if button.clicked() && !off {
+                                                self.removing = Some(model.id.clone());
+                                                self.focus_after = Some(FocusAfter::Back(model.id.clone()));
+                                                page.hold_repeat(ui);
+                                                ui.request_repaint();
+                                            }
+                                        });
+                                    });
+                                }
+                            });
                         });
                         separator(ui, theme);
                     }
@@ -636,6 +721,9 @@ impl UserModels {
                     let select = ui.select(&mut chosen, choices.as_slice()).w_fill().disabled(off).aria_label(&label).response();
                     if !off {
                         page.reveal_target(ui, "models.user_models", &select);
+                        if matches!(focus_target, Some(FocusTarget::FormTarget)) {
+                            ui.focus(&select);
+                        }
                     }
                     if chosen != self.target {
                         self.target = chosen;

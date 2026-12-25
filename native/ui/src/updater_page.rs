@@ -175,6 +175,10 @@ pub struct UpdaterPage {
     job: Option<Job>,
     /// The install is ready, and the app restarts to finish it: taken once ([`Self::take_restart`]).
     restart: bool,
+    /// The install is ready, but the user put the restart off. Installing again only takes the
+    /// restart, and no other version is looked for: the next restart finishes this one, and an
+    /// AppImage was replaced already.
+    restart_waits: bool,
     /// Why no install can succeed until the app is started again, by its fixed name
     /// ([`needs_a_new_start`]): said for the rest of the run, and neither a download nor an
     /// install is offered, as what they lead to would fail the same way.
@@ -202,6 +206,7 @@ impl Default for UpdaterPage {
             stopped: false,
             job: None,
             restart: false,
+            restart_waits: false,
             restart_needed: None,
             info_seq: 0,
             offered_on: None,
@@ -239,6 +244,16 @@ impl UpdaterPage {
         std::mem::take(&mut self.restart)
     }
 
+    /// The user went back to something unsaved instead of restarting: the page offers the
+    /// restart again, and what the install put aside waits for it.
+    pub fn put_off_restart(&mut self) {
+        if self.job.is_none() && self.status == UpdateStatus::Installing {
+            self.restart = false;
+            self.restart_waits = true;
+            self.status = UpdateStatus::Verified;
+        }
+    }
+
     /// Whether a change of the update channel is being saved: what the page found belongs to the
     /// channel before, and nothing of it is fetched or installed until the change is answered.
     fn channel_saving(&self) -> bool {
@@ -259,10 +274,10 @@ impl UpdaterPage {
     }
 
     /// Starts a check on `channel`, on a thread of its own. Not while another check or a fetch
-    /// runs. `asked_by_user` is false for a check that follows a change of the channel: its
+    /// runs, nor while a restart waits to finish an install. `asked_by_user` is false for a check that follows a change of the channel: its
     /// failure is not said.
     pub fn check(&mut self, updater: &Arc<dyn UpdateService>, channel: UpdateChannel, asked_by_user: bool) -> bool {
-        if self.is_busy() || !matches!(updater.mode(), UpdateMode::Install | UpdateMode::Manual) {
+        if self.is_busy() || self.restart_waits || !matches!(updater.mode(), UpdateMode::Install | UpdateMode::Manual) {
             return false;
         }
         let (send, result) = channel_pair();
@@ -323,6 +338,10 @@ impl UpdaterPage {
             return false;
         }
         let Some(version) = self.verified.clone() else { return false };
+        if std::mem::take(&mut self.restart_waits) {
+            self.take_install(UpdateInstallResult::Ready { version });
+            return true;
+        }
         let (send, result) = channel_pair();
         let updater = Arc::clone(updater);
         std::thread::Builder::new()
@@ -420,7 +439,7 @@ impl UpdaterPage {
         }
         // An offer of another channel than the one chosen now is no offer any more, and that
         // nothing is newer there says nothing of the channel chosen now.
-        if self.offered_on.is_some_and(|on| on != channel) && !self.is_busy() {
+        if self.offered_on.is_some_and(|on| on != channel) && !self.is_busy() && !self.restart_waits {
             self.forget_offer();
         }
         // After the page's own: a line that waited for it is taken in the look it ended in.
@@ -554,8 +573,9 @@ impl UpdaterPage {
     /// nothing is newer is not taken from it: it also says so when it did not ask.
     fn take_core_check(&mut self, link: &CoreLink, config: &Config) {
         // While a check or a fetch of the page's own runs, the line waits: what that one finds
-        // decides whether the line is still wanted ([`Self::poll`]).
-        if self.is_busy() {
+        // decides whether the line is still wanted ([`Self::poll`]). One that waits for a restart
+        // is for the run after it.
+        if self.is_busy() || self.restart_waits {
             return;
         }
         let Some(said) = link.latest_push(UPDATE_INFO_LINE).filter(|said| said.seq > self.info_seq) else { return };
@@ -622,6 +642,7 @@ impl UpdaterPage {
         let channel = channel_of(config);
         let busy = self.is_busy();
         let saving = self.channel_saving();
+        let restart_waits = self.restart_waits;
         let small = theme.typography.description;
         let quiet = theme.palette.description_text;
         let (mut check, mut fetch, mut stop, mut install, mut open_notes) = (false, false, false, false, false);
@@ -644,7 +665,7 @@ impl UpdaterPage {
                     let version_of = |offered: &Option<Offered>| offered.as_ref().map(|offered| offered.version.clone()).unwrap_or_default();
                     match &status {
                         UpdateStatus::Idle => {}
-                        UpdateStatus::Checking => status_readout(ui, theme, ReadoutTone::Info, &tr!(app_update::status::CHECKING).to_string()),
+                        UpdateStatus::Checking => segal_cpui::loading_readout(ui, theme, &tr!(app_update::status::CHECKING).to_string(), 0),
                         UpdateStatus::UpToDate => status_readout(ui, theme, ReadoutTone::Active, &tr!(app_update::status::UP_TO_DATE).to_string()),
                         UpdateStatus::Available => {
                             status_readout(ui, theme, ReadoutTone::Active, &tr!(app_update::status::AVAILABLE, version = version_of(&offered)).to_string());
@@ -661,6 +682,16 @@ impl UpdaterPage {
                             };
                             let fraction = fetched.and_then(percent).map(|percent| percent as f64 / 100.0);
                             progress(ui, theme, ReadoutTone::Info, &words, fraction);
+                        }
+                        UpdateStatus::Verified if restart_waits => {
+                            let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
+                            // The file of an AppImage was replaced already, so any next start is the new version.
+                            let words = if updater.install_kind() == "appimage" {
+                                tr!(text::RESTART_WAITS, version = verified)
+                            } else {
+                                tr!(text::RESTART_OR_CANCEL, version = verified)
+                            };
+                            status_readout(ui, theme, ReadoutTone::Active, &words.to_string());
                         }
                         UpdateStatus::Verified => {
                             let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
@@ -723,11 +754,12 @@ impl UpdaterPage {
                                     }
                                 }
                                 if looks {
-                                    let button = ui.button(tr!(app_update::CHECK)).outline().disabled(busy).response();
-                                    if !busy {
+                                    let held = busy || restart_waits;
+                                    let button = ui.button(tr!(app_update::CHECK)).outline().disabled(held).response();
+                                    if !held {
                                         page.reveal_target(ui, "updater.check", &button);
                                     }
-                                    check = button.clicked() && !busy;
+                                    check = button.clicked() && !held;
                                 }
                             });
                         });
@@ -738,7 +770,7 @@ impl UpdaterPage {
                         Some(offered) => tr!(app_update::RELEASE_PAGE, version = &offered.version).to_string(),
                         None => fork_distribution::RELEASES.to_string(),
                     };
-                    let button = ui.button(&notes).small().ghost().response();
+                    let button = ui.button(&notes).small().outline().response();
                     page.reveal_target(ui, "updater.releases", &button);
                     open_notes = button.clicked();
                     if let Some(url) = &link_failed {
@@ -771,7 +803,7 @@ impl UpdaterPage {
                             description: Some(page_text::release_channel::DESC),
                             value: saved,
                             options: &channels,
-                            disabled: !ready || writes.is_pending(CHANNEL_SETTING) || busy,
+                            disabled: !ready || writes.is_pending(CHANNEL_SETTING) || busy || restart_waits,
                             refusal: writes.refusal(CHANNEL_SETTING),
                         },
                     );

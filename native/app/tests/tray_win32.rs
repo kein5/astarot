@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use astarot_app::tray::win32::{NIN_KEYSELECT, NIN_SELECT, WM_TRAY_ICON, Win32Tray};
 use astarot_app::tray::{default_labels, install_tray};
-use astarot_platform::{TrayAction, TrayHandler, TrayService, TrayVoice};
+use astarot_platform::{TrayAction, TrayHandler, TrayService, TrayState, TrayVoice};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_MOUSEMOVE};
 
@@ -61,8 +61,11 @@ fn the_icon_follows_the_state_and_goes_with_the_service() {
     // taskbar); what is asked of the service must hold either way.
     let shown_at_first = tray.is_available();
 
-    tray.set_tooltip("ASTAROT (2 on)");
-    tray.set_voice(Some(TrayVoice { talk: None, can_stop_speech: true, can_toggle_mute: true, muted: true, mic_input: None }));
+    tray.set_tooltip("Default workflow\nRunning: Mic");
+    for state in TrayState::ALL {
+        tray.set_state(state);
+    }
+    tray.set_voice(Some(TrayVoice { talk: None, can_stop_speech: true, can_toggle_mute: true, muted: true }));
     tray.set_visible(false);
     // The tray's thread takes the change in on its next message.
     std::thread::sleep(Duration::from_millis(300));

@@ -2,13 +2,13 @@
 
 [日本語版](#シーケンス日本語版)
 
-> **Archived sections.** The Python, React, Tauri and browser descriptions below, including their file paths, tests and pending issues, are historical. For 0.9.0 see `native/app` (startup and updates), `native/ui` (panel and settings) and `native/ui-vr` (VR log). Core contracts still apply.
+> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app` and `native/ui`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes). "UI" in the diagrams is the 0.8.x UI. The current UI starts the same work in the core through `native/ui/src/core_link.rs`, or calls the core's functions directly.
 
 The exchanges in typical scenes. This is not every scene: the ones chosen show startup, frequent operations, exchanges with outside systems and the error paths. Message formats are in [IPC protocol](ipc-protocol.md), and the endpoints are in [the endpoint list](reference/ipc-endpoints.md).
 
 ## Startup
 
-This diagram shows 0.8.x Tauri. The 0.9.0 CPUI starts the core directly through `native/ui/src/core_link.rs` with the watchdog disabled. It skips the 20-second loop and has no 60-second watchdog timeout.
+This diagram shows 0.8.x Tauri. The 0.9.0 CPUI starts the core directly through `native/ui/src/core_link.rs`. The core no longer has the watchdog or `/run/feed_watchdog`, so the 20-second loop at the end does not apply to 0.9.0.
 
 ```mermaid
 sequenceDiagram
@@ -37,7 +37,6 @@ sequenceDiagram
   end
 ```
 
-- When the core writes a line other than a warning to stderr, the UI shows a persistent notification.
 - `/run/enable_ai_models` is false only when the translation engine of the selected tab is CTranslate2 and its built-in model is missing. The UI shows no notification in that case. While the conversation is empty, the conversation area shows what is missing, together with a way to set it up ([Initialization, offline use and missing capabilities](cross-cutting.md#initialization-offline-use-and-missing-capabilities)).
 - For the branches on a failed spawn and on failed initialization items, and for how remounts and manual retries are handled, see [Startup and initialization](ipc-protocol.md#startup-and-initialization).
 
@@ -244,13 +243,13 @@ Starting and stopping classic transcription and the volume meter, Auto selection
 
 # シーケンス（日本語版）
 
-> **旧版の記録を含みます。** 以下のPython、React、Tauri、ブラウザーの説明と関連するパス、試験、課題は当時の記録です。0.9.0の起動と更新は`native/app`、パネルと設定は`native/ui`、VRログは`native/ui-vr`にあります。中核の契約は引き続き有効です。
+> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`と`native/ui`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。図の「UI」は0.8.xのUIである。今のUIは`native/ui/src/core_link.rs`から中核の同じ処理を始めるか、中核の関数を直接呼ぶ。
 
 代表的な場面のやり取り。すべての場面ではなく、起動、よく使う操作、外部とのやり取り、エラーの経路が分かるものを選んでいる。メッセージの形は[IPCプロトコル](ipc-protocol.md)、エンドポイントは[一覧](reference/ipc-endpoints.md)にある。
 
 ## 起動
 
-この図は0.8.xのTauri版を示す。0.9.0のCPUI版は監視を無効にして`native/ui/src/core_link.rs`から中核を直接起動する。20秒ごとの通知は送らず、60秒間通知がなくても中核は停止しない。
+この図は0.8.xのTauri版を示す。0.9.0のCPUI版は`native/ui/src/core_link.rs`から中核を直接起動する。中核に監視と`/run/feed_watchdog`はもうないので、図の最後の20秒ごとの繰り返しは0.9.0には当てはまらない。
 
 ```mermaid
 sequenceDiagram
@@ -279,7 +278,6 @@ sequenceDiagram
   end
 ```
 
-- 中核のstderrに警告以外の行が出たら、UIは消えない通知を出す。
 - `/run/enable_ai_models`が偽になるのは、選択中のタブの翻訳エンジンがCTranslate2で、その内蔵モデルがないときだけである。UIはこのとき通知を出さない。足りないものは、会話が空のあいだ、用意する入口と一緒に会話欄へ表示する（[初期化中、オフライン、能力の不足](cross-cutting.md#初期化中オフライン能力の不足)）。
 - spawn失敗と初期化項目の失敗の分岐、再マウントと手動再試行の扱いは[起動と初期化](ipc-protocol.md#起動と初期化)を参照する。
 

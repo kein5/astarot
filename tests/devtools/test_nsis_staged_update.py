@@ -12,6 +12,8 @@ SOURCE = (ROOT / "distribution/nsis/template.nsi").read_text(encoding="utf-8")
 # Folders in the install folder that hold the user's own files, which "Delete AppData" keeps:
 # model folders put there for versions before #597, and exported vocabulary files.
 KEPT_USER_FOLDERS = ("translation-models", "exports")
+# The files of the workflows the user saved. "Delete AppData" leaves them.
+WORKFLOW_FILES = ("1.astarot-graph.json", "workflow-order.json", "workflow-reserved.json")
 
 
 def block(kind, name):
@@ -323,6 +325,14 @@ class NsisAppProcessAndDataTests(unittest.TestCase):
         uninstall = block("Section", "Uninstall")
         return uninstall, uninstall.split("${If} $DeleteAppDataCheckboxState == 1", 1)[1].split("\n  ${EndIf}", 1)[0]
 
+    def removed(self):
+        """The patterns of the files and the folders that go with the app data."""
+        _uninstall, opted_in = self.opted_in()
+        files = re.findall(r'(?m)^\s*Delete "\$INSTDIR\\([^"]+)"', opted_in)
+        folders = re.findall(r'(?m)^\s*RmDir /r "\$INSTDIR\\([^"\\]+)"', opted_in)
+        folders += re.findall(r'(?m)^\s*Push "\$INSTDIR\\([^"\\]+)"\n\s*Call un\.RemoveButNotLinkTargets$', opted_in)
+        return files, folders
+
     def test_delete_app_data_covers_state_next_to_config(self):
         uninstall, opted_in = self.opted_in()
         for line in ('RmDir /r "$INSTDIR\\downloaded_models"', 'Delete "$INSTDIR\\voice_mute_state.json"',
@@ -341,9 +351,7 @@ class NsisAppProcessAndDataTests(unittest.TestCase):
     def test_delete_app_data_covers_the_files_the_spec_lists(self):
         # Every file and folder docs/spec/data-and-persistence.md places next to config.json or in
         # PATH_DATA (the install folder on Windows) goes, or is one of the user's own folders.
-        _uninstall, opted_in = self.opted_in()
-        patterns = re.findall(r'(?m)^\s*Delete "\$INSTDIR\\([^"]+)"', opted_in)
-        folders = re.findall(r'(?m)^\s*RmDir /r "\$INSTDIR\\([^"\\]+)"', opted_in)
+        patterns, folders = self.removed()
         spec = (ROOT / "docs/spec/data-and-persistence.md").read_text(encoding="utf-8")
         table = spec.split("## そのほかのファイル", 1)[1].split("\n## ", 1)[0]
         names = []
@@ -358,15 +366,43 @@ class NsisAppProcessAndDataTests(unittest.TestCase):
                 # The first name of a row is what lies in the folder (a row may go on with the
                 # files inside it, such as receipt.json).
                 names.append((re.findall(r"`([^`]+)`", cells[0]) or [cells[0]])[0])
-        for name in ("secrets.json", "telemetry_state.json", "logs", "weights/whisper/…"):
+        for name in ("secrets.json", "telemetry_state.json", "logs", "weights/whisper/…", "plugins/",
+                     "mic-caption-worker.json", "graph-view-state.json", "updates/"):
             self.assertIn(name, names)
         for name in names:
             top = re.sub(r"<[^>]+>", "x", name).split("/", 1)[0].rstrip("…")
             with self.subTest(name=name):
-                if top in KEPT_USER_FOLDERS:
-                    self.assertNotIn(top, folders)
-                    continue
-                self.assertTrue(top in folders or any(fnmatch.fnmatchcase(top, pattern) for pattern in patterns), top)
+                goes = top in folders or any(fnmatch.fnmatchcase(top, pattern) for pattern in patterns)
+                self.assertEqual(goes, top not in KEPT_USER_FOLDERS, top)
+
+    def test_delete_app_data_covers_the_files_set_aside_next_to_its_records(self):
+        # The names the app gives them: repair_caption_permission (config/persistence.rs) and
+        # GraphViewState::save (messages/plan/view_state.rs).
+        uninstall, _opted_in = self.opted_in()
+        files, _folders = self.removed()
+        for name in ("mic-caption-worker.json.unreadable-20260101-000000-0123456789ab", "graph-view-state.json.tmp-1234"):
+            self.assertTrue([pattern for pattern in files if fnmatch.fnmatchcase(name, pattern)], name)
+            # Both patterns only when the box is ticked.
+            self.assertEqual(uninstall.count("\\" + name.split(".json", 1)[0]), 2, name)
+
+    def test_the_plugins_and_the_updates_go_without_what_their_links_lead_to(self):
+        uninstall, _opted_in = self.opted_in()
+        _files, folders = self.removed()
+        for folder in ("plugins", "updates"):
+            self.assertEqual(folders.count(folder), 1)
+            # Kept when the box is not ticked; RmDir /r would go through a link to a folder.
+            self.assertEqual(uninstall.count(f"\\{folder}"), 1)
+            self.assertNotIn(f'RmDir /r "$INSTDIR\\{folder}', uninstall)
+        remove = block("Function", "un.RemoveButNotLinkTargets")
+        self.assertNotIn("/r", "\n".join(line.split(";", 1)[0] for line in remove.splitlines()))
+        # The folder is read only after it proved to be no link.
+        link = remove.index("IntOp $2 $1 & 0x400 ; FILE_ATTRIBUTE_REPARSE_POINT")
+        self.assertLess(remove.index("${If} $2 = 0", link), remove.index("FindFirst"))
+
+    def test_saved_workflows_stay(self):
+        files, folders = self.removed()
+        for name in WORKFLOW_FILES:
+            self.assertFalse([pattern for pattern in files + folders if fnmatch.fnmatchcase(name, pattern)], name)
 
     def test_the_users_own_folders_stay(self):
         uninstall, opted_in = self.opted_in()

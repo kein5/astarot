@@ -1,12 +1,12 @@
 //! The endpoints, in the order of Python's `mapping` ([`mainloop.py`]). An endpoint whose feature
-//! is not wired yet is not listed and answers 404; `docs/internals/core-integration.md` keeps
+//! is not wired yet is not listed and answers 404; `docs/records/core-integration.md` keeps
 //! the list of what is left.
 //!
 //! [`mainloop.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py
 
 use super::settings::{
-    compute_device, get, integer, integer_or_message, store, store_expected, store_object, store_text, switch, threshold, transcription_model,
-    vad_switch, vr_panel_font_size,
+    compute_device, get, integer, integer_or_message, store, store_expected, store_object, switch, threshold, transcription_model,
+    vad_switch,
 };
 use super::{Core, languages, ok, ok_true};
 use crate::config::Setting;
@@ -211,8 +211,8 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         reply
     });
     // Core only (#1835, decision 2 (a) of 2026-12-04): the volume of the speech the TTS output
-    // plays and of the converted voice, in percent: 50, 100 or 200, the VR panel's small, medium
-    // and large. The voice reads it at each block, so a change is heard at once, also in the
+    // plays and of the converted voice, in percent: 50, 100 or 200 (small,
+    // medium and large). The voice reads it at each block, so a change is heard at once, also in the
     // middle of a sentence. Anything else is refused, and the saved volume stays.
     for (name, key) in [("tts_output_volume", keys::TTS_OUTPUT_VOLUME), ("rvc_output_volume", keys::RVC_OUTPUT_VOLUME)] {
         b.get(&format!("/get/data/{name}"), OPEN, key);
@@ -327,8 +327,8 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         }
         reply
     });
-    // The route switches the VR panel turns (#1077): which outputs take their input, and whether
-    // with the translation. A request may give some routes and some fields; the rest keep theirs.
+    // The route switches (#1077): which outputs take their input, and whether with the translation.
+    // A request may give some routes and some fields; the rest keep theirs.
     b.get("/get/data/route_switches", OPEN, keys::ROUTE_SWITCHES);
     let route_switches = store(core, keys::ROUTE_SWITCHES, UiErrorCode::ValidationConfigValueInvalid);
     // The other party's voice route to the subtitles turned off drops their captions still being
@@ -362,25 +362,6 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/llm_translation_instructions", OPEN, keys::LLM_TRANSLATION_INSTRUCTIONS);
     let instructions = store(core, keys::LLM_TRANSLATION_INSTRUCTIONS, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/llm_translation_instructions", OPEN, instructions);
-    // The tray companion's hexagram (#355), the one switch it kept when it left the experimental
-    // features.
-    b.switch("tray_companion_hexagram", keys::TRAY_COMPANION_HEXAGRAM, true);
-    b.get("/get/data/tray_companion_edge", OPEN, keys::TRAY_COMPANION_EDGE);
-    let edge = store(core, keys::TRAY_COMPANION_EDGE, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/tray_companion_edge", OPEN, edge);
-    b.get("/get/data/tray_companion_monitor", OPEN, keys::TRAY_COMPANION_MONITOR);
-    let monitor = store(core, keys::TRAY_COMPANION_MONITOR, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/tray_companion_monitor", OPEN, monitor);
-    b.get("/get/data/tray_companion_wheel_hint_shown", OPEN, keys::TRAY_COMPANION_WHEEL_HINT_SHOWN);
-    let hinted = store(core, keys::TRAY_COMPANION_WHEEL_HINT_SHOWN, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/tray_companion_wheel_hint_shown", OPEN, hinted);
-    // Where along its edge the hexagram is, and how far it was turned (#1502).
-    b.get("/get/data/tray_companion_position", OPEN, keys::TRAY_COMPANION_POSITION);
-    let position = store(core, keys::TRAY_COMPANION_POSITION, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/tray_companion_position", OPEN, position);
-    b.get("/get/data/tray_companion_rotation", OPEN, keys::TRAY_COMPANION_ROTATION);
-    let rotation = store(core, keys::TRAY_COMPANION_ROTATION, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/tray_companion_rotation", OPEN, rotation);
     b.get("/get/data/mic_avg_logprob", OPEN, keys::MIC_AVG_LOGPROB);
     let logprob = threshold(core, keys::MIC_AVG_LOGPROB, "Mic average logprob must be finite and between -2 and 0");
     b.add("/set/data/mic_avg_logprob", OPEN, logprob);
@@ -459,21 +440,12 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         ok(core.config().read_json(keys::FIRST_RUN_SETUP_AUTO_OPEN))
     });
 
-    // VR: the values the VR UI reads; the overlay itself is not wired yet (#282)
-    b.with("/get/data/overlay_vr_panel_opacity", OPEN, |core, _| ok(core.config().read_json(keys::OVERLAY_VR_PANEL_SETTINGS)["opacity"].clone()));
-    b.with("/get/data/overlay_vr_panel_anchor", OPEN, |core, _| ok(core.config().read_json(keys::OVERLAY_VR_PANEL_SETTINGS)["tracker"].clone()));
-    b.get("/get/data/overlay_vr_panel_locked", OPEN, keys::OVERLAY_VR_PANEL_LOCKED);
-    b.get("/get/data/overlay_vr_panel_font_size", OPEN, keys::OVERLAY_VR_PANEL_FONT_SIZE);
-    b.with("/get/data/overlay_vr_launcher_hand", OPEN, |core, _| ok(core.config().read_json(keys::OVERLAY_VR_LAUNCHER_SETTINGS)["tracker"].clone()));
-    b.get("/get/data/overlay_vr_launcher_auto_hide", OPEN, keys::OVERLAY_VR_LAUNCHER_AUTO_HIDE);
-    b.switch("overlay_vr_tooltip", keys::OVERLAY_VR_TOOLTIP, true);
-    let font_size = vr_panel_font_size(core);
-    b.add("/set/data/overlay_vr_panel_font_size", OPEN, font_size);
+    // The subtitle logs in VR ([`super::overlay`])
     b.get("/get/data/overlay_small_log", OPEN, keys::OVERLAY_SMALL_LOG);
     b.get("/get/data/overlay_small_log_settings", OPEN, keys::OVERLAY_SMALL_LOG_SETTINGS);
     b.get("/get/data/overlay_large_log", OPEN, keys::OVERLAY_LARGE_LOG);
-    b.get("/get/data/overlay_vr_panel", OPEN, keys::OVERLAY_VR_PANEL);
     b.get("/get/data/overlay_large_log_settings", OPEN, keys::OVERLAY_LARGE_LOG_SETTINGS);
+    b.get("/get/data/vr_launcher", OPEN, keys::VR_LAUNCHER);
 
     // Captions over the desktop (drawn by the UI in its own window)
     b.switch("overlay_desktop", keys::OVERLAY_DESKTOP, true);
@@ -557,10 +529,6 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     // Turned on and off with the OSC link (`adapters::osc`, #559).
     b.get("/get/data/osc_query", OPEN, keys::OSC_QUERY);
     b.switch("notification_vrc_sfx", keys::NOTIFICATION_VRC_SFX, true);
-    b.with("/run/feed_watchdog", OPEN, |core, _| {
-        core.feed_watchdog();
-        ok_true()
-    });
 
     // Each wired area adds its endpoints here, in its own module. The settings window, opened after
     // the start-up, reads what the start-up told the main window through the core's snapshot

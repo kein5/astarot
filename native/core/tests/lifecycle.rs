@@ -106,20 +106,6 @@ fn a_change_is_saved_two_seconds_after_the_last_one() {
 }
 
 #[test]
-fn the_backend_stops_itself_when_the_watchdog_is_not_fed() {
-    // The timeout is far above the feeding interval: a loaded machine may answer a feed late,
-    // and the test is about stopping when no feed comes at all.
-    let ui = Ui::with(Setup { watchdog: Some((Duration::from_secs(6), Duration::from_millis(100))), ..Setup::default() });
-    ui.ready();
-    for _ in 0..8 {
-        ui.ok("/run/feed_watchdog", None);
-        std::thread::sleep(Duration::from_millis(300));
-    }
-    assert_eq!(ui.wait_exit(Duration::from_millis(100)), None, "fed: still running");
-    assert_eq!(ui.wait_exit(Duration::from_secs(20)), Some(0), "not fed: a graceful stop");
-}
-
-#[test]
 fn a_start_up_that_panics_ends_the_run_so_the_ui_can_say_it_could_not_start() {
     let services = Setup::default().services.with(|s| {
         s.translation.weight_available = Arc::new(|_| panic!("a start-up step failed"));
@@ -625,6 +611,31 @@ fn a_failed_save_is_reported_once_and_its_recovery_too() {
     ui.wait_endpoint(before, "/run/config_save_recovered");
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["MAIN_WINDOW_GEOMETRY"]["x_pos"], 3);
+    ui.stop();
+}
+
+/// The saves of the workflows take the same lock, and one of them can keep it for longer than a
+/// save of the settings waits. Nothing is wrong with the place the settings are kept in then.
+#[test]
+fn a_save_that_meets_another_save_is_made_soon_after_and_no_failure_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), ..Setup::default() });
+    ui.ready();
+    let other = std::fs::File::create(dir.path().join("config.json.lock")).unwrap();
+    other.lock().unwrap();
+    let mark = ui.lines().len();
+    // Saved at once: the answer comes after the save gave the lock up.
+    ui.ok("/set/data/main_window_geometry", Some(json!({ "x_pos": 5, "y_pos": 1, "width": 900, "height": 700 })));
+    assert_ne!(ui.saved()["MAIN_WINDOW_GEOMETRY"]["x_pos"], 5, "saved without the lock");
+    other.unlock().unwrap();
+    let config = ui.backend.core().config();
+    let deadline = Instant::now() + common::TIMEOUT;
+    while config.holds_unsaved_change() {
+        assert!(Instant::now() < deadline, "not saved: {:?}", ui.on(mark, "/run/config_save_failed"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(ui.saved()["MAIN_WINDOW_GEOMETRY"]["x_pos"], 5);
+    assert!(ui.on(mark, "/run/config_save_failed").is_empty(), "{:?}", ui.on(mark, "/run/config_save_failed"));
     ui.stop();
 }
 

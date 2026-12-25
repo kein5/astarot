@@ -5,7 +5,7 @@
 //! answers with status 400 and a body built here:
 //! `{"error_code", "message", "data", "details", "category", "severity"}`. `data` is the value
 //! the UI rolls back to. The codes, their default English messages and their categories are a
-//! contract with the UI (`src-ui/logics/_useBackendErrorHandling.ts`) and with
+//! contract with the UI (`native/ui/src/notices.rs`) and with
 //! `docs/spec/reference/error-codes.md`; their wire strings never change. Why a failure happened
 //! goes to the diagnostic log alone, as a [`DiagnosticCause`] ([`crate::log::Log::diagnostic`]).
 //!
@@ -119,6 +119,37 @@ pub fn report_failure(area: Area, code: &str) {
     }
 }
 
+/// The voice feature a code is about: the one its row names in the core's table, or that of the
+/// crate whose table holds it. `None` for a code no table holds, a reply (its category says the
+/// part of the app), a code more than one feature may answer with, such as an output device's, and
+/// a voice changer's setup or audition, whose codes the other setups and text to speech use too.
+pub fn feature_of(code: &str) -> Option<Area> {
+    use astarot_audio_routing::Group;
+    use astarot_voice_conversion::Stage;
+    if let Some(known) = UiErrorCode::from_wire(code) {
+        return known.metadata().feature;
+    }
+    if let Some(known) = astarot_audio_routing::Code::from_wire(code) {
+        return matches!(known.group(), Group::Conversion | Group::SourceBridge).then_some(Area::VoiceConversion);
+    }
+    if let Some(known) = astarot_voice_conversion::Code::from_wire(code) {
+        return (!matches!(known.stage(), Stage::Setup | Stage::Audition)).then_some(Area::VoiceConversion);
+    }
+    if astarot_speech_server::Code::from_wire(code).is_some() {
+        return Some(Area::SpeechServer);
+    }
+    if astarot_transcription::realtime::Code::from_wire(code).is_some() {
+        return Some(Area::Realtime);
+    }
+    astarot_tts::Code::from_wire(code).map(|_| Area::Tts)
+}
+
+/// Whether a code says that the device the speech plays on failed or is not there, by the group of
+/// the audio route's table.
+pub fn is_output_failure(code: &str) -> bool {
+    astarot_audio_routing::Code::from_wire(code).is_some_and(|known| known.group() == astarot_audio_routing::Group::Output)
+}
+
 /// The status of an answer that names only its code (`{"error_code"}`): the status its row gives
 /// a refusal the table holds ([`Family::Refusal`]: 409 when the request may pass once the state
 /// changes, 400 when it cannot be done as asked, 403 when the window that sent it may not ask for
@@ -137,7 +168,7 @@ mod tests {
     #[test]
     fn the_codes_of_the_full_body_are_those_of_the_table_in_its_order() {
         let listed: Vec<UiErrorCode> = codes().collect();
-        assert_eq!(listed.len(), 115, "the codes of docs/spec/reference/error-codes.md");
+        assert_eq!(listed.len(), 114, "the codes of docs/spec/reference/error-codes.md");
         assert_eq!(listed[0], UiErrorCode::OverlayRuntimeFailed);
         assert!(listed.iter().all(|code| code.body().is_some()));
         assert!(listed.windows(2).all(|pair| (pair[0] as usize) < (pair[1] as usize)), "in the table's order");
@@ -174,12 +205,53 @@ mod tests {
     }
 
     #[test]
+    fn a_code_is_about_the_feature_its_row_or_its_crate_names() {
+        for (code, feature) in [
+            // The core's table: a failure, a refusal and a state.
+            ("realtime_asr_timeout", Some(Area::Realtime)),
+            ("realtime_model_required", Some(Area::Realtime)),
+            ("speech_server_start_failed", Some(Area::SpeechServer)),
+            ("speech_server_or_settings_not_ready", Some(Area::Tts)),
+            ("source_bridge_output_required", Some(Area::VoiceConversion)),
+            // The crates' tables.
+            ("source_bridge_launch_failed", Some(Area::VoiceConversion)),
+            ("vc_block_expired", Some(Area::VoiceConversion)),
+            ("vc_options_invalid", Some(Area::VoiceConversion)),
+            ("speech_server_model_invalid", Some(Area::SpeechServer)),
+            ("realtime_language_unsupported", Some(Area::Realtime)),
+            ("tts_engine_voice_unset", Some(Area::Tts)),
+            // No one feature's.
+            ("download_busy", None),
+            ("TRANSLATION_MODEL_MISSING", None),
+            ("output_identity_changed", None),
+            ("asr_capture_stalled", None),
+            ("consent_required", None),
+            ("voice_audition_sample_invalid", None),
+            ("vc_", None),
+            ("realtime_made_up", None),
+            ("", None),
+        ] {
+            assert_eq!(feature_of(code), feature, "{code}");
+        }
+    }
+
+    #[test]
+    fn an_output_failure_is_told_by_the_group_of_its_code() {
+        for code in ["output_missing", "output_disconnected", "output_identity_changed"] {
+            assert!(is_output_failure(code), "{code}");
+        }
+        for code in ["output_made_up", "output_", "vc_output_failed", "tts_output_missing", "audio_output_error", ""] {
+            assert!(!is_output_failure(code), "{code}");
+        }
+    }
+
+    #[test]
     fn a_refusal_of_the_table_is_answered_with_its_row_s_status_and_any_other_code_with_400() {
         assert_eq!(refusal_status("download_busy"), 409);
         assert_eq!(refusal_status("translation_catalog_in_use"), 409);
         assert_eq!(refusal_status(UiErrorCode::SpeechServerStartFailed.as_str()), 409);
         assert_eq!(refusal_status(UiErrorCode::SpeechServerRequestInvalid.as_str()), 400);
-        assert_eq!(refusal_status(UiErrorCode::VrPanelRequestRefused.as_str()), 403);
+        assert_eq!(refusal_status(UiErrorCode::RequestOriginRefused.as_str()), 403);
         for code in ["download_request_invalid", "TRANSLATION_MODEL_MISSING", "speech_server_exited", ""] {
             assert_eq!(refusal_status(code), 400, "{code}");
         }

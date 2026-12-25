@@ -8,6 +8,8 @@ use crate::color::{Oklch, Rgb, hue_apart, to_oklch};
 use crate::themes::{PRESETS, ThemeColors, sample_themes};
 use crate::tokens::{FOCUS_RING_ALPHA, KeptColors, SegalPalette, SegalScale, SegalTheme, Step, contrast_ratio, tint_over};
 use crate::components::ReadoutTone;
+use crate::item_list::selected_ground;
+use crate::state_mark::ItemMark;
 use crate::widgets::{danger_theme, progress_fill};
 
 /// Segal keeps the off switch knob white across themes.
@@ -278,10 +280,10 @@ fn every_scale_has_ten_steps_from_light_to_dark() {
         }
     }
     found.assert_none();
-    // The default theme's brand colors stand where `DESIGN.md` names them.
-    let p = SegalPalette::dark_studio();
-    assert_eq!(p.neutral.get(Step::S700), ThemeColors::DEFAULT.base(), "Dark Plum");
-    assert_eq!(p.brand.get(Step::S500), ThemeColors::DEFAULT.accent(), "Lilac");
+    // Lilac's brand colors stand where `DESIGN.md` names them.
+    let p = SegalPalette::lilac();
+    assert_eq!(p.neutral.get(Step::S700), ThemeColors::LILAC.base(), "Dark Plum");
+    assert_eq!(p.brand.get(Step::S500), ThemeColors::LILAC.accent(), "Lilac");
     assert_eq!(p.neutral.get(Step::S50), Color::hex(0xfafafc), "Off-White");
     assert_eq!(Step::ALL.map(Step::number), [50, 100, 200, 300, 400, 500, 600, 700, 800, 900]);
 }
@@ -311,7 +313,7 @@ fn every_role_is_a_step_of_a_scale_or_a_kept_color() {
         }
         // The warning, failed and destructive colors are the same in every theme; a speaker's
         // color keeps its hue, and only its lightness moves.
-        let same = KeptColors::DARK_STUDIO;
+        let same = KeptColors::LILAC;
         let fixed = [p.state_warning, p.state_failed, p.danger, p.danger_active];
         found.expect(fixed == [same.state_warning, same.state_failed, same.danger, same.danger_active], || {
             format!("{}: a kept color moved", case.name)
@@ -407,7 +409,7 @@ fn every_role_is_named_for_what_it_does() {
         "lilac", "plum", "white", "black", "red", "green", "blue", "amber", "purple", "violet", "pink", "grey", "gray", "salmon",
         "dark", "light",
     ];
-    let names: Vec<&str> = roles(&SegalPalette::dark_studio()).into_iter().map(|(name, ..)| name).collect();
+    let names: Vec<&str> = roles(&SegalPalette::lilac()).into_iter().map(|(name, ..)| name).collect();
     for name in &names {
         for look in LOOKS {
             assert!(!name.split('_').any(|word| word == look), "{name} is named for its look");
@@ -473,6 +475,9 @@ fn every_theme_is_dark_and_its_layers_rise_toward_the_light() {
         for pair in layers.windows(2) {
             found.expect(luminance(pair[1].1) > luminance(pair[0].1), || format!("{}: {} under {}", case.name, pair[1].0, pair[0].0));
         }
+        // A tooltip has no edge of its own: it is lighter than every pane and the gaps between them.
+        found.expect(luminance(t.tooltip) > luminance(p.surface), || format!("{}: the tooltip is lost on a pane", case.name));
+        found.expect(luminance(p.secondary_hover) > luminance(t.tooltip), || format!("{}: the tooltip is lost on a raised panel", case.name));
         found.expect(luminance(p.dialog) >= luminance(p.surface), || format!("{}: the dialog under the surface", case.name));
         found.expect(luminance(opaque(p.shadow)) < luminance(p.rail), || format!("{}: the shadow is not the darkest", case.name));
         found.expect(rgb(p.canvas) != [0, 0, 0], || format!("{}: a black canvas", case.name));
@@ -485,7 +490,7 @@ fn every_theme_is_dark_and_its_layers_rise_toward_the_light() {
 
 /// Rule 8: text reaches 4.5:1 on every ground CPUI and the kit draw it on.
 ///
-/// One pair is left out on purpose: `muted_foreground` on `muted` (3.9:1 in the default theme).
+/// One pair is left out on purpose: `muted_foreground` on `muted` (3.9:1 in Lilac).
 /// CPUI draws it only for a menu item's description and shortcut and for a chosen value of a
 /// combobox that takes several, which ASTAROT does not use; a fold and the sidebar scope `muted`
 /// and `muted_foreground` to a pair that reaches it.
@@ -510,6 +515,7 @@ fn text_reaches_4_5_on_every_ground_it_stands_on() {
             found.reaches(name, &format!("the raised fill's text at {what}"), (t.secondary_foreground, fill), 4.5);
         }
         found.reaches(name, "a tooltip", (t.tooltip_foreground, t.tooltip), 4.5);
+        found.reaches(name, "a tooltip on a raised panel", (t.tooltip_foreground, p.secondary_hover), 4.5);
         for (what, fill) in [("rest", t.accent), ("hover", t.accent_hover), ("pressed", t.accent_active)] {
             found.reaches(name, &format!("text on the primary fill at {what}"), (t.accent_foreground, fill), 4.5);
         }
@@ -566,6 +572,21 @@ fn edges_marks_and_the_focus_reach_3_on_what_is_beside_them() {
         found.reaches(name, "an on switch's knob on its track", (t.accent_foreground, t.accent), 3.0);
         found.reaches(name, "an on switch's knob on its track under the pointer", (t.accent_foreground, t.accent_hover), 3.0);
         found.reaches(name, "a check on the primary fill", (t.accent_foreground, t.accent), 3.0);
+        // What the selected row of a list in the sidebar holds.
+        let row = tint_over(selected_ground(&p), p.rail);
+        for (what, color, least) in [
+            ("the name", p.text, 4.5),
+            ("the groove of an off switch", t.border_strong, 3.0),
+            ("the groove of an on switch", t.accent, 3.0),
+            ("the ring", p.focus, 3.0),
+        ] {
+            found.reaches(name, &format!("{what} on the selected row"), (color, row), least);
+        }
+        // The mark of a row that is off is pale, and the extreme colors of a custom theme leave it a little short.
+        let pale = case.preset.then_some(ItemMark::Off);
+        for mark in [ItemMark::Stopped, ItemMark::Attention, ItemMark::Starting, ItemMark::Running, ItemMark::Failed].into_iter().chain(pale) {
+            found.reaches(name, &format!("the mark {mark:?} on the selected row"), (tint_over(mark.color(&case.theme), row), row), 3.0);
+        }
         for tone in [ReadoutTone::Info, ReadoutTone::Active, ReadoutTone::Warning, ReadoutTone::Failed] {
             found.reaches(name, &format!("a {tone:?} progress bar's value on its groove"), (progress_fill(&case.theme, tone), p.track), 3.0);
         }
@@ -587,7 +608,7 @@ fn the_greys_and_the_shadows_carry_the_base_hue() {
         if case.preset {
             let base = oklch(case.colors.base());
             for (at, step) in p.neutral.steps().map(oklch).into_iter().enumerate() {
-                // The default theme's steps are the stylesheet's own, within 5 degrees.
+                // Lilac's steps are the stylesheet's own, within 5 degrees.
                 found.expect(step.chroma <= 0.02 || hue_apart(step.hue, base.hue) <= 6.0, || {
                     format!("{}: neutral {} hue {:.0} beside {:.0}", case.name, Step::ALL[at].number(), step.hue, base.hue)
                 });

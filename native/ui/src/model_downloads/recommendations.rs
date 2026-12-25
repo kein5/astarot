@@ -42,6 +42,12 @@ impl<'a> Picks<'a> {
         reason
     }
 
+    /// Whether `model` is recommended for what others say, and another one for the user's own voice.
+    pub fn only_for_listening(&self, model: &Model) -> bool {
+        let is = |pick: Option<Pick<'_>>| pick.is_some_and(|pick| pick.model.id == model.id);
+        is(self.listening) && !is(self.mic)
+    }
+
     pub fn for_model(&self, model: &Model) -> Option<Pick<'a>> {
         [self.mic, self.listening, self.voice]
             .into_iter()
@@ -152,7 +158,7 @@ impl ModelDownloads {
         let purposes = config.and_then(|c| picked_purposes(&c.read(keys::USAGE_PRESETS)));
         let focus = focus_of(purposes.as_deref());
         // Translation shows both recognition switches. With neither visible, assume both.
-        let both = focus.translation || !focus.recognition;
+        let both = focus.translation || !focus.recognition();
         let settings = config.map(|c| c.get("SPEECH_SERVER_SETTINGS")).unwrap_or_default();
         let device = |target: &str| {
             settings["profiles"][target]["device"]
@@ -258,6 +264,11 @@ mod tests {
         let picks = downloads.recommendations(None);
         assert_eq!(downloads.model_options("asr", picks.mic)[0].0, "dialogue");
         assert_eq!(downloads.model_options("asr", picks.listening)[0].0, "large");
+        let for_listening = |id: &str| picks.only_for_listening(downloads.models.iter().find(|model| model.id == id).unwrap());
+        assert_eq!(["dialogue", "large", "small"].map(for_listening), [false, true, false]);
+        // One model recommended for both inputs is offered for the user's own voice first.
+        let both = Picks { mic: picks.listening, ..picks };
+        assert!(!both.only_for_listening(both.listening.unwrap().model));
         assert_eq!(downloads.model_options("japanese", picks.voice).len(), 1);
         assert_eq!(downloads.find_by_path("japanese", "saved").unwrap().id, "v4");
         downloads.apply_state(&json!({"downloaded":{"v4":{"model":"saved"}, "v5":{"model":"new"}}}));

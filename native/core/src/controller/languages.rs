@@ -9,6 +9,7 @@
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
+use super::audio_devices::Source;
 use super::{Core, ok};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::languages::{self, transcription};
@@ -17,6 +18,8 @@ use crate::protocol::input::{EnginesChoice, LanguagesChoice, ObjectSetting};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use crate::config::{Config, LanguageChoice, Setting, SettingValue, SlotsOfTab, TABS, TabSlots, keys};
+
+const SOURCES: [Source; 2] = [Source::Mic, Source::Speaker];
 
 pub use crate::config::LOCAL_ENGINE;
 
@@ -88,18 +91,20 @@ impl Core {
             .collect()
     }
 
+    fn selectable_translation_engines_for(&self, your: &TabSlots, target: &TabSlots, status: &Value) -> Vec<String> {
+        if same_language(your, target) {
+            return if status[LOCAL_ENGINE] == true { vec![LOCAL_ENGINE.to_string()] } else { Vec::new() };
+        }
+        self.find_translation_engines(your, target, status)
+    }
+
     /// `getTranslationEngines`: the engines offered for the current tab.
     pub fn selectable_translation_engines(&self) -> Vec<String> {
         let config = self.config();
         let tab = config.read(keys::SELECTED_TAB_NO);
         let (your, target) = (config.read(keys::SELECTED_YOUR_LANGUAGES), config.read(keys::SELECTED_TARGET_LANGUAGES));
-        let (your, target) = (your.tab(&tab), target.tab(&tab));
         let status = config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS);
-        let mut engines = self.find_translation_engines(your, target, &status);
-        if same_language(your, target) {
-            engines = if status[LOCAL_ENGINE] == true { vec![LOCAL_ENGINE.to_string()] } else { Vec::new() };
-        }
-        engines
+        self.selectable_translation_engines_for(your.tab(&tab), target.tab(&tab), &status)
     }
 
     /// Whether a recognition engine can listen for the language (`isLanguageSupportedByTranscriptionEngine`).
@@ -243,13 +248,19 @@ impl Core {
     /// The engines are written only when the tab's engine falls back. Python wrote them back
     /// every time, which made the start drop the engines a newer version saved and this one
     /// cannot read: such a value stays in the file until it is changed here (#560, #1821).
+    ///
+    /// Every write of the languages or of the tab comes here after it, and so does what follows
+    /// their change in recognition on this PC.
     pub fn update_translation_engine_and_list(&self) {
+        self.settle_translation_engine();
+        self.preset_languages_changed();
+    }
+
+    fn settle_translation_engine(&self) {
         let _guard = self.language_lock.lock().unwrap();
         let config = self.config();
         let tab = config.read(keys::SELECTED_TAB_NO);
-        let saved = config.read(keys::SELECTED_TRANSLATION_ENGINES);
-        let mut engines = saved.clone();
-        let mut engine = engines.engine(&tab).to_owned();
+        let mut engine = config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(&tab).to_owned();
         let mut selectable = self.selectable_translation_engines();
         if !selectable.contains(&engine) {
             engine = LOCAL_ENGINE.to_string();
@@ -258,12 +269,25 @@ impl Core {
         if same_language(your.tab(&tab), target.tab(&tab)) {
             engine = LOCAL_ENGINE.to_string();
         }
-        engines.set(&tab, &engine);
-        if engines != saved {
-            let _ = config.write(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        if engine == LOCAL_ENGINE {
+            self.put_local_in_place(&tab);
         }
         if self.fallback_unsupported_languages(&tab, &engine) {
             selectable = self.selectable_translation_engines();
+        }
+        if let Some(project) = self.active_project() {
+            let status = config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS);
+            let engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+            for preset in project.presets_in_use() {
+                let preset_engine = engines.engine(preset);
+                if preset_engine == LOCAL_ENGINE {
+                    continue;
+                }
+                let (own, targets, _) = project.shared_preset(preset);
+                if !self.selectable_translation_engines_for(own, targets, &status).iter().any(|e| e == preset_engine) {
+                    self.put_local_in_place(preset);
+                }
+            }
         }
         self.notify("selected_translation_engines", config.read_json(keys::SELECTED_TRANSLATION_ENGINES));
         self.notify("translation_engines", json!(selectable));
@@ -357,7 +381,7 @@ impl Core {
         let _engine = self.transcription_engine_lock.lock().unwrap();
         let config = self.config();
         let previous = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
-        let previous_realtime = self.realtime_toggles();
+        let previous_realtime = SOURCES.map(|source| self.realtime_toggles(source));
         if let Some(requested) = requested {
             let _ = config.write_json(keys::SELECTED_TRANSCRIPTION_ENGINE, requested);
         }
@@ -368,7 +392,7 @@ impl Core {
     /// verification must neither be replaced nor have its session stopped.
     pub(crate) fn select_local_engine_if_empty(&self) -> bool {
         let _engine = self.transcription_engine_lock.lock().unwrap();
-        let previous_realtime = self.realtime_toggles();
+        let previous_realtime = SOURCES.map(|source| self.realtime_toggles(source));
         let saved = self.config().write_json_when(keys::SELECTED_TRANSCRIPTION_ENGINE, |current| {
             current.is_null().then(|| json!(crate::languages::LOCAL_SPEECH_ENGINE))
         });
@@ -378,12 +402,16 @@ impl Core {
         saved.is_ok()
     }
 
-    fn transcription_engine_changed(&self, previous: Value, previous_realtime: bool) {
+    fn transcription_engine_changed(&self, previous: Value, previous_realtime: [bool; 2]) {
         let current = self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
         // What listens through the engine that is no longer selected stops (#394). Python
-        // stopped it only when the route changed; the recorder also kept its old engine.
-        if self.realtime_toggles() != previous_realtime || (current != previous && !previous_realtime) {
-            self.leave_transcription_route(previous_realtime);
+        // stopped it only when the route changed; the recorder also kept its old engine. A source
+        // whose node has an engine of its own goes on.
+        for (source, realtime) in SOURCES.into_iter().zip(previous_realtime) {
+            let follows = self.transcription.node_engine(source).is_none();
+            if follows && (self.realtime_toggles(source) != realtime || (current != previous && !realtime)) {
+                self.leave_transcription_route(source, realtime);
+            }
         }
         if current != previous {
             self.fallback_unsupported_transcription_languages(current.as_str().unwrap_or(""));
@@ -409,7 +437,12 @@ pub fn set_engines(core: &Core, engines: Option<EnginesChoice>) -> Reply {
     let key = keys::SELECTED_TRANSLATION_ENGINES;
     // The saved value is read as the new one is written, under the language lock that the core's
     // own engine choices take too: a tab the request leaves keeps what is saved.
-    language_write(core, key, |config| engines.and_then(|engines| config.write_json_from(key, |saved| engines.setting(saved)).ok()))
+    language_write(core, key, |config| {
+        let choice = engines?;
+        let stored = config.write_json_from(key, |saved| choice.setting(saved)).ok()?;
+        core.keep_chosen_translators(&config.read(key));
+        Some(stored)
+    })
 }
 
 /// The tabs' own or target languages from the UI ([`LanguagesChoice`]): the value the input makes
