@@ -1790,3 +1790,126 @@ echo '{{"text":"changed"}}'
     assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("changed"));
     run.ui.stop();
 }
+
+const WATCH_PACE_SETTLE: Duration = Duration::from_millis(250);
+
+#[test]
+fn activating_workflow_with_different_translation_preset_pushes_feature_readiness_without_polling() {
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+    use astarot_core::controller::readiness::ENDPOINT;
+
+    let fake = FakeProviders::start();
+    fake.key("/deepl-free", &deepl_key());
+    let services = Setup::default().services.with(|s| {
+        s.translation.endpoints = Endpoints::all_at(&fake.url());
+        s.translation.weight_available = Arc::new(|_| false);
+    });
+    let ui = Ui::with(Setup {
+        services,
+        saved: Some(json!({
+            "AUTH_KEYS": { "DeepL_API": deepl_key() },
+            "SELECTED_TAB_NO": "1",
+            "SELECTED_TRANSLATION_ENGINES": { "1": "DeepL_API", "2": "CTranslate2", "3": "CTranslate2" },
+        })),
+        ..Setup::default()
+    });
+    let initial = ui.ready()[ENDPOINT].clone();
+    assert_eq!(initial["translation"], json!({ "ready": true }), "{initial}");
+    std::thread::sleep(WATCH_PACE_SETTLE);
+
+    let core = ui.backend.core();
+    let mut tab1_plan = core.default_project().duplicate("Provider preset".into());
+    tab1_plan.tab = "1".into();
+    let tab1_saved = core.save_project(tab1_plan).unwrap();
+
+    let mut tab2_plan = core.default_project().duplicate("Local preset".into());
+    let send = tab2_plan.graph.nodes.iter_mut().find(|node| node.id == "tx.send").unwrap();
+    assert!(send.set_own(&NodeValue::Languages("2".into())));
+    let tab2_saved = core.save_project(tab2_plan).unwrap();
+
+    assert!(core.activate_workflow(tab1_saved.clone(), core.delivery_epoch()));
+    std::thread::sleep(WATCH_PACE_SETTLE);
+
+    let mark = ui.lines().len();
+    assert!(core.activate_workflow(tab2_saved, core.delivery_epoch()));
+    let blocked = ui.wait_endpoint(mark, ENDPOINT)["result"].clone();
+    assert_eq!(
+        blocked["translation"],
+        json!({ "ready": false, "reason": "translation_model", "action": "translation" }),
+        "{blocked}"
+    );
+
+    std::thread::sleep(WATCH_PACE_SETTLE);
+    let mark = ui.lines().len();
+    assert!(core.select_project(tab1_saved, core.delivery_epoch()));
+    let restored = ui.wait_endpoint(mark, ENDPOINT)["result"].clone();
+    assert_eq!(restored["translation"], json!({ "ready": true }), "{restored}");
+    ui.stop();
+}
+
+#[test]
+fn activating_workflow_with_different_tts_language_preset_pushes_feature_readiness_without_polling() {
+    use astarot_core::controller::readiness::ENDPOINT;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ja_file = dir.path().join("ja.gguf");
+    std::fs::write(&ja_file, b"GGUFtest").unwrap();
+    let ui = Ui::with(Setup {
+        dir: Some(dir.path().to_path_buf()),
+        saved: Some(json!({
+            "SELECTED_TAB_NO": "1",
+            "SELECTED_YOUR_LANGUAGES": {
+                "1": { "1": { "language": "Japanese", "country": "Japan", "enable": true } },
+                "2": { "1": { "language": "English", "country": "United States", "enable": true } },
+                "3": { "1": { "language": "Japanese", "country": "Japan", "enable": true } },
+            },
+            "VOICE_SETTINGS": {
+                "mode": "original",
+                "mic_mode": "off",
+                "routing": "external",
+                "output_device": "Speakers",
+                "japanese_engine": "speechcpp",
+                "japanese_server": "bundled",
+                "multilingual_server": "bundled",
+            },
+            "SPEECH_SERVER_SETTINGS": {
+                "version": 1,
+                "profiles": {
+                    "japanese": { "model": ja_file.to_string_lossy() },
+                    "multilingual": { "model": "" },
+                },
+            },
+        })),
+        ..Setup::default()
+    });
+    let initial = ui.ready()[ENDPOINT].clone();
+    assert_eq!(initial["tts"], json!({ "ready": true }), "{initial}");
+
+    let core = ui.backend.core();
+    let mut ja_plan = core.default_project().duplicate("Japanese preset".into());
+    ja_plan.tab = "1".into();
+    let ja_saved = core.save_project(ja_plan).unwrap();
+
+    let mut en_plan = core.default_project().duplicate("English preset".into());
+    en_plan.tab = "2".into();
+    let en_saved = core.save_project(en_plan).unwrap();
+
+    assert!(core.activate_workflow(ja_saved.clone(), core.delivery_epoch()));
+    std::thread::sleep(WATCH_PACE_SETTLE);
+
+    let mark = ui.lines().len();
+    assert!(core.activate_workflow(en_saved, core.delivery_epoch()));
+    let blocked = ui.wait_endpoint(mark, ENDPOINT)["result"].clone();
+    assert_eq!(
+        blocked["tts"],
+        json!({ "ready": false, "reason": "tts_model", "action": "tts_models" }),
+        "{blocked}"
+    );
+
+    std::thread::sleep(WATCH_PACE_SETTLE);
+    let mark = ui.lines().len();
+    assert!(core.select_project(ja_saved, core.delivery_epoch()));
+    let restored = ui.wait_endpoint(mark, ENDPOINT)["result"].clone();
+    assert_eq!(restored["tts"], json!({ "ready": true }), "{restored}");
+    ui.stop();
+}
