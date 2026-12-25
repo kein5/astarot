@@ -18,10 +18,13 @@ use std::{
     sync::{Arc, Weak},
 };
 
+const ENTRIES_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
 #[derive(Debug, Default)]
 pub(super) struct Panel {
     pub(super) core: Weak<Core>,
     pub(super) entries: Option<Vec<Entry>>,
+    entries_failed_at: Option<std::time::Instant>,
     command: Option<Command>,
     checked: Option<((u64, u64, u64), std::time::Instant)>,
     checking: Option<std::thread::JoinHandle<HashMap<String, ErrorKind>>>,
@@ -72,14 +75,38 @@ fn refusal(why: &Refusal) -> astarot_i18n::Key {
     }
 }
 impl Panel {
+    fn invalidate_entries(&mut self) {
+        self.entries = None;
+        self.entries_failed_at = None;
+    }
+
     /// Returns the cached list of registered plugins, loading it from the core on first call.
+    /// A transient `core.plugins()` error is never cached as an empty list; retries are throttled
+    /// by [`ENTRIES_RETRY_INTERVAL`] so open dialogs do not poll disk every frame.
     pub(super) fn cached_entries(&mut self) -> Vec<Entry> {
+        if let Some(entries) = &self.entries {
+            return entries.clone();
+        }
+        if self
+            .entries_failed_at
+            .is_some_and(|at| at.elapsed() < ENTRIES_RETRY_INTERVAL)
+        {
+            return Vec::new();
+        }
         let Some(core) = self.core.upgrade() else {
             return Vec::new();
         };
-        self.entries
-            .get_or_insert_with(|| core.plugins().unwrap_or_default())
-            .clone()
+        match core.plugins() {
+            Ok(entries) => {
+                self.entries_failed_at = None;
+                self.entries = Some(entries.clone());
+                entries
+            }
+            Err(_) => {
+                self.entries_failed_at = Some(std::time::Instant::now());
+                Vec::new()
+            }
+        }
     }
     /// Whether a plugin of the running workflow stopped after a failure. Applying the workflow
     /// again starts it. A copy or a permission that is gone has to be registered again instead.
@@ -101,11 +128,12 @@ impl Panel {
             unset().then(|| t::PLUGIN_UNAVAILABLE.to_string())
         }
     }
-    pub(super) fn decorate(&self, p: &Project, cards: &mut [NodeMeta]) {
+    pub(super) fn decorate(&mut self, p: &Project, cards: &mut [NodeMeta]) {
         let Some(core) = self.core.upgrade() else {
             return;
         };
-        let entries = self.entries.as_deref();
+        let has_plugin_card = cards.iter().any(|m| m.kind == "core.plugin");
+        let entries = has_plugin_card.then(|| self.cached_entries());
         for m in cards.iter_mut().filter(|m| m.kind == "core.plugin") {
             if let Some(node) = p.graph.nodes.iter().find(|n| n.id == m.id) {
                 let has_custom_name = node
@@ -115,7 +143,7 @@ impl Panel {
                     .is_some_and(|s| !s.trim().is_empty());
                 if !has_custom_name
                     && let Some(plugin_id) = node.settings.get("pluginId").and_then(|v| v.as_str())
-                    && let Some(entry) = entries.and_then(|list| list.iter().find(|e| e.manifest.id == plugin_id))
+                    && let Some(entry) = entries.as_deref().and_then(|list| list.iter().find(|e| e.manifest.id == plugin_id))
                 {
                     let declared_node = node.settings.get("pluginNodeId").and_then(|v| v.as_str());
                     let display = plugin_node_display_name(&entry.manifest, declared_node);
@@ -163,9 +191,7 @@ impl Panel {
         if self.crossing.1.contains(&m.id) {
             status_readout(ui, theme, ReadoutTone::Warning, &t::PLUGIN_CROSSING.to_string());
         }
-        let entries = self
-            .entries
-            .get_or_insert_with(|| core.plugins().unwrap_or_default());
+        let entries = self.cached_entries();
         let node = p.graph.nodes.iter().find(|n| n.id == m.id);
         let selected_plugin = node
             .and_then(|n| n.settings.get("pluginId"))
@@ -356,7 +382,11 @@ impl NodeGraphViewState {
         if let Some(Command::Bind { entry, declared_node }) = self.plugins.command.take() {
             match core.check_plugin(&entry) {
                 Err(Refusal::NotAllowed(entry)) => {
-                    let asked = PluginConsent::Allow { entry: *entry, turn_on: false };
+                    let asked = PluginConsent::Allow {
+                        entry: *entry,
+                        turn_on: false,
+                        declared_node,
+                    };
                     self.ask_about_plugin(&id, asked, &self.current_project(projects));
                 }
                 checked => {
@@ -371,7 +401,7 @@ impl NodeGraphViewState {
 
     /// Synchronizes open workflow plugin nodes after a change committed on `PageId::Plugins`.
     pub(crate) fn sync_plugin_event(&mut self, event: &PluginsEvent, projects: &Projects) {
-        self.plugins.entries = None;
+        self.plugins.invalidate_entries();
         self.plugins.checked = None;
         match event {
             PluginsEvent::Registered(_) | PluginsEvent::Allowed(_) => {}
@@ -462,7 +492,7 @@ impl NodeGraphViewState {
         declared_node: Option<&str>,
         projects: &Projects,
     ) {
-        self.plugins.entries = None;
+        self.plugins.invalidate_entries();
         self.plugins.checked = None;
         let mut p = self.current_project(projects);
         let result = if entry.manifest.protocol == 2 && declared_node.is_none() {
@@ -514,7 +544,11 @@ impl NodeGraphViewState {
                     Err(_) => self.plugin_warning(t::PLUGIN_INVALID.to_string()),
                 }
             }
-            PluginConsent::Allow { entry, turn_on } => match core.allow_plugin(&entry) {
+            PluginConsent::Allow {
+                entry,
+                turn_on,
+                declared_node,
+            } => match core.allow_plugin(&entry) {
                 Ok(()) if turn_on => {
                     self.plugins.checked = None;
                     let mut candidate = self.current_project(projects);
@@ -523,7 +557,7 @@ impl NodeGraphViewState {
                     }
                 }
                 Ok(()) => {
-                    self.bind_plugin_node(id, &entry, None, projects);
+                    self.bind_plugin_node(id, &entry, declared_node.as_deref(), projects);
                 }
                 Err(_) => self.plugin_warning(t::PLUGIN_DAMAGED.to_string()),
             },
@@ -537,7 +571,15 @@ impl NodeGraphViewState {
         match core.enable_plugin(candidate, id) {
             Ok(()) => return true,
             Err(Refusal::NotAllowed(entry)) => {
-                self.ask_about_plugin(id, PluginConsent::Allow { entry: *entry, turn_on: true }, candidate);
+                self.ask_about_plugin(
+                    id,
+                    PluginConsent::Allow {
+                        entry: *entry,
+                        turn_on: true,
+                        declared_node: None,
+                    },
+                    candidate,
+                );
             }
             Err(why) => self.plugin_warning(refusal(&why).to_string()),
         }
@@ -635,7 +677,7 @@ mod tests {
         use super::super::search::build_node_catalog_with_state;
         let _language = astarot_i18n::testing::use_language("en");
         let (_dir, link) = setup();
-        let (p, id, panel) = running_plugin(&link);
+        let (p, id, mut panel) = running_plugin(&link);
         let empty = Default::default();
         for (emergency, expected) in [
             (false, NodeCardState::StoppedByWorkflow),
@@ -824,7 +866,14 @@ mod tests {
         view.plugin_frame(core, &projects);
         view.toggle_node_with_consent(&ids[0], Some(true), &projects);
         let asked = view.pending_consent.take().expect("the question").plugin.unwrap();
-        assert_eq!(asked, PluginConsent::Allow { entry: entry.clone(), turn_on: true });
+        assert_eq!(
+            asked,
+            PluginConsent::Allow {
+                entry: entry.clone(),
+                turn_on: true,
+                declared_node: None,
+            }
+        );
         assert!(!view.current_project(&projects).graph.node_is_enabled_in_graph(&ids[0]));
         view.allow_plugin(&ids[0], asked, &projects);
         view.toggle_node_with_consent(&ids[1], Some(true), &projects);
@@ -853,6 +902,72 @@ mod tests {
             view.plugin_frame(core, &projects);
             std::thread::yield_now();
         }
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn reconsent_preserves_selected_v2_declared_node() {
+        let (dir, link) = setup();
+        let core = link.backend().core();
+        let src = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "v2.exe" } else { "v2" };
+        let manifest = serde_json::json!({
+            "id": "org.example.v2reconsent",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [
+                {"id": "first", "name": "Node A", "description": "", "category": "transform", "kind": "text.final"},
+                {"id": "second", "name": "Node B", "description": "", "category": "extension", "kind": "text.final"}
+            ]
+        });
+        std::fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(src.path().join(prog), b"#!/bin/sh\necho '{\"text\":\"ok\"}'\n").unwrap();
+        let entry = core
+            .install_plugin(&Candidate::read(src.path()).unwrap(), None)
+            .unwrap()
+            .entry;
+        // Simulate missing permission so selecting Node B requires re-consent.
+        for folder in std::fs::read_dir(dir.path().join("plugins")).unwrap().flatten() {
+            let _ = std::fs::remove_file(folder.path().join("allowed"));
+        }
+
+        let mut projects = super::super::tests::sample_projects();
+        let id = projects.saved[0].graph.add_node("core.plugin", [300, 400]).unwrap();
+        let mut view = super::super::NodeGraphView::new();
+        view.open_plan(1, &projects);
+        view.selected_node = Some(id.clone());
+        view.plugins.command = Some(Command::Bind {
+            entry: entry.clone(),
+            declared_node: Some("second".into()),
+        });
+        view.plugin_frame(core, &projects);
+
+        let asked = view
+            .pending_consent
+            .take()
+            .expect("re-consent question")
+            .plugin
+            .unwrap();
+        assert_eq!(
+            asked,
+            PluginConsent::Allow {
+                entry,
+                turn_on: false,
+                declared_node: Some("second".into()),
+            }
+        );
+        view.allow_plugin(&id, asked, &projects);
+
+        let p = view.current_project(&projects);
+        let node = p.graph.nodes.iter().find(|n| n.id == id).unwrap();
+        assert_eq!(node.settings["pluginId"], "org.example.v2reconsent");
+        assert_eq!(node.settings["pluginNodeId"], "second");
+        assert_eq!(node.explicit_enabled(), Some(false));
         let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 
@@ -909,7 +1024,6 @@ mod tests {
         assert_eq!(node.settings["pluginId"], "org.example.direct");
         assert_eq!(node.settings["pluginNodeId"], "clean");
         assert_eq!(node.explicit_enabled(), Some(false));
-        let _ = view.plugins.cached_entries();
         let mut cards = super::super::search::build_node_catalog(&p);
         view.plugins.decorate(&p, &mut cards);
         let card = cards.iter().find(|m| m.id == placed_id).unwrap();
@@ -944,6 +1058,92 @@ mod tests {
                 .iter()
                 .any(|e| e.from == ["in.chat", "text"] && e.to == [wired_id.as_str(), "text"])
         );
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn transient_plugin_list_error_is_not_cached_as_empty_and_recovers() {
+        let (dir, link) = setup();
+        let core = link.backend().core();
+        let _entry = core.install_plugin(&Candidate::example(), None).unwrap().entry;
+        let reg_path = dir.path().join("plugins/registry.json");
+        let backup_path = dir.path().join("plugins/registry.json.bak");
+        std::fs::rename(&reg_path, &backup_path).unwrap();
+        std::fs::create_dir(&reg_path).unwrap();
+
+        let mut panel = Panel {
+            core: Arc::downgrade(core),
+            ..Default::default()
+        };
+        assert!(panel.cached_entries().is_empty());
+        assert!(panel.entries.is_none(), "load error must not be cached as Some([])");
+        assert!(panel.entries_failed_at.is_some());
+
+        // Restore registry.json; after cooldown elapses, cached_entries() recovers.
+        std::fs::remove_dir(&reg_path).unwrap();
+        std::fs::rename(&backup_path, &reg_path).unwrap();
+        panel.entries_failed_at = Some(
+            std::time::Instant::now()
+                .checked_sub(ENTRIES_RETRY_INTERVAL + std::time::Duration::from_millis(10))
+                .unwrap_or_else(std::time::Instant::now),
+        );
+        let recovered = panel.cached_entries();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].manifest.id, "org.astarot.prefix");
+        assert!(panel.entries.is_some());
+        assert!(panel.entries_failed_at.is_none());
+
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn decorate_resolves_plugin_card_title_on_startup_and_after_sync_invalidation() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let (_dir, link) = setup();
+        let core = link.backend().core();
+        let src = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "startup.exe" } else { "startup" };
+        let manifest = serde_json::json!({
+            "id": "org.example.startup",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [
+                {"id": "polish", "name": "整形ツール", "description": "文を整える", "category": "transform", "kind": "text.final"}
+            ]
+        });
+        std::fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(src.path().join(prog), b"#!/bin/sh\necho '{\"text\":\"ok\"}'\n").unwrap();
+        let entry = core.install_plugin(&Candidate::read(src.path()).unwrap(), None).unwrap().entry;
+
+        let mut projects = super::super::tests::sample_projects();
+        let id = projects.saved[0].graph.add_node("core.plugin", [240, 240]).unwrap();
+        entry.bind_node(&mut projects.saved[0], &id, Some("polish")).unwrap();
+
+        let mut view = super::super::NodeGraphView::new();
+        view.open_plan(1, &projects);
+        view.plugin_frame(core, &projects);
+        // Without ever opening the Add Node dialog or inspector, decorate resolves the card title.
+        let p = view.current_project(&projects);
+        let mut cards = super::super::search::build_node_catalog(&p);
+        view.plugins.decorate(&p, &mut cards);
+        let card = cards.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(card.title, "文の変換（整形ツール）");
+        assert!(card.search_blob.contains("整形ツール"));
+
+        // After sync_plugin_event invalidates the cache, decorate reloads and keeps the title.
+        view.sync_plugin_event(&PluginsEvent::Allowed(entry), &projects);
+        assert!(view.plugins.entries.is_none());
+        let mut cards_after = super::super::search::build_node_catalog(&p);
+        view.plugins.decorate(&p, &mut cards_after);
+        let card_after = cards_after.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(card_after.title, "文の変換（整形ツール）");
+        assert!(card_after.search_blob.contains("整形ツール"));
+
         let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 }

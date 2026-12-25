@@ -1875,7 +1875,12 @@ impl App for SettingsApp {
         self.node_graph.sidebar_online(graph_online);
         let (armed_main, refocus_stop) = self.prepare_armed_confirm(ui, &theme, AskedIn::Main);
         self.node_graph.set_armed_confirm(armed_main, refocus_stop);
-        let plugin_count = self.plugins.registered_count(self.core_link.as_ref().map(|link| link.backend().core().as_ref()));
+        let plugin_count = self
+            .plugins
+            .registered_count(self.core_link.as_ref().map(|link| link.backend().core()));
+        if self.plugins.is_loading() {
+            ui.request_repaint_after(Duration::from_millis(50));
+        }
         frame.set_news(MenuNews {
             update: self.updater.offered().map(|offered| offered.version.clone()),
             usage_data_unanswered: self.telemetry.state().is_some_and(|state| state.pending),

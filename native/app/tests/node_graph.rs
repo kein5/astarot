@@ -2854,6 +2854,13 @@ fn resize_keeps_both_ends_and_commits_once() {
         ctx.input.time = Some(now);
         let _=ctx.frame(&mut target,&mut app);
     }
+    assert!(!ctx.accessibility().nodes.iter().any(|(_,n)|n.value().is_some_and(|s|s.contains(&ng::RESIZE_HINT.to_string()))));
+    ctx.input.pointer = Some(grip(&ctx));
+    for _ in 0..10 {
+        now += Duration::from_millis(60);
+        ctx.input.time = Some(now);
+        let _ = ctx.frame(&mut target, &mut app);
+    }
     save_offscreen_png(&target,"width-tooltip100.png");
     assert!(ctx.accessibility().nodes.iter().any(|(_,n)|n.value().is_some_and(|s|s.contains(name) && s.contains(&ng::RESIZE_HINT.to_string()))));
     ctx.input.shift=true;
@@ -5825,7 +5832,7 @@ fn a_workflow_can_be_applied_again_after_its_plugin_failed() {
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
     }
-    click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::KIND_PLUGIN.to_string());
+    click_access_node(&mut ctx, &mut target, &mut app, "文の変換（broken）");
     step_frames(&mut ctx, &mut target, &mut app, 3);
     save_offscreen_png(&target, "plugin-failed.png");
     let advice = tr!(ng::stage2::PLUGIN_RESTART, apply = ng::APPLY_ROUTE.to_string()).to_string();

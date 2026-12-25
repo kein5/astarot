@@ -101,7 +101,29 @@ pub(super) fn shared_server_peers(
                 .find(|n| n.id == meta.id)
                 .is_some_and(shares_with)
         })
-        .map(|meta| meta.title.clone())
+        .map(|meta| {
+            if meta.title != meta.kind_name {
+                return meta.title.clone();
+            }
+            match meta.id.as_str() {
+                "tx.send" => ng::multi_input::SEND_TRANSLATION.to_string(),
+                "tx.receive" => ng::multi_input::RECEIVE_TRANSLATION.to_string(),
+                _ => {
+                    let mut destinations = project.graph.edges.iter()
+                        .filter(|edge| edge.from[0] == meta.id)
+                        .filter_map(|edge| catalog.iter().find(|m| m.id == edge.to[0]))
+                        .map(|m| m.title.as_str())
+                        .collect::<Vec<_>>();
+                    destinations.sort_unstable();
+                    destinations.dedup();
+                    if destinations.is_empty() {
+                        meta.title.clone()
+                    } else {
+                        format!("{} → {}", meta.title, destinations.join(&astarot_i18n::keys::io_flow::LIST_SEPARATOR.to_string()))
+                    }
+                }
+            }
+        })
         .collect()
 }
 
@@ -760,18 +782,20 @@ impl AddNodeDialog {
 
         if plugin_port_compatible {
             let plugin_aliases = alias_words("core.plugin");
+            let plugin_kind_name = display_kind_name("core.plugin");
             let mut push_plugin = |entry: &Entry, declared_node: Option<String>| {
                 let title = plugin_node_display_name(&entry.manifest, declared_node.as_deref());
                 let description = plugin_node_description(&entry.manifest, declared_node.as_deref());
                 let category = plugin_node_category(&entry.manifest, declared_node.as_deref());
                 if !tokens.is_empty() {
                     let blob = normalize_search(&format!(
-                        "core.plugin {} {} {} {} {} {}",
+                        "core.plugin {} {} {} {} {} {} {}",
                         entry.manifest.id,
                         declared_node.as_deref().unwrap_or(""),
                         title,
                         description,
                         category_label(category),
+                        plugin_kind_name,
                         plugin_aliases,
                     ));
                     if !tokens.iter().all(|tok| blob.contains(tok.as_str())) {
@@ -994,9 +1018,14 @@ fn render_palette_tile(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &CatalogEntry
 pub enum PluginConsent {
     /// Nothing is copied before the user agrees.
     Register { program: Candidate, replace: Option<Entry> },
-    /// A copy from 0.10.0-beta.2, where registering did not ask. `turn_on` is whether the question
-    /// came up at the node's switch.
-    Allow { entry: Entry, turn_on: bool },
+    /// A copy whose permission is missing or out of date. `turn_on` is whether the question
+    /// came up at the node's switch. `declared_node` keeps the chosen protocol-2 node across
+    /// re-consent when `turn_on` is false.
+    Allow {
+        entry: Entry,
+        turn_on: bool,
+        declared_node: Option<String>,
+    },
 }
 
 impl PluginConsent {
@@ -1862,6 +1891,11 @@ mod tests {
         let found = dialog.filtered_entries();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].plugin.as_ref().unwrap().declared_node.as_deref(), Some("trim"));
+
+        // Searching the localized kind name ("プラグイン") still finds registered plugin tiles.
+        dialog.query = "プラグイン".into();
+        let by_kind = dialog.filtered_entries();
+        assert_eq!(by_kind.iter().filter(|e| e.plugin.is_some()).count(), 3);
 
         // Audio Link Release excludes plugin nodes; Text Link Release includes all 3.
         dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
