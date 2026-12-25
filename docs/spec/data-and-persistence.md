@@ -523,7 +523,7 @@ API keys are not written to `config.json` (from 0.5.0). They are now stored in t
 
 ## Workflow preferences and consent
 
-Schema 3 stores a node’s optional width in `settings.cardWidth` in logical pixels (220–720). The default of 284 omits the key. Duplicating a workflow preserves widths. The `astarot-routes-1` export carries neither positions nor widths. Reading a width never changes a route.
+Schema 3 stores a node’s optional width in `settings.cardWidth` in logical pixels (220–720). The default of 284 omits the key. Duplicating a workflow preserves widths. So does an [exported file](#the-file-of-an-export). Reading a width never changes a route.
 
 A node's card can open its main settings. Which cards are open stays in memory for each workflow until ASTAROT exits, and no file records it. The card and the detail panel read and write one value. Every value is part of the workflow and follows its edits, saving and undo. The translation switch belongs to a route. The device, the language preset, the voice, the pitch and the retrieval blend belong to the node, which holds them in its `settings` in schema 3:
 
@@ -537,7 +537,7 @@ A node's card can open its main settings. Which cards are open stays in memory f
 | `pitch` | `core.rvc` | A whole number of semitones from -24 to 24 |
 | `indexRate` | `core.rvc` | A number from 0 to 1 |
 
-A node without a key, or with a value outside these limits, follows Common settings. A translation follows the preset of its workflow instead (`tab`). Files written before these keys, templates and new nodes have none of them. A version from before the keys leaves them in the file and uses Common settings, and the workflow's preset for every translation. The `tab` in the `settings` of a translation repeats the workflow's preset for those versions and does not name the node's own. Duplicating a node or a workflow copies the values. The `astarot-routes-1` export carries none.
+A node without a key, or with a value outside these limits, follows Common settings. A translation follows the preset of its workflow instead (`tab`). Files written before these keys, templates and new nodes have none of them. A version from before the keys leaves them in the file and uses Common settings, and the workflow's preset for every translation. The `tab` in the `settings` of a translation repeats the workflow's preset for those versions and does not name the node's own. Duplicating a node or a workflow copies the values. An [exported file](#the-file-of-an-export) carries `languagePreset`, `engineVoice`, `pitch` and `indexRate`.
 
 Applying a workflow puts its nodes' values over the common ones while it is applied, and does not write them to `config.json`. The pages of Common settings then name the items that the workflow takes from its nodes. One microphone, one listening capture, one voice, one conversion and one output run at a time, and one recognition for each of the two inputs. When several nodes of a feature are on, whatever their runtimes, the core takes one: a node with connected wires goes before one without, and then the node placed first. The others show which one is used instead. The device of a `core.output` node waits while the voice route is the managed one.
 
@@ -559,6 +559,25 @@ In `config.json`, `WORKFLOW_SIDEBAR_COLLAPSED` defaults to `false`. Only a manua
 Beside the configuration, `workflow-order.json` stores `{"schema":1,"ids":[2,1]}` for two saved rows in that order. IDs are unsigned 64-bit integers. The built-in row stays first. Unlisted rows follow in ID order. New rows and copies go last. Renaming keeps the ID. Reordering keeps every deleted ID in its slot. Before deletion and on reorder, the core also writes the same list to `workflow-reserved.json` so a missing or unreadable order file cannot free a deleted ID. The copy contains no workflow content. With neither file, saved rows appear in ID order. The core never overwrites an unreadable file or an unknown schema. The core keeps only the last deleted document in memory until undo, another deletion or exit. Undo never overwrites a file.
 
 In `<id>.astarot-graph.json`, a Chatbox or Talk AI node needs both `consentConfirmed: true` and `consentVersion: 1` in its settings. A missing or malformed record or any other version turns it off, including on older graphs. A copy or import drops this consent and turns off the plugin nodes. Replacing a plugin records the verified new installation and the pending removal of the previous copy together in `plugins/registry.json`. If only cleanup fails, the editor warns the user and binds the new program to the selected node. If cleanup fails or the app exits, opening the list resumes cleanup. A pending removal never supplies an executable or a permission. When the user allows a plugin, `allowed` in the folder of its copy records the SHA-256 of the executable. The plan contains no permission. A plugin can run only when that record and the executable both match the hash in `plugins/registry.json`, and the program is the one the plan names. A running workflow also stops a plugin whose input path or destination differs from the saved plan, until the workflow is applied again. 0.10.0-beta.2 recorded its permissions for each node in `plugins/consent.json`. Later versions do not read or change that file, so going back to 0.10.0-beta.2 finds its permissions as they were. The graph schema is unchanged. Versions without plugin support open a plan with an enabled plugin as unresolved and read-only. Turn off plugins and save before downgrading.
+
+### The file of an export
+
+"Export to a file" writes one JSON document that another person can import (`plan/share.rs`). Its `format` is `astarot-workflow-1`:
+
+| Field | Content |
+|---|---|
+| `nodes` | Each node with its `id`, `kind`, `version`, place (`xy`) and `settings` |
+| `edges` | The connections, as in schema 3 |
+| `tab`, `own`, `targets`, `engines` | The language preset of the workflow, and the languages and the translator of all three presets, with the languages that are off |
+| `routes` | The switches of the four routes, which have to agree with the nodes |
+
+- **What a node takes along** is a list in the code (`carried`): its name, its width, whether it is on, its translation switch, the language preset, the voice of an engine, the pitch, the retrieval blend and what its place in the graph needs. A setting that the list does not name is left out.
+- **What stays on this PC**: the devices, the reference recording, the program of a plugin node, the name and the number of the workflow, `templateOrigin` and `requires`. The names of the nodes are the only free text the user typed, and the dialog shows them; `engineVoice` also carries the `speaker` and `style` strings of the chosen voice from the engine, which are not listed there.
+- **Consent never travels.** The chatbox, Talk AI and plugin nodes are off in the file and after the import.
+- **The engine of a node** is the one it runs with here. A speech recognition node for which no engine was chosen yet follows the settings of the PC that imports it.
+- **Import accepts only what an export writes.** A file with an unknown field, node kind or value, or with connections that the graph would refuse, is not imported at all. The limit is 64 KB.
+
+Files of the former format, `astarot-routes-1`, are still imported. They hold the switches of the routes and the file outputs and no nodes, so they open as the standard graph. ASTAROT no longer writes them, and a version that writes them cannot import an `astarot-workflow-1` file.
 
 ## Other files
 
@@ -1196,7 +1215,7 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 - Windowsのアンインストーラーで「アプリケーションデータを削除する」を選ぶと、アンインストーラーはインストール先の`secrets.json`から`store_id`を読み、資格情報マネージャーから`ASTAROT/<store_id>/`と0.6.0の`VRCT-VOX/<store_id>/`で始まる汎用の資格情報を消してから、`secrets.json`を消す。消しきれなかった項目があるときは`secrets.json`を残し、もう一度アプリのデータごとアンインストールしたとき（同じフォルダーにもう一度インストールしてから行う）に、同じ`store_id`で残りを消し直せるようにする。ほかの`store_id`の項目（別のインストールや`ASTAROT_CONFIG_DIR`で分けた設定のもの）には触れない。`store_id`がないとき、16桁の小文字の16進でないときは、資格情報を消さない。消せなかった項目があれば、`secrets.json`を残したことと名前の始まりを示して、アンインストールをし直すか、資格情報マネージャーの「Windows資格情報」で消すよう伝える（[Windowsのアンインストールで消すもの](#windowsのアンインストールで消すもの)）。
 ## ワークフローの設定と同意
 
-形式3では各ノードの幅を `settings.cardWidth` に論理ピクセルで保存します。範囲は220〜720です。既定の284では項目を省きます。複製は幅を引き継ぎます。共有用の `astarot-routes-1` に座標と幅は入りません。幅を読み込んでも経路は変わりません。
+形式3では各ノードの幅を `settings.cardWidth` に論理ピクセルで保存します。範囲は220〜720です。既定の284では項目を省きます。複製は幅を引き継ぎます。[書き出したファイル](#書き出したファイルの形式)にも幅が入ります。幅を読み込んでも経路は変わりません。
 
 ノードのカードは主な設定を開けます。どのカードを開いているかは、ワークフローごとにASTAROTの終了までメモリに置き、ファイルには記録しません。カードと詳細パネルは同じ1つの値を読み書きします。どの値もワークフローの一部で、編集、保存、取り消しもワークフローに従います。翻訳のスイッチは経路の設定です。デバイス、言語プリセット、声、ピッチ、検索結果の混合率はノードの設定で、スキーマ3のノードの `settings` に入ります。
 
@@ -1210,7 +1229,7 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 | `pitch` | `core.rvc` | 半音単位の整数、-24〜24 |
 | `indexRate` | `core.rvc` | 0〜1の数 |
 
-キーのないノードと、範囲外の値のノードは「共通設定」の値に従います。翻訳のノードは、代わりにワークフローのプリセット（`tab`）に従います。このキーができる前のファイル、テンプレート、新しいノードにはキーがありません。キーに対応する前の版は、ファイルのキーを残したまま「共通設定」の値を使い、すべての翻訳にワークフローのプリセットを使います。翻訳のノードの `settings` にある `tab` は、その版のためにワークフローのプリセットを写したもので、ノードの値ではありません。ノードやワークフローを複製すると値も写ります。`astarot-routes-1` の書き出しには含めません。
+キーのないノードと、範囲外の値のノードは「共通設定」の値に従います。翻訳のノードは、代わりにワークフローのプリセット（`tab`）に従います。このキーができる前のファイル、テンプレート、新しいノードにはキーがありません。キーに対応する前の版は、ファイルのキーを残したまま「共通設定」の値を使い、すべての翻訳にワークフローのプリセットを使います。翻訳のノードの `settings` にある `tab` は、その版のためにワークフローのプリセットを写したもので、ノードの値ではありません。ノードやワークフローを複製すると値も写ります。[書き出したファイル](#書き出したファイルの形式)に入るのは `languagePreset`、`engineVoice`、`pitch`、`indexRate` です。
 
 ワークフローを適用すると、適用中だけノードの値が共通の値より優先されます。`config.json` には書きません。そのあいだ「共通設定」のページは、ワークフローがノードから取る項目の名前を示します。同時に動くのは、マイク、聞き取り、声、声の変換、出力がそれぞれ1つです。音声認識は、マイクと聞き取りに1つずつ動きます。同じ機能のノードがいくつもオンのとき、中核はランタイムにかかわらず1つを使います。線がつながっているノードを優先し、次に先に置いたノードを選びます。ほかのノードには、代わりにどのノードを使うかを表示します。音声経路が管理対象の仮想マイクのとき、`core.output` のデバイスは使いません。
 
@@ -1232,6 +1251,25 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 設定と同じ場所に置く `workflow-order.json` に、保存した行の順番を記録します。たとえば `{"schema":1,"ids":[2,1]}` は2番、1番の順です。番号は符号なし64ビット整数です。既定の行は先頭に固定します。記録がない行は末尾に番号順で並びます。新規と複製は末尾に加え、改名では位置を変えません。並べ替えても、削除した行の番号はすべて元の位置に残します。削除の前と並べ替えのときに、同じ一覧を `workflow-reserved.json` にも書きます。順番のファイルがないか読めないときは、この控えを使って削除済みの番号の再利用を防ぎます。控えにワークフローの内容は含めません。両方のファイルがなければ番号順で表示します。読めないファイルや未知の版は上書きしません。最後に削除した内容を、取り消し、次の削除、終了のいずれかまでメモリに保持します。取り消すときに既存のファイルは上書きしません。
 
 `<id>.astarot-graph.json` のチャットボックスとおしゃべりAIのノードでは、設定に `consentConfirmed: true` と `consentVersion: 1` の両方が必要です。古い形式を含め、記録の欠落、形式の誤り、版の違いがあればオフにします。複製と取り込みではこの同意を引き継がず、プラグインのノードもオフにします。プラグインの更新時は、検証済みの新しい登録と旧コピーの削除予定を `plugins/registry.json` にまとめて記録します。旧コピーの削除だけに失敗した場合は、画面に警告を表示し、選択中のノードに新しいプログラムを設定します。削除に失敗した場合や途中で終了した場合は、登録一覧を開くと削除を再開します。削除予定のコピーは実行にも許可にも使いません。利用者がプラグインを許可すると、そのコピーのフォルダーにある `allowed` に実行ファイルのSHA-256を記録します。計画には許可を含めません。この記録と実行ファイルがどちらも `plugins/registry.json` のハッシュと一致し、計画が指定したプログラムであるときだけ実行できます。動いているワークフローでは、入力経路か出力先が保存した計画と違うプラグインも、もう一度適用するまで止めます。0.10.0-beta.2は、ノードごとの許可を `plugins/consent.json` に記録していました。その後の版はこのファイルを読まず、変えません。0.10.0-beta.2に戻すと、以前の許可がそのまま使えます。グラフの形式の版は変わりません。プラグインに対応していない旧版では、オンのプラグインを含む計画全体が未解決となり、読み取り専用で開きます。旧版に戻す前にプラグインをオフにして保存してください。
+
+### 書き出したファイルの形式
+
+「ファイルに書き出す」は、ほかの人が取り込めるJSONを1つ書きます（`plan/share.rs`）。`format` は `astarot-workflow-1` です。
+
+| 項目 | 内容 |
+|---|---|
+| `nodes` | 各ノードの `id`、`kind`、`version`、位置（`xy`）、`settings` |
+| `edges` | つなぎ方。スキーマ3と同じ形 |
+| `tab`、`own`、`targets`、`engines` | ワークフローの言語プリセットの番号と、3つのプリセットの言語（オフの言語も）と翻訳エンジン |
+| `routes` | 4つの経路のスイッチ。ノードの状態と一致している必要がある |
+
+- **ノードの設定のうち書き出すもの**は、コードの一覧（`carried`）で決めます。名前、幅、オンとオフ、翻訳のスイッチ、言語プリセット、エンジンの声、ピッチ、検索結果の混合率と、グラフの構造に要る値です。一覧にない設定は書き出しません。
+- **このPCに残すもの**は、デバイス、参照の録音、プラグインのノードのプログラム、ワークフローの名前と番号、`templateOrigin`、`requires` です。利用者が手で入力した自由な文でファイルに入るのはノードの名前だけで、ダイアログに表示します。`engineVoice` にはエンジンが返す声の `speaker` と `style` の文字列も含まれますが、名前の一覧には出しません。
+- **同意は渡しません。** チャットボックス、おしゃべりAI、プラグインのノードは、ファイルの中でも、取り込んだあともオフです。
+- **ノードのエンジン**は、書き出すPCで使っているものになります。エンジンをまだ選んでいない音声認識のノードは、取り込んだPCの設定に従います。
+- **取り込めるのは、書き出しが作る形のファイルだけです。** 知らない項目、ノードの種類、値があるファイルや、グラフが断るつなぎ方のファイルは、全体を取り込みません。大きさの上限は64 KBです。
+
+以前の形式の `astarot-routes-1` も取り込めます。経路のスイッチとファイル出力だけでノードが入っていないので、標準の図で開きます。この形式ではもう書き出しません。この形式で書き出す版は、`astarot-workflow-1` のファイルを取り込めません。
 
 ## そのほかのファイル
 

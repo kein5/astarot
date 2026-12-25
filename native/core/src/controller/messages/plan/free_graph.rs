@@ -344,6 +344,14 @@ impl GraphNode {
     }
 
 
+    /// The longest name of a node, in characters.
+    const NAME_CHARS: usize = 64;
+
+    /// Whether [`FreeGraph::rename_node`] can give a node this name.
+    pub(super) fn takes_name(name: &str) -> bool {
+        !name.trim().is_empty() && name.chars().count() <= Self::NAME_CHARS && !name.chars().any(char::is_control)
+    }
+
     /// Custom user-assigned name if non-empty, otherwise `None` (caller falls back to kind name).
     pub fn custom_name(&self) -> Option<&str> {
         self.settings
@@ -886,7 +894,7 @@ impl FreeGraph {
         if trimmed.is_empty() {
             return Ok(false);
         }
-        let capped: String = trimmed.chars().filter(|c| !c.is_control()).take(64).collect();
+        let capped: String = trimmed.chars().filter(|c| !c.is_control()).take(GraphNode::NAME_CHARS).collect();
         if capped.is_empty() {
             return Ok(false);
         }

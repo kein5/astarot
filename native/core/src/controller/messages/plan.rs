@@ -1737,11 +1737,12 @@ mod tests {
             let mut draft = core.default_project().duplicate(format!("Tpl {idx}"));
             draft.graph = tpl.build_graph(&draft.tab);
             let expected_origin = tpl.origin().unwrap();
-            let initial = draft.share();
+            let mut shared = draft.share();
             let first = &mut draft.graph.nodes[0];
             assert_eq!(first.card_width(), 284);
             first.set_card_width(520);
-            assert_eq!(draft.share(), initial);
+            shared["nodes"][0]["settings"]["cardWidth"] = json!(520);
+            assert_eq!(draft.share(), shared);
             assert_eq!(draft.duplicate("Layout".into()).graph.nodes[0].card_width(), 520);
             let saved = core.save_project(draft).unwrap();
             assert_eq!(saved.graph.template_origin.as_ref(), Some(&expected_origin));
@@ -1801,10 +1802,10 @@ mod tests {
         );
         assert_eq!(edited.graph.nodes[0].xy, [123, 456]);
 
-        // 5. Sharing via astarot-routes-1 keeps existing format intact and intentionally omits templateOrigin.
+        // 5. A shared file has the nodes and leaves out templateOrigin.
         let shared = core.shared_plan(&edited).unwrap();
         let shared_val: Value = serde_json::from_str(&shared).unwrap();
-        assert_eq!(shared_val["format"], "astarot-routes-1");
+        assert_eq!(shared_val["format"], "astarot-workflow-1");
         assert!(shared_val.get("templateOrigin").is_none());
         let share_file = dir.path().join("shared.json");
         core.export_plan(&edited, &shared, &share_file).unwrap();

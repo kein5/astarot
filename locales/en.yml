@@ -3339,7 +3339,6 @@ io_flow:
     pick_import: "Open a JSON file…"
     pick_export: "Choose a new JSON file…"
     pick_error: "Could not use the selection. Enter the full path."
-    share_files_none: "No files selected for saving"
     file_finalize_failed: "Could not finalize the WAV file. Check {{file}} in the recording folder before recovering it manually."
     dismiss_notice: "Dismiss message"
     file_location_check: "Save location changed or unavailable. Press the icon of the files on the control panel to check it."
@@ -5199,7 +5198,8 @@ node_graph:
         export_item: "Export to a file"
         export_title: "Export “{{name}}”"
         export: "Export"
-        export_scope: "The file holds the routes and the settings below, with the languages that are off. It leaves out the layout, the names and the own settings of the nodes, the devices and the recordings."
+        export_scope: "The file holds the nodes, with their places, connections, names and own settings, and the language presets below, with the languages that are off. It leaves out the devices, the reference recordings, the chosen plugins and what you agreed to."
+        node_names: "Names you gave to nodes"
         export_saved: "Unsaved changes are not included."
     sidebar:
         checklist: "Review setup"

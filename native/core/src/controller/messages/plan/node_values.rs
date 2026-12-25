@@ -126,6 +126,10 @@ fn keys(kind: &str) -> &'static [&'static str] {
     }
 }
 
+fn stored_voice(engine: &str, voice: &EngineVoice) -> Value {
+    json!({ "engine": engine, "id": voice.id, "speaker": voice.speaker, "style": voice.style })
+}
+
 /// The engine whose voices a speech node of `kind` reads with. `None` for speech.cpp, which reads
 /// with a reference recording, and for what is no speech node.
 pub fn voices_of(kind: &str) -> Option<&'static str> {
@@ -135,6 +139,18 @@ pub fn voices_of(kind: &str) -> Option<&'static str> {
 impl GraphNode {
     fn own(&self, key: &str) -> Option<&Value> {
         self.settings.get(key).filter(|_| keys(&self.kind).contains(&key))
+    }
+
+    /// Whether a file for another person takes the node's own setting `key` along. A device and a
+    /// reference recording are of this PC. A key that is not named here stays.
+    pub(super) fn shares(&self, key: &str) -> bool {
+        match key {
+            LANGUAGES => self.own_languages().is_some(),
+            ENGINE_VOICE => self.own_engine_voice().is_some_and(|(engine, voice)| self.settings[ENGINE_VOICE] == stored_voice(engine, &voice)),
+            PITCH => self.own_pitch().is_some(),
+            INDEX_RATE => self.own_index_rate().is_some(),
+            _ => false,
+        }
     }
 
     /// The device a microphone or speaker node captures.
@@ -191,10 +207,7 @@ impl GraphNode {
             NodeValue::Output { id, name } => (DEVICE, json!({ "id": id, "name": name })),
             NodeValue::Languages(tab) => (LANGUAGES, json!(tab)),
             NodeValue::Voice(voice) => (VOICE, json!(voice)),
-            NodeValue::EngineVoice(voice) => (
-                ENGINE_VOICE,
-                json!({ "engine": voices_of(&self.kind), "id": voice.id, "speaker": voice.speaker, "style": voice.style }),
-            ),
+            NodeValue::EngineVoice(voice) => (ENGINE_VOICE, stored_voice(voices_of(&self.kind).unwrap_or_default(), voice)),
             NodeValue::Pitch(pitch) => (PITCH, json!(pitch)),
             NodeValue::IndexRate(rate) => (INDEX_RATE, json!(rate)),
         };
