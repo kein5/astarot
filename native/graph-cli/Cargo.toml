@@ -9,10 +9,11 @@ description = "Command-line workflow editor and live controller for ASTAROT"
 [dependencies]
 astarot-core = { path = "../core" }
 astarot-app-identity = { path = "../app-identity" }
+astarot-i18n = { path = "../i18n", default-features = false }
 serde_json = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -10,9 +10,16 @@ build = "build.rs"
 [lib]
 name = "astarot_i18n"
 
+[features]
+default = ["cpui"]
+# GUI translations through cpui (`install`, `set_language`, `switch_language`, `tr!`).
+# Disable default features (`default-features = false`) for CLI binaries that need localized
+# text lookups without pulling GUI crates.
+cpui = ["dep:cpui"]
+
 [dependencies]
 # `i18n` adds cpui's Fluent translations (`cpui::i18n`, `Ui::set_language`).
-cpui = { workspace = true, features = ["i18n"] }
+cpui = { workspace = true, features = ["i18n"], optional = true }
 
 [build-dependencies]
 # Reads locales/*.yml in build.rs. Without its default `encoding` feature: the files are UTF-8.

@@ -47,6 +47,8 @@ pub struct Message {
 pub struct Catalog {
     /// The messages of the reference language (the first locale), sorted by key.
     pub messages: Vec<Message>,
+    /// `(language, messages)` for each locale, in the order given.
+    pub locale_messages: Vec<(String, Vec<Message>)>,
     /// `(language, Fluent file)` for each locale, in the order given.
     pub fluent: Vec<(String, String)>,
 }
@@ -116,15 +118,21 @@ pub fn convert(locales: &[Locale]) -> Result<Catalog, String> {
     };
     let plurals = plural_bases(reference);
     let mut messages = Vec::new();
+    let mut locale_messages = Vec::new();
     let mut fluent = Vec::new();
     for (index, locale) in locales.iter().enumerate() {
         let (found, file) = fluent_file(locale, &plurals)?;
         if index == 0 {
-            messages = found;
+            messages = found.clone();
         }
+        locale_messages.push((locale.language.clone(), found));
         fluent.push((locale.language.clone(), file));
     }
-    Ok(Catalog { messages, fluent })
+    Ok(Catalog {
+        messages,
+        locale_messages,
+        fluent,
+    })
 }
 
 /// Splits `files_one` into `("files", "one")`.
@@ -528,6 +536,30 @@ pub fn rust_reference_texts(messages: &[Message]) -> String {
     let _ = writeln!(out, "static REFERENCE_TEXTS: [&str; {}] = [", sorted.len());
     for message in sorted {
         let _ = writeln!(out, "    {:?},", message.text);
+    }
+    out.push_str("];\n");
+    out
+}
+
+/// The Rust source of a locale's texts aligned with [`rust_index`], falling back to the reference
+/// language text if a key is absent. Used by headless/CLI consumers (`default-features = false`).
+pub fn rust_locale_texts(
+    reference: &[Message],
+    locale: &[Message],
+    const_name: &str,
+) -> String {
+    let mut sorted_ref: Vec<&Message> = reference.iter().collect();
+    sorted_ref.sort_by(|a, b| a.key.as_bytes().cmp(b.key.as_bytes()));
+    let by_key: BTreeMap<&str, &str> = locale
+        .iter()
+        .map(|m| (m.key.as_str(), m.text.as_str()))
+        .collect();
+    let mut out =
+        "// Generated from locales/*.yml by native/i18n/build.rs. Do not edit.\n".to_owned();
+    let _ = writeln!(out, "static {const_name}: [&str; {}] = [", sorted_ref.len());
+    for message in sorted_ref {
+        let text = by_key.get(message.key.as_str()).copied().unwrap_or(&message.text);
+        let _ = writeln!(out, "    {text:?},");
     }
     out.push_str("];\n");
     out

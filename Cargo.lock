@@ -465,6 +465,7 @@ version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
  "astarot-core",
+ "astarot-i18n",
  "serde_json",
  "tempfile",
  "windows-sys 0.101.0",
