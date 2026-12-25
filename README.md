@@ -36,6 +36,9 @@ ASTAROT is based on [VRCT](https://github.com/misyaguziya/VRCT) and maintained b
 2. Follow the [installation guide](https://kein5.github.io/astarot/en/guide/install). Open ASTAROT and choose your language, where you use the app and which features you want.
 3. To send a translation, follow [First setup](https://kein5.github.io/astarot/en/guide/first-setup) to prepare a translation model and enable OSC in VRChat. In ASTAROT, turn on "Send message to VRChat" under Settings → "VRChat". A new installation leaves it off.
 4. Choose your languages under Settings → "Translation". Open "Default workflow" in the sidebar and select "Edit a copy". Turn on "VRC chat", review the confirmation and turn off any inputs you do not need.
+
+   ![Your language and Target language under Settings → Translation](docs/readmes/images/translation-en.webp)
+
 5. Select "Save workflow" and turn on the copy in the sidebar. This starts any enabled microphone input.
 6. Open the control panel from the tray menu, turn on "Translation" and send a short message. Check the result in "Log" in the sidebar.
 
