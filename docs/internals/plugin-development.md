@@ -6,9 +6,9 @@ This guide covers authoring, packaging and validating a local `protocol: 2` fina
 
 ## 1. Reference templates
 
-Minimal reference templates with zero external dependencies live in this repository:
+Minimal reference templates live in this repository:
 
-- Rust: [`docs/internals/plugin-templates/rust-prefix/`](plugin-templates/rust-prefix/main.rs) (standard library only, builds directly with `rustc`)
+- Rust: [`docs/internals/plugin-templates/rust-prefix/`](plugin-templates/rust-prefix/src/main.rs) (standalone Cargo crate using `serde` and `serde_json`, builds with `cargo build --release`)
 - Go: [`docs/internals/plugin-templates/go-prefix/`](plugin-templates/go-prefix/main.go) (standard library only, builds with `go build`)
 
 Both templates declare node parameters (`string`, `int`, `bool`, `select`), read a bundled tab-separated dictionary from `ASTAROT_PLUGIN_FILES_DIR/data/dict.tsv` and write one transformed JSON line to stdout.
@@ -81,7 +81,8 @@ Build the executable into a clean package folder alongside `plugin.json` and any
 mkdir -p /tmp/rust-prefix-pkg/data
 cp docs/internals/plugin-templates/rust-prefix/data/dict.tsv /tmp/rust-prefix-pkg/data/
 cp docs/internals/plugin-templates/rust-prefix/plugin.json.example /tmp/rust-prefix-pkg/plugin.json
-rustc --edition=2024 -O docs/internals/plugin-templates/rust-prefix/main.rs -o /tmp/rust-prefix-pkg/rust_prefix
+cargo build --release --manifest-path docs/internals/plugin-templates/rust-prefix/Cargo.toml
+cp docs/internals/plugin-templates/rust-prefix/target/release/rust_prefix /tmp/rust-prefix-pkg/rust_prefix
 
 # Validate with the same checker ASTAROT uses on registration (copies or runs nothing)
 mise run plugin:validate -- /tmp/rust-prefix-pkg
@@ -106,9 +107,9 @@ Exit codes match `astarot-graph`: `0` for a valid package, `2` for invalid CLI a
 
 ## 1. 参照テンプレート
 
-外部依存を持たない最小の参照テンプレートをこのリポジトリに含めています。
+最小の参照テンプレートをこのリポジトリに含めています。
 
-- Rust: [`docs/internals/plugin-templates/rust-prefix/`](plugin-templates/rust-prefix/main.rs)（標準ライブラリのみで `rustc` から直接ビルド可能）
+- Rust: [`docs/internals/plugin-templates/rust-prefix/`](plugin-templates/rust-prefix/src/main.rs)（`serde` と `serde_json` を使う独立したCargoクレートで `cargo build --release` からビルド可能）
 - Go: [`docs/internals/plugin-templates/go-prefix/`](plugin-templates/go-prefix/main.go)（標準ライブラリのみで `go build` からビルド可能）
 
 どちらのテンプレートもノードパラメーター（`string`・`int`・`bool`・`select`）を宣言し、`ASTAROT_PLUGIN_FILES_DIR/data/dict.tsv` のタブ区切り辞書を読み込んで標準出力へ1行のJSONを返します。
@@ -181,7 +182,8 @@ ASTAROTは確定文1件ごとにプロセスを1回起動し、UTF-8のJSONオ�
 mkdir -p /tmp/rust-prefix-pkg/data
 cp docs/internals/plugin-templates/rust-prefix/data/dict.tsv /tmp/rust-prefix-pkg/data/
 cp docs/internals/plugin-templates/rust-prefix/plugin.json.example /tmp/rust-prefix-pkg/plugin.json
-rustc --edition=2024 -O docs/internals/plugin-templates/rust-prefix/main.rs -o /tmp/rust-prefix-pkg/rust_prefix
+cargo build --release --manifest-path docs/internals/plugin-templates/rust-prefix/Cargo.toml
+cp docs/internals/plugin-templates/rust-prefix/target/release/rust_prefix /tmp/rust-prefix-pkg/rust_prefix
 
 # ASTAROT本体と同じ検証器で確かめる（コピーも実行もしません）
 mise run plugin:validate -- /tmp/rust-prefix-pkg
