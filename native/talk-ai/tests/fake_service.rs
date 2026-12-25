@@ -169,8 +169,8 @@ impl App {
     }
 
     fn closed(&self) -> Closed {
-        match self.heard("the conversation ends", |u| matches!(u, Update::Closed(_))) {
-            Update::Closed(closed) => closed,
+        match self.heard("the conversation ends", |u| matches!(u, Update::Closed { .. })) {
+            Update::Closed { reason, .. } => reason,
             _ => unreachable!(),
         }
     }

@@ -78,6 +78,11 @@ fn answer_id(turn: u64) -> String {
     format!("gemini_{turn}")
 }
 
+/// The turn number of an ID [`answer_id`] made, or `None` for another service's ID.
+pub fn turn_of(item_id: &str) -> Option<u64> {
+    item_id.strip_prefix("gemini_")?.parse().ok()
+}
+
 impl Gemini {
     pub(crate) fn new(settings: Settings) -> Gemini {
         Gemini { observer: None, settings, turn: 0, cancelled: false, cut: None }
@@ -283,6 +288,11 @@ mod tests {
         // Audio in another format is left.
         let other = json!({ "serverContent": { "modelTurn": { "parts": [{ "inlineData": { "mimeType": "audio/pcm;rate=16000", "data": "AQI=" } }] } } });
         assert_eq!(gemini.read(&other.to_string()), Ok(Vec::new()));
+        assert_eq!(turn_of(&answer_id(0)), Some(0));
+        assert_eq!(turn_of(&answer_id(12)), Some(12));
+        assert_eq!(turn_of("item_1"), None);
+        assert_eq!(turn_of("gemini_"), None);
+        assert_eq!(turn_of("gemini_abc"), None);
     }
 
     #[test]
@@ -361,7 +371,7 @@ mod tests {
         assert_eq!(rx.recv_timeout(wait).unwrap(), Update::Event(Event::StopPlayback));
         assert_eq!(rx.recv_timeout(wait).unwrap(), Update::Event(Event::AnswerDone { status: Status::Cancelled }));
         assert!(talk.stop(wait));
-        assert_eq!(rx.recv_timeout(wait).unwrap(), Update::Closed(Closed::Stopped));
+        assert_eq!(rx.recv_timeout(wait).unwrap(), Update::Closed { reason: Closed::Stopped, playing: false });
         server.join().unwrap();
     }
 }
