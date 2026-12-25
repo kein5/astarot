@@ -3,12 +3,18 @@ date: 2026-12-26
 status: accepted
 era: rust-core
 validity: current
-implementation_status: pending
+implementation_status: partial
 implementation_checked: 2026-12-26
+implementation_note: "Core service, OS-native IPC, UI/app integration, EN/JA CLI, and packaging are implemented; Windows real-PC verification of Named Pipe DACL and NSIS upgrade/uninstall locks remains pending."
 evidence:
   - docs/adr/adr-029-live-graph-cli-and-shipping-contract.md
   - docs/adr/adr-024-offline-graph-cli.md
   - docs/spec/cli-protocol.md
+  - native/core/src/controller/live.rs
+  - native/core/src/controller/live/transport.rs
+  - native/graph-cli/src/main.rs
+  - native/ui/src/live_cli.rs
+  - tools/appimage/AppRun
 ---
 # ADR-029: Ship astarot-cli with a stable Schema 3 contract and opt-in live control over OS-native IPC
 

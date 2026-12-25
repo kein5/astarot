@@ -135,6 +135,19 @@ def build_cpui(work, profile, *, offline=False):
     return work / 'cargo' / profile / 'astarot-app'
 
 
+def build_cli(work, profile, *, offline=False):
+    """Builds `astarot-cli` (native/graph-cli) for a Linux package (ADR-029).
+
+    ASTAROT_LINUX_BUNDLE makes it resolve the same XDG state directory as the packaged app."""
+    env = dict(os.environ, ASTAROT_LINUX_BUNDLE='1', CARGO_TARGET_DIR=str(work / 'cargo'))
+    env.setdefault('CARGO_BUILD_JOBS', '4')
+    if offline:
+        env['CARGO_NET_OFFLINE'] = 'true'
+    run(['cargo', 'build', '--locked', '--profile', 'release' if profile == 'release' else 'dev',
+         '-p', 'astarot-cli', '--bin', 'astarot-cli'], env=env)
+    return work / 'cargo' / profile / 'astarot-cli'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--work-dir', type=Path, default=ROOT / 'build/linux')
@@ -170,6 +183,7 @@ def main():
         print(f'Staged _internal ready: {internal}')
         return
     binary = build_cpui(work, args.profile, offline=args.offline)
+    cli_binary = build_cli(work, args.profile, offline=args.offline)
     # The tar.gz unpacks to this folder (VRCT-VOX up to 0.6.x).
     candidate = work / 'candidate/ASTAROT'
     if candidate.exists():
@@ -177,6 +191,7 @@ def main():
     candidate.mkdir(parents=True)
     shutil.copytree(internal, candidate / '_internal', symlinks=True)
     shutil.copy2(binary, candidate / 'astarot')
+    shutil.copy2(cli_binary, candidate / 'astarot-cli')
     normalize_modes(candidate)
     check_tree(candidate, require_runtime=True, include_cpui_fonts=include_cpui_fonts)
     for _, folder in SPEECH_BUILDS:

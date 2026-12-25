@@ -57,6 +57,7 @@ unicode-segmentation = "=1.14.0"
 image = { version = "=0.25.10", default-features = false }
 base64 = "=0.23.1"
 cpui = "=0.4.2"
+embed-resource = "=3.0.12"
 segal-cpui = { path = "native/segal-cpui", version = "=0.0.0" }
 # Gzip: the RVC runtime's archives, and the tar.gz an update of the tar.gz copy unpacks.
 flate2 = "=1.1.11"
