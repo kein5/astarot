@@ -1,8 +1,10 @@
+use super::params::{self, ParamKind, ParamOption, ParamSpec};
 use crate::config::{project_file, write_project};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt,
     fs,
     io::{
         self,
@@ -12,17 +14,99 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX: u64 = 8 << 20;
+pub const MAX_PROGRAM_BYTES: u64 = 8 << 20;
+pub const MAX_PACKAGE_BYTES: u64 = 32 << 20;
+pub const MAX_BUNDLED_FILES: usize = 64;
+const MAX: u64 = MAX_PROGRAM_BYTES;
 const MAX_NODES: usize = 32;
 const MAX_NODE_NAME_CHARS: usize = 64;
 const MAX_NODE_DESC_CHARS: usize = 200;
+const MAX_FILE_PATH_CHARS: usize = 256;
 const EXAMPLE: &str = "org.astarot.prefix";
-/// In a copy's folder, the SHA-256 of the program (and, for protocol 2, its declared nodes)
-/// that the user allowed.
+/// In a copy's folder, the SHA-256 of the program (and, for protocol 2, its declared nodes and
+/// bundled files manifest) that the user allowed.
 const ALLOWED: &str = "allowed";
 /// In a protocol 2 copy's folder, the declared nodes list stored apart from `registry.json`
 /// so older versions can still read `registry.json` without failing on unknown fields.
 const NODES_FILE: &str = "nodes.json";
+/// In a protocol 2 copy's folder with bundled data files, the declared files manifest stored apart
+/// from `registry.json`.
+const FILES_MANIFEST: &str = "files.json";
+/// Subdirectory inside a copy's folder holding installed bundled data files.
+pub(crate) const FILES_DIR: &str = "files";
+
+/// One bundled data file declared by a `protocol: 2` plugin manifest.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredFile {
+    pub path: String,
+    pub sha256: String,
+}
+
+/// Structured error returned when validating a plugin package folder.
+#[derive(Debug)]
+pub enum PackageError {
+    Io(io::Error),
+    InvalidManifest(String),
+    ReservedId(String),
+    MissingProgram(String),
+    ProgramTooLarge { size: u64, limit: u64 },
+    UndeclaredFile(String),
+    MissingBundledFile(String),
+    SymlinkOrSpecial(String),
+    HashMismatch {
+        path: String,
+        expected: String,
+        actual: String,
+    },
+    TotalSizeExceeded { total: u64, limit: u64 },
+}
+
+impl fmt::Display for PackageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(err) => write!(f, "I/O error: {err}"),
+            Self::InvalidManifest(msg) => write!(f, "invalid plugin.json: {msg}"),
+            Self::ReservedId(id) => write!(f, "plugin id '{id}' is reserved"),
+            Self::MissingProgram(name) => write!(f, "declared program '{name}' is missing"),
+            Self::ProgramTooLarge { size, limit } => {
+                write!(f, "program size {size} bytes exceeds limit {limit} bytes")
+            }
+            Self::UndeclaredFile(path) => {
+                write!(f, "undeclared file or directory in package: '{path}'")
+            }
+            Self::MissingBundledFile(path) => {
+                write!(f, "declared bundled file is missing: '{path}'")
+            }
+            Self::SymlinkOrSpecial(path) => {
+                write!(f, "symlinks and special files are not allowed: '{path}'")
+            }
+            Self::HashMismatch {
+                path,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "SHA-256 mismatch for '{path}': expected {expected}, got {actual}"
+            ),
+            Self::TotalSizeExceeded { total, limit } => write!(
+                f,
+                "total package size {total} bytes exceeds limit {limit} bytes"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for PackageError {}
+
+impl From<PackageError> for io::Error {
+    fn from(err: PackageError) -> Self {
+        match err {
+            PackageError::Io(e) => e,
+            other => io::Error::new(InvalidData, other.to_string()),
+        }
+    }
+}
 
 /// Where a declared plugin node appears in the "Add a node" catalog.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -44,6 +128,8 @@ pub struct DeclaredNode {
     #[serde(default)]
     pub category: NodeCategoryTag,
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<ParamSpec>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -59,6 +145,8 @@ pub struct Manifest {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nodes: Vec<DeclaredNode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<DeclaredFile>,
 }
 
 /// The 0.10.0-compatible `registry.json` manifest shape (no `nodes` field).
@@ -91,7 +179,7 @@ impl From<&Manifest> for StoredManifest {
 }
 
 impl StoredManifest {
-    fn into_manifest(self, nodes: Vec<DeclaredNode>) -> Manifest {
+    fn into_manifest(self, nodes: Vec<DeclaredNode>, files: Vec<DeclaredFile>) -> Manifest {
         Manifest {
             id: self.id,
             version: self.version,
@@ -102,6 +190,7 @@ impl StoredManifest {
             protocol: self.protocol,
             kind: self.kind,
             nodes,
+            files,
         }
     }
 }
@@ -136,53 +225,169 @@ pub struct Candidate {
     pub manifest: Manifest,
     pub sha256: String,
     program: Vec<u8>,
+    files: BTreeMap<String, Vec<u8>>,
 }
 impl std::fmt::Debug for Candidate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Candidate")
             .field("manifest", &self.manifest)
             .field("sha256", &self.sha256)
+            .field("bundled_files", &self.files.len())
             .finish_non_exhaustive()
     }
 }
 impl Candidate {
-    fn new(manifest: Manifest, program: Vec<u8>) -> Self {
+    fn new(manifest: Manifest, program: Vec<u8>, files: BTreeMap<String, Vec<u8>>) -> Self {
         let sha256 = digest(&program);
         Self {
             manifest,
             sha256,
             program,
+            files,
         }
     }
-    /// Reads a folder's `plugin.json` and the program it names. Nothing is copied or run.
-    pub fn read(folder: &Path) -> io::Result<Self> {
-        let raw = project_file::read(&folder.join("plugin.json"))?;
+    /// Total byte size of the executable and all declared bundled files.
+    pub fn total_bytes(&self) -> u64 {
+        self.program.len() as u64
+            + self.files.values().map(|b| b.len() as u64).sum::<u64>()
+    }
+    /// Reads and validates a plugin package folder, returning structured diagnostics on failure.
+    /// Nothing is copied or run.
+    pub fn validate_folder(folder: &Path) -> Result<Self, PackageError> {
+        let manifest_path = folder.join("plugin.json");
+        let raw = project_file::read(&manifest_path).map_err(|e| {
+            if e.kind() == NotFound {
+                PackageError::InvalidManifest("plugin.json is missing".into())
+            } else {
+                PackageError::InvalidManifest(format!("could not parse plugin.json: {e}"))
+            }
+        })?;
         if !raw.is_object() {
-            return Err(InvalidData.into());
+            return Err(PackageError::InvalidManifest(
+                "plugin.json root must be a JSON object".into(),
+            ));
         }
-        let m: Manifest = serde_json::from_value(raw)?;
-        m.check()?;
+        let m: Manifest = serde_json::from_value(raw)
+            .map_err(|e| PackageError::InvalidManifest(e.to_string()))?;
+        m.check_detailed()?;
         if m.id == EXAMPLE {
-            return Err(InvalidData.into());
+            return Err(PackageError::ReservedId(m.id));
         }
-        let program = read(&folder.join(&m.program))?;
-        Ok(Self::new(m, program))
+        let program_path = folder.join(&m.program);
+        let program = read_program_checked(&program_path, &m.program)?;
+        let mut files = BTreeMap::new();
+        if m.protocol == 2 {
+            let mut allowed_files = BTreeSet::new();
+            allowed_files.insert("plugin.json".to_owned());
+            allowed_files.insert(m.program.clone());
+            for f in &m.files {
+                allowed_files.insert(f.path.clone());
+            }
+            let found = scan_package_tree(folder)?;
+            for rel in &found {
+                if !allowed_files.contains(rel) {
+                    return Err(PackageError::UndeclaredFile(rel.clone()));
+                }
+            }
+            let mut total = program.len() as u64;
+            for decl in &m.files {
+                let target = join_relative_posix(folder, &decl.path);
+                let remaining = MAX_PACKAGE_BYTES.saturating_sub(total);
+                let bytes = read_bundled_file(&target, &decl.path, total, remaining)?;
+                total = total.saturating_add(bytes.len() as u64);
+                if total > MAX_PACKAGE_BYTES {
+                    return Err(PackageError::TotalSizeExceeded {
+                        total,
+                        limit: MAX_PACKAGE_BYTES,
+                    });
+                }
+                let actual = digest(&bytes);
+                if actual != decl.sha256 {
+                    return Err(PackageError::HashMismatch {
+                        path: decl.path.clone(),
+                        expected: decl.sha256.clone(),
+                        actual,
+                    });
+                }
+                files.insert(decl.path.clone(), bytes);
+            }
+        }
+        Ok(Self::new(m, program, files))
     }
-    /// The one example in the app, which puts a prefix before the text.
+    /// Reads a folder's `plugin.json`, the program it names, and any declared bundled files.
+    /// Nothing is copied or run.
+    pub fn read(folder: &Path) -> io::Result<Self> {
+        Self::validate_folder(folder).map_err(io::Error::from)
+    }
+    /// The one example in the app, which adds a configurable prefix or suffix to final text.
     pub fn example() -> Self {
         let manifest = Manifest {
             id: EXAMPLE.into(),
-            version: "1".into(),
+            version: "2".into(),
             program: "prefix.exe".into(),
             license: "MIT".into(),
             os: std::env::consts::OS.into(),
             arch: std::env::consts::ARCH.into(),
-            protocol: 1,
+            protocol: 2,
             kind: "text.final".into(),
-            nodes: Vec::new(),
+            nodes: vec![DeclaredNode {
+                id: "prefix".into(),
+                name: "Prefix".into(),
+                description: "Adds a configurable text tag to each sentence.".into(),
+                category: NodeCategoryTag::Extension,
+                kind: "text.final".into(),
+                params: vec![
+                    ParamSpec {
+                        key: "prefix".into(),
+                        label: "Prefix text".into(),
+                        description: "Text added to each sentence.".into(),
+                        kind: ParamKind::String {
+                            default: "[ASTAROT] ".into(),
+                            max_length: Some(64),
+                            placeholder: "[ASTAROT] ".into(),
+                        },
+                    },
+                    ParamSpec {
+                        key: "repeat".into(),
+                        label: "Repeat count".into(),
+                        description: "How many times to repeat the tag.".into(),
+                        kind: ParamKind::Int {
+                            default: 1,
+                            min: Some(1),
+                            max: Some(3),
+                            step: Some(1),
+                        },
+                    },
+                    ParamSpec {
+                        key: "uppercase".into(),
+                        label: "Uppercase".into(),
+                        description: "Convert the text to uppercase.".into(),
+                        kind: ParamKind::Bool { default: false },
+                    },
+                    ParamSpec {
+                        key: "position".into(),
+                        label: "Placement".into(),
+                        description: "Where to place the tag.".into(),
+                        kind: ParamKind::Select {
+                            default: "start".into(),
+                            options: vec![
+                                ParamOption {
+                                    value: "start".into(),
+                                    label: "Before text".into(),
+                                },
+                                ParamOption {
+                                    value: "end".into(),
+                                    label: "After text".into(),
+                                },
+                            ],
+                        },
+                    },
+                ],
+            }],
+            files: Vec::new(),
         };
         let program = include_bytes!(concat!(env!("OUT_DIR"), "/sample.bin"));
-        Self::new(manifest, program.to_vec())
+        Self::new(manifest, program.to_vec(), BTreeMap::new())
     }
 }
 fn token(s: &str) -> bool {
@@ -196,6 +401,228 @@ fn plain_text(s: &str, max_chars: usize, allow_empty: bool) -> bool {
     (allow_empty || !trimmed.is_empty())
         && s.chars().count() <= max_chars
         && !s.chars().any(char::is_control)
+}
+
+fn is_lower_hex_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn is_windows_reserved_stem(segment: &str) -> bool {
+    let stem = segment.split('.').next().unwrap_or(segment);
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn valid_bundled_path(path: &str, program: &str) -> bool {
+    if path.is_empty()
+        || path.chars().count() > MAX_FILE_PATH_CHARS
+        || path.chars().any(char::is_control)
+        || path.starts_with('/')
+        || path.ends_with('/')
+        || path.contains('\\')
+        || path.contains(':')
+    {
+        return false;
+    }
+    let segments: Vec<&str> = path.split('/').collect();
+    if segments.iter().any(|seg| {
+        seg.is_empty()
+            || *seg == "."
+            || *seg == ".."
+            || seg.ends_with('.')
+            || seg.ends_with(' ')
+            || is_windows_reserved_stem(seg)
+    }) {
+        return false;
+    }
+    let lower = path.to_ascii_lowercase();
+    if lower == "plugin.json"
+        || lower == program.to_ascii_lowercase()
+        || lower == "plugin.exe"
+        || lower == NODES_FILE
+        || lower == FILES_MANIFEST
+        || lower == ALLOWED
+        || lower == "work"
+        || lower.starts_with("work/")
+    {
+        return false;
+    }
+    true
+}
+
+fn join_relative_posix(root: &Path, rel: &str) -> PathBuf {
+    let mut out = root.to_path_buf();
+    for seg in rel.split('/') {
+        out.push(seg);
+    }
+    out
+}
+
+fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Recursively walks `root` without following symlinks and returns every regular file's
+/// POSIX-style relative path. Rejects symlinks, special files, and empty subdirectories.
+fn scan_package_tree(root: &Path) -> Result<BTreeSet<String>, PackageError> {
+    let root_meta = root.symlink_metadata().map_err(PackageError::Io)?;
+    if !root_meta.is_dir() || is_reparse_or_symlink(&root_meta) {
+        return Err(PackageError::SymlinkOrSpecial(".".into()));
+    }
+    let mut found = BTreeSet::new();
+    scan_dir_recursive(root, "", &mut found)?;
+    Ok(found)
+}
+
+fn scan_dir_recursive(
+    dir: &Path,
+    prefix: &str,
+    found: &mut BTreeSet<String>,
+) -> Result<usize, PackageError> {
+    let mut file_count = 0usize;
+    for entry in fs::read_dir(dir).map_err(PackageError::Io)? {
+        let entry = entry.map_err(PackageError::Io)?;
+        let name_os = entry.file_name();
+        let name = name_os
+            .to_str()
+            .ok_or_else(|| PackageError::UndeclaredFile("<non-utf8>".into()))?;
+        let rel = if prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let path = entry.path();
+        let meta = path.symlink_metadata().map_err(PackageError::Io)?;
+        if is_reparse_or_symlink(&meta) {
+            return Err(PackageError::SymlinkOrSpecial(rel));
+        }
+        if meta.is_dir() {
+            let child_files = scan_dir_recursive(&path, &rel, found)?;
+            if child_files == 0 {
+                return Err(PackageError::UndeclaredFile(rel));
+            }
+            file_count += child_files;
+        } else if meta.is_file() {
+            found.insert(rel);
+            file_count += 1;
+        } else {
+            return Err(PackageError::SymlinkOrSpecial(rel));
+        }
+    }
+    Ok(file_count)
+}
+
+fn read_program_checked(path: &Path, name: &str) -> Result<Vec<u8>, PackageError> {
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == NotFound => return Err(PackageError::MissingProgram(name.into())),
+        Err(e) => return Err(PackageError::Io(e)),
+    };
+    if is_reparse_or_symlink(&meta) || !meta.is_file() {
+        return Err(PackageError::SymlinkOrSpecial(name.into()));
+    }
+    if meta.len() > MAX_PROGRAM_BYTES {
+        return Err(PackageError::ProgramTooLarge {
+            size: meta.len(),
+            limit: MAX_PROGRAM_BYTES,
+        });
+    }
+    let mut bytes = Vec::new();
+    project_file::open_regular(path, MAX_PROGRAM_BYTES)
+        .map_err(|e| match e.kind() {
+            NotFound => PackageError::MissingProgram(name.into()),
+            InvalidData => PackageError::SymlinkOrSpecial(name.into()),
+            _ => PackageError::Io(e),
+        })?
+        .take(MAX_PROGRAM_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(PackageError::Io)?;
+    if bytes.is_empty() {
+        return Err(PackageError::InvalidManifest(format!(
+            "program '{name}' is empty"
+        )));
+    }
+    if bytes.len() as u64 > MAX_PROGRAM_BYTES {
+        return Err(PackageError::ProgramTooLarge {
+            size: bytes.len() as u64,
+            limit: MAX_PROGRAM_BYTES,
+        });
+    }
+    Ok(bytes)
+}
+
+fn read_bundled_file(
+    path: &Path,
+    rel: &str,
+    used_before: u64,
+    remaining: u64,
+) -> Result<Vec<u8>, PackageError> {
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == NotFound => {
+            return Err(PackageError::MissingBundledFile(rel.into()));
+        }
+        Err(e) => return Err(PackageError::Io(e)),
+    };
+    if is_reparse_or_symlink(&meta) || !meta.is_file() {
+        return Err(PackageError::SymlinkOrSpecial(rel.into()));
+    }
+    if meta.len() > remaining {
+        return Err(PackageError::TotalSizeExceeded {
+            total: used_before.saturating_add(meta.len()),
+            limit: MAX_PACKAGE_BYTES,
+        });
+    }
+    let mut bytes = Vec::new();
+    project_file::open_regular(path, remaining)
+        .map_err(|e| match e.kind() {
+            NotFound => PackageError::MissingBundledFile(rel.into()),
+            InvalidData => PackageError::SymlinkOrSpecial(rel.into()),
+            _ => PackageError::Io(e),
+        })?
+        .take(remaining.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(PackageError::Io)?;
+    if bytes.len() as u64 > remaining {
+        return Err(PackageError::TotalSizeExceeded {
+            total: used_before.saturating_add(bytes.len() as u64),
+            limit: MAX_PACKAGE_BYTES,
+        });
+    }
+    Ok(bytes)
 }
 
 impl Manifest {
@@ -215,17 +642,30 @@ impl Manifest {
         Ok(())
     }
 
-    fn check(&self) -> io::Result<()> {
-        self.check_base()?;
+    pub(crate) fn check_detailed(&self) -> Result<(), PackageError> {
+        self.check_base().map_err(|_| {
+            PackageError::InvalidManifest(
+                "base fields (id, version, program, license, os, arch, protocol, kind) are invalid or do not match this platform".into(),
+            )
+        })?;
         match self.protocol {
             1 => {
                 if !self.nodes.is_empty() {
-                    return Err(InvalidData.into());
+                    return Err(PackageError::InvalidManifest(
+                        "protocol 1 manifests must not declare nodes".into(),
+                    ));
+                }
+                if !self.files.is_empty() {
+                    return Err(PackageError::InvalidManifest(
+                        "protocol 1 manifests must not declare bundled files".into(),
+                    ));
                 }
             }
             2 => {
                 if !(1..=MAX_NODES).contains(&self.nodes.len()) {
-                    return Err(InvalidData.into());
+                    return Err(PackageError::InvalidManifest(format!(
+                        "protocol 2 manifests must declare between 1 and {MAX_NODES} nodes"
+                    )));
                 }
                 let mut seen = BTreeSet::new();
                 for node in &self.nodes {
@@ -235,13 +675,71 @@ impl Manifest {
                         || !plain_text(&node.description, MAX_NODE_DESC_CHARS, true)
                         || node.kind != "text.final"
                     {
-                        return Err(InvalidData.into());
+                        return Err(PackageError::InvalidManifest(format!(
+                            "invalid declared node '{}'",
+                            node.id
+                        )));
+                    }
+                    params::check_specs(&node.params).map_err(|_| {
+                        PackageError::InvalidManifest(format!(
+                            "invalid parameter schema on node '{}'",
+                            node.id
+                        ))
+                    })?;
+                }
+                if self.files.len() > MAX_BUNDLED_FILES {
+                    return Err(PackageError::InvalidManifest(format!(
+                        "at most {MAX_BUNDLED_FILES} bundled files may be declared"
+                    )));
+                }
+                let mut seen_lower = BTreeSet::new();
+                let mut normalized_paths = Vec::with_capacity(self.files.len());
+                for file in &self.files {
+                    if !valid_bundled_path(&file.path, &self.program) {
+                        return Err(PackageError::InvalidManifest(format!(
+                            "invalid bundled file path '{}'",
+                            file.path
+                        )));
+                    }
+                    if !is_lower_hex_sha256(&file.sha256) {
+                        return Err(PackageError::InvalidManifest(format!(
+                            "invalid sha256 for bundled file '{}'",
+                            file.path
+                        )));
+                    }
+                    let lower = file.path.to_ascii_lowercase();
+                    if !seen_lower.insert(lower.clone()) {
+                        return Err(PackageError::InvalidManifest(format!(
+                            "duplicate bundled file path '{}'",
+                            file.path
+                        )));
+                    }
+                    normalized_paths.push(lower);
+                }
+                // Reject prefix collisions such as "dict" and "dict/terms.tsv".
+                for (i, a) in normalized_paths.iter().enumerate() {
+                    let dir_prefix = format!("{a}/");
+                    for (j, b) in normalized_paths.iter().enumerate() {
+                        if i != j && b.starts_with(&dir_prefix) {
+                            return Err(PackageError::InvalidManifest(format!(
+                                "bundled file path conflict between '{}' and '{}'",
+                                self.files[i].path, self.files[j].path
+                            )));
+                        }
                     }
                 }
             }
-            _ => return Err(InvalidData.into()),
+            _ => {
+                return Err(PackageError::InvalidManifest(
+                    "unsupported protocol version".into(),
+                ));
+            }
         }
         Ok(())
+    }
+
+    fn check(&self) -> io::Result<()> {
+        self.check_detailed().map_err(io::Error::from)
     }
 
     /// Finds a declared node by its ID (always `None` for protocol 1).
@@ -319,21 +817,36 @@ fn read_nodes_file(dir: &Path) -> io::Result<(Vec<u8>, Vec<DeclaredNode>)> {
     if bytes.len() as u64 > project_file::LIMIT {
         return Err(InvalidData.into());
     }
-    let nodes: Vec<DeclaredNode> = serde_json::from_slice(&bytes).map_err(|_| InvalidData)?;
+    let nodes: Vec<DeclaredNode> =
+        serde_json::from_slice(&bytes).map_err(|e| io::Error::new(InvalidData, e))?;
     Ok((bytes, nodes))
 }
 
+fn read_files_manifest(dir: &Path) -> io::Result<(Vec<u8>, Vec<DeclaredFile>)> {
+    let bytes = read(&dir.join(FILES_MANIFEST))?;
+    if bytes.len() as u64 > project_file::LIMIT {
+        return Err(InvalidData.into());
+    }
+    let files: Vec<DeclaredFile> =
+        serde_json::from_slice(&bytes).map_err(|e| io::Error::new(InvalidData, e))?;
+    Ok((bytes, files))
+}
+
 fn hydrate(root: &Path, stored: StoredEntry) -> Entry {
-    let nodes = if stored.manifest.protocol == 2 {
-        installation_dir(root, &stored.installation)
-            .and_then(|dir| read_nodes_file(&dir))
-            .map(|(_, nodes)| nodes)
-            .unwrap_or_default()
+    let (nodes, files) = if stored.manifest.protocol == 2 {
+        match installation_dir(root, &stored.installation) {
+            Ok(dir) => {
+                let nodes = read_nodes_file(&dir).map(|(_, n)| n).unwrap_or_default();
+                let files = read_files_manifest(&dir).map(|(_, f)| f).unwrap_or_default();
+                (nodes, files)
+            }
+            Err(_) => (Vec::new(), Vec::new()),
+        }
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     Entry {
-        manifest: stored.manifest.into_manifest(nodes),
+        manifest: stored.manifest.into_manifest(nodes, files),
         sha256: stored.sha256,
         installation: stored.installation,
     }
@@ -344,13 +857,32 @@ impl Entry {
         self.manifest.check_base()?;
         installation_dir(root, &self.installation)
     }
+    pub(super) fn files_dir(&self, root: &Path) -> io::Result<Option<PathBuf>> {
+        if self.manifest.files.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(self.dir(root)?.join(FILES_DIR)))
+    }
     fn allowed_token(&self, dir: &Path) -> io::Result<String> {
         if self.manifest.protocol == 2 {
-            let (bytes, nodes) = read_nodes_file(dir)?;
+            let (nodes_bytes, nodes) = read_nodes_file(dir)?;
             if nodes != self.manifest.nodes {
                 return Err(InvalidData.into());
             }
-            Ok(format!("{}\n{}", self.sha256, digest(&bytes)))
+            if !self.manifest.files.is_empty() {
+                let (files_bytes, files) = read_files_manifest(dir)?;
+                if files != self.manifest.files {
+                    return Err(InvalidData.into());
+                }
+                Ok(format!(
+                    "{}\n{}\n{}",
+                    self.sha256,
+                    digest(&nodes_bytes),
+                    digest(&files_bytes)
+                ))
+            } else {
+                Ok(format!("{}\n{}", self.sha256, digest(&nodes_bytes)))
+            }
         } else {
             Ok(self.sha256.clone())
         }
@@ -360,13 +892,47 @@ impl Entry {
         let dir = self.dir(root)?;
         directory(&dir)?;
         let exe = dir.join("plugin.exe");
-        if digest(&read(&exe)?) != self.sha256 {
+        let exe_bytes = read(&exe)?;
+        if digest(&exe_bytes) != self.sha256 {
             return Err(InvalidData.into());
         }
         if self.manifest.protocol == 2 {
             let (_, nodes) = read_nodes_file(&dir)?;
             if nodes != self.manifest.nodes {
                 return Err(InvalidData.into());
+            }
+            let files_manifest_path = dir.join(FILES_MANIFEST);
+            let files_root = dir.join(FILES_DIR);
+            if self.manifest.files.is_empty() {
+                if files_manifest_path.symlink_metadata().is_ok()
+                    || files_root.symlink_metadata().is_ok()
+                {
+                    return Err(InvalidData.into());
+                }
+            } else {
+                let (_, files) = read_files_manifest(&dir)?;
+                if files != self.manifest.files {
+                    return Err(InvalidData.into());
+                }
+                let found = scan_package_tree(&files_root).map_err(io::Error::from)?;
+                let declared: BTreeSet<&str> =
+                    self.manifest.files.iter().map(|f| f.path.as_str()).collect();
+                if found.len() != declared.len()
+                    || !found.iter().all(|rel| declared.contains(rel.as_str()))
+                {
+                    return Err(InvalidData.into());
+                }
+                let mut total = exe_bytes.len() as u64;
+                for decl in &self.manifest.files {
+                    let target = join_relative_posix(&files_root, &decl.path);
+                    let remaining = MAX_PACKAGE_BYTES.saturating_sub(total);
+                    let bytes = read_bundled_file(&target, &decl.path, total, remaining)
+                        .map_err(io::Error::from)?;
+                    total = total.saturating_add(bytes.len() as u64);
+                    if total > MAX_PACKAGE_BYTES || digest(&bytes) != decl.sha256 {
+                        return Err(InvalidData.into());
+                    }
+                }
             }
         }
         Ok(exe)
@@ -416,7 +982,7 @@ fn active(mut index: Index) -> Index {
             && entry
                 .manifest
                 .clone()
-                .into_manifest(Vec::new())
+                .into_manifest(Vec::new(), Vec::new())
                 .check_base()
                 .is_ok()
     });
@@ -523,6 +1089,42 @@ fn install_with_cleanup(
             let mut nodes_file = fs::File::create(dir.join(NODES_FILE))?;
             nodes_file.write_all(&nodes_bytes)?;
             nodes_file.sync_all()?;
+            if !entry.manifest.files.is_empty() {
+                if program.files.len() != entry.manifest.files.len()
+                    || program.total_bytes() > MAX_PACKAGE_BYTES
+                {
+                    return Err(InvalidData.into());
+                }
+                let files_bytes = serde_json::to_vec(&entry.manifest.files)?;
+                if files_bytes.len() as u64 > project_file::LIMIT {
+                    return Err(InvalidData.into());
+                }
+                let mut files_manifest = fs::File::create(dir.join(FILES_MANIFEST))?;
+                files_manifest.write_all(&files_bytes)?;
+                files_manifest.sync_all()?;
+                let files_root = dir.join(FILES_DIR);
+                fs::create_dir(&files_root)?;
+                for decl in &entry.manifest.files {
+                    let bytes = program.files.get(&decl.path).ok_or(InvalidData)?;
+                    if digest(bytes) != decl.sha256 {
+                        return Err(InvalidData.into());
+                    }
+                    let dst = join_relative_posix(&files_root, &decl.path);
+                    if let Some(parent) = dst.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    let mut opts = fs::File::options();
+                    opts.write(true).create_new(true);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        opts.mode(0o600);
+                    }
+                    let mut f = opts.open(&dst)?;
+                    f.write_all(bytes)?;
+                    f.sync_all()?;
+                }
+            }
         }
         entry.allow(root)?;
         index.insert(entry.manifest.id.clone(), StoredEntry::from(&entry));
@@ -788,5 +1390,179 @@ mod tests {
                 "case {idx} should be rejected: {manifest}"
             );
         }
+    }
+
+    #[test]
+    fn params_schema_supports_five_types_and_rejects_secret_or_invalid_declarations() {
+        let src = tempfile::tempdir().unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let root = store.path().join("plugins");
+        let host = Host::default();
+        let manifest = v2_manifest_json(serde_json::json!([
+            {
+                "id": "all_types",
+                "name": "All Types",
+                "description": "Covers all five non-secret parameter types",
+                "category": "transform",
+                "kind": "text.final",
+                "params": [
+                    {"key": "tag", "label": "Tag", "type": "string", "default": "[OK] ", "max_length": 32, "placeholder": "Prefix"},
+                    {"key": "count", "label": "Count", "type": "int", "default": 2, "min": 1, "max": 5, "step": 1},
+                    {"key": "scale", "label": "Scale", "type": "float", "default": 0.5, "min": 0.0, "max": 1.0, "step": 0.25},
+                    {"key": "loud", "label": "Loud", "type": "bool", "default": true},
+                    {"key": "mode", "label": "Mode", "type": "select", "default": "a", "options": [{"value": "a", "label": "Alpha"}, {"value": "b", "label": "Beta"}]}
+                ]
+            }
+        ]));
+        write_v2_folder(src.path(), &manifest);
+        let cand = Candidate::validate_folder(src.path()).unwrap();
+        assert_eq!(cand.manifest.nodes[0].params.len(), 5);
+        let entry = install(&root, &cand, None, &host).unwrap().entry;
+        assert_eq!(list(&root).unwrap(), [entry.clone()]);
+        assert!(entry.permitted(&root).is_ok());
+
+        // Reject secret types, unknown secret fields, and invalid bounds/defaults.
+        let bad_params: [serde_json::Value; 10] = [
+            serde_json::json!([{"key": "k", "label": "K", "type": "secret", "default": ""}]),
+            serde_json::json!([{"key": "k", "label": "K", "type": "password", "default": ""}]),
+            serde_json::json!([{"key": "k", "label": "K", "type": "string", "default": "", "secret": true}]),
+            serde_json::json!([{"key": "k", "label": "K", "type": "string", "default": "x"}, {"key": "k", "label": "K2", "type": "bool", "default": false}]),
+            serde_json::json!([{"key": "k", "label": "K", "type": "int", "default": 10, "min": 1, "max": 5}]),
+            serde_json::json!([{"key": "k", "label": "K", "type": "int", "default": 2, "step": 0}]),
+            serde_json::json!([{"key": "k", "label": "K", "type": "float", "default": 2.0, "min": 0.0, "max": 1.0}]),
+            serde_json::json!([{"key": "k", "label": "K", "type": "select", "default": "missing", "options": [{"value": "a", "label": "A"}]}]),
+            serde_json::json!([{"key": "k", "label": "K", "type": "string", "default": "a\nb"}]),
+            serde_json::json!([{"key": "k", "label": "K", "type": "string", "default": "", "max_length": 513}]),
+        ];
+        for (idx, params) in bad_params.iter().enumerate() {
+            let bad_dir = tempfile::tempdir().unwrap();
+            let bad = v2_manifest_json(serde_json::json!([
+                {"id": "n", "name": "N", "kind": "text.final", "params": params}
+            ]));
+            write_v2_folder(bad_dir.path(), &bad);
+            assert!(
+                matches!(
+                    Candidate::validate_folder(bad_dir.path()),
+                    Err(PackageError::InvalidManifest(_))
+                ),
+                "bad param case {idx} should fail: {params}"
+            );
+        }
+    }
+
+    #[test]
+    fn directory_package_validates_declared_files_and_rejects_undeclared_mismatch_and_oversize() {
+        let src = tempfile::tempdir().unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let root = store.path().join("plugins");
+        let host = Host::default();
+        let prog = if cfg!(windows) { "multi.exe" } else { "multi" };
+        let dict_bytes = b"foo\tbar\n";
+        let dict_hash = digest(dict_bytes);
+        let rules_bytes = br#"{"replace":true}"#;
+        let rules_hash = digest(rules_bytes);
+
+        fs::create_dir_all(src.path().join("data")).unwrap();
+        fs::write(src.path().join("data/dict.tsv"), dict_bytes).unwrap();
+        fs::write(src.path().join("rules.json"), rules_bytes).unwrap();
+        fs::write(src.path().join(prog), b"#!/bin/sh\necho '{\"text\":\"ok\"}'\n").unwrap();
+        let manifest = serde_json::json!({
+            "id": "org.example.bundle",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [{"id": "dict", "name": "Dict", "kind": "text.final"}],
+            "files": [
+                {"path": "data/dict.tsv", "sha256": dict_hash},
+                {"path": "rules.json", "sha256": rules_hash}
+            ]
+        });
+        fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+
+        let cand = Candidate::validate_folder(src.path()).unwrap();
+        assert_eq!(cand.manifest.files.len(), 2);
+        let entry = install(&root, &cand, None, &host).unwrap().entry;
+        assert_eq!(list(&root).unwrap(), [entry.clone()]);
+        assert!(entry.permitted(&root).is_ok());
+
+        // 1. Undeclared file in package folder is rejected.
+        fs::write(src.path().join("extra.txt"), b"sneaky").unwrap();
+        assert!(matches!(
+            Candidate::validate_folder(src.path()),
+            Err(PackageError::UndeclaredFile(ref p)) if p == "extra.txt"
+        ));
+        fs::remove_file(src.path().join("extra.txt")).unwrap();
+
+        // Empty undeclared subdirectory is also rejected.
+        fs::create_dir(src.path().join("empty_dir")).unwrap();
+        assert!(matches!(
+            Candidate::validate_folder(src.path()),
+            Err(PackageError::UndeclaredFile(ref p)) if p == "empty_dir"
+        ));
+        fs::remove_dir(src.path().join("empty_dir")).unwrap();
+
+        // 2. Hash mismatch is rejected.
+        fs::write(src.path().join("data/dict.tsv"), b"foo\tbaz\n").unwrap();
+        assert!(matches!(
+            Candidate::validate_folder(src.path()),
+            Err(PackageError::HashMismatch { ref path, .. }) if path == "data/dict.tsv"
+        ));
+        fs::write(src.path().join("data/dict.tsv"), dict_bytes).unwrap();
+        assert!(Candidate::validate_folder(src.path()).is_ok());
+
+        // 3. Total size limit exceeded is rejected.
+        let big_dir = tempfile::tempdir().unwrap();
+        let chunk = vec![b'x'; (17 << 20) as usize];
+        let chunk_hash = digest(&chunk);
+        fs::write(big_dir.path().join(prog), b"#!/bin/sh\necho '{\"text\":\"ok\"}'\n").unwrap();
+        fs::write(big_dir.path().join("part1.bin"), &chunk).unwrap();
+        fs::write(big_dir.path().join("part2.bin"), &chunk).unwrap();
+        let big_manifest = serde_json::json!({
+            "id": "org.example.big",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [{"id": "big", "name": "Big", "kind": "text.final"}],
+            "files": [
+                {"path": "part1.bin", "sha256": chunk_hash},
+                {"path": "part2.bin", "sha256": chunk_hash}
+            ]
+        });
+        fs::write(big_dir.path().join("plugin.json"), big_manifest.to_string()).unwrap();
+        assert!(matches!(
+            Candidate::validate_folder(big_dir.path()),
+            Err(PackageError::TotalSizeExceeded { .. })
+        ));
+
+        // 4. Installed bundled file tampering or undeclared planting fails closed.
+        let install_dir = entry.dir(&root).unwrap();
+        let installed_dict = install_dir.join(FILES_DIR).join("data/dict.tsv");
+        fs::write(&installed_dict, b"tampered").unwrap();
+        assert_eq!(entry.permitted(&root).unwrap_err().kind(), InvalidData);
+        fs::write(&installed_dict, dict_bytes).unwrap();
+        assert!(entry.permitted(&root).is_ok());
+
+        let planted = install_dir.join(FILES_DIR).join("planted.txt");
+        fs::write(&planted, b"extra").unwrap();
+        assert_eq!(entry.permitted(&root).unwrap_err().kind(), InvalidData);
+        fs::remove_file(&planted).unwrap();
+        assert!(entry.permitted(&root).is_ok());
+
+        // Deleting files.json while files/ remains fails verification as damaged (InvalidData).
+        fs::remove_file(install_dir.join(FILES_MANIFEST)).unwrap();
+        let reloaded = list(&root).unwrap().remove(0);
+        assert_eq!(reloaded.permitted(&root).unwrap_err().kind(), InvalidData);
+        // Deleting files/ as well leaves a 3-line allowed token mismatch -> PermissionDenied.
+        fs::remove_dir_all(install_dir.join(FILES_DIR)).unwrap();
+        let reloaded = list(&root).unwrap().remove(0);
+        assert_eq!(reloaded.permitted(&root).unwrap_err().kind(), PermissionDenied);
     }
 }

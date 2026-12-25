@@ -34,6 +34,7 @@ const VOICE: &str = "voice";
 const ENGINE_VOICE: &str = "engineVoice";
 const PITCH: &str = "pitch";
 const INDEX_RATE: &str = "indexRate";
+const PLUGIN_PARAMS: &str = "pluginParams";
 /// The limits of the common settings for the same values.
 const DEVICE_CHARS: usize = 512;
 const VOICE_CHARS: usize = 128;
@@ -149,6 +150,13 @@ impl GraphNode {
             ENGINE_VOICE => self.own_engine_voice().is_some_and(|(engine, voice)| self.settings[ENGINE_VOICE] == stored_voice(engine, &voice)),
             PITCH => self.own_pitch().is_some(),
             INDEX_RATE => self.own_index_rate().is_some(),
+            PLUGIN_PARAMS => {
+                self.kind == "core.plugin"
+                    && self
+                        .settings
+                        .get(PLUGIN_PARAMS)
+                        .is_some_and(crate::plugin::params::is_shareable_param_map)
+            }
             _ => false,
         }
     }

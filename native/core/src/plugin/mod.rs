@@ -1,9 +1,14 @@
 //! Device-local final-text extensions.
+pub mod params;
 mod registry;
 mod route;
 mod text_runner;
 use crate::controller::{Core, messages::plan::Project};
-pub use registry::{Candidate, DeclaredNode, Entry, Installation, Manifest, NodeCategoryTag};
+pub use params::{FiniteF64, ParamKind, ParamOption, ParamSpec};
+pub use registry::{
+    Candidate, DeclaredFile, DeclaredNode, Entry, Installation, MAX_BUNDLED_FILES,
+    MAX_PACKAGE_BYTES, MAX_PROGRAM_BYTES, Manifest, NodeCategoryTag, PackageError,
+};
 pub(crate) use route::Route;
 use std::{collections::HashMap, io, path::PathBuf};
 pub use text_runner::Fault;

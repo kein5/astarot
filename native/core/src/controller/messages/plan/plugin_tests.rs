@@ -589,7 +589,10 @@ fn plugin_remove_missing_copy_and_retry_failed_cleanup() {
     fs::remove_dir_all(&path).unwrap();
     fs::write(&path, "blocked").unwrap();
     assert!(c.remove_plugin(&entry).is_err());
-    assert_eq!(c.plugins().unwrap(), [entry.clone()]);
+    let listed = c.plugins().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].manifest.id, entry.manifest.id);
+    assert_eq!(listed[0].installation, entry.installation);
     fs::remove_file(path).unwrap();
     c.remove_plugin(&entry).unwrap();
 }
@@ -805,7 +808,10 @@ fn plugin_replacement_keeps_failed_cleanup_visible() {
     fs::remove_dir_all(&path).unwrap();
     fs::write(&path, "blocked").unwrap();
     assert!(c.install_plugin(&Candidate::example(), Some(&entry)).is_err());
-    assert_eq!(c.plugins().unwrap(), [entry.clone()]);
+    let listed = c.plugins().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].manifest.id, entry.manifest.id);
+    assert_eq!(listed[0].installation, entry.installation);
     fs::remove_file(path).unwrap();
     let new = c.install_plugin(&Candidate::example(), Some(&entry)).unwrap().entry;
     assert_eq!(c.plugins().unwrap(), [new]);
@@ -1060,15 +1066,16 @@ esac
         .insert("pluginNodeId".into(), json!("gone"));
     assert_eq!(c.enable_plugin(&mut bad, &n_pre), Err(Refusal::Program));
 
-    // v1 plugin still runs with {"text":"..."} (no "node" key) alongside v2.
-    let v1 = example(&c);
+    // v1 plugin still runs with {"text":"..."} (no "node" or "params" key) alongside v2.
+    let v1_dir = tempfile::tempdir().unwrap();
+    let v1 = script(&c, v1_dir.path(), r#"echo '{"text":"[V1] ok"}'"#);
     let (mut p1, id1, _) = wired(&c, &v1);
     c.enable_plugin(&mut p1, &id1).unwrap();
     let p1 = c.save_project(p1).unwrap();
     assert!(c.select_project(p1.clone(), c.delivery_epoch()));
     assert_eq!(
         c.plugin_branch(&p1, "chat", "core.file.srt").unwrap().run("hi").unwrap(),
-        "[ASTAROT] hi"
+        "[V1] ok"
     );
 }
 
@@ -1115,4 +1122,234 @@ fn v2_different_declared_nodes_of_same_program_still_trigger_crossing_warning() 
     c.enable_plugin(&mut p, &n_recv).unwrap();
     c.enable_plugin(&mut p, &n_send).unwrap();
     assert_eq!(p.plugin_crossings().len(), 2);
+}
+
+#[test]
+fn example_plugin_applies_declared_params_per_workflow_without_repermission() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = example(&c);
+    assert_eq!(entry.manifest.protocol, 2);
+    assert_eq!(entry.manifest.nodes.len(), 1);
+    assert_eq!(entry.manifest.nodes[0].params.len(), 4);
+
+    let (mut p1, id1, _) = turned_on(&c, &entry);
+    // Default params keep "[ASTAROT] " prefix.
+    assert!(c.select_project(p1.clone(), c.delivery_epoch()));
+    assert_eq!(
+        c.plugin_branch(&p1, "chat", "core.file.srt").unwrap().run("hello").unwrap(),
+        "[ASTAROT] hello"
+    );
+
+    // Edit params on workflow 1: no re-permission required, and saving does not set Fault::Rewired.
+    assert!(p1.set_plugin_param(&id1, &entry, "prefix", json!("[W1] ")).unwrap());
+    assert!(p1.set_plugin_param(&id1, &entry, "repeat", json!(2)).unwrap());
+    assert!(p1.set_plugin_param(&id1, &entry, "uppercase", json!(true)).unwrap());
+    assert!(p1.set_plugin_param(&id1, &entry, "position", json!("start")).unwrap() == false);
+    // Out-of-range / wrong-type / undeclared params are rejected cleanly.
+    assert!(p1.set_plugin_param(&id1, &entry, "repeat", json!(99)).is_err());
+    assert!(p1.set_plugin_param(&id1, &entry, "position", json!("middle")).is_err());
+    assert!(p1.set_plugin_param(&id1, &entry, "undeclared", json!("x")).is_err());
+
+    let p1 = c.save_project(p1).unwrap();
+    assert_eq!(c.plugin_fault(p1.id, &id1), None);
+    assert!(c.select_project(p1.clone(), c.delivery_epoch()));
+    assert_eq!(
+        c.plugin_branch(&p1, "chat", "core.file.srt").unwrap().run("hello").unwrap(),
+        "[W1] [W1] HELLO"
+    );
+
+    // Workflow 2 holds independent parameter values for the same registered plugin.
+    let (mut p2, id2, _) = wired(&c, &entry);
+    c.enable_plugin(&mut p2, &id2).unwrap();
+    assert!(p2.set_plugin_param(&id2, &entry, "prefix", json!(" [END]")).unwrap());
+    assert!(p2.set_plugin_param(&id2, &entry, "position", json!("end")).unwrap());
+    let p2 = c.save_project(p2).unwrap();
+    assert!(c.select_project(p2.clone(), c.delivery_epoch()));
+    assert_eq!(
+        c.plugin_branch(&p2, "chat", "core.file.srt").unwrap().run("hello").unwrap(),
+        "hello [END]"
+    );
+
+    // Workflow 1 still keeps its own saved params after reload.
+    let reloaded_p1 = c.saved_projects().into_iter().find(|p| p.id == p1.id).unwrap();
+    assert!(c.select_project(reloaded_p1.clone(), c.delivery_epoch()));
+    assert_eq!(
+        c.plugin_branch(&reloaded_p1, "chat", "core.file.srt").unwrap().run("hello").unwrap(),
+        "[W1] [W1] HELLO"
+    );
+
+    // Resetting restores defaults.
+    let mut reset = reloaded_p1;
+    assert!(reset.reset_plugin_params(&id1));
+    let reset = c.save_project(reset).unwrap();
+    assert!(c.select_project(reset.clone(), c.delivery_epoch()));
+    assert_eq!(
+        c.plugin_branch(&reset, "chat", "core.file.srt").unwrap().run("hello").unwrap(),
+        "[ASTAROT] hello"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn secrets_and_common_settings_never_reach_plugin_params_or_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    // Seed app secrets and common settings in core config.
+    c.config()
+        .set(
+            "AUTH_KEYS",
+            json!({
+                "OpenAI_API": "sk-test-openai-secret-999",
+                "DeepL_API": "deepl-secret-888",
+                "Gemini_API": "gemini-secret-777"
+            }),
+        )
+        .unwrap();
+    c.config().set("WEBSOCKET_AUTH_TOKEN", json!("ws-secret-token-666")).unwrap();
+    c.config().set("OSC_IP_ADDRESS", json!("127.0.0.1")).unwrap();
+    c.config().set("MIC_WORD_FILTER", json!(["forbidden-secret-word"])).unwrap();
+
+    let src = tempfile::tempdir().unwrap();
+    let manifest = json!({
+        "id": "org.example.boundary",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "inspect",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [{
+            "id": "inspect",
+            "name": "Inspect",
+            "kind": "text.final",
+            "params": [
+                {"key": "tag", "label": "Tag", "type": "string", "default": "ok"},
+                {"key": "int_val", "label": "Int", "type": "int", "default": 7, "min": 0, "max": 10},
+                {"key": "float_val", "label": "Float", "type": "float", "default": 0.5, "min": 0.0, "max": 1.0},
+                {"key": "flag", "label": "Flag", "type": "bool", "default": true},
+                {"key": "mode", "label": "Mode", "type": "select", "default": "fast", "options": [{"value": "fast", "label": "Fast"}, {"value": "slow", "label": "Slow"}]}
+            ]
+        }]
+    });
+    fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+    fs::write(
+        src.path().join("inspect"),
+        "#!/bin/sh\n/bin/cat > raw_stdin.json\n/usr/bin/env > raw_env.txt\nprintf '{\"text\":\"checked\"}\\n'\n",
+    )
+    .unwrap();
+    let entry = c.install_plugin(&Candidate::read(src.path()).unwrap(), None).unwrap().entry;
+    let (mut p, id, _) = turned_on(&c, &entry);
+
+    // Inject undeclared keys into node.settings and node.settings["pluginParams"].
+    let node = p.graph.nodes.iter_mut().find(|n| n.id == id).unwrap();
+    node.settings.insert("OPENAI_API_KEY".into(), json!("leaked-node-setting"));
+    node.settings.insert(
+        "pluginParams".into(),
+        json!({
+            "tag": "custom",
+            "api_key": "injected-secret",
+            "OPENAI_API_KEY": "injected-openai",
+            "token": "injected-token"
+        }),
+    );
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    assert_eq!(
+        c.plugin_branch(&p, "chat", "core.file.srt").unwrap().run("hello").unwrap(),
+        "checked"
+    );
+
+    let work_dir = work(&c, &p, &id);
+    let raw_stdin = fs::read_to_string(work_dir.join("raw_stdin.json")).unwrap();
+    let raw_env = fs::read_to_string(work_dir.join("raw_env.txt")).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&raw_stdin).unwrap();
+    assert_eq!(
+        parsed,
+        json!({
+            "text": "hello",
+            "node": "inspect",
+            "params": {
+                "flag": true,
+                "float_val": 0.5,
+                "int_val": 7,
+                "mode": "fast",
+                "tag": "custom"
+            }
+        })
+    );
+    for forbidden in [
+        "sk-test-openai-secret-999",
+        "deepl-secret-888",
+        "gemini-secret-777",
+        "ws-secret-token-666",
+        "forbidden-secret-word",
+        "leaked-node-setting",
+        "injected-secret",
+        "injected-openai",
+        "injected-token",
+        "OPENAI_API_KEY",
+        "WEBSOCKET_AUTH_TOKEN",
+        "OSC_IP_ADDRESS",
+    ] {
+        assert!(!raw_stdin.contains(forbidden), "stdin leaked {forbidden}: {raw_stdin}");
+        assert!(!raw_env.contains(forbidden), "env leaked {forbidden}: {raw_env}");
+    }
+    assert!(
+        raw_env
+            .lines()
+            .all(|line| line.starts_with("PWD=") || line.starts_with("SHLVL=") || line.starts_with("_=")),
+        "unexpected inherited env vars: {raw_env}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_package_plugin_reads_bundled_dictionary_and_stops_on_tamper() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let src = tempfile::tempdir().unwrap();
+    let dict = b"replaced-from-dict";
+    let dict_hash: String = Sha256::digest(dict).iter().map(|b| format!("{b:02x}")).collect();
+    fs::create_dir_all(src.path().join("data")).unwrap();
+    fs::write(src.path().join("data/word.txt"), dict).unwrap();
+    let manifest = json!({
+        "id": "org.example.dict",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "dict_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [{"id": "lookup", "name": "Lookup", "kind": "text.final"}],
+        "files": [{"path": "data/word.txt", "sha256": dict_hash}]
+    });
+    fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+    fs::write(
+        src.path().join("dict_plugin"),
+        "#!/bin/sh\n/bin/cat >/dev/null\nword=$(/bin/cat \"$ASTAROT_PLUGIN_FILES_DIR/data/word.txt\")\nprintf '{\"text\":\"%s\"}\\n' \"$word\"\n",
+    )
+    .unwrap();
+    let entry = c.install_plugin(&Candidate::read(src.path()).unwrap(), None).unwrap().entry;
+    let (p, _, _) = turned_on(&c, &entry);
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    assert_eq!(
+        c.plugin_branch(&p, "chat", "core.file.srt").unwrap().run("hi").unwrap(),
+        "replaced-from-dict"
+    );
+
+    // Tampering with the installed bundled file fails closed before launch.
+    let installed_dict = c
+        .plugin_root()
+        .join(&entry.installation)
+        .join("files/data/word.txt");
+    fs::write(&installed_dict, b"tampered").unwrap();
+    assert_eq!(
+        c.plugin_branch(&p, "chat", "core.file.srt").unwrap().run("hi"),
+        Err(Fault::Permission)
+    );
 }
