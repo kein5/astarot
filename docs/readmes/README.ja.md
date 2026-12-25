@@ -7,6 +7,10 @@
 </h1>
 
 <p align="center">
+  <img src="../../site/public/screenshots/ja/main.webp" width="100%" alt="ASTAROTの既定のワークフローで入力、翻訳、出力のノードをつないだ画面">
+</p>
+
+<p align="center">
   <strong>VRChatで会話を字幕で読み、翻訳したメッセージを音声で届けられます。</strong>
 </p>
 
