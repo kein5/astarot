@@ -18,6 +18,10 @@
 | `language_or_text_unavailable` | 読み上げられる言語の文がありません | 「あなたの言語」、「読み上げる翻訳先の番号」、翻訳に成功しているかを確かめます。日本語用とほかの言語用の外部サーバーを両方動かすときは、別々のポート番号にします |
 | `output_missing`、`output_missing_or_ambiguous`、`output_disconnected` | 出力デバイスが見つからないか、切断されました | 「デバイス一覧を更新」を押して、出力デバイスを選び直します。既定のデバイスへ自動で切り替わることはありません |
 | `output_stalled`、`output_drain_timeout` | 出力デバイスが音を受け取らなくなりました | Linuxでは、PipeWireで仮想マイクがつながっているかを確かめます。VRChatで選んでいるマイクも確かめます |
+| `tts_engine_not_ready` | 外部のエンジン（VOICEVOX、COEIROINK、AivisSpeech、SHAREVOX）が応答しません | エンジンを起動して起動が終わるまで待ち、「設定」→「テキスト読み上げ（TTS）」→「外部のサーバーとエンジン」で「エンジンのURL」を確かめて「再確認」を押します |
+| `tts_engine_voice_unset`、`tts_engine_voice_missing` | 外部のエンジンの声が未選択か、保存した声がエンジンに見つかりません | エンジンを起動して「設定」→「テキスト読み上げ（TTS）」（またはワークフローのカードの詳細）で「再確認」を押してから声を選び直します |
+| `tts_engine_query_failed`、`tts_engine_synthesis_failed` | 外部のエンジンが文を受け付けなかったか、声を作れませんでした | 外部のエンジンを起動し直してからもう一度文を送ります |
+| `tts_engine_url_invalid` | 「エンジンのURL」がお使いのPCを指す`http://`のアドレスではありません | パスやクエリを付けず、`http://127.0.0.1:ポート番号`の形で入れます |
 
 ### 一部の文が読み上げられない {#skipped}
 

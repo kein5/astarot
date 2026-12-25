@@ -18,6 +18,10 @@ The speech settings do not display these codes. If speech fails, work through th
 | `language_or_text_unavailable` | There is no text to read in a language a server can read | Check "Your language" and the "Translation slot" to read, and that the translation succeeded. If you run external servers for Japanese and for other languages, give each its own port |
 | `output_missing`, `output_missing_or_ambiguous`, `output_disconnected` | The output device was not found, or it was disconnected | Press "Refresh devices" and choose the output device again. ASTAROT does not switch to the default device by itself |
 | `output_stalled`, `output_drain_timeout` | The output device stopped taking the sound | On Linux, check that the virtual microphone is still connected in PipeWire. Also check which microphone is chosen in VRChat |
+| `tts_engine_not_ready` | The external speech engine (VOICEVOX, COEIROINK, AivisSpeech or SHAREVOX) did not answer | Start the engine and wait until it finishes starting. Under Settings → "Text to speech (TTS)" → "External servers and engines", check "Engine URL" and press "Check again" |
+| `tts_engine_voice_unset`, `tts_engine_voice_missing` | No voice is chosen for the external speech engine, or the engine no longer lists the saved voice | Start the engine, press "Check again" under Settings → "Text to speech (TTS)" (or in the workflow card's details), and choose a voice again |
+| `tts_engine_query_failed`, `tts_engine_synthesis_failed` | The external speech engine rejected the text or could not make the voice | Restart the external engine and send the message again |
+| `tts_engine_url_invalid` | "Engine URL" is not a local `http://` address | Enter an address on your PC in the form `http://127.0.0.1:PORT`, with no path or query string |
 
 ### A message is skipped {#skipped}
 

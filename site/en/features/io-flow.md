@@ -21,7 +21,7 @@ A new card starts on, except Talk AI, VRC chat and plugins, which start off. The
 Speech recognition (ASR) and text to speech (TTS) have a card for each engine. Choose the card of the one you want in **Add node**.
 
 - **ASR (speech.cpp)** turns speech into text on your PC. **ASR (Groq Whisper)**, **ASR (OpenAI Whisper)** and **ASR (Deepgram)** send the audio to that service. **ASR (Custom Whisper server)** sends it to a server you set up. All but speech.cpp are for Windows.
-- **TTS (speech.cpp)** and **TTS (VOICEVOX)** run inside the app. **TTS (external VOICEVOX)** and the cards of COEIROINK, AivisSpeech and SHAREVOX use an engine you start yourself. All but speech.cpp read Japanese, and speech.cpp reads the other languages.
+- **TTS (speech.cpp)** and **TTS (VOICEVOX)** run inside the app. **TTS (external VOICEVOX)**, **TTS (COEIROINK)**, **TTS (AivisSpeech)** and **TTS (SHAREVOX)** use an engine you start yourself ([Read Japanese with VOICEVOX or another engine](./tts#read-japanese-with-voicevox-or-another-engine)). All but speech.cpp read Japanese, and speech.cpp reads the other languages.
 
 Set the model and the API key under Settings → "Speech recognition (ASR)" and "Text to speech (TTS)". You can also choose the voice in the details of a text to speech card, which open on the right when you select it. Only that card uses this voice. For the voices of VOICEVOX and similar engines, the credit and the terms of use are under the choice.
 
