@@ -7,6 +7,10 @@
 </h1>
 
 <p align="center">
+  <img src="site/public/screenshots/en/main.webp" width="100%" alt="ASTAROT’s default workflow showing how input, translation and output nodes connect">
+</p>
+
+<p align="center">
   <strong>Read captions in VRChat and let ASTAROT speak your translations aloud.</strong>
 </p>
 
