@@ -782,18 +782,20 @@ impl AddNodeDialog {
 
         if plugin_port_compatible {
             let plugin_aliases = alias_words("core.plugin");
+            let plugin_kind_name = display_kind_name("core.plugin");
             let mut push_plugin = |entry: &Entry, declared_node: Option<String>| {
                 let title = plugin_node_display_name(&entry.manifest, declared_node.as_deref());
                 let description = plugin_node_description(&entry.manifest, declared_node.as_deref());
                 let category = plugin_node_category(&entry.manifest, declared_node.as_deref());
                 if !tokens.is_empty() {
                     let blob = normalize_search(&format!(
-                        "core.plugin {} {} {} {} {} {}",
+                        "core.plugin {} {} {} {} {} {} {}",
                         entry.manifest.id,
                         declared_node.as_deref().unwrap_or(""),
                         title,
                         description,
                         category_label(category),
+                        plugin_kind_name,
                         plugin_aliases,
                     ));
                     if !tokens.iter().all(|tok| blob.contains(tok.as_str())) {
@@ -1889,6 +1891,11 @@ mod tests {
         let found = dialog.filtered_entries();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].plugin.as_ref().unwrap().declared_node.as_deref(), Some("trim"));
+
+        // Searching the localized kind name ("プラグイン") still finds registered plugin tiles.
+        dialog.query = "プラグイン".into();
+        let by_kind = dialog.filtered_entries();
+        assert_eq!(by_kind.iter().filter(|e| e.plugin.is_some()).count(), 3);
 
         // Audio Link Release excludes plugin nodes; Text Link Release includes all 3.
         dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
