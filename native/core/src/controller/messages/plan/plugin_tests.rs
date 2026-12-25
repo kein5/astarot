@@ -949,4 +949,170 @@ fn plugin_that_cannot_run_says_why() {
     };
     assert_eq!(why(&|p| node(p, "pluginId", "unknown")), Some(Refusal::Missing));
     assert_eq!(why(&|p| node(p, "command", "other")), Some(Refusal::Program));
+    assert_eq!(why(&|p| node(p, "pluginNodeId", "extra")), Some(Refusal::Program));
+}
+
+#[cfg(unix)]
+#[test]
+fn v2_multi_node_plugin_sends_declared_node_id_and_preserves_v1_compat() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let plugin_src = tempfile::tempdir().unwrap();
+    let manifest = json!({
+        "id": "org.example.v2tools",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "v2tools",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {
+                "id": "prefix",
+                "name": "Prefix",
+                "description": "Adds [PRE]",
+                "category": "transform",
+                "kind": "text.final"
+            },
+            {
+                "id": "suffix",
+                "name": "Suffix",
+                "description": "Adds [SUF]",
+                "category": "extension",
+                "kind": "text.final"
+            }
+        ]
+    });
+    fs::write(plugin_src.path().join("plugin.json"), manifest.to_string()).unwrap();
+    fs::write(
+        plugin_src.path().join("v2tools"),
+        r#"#!/bin/sh
+line=$(/bin/cat)
+case "$line" in
+  *'"node":"prefix"'*) printf '{"text":"[PRE] ok"}\n' ;;
+  *'"node":"suffix"'*) printf '{"text":"ok [SUF]"}\n' ;;
+  *) exit 2 ;;
+esac
+"#,
+    )
+    .unwrap();
+    let v2 = c
+        .install_plugin(&Candidate::read(plugin_src.path()).unwrap(), None)
+        .unwrap()
+        .entry;
+
+    let mut p = c.default_project().duplicate("V2Multi".into());
+    p.graph = Default::default();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let n_pre = p.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let srt = p.graph.add_node("core.file.srt", [400, 0]).unwrap();
+    p.graph.connect_ports(&chat, "text", &n_pre, "text").unwrap();
+    p.graph.connect_ports(&n_pre, "text", &srt, "text").unwrap();
+
+    let ocr = p.graph.add_node("core.ocr", [0, 200]).unwrap();
+    let n_suf = p.graph.add_node("core.plugin", [200, 200]).unwrap();
+    let txt = p.graph.add_node("core.file.txt", [400, 200]).unwrap();
+    p.graph.connect_ports(&ocr, "text", &n_suf, "text").unwrap();
+    p.graph.connect_ports(&n_suf, "text", &txt, "text").unwrap();
+
+    // Binding unknown declared node or omitting it fails cleanly.
+    assert!(v2.bind_node(&mut p, &n_pre, None).is_err());
+    assert!(v2.bind_node(&mut p, &n_pre, Some("missing")).is_err());
+
+    v2.bind_node(&mut p, &n_pre, Some("prefix")).unwrap();
+    v2.bind_node(&mut p, &n_suf, Some("suffix")).unwrap();
+    assert_eq!(p.graph.requires.plugins[0].protocol_major, 2);
+    c.enable_plugin(&mut p, &n_pre).unwrap();
+    c.enable_plugin(&mut p, &n_suf).unwrap();
+
+    // Persistence keeps kind = "core.plugin" and settings.pluginNodeId, and restores both on.
+    let saved = c.save_project(p).unwrap();
+    let reloaded = c.saved_projects().remove(0);
+    assert!(reloaded.graph.node_is_enabled_in_graph(&n_pre));
+    assert!(reloaded.graph.node_is_enabled_in_graph(&n_suf));
+    assert_eq!(
+        reloaded.graph.nodes.iter().find(|n| n.id == n_pre).unwrap().settings["pluginNodeId"],
+        "prefix"
+    );
+    assert_eq!(
+        reloaded.graph.nodes.iter().find(|n| n.id == n_suf).unwrap().settings["pluginNodeId"],
+        "suffix"
+    );
+    assert!(c.select_project(saved.clone(), c.delivery_epoch()));
+    assert_eq!(
+        c.plugin_branch(&saved, "chat", "core.file.srt").unwrap().run("hi").unwrap(),
+        "[PRE] ok"
+    );
+    assert_eq!(
+        c.plugin_branch(&saved, "ocr", "core.file.txt").unwrap().run("hi").unwrap(),
+        "ok [SUF]"
+    );
+
+    // Mutating pluginNodeId to an undeclared node refuses execution.
+    let mut bad = saved.clone();
+    bad.graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == n_pre)
+        .unwrap()
+        .settings
+        .insert("pluginNodeId".into(), json!("gone"));
+    assert_eq!(c.enable_plugin(&mut bad, &n_pre), Err(Refusal::Program));
+
+    // v1 plugin still runs with {"text":"..."} (no "node" key) alongside v2.
+    let v1 = example(&c);
+    let (mut p1, id1, _) = wired(&c, &v1);
+    c.enable_plugin(&mut p1, &id1).unwrap();
+    let p1 = c.save_project(p1).unwrap();
+    assert!(c.select_project(p1.clone(), c.delivery_epoch()));
+    assert_eq!(
+        c.plugin_branch(&p1, "chat", "core.file.srt").unwrap().run("hi").unwrap(),
+        "[ASTAROT] hi"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn v2_different_declared_nodes_of_same_program_still_trigger_crossing_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let plugin_src = tempfile::tempdir().unwrap();
+    let manifest = json!({
+        "id": "org.example.v2cross",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "v2cross",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "recv", "name": "Recv", "description": "", "category": "extension", "kind": "text.final"},
+            {"id": "send", "name": "Send", "description": "", "category": "extension", "kind": "text.final"}
+        ]
+    });
+    fs::write(plugin_src.path().join("plugin.json"), manifest.to_string()).unwrap();
+    fs::write(plugin_src.path().join("v2cross"), "#!/bin/sh\n/bin/cat >/dev/null\necho '{\"text\":\"ok\"}'\n").unwrap();
+    let v2 = c
+        .install_plugin(&Candidate::read(plugin_src.path()).unwrap(), None)
+        .unwrap()
+        .entry;
+
+    let mut p = c.default_project().duplicate("CrossV2".into());
+    p.graph = Default::default();
+    let [ocr, n_recv, srt] = ["core.ocr", "core.plugin", "core.file.srt"].map(|k| p.graph.add_node(k, [0, 0]).unwrap());
+    p.graph.connect_ports(&ocr, "text", &n_recv, "text").unwrap();
+    p.graph.connect_ports(&n_recv, "text", &srt, "text").unwrap();
+    let [chat, n_send, box_out] = ["core.chat", "core.plugin", "core.chatbox"].map(|k| p.graph.add_node(k, [0, 200]).unwrap());
+    p.graph.connect_ports(&chat, "text", &n_send, "text").unwrap();
+    p.graph.connect_ports(&n_send, "text", &box_out, "text").unwrap();
+    p.graph.nodes.iter_mut().find(|n| n.id == box_out).unwrap().confirm_consent();
+    p.graph.set_node_enabled(&box_out, true).unwrap();
+
+    v2.bind_node(&mut p, &n_recv, Some("recv")).unwrap();
+    v2.bind_node(&mut p, &n_send, Some("send")).unwrap();
+    c.enable_plugin(&mut p, &n_recv).unwrap();
+    c.enable_plugin(&mut p, &n_send).unwrap();
+    assert_eq!(p.plugin_crossings().len(), 2);
 }
