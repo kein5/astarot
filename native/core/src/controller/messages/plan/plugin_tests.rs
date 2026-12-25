@@ -92,7 +92,7 @@ fn plugin_file_and_cli_cannot_forge_local_permission() {
     let library = graph::Library {
         directory: dir.path(),
     };
-    let ops = vec![graph::Edit::Set { key: format!("{id}.enabled"), value: "true".into() }];
+    let ops = vec![graph::GraphOp::SetNodeEnabled { id: id.clone(), enabled: true }];
     let request = graph::Request::MutateGraph { id: p.id, ops };
     assert!(library.execute(request, Some(p.revision), false).is_err());
     assert_eq!(fs::read_to_string(c.project_path(p.id)).unwrap(), raw.to_string());

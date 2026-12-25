@@ -2167,15 +2167,15 @@ mod tests {
         let saved = core.save_project(plan).unwrap();
         let before = std::fs::read(core.project_path(saved.id)).unwrap();
         for op in [
-            graph::Edit::Remove { id: "out.file.mic.srt".into() },
-            graph::Edit::Connect { from: "mic:text".into(), to: "file.srt:text".into(), on: false },
+            graph::GraphOp::RemoveNode { id: "out.file.mic.srt".into(), splice: false },
+            graph::GraphOp::Disconnect { from: "in.mic:text".into(), to: "out.file.mic.srt:text".into() },
         ] {
             let result = graph::Library { directory: dir.path() }.execute(
                 graph::Request::MutateGraph { id: saved.id, ops: vec![op] },
                 Some(saved.revision),
                 false,
             );
-            assert!(matches!(result, Err(graph::PlanError::UnsupportedInSchema)));
+            assert!(matches!(result, Err(graph::PlanError::GraphEditError(_))), "{result:?}");
             assert_eq!(std::fs::read(core.project_path(saved.id)).unwrap(), before);
         }
     }
@@ -2314,18 +2314,15 @@ mod tests {
         let before = std::fs::read(core.project_path(saved.id)).unwrap();
         let store = graph::Library { directory: dir.path() };
         for op in [
-            graph::Edit::Connect { from: "chat:text".into(), to: "chatbox:text".into(), on: true },
-            graph::Edit::Set { key: "route.chat_chatbox.on".into(), value: "true".into() },
+            graph::GraphOp::SetNodeEnabled { id: "out.chatbox".into(), enabled: true },
+            graph::GraphOp::SetNodeSetting { id: "out.chatbox".into(), key: "consentConfirmed".into(), value: "true".into() },
         ] {
             let result = store.execute(
                 graph::Request::MutateGraph { id: saved.id, ops: vec![op] },
                 Some(saved.revision),
                 false,
             );
-            assert!(matches!(
-                result,
-                Err(graph::PlanError::ValidationFailed(ref issues)) if issues.iter().any(|s| s.contains("Chatbox"))
-            ));
+            assert!(matches!(result, Err(graph::PlanError::ConsentRequired(_))), "{result:?}");
             assert_eq!(std::fs::read(core.project_path(saved.id)).unwrap(), before);
         }
     }
@@ -2806,7 +2803,7 @@ mod tests {
         let tab_edit = store.execute(
             graph::Request::MutateGraph {
                 id: saved_listen.id,
-                ops: vec![graph::Edit::Set { key: "translate.tab".into(), value: "2".into() }],
+                ops: vec![graph::GraphOp::SetPlanField { key: "translate.tab".into(), value: "2".into() }],
             },
             Some(saved_listen.revision),
             false,
@@ -2829,7 +2826,7 @@ mod tests {
         let bad_cli = store.execute(
             graph::Request::MutateGraph {
                 id: saved_listen.id,
-                ops: vec![graph::Edit::Set { key: "route.mic_chatbox.on".into(), value: "true".into() }],
+                ops: vec![graph::GraphOp::SetPlanField { key: "route.mic_chatbox.on".into(), value: "true".into() }],
             },
             Some(reloaded_listen.revision),
             false,
@@ -3107,13 +3104,10 @@ mod tests {
         plan.sync_runtime_from_graph();
         assert_eq!(plan.files[0] & files::SRT, 0);
 
-        // CLI disables mic translation (splitting the shared `tx.send` lane): the disabled file card
+        // Disabling mic translation (splitting the shared `tx.send` lane): the disabled file card
         // must keep its incoming wire updated to `asr.mic`, stay OFF, and resume cleanly later.
-        plan.edit(graph::Edit::Set {
-            key: "route.mic_chatbox.translate".into(),
-            value: "false".into(),
-        })
-        .unwrap();
+        plan.routes.get_mut("mic_chatbox").unwrap().translate = false;
+        plan.sync_graph();
         assert_eq!(plan.files[0] & files::SRT, 0, "disabled file card must not turn on by itself");
         assert!(
             plan.graph
@@ -3147,15 +3141,21 @@ mod tests {
         plan.sync_runtime_from_graph();
         assert!(plan.graph.validate().is_ok());
 
-        // Splitting `mic_chatbox.translate = false` via CLI cannot bypass `tx.send` without
-        // bypassing the required guard, so it must be refused and leave the guarded graph intact.
+        // Disconnecting the required guard and wiring directly to chatbox in a Schema 3 batch
+        // must be refused and leave the guarded graph intact.
         let before = plan.clone();
         assert!(matches!(
-            plan.edit(graph::Edit::Set {
-                key: "route.mic_chatbox.translate".into(),
-                value: "false".into(),
-            }),
-            Err(graph::PlanError::UnsupportedInSchema)
+            plan.apply_ops(&[
+                graph::GraphOp::Disconnect {
+                    from: format!("{guard}:text"),
+                    to: "out.chatbox:text".into(),
+                },
+                graph::GraphOp::Connect {
+                    from: "tx.send:text".into(),
+                    to: "out.chatbox:text".into(),
+                },
+            ]),
+            Err(graph::PlanError::GraphEditError(_))
         ));
         assert_eq!(plan, before);
         assert!(!plan.graph.edges.iter().any(|e| e.from[0] == "asr.mic" && e.to[0] == "out.chatbox"));
