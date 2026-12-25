@@ -38,6 +38,7 @@ fn with_official_apis(python: Map<String, Value>) -> Map<String, Value> {
         Value::Object(names.into_iter().filter(|(_, code)| code.as_str().is_some_and(|c| PAPAGO_CODES.contains(&c))).collect())
     };
     let google = python.get("Google").cloned().unwrap_or_else(|| Value::Object(Map::new()));
+    let openai = python.get("OpenAI_API").cloned().unwrap_or_else(|| Value::Object(Map::new()));
     let papago = serde_json::json!({ "source": papago("source"), "target": papago("target") });
     let mut table = Map::new();
     for (engine, column) in python.clone() {
@@ -45,6 +46,8 @@ fn with_official_apis(python: Map<String, Value>) -> Map<String, Value> {
         if engine == "DeepL_API" {
             table.insert("Google_Cloud_API".into(), google.clone());
             table.insert("Papago_API".into(), papago.clone());
+        } else if engine == "OpenAI_API" {
+            table.insert("ChatGPT_Plan".into(), openai.clone());
         }
     }
     table
@@ -193,7 +196,7 @@ mod tests {
             translation_engines(),
             [
                 "DeepL_API", "Google_Cloud_API", "Papago_API", "CTranslate2", "Plamo_API", "Gemini_API", "OpenAI_API",
-                "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API",
+                "ChatGPT_Plan", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API",
             ]
         );
     }

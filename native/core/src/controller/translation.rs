@@ -496,10 +496,11 @@ struct Live {
 /// What the translation keeps between requests.
 pub(crate) struct Translators {
     // A removed session is not proof that an HTTP request has returned.
-    requests: std::sync::RwLock<()>,
-    stop_generation: std::sync::atomic::AtomicU64,
-    transport: Transport,
+    pub(crate) requests: std::sync::RwLock<()>,
+    pub(crate) stop_generation: std::sync::atomic::AtomicU64,
+    pub(crate) transport: Transport,
     endpoints: Endpoints,
+    pub(crate) siwc: super::translation_siwc::SiwcState,
     clients: Mutex<HashMap<Provider, Live>>,
     /// How many times each provider's session was put in or dropped ([`Translators::commit`],
     /// [`Translators::forget`]). A check that read the saved address before it asked keeps what
@@ -545,6 +546,7 @@ impl Translators {
             stop_generation: Default::default(),
             transport: ports.transport.clone(),
             endpoints: ports.endpoints.clone(),
+            siwc: super::translation_siwc::SiwcState::new(ports),
             clients: Mutex::new(HashMap::new()),
             changes: Mutex::new(HashMap::new()),
             recent: Mutex::new(HashMap::new()),
@@ -771,7 +773,7 @@ impl Core {
     }
 
     /// Stores a model list and its selection, and tells the UI.
-    fn publish_models(&self, list: Setting<Vec<Value>>, selected: Setting<Option<String>>, models: &[String], choice: Option<&str>) {
+    pub(crate) fn publish_models(&self, list: Setting<Vec<Value>>, selected: Setting<Option<String>>, models: &[String], choice: Option<&str>) {
         self.config().store_json(list, json!(models));
         self.config().store_json(selected, choice.map_or(Value::Null, |c| json!(c)));
         self.notify(&list.name().to_lowercase(), self.config().read_json(list));
@@ -1288,6 +1290,7 @@ impl Core {
         let _guard = self.credential_lock.lock().unwrap();
         if !current() { return false; }
         self.translation.stop_generation.fetch_add(1, Ordering::AcqRel);
+        self.translation.siwc.cancel_all();
         for provider in Provider::ALL {
             self.translation.forget(provider);
         }
@@ -1568,6 +1571,7 @@ impl Core {
         &self,
         engine: &str,
         weight: &str,
+        source_kind: super::messages::plan::node_values::TextSource,
         source: Option<&str>,
         target: &str,
         country: &str,
@@ -1587,6 +1591,21 @@ impl Core {
         let Some((source, target)) = self.language_codes(engine, weight, country, source, target) else {
             return Attempt::Unsupported;
         };
+        if engine == super::translation_siwc::CHATGPT_PLAN_ENGINE {
+            let common_instructions = self.config().read(keys::LLM_TRANSLATION_INSTRUCTIONS);
+            let instructions = custom_instructions
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&common_instructions);
+            return self.attempt_chatgpt_plan(
+                source_kind,
+                &source,
+                &target,
+                text,
+                history,
+                instructions,
+                stop_generation,
+            );
+        }
         if engine == LOCAL_ENGINE {
             // A translation that panicked must not keep the next ones from running.
             let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -1746,7 +1765,18 @@ impl Core {
         country: &str,
         text: &str,
     ) -> Result<Translated, String> {
-        self.translate(engine, weight, source, target, country, text, None, 0, None)
+        self.translate(
+            engine,
+            weight,
+            super::messages::plan::node_values::TextSource::Chat,
+            source,
+            target,
+            country,
+            text,
+            None,
+            0,
+            None,
+        )
     }
 
     /// `getTranslate`: the selected engine, then the local translation when it failed or
@@ -1757,6 +1787,7 @@ impl Core {
         &self,
         engine: &str,
         weight: &str,
+        source_kind: super::messages::plan::node_values::TextSource,
         source: Option<&str>,
         target: &str,
         country: &str,
@@ -1772,18 +1803,35 @@ impl Core {
             Attempt::Text(t) if t.trim().is_empty() && !text.trim().is_empty() => Attempt::Failed,
             other => other,
         };
-        let first = empty(self.attempt(engine, weight, source, target, country, text, &history, generation, speakers, custom_instructions));
+        let first = empty(self.attempt(
+            engine,
+            weight,
+            source_kind,
+            source,
+            target,
+            country,
+            text,
+            &history,
+            generation,
+            speakers,
+            custom_instructions,
+        ));
         let primary_failed = match first {
             Attempt::Text(t) => return Ok(Translated { text: t, success: true, provenance: "translated" }),
             Attempt::OutOfMemory(message) => return Err(message),
+            // Own-speech-only providers (ChatGPT Plan, External CLI) intentionally refuse Speaker/OCR
+            // without falling back or marking the engine failed for Mic/Chat.
+            Attempt::OwnSpeechOnly => {
+                return Ok(Translated { text: text.to_string(), success: true, provenance: "unsupported" });
+            }
             Attempt::Failed => true,
             Attempt::Unsupported => false,
         };
         let mut fallback = Attempt::Failed;
         for _ in 0..20 {
-            fallback = self.attempt(LOCAL_ENGINE, weight, source, target, country, text, &[], generation, &[], None);
+            fallback = self.attempt(LOCAL_ENGINE, weight, source_kind, source, target, country, text, &[], generation, &[], None);
             match fallback {
-                Attempt::Text(_) | Attempt::Unsupported | Attempt::OutOfMemory(_) => break,
+                Attempt::Text(_) | Attempt::Unsupported | Attempt::OwnSpeechOnly | Attempt::OutOfMemory(_) => break,
                 Attempt::Failed if self.translation.local.loaded().is_none() => break,
                 Attempt::Failed => std::thread::sleep(Duration::from_millis(100)),
             }
@@ -1791,6 +1839,9 @@ impl Core {
         match empty(fallback) {
             Attempt::Text(t) => Ok(Translated { text: t, success: true, provenance: "translated" }),
             Attempt::OutOfMemory(message) => Err(message),
+            Attempt::OwnSpeechOnly => {
+                Ok(Translated { text: text.to_string(), success: true, provenance: "unsupported" })
+            }
             Attempt::Unsupported if !primary_failed => {
                 Ok(Translated { text: text.to_string(), success: true, provenance: "unsupported" })
             }
@@ -1810,9 +1861,10 @@ impl Core {
     }
 }
 
-enum Attempt {
+pub(crate) enum Attempt {
     Text(String),
     Unsupported,
+    OwnSpeechOnly,
     Failed,
     OutOfMemory(String),
 }
@@ -1936,6 +1988,9 @@ impl Core {
     /// Whether checking an engine sends anything off the user's machine: every cloud API, and
     /// LM Studio, Ollama or the OpenAI-compatible endpoint at an address that is not loopback.
     fn reaches_outside(&self, engine: &str) -> bool {
+        if engine == super::translation_siwc::CHATGPT_PLAN_ENGINE {
+            return true;
+        }
         let Some(provider) = Provider::from_engine(engine) else { return false };
         match url_key(provider) {
             Some(key) => !crate::net_policy::is_loopback_url(&self.config().read(key)),
@@ -1946,6 +2001,9 @@ impl Core {
     /// An engine left unchecked at start-up: selectable when its credentials are saved. LM
     /// Studio and Ollama have none and need their models, so they wait for a check.
     fn deferred_engine(&self, engine: &str, keys: &AuthKeys) -> Checked {
+        if engine == super::translation_siwc::CHATGPT_PLAN_ENGINE {
+            return Checked { available: self.chatgpt_plan_configured(), deferred: true, ..Checked::NONE };
+        }
         let Some(provider) = Provider::from_engine(engine) else { return Checked::NONE };
         let config = self.config();
         let key = keys.has(engine);
@@ -1964,6 +2022,9 @@ impl Core {
     pub(crate) fn ensure_translator(&self, engine: &str) -> bool {
         if engine == LOCAL_ENGINE {
             return true;
+        }
+        if engine == super::translation_siwc::CHATGPT_PLAN_ENGINE {
+            return self.ensure_chatgpt_plan();
         }
         let Some(provider) = Provider::from_engine(engine) else { return false };
         if self.translation.session(provider).is_some() {
@@ -2064,6 +2125,9 @@ impl Core {
         let none = Checked::NONE;
         if engine == LOCAL_ENGINE {
             return Checked { available: local_available, ..none };
+        }
+        if engine == super::translation_siwc::CHATGPT_PLAN_ENGINE {
+            return Checked { available: self.ensure_chatgpt_plan(), ..none };
         }
         // An engine without a client. The web translators Python let through (every request
         // failed) are not in the list any more (`languages::RETIRED_WEB_TRANSLATORS`).
@@ -2182,6 +2246,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
     b.command("/set/data/selected_ctranslate2_weight_type", OPEN, |core, choice| core.set_weight_type(choice));
     b.with("/set/enable/translation", WAIT, |core, _| core.enable_translation());
+    super::translation_siwc::add_siwc_routes(b);
 }
 
 /// What the Python tests of the translation checked against the Python tables and the UI, held
@@ -2792,7 +2857,19 @@ mod tests {
 
     /// One try of a message admitted under `generation`, with the history it read.
     fn attempt_with(core: &Core, engine: &str, history: &[HistoryItem], generation: u64) -> bool {
-        let attempt = core.attempt(engine, "", Some("Japanese"), "English", "United States", "now", history, generation, &[], None);
+        let attempt = core.attempt(
+            engine,
+            "",
+            crate::controller::messages::plan::node_values::TextSource::Chat,
+            Some("Japanese"),
+            "English",
+            "United States",
+            "now",
+            history,
+            generation,
+            &[],
+            None,
+        );
         matches!(attempt, Attempt::Text(_))
     }
 

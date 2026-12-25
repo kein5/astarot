@@ -227,6 +227,12 @@ codes! {
     VadUnavailable = "VAD_UNAVAILABLE" => reply(Transcription, Warning, action: true, reported: false, "Voice activity detection needs the speech.cpp server with a recognition model and Silero VAD; phrases are cut by volume"),
     /// Core only (#531): the RVC block length of the Advanced settings.
     ValidationRvcBlockMs = "VALIDATION_RVC_BLOCK_MS" => reply(Validation, Warning, action: true, reported: true, "RVC block length must be automatic (0) or 20 to 200 ms in steps of 20"),
+    /// Sign in with ChatGPT (ChatGPT Plan direct translation).
+    ChatgptPlanConsentRequired = "CHATGPT_PLAN_CONSENT_REQUIRED" => reply(Auth, Warning, action: true, reported: false, "Confirm the ChatGPT Plan usage notice before signing in"),
+    AuthChatgptPlanFailed = "AUTH_CHATGPT_PLAN_FAILED" => reply(Auth, Error, action: true, reported: true, "Sign in with ChatGPT did not complete"),
+    AuthChatgptPlanScopeMissing = "AUTH_CHATGPT_PLAN_SCOPE_MISSING" => reply(Auth, Warning, action: true, reported: false, "The signed-in ChatGPT account did not grant direct translation permission"),
+    ModelChatgptPlanInvalid = "MODEL_CHATGPT_PLAN_INVALID" => reply(Model, Warning, action: true, reported: true, "ChatGPT Plan model is not valid"),
+    ChatgptPlanRateLimited = "CHATGPT_PLAN_RATE_LIMITED" => reply(Translation, Warning, action: true, reported: false, "ChatGPT Plan usage limit reached; check your ChatGPT usage settings"),
 
     // The failures of running voice features: failure(area).
     // The speech.cpp servers of recognition and speech ([`Area::SpeechServer`]).

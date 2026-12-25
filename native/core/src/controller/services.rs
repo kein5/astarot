@@ -103,6 +103,10 @@ pub struct TranslationPorts {
     pub transport: astarot_translation::http::Transport,
     /// Where the providers with a fixed address are.
     pub endpoints: astarot_translation::providers::Endpoints,
+    /// Endpoints for Sign in with ChatGPT (SIWC). Tests point these at a loopback mock server.
+    pub siwc_endpoints: astarot_translation::siwc::SiwcEndpoints,
+    /// Opens an authorization URL in the user's browser. Tests capture the URL instead.
+    pub open_browser: Arc<dyn Fn(&str) -> Result<(), ()> + Send + Sync>,
     /// The local translation model ([`translation::default_local_translation`]).
     pub local: translation::LocalTranslationSource,
     /// How long the end of the run waits for the local model to stop
@@ -250,6 +254,11 @@ impl Default for Services {
                 retire_legacy_weights: false,
                 transport: astarot_translation::http::system_proxy(),
                 endpoints: astarot_translation::providers::Endpoints::default(),
+                siwc_endpoints: astarot_translation::siwc::SiwcEndpoints::default(),
+                open_browser: Arc::new(|url| {
+                    use astarot_platform::UrlOpener;
+                    astarot_platform::system_url_opener().open(url).map_err(|_| ())
+                }),
                 local: Arc::new(translation::default_local_translation),
                 local_stop_wait: translation::LOCAL_STOP_WAIT,
             },

@@ -2392,6 +2392,31 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/chatgpt_plan_status",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/chatgpt_plan_consent",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/selected_chatgpt_plan_model",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/chatgpt_plan_sign_in",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/chatgpt_plan_sign_out",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/translation_catalog",
       "wait_for_init": false,
       "immediate": false
@@ -3050,6 +3075,14 @@
     {
       "name": "selected_openai_model",
       "endpoint": "/run/selected_openai_model"
+    },
+    {
+      "name": "selectable_chatgpt_plan_model_list",
+      "endpoint": "/run/selectable_chatgpt_plan_model_list"
+    },
+    {
+      "name": "selected_chatgpt_plan_model",
+      "endpoint": "/run/selected_chatgpt_plan_model"
     },
     {
       "name": "selectable_groq_model_list",
@@ -4021,6 +4054,41 @@
       "message": "RVC block length must be automatic (0) or 20 to 200 ms in steps of 20",
       "severity": "warning",
       "user_action_required": true
+    },
+    {
+      "code": "CHATGPT_PLAN_CONSENT_REQUIRED",
+      "category": "auth",
+      "message": "Confirm the ChatGPT Plan usage notice before signing in",
+      "severity": "warning",
+      "user_action_required": true
+    },
+    {
+      "code": "AUTH_CHATGPT_PLAN_FAILED",
+      "category": "auth",
+      "message": "Sign in with ChatGPT did not complete",
+      "severity": "error",
+      "user_action_required": true
+    },
+    {
+      "code": "AUTH_CHATGPT_PLAN_SCOPE_MISSING",
+      "category": "auth",
+      "message": "The signed-in ChatGPT account did not grant direct translation permission",
+      "severity": "warning",
+      "user_action_required": true
+    },
+    {
+      "code": "MODEL_CHATGPT_PLAN_INVALID",
+      "category": "model",
+      "message": "ChatGPT Plan model is not valid",
+      "severity": "warning",
+      "user_action_required": true
+    },
+    {
+      "code": "CHATGPT_PLAN_RATE_LIMITED",
+      "category": "translation",
+      "message": "ChatGPT Plan usage limit reached; check your ChatGPT usage settings",
+      "severity": "warning",
+      "user_action_required": true
     }
   ],
   "config": [
@@ -4126,6 +4194,7 @@
         "Plamo_API",
         "Gemini_API",
         "OpenAI_API",
+        "ChatGPT_Plan",
         "LMStudio",
         "OpenAI_Compatible",
         "Ollama",
@@ -4252,6 +4321,7 @@
         "Plamo_API": false,
         "Gemini_API": false,
         "OpenAI_API": false,
+        "ChatGPT_Plan": false,
         "LMStudio": false,
         "OpenAI_Compatible": false,
         "Ollama": false,
@@ -4282,6 +4352,11 @@
     },
     {
       "key": "SELECTABLE_OPENAI_MODEL_LIST",
+      "kind": "runtime",
+      "default": []
+    },
+    {
+      "key": "SELECTABLE_CHATGPT_PLAN_MODEL_LIST",
       "kind": "runtime",
       "default": []
     },
@@ -5339,6 +5414,26 @@
       "key": "SELECTED_OPENAI_MODEL",
       "kind": "saved",
       "default": null
+    },
+    {
+      "key": "SELECTED_CHATGPT_PLAN_MODEL",
+      "kind": "saved",
+      "default": null
+    },
+    {
+      "key": "CHATGPT_PLAN_TOKENS",
+      "kind": "credential",
+      "default": ""
+    },
+    {
+      "key": "CHATGPT_PLAN_HOST_ID",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "CHATGPT_PLAN_CONSENT",
+      "kind": "saved",
+      "default": false
     },
     {
       "key": "SELECTED_GROQ_MODEL",

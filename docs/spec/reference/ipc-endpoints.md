@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (568: get 253, set 144, delete 13, enable 50, disable 53, run 55)
+## Requests (573: get 254, set 146, delete 13, enable 50, disable 53, run 57)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -496,6 +496,11 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/ollama_url` | set | waits |  |
 | `/set/data/selected_ctranslate2_weight_type` | set | accepted |  |
 | `/set/enable/translation` | enable | waits |  |
+| `/get/data/chatgpt_plan_status` | get | accepted |  |
+| `/set/data/chatgpt_plan_consent` | set | waits |  |
+| `/set/data/selected_chatgpt_plan_model` | set | waits |  |
+| `/run/chatgpt_plan_sign_in` | run | waits |  |
+| `/run/chatgpt_plan_sign_out` | run | waits |  |
 | `/get/data/translation_catalog` | get | accepted | masked in the log |
 | `/run/register_translation_catalog_entry` | run | waits | masked in the log |
 | `/run/remove_translation_catalog_entry` | run | waits | masked in the log |
@@ -622,7 +627,7 @@ The core's side of features that the CPUI app does not show.
 | `/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | The volume of the converted voice (#1837). It plays at the saved value, which no screen changes. The panel inside VR changes the volume of speech | judged from the code |
 | `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices`<br>`/get/data/realtime_asr_models` | Starting and stopping one bundled server, the devices it can run on and the models an external recognition server offers. The CPUI app starts the bundled servers with their feature or at launch | judged from the code |
 
-## Notifications (core to UI, 90)
+## Notifications (core to UI, 92)
 
 Messages that the core sends on its own, apart from the answers to requests. The core sends one with `Core::notify(name, result)`, and `RUN_MAPPING` in `controller/mod.rs` turns the name into the endpoint. A name that is not in the table is stopped when it is sent (contract CT-02, `native/core/tests/run_mapping.rs`).
 
@@ -680,6 +685,8 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `selected_gemini_model` | `/run/selected_gemini_model` |
 | `selectable_openai_model_list` | `/run/selectable_openai_model_list` |
 | `selected_openai_model` | `/run/selected_openai_model` |
+| `selectable_chatgpt_plan_model_list` | `/run/selectable_chatgpt_plan_model_list` |
+| `selected_chatgpt_plan_model` | `/run/selected_chatgpt_plan_model` |
 | `selectable_groq_model_list` | `/run/selectable_groq_model_list` |
 | `selected_groq_model` | `/run/selected_groq_model` |
 | `selectable_openrouter_model_list` | `/run/selectable_openrouter_model_list` |
@@ -731,7 +738,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（568件: 取得 253、設定 144、削除 13、有効化 50、無効化 53、実行 55）
+## 要求（573件: 取得 254、設定 146、削除 13、有効化 50、無効化 53、実行 57）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1215,6 +1222,11 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/ollama_url` | 設定 | 待つ |  |
 | `/set/data/selected_ctranslate2_weight_type` | 設定 | 可 |  |
 | `/set/enable/translation` | 有効化 | 待つ |  |
+| `/get/data/chatgpt_plan_status` | 取得 | 可 |  |
+| `/set/data/chatgpt_plan_consent` | 設定 | 待つ |  |
+| `/set/data/selected_chatgpt_plan_model` | 設定 | 待つ |  |
+| `/run/chatgpt_plan_sign_in` | 実行 | 待つ |  |
+| `/run/chatgpt_plan_sign_out` | 実行 | 待つ |  |
 | `/get/data/translation_catalog` | 取得 | 可 | ログで伏せる |
 | `/run/register_translation_catalog_entry` | 実行 | 待つ | ログで伏せる |
 | `/run/remove_translation_catalog_entry` | 実行 | 待つ | ログで伏せる |
@@ -1341,7 +1353,7 @@ CPUIの画面に出ていない機能の、中核の側。
 | `/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | 変換した声の音量（#1837）。再生は保存した値を使うが、変える画面がない。読み上げの音量はVRの中のパネルで変える | コードからの判断 |
 | `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices`<br>`/get/data/realtime_asr_models` | 同梱サーバーを1つずつ起動し停止する操作、動かせる装置、外部の認識サーバーが持つモデル。CPUIは、機能をオンにしたときか起動時に同梱サーバーを起動する | コードからの判断 |
 
-## 通知（中核からUIへ、90件）
+## 通知（中核からUIへ、92件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`native/core/tests/run_mapping.rs`）。
 
@@ -1399,6 +1411,8 @@ CPUIの画面に出ていない機能の、中核の側。
 | `selected_gemini_model` | `/run/selected_gemini_model` |
 | `selectable_openai_model_list` | `/run/selectable_openai_model_list` |
 | `selected_openai_model` | `/run/selected_openai_model` |
+| `selectable_chatgpt_plan_model_list` | `/run/selectable_chatgpt_plan_model_list` |
+| `selected_chatgpt_plan_model` | `/run/selected_chatgpt_plan_model` |
 | `selectable_groq_model_list` | `/run/selectable_groq_model_list` |
 | `selected_groq_model` | `/run/selected_groq_model` |
 | `selectable_openrouter_model_list` | `/run/selectable_openrouter_model_list` |

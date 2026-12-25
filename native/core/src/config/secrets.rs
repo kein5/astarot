@@ -42,7 +42,7 @@ mod credential_manager;
 mod secret_service;
 
 /// The settings whose values are keys: kept in the store, never in `config.json`.
-pub const SECRET_SETTINGS: [&str; 3] = ["AUTH_KEYS", "TRANSCRIPTION_AUTH_KEYS", "PAPAGO_CLIENT_ID"];
+pub const SECRET_SETTINGS: [&str; 4] = ["AUTH_KEYS", "TRANSCRIPTION_AUTH_KEYS", "PAPAGO_CLIENT_ID", "CHATGPT_PLAN_TOKENS"];
 
 /// Why the store failed. Never carries a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

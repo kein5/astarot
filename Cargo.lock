@@ -496,6 +496,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "tungstenite",
+ "uuid",
  "windows 0.101.0",
  "windows-sys 0.101.0",
  "zbus 6.6.0",
@@ -724,10 +725,13 @@ version = "0.0.0"
 dependencies = [
  "astarot-net-transport",
  "astarot-translation",
+ "base64 0.23.1",
  "httparse",
  "memmap2",
  "proptest",
+ "ring",
  "serde_json",
+ "sha2",
  "sudachi",
 ]
 

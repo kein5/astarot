@@ -42,6 +42,7 @@ mod terms;
 mod test_support;
 pub mod translation;
 mod translation_catalog;
+mod translation_siwc;
 mod transcription_catalog;
 pub mod translation_llama;
 pub mod translation_registry;
@@ -133,6 +134,8 @@ pub const RUN_MAPPING: &[(&str, &str)] = &[
     ("selected_gemini_model", "/run/selected_gemini_model"),
     ("selectable_openai_model_list", "/run/selectable_openai_model_list"),
     ("selected_openai_model", "/run/selected_openai_model"),
+    ("selectable_chatgpt_plan_model_list", "/run/selectable_chatgpt_plan_model_list"),
+    ("selected_chatgpt_plan_model", "/run/selected_chatgpt_plan_model"),
     ("selectable_groq_model_list", "/run/selectable_groq_model_list"),
     ("selected_groq_model", "/run/selected_groq_model"),
     ("selectable_openrouter_model_list", "/run/selectable_openrouter_model_list"),

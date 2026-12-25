@@ -489,6 +489,13 @@ groups! {
         plamo_model: Option<String> = SELECTED_PLAMO_MODEL,
         gemini_model: Option<String> = SELECTED_GEMINI_MODEL,
         openai_model: Option<String> = SELECTED_OPENAI_MODEL,
+        chatgpt_plan_model: Option<String> = SELECTED_CHATGPT_PLAN_MODEL,
+        /// Stable `ext_agent_host_id` (`urn:uuid:<v4>`) for Sign in with ChatGPT.
+        chatgpt_plan_host_id: String = CHATGPT_PLAN_HOST_ID,
+        /// Explicit user consent for Sign in with ChatGPT translation (own speech only).
+        chatgpt_plan_consent: bool = CHATGPT_PLAN_CONSENT,
+        /// OAuth tokens kept only in the OS credential store (`SECRET_SETTINGS`).
+        chatgpt_plan_tokens: String = CHATGPT_PLAN_TOKENS,
         groq_model: Option<String> = SELECTED_GROQ_MODEL,
         openrouter_model: Option<String> = SELECTED_OPENROUTER_MODEL,
         lmstudio_model: Option<String> = SELECTED_LMSTUDIO_MODEL,
@@ -708,6 +715,7 @@ groups! {
         plamo_models: Vec<Value> = SELECTABLE_PLAMO_MODEL_LIST,
         gemini_models: Vec<Value> = SELECTABLE_GEMINI_MODEL_LIST,
         openai_models: Vec<Value> = SELECTABLE_OPENAI_MODEL_LIST,
+        chatgpt_plan_models: Vec<Value> = SELECTABLE_CHATGPT_PLAN_MODEL_LIST,
         groq_models: Vec<Value> = SELECTABLE_GROQ_MODEL_LIST,
         openrouter_models: Vec<Value> = SELECTABLE_OPENROUTER_MODEL_LIST,
         lmstudio_models: Vec<Value> = SELECTABLE_LMSTUDIO_MODEL_LIST,

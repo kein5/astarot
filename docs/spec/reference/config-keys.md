@@ -14,7 +14,7 @@ These keys belong to the app. Plans have their own files. Rust types and descrip
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (175)
+## Keys saved in config.json (178)
 
 | Key | Rust type | Type and validation | Default | Saving | Description |
 |---|---|---|---|---|---|
@@ -157,6 +157,9 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `SELECTED_PLAMO_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_PLAMO_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
 | `SELECTED_GEMINI_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_GEMINI_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
 | `SELECTED_OPENAI_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_OPENAI_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
+| `SELECTED_CHATGPT_PLAN_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_CHATGPT_PLAN_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
+| `CHATGPT_PLAN_HOST_ID` | `String` | str, custom validation | `""` | batched after 2 seconds | Stable `ext_agent_host_id` (`urn:uuid:<v4>`) for Sign in with ChatGPT. |
+| `CHATGPT_PLAN_CONSENT` | `bool` | bool | `false` | batched after 2 seconds | Explicit user consent for Sign in with ChatGPT translation (own speech only). |
 | `SELECTED_GROQ_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_GROQ_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
 | `SELECTED_OPENROUTER_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_OPENROUTER_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
 | `SELECTED_LMSTUDIO_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_LMSTUDIO_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
@@ -194,7 +197,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OCR_USE_CHATBOX_DETECTOR` | `bool` | bool | `true` | batched after 2 seconds |  |
 | `OCR_PORTAL_RESTORE_TOKEN` | `String` | str, custom validation | `""` | immediately | The screen cast portal's token for the window chosen last (Linux). |
 
-## Keys in the OS credential store (3)
+## Keys in the OS credential store (4)
 
 Old entries can remain in `config.json` until the store accepts them.
 
@@ -203,8 +206,9 @@ Old entries can remain in `config.json` until the store accepts them.
 | `AUTH_KEYS` | `AuthKeys` | validated by `credentials` | `{"DeepL_API": null, "Plamo_API": null, "Gemini_API": null, "OpenAI_API": null, "OpenAI_Compatible": null, "Groq_API": null, "OpenRouter_API": null, "Google_Cloud_API": null, "Papago_API": null}` | OS credential store | The translation services' keys, by service. |
 | `PAPAGO_CLIENT_ID` | `String` | str, custom validation | `""` | OS credential store |  |
 | `TRANSCRIPTION_AUTH_KEYS` | `TranscriptionKeys` | validated by `credentials` | `{"Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null}` | OS credential store | The recognition services' keys, by service. |
+| `CHATGPT_PLAN_TOKENS` | `String` | str, custom validation | `""` | OS credential store | OAuth tokens kept only in the OS credential store (`SECRET_SETTINGS`). |
 
-## Keys not saved (43)
+## Keys not saved (44)
 
 State that exists only while the app runs, lists of choices and read-only values. The core makes them again at each start, from the default values and from what it detects.
 
@@ -224,7 +228,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTABLE_TAB_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | read-only |  |
 | `SELECTED_TAB_TARGET_LANGUAGES_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | read-only |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST` | `Vec<String>` |  | `["m2m100_418M-ct2-int8", "m2m100_1.2B-ct2-int8", "nllb-200-distilled-600M-ct2-int8", "nllb-200-distilled-1.3B-ct2-int8"]` | read-only |  |
-| `SELECTABLE_TRANSLATION_ENGINE_LIST` | `Vec<String>` |  | `["DeepL_API", "Google_Cloud_API", "Papago_API", "CTranslate2", "Plamo_API", "Gemini_API", "OpenAI_API", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API"]` | read-only |  |
+| `SELECTABLE_TRANSLATION_ENGINE_LIST` | `Vec<String>` |  | `["DeepL_API", "Google_Cloud_API", "Papago_API", "CTranslate2", "Plamo_API", "Gemini_API", "OpenAI_API", "ChatGPT_Plan", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API"]` | read-only |  |
 | `SELECTABLE_TRANSCRIPTION_ENGINE_LIST` | `Vec<String>` |  | `["SpeechCpp", "Groq_Whisper", "OpenAI_Whisper", "Custom_Whisper", "Deepgram"]` | read-only |  |
 | `SELECTABLE_UI_LANGUAGE_LIST` | `Vec<String>` |  | `["en", "ja"]` | read-only |  |
 | `SELECTABLE_OCR_SOURCE_LANGUAGE_LIST` | `Vec<String>` |  | `["auto", "Arabic", "Hindi", "Korean", "Russian", "Thai", "Ukrainian"]` | read-only |  |
@@ -238,11 +242,12 @@ State that exists only while the app runs, lists of choices and read-only values
 | `ENABLE_CHECK_ENERGY_SEND` | `bool` | bool | `false` | not saved |  |
 | `ENABLE_CHECK_ENERGY_RECEIVE` | `bool` | bool | `false` | not saved |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT` | `Value` | dict | `{"m2m100_418M-ct2-int8": false, "m2m100_1.2B-ct2-int8": false, "nllb-200-distilled-600M-ct2-int8": false, "nllb-200-distilled-1.3B-ct2-int8": false}` | not saved | Which built-in weights are downloaded. |
-| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `Value` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | not saved |  |
+| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `Value` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "ChatGPT_Plan": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | not saved |  |
 | `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS` | `Value` | dict | `{"SpeechCpp": false, "Groq_Whisper": false, "OpenAI_Whisper": false, "Custom_Whisper": false, "Deepgram": false}` | not saved |  |
 | `SELECTABLE_PLAMO_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_GEMINI_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_OPENAI_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
+| `SELECTABLE_CHATGPT_PLAN_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_GROQ_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_OPENROUTER_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_LMSTUDIO_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
@@ -268,7 +273,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（175件）
+## config.jsonに保存するキー（178件）
 
 | キー | Rustの型 | 型・検証 | 既定値 | 保存 | 説明（英語） |
 |---|---|---|---|---|---|
@@ -411,6 +416,9 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTED_PLAMO_MODEL` | `Option<String>` | str か null（`SELECTABLE_PLAMO_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
 | `SELECTED_GEMINI_MODEL` | `Option<String>` | str か null（`SELECTABLE_GEMINI_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
 | `SELECTED_OPENAI_MODEL` | `Option<String>` | str か null（`SELECTABLE_OPENAI_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
+| `SELECTED_CHATGPT_PLAN_MODEL` | `Option<String>` | str か null（`SELECTABLE_CHATGPT_PLAN_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
+| `CHATGPT_PLAN_HOST_ID` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | Stable `ext_agent_host_id` (`urn:uuid:<v4>`) for Sign in with ChatGPT. |
+| `CHATGPT_PLAN_CONSENT` | `bool` | bool | `false` | 2秒後にまとめて | Explicit user consent for Sign in with ChatGPT translation (own speech only). |
 | `SELECTED_GROQ_MODEL` | `Option<String>` | str か null（`SELECTABLE_GROQ_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
 | `SELECTED_OPENROUTER_MODEL` | `Option<String>` | str か null（`SELECTABLE_OPENROUTER_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
 | `SELECTED_LMSTUDIO_MODEL` | `Option<String>` | str か null（`SELECTABLE_LMSTUDIO_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
@@ -448,7 +456,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OCR_USE_CHATBOX_DETECTOR` | `bool` | bool | `true` | 2秒後にまとめて |  |
 | `OCR_PORTAL_RESTORE_TOKEN` | `String` | str、独自の検証 | `""` | 即時 | The screen cast portal's token for the window chosen last (Linux). |
 
-## OSの資格情報ストアに保存するキー（3件）
+## OSの資格情報ストアに保存するキー（4件）
 
 移行が済むまで、以前の値が`config.json`に残ることがある。
 
@@ -457,8 +465,9 @@ State that exists only while the app runs, lists of choices and read-only values
 | `AUTH_KEYS` | `AuthKeys` | 検証 `credentials` | `{"DeepL_API": null, "Plamo_API": null, "Gemini_API": null, "OpenAI_API": null, "OpenAI_Compatible": null, "Groq_API": null, "OpenRouter_API": null, "Google_Cloud_API": null, "Papago_API": null}` | OSの資格情報ストア | The translation services' keys, by service. |
 | `PAPAGO_CLIENT_ID` | `String` | str、独自の検証 | `""` | OSの資格情報ストア |  |
 | `TRANSCRIPTION_AUTH_KEYS` | `TranscriptionKeys` | 検証 `credentials` | `{"Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null}` | OSの資格情報ストア | The recognition services' keys, by service. |
+| `CHATGPT_PLAN_TOKENS` | `String` | str、独自の検証 | `""` | OSの資格情報ストア | OAuth tokens kept only in the OS credential store (`SECRET_SETTINGS`). |
 
-## 保存しないキー（43件）
+## 保存しないキー（44件）
 
 実行中だけの状態、選択肢の一覧、読み取り専用の値。起動のたびに既定値や検出結果から作り直す。
 
@@ -478,7 +487,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTABLE_TAB_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | 読み取り専用 |  |
 | `SELECTED_TAB_TARGET_LANGUAGES_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | 読み取り専用 |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST` | `Vec<String>` |  | `["m2m100_418M-ct2-int8", "m2m100_1.2B-ct2-int8", "nllb-200-distilled-600M-ct2-int8", "nllb-200-distilled-1.3B-ct2-int8"]` | 読み取り専用 |  |
-| `SELECTABLE_TRANSLATION_ENGINE_LIST` | `Vec<String>` |  | `["DeepL_API", "Google_Cloud_API", "Papago_API", "CTranslate2", "Plamo_API", "Gemini_API", "OpenAI_API", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API"]` | 読み取り専用 |  |
+| `SELECTABLE_TRANSLATION_ENGINE_LIST` | `Vec<String>` |  | `["DeepL_API", "Google_Cloud_API", "Papago_API", "CTranslate2", "Plamo_API", "Gemini_API", "OpenAI_API", "ChatGPT_Plan", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API"]` | 読み取り専用 |  |
 | `SELECTABLE_TRANSCRIPTION_ENGINE_LIST` | `Vec<String>` |  | `["SpeechCpp", "Groq_Whisper", "OpenAI_Whisper", "Custom_Whisper", "Deepgram"]` | 読み取り専用 |  |
 | `SELECTABLE_UI_LANGUAGE_LIST` | `Vec<String>` |  | `["en", "ja"]` | 読み取り専用 |  |
 | `SELECTABLE_OCR_SOURCE_LANGUAGE_LIST` | `Vec<String>` |  | `["auto", "Arabic", "Hindi", "Korean", "Russian", "Thai", "Ukrainian"]` | 読み取り専用 |  |
@@ -492,11 +501,12 @@ State that exists only while the app runs, lists of choices and read-only values
 | `ENABLE_CHECK_ENERGY_SEND` | `bool` | bool | `false` | 保存しない |  |
 | `ENABLE_CHECK_ENERGY_RECEIVE` | `bool` | bool | `false` | 保存しない |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT` | `Value` | dict | `{"m2m100_418M-ct2-int8": false, "m2m100_1.2B-ct2-int8": false, "nllb-200-distilled-600M-ct2-int8": false, "nllb-200-distilled-1.3B-ct2-int8": false}` | 保存しない | Which built-in weights are downloaded. |
-| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `Value` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | 保存しない |  |
+| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `Value` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "ChatGPT_Plan": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | 保存しない |  |
 | `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS` | `Value` | dict | `{"SpeechCpp": false, "Groq_Whisper": false, "OpenAI_Whisper": false, "Custom_Whisper": false, "Deepgram": false}` | 保存しない |  |
 | `SELECTABLE_PLAMO_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_GEMINI_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_OPENAI_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
+| `SELECTABLE_CHATGPT_PLAN_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_GROQ_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_OPENROUTER_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_LMSTUDIO_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |

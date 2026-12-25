@@ -28,6 +28,7 @@ image = { workspace = true, features = ["jpeg"] }
 astarot-app-identity = { path = "../app-identity" }
 base64 = { workspace = true }
 getrandom = "=0.4.4"
+uuid = { workspace = true, features = ["v4"] }
 # Local times in file names and the conversation log (src/local_time.rs). The newest release that
 # had been out for 14 days (2026-11-21, #879; docs/development.md); chrono is unmaintained.
 jiff = { workspace = true }

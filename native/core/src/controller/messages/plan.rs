@@ -1222,6 +1222,7 @@ impl Core {
         let epoch = self.delivery.epoch.fetch_add(1, Ordering::AcqRel) + 1;
         self.stop_plugins();
         self.stop_files();
+        self.translation.siwc.cancel_all();
         epoch
     }
 
@@ -1232,6 +1233,7 @@ impl Core {
         self.delivery.epoch.compare_exchange(epoch, next, Ordering::AcqRel, Ordering::Acquire).ok()?;
         self.stop_plugins();
         self.stop_files();
+        self.translation.siwc.cancel_all();
         Some(next)
     }
 

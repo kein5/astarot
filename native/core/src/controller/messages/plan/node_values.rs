@@ -53,6 +53,12 @@ pub enum TextSource {
 impl TextSource {
     pub const ALL: [Self; 4] = [Self::Mic, Self::Chat, Self::Speaker, Self::Ocr];
 
+    /// Whether the text came from the user themselves (microphone or typed chat), as opposed to
+    /// other people's speech (speaker capture or OCR).
+    pub fn is_own_speech(self) -> bool {
+        matches!(self, Self::Mic | Self::Chat)
+    }
+
     pub(super) fn node_kind(self) -> &'static str {
         match self {
             Self::Mic => "core.mic",
