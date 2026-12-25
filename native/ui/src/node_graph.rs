@@ -62,8 +62,8 @@ use crate::way_out::cause;
 use self::canvas::{CanvasEvent, EdgeKey, GraphCanvas, VERTICAL_BREAKPOINT, ZOOM_STEP};
 use self::card_frame::PortDirection;
 use self::catalog::{
-    AddDialogAction, AddDialogMode, AddNodeDialog, ConsentAction, PendingConsent, TemplateDialog,
-    TemplateDialogAction, display_kind_name, show_consent_dialog,
+    AddDialogAction, AddDialogMode, AddNodeDialog, ConsentAction, PendingConsent, PluginNodeChoice, TemplateDialog,
+    TemplateDialogAction, display_kind_name, plugin_node_display_name, show_consent_dialog,
 };
 use self::edit_session::{EditSession, Reload, SavedFile};
 use self::guide::Guide;
@@ -391,6 +391,8 @@ pub struct NodeGraphViewState {
     pub metrics: GraphLayoutMetrics,
     /// Add Node / Link Release modal dialog.
     pub add_dialog: AddNodeDialog,
+    /// Registered plugin node chosen from [`Self::add_dialog`] while desktop placement mode is active.
+    placing_plugin: Option<PluginNodeChoice>,
     /// New Workflow from Template modal dialog (5 bundled templates + Empty workflow).
     pub template_dialog: TemplateDialog,
     /// The controls Tab goes round among while one of those two dialogs is open.
@@ -439,6 +441,7 @@ impl Default for NodeGraphViewState {
             floating: [None; 2],
             metrics: GraphLayoutMetrics::default(),
             add_dialog: AddNodeDialog::default(),
+            placing_plugin: None,
             template_dialog: TemplateDialog::default(),
             dialog_stops: TabStops::new().closed(),
             pending_consent: None,
@@ -779,6 +782,8 @@ impl NodeGraphViewState {
         self.canvas.cancel_drag();
         self.canvas.selected_edge = None;
         self.canvas.placing_kind = None;
+        self.canvas.placing_label = None;
+        self.placing_plugin = None;
         self.canvas.keyboard_wire = None;
         self.canvas.inline_rename = None;
         self.canvas.multi_selected.clear();
@@ -1386,6 +1391,7 @@ impl NodeGraphViewState {
                     .children(|ui| {
                         if self.add_dialog.is_open() {
                             self.add_dialog.services_run = project_snapshot.config_summary.services_run;
+                            self.add_dialog.plugins = self.plugins.cached_entries();
                             add_dialog_action = self.add_dialog.show(ui, theme, &mut self.dialog_stops);
                         }
                         if self.template_dialog.open {
@@ -1572,8 +1578,13 @@ impl NodeGraphViewState {
     /// the keyboard.
     fn guide(&self, project: &Project, catalog: &[NodeMeta]) -> Option<Guide> {
         if let Some(kind) = &self.canvas.placing_kind {
+            let label = self
+                .canvas
+                .placing_label
+                .clone()
+                .unwrap_or_else(|| display_kind_name(kind));
             return Some(Guide {
-                words: tr!(ng::stage2::PLACEMENT_BANNER, kind = display_kind_name(kind)).to_string(),
+                words: tr!(ng::stage2::PLACEMENT_BANNER, kind = label).to_string(),
                 more: Some(ng::stage2::PLACEMENT_CLICK.to_string()),
                 keys: Vec::new(),
             });
@@ -1628,6 +1639,9 @@ impl NodeGraphViewState {
     fn end_step(&mut self) {
         if self.canvas.placing_kind.take().is_none() {
             self.canvas.keyboard_wire = None;
+        } else {
+            self.canvas.placing_label = None;
+            self.placing_plugin = None;
         }
     }
 
@@ -1920,10 +1934,19 @@ impl NodeGraphViewState {
                     if !can_edit_graph {
                         continue;
                     }
-                    self.place_new_node(&kind, xy, projects);
+                    if kind == "core.plugin"
+                        && let Some(choice) = self.placing_plugin.take()
+                    {
+                        self.place_new_plugin_node(&choice, xy, projects);
+                    } else {
+                        self.placing_plugin = None;
+                        self.place_new_node(&kind, xy, projects);
+                    }
                 }
                 CanvasEvent::CancelPlacement => {
                     self.canvas.placing_kind = None;
+                    self.canvas.placing_label = None;
+                    self.placing_plugin = None;
                 }
                 CanvasEvent::EmptyDoubleClick { xy } => {
                     if !can_edit_graph {
@@ -1985,6 +2008,8 @@ impl NodeGraphViewState {
                             self.place_new_node(&kind, xy, projects);
                         } else {
                             self.canvas.placing_kind = Some(kind);
+                            self.canvas.placing_label = None;
+                            self.placing_plugin = None;
                         }
                     }
                     AddDialogMode::DirectPlace(xy) => {
@@ -1992,6 +2017,34 @@ impl NodeGraphViewState {
                     }
                     AddDialogMode::LinkRelease(filter) => {
                         self.place_and_connect_link_release(&kind, &filter, projects);
+                    }
+                }
+            }
+            AddDialogAction::ChoosePlugin { choice, mode } => {
+                self.add_dialog.close();
+                if !can_edit {
+                    return;
+                }
+                match mode {
+                    AddDialogMode::Palette => {
+                        if vertical_mode {
+                            let xy = self.default_vertical_placement_xy(projects);
+                            self.place_new_plugin_node(&choice, xy, projects);
+                        } else {
+                            let label = plugin_node_display_name(
+                                &choice.entry.manifest,
+                                choice.declared_node.as_deref(),
+                            );
+                            self.canvas.placing_kind = Some("core.plugin".to_owned());
+                            self.canvas.placing_label = Some(label);
+                            self.placing_plugin = Some(choice);
+                        }
+                    }
+                    AddDialogMode::DirectPlace(xy) => {
+                        self.place_new_plugin_node(&choice, xy, projects);
+                    }
+                    AddDialogMode::LinkRelease(filter) => {
+                        self.place_and_connect_plugin_link_release(&choice, &filter, projects);
                     }
                 }
             }
@@ -2070,6 +2123,31 @@ impl NodeGraphViewState {
         }
     }
 
+    fn place_new_plugin_node(&mut self, choice: &PluginNodeChoice, xy: [i32; 2], projects: &Projects) {
+        self.ensure_editable(projects);
+        if let Some(draft) = self.session.as_mut() {
+            let prev = draft.project.clone();
+            match draft.project.graph.add_node("core.plugin", xy) {
+                Ok(new_id) => {
+                    if choice
+                        .entry
+                        .bind_node(&mut draft.project, &new_id, choice.declared_node.as_deref())
+                        .is_err()
+                    {
+                        draft.project = prev;
+                        self.plugin_warning(ng::stage2::PLUGIN_INVALID.to_string());
+                        return;
+                    }
+                    draft.project.sync_runtime_from_graph();
+                    draft.push_undo(prev);
+                    self.show_placed(new_id);
+                    self.canvas.selected_edge = None;
+                }
+                Err(err) => self.show_edit_error(err),
+            }
+        }
+    }
+
     /// Selects the node `id`, which was placed just now. The detail panel does not open by itself:
     /// it would cover the node and those to connect it to. Open, it follows the selection.
     fn show_placed(&mut self, id: String) {
@@ -2124,6 +2202,25 @@ impl NodeGraphViewState {
         filter: &catalog::LinkReleaseFilter,
         projects: &Projects,
     ) {
+        self.place_and_connect_link_release_inner(kind, None, filter, projects);
+    }
+
+    fn place_and_connect_plugin_link_release(
+        &mut self,
+        choice: &PluginNodeChoice,
+        filter: &catalog::LinkReleaseFilter,
+        projects: &Projects,
+    ) {
+        self.place_and_connect_link_release_inner("core.plugin", Some(choice), filter, projects);
+    }
+
+    fn place_and_connect_link_release_inner(
+        &mut self,
+        kind: &str,
+        plugin: Option<&PluginNodeChoice>,
+        filter: &catalog::LinkReleaseFilter,
+        projects: &Projects,
+    ) {
         let (in_ports, out_ports) = ports_for_kind(kind);
         let target_port = match filter.dragged_from {
             PortDirection::Out => in_ports.iter().find(|p| p.kind == filter.port_kind),
@@ -2141,6 +2238,15 @@ impl NodeGraphViewState {
                 return;
             }
         };
+        if let Some(choice) = plugin
+            && choice
+                .entry
+                .bind_node(&mut candidate, &new_id, choice.declared_node.as_deref())
+                .is_err()
+        {
+            self.plugin_warning(ng::stage2::PLUGIN_INVALID.to_string());
+            return;
+        }
         let connect_res = match filter.dragged_from {
             PortDirection::Out => candidate.graph.connect_ports(
                 &filter.from_node,

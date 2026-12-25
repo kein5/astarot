@@ -1,7 +1,8 @@
 use super::{
     GraphToast, NodeGraphViewState, NodeMeta, Projects, ReadoutTone,
-    catalog::{NodeCardState, PendingConsent, PluginConsent},
+    catalog::{NodeCardState, PendingConsent, PluginConsent, plugin_node_display_name},
     inspector::{InspectorAction, InspectorRowLayout},
+    search::normalize_search,
 };
 use crate::plugins_page::PluginsEvent;
 use crate::settings_frame::PageId;
@@ -71,6 +72,15 @@ fn refusal(why: &Refusal) -> astarot_i18n::Key {
     }
 }
 impl Panel {
+    /// Returns the cached list of registered plugins, loading it from the core on first call.
+    pub(super) fn cached_entries(&mut self) -> Vec<Entry> {
+        let Some(core) = self.core.upgrade() else {
+            return Vec::new();
+        };
+        self.entries
+            .get_or_insert_with(|| core.plugins().unwrap_or_default())
+            .clone()
+    }
     /// Whether a plugin of the running workflow stopped after a failure. Applying the workflow
     /// again starts it. A copy or a permission that is gone has to be registered again instead.
     pub(super) fn failed(&self, p: &Project) -> bool {
@@ -95,7 +105,29 @@ impl Panel {
         let Some(core) = self.core.upgrade() else {
             return;
         };
+        let entries = self.entries.as_deref();
         for m in cards.iter_mut().filter(|m| m.kind == "core.plugin") {
+            if let Some(node) = p.graph.nodes.iter().find(|n| n.id == m.id) {
+                let has_custom_name = node
+                    .settings
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| !s.trim().is_empty());
+                if !has_custom_name
+                    && let Some(plugin_id) = node.settings.get("pluginId").and_then(|v| v.as_str())
+                    && let Some(entry) = entries.and_then(|list| list.iter().find(|e| e.manifest.id == plugin_id))
+                {
+                    let declared_node = node.settings.get("pluginNodeId").and_then(|v| v.as_str());
+                    let display = plugin_node_display_name(&entry.manifest, declared_node);
+                    m.title = display.clone();
+                    m.kind_name = display.clone();
+                    m.search_blob.push(' ');
+                    m.search_blob.push_str(&normalize_search(&format!(
+                        "{display} {plugin_id} {}",
+                        declared_node.unwrap_or("")
+                    )));
+                }
+            }
             let cause = self.cause(&core, p, m);
             // Its permission is kept on the device and not in the workflow.
             m.confirmed = m.summary != t::SUMMARY_PLUGIN_UNSET.to_string() && !self.unavailable.contains_key(&m.id);
@@ -821,6 +853,97 @@ mod tests {
             view.plugin_frame(core, &projects);
             std::thread::yield_now();
         }
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn choosing_a_registered_plugin_from_add_dialog_places_prebound_node_off_with_adr028_title() {
+        use super::super::card_frame::PortDirection;
+        use super::super::catalog::{AddDialogAction, AddDialogMode, LinkReleaseFilter, PluginNodeChoice};
+        use astarot_core::controller::messages::plan::free_graph::PortKind;
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let (_dir, link) = setup();
+        let core = link.backend().core();
+        let src = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "multi.exe" } else { "multi" };
+        let manifest = serde_json::json!({
+            "id": "org.example.direct",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [
+                {"id": "clean", "name": "整形ツール", "description": "文を整える", "category": "transform", "kind": "text.final"}
+            ]
+        });
+        std::fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(src.path().join(prog), b"#!/bin/sh\necho '{\"text\":\"ok\"}'\n").unwrap();
+        let entry = core.install_plugin(&Candidate::read(src.path()).unwrap(), None).unwrap().entry;
+
+        let projects = super::super::tests::sample_projects();
+        let mut view = super::super::NodeGraphView::new();
+        view.open_plan(1, &projects);
+        view.plugin_frame(core, &projects);
+        let choice = PluginNodeChoice {
+            entry: entry.clone(),
+            declared_node: Some("clean".into()),
+        };
+
+        // 1. DirectPlace places a pre-bound, OFF node with ADR-028 card title.
+        view.apply_add_dialog_action(
+            AddDialogAction::ChoosePlugin {
+                choice: choice.clone(),
+                mode: AddDialogMode::DirectPlace([320, 240]),
+            },
+            &projects,
+            false,
+            true,
+        );
+        let placed_id = view.selected_node.clone().expect("placed node selected");
+        let p = view.current_project(&projects);
+        let node = p.graph.nodes.iter().find(|n| n.id == placed_id).unwrap();
+        assert_eq!(node.kind, "core.plugin");
+        assert_eq!(node.settings["pluginId"], "org.example.direct");
+        assert_eq!(node.settings["pluginNodeId"], "clean");
+        assert_eq!(node.explicit_enabled(), Some(false));
+        let _ = view.plugins.cached_entries();
+        let mut cards = super::super::search::build_node_catalog(&p);
+        view.plugins.decorate(&p, &mut cards);
+        let card = cards.iter().find(|m| m.id == placed_id).unwrap();
+        assert_eq!(card.title, "文の変換（整形ツール）");
+
+        // 2. LinkRelease places a pre-bound node and wires it automatically while staying OFF.
+        view.apply_add_dialog_action(
+            AddDialogAction::ChoosePlugin {
+                choice,
+                mode: AddDialogMode::LinkRelease(LinkReleaseFilter {
+                    from_node: "in.chat".into(),
+                    from_port: "text".into(),
+                    dragged_from: PortDirection::Out,
+                    port_kind: PortKind::Text,
+                    drop_graph_xy: [500, 240],
+                }),
+            },
+            &projects,
+            false,
+            true,
+        );
+        let wired_id = view.selected_node.clone().expect("wired node selected");
+        assert_ne!(wired_id, placed_id);
+        let p2 = view.current_project(&projects);
+        let wired = p2.graph.nodes.iter().find(|n| n.id == wired_id).unwrap();
+        assert_eq!(wired.settings["pluginId"], "org.example.direct");
+        assert_eq!(wired.settings["pluginNodeId"], "clean");
+        assert_eq!(wired.explicit_enabled(), Some(false));
+        assert!(
+            p2.graph
+                .edges
+                .iter()
+                .any(|e| e.from == ["in.chat", "text"] && e.to == [wired_id.as_str(), "text"])
+        );
         let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 }

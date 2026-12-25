@@ -3064,7 +3064,7 @@ fn registering_a_plugin_asks_once_and_its_node_then_turns_on_without_a_question(
         .nodes
         .iter()
         .find_map(|(_, n)| {
-            (n.role() == Role::Switch && n.label().is_some_and(|s| s.contains("プラグイン")))
+            (n.role() == Role::Switch && n.label().is_some_and(|s| s.contains("文の変換（接頭辞を付ける見本）")))
                 .then(|| n.bounds())
                 .flatten()
         })

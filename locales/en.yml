@@ -4629,6 +4629,7 @@ node_graph:
     runtime:
         asr: "ASR ({{runtime}})"
         tts: "TTS ({{runtime}})"
+        plugin_text_transform: "Text transform ({{name}})"
         custom: "Custom"
         voicevox: "external VOICEVOX"
         desc_asr_speechcpp: "Turns speech into text on this PC."

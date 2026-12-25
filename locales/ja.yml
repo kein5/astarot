@@ -4615,6 +4615,7 @@ node_graph:
     runtime:
         asr: "ASR（{{runtime}}）"
         tts: "TTS（{{runtime}}）"
+        plugin_text_transform: "文の変換（{{name}}）"
         custom: "カスタム"
         voicevox: "外部のVOICEVOX"
         desc_asr_speechcpp: "このPCで音声を文字にします。"
