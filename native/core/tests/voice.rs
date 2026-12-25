@@ -3416,3 +3416,82 @@ fn the_voice_changer_binds_pipewire_manual_mic_to_live_serial_and_refuses_missin
     assert_eq!(sources["preferred"]["serial"], "478");
     run.ui.stop();
 }
+
+#[test]
+fn original_chat_tts_stays_ready_and_enables_while_mic_translated_waits_for_translation() {
+    let run = start(json!({}), Platform::Windows);
+    let server = FakeTts::speechcpp(0.2);
+
+    let answer = run.settings(json!({
+        "mode": "original",
+        "mic_mode": "translated",
+        "output_device": OUTPUT,
+        "japanese_url": server.url,
+    }));
+    assert_eq!(answer["status"], 200, "{answer}");
+
+    let readiness = run.ui.ok("/get/data/feature_readiness", None);
+    assert_eq!(readiness["tts"], json!({ "ready": true }), "original chat mode should not be blocked on translation: {readiness}");
+
+    let enabled = run.enable();
+    assert_eq!(enabled["status"], 200, "{enabled}");
+    assert_eq!(enabled["result"]["tts_enabled"], true);
+
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "orig-chat-1", "message": "hello chat" })));
+    eventually("typed chat speaks without translation", || run.played_on(OUTPUT) > 0);
+    assert_eq!(server.requests().last().and_then(|r| r["input"].as_str()), Some("hello chat"));
+
+    run.ui.ok("/run/disable_tts", None);
+    let mic_only_translated = run.settings(json!({ "mode": "off", "mic_mode": "translated" }));
+    assert_eq!(mic_only_translated["status"], 200, "{mic_only_translated}");
+    let blocked = run.ui.ok("/get/data/feature_readiness", None);
+    assert_eq!(blocked["tts"], json!({ "ready": false, "reason": "tts_translation", "action": "tts" }));
+    assert_eq!(error_code(&run.enable()), "tts_translation_not_ready");
+
+    let symmetric = run.settings(json!({ "mode": "translated", "mic_mode": "original" }));
+    assert_eq!(symmetric["status"], 200, "{symmetric}");
+    let readiness = run.ui.ok("/get/data/feature_readiness", None);
+    assert_eq!(readiness["tts"], json!({ "ready": true }), "{readiness}");
+    let enabled = run.enable();
+    assert_eq!(enabled["status"], 200, "{enabled}");
+    assert_eq!(enabled["result"]["tts_enabled"], true);
+
+    run.ui.stop();
+}
+
+#[test]
+fn mic_only_tts_with_monitor_reports_local_speaker_route() {
+    let run = start(json!({}), Platform::Windows);
+    let server = FakeTts::speechcpp(0.2);
+
+    let answer = run.settings(json!({
+        "mode": "off",
+        "mic_mode": "original",
+        "output_device": OUTPUT,
+        "monitor": "on",
+        "monitor_device": "Windows WASAPI: Headphones",
+        "monitor_volume": "100",
+        "japanese_url": server.url,
+    }));
+    assert_eq!(answer["status"], 200, "{answer}");
+    let routes = || run.ui.backend.core().voice_output_routes();
+    assert_eq!(routes(), (true, false));
+
+    let enabled = run.enable();
+    assert_eq!(enabled["status"], 200, "{enabled}");
+    assert_eq!(routes(), (true, true));
+
+    assert_eq!(run.settings(json!({ "mode": "original", "mic_mode": "off" }))["status"], 200);
+    assert_eq!(routes(), (true, true));
+
+    assert_eq!(run.settings(json!({ "mode": "off", "mic_mode": "off" }))["status"], 200);
+    assert_eq!(routes(), (true, false));
+
+    assert_eq!(run.settings(json!({ "mode": "off", "mic_mode": "original", "monitor": "on", "monitor_volume": "0" }))["status"], 200);
+    assert_eq!(routes(), (true, false));
+
+    assert_eq!(run.settings(json!({ "mode": "off", "mic_mode": "original", "monitor": "off", "monitor_volume": "100" }))["status"], 200);
+    assert_eq!(routes(), (true, false));
+
+    run.ui.stop();
+}
