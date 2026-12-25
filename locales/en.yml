@@ -4698,6 +4698,7 @@ node_graph:
         desc_asr_service: "Sends the audio to {{service}} and gets text back."
         desc_asr_custom: "Sends the audio to the server you set and gets text back."
         desc_tts_speechcpp: "Reads text aloud with an AI voice."
+        desc_tts_irodori_cpu: "Reads Japanese aloud on the CPU with Irodori-TTS v5 (Linux only). speech.cpp reads the other languages."
         desc_tts_voicevox: "Reads Japanese aloud. speech.cpp reads the other languages."
         desc_tts_installed: "You start it yourself. It reads Japanese aloud, and speech.cpp the other languages."
     card_name:
@@ -4981,6 +4982,7 @@ node_graph:
         summary_voice_unset: "No voice selected"
         summary_key_unset: "No API key"
         summary_windows_only: "Runs on Windows only"
+        summary_linux_only: "Runs on Linux only"
         summary_caption_vr_desktop: "VR & Desktop"
         summary_caption_vr_only: "VR only"
         summary_caption_desktop_only: "Desktop only"

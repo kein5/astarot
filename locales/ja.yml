@@ -4684,6 +4684,7 @@ node_graph:
         desc_asr_service: "音声を{{service}}へ送って文字にします。"
         desc_asr_custom: "設定したサーバーへ音声を送って文字にします。"
         desc_tts_speechcpp: "AIボイスで文章を読み上げます。"
+        desc_tts_irodori_cpu: "CPUでIrodori-TTS v5を使い日本語を読み上げます（Linux専用）。ほかの言語はspeech.cppが読みます。"
         desc_tts_voicevox: "日本語を読み上げます。ほかの言語はspeech.cppが読みます。"
         desc_tts_installed: "自分で起動して使います。日本語を読み上げ、ほかの言語はspeech.cppが読みます。"
     card_name:
@@ -4967,6 +4968,7 @@ node_graph:
         summary_voice_unset: "話者未選択"
         summary_key_unset: "APIキー未設定"
         summary_windows_only: "Windowsでだけ動きます"
+        summary_linux_only: "Linuxでだけ動きます"
         summary_caption_vr_desktop: "VRとデスクトップ"
         summary_caption_vr_only: "VRのみ"
         summary_caption_desktop_only: "デスクトップのみ"

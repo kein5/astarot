@@ -1392,6 +1392,7 @@ impl NodeGraphViewState {
                     .children(|ui| {
                         if self.add_dialog.is_open() {
                             self.add_dialog.services_run = project_snapshot.config_summary.services_run;
+                            self.add_dialog.irodori_cpu_runs = project_snapshot.config_summary.irodori_cpu_runs;
                             self.add_dialog.plugins = self.plugins.cached_entries();
                             add_dialog_action = self.add_dialog.show(ui, theme, &mut self.dialog_stops);
                         }
