@@ -16,6 +16,8 @@ route: linux-audio
 2. 準備が終わったら「ミュートを解除」を押します。仮想マイクはミュートした状態で作られます。
 3. VRChatのマイクに「ASTAROT Managed Virtual Microphone」を選びます。
 
+この仮想マイクは「テキスト読み上げ（TTS）」の「出力デバイス」の一覧には出ません。上の「音声経路」で選びます。
+
 ### アプリがすること
 
 - `astarot-managed-source`、`astarot-managed-tts`、`astarot-managed-vc`の3つのユーザーサービスを作り、有効にします。保存先は<CopyText>\~/.config/systemd/user/</CopyText>です。`$XDG_CONFIG_HOME`を設定しているときは、そのフォルダーの`systemd/user`です。

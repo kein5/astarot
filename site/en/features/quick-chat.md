@@ -14,7 +14,7 @@ Check Settings → "Hotkeys" for the shortcut assigned to Quick Chat. If another
 
 You can send text from the Quick Chat window without bringing ASTAROT's main window forward. It works even while the main window is minimized. While Quick Chat is open, it stays in front of other windows.
 
-- To check or change the shortcut, find "Open quick chat" under Settings → "Hotkeys" → "More settings". You can also press "Open input window" there.
+- To check or change the shortcut, find "Open quick chat" in "Quick Chat" under Settings → "Hotkeys". You can also press "Open input window" there. Up to 0.9.0, both are inside "More settings".
 - Enter sends the text, and Shift+Enter adds a line break. With "Message send button" under Settings → "Appearance" set to "Show and disable sending using the Enter key.", Enter adds a line break.
 - Esc closes it. Your draft is kept.
 - While a message waits to be confirmed, you cannot send another one. If it is not sent, your draft stays and the window says why.
@@ -43,7 +43,7 @@ Saved phrases are still being tested. Turn on "Saved phrases" under Settings →
 - A phrase you send works the same as text sent from the input box. In 0.8.0 it appears in the conversation log. Your settings control whether ASTAROT translates the phrase, sends it to the chatbox or reads it aloud. It is read aloud only while "Text to speech (TTS)" is on. It is read in the changed voice while "Voice changer (RVC)" is on and "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On". A phrase with audio plays the audio instead (see the next section).
 - A phrase is one line of up to 500 characters. VRChat's chatbox shows up to 144 characters.
 - Pressing the key of a slot with neither a phrase nor audio sends nothing, and a notice says which slot is empty.
-- In the tray's control panel (and with "Show the hexagram at the screen edge" on under Settings → "Appearance" → "Hexagram overlay"), the saved phrases with text or audio in them are also listed under the switches. Pressing one sends it.
+- In the tray's control panel (and with "Show the hexagram at the screen edge" on under Settings → "Appearance" → "Hexagram overlay"), the saved phrases with text or audio in them are also listed. Pressing one sends it.
 
 ### Add audio to a saved phrase
 
@@ -61,7 +61,7 @@ On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the fi
 
 #### Record the phrase
 
-> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the switches and language settings of the same names on the control panel.
+> **0.8.0** These steps use the main screen. In 0.9.0, use the switches and language settings of the same names on the control panel. In later versions, use the icons of the same names there, and "Languages of the default workflow" under Settings → "Translation".
 
 "Record" records the phrase as text to speech reads it now: in the voice and with the settings you use, in "Your language" on the main screen, and with the words as you wrote them. Nothing plays while it records, and nothing reaches VRChat.
 
@@ -86,7 +86,7 @@ On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the fi
 
 ### Hotkeys
 
-> **0.8.0** "Main screen" in the table is the 0.8.0 screen. In 0.9.0 and later, the switches of the same names are on the control panel. The Talk AI and proxy conversation actions are not available in 0.9.0.
+> **0.8.0** "Main screen" in the table is the 0.8.0 screen. In 0.9.0 and later, the switches or icons of the same names are on the control panel. The Talk AI and proxy conversation actions are not available in 0.9.0.
 
 Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop speech" and "Mute or unmute ASTAROT's audio output" are at the top of the page; the others are in "More settings".
 

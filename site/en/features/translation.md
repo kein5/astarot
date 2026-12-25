@@ -4,7 +4,11 @@ route: translation
 
 # Translation
 
-> **0.9.0** Choose the engine in the language controls on the control panel in the system tray. Find additional instructions directly under Translation and GPU runtimes and user models under Advanced. You cannot add an API in Settings or check results in a desktop log.
+Under Settings → "Translation" → "On your PC", press "Review download" in "Translation model" to download a model. M2M100 418M is selected at first and works once it is downloaded. To use another model, select it in the same field after its download.
+
+Choose the languages and the engine of the default workflow in "Languages of the default workflow" at the top of Settings → "Translation". Then press the "Translation" icon on the control panel to turn it on. Type in a language field to narrow down the list. A saved workflow keeps the languages you had when you made it. To change them, see [Use a workflow with other languages](../guide/tasks#use-a-workflow-with-other-languages).
+
+> **0.9.0** Since 0.9.0, additional instructions are directly under Translation, and GPU runtimes and your own models are under Advanced. You cannot add an API in Settings.
 
 The steps and screenshots below are for 0.8.0 unless marked otherwise.
 
