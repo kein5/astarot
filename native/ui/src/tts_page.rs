@@ -1044,7 +1044,11 @@ impl TtsPage {
             }
             recheck = button.clicked() && !disabled;
             let (tone, said) = engine_voices::installed_readout(engine, result.as_ref(), checking);
-            status_readout(ui, theme, tone, &said);
+            if checking {
+                segal_cpui::loading_readout(ui, theme, &said, 0);
+            } else {
+                status_readout(ui, theme, tone, &said);
+            }
         });
         // "Check again" pressed as the address was changed checks the new address once it is
         // saved; a refused address is said, and nothing is checked.
@@ -1108,7 +1112,11 @@ impl TtsPage {
         let recheck_disabled = !ready || checking;
         let mut recheck = false;
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            status_readout(ui, theme, tone, &said);
+            if checking || result.is_none() {
+                segal_cpui::loading_readout(ui, theme, &said, 0);
+            } else {
+                status_readout(ui, theme, tone, &said);
+            }
             let words = voicevox_text::RECHECK.to_string();
             let label = [voice_ui::engine::VOICEVOX_CORE.to_string(), words.clone()].join(": ");
             let button = ui.button(&words).small().outline().disabled(recheck_disabled).aria_label(&label).response();

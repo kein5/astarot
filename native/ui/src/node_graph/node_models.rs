@@ -309,8 +309,7 @@ impl NodeModels {
             });
         }
         if choices.loading {
-            ui.text(astarot_i18n::keys::model_downloads::LOADING.to_string()).w_fill()
-                .text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            segal_cpui::loading_readout(ui, theme, &astarot_i18n::keys::model_downloads::LOADING.to_string(), 3);
             return;
         }
         let whole = self.open.contains(target);

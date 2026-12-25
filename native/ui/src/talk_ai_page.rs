@@ -361,7 +361,7 @@ impl TalkAiPage {
             status_readout(ui, theme, ReadoutTone::Info, &reason);
         }
         if pending {
-            status_readout(ui, theme, ReadoutTone::Info, &output::CHECKING.to_string());
+            segal_cpui::loading_readout(ui, theme, &output::CHECKING.to_string(), 0);
         }
         // Start shows a fresh review. Agree only proceeds if the same review
         // survived the read, including the identity and sharing of both sinks.
@@ -405,7 +405,7 @@ impl TalkAiPage {
         let Some(microphone) = &review.microphone else { return open };
         let (mut cancelled, mut agreed) = (false, false);
         dialog(ui, theme, REVIEW_DIALOG, &consent::TITLE.to_string(), |ui| {
-            if pending { status_readout(ui, theme, ReadoutTone::Info, &output::CHECKING.to_string()); }
+            if pending { segal_cpui::loading_readout(ui, theme, &output::CHECKING.to_string(), 0); }
             ui.text(output::SENDS.to_string()).w_fill();
             ui.text(format!("{} · {}", output::MICROPHONE, microphone.1)).w_fill();
             let name = entry["name"].as_str().unwrap_or_default();
@@ -616,7 +616,7 @@ impl TalkAiPage {
                         self.writes.clear_refusal(VOICE);
                     }
                 } else {
-                    status_readout(ui, theme, ReadoutTone::Info, &text::providers::LOADING.to_string());
+                    segal_cpui::loading_readout(ui, theme, &text::providers::LOADING.to_string(), 2);
                 }
             });
             setting_group(ui, theme, &text::providers::group::LOCAL.to_string(), |ui| {

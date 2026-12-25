@@ -2053,7 +2053,7 @@ impl App for SettingsApp {
                     });
                     body_rect = body_resp.rect();
 
-                    if show_footer {
+                    if show_footer && developer_tools {
                         let (_, f_resp) = ui.column().w_fill().gap(6.0).children_with_response(|ui| {
                             render_footer_bar(
                                 ui,
@@ -2068,6 +2068,33 @@ impl App for SettingsApp {
                                 &mut clicked_reload,
                             );
                         });
+                        footer_rect = f_resp.rect();
+                    } else if show_footer && body_rect.w > 0.0 && body_rect.h > 0.0 {
+                        // Float transient save-failure/warning status at the bottom of the body
+                        // without shrinking `body_rect` or shifting scrolled settings.
+                        let bottom_edge = Rect::new(body_rect.x, body_rect.y + body_rect.h, body_rect.w, 0.0);
+                        let (_, f_resp) = ui
+                            .overlay(cpui::Place::Anchored { anchor: bottom_edge, side: cpui::Side::Top, align: cpui::Align::Start })
+                            .w(body_rect.w)
+                            .px(theme.spacing.small)
+                            .py(theme.spacing.xsmall)
+                            .bg(theme.palette.surface_elevated)
+                            .border(1.0, theme.palette.border)
+                            .rounded(theme.radii.group)
+                            .children_with_response(|ui| {
+                                render_footer_bar(
+                                    ui,
+                                    &theme,
+                                    self.save_count,
+                                    &scaling_display,
+                                    row_count,
+                                    developer_tools,
+                                    status_tone,
+                                    &status_message,
+                                    &mut clicked_save,
+                                    &mut clicked_reload,
+                                );
+                            });
                         footer_rect = f_resp.rect();
                     }
                 });
@@ -3532,7 +3559,7 @@ impl SettingsApp {
 
                     let changing = self.mic_model_changing();
                     if changing {
-                        status_readout(ui, theme, ReadoutTone::Info, &text::translation::APPLYING.to_string());
+                        segal_cpui::loading_readout(ui, theme, &text::translation::APPLYING.to_string(), 0);
                     }
                     if !changing && let Some(ref err) = snap.last_error {
                         let said = tr!(text::voice_route::ERROR, error = err).to_string();
@@ -3567,20 +3594,6 @@ impl SettingsApp {
                             &tr!(text::voice_route::CAPTION_OVERLAY_NOTICE, problem = trouble.words.to_string(), detail = &trouble.detail)
                                 .to_string(),
                         );
-                    }
-                    if !snap.latest_original.is_empty() || !snap.latest_translation.is_empty() {
-                        let preview = if snap.latest_translation.is_empty() {
-                            tr!(text::voice_route::LATEST_RECOGNITION, text = &snap.latest_original)
-                                .to_string()
-                        } else {
-                            tr!(
-                                text::voice_route::LATEST_TRANSLATION,
-                                translation = &snap.latest_translation,
-                                original = &snap.latest_original,
-                            )
-                            .to_string()
-                        };
-                        status_readout(ui, theme, ReadoutTone::Info, &preview);
                     }
 
                     let now = Instant::now();
@@ -3753,6 +3766,22 @@ impl SettingsApp {
                             focused
                         },
                     );
+                    // Live recognition preview stays below the interactive rows so arriving
+                    // utterances never shift the controls above it.
+                    if !snap.latest_original.is_empty() || !snap.latest_translation.is_empty() {
+                        let preview = if snap.latest_translation.is_empty() {
+                            tr!(text::voice_route::LATEST_RECOGNITION, text = &snap.latest_original)
+                                .to_string()
+                        } else {
+                            tr!(
+                                text::voice_route::LATEST_TRANSLATION,
+                                translation = &snap.latest_translation,
+                                original = &snap.latest_original,
+                            )
+                            .to_string()
+                        };
+                        status_readout(ui, theme, ReadoutTone::Info, &preview);
+                    }
                 },
             );
             });

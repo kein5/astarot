@@ -272,9 +272,10 @@ impl Fetch {
                     ui.request_repaint();
                 }
             }
+        } else if self.catalog == Catalog::Loaded {
+            ui.text(empty.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
         } else {
-            let message = if self.catalog == Catalog::Loaded { empty } else { loading };
-            ui.text(message.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            segal_cpui::loading_readout(ui, theme, &loading.to_string(), 3);
         }
     }
 

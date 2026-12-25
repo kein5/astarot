@@ -443,7 +443,7 @@ impl OcrPage {
                 setting_group(ui, theme, &tr!(text::models::TITLE).to_string(), |ui| {
                     ui.text(tr!(text::models::DESC)).text_size(theme.typography.description).text_color(theme.palette.description_text);
                     match &required {
-                        None => status_readout(ui, theme, ReadoutTone::Info, &text::readiness::CHECKING.to_string()),
+                        None => segal_cpui::loading_readout(ui, theme, &text::readiness::CHECKING.to_string(), 0),
                         Some(ids) => {
                             ui.text(tr!(text::models::REQUIRED)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                             if let Some(refusal) = self.downloads.refusal() {

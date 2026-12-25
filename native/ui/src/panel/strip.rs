@@ -51,7 +51,7 @@ impl ControlPanel {
         let margin = row_margin(ui, theme);
         let room = ui.window_size().0 - 2.0 * (panel_margin(ui, theme) + theme.spacing.xsmall + margin - past);
         let whole = count as f32 * cell + (groups.len() - 1) as f32 * DIVIDER <= room;
-        ui.column().w_fill().px(margin - past).pb(theme.spacing.xsmall).children(|ui| {
+        let (_, strip_resp) = ui.column().w_fill().px(margin - past).pb(theme.spacing.xsmall).children_with_response(|ui| {
             // Without room for one line, they go on in the next one.
             let line = if whole { ui.row() } else { ui.flow() };
             line.w_fill().children(|ui| {
@@ -69,7 +69,7 @@ impl ControlPanel {
             });
         });
         let shown: Vec<Io> = groups.iter().flatten().map(|light| light.io).collect();
-        self.told(ui, cx, &shown, current, actions);
+        self.told(ui, cx, &shown, current, strip_resp.rect(), actions);
     }
 
     fn light(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, light: &IoLight, cell: f32, actions: &mut Vec<PanelAction>) {
@@ -99,7 +99,9 @@ impl ControlPanel {
     }
 
     /// Why a press did not turn something on, with its name, and the way to what it needs.
-    fn told(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, shown: &[Io], current: Option<&Project>, actions: &mut Vec<PanelAction>) {
+    /// Floats in an overlay anchored below the IO strip so other workflows and the message box
+    /// never shift vertically.
+    fn told(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, shown: &[Io], current: Option<&Project>, anchor: Rect, actions: &mut Vec<PanelAction>) {
         let theme = cx.theme;
         let to_page = |page: PageId| (open_page(page), PanelAction::OpenSettingsPage(page));
         let mut lines: Vec<(&str, ReadoutTone, String, String, Option<(String, PanelAction)>)> = Vec::new();
@@ -128,16 +130,31 @@ impl ControlPanel {
         if let Some((feature, block)) = missing {
             lines.push(("missing", ReadoutTone::Warning, feature.label().to_string(), block.words(), Some(to_page(block.page(feature)))));
         }
-        for (key, tone, name, reason, way) in lines {
-            let words = tr!(companion::NAMED_REASON, name = name, reason = reason).to_string();
-            ui.key(("told", key), |ui| card_body(ui, theme, theme.spacing.small, |ui| {
-                let Some((link, action)) = way else { return status_readout(ui, theme, tone, &words) };
-                let open = told_with_link(ui, theme, tone, &words, &link);
-                self.stops.add(&open);
-                if open.clicked() {
-                    actions.push(action);
-                }
-            }));
+        if lines.is_empty() {
+            return;
         }
+        let margin = panel_margin(ui, theme);
+        let max_w = (ui.window_size().0 - 2.0 * margin).max(160.0);
+        let width = anchor.w.max(max_w).min(max_w);
+        ui.overlay(cpui::Place::Below(anchor))
+            .w(width)
+            .p(theme.spacing.small)
+            .gap(theme.spacing.small)
+            .bg(theme.palette.surface_elevated)
+            .border(1.0, theme.palette.border)
+            .rounded(theme.radii.group)
+            .children(|ui| {
+                for (key, tone, name, reason, way) in lines {
+                    let words = tr!(companion::NAMED_REASON, name = name, reason = reason).to_string();
+                    ui.key(("told", key), |ui| {
+                        let Some((link, action)) = way else { return status_readout(ui, theme, tone, &words) };
+                        let open = told_with_link(ui, theme, tone, &words, &link);
+                        self.stops.add(&open);
+                        if open.clicked() {
+                            actions.push(action);
+                        }
+                    });
+                }
+            });
     }
 }
