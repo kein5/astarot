@@ -40,6 +40,7 @@ pub mod node_graph;
 pub mod notices;
 pub mod ocr_page;
 pub mod panel;
+pub mod plugins_page;
 mod path_picker;
 pub mod quick_chat;
 pub mod realtime;

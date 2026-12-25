@@ -346,8 +346,9 @@ After a confirmed stop, one line right under the tools of the graph says that ev
 
 A plugin node runs a program that the user registered on this PC. The protocol, the limits and how the program is kept are in [Final text plugins](external-interfaces.md#final-text-plugins). On the screen:
 
-- "Choose folder", "Register" (for the example) and "Update" ask "Allow this plugin?" before they copy the program. The dialog shows the program's ID, version, license, file name and SHA-256, and has a check for each of four points: the plugin receives only final text; it runs with the user's permissions and can reach files and the network; text it receives might be seen in VRChat if it is used on both sides; and the user is asked only once. It warns that ASTAROT can't stop a malicious plugin. "Don't allow" copies nothing and changes nothing.
-- Registering does not run the program. "Update" replaces the copy, "Remove" deletes it, and "Use" chooses a registered program for the node.
+- Registering, listing, inspecting status, updating and removing plugins live on the Plugins page in Settings (`PageId::Plugins`). The plugin node's panel chooses a registered plugin node, shows its status and links to that Settings page.
+- "Choose folder", "Register" (for the example) and "Update" ask "Allow this plugin?" before they copy the program. The dialog shows the program's ID, version, license, file name, SHA-256 and the list of every node name and functional type the plugin declares, and has a check for each of four points: the plugin receives only final text; it runs with the user's permissions and can reach files and the network; text it receives might be seen in VRChat if it is used on both sides; and the user is asked only once. It warns that ASTAROT cannot stop a malicious plugin. Selecting the cancel button copies nothing and changes nothing.
+- Registering does not run the program. "Update" replaces the copy and "Remove" deletes it on the Plugins page in Settings; "Use" on a plugin node's panel assigns a registered node to that workflow node.
 - The permission belongs to the registered copy. Adding the plugin to another node or workflow, and changing its wires or its destination, does not ask again. An update of the program does. After it, the nodes of the open workflow that were on stay on, and a node whose connections do not allow the plugin goes off and the app says why. Other saved workflows still name the previous copy, so their nodes for that plugin are off the next time they are read. "Use" at the node chooses the new copy, and nothing is asked.
 - A copy registered in 0.10.0-beta.2 has no such permission, because that version asked for each node. The app asks once for the copy, at "Use" or at the node's switch.
 - A plugin node takes one input and one output: SRT, TXT, translated SRT or a confirmed chatbox. If the connections do not allow the plugin, turning the node on shows what to change. If the registered copy is gone or was changed, the app says to remove it and register the program again.
@@ -719,8 +720,9 @@ VRChatとの接続（OSC）も閉じる。接続は、チャットボックス�
 
 プラグインのノードは、利用者がそのPCに登録したプログラムを動かす。やり取りの形、制限、プログラムの保管は[確定文のプラグイン](external-interfaces.md#確定文のプラグイン)にある。画面での操作は次のとおり。
 
-- 「フォルダーを選ぶ」、「登録」（見本のとき）、「更新」を押すと、プログラムをコピーする前に「このプラグインを許可しますか」と聞く。確認の画面にはプログラムのID、版、ライセンス、ファイル名、SHA-256を出し、4つの項目にチェックを付けてもらう。渡すのは確定した文だけであること、プラグインが利用者の権限で動き、ファイルとネットワークを使えること、両側で使うと受け取った文がVRChatで見えるおそれがあること、確認は1回だけであることの4つである。悪意のあるプラグインは防げないという警告も出す。「許可しない」を選ぶと、何もコピーせず、何も変えない。
-- 登録しただけでは動かない。「更新」でコピーを入れ替え、「削除」で消し、「選択」で登録済みのプログラムをノードに割り当てる。
+- プラグインの登録、一覧、状態の確認、更新、削除は、設定の「プラグイン」ページ（`PageId::Plugins`）でまとめて扱う。プラグインのノードのパネルでは、使うノードを選び、状態を確かめ、設定ページへ移動する。
+- 「フォルダーを選ぶ」、「登録」（見本のとき）、「更新」を押すと、プログラムをコピーする前に「このプラグインを許可しますか」と聞く。確認の画面にはプログラムのID、版、ライセンス、ファイル名、SHA-256、そのプラグインが宣言する全ノード名と機能種別の一覧を出し、4つの項目にチェックを付けてもらう。渡すのは確定した文だけであること、プラグインが利用者の権限で動き、ファイルとネットワークを使えること、両側で使うと受け取った文がVRChatで見えるおそれがあること、確認は1回だけであることの4つである。悪意のあるプラグインは防げないという警告も出す。「許可しない」を選ぶと、何もコピーせず、何も変えない。
+- 登録しただけでは動かない。設定の「プラグイン」ページで「更新」するとコピーを入れ替え、「削除」で消す。ノードのパネルで「選択」を押すと、登録済みのノードをそのワークフローのノードに割り当てる。
 - 許可は登録したコピーに対するものである。別のノードやワークフローに置いたときも、つなぎ方や出力先を変えたときも、もう一度は聞かない。プログラムを更新するときは聞く。更新のあとも、開いているワークフローでオンだったノードはオンのままにする。つなぎ方が合わないノードはオフにし、理由を伝える。ほかの保存済みのワークフローは前のコピーを指しているので、次に読み込むと、そのプラグインのノードはオフになる。ノードで「選択」を押すと新しいコピーに替わり、このときは何も聞かない。
 - 0.10.0-beta.2で登録したコピーには、この許可がない。その版ではノードごとに聞いていたからである。「選択」かノードのスイッチを押したときに、そのコピーについて1回だけ聞く。
 - プラグインのノードには入力と出力を1つずつつなぐ。出力はSRT、TXT、訳文のSRT、同意済みのチャットボックスのどれかである。使えないつなぎ方のときは、ノードをオンにしようとしたときに、何を変えればよいかを伝える。登録したコピーがなくなったか、書き換えられていたときは、削除して登録し直すように伝える。

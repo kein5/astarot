@@ -68,6 +68,7 @@ pub enum PageId {
     Hotkeys,
     Updater,
     Resources,
+    Plugins,
     AdvancedSettings,
     ExperimentalFeatures,
     AboutVrct,
@@ -100,7 +101,7 @@ const fn page(id: PageId, group: PageGroup, always: bool) -> PageSpec {
 pub const MENU: [(PageGroup, &[PageId]); 4] = [
     (PageGroup::Comfort, &[PageId::Appearance, PageId::Hotkeys]),
     (PageGroup::App, &[
-        PageId::Updater, PageId::Resources, PageId::AdvancedSettings, PageId::ExperimentalFeatures, PageId::AboutVrct,
+        PageId::Updater, PageId::Resources, PageId::Plugins, PageId::AdvancedSettings, PageId::ExperimentalFeatures, PageId::AboutVrct,
     ]),
     (PageGroup::Conversation, &[
         PageId::Translation, PageId::Transcription, PageId::Vrchat, PageId::Vr, PageId::TalkAi, PageId::SavedPhrases,
@@ -112,7 +113,7 @@ pub const MENU: [(PageGroup, &[PageId]); 4] = [
 pub const FIRST_NODE_GROUP: PageGroup = PageGroup::Conversation;
 
 /// Every page, in the order of the frozen catalog (`tests/contracts/ui.json`).
-pub const PAGES: [PageSpec; 17] = [
+pub const PAGES: [PageSpec; 18] = [
     page(PageId::Translation, PageGroup::Conversation, false),
     page(PageId::Transcription, PageGroup::Conversation, false),
     page(PageId::Vrchat, PageGroup::Conversation, false),
@@ -127,6 +128,7 @@ pub const PAGES: [PageSpec; 17] = [
     page(PageId::Hotkeys, PageGroup::Comfort, true),
     page(PageId::Updater, PageGroup::App, true),
     page(PageId::Resources, PageGroup::App, true),
+    page(PageId::Plugins, PageGroup::App, true),
     PageSpec { tucked: true, ..page(PageId::AdvancedSettings, PageGroup::App, true) },
     PageSpec { tucked: true, ..page(PageId::ExperimentalFeatures, PageGroup::App, true) },
     page(PageId::AboutVrct, PageGroup::App, true),
@@ -150,6 +152,7 @@ impl PageId {
             PageId::Hotkeys => "hotkeys",
             PageId::Updater => "updater",
             PageId::Resources => "resources",
+            PageId::Plugins => "plugins",
             PageId::AdvancedSettings => "advanced_settings",
             PageId::ExperimentalFeatures => "experimental_features",
             PageId::AboutVrct => "about_vrct",
@@ -188,6 +191,7 @@ impl PageId {
             PageId::Hotkeys => side_menu_labels::HOTKEYS,
             PageId::Updater => side_menu_labels::UPDATER,
             PageId::Resources => side_menu_labels::RESOURCES,
+            PageId::Plugins => side_menu_labels::PLUGINS,
             PageId::AdvancedSettings => side_menu_labels::ADVANCED_SETTINGS,
             PageId::ExperimentalFeatures => side_menu_labels::EXPERIMENTAL_FEATURES,
             PageId::AboutVrct => side_menu_labels::ABOUT_VRCT,
@@ -211,6 +215,7 @@ impl PageId {
             PageId::Hotkeys => IconName::Keyboard.into(),
             PageId::Updater => IconName::Refresh.into(),
             PageId::Resources => IconName::Cpu.into(),
+            PageId::Plugins => RoleIcon::of("core.plugin"),
             PageId::AdvancedSettings => IconName::Code.into(),
             PageId::ExperimentalFeatures => IconName::Lightbulb.into(),
             PageId::AboutVrct => IconName::Info.into(),
@@ -257,7 +262,7 @@ mod tests {
     #[test]
     fn the_first_page_is_the_first_of_the_menu() {
         assert_eq!(PageId::default(), MENU[0].1[0]);
-        assert_eq!(PageId::all().count(), 17);
+        assert_eq!(PageId::all().count(), 18);
         for page in PageId::all() {
             assert_eq!(PageId::from_id(page.id()), Some(page));
         }
@@ -271,7 +276,7 @@ mod tests {
         let mut runs = groups.clone();
         runs.dedup();
         assert_eq!(runs, PageGroup::ALL);
-        assert_eq!(PageGroup::ALL.iter().map(|group| group.pages().count()).collect::<Vec<_>>(), [6, 3, 3, 5]);
+        assert_eq!(PageGroup::ALL.iter().map(|group| group.pages().count()).collect::<Vec<_>>(), [6, 3, 3, 6]);
     }
 
     #[test]

@@ -351,7 +351,7 @@ fn label(page: PageId) -> String {
     page.label().to_string()
 }
 
-const VISIBLE_PAGES: usize = 17;
+const VISIBLE_PAGES: usize = 18;
 
 /// Every page, in the order of the menu.
 fn menu_pages() -> impl Iterator<Item = PageId> {
@@ -686,15 +686,15 @@ fn the_uses_choose_the_pages_of_the_menu_and_change_no_other_setting() {
     let expected = |ids: &[PageId]| -> Vec<String> {
         menu_pages().filter(|page| *page == PageId::TalkAi || ids.contains(page)).map(label).collect()
     };
-    use PageId::{AboutVrct, AdvancedSettings, Appearance, Device, ExperimentalFeatures, Hotkeys, Resources, Rvc, SavedPhrases, Translation, Updater};
+    use PageId::{AboutVrct, AdvancedSettings, Appearance, Device, ExperimentalFeatures, Hotkeys, Plugins, Resources, Rvc, SavedPhrases, Translation, Updater};
     // The page open now stays in the menu, though the use does not show it. So does
     // Experimental, which holds a feature the user turned on (the saved phrases).
     assert_eq!(
         pages(&stage),
-        expected(&[Translation, SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, Resources, ExperimentalFeatures, AboutVrct])
+        expected(&[Translation, SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, Resources, Plugins, ExperimentalFeatures, AboutVrct])
     );
     stage.click(Role::Link, &label(Rvc));
-    let without_more = expected(&[SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, Resources, ExperimentalFeatures, AboutVrct]);
+    let without_more = expected(&[SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, Resources, Plugins, ExperimentalFeatures, AboutVrct]);
     assert_eq!(pages(&stage), without_more);
     // The group's name, the devices and the voice changer are left in this group.
     assert_eq!(stage.node(Role::Group, "Voice and reading").children().len(), 3);
@@ -705,7 +705,7 @@ fn the_uses_choose_the_pages_of_the_menu_and_change_no_other_setting() {
     assert!(stage.frame().shows_more_pages());
     assert_eq!(
         pages(&stage),
-        expected(&[SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, Resources, AdvancedSettings, ExperimentalFeatures, AboutVrct])
+        expected(&[SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, Resources, Plugins, AdvancedSettings, ExperimentalFeatures, AboutVrct])
     );
     stage.click(Role::Button, "Hide more pages");
     assert_eq!(pages(&stage), without_more);
@@ -858,6 +858,7 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
         "Hotkeys",
         "Updater",
         "Resources",
+        "Plugins",
         // An experimental feature is on, so its page stays in the menu.
         "Experimental",
         "About ASTAROT",

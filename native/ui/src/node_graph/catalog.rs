@@ -860,18 +860,147 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
 pub enum PluginConsent {
     /// Nothing is copied before the user agrees.
     Register { program: Candidate, replace: Option<Entry> },
-    /// A copy from 0.10.0-beta.2, where registering did not ask. `turn_on` is whether the question
-    /// came up at the node's switch.
-    Allow { entry: Entry, turn_on: bool },
+    /// A copy whose permission is missing or out of date. `turn_on` is whether the question
+    /// came up at the node's switch. `declared_node` keeps the chosen protocol-2 node across
+    /// re-consent when `turn_on` is false.
+    Allow {
+        entry: Entry,
+        turn_on: bool,
+        declared_node: Option<String>,
+    },
 }
 
 impl PluginConsent {
-    fn program(&self) -> (&Manifest, &str) {
+    pub fn program(&self) -> (&Manifest, &str) {
         match self {
             Self::Register { program, .. } => (&program.manifest, &program.sha256),
             Self::Allow { entry, .. } => (&entry.manifest, &entry.sha256),
         }
     }
+}
+
+/// The node names and functional types that a plugin declares, for the registration consent modal
+/// (Decision 3) and the Plugins settings page.
+pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> {
+    let kind_label = ng::stage2::PLUGIN_KIND_TEXT_FINAL.to_string();
+    if manifest.protocol == 2 && !manifest.nodes.is_empty() {
+        manifest
+            .nodes
+            .iter()
+            .map(|node| (node.name.clone(), kind_label.clone()))
+            .collect()
+    } else {
+        let name = if manifest.id == "org.astarot.prefix" {
+            ng::stage2::PLUGIN_EXAMPLE.to_string()
+        } else {
+            manifest.id.clone()
+        };
+        vec![(name, kind_label)]
+    }
+}
+
+/// Renders the body of the plugin permission dialog: program metadata, declared nodes list,
+/// four checkboxes, trust warning and Don't allow / Allow buttons.
+/// Returns `Some(true)` on Allow, `Some(false)` on Don't allow, or `None` while open.
+pub fn show_plugin_consent_body(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    mut stops: Option<&mut TabStops>,
+    plugin: &PluginConsent,
+    checks: &mut Vec<bool>,
+) -> Option<bool> {
+    let mut decision = None;
+    let (info, sha256) = plugin.program();
+    let (first, rest) = sha256.split_at_checked(32).unwrap_or((sha256, ""));
+    for line in [
+        format!("{} {} · {}", info.id, info.version, info.license),
+        info.program.clone(),
+        format!("SHA-256   {first}"),
+        rest.to_owned(),
+    ] {
+        ui.text(&line).w_fill().text_size(theme.typography.description);
+    }
+
+    // Declared nodes and functional types (Decision 3).
+    let declared = plugin_declared_node_lines(info);
+    ui.column()
+        .w_fill()
+        .bg(theme.palette.surface)
+        .rounded(theme.radii.control)
+        .border(1.0, theme.palette.border)
+        .p(theme.spacing.small)
+        .gap(theme.spacing.xsmall)
+        .children(|ui| {
+            ui.text(ng::stage2::PLUGIN_DECLARED_NODES)
+                .w_fill()
+                .text_size(theme.typography.description)
+                .font_weight(FontWeight::SEMIBOLD);
+            for (idx, (name, kind)) in declared.iter().enumerate() {
+                ui.key(("plugin-consent-node", idx), |ui| {
+                    ui.text(&format!("{name} · {kind}"))
+                        .w_fill()
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.secondary_text);
+                });
+            }
+        });
+
+    let items = [
+        ng::stage2::PLUGIN_DATA.to_string(),
+        ng::stage2::PLUGIN_RIGHTS.to_string(),
+        ng::stage2::PLUGIN_BOTH_SIDES.to_string(),
+        ng::stage2::PLUGIN_ONCE.to_string(),
+    ];
+    checks.resize(items.len(), false);
+    ui.column()
+        .w_fill()
+        .bg(theme.palette.surface)
+        .rounded(theme.radii.control)
+        .border(1.0, theme.palette.border)
+        .p(theme.spacing.small)
+        .gap(theme.spacing.small)
+        .children(|ui| {
+            for (i, label) in items.iter().enumerate() {
+                ui.key(("ng-consent-check", i), |ui| {
+                    let resp = crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false);
+                    if let Some(stops) = stops.as_deref_mut() {
+                        stops.add(&resp);
+                    }
+                });
+            }
+        });
+
+    status_readout(ui, theme, ReadoutTone::Warning, &ng::stage2::PLUGIN_TRUST.to_string());
+
+    let all_checked = checks.iter().all(|c| *c);
+    let buttons = if ui.window_size().0 < 360.0 { ui.column() } else { ui.row() };
+    buttons.w_fill().gap(theme.spacing.small).children(|ui| {
+        let cancel = ui
+            .button(ng::stage2::PLUGIN_DENY.to_string())
+            .small()
+            .outline()
+            .response();
+        if let Some(stops) = stops.as_deref_mut() {
+            stops.add(&cancel);
+        }
+        if cancel.clicked() {
+            decision = Some(false);
+        }
+        let confirm = ui
+            .button(ng::stage2::PLUGIN_ALLOW.to_string())
+            .small()
+            .when(all_checked, |b| b.primary())
+            .when(!all_checked, |b| b.outline())
+            .disabled(!all_checked)
+            .response();
+        if all_checked && let Some(stops) = stops.as_deref_mut() {
+            stops.add(&confirm);
+        }
+        if confirm.clicked() && all_checked {
+            decision = Some(true);
+        }
+    });
+    decision
 }
 
 /// Active first-time confirmation dialog state for a consent-requiring node (`core.talk_ai`, `core.chatbox`, `core.plugin`).
@@ -950,28 +1079,20 @@ pub fn show_consent_dialog(
                             .text_color(theme.palette.secondary_text);
                     }
 
-                    {
-                        let (items, note) = if let Some(plugin) = pending.plugin.as_ref().filter(|_| is_plugin) {
-                            let (info, sha256) = plugin.program();
-                            let (first, rest) = sha256.split_at_checked(32).unwrap_or((sha256, ""));
-                            for line in [
-                                format!("{} {} · {}", info.id, info.version, info.license),
-                                info.program.clone(),
-                                format!("SHA-256   {first}"),
-                                rest.to_owned(),
-                            ] {
-                                ui.text(&line).w_fill().text_size(theme.typography.description);
+                    if let Some(plugin) = pending.plugin.as_ref().filter(|_| is_plugin) {
+                        match show_plugin_consent_body(ui, theme, Some(stops), plugin, &mut pending.checks) {
+                            Some(true) => {
+                                action = Some(ConsentAction::Approved {
+                                    node_id: pending.node_id.clone(),
+                                });
                             }
-                            (
-                                vec![
-                                    ng::stage2::PLUGIN_DATA.to_string(),
-                                    ng::stage2::PLUGIN_RIGHTS.to_string(),
-                                    ng::stage2::PLUGIN_BOTH_SIDES.to_string(),
-                                    ng::stage2::PLUGIN_ONCE.to_string(),
-                                ],
-                                ng::stage2::PLUGIN_TRUST.to_string(),
-                            )
-                        } else if pending.node_kind == "core.talk_ai" {
+                            Some(false) => {
+                                action = Some(ConsentAction::Cancelled);
+                            }
+                            None => {}
+                        }
+                    } else {
+                        let (items, note) = if pending.node_kind == "core.talk_ai" {
                             (
                                 vec![
                                     ng::stage2::CONSENT_TALK_AI_C1.to_string(),
@@ -1007,8 +1128,7 @@ pub fn show_consent_dialog(
                                 }
                             });
 
-                        let tone = if is_plugin { ReadoutTone::Warning } else { ReadoutTone::Info };
-                        status_readout(ui, theme, tone, &note);
+                        status_readout(ui, theme, ReadoutTone::Info, &note);
 
                         let all_checked = pending.checks.iter().all(|c| *c);
                         let buttons = if ui.window_size().0 < 360.0 { ui.column() } else { ui.row() };

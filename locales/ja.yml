@@ -539,6 +539,7 @@ config_page:
         talk_ai: "おしゃべりAI"
         saved_phrases: "定型文"
         resources: "リソース"
+        plugins: "プラグイン"
 
     # A button that opens another settings page names the page and what is done there (#537).
     # page is the tab's name above; action says what is done there (「音声経路を変更」).
@@ -3937,6 +3938,8 @@ cpui:
                 features: "{{count}}件がオン"
                 phrases: "{{all}}枠のうち{{count}}枠を登録"
                 window: "「{{title}}」を読み取り"
+                plugins_none: "未登録"
+                plugins: "{{count}}件を登録"
     # この画面の初回の準備（native/ui/src/first_run.rs）。ここでは何も取得しない。同意は各機能のページで求める。
     first_run:
         prepare_lead: "各ページでライセンスとサイズを確認してから取得してください。"
@@ -4953,7 +4956,7 @@ node_graph:
         plugin_cleanup_pending: "プログラムを更新しました。一覧を開き直すと旧コピーの削除を再開します。"
         plugin_invalid: "plugin.jsonと実行ファイルがOSに合うか確認してください。"
         plugin_selection_changed: "選択が変わったため、プラグインを登録しませんでした。もう一度フォルダーを選んでください。"
-        plugin_damaged: "登録したコピーを確認できません。プラグインのパネルで「削除」を押し、信頼できるプログラムを登録し直してください。"
+        plugin_damaged: "登録したコピーを確認できません。設定の「プラグイン」ページで「削除」を押し、信頼できるプログラムを登録し直してください。"
         plugin_changed: "登録したプログラムが、このワークフローで指定したものと違います。プラグインのパネルで「選択」を押してください。"
         plugin_wire: "入力と出力を1つずつつないでください。出力にはSRT、TXT、訳文SRT、送信を確認済みのVRChatチャットを使えます。"
         plugin_one_wire: "プラグインの入力と出力に、線を1本ずつつないでください。"
@@ -4981,6 +4984,21 @@ node_graph:
         plugin_deny: "許可しない"
         plugin_allow: "許可する"
         plugin_trust: "悪意のあるプラグインは防げません。信頼できるプログラムだけを許可してください。"
+        plugin_declared_nodes: "このプラグインが追加するノード"
+        plugin_kind_text_final: "確定文の変換"
+        plugin_manage_desc: "お使いのPCにある確定文プラグインの登録・更新・削除を行います。許可を確認するまで実行ファイルはコピーしません。"
+        plugin_register_section: "プラグインを登録"
+        plugin_registered_section: "登録済みのプラグイン"
+        plugin_empty_list: "登録済みのプラグインはまだありません。"
+        plugin_open_settings: "設定の「プラグイン」で管理"
+        plugin_manage_in_settings: "プラグインの登録や更新は設定の「プラグイン」ページで行います。"
+        plugin_allow_existing: "確認して許可"
+        plugin_status_damaged: "コピーを確認できません"
+        plugin_node_label: "ノード"
+        plugin_protocol_label: "プロトコル v{{version}}"
+        plugin_checking: "登録済みプラグインを確認しています…"
+        plugin_load_failed: "登録済みプラグインの一覧を読み込めませんでした。フォルダーの権限を確認してやり直してください。"
+        plugin_retry: "再読み込み"
         inspector_duplicate_node: "ノードを複製"
         inspector_delete_node: "ノードを削除"
         inspector_status_disconnected: "型が合う出力ポートからドラッグしてつないでください。"
