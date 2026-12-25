@@ -9,8 +9,6 @@ ASTAROT packages contain no models for text to speech, speech recognition, trans
 3. Tick the agreement and press "Agree and download". You can cancel while it downloads.
 4. When the download and check finish, the model is put in the settings by itself. If it is not, see [When the model is not applied by itself](#not-applied).
 
-> **0.8.0** For step 1, press the card of a model under "Download a default model" on each page. On "Text to speech (TTS)" and "Speech recognition (ASR)" it is inside "Models and servers".
-
 To use a model that is already on your PC, press "Use this model". Its files are checked, and nothing is downloaded.
 
 Speech recognition models are chosen for each input instead, under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)". Their cards download them and say which input uses each ("In use (Mic input)", "In use (Listening)"). You can also choose with "Use for Mic input" and "Use for Listening" on the card. Some models recognize one language only, so if the other person speaks another language, download a second model for listening. A downloaded speech recognition model is put in the settings by itself only while Mic input has none; it then becomes Mic input's model, and speech.cpp is selected as the speech recognition engine if none was.
@@ -25,15 +23,11 @@ Downloaded files are checked by size and SHA-256 before use. They come only from
 
 ### When the model is not applied by itself {#not-applied}
 
-> **0.8.0** These steps use the buttons of the 0.8.0 screens.
-
 A finished download is not put in the settings in these cases:
 
 - The server or feature that uses it is running.
 - The field for the model's path has an edit you have not finished.
 - The saved path was changed after the download started.
-
-Stop the server or feature, press Enter or Escape in the field to finish or cancel the edit, then press "Apply model path" on the card. To go back later to another model that is already on your PC, do the same and press "Use this model" on its card.
 
 Applying changes only the model's path. For the voice changer (RVC), the index that comes with the model is set too. If the model has none, the index set before is cleared. Your other settings stay as they are.
 
@@ -139,8 +133,6 @@ Checked on Linux (AppImage): converting a voice and passing it on, and staying s
 | Chat reading | Runs on the CPU |
 
 Under "Models and servers", Automatic selects the dedicated Vulkan GPU with the most memory among those available for computation. It uses the CPU if none is available. You can also select a dedicated GPU by name.
-
-> **0.8.0** You choose this under "Inference device" on the 0.8.0 screens. 0.9.0 has no field for it.
 
 - If the GPU you saved is no longer there, its name is shown with "(not found)". Choose another device.
 - The bundled server also runs on the CPU, without a GPU or a Vulkan driver, but the results come later. With the GPU hidden on a PC with a Core i7-1255U, realtime captions (Qwen3-ASR 0.6B) came 2.7 seconds after the voice ended (median).
