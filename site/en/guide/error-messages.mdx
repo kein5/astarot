@@ -6,7 +6,7 @@ For a problem without a message, start from [Troubleshooting](./troubleshooting)
 
 ## Text to speech (TTS) {#tts}
 
-> **0.8.0** When a message cannot be read aloud, 0.8.0 shows one of these codes on the "Text to speech (TTS)" page of the settings. 0.9.0 and the 0.10.0 beta do not show them. In those versions, check the points in the right-hand column from the top.
+The speech settings do not display these codes. If speech fails, work through the checks in the last column.
 
 | Code | What happened | What to do |
 |---|---|---|
@@ -31,7 +31,7 @@ Messages are still sent to VRChat's chatbox while text to speech is off or faili
 
 | Code | Message | What to do |
 |---|---|---|
-| `realtime_asr_timeout` | The speech recognition server did not return a result in time. | Turn the switch off and on again. ASTAROT does not reconnect by itself. If it keeps happening, close other apps that use the GPU. In 0.8.0 you can also choose another "Inference device" |
+| `realtime_asr_timeout` | The speech recognition server did not return a result in time. | Turn the switch off and on again. ASTAROT does not reconnect by itself. If it keeps happening, close other apps that use the GPU. |
 | `asr_capture_stream_create_failed` | The microphone could not be opened. | See [The microphone cannot be opened (Windows)](./troubleshooting#the-microphone-cannot-be-opened-windows) |
 | `asr_capture_start_timeout` | No audio arrived from the microphone. | See [The microphone cannot be opened (Windows)](./troubleshooting#the-microphone-cannot-be-opened-windows) |
 | `realtime_capture_failed` | Audio capture stopped. | Check whether the device was unplugged or changed, then turn the switch on again |
@@ -46,11 +46,11 @@ The server that comes with ASTAROT (speech.cpp) runs both text to speech and spe
 
 | Code | Message | What to do |
 |---|---|---|
-| `speech_server_vulkan_missing` | The Vulkan library was not found. | Install or update your GPU driver. On Linux, also install the Vulkan loader (`libvulkan1` or `vulkan-loader`). In 0.8.0 on Linux, you can choose "CPU" under "Inference device" instead |
-| `speech_server_device_failed` | The selected inference device could not run the model. | Update your GPU driver. In 0.8.0 you can also choose another "Inference device" or the CPU |
+| `speech_server_vulkan_missing` | The Vulkan library was not found. | Install or update your GPU driver. On Linux, also install the Vulkan loader (`libvulkan1` or `vulkan-loader`). |
+| `speech_server_device_failed` | The selected inference device could not run the model. | Update your GPU driver. |
 | `speech_server_model_unreadable` | The server could not read one of its model files. | The file is damaged, incomplete or not a GGUF file. If ASTAROT downloaded it, its card says "Cannot be read": download it again there. For a file of your own, choose another file |
-| `speech_server_model_too_new` (0.9.0 and later) | A model file needs a newer version of ASTAROT. | The file is not damaged, so downloading it again does not help. Update ASTAROT under Settings → "Updater", or choose another file |
-| `speech_server_model_unsupported` (0.9.0 and later) | A model file is a kind of model this version of ASTAROT cannot use. | Choose another file. A later version of ASTAROT may run the model if it is made for speech.cpp. A file made for another program does not work in any version |
+| `speech_server_model_too_new` | A model file needs a newer version of ASTAROT. | The file is not damaged, so downloading it again does not help. Update ASTAROT under Settings → "Updater", or choose another file |
+| `speech_server_model_unsupported` | A model file is a kind of model this version of ASTAROT cannot use. | Choose another file. A later version of ASTAROT may run the model if it is made for speech.cpp. A file made for another program does not work in any version |
 | `speech_bundle_missing_or_invalid` | The bundled speech.cpp is missing or damaged. | Install ASTAROT again |
 
 ## Voice changer (RVC) {#rvc}

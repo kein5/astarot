@@ -4,15 +4,9 @@ Each section names what you need and the main steps. The full steps are on the l
 
 [How voice and text flow](./how-it-works) shows how voice and text move through the app, which makes the rest easier to follow.
 
-> **0.9.0** There is no main screen. The control panel, which you open from the ASTAROT menu in the system tray, has the switches, language settings and message box under the same names. Sections without a version note also apply to 0.9.0.
->
-> **Beta** Sections marked "beta" describe the 0.10.0 beta. They do not apply to 0.9.0.
-
 <PageToc />
 
-## Adjust the graph (beta)
-
-> **Beta** The graph is in 0.10.0-beta.2. It is not in 0.9.0. The buttons in the lower left corner, the settings on the cards and the question about unsaved edits come in a version after 0.10.0-beta.2. In 0.10.0-beta.2, use the slider in the bottom bar to zoom and the reset button to return to 100%. Save before you quit, because quitting drops unsaved edits without asking.
+## Adjust the graph
 
 Right-click a workflow or focus its name and press Shift+F10 to open its actions. Press the heading "Workflows" to fold the list, and right-click it to sort the list or make a new workflow. To zoom, use the + and − buttons in the lower left corner of the graph. The number between them is the current zoom. Press it to return to 100%. "Fit all nodes in view" below them shows the whole graph. The last two buttons choose whether the mouse wheel zooms or pans, and turn the flow animation on or off. Open the bell to search recent notifications and stop results. The app keeps up to 32 history entries in memory until you quit. Press Esc to return to the bell.
 
@@ -24,9 +18,9 @@ Drag a node by its name to move it. Press the arrow in the lower right corner of
 
 The panel that opens when you press a node has the same settings, and both places show the same value. A device, a language preset, a voice of speech.cpp, the pitch and the retrieval blend belong to the node, so two nodes of the same kind can hold different values. Until you change one, the node uses the value in **Common settings**, and a translation uses the language preset of the workflow. To go back to it, press **Use Common settings** or **Use workflow's preset** in the panel. A change takes effect once you save the workflow and apply it. Changing one of these in the default workflow makes a copy of the workflow and changes the copy.
 
-The microphone, typed chat, listening and chat reading each have their own translation, so you can translate your voice with one language preset and the other person's with another. Speech recognition listens for the languages of the same preset that its model recognizes. With Japanese and English in the preset, a model for Japanese only hears just Japanese. In 0.10.0-beta.2, recognition on your PC (speech.cpp) does not follow the preset yet: it listens for Japanese on the microphone and detects the language when listening. In later versions, to hear a language that is not in the preset, choose it in **Mic input language** or **Listening language** on the Speech recognition (ASR) settings page. The languages of each preset are the ones you had when you made the workflow. Changing the language settings later does not change them.
+The microphone, typed chat, listening and chat reading each have their own translation, so you can translate your voice with one language preset and the other person's with another. Speech recognition listens for the languages of the same preset that its model recognizes. With Japanese and English in the preset, a model for Japanese only hears just Japanese. To hear a language that is not in the preset, choose it in **Mic input language** or **Listening language** on the Speech recognition (ASR) settings page. The languages of each preset are the ones you had when you made the workflow. Changing the language settings later does not change them.
 
-To choose the preset of the whole workflow, use **Workflow language preset** at the right end of the bar above the graph. Translations without a preset of their own use it, and so does speech recognition that goes through no translation. A preset you chose for one node stays. In a narrow window, the field shows only the number. It comes in a version after 0.10.0-beta.2.
+To choose the preset of the whole workflow, use **Workflow language preset** at the right end of the bar above the graph. Translations without a preset of their own use it, and so does speech recognition that goes through no translation. A preset you chose for one node stays. In a narrow window, the field shows only the number.
 
 ### Use a workflow with other languages
 
@@ -187,11 +181,7 @@ Press "Log" at the lower left of the sidebar. What you said, what others said, c
 
 ## Stop speech or voice at once
 
-> **0.9.0** "Stop speech" and "Mute" are at the top of the control panel and the settings window. In 0.8.0, they are at the top of the main screen.
-
-### Stop from the workflow editor (beta)
-
-> **Beta** This is how 0.10.0-beta.2 works. 0.9.0 has no workflow editor.
+### Stop from the workflow editor
 
 In the workflow editor, "Stop all" also cancels downloads and disconnects services. External servers keep running. You can assign a hotkey to "Stop all". It has no shortcut by default.
 

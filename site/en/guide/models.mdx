@@ -15,13 +15,9 @@ To use a model that is already on your PC, press "Use this model". Its files are
 
 Speech recognition models are chosen for each input instead, under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)". Their cards download them and say which input uses each ("In use (Mic input)", "In use (Listening)"). You can also choose with "Use for Mic input" and "Use for Listening" on the card. Some models recognize one language only, so if the other person speaks another language, download a second model for listening. A downloaded speech recognition model is put in the settings by itself only while Mic input has none; it then becomes Mic input's model, and speech.cpp is selected as the speech recognition engine if none was.
 
-In 0.8.0, [First-run setup](./first-setup) can also choose the speech recognition, translation and text to speech models for each feature and download them in one go.
-
 ![The review of a model download and its terms](/screenshots/en/model-consent.webp)
 
 Downloading or applying does not start a server, speech or the microphone.
-
-For a speech.cpp speech model, "Play sample" on the card of the model in use lets you hear the voice on your own, starting the bundled server for the sample if needed ([Play a sample of the voice](../features/tts#play-a-sample-of-the-voice)).
 
 ::: info File checks
 Downloaded files are checked by size and SHA-256 before use. They come only from Hugging Face repositories and official GitHub releases chosen in advance, at a fixed version of each.
@@ -49,8 +45,8 @@ Applying changes only the model's path. For the voice changer (RVC), the index t
 | Japanese speech (lighter) | Irodori-TTS v4.1 Small MF · Q8_0 | 1.12 GiB | MIT + Apache-2.0 |
 | Japanese speech (without MF) | Irodori-TTS v4.1 Small · F16 | 1.78 GiB | MIT + Apache-2.0 |
 | Japanese speech (large) | Irodori-TTS v4 Large · Q8_0 | 3.61 GiB | Gemma Terms of Use + MIT + Apache-2.0 |
-| Japanese speech (v5) | Irodori-TTS v5 Small (0.9.0-beta.1) · Q8_0 | 1.54 GiB | MIT + Apache-2.0 |
-| Japanese speech (v5 MF) | Irodori-TTS v5 Small MF (0.9.0-beta.1) · Q8_0 | 1.53 GiB | MIT + Apache-2.0 |
+| Japanese speech (v5) | Irodori-TTS v5 Small · Q8_0 | 1.54 GiB | MIT + Apache-2.0 |
+| Japanese speech (v5 MF) | Irodori-TTS v5 Small MF · Q8_0 | 1.53 GiB | MIT + Apache-2.0 |
 | Japanese speech | Irodori-TTS v5 Small PDD4 · Q8_0 | 1.64 GiB | MIT + Apache-2.0 |
 | Japanese speech | Irodori-TTS v5 Small PDD2 · Q8_0 | 1.64 GiB | MIT + Apache-2.0 |
 | Other languages' speech | Qwen3-TTS 12Hz 0.6B CustomVoice · Q8_0 | 1.13 GiB | Apache-2.0 |
@@ -66,8 +62,8 @@ Applying changes only the model's path. For the voice changer (RVC), the index t
 | Speech recognition (25 European languages) | Parakeet TDT 0.6B v3 · F16 | 1.17 GiB | CC BY 4.0 |
 | Speech recognition (Japanese) | Haas-ja v1.0 · Q8_0 | 0.61 GiB | Apache-2.0 |
 | Speech recognition (Japanese) | Haas-ja v1.5 (unreleased) · Q8_0 | 0.64 GiB | Apache-2.0 |
-| Speech recognition (14 languages) | Cohere Transcribe 2.0 (0.9.0-beta.1) · Q8_0 | 2.14 GiB | Apache-2.0 |
-| Speech recognition (14 languages, lighter) | Cohere Transcribe 2.0 Nano (0.9.0-beta.1) · Q8_0 | 0.46 GiB | Apache-2.0 |
+| Speech recognition (14 languages) | Cohere Transcribe 2.0 · Q8_0 | 2.14 GiB | Apache-2.0 |
+| Speech recognition (14 languages, lighter) | Cohere Transcribe 2.0 Nano · Q8_0 | 0.46 GiB | Apache-2.0 |
 | Speech recognition (40 languages, a large model) | Nemotron 3.5 Transcribe 30B-A4B · IQ4_NL | 17.69 GiB | OpenMDW-1.1 |
 | Finding where someone speaks | Silero VAD v6.2 · F32 | 1.2 MB | MIT |
 | Telling speakers apart (optional) | Nemotron 3 Diarization · Q8_0 | about 106 MB | OpenMDW-1.1 |
@@ -81,7 +77,7 @@ Applying changes only the model's path. For the voice changer (RVC), the index t
 
 For Japanese speech, v4.1 Small MF is the standard choice: its first audio comes soonest. Small without MF and Large take longer to their first audio. Large's text encoder comes from Google's Gemma, so the [Gemma Terms of Use](https://gemma.ai/resources/terms/) and its Prohibited Use Policy apply.
 
-In 0.9.0-beta.1, v5 Small misreads less than v4.1 Small MF, but its voice starts later and it uses close to 4 GiB of GPU memory while reading. v5 Small MF is v5 Small made to read in 4 steps: its voice starts about as soon as v4.1 Small MF's and it uses about 3 GiB of GPU memory while reading, but it takes no voice description.
+In tests, v5 Small misreads less than v4.1 Small MF, but its voice starts later and it uses close to 4 GiB of GPU memory while reading. v5 Small MF is v5 Small made to read in 4 steps: its voice starts about as soon as v4.1 Small MF's and it uses about 3 GiB of GPU memory while reading, but it takes no voice description.
 
 For speech recognition, choose from the models listed in the app. Some models supported by speech.cpp, including KLab-ASR, are unavailable for download in ASTAROT. The table gives the size of the file speech.cpp fetches by default. "File type (quantization)" offers the other types (Q4_K and so on). Smaller types take less space and memory but may make a few more mistakes.
 
@@ -93,7 +89,6 @@ The Whisper models of earlier versions can no longer be downloaded. Speech recog
 
 The "Text to speech (TTS)" page shows your GPU's name and its total and free memory, and suggests the standard or the lighter model for that free memory. This is guidance only; it does not reserve memory or guarantee that it runs. Leave more headroom when you use VRChat at the same time.
 
-- In 0.8.0, "Memory headroom" sets how much memory the suggestion leaves free: 2 GiB for use with VRChat or other models, which is the default, or 0.5 GiB for text to speech alone. You can also pick the standard or the lighter model yourself under "Model variant".
 - With more than one GPU, the guidance is for the first GPU the server uses. The memory of the GPUs is not added together.
 - Memory that a GPU shares with the PC, and the CPU, are not counted in suggestions for a GPU with memory of its own.
 
@@ -107,8 +102,8 @@ How far each speech model and the voice changer's model have been checked. The s
 | Irodori-TTS v4.1 Small MF · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
 | Irodori-TTS v4.1 Small · F16 | Execution check pending |
 | Irodori-TTS v4 Large · Q8_0 | Execution check pending |
-| Irodori-TTS v5 Small (0.9.0-beta.1) · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
-| Irodori-TTS v5 Small MF (0.9.0-beta.1) · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
+| Irodori-TTS v5 Small · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
+| Irodori-TTS v5 Small MF · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
 | Irodori-TTS v5 Small PDD4 / PDD2 · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
 | Qwen3-TTS 12Hz 0.6B CustomVoice · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
 | Qwen3-TTS 12Hz 0.6B CustomVoice · Q5_K | NVIDIA GeForce RTX 4080 SUPER |

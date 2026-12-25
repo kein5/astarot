@@ -1,8 +1,8 @@
 # Platform support
 
-Which systems ASTAROT supports, and how far each has been checked. This page describes 0.9.0 (2026-12-13).
+This page lists the systems ASTAROT 0.10.0 supports.
 
-We found no record of real-PC checks on the stable 0.9.0 build before publication. The versions in the tables show when each check was last recorded.
+Each version in the tables identifies the build tested. A check on an older version does not verify 0.10.0.
 
 Passing automated tests does not mean a feature has been seen working on a real PC. This page keeps the level of support apart from how it was checked, and says "not verified" wherever there is no record. Memory, GPU and disk space are on [System requirements](requirements).
 
@@ -48,7 +48,7 @@ Windows records that give the OS version come from Windows 11 Insider Preview bu
 
 | Desktop | Real PC | Notes |
 |---|---|---|
-| KDE Plasma (Wayland) | 0.5.2: start, drawing and the settings screen of the AppImage | The app can run on Wayland or XWayland. Version 0.9.0 has no Wayland hotkeys. The 0.10.0 beta uses the desktop's GlobalShortcuts portal. Key delivery is unverified |
+| KDE Plasma (Wayland) | 0.5.2: start, drawing and the settings screen of the AppImage | The app can run on Wayland or XWayland. ASTAROT uses the desktop's GlobalShortcuts portal. Key delivery is unverified |
 | GNOME and other desktops | Not verified | Where the tray cannot be shown, closing the main window quits the app |
 | X11 session | Not verified | CI runs on a virtual X11 display with no window manager |
 
@@ -74,14 +74,13 @@ The Windows and Linux columns show what has been checked on a real PC. Both buil
 | Speech recognition (ASR) and realtime captions | 0.7.0: Listening on a second server with its own model, switches starting/stopping ASR servers, and first-run setup downloading both models | 0.8.0: bundled speech.cpp 0.11.4 Vulkan build. Full captions in the app not verified since 0.5 (checked before 0.5) | Tests without models only |
 | Text to speech (TTS) | 0.8.0: setting up in-app VOICEVOX and reading aloud on CPU and DirectML GPU, and bundled speech servers stopping on GPU. Reading aloud with speech.cpp in the app not verified since 0.5 (checked before 0.5) | Not verified since 0.5 (checked before 0.5). In-app VOICEVOX on Linux (CPU) not verified | Tests without models only |
 | Voice changer (RVC) | Not verified since 0.5 (checked before 0.5) | Not verified since 0.5 (checked before 0.5) | Tests without models only |
-| Talk AI and proxy conversation | Unavailable in 0.9.0. 0.8.0: the Talk AI's pill during a conversation. Real Gemini Live, vLLM-Omni screen sharing, the VRM avatar window and proxy conversation in VRChat are not verified | Unavailable in 0.9.0 | Tests with stand-in Realtime, Live and OpenAI-compatible servers |
+| Talk AI and proxy conversation | 0.8.0: the Talk AI's pill during a conversation. Real Gemini Live, vLLM-Omni screen sharing, the VRM avatar window and proxy conversation in VRChat are not verified | Not verified | Tests with stand-in Realtime, Live and OpenAI-compatible servers |
 | Saved phrases and avatar parameter link | Not verified on a real PC (avatar link in VRChat not verified) | Not verified | Core and OSC adapter tests |
-| Chat reading (OCR) | 0.5.1: reading a fixed area of a test window. Detecting chat bubbles in real VRChat is not verified | Not verified since 0.5. The VRChat window is read through XWayland. Version 0.9.0 cannot open the native Wayland screen picker | Tests without models only |
+| Chat reading (OCR) | 0.5.1: reading a fixed area of a test window. Detecting chat bubbles in real VRChat is not verified | Not verified since 0.5. The VRChat window is read through XWayland. ASTAROT cannot open the native Wayland screen picker | Tests without models only |
 | Sending messages to VRChat (OSC) | 0.6.0-beta.1: used with real VRChat without a Windows Firewall prompt | Not verified | Tests without devices, and an integration test with a stand-in OSC receiver (both systems) |
-| Switching routes in VR | Unavailable in 0.9.0 and outside the scope of 0.10.0. Choose a workflow on the desktop in 0.10.0-beta.2, or with the launcher on your wrist in a version after it. | Same as Windows | Stopping all routes does not test switching to another route. |
-| Desktop conversation log | Unavailable in 0.9.0 and outside the scope of 0.10.0. You can type in the control panel or Quick Chat. | Same as Windows | No log view to test |
-| Launcher on your wrist in VR (beta, in a version after 0.10.0-beta.2) | Not verified with a real headset | Not verified with a real headset | Tests with a fake SteamVR, from a controller to the core and back |
-| VR caption overlay, and VR UI (0.9.0 and earlier) | 0.7.0 and 0.8.0: captions, wrist launcher, and "Inputs and outputs", "VR settings" and "Routes" (including "Switch all routes" and "Volume") windows in a Steam Frame headset | Not verified. Before 0.5, checked only with a stand-in for SteamVR | Tests with a fake SteamVR |
+| Desktop log | Not verified on 0.10.0 | Not verified on 0.10.0 | Open "Log" in the sidebar and select a row to check the text and timing |
+| Launcher on your wrist in VR | Not verified with a real headset | Not verified with a real headset | Tests with a fake SteamVR, from a controller to the core and back |
+| VR captions and earlier VR controls | 0.7.0 and 0.8.0: captions, wrist launcher, and "Inputs and outputs", "VR settings" and "Routes" (including "Switch all routes" and "Volume") windows in a Steam Frame headset | Not verified. Before 0.5, checked only with a stand-in for SteamVR | Tests with a fake SteamVR |
 | Desktop caption overlay | Not verified since 0.5. Before 0.5, shown on top of VRChat | Not verified | Linux X11 window test |
 | Hotkeys | Not verified since 0.5. Checked before 0.5 with keys sent by a program | Not verified | CPUI hotkey tests |
 | In-app update | 0.5.1: updating the installer version from 0.5.0 | AppImage not verified. deb and rpm update through the package manager | Windows installer update and rollback with a small stand-in payload |
