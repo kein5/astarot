@@ -3801,7 +3801,15 @@ cpui:
             compatible_title: "OpenAI 互換のサーバー"
             compatible_url: "サーバーの URL"
             compatible_key: "サーバーの API キー"
+            compatible_key_optional_desc: "お使いのPCやLAN内のサーバーでは省略できます。外部のHTTPSサーバーでは必要です。"
+            compatible_connection: "接続の確認"
             compatible_model: "サーバーのモデル"
+            plaintext_lan_warning: "このURLは、暗号化せずにLAN内の別のPCへ音声やテキストを送ります。信頼できるLAN内でのみ使うか、HTTPSを使ってください。"
+            remote_key_not_set: "未設定（任意）"
+            remote_key_stored: "安全な保存先に保存済み"
+            remote_key_memory: "アプリ終了までメモリに保持"
+            remote_key_placeholder: "任意のBearer APIキー"
+            remote_command_hint: "リモートPCで起動する最小コマンド："
         transcription:
             # An engine the user cannot choose yet, and why. The shipping screen greys the option
             # out with its hint; this screen lists it under the choice.
@@ -3815,8 +3823,12 @@ cpui:
             local_desc: "音声はお使いのPCの外に出ません。下で音声認識モデルとSilero VADを取得し、使うモデルを選びます。"
             # Top-of-page notice while local speech recognition still misses its model or Silero VAD.
             server: "音声認識サーバー"
-            caption_address: "ローカルの音声認識サーバーのURL"
+            caption_address: "外部の音声認識サーバーのURL"
             caption_model: "音声認識モデルのID"
+            external_asr_auth_key: "サーバーのAPIキー（任意）"
+            external_asr_check: "接続を確認"
+            external_asr_connected: "接続済み（モデル {{count}} 件）"
+            external_asr_models_found: "サーバー上のモデル"
             caption_scope: "マイクの字幕用に音声をASTAROTの別プロセスに渡します。接続先は{{address}}、モデルは{{model}}です。許可するとマイク入力が止まります。再開すると字幕だけを表示し、メッセージは送りません。アプリの更新や接続先、モデルの変更後は再び許可が必要です。"
             caption_allow: "字幕のみに許可"
             caption_revoke: "許可を取り消して直接接続に戻す"
@@ -3868,6 +3880,10 @@ cpui:
             monitor_choose_other: "モニターは、読み上げの出力先と同じ装置では鳴らせません。別の装置を選びます。"
             # A voice name the core would refuse is not sent.
             voice_invalid: "声の名前は128文字までで、改行やタブなどの制御文字は使えません。それを取り除いて入れ直します。"
+            external_tts_auth_key: "サーバーのAPIキー（任意）"
+            external_tts_check: "接続を確認"
+            external_tts_connected: "接続済み（{{model}}）"
+            external_tts_failed: "サーバーに接続できませんでした。URL・APIキー・サーバーの起動状態を確認してください。"
         # The desktop captions' rows on the "Captions and VR" page. The CPUI caption window shows
         # the latest words the running workflow leads to its captions; it does not move with Ctrl
         # or show the message log.

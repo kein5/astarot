@@ -37,7 +37,10 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::fetch_flow::review_buttons;
 use crate::model_downloads::{ModelDownloads, RowAction};
-use crate::setting_rows::{Destination, ChoiceRow, KeyAction, KeyRow, TextSpec, Texts, Writes, choice_row, example_placeholder, key_row, land, said_under, text_field};
+use crate::setting_rows::{
+    ChoiceRow, Destination, KeyAction, KeyRow, TextSpec, Texts, Writes, choice_row, example_placeholder,
+    is_local_or_lan_url, key_row, land, said_under, show_plaintext_lan_warning, text_field,
+};
 use crate::settings_frame::{PageUi, sections};
 
 /// The rows of the page, by their ids among the settings the search finds.
@@ -66,6 +69,7 @@ pub mod rows {
     pub const OLLAMA_MODEL: &str = "translation.select_ollama_model";
     pub const COMPATIBLE_URL: &str = "translation.openai_compatible_url";
     pub const COMPATIBLE_KEY: &str = "translation.openai_compatible_auth_key";
+    pub const COMPATIBLE_CONNECTION: &str = "translation.openai_compatible_connection";
     pub const COMPATIBLE_MODEL: &str = "translation.select_openai_compatible_model";
     pub const TEMPERATURE: &str = "translation.temperature";
 }
@@ -593,19 +597,58 @@ impl TranslationPage {
             // is one word that does not break, and a narrow window keeps the rows whole.
             setting_group(ui, theme, &tr!(own_text::COMPATIBLE_TITLE).to_string(), |ui| {
                 let translation = config.translation();
+                let effective_url = self.destination.candidate.clone().unwrap_or_else(|| translation.openai_compatible_url.clone());
                 self.show_text(ui, theme, page, config, link, ready, rows::COMPATIBLE_URL, own_text::COMPATIBLE_URL, Some(text::openai_compatible_url::DESC), &translation.openai_compatible_url, Some(example_placeholder("https://api.openai.com/v1")));
+                show_plaintext_lan_warning(ui, theme, &effective_url);
                 let has_key = config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
                 let pair = self.destination.candidate.clone();
                 // The key waits for a change of the address on its way: the core would check it
                 // with the address saved before.
                 let url_saving = self.writes.is_pending(rows::COMPATIBLE_URL);
                 let key_waited = self.writes.is_pending(rows::COMPATIBLE_KEY);
-                let action = self.key_row(ui, theme, page, link, ready && !url_saving, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None, pair_url: pair.as_deref(), placeholder: None });
+                let key_desc = own_text::COMPATIBLE_KEY_OPTIONAL_DESC.to_string();
+                let action = self.key_row(ui, theme, page, link, ready && !url_saving, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: Some(&key_desc), has_key, page_url: None, pair_url: pair.as_deref(), placeholder: None });
                 self.destination.cancel_escape(&mut self.texts, &mut self.writes, rows::COMPATIBLE_URL, rows::COMPATIBLE_KEY);
                 // A request sent now: a key sent with an address notes that address for its
                 // answer; a key sent alone, or a deletion, notes none.
                 if !key_waited && self.writes.is_pending(rows::COMPATIBLE_KEY) {
                     self.destination.paired = action.sent_with;
+                }
+                // Explicit connection check (enables keyless local/LAN OpenAI-compatible servers, ADR-030).
+                let compatible_connected = config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS)["OpenAI_Compatible"] == true;
+                let checking = self.writes.is_pending(rows::COMPATIBLE_CONNECTION);
+                let can_check = has_key || is_local_or_lan_url(&translation.openai_compatible_url);
+                let check_off = !ready || checking || url_saving || self.writes.is_pending(rows::COMPATIBLE_KEY) || !can_check;
+                let check_label = own_text::COMPATIBLE_CONNECTION.to_string();
+                let mut check_clicked = false;
+                page.row(ui, rows::COMPATIBLE_CONNECTION, 0.0, |ui, page| {
+                    setting_row_with_focus(ui, theme, &check_label, None, |ui| {
+                        let mut focused = false;
+                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                            let (tone, words) = if checking {
+                                (ReadoutTone::Info, Some(common_text::connection_check::CHECKING))
+                            } else if compatible_connected {
+                                (ReadoutTone::Active, Some(common_text::connection_check::CONNECTED))
+                            } else {
+                                (ReadoutTone::Warning, Some(common_text::connection_check::DISCONNECTED))
+                            };
+                            if let Some(words) = words {
+                                status_readout(ui, theme, tone, &words.to_string());
+                            }
+                            let btn_words = common_text::connection_check::BUTTON_LABEL.to_string();
+                            let said = [check_label.as_str(), btn_words.as_str()].join(": ");
+                            let button = ui.button(&btn_words).small().outline().disabled(check_off).aria_label(&said).response();
+                            land(ui, page, rows::COMPATIBLE_CONNECTION, &button, check_off);
+                            check_clicked = button.clicked() && !check_off;
+                            focused = button.focused();
+                            said_under(ui, theme, None, self.writes.refusal(rows::COMPATIBLE_CONNECTION));
+                        });
+                        focused
+                    });
+                });
+                if check_clicked && let Some(link) = link {
+                    self.writes.send(link, rows::COMPATIBLE_CONNECTION, &endpoint::run("openai_compatible_connection"), None);
+                    ui.request_repaint();
                 }
                 let model = ModelChoice {
                     row: rows::COMPATIBLE_MODEL,
@@ -752,6 +795,7 @@ impl TranslationPage {
         // An empty address is refused, and a saved one the core cannot read still leaves the
         // field empty, so the sample is said to be one.
         self.show_text(ui, theme, page, config, link, ready && !checking && !model_pending, url_row, url_label, url_description, &url, Some(example_placeholder(url_example)));
+        show_plaintext_lan_warning(ui, theme, &url);
 
         // Whether it was reached at its last check, and the check.
         let connected = self.connected(server);
@@ -857,7 +901,7 @@ fn note(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, warning: bool) {
 }
 
 /// The rows whose change keeps the page looking while it waits.
-const BUSY_ROWS: &[&str] = &[rows::MODEL, rows::LMSTUDIO_CONNECTION, rows::OLLAMA_CONNECTION, rows::LMSTUDIO_URL, rows::OLLAMA_URL];
+const BUSY_ROWS: &[&str] = &[rows::MODEL, rows::LMSTUDIO_CONNECTION, rows::OLLAMA_CONNECTION, rows::LMSTUDIO_URL, rows::OLLAMA_URL, rows::COMPATIBLE_CONNECTION];
 
 /// The key's name in its endpoints, by its row.
 #[cfg(test)]

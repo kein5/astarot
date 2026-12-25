@@ -4063,3 +4063,72 @@ fn every_setting_the_page_draws_is_in_view_when_a_result_leads_to_it() {
     assert!(view.contains(&said.y1), "{said:?} in {view:?}");
     assert!(run.link.shutdown(TIMEOUT));
 }
+
+#[test]
+fn lan_remote_settings_show_plaintext_warning_and_optional_auth_without_auto_probing() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, services| {
+        services.audio = Arc::new(support::TwoOfEach);
+        settings["REALTIME_ASR_SETTINGS"] = serde_json::json!({
+            "version": 1,
+            "server": "external",
+            "base_url": "http://192.168.1.10:8080",
+            "model": "haas-ja",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+            "vocabulary": { "builtin": true, "terms": [] }
+        });
+        settings["VOICE_SETTINGS"] = serde_json::json!({
+            "japanese_engine": "speechcpp",
+            "japanese_server": "external",
+            "japanese_url": "http://192.168.1.10:8080"
+        });
+        settings["OPENAI_COMPATIBLE_URL"] = serde_json::json!("http://192.168.1.10:8000/v1");
+    });
+    run.ready();
+    let mut stage = stage_in_the_default_window(&run);
+    let warning = astarot_i18n::keys::cpui::settings::translation::PLAINTEXT_LAN_WARNING.to_string();
+    let not_set = astarot_i18n::keys::cpui::settings::translation::REMOTE_KEY_NOT_SET.to_string();
+    let has_text = |stage: &Stage<Host>, needle: &str| {
+        stage
+            .ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|s| s.contains(needle)))
+    };
+
+    // Speech recognition page: external LAN URL shows plaintext warning, optional key, check button, and CLI hint.
+    stage.app.frame.open_page(PageId::Transcription);
+    stage.frames(2);
+    assert!(has_text(&stage, &warning), "Transcription page must show plaintext LAN warning");
+    assert!(has_text(&stage, &not_set), "Transcription page must show optional remote API key status");
+    assert!(has_text(&stage, "speech serve --host 0.0.0.0"), "Transcription page must show minimal remote command hint");
+
+    // Text to speech page: external LAN URL shows plaintext warning, optional key, check button, and CLI hint.
+    stage.app.frame.open_page(PageId::Tts);
+    stage.frames(2);
+    assert!(has_text(&stage, &warning), "TTS page must show plaintext LAN warning");
+    assert!(has_text(&stage, &not_set), "TTS page must show optional remote API key status");
+    assert!(has_text(&stage, "speech serve --host 0.0.0.0"), "TTS page must show minimal remote command hint");
+
+    // Translation page: keyless LAN OpenAI-compatible URL shows plaintext warning and enabled Connection check button.
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames(2);
+    assert!(has_text(&stage, &warning), "Translation page must show plaintext LAN warning");
+    let check_label = format!(
+        "{}: {}",
+        astarot_i18n::keys::cpui::settings::translation::COMPATIBLE_CONNECTION,
+        astarot_i18n::keys::config_page::common::connection_check::BUTTON_LABEL
+    );
+    let tree = stage.ctx.accessibility();
+    let check_btn = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::Button && n.label() == Some(check_label.as_str()))
+        .map(|(_, n)| n)
+        .expect("OpenAI-compatible Connection check button");
+    assert!(!check_btn.is_disabled(), "Keyless LAN OpenAI-compatible Connection check button must be enabled");
+
+    assert!(run.link.shutdown(TIMEOUT));
+}
