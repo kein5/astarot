@@ -1060,3 +1060,98 @@ fn linux_refused_cloud_asr_node_does_not_claim_speechcpp_budget_or_kind() {
     assert_eq!(core.configured_model_labels()[1..3], [None, Some("qwen3-asr-06b-q8".to_owned())]);
     ui.stop();
 }
+
+#[test]
+fn recorder_vad_does_not_claim_bundled_asr_budget_without_a_cloud_recorder() {
+    use astarot_core::config::Platform;
+    use astarot_core::controller::messages::plan::runtimes::OWN_RUNTIME;
+    use astarot_core::controller::resource_budget::Machine;
+    use std::sync::Arc;
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+
+    let make_ui = |platform: Platform, engine: Value, mic_vad: bool, speaker_vad: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let models = dir.path().join("downloaded_models");
+        let model = |id: &str, file: &str| {
+            let path = models.join(id).join("rev").join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"GGUFtest").unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let saved = json!({
+            "SELECTED_TRANSCRIPTION_ENGINE": engine,
+            "MIC_ENABLE_VAD": mic_vad,
+            "SPEAKER_ENABLE_VAD": speaker_vad,
+            "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+            "SPEECH_SERVER_SETTINGS": { "version": 1, "profiles": { "asr": {
+                "model": model("qwen3-asr-06b-q8", "Qwen3-ASR-0.6B-Q8_0.gguf"),
+                "vad_model": model("silero-vad-v62", "v.gguf")
+            } } },
+        });
+        let services = common::Setup::default().services.with(|s| {
+            s.machine_memory = Arc::new(|| Machine { gpu: Some(5 * GIB), ram: Some(16 * GIB) });
+        });
+        let ui = Ui::with(common::Setup {
+            saved: Some(saved),
+            services,
+            platform,
+            dir: Some(dir.path().to_path_buf()),
+            ..common::Setup::default()
+        });
+        ui.ready();
+        (dir, ui)
+    };
+    let wait_forecast_ready = |ui: &Ui| {
+        let deadline = std::time::Instant::now() + common::TIMEOUT;
+        loop {
+            let forecast = ui.ok("/get/data/resource_forecast", None);
+            if forecast["state"] == "ready" {
+                return forecast;
+            }
+            assert!(std::time::Instant::now() < deadline, "resource_forecast never became ready: {forecast}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+
+    let (_win_unset_dir, win_unset) = make_ui(Platform::Windows, Value::Null, true, true);
+    let win_unset_forecast = wait_forecast_ready(&win_unset);
+    assert_eq!(win_unset_forecast["features"]["transcription_send"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(win_unset_forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert!(win_unset.backend.core().resource_outlook().unwrap().recognition_apart);
+    assert_eq!(win_unset.backend.core().configured_model_labels()[1..3], [None, None]);
+    win_unset.stop();
+
+    let (_linux_unset_dir, linux_unset) = make_ui(Platform::Linux, json!("UnknownEngine"), true, true);
+    assert_eq!(linux_unset.ok("/get/data/selected_transcription_engine", None), Value::Null);
+    let linux_unset_forecast = wait_forecast_ready(&linux_unset);
+    assert_eq!(linux_unset_forecast["features"]["transcription_send"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(linux_unset_forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert!(linux_unset.backend.core().resource_outlook().unwrap().recognition_apart);
+    assert_eq!(linux_unset.backend.core().configured_model_labels()[1..3], [None, None]);
+    linux_unset.stop();
+
+    let (_linux_refused_dir, linux_refused) = make_ui(Platform::Linux, json!("SpeechCpp"), true, true);
+    let core = linux_refused.backend.core();
+    let mut plan = core.default_project().duplicate("Refused mic with VAD".into());
+    for (id, kind) in [("asr.mic", "core.asr.groq"), ("asr.speaker", "core.asr.speechcpp")] {
+        let node = plan.graph.nodes.iter_mut().find(|node| node.id == id).unwrap();
+        (node.kind, node.version) = (kind.into(), OWN_RUNTIME);
+    }
+    let saved_plan = core.save_project(plan).unwrap();
+    assert!(core.select_project(saved_plan, core.delivery_epoch()));
+    let refused_forecast = wait_forecast_ready(&linux_refused);
+    assert_eq!(refused_forecast["features"]["transcription_send"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(refused_forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 1007 * MIB, "ram": 168 * MIB }));
+    assert!(core.resource_outlook().unwrap().recognition_apart);
+    assert_eq!(core.configured_model_labels()[1..3], [None, Some("qwen3-asr-06b-q8".to_owned())]);
+    linux_refused.stop();
+
+    let (_win_cloud_dir, win_cloud) = make_ui(Platform::Windows, json!("OpenAI_Whisper"), true, false);
+    let win_cloud_forecast = wait_forecast_ready(&win_cloud);
+    assert_eq!(win_cloud_forecast["features"]["transcription_send"]["adds"], json!({ "vram": 1007 * MIB, "ram": 168 * MIB }));
+    assert_eq!(win_cloud_forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert!(win_cloud.backend.core().resource_outlook().unwrap().recognition_apart);
+    assert_eq!(win_cloud.backend.core().configured_model_labels()[1..3], [Some("qwen3-asr-06b-q8".to_owned()), None]);
+    win_cloud.stop();
+}

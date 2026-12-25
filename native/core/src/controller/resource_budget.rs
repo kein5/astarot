@@ -874,15 +874,6 @@ impl Core {
         }
     }
 
-    /// Whether Mic input, and Listening, recognizes with the local engine.
-    fn local_recognition(&self) -> [bool; 2] {
-        [Source::Mic, Source::Speaker].map(|source| {
-            self.realtime_toggles(source)
-                && self.recognition_engine(source).is_some()
-                && !self.node_engine_refused(source)
-        })
-    }
-
     /// Short human-readable label of the model or engine configured for each switch in
     /// [`Feature::ALL`] order, for the resources breakdown display.
     pub fn configured_model_labels(&self) -> [Option<String>; 6] {
@@ -914,13 +905,14 @@ impl Core {
         };
 
         let [mic_local, listening_local] = self.local_recognition();
+        let [mic_vad, listening_vad] = self.recorder_vad_active();
         let asr = speech_servers.profile(Profile::Asr);
-        let mic_label = if realtime.bundled() && (mic_local || config.read(keys::MIC_ENABLE_VAD)) {
+        let mic_label = if realtime.bundled() && (mic_local || mic_vad) {
             speech_name(&asr.model, &ASR_LOADS)
         } else {
             None
         };
-        let listening_label = if realtime.bundled() && (listening_local || config.read(keys::SPEAKER_ENABLE_VAD)) {
+        let listening_label = if realtime.bundled() && (listening_local || listening_vad) {
             if asr.listening_apart() {
                 speech_name(&asr.listening_model, &ASR_LOADS)
             } else {
@@ -1049,11 +1041,12 @@ impl Core {
         let sessions = (self.realtime_session_counted(Source::Mic), self.realtime_session_counted(Source::Speaker));
         let (speech, direct) = self.voice_settings_in_use();
         let [mic_local, listening_local] = self.local_recognition();
+        let [mic_vad, listening_vad] = self.recorder_vad_active();
         let settings = Settings {
             models_root: &models_root,
             models_root_resolved: models_root_resolved.as_deref(),
             local_recognition: [mic_local, listening_local],
-            vad: (config.read(keys::MIC_ENABLE_VAD), config.read(keys::SPEAKER_ENABLE_VAD)),
+            vad: (mic_vad, listening_vad),
             realtime_sessions: sessions,
             listening_server: self.realtime_server(Source::Speaker),
             realtime: &config.read(keys::REALTIME_ASR_SETTINGS),
@@ -1076,8 +1069,8 @@ impl Core {
         // Both sources use the one bundled server only with the local engine, or under a cloud
         // engine with the VAD of each recorder on or its realtime session, and Listening without a
         // model of its own.
-        let both_use_server = (mic_local || config.read(keys::MIC_ENABLE_VAD) || sessions.0)
-            && (listening_local || config.read(keys::SPEAKER_ENABLE_VAD) || sessions.1);
+        let both_use_server = (mic_local || mic_vad || sessions.0)
+            && (listening_local || listening_vad || sessions.1);
         let recognition_apart = listening_apart(&settings) || !both_use_server;
         let left_running = left_running(&running, machine.gpu.is_some());
         // Disabling translation keeps the loaded model for reuse. The next start

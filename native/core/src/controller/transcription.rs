@@ -443,6 +443,25 @@ impl Core {
             && self.transcription.node_engine(source).is_some_and(|engine| engine != crate::languages::LOCAL_SPEECH_ENGINE)
     }
 
+    /// Whether Mic input, and Listening, recognizes with the local engine when turned on.
+    pub(crate) fn local_recognition(&self) -> [bool; 2] {
+        [Source::Mic, Source::Speaker].map(|source| {
+            self.realtime_toggles(source)
+                && self.recognition_engine(source).is_some()
+                && !self.node_engine_refused(source)
+        })
+    }
+
+    /// Whether Mic input's, and Listening's, legacy recorder runs with VAD enabled when turned on.
+    pub(crate) fn recorder_vad_active(&self) -> [bool; 2] {
+        let config = self.config();
+        [(Source::Mic, keys::MIC_ENABLE_VAD), (Source::Speaker, keys::SPEAKER_ENABLE_VAD)].map(|(source, key)| {
+            !self.realtime_toggles(source)
+                && self.recognition_engine(source).is_some()
+                && config.read(key)
+        })
+    }
+
     /// `_disableTranscriptionAfterPipelineErrorLocked`: both switches off, told to the UI.
     pub(crate) fn disable_after_pipeline_error(&self, source: Source) {
         // What the recorder still reports is stale from here on.
