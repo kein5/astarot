@@ -17,6 +17,7 @@ const HELP: &str = r#"astarot-graph [--config-dir DIR] [--json] [--dry-run] [--e
   graph rm PLAN out.file.SOURCE.FORMAT
   graph connect|disconnect PLAN FROM:PORT TO:PORT
   graph set PLAN KEY=VALUE ...
+  plugin validate FOLDER
 PLAN is default, an ID or a unique name. Resolve conflicts with id:2, name:2,
 id:0 (the default) or name:default. Use file:PATH to validate a file explicitly.
 Use - for graph JSON on stdin. Before applying a saved plan, match the
@@ -339,11 +340,90 @@ fn preset_warning(location: Option<&Path>, json_mode: bool) -> Value {
     json!({"code":"PresetPublished","message":message,"path":location.and_then(Path::to_str)})
 }
 
+fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
+    if a.dir.is_some()
+        || a.rev.is_some()
+        || a.dry
+        || a.raw
+        || a.name.is_some()
+        || a.preset.is_some()
+        || a.id.is_some()
+        || !a.sets.is_empty()
+    {
+        return Err(Usage);
+    }
+    let words: Vec<&str> = a.words.iter().map(String::as_str).collect();
+    let ["plugin", "validate", folder] = words.as_slice() else {
+        return Err(Usage);
+    };
+    let candidate = astarot_core::plugin::Candidate::validate_folder(Path::new(folder))
+        .map_err(|err| PlanError::ValidationFailed(vec![err.to_string()]))?;
+    let m = &candidate.manifest;
+    let total_bytes = candidate.total_bytes();
+    if json_mode {
+        let nodes: Vec<Value> = m
+            .nodes
+            .iter()
+            .map(|n| {
+                json!({
+                    "id": n.id,
+                    "name": n.name,
+                    "kind": n.kind,
+                    "paramCount": n.params.len(),
+                })
+            })
+            .collect();
+        let files: Vec<Value> = m
+            .files
+            .iter()
+            .map(|f| json!({"path": f.path, "sha256": f.sha256}))
+            .collect();
+        println!(
+            "{}",
+            json!({
+                "ok": true,
+                "schema": "graph-cli-exp-1",
+                "data": {
+                    "id": m.id,
+                    "version": m.version,
+                    "license": m.license,
+                    "os": m.os,
+                    "arch": m.arch,
+                    "protocol": m.protocol,
+                    "program": m.program,
+                    "sha256": candidate.sha256,
+                    "nodes": nodes,
+                    "files": files,
+                    "totalBytes": total_bytes,
+                    "maxPackageBytes": astarot_core::plugin::MAX_PACKAGE_BYTES,
+                }
+            })
+        );
+    } else {
+        println!(
+            "Valid plugin package: {} {} (protocol v{}, {}/{})",
+            m.id, m.version, m.protocol, m.os, m.arch
+        );
+        println!("  program: {} (sha256: {})", m.program, candidate.sha256);
+        println!(
+            "  nodes: {}  bundled files: {}  total size: {} / {} bytes",
+            m.nodes.len(),
+            m.files.len(),
+            total_bytes,
+            astarot_core::plugin::MAX_PACKAGE_BYTES
+        );
+    }
+    Ok(())
+}
+
 fn run(args: Vec<String>, json_mode: bool) -> Result<()> {
     let a = Args::parse(args)?;
     if a.help {
         println!("{HELP}");
         return Ok(());
+    }
+    if a.words.first().map(String::as_str) == Some("plugin") {
+        return run_plugin(&a, json_mode);
     }
     let directory = match a
         .dir
@@ -518,5 +598,64 @@ mod tests {
         assert_eq!(warning["code"], "PresetPublished");
         assert_eq!(warning["path"], "moved/demo.json");
         assert_eq!(preset_warning(None, true)["path"], Value::Null);
+    }
+
+    #[test]
+    fn plugin_validate_accepts_valid_package_and_rejects_undeclared_mismatch_and_secret_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "tool.exe" } else { "tool" };
+        std::fs::create_dir_all(dir.path().join("data")).unwrap();
+        let dict = b"vrchat\tVRChat\n";
+        let dict_hash = "57099702c35dd85cd1039eaf42fac7a0227a27052fcece97606a19766cbaefda";
+        std::fs::write(dir.path().join("data/dict.tsv"), dict).unwrap();
+        std::fs::write(dir.path().join(prog), b"#!/bin/sh\necho '{\"text\":\"ok\"}'\n").unwrap();
+        let manifest = json!({
+            "id": "org.example.cli_check",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [{
+                "id": "n1",
+                "name": "Check",
+                "kind": "text.final",
+                "params": [{"key": "prefix", "label": "Prefix", "type": "string", "default": "[A] "}]
+            }],
+            "files": [{"path": "data/dict.tsv", "sha256": dict_hash}]
+        });
+        std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+
+        let folder = dir.path().to_str().unwrap().to_owned();
+        assert!(run(vec!["plugin".into(), "validate".into(), folder.clone()], false).is_ok());
+        assert!(run(vec!["plugin".into(), "validate".into(), folder.clone()], true).is_ok());
+
+        // Undeclared file fails validation with exit 3 (ValidationFailed).
+        std::fs::write(dir.path().join("extra.txt"), b"x").unwrap();
+        let err = run(vec!["plugin".into(), "validate".into(), folder.clone()], true).unwrap_err();
+        assert!(matches!(err, Error::Plan(PlanError::ValidationFailed(ref msgs)) if msgs[0].contains("undeclared")));
+        std::fs::remove_file(dir.path().join("extra.txt")).unwrap();
+
+        // Hash mismatch fails validation.
+        std::fs::write(dir.path().join("data/dict.tsv"), b"other").unwrap();
+        let err = run(vec!["plugin".into(), "validate".into(), folder.clone()], true).unwrap_err();
+        assert!(matches!(err, Error::Plan(PlanError::ValidationFailed(ref msgs)) if msgs[0].contains("SHA-256 mismatch")));
+        std::fs::write(dir.path().join("data/dict.tsv"), dict).unwrap();
+
+        // Secret parameter type fails validation.
+        let mut bad = manifest;
+        bad["nodes"][0]["params"] = json!([{"key": "k", "label": "K", "type": "secret", "default": ""}]);
+        std::fs::write(dir.path().join("plugin.json"), bad.to_string()).unwrap();
+        let err = run(vec!["plugin".into(), "validate".into(), folder.clone()], true).unwrap_err();
+        assert!(matches!(err, Error::Plan(PlanError::ValidationFailed(_))));
+
+        // Usage error on missing folder argument or disallowed flags.
+        assert!(matches!(run(vec!["plugin".into(), "validate".into()], false), Err(Error::Usage)));
+        assert!(matches!(
+            run(vec!["--dry-run".into(), "plugin".into(), "validate".into(), folder], false),
+            Err(Error::Usage)
+        ));
     }
 }
