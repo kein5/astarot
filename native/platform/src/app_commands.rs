@@ -51,6 +51,24 @@ impl TalkAction {
     }
 }
 
+/// UI notifications delivered from the live CLI service (ADR-029).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LiveCliUiCommand {
+    /// Saved workflow list or contents changed externally; refresh sidebar while keeping dirty drafts.
+    WorkflowsChanged,
+    /// Applied standby workflow changed externally.
+    WorkflowApplied { id: u64, revision: u64 },
+    /// A Stage 3 feature was started externally.
+    FeatureStarted { feature: String },
+    /// Voice output was muted externally.
+    VoiceMuted,
+    /// Voice output was unmuted externally; show persistent banner with quick re-mute.
+    VoiceUnmuted {
+        request_id: u64,
+        user_muted_before: bool,
+    },
+}
+
 /// One thing the app is asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppCommand {
@@ -82,6 +100,8 @@ pub enum AppCommand {
     Restart,
     /// A global hotkey was pressed: its action, as `HOTKEYS` names it.
     Hotkey(crate::hotkey::HotkeyId),
+    /// A notification from the live CLI control service (ADR-029).
+    LiveCli(LiveCliUiCommand),
 }
 
 /// Wakes the UI thread so that it reads the inbox.

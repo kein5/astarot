@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use astarot_core::config::secrets::SECRET_SETTINGS;
 use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
 use astarot_core::controller::audio_devices::Source as MicSource;
+use astarot_core::controller::live::transport::LiveIpcHost;
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::GraphNode;
 use astarot_core::controller::messages::plan::node_values::voices_of;
@@ -40,7 +41,8 @@ use astarot_i18n::keys::vc_runtime as runtime_text;
 use astarot_i18n::keys::{common_error, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{
-    AppCommand, TalkAction, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, HotkeyError, Platform, TrayLabels, TrayVoice, WindowRect,
+    AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, HotkeyError,
+    LiveCliUiCommand, Platform, TalkAction, TrayLabels, TrayVoice, WindowRect,
 };
 use cpui::{Align, App, AppControl, Appearance, FontWeight, Rect, Response, Style, Ui, Waker, Window};
 use segal_cpui::{
@@ -61,6 +63,7 @@ use crate::model_downloads::ModelDownloads;
 use crate::io_flow::{InputStarts, IoFlow, ProjectAction, Projects};
 use crate::node_graph::{BarIo, EDGE, FOOT, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
 use crate::language_settings::LanguageSettings;
+use crate::live_cli::LiveUiBridge;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{CAPTION_WINDOW, MIC_WAIT, Notice, NoticeTone, Notices, caption_window_notice, mic_wait_notice, startup_failure_reason};
 use crate::panel::{ChatView, ControlPanel, MessageView, PanelAction, PanelContext, PanelRefusal, WorkflowsView};
@@ -303,6 +306,9 @@ pub struct SettingsApp {
 
     // Optional link to the running core: its numbered state and its endpoints, for the screens.
     core_link: Option<Arc<CoreLink>>,
+    /// Live CLI IPC host and UI notification bridge (ADR-029).
+    live_host: Option<Arc<LiveIpcHost>>,
+    live_ui: Option<Arc<LiveUiBridge>>,
 
     /// The menu of pages, the search and the page open now. It knows nothing of this window.
     frame: SettingsFrame,
@@ -653,6 +659,8 @@ impl SettingsApp {
             realtime_tts: false,
             realtime_caption_overlay: false,
             core_link: None,
+            live_host: None,
+            live_ui: None,
             frame: {
                 let mut frame = SettingsFrame::new();
                 // Without the realtime controller there are no desktop captions either: the
@@ -964,6 +972,7 @@ impl SettingsApp {
         self.sync_realtime_fields(&snap);
         self.core_link = Some(Arc::clone(realtime.link()));
         self.realtime = Some(realtime);
+        self.sync_live_editor_state();
         // As each frame tells it: the desktop captions' rows only where this PC can show them.
         if snap.caption_overlay_available {
             self.frame.set_absent_sections(&[]);
@@ -971,6 +980,88 @@ impl SettingsApp {
             self.frame.set_absent_sections(&[sections::VR_DESKTOP, sections::VR_DESKTOP_LOOK]);
         }
         self
+    }
+
+    /// Attaches the live CLI IPC host and UI notice bridge (ADR-029).
+    #[must_use]
+    pub fn with_live_cli(
+        mut self,
+        host: Arc<LiveIpcHost>,
+        ui_bridge: Arc<LiveUiBridge>,
+    ) -> Self {
+        self.live_host = Some(host);
+        self.live_ui = Some(ui_bridge);
+        self.sync_live_editor_state();
+        self
+    }
+
+    /// Pushes the UI graph editor's `(open_plan_id, dirty)` snapshot into `Core` so live CLI
+    /// handlers can enforce `EditorDirty` without blocking on the UI thread (D5).
+    pub fn sync_live_editor_state(&self) {
+        if let Some(link) = &self.core_link {
+            let core = link.backend().core();
+            core.live().update_editor_state(
+                Some(self.node_graph.current_plan_id()),
+                self.node_graph.has_unsaved_changes(),
+            );
+        }
+    }
+
+    /// Re-mutes voice output immediately from the persistent live-unmute warning banner and
+    /// dismisses the banner. Returns `true` when output was muted.
+    pub fn trigger_live_banner_remute(&mut self) -> bool {
+        let Some(link) = self.core_link.clone() else {
+            return false;
+        };
+        let muted = link.backend().core().live_remute_output_as_user();
+        self.read_voice();
+        if let Some(bridge) = &self.live_ui {
+            bridge.dismiss_unmute_banner();
+        }
+        muted
+    }
+
+    fn render_live_unmute_banner(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
+        let Some(notice) = self.live_ui.as_ref().and_then(|b| b.active_unmute_banner()) else {
+            return;
+        };
+        let message = if notice.user_muted_before {
+            astarot_i18n::keys::cpui::settings::advanced::LIVE_CLI_VOICE_UNMUTED_USER_MUTE.to_string()
+        } else {
+            astarot_i18n::keys::cpui::settings::advanced::LIVE_CLI_VOICE_UNMUTED.to_string()
+        };
+        let mut remute_clicked = false;
+        let mut dismiss_clicked = false;
+        ui.row()
+            .w_fill()
+            .items_center()
+            .gap(theme.spacing.small)
+            .px(theme.spacing.medium)
+            .py(theme.spacing.xsmall)
+            .bg(theme.palette.surface)
+            .rounded(theme.radii.group)
+            .children(|ui| {
+                status_readout(ui, theme, ReadoutTone::Warning, &message);
+                let remute_label =
+                    astarot_i18n::keys::cpui::settings::advanced::LIVE_CLI_REMUTE.to_string();
+                if ui.button(&remute_label).small().clicked() {
+                    remute_clicked = true;
+                }
+                let dismiss_label =
+                    astarot_i18n::keys::cpui::settings::advanced::LIVE_CLI_DISMISS.to_string();
+                if ui.button(&dismiss_label).small().outline().clicked() {
+                    dismiss_clicked = true;
+                }
+            });
+        if remute_clicked {
+            self.trigger_live_banner_remute();
+            ui.request_repaint();
+        } else if dismiss_clicked {
+            if let Some(bridge) = &self.live_ui {
+                bridge.dismiss_unmute_banner();
+            }
+            ui.request_repaint();
+        }
     }
 
     /// Returns the attached [`RealtimeController`], if any.
@@ -1869,6 +1960,7 @@ impl App for SettingsApp {
         if let Some(controller) = &self.realtime {
             self.node_graph.sync_workflows(controller);
         }
+        self.sync_live_editor_state();
         let dismissed = self.config.read(keys::WORKFLOW_CARD_DISMISSED);
         let setup = (!dismissed).then(|| self.setup_progress());
         self.node_graph.guidance(setup, self.io_flow.stop_report);
@@ -1933,6 +2025,7 @@ impl App for SettingsApp {
         // The three screens stand at the same depth, so that the sidebar keeps its list's place
         // and the keyboard's from one to the next.
         ui.column().fill().px(EDGE).pt(EDGE).pb(FOOT).gap(6.0).bg(backdrop).children(|ui| {
+        self.render_live_unmute_banner(ui, &theme);
         self.talk_frame(ui, false);
         if graph_workspace {
             self.read_node_models(ui, &projects);
@@ -2710,6 +2803,7 @@ impl App for SettingsApp {
         // The voice's answers first, so that a command reads the state as the core has it; the
         // presses that waited are made only after the commands, below.
         self.read_voice();
+        self.sync_live_editor_state();
         // Also while no window draws: a stop of the GPU check pressed before the check ran is
         // sent, and a folder of the logs saved with "Open" is opened once it is taken.
         if let Some(link) = self.core_link.clone() {
@@ -3546,6 +3640,33 @@ impl SettingsApp {
             AppCommand::SetMicInput(on) => self.set_mic_from_tray(on),
             AppCommand::StopAll => self.ask_stop_from_outside(),
             AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
+            AppCommand::LiveCli(cmd) => {
+                match cmd {
+                    LiveCliUiCommand::WorkflowsChanged | LiveCliUiCommand::WorkflowApplied { .. } => {
+                        if let Some(controller) = &self.realtime {
+                            self.node_graph.sync_workflows(controller);
+                        }
+                        self.sync_live_editor_state();
+                    }
+                    LiveCliUiCommand::FeatureStarted { feature } => {
+                        self.notices.add(Notice {
+                            tone: NoticeTone::Info,
+                            text: tr!(
+                                astarot_i18n::keys::cpui::settings::advanced::LIVE_CLI_FEATURE_STARTED,
+                                feature = feature.as_str()
+                            )
+                            .to_string(),
+                            key: format!("live_cli_feature_started_{feature}"),
+                            sticky: false,
+                            replaces: None,
+                        });
+                    }
+                    LiveCliUiCommand::VoiceMuted | LiveCliUiCommand::VoiceUnmuted { .. } => {
+                        self.read_voice();
+                    }
+                }
+                CommandEffect::None
+            }
         }
     }
 
@@ -4565,7 +4686,17 @@ impl SettingsApp {
         // The settings folder, the GPU report, where OSC is sent, and the voice changer's block length.
         if page.id() == PageId::AdvancedSettings {
             let link = self.core_link.clone();
-            self.advanced.show_rest(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), self.platform.dialogs.as_ref());
+            let live_host = self.live_host.clone();
+            self.advanced.show_rest_with_live_cli(
+                ui,
+                theme,
+                page,
+                &self.config,
+                link.as_deref(),
+                self.platform.urls.as_ref(),
+                self.platform.dialogs.as_ref(),
+                live_host.as_deref(),
+            );
         }
 
         // The models offered for download, on the advanced page. The list only reads the catalog

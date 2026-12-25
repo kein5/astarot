@@ -1434,6 +1434,34 @@ config_page:
             label: "VRChatなどに残しておくメモリ"
             desc: "VRAMとRAMのそれぞれからこの量を引いた値が、ASTAROTの上限です。上限を上げるには、残す量を減らします（既定は4 GiB）。"
             option: "{{gib}} GiB"
+        # ADR-029: オプトインのライブCLI操作。
+        section_label_live_cli: "ライブCLI操作"
+        live_cli_enabled:
+            label: "ライブCLI接続を受け付ける"
+            desc: "実行中にastarot-cliからのローカルIPC接続を受け付けます。既定はオフです。オンにすると状態の読み取りが可能になり、編集・切り替え・機能開始・ミュート操作は個別に許可するまで無効のままです。"
+            launch_override_notice: "起動オプション「--enable-live-cli」により今回の起動だけ有効です。このスイッチをオフにすると受け付けをすぐ終了します。"
+        live_cli_allow_workflow_write:
+            label: "ワークフローの編集と削除を許可"
+            desc: "astarot-cliからのワークフロー作成、編集、保存、並び替え、削除を許可します。"
+        live_cli_allow_workflow_switch:
+            label: "待機中のワークフロー切り替えを許可"
+            desc: "すべての機能が停止しており、画面に未保存の変更がない待機中だけ、astarot-cliからのワークフロー切り替えを許可します。"
+        live_cli_allow_start_passive:
+            label: "翻訳・リスニング・チャット読み取りの開始を許可"
+            desc: "astarot-cliから翻訳、リスニング、チャット読み取りを開始できるようにします。稼働中の機能を外部ツールから停止することはできません。"
+        live_cli_allow_start_mic:
+            label: "マイク入力の開始を許可"
+            desc: "適用中のワークフローがマイクを使う場合、astarot-cliからマイク入力を開始できるようにします。"
+        live_cli_allow_start_voice_out:
+            label: "読み上げと声質変換の開始を許可"
+            desc: "astarot-cliから読み上げや声質変換を開始できるようにします。マイク入力を使う声質変換には、マイク入力の開始許可も必要です。"
+        live_cli_allow_voice_mute:
+            label: "音声出力のミュートを許可"
+            desc: "入力や試聴を止めずに、astarot-cliから音声出力だけをミュートできるようにします。"
+        live_cli_allow_voice_unmute:
+            label: "音声出力のミュート解除を許可"
+            desc: "自分でオンにしたミュートも含め、astarot-cliから音声出力のミュートを解除できるようにします。"
+            warning: "自分でミュートした後でも、外部ツールが解除すると相手に声が届くことがあります。"
 
     notifications:
         opened_folder: "フォルダを開きました。"
@@ -3596,6 +3624,11 @@ cpui:
         advanced:
             memory_limits: "メモリの上限　VRAM {{vram}}　RAM {{ram}}"
             rvc_block_remeasure: "GPUの速さを測り直す"
+            live_cli_feature_started: "astarot-cliから{{feature}}を開始しました。"
+            live_cli_voice_unmuted: "astarot-cliが音声出力のミュートを解除しました。"
+            live_cli_voice_unmuted_user_mute: "astarot-cliが音声出力のミュートを解除しました（自分でミュートしていた状態です）。"
+            live_cli_remute: "すぐミュートに戻す"
+            live_cli_dismiss: "閉じる"
         # The languages the core checks the caption fonts for, by the names it gives them.
         caption_languages:
             japanese: "日本語"

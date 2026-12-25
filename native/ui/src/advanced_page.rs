@@ -26,6 +26,7 @@ use std::net::{IpAddr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
+use astarot_core::controller::live::transport::LiveIpcHost;
 use astarot_core::controller::resource_budget::Budget;
 use astarot_i18n::errors::{self, ErrorContext};
 use astarot_i18n::keys::backend_errors;
@@ -38,12 +39,16 @@ use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::tr;
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, PickKind, PickRequest, UrlOpener};
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{
+    ReadoutTone, RowDescription, SegalTheme, SwitchOptions, TrailingControl, scaled_switch,
+    setting_group, setting_row_trailing, setting_row_with_focus, status_readout,
+};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::gpu_report::GpuReport;
 use crate::io_flow::format_bytes;
+use crate::live_cli::apply_live_cli_toggle;
 use crate::setting_rows::{ChoiceRow, SwitchRow, TextRow, TextSpec, Texts, Writes, choice_row, land, path_text_field, range_placeholder, said_under, switch_row, text_row};
 use crate::settings_frame::{PageUi, sections};
 use crate::stream_servers::StreamServers;
@@ -59,6 +64,14 @@ pub mod rows {
     pub const RVC_BLOCK: &str = "advanced.rvc_block_ms";
     pub const SAFE_MODE: &str = "advanced.safe_mode";
     pub const BUDGET_DEDUCTION: &str = "advanced.resource_budget_deduction";
+    pub const LIVE_CLI_ENABLED: &str = "advanced.live_cli_enabled";
+    pub const LIVE_CLI_ALLOW_WORKFLOW_WRITE: &str = "advanced.live_cli_allow_workflow_write";
+    pub const LIVE_CLI_ALLOW_WORKFLOW_SWITCH: &str = "advanced.live_cli_allow_workflow_switch";
+    pub const LIVE_CLI_ALLOW_START_PASSIVE: &str = "advanced.live_cli_allow_start_passive";
+    pub const LIVE_CLI_ALLOW_START_MIC: &str = "advanced.live_cli_allow_start_mic";
+    pub const LIVE_CLI_ALLOW_START_VOICE_OUT: &str = "advanced.live_cli_allow_start_voice_out";
+    pub const LIVE_CLI_ALLOW_VOICE_MUTE: &str = "advanced.live_cli_allow_voice_mute";
+    pub const LIVE_CLI_ALLOW_VOICE_UNMUTE: &str = "advanced.live_cli_allow_voice_unmute";
 }
 
 /// The press that opens the folder of the message logs: a request of its own beside the
@@ -264,6 +277,8 @@ pub struct AdvancedPage {
     gpu: GpuReport,
     /// The WebSocket server and the OBS Browser Source.
     servers: StreamServers,
+    /// Last error from toggling a live CLI setting or syncing the local IPC server.
+    live_cli_error: Option<String>,
     was_ready: bool,
 }
 
@@ -664,9 +679,24 @@ impl AdvancedPage {
     }
 
     /// Draws the rest of the page: the settings folder, the GPU report, where OSC is sent, the WebSocket server, the
-    /// OBS Browser Source, and the voice changer's block length.
+    /// OBS Browser Source, live CLI control, and the voice changer's block length.
     #[allow(clippy::too_many_arguments)]
     pub fn show_rest(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, urls: &dyn UrlOpener, dialogs: &dyn DialogService) {
+        self.show_rest_with_live_cli(ui, theme, page, config, link, urls, dialogs, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_rest_with_live_cli(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        config: &Config,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        dialogs: &dyn DialogService,
+        live_host: Option<&LiveIpcHost>,
+    ) {
         let ready = link.is_some_and(CoreLink::is_ready);
         let mut open_config = false;
         let config_path: String = config.read(keys::PATH_CONFIG);
@@ -854,6 +884,8 @@ impl AdvancedPage {
             });
         });
 
+        self.show_live_cli_section(ui, theme, page, config, link, live_host);
+
         for (id, text) in typed {
             self.commit(id, text, link);
             ui.request_repaint();
@@ -868,6 +900,188 @@ impl AdvancedPage {
             && (length != saved_block || length == RVC_BLOCK_AUTO)
         {
             self.writes.send(link, rows::RVC_BLOCK, &endpoint::set_data("rvc_block_ms"), Some(&json!(length)));
+            ui.request_repaint();
+        }
+    }
+
+    fn show_live_cli_section(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        config: &Config,
+        link: Option<&CoreLink>,
+        live_host: Option<&LiveIpcHost>,
+    ) {
+        let core = link.filter(|l| l.is_ready()).map(|l| l.backend().core());
+        let saved_enabled = config.read(keys::LIVE_CLI_ENABLED);
+        let effective_enabled = core
+            .as_ref()
+            .map(|c| c.live().effective_policy(config).0)
+            .unwrap_or(saved_enabled);
+        let launch_override = effective_enabled && !saved_enabled;
+        let disabled = core.is_none();
+
+        let mut toggled: Option<(&'static str, bool)> = None;
+        let mut draw_toggle = |ui: &mut Ui<'_>,
+                               page: &mut PageUi<'_>,
+                               row_id: &'static str,
+                               key_name: &'static str,
+                               label: String,
+                               desc: String,
+                               on: bool,
+                               extra_warning: Option<(ReadoutTone, String)>| {
+            page.row(ui, row_id, 0.0, |ui, page| {
+                let mut switch_resp = None;
+                let control = |ui: &mut Ui<'_>| {
+                    let mut shown = on;
+                    let response = scaled_switch(
+                        ui,
+                        theme,
+                        &mut shown,
+                        "",
+                        SwitchOptions {
+                            disabled,
+                            name: Some(&label),
+                            description: Some(&desc),
+                            at_row_end: true,
+                            ..SwitchOptions::default()
+                        },
+                    );
+                    land(ui, page, row_id, &response, disabled);
+                    let focused = response.focused();
+                    switch_resp = Some(response);
+                    focused
+                };
+                let under = |ui: &mut Ui<'_>| {
+                    if let Some((tone, ref msg)) = extra_warning {
+                        status_readout(ui, theme, tone, msg);
+                    }
+                };
+                let interaction = setting_row_trailing(
+                    ui,
+                    theme,
+                    &label,
+                    Some(&desc),
+                    TrailingControl::Switch,
+                    control,
+                    under,
+                );
+                let pressed = switch_resp
+                    .as_ref()
+                    .is_some_and(|switch| interaction.toggle_switch(ui, switch, disabled));
+                if pressed && !disabled {
+                    toggled = Some((key_name, !on));
+                }
+            });
+        };
+
+        page.section(ui, sections::ADVANCED_LIVE_CLI, |ui, page| {
+            setting_group(
+                ui,
+                theme,
+                &tr!(text::SECTION_LABEL_LIVE_CLI).to_string(),
+                |ui| {
+                    draw_toggle(
+                        ui,
+                        page,
+                        rows::LIVE_CLI_ENABLED,
+                        "LIVE_CLI_ENABLED",
+                        text::live_cli_enabled::LABEL.to_string(),
+                        text::live_cli_enabled::DESC.to_string(),
+                        effective_enabled,
+                        launch_override.then(|| {
+                            (
+                                ReadoutTone::Info,
+                                text::live_cli_enabled::LAUNCH_OVERRIDE_NOTICE.to_string(),
+                            )
+                        }),
+                    );
+                    draw_toggle(
+                        ui,
+                        page,
+                        rows::LIVE_CLI_ALLOW_WORKFLOW_WRITE,
+                        "LIVE_CLI_ALLOW_WORKFLOW_WRITE",
+                        text::live_cli_allow_workflow_write::LABEL.to_string(),
+                        text::live_cli_allow_workflow_write::DESC.to_string(),
+                        config.read(keys::LIVE_CLI_ALLOW_WORKFLOW_WRITE),
+                        None,
+                    );
+                    draw_toggle(
+                        ui,
+                        page,
+                        rows::LIVE_CLI_ALLOW_WORKFLOW_SWITCH,
+                        "LIVE_CLI_ALLOW_WORKFLOW_SWITCH",
+                        text::live_cli_allow_workflow_switch::LABEL.to_string(),
+                        text::live_cli_allow_workflow_switch::DESC.to_string(),
+                        config.read(keys::LIVE_CLI_ALLOW_WORKFLOW_SWITCH),
+                        None,
+                    );
+                    draw_toggle(
+                        ui,
+                        page,
+                        rows::LIVE_CLI_ALLOW_START_PASSIVE,
+                        "LIVE_CLI_ALLOW_START_PASSIVE",
+                        text::live_cli_allow_start_passive::LABEL.to_string(),
+                        text::live_cli_allow_start_passive::DESC.to_string(),
+                        config.read(keys::LIVE_CLI_ALLOW_START_PASSIVE),
+                        None,
+                    );
+                    draw_toggle(
+                        ui,
+                        page,
+                        rows::LIVE_CLI_ALLOW_START_MIC,
+                        "LIVE_CLI_ALLOW_START_MIC",
+                        text::live_cli_allow_start_mic::LABEL.to_string(),
+                        text::live_cli_allow_start_mic::DESC.to_string(),
+                        config.read(keys::LIVE_CLI_ALLOW_START_MIC),
+                        None,
+                    );
+                    draw_toggle(
+                        ui,
+                        page,
+                        rows::LIVE_CLI_ALLOW_START_VOICE_OUT,
+                        "LIVE_CLI_ALLOW_START_VOICE_OUT",
+                        text::live_cli_allow_start_voice_out::LABEL.to_string(),
+                        text::live_cli_allow_start_voice_out::DESC.to_string(),
+                        config.read(keys::LIVE_CLI_ALLOW_START_VOICE_OUT),
+                        None,
+                    );
+                    draw_toggle(
+                        ui,
+                        page,
+                        rows::LIVE_CLI_ALLOW_VOICE_MUTE,
+                        "LIVE_CLI_ALLOW_VOICE_MUTE",
+                        text::live_cli_allow_voice_mute::LABEL.to_string(),
+                        text::live_cli_allow_voice_mute::DESC.to_string(),
+                        config.read(keys::LIVE_CLI_ALLOW_VOICE_MUTE),
+                        None,
+                    );
+                    draw_toggle(
+                        ui,
+                        page,
+                        rows::LIVE_CLI_ALLOW_VOICE_UNMUTE,
+                        "LIVE_CLI_ALLOW_VOICE_UNMUTE",
+                        text::live_cli_allow_voice_unmute::LABEL.to_string(),
+                        text::live_cli_allow_voice_unmute::DESC.to_string(),
+                        config.read(keys::LIVE_CLI_ALLOW_VOICE_UNMUTE),
+                        Some((
+                            ReadoutTone::Warning,
+                            text::live_cli_allow_voice_unmute::WARNING.to_string(),
+                        )),
+                    );
+                    if let Some(ref err) = self.live_cli_error {
+                        status_readout(ui, theme, ReadoutTone::Failed, err);
+                    }
+                },
+            );
+        });
+
+        if let (Some((key_name, next)), Some(core)) = (toggled, core) {
+            match apply_live_cli_toggle(core, live_host, key_name, next) {
+                Ok(()) => self.live_cli_error = None,
+                Err(err) => self.live_cli_error = Some(err),
+            }
             ui.request_repaint();
         }
     }
