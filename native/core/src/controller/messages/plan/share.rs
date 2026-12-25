@@ -443,7 +443,7 @@ mod tests {
             ("two nodes of one id", Box::new(move |file| file["nodes"][recognition]["id"] = json!("in.mic"))),
             ("a connection to nowhere", Box::new(|file| file["edges"][0]["to"][0] = json!("nowhere"))),
             ("what others say to VRChat", Box::new(|file| file["edges"].as_array_mut().unwrap().push(json!({"from": ["in.ocr", "text"], "to": ["out.chatbox", "text"]})))),
-            ("a circle", Box::new(|file| file["edges"].as_array_mut().unwrap().push(json!({"from": ["tx.chat", "text"], "to": ["tx.chat", "text"]})))),
+            ("a circle", Box::new(|file| file["edges"].as_array_mut().unwrap().push(json!({"from": ["tx.send", "text"], "to": ["tx.send", "text"]})))),
             ("a route that the nodes do not make", Box::new(|file| file["routes"]["chat_chatbox"]["on"] = json!(true))),
             ("another field", Box::new(|file| file["requires"] = json!({}))),
             ("a program", Box::new(|file| file["plugins"] = json!(["run"]))),
@@ -498,8 +498,8 @@ mod tests {
         let read = core.import_plan(&path, "Before".into()).unwrap();
         // The standard graph with the outputs the file names, each node at its own place.
         let ids: Vec<_> = read.graph.nodes.iter().map(|node| node.id.as_str()).collect();
-        assert_eq!(ids[..15], core.default_project().graph.nodes.iter().map(|node| node.id.clone()).collect::<Vec<_>>());
-        assert_eq!(ids[15..], ["out.file.mic.txt", "out.file.mic.srt", "out.file.mic.wav", "out.file.speaker.txt"]);
+        assert_eq!(ids[..13], core.default_project().graph.nodes.iter().map(|node| node.id.clone()).collect::<Vec<_>>());
+        assert_eq!(ids[13..], ["out.file.mic.txt", "out.file.mic.srt", "out.file.mic.wav", "out.file.speaker.txt"]);
         assert!(read.graph.nodes.iter().all(|node| node.xy == free_graph::default_xy(&node.id)));
         assert_eq!(read.files, [files::TXT | files::SRT | files::WAV, 0, files::TXT, 0]);
         // The file has both routes to VRChat on. Consent is asked for here, whether or not it is saved.

@@ -2082,4 +2082,81 @@ mod tests {
         assert!(first.ends_with(" - log - INFO - [CHAT] one\n") && first.lines().count() == 1, "{first}");
         assert!(second.ends_with(" - log - INFO - [CHAT] two\n") && second.lines().count() == 1, "{second}");
     }
+
+    #[test]
+    fn multi_input_caption_and_shared_receive_translate_keep_speaker_sessions_and_names_distinct() {
+        let dir = tempfile::tempdir().unwrap();
+        let overlay_events: Arc<Mutex<Vec<OverlayMessage>>> = Arc::new(Mutex::new(Vec::new()));
+        let overlay_capture = overlay_events.clone();
+
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        core.messages().hooks.write().unwrap().overlay = Some(Arc::new(move |msg: &OverlayMessage| {
+            overlay_capture.lock().unwrap().push(msg.clone());
+            Ok(())
+        }));
+        let routes = super::super::routes(&core);
+        let set_speaker_names = routes.get("/set/data/speaker_names").unwrap();
+        core.config().write(keys::OVERLAY_SMALL_LOG, true).unwrap();
+        core.config().write(keys::OVERLAY_LARGE_LOG, true).unwrap();
+        core.config().write(keys::ENABLE_TRANSLATION, false).unwrap();
+
+        // Activate the refreshed 2-translate workflow (`tx.receive` shared by speaker + OCR,
+        // `out.caption` receiving both `asr.speaker` and `in.ocr`).
+        let plan = core.save_project(core.default_project().duplicate("SharedReceive".into())).unwrap();
+        assert!(plan.graph.nodes.iter().any(|n| n.id == "tx.receive"));
+        assert!(core.select_project(plan, core.delivery_epoch()));
+        core.config().write(keys::ENABLE_TRANSCRIPTION_RECEIVE, true).unwrap();
+        core.config().write(keys::ENABLE_OCR_CAPTURE, true).unwrap();
+
+        // Name label "A" independently in two distinct speaker diarization sessions.
+        let r1 = (set_speaker_names.handler)(&json!({ "namespace": "sess-1", "names": { "A": "Alice" } }));
+        let r2 = (set_speaker_names.handler)(&json!({ "namespace": "sess-2", "names": { "A": "Bob" } }));
+        assert_eq!((r1.status, r2.status), (200, 200));
+
+        let run_msg = |spec: &Spec, text: &str, voices: Option<&Voices>| {
+            let admitted = core.admit_message(spec, None, true);
+            let _ = core.process_message_stamped(
+                spec,
+                text,
+                None,
+                None,
+                Upstream::Final { received_ns: 0 },
+                Some(Arc::new(|| true)),
+                None,
+                Some(admitted),
+                None,
+                voices,
+                None,
+                None,
+            );
+        };
+
+        let s1 = Voices { session: "sess-1".into(), speakers: vec!["A".into()], voiced_ms: None, hint: String::new() };
+        let s2 = Voices { session: "sess-2".into(), speakers: vec!["A".into()], voiced_ms: None, hint: String::new() };
+
+        run_msg(&SPEAKER, "hello from first session", Some(&s1));
+        run_msg(&OCR, "chatbox line without speaker labels", None);
+        run_msg(&SPEAKER, "hello from second session", Some(&s2));
+
+        // Wait for async overlay worker to drain all large-log caption deliveries (3 total).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while overlay_events.lock().unwrap().iter().filter(|m| m.log == OverlayLog::Large).count() < 3
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let overlays = overlay_events.lock().unwrap();
+        let large: Vec<&OverlayMessage> = overlays.iter().filter(|m| m.log == OverlayLog::Large).collect();
+        assert_eq!(large.len(), 3, "expected 3 large-log caption deliveries across merged sources");
+        assert_eq!((large[0].kind, large[0].session.as_deref(), large[0].speakers.as_slice()), ("speaker", Some("sess-1"), &["A".to_string()][..]));
+        assert_eq!((large[1].kind, large[1].session.as_deref(), large[1].speakers.as_slice()), ("ocr", None, &[][..]));
+        assert_eq!((large[2].kind, large[2].session.as_deref(), large[2].speakers.as_slice()), ("speaker", Some("sess-2"), &["A".to_string()][..]));
+
+        // Per-session speaker names remain isolated: label "A" resolves independently per namespace,
+        // and OCR (no namespace/labels) resolves to empty.
+        assert_eq!(Value::Object(core.speaker_names.of("sess-1", &["A".into()])), json!({ "A": "Alice" }));
+        assert_eq!(Value::Object(core.speaker_names.of("sess-2", &["A".into()])), json!({ "A": "Bob" }));
+        assert_eq!(Value::Object(core.speaker_names.of("", &[])), json!({}));
+    }
 }

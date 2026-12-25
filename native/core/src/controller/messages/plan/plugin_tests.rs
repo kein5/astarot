@@ -678,9 +678,20 @@ fn plugin_file_uses_default_translation_input_with_chatbox_off() {
     let dir = tempfile::tempdir().unwrap();
     let c = core(dir.path(), Services::default());
     let entry = example(&c);
+    // A plugin downstream of the shared multi-input `tx.send` (receiving both mic and chat) is
+    // refused with `Refusal::ManyInputs`; when wired through a single-source translator (legacy
+    // `tx.chat` here), the recording exception still works with chatbox off.
+    let mut multi_p = c.default_project().duplicate("MultiRefused".into());
+    let multi_plugin = multi_p.graph.add_node("core.plugin", [100, 200]).unwrap();
+    let multi_out = multi_p.graph.add_node("core.file.srt", [400, 200]).unwrap();
+    multi_p.graph.connect_ports("tx.send", "text", &multi_plugin, "text").unwrap();
+    multi_p.graph.connect_ports(&multi_plugin, "text", &multi_out, "text").unwrap();
+    entry.bind(&mut multi_p, &multi_plugin).unwrap();
+    assert_eq!(c.enable_plugin(&mut multi_p, &multi_plugin), Err(Refusal::ManyInputs));
+
     let mut p = c.default_project().duplicate("Recording".into());
     p.routes.get_mut("chat_chatbox").unwrap().on = false;
-    p.graph = free_graph::FreeGraph::canonical(&p.routes, &p.tab, p.files, &Default::default());
+    p.graph = free_graph::FreeGraph::canonical_legacy_four_tx(&p.routes, &p.tab, p.files, &Default::default());
     let id = p.graph.add_node("core.plugin", [100, 200]).unwrap();
     let out = p.graph.add_node("core.file.srt", [400, 200]).unwrap();
     p.graph

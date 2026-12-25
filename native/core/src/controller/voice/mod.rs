@@ -3030,9 +3030,14 @@ mod tests {
         plan.tab = "2".into();
         assert!(core.select_project(core.save_project(plan).unwrap(), core.delivery_epoch()));
         assert_eq!(Voice::roles_of(&core, &settings, true).unwrap(), ["japanese"]);
-        // Typed chat and the microphone are read in the languages of their own translations.
+        // Typed chat and the microphone can be read in separate languages by splitting a dedicated
+        // translation node for the microphone while chat stays on `tx.send`.
         let mut plan = core.default_project().duplicate("Both".into());
-        let mic = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.mic").unwrap();
+        let mic_tx = plan.graph.add_node("core.translate", [728, 32]).unwrap();
+        plan.graph.disconnect_edge("asr.mic", "text", "tx.send", "text").unwrap();
+        plan.graph.connect_ports("asr.mic", "text", &mic_tx, "text").unwrap();
+        plan.graph.connect_ports(&mic_tx, "text", "tts.self", "text").unwrap();
+        let mic = plan.graph.nodes.iter_mut().find(|node| node.id == mic_tx).unwrap();
         assert!(mic.set_own(&super::super::messages::plan::node_values::NodeValue::Languages("2".into())));
         assert!(core.select_project(core.save_project(plan).unwrap(), core.delivery_epoch()));
         let both = VoiceSettings { mic_mode: "translated".into(), ..settings.clone() };
