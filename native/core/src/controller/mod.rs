@@ -72,7 +72,6 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 use lock_order::{Level, OrderedMutex};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 /// The notifications, by the names the backend uses (`run_mapping` in [`mainloop.py`]).
 ///

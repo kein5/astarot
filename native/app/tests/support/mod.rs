@@ -101,6 +101,7 @@ pub enum TestAudio {
     TwoOfEachWithoutCable,
     PipeWireSpeaker,
 }
+#[allow(unused_imports)]
 pub use TestAudio::TwoOfEach;
 
 /// The audio system the microphones of [`TwoOfEach`] are listed under.
@@ -280,7 +281,6 @@ impl Run {
     }
 
     pub fn restart(mut self) -> Self {
-        let platform = self.link.backend().core().config().environment().platform;
         assert!(self.link.shutdown(TIMEOUT));
         let dir = self.dir.take().unwrap();
         let platform = self.link.backend().core().config().environment().platform;

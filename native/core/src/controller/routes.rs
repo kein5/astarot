@@ -5,7 +5,7 @@
 //! [`mainloop.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py
 
 use super::settings::{
-    compute_device, get, integer, integer_or_message, store, store_expected, store_object, store_text, switch, threshold, transcription_model,
+    compute_device, get, integer, integer_or_message, store, store_expected, store_object, switch, threshold, transcription_model,
     vad_switch,
 };
 use super::{Core, languages, ok, ok_true};

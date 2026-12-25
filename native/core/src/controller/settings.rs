@@ -89,18 +89,6 @@ pub fn store_object(core: &Core, key: Setting<Value>, input: Option<impl ObjectS
     }
 }
 
-/// `str(data)` stored through its check (release channel, compute type).
-pub fn store_text(core: &Arc<Core>, key: Setting<String>, code: UiErrorCode) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
-    let core = Arc::clone(core);
-    move |data| {
-        let Text(text) = Text::from_request(data);
-        match core.config().write_json(key, json!(text)) {
-            Ok(value) => ok(value),
-            Err(_) => error(code, core.config().read_json(key)),
-        }
-    }
-}
-
 /// An integer through `int(data)`, a range test of the handler, and the setting's own check.
 pub fn integer(
     core: &Arc<Core>,

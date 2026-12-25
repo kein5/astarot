@@ -14,10 +14,6 @@ vrchat_presence:
     check_off: "VRChatの確認はオフです。メッセージは送ります。"
 
 voice:
-    direct_mode: "直接音声のモード"
-    direct_passthrough: "原音／外部ボイチェンの出力"
-    direct_converted: "ボイスチェンジャー（試験的）"
-    vc_engine: "VCエンジン"
     vc_rvc_runtime: "RVC実行環境のフォルダ"
     vc_rvc_model: "利用許可のあるRVCモデル（.pth）"
     vc_rvc_index: "RVC検索インデックス（.index、省略可）"
@@ -31,16 +27,9 @@ voice:
     vc_rvc_threads: "CPUのスレッド数（0は自動）"
     vc_rvc_highpass: "入力の低い音を削る（ハイパスフィルター）"
     vc_rvc_hint: "RVC実行環境と、利用許可のある学習済みモデルを指定してください。混合率が0より大きい場合は対応するインデックスも必要です。試験的な統合のため、ご利用環境で音質と遅延を確認してください。エンジン変更前に停止してください。"
-    vc_runtime: "Seed実行環境のフォルダ"
-    vc_reference: "利用許可のある参照WAV"
-    direct_save: "入力音声の設定を保存"
-    vc_preparing: "VCモデルを準備中…"
     vc_ready: "VC準備完了・変換はまだ未確認"
     vc_active: "音声を変換中"
     vc_idle: "VC稼働中・発話なし"
-    vc_hint: "導入済みのSeed-VC実行環境と、利用許可のある参照音声を指定してください。試験的なGPL-3.0エンジンで、対応するNVIDIA GPUが必要です。モード変更前に停止してください。"
-    input_title: "入力音声の転送"
-    input_description: "選んだ入力をそのまま送ります。声を変えるときは「ボイスチェンジャー（RVC）」のページを使います。ASRや翻訳発声とは独立して使えます。"
     input_source: "転送する入力"
     select_input: "入力を選択"
     refresh_inputs: "入力一覧を更新"
@@ -53,19 +42,11 @@ voice:
     input_start: "入力の転送を開始"
     input_stop: "入力の転送を停止"
     # The pass-through under the voice changer's "More settings", named apart from the voice changer's own input (#1266).
-    passthrough_title: "声を変えずに流す"
-    passthrough_source: "声を変えずに流す入力"
-    passthrough_start: "声を変えずに流すのを開始"
-    passthrough_stop: "声を変えずに流すのを停止"
-    passthrough_stopped: "声を変えずに流していません"
-    passthrough_active: "声を変えずに流しています"
-    passthrough_failed: "声を変えずに流せず、止めました"
     input_unknown: "入力の状態は未確認です"
     input_pending: "選択した入力に接続中…"
     input_active: "入力の転送に接続済み"
     input_stopped: "入力の転送は停止中"
     input_failed: "入力の転送に失敗し、停止しました"
-    input_scope: "接続状態は音声変換の成功を保証しません。開始しても全体のミュートは解除しません。この入力を停止してもTTSは続きます。アプリ再起動後は停止状態になります。"
     input_error: "入力を転送できません"
     # Codes the sidecar or the UI reports for input forwarding; unknown codes are shown as is.
     input_errors:
@@ -153,52 +134,29 @@ voice:
     monitor_default: "システム既定の出力"
     monitor_volume: "モニター音量"
     monitor_hint: "VRChatへ送る読み上げ音声とRVCの変換音声を、自分のスピーカーやヘッドホンでも再生します。VRChatへ送る音声は変わりません。マイクが拾わないようヘッドホンを使ってください。同じデバイスをスピーカー文字起こしに使うと、この音声も文字起こしされます。"
-    monitor_error: "モニター出力を使えません。VRChatへ送る音声は続いています。"
-    vc_monitor_help: "変換音声は、「テキスト読み上げ（TTS）」の設定のモニター出力でも再生します。オンとオフの切り替えは、次に変換を始めたときに反映します。変換せずに転送する入力は再生しません。"
-    vc_monitor_not_converted: "転送する入力は再生しない"
-    vc_monitor_action: "モニターを変更"
-    monitor_errors:
-        monitor_output_missing: "モニター出力先が見つかりません。VRChatへ送る音声は続いています。"
-        monitor_output_disconnected: "モニター出力先が切断されました。VRChatへ送る音声は続いています。"
-        monitor_feedback_blocked: "モニターは声の出力先と同じデバイスへ出力できません。スピーカーかヘッドホンを選んでください。"
-        monitor_pipewire_unavailable: "PipeWireが応答しないため、モニター出力を使えません。VRChatへ送る音声は続いています。"
     japanese_url: "日本語のサーバーのURL（Irodori-TTS）"
     japanese_voice: "日本語の声名"
     multilingual_url: "多言語のサーバーのURL（Qwen3-TTS）"
     multilingual_voice: "多言語の声名"
-    routing_hint: "VRChatではケーブルの録音側をマイクに選んでください。Qwen3-TTSには別ポートを使います。二重発声を防ぐため他のTTSクライアントは停止してください。"
     save: "音声設定を保存"
     saving: "保存中…"
     stop: "読み上げを止め、待っている文も消す"
-    playing: "読み上げ中"
     idle: "待機中"
     queued: "待機件数"
     retry: "音声設定を再読み込み"
-    dropped: "破棄した待機メッセージ: {{count}}件"
     error: "発声できません（サーバー・言語・出力先を確認）"
 
 common:
     close_button_label: "閉じる"
-    dismiss_notification: "通知を閉じる"
-    go_back_button_label: "戻る"
-    default_label: "デフォルト"
     reset_to_default: "初期値に戻す"
     copy_version: "バージョン{{version}}をコピー"
     loading: "読み込み中…"
 
 common_error:
-    recovery_instructions: "エラーが発生しました。ASTAROTを再起動してください。繰り返し発生する場合はASTAROTのIssuesで報告してください。"
-    last_error_line: "最後のエラー行"
-    copy_error_log: "エラーログをコピー"
-    updating: "更新中…"
-    update_now: "新しいバージョンに更新する"
-    check_issues: "ASTAROTのIssuesを開く"
     backend_startup_title: "ASTAROTを起動できませんでした"
-    backend_startup_reason_spawn: "ASTAROTの処理部分のプログラムを起動できませんでした。"
     backend_startup_reason_exit: "ASTAROTの処理部分が準備の途中で終了しました（コード{{code}}）。"
     backend_startup_reason_internal: "ASTAROTの処理部分が準備の途中で内部のエラーにより止まりました。"
     backend_startup_reason_timeout: "ASTAROTの処理部分の準備が時間内に終わりませんでした。"
-    backend_startup_detail: "詳細: {{message}}"
     backend_startup_next: "もう一度起動してください。繰り返し起きる場合は、ASTAROTをインストールし直してください。エラーの通知が出ていれば、その内容を添えてASTAROTのIssuesで報告してください。"
     backend_startup_retry: "もう一度起動する"
     backend_startup_quit: "ASTAROTを終了"
@@ -206,16 +164,9 @@ common_error:
         caption_overlay_open_failed: "デスクトップ字幕のウィンドウを開けませんでした。次の字幕でもう一度開きます。字幕が出ないままなら、ASTAROTを再起動してください。"
         caption_overlay_update_failed: "デスクトップ字幕を更新できませんでした。次の更新がうまくいくまで前の行が残ることがあります。"
         caption_overlay_close_failed: "デスクトップ字幕のウィンドウを閉じられませんでした。ASTAROTを再起動すると消えます。"
-        caption_overlay_no_monitor: "デスクトップ字幕を出すモニターが見つかりませんでした。画面がつながっているか確かめてから、デスクトップ字幕をいったんオフにしてオンにしてください。"
         caption_overlay_unsupported: "このデスクトップではデスクトップ字幕を表示できません。"
-        avatar_overlay_open_failed: "AIの姿のウィンドウを開けませんでした。設定の「おしゃべりAI」で「AIの姿」をオフにしてからオンにしてください。"
-        avatar_overlay_update_failed: "AIの姿の表情を更新できませんでした。次の更新がうまくいくまで、表情が止まることがあります。"
-        avatar_overlay_close_failed: "AIの姿のウィンドウを閉じられませんでした。ASTAROTを再起動すると消えます。"
-        avatar_overlay_no_monitor: "AIの姿を表示する画面が見つかりません。ディスプレイがつながっているか確かめてください。"
-        avatar_overlay_unsupported: "このデスクトップではAIの姿を表示できません。"
     request_404: "この操作は利用できません。ASTAROTを再起動してもう一度お試しください。"
     request_423: "別の処理が続いているため、操作できませんでした。処理が終わってからもう一度お試しください。"
-    request_send_failed: "要求を送信できませんでした。表示されている値を確認してもう一度お試しください。繰り返し起きる場合はASTAROTを再起動してください。"
     config_save_failed:
         load_failed: "保存済みの設定を安全に読み込めませんでした。元のファイルを保護するため、変更は保存しません。ファイルの内容とアクセス権限を確認し、ASTAROTを再起動してください。（{{file}}）"
         disk_full: "設定を保存できません。保存先の空き容量が足りません。容量を空けると自動で保存し直します。保存前に終了すると変更が失われることがあります。（{{file}}）"
@@ -227,12 +178,10 @@ common_error:
     backend_stopped: "ASTAROTの処理部分が予期せず停止しました（コード{{code}}）。設定やスイッチは反応しません。ASTAROTを再起動してください。"
     transcription_api_auth_failed: "音声認識サービスがAPIキーを受け付けませんでした。キーと、カスタムサーバーの場合はURLを確認してください。"
     transcription_model_invalid: "その音声認識モデルは使えません。"
-    transcription_custom_url_invalid: "カスタムWhisperサーバーに接続できないか、モデルが見つかりませんでした。URLを確認してください。"
     ctranslate2_license_consent_required: "{{weight_type}}は非商用ライセンス（CC-BY-NC-4.0）です。先に設定 > 翻訳でライセンスを確認してください。"
     translation_language_unsupported: "{{model}}は{{languages}}を翻訳できないため、言語をリセットしました。この言語を使うには、別の翻訳エンジンか翻訳モデルを選んでください。"
     no_device_mic: "マイクデバイスが検出されませんでした。"
     no_device_speaker: "スピーカーデバイスが検出されませんでした。"
-    copy_to_clipboard_failed: "クリップボードへのコピーに失敗しました。"
     threshold_invalid_value: "{{min}}から{{max}}までの数値で設定できます。"
     failed_update_software: "インストーラのダウンロードに失敗しました。しばらくしてからもう一度お試しください。"
     failed_update_software_verify: "ダウンロードしたインストーラが、公開されているチェックサムと一致しなかったため、更新を中止しました。"
@@ -256,10 +205,8 @@ common_error:
     ocr_unsupported_language: "チャット読み取りを開始できません。選択中の読み取り言語には対応していません。"
     ocr_model_missing: "チャット読み取りには認識モデルが必要です。設定の「チャット読み取り（OCR）」でダウンロードしてください。"
     ocr_window_not_found: "VRChatのウィンドウが見つかりません。VRChatを起動してからもう一度オンにしてください。"
-    ocr_window_not_found_wayland: "VRChatのウィンドウが見つかりません。VRChatを起動してからもう一度オンにしてください。VRChatがWaylandのウィンドウとして動いているとき（gamescopeの中など）は、先に設定の「チャット読み取り（OCR）」でウィンドウを共有してください。"
     ocr_capture_unavailable: "このセッションではウィンドウを取り込めません。Linuxでは、VRChatをX11/XWaylandのウィンドウとして動かすか、設定の「チャット読み取り（OCR）」でVRChatのウィンドウを共有してください。"
     ocr_unknown: "予期しないエラーのため、チャット読み取りを開始できません。"
-
 
 # Messages for the sidecar's error codes (see docs/spec/reference/error-codes.md).
 backend_errors:
@@ -356,15 +303,9 @@ common_warning:
     audio_device_switched:
         mic: 'マイクを「{{old}}」から「{{new}}」に切り替え、録音を続けています。'
         speaker: 'スピーカーの録音元を「{{old}}」から「{{new}}」に切り替え、録音を続けています。'
-    startup_degraded: "一部の設定を読み込めなかったため、その項目を初期値にして起動しました。使う前に設定を確認してください。繰り返し起きる場合はASTAROTを再起動してください。"
     translation_device_fallback: "翻訳はオンにしましたが、{{device}}を使えなかったので翻訳モデルはCPUで動いています。翻訳に時間がかかることがあります。GPUを使うときは、設定の「翻訳」で処理デバイスを確認してください。"
     config_file_unreadable: "設定ファイル（config.json）を読み込めなかったため、既定の設定で起動しました。元のファイルは{{file}}として残しています。"
-    osc_query_remote: "送信先が別のマシンのときは「{{sync}}」を使えません。VRChatのミュート状態を確認できるのは、VRChatが同じPCで動いているときだけです。"
-    osc_query_remote_mic_stopped: "送信先が別のマシンなので、VRChatのミュート状態を確認できません。「{{sync}}」をオフにして、「{{microphone}}」を止めました。必要なときに、「{{microphone}}」をオンにし直してください。"
-    osc_query_failed: "OSCの受信を始められなかったため、「{{sync}}」を使えません。設定の「{{settings}}」でOSCの設定を確認してください。"
-    osc_query_failed_mic_stopped: "OSCの受信を始められず、VRChatのミュート状態を確認できません。「{{sync}}」をオフにして、「{{microphone}}」を止めました。設定の「{{settings}}」でOSCの設定を確認してから、「{{microphone}}」をオンにしてください。"
     osc_query_off: "OSCQueryをオフにしているので「{{sync}}」を使えません。使うときは設定の「{{settings}}」でOSCQueryをオンにしてください。"
-    osc_query_off_mic_stopped: "OSCQueryをオフにしたので、VRChatのミュート状態を確認できません。「{{sync}}」をオフにして、「{{microphone}}」を止めました。必要なときに「{{microphone}}」をオンにし直してください。"
 
 main_page:
     backend_disconnected: "エンジンとの接続が切れました"
@@ -377,31 +318,17 @@ main_page:
     tts: "テキスト読み上げ（TTS）"
     rvc: "ボイスチェンジャー（RVC）"
     foreground: "最前面固定"
-    overlay_settings_action: "位置や見た目を設定"
     # The row under the main switches that shows the ones the usage presets hide (#554, Q-10).
-    more_features: "ほかの機能（{{number}}）"
-    more_features_hide: "ほかの機能を隠す"
-    more_features_hint: "設定の「用途」で隠している機能です。ここで出しても、設定は変わりません。"
 
     # A main switch that waits for the bundled server it started (#1393), on two lines under its
     # name: what the start does now, then how long it usually takes; past that, how long a first
     # start may take. A wait much longer than usual says so, and that pressing the switch stops it.
-    server_wait:
-        launching: "サーバーを起動中…"
-        loading: "モデルを読み込み中…"
-        connecting: "接続中…"
-        usual: "通常は{{seconds}}秒ほど"
-        first: "初回は{{minutes}}分ほど"
-        long: "通常より遅れています"
-        long_action: "押すと止めます"
 
     # The icon button beside each main switch: its name and tooltip.
     # A switch whose setup is missing sends the icon to the place that provides it.
     feature_settings:
         open_page: "「{{page}}」の設定を開く"
         translator: "翻訳エンジンを選ぶ"
-        translation_model: "翻訳モデルの取得内容を確認"
-        recognition_models: "おすすめの音声認識モデルを取得"
 
     # A main switch that cannot be turned on yet: why, and where to provide it.
     # Shown as the switch's tooltip and read as its description.
@@ -442,43 +369,23 @@ main_page:
         tts_translation: "翻訳をオンにすること"
         tts_engine_voice: "日本語エンジンの声"
         tts_model: "読み上げのモデル"
-    switch_blocked_dialog:
-        title: "{{name}}をまだオンにできません"
-        close: "閉じる"
 
-    language_settings: "言語設定"
     language_pair: "{{from}} → {{to}}"
     your_language: "あなたの言語"
     your_language_hint: "自分が話したり入力したりする言語です。相手の発言はこの言語に訳します。"
     swap_button_label: "言語を入れ替え"
-    help_link: "ASTAROTの使い方を開く"
     target_language: "相手の言語"
     target_language_hint: "相手が話したり書いたりする言語です。自分の発言はこの言語に訳します。"
     add_target_language: "相手の言語を追加"
     remove_target_language: "最後の相手の言語を削除"
     translator: "翻訳エンジン"
 
-    translator_selector:
-        is_selected_same_language: "「{{your_language}}」と「{{target_language}}」に同じ言語が選択されているため、「{{local_engine}}」のみが使用できます。"
-        # Why a greyed engine cannot be chosen, read by screen readers; the grey says it on screen (#1266 T-7).
-        unavailable_reason: "選べないエンジンは、この言語や現在の設定では使えません。"
-        unavailable_hint: "選べないエンジンは、この言語や現在の設定では使えません。APIキーなどは設定の「翻訳」で確認できます。"
-
     # #1314 (M-8): A− and A＋ at the start of the composer; each button's name, also its tooltip.
-    log_font:
-        smaller: "ログのフォントサイズを小さくする"
-        larger: "ログのフォントサイズを大きくする"
-        smaller_now: "ログのフォントサイズを小さくする（現在{{size}}%）"
-        larger_now: "ログのフォントサイズを大きくする（現在{{size}}%）"
-        smallest: "ログのフォントサイズは最小の{{size}}%です"
-        largest: "ログのフォントサイズは最大の{{size}}%です"
     message_log:
-        region_label: "会話ログ"
         all: "全て"
         sent: "送信"
         sent_vrchat_off: "VRChatには未送信（設定でオフ）"
         # VRChat（OSCが有効なもの）が見つからない間に出たメッセージ（#1515）。受け取ったものはない。
-        sent_vrchat_not_found: "VRChatが見つかりません"
         sending: "送信中…"
         send_unconfirmed: "送信を確認できません"
         not_sent: "送信しませんでした"
@@ -493,43 +400,17 @@ main_page:
         processing: "処理中…"
         processing_stopped: "処理を中止しました"
         processing_failed: "処理に失敗しました"
-        received: "受信"
-        received_ocr: "受信(チャット読み取り)"
         speakers: "話者{{speakers}}"
         speakers_separator: "・"
-        speaker_label: "話者{{label}}"
-        speaker_names_edit: "{{speakers}}に名前を付ける"
-        speaker_names_tooltip: "声の記号に名前を付けます。名前はログ、デスクトップの字幕、VRの大きいログに出します。"
-        speaker_name_field: "話者{{label}}の名前"
-        speaker_names_hint: "名前は今の聞き取りの間だけ使い、保存しません。空にすると記号に戻ります。"
-        speaker_names_save: "名前を付ける"
-        speaker_names_cancel: "キャンセル"
-        speaker_names_failed: "話者の名前を付けられませんでした。名前は32文字までです。"
-        system: "システム"
-
-        resend_button_on_hover_desc: "長押しで送信"
-        resend_button_label: "このメッセージを編集（長押しで再送信）"
 
     state_text_enabled: "オン"
     state_text_disabled: "オフ"
-
-    language_selector:
-        title_your_language: "あなたの言語"
-        title_target_language: "相手の言語"
-        filter: "言語名やコード（ja、en）で絞り込む"
-        no_results: "一致する言語がありません"
-
-    update_available: "新しいバージョンが出ました！"
-    update_button: "更新 {{version}}"
-    update_button_plain: "更新"
-    updating: "アップデート中..."
 
 config_page:
     # A setting that saves by itself, said under its field when the save does not go through (#1111).
     auto_save:
         save_failed: "保存できなかったため、保存してある値のままです。値を確かめて、Enterを押すか欄を離れると、もう一度保存します。"
         list_save_failed: "保存できなかったため、一覧は前のままです。もう一度試してください。"
-    custom_model_link: "自分のモデルを使う方法"
     about_vrct:
         image_links:
             project_link_documents: "元のVRCTのドキュメント"
@@ -560,20 +441,12 @@ config_page:
         # The fold each settings page keeps its seldom-changed settings in (AdvancedSection.tsx).
         advanced_section: "詳細設定"
         # What pressing a fold's bar does (_components/fold/Fold.tsx), for the eye only.
-        fold_open: "開く"
-        fold_close: "閉じる"
         # A part of a page the uses picked do not need, folded (OutOfScope.tsx, #1571).
-        out_of_scope: "{{name}}（選んだ用途では使いません）"
-        open_color_picker: "{{label}}の色を選択"
         duration_seconds_one: "{{count}}秒"
         duration_seconds_other: "{{count}}秒"
         version: "バージョン{{version}}"
-        model_download_button_label: "ダウンロード"
-        save_button_label: "保存"
-        edit_button_label: "編集"
         correct_auth_key_required: "APIキーを保存すると選べます。"
         open_auth_key_webpage: "APIキー管理ページを開く"
-        auth_key_success: "APIキーの更新が完了しました。"
         credential_reentry_required: "URLが変わったため、保存済みのキーが別のサーバーへ送られないよう、新しいURLで使うキーを入力してください。キーが不要なサーバーを使う場合は、先に保存済みのキーを削除してからURLを変更してください。"
         connection_check:
             button_label: "接続確認"
@@ -599,19 +472,6 @@ config_page:
             unable_to_use_osc_query_off: "OSCQueryをオフにしているので使えません。「高度な設定」でオンにできます。"
 
     # The line beside each page's 「詳細設定」 / "More settings" fold: the values in use there.
-    advanced_status:
-        on: "オン"
-        off: "オフ"
-        vrchat: "通知音 {{sfx}} · ミュート同期 {{sync}}"
-        vr: "翻訳だけ表示 {{only}} · 音声タイピング {{typing}}"
-        device: "マイクの感度 {{mic}} · スピーカーの感度 {{speaker}}"
-        ocr: "読み取りの間隔 {{interval}} ms · 信頼度の下限 {{confidence}}"
-        tts: "モニター {{monitor}} · マイクの字幕の読み上げ {{mic}}"
-        transcription: "マイクの区切り {{phrase}}秒 · 聞き取りの区切り {{speaker}}秒"
-        translation: "LLMの温度 {{temperature}} · 指示 {{instructions}}"
-        appearance: "ログの文字 {{log}}% · 不透明度 {{transparency}}%"
-        hotkeys_one: "{{count}}件にキーを割り当て済み"
-        hotkeys_other: "{{count}}件にキーを割り当て済み"
     # The usage presets in the settings menu (native/ui/src/settings_frame/usage.rs, #554).
     # Reviewed in #1569 to #1574 (docs/design/information-architecture/usage-presets-review-2026-11-30.md).
     usage_presets:
@@ -698,10 +558,6 @@ config_page:
         external_section:
             label: "外部のサーバーとエンジン"
             desc: "自分で起動したspeech.cppのサーバーや、お使いのPCに入れた読み上げソフト（VOICEVOXなど）で読み上げます。上でそのサーバーかエンジンを選ぶと、ここで設定します。"
-    rvc:
-        rvc_settings:
-            label: "ボイスチェンジャー（RVC）"
-            desc: "声を変えるモデル、入力マイク、ピッチ、検索インデックスを設定します。"
     device:
         section_label_mic: "マイク"
         # What a device choice shows when the core found no audio system or device (its NoHost, NoDevice; #1266).
@@ -764,17 +620,9 @@ config_page:
         desc_vad_unavailable: "認識モデルとSilero VADを読み込んだ音声認識サーバー（speech.cpp）が要ります。設定 → 音声認識（ASR）の「お使いのPCで動かす（speech.cpp）」で両方を取得して適用してください。それまで音声は「自動」か「手動」の設定で音量から区切ります。"
 
     appearance:
-        section_label_display_more: "文字と不透明度"
-        section_label_display: "デザイン"
         section_label_send_buttons: "送信ボタン"
-        transparency:
-            label: "不透明度"
-            desc: "メイン画面の不透明度を変更できます。"
         ui_size:
             label: "UIサイズ"
-        textbox_ui_size:
-            label: "ログのフォントサイズ"
-            desc: "ログに表示されるフォントのサイズを、UIサイズを基準にした倍率で変えられます。"
         send_message_button_type:
             label: "メッセージ送信ボタン"
             hide: "非表示（エンターキーを使って送信）"
@@ -807,31 +655,18 @@ config_page:
             accent:
                 label: "Accent"
                 desc: "主なボタン、使用中の項目、オンの状態、キーボードのフォーカスの色合いです。明るさはテーマが決めます。"
-            accent_near_states: "このAccentは警告やエラーの色に近いため、オンの状態と見分けにくくなります。"
         # The system tray, where the app lives in every run (#355).
-        tray_section_label: "システムトレイ"
-        tray_section_desc: "ASTAROTはトレイに常駐します。メイン画面を開かずにトレイで始まり、メイン画面を閉じてもトレイに残ります。コントロールパネルとメイン画面は、トレイのアイコンから開けます。"
 
     translation:
         setup_title: "モデルと処理デバイス"
-        setup_downloaded: "ダウンロード済み"
-        setup_not_downloaded: "未ダウンロード"
-        setup_unavailable: "まだダウンロードできません"
-        download_unavailable: "まだ取得できません"
-        models_unavailable: "標準の翻訳モデルはまだダウンロードできません。翻訳には下の「API（クラウドや自分のサーバー）」のAPIか自分で動かすサーバーを使ってください。"
-        provider_in_use: "使用中"
-        provider_ready: "使用できます"
-        provider_not_set: "未設定"
         # The local engine's name, as the main screen's translator list names it (translatorLabel.ts).
         section_label_ai_translation: "AI翻訳（ローカル）"
         # The page in the speech recognition page's order (#1266 ★4, ★17): the engine first, then its two systems.
-        section_label_translation_engines: "翻訳エンジン"
         select_translation_engine:
             label: "翻訳で使用するエンジン"
             desc: "メイン画面の「翻訳エンジン」と同じで、言語設定ごとに選びます。APIのエンジンは、下の「API（クラウドや自分のサーバー）」でAPIキーを登録するかサーバーにつなぐと選べます。"
             selected: "言語設定{{tab}}で使用中: {{engine}}"
             unselected: "未選択"
-            search_label: "翻訳エンジンを検索"
             search_placeholder: "名前で絞り込む"
             no_results: "一致するエンジンがありません"
         local_section:
@@ -841,35 +676,19 @@ config_page:
             label: "API（クラウドや自分のサーバー）"
             desc: "文をサービスや自分で動かすサーバーへ送って翻訳します。APIキーを登録するかサーバーにつなぐと、上の「翻訳で使用するエンジン」で選べます。"
         # The line of 「詳細設定」: what the AI engines are asked besides the text (#392).
-        llm_temperature_default: "既定"
-        llm_instructions_set: "あり"
-        llm_instructions_unset: "なし"
         # The APIs and servers of one's own, folded while specific uses are picked (#1571).
-        apis_fold:
-            title: "APIやローカルLLMを追加"
-            status_none: "設定済みなし"
-            status_one: "{{count}}件を上で設定済み"
-            status_other: "{{count}}件を上で設定済み"
         llm_privacy_lead: "LLMのエンジンには翻訳する文とプロンプトのほかに、直近の会話を最大5件送ります。"
-        llm_privacy_desc: "会話はチャットとマイクの自分の発言と、スピーカーから聞き取った相手の発言です。どれにも言った時刻（時:分）が付きます。会話はメモリにだけ置き、エンジンや接続先やモデルを変えたときと翻訳をオフにしたときに消します。"
         # 以前の版のtranslation-modelsフォルダーに何か入っているあいだだけ出す（#597）。
-        retired_models_folder:
-            label: "translation-modelsフォルダーのモデル"
-            desc: "translation-modelsフォルダーに置いたモデルは一覧に出なくなりました。翻訳のカタログの「自分のモデルを追加」で追加し直してください。モデルのフォルダーはどこにあってもかまいません。"
-            open_add_form: "「自分のモデルを追加」を開く"
 
         ctranslate2_weight_type:
             label: "翻訳モデル"
             desc: "お使いのPCで翻訳するモデルを選びます。ダウンロード済みのモデル、ダウンロードできるモデル、自分で追加したモデルが並びます。"
-            small: "通常モデル（{{capacity}}）"
-            large: "高精度モデル（{{capacity}}）"
             license_commercial: "ライセンス: {{license}}（商用利用可）"
             license_non_commercial: "非商用ライセンス（{{license}}）"
             custom_model: "翻訳のカタログで追加したモデルです。ライセンスは自分で確認してください。"
             confirm_title: "非商用ライセンス"
             confirm_body: "{{weight_type}}のライセンスは{{license}}です。商用目的では使用できません。M2M100モデル（MITライセンス）にはこの制限はありません。"
             confirm_check: "ライセンスを確認し、非商用目的でのみ使用します。"
-            confirm_download: "ダウンロード"
             confirm_select: "このモデルを使う"
             confirm_cancel: "キャンセル"
             license_link: "ライセンス条項"
@@ -878,14 +697,6 @@ config_page:
             retired_reset: "選んでいた翻訳モデル（{{weight_type}}）は提供を終えたため、既定の{{selected}}に戻しました。"
         translation_compute_device:
             label: "AI翻訳の処理デバイス"
-            restart_note: "選んだ処理デバイスは、ASTAROTを再起動すると使えます。それまで翻訳はCPUで動きます。"
-        gpu_runtimes:
-            label: "GPUで翻訳するためのONNX Runtime"
-            desc: "AI翻訳をGPUで動かすには、ONNX RuntimeのGPU版を取得します。取得したら上の処理デバイスで選び、ASTAROTを再起動してください。チャット読み取りも同じONNX Runtimeを使います。"
-            # Between the two builds, which are one choice (#945).
-            or: "または"
-            # The CUDA build where no NVIDIA driver is (#945).
-            needs_nvidia: "NVIDIAのGPUが必要"
 
         deepl_auth_key:
             label: "DeepL APIキー"
@@ -898,7 +709,6 @@ config_page:
         papago_client_id:
             label: "Papago Client ID"
             desc: "自分のNAVER Cloud PlatformのアカウントでPapago Translationを使います。先にClient IDを保存し、次にClient Secretを保存します。Papagoが訳せるのは韓国語・英語・日本語・中国語などの決まった組み合わせだけで、ほかの組み合わせは代わりの翻訳を使います。"
-            reentry_required: "Client IDを変えるときは、先に保存済みのClient Secretを削除してから、新しいClient IDとそのSecretを保存してください。"
             errors:
                 invalid: "Client IDは256文字までで、改行は使えません。NAVER Cloud Platformに表示されたClient IDをそのまま貼り付けてください。"
         papago_auth_key:
@@ -970,52 +780,12 @@ config_page:
 
     transcription:
         # The speech recognition APIs the user adds (#414), under the providers of the API group.
-        api_entries:
-            add: "音声認識のAPIを追加"
-            add_help: "Whisperと同じ形の音声認識のAPI（OpenAI互換の/audio/transcriptions）を、名前を付けて追加します。インターネットのサービスでも、お使いのPCやLANの中のサーバーでもかまいません。キーは設定のファイルではなくアプリのキーの保管場所に置きます。追加しただけでは何も送りません。"
-            placeholder_name: "例：家のWhisperサーバー"
-            protocol:
-                openai_compatible: "OpenAI互換（Whisper）"
-            url_lead: "使うと、APIキーをこのアドレスに送って確かめ、その後は音声認識の音声をここへ送ります。"
-            use: "カスタムWhisperサーバーの接続先にする"
-            use_help: "上の「カスタムWhisperサーバー」のアドレス、キー、モデルをこのAPIのものに替えます。音声認識のエンジンの選択は変えません。"
-            remove_confirm: "項目とそのAPIキーをアプリから削除します。カスタムWhisperサーバーの設定はそのまま残ります。"
-            errors:
-                other: "音声認識のAPIの項目を変えられませんでした（{{code}}）。"
-                backend_unavailable: "アプリの中核とつながっていないため、変えられませんでした。"
-                transcription_catalog_failed: "音声認識のAPIの項目を変えられませんでした。"
-                transcription_catalog_key_required: "APIキーを入れてください。"
-                transcription_catalog_key_missing: "この項目のAPIキーがありません。項目を削除して追加し直してください。"
-                transcription_catalog_key_unreadable: "アプリのキーの保管場所をいま読めません。少し待ってからもう一度試してください。"
-                transcription_catalog_unusable: "この項目はこの版では使えません。"
-                transcription_catalog_connect_failed: "アドレスが応答しないか、APIキーが受け付けられませんでした。カスタムWhisperサーバーの設定は変えていません。"
-                transcription_catalog_model_not_listed: "指定したモデルが接続先の一覧にないため、一覧の別のモデルを選びました。"
-                transcription_catalog_exists: "同じ名前の項目か、同じアドレスとモデルの項目がすでにあります。"
-                transcription_catalog_limit: "項目は100件までです。"
-                transcription_catalog_unknown: "その項目は見つかりません。"
-                transcription_catalog_unreadable: "音声認識のAPIの項目のファイルを読めません。ファイルはそのまま残し、書き換えません。"
-                transcription_catalog_write_failed: "音声認識のAPIの項目のファイルに書き込めませんでした。"
-                transcription_catalog_name_invalid: "名前を見直してください。"
-                transcription_catalog_url_invalid: "このアドレスは使えません。http://はお使いのPCとLANの中だけに使えます。"
-                transcription_catalog_model_invalid: "モデルの名前を見直してください。"
-                transcription_catalog_protocol_unsupported: "このAPIの種類はこの版では使えません。"
-                transcription_catalog_invalid: "入力を見直してください。"
         # The cloud APIs, folded while specific uses are picked (#1571).
-        cloud_fold:
-            title: "クラウドAPIを使う"
-            status_none: "設定済みなし"
-            status_one: "{{count}}件を上で設定済み"
-            status_other: "{{count}}件を上で設定済み"
         # Captions and reading support (#1571): who speaks, beside Listening's model.
-        diarization_pointer:
-            label: "聞き取りの字幕の話者"
-            desc: "話者分離のモデルがあると、聞き取りの字幕に声ごとの印（A、B…）が付きます。"
-            action: "話者分離のモデルを設定"
         section_label_mic: "マイク入力"
         section_label_speaker: "聞き取り"
         section_label_transcription_engines: "音声認識エンジン"
         timing_title: "区切りと待機の調整"
-        timing_status: "1回の録音は{{record}}秒まで · {{phrase}}秒声がないと1つのメッセージにする · 待機は{{queue}}件まで"
         mic_record_timeout:
             label: "1回の録音の長さの上限"
             desc: "1回に録音する長さの上限を秒数で決めます。これより長く話し続けると途中で区切りますが、続いているあいだは1つのメッセージにまとめます。0にすると上限はありません。「発話を区切るまでの待ち時間」より長くはできません。"
@@ -1053,7 +823,6 @@ config_page:
             needs_key: "下の「API（クラウドや自分のサーバー）」でAPIキーを登録すると選べます。"
             needs_url: "下の「API（クラウドや自分のサーバー）」でサーバーのURLを入れると選べます。"
             # The mark on the own Whisper server's fold: the user's connection, not a service the app provides (#414).
-            badge_own: "自分のサーバー"
             engines:
                 speechcpp: "ローカル（speech.cpp）"
                 groq_whisper: "Groq Whisper"
@@ -1111,8 +880,6 @@ config_page:
         overlay_enable_single: "字幕（一行）を表示する"
         overlay_enable_multi: "字幕（複数行）を表示する"
         restore_default_settings: "1行と複数行の字幕を両方とも初期値に戻す"
-        position: "位置"
-        rotation: "回転"
         x_position: "X軸（左右）"
         y_position: "Y軸（上下）"
         z_position: "Z軸（前後）"
@@ -1168,9 +935,6 @@ config_page:
         desktop_overlay_font_size:
             label: "字幕の文字の大きさ"
             desc: "字幕の上にマウスを置いてCtrlキーを押しながら「+」か「-」を押しても変えられます。"
-        desktop_overlay_reset_adjustment:
-            label: "字幕の位置と文字の大きさを初期に戻す"
-            desc: "Ctrlキーで動かした位置と文字の大きさを初期の状態に戻します。字幕は「字幕を出す場所」で選んだ端に戻ります。"
         desktop_overlay_display_duration:
             label: "字幕の表示時間"
         desktop_overlay_opacity:
@@ -1254,7 +1018,6 @@ config_page:
             desc: "聞き取ったメッセージをVRChatに送信するときの表示に使います。"
         common_convert_message_hiragana_romaji:
             desc_1: "翻訳言語として日本語を選択した時のみ対応。"
-            desc_2: "日本語は特殊なため、精度には限界があります。"
         convert_message_to_romaji:
             label: "ローマ字を表示"
             desc: "「{{convert_message_to_hiragana}}」と同時に有効にした場合は、マウスホバーで表示されます。"
@@ -1268,7 +1031,6 @@ config_page:
             label: "OSCの送信先"
             desc: "メッセージを送るIPアドレスとポートです。VRChatの初期設定と同じなので、ふつうは変えません。"
             action: "送信先を変更"
-        section_label_more: "VRChatとの連携"
         section_label_elsewhere: "ほかのページにある設定"
         tts_output_pointer: "読み上げの声をVRChatのマイクへ届ける出力先です。"
         tts_output_action: "出力先を選ぶ"
@@ -1309,7 +1071,6 @@ config_page:
             source_switch: "Windowsではウィンドウとヘッドセット映像を自動で切り替えて読み取ります。範囲は別々に保存します。範囲を変えても読み取り元は切り替わりません。"
             vr_desc: "ヘッドセットの左目側で読み取る範囲を、映像の幅と高さに対する割合（%）で指定します。ウィンドウの範囲とは別に保存し、初めは映像全体を読み取ります。"
             vr_reset: "ヘッドセットの映像全体にする"
-            vr_preview_label: "SteamVRのヘッドセット映像内の読み取り範囲"
             label: "読み取り範囲"
             desc: "VRChatのウィンドウのうち読み取る部分を、幅と高さに対する割合（%）で指定します。吹き出しはアバターの頭上に出るので、出る場所だけを囲むと速くなり、ワールド内の文字も拾いにくくなります。既定値: ウィンドウ全体。"
             x: "左端（%）"
@@ -1317,7 +1078,6 @@ config_page:
             width: "幅（%）"
             height: "高さ（%）"
             reset: "ウィンドウ全体にする"
-            preview_label: "VRChatのウィンドウ内の読み取り範囲"
         chatbox_filter:
             label: "チャットボックスらしい文字だけ読む"
             desc: "VRChatのチャットボックスと同じ、暗い板の上の明るい文字だけを残します。吹き出しを取りこぼすときはオフにしてください。オフにするとワールド内の看板やメニューの文字も読み取ります。"
@@ -1357,16 +1117,7 @@ config_page:
             label: "ウィンドウを共有する（Wayland）"
             desc: "VRChatがWaylandのウィンドウとして動いているとき（gamescopeの中や、WineのWaylandドライバーなど）は、ウィンドウ名では見つけられません。ここで共有するとチャット読み取りは共有したウィンドウを読みます。どのウィンドウを共有するかはデスクトップの選択画面で選び、デスクトップがその結果を覚えます。チャット読み取りをオフにするか、ASTAROTを終了すると、共有は終わります。「チャット読み取り（OCR）」をオンにし直したときにVRChatのウィンドウが名前で見つからなければ、デスクトップが覚えているウィンドウをもう一度共有します。"
             share: "ウィンドウを共有…"
-            share_another: "別のウィンドウを選ぶ…"
             stop: "共有を止める"
-            status_idle: "共有しているウィンドウはありません。"
-            status_asking: "デスクトップの選択画面での操作を待っています。"
-            status_active: "ウィンドウを共有しています。チャット読み取りがオンの間、このウィンドウを読みます。"
-            error_unsupported: "このデスクトップではウィンドウを選んで共有できません。"
-            error_timeout: "デスクトップから時間内に応答がありませんでした。もう一度試してください。"
-            error_failed: "ウィンドウを共有できませんでした（{{code}}）。"
-            notice_ended: "チャット読み取りに共有していたウィンドウがなくなりました。ウィンドウが閉じたか、共有が止められています。読み取りを続けるには、設定の「チャット読み取り（OCR）」でもう一度共有してください。"
-            notice_failed: "エラーのため、チャット読み取りへのウィンドウの共有が止まりました。設定の「チャット読み取り（OCR）」でもう一度共有してください。"
 
     hotkeys:
         input_placeholder: "キーを押してください…"
@@ -1376,13 +1127,8 @@ config_page:
         section_label_toggles: "ウィンドウと機能の切り替え"
         section_label_stop: "停止とミュート"
         # おしゃべりAIのホットキー（#1501）。対話を始めるものはない。始めるときは必ず先に同意を取る。
-        talk_ai_section_label: "おしゃべりAI"
-        talk_ai_section_desc: "開いている対話にだけ働きます。対話を始めるときは、おしゃべりAIのページで毎回同意を確かめます。"
         error_in_use: "「{{action_name}}」のホットキー（{{hotkey}}）は他で使用されているため登録できません。"
         error_failed_to_register_at_launch: "「{{action_name}}」のホットキー（{{hotkey}}）は他のアプリケーションで使用されているため利用できません。"
-        error_failed_to_register_all: "ホットキーを登録できなかったため、どのホットキーも使えません。設定を開いて閉じると、もう一度登録します。"
-        error_window_restore_failed: "ASTAROTのウィンドウを元に戻せませんでした。タスクバーかトレイから開いてください。"
-        error_window_minimize_failed: "ASTAROTのウィンドウを最小化できませんでした。"
         toggle_vrct_visibility:
             label: "ASTAROTの最小化/アクティブ化の切り替え"
         toggle_translation:
@@ -1407,10 +1153,6 @@ config_page:
         talk_ai_resume:
             label: "代理会話を再開する"
         # 定型文のホットキーは定型文のページにある（#445）。この行はそこへ案内する。
-        saved_phrases_pointer:
-            label: "定型文"
-            desc: "定型文を送るホットキーは、その文のそばで設定します。"
-            action: "ホットキーを設定"
 
     # 定型文（#445）: 8つの枠。それぞれをホットキーかコントロールパネルから送る。
     saved_phrases:
@@ -1587,7 +1329,6 @@ config_page:
             error_no_speech_build: "同梱のspeech.cppが見つかりません。アプリを入れ直してください。"
             error_devices_unreadable: "speech.cppがGPUの一覧を返しませんでした。"
             table_caption: "機器ごとの結果"
-            column_device: "機器"
             column_tts: "読み上げ"
             column_asr: "音声認識"
             cpu: "CPU"
@@ -1705,18 +1446,13 @@ vr_panel:
 
 realtime:
   title: "リアルタイム字幕"
-  scope: "字幕ログと、有効にした大きいオーバーレイに表示します。再起動後は停止した状態になります。メイン画面のマイクと聞き取りのスイッチでこの字幕を開始・停止します。Windowsでは、音声認識のエンジンに「ローカル（speech.cpp）」を選んでいるときだけスイッチがこの字幕を使います。ほかのエンジンでは、スイッチは従来の録音を使い、外部サーバーのときはこの字幕を下の開始ボタンで動かします。字幕を開始すると同じ入力のレベルメーターを停止します。マイクの字幕が動いている間は、代わりにマイク入力のスイッチの名前の下に小さなレベルメーターを出します。"
   server_help: "ASRモデルとSilero VADを読み込んだローカルのspeech.cppサーバーに接続します。"
   url: "ASRサーバーURL"
   model: "ASRモデル"
-  select_model: "ASRモデルを選択"
   unavailable: "利用不可"
-  refresh_models: "ASRモデル一覧を更新"
   refresh_devices: "音声デバイス一覧を更新"
   mic: "マイク入力の字幕"
   speaker: "聞き取りの字幕"
-  mic_input: "マイク"
-  speaker_input: "聞き取りの出力先"
   mic_language: "マイク入力の言語"
   speaker_language: "聞き取りの言語"
   # #1242: 同梱サーバーでの聞き取りだけのモデル。
@@ -1725,19 +1461,11 @@ realtime:
   listening_same: "マイク入力と同じ"
   listening_same_named: "マイク入力と同じ（{{model}}）"
   listening_own_file: "自分のファイル"
-  select_device: "デバイスを選択"
   disconnected: "切断されています。デバイスを選び直してください"
-  speaker_help: "ゲーム専用の出力先を選んでください。共有出力では他のアプリの音声も対象になります。聞き取った音声を自分のマイクやOSCチャットボックスへ再送信することはありません。"
-  start_mic: "マイクの字幕を開始"
-  stop_mic: "マイクの字幕を停止"
-  start_speaker: "聞き取りの字幕を開始"
-  stop_speaker: "聞き取りの字幕を停止"
   state_unknown: "字幕の状態を確認中"
-  state_idle: "字幕は停止中"
   state_starting: "字幕を開始中"
   state_ready: "字幕を表示中"
   state_stopping: "字幕を停止中"
-  state_closed: "字幕は停止中"
   state_failed: "エラーにより字幕を停止しました"
   # #1314 (M-5): under the caption switch's name, which has room for one short line.
   switch_failed: "エラーで止まりました"
@@ -1748,96 +1476,13 @@ realtime:
   mic_wait:
     windows: "マイクがまだ開いていません。ASTAROTにマイクを使わせるかを、Windowsがデスクトップで確認しているかもしれません。そこで許可すると、音声認識が始まります。"
     linux: "マイクがまだ開いていません。マイクがつながっているか、ほかのアプリが使っていないかを確かめてください。開くと音声認識が始まります。"
-  save_help: "入力の設定を変えるとその字幕を停止し、サーバーやモデルを変えると両方の字幕を停止します。"
   auto_language: "自動判定（auto）"
-  auto_help: "自動判定にはQwen3-ASRのように言語を判定できるモデルが必要です。日本語以外を話すプレイヤーがいるなら、聞き取りにそのようなモデルを使ってください。同梱ASRサーバーでは、「お使いのPCで動かす（speech.cpp）」の「聞き取りのモデル」で選べます。マイク入力のモデルは変わりません。"
   # The default (#1510): the captions hear what the Device page chose, as the API engines do.
-  follow_devices_mic: "デバイスのページと同じ"
-  follow_devices_speaker: "デバイスのページと同じ"
-  follow_devices_help_mic: "「デバイス」のページで選んだマイクを、APIのエンジンと同じく聞きます。ここで別の入力を選ぶのは、字幕だけそれを上書きするときです。"
-  follow_devices_help_speaker: "「デバイス」のページで選んだスピーカーを、APIのエンジンと同じく聞きます。ここで別の出力先を選ぶのは、字幕だけそれを上書きするときです。"
-  follow_default_mic: "システムの既定の入力に従う"
-  follow_default_speaker: "システムの既定の出力に従う"
-  follow_default_help: "字幕の開始時にシステムの既定を読み取り、停止するまでそのデバイスを使います。ASTAROTの仮想デバイスと、既定のマイクになっている仮想ケーブルは対象にしません。"
   silence: "話し終わりとみなす無音の長さ"
-  silence_default: "既定（0.4秒）"
-  silence_seconds: "{{seconds}}秒"
-  silence_help: "この長さの無音が続くと発話を確定し、翻訳やチャットボックス、読み上げに送ります。短くすると結果が早く出ますが、文の途中の間でも区切られやすくなり、1つの文が複数のメッセージに分かれることがあります。変更すると両方の字幕を停止します。"
-  vad_threshold: "発話を拾う感度（しきい値）"
-  vad_threshold_default: "既定（サーバーに任せる）"
-  vad_threshold_help: "声と判定するのに要る確からしさです。小さくすると小さな声や出だしも拾いますが、雑音も声として拾いやすくなります。大きくすると雑音を拾いにくくなりますが、小さな声を落とすことがあります。周りがうるさいときは大きく、声が小さいときは小さくしてください。変更すると両方の字幕を停止します。"
-  vocabulary: "用語辞書"
-  vocabulary_help: "音声認識と読み上げと翻訳で、用語の書き方と読みをそろえます。音声認識の結果はどのエンジンでも登録した書き方に直し、日本語の読み上げは登録した読みで読みます。AIの翻訳エンジンには文に出てくる語を名前として伝えます。1項目に1語を書き、必要なら「=」のあとに読みをカンマ区切りで続けます（例: VRChat=ブイアールチャット,ブイチャ）。読みが普段の言葉と同じだと、その言葉も書き換わります。Haas-jaにはキーワードとして、Qwen3-ASRには短いヒントとして渡します。登録した語ごとに、言っていない語が書かれる可能性が少し増えるため、必要な語だけにしてください。辞書を変えると動作中の字幕は停止します。"
-  vocabulary_builtin: "内蔵のVRChat用語を使う"
-  vocabulary_user: "追加した用語"
-  vocabulary_add: "用語を追加"
-  vocabulary_remove: "{{term}}を削除"
-  vocabulary_remove_short: "削除"
   # #792: the dictionary in use, one list: the user's own terms and the built-in terms with the
   # user's changes. Terms are added at its head. A built-in term left as it ships follows a newer
   # app's list.
-  vocabulary_list_one: "辞書の用語（{{count}}語）"
-  vocabulary_list_other: "辞書の用語（{{count}}語）"
-  vocabulary_list_about: "辞書の作り方"
-  vocabulary_new_written: "表記"
-  vocabulary_new_written_placeholder: "猫丸"
-  vocabulary_new_readings: "読み（「、」で区切る。省ける）"
-  vocabulary_new_readings_placeholder: "ねこまる"
-  vocabulary_add_done: "「{{term}}」を追加しました。保存すると使われます。"
-  vocabulary_add_builtin: "内蔵の用語「{{term}}」の読みを変えました。保存すると使われます。"
-  vocabulary_add_duplicate: "「{{term}}」は辞書にあります。読みを変えるときは、その行の「読みを変える」を使います。"
-  vocabulary_add_invalid: "表記は48字までで、「,」と「=」は使えません。読みは8個まで、1つ32字までです。"
-  vocabulary_add_full: "自分で追加した用語と読みを変えた内蔵の用語が、合わせて上限の2,000語に達しています。"
-  vocabulary_list_help: "内蔵のVRChat用語と、自分で追加した用語を合わせた辞書です。一覧の上の欄で用語を足せます。内蔵の用語は、読みを変えたり外したりできます。変更は自分の設定として保存し、アプリを更新しても残ります。変えていない内蔵の用語は、更新で用語が増えたり読みが直ったりすると、新しい内容に従います。自分で追加した用語と読みを変えた内蔵の用語は、合わせて2,000語までです。読みが短い用語や、読みが普通の言葉と同じ用語は、関係のない言葉に誤って当てはまりやすくなります。"
   # #792: the dictionary written out to a file and read back from one.
-  vocabulary_import: "ファイルから読み込む"
-  vocabulary_export: "ファイルに書き出す"
-  vocabulary_export_open: "書き出したフォルダーを開く"
-  vocabulary_export_done: "「{{file}}」に書き出しました。"
-  vocabulary_export_failed: "書き出せませんでした。もう一度試してください。"
-  vocabulary_import_done: "辞書をファイルの内容に置き換えました。"
-  vocabulary_import_counts: "自分で追加した用語 {{own}}、読みを変えた内蔵の用語 {{changed}}、外した内蔵の用語 {{removed}}"
-  vocabulary_import_nothing: "読み込みました。辞書はファイルの内容と同じでした。"
-  vocabulary_import_empty: "ファイルに用語がありませんでした。辞書は変えていません。"
-  vocabulary_import_skipped: "読み込まなかった行：{{parts}}。"
-  vocabulary_import_separator: "、"
-  vocabulary_import_invalid_one: "書き方が合わない{{count}}行"
-  vocabulary_import_invalid_other: "書き方が合わない{{count}}行"
-  vocabulary_import_duplicate_one: "同じ表記が重なった{{count}}行"
-  vocabulary_import_duplicate_other: "同じ表記が重なった{{count}}行"
-  vocabulary_import_over_one: "上限の2,000語を超えた{{count}}行"
-  vocabulary_import_over_other: "上限の2,000語を超えた{{count}}行"
-  vocabulary_import_unreadable: "ファイルを読めませんでした。文字のファイル（.txt）を選んでください。"
-  vocabulary_import_too_large: "ファイルが大きすぎます。3 MBまでのファイルを選んでください。"
-  vocabulary_url: "辞書ファイルのURL"
-  vocabulary_url_import: "URLから読み込む"
-  vocabulary_url_fetching: "URLのファイルを取得しています…"
-  vocabulary_url_done: "辞書をURLのファイルの内容に置き換えました。"
-  vocabulary_url_nothing: "読み込みました。辞書はURLのファイルの内容と同じでした。"
-  vocabulary_url_empty: "URLのファイルに用語がありませんでした。辞書は変えていません。"
-  vocabulary_url_invalid: "このURLからは読み込めません。「https://」で始まり、ユーザー名やパスワード、トークンなどの秘密の情報を含まないURLを入れてください。"
-  vocabulary_url_failed: "URLのファイルを取得できませんでした。URLが合っているか、ネットにつながっているかを確かめてください。"
-  vocabulary_url_too_large: "URLのファイルが大きすぎます。3 MBまでのファイルにしてください。"
-  vocabulary_url_unreadable: "URLの中身を辞書として読めませんでした。Webページではなく、文字のファイル（.txt）そのもののURLを入れてください。"
-  vocabulary_no_reading: "読みなし"
-  vocabulary_pages: "用語の一覧のページ"
-  vocabulary_page: "{{from}}〜{{to}}語目（全{{total}}語）"
-  vocabulary_page_previous: "前の{{size}}語"
-  vocabulary_page_next: "次の{{size}}語"
-  vocabulary_change_readings: "読みを変える"
-  vocabulary_change_readings_of: "{{term}}の読みを変える"
-  vocabulary_readings_of: "{{term}}の読み（「、」で区切る）"
-  vocabulary_readings_apply: "決定"
-  vocabulary_readings_cancel: "取り消す"
-  vocabulary_readings_invalid: "読みは8個まで、1つ32字までです。「=」は使えません。"
-  vocabulary_readings_full: "自分で追加した用語と読みを変えた内蔵の用語が、合わせて上限の2,000語に達しているため、読みを変えられません。"
-  vocabulary_restore: "元に戻す"
-  vocabulary_restore_of: "{{term}}の読みを元に戻す"
-  vocabulary_take_out: "外す"
-  vocabulary_take_out_of: "{{term}}を外す"
-  vocabulary_put_back: "戻す"
-  vocabulary_put_back_of: "{{term}}を戻す"
-  vocabulary_restore_all: "内蔵の用語をすべて元に戻す"
 
 # #1308 ★1: each input's speech recognition model on the bundled server, side by side.
 source_models:
@@ -1904,45 +1549,9 @@ realtime_toggle:
 
 # A Mic input or Listening switch that cannot turn on because speech recognition misses something:
 # the dialog that fixes it where the switch is (#1225).
-recognition_fix:
-  title: "{{name}}をまだオンにできません"
-  models_body: "お使いのPCで音声認識をするには、音声認識のモデルが必要です。初期設定で、取得するモデルとその大きさを確かめ、同意したときだけ取得します。"
-  get_models: "おすすめのモデルを取得"
-  language_auto_body: "今の音声認識モデルは、話されている言語を判定できません。話されている言語を選ぶか、言語を判定できるモデルを取得してください。"
-  language_body: "今の音声認識モデルは、選んだ言語を認識できません。認識できる言語を選んでください。"
-  language_label: "話されている言語"
-  use_language: "この言語にしてオンにする"
-  detect_heading: "言語を判定できるモデル"
-  detect_body: "{{model}}は{{count}}の言語を認識し、どの言語が話されているかを判定します。確認の画面で大きさとライセンスを示してから取得します。用意ができると音声認識のモデルになり、{{name}}がオンになります。"
-  # #1242: 聞き取りには聞き取りだけのモデル。マイク入力のモデルはそのまま。
-  detect_body_listening: "{{model}}は{{count}}の言語を認識し、どの言語が話されているかを判定します。確認の画面で大きさとライセンスを示してから取得します。用意ができると聞き取りだけがこのモデルを使い、マイク入力のモデルはそのままで、聞き取りがオンになります。"
-  open_setting: "設定を開く"
-  # #1308 N-14: a bundled server that was busy, slow or gone is tried again.
-  turn_on_again: "もう一度オンにする"
-  close: "閉じる"
-  # #1314 (M-3): the bundled speech.cpp is missing or fails its check; installing the app again fixes it.
-  bundle_body: "同梱の音声認識サーバー（speech.cpp）が見つからないか壊れているので、起動できません。ASTAROTを入れ直すと元に戻ります。"
-  open_install_guide: "入れ直す手順を開く"
-  model_ready: "新しい音声認識モデルを設定しました。"
-  # #517: a model file the server could not use, downloaded again in the same place.
-  damaged_heading: "モデルをもう一度取得する"
-  damaged_body: "このモデルのファイルはお使いのPCにありますが、サーバーが読めませんでした。壊れているか、途中までしかない可能性があります。確認の画面で大きさとライセンスを示してから取得します。元に戻ると、{{name}}がオンになります。"
-  # モデルのファイルが、取得したときの大きさでPCにない（消えた、途中で切れた）。
-  damaged_body_missing: "このモデルのファイルがお使いのPCに見つからないか、取得したときと大きさが違います。確認の画面で大きさとライセンスを示してから取得します。元に戻ると、{{name}}がオンになります。"
-  # 複数のモデルのうち、取得したときの大きさのファイルがPCにないものと、サーバーが読めなかったものがある。
-  damaged_body_mixed: "これらのモデルには、ファイルがお使いのPCに見つからないか取得したときと大きさが違うものと、サーバーが読めなかったものがあります。確認の画面でそれぞれの大きさとライセンスを示してから取得します。元に戻ると、{{name}}がオンになります。"
-  model_back: "音声認識モデルをもう一度取得しました。"
-  # #517（PR #1806 の判断 1）: 取得の開始に応答がなかったので、自動では適用もオンもしない。
-  start_unanswered: "取得の応答がなかったので、{{name}}は自動ではオンになりません。もう一度取得したモデルは、取得が終わると元の場所に戻ります。そのあとで{{name}}をオンにしてください。言語を判定できるモデルは、取得が終わってから、設定 → 音声認識（ASR）の「マイク入力のモデル」か「聞き取りのモデル」で選んでください。"
-  # #1242: 聞き取りのモデルがマイク入力のモデルと一緒に収まらない。両方で1つのモデルに。
-  share_body: "聞き取りの音声認識モデルが、マイク入力のモデルと一緒にはGPUのメモリに収まりません。聞き取りにもマイク入力のモデルを使うか、マイク入力をオフにしてから聞き取りをもう一度オンにしてください。"
-  use_shared: "聞き取りにも{{model}}を使ってオンにする"
-  mic_model: "マイク入力のモデル"
-  server_running: "新しいモデルは取得しましたが、同梱ASRサーバーが動いている間は設定できません。マイク入力と聞き取りをオフにしてから、設定 → 音声認識（ASR）の「マイク入力のモデル」か「聞き取りのモデル」で選んでください。"
 
 speech_servers:
     # The closed fold of a server group with the paths of a model of one's own (#1266).
-    own_model: "自分のモデル"
     setup_title: "モデルとサーバー"
     model_set: "モデル設定済み"
     model_unset: "モデル未設定"
@@ -1952,31 +1561,13 @@ speech_servers:
     multilingual: "多言語TTS"
     asr: "ASR + VAD"
     model: "モデルGGUFのパス"
-    vad_model: "VAD GGUFのパス"
-    diarization_model: "話者分離GGUFのパス（任意）"
-    diarization_help: "指定すると聞き取りの字幕に話者のラベル（A、B…）が付きます。声の特徴から推定するので名前は分からず、似た声は同じ話者になることがあります。字幕が出るまでの時間が少し延びます。空にすると話者は付きません。GPUが要ります。サーバーがCPUで動いているときは、モデルがあっても話者を付けません。"
-    voice_file: "声GGUFのパス（任意）"
     device: "推論デバイス"
-    device_named: "{{label}}（{{name}}）"
-    device_missing: "{{name}}（見つかりません）"
-    device_integrated: "{{label}}（{{name}}）は内蔵GPUのため選べません"
-    device_help: "選べるのはCPUと独立GPUです。内蔵GPUは使いません。「自動」と「GPU」は独立GPUを使い、複数あればメモリの多いほうを選びます。独立GPUがなければ「自動」はCPUで動きます。AMD、Intel、NVIDIAのどれでも同じです。RVCと同じGPUで動かすとRVCが止まりやすくなることがあります。"
-    cpu_build_separate: "「CPU」はVulkanを使わないCPU用のspeech.cppで動きます。「自動」もGPUを使えないときはこれで動きます。"
-    cpu_build_shared: "「CPU」を選ぶと、VulkanがなくてもCPUでspeech.cppを動かせます。"
-    gpu_build_unavailable: "GPU用のspeech.cppが起動しません。Vulkanローダー（libvulkan.so.1）がないのかもしれません。「自動」と「CPU」はCPU用のspeech.cppで動きます。GPUを使うにはVulkanローダーのパッケージ（libvulkan1かvulkan-loader）とGPUのVulkanドライバーを入れてから、このページを開き直してください。"
-    low_latency: "低遅延待機（Irodori-TTS・GPU）"
-    low_latency_help: "サーバーの起動中は、TTSがオフでもGPUで無音の待機計算を続け、最初の読み上げを速くします。消費電力が増え、ゲームとGPUを取り合うことがあります。変更はサーバーが止まっているときだけできるので、先に「テキスト読み上げ（TTS）」をオフにしてください。遅延を保証する設定ではありません。"
-    low_latency_warming: "低遅延待機を準備中"
-    low_latency_ready: "低遅延待機中"
-    low_latency_failed: "エラーのため低遅延待機を停止しました。通常のTTSは利用できます。再試行するには「テキスト読み上げ（TTS）」をオフにしてからオンにしてください。"
-    low_latency_stopped: "低遅延待機は停止中"
     # Whether the launch starts the servers the switches would start, before any of them (#1154).
     start_at_launch: "起動時にASR・TTSサーバーを事前起動"
     start_at_launch_help: "ASTAROTの起動時に、設定済みの機能が使う同梱サーバーを先に起動します。最初にスイッチを入れたとき、モデルの読み込みを待たずに済みます。機能のスイッチはオンになりません。サーバーは、その機能のスイッチを入れてから切ると止まります。動いている間は、そのサーバーのモデルと推論デバイスを変えられません。モデルの読み込みにはメモリとGPUを使うので、その日に使わない機能の分も使います。次の起動から有効です。"
     auto: "自動"
     cpu: "CPU"
     gpu: "GPU"
-    save: "サーバー設定を保存"
     reload: "サーバー設定を再読込"
     state_stopped: "停止中"
     state_preparing: "モデルを読み込み中"
@@ -1985,42 +1576,15 @@ speech_servers:
     state_failed: "失敗"
     state_unknown: "状態未確認"
     # Each server's state when the ASR + VAD row runs two: Mic input's, and Listening's own (#1396).
-    state_of_asr: "マイク入力: {{state}}"
-    state_of_asr_listening: "聞き取り: {{state}}"
     external: "外部サーバー"
     bundled: "同梱サーバー"
     japanese_selection: "日本語のサーバー"
     multilingual_selection: "多言語のサーバー"
-    asr_selection: "ASRサーバー"
-    notices:
-        speech_server_cpu_fallback: "CPUで動いています。GPU用のspeech.cppが起動しなかったので「自動」はCPU用で動かしています。GPUを使うにはVulkanローダー（libvulkan.so.1）を入れてください。次にサーバーが起動したときから使います。"
     errors:
-        speech_bundle_missing_or_invalid: "同梱のspeech.cppが見つからないか、検査に通りません。配布版を入れ直してください。開発環境ではbuild/speechcppを用意してください。"
-        speech_server_launch_failed: "サーバーを起動できませんでした。モデルファイルと「推論デバイス」を確認してから、もう一度試してください。"
-        speech_server_exited: "サーバーが予期せず停止しました。モデルファイルと「推論デバイス」を確認してから、もう一度試してください。"
         speech_server_out_of_memory: "メモリが不足しています。他のGPUアプリを停止するか、CPUを選択してから、もう一度試してください。"
-        speech_server_vulkan_missing: "Vulkanのライブラリが見つかりません（Windowsはvulkan-1.dll、Linuxはlibvulkan.so.1）。GPUドライバーを入れるか更新してください。LinuxではVulkanローダーのパッケージ（libvulkan1かvulkan-loader）を入れるか「CPU」を選んでも動きます。そのあとでもう一度試してください。"
-        speech_server_device_failed: "この「推論デバイス」ではモデルを動かせませんでした。GPUドライバーを更新するか、別のデバイスかCPUを選んでから、もう一度試してください。"
-        speech_server_start_timeout: "モデルの読み込みに時間がかかりすぎました。小さいモデルか別の「推論デバイス」を選んでから、もう一度試してください。"
-        speech_server_readiness: "サーバーが起動しましたが、応答を確認できませんでした。もう一度試してください。"
-        speech_server_model_tasks: "このモデルはこのサーバーの用途（読み上げ・認識）に合いません。モデルファイルを確認してください。"
-        speech_server_model_unreadable: "サーバーがモデルファイルを読めませんでした。ファイルが壊れているか、途中までしかない可能性があります。モデルのカードからもう一度取得するか、別のファイルを選んでください。"
         speech_server_model_too_new: "このサーバーのモデルファイルには、新しい版のASTAROTが必要です。設定 → アップデートでASTAROTを更新するか、別のファイルを選んでください。"
-        speech_server_model_unsupported: "このサーバーのモデルファイルは、この版のASTAROTでは使えない種類のモデルです。別のファイルを選んでください。"
-        speech_server_protocol: "サーバーから想定外の応答がありました。もう一度試してください。"
-        speech_server_cleanup_unconfirmed: "前回のサーバーの停止を確認できません。ASTAROTを再起動してください。"
-        speech_server_notification_failed: "サーバーの停止をアプリに伝えられませんでした。ASTAROTを再起動してください。"
-        speech_server_model_invalid: "このサーバーに使えるモデルがありません。モデルファイルに既存のGGUFファイルを指定してから、もう一度試してください。"
-        speech_server_start_failed: "サーバーを起動できませんでした。モデルファイルと「推論デバイス」を確認してから、もう一度試してください。"
         speech_server_busy: "サーバーを停止しているところです。少し待ってから、もう一度試してください。"
-        speech_server_settings_invalid: "設定を保存できませんでした。入力した値を確かめてください。"
-        speech_server_closed: "ASTAROTを終了しているため、サーバーを起動できません。"
-        speech_server_stale_start: "サーバーの状態が途中で変わりました。状態を確かめてから、もう一度試してください。"
-        speech_server_request_invalid: "要求の形が正しくありませんでした。もう一度操作してください。"
-        speech_server_request_failed: "サーバーの操作を完了できませんでした。もう一度操作してください。"
         speech_server_not_ready: "サーバーが応答していません。もう一度試してください。"
-        speech_server_profile_invalid: "サーバーの種類が正しくありませんでした。もう一度操作してください。"
-        speech_server_single_use: "このサーバーの起動の準備は使い終わっています。もう一度試してください。"
 
 app_update:
     beta_channel: "（ベータ版）"
@@ -2040,11 +1604,9 @@ app_update:
     policy:
         install: "新しい版はGitHubのリリースから取得し、署名を確かめてから入れます。更新するとASTAROTは再起動します。設定とダウンロードしたモデルはそのまま残ります。"
         windows_portable: "ZIP版はアプリ内では更新できません。新しい版はリリースのページから入手してください。インストーラー版なら、アプリ内で更新できます。"
-        linux_archive: "tar.gz版はアプリ内では更新できません。新しい版はリリースのページから入手してください。AppImage版なら、アプリ内で更新できます。"
         appimage_read_only: "このAppImageは書き込めない場所にあるため、アプリ内では更新できません。AppImageを置いた方法（パッケージなど）で更新してください。"
         package_manager: "パッケージマネージャー（deb・rpm）で入れたASTAROTです。更新もパッケージマネージャーで行います。アプリは更新を確認しません。"
         disabled: "この版では、アプリ内の更新を使いません。"
-    restarting_after_failure: "更新を入れられませんでした。今の版のままASTAROTを再起動します。"
     errors:
         update_check_failed: "更新を確認できませんでした。ネットワークの接続を確かめて、あとでもう一度確認してください。"
         update_metadata_missing: "リリースのページに、この版向けの更新の情報がまだありません。"
@@ -2052,31 +1614,18 @@ app_update:
         update_signature_invalid: "ダウンロードした更新の署名を確かめられなかったため、入れませんでした。今の版はそのまま使えます。"
         update_install_failed: "更新を入れられませんでした。今の版はそのまま使えます。"
         update_not_checked: "先に更新を確認してください。"
-        update_busy: "更新の確認かダウンロードが進んでいます。終わるまでお待ちください。"
         update_unsupported: "このASTAROTはアプリ内では更新できません。"
-        update_forbidden: "このASTAROTはアプリ内では更新できません。"
 
 fork_distribution:
     releases: "ASTAROTの配布ページ"
 
 # A place in a settings form to drop files from the desktop (FileDropZone).
-file_drop:
-    title: "{{kinds}} のファイルをここにドロップ"
-    drop_here: "ここにドロップ（{{kinds}}）"
-    release: "放すとパスが入ります"
-    wrong_kind: "ここに入れられるのは {{kinds}} のファイルだけです"
-    done: "{{names}} を入れました"
-    save_hint: "保存すると使えます。"
-    done_skipped: "ほかのファイルは入れていません。保存すると使えます。"
 
 path_picker:
     choose_file: "ファイルを選択"
     choose_folder: "フォルダーを選択"
     choose_file_for: "「{{field}}」のファイルを選択"
-    choose_folder_for: "「{{field}}」のフォルダーを選択"
-    filter: "ファイル（{{patterns}}）"
     file_picker_unavailable: "ファイル選択を開けませんでした。ファイルの絶対パスを直接入力してください。"
-    folder_picker_unavailable: "フォルダー選択を開けませんでした。フォルダーの絶対パスを直接入力してください。"
 
 voice_ui:
     # 日本語を読み上げるエンジン（ADR-008）。利用者が自分で入れて起動するエンジンにつなぐ。
@@ -2370,26 +1919,7 @@ quick_chat:
     open: "入力の小窓を開く"
     shortcut_hint: "小窓を開くキーを設定できます。Escで閉じても下書きは残ります。"
     clear_shortcut: "ショートカットを解除: {{action}}"
-    wayland_portal: "ネイティブWaylandではデスクトップのショートカット機能（GlobalShortcuts portal）で登録します。初回は設定を閉じるとデスクトップの確認画面が開きます。KDEでは、ここで設定したキーがデスクトップ側にも反映されます。"
-    portal_failed: "デスクトップにショートカットを登録できませんでした（{{code}}）。ボタンから小窓を開けます。"
-    portal_key_kept: "「{{action_name}}」の{{wanted}}をデスクトップに設定できませんでした（他のショートカットと重複している可能性があります）。現在は{{hotkey}}で動作します。別のキーを設定してください。"
-    portal_lost_reconnecting: "デスクトップのショートカット機能との接続が切れたため、ホットキーが効かなくなりました。もう一度登録しています…"
-    portal_lost: "デスクトップのショートカット機能との接続がまた切れたため、ホットキーが効きません。設定を開いて閉じると、もう一度登録します。小窓はボタンから開けます。"
-    portal_not_restored: "ホットキーを登録できず、前のキーにも戻せませんでした。今はどのホットキーも効きません。設定を開いて閉じると、もう一度登録します。小窓はボタンから開けます。"
-    portal_errors:
-        portal_cancelled: "デスクトップの確認画面で登録が取り消されました。設定を開いて閉じるともう一度確認画面が開きます。"
-        portal_timeout: "デスクトップの確認画面への応答がありませんでした。設定を開いて閉じるともう一度登録します。"
-        portal_shortcuts_unsupported: "このデスクトップはGlobalShortcuts portalに対応していません。ボタンから小窓を開けます。"
-        portal_app_id_unavailable: "デスクトップがASTAROTの登録を受け付けなかったため、ショートカットを使えません。ASTAROTのデスクトップファイルを見つけられる、新しいxdg-desktop-portalが必要です。ボタンから小窓を開けます。"
-        portal_desktop_file_failed: "ショートカット登録に必要なデスクトップファイルを作れませんでした。~/.local/share/applicationsの書き込み権限を確認してください。"
-        portal_unavailable: "デスクトップのportalに接続できませんでした。xdg-desktop-portalが動作しているか確認してください。"
-        portal_shortcut_invalid: "デスクトップで使えないキーがショートカットに入っているため、ショートカットを登録できませんでした。そのショートカットを別のキーで記録し直してください。小窓はボタンから開けます。"
-    xwayland_hint: "XWaylandでは、別のWaylandアプリを操作中にデスクトップ側がキーやフォーカスの移動を制限する場合があります。"
-    platform_unknown: "ショートカットの対応環境を確認できませんでした。設定画面を開き直してください。"
-    open_failed: "小窓の表示または入力フォーカスの移動に失敗しました。ホットキー設定からもう一度開いてください。"
-    quick_chat_not_ready: "送信できませんでした。下書きは残しています。本体の起動が完了し、設定画面が閉じていることを確認してください。"
     quick_chat_unconfirmed: "送信済みの可能性があります。再送すると同じ文が2回届くことがあります。"
-    quick_chat_busy: "別のメッセージを本体に受け渡しています。"
 
 voice_setup_errors:
     managed_setup_conflict: "既存の仮想マイク設定と競合しています。既存のデバイス・設定は置き換えていません。"
@@ -2501,12 +2031,10 @@ model_downloads:
     catalog_error: "モデルの一覧を読み込めませんでした。"
     catalog_empty: "利用できるモデルはありません。"
     catalog_retry: "再試行"
-    hardware_title: "GPUとメモリ"
     exact_bytes: "{{bytes}} バイト"
     title: "既定モデルのダウンロード"
     loading: "モデル一覧を読み込んでいます…"
     # The retry while the catalog has not arrived. It asks the core for the model list again (#1674).
-    reload_catalog: "モデル一覧を再読み込み"
     link_error: "ブラウザでリンクを開けませんでした。表示されたURLをコピーして開いてください。"
     help: "提供元と利用条件を確認してから取得します。翻訳モデルの起動時ダウンロードへの同意とは別の操作です。"
     review: "取得内容を確認"
@@ -2518,7 +2046,6 @@ model_downloads:
     breakdown: "内訳"
     provider: "提供元：{{provider}}"
     license_links: "利用条件・ライセンス"
-    model_card: "モデルカードと利用条件"
     connection_notice: "Hugging Faceとそのファイル配信サービスに接続します。大容量の通信と空き容量が必要です。通信料が発生する場合があります。"
     no_start: "取得とパスの適用だけでは、モデルの読込み・発声・サーバー起動・マイク開始は行いません。"
     consent: "ライセンスと容量を確かめ、ダウンロードに同意します。"
@@ -2563,10 +2090,7 @@ model_downloads:
     cancel: "ダウンロードを取消"
     cancel_named: "ダウンロードを取消（{{name}}）"
     progress: "モデルのダウンロード進捗"
-    apply: "モデルパスを適用"
-    apply_hint: "照合しました。適用すると、取得したモデルのパスを設定に入れます。"
     blocked: "対象のサーバーや音声入力を停止してから適用してください。設定の保存中は保存が終わるまでお待ちください。"
-    blocked_edited: "このダウンロードで置き換えるパスに未保存の編集があります。保存または破棄してから適用してください。"
     notice_irodori: "speech.cpp 0.9.0用の日本語TTSです。モデルとcodecはMIT、codecの基盤はApache-2.0です。提供元は無断の声の模倣・なりすましや、誤解を招く合成音声の生成を禁止しています。参照音声を使わなくても実在する声に偶然似る場合があります。モデルカードの条件を確認してください。"
     notice_irodori_large: "speech.cpp 0.10.0以降用の大型の日本語TTSです。文章を読むエンコーダーがGoogleのGemmaに由来するので、Gemmaの利用規約と禁止用途のポリシーに従います。codecはMITで、その基盤はApache-2.0です。提供元は無断の声の模倣やなりすまし、誤解を招く合成音声の生成を禁止しています。GPUメモリを4 GiB前後使い、最初の音が出るまで数秒かかります。モデルカードと利用規約を確認してください。"
     notice_irodori_v5: "speech.cpp 0.15.0以降用の日本語TTSです。モデルとcodecはMIT、codecの基盤はApache-2.0です。v4.1 MFより読み誤りが少ない一方で（speech.cppによる測定ではCER 2.2%と6.1%）、声が出るまでに時間がかかり、読み上げ中はGPUメモリを4 GiB近く使います。提供元は無断の声の模倣・なりすましや、誤解を招く合成音声の生成を禁止しています。参照音声を使わなくても実在する声に偶然似る場合があります。モデルカードの条件を確認してください。"
@@ -2584,7 +2108,6 @@ model_downloads:
     notice_translation_m2m100_1_2b: "M2M100 1.2BをONNX Runtime用に変換したローカル翻訳モデルです。お使いのPCで動き、翻訳する文章を送信することはありません。翻訳の間は約2.2 GiBのメモリを使います。既定のM2M100 418Mは変わらず、このモデルは選んだときだけ使います。"
     notice_haas: "speech.cpp 0.9.4以降用の、句読点付きで書き起こす日本語音声認識モデルです。Third Intelligence提供、sakasegawa変換、Apache-2.0です。利用前にモデルカードを確認してください。"
     notice_haas_15: "Third IntelligenceがApache-2.0で公開し、sakasegawaがGGUFに変換しました。日本語に句読点を付けて「ええと」なども残します。VulkanでVRAMに余裕があればQ8_0を、CPUではQ4_Kをおすすめします。"
-    rvc_requirements: "取得するのはRVC音声モデルと検索インデックス（.index）だけです。変換にはRVCの実行環境（Python環境・HuBERT・RMVPE）も必要です。取得完了だけでは変換の準備完了になりません。"
     notice_qwen_asr: "30言語を認識し、話している言語も自動で判定する音声認識モデルです。Qwenチーム提供、sakasegawa変換、Apache-2.0です。1.7Bは0.6Bより誤りが少ない一方で容量とメモリを多く使います（speech.cppによるCommon Voice日本語での測定ではCER 9.49%と11.89%）。利用前にモデルカードを確認してください。"
     notice_reazonspeech: "句読点付きで書き起こす日本語専用の音声認識モデルです。Reazon Research提供（ReazonSpeech v2.0コーパスで学習）、sakasegawa変換、Apache-2.0です。利用前にモデルカードを確認してください。"
     notice_kanaria: "Parakeet Inc.がReazonSpeech k2 v2を追加学習してONNXに変換し、sakasegawaがGGUFに変換して量子化しました。ライセンスはApache-2.0です。エンコーダーにはModernBERT-Ja-70M（MIT、Copyright (c) 2025 SB Intuitions）を使っています。"
@@ -2594,7 +2117,6 @@ model_downloads:
     notice_nemotron_asr: "多言語の大きな音声認識モデルです（300億パラメーターのうち40億が動く）。いちばん小さいファイルでも約19 GB（17.7 GiB）あり、ファイル全体がGPUとPCのメモリに収まる必要があります。VRChatと一緒に使うには、メモリに大きな余裕があるPCが要ります。NVIDIA提供、sakasegawa変換、OpenMDW-1.1です。利用前にモデルカードとライセンスを確認してください。"
     notice_cohere_asr: "日本語、英語、中国語、韓国語など14言語を認識し、話している言語も自動で判定する音声認識モデルです。Cohere Labs提供、sakasegawa変換、Apache-2.0です。2.0はNanoより誤りが少ない一方で容量とメモリを多く使います（speech.cppによるasr-ja-benchでの測定ではCER 5.73%と8.02%）。利用前にモデルカードを確認してください。"
     notice_silero: "speech.cpp 0.8.0以降用の、言語を問わず発話区間を検出するVADモデルです。Silero Team提供、sakasegawa変換、MITです。"
-    asr_requirements: "同梱ASRサーバーにはVADのモデルも要ります。VADのモデルがまだなければ、音声認識のモデルと一緒に取ります。取得が終わっただけでは認識を始めません。"
     # A recognition model's review that takes the VAD with it (#1266).
     check_vad: "Silero VADは取得済みです。ファイルを照合して音声認識に使う設定にします。"
     apply_after_download: "検証が終わると、このモデルを使う設定になります。サーバーは起動しません。"
@@ -2604,7 +2126,6 @@ model_downloads:
     waiting_for_check: "「{{name}}」のファイル照合を開始できたか確認しています。"
     waiting_for_start: "「{{name}}」の取得を開始できたか確認しています。"
     with_vad_failed: "VADのモデルは一緒に取得できませんでした。{{reason}}「{{section}}」のカードから取得してください。"
-    asr_choice: "speech.cppが提供する認識モデルから選べます。認識できる言語はモデルごとに違い、選んだモデルの下に表示します。日本語以外を話すプレイヤーがいるなら、その言語を認識できるモデル（Qwen3-ASRなど）を選んでください。小さいファイルの種類（Q4_Kなど）は容量とメモリが少なく済みますが、誤りが少し増えることがあります。既定はspeech.cpp自身が取得するファイルです。マイク入力と聞き取りが使うモデルは、上の「マイク入力のモデル」と「聞き取りのモデル」で選びます。違うモデルを使うときはモデルごとにサーバーが動くので、メモリを多く使います。マイク入力のモデルがまだないときは、ここで取得したモデルがマイク入力のモデルになります。"
     # カタログの各モデルの短い説明（カタログの行の profile.summary）。
     summary:
         qwen3_asr_06b: "日本語を含む30言語を文字にし、話している言語も判定します。いろいろな言語のプレイヤーがいる場で使いやすい軽めのモデルです。"
@@ -2630,10 +2151,6 @@ model_downloads:
         irodori_v5_pdd2: "日本語を2ステップで読み上げます。短い発言向けです。長い文章では文が抜けることがあります。長文にはPDD4をお使いください。"
         qwen3_tts_06b: "英語や中国語など10言語を、用意された9人の声で読み上げます。このアプリでは日本語以外の文と、翻訳した文の読み上げに使います。GPUが必要です。"
         qwen3_tts_17b: "0.6Bと同じ言語と声で読み上げる、大きめのモデルです。GPUのメモリを多く使います。"
-    asr_model: "認識モデル"
-    asr_type: "ファイルの種類（量子化）"
-    asr_type_default: "speech.cppの既定"
-    asr_languages: "認識できる言語"
     bundled_asr_proposal:
         title: "同梱のASRサーバーに切り替えますか？"
         body: "いま音声認識は外部サーバーを使う設定です。適用したモデルを使うには、同梱サーバーへの切り替えが必要です。"
@@ -2646,10 +2163,7 @@ model_downloads:
         retry: "もう一度試す"
         switched: "同梱のASRサーバーに切り替えました。"
         kept_external: "外部サーバーのままにしました。設定の「音声認識（ASR）」からいつでも同梱サーバーに切り替えられます。"
-    asr_start: "次の言語では、speech.cppがまずこのモデルを勧めています：{{languages}}"
-    vad_requirements: "適用すると同梱ASRサーバーのVADパスに設定します。どの認識モデルを使う場合も必要です。"
     notice_nemotron_diarization: "speech.cpp 0.9.0以降用の、誰がいつ話したかを推定する話者分離モデルです。最大8人を区別します。NVIDIA提供、sakasegawa変換、OpenMDW-1.1です。利用前にモデルカードとライセンスを確認してください。"
-    diarization_requirements: "適用すると同梱ASRサーバーの話者分離モデルのパスに設定します。使わなくても字幕は出ます。聞き取りの字幕に話者のラベル（A、B…）を付けたいときだけ取得してください。"
     phase_queued: "取得を準備しています。"
     phase_downloading: "モデルをダウンロード中…"
     phase_percent: "{{words}}（{{percent}}%）"
@@ -2668,9 +2182,6 @@ model_downloads:
         phase_cancelled: "ファイルの確認を止めました。"
         phase_failed: "ファイルが確認に通りませんでした。"
         phase_verified: "ファイルは一覧と一致しています。"
-        errors:
-            model_files_changed: "お使いのPCにあるこのモデルのファイルが一覧と一致しません。壊れている可能性があります。取得内容を確認して、もう一度ダウンロードしてください。"
-            download_failed: "ファイルを最後まで読めませんでした。もう一度「ファイルを確かめる」を押してください。"
     errors:
         download_failed: "取得を完了できませんでした。設定は変更していません。接続を確認して再試行してください。"
         hash_mismatch: "ファイルの検証に失敗しました。設定は変更していません。"
@@ -2702,51 +2213,8 @@ model_downloads:
         model_selection_interrupted: "接続が切れました。使用中のモデルを確認し、未設定のモデルをもう一度選んでください。"
         request_unconfirmed: "処理に時間がかかっています。完了を待つか、検証中であればキャンセルしてください。"
 
-    headroom: "残しておくメモリの余裕"
-    headroom_vr: "VRChat・他モデルと併用：2 GiBを残す"
-    headroom_alone: "TTSのみ：0.5 GiBを残す"
     hardware_refresh: "GPUとメモリを再確認"
     hardware_probing: "モデルをロードせずに機器を確認中…"
-    hardware_unknown: "不明"
-    hardware_free: "空き"
-    hardware_total: "合計"
-    hardware_measured: "確認時刻"
-    variant: "モデルの種類"
-    choice_japanese: "Small MFは最初の音がいちばん早く出ます。MFの付かないSmallは時間をかけて生成するので、最初の音まで少し待ちます。Largeは大型で、GPUメモリを多く使い、最初の音まで数秒かかります。"
-    choice_multilingual: "1.7Bは0.6Bより大きなモデルで、GPUメモリを多く使います。"
-    advice_unknown: "GPU情報を取得できません。手動でモデルを選ぶか、再確認してください。"
-    advice_stale: "メモリの情報を読み取ってから2分を過ぎたか、時計が変わりました。選ぶ前に再確認してください。"
-    advice_cpu: "モデルはCPUで動くので、このGPUメモリの目安は当てはまりません。速さと必要なメモリ（RAM）は、別に確かめてください。"
-    advice_shared_memory: "このGPUはシステムのメモリを共有するので、専用のメモリを持つGPUでの目安だけでは、モデルが収まるかを判断できません。"
-    advice_unknown_memory: "GPUは見つかりましたが、メモリの量を読み取れませんでした。メモリの量に基づく推奨は出しません。"
-    advice_low_memory: "この目安では、選んだ余裕を残すと、動作を確かめたどのモデルにも空いているGPUメモリが足りません。ほかのアプリを閉じて再確認するか、省メモリ版を自分で検討してください。"
-    advice_unverified: "これらのモデルには、まだ動作を確かめた記録がないので、推奨は出しません。"
-    advice_fits: "エンジンが使うGPUには、選んだ余裕を残しても、下の推奨のモデルが収まる空きメモリがあります。"
-    multiple_gpus: "GPUが複数あります。エンジンが選ぶ先頭GPUの容量で案内します。複数GPUのメモリは合算しません。"
-    recommended: "空きメモリに応じた推奨"
-    manual_choice: "推奨とは別の種類を選択しています。メモリ量を確認してください。「適用」までは設定を変更しません。"
-    memory_boundary: "モデルに要るメモリの目安です。メモリを確保するものではなく、動くことを保証するものでもありません。参考の測定値と、ASTAROTの動作確認で測ったピークのうち大きい方に25%を足し、さらに選んだ余裕を残して計算します。ほかのTTS、RVC、ASR、ゲームを同時に使うときや、長い文では、さらにメモリが要ることがあります。GPUとドライバーが対応しているかも、別に確かめる必要があります。"
-    memory_boundary_summary: "推奨量の計算方法"
-    guidance_summary: "必要メモリと動作確認"
-    validation_summary: "動作確認"
-    tier_standard: "標準版"
-    tier_compact: "省メモリ版：音声や精度が変わる場合があります"
-    tier_large: "大型版：GPUメモリを多く使い、最初の音が出るまで時間がかかります"
-    memory_reference: "提供元がRTX 2080（Vulkan）で測った例（最低限の量ではありません）"
-    validation_passed: "動作確認したGPU："
-    validation_pending: "動作確認待ちです。"
-    scope_tts_native_vulkan: "Linux（speech.cpp 0.9.0、Vulkan）で短い文を読み上げられることを確かめました。ほかのGPU、長い文、音質はまだ確かめていません。"
-    scope_tts_http_vulkan: "Linux（speech.cpp 0.9.0、Vulkan）で、短い文の読み上げ、途中で止めること、サーバーの再起動を確かめました。音を出す先までの流れと、ほかのGPUはまだ確かめていません。"
-    scope_tts_speechcpp_0150_vulkan: "Linux（speech.cpp 0.15.0、Vulkan）で、同梱のサーバーから日本語の20文を読み上げられることを確かめました。ほかのGPU、Windows、音質はまだ確かめていません。"
-    scope_tts_speechcpp_0160_vulkan: "Linux（speech.cpp 0.16.0、Vulkan）で、同梱のサーバーから日本語の20文を読み上げられることを確かめました。ほかのGPU、Windows、音質はまだ確かめていません。"
-    scope_tts_speechcpp_0190_vulkan: "Linuxで3種類のデコーダーを使って音声を作れることを確認しました（speech.cpp 0.19.0、Vulkan）。Windows、ほかのGPU、音質は未確認です。"
-    scope_rvc_runtime: "Linux（AppImage）で、声を変換して流せることと、ミュート中は音を出さないことを確かめました。音質、Windows、ほかのGPUはまだ確かめていません。"
-    gpu_unverified: "現在のGPUは検証したGPUと異なります。この推奨はメモリ容量に基づくものです。"
-    tier_translation: "ローカル翻訳：GPUを選ばなければCPUで動きます"
-    memory_reference_translation: "CPUで短い文を60件訳したときの最大のメモリ（最低限の量ではありません）"
-    validation_passed_translation: "動作を確かめたCPU："
-    scope_translation_onnx_cpu: "Windows 11（ONNX Runtime 1.32、CPUの4スレッド）で英語と日本語の短い文を訳せることを確かめました。GPU、ほかの言語、長い文はまだ確かめていません。"
-    scope_translation_onnx_cpu_linux: "Linux（ONNX Runtime 1.32、CPUの4スレッド）で英語と日本語の文を訳せることを確かめました。Windows、GPU、ほかの言語はまだ確かめていません。"
     notice_voicevox: "VOICEVOXのGitHubのリリースにある、VOICEVOXの声のモデル（VVM）です。VOICEVOXの音声モデルの利用規約と、人物ごとの利用規約（下のリンク）の下にあります。声を使うには「VOICEVOX:ずんだもん」などのクレジットが要り、人物ごとの規約に従います。音声の利用をほかの人に認めるときは、その人にも同じ規約を守ってもらいます。逆コンパイルとリバースエンジニアリングは禁止です。"
     connection_notice_voicevox: "GitHubのダウンロードのサーバーに接続します。通信量がかかることがあります。"
 
@@ -2762,17 +2230,10 @@ recommended:
     file: "推奨"
     other: "推奨：{{name}}"
     reason:
-        language_screen: "speech.cppが、この画面の言語である{{language}}に勧めているモデルです。"
         language: "speech.cppが{{language}}に勧めているモデルです。"
-        detects_one: "聞いた言語を判断できます（{{count}}言語）。前もって言語の分からない話し声に向きます。"
-        detects_other: "{{count}}の言語から、聞いた言語を判断できます。前もって言語の分からない話し声に向きます。"
         # #517: measured more accurate than the model speech.cpp suggests, on its model card.
-        accuracy: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なかったモデルです。"
-        accuracy_gpu: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なく、お使いのGPUのメモリに収まるモデルです。"
         # A voice in place of the one suggested for the language (decided on 2026-12-11, PR #2135):
         # speech.cpp measured how many characters speech recognition heard wrong in each voice's speech.
-        voice_accuracy: "speech.cppの測定で、{{model}}より読み誤りが少なかった声です。"
-        voice_accuracy_gpu: "speech.cppの測定で{{model}}より読み誤りが少なく、勧める音声認識のモデルと一緒でもお使いのGPUのメモリに収まる声です。"
         # The recognizer recommended for the talk AI's proxy conversation (decided on 2026-12-04, PR #1800).
         talk_ai: "公開の音声と合成の音声での試験で、人の声に似た雑音には文を書かず、相づちは元のParakeet jaと同じくらい聞き取ったモデルです。"
         built_in: "組み込みのモデルです。ライセンス（MIT）はどの用途にも使え、CPUで動きます。"
@@ -2787,13 +2248,9 @@ model_catalog:
         label: "カタログの並べ方"
         grid: "グリッド"
         list: "リスト"
-        facts: "詳細"
-        facts_of: "詳細（{{file}}）"
     # A part's bar of a catalog: how many models (or engines) it has, and how many are on the PC.
     group_readout_one: "{{count}}モデル · 取得済み {{obtained}}"
     group_readout_other: "{{count}}モデル · 取得済み {{obtained}}"
-    engines_readout_one: "{{count}}件"
-    engines_readout_other: "{{count}}件"
     group:
         japanese: "日本語の読み上げ"
         multilingual: "日本語以外の読み上げ"
@@ -2815,30 +2272,16 @@ model_catalog:
         engines: "自分のPCに入れて起動しておく読み上げソフトです。このアプリはダウンロードもインストールもしません。公式サイトから入手して起動し、上の「日本語を読み上げるエンジン」で選んでください。"
         voicevox: "アプリ内のVOICEVOXの声のモデルです。1つのパックに何人かの人物が入っています。使いたい声のパックを取得してください。"
     languages: "対応言語"
-    languages_more: "{{languages}}ほか{{count}}言語"
     size: "ダウンロードサイズ"
     hardware: "ハードウェアの目安"
     terms: "提供元とライセンス"
     memory: "メモリ約{{memory}}（{{device}}で測定）"
-    memory_needed: "使うメモリ"
-    translation_memory: "翻訳の間に約{{memory}}（CPUで測定）"
-    translation_memory_unknown: "まだ測っていません"
     tier:
         light: "軽い"
         medium: "中くらい"
         heavy: "重い"
-    cpu:
-        slow: "CPUでも動くが数秒遅れる"
-        practical: "CPUで動く"
-        impractical: "CPUでは実用的に動かない"
-        unverified: "CPUで使えるかはまだわかりません"
     gpu:
-        recommended: "GPU推奨"
         not_needed: "GPU不要"
-    recommended_for: "おすすめ：{{languages}}"
-    recommended_for_count_one: "おすすめ：{{count}}言語"
-    recommended_for_count_other: "おすすめ：{{count}}言語"
-    fits_memory: "空きメモリに合う"
     hardware_warning:
         badge: "性能不足の可能性"
         option: "性能不足の可能性"
@@ -2847,8 +2290,6 @@ model_catalog:
         low_memory_cpu: "このモデルはメモリを約{{required}}使います。OSとVRChatの分として約{{reserve}}を残すと、見つかったメモリ（全部で{{available}}）では余裕がありません。"
         no_gpu: "GPUが見つかりませんでした。このモデルはCPUだけだと遅れたり途切れたりすることがあります。"
         cpu_setting: "エンジンがCPUで動かす設定になっています。このモデルはCPUだけだと遅れたり途切れたりすることがあります。"
-    variant: "ファイルの種類"
-    variant_of: "{{model}}のファイルの種類"
     status:
         not_downloaded: "未取得"
         downloaded: "取得済み"
@@ -2864,10 +2305,8 @@ model_catalog:
     # #517: a server could not use this model's file; its download puts it back in the same place.
     unreadable: "サーバーがこのモデルのファイルを読めませんでした。壊れているか、途中までしかない可能性があります。もう一度取得してください。確認の画面で大きさとライセンスを示してから取得し、新しいファイルを同じ場所に置きます。"
     # #1308 ★1: a speech recognition model is chosen for each input above its catalog.
-    choose_above: "お使いのPCにあります。上の「マイク入力のモデル」か「聞き取りのモデル」で選びます。"
     # A recognition model's card chooses it for an input too: its "Use this model" opens a menu of
     # the two inputs (reported on 0.7.0-beta.4).
-    choose_input: "お使いのPCにあります。「このモデルを使う」を押して、マイク入力か聞き取りに使います。"
     use_for:
         label: "{{name}}を使う入力"
         mic: "マイク入力に使う"
@@ -2880,84 +2319,25 @@ model_catalog:
     # accessible name (#1228, #1254).
     use_named: "このモデルを使う（{{name}}）"
     review_named: "取得内容を確認（{{name}}）"
-    use_hint: "お使いのPCに取得済みです。使うときはファイルを確かめて適用し、何もダウンロードしません。"
     # #517: the files of a model on your PC are checked on the user's press alone, for a file
     # damaged without its size changing. Nothing is downloaded, changed or applied.
-    verify: "ファイルを確かめる"
-    verify_named: "ファイルを確かめる（{{name}}）"
-    verify_tooltip: "お使いのPCにあるこのモデルのファイルをすべて読み、一覧のチェックサムと比べます。大きさが変わらないまま壊れたファイルを見つけるためです。大きなモデルは時間がかかります。何もダウンロードせず、変更も適用もしません。"
     engine:
-        terms_notice: "エンジンと声（音声ライブラリ）の利用条件は、それぞれの公式サイトの規約に従います。声によってはクレジットの表記が必要です。使う前に規約を確認してください。"
         languages: "日本語"
         get: "入手先"
-        get_value: "公式サイト（このアプリからはダウンロードしません）"
         address: "接続先"
-        recheck_of: "{{engine}}への接続を再確認"
         state:
-            unchecked: "未確認"
             checking: "確認中"
             connected: "接続できます"
             not_connected: "接続できません"
-            url_invalid: "接続先が正しくありません"
         summary:
             voicevox: "無料で使える日本語の音声合成ソフトです。多くのキャラクターの声があり、声ごとに利用規約があります。"
             coeiroink: "無料で使える日本語の音声合成ソフトです。対応するのはv2です。「COEIROINK:声の名前」のクレジットが必要です。"
-            aivis: "日本語の音声合成ソフトです。声のモデルを追加して使い、モデルごとにライセンスがあります。"
             sharevox: "無料で使える日本語の音声合成ソフトで、VOICEVOXと同じ方式でつなぎます。声によってはクレジットが必要です。"
     voicevox_characters: "声: {{names}}"
     voicevox_limited: "利用規約に使い方の条件がある声: {{names}}"
-    voicevox_terms: "{{names}}の利用規約"
     # サイトが今は出していない規約のページ。Internet Archiveの写しにリンクする。
-    voicevox_terms_archived: "{{names}}の利用規約（{{date}}の写し）"
 
 # 読み上げのモデルの試聴（#415）。決まった短い文を、モニター出力先だけで再生する。
-voice_audition:
-    play: "試聴する"
-    pending: "試聴を準備中"
-    stop: "試聴を止める"
-    # A press waits for the server it started (#1398 ★2).
-    starting: "このモデルのサーバーを起動しています。モデルの読み込みに少し時間がかかります。"
-    tooltip: "使用中のモデルが決まった短い文を読み上げます。モニター出力先だけで再生し、VRChatへは送りません。"
-    # RVCのカードの試聴。押したときだけ「転送する入力」のマイクで声を録り、そのモデルで変換する。
-    rvc_tooltip: "押すと{{seconds}}秒間、「転送する入力」で選んだマイクで声を録り、このモデルで変換して再生します。録った声は保存しません。「ピッチ変更」と「検索結果の混合率」は欄にいま入っている値を使い、保存はしません。モニター出力先だけで再生し、VRChatへは送りません。"
-    rvc_recording: "録音しています。{{seconds}}秒間、話してください。"
-    rvc_preparing: "変換の準備をしています。モデルの読み込みには少し時間がかかります。"
-    rvc_blocked:
-        values_invalid: "「ピッチ変更」と「検索結果の混合率」の値を直すと試聴できます。"
-        conversion_running: "変換を止めると試聴できます。"
-        input_missing: "「転送する入力」でマイクを選ぶと試聴できます。試聴の声はそのマイクで録ります。"
-    rvc_errors:
-        voice_audition_failed: "変換した声を再生できませんでした。もう一度押してください。"
-        voice_audition_model_missing: "このモデルのファイルが見つかりません。ダウンロードし直すか登録し直してください。"
-        voice_audition_conversion_running: "変換を止めてから試聴してください。"
-        voice_audition_recording_silent: "録った声がほとんど聞こえませんでした。マイクの音量とミュートを確かめて、もう一度押してください。"
-        voice_audition_input_unavailable: "お使いのシステムではマイクから録音できないため、試聴できません。"
-        asr_capture_failed: "マイクから録音できませんでした。「転送する入力」で選んだマイクを確かめて、もう一度押してください。"
-        voice_audition_timeout: "試聴が2分で終わらなかったので止めました。"
-        vc_runtime_missing: "変換の実行環境がありません。「モデルと実行環境」で実行環境を取得してから試聴してください。"
-        vc_worker_stalled: "変換の処理が応答しなくなったので止めました。もう一度押してください。"
-        vc_worker_eof: "変換の処理が途中で止まりました。もう一度押してください。"
-        vc_cleanup_failed: "試聴で使った変換の後片付けが終わりませんでした。もう一度押せば試聴できます。ASTAROTの再起動は要りません。"
-    blocked:
-        not_in_use: "試聴できるのは使用中のモデルだけです。"
-        monitor_off: "試聴はモニター出力先で再生します。「自分のスピーカーでも聞く」をオンにすると試聴できます。"
-        muted: "ミュート中は試聴できません。「ミュートを解除」を押すと試聴できます。"
-    errors:
-        voice_audition_failed: "試聴の音声を作れませんでした。サーバーの状態を確かめてもう一度押してください。"
-        voice_audition_unconfirmed: "試聴の応答がありません。もう一度押してください。"
-        voice_audition_request_invalid: "試聴の要求が正しくありません。"
-        voice_audition_closed: "アプリの終了中は試聴できません。"
-        voice_audition_muted: "ミュート中は試聴できません。「ミュートを解除」を押してから試してください。"
-        voice_audition_monitor_off: "モニター出力がオフです。「自分のスピーカーでも聞く」をオンにしてください。"
-        voice_audition_monitor_blocked: "モニター出力先が声の出力先か仮想ケーブルです。スピーカーかヘッドホンを選んでください。"
-        voice_audition_devices_unavailable: "音声デバイスの一覧を読めないため試聴できません。少し待ってからもう一度押してください。"
-        voice_audition_server_not_ready: "試聴の前にこのモデルのサーバーが止まりました。もう一度押してください。"
-        voice_audition_timeout: "試聴が30秒で終わらなかったので止めました。"
-        monitor_output_missing: "モニター出力先が見つかりません。選び直してください。"
-        monitor_output_disconnected: "モニター出力先が切断されました。"
-        monitor_feedback_blocked: "モニター出力先が声の出力先か仮想ケーブルです。スピーカーかヘッドホンを選んでください。"
-        monitor_output_error: "モニター出力先で再生できませんでした。"
-        backend_unavailable: "エンジンが止まっているため試聴できません。"
 
 # 利用者が用意したモデル（#403）。カタログのカードと同じ一覧に並べる。
 user_models:
@@ -2980,14 +2360,11 @@ user_models:
     remove_confirm: "登録だけを解除します。ファイルは削除しません。"
     remove_confirm_label: "{{name}}の登録の解除"
     remove_do: "解除する"
-    blocked_edited: "置き換えるパスに未保存の編集があります。保存か破棄をしてから切り替えてください。"
     register_title: "自分のモデルを登録"
-    register_label: "{{group}}に自分のモデルを登録"
     register_help: "お使いのPCにあるモデルのファイルを名前を付けて登録すると、上のモデルと並べて選べます。ファイルはコピーも移動もせず、その場所を覚えるだけです。"
     terms_help: "登録したモデルの出どころとライセンスは、このアプリでは確かめていません。利用条件はご自身で確認してください。"
     name: "表示する名前"
     name_placeholder: "例：自分の声"
-    drop_hint: "ファイルをここに落とすと、下の欄に入ります。"
     file_field:
         model: "モデルのファイル（{{kind}}）"
         index: "indexのファイル（{{kind}}、なくても使えます）"
@@ -3028,35 +2405,16 @@ translation_catalog:
     group_help:
         engine: "アプリに含まれる翻訳のモデルと、自分で追加したモデルです。お使いのPCの推論エンジンで動かします。手元のモデルはフォルダーを指定して追加します。追加しても項目を覚えるだけで、ダウンロードや切り替えはしません。"
         api: "アプリに含まれない翻訳のAPIを、アドレスとモデルとキーを指定して追加します。お使いのPCやLANの中のサーバーも追加できます。追加しても項目を覚えるだけで、切り替えはしません。"
-    none_added: "自分で追加した項目はまだありません。下の「{{add}}」から追加できます。"
-    shipped_title: "アプリに含まれる項目（{{count}}件）"
     # TranslateGemmaのような翻訳のLLMを動かすllama.cppのサーバー（ADR-015）。
-    llamacpp:
-        label: "翻訳のLLMを動かすllama.cppのサーバー"
-        desc: "TranslateGemmaのような翻訳のLLMは、llama.cppのサーバーで動きます。サーバーはアプリに含まれていません。ここでサーバーを取得してから、下でモデルのファイルを追加してください。サーバーが起動するのは、そのモデルで翻訳をオンにしたときだけです。"
-    badge:
-        user: "自分で追加"
-        non_commercial: "非商用のライセンス"
     kind:
         cloud: "オンラインのサービス"
-        local_server: "自分で動かすサーバー"
     state:
         ready: "使えます"
         in_use: "使用中"
         missing: "フォルダーがありません"
         unsupported: "この版では使えません"
         unavailable: "読み込めません"
-        no_server: "llama.cppのサーバーが必要です"
-        no_key: "APIキーがありません"
         not_downloaded: "未ダウンロード"
-        not_set: "未設定"
-    state_help:
-        missing: "フォルダーが見つかりません。移動したときは項目を削除してから追加し直してください。"
-        unsupported: "新しい版のアプリで追加した項目です。この版では使えません。"
-        unavailable: "フォルダーのモデルを読み込めないか、示す言語がモデルにありません。理由はログに出ています。"
-        unavailable_llamacpp: "モデルのファイルをGemma 3のGGUFとして読めないか、示す言語がありません。理由はログに出ています。"
-        no_server: "このモデルはllama.cppのサーバーで動きます。先に上でサーバーを取得してください。"
-        no_key: "APIキーをアプリのキーの保管場所に保存できなかったので、アプリを閉じたときにキーがなくなりました。項目を削除して追加し直してください。"
     fact:
         runtime: "推論エンジン"
         folder: "フォルダー"
@@ -3072,42 +2430,21 @@ translation_catalog:
     device:
         auto: "自動（音声認識が使うGPU。なければCPU）"
         cpu: "CPUだけ"
-    protocol:
-        openai_compatible: "OpenAI互換のAPI"
-    languages_all: "モデルにあるすべての言語"
-    model_first: "サーバーの一覧の最初のモデル"
-    key_kept: "アプリのキーの保管場所にあります"
-    key_memory: "アプリを閉じるまで使えます（保存できていません）"
-    key_memory_help: "APIキーをアプリのキーの保管場所に保存できなかったので、アプリを閉じるまでのあいだだけ持っています。保管場所が使えるようになれば、アプリが自動でそこに保存します。"
     key_none: "なし"
     use:
         engine: "お使いのPCの翻訳に使う"
         api: "OpenAI互換の接続先にする"
     # A card pressed anywhere names its model after its button's words, in the button's
     # accessible name (#1228, #1254).
-    use_named:
-        engine: "お使いのPCの翻訳に使う（{{name}}）"
-        api: "OpenAI互換の接続先にする（{{name}}）"
     remove: "削除"
-    remove_confirm:
-        engine: "項目だけを削除します。フォルダーとファイルはそのまま残ります。"
-        api: "項目とそのAPIキーをアプリから削除します。サービスの側は変わりません。"
     remove_confirm_label: "{{name}}の削除"
     remove_do: "削除する"
-    remove_in_use: "このモデルを削除するには、先に別の翻訳のモデルを選んでください。"
     back: "戻る"
     add:
         engine: "自分のモデルを追加"
         api: "APIを追加"
-    add_help:
-        engine: "モデルのあるフォルダーを入れてください。manifest.jsonとONNXのファイルとトークナイザーがあるフォルダーです。フォルダーはコピーも移動もしません。言語を空にするとモデルにあるすべての言語を使えます。"
-        engine_llamacpp: "TranslateGemmaのモデルのGGUFのファイルを入れてください。ファイルはコピーも移動もしません。TranslateGemmaはGemmaの利用規約と禁止用途のポリシーに従い、この条件は使う人にも及びます。会話の流れは送らず、メッセージを1つずつ訳します。言語を空にすると、アプリが名前を付けられるすべての言語を使えます。"
-        api: "OpenAI互換のAPIを入れてください。インターネットのサービスでも、お使いのPCやLANの中のサーバーでもかまいません。キーは設定のファイルではなくアプリのキーの保管場所に置きます。使うときは先にアドレスとキーを確かめます。"
     terms_help: "追加したモデルの出どころとライセンスは、このアプリでは確かめていません。利用条件はご自身で確認してください。"
-    no_runtime: "このビルドではお使いのPCでモデルを動かせないので、ここにはモデルを追加できません。"
     # What leaves the PC, in view; what the address may be and that it is checked, as its hint (#614).
-    url_lead: "保存すると、APIキーをこのURLに送って確かめます。"
-    url_details: "http://はお使いのPCとLANの中だけに使えます。ほかはhttps://を使ってください。URLも保存時に確かめます。"
     field:
         name: "表示する名前"
         folder: "モデルのフォルダー"
@@ -3115,26 +2452,12 @@ translation_catalog:
         device: "機器"
         runtime: "推論エンジン"
         languages: "言語のコード（省略可）"
-        protocol: "APIの種類"
         url: "アドレス（URL）"
         model: "モデルの名前（省略可）"
         key: "APIキー"
     placeholder:
-        engine_name: "例：自分のNLLB 1.3B"
-        api_name: "例：家の翻訳サーバー"
         languages: "例：ja, en"
         model: "空にすると一覧の最初のモデルを使います"
-    add_do: "追加"
-    problem:
-        name_missing: "名前を入れてください。"
-        name_long: "名前は80文字までです。"
-        folder_missing: "モデルのフォルダーを入れてください。"
-        file_missing: "モデルの.ggufのファイルの場所を入れてください。"
-        languages_invalid: "jaやeng_Latnのような言語のコードを、コンマか空白で区切って入れてください。"
-        url_missing: "アドレスを入れてください。"
-        url_invalid: "http://かhttps://で始まるアドレスを入れてください。"
-        model_long: "モデルの名前は200文字までです。"
-        key_missing: "APIキーを入れてください。キーのないサーバーには好きな文字を入れてください。"
     errors:
         other: "要求を完了できませんでした（{{code}}）。"
         backend_unavailable: "ASTAROTの処理部分が応答しません。少し待ってからもう一度試してください。"
@@ -3171,27 +2494,10 @@ translation_catalog:
         translation_catalog_device_invalid: "機器を選び直してください。"
         translation_catalog_gguf_invalid: "このファイルは、TranslateGemmaのようなGemma 3のモデルのGGUFではありません。"
 studio:
-    toggle_sidebar: "サイドバーを切り替える"
-    close_sidebar: "サイドバーを閉じる"
-    empty_title: "ここから会話を始めましょう"
-    empty_vrchat_hint: "VRChatに表示されないときは、VRChatのアクションメニューで「Options」→「OSC」を「Enabled」にしてください。"
-    setup_label: "使う前の準備"
-    setup_translation: "翻訳を使うには翻訳モデルの取得が必要です。"
-    setup_translation_unavailable: "選んでいる翻訳モデルは、まだダウンロードできません。"
-    setup_transcription: "ローカル（speech.cpp）の音声認識には、音声認識モデルとVADモデルが要ります。"
-    setup_open_settings: "音声認識（ASR）の設定を開く"
-    setup_first_run: "音声認識の準備ができていません。初期設定でまとめて準備できます。"
-    setup_first_run_translation: "翻訳の準備ができていません。初期設定で準備できます。"
-    setup_first_run_both: "音声認識と翻訳の準備ができていません。初期設定でまとめて準備できます。"
     startup_label: "起動の状況"
     startup_status: "ASTAROTを起動しています。準備ができると操作できます。"
     startup_step: "手順 {{step}}/{{total}}"
-    setup_translation_ready: "翻訳モデルを取得しました。翻訳をオンにします。"
-    setup_translation_downloaded: "翻訳モデルを取得しました。"
-    setup_translation_resume: "ダウンロードが終わると翻訳をオンにします。モデルの選択やマイクのオン／オフは変わりません。"
     # #1820 (as decision 1 of PR #1806): the download's start got no answer, so nothing is applied or turned on by itself.
-    setup_translation_unanswered: "ダウンロードの応答がなかったので、翻訳は自動ではオンになりません。モデルのダウンロードが終わったら、設定 → 翻訳のカードで適用してから、翻訳をオンにしてください。"
-    setup_other_translator: "ほかの翻訳エンジンを選ぶ"
     message_input: "メッセージ"
     message_placeholder: "メッセージを入力…"
     send_message: "メッセージを送信"
@@ -3202,19 +2508,10 @@ studio:
     maximize: "ウィンドウを最大化・元に戻す"
     close: "アプリを閉じる"
     close_to_tray: "閉じる（トレイで動き続けます）"
-    close_window: "ウィンドウを閉じる"
     # The settings window's title bar and its close button (#1236).
-    settings_window_title: "ASTAROTの設定"
-    close_settings: "設定を閉じる"
     # The settings window while the main window's run of the engine has ended (#1236).
-    settings_disconnected: "エンジンとの接続が切れました。メインのウィンドウでエンジンが起動すると、設定はまたつながります。それまでは変えられません。"
 
 # The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
-translation_model_review:
-    review_unavailable: "モデルの情報を読み込めませんでした。この画面を閉じてもう一度お試しください。"
-    translation_not_published: "翻訳モデルはまだダウンロードできません。新しい翻訳エンジン用のモデルを公開していないためです。"
-    translation_own_model: "自分で用意したモデルは、設定の「翻訳」にある翻訳のカタログの「自分のモデルを追加」で追加します。モデルのフォルダーはどこにあってもかまいません。そのモデルのライセンスは自分で確かめてください。"
-    close: "閉じる"
 message_outputs:
     osc: "VRChatのチャットボックス"
     overlay_small: "字幕（一行）"
@@ -3271,32 +2568,14 @@ telemetry_contents:
         igpu: "内蔵GPU"
 transcription_consent:
     title: "音声認識エンジンを選ぶ"
-    cloud_notice: "クラウドのエンジン（Groq、OpenAI、Deepgram、自分のWhisperサーバー）を使うときは、エンジンの設定を開いてAPIキーを登録し、そこで選んでください。音声はそのサービスに送られます。"
-    speechcpp_notice: "ローカル（speech.cpp）はお使いのPCのspeech.cppサーバーで音声を認識します。"
     # #1365: 同梱サーバーにモデルがないときのローカル。スイッチの断り（recognition_fix.models_body）と同じく
     # 初期設定がモデルを用意し、そのあとローカルを選ぶ。
-    speechcpp_setup_notice: "ローカル（speech.cpp）はお使いのPCのspeech.cppサーバーで音声を認識します。それに使う音声認識のモデルがまだありません。初期設定で、取得するモデルとその大きさを確かめ、同意したときだけ取得します。そのあと、初期設定がローカル（speech.cpp）を選びます。"
     speechcpp: "ローカル（speech.cpp）で文字起こしを始める"
     # 灰色のスイッチの直し方（main_page.feature_settings.recognition_models）と同じ言葉。
-    get_models: "おすすめの音声認識モデルを取得"
     cancel: "キャンセル"
     settings: "エンジンの設定を開く"
     selected: "選択中のエンジン：{{engine}}"
     unselected: "未選択"
-ocr_setup:
-    title: "チャット読み取りには認識モデルが必要です"
-    body: "選んでいる言語の認識モデルをまだダウンロードしていないため、「チャット読み取り（OCR）」はオフのままです。"
-    next: "下のモデルは、確かめると提供元・ライセンス・容量を示し、同意したときだけダウンロードします。お使いのPCにそろったら、「チャット読み取り（OCR）」をオンにします。"
-    close: "閉じる"
-    review: "チャット読み取りの設定を開く"
-    # Said once every model started from the dialog is on the PC (#1241).
-    models_ready: "チャット読み取りのモデルがそろいました。「チャット読み取り（OCR）」をオンにします。"
-    # #1820 (as decision 1 of PR #1806): a download's start got no answer, so chat reading does not turn on by itself.
-    start_unanswered: "ダウンロードの応答がなかったので、「チャット読み取り（OCR）」は自動ではオンになりません。モデルがお使いのPCにそろったら、「チャット読み取り（OCR）」をオンにしてください。"
-network_privacy:
-    http_warning: "この接続は暗号化されません。文章・音声・APIキーをネットワーク上の第三者に読み取られる可能性があります。"
-    save_notice: "URLは保存時に確認します。APIキーを入力して保存するとこのURLに送信して認証します。"
-    disconnected: "ネットワークにつながっていません。つながるまで、インターネットを使う機能は使えません。"
 io_flow:
     # The core itself put the local translation in the place of the translator, which could not be used.
     local_stands_in: "翻訳エンジンを使えなかったため、AI翻訳（ローカル）に切り替えました。既定の設定で元のエンジンに戻せます。"
@@ -3316,7 +2595,6 @@ io_flow:
     file_ack: "終了した保存の警告を確認して閉じる"
     file_check: "保存先を確認"
     file_destination: "保存先を確認してください。{{path}}"
-    file_cancel: "キャンセル"
     file_start: "選んだ出力の保存を開始"
     file_incomplete: "保存に関する警告があります。"
     file_finishing: "{{n}}回目の保存処理中です。保存先を取り外さないでください。"
@@ -3347,7 +2625,6 @@ io_flow:
     share_failed: "書き出せません。設定と空き容量を確認し、新しいファイル名を指定してください。"
     import_failed: "取り込めません。共有用のJSONファイルと空き容量を確認してください。"
     import_ok: "ワークフローを取り込みました。まだ開始していません。"
-    broken_plan: "ワークフロー{{id}}を読み込めません。元のファイルは残っています。"
     project_default: "既定"
     copy_name: "{{name}}のコピー"
     save_plan: "ワークフローを保存"
@@ -3372,31 +2649,15 @@ io_flow:
     applied: "適用しました。"
     discard: "変更を破棄"
     close: "閉じる"
-    recognition_realtime: "リアルタイム"
-    translation_off: "翻訳しない"
-    newest: "いちばん新しい入力"
     graph: "入力から出力への図"
     # #1314 (M-6): the devices the running captions record, above the graph.
     devices: "字幕が使っている機器"
     device: "{{name}}：{{device}}"
-    mic_off_short: "マイクはオフ"
-    speech_off_short: "読み上げない"
     conversion: "ボイスチェンジャー"
-    conversion_with: "ボイスチェンジャー（{{engine}}）"
-    round_trip: "往復 {{ms}} ms"
-    output_node:
-        chatbox: "VRChatのチャットボックス"
-        live_voice: "VRChatに届く声（マイク）"
-        desktop_caption: "デスクトップ字幕"
-        vr_log: "VRの大きいログ"
-        clipboard: "クリップボード"
-        websocket: "WebSocket"
     list_separator: "、"
-    group_separator: "　"
     output_short:
         chatbox: "チャットボックス"
         speech: "読み上げ"
-    timeline: "かかった時間（目盛りは 0 から {{scale}} ms）"
     conversion_guide: "ボイスチェンジャー（目安）"
     synthesis: "音声合成"
     gpu:
@@ -3412,34 +2673,14 @@ io_flow:
     output:
         chatbox: "VRChatのチャットボックス"
         speech: "テキスト読み上げ"
-        live_voice: "仮想マイクへ出す声"
-        desktop_caption: "デスクトップ字幕"
-        vr_log: "VRの大きいログ"
-        clipboard: "クリップボード"
         websocket: "WebSocket"
     content:
         original: "原文"
         translation: "訳文だけ"
         both: "原文と訳文"
-    chat_speech:
-        original: "原文を読み上げ"
-    speech_path:
-        device: "テキスト読み上げ（TTS）の出力デバイスへ"
     live:
-        passthrough: "マイクの声をそのまま"
-        vrchat_mic: "ASTAROTは通さない（VRChatがマイクを直接使う）"
         muted: "ミュート中"
-    during_speech:
-        suppress: "読み上げ中はマイクの声を止める"
-        mix: "読み上げとマイクの声を混ぜる"
     reason:
-        vrchat_off: "VRChatへ送らない設定"
-        setting_off: "設定でオフ"
-        mic_speech_off: "話した内容を読み上げない設定"
-        chat_speech_off: "チャットを読み上げない設定"
-        translation_off: "翻訳がオフ"
-        not_realtime: "リアルタイムの音声認識のときだけ読み上げる"
-        tts_off: "テキスト読み上げ（TTS）がオフ"
         muted: "ミュート中"
     origin:
         final: "音声認識の確定からの時間です。話し終えた時刻はアプリにはわかりません。"
@@ -3455,8 +2696,6 @@ io_flow:
         withheld: "送信せず"
         stopped: "中止"
     settings:
-        desktop: "入力と出力をデスクトップに表示"
-        desktop_description: "直近の入力が届いた先と、かかった時間を字幕の窓に表示します。"
         count: "デスクトップに表示する入力の数"
         count_value: "{{count}} 件"
 virtual_mic:
@@ -3544,37 +2783,21 @@ first_run_setup:
     choice:
         label: "モデル"
         option: "{{name}} · {{size}}"
-        option_recommended: "{{name}} · {{size}}（推奨）"
         # A model on the PC is used, not downloaded: no size (#1513).
-        option_on_pc: "{{name}} · お使いのPCにあります"
-        option_on_pc_recommended: "{{name}} · お使いのPCにあります（推奨）"
-        skip: "インストールしない"
     # The setup's end (#955): what to turn on on the main screen, for the features prepared.
     next:
         heading: "次はメイン画面で"
-        name_recognition: "音声認識"
-        name_translation: "翻訳"
-        name_speech: "読み上げ"
-        switch_recognition: "「マイク入力」と「聞き取り」"
-        switch_recognition_mic: "「マイク入力」"
-        switch_recognition_speaker: "「聞き取り」"
-        switch_translation: "「翻訳」"
-        switch_speech: "「テキスト読み上げ（TTS）」"
         use: "左の{{switches}}をオンにすると使えます。"
-        unused: "モデルを入れていないので使いません。{{switches}}はオフのままでかまいません。"
     later: "後で"
     done: "案内を終了"
     # The one consent and start for every feature chosen (#1266). choose_other is the action of a
     # button to a settings page (config_page.page_link.do).
-    total: "合計 {{size}}"
     breakdown: "内訳"
     consent: "ライセンスと容量を確かめ、ダウンロードに同意します。"
     start: "準備を始める"
     stop: "中止"
     retry: "やり直す"
     choose_other: "ほかのモデルを選ぶ"
-    dont_show: "最初の画面の「初期設定を開く」を目立たせない"
-    dont_show_hint: "初期設定は、最初の画面の「初期設定を開く」からいつでも開けます。"
     found:
         heading: "いまの状態"
         mic: "マイク"
@@ -3587,76 +2810,33 @@ first_run_setup:
         virtual_mic_missing: "見つかりません。読み上げとボイスチェンジャーの声をVRChatへ届けるときだけ要ります。"
         virtual_mic_open: "仮想マイクの案内を開く"
         translation: "翻訳"
-        translation_ready: "選んでいる翻訳エンジンで使えます。"
-        translation_missing: "選んでいる翻訳エンジンはまだ使えません。「翻訳」の設定で、APIキーを登録するか、ほかのモデルを用意してください。"
         translation_model_missing: "翻訳のモデルがまだありません。"
-        translation_switch_here: "選んでいる翻訳のモデルはまだ使えません。"
-        translation_preparing: "準備しています…"
         recognition: "音声認識"
-        recognition_ready: "準備できています。"
-        recognition_cloud: "クラウドのエンジンを選んでいます。キーは設定の「音声認識（ASR）」で登録します。"
-        recognition_own_server: "自分で用意したspeech.cppのサーバーを使う設定です。"
-        recognition_needs_setup: "準備が要ります。"
         # #1308 N-3: which input in use has no recognition model, or that the VAD is missing.
-        recognition_missing_mic_speaker: "マイク入力と聞き取りの音声認識モデルが、まだありません。"
-        recognition_missing_mic: "マイク入力の音声認識モデルが、まだありません。"
-        recognition_missing_speaker: "聞き取りの音声認識モデルが、まだありません。"
-        recognition_missing_vad: "発話区間の検出（VAD）のモデルが、まだ設定されていません。"
         # Every model it lacks is on the PC: nothing is downloaded (#1513).
-        recognition_on_pc: "モデルはお使いのPCにあります。初期設定は選ぶだけです。"
-        recognition_unknown: "確かめています…"
     translation:
         heading: "翻訳を準備する"
         what: "準備が終わると、翻訳でこのモデルを使えます。"
-        what_switch: "準備が終わると、翻訳をこのモデルに切り替えます。"
-        what_switch_only: "ダウンロードするモデルはありません。翻訳をお使いのPCにある{{name}}に切り替えます。"
         model: "ダウンロードするモデル"
-        step_model: "{{name}}をダウンロードして翻訳で使えるようにする"
-        step_switch: "翻訳で使うモデルを{{name}}にする"
-        finished: "翻訳の準備ができました。"
-        skipped: "翻訳は使いません。"
         kept: "翻訳の設定は前のままです。原因を取り除いてから「やり直す」を押してください。"
     # The text to speech's section (#955): a model for the Japanese or the other languages' voice.
     speech:
         heading: "読み上げを準備する"
         what: "準備が終わると、テキスト読み上げをこのモデルに切り替えます。"
         model: "ダウンロードするモデル"
-        step_model: "{{name}}をダウンロードして設定に入れる"
-        finished: "読み上げの準備ができました。"
-        skipped: "読み上げは使いません。"
-        needs_gpu: "読み上げにはGPUが要ります。あとで設定で選べます。"
         kept: "読み上げの設定は前のままです。原因を取り除いてから「やり直す」を押してください。"
-        group_japanese: "日本語の読み上げ"
-        group_multilingual: "日本語以外の読み上げ"
     recognition:
         heading: "音声認識を準備する"
         what: "準備が終わると、音声認識をこのモデルに切り替えます。"
         loading: "モデルの一覧を読み込んでいます…"
         models: "ダウンロードするモデル"
         # #1308 S-6: models on the PC already are checked and used, not downloaded.
-        models_on_pc: "お使いのPCにあり、ダウンロードせずに使うモデル"
-        on_pc: "お使いのPCにあり、ダウンロードしません"
-        model_provider: "提供元：{{provider}}"
-        model_card: "モデルカードとライセンス"
-        no_download: "ダウンロードするモデルはありません。サーバーとエンジンの設定だけを切り替えます。"
         progress: "準備の進み具合"
-        step_model: "{{name}}をダウンロードして設定に入れる"
-        step_listening_model: "聞き取り用に{{name}}をダウンロードして設定に入れる"
-        step_model_on_pc: "お使いのPCにある{{name}}を確かめて設定に入れる"
-        step_listening_model_on_pc: "お使いのPCにある{{name}}を確かめて、聞き取り用に設定に入れる"
         # #1242: 聞き取りが聞くのは相手で、その言語は先に分からない。
-        listening_why: "聞き取りには、聞いた言語を判定できる{{name}}も使います。相手がどの言語で話しても字幕にするためです。"
-        step_server: "同梱の音声認識サーバーを使う"
-        step_engine: "音声認識エンジンをspeech.cppにする"
         state_waiting: "待機中"
-        state_working: "進めています…"
-        state_downloading: "ダウンロード中 {{done}} / {{total}}"
-        state_done: "完了"
         state_failed: "できませんでした。"
         state_stopped: "中止しました。"
         kept: "設定は前のままです。原因を取り除いてから「やり直す」を押すと、済んだところは飛ばして続きから進めます。"
-        finished: "音声認識の準備ができました。"
-        skipped: "音声認識は使いません。"
 
 # 実験中のコンパニオン形態（トレイ、字幕、コントロールパネル）。Issue #355
 companion:
@@ -3672,7 +2852,6 @@ companion:
     # A switch whose main switch is greyed out: pressing it shows why in the main window.
     unavailable: "未準備"
     list_separator: "、"
-    open_main: "ASTAROTを開く"
     # The settings window (#1236).
     open_settings: "設定を開く"
     # パネルだけを閉じる（#1538）。アプリはトレイで動き続ける。
@@ -3702,13 +2881,10 @@ companion:
     talk_ai:
         connecting: "{{name}}に接続しています…"
         talking: "{{name}}と対話しています"
-        screen: "画面を送信中"
         virtual_mic: "仮想マイクへ出力中"
         # 読み上げソフト向けの、小さな表示の名前（相手のサービス付き）。
-        pill: "おしゃべりAIが{{name}}へ送っています"
         # A proxy conversation (#1565): which service decides, and what it does now, by fixed states.
         proxy: "{{name}}で"
-        proxy_pill: "{{name}}で代理会話中"
         proxy_state:
             listening: "聞いています"
             thinking: "判断中"
@@ -3746,32 +2922,23 @@ talk_ai:
     # カードの状態（#1524）。「使える」とは書かない。ローカルのサーバーが応答したかは、利用者が確かめたあとだけ書く。
     state:
         in_use: "使用中"
-        key_set: "APIキーを設定済み"
         address_set: "アドレスを設定済み（未確認）"
         # ローカルのカードの「接続確認」のあと（#1524）。確かめるのは利用者が押したときだけ。
         checking: "確認中…"
         answered: "応答あり"
         no_answer: "応答なし"
-        not_set: "APIキーが未設定"
-        no_model: "モデルが未設定"
     fact:
         destination: "接続先"
         input: "受け取るもの"
-        input_vision: "声と画面"
-        input_voice: "声だけ（画面は見せられません）"
         model: "推奨のモデル"
         gpu: "GPUのメモリの目安"
         gpu_value: "{{minimum}} GB以上（快適に動くのは{{recommended}} GB以上）"
         key: "APIキー"
-        cost: "料金"
-        cost_value: "お使いのAPIキーのアカウントにかかります"
         # Gemini Live（#1504）。利用者が入れたモデルと、つなぎ方（ADR-018 の4）。
-        model_named: "モデル"
         connection: "つなぎ方"
         direct_client: "お使いのPCから、お使いのキーで直接つなぎます。GoogleはこのAPIをサーバーからつなぐものとしています。"
     use: "この相手を選ぶ"
     # 「接続確認」でサーバーが応答したとき、ローカルのカードのボタンの下に出す（#1524）。
-    check_answered: "{{name}}がこのアドレスで応答しました。"
     key:
         label: "OpenAIのAPIキー"
         desc: "OpenAI Realtimeにつなぐキーです。翻訳のOpenAIのキーとは別に保存します。保存したキーは画面に表示しません。"
@@ -3806,7 +2973,6 @@ talk_ai:
     instructions:
         label: "指示文"
         desc: "「日本語で短く答えて」のように、AIにどう答えてほしいかを書きます。始めるたびにサービスへ送ります。1,000文字までです。空のときは送りません。"
-        given: "指示文あり"
         none: "指示文なし"
         errors:
             too_long: "指示文は1,000文字までです。いまは{{count}}文字なので、短くしてください。"
@@ -3854,7 +3020,6 @@ talk_ai:
             avatar_overlay_model_missing: "AIの姿のVRMのファイルが見つかりません。設定の「おしゃべりAI」の「AIの姿」でファイルを選び直してください。"
             avatar_overlay_model_too_large: "AIの姿のVRMのファイルが大きすぎます（256 MiBまで）。小さいモデルを選んでください。"
             avatar_overlay_model_unreadable: "AIの姿のVRMのファイルを読めませんでした。ほかのアプリが開いていないか確かめてください。"
-            avatar_overlay_model_invalid: "選んだファイルはVRMではありません。VRMのファイル（.vrm）を選んでください。"
             avatar_model_not_vrm: "選んだファイルはVRMのモデルとして読めませんでした。VRM 0.xか1.0のファイルを選んでください。"
             avatar_model_external_image: "画像とモデルのデータをすべて含むVRMファイルを選んでください。"
             avatar_model_images_too_large: "このVRMのファイルの画像は大きすぎて表示できません（縦横8192ピクセルまで）。テクスチャの小さいモデルを選んでください。"
@@ -3872,7 +3037,6 @@ talk_ai:
         starting: "{{name}}との対話を始めています…"
         connecting: "{{name}}に接続しています…"
         ready: "{{name}}と対話しています。マイクの声を送っています。"
-        ready_screen: "{{name}}と対話しています。マイクの声と画面を送っています。"
         stopping: "対話を終えています…"
         failed: "対話が止まりました。{{reason}}"
     output:
@@ -3916,12 +3080,9 @@ talk_ai:
     start_needs_key: "OpenAI Realtimeと話すには、APIキーが要ります。"
     start_needs_gemini_key: "Gemini Liveと話すには、GeminiのAPIキーが要ります。"
     start_needs_model: "Gemini Liveと話すには、モデルの名前が要ります。「Gemini Liveのモデル」に入れてください。"
-    end_turn_help: "vLLM-Omniは、話し終えたところで「話し終えた」を押すと応答します。"
     screen:
         title: "画面の共有"
         intro: "Windowsでは画面を共有できません。ほかの人に応答が聞こえる可能性がある場合も共有できません。それ以外の場合は対話を始めたあとに別途同意すると画面を共有できます。"
-        no_vision: "{{name}}には画面を見せられません。"
-        needs_conversation: "画面の共有は、対話を始めてからできます。"
         start: "画面の共有を始める"
         stop: "画面の共有をやめる（対話も終わります）"
         source:
@@ -3948,25 +3109,17 @@ talk_ai:
             high: "高い"
         # 画面の「詳細設定」の折りたたみの行に出す、使っている値（#1499）。
         summary: "{{seconds}}秒ごと・{{px}} px・{{detail}}"
-        detail_short:
-            auto: "自動"
-            low: "低い"
-            high: "高い"
     consent:
         title: "おしゃべりAIの対話を始めますか？"
         what: "{{name}}にマイクの声を送り、AIの応答を声で流します。"
         destination: "送り先"
         sent: "送るもの"
-        sent_voice: "マイクの声。対話を終えるまで送り続けます。画面は、画面の共有を始めたときだけ送ります。"
         answer: "応答の声"
-        answer_headphones: "システムの出力先"
-        answer_virtual_mic: "仮想マイク。VRChatの周りの人にも聞こえます。"
         stop: "やめ方"
         stop_value: "ウィンドウの上の帯か、このページの「対話を終える」を押します。"
         transcription: "対話の間は、マイクの文字起こしを止めます。対話を終えたあと、自分でオンに戻せます。"
         cloud: "料金はお使いのAPIキーのアカウントにかかります。送った声の扱いは、サービスの提供元の規約に従います。"
         direct_client: "ASTAROTは、お使いのPCから、お使いのキーでGemini Liveに直接つなぎます。GoogleはこのAPIをサーバーからつなぐものとしているので、キーはほかの人に渡さないでください。"
-        share_check: "応答の声が周りの人にも聞こえることを確かめました"
         cancel: "キャンセル"
         agree: "同意して始める"
     reply:
@@ -4003,7 +3156,6 @@ talk_ai:
         what: "{{name}}に画面の絵を送ります。"
         source: "見せる画面"
         sent: "送るもの"
-        sent_value: "{{seconds}}秒に1枚、長辺 {{px}} pxのJPEG。新しい絵を送ると、前の絵は対話の履歴から消します。"
         stop_value: "画面の共有をやめると、対話も終わります。"
         monitor: "モニター全体を送ります。ほかのアプリの画面や通知も写ります。"
         # ほかの機械の利用者のサーバーに「ws://」でつなぐとき（#388）。
@@ -4030,7 +3182,6 @@ talk_ai:
         title: "おしゃべりAI"
         connecting: "{{name}}に接続しています…"
         voice: "{{name}}にマイクの声を送っています"
-        screen: "画面（{{source}}）も送っています"
         # 応答の声を仮想マイクへ流している。VRChatの周りの人にも聞こえる（#1499）。
         virtual_mic: "仮想マイクへ出力中：周りにも聞こえます"
         # メインのウィンドウから、設定のおしゃべりAIのページへ。
@@ -4044,7 +3195,6 @@ talk_ai:
         locked: "代理会話の間は、その設定を変えられません。変えるには代理会話を終えてください。"
         other_open: "おしゃべりAIとの会話中です。代理会話を始めるには、会話を終えてください。"
         # The conversation's own section while a proxy conversation is on.
-        direct_blocked: "代理会話中です。ここで会話を始めるには、代理会話を終えてください。"
         state:
             idle: "代理会話はしていません。"
             connecting: "代理会話を始めています…"
@@ -4179,7 +3329,6 @@ talk_ai:
             check_limits: "約束、お金、個人情報、予定のことは代理に任せない。"
             cancel: "キャンセル"
             agree: "同意して始める"
-    ended_with_error: "おしゃべりAIの対話が止まりました。{{reason}}"
     errors:
         other: "うまくいきませんでした（{{code}}）。"
         talk_request_failed: "うまくいきませんでした。もう一度試してください。"
@@ -4295,23 +3444,12 @@ resource_usage:
 resource_forecast:
     title: "オンにしたときの見込み"
     in_use: "いま使っている量 {{amount}}"
-    adds: "この機能 +{{amount}}"
-    adds_none: "この機能で増える分はありません"
-    adds_unmeasured: "この機能で増える分は、まだ測っていません"
-    total: "合計 {{amount}}"
-    capacity: "メモリ全体 {{size}}"
-    verdict:
-        over_line: "上限を超え、VRChatの分まで使います。"
-        past: "メモリ全体を超えます。アプリが重くなったり止まったりすることがあります。"
-    partial_adds: "この機能が読み込むモデルの一部は、まだ測っていません。実際はもっと増えることがあります。"
-    partial_in_use: "いま使っているモデルの一部は、まだ測っていません。実際はもっと使っていることがあります。"
     # CPUは数字でなく段階で示す。機能を同時に使うと、それぞれの分を足した量より増えることがあるため。
     cpu: "CPUの負荷：{{level}}"
     cpu_level:
         light: "軽い"
         medium: "中くらい"
         heavy: "重い"
-    with_chat_reading: "チャット読み取りと同時に使うと、CPUの負荷が2つを足した分より大きくなることがあります（計測では最大85%増）。"
 
 # CPUIのアプリの画面（native/ui）の文言。TauriのUIにはない画面のもの。
 # TauriのUIにもある文言は、そちらのキー（studio.minimize など）を使う。
@@ -4686,9 +3824,6 @@ cpui:
             language_unsupported: "{{model}}は{{language}}を認識できません。"
             language_undetected: "{{model}}は言語を自動判定できません。言語を選ぶか、判定できるモデルを選んでください。"
             language_only: "{{model}}が聞き取れるのは{{language}}だけです。ほかの言語を聞き取るには、その言語に対応するモデルを下の一覧から取得してください。"
-            choose_engine: "取得済みのモデルを使うには、音声認識エンジンで「ローカル（speech.cpp）」を選び、音声認識サーバーで同梱サーバーを選んでください。"
-            setup_needs_both: "ローカルの音声認識を使うには、音声認識モデルと発話区間検出（Silero VAD）が必要です。下の「お使いのPCで動かす（speech.cpp）」で取得して適用するか、APIのエンジンを選んでください。"
-            setup_needs_model: "音声認識モデルがまだ設定されていません。下の「お使いのPCで動かす（speech.cpp）」で選ぶか、取得して適用してください。"
             setup_needs_vad: "発話区間検出（Silero VAD）がまだ設定されていません。下の「お使いのPCで動かす（speech.cpp）」で選ぶか、取得して適用してください。"
             # Inline note under the input model selectors while Silero VAD is not yet set.
             vad_missing_note: "発話区間検出（Silero VAD）がまだ設定されていません。ローカルの音声認識を使うには、下の「発話区間の検出（VAD）」から取得して適用してください。"
@@ -4801,10 +3936,7 @@ cpui:
                 window: "「{{title}}」を読み取り"
     # この画面の初回の準備（native/ui/src/first_run.rs）。ここでは何も取得しない。同意は各機能のページで求める。
     first_run:
-        prepare_heading: "準備するもの"
-        rvc_setup: "ボイスチェンジャーのページで実行環境と声のモデルを準備します。"
         prepare_lead: "各ページでライセンスとサイズを確認してから取得してください。"
-        language_later: "画面は、ASTAROT を再起動すると、この言語に変わります。"
         done_hint: "初期設定は設定メニューの下の「初期設定」からいつでも開き直せます。"
         progress: "準備の進み具合：{{done}}/{{total}}"
         state_ready: "準備済み"
@@ -4821,7 +3953,6 @@ cpui:
         step_captions: "字幕と開始"
         # 用途が字幕を使わないときの、最後の段の見出し。
         step_start: "開始"
-        models_summary: "{{ready}}/{{total}} 準備済み"
         captions_ready: "字幕はオンです。"
         captions_off: "字幕がオフです。デスクトップかVRの字幕をオンにしてください。"
         open_control_panel: "コントロールパネルを開く"
@@ -4900,7 +4031,6 @@ cpui:
         free_memory: "空き"
         other_apps: "ほかのアプリ"
         reserved_zone: "VRChatなどに残す分"
-        budget_line: "上限ライン"
         part_speech: "音声認識・読み上げ"
         part_conversion: "ボイスチェンジャー"
         part_other: "本体（翻訳・OCR含む）"
@@ -5259,7 +4389,6 @@ node_graph:
         retry: "再試行"
         duplicate: "同じ名前があります。別の名前を入力してください。"
         missing: "名前を入力してください。"
-        emergency: "すべて停止"
         gpu: "GPU"
         missing_source: "保存元を読み込めません"
         broken: "ワークフロー{{id}}を読めません。元のファイルは残っています。"
@@ -5277,11 +4406,8 @@ node_graph:
         resize_keys: "左右の矢印でも変えられます。Shiftと下矢印で元の幅に戻ります。"
         default_name: "既定のワークフロー"
         name: "名前"
-    workspace_title: "ノードグラフ"
-    open_route_graph: "ノードグラフを開く"
     common_settings: "共通設定"
     back_to_graph: "ノードグラフ"
-    route_preset: "ワークフロー"
     preset_default: "既定のワークフロー"
     duplicate_plan: "複製"
     search_list: "検索・一覧"
@@ -5343,8 +4469,6 @@ node_graph:
     route_enabled: "この経路を有効にする"
     route_translate: "この経路で翻訳する"
     language_tab: "言語プリセット"
-    file_outputs_heading: "この入力からのファイル出力"
-    state_unmodified: "変更前"
     state_draft: "未保存"
     state_read_only: "読み取り専用"
     state_stopped: "停止中"
@@ -5353,7 +4477,6 @@ node_graph:
     outside_capture: "ノード外で収音中"
     template_hint: "まずテンプレートを選びます。原文の字幕だけならチャットの読み取りと翻訳は不要です。"
     state_running: "稼働中"
-    emergency_stopped_badge: "経路を停止しました"
     emergency_stopped_banner: "停止済み"
     stop_scope: "経路と翻訳、ファイルへの保存を止め、モデルと実行環境のダウンロードを中止します。\n音声サーバーはASTAROTが起動したものだけ止めます。外部サーバーとは接続だけを切ります。"
     apply_route: "この経路を適用"
@@ -5404,9 +4527,6 @@ node_graph:
     restore_failed: "再開できませんでした。コントロールパネルを確認してから、もう一度お試しください。"
     restore_budget: "安全モードで再開を見送りました。メモリの上限を確認してから、もう一度お試しください。"
     restore_files: "録音を再開するには保存先をもう一度確認してください。"
-    live_talk: "おしゃべりAI"
-    live_mic: "マイク"
-    live_translation: "翻訳"
     restore_chat: "手入力のメッセージは再送していません。"
     live_audience_recording: "ファイルへ記録中"
     lane_outgoing: "送信（自分の声と手入力）"
@@ -5419,12 +4539,9 @@ node_graph:
     port_event: "状態"
     status_on: "有効"
     status_off: "無効"
-    status_unassigned: "未指定"
     status_selected: "選択中"
     status_not_selected: "未選択"
-    guard_chatbox_short: "確認・フィルター保護"
     guard_chatbox_notice: "送信前確認と語句フィルターは中核で常に有効です。ノードの編集や削除では迂回できません。"
-    guard_output_virtual_mic_short: "他の人に聞こえる先"
     guard_output_virtual_mic_notice: "仮想マイクへ送る音声はVRChat内の他の人に聞こえます。ワークフローを適用してもコントロールパネルで開始するまで出力は停止したままです。"
     guard_privacy_notice: "OCRの画像はPC内だけで処理し外部へ送信しません。未導入モデルやクラウドへの自動切り替えも行いません。"
     unresolved_notice: "このワークフローには未対応のノード（{{kinds}}）が含まれるため読み取り専用です。元のファイルは変更していません。"
@@ -5681,11 +4798,8 @@ node_graph:
         next_stage: "次の処理"
     summary:
         device_default: "設定済みの機器"
-        translate_on: "翻訳あり（枠{{tab}}）・{{engine}}"
         translate_off: "原文のみ（枠{{tab}}）"
         route_disabled: "経路オフ"
-        independent_switch: "コントロールパネルのスイッチで制御"
-        file_branch: "{{source}} → {{format}}"
     aliases:
         mic: "マイク 入力 音声入力 機器"
         chat: "手入力 定型文 チャット"
@@ -5866,7 +4980,6 @@ node_graph:
         plugin_trust: "悪意のあるプラグインは防げません。信頼できるプログラムだけを許可してください。"
         inspector_duplicate_node: "ノードを複製"
         inspector_delete_node: "ノードを削除"
-        inspector_rename_hint: "カード上の名前をクリックするとその場で変更できます。"
         inspector_status_disconnected: "型が合う出力ポートからドラッグしてつないでください。"
         inspector_status_safe_mode: "メモリの上限を超える見込みのため、動かしていません。"
         selection_count: "{{count}}件を選択中"
@@ -5874,12 +4987,7 @@ node_graph:
         selection_align_top: "上揃え"
         selection_duplicate: "複製"
         selection_delete: "削除"
-        edge_delete_aria: "選択中の線を外す"
         inline_rename_aria: "ノード名を変更"
-        toggle_node_aria: "{{name}} のオンオフ"
-        port_aria: "{{node}} の{{direction}}ポート {{port}}"
-        port_dir_in: "入力"
-        port_dir_out: "出力"
         new_workflow: "ワークフローを新規作成"
         template_dialog_title: "テンプレートからワークフローを作成"
         template_name_label: "ワークフロー名"

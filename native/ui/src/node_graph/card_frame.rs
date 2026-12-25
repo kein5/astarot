@@ -1,6 +1,6 @@
 //! Application icons for the shared node card.
 pub use segal_cpui::node_card::*;
-use cpui::{Color, FillRule, LineCap, LineJoin, Path, Rect, StrokeStyle};
+use cpui::{Color, LineCap, LineJoin, Path, Rect, StrokeStyle};
 
 /// Vector icon glyph drawn inside the 38×38 header tile (1.6 px line art).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -947,7 +947,7 @@ fn a_press_that_waited_is_not_made_after_a_stop_that_was_under_way() {
     // The desktop's own presses that waited, when the stop is one from here.
     let mut settings = crate::settings::SettingsApp::new(controller.config().clone(), astarot_platform::Platform::noop("test", false), FontConfig::default())
         .with_realtime(Arc::clone(&controller));
-    during_a_stop(&controller, || drop(settings.sync_voice()));
+    during_a_stop(&controller, || { let _ = settings.sync_voice(); });
 }
 
 #[test]
