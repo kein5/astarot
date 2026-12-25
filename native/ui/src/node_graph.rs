@@ -1250,6 +1250,7 @@ impl NodeGraphViewState {
                                                 theme,
                                                 &inspector::Inspected {
                                                     project: &project_snapshot,
+                                                    catalog: &catalog,
                                                     meta,
                                                     panel: rect,
                                                     is_editable_copy,
@@ -1592,9 +1593,30 @@ impl NodeGraphViewState {
         let from = end(&wire.from_node, PortDirection::Out, target.filter(|_| several).map(|to| (to.from_port.as_str(), to.port_kind)));
         let to = target.map_or_else(String::new, |to| end(&to.to_node, PortDirection::In, Some((to.to_port.as_str(), to.port_kind))));
         let (current, total) = (wire.candidate_index + 1, wire.candidates.len());
+        let mode_note = target.and_then(|to| {
+            match canvas::classify_wire_preview(
+                &project.graph,
+                &wire.from_node,
+                &to.from_port,
+                &to.to_node,
+                &to.to_port,
+            ) {
+                canvas::WirePreviewMode::Add => Some(ng::multi_input::WIRE_GUIDE_ADD.to_string()),
+                canvas::WirePreviewMode::Replace => Some(ng::multi_input::WIRE_GUIDE_REPLACE.to_string()),
+                canvas::WirePreviewMode::AlreadyConnected => Some(ng::multi_input::WIRE_ALREADY_CONNECTED.to_string()),
+                canvas::WirePreviewMode::Connect => None,
+            }
+        });
+        let place = (total > 1).then(|| tr!(ng::stage2::KEYBOARD_WIRE_PLACE, current = current, total = total).to_string());
+        let more = match (place, mode_note) {
+            (Some(p), Some(m)) => Some(format!("{p} · {m}")),
+            (Some(p), None) => Some(p),
+            (None, Some(m)) => Some(m),
+            (None, None) => None,
+        };
         Some(Guide {
             words: tr!(ng::stage2::KEYBOARD_WIRE_BANNER, from = from, to = to).to_string(),
-            more: (total > 1).then(|| tr!(ng::stage2::KEYBOARD_WIRE_PLACE, current = current, total = total).to_string()),
+            more,
             keys: [
                 (total > 1).then_some((&["←", "→"][..], ng::stage2::KEYBOARD_WIRE_SWITCH)),
                 Some((&["Enter"][..], ng::stage2::KEYBOARD_WIRE_CONNECT)),
@@ -2451,6 +2473,23 @@ impl NodeGraphViewState {
                 self.close_inspector_keeping_selection();
                 let project = self.current_project(projects);
                 self.start_wire(&id, &project);
+            }
+            InspectorAction::SelectNode(id) => {
+                let project = self.current_project(projects);
+                if let Some(node) = project.graph.nodes.iter().find(|n| n.id == id) {
+                    self.selected_node = Some(id.clone());
+                    self.drawer = DetailDrawer::Node(id.clone());
+                    self.canvas.roving_focus_id = Some(id);
+                    self.canvas.selected_edge = None;
+                    self.focus_inspector_next = true;
+                    let w = self.canvas.viewport.w.max(200.0);
+                    let h = self.canvas.viewport.h.max(160.0);
+                    self.canvas.center(node, w, h);
+                    self.record_viewport_dirty();
+                }
+            }
+            InspectorAction::DisconnectEdge(edge_key) => {
+                self.delete_edge_in_draft(&edge_key, projects);
             }
             InspectorAction::DuplicateNode(id) => {
                 self.ensure_editable(projects);

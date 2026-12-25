@@ -955,12 +955,11 @@ impl Core {
     /// live session lists, which may be asked again, so the session is read under the credential
     /// lock and put back under it only while no save or delete has put in or dropped a session
     /// since. Otherwise theirs stands: a deleted key's session does not come back (#2054). The
-    /// catalog's use of an entry chooses the model outside the key's lock key. The choice starts a
-    /// new translation history (`TRANSLATION_HISTORY_SETTINGS`), so the session with the model
-    /// comes in first: a message admitted from then on does not send its text to the model before
-    /// (AR-05 in `docs/spec/atomicity.md`, #2126). Storing the choice does not fail, so nothing is
-    /// put back.
-    pub(super) fn set_model(&self, provider: Provider, Text(model): Text) -> Reply {
+    /// choice starts a new translation history (`TRANSLATION_HISTORY_SETTINGS`), so the session with
+    /// the model comes in first: a message admitted from then on does not send its text to the
+    /// model before (AR-05 in `docs/spec/atomicity.md`, #2126). Storing the choice does not fail,
+    /// so nothing is put back.
+    fn set_model(&self, provider: Provider, Text(model): Text) -> Reply {
         let (_, selected, invalid) = model_keys(provider).expect("a provider with models");
         let refused = || error(invalid, self.config().read_json(selected));
         let (session, before) = {
@@ -1095,6 +1094,37 @@ impl Core {
             self.key_deleted(engine, Some((keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, keys::SELECTED_OPENAI_COMPATIBLE_MODEL)));
         }
         ok(json!({ "url": url, "auth_key": key }))
+    }
+
+    /// Chooses an entry's `model` (empty for none) on the OpenAI-compatible server it was just
+    /// connected with, `used` (`{"url", "auth_key"}`): whether the server lists it. Under the
+    /// credential lock, and only while `used` is still the saved address and key: another change
+    /// of the compatible endpoint since then brought its own session and list, which the entry's
+    /// model is not applied to (`docs/spec/atomicity.md`, AR-01, AR-05, RV-12). `None` then, and
+    /// nothing is chosen; the catalog's view says the entry is not in use.
+    pub(super) fn choose_compatible_entry_model(&self, model: &str, used: &Value) -> Option<bool> {
+        let config = self.config();
+        let _guard = self.credential_lock.lock().unwrap();
+        let saved = json!({
+            "url": config.read_json(keys::OPENAI_COMPATIBLE_URL),
+            "auth_key": config.read(keys::AUTH_KEYS).get("OpenAI_Compatible"),
+        });
+        if saved != *used {
+            return None;
+        }
+        if model.is_empty() {
+            return Some(true);
+        }
+        let listed = config
+            .read_json(keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST)
+            .as_array()
+            .is_some_and(|list| list.contains(&json!(model)));
+        if !listed {
+            return Some(false);
+        }
+        self.translation.choose(Provider::OpenAiCompatible, model);
+        config.store_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL, json!(model));
+        Some(true)
     }
 
     // ------------------------------------------------------------ LM Studio and Ollama
@@ -2650,6 +2680,62 @@ mod tests {
         assert_eq!(seen.as_deref(), Some("newer"), "the choice was stored before the session with the model came in");
         assert_eq!(reply.status, 200);
         assert_eq!(core.config().read_json(keys::SELECTED_GROQ_MODEL), json!("newer"));
+    }
+
+    #[test]
+    fn a_compatible_entry_model_is_chosen_only_on_the_connected_server_under_the_credential_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let config = core.config();
+        let url = "http://127.0.0.1:9/v1";
+        config.write_json(keys::OPENAI_COMPATIBLE_URL, json!(url)).unwrap();
+        config.update_key(keys::AUTH_KEYS, "OpenAI_Compatible", Some("newer-key")).unwrap();
+        config.store_json(keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, json!(["small", "large"]));
+        config.store_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL, json!("small"));
+        let session = Session { base: url.into(), key: Some("newer-key".into()), client_id: None, model: Some("small".into()) };
+        core.translation.commit(Provider::OpenAiCompatible, &Connected { session, models: vec!["small".into(), "large".into()] }, 0);
+        let live_model = || core.translation.session(Provider::OpenAiCompatible).and_then(|s| s.model);
+
+        assert_eq!(core.choose_compatible_entry_model("large", &json!({ "url": url, "auth_key": "entry-key" })), None);
+        assert_eq!(config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL), json!("small"));
+        assert_eq!(live_model().as_deref(), Some("small"));
+
+        assert_eq!(core.choose_compatible_entry_model("large", &json!({ "url": "http://127.0.0.1:8/v1", "auth_key": "newer-key" })), None);
+        assert_eq!(config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL), json!("small"));
+        assert_eq!(live_model().as_deref(), Some("small"));
+
+        let used = json!({ "url": url, "auth_key": "newer-key" });
+        let guard = core.credential_lock.lock().unwrap();
+        let (told, chosen) = std::sync::mpsc::channel();
+        let chooser = {
+            let core = Arc::clone(&core);
+            let used = used.clone();
+            std::thread::spawn(move || told.send(core.choose_compatible_entry_model("large", &used)).unwrap())
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while core.credential_lock.waiting() == 0 {
+            assert!(!chooser.is_finished(), "the choice ended without asking for the credential lock");
+            assert!(Instant::now() < deadline, "the choice did not ask for the credential lock within 10 s");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        config.store_json(keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, json!(["small"]));
+        drop(guard);
+        assert_eq!(chosen.recv().unwrap(), Some(false));
+        chooser.join().unwrap();
+        assert_eq!(config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL), json!("small"));
+        assert_eq!(live_model().as_deref(), Some("small"));
+
+        config.store_json(keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, json!(["small", "large"]));
+        assert_eq!(core.choose_compatible_entry_model("large", &used), Some(true));
+        assert_eq!(config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL), json!("large"));
+        assert_eq!(live_model().as_deref(), Some("large"));
+        assert_eq!(core.choose_compatible_entry_model("", &used), Some(true));
+        assert_eq!(config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL), json!("large"));
+        assert_eq!(live_model().as_deref(), Some("large"));
+
+        config.update_key(keys::AUTH_KEYS, "OpenAI_Compatible", None).unwrap();
+        assert_eq!(core.choose_compatible_entry_model("small", &used), None);
+        assert_eq!(config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL), json!("large"));
     }
 
     // #2095, AR-05 in `docs/spec/atomicity.md`: start-up put in a local server's session before

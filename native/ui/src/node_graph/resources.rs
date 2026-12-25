@@ -241,13 +241,19 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
             } else {
                 format_bytes(Some(bytes))
             };
+            let shared = each.nodes > 1;
+            let shared_note = shared.then(|| astarot_i18n::keys::node_graph::multi_input::SHARED_SERVER_SUMMARY.to_string());
             let name = |ui: &mut Ui<'_>| {
                 let row = ui.row().gap(theme.spacing.small + theme.spacing.xsmall).items_center();
                 (if wide { row } else { row.w_fill() }).children(|ui| {
                     inspector::kind_tile(ui, theme, &each.kind, TILE, scale);
                     let column = ui.column();
                     (if wide { column.w((NAME * scale).round()) } else { column.w_fill() }).children(|ui| {
-                        ui.text(&title).w_fill().text_size(theme.typography.body).truncate();
+                        let shown = ui.text(&title).w_fill().text_size(theme.typography.body).truncate().response();
+                        if let Some(note) = &shared_note {
+                            ui.tooltip(&shown, note.clone());
+                            ui.text(note).w_fill().text_size(small).text_color(p.description_text).truncate();
+                        }
                     });
                 });
             };
