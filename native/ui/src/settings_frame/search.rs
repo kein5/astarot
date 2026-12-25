@@ -356,6 +356,14 @@ pub const SETTINGS: &[SettingEntry] = &[
         ..entry("translation.select_openai_model", PageId::Translation, sections::TRANSLATION_API, config_page::translation::select_openai_model::LABEL, None, &[config_page::translation::api_section::LABEL])
     },
     SettingEntry {
+        names: &["ChatGPT", "ChatGPT Plan", "Sign in with ChatGPT"],
+        ..entry("translation.chatgpt_plan_account", PageId::Translation, sections::TRANSLATION_API, config_page::translation::chatgpt_plan::ACCOUNT_LABEL, Some(config_page::translation::chatgpt_plan::DESC), &[config_page::translation::chatgpt_plan::TITLE])
+    },
+    SettingEntry {
+        names: &["ChatGPT", "ChatGPT Plan"],
+        ..entry("translation.select_chatgpt_plan_model", PageId::Translation, sections::TRANSLATION_API, config_page::translation::chatgpt_plan::MODEL_LABEL, None, &[config_page::translation::chatgpt_plan::TITLE])
+    },
+    SettingEntry {
         names: &["Groq"],
         ..entry("translation.groq_auth_key", PageId::Translation, sections::TRANSLATION_API, config_page::translation::groq_auth_key::LABEL, None, &[config_page::translation::api_section::LABEL])
     },
@@ -415,6 +423,17 @@ pub const SETTINGS: &[SettingEntry] = &[
             sections::TRANSLATION_LLM,
             config_page::translation::llm_translation_temperature::LABEL,
             Some(config_page::translation::llm_translation_temperature::DESC),
+            &[config_page::translation::SECTION_LABEL_LLM_OPTIONS],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "translation.llm_translation_instructions",
+            PageId::Translation,
+            sections::TRANSLATION_LLM,
+            config_page::translation::llm_translation_instructions::LABEL,
+            Some(config_page::translation::llm_translation_instructions::DESC),
             &[config_page::translation::SECTION_LABEL_LLM_OPTIONS],
         )
     },

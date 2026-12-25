@@ -169,6 +169,8 @@ For each message, `fan_out` handles all connections before the sender calls `yie
 | Plamo | `https://api.platform.preferredai.jp/v1` | API key | Key check, model list and translation |
 | Gemini | `https://generativelanguage.googleapis.com` (Developer API) | API key | Same as above |
 | OpenAI | `https://api.openai.com/v1` | API key | Same as above |
+| ChatGPT Plan (Sign in with ChatGPT, own speech only) | `https://chatgpt.com/api/accounts/authorize`, `https://chatgpt.com/api/accounts/oauth/token`, `https://chatgpt.com/.well-known/jwks.json`, `https://chatgpt.com/api/accounts/oauth/revoke`, `https://api.openai.com/v1/models`, `https://api.openai.com/v1/responses` | OAuth 2.0 + PKCE (`S256`), tokens in OS credential store only (`CHATGPT_PLAN_TOKENS`) | Explicit consent and sign-in, model discovery (`visibility: "list"`), and SSE translation of own speech (`Mic` / `Chat`) only (`store: false`, `reasoning.effort: "low"`, no auto-retry; ADR-029) |
+| External CLI (Experimental, own speech only) | Local user-configured CLI (`codex`, `claude`, or `custom`; `agy` excluded) | Managed locally by the external CLI (ASTAROT never reads, stores, or proxies CLI tokens) | Opt-in experimental feature (`external_cli_translation`) plus explicit consent; 1 isolated process per own-speech (`Mic` / `Chat`) translation in an empty temporary folder with a minimal environment allowlist (ADR-029) |
 | Groq (translation) | `https://api.groq.com/openai/v1` | API key | Same as above |
 | OpenRouter | `https://openrouter.ai/api/v1` | API key | Same as above |
 | OpenAI-compatible (translation) | `OPENAI_COMPATIBLE_URL` | API key | Same as above |
@@ -733,6 +735,8 @@ Gemini Liveとの通常の対話でVRChatウィンドウを共有すると、返
 | Plamo | `https://api.platform.preferredai.jp/v1` | APIキー | キーの確認、モデル一覧、翻訳 |
 | Gemini | `https://generativelanguage.googleapis.com`（Developer API） | APIキー | 同上 |
 | OpenAI | `https://api.openai.com/v1` | APIキー | 同上 |
+| ChatGPTプラン（Sign in with ChatGPT、自分の発言のみ） | `https://chatgpt.com/api/accounts/authorize`、`https://chatgpt.com/api/accounts/oauth/token`、`https://chatgpt.com/.well-known/jwks.json`、`https://chatgpt.com/api/accounts/oauth/revoke`、`https://api.openai.com/v1/models`、`https://api.openai.com/v1/responses` | OAuth 2.0 + PKCE（`S256`）、トークンはOS認証情報ストア専用（`CHATGPT_PLAN_TOKENS`） | 明示的同意とサインイン、モデル一覧取得（`visibility: "list"`）、自分の発言（`Mic` / `Chat`）のみのSSE翻訳（`store: false`、`reasoning.effort: "low"`、自動リトライなし、ADR-029） |
+| 外部CLI（実験的、自分の発言のみ） | 利用者が指定したローカルCLI（`codex`・`claude`・`custom`、`agy`は除外） | 外部CLI側で管理（ASTAROTはCLIトークンを読み取り・保存・中継しない） | 実験的機能（`external_cli_translation`）のオプトインと明示的同意後、自分の発言（`Mic` / `Chat`）のみ1翻訳1プロセスで空の一時フォルダと最小環境変数ホワイトリストにより隔離実行（ADR-029） |
 | Groq（翻訳） | `https://api.groq.com/openai/v1` | APIキー | 同上 |
 | OpenRouter | `https://openrouter.ai/api/v1` | APIキー | 同上 |
 | OpenAI互換（翻訳） | `OPENAI_COMPATIBLE_URL` | APIキー | 同上 |

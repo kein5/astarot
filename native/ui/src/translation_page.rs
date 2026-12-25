@@ -67,7 +67,19 @@ pub mod rows {
     pub const COMPATIBLE_URL: &str = "translation.openai_compatible_url";
     pub const COMPATIBLE_KEY: &str = "translation.openai_compatible_auth_key";
     pub const COMPATIBLE_MODEL: &str = "translation.select_openai_compatible_model";
+    pub const CHATGPT_PLAN_CONSENT: &str = "translation.chatgpt_plan_consent";
+    pub const CHATGPT_PLAN_ACCOUNT: &str = "translation.chatgpt_plan_account";
+    pub const CHATGPT_PLAN_MODEL: &str = "translation.select_chatgpt_plan_model";
+    pub const EXTERNAL_CLI_CONSENT: &str = "translation.external_cli_consent";
+    pub const EXTERNAL_CLI_PRESET: &str = "translation.external_cli_preset";
+    pub const EXTERNAL_CLI_EXECUTABLE: &str = "translation.external_cli_executable";
+    pub const EXTERNAL_CLI_MODEL: &str = "translation.external_cli_model";
+    pub const EXTERNAL_CLI_TIMEOUT: &str = "translation.external_cli_timeout";
+    pub const EXTERNAL_CLI_FORMAT: &str = "translation.external_cli_output_format";
+    pub const EXTERNAL_CLI_ARGS: &str = "translation.external_cli_args";
+    pub const EXTERNAL_CLI_TEST: &str = "translation.external_cli_test";
     pub const TEMPERATURE: &str = "translation.temperature";
+    pub const INSTRUCTIONS: &str = "translation.llm_translation_instructions";
 }
 
 /// The dialog that asks for the agreement to a non-commercial license.
@@ -111,6 +123,29 @@ pub const BUILT_IN: &[BuiltIn] = &[
 
 pub fn built_in(id: &str) -> Option<&'static BuiltIn> {
     BUILT_IN.iter().find(|weight| weight.id == id)
+}
+
+/// Whether an external CLI timeout string is an integer in `5..=60`.
+pub fn cli_timeout_holds(typed: &str) -> bool {
+    typed
+        .trim()
+        .parse::<u64>()
+        .is_ok_and(|n| (5..=60).contains(&n))
+}
+
+/// Whether LLM additional instructions are single-line and within the core's character limit.
+pub fn llm_instructions_holds(typed: &str) -> bool {
+    !typed.chars().any(char::is_control)
+        && typed.chars().count() <= astarot_core::config::schema::LLM_INSTRUCTIONS_MAX_CHARS
+}
+
+/// Official external CLI preset options (`agy` is intentionally excluded).
+pub fn cli_preset_options() -> Vec<(String, String)> {
+    vec![
+        ("codex".into(), text::external_cli::PRESET_CODEX.to_string()),
+        ("claude".into(), text::external_cli::PRESET_CLAUDE.to_string()),
+        ("custom".into(), text::external_cli::PRESET_CUSTOM.to_string()),
+    ]
 }
 
 /// Whether a temperature can be sent: empty (each engine keeps its own), or a number from 0 to
@@ -245,6 +280,11 @@ pub struct TranslationPage {
     /// The translation catalog as read last: the names of the models added to it.
     catalog: Option<Value>,
     catalog_read: RequestSlot,
+    /// Last read Sign in with ChatGPT status (`/get/data/chatgpt_plan_status`, local core state only).
+    chatgpt_plan_status: Option<Value>,
+    chatgpt_plan_status_read: RequestSlot,
+    /// Whether the most recent external CLI test succeeded.
+    external_cli_test_ok: bool,
     /// Whether each server was reached at its last check, as read last.
     connected: HashMap<Server, bool>,
     connected_reads: Vec<(Server, RequestSlot)>,
@@ -319,6 +359,7 @@ impl TranslationPage {
             self.asked = true;
             self.asked_at = Some(now);
             self.catalog_read.send(link, &endpoint::get_data("translation_catalog"), None);
+            self.chatgpt_plan_status_read.send(link, &endpoint::get_data("chatgpt_plan_status"), None);
             for server in [Server::LmStudio, Server::Ollama] {
                 self.read_connected(link, server);
             }
@@ -327,6 +368,15 @@ impl TranslationPage {
         }
         if let Some(Ok(catalog)) = self.catalog_read.poll(link).map(|reply| reply.outcome) {
             self.catalog = Some(catalog);
+        }
+        if let Some(Ok(status)) = self.chatgpt_plan_status_read.poll(link).map(|reply| reply.outcome) {
+            self.chatgpt_plan_status = Some(status);
+        }
+        if self.writes.take_ended(rows::CHATGPT_PLAN_ACCOUNT) || self.writes.take_ended(rows::CHATGPT_PLAN_CONSENT) {
+            self.chatgpt_plan_status_read.send(link, &endpoint::get_data("chatgpt_plan_status"), None);
+        }
+        if self.writes.take_ended(rows::EXTERNAL_CLI_TEST) {
+            self.external_cli_test_ok = self.writes.refusal(rows::EXTERNAL_CLI_TEST).is_none();
         }
         let mut answered = Vec::new();
         let mut stale = Vec::new();
@@ -409,6 +459,33 @@ impl TranslationPage {
                 let typed = typed.trim();
                 ("llm_translation_temperature".into(), json!(typed), (!temperature_holds(typed)).then(|| text::llm_translation_temperature::errors::INVALID.to_string()))
             }
+            rows::INSTRUCTIONS => {
+                let count = typed.chars().count();
+                (
+                    "llm_translation_instructions".into(),
+                    json!(typed),
+                    (!llm_instructions_holds(typed)).then(|| tr!(text::llm_translation_instructions::errors::INVALID, count = count).to_string()),
+                )
+            }
+            rows::EXTERNAL_CLI_EXECUTABLE => {
+                ("external_cli_translation".into(), json!({ "executable": typed.trim() }), None)
+            }
+            rows::EXTERNAL_CLI_MODEL => {
+                ("external_cli_translation".into(), json!({ "model": typed.trim() }), None)
+            }
+            rows::EXTERNAL_CLI_TIMEOUT => {
+                let trimmed = typed.trim();
+                let parsed = trimmed.parse::<u64>().ok().filter(|n| (5..=60).contains(n));
+                (
+                    "external_cli_translation".into(),
+                    json!({ "timeout_secs": parsed.unwrap_or(15) }),
+                    parsed.is_none().then(|| text::external_cli::TIMEOUT_INVALID.to_string()),
+                )
+            }
+            rows::EXTERNAL_CLI_ARGS => {
+                let args: Vec<&str> = typed.split_whitespace().collect();
+                ("external_cli_translation".into(), json!({ "args": args }), None)
+            }
             rows::LMSTUDIO_URL | rows::OLLAMA_URL => {
                 let typed = typed.trim();
                 let (name, invalid) = if id == rows::LMSTUDIO_URL { ("lmstudio_url", text::lmstudio_url::errors::INVALID) } else { ("ollama_url", text::ollama_url::errors::INVALID) };
@@ -438,6 +515,7 @@ impl TranslationPage {
         }
         let saved = match id {
             rows::TEMPERATURE => Some(translation.llm_temperature),
+            rows::INSTRUCTIONS => Some(translation.llm_instructions),
             rows::LMSTUDIO_URL => Some(translation.lmstudio_url),
             rows::OLLAMA_URL => Some(translation.ollama_url),
             rows::COMPATIBLE_URL => Some(translation.openai_compatible_url),
@@ -581,6 +659,7 @@ impl TranslationPage {
                     }
                 }
             });
+            self.show_chatgpt_plan(ui, theme, page, config, link, ready, &mut open);
         });
 
         page.section(ui, sections::TRANSLATION_SERVERS, |ui, page| {
@@ -616,15 +695,19 @@ impl TranslationPage {
                 };
                 self.model_row(ui, theme, page, config, link, ready, &model, rows::COMPATIBLE_KEY, None);
             });
+            if config.read(keys::EXPERIMENTAL_FEATURES).external_cli_translation_enabled() {
+                self.show_external_cli(ui, theme, page, config, link, ready);
+            }
         });
 
         page.advanced(ui, |ui, page| {
             page.section(ui, sections::TRANSLATION_LLM, |ui, page| {
                 setting_group(ui, theme, &tr!(text::SECTION_LABEL_LLM_OPTIONS).to_string(), |ui| {
-                    let saved = config.translation().llm_temperature;
+                    let translation = config.translation();
                     // Empty is the right state here, so the field says that and not a number:
                     // a sample temperature would read as the one the engines are asked with.
-                    self.show_text(ui, theme, page, config, link, ready, rows::TEMPERATURE, text::llm_translation_temperature::LABEL, Some(text::llm_translation_temperature::DESC), &saved, Some(placeholder_text::TEMPERATURE.to_string()));
+                    self.show_text(ui, theme, page, config, link, ready, rows::TEMPERATURE, text::llm_translation_temperature::LABEL, Some(text::llm_translation_temperature::DESC), &translation.llm_temperature, Some(placeholder_text::TEMPERATURE.to_string()));
+                    self.show_text(ui, theme, page, config, link, ready, rows::INSTRUCTIONS, text::llm_translation_instructions::LABEL, Some(text::llm_translation_instructions::DESC), &translation.llm_instructions, None);
                 });
             });
         });
@@ -803,6 +886,249 @@ impl TranslationPage {
         self.model_row(ui, theme, page, config, link, ready, &model, connection_row, blocked);
     }
 
+    /// Sign in with ChatGPT (ChatGPT Plan direct translation, own speech only).
+    #[allow(clippy::too_many_arguments)]
+    fn show_chatgpt_plan(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, open: &mut Option<&'static str>) {
+        setting_group(ui, theme, &tr!(text::chatgpt_plan::TITLE).to_string(), |ui| {
+            ui.text(tr!(text::chatgpt_plan::DESC)).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
+            note(ui, theme, &tr!(text::chatgpt_plan::OWN_SPEECH_NOTE).to_string(), false);
+
+            let saved_consent = config.read(keys::CHATGPT_PLAN_CONSENT);
+            let mut consent = saved_consent;
+            let consent_pending = self.writes.is_pending(rows::CHATGPT_PLAN_CONSENT);
+            let consent_disabled = !ready || consent_pending;
+            ui.checkbox(&mut consent, tr!(text::chatgpt_plan::CONSENT_LABEL)).disabled(consent_disabled);
+            if consent != saved_consent && !consent_disabled && let Some(link) = link {
+                self.writes.send(link, rows::CHATGPT_PLAN_CONSENT, &endpoint::set_data("chatgpt_plan_consent"), Some(&json!(consent)));
+                ui.request_repaint();
+            }
+
+            let status = self.chatgpt_plan_status.as_ref();
+            let signed_in = status.and_then(|s| s.get("signed_in")).and_then(Value::as_bool).unwrap_or(false);
+            let has_direct_scope = status.and_then(|s| s.get("has_direct_scope")).and_then(Value::as_bool).unwrap_or(false);
+            let rate_limited = status.and_then(|s| s.get("rate_limited")).and_then(Value::as_bool).unwrap_or(false);
+            let account_busy = self.writes.is_pending(rows::CHATGPT_PLAN_ACCOUNT);
+
+            let label = text::chatgpt_plan::ACCOUNT_LABEL.to_string();
+            let (mut do_sign_in, mut do_sign_out, mut do_open_usage) = (false, false, false);
+            setting_row_with_focus(ui, theme, &label, None, |ui| {
+                let mut focused = false;
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    let (tone, state_text) = if rate_limited {
+                        (ReadoutTone::Warning, text::chatgpt_plan::STATUS_RATE_LIMITED)
+                    } else if signed_in && has_direct_scope {
+                        (ReadoutTone::Active, text::chatgpt_plan::STATUS_SIGNED_IN)
+                    } else if signed_in {
+                        (ReadoutTone::Warning, text::chatgpt_plan::STATUS_SCOPE_MISSING)
+                    } else {
+                        (ReadoutTone::Info, text::chatgpt_plan::STATUS_SIGNED_OUT)
+                    };
+                    status_readout(ui, theme, tone, &state_text.to_string());
+                    ui.row().gap(theme.spacing.small).children(|ui| {
+                        let sign_in_off = !ready || account_busy || !saved_consent;
+                        let sign_in_btn = ui.button(tr!(text::chatgpt_plan::SIGN_IN)).small().outline().disabled(sign_in_off).response();
+                        land(ui, page, rows::CHATGPT_PLAN_ACCOUNT, &sign_in_btn, sign_in_off);
+                        do_sign_in = sign_in_btn.clicked() && !sign_in_off;
+                        focused |= sign_in_btn.focused();
+
+                        let sign_out_off = !ready || account_busy || !signed_in;
+                        let sign_out_btn = ui.button(tr!(text::chatgpt_plan::SIGN_OUT)).small().outline().disabled(sign_out_off).response();
+                        do_sign_out = sign_out_btn.clicked() && !sign_out_off;
+                        focused |= sign_out_btn.focused();
+                    });
+                    let usage_btn = ui.button(tr!(text::chatgpt_plan::USAGE_LINK)).small().outline().response();
+                    do_open_usage = usage_btn.clicked();
+                    focused |= usage_btn.focused();
+                    said_under(ui, theme, None, self.writes.refusal(rows::CHATGPT_PLAN_ACCOUNT));
+                });
+                focused
+            });
+            if do_sign_in && let Some(link) = link {
+                self.writes.send(link, rows::CHATGPT_PLAN_ACCOUNT, &endpoint::run("chatgpt_plan_sign_in"), None);
+                ui.request_repaint();
+            }
+            if do_sign_out && let Some(link) = link {
+                self.writes.send(link, rows::CHATGPT_PLAN_ACCOUNT, &endpoint::run("chatgpt_plan_sign_out"), None);
+                ui.request_repaint();
+            }
+            if do_open_usage {
+                // i18n-exempt: external ChatGPT usage settings URL
+                *open = Some("https://chatgpt.com/settings/usage");
+            }
+
+            let model = ModelChoice {
+                row: rows::CHATGPT_PLAN_MODEL,
+                name: "selected_chatgpt_plan_model",
+                label: text::chatgpt_plan::MODEL_LABEL,
+                saved: |config| config.translation().chatgpt_plan_model,
+                offered: |config| config.read(keys::SELECTABLE_CHATGPT_PLAN_MODEL_LIST),
+            };
+            let blocked = (!signed_in || !has_direct_scope).then(|| text::chatgpt_plan::SIGN_IN_REQUIRED.to_string());
+            self.model_row(ui, theme, page, config, link, ready, &model, rows::CHATGPT_PLAN_ACCOUNT, blocked);
+        });
+    }
+
+    /// Experimental external CLI translation provider settings (shown only when enabled in Experimental Features).
+    fn show_external_cli(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool) {
+        let cfg = config.read(keys::EXTERNAL_CLI_TRANSLATION).0;
+        setting_group(ui, theme, &tr!(text::external_cli::TITLE).to_string(), |ui| {
+            note(ui, theme, &tr!(text::external_cli::WARNING).to_string(), true);
+            note(ui, theme, &tr!(text::external_cli::OWN_SPEECH_NOTE).to_string(), false);
+
+            let mut consent = cfg.consent_confirmed;
+            let consent_disabled = !ready || self.writes.is_pending(rows::EXTERNAL_CLI_CONSENT);
+            ui.checkbox(&mut consent, tr!(text::external_cli::CONSENT_LABEL)).disabled(consent_disabled);
+            if consent != cfg.consent_confirmed && !consent_disabled && let Some(link) = link {
+                self.writes.send(
+                    link,
+                    rows::EXTERNAL_CLI_CONSENT,
+                    &endpoint::set_data("external_cli_translation"),
+                    Some(&json!({ "consent_confirmed": consent })),
+                );
+                ui.request_repaint();
+            }
+
+            let preset_options = cli_preset_options();
+            let preset_chosen = choice_row(
+                ui,
+                theme,
+                page,
+                ChoiceRow {
+                    blocked: None,
+                    id: rows::EXTERNAL_CLI_PRESET,
+                    label: text::external_cli::PRESET_LABEL,
+                    description: None,
+                    value: cfg.preset.as_str(),
+                    options: &preset_options,
+                    disabled: !ready || self.writes.is_pending(rows::EXTERNAL_CLI_PRESET),
+                    refusal: self.writes.refusal(rows::EXTERNAL_CLI_PRESET),
+                },
+            );
+            if let Some(preset) = preset_chosen && let Some(link) = link {
+                self.writes.send(
+                    link,
+                    rows::EXTERNAL_CLI_PRESET,
+                    &endpoint::set_data("external_cli_translation"),
+                    Some(&json!({ "preset": preset })),
+                );
+                ui.request_repaint();
+            }
+
+            self.show_text(
+                ui,
+                theme,
+                page,
+                config,
+                link,
+                ready,
+                rows::EXTERNAL_CLI_EXECUTABLE,
+                text::external_cli::EXECUTABLE_LABEL,
+                Some(text::external_cli::EXECUTABLE_DESC),
+                &cfg.executable,
+                None,
+            );
+
+            if cfg.preset.as_str() != "custom" {
+                self.show_text(
+                    ui,
+                    theme,
+                    page,
+                    config,
+                    link,
+                    ready,
+                    rows::EXTERNAL_CLI_MODEL,
+                    text::external_cli::MODEL_LABEL,
+                    Some(text::external_cli::MODEL_DESC),
+                    &cfg.model,
+                    None,
+                );
+            } else {
+                let format_options = vec![
+                    ("codex_jsonl".into(), text::external_cli::FORMAT_CODEX_JSONL.to_string()),
+                    ("claude_json".into(), text::external_cli::FORMAT_CLAUDE_JSON.to_string()),
+                    ("plain".into(), text::external_cli::FORMAT_PLAIN.to_string()),
+                ];
+                let format_chosen = choice_row(
+                    ui,
+                    theme,
+                    page,
+                    ChoiceRow {
+                        blocked: None,
+                        id: rows::EXTERNAL_CLI_FORMAT,
+                        label: text::external_cli::OUTPUT_FORMAT_LABEL,
+                        description: None,
+                        value: cfg.output_format.as_str(),
+                        options: &format_options,
+                        disabled: !ready || self.writes.is_pending(rows::EXTERNAL_CLI_FORMAT),
+                        refusal: self.writes.refusal(rows::EXTERNAL_CLI_FORMAT),
+                    },
+                );
+                if let Some(format) = format_chosen && let Some(link) = link {
+                    self.writes.send(
+                        link,
+                        rows::EXTERNAL_CLI_FORMAT,
+                        &endpoint::set_data("external_cli_translation"),
+                        Some(&json!({ "output_format": format })),
+                    );
+                    ui.request_repaint();
+                }
+                let joined_args = cfg.args.join(" ");
+                self.show_text(
+                    ui,
+                    theme,
+                    page,
+                    config,
+                    link,
+                    ready,
+                    rows::EXTERNAL_CLI_ARGS,
+                    text::external_cli::ARGS_LABEL,
+                    Some(text::external_cli::ARGS_DESC),
+                    &joined_args,
+                    None,
+                );
+            }
+
+            let timeout_str = cfg.clamped_timeout_secs().to_string();
+            self.show_text(
+                ui,
+                theme,
+                page,
+                config,
+                link,
+                ready,
+                rows::EXTERNAL_CLI_TIMEOUT,
+                text::external_cli::TIMEOUT_LABEL,
+                Some(text::external_cli::TIMEOUT_DESC),
+                &timeout_str,
+                None,
+            );
+
+            let test_busy = self.writes.is_pending(rows::EXTERNAL_CLI_TEST);
+            let test_label = text::external_cli::TEST_LABEL.to_string();
+            let mut run_test = false;
+            setting_row_with_focus(ui, theme, &test_label, None, |ui| {
+                let mut focused = false;
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    if self.external_cli_test_ok && !test_busy && self.writes.refusal(rows::EXTERNAL_CLI_TEST).is_none() {
+                        status_readout(ui, theme, ReadoutTone::Active, &text::external_cli::TEST_OK.to_string());
+                    }
+                    let off = !ready || test_busy || !cfg.consent_confirmed || cfg.effective_executable().is_empty();
+                    let btn = ui.button(tr!(text::external_cli::TEST_BUTTON)).small().outline().disabled(off).response();
+                    land(ui, page, rows::EXTERNAL_CLI_TEST, &btn, off);
+                    run_test = btn.clicked() && !off;
+                    focused = btn.focused();
+                    said_under(ui, theme, None, self.writes.refusal(rows::EXTERNAL_CLI_TEST));
+                });
+                focused
+            });
+            if run_test && let Some(link) = link {
+                self.external_cli_test_ok = false;
+                self.writes.send(link, rows::EXTERNAL_CLI_TEST, &endpoint::run("test_external_cli_translation"), None);
+                ui.request_repaint();
+            }
+        });
+    }
+
     /// The question before a model with a non-commercial license is used.
     fn show_license_dialog(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>, ready: bool, urls: &dyn UrlOpener) {
         if !ui.is_dialog_open(LICENSE_DIALOG) {
@@ -857,7 +1183,7 @@ fn note(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, warning: bool) {
 }
 
 /// The rows whose change keeps the page looking while it waits.
-const BUSY_ROWS: &[&str] = &[rows::MODEL, rows::LMSTUDIO_CONNECTION, rows::OLLAMA_CONNECTION, rows::LMSTUDIO_URL, rows::OLLAMA_URL];
+const BUSY_ROWS: &[&str] = &[rows::MODEL, rows::LMSTUDIO_CONNECTION, rows::OLLAMA_CONNECTION, rows::LMSTUDIO_URL, rows::OLLAMA_URL, rows::CHATGPT_PLAN_ACCOUNT, rows::EXTERNAL_CLI_TEST];
 
 /// The key's name in its endpoints, by its row.
 #[cfg(test)]
@@ -911,5 +1237,21 @@ mod tests {
             assert!(key_name(row).is_some_and(|name| name.ends_with("_auth_key")), "{row}");
         }
         assert_eq!(key_name(rows::TEMPERATURE), None);
+    }
+
+    #[test]
+    fn cli_presets_exclude_agy_and_timeout_checks_5_to_60() {
+        let presets = cli_preset_options();
+        let ids: Vec<&str> = presets.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["codex", "claude", "custom"]);
+        assert!(!ids.contains(&"agy"));
+        for good in ["5", "15", "60"] {
+            assert!(cli_timeout_holds(good), "{good}");
+        }
+        for bad in ["", "0", "4", "61", "-5", "abc"] {
+            assert!(!cli_timeout_holds(bad), "{bad}");
+        }
+        assert!(llm_instructions_holds("Keep VRChat terms"));
+        assert!(!llm_instructions_holds("line1\nline2"));
     }
 }
