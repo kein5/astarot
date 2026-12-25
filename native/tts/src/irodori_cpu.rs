@@ -24,7 +24,6 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -40,7 +39,7 @@ use crate::cancel::CancelToken;
 use crate::code::Code;
 use crate::engines::{put, split_text, EngineFrames, Item, MAX_TEXT};
 use crate::error::{SpeechError, TtsError};
-use crate::in_app_voicevox::{Exit, Pipes};
+use crate::in_app_voicevox::{spawn_owned, Exit, Pipes};
 use crate::model_options::{SynthesisOptions, SAFE_SEED_MAX};
 use crate::playback::Frames;
 use crate::scheduler::Synthesizer;
@@ -50,8 +49,6 @@ use crate::settings::{
 
 /// How long a worker may take to load the model and emit its `ready` line.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long a worker is given to end after stdin closes.
-const END_GRACE: Duration = Duration::from_millis(500);
 /// Audio chunks buffered ahead of playback.
 const AHEAD: usize = 8;
 /// Default sample rate reported by Irodori-TTS v5 models.
@@ -100,33 +97,7 @@ pub struct OwnedLauncher;
 
 impl Launcher for OwnedLauncher {
     fn start(&self, program: &Path, args: &[OsString], env: &[(OsString, OsString)]) -> io::Result<Pipes> {
-        let mut command = Command::new(program);
-        command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        astarot_app_identity::appimage::restore_host_environment(&mut command);
-        for (key, value) in env {
-            command.env(key, value);
-        }
-        let (sender, started) = sync_channel(1);
-        let exit = Exit::default();
-        let watched = exit.clone();
-        thread::Builder::new().name("astarot-irodori-cpu".into()).spawn(move || {
-            let child = match astarot_ops::process::OwnedChild::spawn(command) {
-                Ok(child) => Arc::new(child),
-                Err(error) => {
-                    let _ = sender.send(Err(error));
-                    return;
-                }
-            };
-            let pipes = (child.take_stdin(), child.take_stdout());
-            if sender.send(Ok((child.clone(), pipes))).is_err() {
-                child.kill();
-            }
-            while matches!(child.wait_timeout(Duration::from_secs(1)), Ok(None)) {}
-            watched.tell();
-        })?;
-        let (child, (input, output)) = started.recv().map_err(|_| io::Error::other("irodori-cpu worker thread"))??;
-        let (Some(input), Some(output)) = (input, output) else { return Err(io::Error::other("irodori-cpu worker pipes")) };
-        Ok(Pipes { input: Box::new(input), output: Box::new(output), stop: Box::new(move || child.end(END_GRACE)), exit })
+        spawn_owned(program, args, env, "astarot-irodori-cpu")
     }
 }
 
@@ -1058,87 +1029,10 @@ impl Synthesizer for IrodoriCpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::VecDeque;
+    use std::io::PipeWriter;
     use std::sync::atomic::AtomicUsize;
 
-    struct QueuePipe {
-        chunks: Mutex<VecDeque<Vec<u8>>>,
-        closed: AtomicBool,
-    }
-
-    impl QueuePipe {
-        fn new() -> Arc<Self> {
-            Arc::new(Self { chunks: Mutex::new(VecDeque::new()), closed: AtomicBool::new(false) })
-        }
-
-        fn push(&self, data: &[u8]) {
-            locked(&self.chunks).push_back(data.to_vec());
-        }
-
-        fn close(&self) {
-            self.closed.store(true, Ordering::SeqCst);
-        }
-    }
-
-    struct PipeRead {
-        pipe: Arc<QueuePipe>,
-        current: Vec<u8>,
-        pos: usize,
-    }
-
-    impl Read for PipeRead {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            loop {
-                if self.pos < self.current.len() {
-                    let n = buf.len().min(self.current.len() - self.pos);
-                    buf[..n].copy_from_slice(&self.current[self.pos..self.pos + n]);
-                    self.pos += n;
-                    return Ok(n);
-                }
-                if let Some(next) = locked(&self.pipe.chunks).pop_front() {
-                    self.current = next;
-                    self.pos = 0;
-                    continue;
-                }
-                if self.pipe.closed.load(Ordering::SeqCst) {
-                    return Ok(0);
-                }
-                thread::sleep(Duration::from_millis(5));
-            }
-        }
-    }
-
-    struct PipeWrite {
-        pipe: Arc<QueuePipe>,
-        on_line: Arc<dyn Fn(&str) + Send + Sync>,
-        line: Vec<u8>,
-    }
-
-    impl Write for PipeWrite {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.line.extend_from_slice(buf);
-            while let Some(pos) = self.line.iter().position(|&b| b == b'\n') {
-                let raw: Vec<u8> = self.line.drain(..=pos).collect();
-                let text = String::from_utf8_lossy(&raw).trim().to_owned();
-                if !text.is_empty() {
-                    (self.on_line)(&text);
-                }
-            }
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl Drop for PipeWrite {
-        fn drop(&mut self) {
-            self.pipe.close();
-        }
-    }
-
-    type Handler = Arc<dyn Fn(usize, &[OsString], &[(OsString, OsString)], &Arc<QueuePipe>) -> Arc<dyn Fn(&str) + Send + Sync> + Send + Sync>;
+    type Handler = Arc<dyn Fn(usize, &[OsString], &[(OsString, OsString)], &mut PipeWriter) -> Box<dyn FnMut(&str, &mut PipeWriter) + Send> + Send + Sync>;
 
     struct FakeLauncher {
         starts: AtomicUsize,
@@ -1163,16 +1057,29 @@ mod tests {
             let n = self.starts.fetch_add(1, Ordering::SeqCst);
             locked(&self.seen_args).push(args.to_vec());
             locked(&self.seen_env).push(env.to_vec());
-            let out = QueuePipe::new();
-            let on_line = (self.handler)(n, args, env, &out);
+            let (in_rx, in_tx) = io::pipe()?;
+            let (out_rx, mut out_tx) = io::pipe()?;
+            let mut on_line = (self.handler)(n, args, env, &mut out_tx);
             let exit = Exit::default();
-            let stop_out = out.clone();
             let stop_exit = exit.clone();
+            let worker_exit = exit.clone();
+            thread::spawn(move || {
+                let mut reader = BufReader::new(in_rx);
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    let trimmed = line.trim().to_owned();
+                    line.clear();
+                    if !trimmed.is_empty() {
+                        on_line(&trimmed, &mut out_tx);
+                    }
+                }
+                drop(out_tx);
+                worker_exit.tell();
+            });
             Ok(Pipes {
-                input: Box::new(PipeWrite { pipe: out.clone(), on_line, line: Vec::new() }),
-                output: Box::new(PipeRead { pipe: out, current: Vec::new(), pos: 0 }),
+                input: Box::new(in_tx),
+                output: Box::new(out_rx),
                 stop: Box::new(move || {
-                    stop_out.close();
                     stop_exit.tell();
                     true
                 }),
@@ -1235,16 +1142,15 @@ mod tests {
         let received = Arc::new(Mutex::new(Vec::<Value>::new()));
         let seen = received.clone();
         let launcher = FakeLauncher::new(Arc::new(move |_n, _args, _env, out| {
-            out.push(ready_json(&["none"], &["original", "w384-48k"]).as_bytes());
-            let out = out.clone();
+            let _ = out.write_all(ready_json(&["none"], &["original", "w384-48k"]).as_bytes());
             let seen = seen.clone();
-            Arc::new(move |line| {
+            Box::new(move |line, out| {
                 let req: Value = serde_json::from_str(line).unwrap();
                 let id = req["id"].as_str().unwrap().to_owned();
                 locked(&seen).push(req);
                 let pcm = BASE64.encode([1u8, 0, 2, 0, 3, 0, 4, 0]);
-                out.push((json!({"type": "chunk", "id": id, "seq": 0, "pcm": pcm}).to_string() + "\n").as_bytes());
-                out.push((json!({"type": "end", "id": id, "samples": 4, "stop": "complete"}).to_string() + "\n").as_bytes());
+                let _ = out.write_all((json!({"type": "chunk", "id": id, "seq": 0, "pcm": pcm}).to_string() + "\n").as_bytes());
+                let _ = out.write_all((json!({"type": "end", "id": id, "samples": 4, "stop": "complete"}).to_string() + "\n").as_bytes());
             })
         }));
         let files = test_files(&cache);
@@ -1281,7 +1187,7 @@ mod tests {
     #[test]
     fn fast_24k_without_downloaded_model_fails_before_starting_worker() {
         let dir = tempfile::tempdir().unwrap();
-        let launcher = FakeLauncher::new(Arc::new(|_, _, _, _| Arc::new(|_| {})));
+        let launcher = FakeLauncher::new(Arc::new(|_, _, _, _| Box::new(|_, _| {})));
         let files = test_files(dir.path());
         let engine = IrodoriCpu::new(launcher.clone(), Arc::new(move || Ok(files.clone())));
         let options = SynthesisOptions { codec_decoder: Some("fast-24k".into()), ..SynthesisOptions::default() };
@@ -1295,15 +1201,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let launcher = FakeLauncher::new(Arc::new(|n, _, _, out| {
             if n == 0 {
-                out.push((json!({"type": "fatal", "error": {"code": "model_file", "message": "not v5"}}).to_string() + "\n").as_bytes());
-                return Arc::new(|_| {});
+                let _ = out.write_all((json!({"type": "fatal", "error": {"code": "model_file", "message": "not v5"}}).to_string() + "\n").as_bytes());
+                return Box::new(|_, _| {});
             }
-            out.push(ready_json(&["none"], &["original"]).as_bytes());
-            let out = out.clone();
-            Arc::new(move |line| {
+            let _ = out.write_all(ready_json(&["none"], &["original"]).as_bytes());
+            Box::new(move |line, out| {
                 let req: Value = serde_json::from_str(line).unwrap();
                 let id = req["id"].as_str().unwrap().to_owned();
-                out.push((json!({"type": "error", "id": id, "error": {"code": "invalid_argument", "option": "voice_caption", "message": "too long"}}).to_string() + "\n").as_bytes());
+                let _ = out.write_all((json!({"type": "error", "id": id, "error": {"code": "invalid_argument", "option": "voice_caption", "message": "too long"}}).to_string() + "\n").as_bytes());
             })
         }));
         let files = test_files(dir.path());
@@ -1323,9 +1228,9 @@ mod tests {
         let (sent_tx, sent_rx) = channel();
         let sent_tx = Mutex::new(Some(sent_tx));
         let launcher = FakeLauncher::new(Arc::new(move |_n, _, _, out| {
-            out.push(ready_json(&["none"], &["original"]).as_bytes());
+            let _ = out.write_all(ready_json(&["none"], &["original"]).as_bytes());
             let tx = locked(&sent_tx).take();
-            Arc::new(move |_line| {
+            Box::new(move |_line, _out| {
                 if let Some(tx) = &tx {
                     let _ = tx.send(());
                 }
@@ -1353,17 +1258,15 @@ mod tests {
     fn restarts_worker_when_parameters_change() {
         let dir = tempfile::tempdir().unwrap();
         let launcher = FakeLauncher::new(Arc::new(|_n, _, _, out| {
-            out.push(ready_json(&["none"], &["original"]).as_bytes());
-            Arc::new(|_| {})
+            let _ = out.write_all(ready_json(&["none"], &["original"]).as_bytes());
+            Box::new(|_, _| {})
         }));
         let files = test_files(dir.path());
         let engine = IrodoriCpu::new(launcher.clone(), Arc::new(move || Ok(files.clone())));
         engine.prepare(IrodoriCpuAsk { precision: IrodoriPrecision::Int8, threads: Some(4), low_memory: false }, false, &|| false).unwrap();
         assert_eq!(launcher.starts.load(Ordering::SeqCst), 1);
-        // Same parameters reuse the running worker.
         engine.prepare(IrodoriCpuAsk { precision: IrodoriPrecision::Int8, threads: Some(4), low_memory: false }, false, &|| false).unwrap();
         assert_eq!(launcher.starts.load(Ordering::SeqCst), 1);
-        // Changed low_memory restarts the worker.
         engine.prepare(IrodoriCpuAsk { precision: IrodoriPrecision::Int8, threads: Some(4), low_memory: true }, false, &|| false).unwrap();
         assert_eq!(launcher.starts.load(Ordering::SeqCst), 2);
         let second_args = &locked(&launcher.seen_args)[1];
@@ -1374,7 +1277,6 @@ mod tests {
     #[test]
     fn fast_weights_layout_matches_upstream_count_and_slice_size() {
         let weights = fast_weights();
-        // 2 (in_proj) + 3*(5+2+3+4) + 5*(3+3+4) + 3 (norm + head) = 2 + 42 + 50 + 3 = 97 tensors
         assert_eq!(weights.len(), 97);
         let expected_slice: usize = weights.iter().map(|w| w.bytes() + 128).sum::<usize>() - 128;
         assert_eq!(expected_slice, FAST_24K_SLICE_LEN);

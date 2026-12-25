@@ -139,38 +139,48 @@ pub trait Launcher: Send + Sync {
 /// kept: it could hold paths.
 pub struct OwnedLauncher;
 
+/// Starts `program` as an owned child (`astarot_ops::process`) with the AppImage host environment
+/// restored (#924, item 22) and optional extra environment overrides (`env`). Shared by in-app
+/// VOICEVOX (ADR-019) and Linux in-app `irodori-cpu` (ADR-029).
+pub(crate) fn spawn_owned(program: &Path, args: &[OsString], env: &[(OsString, OsString)], thread_name: &str) -> io::Result<Pipes> {
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    // Under the AppImage, the host's environment rather than the GUI's (#924, item 22).
+    astarot_app_identity::appimage::restore_host_environment(&mut command);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let (sender, started) = sync_channel(1);
+    let exit = Exit::default();
+    let watched = exit.clone();
+    thread::Builder::new().name(thread_name.into()).spawn(move || {
+        let child = match astarot_ops::process::OwnedChild::spawn(command) {
+            Ok(child) => Arc::new(child),
+            Err(error) => {
+                let _ = sender.send(Err(error));
+                return;
+            }
+        };
+        let pipes = (child.take_stdin(), child.take_stdout());
+        if sender.send(Ok((child.clone(), pipes))).is_err() {
+            child.kill();
+        }
+        // This thread owns the child until it ends, also after a stop that could not confirm
+        // its end, and then tells that end. A wait that fails is told as the end too: the OS
+        // can tell nothing more of the child (on Unix it fails as a rule when the child was
+        // reaped elsewhere, that is, has gone), and the end of this thread and of the last
+        // handle to the child end it (`PR_SET_PDEATHSIG` on Linux, the job on Windows).
+        while matches!(child.wait_timeout(Duration::from_secs(1)), Ok(None)) {}
+        watched.tell();
+    })?;
+    let (child, (input, output)) = started.recv().map_err(|_| io::Error::other("worker thread"))??;
+    let (Some(input), Some(output)) = (input, output) else { return Err(io::Error::other("worker pipes")) };
+    Ok(Pipes { input: Box::new(input), output: Box::new(output), stop: Box::new(move || child.end(END_GRACE)), exit })
+}
+
 impl Launcher for OwnedLauncher {
     fn start(&self, program: &Path, args: &[OsString]) -> io::Result<Pipes> {
-        let mut command = Command::new(program);
-        command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        // Under the AppImage, the host's environment rather than the GUI's (#924, item 22).
-        astarot_app_identity::appimage::restore_host_environment(&mut command);
-        let (sender, started) = sync_channel(1);
-        let exit = Exit::default();
-        let watched = exit.clone();
-        thread::Builder::new().name("astarot-voicevox".into()).spawn(move || {
-            let child = match astarot_ops::process::OwnedChild::spawn(command) {
-                Ok(child) => Arc::new(child),
-                Err(error) => {
-                    let _ = sender.send(Err(error));
-                    return;
-                }
-            };
-            let pipes = (child.take_stdin(), child.take_stdout());
-            if sender.send(Ok((child.clone(), pipes))).is_err() {
-                child.kill();
-            }
-            // This thread owns the child until it ends, also after a stop that could not confirm
-            // its end, and then tells that end. A wait that fails is told as the end too: the OS
-            // can tell nothing more of the child (on Unix it fails as a rule when the child was
-            // reaped elsewhere, that is, has gone), and the end of this thread and of the last
-            // handle to the child end it (`PR_SET_PDEATHSIG` on Linux, the job on Windows).
-            while matches!(child.wait_timeout(Duration::from_secs(1)), Ok(None)) {}
-            watched.tell();
-        })?;
-        let (child, (input, output)) = started.recv().map_err(|_| io::Error::other("voicevox worker thread"))??;
-        let (Some(input), Some(output)) = (input, output) else { return Err(io::Error::other("voicevox worker pipes")) };
-        Ok(Pipes { input: Box::new(input), output: Box::new(output), stop: Box::new(move || child.end(END_GRACE)), exit })
+        spawn_owned(program, args, &[], "astarot-voicevox")
     }
 }
 

@@ -3573,86 +3573,9 @@ fn external_tts_optional_auth_key_and_url_reentry_guard() {
 
 #[test]
 fn irodori_cpu_speaks_on_linux_and_refuses_windows_and_missing_fast_24k() {
-    use std::collections::VecDeque;
-    use std::io::{self, Read, Write};
+    use std::io::{self, BufRead, BufReader, Write};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    struct Queue {
-        chunks: Mutex<VecDeque<Vec<u8>>>,
-        closed: AtomicBool,
-    }
-    impl Queue {
-        fn push(&self, text: String) {
-            self.chunks.lock().unwrap().push_back(text.into_bytes());
-        }
-    }
-    struct QRead {
-        q: Arc<Queue>,
-        buf: Vec<u8>,
-        pos: usize,
-    }
-    impl Read for QRead {
-        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-            loop {
-                if self.pos < self.buf.len() {
-                    let n = out.len().min(self.buf.len() - self.pos);
-                    out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
-                    self.pos += n;
-                    return Ok(n);
-                }
-                if let Some(next) = self.q.chunks.lock().unwrap().pop_front() {
-                    self.buf = next;
-                    self.pos = 0;
-                    continue;
-                }
-                if self.q.closed.load(Ordering::SeqCst) {
-                    return Ok(0);
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        }
-    }
-    struct QWrite {
-        q: Arc<Queue>,
-        line: Vec<u8>,
-    }
-    impl Write for QWrite {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.line.extend_from_slice(buf);
-            while let Some(pos) = self.line.iter().position(|&b| b == b'\n') {
-                let raw: Vec<u8> = self.line.drain(..=pos).collect();
-                if let Ok(req) = serde_json::from_slice::<Value>(&raw)
-                    && let Some(id) = req.get("id").and_then(Value::as_str)
-                {
-                    // 480 samples (10 ms) of audible 48 kHz mono PCM (non-zero so onset keeps it).
-                    let samples: Vec<u8> = (0..480).flat_map(|_| 4000i16.to_le_bytes()).collect();
-                    let mut encoded = String::new();
-                    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-                    for chunk in samples.chunks(3) {
-                        let b0 = chunk[0] as u32;
-                        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
-                        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
-                        let triple = (b0 << 16) | (b1 << 8) | b2;
-                        encoded.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
-                        encoded.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
-                        encoded.push(if chunk.len() > 1 { TABLE[((triple >> 6) & 0x3f) as usize] as char } else { '=' });
-                        encoded.push(if chunk.len() > 2 { TABLE[(triple & 0x3f) as usize] as char } else { '=' });
-                    }
-                    self.q.push(json!({"type": "chunk", "id": id, "seq": 0, "pcm": encoded}).to_string() + "\n");
-                    self.q.push(json!({"type": "end", "id": id, "samples": 480, "stop": "complete"}).to_string() + "\n");
-                }
-            }
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-    impl Drop for QWrite {
-        fn drop(&mut self) {
-            self.q.closed.store(true, Ordering::SeqCst);
-        }
-    }
     struct FakeIrodoriLauncher {
         starts: AtomicUsize,
         stops: Arc<AtomicUsize>,
@@ -3665,34 +3588,48 @@ fn irodori_cpu_speaks_on_linux_and_refuses_windows_and_missing_fast_24k() {
             _env: &[(std::ffi::OsString, std::ffi::OsString)],
         ) -> io::Result<astarot_tts::in_app_voicevox::Pipes> {
             self.starts.fetch_add(1, Ordering::SeqCst);
-            let q = Arc::new(Queue { chunks: Mutex::new(VecDeque::new()), closed: AtomicBool::new(false) });
-            q.push(
-                json!({
-                    "type": "ready", "protocol": 4,
-                    "model": {
-                        "name": "irodori-tts-v5-pdd4", "sample_rate": 48000, "voices": ["none"],
-                        "options": [
-                            {"name": "voice_caption", "type": "string"},
-                            {"name": "codec_decoder", "type": "string", "choices": ["original", "w384-48k"]}
-                        ]
-                    }
-                })
-                .to_string()
-                    + "\n",
-            );
+            let (in_rx, in_tx) = io::pipe()?;
+            let (out_rx, mut out_tx) = io::pipe()?;
+            let ready = json!({
+                "type": "ready", "protocol": 4,
+                "model": {
+                    "name": "irodori-tts-v5-pdd4", "sample_rate": 48000, "voices": ["none"],
+                    "options": [
+                        {"name": "voice_caption", "type": "string"},
+                        {"name": "codec_decoder", "type": "string", "choices": ["original", "w384-48k"]}
+                    ]
+                }
+            });
+            writeln!(out_tx, "{ready}")?;
             let exit = astarot_tts::in_app_voicevox::Exit::default();
-            let stop_q = q.clone();
+            let worker_exit = exit.clone();
+            std::thread::spawn(move || {
+                // 480 samples (10 ms) of constant 4000 (0x0fa0) s16le = 320 repeats of "oA+g" in base64.
+                let pcm_b64 = "oA+g".repeat(240);
+                let mut reader = BufReader::new(in_rx);
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    if let Ok(req) = serde_json::from_str::<Value>(&line)
+                        && let Some(id) = req.get("id").and_then(Value::as_str)
+                    {
+                        let _ = writeln!(out_tx, "{}", json!({"type": "chunk", "id": id, "seq": 0, "pcm": pcm_b64}));
+                        let _ = writeln!(out_tx, "{}", json!({"type": "end", "id": id, "samples": 480, "stop": "complete"}));
+                    }
+                    line.clear();
+                }
+                drop(out_tx);
+                worker_exit.tell();
+            });
             let stop_exit = exit.clone();
             let stops_flag = Arc::new(AtomicBool::new(false));
             let stops = self.stops.clone();
             Ok(astarot_tts::in_app_voicevox::Pipes {
-                input: Box::new(QWrite { q: q.clone(), line: Vec::new() }),
-                output: Box::new(QRead { q, buf: Vec::new(), pos: 0 }),
+                input: Box::new(in_tx),
+                output: Box::new(out_rx),
                 stop: Box::new(move || {
                     if !stops_flag.swap(true, Ordering::SeqCst) {
                         stops.fetch_add(1, Ordering::SeqCst);
                     }
-                    stop_q.closed.store(true, Ordering::SeqCst);
                     stop_exit.tell();
                     true
                 }),
