@@ -5034,6 +5034,7 @@ node_graph:
         wire_guide_add: "Add connection (existing wires stay)"
         wire_guide_replace: "Replace existing connection"
         section_connected_inputs: "Connected inputs"
+        first_wire_hint: "Drag a wire from an output to the input on the left of the card."
         no_connected_inputs: "No inputs connected yet."
         jump_to_input: "Jump to input"
         disconnect_input: "Disconnect"

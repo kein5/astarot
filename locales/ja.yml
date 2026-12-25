@@ -5020,6 +5020,7 @@ node_graph:
         wire_guide_add: "追加接続（既存の線は残ります）"
         wire_guide_replace: "既存の接続を置き換え"
         section_connected_inputs: "接続中の入力"
+        first_wire_hint: "出力からカード左の入力端子へ線を引きます"
         no_connected_inputs: "入力はまだつながっていません。"
         jump_to_input: "上流へ移動"
         disconnect_input: "切断"
