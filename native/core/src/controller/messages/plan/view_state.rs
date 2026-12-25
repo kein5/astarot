@@ -60,6 +60,9 @@ pub struct GraphViewState {
     /// Active edge motion also respects the system reduced-motion preference.
     #[serde(default = "default_on")]
     pub animate_edges: bool,
+    /// Shared across workflows, local to this installation.
+    #[serde(default)]
+    pub wiring_hint_seen: bool,
     /// Saved viewport keyed by decimal plan ID.
     #[serde(default)]
     pub viewports: BTreeMap<String, SavedViewport>,
@@ -80,6 +83,7 @@ impl Default for GraphViewState {
             last_plan_id: 0,
             wheel_zoom: true,
             animate_edges: true,
+            wiring_hint_seen: false,
             viewports: BTreeMap::new(),
         }
     }
@@ -147,6 +151,8 @@ mod tests {
         assert!(state.wheel_zoom);
         let old: GraphViewState = serde_json::from_str("{}").unwrap();
         assert!(old.animate_edges);
+        assert!(!old.wiring_hint_seen);
+        state.wiring_hint_seen = true;
         state.animate_edges = false;
         state.last_plan_id = 3;
         state.set_viewport(3, SavedViewport { zoom: 1.35, pan: [-120.0, 48.0] });
@@ -155,6 +161,7 @@ mod tests {
         let loaded = GraphViewState::load(dir.path());
         assert_eq!(loaded.last_plan_id, 3);
         assert!(!loaded.animate_edges);
+        assert!(loaded.wiring_hint_seen);
         assert_eq!(loaded.viewport_for(3), Some(SavedViewport { zoom: 1.35, pan: [-120.0, 48.0] }));
 
         // A view of a large graph comes back as it was. One no camera can show does not.

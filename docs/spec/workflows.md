@@ -133,6 +133,7 @@ A card has the same parts on every kind of node (decided on 2026-12-23 and 2026-
 - **Header.** A darker band holds the icon of the kind of node, its name and its switch at the right.
 - **Icon.** The icon and its color say what the node does. Nodes that do the same share them, whichever engine or runtime they have, and the name says which that is (decided on 2026-12-24). `kind_glyph` in `native/ui/src/node_graph/catalog.rs` gives each role its icon. Every place that stands for a role has the same one: "Add node", the details, the rows of the workflows, the bar at the foot, the VR panel, the menu of the settings and the log.
 - **Ports.** Under it, inputs are on the left edge and outputs on the right one. Single-input and output ports are filled circles in the color of their type; multi-input ports are vertical double-ring capsules so they stand apart without relying on color alone, keeping the same closed card height. While dragging or using `C`-key wiring, the target port previews whether releasing adds a connection or replaces an existing single-input wire (drawn dashed). Converging wires fan out cleanly along the port so each wire can be hovered, selected and deleted on its own.
+- The first time the empty list of incoming wires comes into view, it explains how to drag a wire to the input on the left of a card. The hint stays until the user leaves the empty list. Other workflows share this preference.
 - **Foot.** The mark of the state is at the left. Words follow it only when there is something to say: what is missing or holds the node back, a failure, a start in progress, recording outside the node, or who gets what a running output sends. A card at rest has no words, and never says what is chosen for it. Words with an arrow after them are a button that leads to where what they say is changed. The tooltip and screen readers have the state and the choices of every card in words.
 - **Settings.** The arrow in the lower right corner opens them between the ports and the foot, one row for each: what can be changed as a field, and the choices that are only shown, such as the model, as a value. "v" opens and "^" closes, and the arrow stays in the lower right corner as the card grows. A second press within half a second (`SECOND_PRESS`) at the same place does nothing, as another control has come to stand there. A node with nothing to show has no arrow.
 
@@ -360,7 +361,7 @@ A plugin node runs a program that the user registered on this PC. The protocol, 
 |---|---|---|
 | Nodes, wires, names, positions, widths, consent for Talk AI and the chatbox | `<id>.astarot-graph.json` | Yes, apart from the consent and what belongs to this PC, such as the devices ([The file of an export](data-and-persistence.md#the-file-of-an-export)). Also the languages and engines of all three presets |
 | Order of the list | `workflow-order.json`, and `workflow-reserved.json` for deleted IDs | No |
-| Workflow opened last, zoom and position of each workflow, wheel behavior, flow animation | `graph-view-state.json` in the state folder | No |
+| Workflow opened last, zoom and position of each workflow, wheel behavior, flow animation, whether the wiring hint has appeared | `graph-view-state.json` in the state folder | No |
 | Whether the sidebar is collapsed and the setup card closed | `config.json` | No |
 | Registered plugins and permissions | `plugins/registry.json`, and `allowed` in the folder of each copy | No |
 
@@ -505,6 +506,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 - **見出し。** 暗い帯に、左からノードの種類のアイコンと名前を、右端にスイッチを置く。
 - **アイコン。** アイコンとその色は、ノードが何をするかを表す。同じことをするノードは、エンジンやランタイムが違っても同じアイコンと色にし、違いは名前で表す（2026-12-24の決定）。役割ごとのアイコンは、`native/ui/src/node_graph/catalog.rs`の`kind_glyph`が決める。「ノードを追加」、ノードの詳細、ワークフローの行、下部バー、VRのパネル、設定のメニュー、ログのどこでも、同じ役割には同じアイコンを使う。
 - **ポート。** 見出しの下で、入力を左の縁に、出力を右の縁に並べる。単一入力ポートと出力ポートは型の色の丸で描き、多入力ポートは色だけに頼らず区別できるよう縦長の二重リングカプセルで描く（閉じたカードの高さは増やさない）。ドラッグ中および`C`キー配線中は、追加接続か既存線の置換かを予告し、置換される既存の線は点線で示す。同じポートへ収束する複数の線は曲率を散らして描き、1本だけを選んで消せる。
+- 「接続中の入力」が空のときは、初めて欄が見えたときだけ配線の方法を案内する。空の欄を離れるまで表示し、別のワークフローでも繰り返さない。
 - **下端。** 左に状態の印を置く。言葉を添えるのは、伝えることがあるときだけである。足りないものや止めている理由、失敗、開始の準備中、ノード外での収音、動いている出力が誰に届くかがこれにあたる。何もないカードには言葉を出さず、選んである内容も書かない。矢印の付いた言葉はボタンで、押すとそこに書いてあることを変えられる場所へ移る。ツールチップと読み上げでは、どのカードの状態と選んである内容も言葉で伝える。
 - **設定。** 右下の矢印で、ポートと下端の間に開く。1項目を1行で出し、変えられるものは欄に、モデルのように表示だけのものは値にする。「v」で開き、「^」で閉じる。カードが伸びても、矢印はいつも右下にある。開閉すると同じ場所に別の操作が来るので、0.5秒以内（`SECOND_PRESS`）に同じ場所をもう一度押しても何も起きない。出すもののないノードに矢印はない。
 
@@ -732,7 +734,7 @@ VRChatとの接続（OSC）も閉じる。接続は、チャットボックス�
 |---|---|---|
 | ノード、線、名前、位置、幅、おしゃべりAIとチャットボックスの同意 | `<id>.astarot-graph.json` | 含める。同意と、デバイスのようにこのPCだけのものは除く（[書き出したファイルの形式](data-and-persistence.md#書き出したファイルの形式)）。3つのプリセットの言語とエンジンも入る |
 | 一覧の並び順 | `workflow-order.json`。削除した番号は`workflow-reserved.json` | 含めない |
-| 最後に開いたワークフロー、ワークフローごとの倍率と表示位置、ホイールの働き、流れの表示 | 状態のフォルダーの`graph-view-state.json` | 含めない |
+| 最後に開いたワークフロー、ワークフローごとの倍率と表示位置、ホイールの働き、流れの表示、配線の案内を表示したかどうか | 状態のフォルダーの`graph-view-state.json` | 含めない |
 | サイドバーを畳んだか、初回設定のカードを閉じたか | `config.json` | 含めない |
 | 登録したプラグインと許可 | `plugins/registry.json`と、コピーごとのフォルダーにある`allowed` | 含めない |
 

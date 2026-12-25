@@ -434,6 +434,35 @@ pub(super) struct Inspected<'a> {
     pub emergency_stopped: bool,
 }
 
+/// Keep the first explanation on screen until the user leaves the empty section.
+/// A row laid out below the fold does not count as a view.
+#[derive(Default)]
+pub(super) struct WiringHint {
+    pub(super) seen: bool,
+    active_node: Option<String>,
+    drawn: bool,
+}
+
+impl WiringHint {
+    pub(super) fn begin_frame(&mut self) {
+        if !std::mem::take(&mut self.drawn) {
+            self.active_node = None;
+        }
+    }
+
+    fn offer(&self, node: &str) -> bool {
+        !self.seen || self.active_node.as_deref() == Some(node)
+    }
+
+    fn observe(&mut self, node: &str, row: Rect, area: Rect) {
+        self.drawn = true;
+        if !self.seen && row.h > 0. && row.y >= area.y && row.y + row.h <= area.y + area.h {
+            self.seen = true;
+            self.active_node = Some(node.to_owned());
+        }
+    }
+}
+
 /// Renders the node detail inspector in the right or bottom detail drawer: the heading, the state
 /// with the memory the node uses, its models, its settings by sections, and the commands on the
 /// node. In a tall panel the state and the commands stay in place while the rest scrolls.
@@ -539,7 +568,8 @@ pub(super) fn show_inspector(
             if tall {
                 state(ui, &mut action);
             }
-            ui.scroll().fill().children(|ui| {
+            let mut hint_row = None;
+            let (_, area) = ui.scroll().fill().children_with_response(|ui| {
                 // Center content within readable max-width on wide/bottom drawers,
                 // while shrinking smoothly on narrow & VR overlay widths.
                 ui.column()
@@ -606,7 +636,7 @@ pub(super) fn show_inspector(
                                     let words = tr!(ng::multi_input::SHARED_SERVER_WITH, names = shared_peers.join(&sep)).to_string();
                                     status_readout(ui, theme, ReadoutTone::Info, &words);
                                 }
-                                connected_inputs_section(ui, theme, &rows, project, catalog, meta, scale, can_edit, &mut settings.state.last_disconnect, &mut action);
+                                connected_inputs_section(ui, theme, &rows, project, catalog, meta, scale, can_edit, settings.state, &mut hint_row, &mut action);
                                 file_section(ui, &rows, project, meta, can_edit, &mut action);
                                 layout_section(ui, &rows, node, meta, can_edit, &mut action);
                                 if !tall {
@@ -615,6 +645,9 @@ pub(super) fn show_inspector(
                             });
                     });
             });
+            if let Some(row) = hint_row {
+                settings.state.wiring_hint.observe(&meta.id, row, area.rect());
+            }
             if tall && resolved {
                 rows.divider(ui);
                 commands(ui, theme, meta, unlocked, &mut action);
@@ -663,7 +696,8 @@ fn connected_inputs_section(
     meta: &NodeMeta,
     scale: f32,
     can_edit: bool,
-    last_disconnect: &mut Option<DisconnectPress>,
+    state: &mut super::node_settings::NodeSettings,
+    hint_row: &mut Option<Rect>,
     action: &mut Option<InspectorAction>,
 ) {
     let (in_ports, _) = astarot_core::controller::messages::plan::free_graph::ports_for_kind(&meta.kind);
@@ -686,8 +720,19 @@ fn connected_inputs_section(
                 .w_fill()
                 .text_size(theme.typography.description)
                 .text_color(theme.palette.description_text);
+            if state.wiring_hint.offer(&meta.id) {
+                // A plain text label has no tracked widget rectangle in CPUI.
+                let (_, hint) = ui.column().w_fill().children_with_response(|ui| {
+                    ui.text(ng::multi_input::FIRST_WIRE_HINT.to_string())
+                        .w_fill()
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.description_text);
+                });
+                *hint_row = Some(hint.rect());
+            }
             return;
         }
+        let last_disconnect = &mut state.last_disconnect;
         for (index, edge) in incoming.iter().enumerate() {
             if index > 0 {
                 rows.divider(ui);
@@ -975,6 +1020,25 @@ mod tests {
     }
 
     #[test]
+    fn wiring_help_waits_for_a_readable_row_and_stays_until_the_section_closes() {
+        let mut hint = WiringHint::default();
+        let area = Rect::new(0., 100., 300., 180.);
+        assert!(hint.offer("tx.send"));
+        for y in [60., 265., 400.] {
+            hint.observe("tx.send", Rect::new(0., y, 280., 30.), area);
+            hint.begin_frame();
+            assert!(!hint.seen);
+        }
+        hint.observe("tx.send", Rect::new(0., 220., 280., 30.), area);
+        hint.begin_frame();
+        assert!(hint.seen);
+        assert!(hint.offer("tx.send"));
+        assert!(!hint.offer("tx.receive"));
+        hint.begin_frame();
+        assert!(!hint.offer("tx.send"));
+    }
+
+    #[test]
     fn a_repeat_press_only_blocks_the_same_node_in_the_same_workflow() {
         let at = std::time::Instant::now();
         let press = DisconnectPress { plan: 1, node: "tx.send".into(), at, rect: Rect::new(10., 20., 60., 30.) };
@@ -1019,6 +1083,7 @@ mod tests {
         // - Shows shared-server notice and shared-settings note
         // - Does NOT render any per-node translation switch (decision set 547).
         struct DrawerHarness {
+            height: f32,
             theme: SegalTheme,
             project: Project,
             catalog: Vec<NodeMeta>,
@@ -1038,7 +1103,7 @@ mod tests {
                         project: &self.project,
                         catalog: &self.catalog,
                         meta,
-                        panel: Rect::new(0.0, 0.0, 420.0, 760.0),
+                        panel: Rect::new(0.0, 0.0, 420.0, self.height),
                         is_editable_copy: true,
                         unlocked: true,
                         compact: false,
@@ -1064,6 +1129,7 @@ mod tests {
         let mut target = Offscreen::with_fonts(420.0, 760.0, 1.0, &font_set).expect("offscreen");
         let mut ctx = Context::new(theme.to_cpui_theme());
         let mut app = DrawerHarness {
+            height: 760.,
             theme,
             project,
             catalog,
@@ -1127,5 +1193,23 @@ mod tests {
         // The second input has moved into the first row. A double click must not remove it.
         assert!(click(&mut app, 180).is_none());
         assert!(matches!(click(&mut app, 450), Some(InspectorAction::DisconnectEdge(k)) if k != first && k.to_node == "tx.send"));
+
+        app.project.graph.edges.retain(|edge| edge.to[0] != "tx.send");
+        app.height = 1400.;
+        let mut target = Offscreen::with_fonts(420., app.height, 1., &font_set).expect("tall drawer");
+        let mut empty = |app: &mut DrawerHarness| {
+            app.settings.begin();
+            let _ = ctx.frame(&mut target, app);
+            let tree = ctx.accessibility();
+            let has = |text: &str| tree.nodes.iter().any(|(_, n)| n.value().or(n.label()) == Some(text));
+            assert!(has("入力はまだつながっていません。"));
+            has("出力からカード左の入力端子へ線を引きます")
+        };
+        assert!(empty(&mut app));
+        assert!(empty(&mut app));
+        assert!(app.settings.wiring_hint.seen, "the visible hint must be recorded");
+        app.settings = Default::default();
+        app.settings.wiring_hint.seen = true;
+        assert!(!empty(&mut app));
     }
 }
