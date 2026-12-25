@@ -520,6 +520,8 @@ pub struct GraphCanvas {
     pub wire_preview: Option<WirePreviewTarget>,
     /// Active placement mode kind (`Some("core.asr")` -> crosshair + translucent 10 px ghost card).
     pub placing_kind: Option<String>,
+    /// Custom display title for placement mode (used by registered plugin nodes).
+    pub placing_label: Option<String>,
     /// Active inline rename overlay on a card's title.
     pub inline_rename: Option<InlineRenameState>,
     /// Active keyboard 2-step wiring session.
@@ -827,6 +829,7 @@ impl GraphCanvas {
                 }
             }
             if self.placing_kind.take().is_some() {
+                self.placing_label = None;
                 events.push(CanvasEvent::CancelPlacement);
             }
             self.inline_rename = None;
@@ -855,6 +858,7 @@ impl GraphCanvas {
         let active_wire = self.active_wire().cloned();
         let kb_wire = self.keyboard_wire.clone();
         let placing_kind = self.placing_kind.clone();
+        let placing_label = self.placing_label.clone();
 
         // Resolve live add/replace preview target while dragging a wire or using keyboard wiring.
         let wire_covers = [self.notice_rects.as_slice(), &[self.overlay_rect, self.tools_rect]].concat();
@@ -1001,7 +1005,10 @@ impl GraphCanvas {
             let (lx, ly) = camera.graph_to_local(snapped.0, snapped.1);
             let (glyph, color) = kind_visual(kind, theme);
             let (in_p, out_p) = ports_for_kind(kind);
-            Some((lx, ly, ghost_name(ui, card_name_size(theme, camera.zoom), kind), glyph, color, in_p.len(), out_p.len()))
+            let label = placing_label
+                .clone()
+                .unwrap_or_else(|| ghost_name(ui, card_name_size(theme, camera.zoom), kind));
+            Some((lx, ly, label, glyph, color, in_p.len(), out_p.len()))
         });
         let mut ghost_theme = *theme;
         ghost_theme.typography.subheading = card_name_size(theme, camera.zoom);
@@ -1543,11 +1550,13 @@ impl GraphCanvas {
         if let Some(kind) = self.placing_kind.clone() {
             if ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
                 self.placing_kind = None;
+                self.placing_label = None;
                 events.push(CanvasEvent::CancelPlacement);
                 return;
             }
             if pointer_in_viewport && ui.input().secondary {
                 self.placing_kind = None;
+                self.placing_label = None;
                 events.push(CanvasEvent::CancelPlacement);
                 return;
             }
@@ -1559,6 +1568,7 @@ impl GraphCanvas {
                 let (gx, gy) = self.camera.local_to_graph(px - viewport.x, py - viewport.y);
                 let xy = [snap_10(gx), snap_10(gy)];
                 self.placing_kind = None;
+                self.placing_label = None;
                 events.push(CanvasEvent::PlaceNodeAt { kind, xy });
                 return;
             }

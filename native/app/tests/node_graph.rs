@@ -3071,7 +3071,7 @@ fn registering_a_plugin_asks_once_and_its_node_then_turns_on_without_a_question(
         .nodes
         .iter()
         .find_map(|(_, n)| {
-            (n.role() == Role::Switch && n.label().is_some_and(|s| s.contains("プラグイン")))
+            (n.role() == Role::Switch && n.label().is_some_and(|s| s.contains("文の変換（接頭辞を付ける見本）")))
                 .then(|| n.bounds())
                 .flatten()
         })
@@ -5832,7 +5832,7 @@ fn a_workflow_can_be_applied_again_after_its_plugin_failed() {
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
     }
-    click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::KIND_PLUGIN.to_string());
+    click_access_node(&mut ctx, &mut target, &mut app, "文の変換（broken）");
     step_frames(&mut ctx, &mut target, &mut app, 3);
     save_offscreen_png(&target, "plugin-failed.png");
     let advice = tr!(ng::stage2::PLUGIN_RESTART, apply = ng::APPLY_ROUTE.to_string()).to_string();

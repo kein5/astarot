@@ -7,7 +7,7 @@ use astarot_core::controller::messages::plan::free_graph::{
     category_for_kind, is_server_kind, ports_for_kind, requires_consent_kind,
 };
 use astarot_core::controller::messages::plan::runtimes::{self, RECOGNITION, Runtime, SPEECH};
-use astarot_core::plugin::{Candidate, Entry, Manifest};
+use astarot_core::plugin::{Candidate, Entry, Manifest, NodeCategoryTag};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::speech_servers;
 use astarot_i18n::tr;
@@ -605,10 +605,63 @@ pub enum AddDialogMode {
     LinkRelease(LinkReleaseFilter),
 }
 
+/// A registered plugin node chosen from the "Add a node" catalog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginNodeChoice {
+    pub entry: Entry,
+    pub declared_node: Option<String>,
+}
+
+/// One selectable tile in [`AddNodeDialog`]: either a built-in node kind or a registered plugin node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogEntry {
+    pub kind: String,
+    pub title: String,
+    pub description: String,
+    pub category: NodeCategory,
+    pub plugin: Option<PluginNodeChoice>,
+}
+
+/// ADR-028-style display name for a registered plugin node (e.g. `文の変換（接頭辞を付ける見本）` /
+/// `Text transform (Prefix)`).
+pub fn plugin_node_display_name(manifest: &Manifest, declared_node: Option<&str>) -> String {
+    let name = if let Some(node) = declared_node.and_then(|id| manifest.declared_node(id)) {
+        node.name.clone()
+    } else if manifest.id == "org.astarot.prefix" {
+        ng::stage2::PLUGIN_EXAMPLE.to_string()
+    } else {
+        manifest.id.clone()
+    };
+    tr!(ng::runtime::PLUGIN_TEXT_TRANSFORM, name = name.as_str()).to_string()
+}
+
+/// Catalog category for a registered plugin node.
+pub fn plugin_node_category(manifest: &Manifest, declared_node: Option<&str>) -> NodeCategory {
+    match declared_node
+        .and_then(|id| manifest.declared_node(id))
+        .map(|node| node.category)
+    {
+        Some(NodeCategoryTag::Transform) => NodeCategory::RecognizeTransform,
+        Some(NodeCategoryTag::Extension) | None => NodeCategory::Extension,
+    }
+}
+
+/// One-line description for a registered plugin node tile.
+pub fn plugin_node_description(manifest: &Manifest, declared_node: Option<&str>) -> String {
+    if let Some(node) = declared_node.and_then(|id| manifest.declared_node(id)) {
+        let trimmed = node.description.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    format!("{} · {}", manifest.id, kind_description("core.plugin"))
+}
+
 /// Action emitted by [`AddNodeDialog`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum AddDialogAction {
     ChooseKind { kind: String, mode: AddDialogMode },
+    ChoosePlugin { choice: PluginNodeChoice, mode: AddDialogMode },
     Close,
 }
 
@@ -619,6 +672,8 @@ pub struct AddNodeDialog {
     pub query: String,
     /// Whether the recognition services run on this system. The list has their nodes only then.
     pub services_run: bool,
+    /// Registered plugins whose declared nodes appear directly in the catalog (ADR-028 style).
+    pub plugins: Vec<Entry>,
     focus_search: bool,
 }
 
@@ -682,6 +737,97 @@ impl AddNodeDialog {
             .collect()
     }
 
+    /// Returns the matching catalog entries (built-in kinds plus registered plugin nodes)
+    /// for the current dialog mode and search query.
+    pub fn filtered_entries(&self) -> Vec<CatalogEntry> {
+        let Some(mode) = &self.mode else {
+            return Vec::new();
+        };
+        let tokens: Vec<String> = self
+            .query
+            .trim()
+            .split_whitespace()
+            .map(normalize_search)
+            .collect();
+
+        let plugin_tiles_exist = self.plugins.iter().any(|entry| {
+            entry.manifest.protocol == 1 || (entry.manifest.protocol == 2 && !entry.manifest.nodes.is_empty())
+        });
+
+        let mut entries: Vec<CatalogEntry> = self
+            .filtered_kinds()
+            .into_iter()
+            .filter(|kind| !(*kind == "core.plugin" && plugin_tiles_exist))
+            .map(|kind| CatalogEntry {
+                kind: kind.to_owned(),
+                title: display_kind_name(kind),
+                description: kind_description(kind),
+                category: category_for_kind(kind),
+                plugin: None,
+            })
+            .collect();
+
+        // Check port compatibility for Link Release mode against `core.plugin`.
+        let plugin_port_compatible = match mode {
+            AddDialogMode::LinkRelease(filter) => {
+                let (in_ports, out_ports) = ports_for_kind("core.plugin");
+                let target_ports = match filter.dragged_from {
+                    PortDirection::Out => in_ports,
+                    PortDirection::In => out_ports,
+                };
+                target_ports.iter().any(|p| p.kind == filter.port_kind)
+            }
+            AddDialogMode::Palette | AddDialogMode::DirectPlace(_) => true,
+        };
+
+        if plugin_port_compatible {
+            let plugin_aliases = alias_words("core.plugin");
+            let plugin_kind_name = display_kind_name("core.plugin");
+            let mut push_plugin = |entry: &Entry, declared_node: Option<String>| {
+                let title = plugin_node_display_name(&entry.manifest, declared_node.as_deref());
+                let description = plugin_node_description(&entry.manifest, declared_node.as_deref());
+                let category = plugin_node_category(&entry.manifest, declared_node.as_deref());
+                if !tokens.is_empty() {
+                    let blob = normalize_search(&format!(
+                        "core.plugin {} {} {} {} {} {} {}",
+                        entry.manifest.id,
+                        declared_node.as_deref().unwrap_or(""),
+                        title,
+                        description,
+                        category_label(category),
+                        plugin_kind_name,
+                        plugin_aliases,
+                    ));
+                    if !tokens.iter().all(|tok| blob.contains(tok.as_str())) {
+                        return;
+                    }
+                }
+                entries.push(CatalogEntry {
+                    kind: "core.plugin".to_owned(),
+                    title,
+                    description,
+                    category,
+                    plugin: Some(PluginNodeChoice {
+                        entry: entry.clone(),
+                        declared_node,
+                    }),
+                });
+            };
+
+            for entry in &self.plugins {
+                if entry.manifest.protocol == 2 && !entry.manifest.nodes.is_empty() {
+                    for node in &entry.manifest.nodes {
+                        push_plugin(entry, Some(node.id.clone()));
+                    }
+                } else if entry.manifest.protocol == 1 {
+                    push_plugin(entry, None);
+                }
+            }
+        }
+
+        entries
+    }
+
     /// Draws the dialog and adds its controls to `stops`.
     pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut TabStops) -> Option<AddDialogAction> {
         let mode = self.mode.clone()?;
@@ -697,7 +843,17 @@ impl AddNodeDialog {
                 (PortDirection::In, _) => ng::stage2::LINK_RELEASE_TEXT_OUT.to_string(),
             },
         };
-        let matching = self.filtered_kinds();
+        let matching = self.filtered_entries();
+        let choose = |entry: &CatalogEntry, mode: AddDialogMode| match &entry.plugin {
+            Some(choice) => AddDialogAction::ChoosePlugin {
+                choice: choice.clone(),
+                mode,
+            },
+            None => AddDialogAction::ChooseKind {
+                kind: entry.kind.clone(),
+                mode,
+            },
+        };
 
         // Modal overlay scrim + centered dialog card (580 px max width, 2-column category grid).
         ui.column()
@@ -735,12 +891,9 @@ impl AddNodeDialog {
                         }
                         if field.submitted()
                             && ui.input().preedit.is_empty()
-                            && let Some(&first_kind) = matching.first()
+                            && let Some(first) = matching.first()
                         {
-                            action = Some(AddDialogAction::ChooseKind {
-                                kind: first_kind.to_owned(),
-                                mode: mode.clone(),
-                            });
+                            action = Some(choose(first, mode.clone()));
                         }
 
                         // Categorized 2-column grid.
@@ -750,10 +903,9 @@ impl AddNodeDialog {
                             ui.scroll().fill().children(|ui| {
                                 ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
                                     for cat in NodeCategory::ALL {
-                                        let in_cat: Vec<&'static str> = matching
+                                        let in_cat: Vec<&CatalogEntry> = matching
                                             .iter()
-                                            .copied()
-                                            .filter(|k| category_for_kind(k) == cat)
+                                            .filter(|entry| entry.category == cat)
                                             .collect();
                                         if in_cat.is_empty() {
                                             continue;
@@ -766,12 +918,9 @@ impl AddNodeDialog {
 
                                             for pair in in_cat.chunks(2) {
                                                 ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                                                    for &kind in pair {
-                                                        if render_palette_kind_tile(ui, theme, kind, stops) {
-                                                            action = Some(AddDialogAction::ChooseKind {
-                                                                kind: kind.to_owned(),
-                                                                mode: mode.clone(),
-                                                            });
+                                                    for entry in pair {
+                                                        if render_palette_tile(ui, theme, entry, stops) {
+                                                            action = Some(choose(entry, mode.clone()));
                                                         }
                                                     }
                                                     if pair.len() == 1 {
@@ -791,11 +940,12 @@ impl AddNodeDialog {
     }
 }
 
-fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static str, stops: &mut TabStops) -> bool {
-    let title = display_kind_name(kind);
-    let desc = kind_description(kind);
-    let (glyph, icon_color) = kind_visual(kind, theme);
-    let needs_confirm = requires_consent_kind(kind);
+fn render_palette_tile(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &CatalogEntry, stops: &mut TabStops) -> bool {
+    let title = entry.title.clone();
+    let desc = entry.description.clone();
+    let (glyph, icon_color) = kind_visual(&entry.kind, theme);
+    // Registered plugins were already allowed at registration (ADR-023 / Decision 3).
+    let needs_confirm = entry.plugin.is_none() && requires_consent_kind(&entry.kind);
     let confirm_word = ng::stage2::STATUS_CONFIRM_BADGE.to_string();
     let aria = if needs_confirm {
         format!("{title} ({})", ng::stage2::STATUS_CONFIRM_ARIA)
@@ -805,9 +955,17 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
     let palette = theme.palette;
     let radius = theme.radii.control;
     const TILE_KEYS: [Key; 2] = [Key::Enter, Key::Space];
+    let tile_key = match &entry.plugin {
+        Some(choice) => format!(
+            "plugin:{}:{}",
+            choice.entry.manifest.id,
+            choice.declared_node.as_deref().unwrap_or("")
+        ),
+        None => entry.kind.clone(),
+    };
 
     let hint = format!("{aria}\n{desc}");
-    let resp = ui.key(("ng-add-tile", kind), |ui| {
+    let resp = ui.key(("ng-add-tile", tile_key), |ui| {
         ui.canvas(Sizing::FILL, 56.0)
             .keys(&TILE_KEYS)
             .aria_role(Role::Button)
@@ -1668,5 +1826,95 @@ mod tests {
         assert_eq!(display_kind_name("core.tts"), ng::node_kind::TTS.to_string());
         assert_eq!(kind_description("core.ocr"), ng::stage2::DESC_OCR.to_string());
         assert_ne!(kind_description("core.ocr"), kind_description("core.plugin"));
+    }
+
+    #[test]
+    fn add_node_dialog_lists_registered_v1_and_v2_plugin_nodes_with_adr028_names() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = astarot_core::backend::Options::new(Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().into(),
+            data_dir: dir.path().into(),
+            app_dir: dir.path().into(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        });
+        options.logs = false;
+        let link = crate::core_link::CoreLink::start(options, crate::core_link::Hooks::default());
+        let core = link.backend().core();
+
+        // With no registered plugins, the generic core.plugin tile is present.
+        let mut dialog = AddNodeDialog::default();
+        dialog.open(AddDialogMode::Palette);
+        assert!(dialog.filtered_entries().iter().any(|e| e.kind == "core.plugin" && e.plugin.is_none()));
+
+        // Register v1 example + v2 multi-node plugin.
+        let v1 = core.install_plugin(&Candidate::example(), None).unwrap().entry;
+        let src = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "multi.exe" } else { "multi" };
+        let manifest = json!({
+            "id": "org.example.tools",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [
+                {"id": "trim", "name": "空白整理", "description": "前後の空白を削る", "category": "transform", "kind": "text.final"},
+                {"id": "tag", "name": "タグ付け", "description": "タグを添える", "category": "extension", "kind": "text.final"}
+            ]
+        });
+        std::fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(src.path().join(prog), b"#!/bin/sh\necho '{\"text\":\"ok\"}'\n").unwrap();
+        let v2 = core.install_plugin(&Candidate::read(src.path()).unwrap(), None).unwrap().entry;
+
+        dialog.plugins = vec![v1.clone(), v2.clone()];
+        let entries = dialog.filtered_entries();
+        assert!(!entries.iter().any(|e| e.kind == "core.plugin" && e.plugin.is_none()));
+        let plugin_entries: Vec<_> = entries.iter().filter(|e| e.plugin.is_some()).collect();
+        assert_eq!(plugin_entries.len(), 3);
+        assert_eq!(plugin_entries[0].title, "文の変換（接頭辞を付ける見本）");
+        assert_eq!(plugin_entries[0].category, NodeCategory::Extension);
+        assert_eq!(plugin_entries[1].title, "文の変換（空白整理）");
+        assert_eq!(plugin_entries[1].description, "前後の空白を削る");
+        assert_eq!(plugin_entries[1].category, NodeCategory::RecognizeTransform);
+        assert_eq!(plugin_entries[2].title, "文の変換（タグ付け）");
+        assert_eq!(plugin_entries[2].category, NodeCategory::Extension);
+
+        // Search finds a specific v2 declared node by its name.
+        dialog.query = "空白整理".into();
+        let found = dialog.filtered_entries();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].plugin.as_ref().unwrap().declared_node.as_deref(), Some("trim"));
+
+        // Searching the localized kind name ("プラグイン") still finds registered plugin tiles.
+        dialog.query = "プラグイン".into();
+        let by_kind = dialog.filtered_entries();
+        assert_eq!(by_kind.iter().filter(|e| e.plugin.is_some()).count(), 3);
+
+        // Audio Link Release excludes plugin nodes; Text Link Release includes all 3.
+        dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
+            from_node: "in.mic".into(),
+            from_port: "audio".into(),
+            dragged_from: PortDirection::Out,
+            port_kind: PortKind::Audio,
+            drop_graph_xy: [400, 200],
+        }));
+        assert!(dialog.filtered_entries().iter().all(|e| e.plugin.is_none()));
+        dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
+            from_node: "in.chat".into(),
+            from_port: "text".into(),
+            dragged_from: PortDirection::Out,
+            port_kind: PortKind::Text,
+            drop_graph_xy: [400, 200],
+        }));
+        assert_eq!(dialog.filtered_entries().iter().filter(|e| e.plugin.is_some()).count(), 3);
+
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 }

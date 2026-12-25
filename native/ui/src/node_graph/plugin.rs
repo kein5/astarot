@@ -1,7 +1,8 @@
 use super::{
     GraphToast, NodeGraphViewState, NodeMeta, Projects, ReadoutTone,
-    catalog::{NodeCardState, PendingConsent, PluginConsent},
+    catalog::{NodeCardState, PendingConsent, PluginConsent, plugin_node_display_name},
     inspector::{InspectorAction, InspectorRowLayout},
+    search::normalize_search,
 };
 use crate::plugins_page::PluginsEvent;
 use crate::settings_frame::PageId;
@@ -17,10 +18,13 @@ use std::{
     sync::{Arc, Weak},
 };
 
+const ENTRIES_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
 #[derive(Debug, Default)]
 pub(super) struct Panel {
     pub(super) core: Weak<Core>,
     pub(super) entries: Option<Vec<Entry>>,
+    entries_failed_at: Option<std::time::Instant>,
     command: Option<Command>,
     checked: Option<((u64, u64, u64), std::time::Instant)>,
     checking: Option<std::thread::JoinHandle<HashMap<String, ErrorKind>>>,
@@ -71,6 +75,39 @@ fn refusal(why: &Refusal) -> astarot_i18n::Key {
     }
 }
 impl Panel {
+    fn invalidate_entries(&mut self) {
+        self.entries = None;
+        self.entries_failed_at = None;
+    }
+
+    /// Returns the cached list of registered plugins, loading it from the core on first call.
+    /// A transient `core.plugins()` error is never cached as an empty list; retries are throttled
+    /// by [`ENTRIES_RETRY_INTERVAL`] so open dialogs do not poll disk every frame.
+    pub(super) fn cached_entries(&mut self) -> Vec<Entry> {
+        if let Some(entries) = &self.entries {
+            return entries.clone();
+        }
+        if self
+            .entries_failed_at
+            .is_some_and(|at| at.elapsed() < ENTRIES_RETRY_INTERVAL)
+        {
+            return Vec::new();
+        }
+        let Some(core) = self.core.upgrade() else {
+            return Vec::new();
+        };
+        match core.plugins() {
+            Ok(entries) => {
+                self.entries_failed_at = None;
+                self.entries = Some(entries.clone());
+                entries
+            }
+            Err(_) => {
+                self.entries_failed_at = Some(std::time::Instant::now());
+                Vec::new()
+            }
+        }
+    }
     /// Whether a plugin of the running workflow stopped after a failure. Applying the workflow
     /// again starts it. A copy or a permission that is gone has to be registered again instead.
     pub(super) fn failed(&self, p: &Project) -> bool {
@@ -91,11 +128,34 @@ impl Panel {
             unset().then(|| t::PLUGIN_UNAVAILABLE.to_string())
         }
     }
-    pub(super) fn decorate(&self, p: &Project, cards: &mut [NodeMeta]) {
+    pub(super) fn decorate(&mut self, p: &Project, cards: &mut [NodeMeta]) {
         let Some(core) = self.core.upgrade() else {
             return;
         };
+        let has_plugin_card = cards.iter().any(|m| m.kind == "core.plugin");
+        let entries = has_plugin_card.then(|| self.cached_entries());
         for m in cards.iter_mut().filter(|m| m.kind == "core.plugin") {
+            if let Some(node) = p.graph.nodes.iter().find(|n| n.id == m.id) {
+                let has_custom_name = node
+                    .settings
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| !s.trim().is_empty());
+                if !has_custom_name
+                    && let Some(plugin_id) = node.settings.get("pluginId").and_then(|v| v.as_str())
+                    && let Some(entry) = entries.as_deref().and_then(|list| list.iter().find(|e| e.manifest.id == plugin_id))
+                {
+                    let declared_node = node.settings.get("pluginNodeId").and_then(|v| v.as_str());
+                    let display = plugin_node_display_name(&entry.manifest, declared_node);
+                    m.title = display.clone();
+                    m.kind_name = display.clone();
+                    m.search_blob.push(' ');
+                    m.search_blob.push_str(&normalize_search(&format!(
+                        "{display} {plugin_id} {}",
+                        declared_node.unwrap_or("")
+                    )));
+                }
+            }
             let cause = self.cause(&core, p, m);
             // Its permission is kept on the device and not in the workflow.
             m.confirmed = m.summary != t::SUMMARY_PLUGIN_UNSET.to_string() && !self.unavailable.contains_key(&m.id);
@@ -131,9 +191,7 @@ impl Panel {
         if self.crossing.1.contains(&m.id) {
             status_readout(ui, theme, ReadoutTone::Warning, &t::PLUGIN_CROSSING.to_string());
         }
-        let entries = self
-            .entries
-            .get_or_insert_with(|| core.plugins().unwrap_or_default());
+        let entries = self.cached_entries();
         let node = p.graph.nodes.iter().find(|n| n.id == m.id);
         let selected_plugin = node
             .and_then(|n| n.settings.get("pluginId"))
@@ -343,7 +401,7 @@ impl NodeGraphViewState {
 
     /// Synchronizes open workflow plugin nodes after a change committed on `PageId::Plugins`.
     pub(crate) fn sync_plugin_event(&mut self, event: &PluginsEvent, projects: &Projects) {
-        self.plugins.entries = None;
+        self.plugins.invalidate_entries();
         self.plugins.checked = None;
         match event {
             PluginsEvent::Registered(_) | PluginsEvent::Allowed(_) => {}
@@ -434,7 +492,7 @@ impl NodeGraphViewState {
         declared_node: Option<&str>,
         projects: &Projects,
     ) {
-        self.plugins.entries = None;
+        self.plugins.invalidate_entries();
         self.plugins.checked = None;
         let mut p = self.current_project(projects);
         let result = if entry.manifest.protocol == 2 && declared_node.is_none() {
@@ -619,7 +677,7 @@ mod tests {
         use super::super::search::build_node_catalog_with_state;
         let _language = astarot_i18n::testing::use_language("en");
         let (_dir, link) = setup();
-        let (p, id, panel) = running_plugin(&link);
+        let (p, id, mut panel) = running_plugin(&link);
         let empty = Default::default();
         for (emergency, expected) in [
             (false, NodeCardState::StoppedByWorkflow),
@@ -910,6 +968,182 @@ mod tests {
         assert_eq!(node.settings["pluginId"], "org.example.v2reconsent");
         assert_eq!(node.settings["pluginNodeId"], "second");
         assert_eq!(node.explicit_enabled(), Some(false));
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn choosing_a_registered_plugin_from_add_dialog_places_prebound_node_off_with_adr028_title() {
+        use super::super::card_frame::PortDirection;
+        use super::super::catalog::{AddDialogAction, AddDialogMode, LinkReleaseFilter, PluginNodeChoice};
+        use astarot_core::controller::messages::plan::free_graph::PortKind;
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let (_dir, link) = setup();
+        let core = link.backend().core();
+        let src = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "multi.exe" } else { "multi" };
+        let manifest = serde_json::json!({
+            "id": "org.example.direct",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [
+                {"id": "clean", "name": "整形ツール", "description": "文を整える", "category": "transform", "kind": "text.final"}
+            ]
+        });
+        std::fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(src.path().join(prog), b"#!/bin/sh\necho '{\"text\":\"ok\"}'\n").unwrap();
+        let entry = core.install_plugin(&Candidate::read(src.path()).unwrap(), None).unwrap().entry;
+
+        let projects = super::super::tests::sample_projects();
+        let mut view = super::super::NodeGraphView::new();
+        view.open_plan(1, &projects);
+        view.plugin_frame(core, &projects);
+        let choice = PluginNodeChoice {
+            entry: entry.clone(),
+            declared_node: Some("clean".into()),
+        };
+
+        // 1. DirectPlace places a pre-bound, OFF node with ADR-028 card title.
+        view.apply_add_dialog_action(
+            AddDialogAction::ChoosePlugin {
+                choice: choice.clone(),
+                mode: AddDialogMode::DirectPlace([320, 240]),
+            },
+            &projects,
+            false,
+            true,
+        );
+        let placed_id = view.selected_node.clone().expect("placed node selected");
+        let p = view.current_project(&projects);
+        let node = p.graph.nodes.iter().find(|n| n.id == placed_id).unwrap();
+        assert_eq!(node.kind, "core.plugin");
+        assert_eq!(node.settings["pluginId"], "org.example.direct");
+        assert_eq!(node.settings["pluginNodeId"], "clean");
+        assert_eq!(node.explicit_enabled(), Some(false));
+        let mut cards = super::super::search::build_node_catalog(&p);
+        view.plugins.decorate(&p, &mut cards);
+        let card = cards.iter().find(|m| m.id == placed_id).unwrap();
+        assert_eq!(card.title, "文の変換（整形ツール）");
+
+        // 2. LinkRelease places a pre-bound node and wires it automatically while staying OFF.
+        view.apply_add_dialog_action(
+            AddDialogAction::ChoosePlugin {
+                choice,
+                mode: AddDialogMode::LinkRelease(LinkReleaseFilter {
+                    from_node: "in.chat".into(),
+                    from_port: "text".into(),
+                    dragged_from: PortDirection::Out,
+                    port_kind: PortKind::Text,
+                    drop_graph_xy: [500, 240],
+                }),
+            },
+            &projects,
+            false,
+            true,
+        );
+        let wired_id = view.selected_node.clone().expect("wired node selected");
+        assert_ne!(wired_id, placed_id);
+        let p2 = view.current_project(&projects);
+        let wired = p2.graph.nodes.iter().find(|n| n.id == wired_id).unwrap();
+        assert_eq!(wired.settings["pluginId"], "org.example.direct");
+        assert_eq!(wired.settings["pluginNodeId"], "clean");
+        assert_eq!(wired.explicit_enabled(), Some(false));
+        assert!(
+            p2.graph
+                .edges
+                .iter()
+                .any(|e| e.from == ["in.chat", "text"] && e.to == [wired_id.as_str(), "text"])
+        );
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn transient_plugin_list_error_is_not_cached_as_empty_and_recovers() {
+        let (dir, link) = setup();
+        let core = link.backend().core();
+        let _entry = core.install_plugin(&Candidate::example(), None).unwrap().entry;
+        let reg_path = dir.path().join("plugins/registry.json");
+        let backup_path = dir.path().join("plugins/registry.json.bak");
+        std::fs::rename(&reg_path, &backup_path).unwrap();
+        std::fs::create_dir(&reg_path).unwrap();
+
+        let mut panel = Panel {
+            core: Arc::downgrade(core),
+            ..Default::default()
+        };
+        assert!(panel.cached_entries().is_empty());
+        assert!(panel.entries.is_none(), "load error must not be cached as Some([])");
+        assert!(panel.entries_failed_at.is_some());
+
+        // Restore registry.json; after cooldown elapses, cached_entries() recovers.
+        std::fs::remove_dir(&reg_path).unwrap();
+        std::fs::rename(&backup_path, &reg_path).unwrap();
+        panel.entries_failed_at = Some(
+            std::time::Instant::now()
+                .checked_sub(ENTRIES_RETRY_INTERVAL + std::time::Duration::from_millis(10))
+                .unwrap_or_else(std::time::Instant::now),
+        );
+        let recovered = panel.cached_entries();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].manifest.id, "org.astarot.prefix");
+        assert!(panel.entries.is_some());
+        assert!(panel.entries_failed_at.is_none());
+
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn decorate_resolves_plugin_card_title_on_startup_and_after_sync_invalidation() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let (_dir, link) = setup();
+        let core = link.backend().core();
+        let src = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "startup.exe" } else { "startup" };
+        let manifest = serde_json::json!({
+            "id": "org.example.startup",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [
+                {"id": "polish", "name": "整形ツール", "description": "文を整える", "category": "transform", "kind": "text.final"}
+            ]
+        });
+        std::fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(src.path().join(prog), b"#!/bin/sh\necho '{\"text\":\"ok\"}'\n").unwrap();
+        let entry = core.install_plugin(&Candidate::read(src.path()).unwrap(), None).unwrap().entry;
+
+        let mut projects = super::super::tests::sample_projects();
+        let id = projects.saved[0].graph.add_node("core.plugin", [240, 240]).unwrap();
+        entry.bind_node(&mut projects.saved[0], &id, Some("polish")).unwrap();
+
+        let mut view = super::super::NodeGraphView::new();
+        view.open_plan(1, &projects);
+        view.plugin_frame(core, &projects);
+        // Without ever opening the Add Node dialog or inspector, decorate resolves the card title.
+        let p = view.current_project(&projects);
+        let mut cards = super::super::search::build_node_catalog(&p);
+        view.plugins.decorate(&p, &mut cards);
+        let card = cards.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(card.title, "文の変換（整形ツール）");
+        assert!(card.search_blob.contains("整形ツール"));
+
+        // After sync_plugin_event invalidates the cache, decorate reloads and keeps the title.
+        view.sync_plugin_event(&PluginsEvent::Allowed(entry), &projects);
+        assert!(view.plugins.entries.is_none());
+        let mut cards_after = super::super::search::build_node_catalog(&p);
+        view.plugins.decorate(&p, &mut cards_after);
+        let card_after = cards_after.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(card_after.title, "文の変換（整形ツール）");
+        assert!(card_after.search_blob.contains("整形ツール"));
+
         let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 }
