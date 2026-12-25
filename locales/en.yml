@@ -539,6 +539,7 @@ config_page:
         talk_ai: "Talk AI"
         saved_phrases: "Saved phrases"
         resources: "Resources"
+        plugins: "Plugins"
 
     # A button that opens another settings page names the page and what is done there (#537).
     # page is the tab's name above; action says what is done there ("Change the audio route").
@@ -3950,6 +3951,8 @@ cpui:
                 features: "{{count}} on"
                 phrases: "{{count}} of {{all}} written"
                 window: "Reads “{{title}}”"
+                plugins_none: "None"
+                plugins: "{{count}} registered"
     # The first-run setup of this screen (native/ui/src/first_run.rs). It downloads nothing
     # itself: each feature's page asks for the consent.
     first_run:
@@ -4967,7 +4970,7 @@ node_graph:
         plugin_cleanup_pending: "Program updated. Reopen the list to resume cleanup of the old copy."
         plugin_invalid: "Check plugin.json and the program for your OS."
         plugin_selection_changed: "The selection changed. The plugin was not registered. Choose the folder again."
-        plugin_damaged: "The registered copy cannot be confirmed. In the plugin's panel, select \"Remove\" and register a program you trust again."
+        plugin_damaged: "The registered copy cannot be confirmed. On the Plugins page in Settings, select \"Remove\" and register a program you trust again."
         plugin_changed: "The registered program differs from the one this workflow names. Select \"Use\" in the plugin's panel."
         plugin_wire: "Connect one input and one output (SRT, TXT, translated SRT or a confirmed Chatbox)."
         plugin_one_wire: "Connect one wire to the plugin's input and one to its output."
@@ -4995,6 +4998,18 @@ node_graph:
         plugin_deny: "Don't allow"
         plugin_allow: "Allow"
         plugin_trust: "ASTAROT can't stop a malicious plugin. Allow only programs you trust."
+        plugin_declared_nodes: "Nodes provided by this plugin"
+        plugin_kind_text_final: "Final text transform"
+        plugin_manage_desc: "Register, update and remove local final-text plugins on your PC. Nothing is copied until you confirm permission."
+        plugin_register_section: "Register a plugin"
+        plugin_registered_section: "Registered plugins"
+        plugin_empty_list: "No plugins are registered yet."
+        plugin_open_settings: "Manage plugins in Settings"
+        plugin_manage_in_settings: "Register or update plugins on the Plugins page in Settings."
+        plugin_allow_existing: "Review and allow"
+        plugin_status_damaged: "Copy damaged or missing"
+        plugin_node_label: "Node"
+        plugin_protocol_label: "Protocol v{{version}}"
         inspector_duplicate_node: "Duplicate node"
         inspector_delete_node: "Delete node"
         inspector_status_disconnected: "Drag from a matching output port to this node."

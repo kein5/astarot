@@ -22,6 +22,8 @@ pub struct MenuNews {
     pub update: Option<String>,
     /// Whether the user was asked about usage data and has not answered.
     pub usage_data_unanswered: bool,
+    /// Number of plugins registered on this device.
+    pub plugin_count: usize,
 }
 
 /// The words under a page's name in the menu.
@@ -64,6 +66,10 @@ pub fn summary(page: PageId, config: &Config, news: &MenuNews) -> Summary {
             ]),
         },
         PageId::Resources => switched(advanced_settings::safe_mode::LABEL, config.read(keys::SAFE_MODE)),
+        PageId::Plugins => match news.plugin_count {
+            0 => text::PLUGINS_NONE.to_string(),
+            count => tr!(text::PLUGINS, count = count).to_string(),
+        },
         PageId::AdvancedSettings => {
             attention = news.usage_data_unanswered;
             let log = switched(text::LOG, config.read(keys::LOGGER_FEATURE));
@@ -238,7 +244,7 @@ mod tests {
         let _language = astarot_i18n::testing::use_language("en");
         let dir = tempfile::tempdir().unwrap();
         let config = config(dir.path());
-        let news = MenuNews { update: Some("9.9.9".into()), usage_data_unanswered: true };
+        let news = MenuNews { update: Some("9.9.9".into()), usage_data_unanswered: true, ..MenuNews::default() };
         let marked: Vec<(PageId, String)> =
             PageId::all().map(|page| (page, summary(page, &config, &news))).filter(|(_, said)| said.attention).map(|(page, said)| (page, said.words)).collect();
         assert_eq!(marked, [

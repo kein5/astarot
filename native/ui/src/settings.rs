@@ -79,6 +79,7 @@ use crate::transcription_page::TranscriptionPage;
 use crate::tts_page::TtsPage;
 use crate::translation_page::TranslationPage;
 use crate::captions_page::CaptionsPage;
+use crate::plugins_page::PluginsPage;
 use crate::resources_page::{ResourcesAction, ResourcesPage};
 use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
@@ -347,6 +348,8 @@ pub struct SettingsApp {
     updater: UpdaterPage,
     /// The Resources page: live memory usage, safe-mode budget lines, and holds.
     resources: ResourcesPage,
+    /// The Plugins page: registering, updating, inspecting and removing local plugins.
+    plugins: PluginsPage,
     /// The "About ASTAROT" page of the settings.
     about: AboutPage,
     advanced: AdvancedPage,
@@ -691,6 +694,7 @@ impl SettingsApp {
             captions: CaptionsPage::new(),
             updater: UpdaterPage::new(),
             resources: ResourcesPage::new(),
+            plugins: PluginsPage::new(),
             about: AboutPage::new(),
             advanced: AdvancedPage::new(),
             device: DevicePage::new(),
@@ -1871,9 +1875,11 @@ impl App for SettingsApp {
         self.node_graph.sidebar_online(graph_online);
         let (armed_main, refocus_stop) = self.prepare_armed_confirm(ui, &theme, AskedIn::Main);
         self.node_graph.set_armed_confirm(armed_main, refocus_stop);
+        let plugin_count = self.plugins.registered_count(self.core_link.as_ref().map(|link| link.backend().core().as_ref()));
         frame.set_news(MenuNews {
             update: self.updater.offered().map(|offered| offered.version.clone()),
             usage_data_unanswered: self.telemetry.state().is_some_and(|state| state.pending),
+            plugin_count,
         });
         self.tell_voice(&voice_state);
         let current_page = frame.page();
@@ -1930,10 +1936,11 @@ impl App for SettingsApp {
             self.read_graph_resources(ui, graph_online);
             self.saved_phrases.left(&self.config, self.core_link.as_deref());
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
+            self.plugins.left();
             self.node_graph.preview_refusal = self.realtime.as_ref().filter(|_| graph_online)
                 .and_then(|controller| controller.backend().core().mic_preview_refusal());
             if let Some(controller) = &self.realtime {
-                self.node_graph.plugin_frame(controller.backend().core(), self.platform.dialogs.as_ref(), &projects);
+                self.node_graph.plugin_frame(controller.backend().core(), &projects);
             }
             self.node_graph.settings.frame(&self.config, self.core_link.as_deref());
             graph_actions = self.node_graph.show(ui, &workspace_cx);
@@ -2104,6 +2111,9 @@ impl App for SettingsApp {
         });
         });
         let settings_bar_blocked = self.node_graph.workflow_dialog_open();
+        for event in self.plugins.take_events() {
+            self.node_graph.sync_plugin_event(&event, &projects);
+        }
         self.node_graph.status_bar(ui, &workspace_cx, false, settings_bar_blocked, &mut graph_actions);
         open_graph_clicked = self.node_graph.end_settings(ui, &workspace_cx, &mut graph_actions);
         });
@@ -2930,6 +2940,7 @@ impl SettingsApp {
             crate::bundled_asr_proposal::TRANSCRIPTION_DIALOG_KEY,
             crate::bundled_asr_proposal::USER_MODELS_DIALOG_KEY,
             crate::bundled_asr_proposal::TTS_DIALOG_KEY,
+            crate::plugins_page::CONSENT_DIALOG,
         ];
         self.node_graph.any_dialog_open(ui) || dialog_keys.iter().any(|key| ui.is_dialog_open(*key))
     }
@@ -4385,6 +4396,14 @@ impl SettingsApp {
             }
         } else {
             self.resources.left();
+        }
+
+        // Managing registered final-text plugins on this PC.
+        if page.id() == PageId::Plugins {
+            let core = self.core_link.as_ref().map(|link| link.backend().core().clone());
+            self.plugins.show(ui, theme, page, core.as_ref(), self.platform.dialogs.as_ref());
+        } else {
+            self.plugins.left();
         }
 
         // What the app is, where it comes from, and the notices it owes.

@@ -160,6 +160,7 @@ pub fn settings_page_for_kind(kind: &str) -> Option<PageId> {
         "core.rvc" => Some(PageId::Rvc),
         "core.ocr" => Some(PageId::Ocr),
         "core.talk_ai" => Some(PageId::TalkAi),
+        "core.plugin" => Some(PageId::Plugins),
         _ => None,
     }
 }

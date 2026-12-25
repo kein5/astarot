@@ -2957,6 +2957,16 @@ fn registering_a_plugin_asks_once_and_its_node_then_turns_on_without_a_question(
         &ng::stage2::KIND_PLUGIN.to_string(),
     );
     save_offscreen_png(&target, "plugin-panel.png");
+    // Management moved to the Plugins settings page (Decision 2). Open it from the node panel.
+    click_access_node(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        &ng::stage2::PLUGIN_OPEN_SETTINGS.to_string(),
+    );
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    assert!(!app.is_graph_workspace());
+    assert_eq!(app.settings_frame().page(), astarot_ui::settings_frame::PageId::Plugins);
     let reg = ctx
         .accessibility()
         .nodes
@@ -2976,8 +2986,10 @@ fn registering_a_plugin_asks_once_and_its_node_then_turns_on_without_a_question(
         ((reg.y0 + reg.y1) * 0.5) as f32,
     );
     assert!(core.plugins().unwrap().is_empty(), "nothing is copied before the user agrees");
-    let pending = app.node_graph().pending_consent.as_ref().unwrap();
-    assert!(matches!(&pending.plugin, Some(PluginConsent::Register { program, replace: None }) if *program == Candidate::example()));
+    // Consent dialog lists the declared node name and functional type (Decision 3).
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| {
+        n.label().or_else(|| n.value()).is_some_and(|s| s.contains(&ng::stage2::PLUGIN_DECLARED_NODES.to_string()))
+    }));
     save_offscreen_png(&target, "plugin-consent.png");
     let mut narrow = offscreen_with_jp_fonts(420.0, 740.0, 1.0);
     step_frames(&mut ctx, &mut narrow, &mut app, 3);
@@ -3007,19 +3019,46 @@ fn registering_a_plugin_asks_once_and_its_node_then_turns_on_without_a_question(
             ((bounds.y0 + bounds.y1) * 0.5) as f32,
         );
     }
-    assert_eq!(
-        app.node_graph().pending_consent.as_ref().unwrap().checks,
-        [true; 4]
-    );
     click_access_node(
         &mut ctx,
         &mut target,
         &mut app,
         &ng::stage2::PLUGIN_ALLOW.to_string(),
     );
-    assert!(app.node_graph().pending_consent.is_none());
     assert_eq!(core.plugins().unwrap().len(), 1);
+    // Return to the graph: the plugin node panel is still open, so select the registered plugin
+    // and turn the node on without another question.
+    app.open_graph_workspace();
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(app.is_graph_workspace());
+    assert_eq!(app.node_graph().selected_node_id(), Some(plugin.as_str()));
+    let use_btn = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| {
+            (n.role() == Role::Button
+                && n.label() == Some(ng::stage2::PLUGIN_USE.to_string().as_str()))
+            .then(|| n.bounds())
+            .flatten()
+        })
+        .expect("Use button in plugin node panel");
+    click_at(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        ((use_btn.x0 + use_btn.x1) * 0.5) as f32,
+        ((use_btn.y0 + use_btn.y1) * 0.5) as f32,
+    );
+    step_frames(&mut ctx, &mut target, &mut app, 3);
     save_offscreen_png(&target, "plugin-card.png");
+    let switches: Vec<_> = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == Role::Switch)
+        .filter_map(|(_, n)| n.label().map(str::to_owned))
+        .collect();
     let bounds = ctx
         .accessibility()
         .nodes
@@ -3029,7 +3068,7 @@ fn registering_a_plugin_asks_once_and_its_node_then_turns_on_without_a_question(
                 .then(|| n.bounds())
                 .flatten()
         })
-        .unwrap();
+        .unwrap_or_else(|| panic!("missing plugin switch, switches={switches:?}"));
     click_at(
         &mut ctx,
         &mut target,

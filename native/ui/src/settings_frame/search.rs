@@ -128,6 +128,7 @@ pub mod sections {
     pub const UPDATER_SETTINGS: &str = "updater_settings";
     /// What the app is, where it comes from, and the notices it owes.
     pub const ABOUT: &str = "about";
+    pub const PLUGINS: &str = "plugins";
     /// The microphone: its audio system and its device.
     pub const DEVICE_MIC: &str = "device_mic";
     /// The speaker's device.
@@ -1550,6 +1551,19 @@ pub const SETTINGS: &[SettingEntry] = &[
             astarot_i18n::keys::cpui::resources::SECTION_RAM,
             astarot_i18n::keys::cpui::resources::SECTION_HOLDS,
             astarot_i18n::keys::cpui::resources::SECTION_SAFE_MODE,
+        ],
+    ),
+    entry(
+        "plugins.manage",
+        PageId::Plugins,
+        sections::PLUGINS,
+        config_page::side_menu_labels::PLUGINS,
+        Some(astarot_i18n::keys::node_graph::stage2::PLUGIN_MANAGE_DESC),
+        &[
+            astarot_i18n::keys::node_graph::stage2::PLUGIN_REGISTER_SECTION,
+            astarot_i18n::keys::node_graph::stage2::PLUGIN_REGISTERED_SECTION,
+            astarot_i18n::keys::node_graph::stage2::PLUGIN_CHOOSE,
+            astarot_i18n::keys::node_graph::stage2::PLUGIN_EXAMPLE,
         ],
     ),
     entry(
