@@ -26,8 +26,7 @@ const PARAM_NUMBER_REST: Duration = Duration::from_millis(300);
 #[derive(Debug, Clone)]
 enum ParamDraftValue {
     Text(String),
-    Int(f64),
-    Float(f64),
+    Number(f64),
 }
 
 #[derive(Debug, Clone)]
@@ -72,6 +71,44 @@ fn float_decimals(step: f64) -> usize {
     let s = format!("{step:.6}");
     let frac = s.split('.').nth(1).unwrap_or("").trim_end_matches('0');
     frac.len().clamp(1, 4)
+}
+
+fn render_param_row(
+    rows: &InspectorRowLayout<'_>,
+    ui: &mut cpui::Ui<'_>,
+    stacked: bool,
+    label: &str,
+    subtitle: Option<&str>,
+    render: impl FnOnce(&mut cpui::Ui<'_>),
+) {
+    if stacked {
+        rows.stacked_row(ui, label, subtitle, |ui| {
+            ui.column().w_fill().children(render);
+        });
+    } else {
+        rows.control_row(ui, label, subtitle, |ui| {
+            ui.column().w(rows.control_col_width).children(render);
+        });
+    }
+}
+
+struct NumberParamInput {
+    saved: f64,
+    lo: f64,
+    hi: f64,
+    step: f64,
+    decimals: usize,
+}
+
+struct ParamRowContext<'a> {
+    rows: &'a InspectorRowLayout<'a>,
+    stacked: bool,
+    plan_id: u64,
+    node_id: &'a str,
+    entry: &'a Entry,
+    spec: &'a ParamSpec,
+    subtitle: Option<&'a str>,
+    locked: bool,
 }
 /// Whether applying the workflow again is what a stopped plugin waits for.
 fn restarts(fault: Option<Fault>) -> bool {
@@ -444,12 +481,12 @@ impl Panel {
                                 ui.focus(&switch);
                             }
                             if !locked && (switch.changed() || row_toggled) {
-                                self.command = Some(Command::SetParam {
-                                    entry: entry.clone(),
-                                    key: spec.key.clone(),
-                                    value: serde_json::Value::Bool(on),
-                                });
-                                ui.request_repaint();
+                                self.set_param_command(
+                                    ui,
+                                    entry,
+                                    &spec.key,
+                                    serde_json::Value::Bool(on),
+                                );
                             }
                         }
                         ParamKind::Select { options, .. } => {
@@ -463,7 +500,7 @@ impl Panel {
                                 .iter()
                                 .map(|o| (o.value.clone(), o.label.clone()))
                                 .collect();
-                            let render = |ui: &mut cpui::Ui<'_>| {
+                            render_param_row(rows, ui, stacked, &spec.label, subtitle, |ui| {
                                 let mut sel = ui
                                     .select(&mut chosen, &choices)
                                     .small()
@@ -474,23 +511,14 @@ impl Panel {
                                     sel = sel.aria_description(desc);
                                 }
                                 let _ = sel.response();
-                            };
-                            if stacked {
-                                rows.stacked_row(ui, &spec.label, subtitle, |ui| {
-                                    ui.column().w_fill().children(render);
-                                });
-                            } else {
-                                rows.control_row(ui, &spec.label, subtitle, |ui| {
-                                    ui.column().w(rows.control_col_width).children(render);
-                                });
-                            }
+                            });
                             if !locked && chosen != saved {
-                                self.command = Some(Command::SetParam {
-                                    entry: entry.clone(),
-                                    key: spec.key.clone(),
-                                    value: serde_json::Value::String(chosen),
-                                });
-                                ui.request_repaint();
+                                self.set_param_command(
+                                    ui,
+                                    entry,
+                                    &spec.key,
+                                    serde_json::Value::String(chosen),
+                                );
                             }
                         }
                         ParamKind::Int { min, max, step, .. } => {
@@ -498,95 +526,33 @@ impl Panel {
                                 .get(&spec.key)
                                 .and_then(|v| v.as_i64())
                                 .unwrap_or(0);
-                            let lo = min.unwrap_or(-1_000_000) as f64;
-                            let hi = max.unwrap_or(1_000_000) as f64;
-                            let step_f = step.unwrap_or(1) as f64;
-                            let mut num = match &active_draft {
-                                Some(ParamDraft {
-                                    value: ParamDraftValue::Int(v),
-                                    ..
-                                }) => *v,
-                                _ => saved as f64,
+                            let ctx = ParamRowContext {
+                                rows,
+                                stacked,
+                                plan_id,
+                                node_id,
+                                entry,
+                                spec,
+                                subtitle,
+                                locked,
                             };
-                            let mut resp = None;
-                            let render = |ui: &mut cpui::Ui<'_>| {
-                                let mut input = ui
-                                    .number_input(&mut num, lo..=hi)
-                                    .step(step_f)
-                                    .decimals(0)
-                                    .steppers_around()
-                                    .small()
-                                    .w_fill()
-                                    .disabled(locked)
-                                    .aria_label(&spec.label);
-                                if let Some(desc) = subtitle {
-                                    input = input.aria_description(desc);
-                                }
-                                resp = Some(input.response());
+                            let input = NumberParamInput {
+                                saved: saved as f64,
+                                lo: min.unwrap_or(-1_000_000) as f64,
+                                hi: max.unwrap_or(1_000_000) as f64,
+                                step: step.unwrap_or(1) as f64,
+                                decimals: 0,
                             };
-                            if stacked {
-                                rows.stacked_row(ui, &spec.label, subtitle, |ui| {
-                                    ui.column().w_fill().children(render);
-                                });
-                            } else {
-                                rows.control_row(ui, &spec.label, subtitle, |ui| {
-                                    ui.column().w(rows.control_col_width).children(render);
-                                });
-                            }
-                            let resp = resp.expect("int input rendered");
-                            if !locked && resp.changed() {
-                                self.param_draft = Some(ParamDraft {
-                                    plan: plan_id,
-                                    node: node_id.to_owned(),
-                                    key: spec.key.clone(),
-                                    value: ParamDraftValue::Int(num),
-                                    at: ui.elapsed(),
-                                    problem: None,
-                                });
-                            }
-                            if let Some(draft) = self.param_draft.as_ref().filter(|d| {
-                                d.plan == plan_id && d.node == node_id && d.key == spec.key
-                            }) {
-                                if (resp.focused() || resp.lost_focus())
-                                    && ui.key_pressed(Key::Escape)
-                                {
-                                    ui.take_key(Key::Escape);
-                                    self.param_draft = None;
-                                    ui.request_repaint();
-                                } else {
-                                    let rested = ui.elapsed().saturating_sub(draft.at);
-                                    let left = !resp.focused() && !ui.input().down;
-                                    let commit = left
-                                        || resp.submitted()
-                                        || (rested >= PARAM_NUMBER_REST && !ui.input().down);
-                                    if commit {
-                                        if let ParamDraftValue::Int(v) = draft.value {
-                                            let mut rounded = v.round() as i64;
-                                            if let Some(m_lo) = min {
-                                                rounded = rounded.max(*m_lo);
-                                            }
-                                            if let Some(m_hi) = max {
-                                                rounded = rounded.min(*m_hi);
-                                            }
-                                            self.param_draft = None;
-                                            if !locked && rounded != saved {
-                                                self.command = Some(Command::SetParam {
-                                                    entry: entry.clone(),
-                                                    key: spec.key.clone(),
-                                                    value: serde_json::json!(rounded),
-                                                });
-                                                ui.request_repaint();
-                                            }
-                                        }
-                                    } else {
-                                        ui.request_repaint_after(
-                                            PARAM_NUMBER_REST
-                                                .saturating_sub(rested)
-                                                .max(Duration::from_millis(16)),
-                                        );
-                                    }
+                            self.render_number_param(ui, &ctx, active_draft.as_ref(), input, |v| {
+                                let mut rounded = v.round() as i64;
+                                if let Some(m_lo) = min {
+                                    rounded = rounded.max(*m_lo);
                                 }
-                            }
+                                if let Some(m_hi) = max {
+                                    rounded = rounded.min(*m_hi);
+                                }
+                                (rounded != saved).then(|| serde_json::json!(rounded))
+                            });
                         }
                         ParamKind::Float { min, max, step, .. } => {
                             let saved = resolved
@@ -596,94 +562,35 @@ impl Panel {
                             let lo = min.map_or(-1_000_000.0, |v| v.get());
                             let hi = max.map_or(1_000_000.0, |v| v.get());
                             let step_f = step.map_or(0.1, |v| v.get());
-                            let decimals = float_decimals(step_f);
-                            let mut num = match &active_draft {
-                                Some(ParamDraft {
-                                    value: ParamDraftValue::Float(v),
-                                    ..
-                                }) => *v,
-                                _ => saved,
+                            let ctx = ParamRowContext {
+                                rows,
+                                stacked,
+                                plan_id,
+                                node_id,
+                                entry,
+                                spec,
+                                subtitle,
+                                locked,
                             };
-                            let mut resp = None;
-                            let render = |ui: &mut cpui::Ui<'_>| {
-                                let mut input = ui
-                                    .number_input(&mut num, lo..=hi)
-                                    .step(step_f)
-                                    .decimals(decimals)
-                                    .steppers_around()
-                                    .small()
-                                    .w_fill()
-                                    .disabled(locked)
-                                    .aria_label(&spec.label);
-                                if let Some(desc) = subtitle {
-                                    input = input.aria_description(desc);
-                                }
-                                resp = Some(input.response());
+                            let input = NumberParamInput {
+                                saved,
+                                lo,
+                                hi,
+                                step: step_f,
+                                decimals: float_decimals(step_f),
                             };
-                            if stacked {
-                                rows.stacked_row(ui, &spec.label, subtitle, |ui| {
-                                    ui.column().w_fill().children(render);
-                                });
-                            } else {
-                                rows.control_row(ui, &spec.label, subtitle, |ui| {
-                                    ui.column().w(rows.control_col_width).children(render);
-                                });
-                            }
-                            let resp = resp.expect("float input rendered");
-                            if !locked && resp.changed() {
-                                self.param_draft = Some(ParamDraft {
-                                    plan: plan_id,
-                                    node: node_id.to_owned(),
-                                    key: spec.key.clone(),
-                                    value: ParamDraftValue::Float(num),
-                                    at: ui.elapsed(),
-                                    problem: None,
-                                });
-                            }
-                            if let Some(draft) = self.param_draft.as_ref().filter(|d| {
-                                d.plan == plan_id && d.node == node_id && d.key == spec.key
-                            }) {
-                                if (resp.focused() || resp.lost_focus())
-                                    && ui.key_pressed(Key::Escape)
+                            self.render_number_param(ui, &ctx, active_draft.as_ref(), input, |v| {
+                                let clamped = v.clamp(lo, hi);
+                                let normalized = if clamped == 0.0 { 0.0 } else { clamped };
+                                if normalized.is_finite()
+                                    && normalized.to_bits() != saved.to_bits()
                                 {
-                                    ui.take_key(Key::Escape);
-                                    self.param_draft = None;
-                                    ui.request_repaint();
+                                    serde_json::Number::from_f64(normalized)
+                                        .map(serde_json::Value::Number)
                                 } else {
-                                    let rested = ui.elapsed().saturating_sub(draft.at);
-                                    let left = !resp.focused() && !ui.input().down;
-                                    let commit = left
-                                        || resp.submitted()
-                                        || (rested >= PARAM_NUMBER_REST && !ui.input().down);
-                                    if commit {
-                                        if let ParamDraftValue::Float(v) = draft.value {
-                                            let clamped = v.clamp(lo, hi);
-                                            let normalized =
-                                                if clamped == 0.0 { 0.0 } else { clamped };
-                                            self.param_draft = None;
-                                            if !locked
-                                                && normalized.is_finite()
-                                                && normalized.to_bits() != saved.to_bits()
-                                                && let Some(json_num) =
-                                                    serde_json::Number::from_f64(normalized)
-                                            {
-                                                self.command = Some(Command::SetParam {
-                                                    entry: entry.clone(),
-                                                    key: spec.key.clone(),
-                                                    value: serde_json::Value::Number(json_num),
-                                                });
-                                                ui.request_repaint();
-                                            }
-                                        }
-                                    } else {
-                                        ui.request_repaint_after(
-                                            PARAM_NUMBER_REST
-                                                .saturating_sub(rested)
-                                                .max(Duration::from_millis(16)),
-                                        );
-                                    }
+                                    None
                                 }
-                            }
+                            });
                         }
                         ParamKind::String {
                             max_length,
@@ -705,7 +612,7 @@ impl Panel {
                                 _ => saved.clone(),
                             };
                             let mut resp = None;
-                            let render = |ui: &mut cpui::Ui<'_>| {
+                            render_param_row(rows, ui, stacked, &spec.label, subtitle, |ui| {
                                 let mut input = ui
                                     .text_input(&mut text)
                                     .small()
@@ -717,69 +624,50 @@ impl Panel {
                                     input = input.aria_description(desc);
                                 }
                                 resp = Some(input.response());
-                            };
-                            if stacked {
-                                rows.stacked_row(ui, &spec.label, subtitle, |ui| {
-                                    ui.column().w_fill().children(render);
-                                });
-                            } else {
-                                rows.control_row(ui, &spec.label, subtitle, |ui| {
-                                    ui.column().w(rows.control_col_width).children(render);
-                                });
-                            }
+                            });
                             let resp = resp.expect("string input rendered");
                             if !locked && resp.changed() {
-                                self.param_draft = Some(ParamDraft {
-                                    plan: plan_id,
-                                    node: node_id.to_owned(),
-                                    key: spec.key.clone(),
-                                    value: ParamDraftValue::Text(text),
-                                    at: ui.elapsed(),
-                                    problem: None,
-                                });
+                                self.record_param_draft(
+                                    plan_id,
+                                    node_id,
+                                    &spec.key,
+                                    ParamDraftValue::Text(text),
+                                    ui.elapsed(),
+                                );
                             }
-                            if let Some(draft) = self.param_draft.as_mut().filter(|d| {
-                                d.plan == plan_id && d.node == node_id && d.key == spec.key
-                            }) {
-                                if (resp.focused() || resp.lost_focus())
-                                    && ui.key_pressed(Key::Escape)
+                            if self.is_draft_for(plan_id, node_id, &spec.key)
+                                && !self.cancel_draft_on_escape(ui, &resp)
+                                && let Some(draft) = self.param_draft.as_mut()
+                            {
+                                let composing = !ui.input().preedit.is_empty();
+                                let left = !resp.focused() && !ui.input().down;
+                                if !composing
+                                    && (left || resp.submitted())
+                                    && draft.problem.is_none()
+                                    && let ParamDraftValue::Text(typed) = draft.value.clone()
                                 {
-                                    ui.take_key(Key::Escape);
-                                    self.param_draft = None;
-                                    ui.request_repaint();
-                                } else {
-                                    let composing = !ui.input().preedit.is_empty();
-                                    let left = !resp.focused() && !ui.input().down;
-                                    if !composing
-                                        && (left || resp.submitted())
-                                        && draft.problem.is_none()
-                                        && let ParamDraftValue::Text(typed) = draft.value.clone()
-                                    {
-                                        match spec
-                                            .normalize_value(&serde_json::Value::String(typed))
-                                        {
-                                            Some(normalized) => {
-                                                self.param_draft = None;
-                                                if !locked
-                                                    && normalized.as_str() != Some(saved.as_str())
-                                                {
-                                                    self.command = Some(Command::SetParam {
-                                                        entry: entry.clone(),
-                                                        key: spec.key.clone(),
-                                                        value: normalized,
-                                                    });
-                                                    ui.request_repaint();
-                                                }
-                                            }
-                                            None => {
-                                                draft.problem = Some(
-                                                    tr!(
-                                                        t::PLUGIN_PARAMS_INVALID_LENGTH,
-                                                        max = effective_max
-                                                    )
-                                                    .to_string(),
+                                    match spec.normalize_value(&serde_json::Value::String(typed)) {
+                                        Some(normalized) => {
+                                            self.param_draft = None;
+                                            if !locked
+                                                && normalized.as_str() != Some(saved.as_str())
+                                            {
+                                                self.set_param_command(
+                                                    ui,
+                                                    entry,
+                                                    &spec.key,
+                                                    normalized,
                                                 );
                                             }
+                                        }
+                                        None => {
+                                            draft.problem = Some(
+                                                tr!(
+                                                    t::PLUGIN_PARAMS_INVALID_LENGTH,
+                                                    max = effective_max
+                                                )
+                                                .to_string(),
+                                            );
                                         }
                                     }
                                 }
@@ -824,6 +712,133 @@ impl Panel {
                 }
             }
         });
+    }
+
+    fn set_param_command(
+        &mut self,
+        ui: &mut cpui::Ui<'_>,
+        entry: &Entry,
+        key: &str,
+        value: serde_json::Value,
+    ) {
+        self.command = Some(Command::SetParam {
+            entry: entry.clone(),
+            key: key.to_owned(),
+            value,
+        });
+        ui.request_repaint();
+    }
+
+    fn record_param_draft(
+        &mut self,
+        plan_id: u64,
+        node_id: &str,
+        key: &str,
+        value: ParamDraftValue,
+        at: Duration,
+    ) {
+        self.param_draft = Some(ParamDraft {
+            plan: plan_id,
+            node: node_id.to_owned(),
+            key: key.to_owned(),
+            value,
+            at,
+            problem: None,
+        });
+    }
+
+    fn is_draft_for(&self, plan_id: u64, node_id: &str, key: &str) -> bool {
+        self.param_draft
+            .as_ref()
+            .is_some_and(|d| d.plan == plan_id && d.node == node_id && d.key == key)
+    }
+
+    fn cancel_draft_on_escape(&mut self, ui: &mut cpui::Ui<'_>, resp: &cpui::Response) -> bool {
+        if (resp.focused() || resp.lost_focus()) && ui.key_pressed(Key::Escape) {
+            ui.take_key(Key::Escape);
+            self.param_draft = None;
+            ui.request_repaint();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn render_number_param(
+        &mut self,
+        ui: &mut cpui::Ui<'_>,
+        ctx: &ParamRowContext<'_>,
+        active_draft: Option<&ParamDraft>,
+        input: NumberParamInput,
+        commit_value: impl FnOnce(f64) -> Option<serde_json::Value>,
+    ) {
+        let mut num = match active_draft {
+            Some(ParamDraft {
+                value: ParamDraftValue::Number(v),
+                ..
+            }) => *v,
+            _ => input.saved,
+        };
+        let mut resp = None;
+        render_param_row(
+            ctx.rows,
+            ui,
+            ctx.stacked,
+            &ctx.spec.label,
+            ctx.subtitle,
+            |ui| {
+                let mut field = ui
+                    .number_input(&mut num, input.lo..=input.hi)
+                    .step(input.step)
+                    .decimals(input.decimals)
+                    .steppers_around()
+                    .small()
+                    .w_fill()
+                    .disabled(ctx.locked)
+                    .aria_label(&ctx.spec.label);
+                if let Some(desc) = ctx.subtitle {
+                    field = field.aria_description(desc);
+                }
+                resp = Some(field.response());
+            },
+        );
+        let resp = resp.expect("number input rendered");
+        if !ctx.locked && resp.changed() {
+            self.record_param_draft(
+                ctx.plan_id,
+                ctx.node_id,
+                &ctx.spec.key,
+                ParamDraftValue::Number(num),
+                ui.elapsed(),
+            );
+        }
+        if !self.is_draft_for(ctx.plan_id, ctx.node_id, &ctx.spec.key)
+            || self.cancel_draft_on_escape(ui, &resp)
+        {
+            return;
+        }
+        let Some(draft) = self.param_draft.as_ref() else {
+            return;
+        };
+        let rested = ui.elapsed().saturating_sub(draft.at);
+        let left = !resp.focused() && !ui.input().down;
+        let commit = left || resp.submitted() || (rested >= PARAM_NUMBER_REST && !ui.input().down);
+        if commit {
+            if let ParamDraftValue::Number(v) = draft.value {
+                self.param_draft = None;
+                if !ctx.locked
+                    && let Some(value) = commit_value(v)
+                {
+                    self.set_param_command(ui, ctx.entry, &ctx.spec.key, value);
+                }
+            }
+        } else {
+            ui.request_repaint_after(
+                PARAM_NUMBER_REST
+                    .saturating_sub(rested)
+                    .max(Duration::from_millis(16)),
+            );
+        }
     }
 }
 impl NodeGraphViewState {
