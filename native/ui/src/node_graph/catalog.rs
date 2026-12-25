@@ -101,7 +101,29 @@ pub(super) fn shared_server_peers(
                 .find(|n| n.id == meta.id)
                 .is_some_and(shares_with)
         })
-        .map(|meta| meta.title.clone())
+        .map(|meta| {
+            if meta.title != meta.kind_name {
+                return meta.title.clone();
+            }
+            match meta.id.as_str() {
+                "tx.send" => ng::multi_input::SEND_TRANSLATION.to_string(),
+                "tx.receive" => ng::multi_input::RECEIVE_TRANSLATION.to_string(),
+                _ => {
+                    let mut destinations = project.graph.edges.iter()
+                        .filter(|edge| edge.from[0] == meta.id)
+                        .filter_map(|edge| catalog.iter().find(|m| m.id == edge.to[0]))
+                        .map(|m| m.title.as_str())
+                        .collect::<Vec<_>>();
+                    destinations.sort_unstable();
+                    destinations.dedup();
+                    if destinations.is_empty() {
+                        meta.title.clone()
+                    } else {
+                        format!("{} → {}", meta.title, destinations.join(&astarot_i18n::keys::io_flow::LIST_SEPARATOR.to_string()))
+                    }
+                }
+            }
+        })
         .collect()
 }
 

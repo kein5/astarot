@@ -606,7 +606,7 @@ pub(super) fn show_inspector(
                                     let words = tr!(ng::multi_input::SHARED_SERVER_WITH, names = shared_peers.join(&sep)).to_string();
                                     status_readout(ui, theme, ReadoutTone::Info, &words);
                                 }
-                                connected_inputs_section(ui, theme, &rows, project, catalog, meta, scale, can_edit, &mut action);
+                                connected_inputs_section(ui, theme, &rows, project, catalog, meta, scale, can_edit, &mut settings.state.last_disconnect, &mut action);
                                 file_section(ui, &rows, project, meta, can_edit, &mut action);
                                 layout_section(ui, &rows, node, meta, can_edit, &mut action);
                                 if !tall {
@@ -636,6 +636,20 @@ fn guard_notice(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &str) {
     status_readout(ui, theme, tone, &words.to_string());
 }
 
+pub(super) struct DisconnectPress {
+    plan: u64,
+    node: String,
+    at: std::time::Instant,
+    rect: Rect,
+}
+
+impl DisconnectPress {
+    fn blocks(&self, plan: u64, node: &str, now: std::time::Instant, (x, y): (f32, f32)) -> bool {
+        self.plan == plan && self.node == node && self.rect.contains(x, y)
+            && now.saturating_duration_since(self.at) < std::time::Duration::from_millis(400)
+    }
+}
+
 /// Connected incoming wires for a node that accepts multiple inputs on at least one port.
 /// Lists each upstream node with its icon, status mark, arbitration rule, and right-aligned
 /// "Jump to input" and "Disconnect" buttons.
@@ -649,6 +663,7 @@ fn connected_inputs_section(
     meta: &NodeMeta,
     scale: f32,
     can_edit: bool,
+    last_disconnect: &mut Option<DisconnectPress>,
     action: &mut Option<InspectorAction>,
 ) {
     let (in_ports, _) = astarot_core::controller::messages::plan::free_graph::ports_for_kind(&meta.kind);
@@ -673,30 +688,6 @@ fn connected_inputs_section(
                 .text_color(theme.palette.description_text);
             return;
         }
-        if incoming.len() >= 2 {
-            let mut summary = tr!(ng::multi_input::SETTINGS_APPLY_ALL, count = incoming.len()).to_string();
-            if meta.kind == "core.translate" {
-                summary = format!("{summary}\n{}", ng::multi_input::TRANSLATE_ADD_NODE_HINT);
-            }
-            ui.text(&summary)
-                .w_fill()
-                .text_size(theme.typography.description)
-                .text_color(theme.palette.description_text);
-            if let Some(rule) = multi_input_rule(&meta.kind) {
-                ui.text(rule.to_string())
-                    .w_fill()
-                    .text_size(theme.typography.description)
-                    .text_color(theme.palette.secondary_text);
-            }
-            rows.divider(ui);
-        } else if let Some(rule) = multi_input_rule(&meta.kind) {
-            ui.text(rule.to_string())
-                .w_fill()
-                .text_size(theme.typography.description)
-                .text_color(theme.palette.secondary_text);
-            rows.divider(ui);
-        }
-
         for (index, edge) in incoming.iter().enumerate() {
             if index > 0 {
                 rows.divider(ui);
@@ -763,11 +754,39 @@ fn connected_inputs_section(
                                 .aria_label(&disconnect_aria)
                                 .response();
                             if disc.clicked() && can_edit {
+                                let now = ui.input().time.unwrap_or_else(std::time::Instant::now);
+                                let pointer = ui.input().pointer.filter(|&(x, y)| disc.rect().contains(x, y));
+                                if let Some(point) = pointer {
+                                    if last_disconnect.as_ref().is_some_and(|press| press.blocks(project.id, &meta.id, now, point)) {
+                                        return;
+                                    }
+                                    *last_disconnect = Some(DisconnectPress {
+                                        plan: project.id, node: meta.id.clone(), at: now, rect: disc.rect(),
+                                    });
+                                }
                                 *action = Some(InspectorAction::DisconnectEdge(edge_key.clone()));
                             }
                         });
                     });
             });
+        }
+
+        if let Some(rule) = multi_input_rule(&meta.kind) {
+            rows.divider(ui);
+            ui.text(rule.to_string())
+                .w_fill()
+                .text_size(theme.typography.description)
+                .text_color(theme.palette.secondary_text);
+        }
+        if incoming.len() >= 2 {
+            let mut summary = tr!(ng::multi_input::SETTINGS_APPLY_ALL, count = incoming.len()).to_string();
+            if meta.kind == "core.translate" {
+                summary = format!("{summary}\n{}", ng::multi_input::TRANSLATE_ADD_NODE_HINT);
+            }
+            ui.text(&summary)
+                .w_fill()
+                .text_size(theme.typography.description)
+                .text_color(theme.palette.description_text);
         }
     });
 }
@@ -956,6 +975,17 @@ mod tests {
     }
 
     #[test]
+    fn a_repeat_press_only_blocks_the_same_node_in_the_same_workflow() {
+        let at = std::time::Instant::now();
+        let press = DisconnectPress { plan: 1, node: "tx.send".into(), at, rect: Rect::new(10., 20., 60., 30.) };
+        let now = at + std::time::Duration::from_millis(180);
+        let point = (40., 35.);
+        assert!(press.blocks(1, "tx.send", now, point));
+        assert!(!press.blocks(1, "tx.receive", now, point));
+        assert!(!press.blocks(2, "tx.send", now, point));
+    }
+
+    #[test]
     fn shared_server_peers_and_connected_inputs_section_work_without_translate_switch() {
         use astarot_core::config::secrets::MemoryStore;
         use astarot_core::config::{Config, Environment, Platform as CorePlatform};
@@ -1052,7 +1082,7 @@ mod tests {
             .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
             .collect();
         assert!(texts.iter().any(|t| t == "接続中の入力"), "missing connected inputs section: {texts:?}");
-        assert!(texts.iter().any(|t| t.contains("同じサーバーを共有中")), "missing shared server notice: {texts:?}");
+        assert!(texts.iter().any(|t| t.contains("受信用の翻訳とサーバーを共有")), "missing shared server notice: {texts:?}");
         assert!(texts.iter().any(|t| t.contains("接続中の2件の入力すべて")), "missing shared settings note: {texts:?}");
         // Decision set 547: no route-translate switch on tx.send!
         let route_translate = ng::ROUTE_TRANSLATE.to_string();
@@ -1074,20 +1104,28 @@ mod tests {
         // Clicking Disconnect emits InspectorAction::DisconnectEdge for that exact upstream wire.
         let bounds = disconnect_buttons[0].1.bounds().expect("bounds");
         let (x, y) = (((bounds.x0 + bounds.x1) * 0.5) as f32, ((bounds.y0 + bounds.y1) * 0.5) as f32);
-        ctx.input.pointer = Some((x, y));
-        ctx.input.pressed = true;
-        ctx.input.down = true;
-        let _ = ctx.frame(&mut target, &mut app);
-        ctx.input.pressed = false;
-        ctx.input.down = false;
-        ctx.input.released = true;
-        let _ = ctx.frame(&mut target, &mut app);
-        ctx.input.released = false;
-        let _ = ctx.frame(&mut target, &mut app);
-        assert!(
-            matches!(&app.action, Some(InspectorAction::DisconnectEdge(k)) if k.to_node == "tx.send"),
-            "expected DisconnectEdge targeting tx.send, got {:?}",
-            app.action
-        );
+        let start = std::time::Instant::now();
+        let mut click = |app: &mut DrawerHarness, millis| {
+            ctx.input.time = Some(start + std::time::Duration::from_millis(millis));
+            ctx.input.pointer = Some((x, y));
+            ctx.input.pressed = true;
+            ctx.input.down = true;
+            let _ = ctx.frame(&mut target, app);
+            ctx.input.pressed = false;
+            ctx.input.down = false;
+            ctx.input.released = true;
+            let _ = ctx.frame(&mut target, app);
+            ctx.input.released = false;
+            let _ = ctx.frame(&mut target, app);
+            app.action.take()
+        };
+        let Some(InspectorAction::DisconnectEdge(first)) = click(&mut app, 0) else {
+            panic!("expected a disconnect");
+        };
+        assert_eq!(first.to_node, "tx.send");
+        app.project.graph.edges.retain(|e| EdgeKey::from_edge(e) != first);
+        // The second input has moved into the first row. A double click must not remove it.
+        assert!(click(&mut app, 180).is_none());
+        assert!(matches!(click(&mut app, 450), Some(InspectorAction::DisconnectEdge(k)) if k != first && k.to_node == "tx.send"));
     }
 }

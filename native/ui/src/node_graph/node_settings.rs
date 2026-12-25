@@ -233,6 +233,8 @@ pub struct NodeSettings {
     edits: Vec<NodeEdit>,
     /// The node whose settings the detail panel shows.
     panel: Option<String>,
+    /// A shorter list can put another disconnect button under the same pointer.
+    pub(super) last_disconnect: Option<super::inspector::DisconnectPress>,
     /// What this frame drew: the panel's rows, a field to type in, the field of the draft, and a
     /// field to type in that has the keyboard.
     drew: Drew,

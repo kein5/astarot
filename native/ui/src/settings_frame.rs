@@ -486,19 +486,22 @@ impl SettingsFrame {
             body.children(|ui| {
                 let side = page_side(theme, cx.width);
                 let half = ((cx.width - 2.0 * side - theme.spacing.medium) * 0.5).max(0.0);
+                let stacked = narrow && half < 144.0 * scale(theme);
+                let field_width = if stacked { (cx.width - 2.0 * side).max(0.0) } else { half };
                 let head = if narrow {
-                    ui.row().w_fill().px(side).pt(TOP).pb(theme.spacing.medium).gap(theme.spacing.medium).items_center()
+                    let fields = if stacked { ui.column() } else { ui.row() };
+                    fields.w_fill().px(side).pt(TOP).pb(theme.spacing.medium).gap(theme.spacing.medium).items_center()
                 } else {
                     let head = ui.column().w(menu_width(theme, cx.width)).pt(TOP).gap(gap);
                     if cx.in_scroll { head } else { head.h_fill() }
                 };
                 head.children(|ui| {
                     if narrow {
-                        self.page_field(ui, cx, half);
+                        self.page_field(ui, cx, field_width);
                     }
                     ui.key("settings-search", |ui| {
                         let column = if narrow {
-                            ui.column().w(half)
+                            ui.column().w(field_width)
                         } else {
                             ui.column().w_fill().px(MENU_SIDE + ROW_PADDING).pb(gap).gap(theme.spacing.medium)
                         };

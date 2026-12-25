@@ -150,6 +150,7 @@ A card starts closed, and its height then depends only on the number of its port
 | Press "All settings" under the settings in a card | Opens the [details](#node-details) of the node |
 | Drag the right edge of a card | Changes its width |
 | Drag from a port to another port | Connects them. The wire snaps to a port that can take it |
+| Escape while dragging a wire | Cancels the preview. Releasing the button makes no connection and opens no dialog |
 | Drag from a port and release over empty space | Opens "Add a node" with the kinds that fit the port |
 | Double-click empty space | Opens "Add a node" at that point |
 | "Add node" and a kind | Waits for a click on the place for the node, and says so at the foot of the canvas (decided on 2026-12-24). "Cancel" there and Escape end it. The node is selected once it is placed, and its details stay closed unless they were open |
@@ -521,6 +522,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 | カードの中の設定の下にある「すべての設定」を押す | ノードの[詳細](#ノードの詳細)を開く |
 | カードの右端をドラッグする | 幅を変える |
 | ポートから別のポートへドラッグする | つなぐ。線は、つなげるポートに吸い付く |
+| 配線のドラッグ中にEscを押す | 予告を消す。その後でボタンを離しても、線はつながらず「ノードを追加」も開かない |
 | ポートからドラッグして何もない所で離す | そのポートに合う種類だけを並べた「ノードを追加」を開く |
 | 何もない所を続けて2回押す | その位置で「ノードを追加」を開く |
 | 「ノードを追加」で種類を選ぶ | 続けて、置く位置を押す。待っている間は、そのことをキャンバスの下端に出す（2026-12-24の決定）。そこの「中止」かEscでやめる。置いたノードは選んだ状態になる。詳細は、開いていなければ閉じたままにする |

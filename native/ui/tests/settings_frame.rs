@@ -1150,6 +1150,17 @@ fn a_row_whose_words_do_not_fit_has_them_all_in_its_tooltip() {
 }
 
 #[test]
+fn narrow_settings_stack_the_page_and_search_at_double_scale() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let theme = SegalTheme::lilac().with_ui_scaling(200).with_reduced_motion(true);
+    let mut stage = Stage::with(theme, 400., 654., true);
+    stage.open(PageId::Appearance);
+    let field = stage.rect(Role::Button, MENU_BUTTON);
+    let search = stage.frame().layout().search;
+    assert!(search.y >= field.y + field.h && search.w >= 300., "{field:?} {search:?}");
+}
+
+#[test]
 fn the_field_of_a_narrow_frame_shows_the_page_open() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::with(SegalTheme::lilac().with_reduced_motion(true), 640.0, 654.0, false);
