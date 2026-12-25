@@ -473,6 +473,7 @@ impl NodeGraphViewState {
             return;
         }
         self.view_state_loaded = true;
+        self.settings.wiring_hint.seen = state.wiring_hint_seen;
         self.view_state = state;
         let target_id = if self.view_state.last_plan_id == 0
             || projects.saved.iter().any(|p| p.id == self.view_state.last_plan_id)
@@ -1453,6 +1454,10 @@ impl NodeGraphViewState {
 
         self.settle_leaving(ui, cx, unlocked, &mut actions);
 
+        if self.settings.wiring_hint.seen && !self.view_state.wiring_hint_seen {
+            self.view_state.wiring_hint_seen = true;
+            self.view_state_dirty = true;
+        }
         if std::mem::take(&mut self.view_state_dirty) {
             actions.push(NodeGraphAction::PersistViewState(Box::new(self.view_state.clone())));
         }

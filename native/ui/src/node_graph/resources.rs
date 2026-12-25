@@ -252,7 +252,7 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
                         let shown = ui.text(&title).w_fill().text_size(theme.typography.body).truncate().response();
                         if let Some(note) = &shared_note {
                             ui.tooltip(&shown, note.clone());
-                            ui.text(note).w_fill().text_size(small).text_color(p.description_text).truncate();
+                            ui.text(note).w_fill().text_size(small).text_color(p.description_text);
                         }
                     });
                 });

@@ -583,6 +583,28 @@ fn a_damaged_cache_holding_anything_else_is_kept_and_fails() {
 }
 
 #[test]
+fn a_missing_model_beside_an_unrelated_file_reports_a_size_mismatch_until_retry() {
+    let s = setup();
+    start(&s.manager).unwrap();
+    let path = model_path(&finish(&s.manager));
+    let note = path.with_file_name("notes.txt");
+    fs::write(&note, b"mine").unwrap();
+    fs::remove_file(&path).unwrap();
+
+    start(&s.manager).unwrap();
+    let job = finish(&s.manager);
+    assert_eq!((phase(&job), text(&job, "error_code")), ("failed", "size_mismatch"));
+    assert_eq!(fs::read(&note).unwrap(), b"mine");
+    assert!(!path.try_exists().unwrap());
+    assert_eq!(s.opened.lock().unwrap().len(), 1);
+
+    fs::remove_file(note).unwrap();
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+    assert_eq!(fs::read(path).unwrap(), CONTENT);
+}
+
+#[test]
 fn a_damaged_cache_whose_staging_name_is_taken_is_kept() {
     let s = setup();
     start(&s.manager).unwrap();
