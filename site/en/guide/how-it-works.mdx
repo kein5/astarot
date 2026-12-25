@@ -22,7 +22,7 @@ The bottom lane of the picture.
 
 - Their voice (the game's sound) becomes text through speech recognition (ASR).
 - The text in their chatbox becomes text through chat reading (OCR).
-- Both go through translation to the main screen's log and the captions. They can also go to OBS and WebSocket.
+- Translations can appear in captions and in "Log" in the sidebar. You can also send them to OBS and WebSocket.
 
 What you hear from them, and the text made from it, is never sent on to your microphone or the chatbox.
 
@@ -47,7 +47,7 @@ In VRChat, choose the virtual microphone (the recording end of the virtual cable
 
 ## Which switch joins which line
 
-The switches on the main screen join or cut the lines of the picture.
+The cards in the workflow graph control each step in the diagram.
 
 | Switch | Line it joins |
 |---|---|
@@ -62,8 +62,8 @@ Whether text goes to the chatbox is set by "Send message to VRChat" under Settin
 
 ## Check where things go with your settings
 
-Press "Inputs and outputs" in the bar at the top of the main screen. A graph shows where your voice and chat go with your settings now, and how long each step took.
+Open a workflow in the sidebar. Follow the wires from an input to see where its text goes. You can connect both typed chat and speech recognition to one translation node. A plugin accepts one input, so a second wire replaces the first.
 
-![The "Inputs and outputs" panel](/screenshots/en/io-flow.webp)
+Open "Log" in the sidebar and filter by kind. Select a row to see the full text and how long each step took.
 
 See [Inputs and outputs](../features/io-flow).

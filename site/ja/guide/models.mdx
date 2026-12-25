@@ -15,13 +15,9 @@ ASTAROTの配布物にはテキスト読み上げ・音声認識・翻訳・ボ�
 
 音声認識のモデルは、代わりに「お使いのPCで動かす（speech.cpp）」の「マイク入力のモデル」と「聞き取りのモデル」で、入力ごとに選びます。カードはモデルを取得し、どの入力が使っているかを示します（「使用中（マイク入力）」「使用中（聞き取り）」）。取得した音声認識のモデルが自動で設定に入るのは、マイク入力のモデルがまだないときだけです。そのときはマイク入力のモデルになり、音声認識のエンジンが未選択ならspeech.cppを選びます。
 
-0.8.0では[初期設定](./first-setup)の画面からも、音声認識・翻訳・読み上げのモデルを機能ごとに選んで、まとめて取得できます。
-
 ![モデルの取得と利用条件を確かめる画面](/screenshots/ja/model-consent.webp)
 
 取得しただけ、適用しただけでは、サーバーの起動、読み上げ、マイクの使用は始まりません。
-
-speech.cppの読み上げのモデルは、使用中のモデルのカードの「試聴する」で声を自分だけで聞けます。同梱サーバーが動いていなければ試聴の間だけ起動します（[声を試聴する](../features/tts#声を試聴する)）。
 
 ::: info ファイルの確認
 取得したファイルは容量とSHA-256を確かめてから使います。取得先はあらかじめ決めたHugging FaceのリポジトリとGitHubの公式リリース、およびその特定のバージョンだけです。
@@ -49,8 +45,8 @@ speech.cppの読み上げのモデルは、使用中のモデルのカードの�
 | 日本語の読み上げ（軽量） | Irodori-TTS v4.1 Small MF · Q8_0 | 1.12 GiB | MIT + Apache-2.0 |
 | 日本語の読み上げ（MFなし） | Irodori-TTS v4.1 Small · F16 | 1.78 GiB | MIT + Apache-2.0 |
 | 日本語の読み上げ（大型） | Irodori-TTS v4 Large · Q8_0 | 3.61 GiB | Gemma Terms of Use + MIT + Apache-2.0 |
-| 日本語の読み上げ（v5） | Irodori-TTS v5 Small (0.9.0-beta.1) · Q8_0 | 1.54 GiB | MIT + Apache-2.0 |
-| 日本語の読み上げ（v5 MF） | Irodori-TTS v5 Small MF (0.9.0-beta.1) · Q8_0 | 1.53 GiB | MIT + Apache-2.0 |
+| 日本語の読み上げ（v5） | Irodori-TTS v5 Small · Q8_0 | 1.54 GiB | MIT + Apache-2.0 |
+| 日本語の読み上げ（v5 MF） | Irodori-TTS v5 Small MF · Q8_0 | 1.53 GiB | MIT + Apache-2.0 |
 | 日本語の読み上げ | Irodori-TTS v5 Small PDD4 · Q8_0 | 1.64 GiB | MIT + Apache-2.0 |
 | 日本語の読み上げ | Irodori-TTS v5 Small PDD2 · Q8_0 | 1.64 GiB | MIT + Apache-2.0 |
 | ほかの言語の読み上げ | Qwen3-TTS 12Hz 0.6B CustomVoice · Q8_0 | 1.13 GiB | Apache-2.0 |
@@ -66,8 +62,8 @@ speech.cppの読み上げのモデルは、使用中のモデルのカードの�
 | 音声認識（ヨーロッパの25言語） | Parakeet TDT 0.6B v3 · F16 | 1.17 GiB | CC BY 4.0 |
 | 音声認識（日本語） | Haas-ja v1.0 · Q8_0 | 0.61 GiB | Apache-2.0 |
 | 音声認識（日本語） | Haas-ja v1.5 (未公開) · Q8_0 | 0.64 GiB | Apache-2.0 |
-| 音声認識（14言語） | Cohere Transcribe 2.0 (0.9.0-beta.1) · Q8_0 | 2.14 GiB | Apache-2.0 |
-| 音声認識（14言語。軽量） | Cohere Transcribe 2.0 Nano (0.9.0-beta.1) · Q8_0 | 0.46 GiB | Apache-2.0 |
+| 音声認識（14言語） | Cohere Transcribe 2.0 · Q8_0 | 2.14 GiB | Apache-2.0 |
+| 音声認識（14言語。軽量） | Cohere Transcribe 2.0 Nano · Q8_0 | 0.46 GiB | Apache-2.0 |
 | 音声認識（40言語。大きなモデル） | Nemotron 3.5 Transcribe 30B-A4B · IQ4_NL | 17.69 GiB | OpenMDW-1.1 |
 | 話している区間の検出 | Silero VAD v6.2 · F32 | 1.2 MB | MIT |
 | 話した人の見分け（任意） | Nemotron 3 Diarization · Q8_0 | 約106 MB | OpenMDW-1.1 |
@@ -81,7 +77,7 @@ speech.cppの読み上げのモデルは、使用中のモデルのカードの�
 
 日本語の読み上げは、最初の音がいちばん早く出るv4.1 Small MFが標準です。MFの付かないSmallとLargeは、最初の音が出るまで長く待ちます。Largeは文章を読む部分がGoogleのGemmaに由来するので、[Gemmaの利用規約](https://gemma.ai/resources/terms/)と禁止用途のポリシーに従います。
 
-0.9.0-beta.1のv5 Smallはv4.1 Small MFより読み誤りが少ない一方で、声が出るまでに時間がかかり、読み上げ中はGPUのメモリを4 GiB近く使います。v5 Small MFは、v5 Smallを4ステップで読むようにしたものです。声はv4.1 Small MFと同じくらい早く出て、読み上げ中のGPUのメモリは3 GiBほどですが、声の説明は使えません。
+v5 Smallはv4.1 Small MFより読み誤りが少ない一方で、声が出るまでに時間がかかり、読み上げ中はGPUのメモリを4 GiB近く使います。v5 Small MFは、v5 Smallを4ステップで読むようにしたものです。声はv4.1 Small MFと同じくらい早く出て、読み上げ中のGPUのメモリは3 GiBほどですが、声の説明は使えません。
 
 音声認識のモデルはアプリの一覧から選びます。speech.cppが対応するモデルのうち、KLab-ASRなどはASTAROTでは取得できません。表の容量はspeech.cppが既定で取得するファイルのものです。「ファイルの種類（量子化）」ではほかの種類（Q4_Kなど）も選べます。小さい種類ほど容量とメモリーが少なく済みますが、誤りが少し増えることがあります。
 
@@ -93,7 +89,6 @@ speech.cppの読み上げのモデルは、使用中のモデルのカードの�
 
 読み上げのページではGPUの名前とメモリの合計・空きを表示し、空きに合わせて標準か軽量のモデルを勧めます。これは目安です。メモリを予約するものでも、動作を保証するものでもありません。VRChatなどと同時に使うときは余裕を多めに見てください。
 
-- 0.8.0では、モデルを勧めるときに空けておくメモリの量を「残しておくメモリの余裕」で選べます。はじめはVRChatやほかのモデルと一緒に使うための2 GiBです。読み上げだけに使うなら0.5 GiBを選べます。「モデルの種類」で、標準か軽量のモデルを自分で選ぶこともできます。
 - GPUが複数あるときは、サーバーが使う最初のGPUについての目安を出します。複数のGPUのメモリは足し合わせません。
 - PCと共有しているメモリとCPUは、専用のメモリを持つGPU向けの目安に数えません。
 
@@ -107,8 +102,8 @@ speech.cppの読み上げのモデルは、使用中のモデルのカードの�
 | Irodori-TTS v4.1 Small MF · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
 | Irodori-TTS v4.1 Small · F16 | 動作確認待ち |
 | Irodori-TTS v4 Large · Q8_0 | 動作確認待ち |
-| Irodori-TTS v5 Small (0.9.0-beta.1) · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
-| Irodori-TTS v5 Small MF (0.9.0-beta.1) · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
+| Irodori-TTS v5 Small · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
+| Irodori-TTS v5 Small MF · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
 | Irodori-TTS v5 Small PDD4 / PDD2 · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
 | Qwen3-TTS 12Hz 0.6B CustomVoice · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
 | Qwen3-TTS 12Hz 0.6B CustomVoice · Q5_K | NVIDIA GeForce RTX 4080 SUPER |
