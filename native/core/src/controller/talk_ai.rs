@@ -306,9 +306,19 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     }
     let voice = Some(core.config().read(keys::TALK_AI_VOICE)).filter(|voice| !voice.is_empty());
     let on_update: astarot_talk_ai::session::OnUpdate = Box::new(move |update| {
-            let report = matches!(update, Update::Event(Event::Ready) | Update::Closed(_));
-            let answer = answers_said.lock().unwrap().hear(&update);
-            tell_answer(answer);
+            let report = matches!(update, Update::Event(Event::Ready) | Update::Closed { .. });
+            match &update {
+                Update::Event(event) => {
+                    let answer = answers_said.lock().unwrap().hear(event);
+                    tell_answer(answer);
+                }
+                Update::Closed { playing, .. } => {
+                    let notices = answers_said.lock().unwrap().closed(*playing);
+                    for notice in notices {
+                        tell_answer(Some(notice));
+                    }
+                }
+            }
             // What the avatar hears of it, told after the state is let go (#977).
             let cue = match &update {
                 Update::Event(Event::Ready) => Some(avatar_cues::Happening::Ready),
@@ -317,7 +327,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
                 Update::Event(Event::Transcript { text, .. }) => Some(avatar_cues::Happening::Transcript(text.clone())),
                 Update::Event(Event::AnswerDone { .. }) => Some(avatar_cues::Happening::AnswerDone),
                 Update::Event(Event::Audio { .. }) => Some(avatar_cues::Happening::AudioCame),
-                Update::Closed(_) => Some(avatar_cues::Happening::Closed),
+                Update::Closed { .. } => Some(avatar_cues::Happening::Closed),
                 _ => None,
             };
             if let Some(cue) = cue {
@@ -340,10 +350,10 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
                         audio.push(item_id, pcm);
                     }
                 }
-                Update::Closed(closed) => {
+                Update::Closed { reason, .. } => {
                     state.stop_media();
                     if state.phase != "failed" {
-                        match closed {
+                        match reason {
                             Closed::Failed(error) => {
                                 state.phase = "failed";
                                 state.error = Some(error.code());

@@ -194,6 +194,11 @@ impl Conversation {
         matches!(self.phase, Phase::Listening | Phase::Answering(_))
     }
 
+    /// Whether an answer still has unheard audio playing.
+    pub fn playing(&self) -> bool {
+        matches!(&self.phase, Phase::Answering(answer) if answer.unheard())
+    }
+
     pub fn step(&mut self, input: Input) -> Vec<Effect> {
         if self.phase == Phase::Stopped {
             return Vec::new();
@@ -266,6 +271,13 @@ impl Conversation {
                         self.phase = Phase::Listening;
                     }
                 }
+                let status = if self.cut.as_deref() == Some(response_id.as_str())
+                    && !matches!(status, Status::Cancelled | Status::Incomplete | Status::Failed)
+                {
+                    Status::Cancelled
+                } else {
+                    status
+                };
                 vec![Effect::Tell(Event::AnswerDone { status })]
             }
         }
@@ -675,5 +687,35 @@ mod tests {
         c.step(started(""));
         c.step(audio("r1", "item_1", 10));
         assert_eq!(sent(&c.step(Input::Interrupt))[0], ProviderCommand::CancelResponse { response_id: "r1".into() });
+    }
+
+    #[test]
+    fn a_cut_answer_whose_completion_arrives_late_is_reported_as_cancelled() {
+        let mut c = ready(TurnTaking::Service);
+        c.step(started("r1"));
+        c.step(audio("r1", "item_1", 100));
+        c.step(played("item_1", 100));
+        assert!(!c.playing());
+        c.step(Input::Interrupt);
+        assert_eq!(c.step(done("r1", Status::Completed)), vec![Effect::Tell(Event::AnswerDone { status: Status::Cancelled })]);
+        assert_eq!(c.step(done("r1", Status::Other)), vec![Effect::Tell(Event::AnswerDone { status: Status::Cancelled })]);
+        assert_eq!(c.step(done("r1", Status::Incomplete)), vec![Effect::Tell(Event::AnswerDone { status: Status::Incomplete })]);
+        assert_eq!(c.step(done("r1", Status::Failed)), vec![Effect::Tell(Event::AnswerDone { status: Status::Failed })]);
+    }
+
+    #[test]
+    fn playing_tracks_whether_an_answer_still_has_unheard_audio() {
+        let mut c = ready(TurnTaking::App);
+        assert!(!c.playing());
+        c.step(started("r1"));
+        assert!(!c.playing());
+        c.step(audio("r1", "item_1", 500));
+        assert!(c.playing());
+        c.step(done("r1", Status::Completed));
+        assert!(c.playing());
+        c.step(played("item_1", 200));
+        assert!(c.playing());
+        c.step(played("item_1", 500));
+        assert!(!c.playing());
     }
 }

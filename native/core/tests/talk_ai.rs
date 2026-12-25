@@ -1130,6 +1130,26 @@ fn each_answer_s_words_go_to_the_window_and_to_no_file() {
 }
 
 #[test]
+fn a_completed_answer_playing_when_the_conversation_closes_is_told_as_cut_short() {
+    let (address, say, server) = scripted_server(Some(r#"{"type":"session.created","session":{}}"#), r#"{"type":"session.updated","session":{}}"#);
+    let (ui, session_id) = open_conversation(Setup::default(), &address);
+    let answer = |id: u64, text: &str, cut: bool| json!({ "session_id": session_id, "id": id, "text": text, "cut": cut, "desktop_caption": false });
+    let wait = |what: &str, answer: &serde_json::Value| ui.wait_from(0, what, |line| line["endpoint"] == "/run/talk_ai_answer" && line["result"] == *answer);
+
+    say.send(json!({ "type": "response.created", "response": { "id": "r1" } }).to_string()).unwrap();
+    say.send(json!({ "type": "response.output_audio_transcript.delta", "item_id": "item", "delta": "長い話" }).to_string()).unwrap();
+    say.send(json!({ "type": "response.output_audio.delta", "response_id": "r1", "item_id": "item", "delta": voice_of_20_ms() }).to_string()).unwrap();
+    say.send(json!({ "type": "response.done", "response": { "id": "r1", "status": "completed" } }).to_string()).unwrap();
+    wait("the whole answer", &answer(1, "長い話", false));
+
+    ui.ok("/set/disable/talk_ai", None);
+    wait("the cut answer on close", &answer(1, "長い話", true));
+    drop(say);
+    server.join().unwrap();
+    ui.stop();
+}
+
+#[test]
 fn an_openai_response_with_a_second_audio_item_is_logged_once_without_ids() {
     let (address, say, server) = scripted_server(Some(r#"{"type":"session.created","session":{}}"#), r#"{"type":"session.updated","session":{}}"#);
     let folder = tempfile::tempdir().unwrap();
