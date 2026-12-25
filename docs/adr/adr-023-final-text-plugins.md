@@ -4,8 +4,8 @@ status: accepted
 era: rust-core
 validity: current
 implementation_status: partial
-implementation_checked: 2026-12-25
-implementation_note: 設定の「プラグイン」専用ページ（PageId::Plugins）、プロトコルv2マニフェストの複数ノード宣言、登録同意画面での宣言ノード一覧表示、「ノードを追加」への統合、Linux実機受け入れ試験の項目まで実装済み。Windows配布物での実機登録と停止確認は未確認。
+implementation_checked: 2026-12-26
+implementation_note: 設定の「プラグイン」専用ページ（PageId::Plugins）、プロトコルv2マニフェストの複数ノード宣言、登録同意画面での宣言ノード一覧表示、「ノードを追加」への統合、Linux実機受け入れ試験の項目まで実装済み。宣言的非秘密パラメーターの受け渡し、ディレクトリ型パッケージの付属ファイル検証、ワークフロー共有への非秘密パラメーター持ち出し（2026-12-26の決定の注記）と、Windows配布物での実機登録・停止確認は未実装または未確認。
 evidence:
   - docs/adr/adr-023-final-text-plugins.md
   - docs/spec/external-interfaces.md
@@ -28,11 +28,18 @@ Decision owners: the repository maintainers
 Related: [ADR-022](adr-022-route-graph-main-window.md) (the route graph), PR #2481 (the implementation), PR #2278 (the prototype), Issue #1930 (exposing the pipelines to agents over MCP), Issue #1926 (plugins and the screens), [Final text plugins](../spec/external-interfaces.md#final-text-plugins), CT-35 in [Contracts](../spec/contracts.md)
 Status: Accepted. The decision entered `main` on 2026-12-20 (PR #2481) and first shipped in 0.10.0-beta.2. On 2026-12-23 the maintainers decided to record it as an ADR.
 
-> **Current decision** (as of 2026-12-24): The decision note below changed these parts of the body.
+> **Current decision** (as of 2026-12-26): The decision notes below changed these parts of the body.
 >
-> - Decision 4 and the "Permission" row of section 5: the user gives permission once, when they register a program. It covers that copy at every node, in every workflow and with every destination. A changed program asks again.
-> - Decision 1: ASTAROT bundles one example.
+> - Decision 4 and the "Permission" row of section 5: the user gives permission once, when they register a program. It covers that copy at every node, in every workflow and with every destination. A changed program or bundled file asks again.
+> - Decision 2: besides final text, a plugin receives only the non-secret parameters that it declared for that node. App common settings, API keys and other secrets are never passed. Changing parameter values does not ask for permission again. Workflow sharing includes only non-secret parameters, and secret parameter types are forbidden in the schema.
+> - Decision 1: ASTAROT bundles one example. A directory-type plugin package may also bundle data files explicitly listed in `plugin.json` with SHA-256 pinned for every file and a total size limit.
 > - The second question in section 7 is settled: plugins are managed on a page of their own in Settings.
+
+> **Decision note** (2026-12-26): The maintainers revised decision 2 and clarified package and sharing boundaries for declarative plugin configuration.
+>
+> - **A plugin receives only final text and the non-secret parameters it declared.** Decision 2 stated that a plugin receives no settings and no keys. A plugin may now declare non-secret parameter schemas (string, integer, float, boolean and select) on its nodes and receive those values for each node alongside final text. App common settings, API keys and other secrets are still never passed, and secret parameter types are forbidden in the schema. Changing parameter values in a workflow does not ask for permission again.
+> - **Directory-type packages may bundle explicitly declared data files with SHA-256 pinned and a total size limit.** Alongside the executable, a manifest may list bundled data files (such as dictionaries) with each file's SHA-256 hash. Registration refuses undeclared files in the package folder, hash mismatches and packages exceeding the total size limit. Every bundled file is bound to the local permission, so modifying or adding files invalidates permission until re-registered.
+> - **Shared workflow files carry only non-secret plugin parameters.** With secret parameter types forbidden in the schema, exported workflow files may carry a plugin node's non-secret parameter values. Plugin identifiers, executables, `requires.plugins` entries and local permissions still never leave the PC, and imported plugin nodes start off.
 
 > **Decision note** (2026-12-24): The maintainers decided these points.
 >
@@ -99,11 +106,18 @@ Decision owners: リポジトリの保守担当者
 Related: [ADR-022](adr-022-route-graph-main-window.md)（経路のグラフ）、PR #2481（実装）、PR #2278（試作）、Issue #1930（MCPで処理をエージェントに公開する案）、Issue #1926（プラグインと画面）、[確定文のプラグイン](../spec/external-interfaces.md#確定文のプラグイン)、[契約](../spec/contracts.md)のCT-35
 Status: 採用。この決定は2026-12-20に`main`に入り（PR #2481）、0.10.0-beta.2で初めて配布した。2026-12-23に、保守担当者がADRとして記録すると決めた。
 
-> **いまの決定**（2026-12-24の時点）：下の決定の注記が、本文の次の部分を変えた。
+> **いまの決定**（2026-12-26の時点）：下の決定の注記が、本文の次の部分を変えた。
 >
-> - 2章の4と、5章の「許可」の行。利用者は、プログラムを登録するときに1回だけ許可する。許可はそのコピーに対するもので、どのノード、どのワークフロー、どの出力先でも使える。プログラムの中身が変わったら、もう一度聞く。
-> - 2章の1。ASTAROTは見本を1つだけ同梱する。
+> - 2章の4と、5章の「許可」の行。利用者は、プログラムを登録するときに1回だけ許可する。許可はそのコピーに対するもので、どのノード、どのワークフロー、どの出力先でも使える。プログラムや付属ファイルの中身が変わったら、もう一度聞く。
+> - 2章の2。確定した文に加えて、プラグイン自身がそのノードに宣言した非秘密パラメーターだけを渡す。アプリの共通設定やAPIキーなどの秘密情報は渡さない。パラメーターの値を変えても、もう一度は許可を求めない。ワークフローの共有ファイルに含めるのは非秘密パラメーターだけであり、秘密型のパラメーターはスキーマ上で禁じる。
+> - 2章の1。ASTAROTは見本を1つだけ同梱する。また、ディレクトリ型のパッケージでは、`plugin.json`に明示列挙した付属データファイルを、全ファイルのSHA-256固定と合計サイズの上限つきで認める。
 > - 7章の2つ目の問いは決まった。プラグインの管理は、設定の専用のページで行う。
+
+> **決定の注記**（2026-12-26）：保守担当者が、宣言的なノード設定とパッケージ拡張に合わせて2章の2を一部改訂し、付属ファイルとワークフロー共有の境界を決めた。
+>
+> - **プラグインへ渡すのは、確定した文とプラグイン自身が宣言した非秘密パラメーターだけにする。** 2章の2では設定もキーも渡さないとしていた。これを一部改訂し、プラグインがノード定義に宣言した非秘密のパラメーター（文字列、整数、小数、真偽値、選択肢）に限り、ノードごとの値を確定した文と一緒に渡す。アプリの共通設定やAPIキーなどの秘密情報は引き続き一切渡さず、秘密型のパラメーターはスキーマ上で禁じる。ワークフロー上でパラメーターの値を変えても、再許可は求めない。
+> - **ディレクトリ型のパッケージで、宣言に列挙された付属データファイルを認める。** 実行ファイルに加えて、`plugin.json`に付属データファイル（辞書など）と各ファイルのSHA-256を明示列挙できる。宣言にないファイルがパッケージのフォルダーにある場合、ハッシュが一致しない場合、合計サイズの上限を超える場合は登録を拒否する。すべての付属ファイルはコピーしてローカルの許可と結び付けるため、中身が変われば許可は無効になり、再登録で改めて許可を求める。
+> - **ワークフローの共有ファイルへ含めるのは、非秘密パラメーターだけにする。** 秘密型のパラメーターをスキーマ上で禁じたうえで、プラグインノードの非秘密パラメーターの値を書き出しの対象に含める。プラグインの識別子、実行ファイル名、`requires.plugins`、ローカルの許可は引き続きこのPCの外へ出さず、取り込んだワークフローのプラグインノードはオフで始める。
 
 > **決定の注記**（2026-12-24）：保守担当者が次のことを決めた。
 >
