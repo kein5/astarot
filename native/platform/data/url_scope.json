@@ -71,7 +71,10 @@
         "https://coeiroink.com/",
         "https://coeiroink.com/terms",
         "https://aivis-project.com/",
+        "https://github.com/Aivis-Project/ACML",
+        "https://github.com/Aivis-Project/AivisSpeech-Engine/blob/master/LICENSE",
         "https://www.sharevox.app/",
+        "https://www.sharevox.app/terms",
         "https://vb-audio.com/Cable/"
     ],
     "deny": [

@@ -1647,6 +1647,8 @@ voice_ui:
         no_voices: "このエンジンには、文を読み上げる声がありません。"
         site: "{{engine}}の公式サイト"
         terms: "利用規約"
+        model_license_acml: "モデルのライセンス（ACML）"
+        engine_license: "エンジンのライセンス"
         credit:
             voicevox: "動画や配信で使うときは、声ごとの利用規約に従ってクレジットを書いてください（例: VOICEVOX:ずんだもん）。"
             coeiroink: "COEIROINKの声を使うときは「COEIROINK:声の名前」のクレジットが必要です。声ごとの利用規約にも従ってください。"

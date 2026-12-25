@@ -1649,6 +1649,8 @@ voice_ui:
         no_voices: "This engine has no voices that read text."
         site: "{{engine}} website"
         terms: "Terms of use"
+        model_license_acml: "Model license (ACML)"
+        engine_license: "Engine license"
         credit:
             voicevox: "In videos or streams, credit the voice as its terms say (for example VOICEVOX:ずんだもん)."
             coeiroink: "COEIROINK voices need the credit \"COEIROINK:voice name\". Follow each voice's terms too."

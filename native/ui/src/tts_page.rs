@@ -86,6 +86,13 @@ pub const VOICEVOX_RUNTIME: &str = "voicevox";
 /// The model catalog target of in-app VOICEVOX voice packs (`native/model-catalog/src/voicevox.rs`).
 pub const VOICEVOX_TARGET: &str = "voicevox";
 
+/// A terms or license page linked from an installed engine's settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineLink {
+    pub label: Key,
+    pub url: &'static str,
+}
+
 /// An engine the user installs and runs (ADR-008): its id, its name, the field of its address,
 /// the address it listens on by default, and its pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,15 +102,46 @@ pub struct InstalledEngine {
     pub url_field: &'static str,
     pub example: &'static str,
     pub site: &'static str,
-    pub terms: Option<&'static str>,
+    pub terms: &'static [EngineLink],
 }
 
 /// The installed engines, in the order the shipping page lists them (`TTS_ENGINES`).
 pub const INSTALLED_ENGINES: [InstalledEngine; 4] = [
-    InstalledEngine { id: "voicevox", name: "VOICEVOX", url_field: "voicevox_url", example: "http://127.0.0.1:50021", site: "https://voicevox.hiroshiba.jp/", terms: Some("https://voicevox.hiroshiba.jp/term/") },
-    InstalledEngine { id: "coeiroink", name: "COEIROINK", url_field: "coeiroink_url", example: "http://127.0.0.1:50032", site: "https://coeiroink.com/", terms: Some("https://coeiroink.com/terms") },
-    InstalledEngine { id: "aivis", name: "AivisSpeech", url_field: "aivis_url", example: "http://127.0.0.1:10101", site: "https://aivis-project.com/", terms: None },
-    InstalledEngine { id: "sharevox", name: "SHAREVOX", url_field: "sharevox_url", example: "http://127.0.0.1:50025", site: "https://www.sharevox.app/", terms: None },
+    InstalledEngine {
+        id: "voicevox",
+        name: "VOICEVOX",
+        url_field: "voicevox_url",
+        example: "http://127.0.0.1:50021",
+        site: "https://voicevox.hiroshiba.jp/",
+        terms: &[EngineLink { label: voice_ui::engine::TERMS, url: "https://voicevox.hiroshiba.jp/term/" }],
+    },
+    InstalledEngine {
+        id: "coeiroink",
+        name: "COEIROINK",
+        url_field: "coeiroink_url",
+        example: "http://127.0.0.1:50032",
+        site: "https://coeiroink.com/",
+        terms: &[EngineLink { label: voice_ui::engine::TERMS, url: "https://coeiroink.com/terms" }],
+    },
+    InstalledEngine {
+        id: "aivis",
+        name: "AivisSpeech",
+        url_field: "aivis_url",
+        example: "http://127.0.0.1:10101",
+        site: "https://aivis-project.com/",
+        terms: &[
+            EngineLink { label: voice_ui::engine::MODEL_LICENSE_ACML, url: "https://github.com/Aivis-Project/ACML" },
+            EngineLink { label: voice_ui::engine::ENGINE_LICENSE, url: "https://github.com/Aivis-Project/AivisSpeech-Engine/blob/master/LICENSE" },
+        ],
+    },
+    InstalledEngine {
+        id: "sharevox",
+        name: "SHAREVOX",
+        url_field: "sharevox_url",
+        example: "http://127.0.0.1:50025",
+        site: "https://www.sharevox.app/",
+        terms: &[EngineLink { label: voice_ui::engine::TERMS, url: "https://www.sharevox.app/terms" }],
+    },
 ];
 
 /// The installed engine an id names; none for speech.cpp and in-app VOICEVOX.
@@ -1016,12 +1054,12 @@ impl TtsPage {
             if button.clicked() {
                 open = Some(engine.site);
             }
-            if let Some(terms) = engine.terms {
-                let words = voice_ui::engine::TERMS.to_string();
+            for link in engine.terms {
+                let words = link.label.to_string();
                 let button = ui.button(&words).small().outline().aria_label(&[engine.name, words.as_str()].join(": ")).response();
                 page.tab_stop(&button);
                 if button.clicked() {
-                    open = Some(terms);
+                    open = Some(link.url);
                 }
             }
         });
@@ -1630,6 +1668,18 @@ mod tests {
         assert_eq!(installed_engine("voicevox").map(|engine| engine.url_field), Some("voicevox_url"));
         assert_eq!(installed_engine(SPEECHCPP), None);
         assert_eq!(installed_engine(VOICEVOX_CORE), None);
+    }
+
+    #[test]
+    fn every_installed_engine_has_terms_links_within_the_url_scope() {
+        let scope = astarot_platform::UrlScope::app();
+        for engine in INSTALLED_ENGINES {
+            assert!(scope.allows(engine.site), "{} site should be allowed: {}", engine.id, engine.site);
+            assert!(!engine.terms.is_empty(), "{} should list terms or license links", engine.id);
+            for link in engine.terms {
+                assert!(scope.allows(link.url), "{} terms link should be allowed: {}", engine.id, link.url);
+            }
+        }
     }
 
     #[test]

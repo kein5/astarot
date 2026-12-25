@@ -511,4 +511,32 @@ mod tests {
         // It is passed on with its nodes.
         assert!(core.shared_plan(&read).unwrap().contains(WORKFLOW));
     }
+
+    #[test]
+    fn workflow_sharing_preserves_aivisspeech_ten_digit_style_id_and_rejects_out_of_range() {
+        use super::node_values::NodeValue;
+        use astarot_tts::settings::EngineVoice;
+
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project();
+        let node = plan.graph.nodes.iter_mut().find(|node| node.id == "tts.self").unwrap();
+        (node.kind, node.version) = ("core.tts.aivis".into(), OWN_RUNTIME);
+        let kohaku = EngineVoice { id: "1878365376".into(), speaker: "コハク".into(), style: "ノーマル".into() };
+        assert!(node.set_own(&NodeValue::EngineVoice(kohaku.clone())));
+        assert!(!node.set_own(&NodeValue::EngineVoice(EngineVoice { id: "2147483648".into(), speaker: "範囲外".into(), style: "ノーマル".into() })));
+
+        let preview = core.shared_plan(&plan).unwrap();
+        let path = dir.path().join("aivis-kohaku.json");
+        core.export_plan(&plan, &preview, &path).unwrap();
+        let imported = core.import_plan(&path, "Aivis".into()).unwrap();
+        let imported_node = imported.graph.nodes.iter().find(|node| node.id == "tts.self").unwrap();
+        assert_eq!(imported_node.own_engine_voice(), Some(("aivis", kohaku)));
+
+        // An out-of-range style_id in a shared file is rejected on import.
+        let mut bad: Value = serde_json::from_str(&preview).unwrap();
+        let idx = bad["nodes"].as_array().unwrap().iter().position(|n| n["id"] == "tts.self").unwrap();
+        bad["nodes"][idx]["settings"]["engineVoice"]["id"] = json!("2147483648");
+        assert!(read(&core, &bad.to_string()).is_err());
+    }
 }
