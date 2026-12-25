@@ -1,16 +1,16 @@
 //! Where a plugin node stands in a workflow: what its text comes from and where it goes.
 //! Permission belongs to the registered copy of the program ([`Entry::permitted`]). A workflow
 //! file can name a program, but cannot provide the permission.
-use super::{Entry, Refusal, registry};
+use super::{Entry, Refusal, params, registry};
 use crate::controller::messages::plan::{
     runtimes,
     Project,
     free_graph::{FreeGraph, PluginRequirement},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
-    io::{self, ErrorKind::PermissionDenied},
+    collections::{BTreeMap, BTreeSet},
+    io::{self, ErrorKind::{InvalidData, PermissionDenied}},
     path::{Path, PathBuf},
 };
 
@@ -19,6 +19,7 @@ pub(crate) struct Route {
     node: String,
     entry: Entry,
     declared_node: Option<String>,
+    params: Option<BTreeMap<String, Value>>,
     source: &'static str,
     target: String,
     sink: String,
@@ -30,6 +31,20 @@ impl Route {
     }
     pub(crate) fn declared_node(&self) -> Option<&str> {
         self.declared_node.as_deref()
+    }
+    pub(crate) fn params(&self) -> Option<&BTreeMap<String, Value>> {
+        self.params.as_ref()
+    }
+    /// Whether `self` and `other` have identical connections, destination and program copy.
+    /// Parameter value edits do not count as rewiring.
+    pub(crate) fn same_wiring(&self, other: &Self) -> bool {
+        self.node == other.node
+            && self.entry == other.entry
+            && self.declared_node == other.declared_node
+            && self.source == other.source
+            && self.target == other.target
+            && self.sink == other.sink
+            && self.path == other.path
     }
     pub(crate) fn source(&self) -> &str {
         self.source
@@ -89,12 +104,12 @@ impl Route {
         {
             return Err(Refusal::Program);
         }
-        let declared_node = match entry.manifest.protocol {
+        let (declared_node, resolved_params) = match entry.manifest.protocol {
             1 => {
                 if plugin.settings.contains_key("pluginNodeId") {
                     return Err(Refusal::Program);
                 }
-                None
+                (None, None)
             }
             2 => {
                 let node_id = plugin
@@ -102,10 +117,19 @@ impl Route {
                     .get("pluginNodeId")
                     .and_then(|v| v.as_str())
                     .ok_or(Refusal::Program)?;
-                if entry.manifest.declared_node(node_id).is_none() {
-                    return Err(Refusal::Program);
-                }
-                Some(node_id.to_owned())
+                let decl = entry
+                    .manifest
+                    .declared_node(node_id)
+                    .ok_or(Refusal::Program)?;
+                let resolved = if decl.params.is_empty() {
+                    None
+                } else {
+                    Some(params::resolve_params(
+                        &decl.params,
+                        plugin.settings.get("pluginParams"),
+                    ))
+                };
+                (Some(node_id.to_owned()), resolved)
             }
             _ => return Err(Refusal::Program),
         };
@@ -175,6 +199,7 @@ impl Route {
             node: id.into(),
             entry: entry.clone(),
             declared_node,
+            params: resolved_params,
             source,
             target: target.id.clone(),
             sink: target.kind.clone(),
@@ -226,6 +251,15 @@ impl Entry {
             .iter_mut()
             .find(|n| n.id == id && n.kind == "core.plugin")
             .ok_or(PermissionDenied)?;
+        let prev_plugin = n.settings.get("pluginId").and_then(Value::as_str).map(str::to_owned);
+        let prev_node = n
+            .settings
+            .get("pluginNodeId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let keep_params = prev_plugin.is_none()
+            || (prev_plugin.as_deref() == Some(self.manifest.id.as_str())
+                && prev_node.as_deref() == declared_node);
         n.settings
             .insert("pluginId".into(), json!(self.manifest.id));
         n.settings
@@ -237,6 +271,25 @@ impl Entry {
             None => {
                 n.settings.remove("pluginNodeId");
             }
+        }
+        if keep_params
+            && let Some(decl) = declared_node.and_then(|nid| self.manifest.declared_node(nid))
+            && !decl.params.is_empty()
+        {
+            let filtered = params::filter_valid_stored_params(
+                &decl.params,
+                n.settings.get("pluginParams"),
+            );
+            if filtered.is_empty() {
+                n.settings.remove("pluginParams");
+            } else {
+                n.settings.insert(
+                    "pluginParams".into(),
+                    Value::Object(filtered.into_iter().collect()),
+                );
+            }
+        } else {
+            n.settings.remove("pluginParams");
         }
         n.settings.insert("enabled".into(), json!(false));
         p.graph.programs.remove(id);
@@ -299,6 +352,73 @@ impl Project {
         self.sync_runtime_from_graph();
         Ok(())
     }
+    /// Updates one declared non-secret parameter on a plugin node without requiring re-permission
+    /// (ADR-023, decision note of 2026-12-26). Returns `Ok(true)` if the stored value changed.
+    pub fn set_plugin_param(
+        &mut self,
+        node_id: &str,
+        entry: &Entry,
+        key: &str,
+        value: Value,
+    ) -> io::Result<bool> {
+        let node = self
+            .graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == node_id && n.kind == "core.plugin")
+            .ok_or(InvalidData)?;
+        if node.settings.get("pluginId").and_then(Value::as_str) != Some(entry.manifest.id.as_str())
+        {
+            return Err(InvalidData.into());
+        }
+        let decl_id = node
+            .settings
+            .get("pluginNodeId")
+            .and_then(Value::as_str)
+            .ok_or(InvalidData)?;
+        let decl = entry
+            .manifest
+            .declared_node(decl_id)
+            .ok_or(InvalidData)?;
+        let spec = decl
+            .params
+            .iter()
+            .find(|p| p.key == key)
+            .ok_or(InvalidData)?;
+        let normalized = spec.normalize_value(&value).ok_or(InvalidData)?;
+        let mut map = params::filter_valid_stored_params(
+            &decl.params,
+            node.settings.get("pluginParams"),
+        );
+        let prev = map.get(key).cloned();
+        let effective_prev = prev.unwrap_or_else(|| spec.default_value());
+        if normalized == spec.default_value() {
+            map.remove(key);
+        } else {
+            map.insert(key.to_owned(), normalized.clone());
+        }
+        if map.is_empty() {
+            node.settings.remove("pluginParams");
+        } else {
+            node.settings
+                .insert("pluginParams".into(), Value::Object(map.into_iter().collect()));
+        }
+        Ok(effective_prev != normalized)
+    }
+
+    /// Resets all declared parameter overrides on a plugin node back to their defaults.
+    pub fn reset_plugin_params(&mut self, node_id: &str) -> bool {
+        let Some(node) = self
+            .graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == node_id && n.kind == "core.plugin")
+        else {
+            return false;
+        };
+        node.settings.remove("pluginParams").is_some()
+    }
+
     /// Why a plugin node that was turned on does not run with the connections it has now.
     pub fn plugin_refusal(&self, id: &str) -> Option<Refusal> {
         self.graph.plugin_route(id)?.err()

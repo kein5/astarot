@@ -625,10 +625,12 @@ pub struct CatalogEntry {
 /// ADR-028-style display name for a registered plugin node (e.g. `文の変換（接頭辞を付ける見本）` /
 /// `Text transform (Prefix)`).
 pub fn plugin_node_display_name(manifest: &Manifest, declared_node: Option<&str>) -> String {
-    let name = if let Some(node) = declared_node.and_then(|id| manifest.declared_node(id)) {
-        node.name.clone()
-    } else if manifest.id == "org.astarot.prefix" {
+    let name = if manifest.id == "org.astarot.prefix"
+        && matches!(declared_node, None | Some("prefix"))
+    {
         ng::stage2::PLUGIN_EXAMPLE.to_string()
+    } else if let Some(node) = declared_node.and_then(|id| manifest.declared_node(id)) {
+        node.name.clone()
     } else {
         manifest.id.clone()
     };
@@ -1045,7 +1047,14 @@ pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> 
         manifest
             .nodes
             .iter()
-            .map(|node| (node.name.clone(), kind_label.clone()))
+            .map(|node| {
+                let name = if manifest.id == "org.astarot.prefix" && node.id == "prefix" {
+                    ng::stage2::PLUGIN_EXAMPLE.to_string()
+                } else {
+                    node.name.clone()
+                };
+                (name, kind_label.clone())
+            })
             .collect()
     } else {
         let name = if manifest.id == "org.astarot.prefix" {

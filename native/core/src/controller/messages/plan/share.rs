@@ -539,4 +539,78 @@ mod tests {
         bad["nodes"][idx]["settings"]["engineVoice"]["id"] = json!("2147483648");
         assert!(read(&core, &bad.to_string()).is_err());
     }
+
+    #[test]
+    fn workflow_sharing_carries_non_secret_plugin_params_and_excludes_binding_and_invalid_shapes() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let entry = core.install_plugin(&crate::plugin::Candidate::example(), None).unwrap().entry;
+        let mut plan = core.default_project().duplicate("ShareParams".into());
+        let plugin = plan.graph.add_node("core.plugin", [100, 900]).unwrap();
+        entry.bind(&mut plan, &plugin).unwrap();
+        plan.set_plugin_param(&plugin, &entry, "prefix", json!("[TEAM] ")).unwrap();
+        plan.set_plugin_param(&plugin, &entry, "repeat", json!(2)).unwrap();
+        plan.set_plugin_param(&plugin, &entry, "uppercase", json!(true)).unwrap();
+        plan.set_plugin_param(&plugin, &entry, "position", json!("end")).unwrap();
+        // Add a float value directly to cover all five non-secret parameter representations.
+        plan.graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == plugin)
+            .unwrap()
+            .settings
+            .get_mut("pluginParams")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("weight".into(), json!(0.75));
+        plan.sync_runtime_from_graph();
+
+        let preview = core.shared_plan(&plan).unwrap();
+        assert!(preview.contains("pluginParams"));
+        assert!(preview.contains("[TEAM] "));
+        for absent in ["pluginId", "pluginNodeId", "command", "requires", "org.astarot.prefix"] {
+            assert!(!preview.contains(absent), "{absent} must not be exported: {preview}");
+        }
+
+        let path = dir.path().join("plugin-params.json");
+        core.export_plan(&plan, &preview, &path).unwrap();
+        let mut imported = core.import_plan(&path, "Imported".into()).unwrap();
+        let imported_node = imported.graph.nodes.iter().find(|n| n.id == plugin).unwrap();
+        assert_eq!(imported_node.explicit_enabled(), Some(false));
+        assert_eq!(imported_node.settings["pluginParams"]["prefix"], json!("[TEAM] "));
+        assert_eq!(imported_node.settings["pluginParams"]["repeat"], json!(2));
+        assert_eq!(imported_node.settings["pluginParams"]["uppercase"], json!(true));
+        assert_eq!(imported_node.settings["pluginParams"]["position"], json!("end"));
+        assert_eq!(imported_node.settings["pluginParams"]["weight"], json!(0.75));
+
+        // Binding the plugin on the importing PC keeps declared params and drops undeclared ones.
+        entry.bind(&mut imported, &plugin).unwrap();
+        let bound_node = imported.graph.nodes.iter().find(|n| n.id == plugin).unwrap();
+        assert_eq!(bound_node.settings["pluginParams"]["prefix"], json!("[TEAM] "));
+        assert_eq!(bound_node.settings["pluginParams"]["repeat"], json!(2));
+        assert!(bound_node.settings["pluginParams"].get("weight").is_none());
+
+        // Invalid pluginParams shapes are rejected on import.
+        let good: Value = serde_json::from_str(&preview).unwrap();
+        let p_idx = good["nodes"].as_array().unwrap().iter().position(|n| n["id"] == plugin).unwrap();
+        let asr_idx = good["nodes"].as_array().unwrap().iter().position(|n| n["id"] == "asr.mic").unwrap();
+        for bad_params in [
+            json!({}),
+            json!({"nested": {"secret": "x"}}),
+            json!({"arr": [1, 2]}),
+            json!({"nil": null}),
+            json!({"ctrl": "line1\nline2"}),
+            json!({"long": "a".repeat(513)}),
+            json!({"-bad-key": "x"}),
+        ] {
+            let mut bad = good.clone();
+            bad["nodes"][p_idx]["settings"]["pluginParams"] = bad_params.clone();
+            assert!(read(&core, &bad.to_string()).is_err(), "should reject {bad_params}");
+        }
+        // pluginParams on a non-plugin node is rejected.
+        let mut wrong_kind = good;
+        wrong_kind["nodes"][asr_idx]["settings"]["pluginParams"] = json!({"prefix": "x"});
+        assert!(read(&core, &wrong_kind.to_string()).is_err());
+    }
 }

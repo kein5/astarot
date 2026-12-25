@@ -34,6 +34,8 @@ struct RequestFrame<'a> {
     text: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     node: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    params: Option<&'a BTreeMap<String, serde_json::Value>>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -151,7 +153,12 @@ impl Host {
         let rewired: Vec<_> = previous
             .graph
             .plugin_routes()
-            .filter(|old| draft.graph.plugin_route(old.node()) != Some(Ok(old.clone())))
+            .filter(|old| {
+                !matches!(
+                    draft.graph.plugin_route(old.node()),
+                    Some(Ok(new)) if old.same_wiring(&new)
+                )
+            })
             .collect();
         if rewired.is_empty() {
             return save();
@@ -380,6 +387,7 @@ impl Branch {
         let mut input = serde_json::to_vec(&RequestFrame {
             text,
             node: self.route.declared_node(),
+            params: self.route.params(),
         })
         .map_err(|_| Fault::Output)?;
         input.push(b'\n');
@@ -389,6 +397,9 @@ impl Branch {
         let work = self.route.work(&self.root, self.plan);
         let entry = self.route.entry();
         let exe = entry.permitted(&self.root).map_err(|_| Fault::Permission)?;
+        let files_dir = entry
+            .files_dir(&self.root)
+            .map_err(|_| Fault::Permission)?;
         for folder in work.parent().into_iter().chain([work.as_path()]) {
             registry::directory(folder).map_err(|_| Fault::Permission)?;
         }
@@ -401,6 +412,9 @@ impl Branch {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        if let Some(files_dir) = files_dir {
+            command.env("ASTAROT_PLUGIN_FILES_DIR", files_dir);
+        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
