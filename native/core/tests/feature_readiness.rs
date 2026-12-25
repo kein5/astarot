@@ -891,3 +891,172 @@ fn readiness_marks_corrupted_catalog_asr_and_tts_downloads_unreadable_without_ma
     assert!(!unreadable.contains(&json!(vad_id)), "valid VAD catalog model must not be marked unreadable: {unreadable:?}");
     ui.stop();
 }
+
+#[test]
+fn linux_safe_mode_and_forecast_count_bundled_asr_even_with_cloud_engine_saved() {
+    use astarot_core::config::Platform;
+    use astarot_core::controller::resource_budget::Machine;
+    use std::sync::Arc;
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+
+    let setup_dir = || {
+        let dir = tempfile::tempdir().unwrap();
+        let models = dir.path().join("downloaded_models");
+        let model = |id: &str, file: &str| {
+            let path = models.join(id).join("rev").join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"GGUFtest").unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let asr = model("qwen3-asr-06b-q8", "Qwen3-ASR-0.6B-Q8_0.gguf");
+        let vad = model("silero-vad-v62", "v.gguf");
+        (dir, asr, vad)
+    };
+    let make_ui = |platform: Platform, engine: Value, with_vad: bool| {
+        let (dir, asr, vad) = setup_dir();
+        let vad_path = if with_vad { vad } else { String::new() };
+        let saved = json!({
+            "SELECTED_TRANSCRIPTION_ENGINE": engine,
+            "MIC_ENABLE_VAD": false,
+            "SPEAKER_ENABLE_VAD": false,
+            "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+            "SPEECH_SERVER_SETTINGS": { "version": 1, "profiles": { "asr": { "model": asr, "vad_model": vad_path } } },
+        });
+        let services = common::Setup::default().services.with(|s| {
+            s.machine_memory = Arc::new(|| Machine { gpu: Some(5 * GIB), ram: Some(16 * GIB) });
+        });
+        let ui = Ui::with(common::Setup {
+            saved: Some(saved),
+            services,
+            platform,
+            dir: Some(dir.path().to_path_buf()),
+            ..common::Setup::default()
+        });
+        ui.ready();
+        (dir, ui)
+    };
+    let wait_forecast_ready = |ui: &Ui| {
+        let deadline = std::time::Instant::now() + common::TIMEOUT;
+        loop {
+            let forecast = ui.ok("/get/data/resource_forecast", None);
+            if forecast["state"] == "ready" {
+                return forecast;
+            }
+            assert!(std::time::Instant::now() < deadline, "resource_forecast never became ready: {forecast}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+
+    let (_linux_dir, linux) = make_ui(Platform::Linux, json!("OpenAI_Whisper"), true);
+    let mark = linux.send("/set/data/resource_budget_deduction_gib", Some(json!(5)));
+    let held = readiness_after(&linux, mark, "Linux holds bundled ASR under safe mode", |r| {
+        r["transcription_send"]["reason"] == "resource_budget"
+    });
+    let expected_hold = json!({
+        "ready": false,
+        "reason": "resource_budget",
+        "action": "advanced_settings",
+        "budget": { "resource": "vram", "predicted_bytes": 1007 * MIB, "limit_bytes": 0 }
+    });
+    assert_eq!(held["transcription_send"], expected_hold);
+    assert_eq!(held["transcription_receive"], expected_hold);
+    let forecast = wait_forecast_ready(&linux);
+    assert_eq!(forecast["features"]["transcription_send"]["adds"], json!({ "vram": 1007 * MIB, "ram": 168 * MIB }));
+    assert_eq!(forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 1007 * MIB, "ram": 168 * MIB }));
+    let outlook = linux.backend.core().resource_outlook().unwrap();
+    assert!(!outlook.recognition_apart, "both switches share the bundled ASR server");
+    assert_eq!(outlook.kinds[1..3], [Some("core.asr.speechcpp"), Some("core.asr.speechcpp")]);
+    assert_eq!(
+        linux.backend.core().configured_model_labels()[1..3],
+        [Some("qwen3-asr-06b-q8".to_owned()), Some("qwen3-asr-06b-q8".to_owned())]
+    );
+    linux.stop();
+
+    let (_unset_dir, unset) = make_ui(Platform::Linux, Value::Null, false);
+    assert_eq!(unset.ok("/get/data/selected_transcription_engine", None), Value::Null);
+    let unset_forecast = wait_forecast_ready(&unset);
+    assert_eq!(unset_forecast["features"]["transcription_send"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(unset_forecast["features"]["transcription_send"]["measured"], true);
+    assert_eq!(unset_forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(unset.backend.core().configured_model_labels()[1..3], [None, None]);
+    unset.stop();
+
+    let (_win_dir, windows) = make_ui(Platform::Windows, json!("OpenAI_Whisper"), true);
+    windows.ok("/set/data/resource_budget_deduction_gib", Some(json!(5)));
+    let win_forecast = wait_forecast_ready(&windows);
+    assert_eq!(win_forecast["features"]["transcription_send"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(win_forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    let win_outlook = windows.backend.core().resource_outlook().unwrap();
+    assert_eq!(win_outlook.kinds[1..3], [Some("core.asr.openai"), Some("core.asr.openai")]);
+    assert_eq!(windows.backend.core().configured_model_labels()[1..3], [None, None]);
+    let win_readiness = windows.ok(ENDPOINT, None);
+    assert_eq!(win_readiness["transcription_send"], json!({ "ready": true }));
+    assert_eq!(win_readiness["transcription_receive"], json!({ "ready": true }));
+    windows.stop();
+}
+
+#[test]
+fn linux_refused_cloud_asr_node_does_not_claim_speechcpp_budget_or_kind() {
+    use astarot_core::config::Platform;
+    use astarot_core::controller::messages::plan::runtimes::OWN_RUNTIME;
+    use astarot_core::controller::resource_budget::Machine;
+    use std::sync::Arc;
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+
+    let dir = tempfile::tempdir().unwrap();
+    let models = dir.path().join("downloaded_models");
+    let model = |id: &str, file: &str| {
+        let path = models.join(id).join("rev").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"GGUFtest").unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let saved = json!({
+        "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
+        "MIC_ENABLE_VAD": false,
+        "SPEAKER_ENABLE_VAD": false,
+        "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+        "SPEECH_SERVER_SETTINGS": { "version": 1, "profiles": { "asr": {
+            "model": model("qwen3-asr-06b-q8", "Qwen3-ASR-0.6B-Q8_0.gguf"),
+            "vad_model": model("silero-vad-v62", "v.gguf")
+        } } },
+    });
+    let services = common::Setup::default().services.with(|s| {
+        s.machine_memory = Arc::new(|| Machine { gpu: Some(5 * GIB), ram: Some(16 * GIB) });
+    });
+    let ui = Ui::with(common::Setup {
+        saved: Some(saved),
+        services,
+        platform: Platform::Linux,
+        dir: Some(dir.path().to_path_buf()),
+        ..common::Setup::default()
+    });
+    ui.ready();
+
+    let core = ui.backend.core();
+    let mut plan = core.default_project().duplicate("Mixed Linux".into());
+    for (id, kind) in [("asr.mic", "core.asr.groq"), ("asr.speaker", "core.asr.speechcpp")] {
+        let node = plan.graph.nodes.iter_mut().find(|node| node.id == id).unwrap();
+        (node.kind, node.version) = (kind.into(), OWN_RUNTIME);
+    }
+    let saved_plan = core.save_project(plan).unwrap();
+    assert!(core.select_project(saved_plan, core.delivery_epoch()));
+
+    let mark = ui.send("/set/data/resource_budget_deduction_gib", Some(json!(5)));
+    let held = readiness_after(&ui, mark, "Listening held while refused mic node is not", |r| {
+        r["transcription_receive"]["reason"] == "resource_budget"
+    });
+    assert_ne!(held["transcription_send"]["reason"], "resource_budget");
+    let forecast = ui.ok("/get/data/resource_forecast", None);
+    assert_eq!(forecast["features"]["transcription_send"]["adds"], json!({ "vram": 0, "ram": 0 }));
+    assert_eq!(forecast["features"]["transcription_receive"]["adds"], json!({ "vram": 1007 * MIB, "ram": 168 * MIB }));
+    let outlook = core.resource_outlook().unwrap();
+    assert!(outlook.recognition_apart);
+    assert_eq!(outlook.kinds[1..3], [Some("core.asr.groq"), Some("core.asr.speechcpp")]);
+    assert!(!outlook.predicts(1, "core.asr.speechcpp"));
+    assert!(outlook.predicts(2, "core.asr.speechcpp"));
+    assert_eq!(core.configured_model_labels()[1..3], [None, Some("qwen3-asr-06b-q8".to_owned())]);
+    ui.stop();
+}
