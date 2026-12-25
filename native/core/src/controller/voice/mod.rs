@@ -18,6 +18,7 @@ pub mod platform;
 mod recording;
 mod voicevox;
 
+pub use astarot_model_catalog::{CODEC_DECODER_TARGET, IRODORI_FAST_24K_ID, is_irodori_v5_model};
 pub use platform::{NativeVoice, NoGate, VoicePlatform};
 
 use super::credentials::{

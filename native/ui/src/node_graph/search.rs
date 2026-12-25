@@ -341,7 +341,7 @@ fn describe_node(
         // Nothing in the settings makes a service run on this system, and the details of the node
         // have the voices to choose from.
         _ => settings_page
-            .filter(|_| missing.is_some_and(|missing| ![ng::stage2::SUMMARY_WINDOWS_ONLY, ng::stage2::SUMMARY_VOICE_UNSET].contains(&missing)))
+            .filter(|_| missing.is_some_and(|missing| ![ng::stage2::SUMMARY_WINDOWS_ONLY, ng::stage2::SUMMARY_LINUX_ONLY, ng::stage2::SUMMARY_VOICE_UNSET].contains(&missing)))
             .map(super::inspector::InspectorAction::OpenCommonSettingsPage),
     };
     let attention = if pending {
