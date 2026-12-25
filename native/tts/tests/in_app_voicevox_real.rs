@@ -40,6 +40,7 @@ fn a_message_is_read_by_the_real_worker_after_its_measurement() {
         coeiroink: None,
         audio_query: Some(AudioQueryScales::default()),
         voicevox_device: Some(device),
+        irodori_cpu: None,
     };
     let asked = Instant::now();
     let mut frames = voicevox.synthesize(&request, &CancelToken::new()).unwrap();

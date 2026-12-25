@@ -102,6 +102,20 @@ pub fn measured_model_load(id: &str) -> Option<Load> {
 
 /// The in-app VOICEVOX after its first speech (DirectML).
 const VOICEVOX_IN_APP: Load = Load::mib(162, 142);
+/// In-app `irodori-cpu` (ADR-029, Linux x64 CPU-only, `int8`, v0.2.1 measurements): peak RSS by
+/// codec decoder (`original` 1,019 MiB, distilled `w384-48k`/`w768-48k` 899 MiB, `fast-24k`
+/// 845 MiB). Uses no VRAM.
+const IRODORI_CPU_ORIGINAL: Load = Load::mib(0, 1019);
+const IRODORI_CPU_DISTILLED: Load = Load::mib(0, 899);
+const IRODORI_CPU_FAST_24K: Load = Load::mib(0, 845);
+
+fn irodori_cpu_load(decoder: &str) -> Load {
+    match decoder {
+        "fast-24k" => IRODORI_CPU_FAST_24K,
+        "w384-48k" | "w768-48k" => IRODORI_CPU_DISTILLED,
+        _ => IRODORI_CPU_ORIGINAL,
+    }
+}
 /// The RVC worker, by its execution provider. Automatic is counted as DirectML, the smaller.
 const RVC_DIRECTML: Load = Load::mib(1033, 285);
 const RVC_CUDA: Load = Load::mib(1341, 1019);
@@ -425,6 +439,10 @@ pub struct Running {
     pub voicevox: Option<VoicevoxWorker>,
     /// The processes of in-app VOICEVOX's worker that a stop left running, until they end.
     pub voicevox_left: Vec<VoicevoxLeft>,
+    /// In-app `irodori-cpu`'s worker, starting or ready (ADR-029).
+    pub irodori_cpu: bool,
+    /// Processes of in-app `irodori-cpu` whose exit a stop could not yet confirm.
+    pub irodori_cpu_left: usize,
 }
 
 /// In-app VOICEVOX's worker, starting or ready (`InAppVoicevox::placement`).
@@ -623,6 +641,11 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
             }
         }
     }
+    let irodori_in_app = voice.japanese_engine == astarot_tts::settings::IRODORI_CPU
+        && (reads("japanese") || (settings.tts_on && settings.spoken_roles.contains(&"japanese")));
+    if irodori_in_app || (settings.tts_on && running.irodori_cpu) {
+        tts = tts.and(Prediction::of(Some(irodori_cpu_load(&voice.japanese_codec_decoder)), CpuLoad::Medium));
+    }
     let direct = settings.direct;
     // The switch starts only a conversion saved as converted, with RVC (useVoiceControls.ts): with
     // another mode it loads nothing. One that runs counts by the options its start took.
@@ -667,7 +690,9 @@ fn voicevox_worker(on_gpu: bool, gpu_present: bool) -> Prediction {
 /// end. No switch runs them, so they count whatever the switches say: in the memory in use, never
 /// in what a switch adds.
 pub fn left_running(running: &Running, gpu_present: bool) -> Load {
-    running.voicevox_left.iter().fold(Load::default(), |total, left| total.add(voicevox_worker(left.on_gpu, gpu_present).load))
+    let voicevox = running.voicevox_left.iter().fold(Load::default(), |total, left| total.add(voicevox_worker(left.on_gpu, gpu_present).load));
+    let irodori = Load { vram: 0, ram: (running.irodori_cpu_left as u64).saturating_mul(IRODORI_CPU_ORIGINAL.ram) };
+    voicevox.add(irodori)
 }
 
 /// One recorded instance where safe mode held a switch off, kept in memory for the current
@@ -927,6 +952,8 @@ impl Core {
         let mut tts_parts: Vec<String> = Vec::new();
         if voice.japanese_engine == astarot_tts::settings::VOICEVOX_CORE {
             tts_parts.push("VOICEVOX".to_owned());
+        } else if voice.japanese_engine == astarot_tts::settings::IRODORI_CPU {
+            tts_parts.push("irodori-cpu".to_owned());
         } else if voice.japanese_engine == astarot_tts::settings::SPEECHCPP && voice.japanese_server == "bundled" {
             if let Some(name) = speech_name(&speech_servers.profile(Profile::Japanese).model, &TTS_LOADS) {
                 tts_parts.push(name);
@@ -1040,6 +1067,8 @@ impl Core {
             auto_on_cpu: hub.auto_on_cpu(),
             voicevox: voice.voicevox_running,
             voicevox_left: voice.voicevox_left.clone(),
+            irodori_cpu: voice.irodori_cpu_running,
+            irodori_cpu_left: voice.irodori_cpu_left,
         };
         let models_root = config.environment().state_dir.join(DOWNLOADED_MODELS);
         let models_root_resolved = resolved(&models_root);
@@ -1810,5 +1839,25 @@ mod tests {
         }
         assert_eq!(log.snapshot().len(), MAX_HOLD_RECORDS, "history stays bounded");
         assert_eq!(log.snapshot().last().unwrap().limit_bytes, 9 * GIB);
+    }
+
+    #[test]
+    fn irodori_cpu_counts_cpu_ram_by_decoder_with_zero_vram() {
+        let saved = Saved::new();
+        let none = Running::default();
+        for (decoder, expected_ram) in [("original", 1019 * MIB), ("w384-48k", 899 * MIB), ("w768-48k", 899 * MIB), ("fast-24k", 845 * MIB)] {
+            let voice = VoiceSettings::read_fields(&json!({
+                "japanese_engine": "irodori_cpu",
+                "japanese_codec_decoder": decoder,
+                "multilingual_server": "external",
+            }))
+            .unwrap();
+            let pred = predictions(&Settings { voice: &voice, tts_roles: &["japanese"], ..saved.settings(&none) }, true)[4];
+            assert_eq!(pred.load, Load { vram: 0, ram: expected_ram }, "{decoder}");
+            assert_eq!(pred.cpu, CpuLoad::Medium);
+            assert!(pred.measured);
+        }
+        let left = Running { irodori_cpu_left: 2, ..Running::default() };
+        assert_eq!(left_running(&left, true), Load { vram: 0, ram: 2 * 1019 * MIB });
     }
 }

@@ -863,6 +863,7 @@ mod tests {
             coeiroink: None,
             audio_query: Some(AudioQueryScales::default()),
             voicevox_device: Some(device),
+            irodori_cpu: None,
         }
     }
 

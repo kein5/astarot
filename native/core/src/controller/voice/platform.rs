@@ -61,6 +61,15 @@ pub trait VoicePlatform: Send + Sync {
     fn voicevox_launcher(&self) -> Arc<dyn astarot_tts::in_app_voicevox::Launcher> {
         Arc::new(astarot_tts::in_app_voicevox::OwnedLauncher)
     }
+    /// The `irodori-cpu` worker binary shipped in Linux packages (`build/irodori-cpu/irodori-cpu`,
+    /// ADR-029), or `None` on Windows or in a package without it.
+    fn irodori_cpu_worker(&self, _app_dir: &Path) -> Option<PathBuf> {
+        None
+    }
+    /// How in-app `irodori-cpu` starts its worker: the owned child processes of the app.
+    fn irodori_cpu_launcher(&self) -> Arc<dyn astarot_tts::irodori_cpu::Launcher> {
+        Arc::new(astarot_tts::irodori_cpu::OwnedLauncher)
+    }
     /// How the worker's runtime is downloaded.
     fn runtime_transport(&self) -> Arc<dyn Transport>;
     fn nvidia_driver(&self) -> bool;
@@ -229,6 +238,18 @@ impl VoicePlatform for NativeVoice {
 
     fn voicevox_worker(&self, app_dir: &Path) -> Option<PathBuf> {
         Some(crate::resources::locate(app_dir, &format!("build/{}", astarot_voicevox::files::worker_name()))).filter(|path| path.is_file())
+    }
+
+    fn irodori_cpu_worker(&self, app_dir: &Path) -> Option<PathBuf> {
+        #[cfg(target_os = "linux")]
+        {
+            Some(crate::resources::locate(app_dir, "build/irodori-cpu/irodori-cpu")).filter(|path| path.is_file())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = app_dir;
+            None
+        }
     }
 
     fn runtime_transport(&self) -> Arc<dyn Transport> {

@@ -3570,3 +3570,178 @@ fn external_tts_optional_auth_key_and_url_reentry_guard() {
     assert_eq!(*seen.lock().unwrap(), [Some("Bearer tts-lan-secret".into()), None]);
     run.ui.stop();
 }
+
+#[test]
+fn irodori_cpu_speaks_on_linux_and_refuses_windows_and_missing_fast_24k() {
+    use std::collections::VecDeque;
+    use std::io::{self, Read, Write};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct Queue {
+        chunks: Mutex<VecDeque<Vec<u8>>>,
+        closed: AtomicBool,
+    }
+    impl Queue {
+        fn push(&self, text: String) {
+            self.chunks.lock().unwrap().push_back(text.into_bytes());
+        }
+    }
+    struct QRead {
+        q: Arc<Queue>,
+        buf: Vec<u8>,
+        pos: usize,
+    }
+    impl Read for QRead {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            loop {
+                if self.pos < self.buf.len() {
+                    let n = out.len().min(self.buf.len() - self.pos);
+                    out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+                    self.pos += n;
+                    return Ok(n);
+                }
+                if let Some(next) = self.q.chunks.lock().unwrap().pop_front() {
+                    self.buf = next;
+                    self.pos = 0;
+                    continue;
+                }
+                if self.q.closed.load(Ordering::SeqCst) {
+                    return Ok(0);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+    struct QWrite {
+        q: Arc<Queue>,
+        line: Vec<u8>,
+    }
+    impl Write for QWrite {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.line.extend_from_slice(buf);
+            while let Some(pos) = self.line.iter().position(|&b| b == b'\n') {
+                let raw: Vec<u8> = self.line.drain(..=pos).collect();
+                if let Ok(req) = serde_json::from_slice::<Value>(&raw)
+                    && let Some(id) = req.get("id").and_then(Value::as_str)
+                {
+                    // 480 samples (10 ms) of audible 48 kHz mono PCM (non-zero so onset keeps it).
+                    let samples: Vec<u8> = (0..480).flat_map(|_| 4000i16.to_le_bytes()).collect();
+                    let mut encoded = String::new();
+                    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                    for chunk in samples.chunks(3) {
+                        let b0 = chunk[0] as u32;
+                        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+                        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+                        let triple = (b0 << 16) | (b1 << 8) | b2;
+                        encoded.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+                        encoded.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+                        encoded.push(if chunk.len() > 1 { TABLE[((triple >> 6) & 0x3f) as usize] as char } else { '=' });
+                        encoded.push(if chunk.len() > 2 { TABLE[(triple & 0x3f) as usize] as char } else { '=' });
+                    }
+                    self.q.push(json!({"type": "chunk", "id": id, "seq": 0, "pcm": encoded}).to_string() + "\n");
+                    self.q.push(json!({"type": "end", "id": id, "samples": 480, "stop": "complete"}).to_string() + "\n");
+                }
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Drop for QWrite {
+        fn drop(&mut self) {
+            self.q.closed.store(true, Ordering::SeqCst);
+        }
+    }
+    struct FakeIrodoriLauncher {
+        starts: AtomicUsize,
+        stops: Arc<AtomicUsize>,
+    }
+    impl astarot_tts::irodori_cpu::Launcher for FakeIrodoriLauncher {
+        fn start(
+            &self,
+            _program: &Path,
+            _args: &[std::ffi::OsString],
+            _env: &[(std::ffi::OsString, std::ffi::OsString)],
+        ) -> io::Result<astarot_tts::in_app_voicevox::Pipes> {
+            self.starts.fetch_add(1, Ordering::SeqCst);
+            let q = Arc::new(Queue { chunks: Mutex::new(VecDeque::new()), closed: AtomicBool::new(false) });
+            q.push(
+                json!({
+                    "type": "ready", "protocol": 4,
+                    "model": {
+                        "name": "irodori-tts-v5-pdd4", "sample_rate": 48000, "voices": ["none"],
+                        "options": [
+                            {"name": "voice_caption", "type": "string"},
+                            {"name": "codec_decoder", "type": "string", "choices": ["original", "w384-48k"]}
+                        ]
+                    }
+                })
+                .to_string()
+                    + "\n",
+            );
+            let exit = astarot_tts::in_app_voicevox::Exit::default();
+            let stop_q = q.clone();
+            let stop_exit = exit.clone();
+            let stops_flag = Arc::new(AtomicBool::new(false));
+            let stops = self.stops.clone();
+            Ok(astarot_tts::in_app_voicevox::Pipes {
+                input: Box::new(QWrite { q: q.clone(), line: Vec::new() }),
+                output: Box::new(QRead { q, buf: Vec::new(), pos: 0 }),
+                stop: Box::new(move || {
+                    if !stops_flag.swap(true, Ordering::SeqCst) {
+                        stops.fetch_add(1, Ordering::SeqCst);
+                    }
+                    stop_q.closed.store(true, Ordering::SeqCst);
+                    stop_exit.tell();
+                    true
+                }),
+                exit,
+            })
+        }
+    }
+
+    let models = tempfile::tempdir().unwrap();
+    let model = models.path().join("irodori-v5.gguf");
+    std::fs::write(&model, b"GGUF\0\0\0\0\0\0\0\0").unwrap();
+    let row = |m: &str| json!({ "model": m, "vad_model": "", "diarization_model": "", "voice_file": "", "device": "auto", "low_latency": false });
+    let speech = json!({ "version": 1, "profiles": { "japanese": row(model.to_str().unwrap()), "multilingual": row(""), "asr": row("") } });
+
+    // Windows refuses irodori-cpu with irodori_cpu_platform_unsupported.
+    let win_run = start(json!({ "SPEECH_SERVER_SETTINGS": speech }), Platform::Windows);
+    assert_eq!(win_run.settings(json!({ "mode": "original", "output_device": OUTPUT, "japanese_engine": "irodori_cpu" }))["status"], 200);
+    assert_eq!(error_code(&win_run.enable()), "irodori_cpu_platform_unsupported");
+    win_run.ui.stop();
+
+    // Linux starts irodori-cpu, speaks a chat message, and stops the worker on disable.
+    let voice = FakeVoice::new();
+    let launcher = Arc::new(FakeIrodoriLauncher { starts: AtomicUsize::new(0), stops: Arc::new(AtomicUsize::new(0)) });
+    voice.set_irodori_cpu(models.path().join("irodori-cpu"), launcher.clone());
+    let run = start_with(json!({ "SPEECH_SERVER_SETTINGS": speech }), Platform::Linux, voice, FakeAudio::new(), false);
+    assert_eq!(
+        run.settings(json!({
+            "mode": "original",
+            "output_device": OUTPUT,
+            "japanese_engine": "irodori_cpu",
+            "japanese_codec_decoder": "fast-24k"
+        }))["status"],
+        200
+    );
+    // Without downloaded irodori-fast-24k, enabling refuses with irodori_cpu_fast_decoder_missing.
+    assert_eq!(error_code(&run.enable()), "irodori_cpu_fast_decoder_missing");
+    assert_eq!(launcher.starts.load(Ordering::SeqCst), 0);
+
+    // Switching decoder back to w384-48k enables cleanly and speaks.
+    assert_eq!(run.settings(json!({ "japanese_codec_decoder": "w384-48k" }))["status"], 200);
+    let enabled = run.enable();
+    assert_eq!(enabled["status"], 200, "{enabled}");
+    assert_eq!(launcher.starts.load(Ordering::SeqCst), 1);
+
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "m-1", "message": "こんにちは" })));
+    eventually("irodori-cpu plays speech to output", || run.played_on(OUTPUT) > 0);
+    assert!(!run.process_log().contains("こんにちは"), "spoken text never reaches the log");
+
+    run.ui.ok("/run/disable_tts", None);
+    assert_eq!(launcher.stops.load(Ordering::SeqCst), 1, "worker stops when TTS turns off");
+    run.ui.stop();
+}
