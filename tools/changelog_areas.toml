@@ -12,8 +12,8 @@
 # Which files count depends on the type: a `docs` commit counts its documents, a `test` commit its
 # tests, and any other commit the files that are neither (all files when none of the kind is left).
 # Every label here is one CHANGELOG.md already uses, or a commit scope decided before a release lists it
-# (NEW_LABELS in tests/devtools/test_changelog.py). That test checks this, and that each kind's
-# pattern gives its label to most of the existing entries it matches.
+# (NEW_LABELS in tests/devtools/test_changelog.py). That test checks that every label and commit type
+# here is valid and that [[kinds]] labels matching unscoped commits without overriding explicit scopes.
 
 # A label for a file no entry of [paths] matches.
 fallback = "dev"
