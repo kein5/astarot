@@ -620,6 +620,76 @@ fn voice_unmute_handles_user_mute_stale_observation_audit_and_notice_failures() 
 }
 
 #[test]
+fn noop_ui_sink_refuses_unmute_and_switch_does_not_deadlock_with_tts_mode_set() {
+    let (_ui, svc, _voice) = start_live(Some(json!({
+        "LIVE_CLI_ENABLED": true,
+        "LIVE_CLI_ALLOW_WORKFLOW_WRITE": true,
+        "LIVE_CLI_ALLOW_WORKFLOW_SWITCH": true,
+        "LIVE_CLI_ALLOW_VOICE_MUTE": true,
+        "LIVE_CLI_ALLOW_VOICE_UNMUTE": true,
+        "SELECTED_TAB_NO": "2"
+    })));
+    let core = svc.core();
+    let audit = Arc::new(TestAuditSink::default());
+    core.live().set_audit_sink(audit);
+
+    // Without a real UI sink installed, NoopUiSink must refuse unmute notice registration (Io)
+    // and keep output muted.
+    let muted = svc.handle(LiveRequest::MuteVoice).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let s = svc.handle(LiveRequest::Status).unwrap();
+        let r = &s["voice"]["route"];
+        if r["pending"].as_bool() != Some(true) && r["preparing"].as_bool() != Some(true) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let obs = muted["observationToken"].as_str().unwrap().to_owned();
+    assert_eq!(
+        svc.handle(LiveRequest::UnmuteVoice {
+            expected_observation: obs,
+        }),
+        Err(PlanError::Io)
+    );
+    assert_eq!(svc.handle(LiveRequest::Status).unwrap()["voice"]["muted"], true);
+
+    // In-memory SavePlan(0) and ExportPreset(0) reflect current in-memory SELECTED_TAB_NO ("2").
+    let saved = svc
+        .handle(LiveRequest::SavePlan {
+            id: 0,
+            name: "FromMem".into(),
+            expected_rev: None,
+            dry_run: false,
+        })
+        .unwrap();
+    assert_eq!(saved["tab"], "2");
+    let exported = svc
+        .handle(LiveRequest::ExportPreset {
+            id: 0,
+            expected_rev: None,
+        })
+        .unwrap();
+    assert_eq!(exported["tab"], "2");
+
+    // Configure a non-off TTS mode so `active_features()` would acquire `selected.read()`;
+    // `activate_workflow_if_idle` must use `active_features_without_selected()` and not deadlock.
+    let mut voice_cfg = core.config().get("VOICE_SETTINGS");
+    voice_cfg["mode"] = json!("chat");
+    let _ = core.config().write_json(keys::VOICE_SETTINGS, voice_cfg);
+    let id = saved["projectId"].as_u64().unwrap();
+    let applied = svc
+        .handle(LiveRequest::ApplyWorkflow {
+            id,
+            expected_rev: None,
+        })
+        .unwrap();
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["id"], id);
+}
+
+#[test]
 fn live_mutate_graph_shares_schema3_engine_and_rejects_consent_forgery() {
     let (_ui, svc, _voice) = start_live(Some(json!({
         "LIVE_CLI_ENABLED": true,

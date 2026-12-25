@@ -1153,6 +1153,8 @@ pub(crate) struct DeliveryInputs {
 #[derive(Default)]
 pub(crate) struct Delivery {
     files: files::Recorder,
+    /// Serializes workflow save, apply, and delete so active/revision checks stay atomic across disk I/O.
+    workflow_op: Mutex<()>,
     selected: RwLock<Option<Project>>,
     deleted: Mutex<Option<(u64, Value)>>,
     epoch: AtomicU64,
@@ -1296,8 +1298,16 @@ impl Core {
         self.workflow_library().0
     }
 
+    pub(crate) fn lock_workflow_op(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.delivery
+            .workflow_op
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub fn save_project(&self, mut draft: Project) -> std::io::Result<Project> {
         use std::io::ErrorKind;
+        let _workflow_op = self.lock_workflow_op();
         draft.name = draft.name.trim().to_owned();
         if !draft.valid_files() || !draft.valid_name() || !draft.unresolved.is_empty() || !TABS.contains(&draft.tab.as_str()) {
             return Err(ErrorKind::InvalidInput.into());
@@ -1379,6 +1389,7 @@ impl Core {
     /// Makes `candidate` the running workflow. Answers what its nodes change, or `None` when it was
     /// refused.
     fn switch_project(&self, mut candidate: Project, epoch: u64, workflow: bool) -> Option<Changed> {
+        let _workflow_op = self.lock_workflow_op();
         let generation = {
             let state = self.delivery.lifecycle.lock().unwrap();
             if state.starting != 0 {
@@ -1496,12 +1507,12 @@ impl Core {
         if self.shutdown_requested() {
             return Err(LiveUnavailable);
         }
+        let _workflow_op = self.lock_workflow_op();
         let reasons = self.live_busy_reasons();
         if !reasons.is_empty() {
             return Err(WorkflowBusy(reasons));
         }
-        let editor_before = self.live.editor_snapshot();
-        if editor_before.is_dirty_or_unsynced_for(id) {
+        if self.live.editor_snapshot().is_dirty_or_unsynced_for(id) {
             return Err(EditorDirty);
         }
 
@@ -1538,12 +1549,19 @@ impl Core {
             }
             state.generation
         };
+        // Check Talk AI after capturing `generation` and before acquiring `language_lock`
+        // (lock_order.rs forbids taking TalkSession while Language is held): any Talk AI
+        // start that begins after `generation` was captured increments `state.generation`
+        // via `begin_start`, causing the commit guard below to reject cleanly.
+        if self.talk_ai_active() {
+            return Err(WorkflowBusy(vec!["talk_ai".into()]));
+        }
 
         let _languages = self.language_lock.lock().unwrap();
         let mut selected = self.delivery.selected.write().unwrap();
-
-        let editor_now = self.live.editor_snapshot();
-        if editor_now.generation != editor_before.generation || editor_now.is_dirty_or_unsynced_for(id) {
+        // Hold the editor read guard across commit so UI edits cannot mark the target dirty mid-switch.
+        let editor_guard = self.live.editor_read_guard();
+        if editor_guard.is_dirty_or_unsynced_for(id) {
             return Err(EditorDirty);
         }
         if !self.delivery.current(epoch) || !self.can_select_project(&candidate) {
@@ -1567,7 +1585,7 @@ impl Core {
                 || self.saving_files()
                 || !self.file_status().finalizing.is_empty()
                 || self.file_status().stopping
-                || self.active_features().contains(&true)
+                || self.active_features_without_selected().contains(&true)
                 || !self.voice_target_idle("rvc")
                 || self.recording_phrase()
                 || self
@@ -1599,8 +1617,10 @@ impl Core {
             Some(adapters) => adapters.with_workflow_osc(commit),
             None => commit(),
         };
+        drop(editor_guard);
         drop(selected);
         drop(_languages);
+        drop(_workflow_op);
         let Some(Changed { devices, voice }) = changed.filter(|_| done) else {
             let reasons = self.live_busy_reasons();
             if !reasons.is_empty() {

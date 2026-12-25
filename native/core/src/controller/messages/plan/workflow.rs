@@ -205,16 +205,21 @@ impl Core {
             }));
         }
 
+        let _workflow_op = self.lock_workflow_op();
         // Reserve ID in both workflow-order.json and workflow-reserved.json BEFORE deleting.
         let ids: Vec<_> = self.saved_projects().iter().map(|p| p.id).collect();
         self.store_order(&ids).map_err(super::graph::PlanError::from)?;
 
         let path = self.project_path(id);
+        let mut dirty_refusal = false;
         let delete_res = config::retry_held_open(&path, || {
-            if self.active_project().is_some_and(|p| p.id == id) {
+            let selected = self.delivery.selected.read().unwrap();
+            let editor = self.live.editor_read_guard();
+            if selected.as_ref().is_some_and(|p| p.id == id) {
                 return Err(ErrorKind::ResourceBusy.into());
             }
-            if self.live.editor_snapshot().is_dirty_or_unsynced_for(id) {
+            if editor.is_dirty_or_unsynced_for(id) {
+                dirty_refusal = true;
                 return Err(ErrorKind::AlreadyExists.into());
             }
             let Some((recheck, recheck_data)) = self.read_project_raw(id) else {
@@ -228,12 +233,13 @@ impl Core {
             }
             config::delete_project(&path, &data)
         });
+        drop(_workflow_op);
         if let Err(err) = delete_res {
             return Err(match err.kind() {
                 ErrorKind::ResourceBusy => WorkflowBusy(vec!["active_workflow".into()]),
                 ErrorKind::NotFound => NotFound,
                 ErrorKind::AlreadyExists => {
-                    if self.live.editor_snapshot().is_dirty_or_unsynced_for(id) {
+                    if dirty_refusal {
                         EditorDirty
                     } else {
                         RevisionConflict

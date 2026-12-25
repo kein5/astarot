@@ -974,6 +974,13 @@ impl Core {
         self.switch_states(self.config().read(keys::ENABLE_TRANSLATION), voice.tts_on, voice.rvc_on)
     }
 
+    /// Active feature check that does not acquire `delivery.selected`, for callers already
+    /// holding `delivery.selected.write()`.
+    pub(crate) fn active_features_without_selected(&self) -> [bool; 6] {
+        let (tts, rvc) = self.running_voice_switches();
+        self.switch_states(self.config().read(keys::ENABLE_TRANSLATION), tts, rvc)
+    }
+
     /// Confirmed switches only. A pending start must never become a restart request.
     pub fn running_features(&self) -> [bool; 6] {
         let (tts, rvc) = self.running_voice_switches();

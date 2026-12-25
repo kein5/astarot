@@ -21,10 +21,10 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, RwLock,
+        Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak,
         atomic::{AtomicU64, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// Live protocol version spoken between `astarot-cli` and the running app.
@@ -343,10 +343,10 @@ struct NoopUiSink;
 impl LiveUiSink for NoopUiSink {
     fn notify(&self, _event: LiveUiEvent) {}
     fn register_unmute_notice(&self, _request_id: u64, _previous_origin: MuteOrigin) -> Result<(), String> {
-        Ok(())
+        Err("ui_notice_sink_unregistered".into())
     }
     fn commit_unmute_notice(&self, _request_id: u64, _previous_origin: MuteOrigin) -> Result<(), String> {
-        Ok(())
+        Err("ui_notice_sink_unregistered".into())
     }
     fn cancel_unmute_notice(&self, _request_id: u64, _reason: &str) {}
 }
@@ -358,27 +358,27 @@ pub trait LiveFeatureStarter: Send + Sync {
 }
 
 /// Real Dispatcher-backed feature starter (start endpoints only; never stop).
+/// Holds a `Weak<Dispatcher>` to avoid a reference cycle with `Core`.
 pub struct DispatcherFeatureStarter {
-    dispatcher: Arc<Dispatcher>,
+    dispatcher: Weak<Dispatcher>,
 }
 
 impl DispatcherFeatureStarter {
-    pub fn new(dispatcher: Arc<Dispatcher>) -> Self {
+    pub fn new(dispatcher: Weak<Dispatcher>) -> Self {
         Self { dispatcher }
     }
 }
 
 impl LiveFeatureStarter for DispatcherFeatureStarter {
     fn start(&self, core: &Core, feature: LiveFeature) -> Result<Value, PlanError> {
+        let dispatcher = self.dispatcher.upgrade().ok_or(PlanError::LiveUnavailable)?;
         let (endpoint, mut data) = match feature {
             LiveFeature::Translation => ("/set/enable/translation", Value::Null),
             LiveFeature::Mic => ("/set/enable/transcription_send", json!({})),
             LiveFeature::Listening => ("/set/enable/transcription_receive", json!({})),
             LiveFeature::Ocr => ("/set/enable/ocr_capture", Value::Null),
             LiveFeature::Tts => {
-                let status = self
-                    .dispatcher
-                    .call(Some("/get/data/voice_status"), &Value::Null);
+                let status = dispatcher.call(Some("/get/data/voice_status"), &Value::Null);
                 let generation = status
                     .result
                     .get("tts_generation")
@@ -386,11 +386,93 @@ impl LiveFeatureStarter for DispatcherFeatureStarter {
                     .unwrap_or(0);
                 ("/run/enable_tts", json!({"generation": generation}))
             }
-            LiveFeature::Rvc => ("/run/start_direct_voice", json!({})),
+            LiveFeature::Rvc => {
+                let sources_reply =
+                    dispatcher.call(Some("/get/data/direct_voice_sources"), &Value::Null);
+                if sources_reply.status != 200
+                    || sources_reply
+                        .result
+                        .get("error")
+                        .is_some_and(|error| !error.is_null())
+                {
+                    return Err(PlanError::ValidationFailed(vec![
+                        "direct_voice_sources_unavailable".into(),
+                    ]));
+                }
+                let listed = |id: &Value| {
+                    sources_reply
+                        .result
+                        .get("sources")
+                        .and_then(Value::as_array)
+                        .is_some_and(|list| list.iter().any(|s| s.get("id") == Some(id)))
+                };
+                let source = sources_reply
+                    .result
+                    .get("preferred")
+                    .cloned()
+                    .filter(listed)
+                    .ok_or_else(|| {
+                        PlanError::ValidationFailed(vec![
+                            "direct_voice_source_unavailable".into(),
+                        ])
+                    })?;
+                // Direct voice conversion captures a live audio source; require startMic capability.
+                let (_, caps, _) = core.live().effective_policy(core.config());
+                if !caps.start_mic {
+                    return Err(PlanError::CapabilityDenied("startMic".into()));
+                }
+                let settings = core.config().read(keys::DIRECT_VOICE_SETTINGS);
+                let device = if settings.rvc_device.is_empty() {
+                    "auto"
+                } else {
+                    settings.rvc_device.as_str()
+                };
+                let options = json!({
+                    "engine": "rvc",
+                    "runtime": settings.rvc_runtime,
+                    "model": settings.rvc_model,
+                    "index": settings.rvc_index,
+                    "pitch": settings.rvc_pitch,
+                    "index_rate": settings.rvc_index_rate,
+                    "device": device,
+                    "threads": settings.rvc_threads,
+                    "highpass": settings.rvc_highpass,
+                });
+                if astarot_voice_conversion::process::rvc_options(&options).is_err() {
+                    return Err(PlanError::ValidationFailed(vec![
+                        "rvc_options_invalid".into(),
+                    ]));
+                }
+                (
+                    "/run/start_direct_voice",
+                    json!({ "source": source, "mode": "converted", "options": options }),
+                )
+            }
         };
         core.stamp(endpoint, &mut data);
-        let Reply { status, result } = self.dispatcher.call(Some(endpoint), &data);
+        let Reply { status, result } = dispatcher.call(Some(endpoint), &data);
         if status == 200 {
+            if result == Value::Bool(false) || result.get("ok") == Some(&Value::Bool(false)) {
+                return Err(PlanError::ValidationFailed(vec![
+                    result
+                        .get("error_code")
+                        .and_then(Value::as_str)
+                        .unwrap_or("feature_start_refused")
+                        .to_owned(),
+                ]));
+            }
+            if matches!(
+                feature,
+                LiveFeature::Translation
+                    | LiveFeature::Mic
+                    | LiveFeature::Listening
+                    | LiveFeature::Ocr
+            ) && !core.active_features()[feature.active_index()]
+            {
+                return Err(PlanError::ValidationFailed(vec![
+                    "feature_not_active_after_start".into(),
+                ]));
+            }
             Ok(result)
         } else if status == 409 || status == 423 {
             Err(PlanError::WorkflowBusy(vec![
@@ -442,20 +524,26 @@ struct VoiceMuteTrack {
     pending_notice_recovery: Vec<u64>,
 }
 
+struct EventBus {
+    seq: u64,
+    ring: VecDeque<LiveEvent>,
+    subscribers: Vec<std::sync::mpsc::SyncSender<LiveEvent>>,
+}
+
 /// Shared live control state owned by [`Core`].
 pub struct LiveState {
     boot_generation: u64,
     capability_generation: AtomicU64,
     stop_generation: AtomicU64,
     audit_seq: AtomicU64,
-    event_seq: AtomicU64,
     undo_seq: AtomicU64,
     policy: Mutex<StartupPolicy>,
     editor: RwLock<EditorState>,
     cli_deleted: Mutex<Option<CliDeletedEntry>>,
+    /// Serializes mute origin changes with live unmute's final verification and `route.resume()`.
+    voice_mute_commit: Mutex<()>,
     voice_mute: Mutex<VoiceMuteTrack>,
-    events: Mutex<VecDeque<LiveEvent>>,
-    event_subscribers: Mutex<Vec<std::sync::mpsc::SyncSender<LiveEvent>>>,
+    event_bus: Mutex<EventBus>,
     audit_sink: RwLock<Option<Arc<dyn LiveAuditSink>>>,
     ui_sink: RwLock<Arc<dyn LiveUiSink>>,
     feature_starter: RwLock<Option<Arc<dyn LiveFeatureStarter>>>,
@@ -473,19 +561,22 @@ impl LiveState {
             capability_generation: AtomicU64::new(1),
             stop_generation: AtomicU64::new(1),
             audit_seq: AtomicU64::new(0),
-            event_seq: AtomicU64::new(0),
             undo_seq: AtomicU64::new(0),
             policy: Mutex::new(StartupPolicy::default()),
             editor: RwLock::new(EditorState::default()),
             cli_deleted: Mutex::new(None),
+            voice_mute_commit: Mutex::new(()),
             voice_mute: Mutex::new(VoiceMuteTrack {
                 origin: MuteOrigin::None,
                 route_id: "default".into(),
                 observation_generation: 1,
                 pending_notice_recovery: Vec::new(),
             }),
-            events: Mutex::new(VecDeque::with_capacity(64)),
-            event_subscribers: Mutex::new(Vec::new()),
+            event_bus: Mutex::new(EventBus {
+                seq: 0,
+                ring: VecDeque::with_capacity(64),
+                subscribers: Vec::new(),
+            }),
             audit_sink: RwLock::new(None),
             ui_sink: RwLock::new(Arc::new(NoopUiSink)),
             feature_starter: RwLock::new(None),
@@ -587,6 +678,18 @@ impl LiveState {
         *self.editor.read().unwrap()
     }
 
+    pub(crate) fn editor_read_guard(&self) -> RwLockReadGuard<'_, EditorState> {
+        self.editor
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn lock_voice_mute_commit(&self) -> MutexGuard<'_, ()> {
+        self.voice_mute_commit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub fn set_audit_sink(&self, sink: Arc<dyn LiveAuditSink>) {
         *self.audit_sink.write().unwrap() = Some(sink);
     }
@@ -643,27 +746,31 @@ impl LiveState {
 
     pub fn subscribe_events(&self) -> std::sync::mpsc::Receiver<LiveEvent> {
         let (tx, rx) = std::sync::mpsc::sync_channel(64);
-        self.event_subscribers.lock().unwrap().push(tx);
+        self.event_bus
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .subscribers
+            .push(tx);
         rx
     }
 
     pub fn emit_event(&self, kind: &str, payload: Value) -> LiveEvent {
-        let seq = self.event_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let mut bus = self
+            .event_bus
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        bus.seq += 1;
         let event = LiveEvent {
-            seq,
+            seq: bus.seq,
             boot_generation: self.boot_generation,
             kind: kind.to_owned(),
             payload,
         };
-        {
-            let mut ring = self.events.lock().unwrap();
-            if ring.len() >= 64 {
-                ring.pop_front();
-            }
-            ring.push_back(event.clone());
+        if bus.ring.len() >= 64 {
+            bus.ring.pop_front();
         }
-        let mut subs = self.event_subscribers.lock().unwrap();
-        subs.retain(|tx| match tx.try_send(event.clone()) {
+        bus.ring.push_back(event.clone());
+        bus.subscribers.retain(|tx| match tx.try_send(event.clone()) {
             Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => true,
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false,
         });
@@ -917,15 +1024,26 @@ impl LiveService {
         event_kind: &str,
         explicit_id: Option<u64>,
     ) -> Result<Value, PlanError> {
+        let _workflow_op = self.core.lock_workflow_op();
         let start_cap = self.require_capability("workflowWrite")?;
-        let res = library.execute_checked(request, expected_rev, dry_run, || {
+        let recheck = || {
             let (_, now_gen) = self.require_enabled()?;
             let _ = self.require_capability("workflowWrite")?;
             if now_gen != start_cap {
                 return Err(PlanError::CapabilityDenied("workflowWrite".into()));
             }
             Ok(())
-        })?;
+        };
+        let res = match request {
+            FileRequest::SavePlan { id: 0, name } => {
+                if expected_rev.is_some_and(|r| r != 0) {
+                    return Err(PlanError::RevisionConflict);
+                }
+                let default = self.core.default_project();
+                library.save_duplicate_checked(default, name, dry_run, recheck)?
+            }
+            other => library.execute_checked(other, expected_rev, dry_run, recheck)?,
+        };
         let FileResponse::Document(doc) = res else {
             return Err(PlanError::Io);
         };
@@ -1022,6 +1140,12 @@ impl LiveService {
                 None,
             ),
             LiveRequest::ExportPreset { id, expected_rev } => {
+                if id == 0 {
+                    if expected_rev.is_some_and(|r| r != 0) {
+                        return Err(PlanError::RevisionConflict);
+                    }
+                    return Ok(self.core.default_project().share());
+                }
                 match library.execute(FileRequest::ExportPreset(id), expected_rev, false)? {
                     FileResponse::Document(doc) => Ok(doc),
                     _ => Err(PlanError::Io),
@@ -1080,13 +1204,8 @@ impl LiveService {
                 Ok(json!({"order": order}))
             }
             LiveRequest::ApplyWorkflow { id, expected_rev } => {
-                let start_cap = self.require_capability("workflowSwitch")?;
+                let _start_cap = self.require_capability("workflowSwitch")?;
                 let applied = self.core.activate_workflow_if_idle(id, expected_rev)?;
-                let (_, now_gen) = self.require_enabled()?;
-                if now_gen != start_cap {
-                    // Capability was revoked concurrently after commit; report status cleanly.
-                    let _ = now_gen;
-                }
                 self.core.live().ui_sink().notify(LiveUiEvent::WorkflowApplied {
                     id: applied.id,
                     revision: applied.revision,
@@ -1210,19 +1329,27 @@ impl LiveService {
     fn handle_mute_voice(&self) -> Result<Value, PlanError> {
         self.require_capability("voiceMute")?;
         let voice = self.core.voice().ok_or(PlanError::LiveUnavailable)?;
-        let route_id = voice.live_route_id();
-        let was_muted = voice.muted();
-        let route_status = if was_muted {
-            // Preserve first mute origin (e.g., User), while advancing observation generation so
-            // stale unmute tokens are rejected (D9 & D12).
-            self.core.live().record_mute_origin(MuteOrigin::Cli, route_id.clone(), true);
-            voice.live_route_snapshot()
-        } else {
-            let status = voice.mute_output_only().map_err(|_| PlanError::Io)?;
-            self.core.live().record_mute_origin(MuteOrigin::Cli, route_id.clone(), true);
-            status
+        let (route_id, was_muted, route_status, obs_token, origin, obs_gen) = {
+            let _commit = self.core.live().lock_voice_mute_commit();
+            let route_id = voice.live_route_id();
+            let was_muted = voice.muted();
+            let route_status = if was_muted {
+                // Preserve first mute origin (e.g., User), while advancing observation generation so
+                // stale unmute tokens are rejected (D9 & D12).
+                self.core
+                    .live()
+                    .record_mute_origin(MuteOrigin::Cli, route_id.clone(), true);
+                voice.live_route_snapshot()
+            } else {
+                let status = voice.mute_output_only().map_err(|_| PlanError::Io)?;
+                self.core
+                    .live()
+                    .record_mute_origin(MuteOrigin::Cli, route_id.clone(), true);
+                status
+            };
+            let (obs_token, origin, obs_gen) = self.core.live().voice_observation(&route_id);
+            (route_id, was_muted, route_status, obs_token, origin, obs_gen)
         };
-        let (obs_token, origin, obs_gen) = self.core.live().voice_observation(&route_id);
         self.core.step_with(
             "live_cli_voice_mute",
             &json!({"routeId": route_id, "unchanged": was_muted, "origin": origin.as_str()}),
@@ -1307,54 +1434,98 @@ impl LiveService {
             return Err(PlanError::Io);
         }
 
-        // Step 3: Re-check capability, observation, and route state right before unmuting.
-        let recheck_cap = match self.require_capability("voiceUnmute") {
-            Ok(cap_gen) if cap_gen == start_cap_gen => Ok(()),
-            _ => Err(PlanError::CapabilityDenied("voiceUnmute".into())),
+        let abort_unmute = |phase: &str, reason: &str| {
+            ui_sink.cancel_unmute_notice(request_id, reason);
+            let _ = audit_sink.write(&LiveAuditRecord {
+                timestamp_ms: now_ms(),
+                phase: phase.into(),
+                outcome: phase.into(),
+                reason: Some(reason.into()),
+                ..pending_record.clone()
+            });
         };
-        if let Err(err) = recheck_cap {
-            ui_sink.cancel_unmute_notice(request_id, "capability_revoked");
-            let _ = audit_sink.write(&LiveAuditRecord {
-                timestamp_ms: now_ms(),
-                phase: "refused".into(),
-                outcome: "refused".into(),
-                reason: Some("capability_revoked".into()),
-                ..pending_record
-            });
-            return Err(err);
-        }
 
-        let route_id_now = voice.live_route_id();
-        let (obs_now, _, _) = self.core.live().voice_observation(&route_id_now);
-        if route_id_now != route_id || obs_now != expected_observation {
-            ui_sink.cancel_unmute_notice(request_id, "observation_changed");
-            let _ = audit_sink.write(&LiveAuditRecord {
-                timestamp_ms: now_ms(),
-                phase: "refused".into(),
-                outcome: "refused".into(),
-                reason: Some("observation_changed".into()),
-                ..pending_record
-            });
-            return Err(PlanError::RevisionConflict);
-        }
+        // Step 3 & 4: Under `voice_mute_commit`, re-verify capability, route, observation token,
+        // and submit `resume_output_only()` atomically so a concurrent user mute cannot be
+        // overwritten by a stale CLI unmute.
+        let (route_id_now, target_gen) = {
+            let _commit = self.core.live().lock_voice_mute_commit();
+            let recheck_cap = match self.require_capability("voiceUnmute") {
+                Ok(cap_gen) if cap_gen == start_cap_gen => Ok(()),
+                _ => Err(PlanError::CapabilityDenied("voiceUnmute".into())),
+            };
+            if let Err(err) = recheck_cap {
+                drop(_commit);
+                abort_unmute("refused", "capability_revoked");
+                return Err(err);
+            }
 
-        // Step 4: Commit output-only unmute (never alters OSC mic suppression or VRChat mute).
-        let after_route = match voice.resume_output_only() {
-            Ok(status) => status,
-            Err(code) => {
-                ui_sink.cancel_unmute_notice(request_id, &code);
-                let _ = audit_sink.write(&LiveAuditRecord {
-                    timestamp_ms: now_ms(),
-                    phase: "failed".into(),
-                    outcome: "failed".into(),
-                    reason: Some(code.clone()),
-                    ..pending_record
-                });
-                return Err(PlanError::WorkflowBusy(vec![code]));
+            let route_id_now = voice.live_route_id();
+            let (obs_now, _, _) = self.core.live().voice_observation(&route_id_now);
+            if route_id_now != route_id || obs_now != expected_observation {
+                drop(_commit);
+                abort_unmute("refused", "observation_changed");
+                return Err(PlanError::RevisionConflict);
+            }
+
+            match voice.resume_output_only() {
+                Ok((route_gen, _)) => (route_id_now, route_gen),
+                Err(code) => {
+                    drop(_commit);
+                    abort_unmute("failed", &code);
+                    return Err(PlanError::WorkflowBusy(vec![code]));
+                }
             }
         };
-        self.core.live().record_unmute(route_id_now.clone());
-        let (new_obs, _, new_obs_gen) = self.core.live().voice_observation(&route_id_now);
+
+        // Wait for the VoiceRoute worker to confirm the resume at `target_gen` before clearing
+        // mute origin or reporting `unmuted: true`.
+        let confirm_deadline = Instant::now() + Duration::from_secs(3);
+        let after_route = loop {
+            let snap = voice.live_route_snapshot();
+            let gen_now = snap["generation"].as_u64().unwrap_or(0);
+            if gen_now > target_gen {
+                abort_unmute("failed", "superseded_by_mute");
+                return Err(PlanError::RevisionConflict);
+            }
+            if gen_now == target_gen
+                && snap["pending"].as_bool() != Some(true)
+                && snap["preparing"].as_bool() != Some(true)
+            {
+                if snap["closed"].as_bool() == Some(true)
+                    || !snap["error"].is_null()
+                    || snap["observed_muted"].as_bool() != Some(false)
+                {
+                    let reason = snap["error"]
+                        .as_str()
+                        .unwrap_or("voice_route_unmute_failed")
+                        .to_owned();
+                    abort_unmute("failed", &reason);
+                    return Err(PlanError::WorkflowBusy(vec![reason]));
+                }
+                break snap;
+            }
+            if Instant::now() >= confirm_deadline {
+                abort_unmute("failed", "unmute_confirm_timeout");
+                return Err(PlanError::Timeout);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+
+        let (new_obs, new_obs_gen) = {
+            let _commit = self.core.live().lock_voice_mute_commit();
+            let snap_now = voice.live_route_snapshot();
+            if snap_now["generation"].as_u64().unwrap_or(0) != target_gen
+                || snap_now["observed_muted"].as_bool() != Some(false)
+            {
+                drop(_commit);
+                abort_unmute("failed", "superseded_by_mute");
+                return Err(PlanError::RevisionConflict);
+            }
+            self.core.live().record_unmute(route_id_now.clone());
+            let (obs, _, obs_gen) = self.core.live().voice_observation(&route_id_now);
+            (obs, obs_gen)
+        };
 
         // Step 5: Post-commit audit outcome & notice update.
         // If either fails after output already unmuted, DO NOT re-execute unmute; report both
