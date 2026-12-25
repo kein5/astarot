@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use astarot_tts::engines::{EngineApi, EngineClient, Reading, VoiceRow};
-use astarot_tts::settings::{AudioQueryScales, CoeiroinkParams, EngineVoice};
+use astarot_tts::settings::{valid_engine_voice_id, AudioQueryScales, CoeiroinkParams, EngineVoice, Platform, VoiceSettings};
+use astarot_tts::events::{Source, SpeechMessageEvent};
 use astarot_tts::CancelToken;
 
 type Seen = Arc<Mutex<Vec<(String, String, Vec<u8>)>>>;
@@ -238,4 +239,129 @@ fn a_cancelled_message_stops_reading() {
     token.cancel();
     assert_eq!(frames.next().unwrap().unwrap_err().code(), "cancelled");
     assert!(frames.next().is_none());
+}
+
+#[test]
+fn aivisspeech_ten_digit_style_ids_are_accepted_and_out_of_range_ids_stay_rejected() {
+    // AivisSpeech Engine assigns 31-bit non-negative style IDs (0..=2_147_483_647), including
+    // default speaker Kohaku (1878365376, 10 digits).
+    for valid in ["0", "3", "888753760", "1878365376", "2147483647", "3c37646f-3881:0", "3c37646f-3881:2147483647"] {
+        assert!(valid_engine_voice_id(valid), "expected valid style id: {valid}");
+        let saved = VoiceSettings::from_value_on(
+            &json!({"japanese_engine": "aivis", "engine_voice_id": valid}),
+            Platform::Other,
+        )
+        .unwrap_or_else(|e| panic!("{valid} should pass VoiceSettings: {e}"));
+        assert_eq!(saved.engine_voice_id, valid);
+    }
+    for invalid in [
+        "",
+        "-1",
+        "+1",
+        "2147483648",
+        "4294967295",
+        "9999999999",
+        "10000000000",
+        "00000000001",
+        "not-a-number",
+        "1878365376.0",
+        "3c37646f-3881:-1",
+        "3c37646f-3881:+0",
+        "3c37646f-3881:2147483648",
+        "3c37646f-3881:10000000000",
+        "3c37646f-3881:abc",
+        ":0",
+    ] {
+        assert!(!valid_engine_voice_id(invalid), "expected invalid style id: {invalid}");
+        if !invalid.is_empty() {
+            assert!(
+                VoiceSettings::from_value_on(&json!({"japanese_engine": "aivis", "engine_voice_id": invalid}), Platform::Other).is_err(),
+                "{invalid} should fail VoiceSettings"
+            );
+        }
+    }
+
+    // Round-trip settings -> SpeechRequest -> EngineClient with Kohaku's 10-digit style_id.
+    let route: Route = Arc::new(|method, path, _| match (method, path.split('?').next().unwrap()) {
+        ("GET", "/version") => (200, "application/json", br#""1.3.1""#.to_vec()),
+        ("GET", "/speakers") => (
+            200,
+            "application/json",
+            serde_json::to_vec(&json!([
+                {"name": "コハク", "styles": [{"id": 1878365376, "name": "ノーマル"}]},
+                {"name": "境界", "styles": [{"id": 2147483647, "name": "最大"}]},
+            ]))
+            .unwrap(),
+        ),
+        ("POST", "/audio_query") => (200, "application/json", br#"{"accent_phrases":[]}"#.to_vec()),
+        ("POST", "/synthesis") => (200, "audio/wav", wav(2400)),
+        _ => (404, "text/plain", Vec::new()),
+    });
+    let (url, seen) = serve(route);
+    let settings = VoiceSettings::from_value_on(
+        &json!({
+            "mode": "original",
+            "output_device": "cable",
+            "japanese_engine": "aivis",
+            "aivis_url": url,
+            "engine_voice_id": "1878365376",
+            "engine_voice_speaker": "コハク",
+            "engine_voice_style": "ノーマル",
+        }),
+        Platform::Other,
+    )
+    .unwrap();
+    assert_eq!(VoiceSettings::from_value_on(&settings.to_value(), Platform::Other).unwrap(), settings);
+    let event = SpeechMessageEvent {
+        source_language: Some("Japanese".into()),
+        ..SpeechMessageEvent::new("1", Source::Chat, "こんにちは")
+    };
+    let request = settings.request_for(&event, None).unwrap();
+    assert_eq!(request.voice, "1878365376");
+    let voice = request.engine_voice.as_ref().unwrap();
+
+    let client = EngineClient::new("aivis", &request.url).unwrap();
+    let voices = client.list_voices(None).unwrap();
+    assert_eq!(
+        voices,
+        vec![
+            VoiceRow { id: "1878365376".into(), speaker: "コハク".into(), style: "ノーマル".into() },
+            VoiceRow { id: "2147483647".into(), speaker: "境界".into(), style: "最大".into() },
+        ]
+    );
+    let frames: Vec<_> = client.synthesize_stream(&request.text, voice, request.language, &CancelToken::new()).unwrap().collect::<Result<_, _>>().unwrap();
+    assert_eq!(frames.len(), 1);
+    let seen = seen.lock().unwrap();
+    assert!(seen.iter().any(|(_, path, _)| path.starts_with("/audio_query?") && path.ends_with("&speaker=1878365376")));
+    assert!(seen.iter().any(|(_, path, _)| path == "/synthesis?speaker=1878365376"));
+
+    // COEIROINK uses the same 0..=i32::MAX style_id bound and drops negative or out-of-range styles.
+    let (coeiro_url, _) = serve(Arc::new(|method, path, _| match (method, path) {
+        ("GET", "/v1/speakers_path_variant") => (
+            200,
+            "application/json",
+            serde_json::to_vec(&json!([
+                {
+                    "speakerName": "つくよみちゃん",
+                    "speakerUuid": "3c37646f-3881",
+                    "styles": [
+                        {"styleId": 0, "styleName": "れいせい"},
+                        {"styleId": 2147483647, "styleName": "最大"},
+                        {"styleId": -1, "styleName": "負数"},
+                        {"styleId": 2147483648u32, "styleName": "範囲外"},
+                    ]
+                }
+            ]))
+            .unwrap(),
+        ),
+        _ => (404, "text/plain", Vec::new()),
+    }));
+    let coeiro_client = EngineClient::new("coeiroink", &coeiro_url).unwrap();
+    assert_eq!(
+        coeiro_client.list_voices(None).unwrap(),
+        vec![
+            VoiceRow { id: "3c37646f-3881:0".into(), speaker: "つくよみちゃん".into(), style: "れいせい".into() },
+            VoiceRow { id: "3c37646f-3881:2147483647".into(), speaker: "つくよみちゃん".into(), style: "最大".into() },
+        ]
+    );
 }

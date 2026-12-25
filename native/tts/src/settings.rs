@@ -206,12 +206,21 @@ pub const VOICEVOX_CORE: &str = "voicevox_core";
 /// The speech.cpp engine.
 pub const SPEECHCPP: &str = "speechcpp";
 
-/// `[0-9]{1,9}` or `[0-9A-Fa-f-]{1,64}:[0-9]{1,9}`: a style id, or a speaker UUID and style id.
+/// Non-negative 32-bit signed integer (`0..=2_147_483_647`) as plain ASCII digits, for a
+/// VOICEVOX-family or COEIROINK style id.
+pub(crate) fn parse_style_id(part: &str) -> Option<u32> {
+    if !(1..=10).contains(&part.len()) || !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    part.parse::<u32>().ok().filter(|&id| id <= i32::MAX as u32)
+}
+
+/// A style id (`0..=2_147_483_647`, plain ASCII digits), or `[0-9A-Fa-f-]{1,64}:<style_id>`:
+/// a style id, or a speaker UUID and style id.
 pub fn valid_engine_voice_id(id: &str) -> bool {
-    let digits = |part: &str| (1..=9).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
     match id.split_once(':') {
-        None => digits(id),
-        Some((speaker, style)) => (1..=64).contains(&speaker.len()) && speaker.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') && digits(style),
+        None => parse_style_id(id).is_some(),
+        Some((speaker, style)) => (1..=64).contains(&speaker.len()) && speaker.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') && parse_style_id(style).is_some(),
     }
 }
 
@@ -1175,13 +1184,22 @@ mod tests {
             json!({"aivis_url": "http://127.0.0.1:10101/path"}),
             json!({"engine_voice_id": "1 or 1"}),
             json!({"engine_voice_id": "x".repeat(80)}),
-            json!({"engine_voice_id": "1234567890"}),
+            json!({"engine_voice_id": "-1"}),
+            json!({"engine_voice_id": "+1"}),
+            json!({"engine_voice_id": "2147483648"}),
+            json!({"engine_voice_id": "4294967295"}),
+            json!({"engine_voice_id": "10000000000"}),
+            json!({"engine_voice_id": "00000000001"}),
+            json!({"engine_voice_id": "ab-12:-1"}),
+            json!({"engine_voice_id": "ab-12:2147483648"}),
+            json!({"engine_voice_id": "ab-12:10000000000"}),
+            json!({"engine_voice_id": "ab-12:abc"}),
             json!({"engine_voice_speaker": "bad\nname"}),
             json!({"engine_voice_style": "y".repeat(200)}),
         ] {
             assert!(VoiceSettings::from_value_on(&value, Platform::Other).is_err(), "{value}");
         }
-        for id in ["0", "123456789", "7ffcb7ce-00ec-4bdc-82cd-45a8889e43ff:0", "ABC-def:12"] {
+        for id in ["0", "123456789", "1878365376", "2147483647", "7ffcb7ce-00ec-4bdc-82cd-45a8889e43ff:0", "ABC-def:12", "ABC-def:2147483647"] {
             assert!(VoiceSettings::from_value_on(&json!({"engine_voice_id": id}), Platform::Other).is_ok(), "{id}");
         }
     }
