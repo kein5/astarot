@@ -4,11 +4,13 @@ route: transcription
 
 # Speech recognition (ASR) and realtime captions
 
-> **0.9.0** Open Settings → Speech recognition (ASR). On Windows, first choose “Local (speech.cpp)” as the recognition engine. Applying a model only selects the local engine if no engine is selected. If you already use a cloud engine, it stays selected.
->
-> Select the bundled speech recognition server. Under “On your PC (speech.cpp)”, choose a recognition model and Silero VAD. For each missing model, review the license and size and agree to download it. Select the installed recognition model for the input you want to use.
->
-> Open the ASTAROT control panel from the system tray. Turn on “Mic input” for your voice or “Listening” for the other person's speech. The detailed realtime caption controls below, transfer to a draft and speaker naming in the log are unavailable.
+Under Settings → "Speech recognition (ASR)" → "On your PC (speech.cpp)", download Silero VAD in "Voice activity detection (VAD)" and a recognition model in "Speech recognition". Check the license and size, then agree to download. If no engine is selected, "Local (speech.cpp)" is selected by itself when the download finishes. If you already use a cloud engine, it stays selected.
+
+You can choose a recognition model for each input. Press "Use for Mic input" or "Use for Listening" on a model's card, or choose it in "Mic input's model" and "Listening's model". At first, recognition listens for the languages of the language preset. To change that, choose a language in "Mic input language" and "Listening language". A model that recognizes one language only does not let you choose another.
+
+When you turn on a workflow with the microphone or listening connected, recognition starts too. To start or stop one of them, press the "Mic input" or "Listening" icon on the control panel.
+
+> **0.9.0** Since 0.9.0, the detailed realtime caption controls below, transfer to a draft and speaker naming in the log are unavailable. In 0.9.0, start recognition with the switches on the control panel.
 
 The steps and screenshots below are for 0.8.0 unless marked otherwise.
 
@@ -150,6 +152,8 @@ The engines come in two systems. The choice lists them under the two names, and 
 
 - "On your PC (speech.cpp)": with "Local (speech.cpp)", audio is turned into text by a speech.cpp server on your PC, and it never leaves your PC. The switches run realtime captions. It needs a recognition model and Silero VAD ([What you need](#what-you-need)). Download them under this system's "Models and servers", or register model files of your own ([Use your own models](../guide/custom-models#asr)); a model you registered is marked "Your model".
 - "API (cloud or your own server)": Groq Whisper, OpenAI Whisper, Deepgram and Custom Whisper server. Audio is sent to that service or server to be turned into text. An engine can be chosen once you open its line and register its API key. Custom Whisper server is a Whisper server you provide yourself, marked "Your server" ([Use your own models](../guide/custom-models#whisper-server)). At start the app contacts only the engine you have selected and servers running on your PC; any other engine has its key checked when you select it.
+
+> **Beta** In 0.10.0, a saved workflow recognizes with the engine of its card. The choice here is for the default workflow, and for a workflow made with an earlier version that you have not saved again ([Choose the engine for speech recognition and speech](./io-flow#choose-the-engine-for-speech-recognition-and-speech)).
 
 The app never switches from the engine you chose to another one on its own. Switching between "Local (speech.cpp)" and another engine turns "Mic input" and "Listening" off if they were on. Turn them on again to start with the new engine.
 

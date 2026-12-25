@@ -14,7 +14,7 @@ Each section names what you need and the main steps. The full steps are on the l
 
 > **Beta** The graph is in 0.10.0-beta.2. It is not in 0.9.0. The buttons in the lower left corner, the settings on the cards and the question about unsaved edits come in a version after 0.10.0-beta.2. In 0.10.0-beta.2, use the slider in the bottom bar to zoom and the reset button to return to 100%. Save before you quit, because quitting drops unsaved edits without asking.
 
-Right-click a workflow or focus its name and press Shift+F10 to open its actions. To zoom, use the + and − buttons in the lower left corner of the graph. The number between them is the current zoom. Press it to return to 100%. "Fit all nodes in view" below them shows the whole graph. The last two buttons choose whether the mouse wheel zooms or pans, and turn the flow animation on or off. Open the bell to search recent notifications and stop results. The app keeps up to 32 history entries in memory until you quit. Press Esc to return to the bell.
+Right-click a workflow or focus its name and press Shift+F10 to open its actions. Press the heading "Workflows" to fold the list, and right-click it to sort the list or make a new workflow. To zoom, use the + and − buttons in the lower left corner of the graph. The number between them is the current zoom. Press it to return to 100%. "Fit all nodes in view" below them shows the whole graph. The last two buttons choose whether the mouse wheel zooms or pans, and turn the flow animation on or off. Open the bell to search recent notifications and stop results. The app keeps up to 32 history entries in memory until you quit. Press Esc to return to the bell.
 
 Save your edits before you move on. If you open another workflow or the settings, or quit, with unsaved edits, ASTAROT asks whether to save or discard them. Press Esc to go back to your edits.
 
@@ -22,29 +22,33 @@ Drag the right edge of a node to change its width. Press Esc to cancel. With the
 
 Drag a node by its name to move it. Press the arrow in the lower right corner of a card to open its settings, such as the device of the microphone, the language preset of a translation or the pitch of the voice changer. The model and the processing device in use are listed there too. Press the arrow again to close them. Each node opens separately, and the zoom stays as it is. Where the text is too small to read, hold the pointer over a field to see its name and value. Press Enter or leave the field to set a name you typed, or press Esc to discard it.
 
-The panel that opens when you press a node has the same settings, and both places show the same value. A device, a language preset, a voice, the pitch and the retrieval blend belong to the node, so two nodes of the same kind can hold different values. Until you change one, the node uses the value in **Common settings**, and a translation uses the language preset of the workflow. To go back to it, press **Use Common settings** or **Use workflow's preset** in the panel. A change takes effect once you save the workflow and apply it. Changing one of these in the default workflow makes a copy of the workflow and changes the copy.
+The panel that opens when you press a node has the same settings, and both places show the same value. A device, a language preset, a voice of speech.cpp, the pitch and the retrieval blend belong to the node, so two nodes of the same kind can hold different values. Until you change one, the node uses the value in **Common settings**, and a translation uses the language preset of the workflow. To go back to it, press **Use Common settings** or **Use workflow's preset** in the panel. A change takes effect once you save the workflow and apply it. Changing one of these in the default workflow makes a copy of the workflow and changes the copy.
 
 The microphone, typed chat, listening and chat reading each have their own translation, so you can translate your voice with one language preset and the other person's with another. Speech recognition listens for the languages of the same preset that its model recognizes. With Japanese and English in the preset, a model for Japanese only hears just Japanese. In 0.10.0-beta.2, recognition on your PC (speech.cpp) does not follow the preset yet: it listens for Japanese on the microphone and detects the language when listening. In later versions, to hear a language that is not in the preset, choose it in **Mic input language** or **Listening language** on the Speech recognition (ASR) settings page. The languages of each preset are the ones you had when you made the workflow. Changing the language settings later does not change them.
 
 To choose the preset of the whole workflow, use **Workflow language preset** at the right end of the bar above the graph. Translations without a preset of their own use it, and so does speech recognition that goes through no translation. A preset you chose for one node stays. In a narrow window, the field shows only the number. It comes in a version after 0.10.0-beta.2.
 
-To use other languages in a workflow you made:
+### Use a workflow with other languages
 
-1. Change the language settings on the control panel.
+1. Change **Languages of the default workflow** at the top of Settings → "Translation".
 2. Open the workflow, open **Workflow language preset** and choose **Use current language settings**. The languages of presets 1 to 3 change, and the translators stay.
 3. Save the workflow and apply it.
 
 If you cannot choose the item because the settings use another translator, create a new workflow from a template instead.
 
-Of the other kinds, only one node runs at a time. If several are on, ASTAROT uses the settings of the connected node you placed first, and the others show which node that is. If you connect several translations to one input, it uses the first one you placed that leads to an output.
+Of every other feature, only one node runs at a time, and speech recognition runs one for the microphone and one for listening. If several are on, ASTAROT uses the connected node you placed first, and the others show which node is used instead. If you connect several translations to one input, it uses the first one you placed that leads to an output.
 
 The translation switch belongs to the workflow. To change it in the default workflow, duplicate it first.
 
 ## Send translated text to the VRChat chatbox
 
-> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for steps 2 and 3.
-
 <Needs>You need: VRChat's OSC, and a translation model or API</Needs>
+
+1. Follow [First setup](./first-setup#send-translated-text-to-vrchat) to prepare a translation model, VRChat's OSC and a workflow with "VRC chat" on.
+2. Turn on the switch of that workflow in the sidebar.
+3. Press the "Translation" icon on the control panel to turn it on, and send from the box at the bottom. To send while you keep playing, use the [Quick Chat window](../features/quick-chat).
+
+> **0.8.0** These steps use the main screen.
 
 1. In VRChat's Action Menu, set "Options" → "OSC" to "Enabled".
 2. In "Language settings" on the left of the main screen, choose your language and theirs.
@@ -54,9 +58,15 @@ See [First setup](./first-setup) and [Translation](../features/translation).
 
 ## Send what you say as text
 
-> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 3. First-run setup no longer downloads models, so do step 1 in Settings.
-
 <Needs>You need: a speech recognition (ASR) model</Needs>
+
+1. Under Settings → "Speech recognition (ASR)", download a recognition model ([Prepare speech recognition](./first-setup#prepare-speech-recognition)).
+2. Prepare a workflow with "VRC chat" on ([Send translated text to VRChat](./first-setup#send-translated-text-to-vrchat)).
+3. Turn on that workflow in the sidebar and speak. The microphone starts with it. To send the translation too, press the "Translation" icon on the control panel.
+
+To stop only the microphone, press the "Mic input" icon on the control panel.
+
+> **0.8.0** These steps use the main screen.
 
 1. Under Settings → "Speech recognition (ASR)", download a recognition model. [First-run setup](./first-setup) can download it too.
 2. Under Settings → "Device" → "Microphone", turn off "Auto select" and choose the microphone that picks up your voice (it starts at the system's default input, and can be overridden for captions only under "Speech recognition (ASR)" → "More settings" → "Realtime captions"; if an earlier version saved a separate microphone there, choose "Same as the Device page" to follow this setting). It is saved at once.
@@ -66,9 +76,18 @@ See [Speech recognition (ASR) and realtime captions](../features/transcription).
 
 ## See the other players' voices as captions
 
-> **0.8.0** These steps use the main screen. In 0.9.0 and later, turn on "Listening" on the control panel. There is no conversation log, so use a caption overlay from step 3 to read the captions.
-
 <Needs>You need: a speech recognition (ASR) model, and SteamVR to see them in VR</Needs>
+
+1. Under Settings → "Speech recognition (ASR)" → "On your PC (speech.cpp)", download a model that recognizes the other person's language. If you do not know which language they speak, choose Qwen3-ASR, which recognizes 30 languages.
+2. Press "Use for Listening" on the model's card.
+3. Check Settings → "Device" → "Speaker". ASTAROT listens to your system's default output at first. If VRChat plays through another device, turn off "Auto select" and choose that device.
+4. Under Settings → "Captions and VR", turn on "Show captions on the desktop". To see them in VR, turn on "Show captions (single line)" or "Show captions (multiple lines)".
+5. Make a workflow from the "Listening" template. Turn on its cards, save it and turn on the workflow in the sidebar. Listening starts with it.
+6. To show translations too, turn on "Translation" on the control panel.
+
+The captions show the words of the inputs connected to the captions card.
+
+> **0.8.0** These steps use the main screen.
 
 1. In Settings → "Device" → "Speaker", turn off "Auto select" and choose the output that plays only VRChat audio. On Linux you can choose a USB, PCI or Bluetooth playback output that PipeWire can identify. For Bluetooth, use the music playback profile (A2DP). If the output disconnects, listening stops. After reconnecting, select the device again or turn on "Auto select" to use the system default. If you previously chose a separate output for captions, select "Same as the Device page" under Settings → "Speech recognition (ASR)" → "More settings" → "Realtime captions" → "Listening output".
 2. Turn on "Listening" on the main screen. Captions appear in the main screen's log.
@@ -90,9 +109,18 @@ See [Chat reading (OCR)](../features/chat-reading).
 
 ## Say your translated text aloud
 
-> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 4. First-run setup no longer downloads models, so do step 1 in Settings.
-
 <Needs>You need: a text to speech (TTS) model and a virtual microphone</Needs>
+
+1. Open Settings → "Text to speech". If it is not in the list, choose "Silent (text and TTS)" under "Used for" in the same list.
+2. Under "On your PC (speech.cpp)", download a model. To speak a translation into another language, choose one under "Reading other languages".
+3. Choose where the voice goes.
+   - On Windows, choose the virtual cable ("CABLE Input") under "Output device", and "CABLE Output" as your microphone in VRChat.
+   - On Linux, choose "Managed virtual microphone (Linux)" for "Audio route" under Settings → "Device" → "More settings". This microphone is not in the "Output device" list.
+4. In "Chat voice", choose "Translated text".
+5. In the sidebar, turn on "Default workflow" or a workflow whose speech card is connected.
+6. Turn on "Translation" and "Text to speech (TTS)" on the control panel and send from the box at the bottom.
+
+> **0.8.0** These steps use the main screen.
 
 1. Under Settings → "Text to speech (TTS)", download a model. [First-run setup](./first-setup) can download it too.
 2. Choose a virtual microphone under "Output device", and choose the same one as your microphone in VRChat. On Windows use a virtual cable you install separately ("CABLE Input" and "CABLE Output"); on Linux, the managed virtual microphone.
@@ -143,11 +171,19 @@ See [Use your own models](./custom-models).
 
 ## Check where your voice and text go right now
 
-> **0.8.0** These steps show the graph on the main screen. In 0.9.0 and later, open "Inputs and outputs" on the control panel. It lists the outputs and times without a graph.
+> **0.8.0** These steps show the graph on the main screen. In 0.9.0, open "Inputs and outputs" on the control panel. It lists the outputs and times without a graph. In 0.10.0, an output card that is working says who gets its output, and "Log" in the sidebar shows how long each step took.
 
 Press "Inputs and outputs" in the bar at the top of the main screen. A graph shows where your voice and chat go, with how long each step took.
 
 See [Inputs and outputs](../features/io-flow).
+
+## Look back at earlier messages
+
+Press "Log" at the lower left of the sidebar. What you said, what others said, chat that was read and notifications are listed in order of time.
+
+- The buttons at the top choose which kinds to show.
+- Press a row to see the original, all translations, how long each step took and why something was not sent.
+- The latest 500 entries are kept. They are gone when you quit ASTAROT.
 
 ## Stop speech or voice at once
 
@@ -161,9 +197,9 @@ In the workflow editor, "Stop all" also cancels downloads and disconnects servic
 
 When you open an older workflow, check Chatbox and Talk AI. If a node has no current consent record, it opens turned off. Review what it shares before turning it on again.
 
-- "Stop speech" stops the speech playing now and the speech waiting, as well as a voice sample and the virtual microphone's test tone.
+- "Stop speech" on the control panel stops the speech playing now and the speech waiting, as well as a voice sample and the virtual microphone's test tone.
 - Select "Mute ASTAROT's audio output". On Windows this stops speech, the changed voice and Talk AI answers on every output. Even the default speakers require confirmation each time. Screen sharing is unavailable in that conversation. On Linux this stops speech and answers on outputs that require sharing consent. It also stops the changed voice on the managed virtual microphone.
 
-When speech is playing or queued, "Stop speech" appears at the top of the settings window. In the workflow editor, the speaker button next to "Stop all" in the bottom bar mutes or unmutes audio. You can assign a hotkey to each action.
+When speech is playing or queued, a button that does the same appears at the top of the settings window. Hover over it to see "Stop speaking and drop the lines that wait". In the workflow editor, the speaker button next to "Stop all" in the bottom bar mutes or unmutes audio. You can assign a hotkey to each action.
 
 See [Text to speech (TTS)](../features/tts) and [Quick Chat and hotkeys](../features/quick-chat).

@@ -89,9 +89,29 @@ If you use Mozc, make sure your usual input method framework (Fcitx or IBus) is 
 
 ## Features and models
 
+### A switch does not turn on
+
+The control panel shows the reason right under the icons.
+
+| Message | What to do |
+|---|---|
+| No speech recognition engine is selected. | Download a model under Settings → "Speech recognition (ASR)". The engine is selected by itself |
+| The selected language is not supported. | Change the language or the model of that input under Settings → "Speech recognition (ASR)" |
+| No microphone was found. | Connect a microphone or choose one under Settings → "Device", then turn it on again |
+| No speaker to listen to was found. | Connect a speaker or choose one under Settings → "Device", then turn it on again |
+| Safe mode keeps this off to save RAM. | Press "Open Resources settings" and lower "Memory to leave for VRChat and the rest of the PC", or change to a lighter model. Do the same for "Safe mode keeps this off to save VRAM." |
+
+None of these needs a restart of ASTAROT. What safe mode kept off is listed in "Held by safe mode" under "Resources" in the sidebar.
+
+### Nothing happens after you turn on a workflow
+
+Open the workflow in the graph and press the reason at the bottom of a card. The place where you can fix it opens ([When a card is on but not working](../features/io-flow#when-a-card-is-on-but-not-working)).
+
+If captions do not appear when you speak, also check that a line runs from the microphone or listening to the captions card.
+
 ### It says models are missing
 
-On that feature's page, download the model; it is put in the settings when the download finishes (see [Model downloads](./models)). For speech recognition, choose it under "Mic input's model" or "Listening's model" if those still name no model. With a bundled server selected, turning on speech, realtime captions or "VAD (auto)" recording starts the server automatically.
+On that feature's page, download the model; it is put in the settings when the download finishes (see [Model downloads](./models)). You can also find a model by its name with the search in Settings. For speech recognition, choose it under "Mic input's model" or "Listening's model" if those still name no model. With a bundled server selected, turning on speech, realtime captions or "VAD (auto)" recording starts the server automatically.
 
 ### A model you brought does not work
 

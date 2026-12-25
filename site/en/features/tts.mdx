@@ -82,6 +82,8 @@ Japanese can also be read in the voices of a speech engine you install and run y
 
 For VOICEVOX, AivisSpeech and SHAREVOX, "How (engine) reads" sets the speed, volume, pitch and intonation; for COEIROINK, "How COEIROINK reads" sets the speed, volume and pitch. Saved values apply from the next message read.
 
+> **Beta** In 0.10.0, a saved workflow reads with the engine of its card, in the voice you chose in the details of the card. If you chose none there, it uses the voice you last chose for that engine here ([Choose the engine for speech recognition and speech](./io-flow#choose-the-engine-for-speech-recognition-and-speech)).
+
 While an engine is chosen, Japanese speech uses neither the speech.cpp server nor its model. Other languages are read by speech.cpp as before.
 
 ::: warning Voice terms and credits
@@ -164,7 +166,7 @@ All can be assigned to [hotkeys](./quick-chat#hotkeys). After a restart, speech 
 
 > **Beta** This is how 0.10.0-beta.2 works. 0.9.0 has no workflow editor.
 
-When speech is playing or queued, "Stop speech" appears at the top of the settings window. In the workflow editor, the speaker button next to "Stop all" in the bottom bar mutes or unmutes audio.
+When speech is playing or queued, "Stop speech" appears at the top of the settings window. In the workflow editor, the speaker button next to "Stop all" in the bottom bar mutes or unmutes audio. "Stop speech" is also in the menu of the tray icon. In later versions, the control panel has the same speaker button.
 
 ## Check that it works
 
