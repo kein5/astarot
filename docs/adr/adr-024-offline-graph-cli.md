@@ -1,8 +1,11 @@
 ---
 date: 2026-12-23
-status: accepted
+status: superseded
 era: rust-core
-validity: current
+validity: replaced
+validity_note: Replaced by ADR-029, which renames the tool to astarot-cli, ships it with the app under a stable Schema 3 contract, and adds opt-in live control over OS-native IPC.
+superseded_by:
+  - ADR-029
 implementation_status: implemented
 implementation_checked: 2026-12-23
 evidence:
@@ -11,6 +14,7 @@ evidence:
   - native/graph-cli/Cargo.toml
   - native/graph-cli/src/main.rs
   - native/core/src/controller/messages/plan/graph.rs
+  - docs/adr/adr-029-live-graph-cli-and-shipping-contract.md
 ---
 # ADR-024: Edit saved workflows from the command line with a developer tool that works on files and is not shipped
 
@@ -19,6 +23,8 @@ evidence:
 Decision owners: the repository maintainers
 Related: [ADR-022](adr-022-route-graph-main-window.md) (the route graph), PR #2257 (the first version), PR #2277 (safer saves), Issue #2259 (findings left from the first review), Issue #1930 (letting agents work the app), [Editing delivery plans offline](../development.md#editing-delivery-plans-offline)
 Status: Accepted. The decision entered `main` on 2026-12-15 (PR #2257). On 2026-12-23 the maintainers decided to record it as an ADR.
+
+> **Status note** (2026-12-26): [ADR-029](adr-029-live-graph-cli-and-shipping-contract.md) replaced this ADR. For 0.11.0, the tool is renamed to `astarot-cli`, shipped with release packages under the `astarot-cli-1` Schema 3 contract, and extended with opt-in live control over OS-native IPC. The body below stays as a record of the earlier offline-only decision.
 
 This ADR applies to `astarot-graph` (`native/graph-cli`). The code and the tool's messages also call a workflow a plan.
 
@@ -75,6 +81,8 @@ There are two ways to reach a workflow from outside the app: talk to the running
 Decision owners: リポジトリの保守担当者
 Related: [ADR-022](adr-022-route-graph-main-window.md)（経路のグラフ）、PR #2257（最初の版）、PR #2277（保存の安全）、Issue #2259（最初のレビューで残った指摘）、Issue #1930（エージェントにアプリを操作させる案）、[アプリを起動せずに計画を編集する](../development.md#アプリを起動せずに計画を編集する)
 Status: 採用。この決定は2026-12-15に`main`に入った（PR #2257）。2026-12-23に、保守担当者がADRとして記録すると決めた。
+
+> **状態の注記**（2026-12-26）：[ADR-029](adr-029-live-graph-cli-and-shipping-contract.md)がこのADRを置き換えた。0.11.0に向けて、ツールは`astarot-cli`へ改名し、安定契約`astarot-cli-1`とSchema 3編集で配布物へ同梱し、OSネイティブIPCによるオプトインのライブ操作を加える。下の本文は、オフライン専用だった時点の記録としてそのまま残す。
 
 このADRは`astarot-graph`（`native/graph-cli`）に当てはまる。コードとこの道具の表示では、ワークフローを計画（plan）とも呼ぶ。
 

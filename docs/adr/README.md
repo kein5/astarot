@@ -140,7 +140,7 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-023: Run programs the user registers as plugins, and give them only final text](adr-023-final-text-plugins.md) — Plugins run in their own process and get only finished text.
 
-[ADR-024: Edit saved workflows from the command line with a developer tool that works on files and is not shipped](adr-024-offline-graph-cli.md) — `astarot-graph` changes saved workflow files, and the packages leave it out.
+[ADR-024: Edit saved workflows from the command line with a developer tool that works on files and is not shipped](adr-024-offline-graph-cli.md) — `astarot-graph` changed saved workflow files offline and was not shipped. Replaced by ADR-029.
 
 [ADR-025: Start a new install with sending to VRChat's chatbox off](adr-025-chatbox-sending-starts-off.md) — A new install sends nothing to the chatbox until the user turns it on.
 
@@ -149,6 +149,8 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 [ADR-027: Remove the VR UI until it is rebuilt to fit the node graph](adr-027-remove-vr-ui-until-rebuilt.md) — The earlier VR UI is gone. The rebuild has started with a launcher and a panel of workflows. The captions in SteamVR stay.
 
 [ADR-028: Give speech recognition and text to speech one kind of node for each runtime](adr-028-node-kinds-by-runtime.md) — "ASR (speech.cpp)" and "TTS (VOICEVOX)" are kinds of their own, and the node decides the engine. Workflows saved before keep working.
+
+[ADR-029: Ship astarot-cli with a stable Schema 3 contract and opt-in live control over OS-native IPC](adr-029-live-graph-cli-and-shipping-contract.md) — Replaces ADR-024. Ships `astarot-cli` under the `astarot-cli-1` contract with Schema 3 free-graph editing, opt-in OS-native IPC live control, risk-split permissions (all off by default), and permanent prohibitions on stops, busy switching, consent, and secrets.
 
 ## Relocation (2026-11-18)
 
@@ -212,11 +214,12 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [021](adr-021-native-ui-on-cpui.md) | Move the desktop and VR UI from React in a WebView to native Rust on CPUI | 2026-12-09 | 採用 | 一部 | 有効 | Rust の中核 |
 | [022](adr-022-route-graph-main-window.md) | Make a graph of the routes the main window of the desktop app | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
 | [023](adr-023-final-text-plugins.md) | Run programs the user registers as plugins, and give them only final text | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
-| [024](adr-024-offline-graph-cli.md) | Edit saved workflows from the command line with a developer tool that works on files and is not shipped | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
+| [024](adr-024-offline-graph-cli.md) | Edit saved workflows from the command line with a developer tool that works on files and is not shipped | 2026-12-23 | 置き換え済み | 実装済み | 置き換えられた（[ADR-029](adr-029-live-graph-cli-and-shipping-contract.md)） | Rust の中核 |
 | [025](adr-025-chatbox-sending-starts-off.md) | Start a new install with sending to VRChat's chatbox off | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [026](adr-026-bevy-avatar-renderer.md) | Draw the AI's avatar with Bevy in a separate process | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [027](adr-027-remove-vr-ui-until-rebuilt.md) | Remove the VR UI until it is rebuilt to fit the node graph | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
 | [028](adr-028-node-kinds-by-runtime.md) | Give speech recognition and text to speech one kind of node for each runtime | 2026-12-24 | 採用 | 実装済み | 有効 | Rust の中核 |
+| [029](adr-029-live-graph-cli-and-shipping-contract.md) | Ship astarot-cli with a stable Schema 3 contract and opt-in live control over OS-native IPC | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
@@ -351,7 +354,7 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 
 [ADR-023: 利用者が登録したプログラムをプラグインとして動かし、確定した文だけを渡す](adr-023-final-text-plugins.md) — プラグインは専用のプロセスで動き、確定した文だけを受け取ります。
 
-[ADR-024: 保存したワークフローを、配布しない開発用の道具で、ファイルのままコマンドラインから編集する](adr-024-offline-graph-cli.md) — `astarot-graph`は保存したワークフローのファイルを変える道具で、配布物には入れません。
+[ADR-024: 保存したワークフローを、配布しない開発用の道具で、ファイルのままコマンドラインから編集する](adr-024-offline-graph-cli.md) — `astarot-graph`はオフラインで保存済みファイルを変える未同梱の道具でした。ADR-029で置き換えました。
 
 [ADR-025: 新しいインストールでは、VRChatのチャットボックスへの送信をオフで始める](adr-025-chatbox-sending-starts-off.md) — 新しいインストールでは、利用者がオンにするまでチャットボックスへ何も送りません。
 
@@ -360,6 +363,8 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 [ADR-027: VR UIを、ノードグラフに合わせて作り直すまで取り除く](adr-027-remove-vr-ui-until-rebuilt.md) — 前のVR UIは取り除きました。作り直しは、ランチャーとワークフローのパネルから始めています。SteamVRの字幕は残ります。
 
 [ADR-028: 音声認識と読み上げのノードを、ランタイムごとの種類に分ける](adr-028-node-kinds-by-runtime.md) — 「ASR（speech.cpp）」「TTS（VOICEVOX）」をそれぞれ別の種類にし、エンジンはノードが決めます。以前に保存したワークフローはそのまま動きます。
+
+[ADR-029: astarot-cliを安定したSchema 3契約とオプトインのOSネイティブIPCライブ操作付きで同梱する](adr-029-live-graph-cli-and-shipping-contract.md) — ADR-024を置き換えます。`astarot-cli`を安定契約`astarot-cli-1`とSchema 3自由編集付きで同梱し、OSネイティブIPCのオプトインライブ操作、既定オフの権限分割、停止・稼働中切り替え・同意・秘密情報の恒久禁止を定めます。
 
 ## 配置の移行（2026-11-18）
 
