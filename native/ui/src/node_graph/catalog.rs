@@ -53,6 +53,69 @@ impl NodeCardState {
     }
 }
 
+/// Returns titles of sibling nodes in `project` that share the same backend server or subsystem
+/// with `node_id` (without consuming extra memory).
+///
+/// - Bundled ASR (`core.asr.speechcpp`) nodes share `Profile::Asr` unless Listening is configured
+///   with a separate model (`asr_listening_apart`), or when both sit on the same capture side.
+/// - `core.translate` nodes share the single `Translators` subsystem.
+/// - Same-kind speech (`core.tts.*`) nodes share their speech server / `VoiceEventBus`.
+pub(super) fn shared_server_peers(
+    project: &Project,
+    catalog: &[super::search::NodeMeta],
+    node_id: &str,
+) -> Vec<String> {
+    let Some(node) = project.graph.nodes.iter().find(|n| n.id == node_id) else {
+        return Vec::new();
+    };
+    let shares_with = |other: &GraphNode| -> bool {
+        if other.id == node.id {
+            return false;
+        }
+        if node.kind == "core.translate" {
+            return other.kind == "core.translate";
+        }
+        if runtimes::is_recognition(&node.kind) {
+            if other.kind != node.kind {
+                return false;
+            }
+            if node.kind == "core.asr.speechcpp" && project.config_summary.asr_listening_apart {
+                let a = super::node_models::is_listening(node, &project.graph);
+                let b = super::node_models::is_listening(other, &project.graph);
+                return a == b;
+            }
+            return true;
+        }
+        if runtimes::is_speech(&node.kind) {
+            return other.kind == node.kind;
+        }
+        false
+    };
+    catalog
+        .iter()
+        .filter(|meta| {
+            project
+                .graph
+                .nodes
+                .iter()
+                .find(|n| n.id == meta.id)
+                .is_some_and(shares_with)
+        })
+        .map(|meta| meta.title.clone())
+        .collect()
+}
+
+/// Short localized arbitration rule describing how a multi-input node handles concurrent inputs.
+pub(super) fn multi_input_rule(kind: &str) -> Option<astarot_i18n::Key> {
+    match runtimes::feature_of(kind) {
+        SPEECH => Some(ng::multi_input::RULE_TTS_PRIORITY),
+        "core.chatbox" => Some(ng::multi_input::RULE_CHATBOX_ORDER),
+        "core.caption" => Some(ng::multi_input::RULE_CAPTION_APPEND),
+        "core.translate" | "core.glossary" => Some(ng::multi_input::RULE_INDEPENDENT),
+        _ => None,
+    }
+}
+
 /// The icon of what a node does. Nodes with the same role share it, whichever engine or runtime
 /// they have: their names tell those apart. The settings pages and the log take theirs from here
 /// too, through [`crate::role_icon::RoleIcon`].

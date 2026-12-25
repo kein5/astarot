@@ -28,7 +28,9 @@ use segal_cpui::{ItemMark, ReadoutTone, SegalTheme, SwitchOptions, danger_theme,
 
 use crate::settings_frame::PageId;
 
-use super::catalog::{NodeCardState, kind_description};
+use super::canvas::EdgeKey;
+use super::card_frame::PortDirection;
+use super::catalog::{NodeCardState, kind_description, multi_input_rule, port_display_label, shared_server_peers};
 use super::search::NodeMeta;
 
 /// Base readable maximum width (logical px at 100% UI scale) for node inspector content
@@ -298,6 +300,10 @@ pub enum InspectorAction {
     DuplicateNode(String),
     /// Starts to connect the node without a drag.
     Connect(String),
+    /// Jumps focus/selection to an upstream connected node.
+    SelectNode(String),
+    /// Disconnects one incoming edge from a multi-input node.
+    DisconnectEdge(EdgeKey),
     DeleteNode(String),
     SetRouteOn { route: &'static str, on: bool },
     SetRouteTranslate { route: &'static str, translate: bool },
@@ -418,6 +424,7 @@ pub(super) fn kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &str, side: f
 /// The node of a panel and what is known of it.
 pub(super) struct Inspected<'a> {
     pub project: &'a Project,
+    pub catalog: &'a [NodeMeta],
     pub meta: &'a NodeMeta,
     /// Where the panel stands.
     pub panel: Rect,
@@ -439,7 +446,7 @@ pub(super) fn show_inspector(
     settings: super::node_settings::CardSettings<'_>,
     models: &mut super::node_models::NodeModels,
 ) -> Option<InspectorAction> {
-    let &Inspected { project, meta, panel, is_editable_copy, unlocked, compact, emergency_stopped } = of;
+    let &Inspected { project, catalog, meta, panel, is_editable_copy, unlocked, compact, emergency_stopped } = of;
     let mut action = None;
     let rows = InspectorRowLayout::new(theme, compact);
     let node = project.graph.nodes.iter().find(|n| n.id == meta.id);
@@ -593,6 +600,13 @@ pub(super) fn show_inspector(
                                     action = Some(way);
                                 }
                                 route_section(ui, &rows, project, meta, can_edit, &mut action);
+                                let shared_peers = shared_server_peers(project, catalog, &meta.id);
+                                if !shared_peers.is_empty() {
+                                    let sep = flow_text::LIST_SEPARATOR.to_string();
+                                    let words = tr!(ng::multi_input::SHARED_SERVER_WITH, names = shared_peers.join(&sep)).to_string();
+                                    status_readout(ui, theme, ReadoutTone::Info, &words);
+                                }
+                                connected_inputs_section(ui, theme, &rows, project, catalog, meta, scale, can_edit, &mut action);
                                 file_section(ui, &rows, project, meta, can_edit, &mut action);
                                 layout_section(ui, &rows, node, meta, can_edit, &mut action);
                                 if !tall {
@@ -620,6 +634,142 @@ fn guard_notice(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &str) {
         _ => return,
     };
     status_readout(ui, theme, tone, &words.to_string());
+}
+
+/// Connected incoming wires for a node that accepts multiple inputs on at least one port.
+/// Lists each upstream node with its icon, status mark, arbitration rule, and right-aligned
+/// "Jump to input" and "Disconnect" buttons.
+#[allow(clippy::too_many_arguments)]
+fn connected_inputs_section(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    rows: &InspectorRowLayout<'_>,
+    project: &Project,
+    catalog: &[NodeMeta],
+    meta: &NodeMeta,
+    scale: f32,
+    can_edit: bool,
+    action: &mut Option<InspectorAction>,
+) {
+    let (in_ports, _) = astarot_core::controller::messages::plan::free_graph::ports_for_kind(&meta.kind);
+    if !in_ports.iter().any(|p| p.allows_multiple_inputs()) {
+        return;
+    }
+    let incoming: Vec<_> = project
+        .graph
+        .edges
+        .iter()
+        .filter(|e| e.to[0] == meta.id)
+        .collect();
+    let multi_port_node = in_ports.len() > 1;
+    let jump_label = ng::multi_input::JUMP_TO_INPUT.to_string();
+    let disconnect_label = ng::multi_input::DISCONNECT_INPUT.to_string();
+
+    rows.section(ui, &ng::multi_input::SECTION_CONNECTED_INPUTS.to_string(), |ui| {
+        if incoming.is_empty() {
+            ui.text(ng::multi_input::NO_CONNECTED_INPUTS.to_string())
+                .w_fill()
+                .text_size(theme.typography.description)
+                .text_color(theme.palette.description_text);
+            return;
+        }
+        if incoming.len() >= 2 {
+            let mut summary = tr!(ng::multi_input::SETTINGS_APPLY_ALL, count = incoming.len()).to_string();
+            if meta.kind == "core.translate" {
+                summary = format!("{summary}\n{}", ng::multi_input::TRANSLATE_ADD_NODE_HINT);
+            }
+            ui.text(&summary)
+                .w_fill()
+                .text_size(theme.typography.description)
+                .text_color(theme.palette.description_text);
+            if let Some(rule) = multi_input_rule(&meta.kind) {
+                ui.text(rule.to_string())
+                    .w_fill()
+                    .text_size(theme.typography.description)
+                    .text_color(theme.palette.secondary_text);
+            }
+            rows.divider(ui);
+        } else if let Some(rule) = multi_input_rule(&meta.kind) {
+            ui.text(rule.to_string())
+                .w_fill()
+                .text_size(theme.typography.description)
+                .text_color(theme.palette.secondary_text);
+            rows.divider(ui);
+        }
+
+        for (index, edge) in incoming.iter().enumerate() {
+            if index > 0 {
+                rows.divider(ui);
+            }
+            let upstream_id = edge.from[0].as_str();
+            let upstream_meta = catalog.iter().find(|m| m.id == upstream_id);
+            let upstream_title = upstream_meta.map_or(upstream_id, |m| m.title.as_str());
+            let upstream_kind = upstream_meta.map_or("", |m| m.kind.as_str());
+            let upstream_mark = upstream_meta.map_or(ItemMark::Off, |m| m.card_state.mark());
+            let port_spec = in_ports.iter().find(|p| p.id == edge.to[1]);
+            let port_suffix = if multi_port_node {
+                port_spec.map(|p| port_display_label(&meta.kind, PortDirection::In, p.id, p.kind))
+            } else {
+                None
+            };
+            let edge_key = EdgeKey::from_edge(edge);
+            let jump_aria = format!("{jump_label}: {upstream_title}");
+            let disconnect_aria = format!("{disconnect_label}: {upstream_title}");
+
+            ui.key(("ng-connected-input", upstream_id, edge.from[1].as_str(), edge.to[1].as_str()), |ui| {
+                ui.row()
+                    .w_fill()
+                    .min_h(rows.row_min_height)
+                    .py(theme.spacing.xsmall)
+                    .gap(theme.spacing.small)
+                    .items_center()
+                    .children(|ui| {
+                        if !upstream_kind.is_empty() {
+                            kind_tile(ui, theme, upstream_kind, 24.0, scale);
+                        }
+                        let mark_color = upstream_mark.color(theme);
+                        let mark_side = (12.0 * scale).round();
+                        ui.canvas(mark_side, mark_side).pointer_events_none().paint(move |p| {
+                            segal_cpui::paint_mark_in(p, upstream_mark, mark_color, (0.0, 0.0), mark_side, 0.0);
+                        });
+                        ui.column().w_fill().gap(2.0).children(|ui| {
+                            ui.text(upstream_title)
+                                .w_fill()
+                                .text_size(theme.typography.body)
+                                .truncate();
+                            if let Some(port_name) = &port_suffix {
+                                ui.text(port_name)
+                                    .w_fill()
+                                    .text_size(theme.typography.description)
+                                    .text_color(theme.palette.secondary_text)
+                                    .truncate();
+                            }
+                        });
+                        ui.row().gap(theme.spacing.xsmall).items_center().children(|ui| {
+                            let jump = ui
+                                .button(&jump_label)
+                                .small()
+                                .ghost()
+                                .aria_label(&jump_aria)
+                                .response();
+                            if jump.clicked() {
+                                *action = Some(InspectorAction::SelectNode(upstream_id.to_owned()));
+                            }
+                            let disc = ui
+                                .button(&disconnect_label)
+                                .small()
+                                .ghost()
+                                .disabled(!can_edit)
+                                .aria_label(&disconnect_aria)
+                                .response();
+                            if disc.clicked() && can_edit {
+                                *action = Some(InspectorAction::DisconnectEdge(edge_key.clone()));
+                            }
+                        });
+                    });
+            });
+        }
+    });
 }
 
 /// Where the node sends, and the switches of its route.
@@ -803,5 +953,141 @@ mod tests {
         click(&mut target, &mut ctx, &mut app, ((label.x0 + label.x1) * 0.5) as f32, ((label.y0 + label.y1) * 0.5) as f32);
         assert!(!app.on);
         assert_eq!(app.changes, 2);
+    }
+
+    #[test]
+    fn shared_server_peers_and_connected_inputs_section_work_without_translate_switch() {
+        use astarot_core::config::secrets::MemoryStore;
+        use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let dir = tempfile::tempdir().unwrap();
+        let env = Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let config = Config::open_with(env, MemoryStore::new());
+        let mut project = Project::from_config(&config).duplicate("editable".into());
+        let catalog = super::super::search::build_node_catalog(&project);
+
+        // Shared server peers: ASR mic & speaker share when asr_listening_apart == false; translate nodes share.
+        assert!(!project.config_summary.asr_listening_apart);
+        assert_eq!(shared_server_peers(&project, &catalog, "asr.mic").len(), 1);
+        assert_eq!(shared_server_peers(&project, &catalog, "tx.send").len(), 1);
+        project.config_summary.asr_listening_apart = true;
+        assert!(shared_server_peers(&project, &catalog, "asr.mic").is_empty());
+        project.config_summary.asr_listening_apart = false;
+
+        // Render inspector for shared translate node `tx.send`:
+        // - Lists both connected inputs (asr.mic and in.chat) with Jump & Disconnect buttons
+        // - Shows shared-server notice and shared-settings note
+        // - Does NOT render any per-node translation switch (decision set 547).
+        struct DrawerHarness {
+            theme: SegalTheme,
+            project: Project,
+            catalog: Vec<NodeMeta>,
+            plugins: super::super::plugin::Panel,
+            settings: super::super::node_settings::NodeSettings,
+            models: super::super::node_models::NodeModels,
+            action: Option<InspectorAction>,
+        }
+        impl App for DrawerHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let meta = self.catalog.iter().find(|m| m.id == "tx.send").unwrap();
+                let mut focus_first = false;
+                let act = show_inspector(
+                    ui,
+                    &self.theme,
+                    &Inspected {
+                        project: &self.project,
+                        catalog: &self.catalog,
+                        meta,
+                        panel: Rect::new(0.0, 0.0, 420.0, 760.0),
+                        is_editable_copy: true,
+                        unlocked: true,
+                        compact: false,
+                        emergency_stopped: false,
+                    },
+                    &mut focus_first,
+                    &mut self.plugins,
+                    super::super::node_settings::CardSettings {
+                        state: &mut self.settings,
+                        can_edit: true,
+                        unlocked: true,
+                    },
+                    &mut self.models,
+                );
+                if act.is_some() {
+                    self.action = act;
+                }
+            }
+        }
+
+        let font_set = segal_cpui::FontConfig::default().to_cpui_font_set();
+        let theme = SegalTheme::lilac();
+        let mut target = Offscreen::with_fonts(420.0, 760.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut app = DrawerHarness {
+            theme,
+            project,
+            catalog,
+            plugins: Default::default(),
+            settings: Default::default(),
+            models: Default::default(),
+            action: None,
+        };
+        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(&mut target, &mut app);
+
+        let tree = ctx.accessibility();
+        let texts: Vec<String> = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
+            .collect();
+        assert!(texts.iter().any(|t| t == "接続中の入力"), "missing connected inputs section: {texts:?}");
+        assert!(texts.iter().any(|t| t.contains("同じサーバーを共有中")), "missing shared server notice: {texts:?}");
+        assert!(texts.iter().any(|t| t.contains("接続中の2件の入力すべて")), "missing shared settings note: {texts:?}");
+        // Decision set 547: no route-translate switch on tx.send!
+        let route_translate = ng::ROUTE_TRANSLATE.to_string();
+        assert!(!texts.iter().any(|t| t == &route_translate), "tx.send must not show a translate switch");
+
+        let jump_buttons: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with("上流へ移動:")))
+            .collect();
+        let disconnect_buttons: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with("切断:")))
+            .collect();
+        assert_eq!(jump_buttons.len(), 2, "expected 2 jump buttons for tx.send");
+        assert_eq!(disconnect_buttons.len(), 2, "expected 2 disconnect buttons for tx.send");
+
+        // Clicking Disconnect emits InspectorAction::DisconnectEdge for that exact upstream wire.
+        let bounds = disconnect_buttons[0].1.bounds().expect("bounds");
+        let (x, y) = (((bounds.x0 + bounds.x1) * 0.5) as f32, ((bounds.y0 + bounds.y1) * 0.5) as f32);
+        ctx.input.pointer = Some((x, y));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.pressed = false;
+        ctx.input.down = false;
+        ctx.input.released = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.released = false;
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(
+            matches!(&app.action, Some(InspectorAction::DisconnectEdge(k)) if k.to_node == "tx.send"),
+            "expected DisconnectEdge targeting tx.send, got {:?}",
+            app.action
+        );
     }
 }
