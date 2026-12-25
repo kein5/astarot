@@ -1204,8 +1204,6 @@ struct Changed {
     devices: Vec<super::super::audio_devices::Source>,
     /// Whether they change how text is read aloud or how the voice is converted.
     voice: bool,
-    /// Whether they change what recognizes speech.
-    engines: bool,
 }
 
 impl Core {
@@ -1365,16 +1363,14 @@ impl Core {
     }
 
     fn commit_project(&self, candidate: Project, epoch: u64, workflow: bool) -> bool {
-        let Some(Changed { devices, voice, engines }) = self.switch_project(candidate, epoch, workflow) else { return false };
+        let Some(Changed { devices, voice }) = self.switch_project(candidate, epoch, workflow) else { return false };
         // The new values count from the switch on. What follows them asks the system for its
         // devices, and so waits for the locks of the switch to go.
         self.audio_devices().follow_node_choices(&devices);
         if voice && let Some(voice) = self.voice() {
             voice.apply_nodes();
         }
-        if voice || engines || !devices.is_empty() {
-            self.readiness_watch().poke();
-        }
+        self.readiness_watch().poke();
         true
     }
 
@@ -1425,10 +1421,10 @@ impl Core {
             let values = candidate.node_values();
             let devices = self.audio_devices().set_node_choices([values.mic.clone(), values.speaker.clone()]);
             let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
-            let engines = self.transcription().set_node_engines(values.recognition);
+            let _ = self.transcription().set_node_engines(values.recognition);
             *selected = (workflow || candidate.id != 0).then_some(candidate);
             state.running = true;
-            changed = Some(Changed { devices, voice, engines });
+            changed = Some(Changed { devices, voice });
             true
         };
         let done = match self.adapters().filter(|_| send) {

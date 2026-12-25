@@ -187,6 +187,8 @@ pub struct NodeConfigSummary {
     pub quick_chat_hotkey: Option<String>,
     pub asr_model: String,
     pub asr_device: String,
+    /// True when Listening runs on its own dedicated `AsrListening` model/server rather than sharing `Profile::Asr`.
+    pub asr_listening_apart: bool,
     /// The model named for a speech.cpp server the user runs, which recognizes in place of the
     /// app's own.
     pub asr_external: Option<String>,
@@ -298,6 +300,7 @@ impl NodeConfigSummary {
             quick_chat_hotkey,
             asr_model: asr_profile.model.clone(),
             asr_device: asr_profile.device.clone(),
+            asr_listening_apart: asr_profile.listening_apart(),
             asr_external: (!transcription.realtime.bundled()).then_some(transcription.realtime.model),
             recognition_services,
             services_run: config.environment().platform == CorePlatform::Windows,
