@@ -131,12 +131,23 @@ impl SharedState {
         if result["desktop_caption"] == false {
             return None;
         }
-        let whole = |origin, key: Option<&str>, original: &str| Line {
-            origin,
-            key: key.unwrap_or_default().to_owned(),
-            original: original.to_owned(),
-            translation: extract_translations(result).join(" / "),
-            preview: false,
+        let whole = |origin, key: Option<&str>, original: &str| {
+            let caption_original = result
+                .get("caption_text")
+                .and_then(Value::as_str)
+                .unwrap_or(original);
+            let caption_translation = result
+                .get("caption_translated_text")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| extract_translations(result).join(" / "));
+            Line {
+                origin,
+                key: key.unwrap_or_default().to_owned(),
+                original: caption_original.to_owned(),
+                translation: caption_translation,
+                preview: false,
+            }
         };
         let line = match endpoint {
             "/run/realtime_caption" => self.step(result, overlay, now)?,

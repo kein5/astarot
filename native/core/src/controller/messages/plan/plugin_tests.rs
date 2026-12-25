@@ -941,7 +941,8 @@ fn plugin_that_cannot_run_says_why() {
     assert_eq!(why(&|p| drop(p.graph.disconnect_edge(&input, "text", id, "text"))), Some(Refusal::NoInput));
     assert_eq!(why(&|p| drop(p.graph.disconnect_edge(id, "text", &output, "text"))), Some(Refusal::NoOutput));
     assert_eq!(why(&|p| drop(p.graph.set_node_enabled(&input, false))), Some(Refusal::Off));
-    assert_eq!(why(&|p| drop(rewire(p, "core.caption"))), Some(Refusal::Output));
+    assert_eq!(why(&|p| drop(rewire(p, "core.caption"))), None, "Tier 2 allows plugins before captions");
+    assert_eq!(why(&|p| drop(rewire(p, "core.glossary"))), Some(Refusal::Output));
     assert_eq!(why(&|p| drop(rewire(p, "core.plugin"))), Some(Refusal::Output));
     assert_eq!(why(&|p| drop(rewire(p, "core.chatbox"))), Some(Refusal::Chatbox));
     let same = |p: &mut Project| {

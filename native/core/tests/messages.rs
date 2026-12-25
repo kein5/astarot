@@ -2126,3 +2126,108 @@ fn shared_upstream_plugin_deduplicates_across_fanout_and_cancels_sink_on_ocr_gua
     assert_eq!(core.plugin_fault(p.id, &ocr_sink), None);
     run.ui.stop();
 }
+
+#[cfg(unix)]
+#[test]
+fn plugin_before_caption_transforms_overlay_runs_async_and_never_falls_back_on_failure_or_filter() {
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "OVERLAY_LARGE_LOG": true,
+            "MIC_WORD_FILTER": ["secret"],
+        }),
+        None,
+    );
+    let core = run.ui.backend.core().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let gate = dir.path().join("cap.go");
+    let manifest = json!({
+        "id": "org.example.cap",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "cap_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "cap_ok", "name": "Cap OK", "category": "transform", "kind": "text.final"},
+            {"id": "cap_filter", "name": "Cap Filter", "category": "transform", "kind": "text.final"},
+            {"id": "cap_fail", "name": "Cap Fail", "category": "transform", "kind": "text.final"}
+        ]
+    });
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("cap_plugin"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"cap_fail\"'; then\n  exit 1\nfi\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"cap_filter\"'; then\n  printf '{{\"text\":\"contains secret\"}}\\n'\n  exit 0\nfi\nwhile [ ! -f '{}' ]; do /bin/sleep 0.02; done\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nprintf '{{\"text\":\"[CAP] %s\"}}\\n' \"$text\"\n",
+            gate.display(),
+        ),
+    )
+    .unwrap();
+    let entry = core
+        .install_plugin(&astarot_core::plugin::Candidate::read(dir.path()).unwrap(), None)
+        .unwrap()
+        .entry;
+
+    let build = |declared: &str| {
+        let mut p = core.default_project().duplicate(format!("cap-{declared}"));
+        p.graph.nodes.clear();
+        p.graph.edges.clear();
+        let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+        let cap_plug = p.graph.add_node("core.plugin", [200, 0]).unwrap();
+        let caption = p.graph.add_node("core.caption", [450, 0]).unwrap();
+        let cb = p.graph.add_node("core.chatbox", [450, 180]).unwrap();
+        let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+        cb_node.confirm_consent();
+        cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+        cb_node.settings.insert("enabled".into(), json!(true));
+        entry.bind_node(&mut p, &cap_plug, Some(declared)).unwrap();
+        p.graph.connect_ports(&chat, "text", &cap_plug, "text").unwrap();
+        p.graph.connect_ports(&cap_plug, "text", &caption, "text").unwrap();
+        p.graph.connect_ports(&chat, "text", &cb, "text").unwrap();
+        core.enable_plugin(&mut p, &cap_plug).unwrap();
+        core.save_project(p).unwrap()
+    };
+
+    // 1. Slow caption plugin transforms overlay & desktop caption without delaying chatbox.
+    let (overlay_tx, overlay_rx) = channel();
+    core.set_message_hooks(
+        Some(Arc::new(move |event: &OverlayMessage| {
+            overlay_tx.send(event.clone()).unwrap();
+            Ok(())
+        })),
+        None,
+    );
+    let p_ok = build("cap_ok");
+    assert!(core.select_project(p_ok, core.delivery_epoch()));
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "c1", "message": "hello"})));
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("hello"));
+    assert!(overlay_rx.try_recv().is_err(), "caption waits for plugin while chatbox already sent");
+    std::fs::write(&gate, "go").unwrap();
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    assert_eq!(reply["result"]["caption_text"], json!("[CAP] hello"));
+    let shown = overlay_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(shown.message.as_deref(), Some("[CAP] hello"));
+
+    // 2. Word-filtered caption plugin result suppresses overlay & desktop caption (no original fallback).
+    let p_filter = build("cap_filter");
+    assert!(core.select_project(p_filter, core.delivery_epoch()));
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "c2", "message": "clean"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["desktop_caption"], json!(false), "{reply}");
+    assert!(reply["result"]["output_failures"].as_array().is_some_and(|a| a.iter().any(|f| f["output"] == "caption")));
+    assert!(overlay_rx.try_recv().is_err(), "filtered caption must not draw original text");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("clean"));
+
+    // 3. Failing caption plugin suppresses overlay & desktop caption while chatbox still delivers.
+    let p_fail = build("cap_fail");
+    assert!(core.select_project(p_fail, core.delivery_epoch()));
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "c3", "message": "safe"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["desktop_caption"], json!(false), "{reply}");
+    assert!(overlay_rx.try_recv().is_err(), "failed caption must not draw original text");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("safe"));
+    run.ui.stop();
+}

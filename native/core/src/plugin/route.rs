@@ -162,7 +162,7 @@ impl Route {
                 return Err(Refusal::Output);
             }
             let res = match target.kind.as_str() {
-                kind if is_file_sink(kind) => {
+                kind if is_file_sink(kind) || kind == "core.caption" => {
                     out.push(RouteDestination {
                         target: target.id.clone(),
                         sink: target.kind.clone(),
@@ -383,7 +383,7 @@ impl Route {
                 .edges
                 .iter()
                 .filter(|e| e.to[0] == dest.target && e.from[0] != last_hop);
-            if dest.sink == "core.chatbox" {
+            if matches!(dest.sink.as_str(), "core.chatbox" | "core.caption") {
                 let same_source_competes = other_inputs.into_iter().any(|e| {
                     g.nodes
                         .iter()
@@ -554,6 +554,21 @@ impl FreeGraph {
                 })
         })?;
         self.assemble_chain(leaf)
+    }
+    /// Resolves the ordered chain of enabled plugin [`Route`]s feeding `core.caption` from
+    /// `source`, along with whether the chain sits after `core.translate`.
+    pub(crate) fn plugin_caption_chain(&self, source: &str) -> Option<(Vec<Route>, bool)> {
+        let leaf = self.plugin_routes().find(|r| {
+            r.source == source
+                && r.destinations.iter().any(|d| {
+                    d.sink == "core.caption"
+                        && d.downstream_plugins.is_empty()
+                        && self.node_is_enabled_in_graph(&d.target)
+                })
+        })?;
+        let after_translate = leaf.after_translate;
+        let chain = self.assemble_chain(leaf)?;
+        Some((chain, after_translate))
     }
     /// Resolves all enabled output-only sink plugin chains reachable from `source`,
     /// returning `(ordered_routes, after_translate)` for each sink node.
