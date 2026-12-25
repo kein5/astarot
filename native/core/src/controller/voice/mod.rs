@@ -1555,7 +1555,64 @@ impl Voice {
             return Reply::status(500, "Internal error");
         }
         core.audio_devices().stop_virtual_mic_check();
-        ok(self.route_status())
+        let status = self.route_status();
+        core.live().record_mute_origin(
+            crate::controller::live::MuteOrigin::User,
+            self.live_route_id(),
+            true,
+        );
+        ok(status)
+    }
+
+    /// Output-only mute for live CLI: blocks the voice output route without cancelling audition,
+    /// Talk AI replies, or virtual microphone checks.
+    pub(crate) fn mute_output_only(&self) -> Result<Value, &'static str> {
+        let status = self.route.status();
+        if status.closed {
+            return Err("voice_route_closed");
+        }
+        if self.route.mute().is_err() {
+            return Err("voice_route_mute_failed");
+        }
+        Ok(self.route_status())
+    }
+
+    /// Output-only unmute for live CLI: resumes the voice output route only.
+    pub(crate) fn resume_output_only(&self) -> Result<Value, String> {
+        let status = self.route.status();
+        if status.closed || status.preparing || status.pending || status.error.is_some() {
+            return Err("voice_route_unavailable".into());
+        }
+        self.route.resume().map_err(|err| err.code().to_owned())?;
+        Ok(self.route_status())
+    }
+
+    /// Internal route identifier used to bind live CLI observation tokens to the active output route.
+    pub(crate) fn live_route_id(&self) -> String {
+        let status = self.route.status();
+        if self.windows {
+            let output = self.bus.settings().output_device.clone();
+            if output.is_empty() {
+                "windows:default".into()
+            } else {
+                format!("windows:{output}")
+            }
+        } else if status.managed {
+            "linux:managed".into()
+        } else {
+            "linux:direct".into()
+        }
+    }
+
+    pub(crate) fn live_route_snapshot(&self) -> Value {
+        self.route_status()
+    }
+
+    pub(crate) fn audition_active(&self) -> bool {
+        matches!(
+            self.audition.status()["phase"].as_str(),
+            Some("preparing" | "recording" | "playing" | "converting")
+        )
     }
 
     /// A voice audition (#415), on the monitor output only: the fixed sentence by the profile's
@@ -1830,7 +1887,12 @@ impl Voice {
 
     fn resume(&self) -> Reply {
         match self.route.resume() {
-            Ok(()) => ok(self.route_status()),
+            Ok(()) => {
+                if let Some(core) = self.core() {
+                    core.live().record_unmute(self.live_route_id());
+                }
+                ok(self.route_status())
+            }
             Err(error) => refused(409, error.code()),
         }
     }

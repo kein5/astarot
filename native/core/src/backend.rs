@@ -172,6 +172,9 @@ impl Backend {
         let stamp_core = Arc::clone(&core);
         let stamp: dispatch::Stamp = Arc::new(move |endpoint, data| stamp_core.stamp(endpoint, data));
         let dispatcher = Dispatcher::new(routes, output, Some(stamp));
+        core.live().set_feature_starter(Arc::new(
+            controller::live::DispatcherFeatureStarter::new(Arc::clone(&dispatcher)),
+        ));
         dispatcher.start(options.workers);
         let inner = Arc::new(Inner {
             core: Arc::clone(&core),

@@ -153,6 +153,157 @@ impl Core {
         *deleted = None;
         Ok(project)
     }
+
+    /// Live CLI deletion (D6, D10, D16):
+    /// - Requires exact ID, revision, and name match (no trim/case-fold/normalization).
+    /// - Refuses default (0), active/applied, running, UI-dirty, and unresolved workflows.
+    /// - Keeps the CLI 1-slot undo completely separate from the UI's `self.delivery.deleted`.
+    pub fn delete_workflow_from_cli(
+        &self,
+        id: u64,
+        expected_rev: u64,
+        confirm_name: &str,
+        dry_run: bool,
+    ) -> Result<Value, super::graph::PlanError> {
+        use super::graph::PlanError::*;
+        if id == 0 {
+            return Err(PolicyDenied);
+        }
+        let _order_guard = self.delivery.deleted.lock().unwrap();
+        if self.active_project().is_some_and(|p| p.id == id)
+            || self.running_workflow().is_some_and(|p| p.id == id && !self.live_busy_reasons().is_empty())
+        {
+            return Err(WorkflowBusy(vec!["active_workflow".into()]));
+        }
+        if self.live.editor_snapshot().is_dirty_or_unsynced_for(id) {
+            return Err(EditorDirty);
+        }
+        let Some((current, data)) = self.read_project_raw(id) else {
+            return Err(NotFound);
+        };
+        if !current.unresolved.is_empty() {
+            return Err(UnresolvedNodes);
+        }
+        if current.revision != expected_rev || current.name != confirm_name {
+            return Err(RevisionConflict);
+        }
+
+        let replaces_cli_undo = self.live.peek_cli_undo().map(|(uid, uname)| {
+            json!({
+                "id": uid,
+                "name": uname,
+            })
+        });
+        if dry_run {
+            return Ok(json!({
+                "dryRun": true,
+                "id": current.id,
+                "revision": current.revision,
+                "name": current.name,
+                "nodeCount": current.graph.nodes.len(),
+                "replacesCliUndo": replaces_cli_undo,
+            }));
+        }
+
+        // Reserve ID in both workflow-order.json and workflow-reserved.json BEFORE deleting.
+        let ids: Vec<_> = self.saved_projects().iter().map(|p| p.id).collect();
+        self.store_order(&ids).map_err(super::graph::PlanError::from)?;
+
+        let path = self.project_path(id);
+        let delete_res = config::retry_held_open(&path, || {
+            if self.active_project().is_some_and(|p| p.id == id) {
+                return Err(ErrorKind::ResourceBusy.into());
+            }
+            if self.live.editor_snapshot().is_dirty_or_unsynced_for(id) {
+                return Err(ErrorKind::AlreadyExists.into());
+            }
+            let Some((recheck, recheck_data)) = self.read_project_raw(id) else {
+                return Err(ErrorKind::NotFound.into());
+            };
+            if recheck.revision != expected_rev
+                || recheck.name != confirm_name
+                || recheck_data != data
+            {
+                return Err(ErrorKind::AlreadyExists.into());
+            }
+            config::delete_project(&path, &data)
+        });
+        if let Err(err) = delete_res {
+            return Err(match err.kind() {
+                ErrorKind::ResourceBusy => WorkflowBusy(vec!["active_workflow".into()]),
+                ErrorKind::NotFound => NotFound,
+                ErrorKind::AlreadyExists => {
+                    if self.live.editor_snapshot().is_dirty_or_unsynced_for(id) {
+                        EditorDirty
+                    } else {
+                        RevisionConflict
+                    }
+                }
+                _ => super::graph::PlanError::from(err),
+            });
+        }
+
+        let token = self.live.store_cli_undo(id, current.name.clone(), data);
+        Ok(json!({
+            "deleted": true,
+            "id": current.id,
+            "revision": current.revision,
+            "name": current.name,
+            "nodeCount": current.graph.nodes.len(),
+            "undoToken": token,
+            "replacedCliUndo": replaces_cli_undo,
+        }))
+    }
+
+    /// Restores only the most recent CLI deletion matching `token` (D10).
+    /// Never overwrites an existing workflow file and never touches the UI undo slot.
+    pub fn undo_delete_workflow_from_cli(
+        &self,
+        token: &str,
+    ) -> Result<Project, super::graph::PlanError> {
+        use super::graph::PlanError::*;
+        let _order_guard = self.delivery.deleted.lock().unwrap();
+        let entry = self.live.match_cli_undo(token)?;
+        let path = self.project_path(entry.id);
+        if path.exists() {
+            return Err(RevisionConflict);
+        }
+        let project = Project::decode(&entry.data)
+            .ok_or_else(|| ValidationFailed(vec!["corrupt undo workflow payload".into()]))?;
+        write_file(&path, None, &entry.data).map_err(super::graph::PlanError::from)?;
+        self.live.clear_cli_undo_if_token(token);
+        Ok(project)
+    }
+
+    /// Reorders saved workflows from CLI after verifying `--expected-order` (D6).
+    pub fn reorder_workflows_from_cli(
+        &self,
+        ids: &[u64],
+        expected_order: &[u64],
+    ) -> Result<Vec<u64>, super::graph::PlanError> {
+        use super::graph::PlanError::*;
+        let _order_guard = self.delivery.deleted.lock().unwrap();
+        let current_order: Vec<u64> = self.saved_projects().iter().map(|p| p.id).collect();
+        if current_order != expected_order {
+            return Err(RevisionConflict);
+        }
+        if ids.contains(&0) {
+            return Err(ValidationFailed(vec![
+                "default workflow (id 0) is pinned first and must not be included in reorder".into(),
+            ]));
+        }
+        let mut sorted_req = ids.to_vec();
+        let mut sorted_cur = current_order.clone();
+        sorted_req.sort_unstable();
+        sorted_cur.sort_unstable();
+        if sorted_req != sorted_cur {
+            return Err(ValidationFailed(vec![
+                "reorder requires an exact permutation of all saved workflow IDs".into(),
+            ]));
+        }
+        self.store_order(ids).map_err(super::graph::PlanError::from)?;
+        Ok(ids.to_vec())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

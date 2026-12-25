@@ -686,6 +686,22 @@ groups! {
         workflow_sidebar_collapsed: bool = WORKFLOW_SIDEBAR_COLLAPSED,
         /// The width the user gave the open sidebar, in logical pixels at 100%. 0: the app picks it.
         workflow_sidebar_width: i64 = WORKFLOW_SIDEBAR_WIDTH,
+        /// Master opt-in switch for the live CLI IPC server (ADR-029). Off by default.
+        live_cli_enabled: bool = LIVE_CLI_ENABLED,
+        /// Stage 2: allow live CLI workflow creation, editing, deletion, undo-delete and reorder.
+        live_cli_allow_workflow_write: bool = LIVE_CLI_ALLOW_WORKFLOW_WRITE,
+        /// Stage 2: allow live CLI workflow switching while all features are completely idle.
+        live_cli_allow_workflow_switch: bool = LIVE_CLI_ALLOW_WORKFLOW_SWITCH,
+        /// Stage 3: allow live CLI to start translation, listening and chat reading.
+        live_cli_allow_start_passive: bool = LIVE_CLI_ALLOW_START_PASSIVE,
+        /// Stage 3: allow live CLI to start microphone input.
+        live_cli_allow_start_mic: bool = LIVE_CLI_ALLOW_START_MIC,
+        /// Stage 3: allow live CLI to start TTS and voice conversion.
+        live_cli_allow_start_voice_out: bool = LIVE_CLI_ALLOW_START_VOICE_OUT,
+        /// Stage 3: allow live CLI output-only mute.
+        live_cli_allow_voice_mute: bool = LIVE_CLI_ALLOW_VOICE_MUTE,
+        /// Stage 3: allow live CLI output unmute, including user-applied mute, with audit and notice.
+        live_cli_allow_voice_unmute: bool = LIVE_CLI_ALLOW_VOICE_UNMUTE,
     }
 
     /// The main switches of this run: they start off at every launch.

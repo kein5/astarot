@@ -1217,6 +1217,7 @@ impl Core {
 
     pub fn revoke_delivery(&self) -> u64 {
         let epoch = self.delivery.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        self.live.bump_stop_generation();
         self.stop_plugins();
         self.stop_files();
         epoch
@@ -1227,6 +1228,7 @@ impl Core {
     pub fn revoke_delivery_since(&self, epoch: u64) -> Option<u64> {
         let next = epoch.wrapping_add(1);
         self.delivery.epoch.compare_exchange(epoch, next, Ordering::AcqRel, Ordering::Acquire).ok()?;
+        self.live.bump_stop_generation();
         self.stop_plugins();
         self.stop_files();
         Some(next)
@@ -1236,18 +1238,18 @@ impl Core {
         self.delivery.epoch.load(Ordering::Acquire)
     }
 
-    fn project_path(&self, id: u64) -> std::path::PathBuf {
+    pub(crate) fn project_path(&self, id: u64) -> std::path::PathBuf {
         self.config().path().with_file_name(format!("{id}.astarot-graph.json"))
     }
 
-    fn read_project_raw(&self, id: u64) -> Option<(Project, Value)> {
+    pub(crate) fn read_project_raw(&self, id: u64) -> Option<(Project, Value)> {
         let data = crate::config::project_file::read(&self.project_path(id)).ok()?;
         let mut item = Project::decode_local(&data, Some(&self.plugin_root())).filter(|item| item.id == id && id != 0 && item.revision > 0)?;
         item.follow_settings(self.config());
         Some((item, data))
     }
 
-    fn read_project(&self, id: u64) -> Option<Project> {
+    pub(crate) fn read_project(&self, id: u64) -> Option<Project> {
         self.read_project_raw(id).map(|(item, _)| item)
     }
 
@@ -1432,6 +1434,186 @@ impl Core {
             None => commit(),
         };
         changed.filter(|_| done)
+    }
+
+    /// Collects all active busy reasons that prevent a live standby workflow switch (D4).
+    ///
+    /// Note that `lifecycle.running == true` (applied standby) is NOT a busy reason when every
+    /// feature, RVC, Talk AI, file saving/finalizing/stopping, phrase recording, and pending start
+    /// are off.
+    pub fn live_busy_reasons(&self) -> Vec<String> {
+        let mut reasons = Vec::new();
+        const NAMES: [&str; 6] = [
+            "translation",
+            "mic_input",
+            "listening",
+            "ocr",
+            "tts",
+            "rvc",
+        ];
+        for (active, name) in self.active_features().into_iter().zip(NAMES) {
+            if active {
+                reasons.push(name.to_owned());
+            }
+        }
+        if !self.voice_target_idle("rvc") && !reasons.iter().any(|r| r == "rvc") {
+            reasons.push("rvc".to_owned());
+        }
+        if self.talk_ai_active() {
+            reasons.push("talk_ai".to_owned());
+        }
+        let file_status = self.file_status();
+        if self.saving_files() {
+            reasons.push("saving_files".to_owned());
+        }
+        if !file_status.finalizing.is_empty() {
+            reasons.push("finalizing_files".to_owned());
+        }
+        if file_status.stopping {
+            reasons.push("stopping_files".to_owned());
+        }
+        if self.recording_phrase() {
+            reasons.push("recording_phrase".to_owned());
+        }
+        if self.delivery.lifecycle.lock().unwrap().starting != 0 {
+            reasons.push("feature_starting".to_owned());
+        }
+        reasons
+    }
+
+    /// Switches the applied workflow in standby ONLY when every feature, RVC, Talk AI, file
+    /// saving/finalizing/stopping, phrase recording, and start transition are completely idle.
+    ///
+    /// Never calls `stop_files()` or stops any running feature (D4). Rejects with `WorkflowBusy`
+    /// (exit 5) when busy, and `EditorDirty` (exit 4) when the target workflow is being edited
+    /// with unsaved changes in the UI (D5).
+    pub fn activate_workflow_if_idle(
+        &self,
+        id: u64,
+        expected_rev: Option<u64>,
+    ) -> Result<Project, graph::PlanError> {
+        use graph::PlanError::*;
+        if self.shutdown_requested() {
+            return Err(LiveUnavailable);
+        }
+        let reasons = self.live_busy_reasons();
+        if !reasons.is_empty() {
+            return Err(WorkflowBusy(reasons));
+        }
+        let editor_before = self.live.editor_snapshot();
+        if editor_before.is_dirty_or_unsynced_for(id) {
+            return Err(EditorDirty);
+        }
+
+        let mut candidate = if id == 0 {
+            if expected_rev.is_some_and(|r| r != 0) {
+                return Err(RevisionConflict);
+            }
+            self.default_project()
+        } else {
+            let Some(project) = self.read_project(id) else {
+                return Err(NotFound);
+            };
+            if !project.unresolved.is_empty() {
+                return Err(UnresolvedNodes);
+            }
+            if expected_rev.is_some_and(|r| r != project.revision) {
+                return Err(RevisionConflict);
+            }
+            project
+        };
+
+        let default = self.default_project();
+        if !candidate.provider_matches(&default) {
+            return Err(ValidationFailed(vec![
+                "translation engine on the workflow's selected tab does not match the app".into(),
+            ]));
+        }
+
+        let epoch = self.delivery_epoch();
+        let generation = {
+            let state = self.delivery.lifecycle.lock().unwrap();
+            if state.starting != 0 {
+                return Err(WorkflowBusy(vec!["feature_starting".into()]));
+            }
+            state.generation
+        };
+
+        let _languages = self.language_lock.lock().unwrap();
+        let mut selected = self.delivery.selected.write().unwrap();
+
+        let editor_now = self.live.editor_snapshot();
+        if editor_now.generation != editor_before.generation || editor_now.is_dirty_or_unsynced_for(id) {
+            return Err(EditorDirty);
+        }
+        if !self.delivery.current(epoch) || !self.can_select_project(&candidate) {
+            return Err(RevisionConflict);
+        }
+        let send = candidate.id != 0
+            && self.config().read(crate::config::keys::SEND_MESSAGE_TO_VRC)
+            && ["mic_chatbox", "chat_chatbox"]
+                .iter()
+                .any(|rid| candidate.routes.get(rid).on);
+        if candidate.id == 0 {
+            candidate.enforce_consent(false);
+        }
+
+        let mut changed = None;
+        let committed_project = candidate.clone();
+        let commit = || {
+            let mut state = self.delivery.lifecycle.lock().unwrap();
+            if state.generation != generation
+                || state.starting != 0
+                || self.saving_files()
+                || !self.file_status().finalizing.is_empty()
+                || self.file_status().stopping
+                || self.active_features().contains(&true)
+                || !self.voice_target_idle("rvc")
+                || self.recording_phrase()
+                || self
+                    .delivery
+                    .epoch
+                    .compare_exchange(epoch, epoch.wrapping_add(1), Ordering::AcqRel, Ordering::Acquire)
+                    .is_err()
+            {
+                return false;
+            }
+            if !self
+                .plugins
+                .reset_if(false, || self.delivery.current(epoch.wrapping_add(1)))
+            {
+                return false;
+            }
+            let values = candidate.node_values();
+            let devices = self
+                .audio_devices()
+                .set_node_choices([values.mic.clone(), values.speaker.clone()]);
+            let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
+            let _ = self.transcription().set_node_engines(values.recognition);
+            *selected = Some(candidate);
+            state.running = true;
+            changed = Some(Changed { devices, voice });
+            true
+        };
+        let done = match self.adapters().filter(|_| send) {
+            Some(adapters) => adapters.with_workflow_osc(commit),
+            None => commit(),
+        };
+        drop(selected);
+        drop(_languages);
+        let Some(Changed { devices, voice }) = changed.filter(|_| done) else {
+            let reasons = self.live_busy_reasons();
+            if !reasons.is_empty() {
+                return Err(WorkflowBusy(reasons));
+            }
+            return Err(RevisionConflict);
+        };
+        self.audio_devices().follow_node_choices(&devices);
+        if voice && let Some(voice) = self.voice() {
+            voice.apply_nodes();
+        }
+        self.readiness_watch().poke();
+        Ok(committed_project)
     }
 
     pub fn talk_ai_active(&self) -> bool {

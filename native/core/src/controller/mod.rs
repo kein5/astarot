@@ -25,6 +25,7 @@ mod overlay;
 mod languages;
 pub mod legacy_weights;
 mod lifecycle;
+pub mod live;
 mod lock_order;
 pub mod messages;
 mod microphone;
@@ -257,6 +258,8 @@ pub struct Core {
     safe_mode_holds: resource_budget::SafeModeHoldLog,
     /// The term dictionaries, kept until the vocabulary changes ([`terms`], #2049).
     terms: terms::TermCache,
+    /// Opt-in live CLI control state (ADR-029).
+    live: live::LiveState,
 }
 
 impl Core {
@@ -311,7 +314,12 @@ impl Core {
             budget_starts: resource_budget::Starts::default(),
             safe_mode_holds: resource_budget::SafeModeHoldLog::default(),
             terms: terms::TermCache::default(),
+            live: live::LiveState::new(),
         })
+    }
+
+    pub fn live(&self) -> &live::LiveState {
+        &self.live
     }
 
     pub fn config(&self) -> &Arc<Config> {

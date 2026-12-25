@@ -5326,6 +5326,46 @@
       "default": 0
     },
     {
+      "key": "LIVE_CLI_ENABLED",
+      "kind": "immediate",
+      "default": false
+    },
+    {
+      "key": "LIVE_CLI_ALLOW_WORKFLOW_WRITE",
+      "kind": "immediate",
+      "default": false
+    },
+    {
+      "key": "LIVE_CLI_ALLOW_WORKFLOW_SWITCH",
+      "kind": "immediate",
+      "default": false
+    },
+    {
+      "key": "LIVE_CLI_ALLOW_START_PASSIVE",
+      "kind": "immediate",
+      "default": false
+    },
+    {
+      "key": "LIVE_CLI_ALLOW_START_MIC",
+      "kind": "immediate",
+      "default": false
+    },
+    {
+      "key": "LIVE_CLI_ALLOW_START_VOICE_OUT",
+      "kind": "immediate",
+      "default": false
+    },
+    {
+      "key": "LIVE_CLI_ALLOW_VOICE_MUTE",
+      "kind": "immediate",
+      "default": false
+    },
+    {
+      "key": "LIVE_CLI_ALLOW_VOICE_UNMUTE",
+      "kind": "immediate",
+      "default": false
+    },
+    {
       "key": "SELECTED_PLAMO_MODEL",
       "kind": "saved",
       "default": null

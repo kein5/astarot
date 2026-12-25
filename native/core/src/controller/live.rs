@@ -1,0 +1,1440 @@
+//! Allowlisted live CLI control service and safety boundaries (ADR-029).
+//!
+//! All live operations are disabled by default (`LIVE_CLI_ENABLED = false`) and split into
+//! independent risk-tiered toggles. Permanent prohibitions (stopping running features, shutting
+//! down, switching busy workflows, granting consent, reading/writing API keys or conversation
+//! transcripts) are structurally absent from [`LiveRequest`].
+
+use super::Core;
+use super::messages::plan::{
+    Project,
+    graph::{GraphOp, Library, PlanError, Request as FileRequest, Response as FileResponse, Summary},
+};
+use crate::config::{Config, keys};
+use crate::dispatch::Dispatcher;
+use crate::protocol::Reply;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::VecDeque,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+/// Live protocol version spoken between `astarot-cli` and the running app.
+pub const LIVE_PROTOCOL_VERSION: u32 = 1;
+
+/// Maximum NDJSON frame size in bytes (256 KiB).
+pub const MAX_LIVE_FRAME_BYTES: usize = 256 * 1024;
+
+/// Maximum concurrent live IPC client connections.
+pub const MAX_LIVE_CONNECTIONS: usize = 8;
+
+/// Risk-split capability flags for live CLI operations. All default to `false`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveCapabilities {
+    pub workflow_write: bool,
+    pub workflow_switch: bool,
+    pub start_passive: bool,
+    pub start_mic: bool,
+    pub start_voice_out: bool,
+    pub voice_mute: bool,
+    pub voice_unmute: bool,
+}
+
+impl LiveCapabilities {
+    pub fn from_config(config: &Config) -> Self {
+        Self {
+            workflow_write: config.read(keys::LIVE_CLI_ALLOW_WORKFLOW_WRITE),
+            workflow_switch: config.read(keys::LIVE_CLI_ALLOW_WORKFLOW_SWITCH),
+            start_passive: config.read(keys::LIVE_CLI_ALLOW_START_PASSIVE),
+            start_mic: config.read(keys::LIVE_CLI_ALLOW_START_MIC),
+            start_voice_out: config.read(keys::LIVE_CLI_ALLOW_START_VOICE_OUT),
+            voice_mute: config.read(keys::LIVE_CLI_ALLOW_VOICE_MUTE),
+            voice_unmute: config.read(keys::LIVE_CLI_ALLOW_VOICE_UNMUTE),
+        }
+    }
+
+    pub fn intersect(self, other: Self) -> Self {
+        Self {
+            workflow_write: self.workflow_write && other.workflow_write,
+            workflow_switch: self.workflow_switch && other.workflow_switch,
+            start_passive: self.start_passive && other.start_passive,
+            start_mic: self.start_mic && other.start_mic,
+            start_voice_out: self.start_voice_out && other.start_voice_out,
+            voice_mute: self.voice_mute && other.voice_mute,
+            voice_unmute: self.voice_unmute && other.voice_unmute,
+        }
+    }
+}
+
+/// Origin of the active voice output mute.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MuteOrigin {
+    #[default]
+    None,
+    User,
+    Cli,
+}
+
+impl MuteOrigin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::User => "user",
+            Self::Cli => "cli",
+        }
+    }
+}
+
+/// Snapshot of UI editor dirty state pushed into `Core` (non-blocking for RPC threads, D5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorState {
+    pub open_plan_id: Option<u64>,
+    pub dirty: bool,
+    pub generation: u64,
+    pub synced: bool,
+}
+
+impl Default for EditorState {
+    fn default() -> Self {
+        Self {
+            open_plan_id: None,
+            dirty: false,
+            generation: 0,
+            synced: true,
+        }
+    }
+}
+
+impl EditorState {
+    pub fn is_dirty_or_unsynced_for(&self, id: u64) -> bool {
+        !self.synced || (self.dirty && self.open_plan_id == Some(id))
+    }
+}
+
+/// Stage 3 startable features (asymmetric: start only, never stop).
+/// Talk AI and file recording are excluded permanently because they require interactive consent/confirmation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveFeature {
+    Translation,
+    Listening,
+    Ocr,
+    Mic,
+    Tts,
+    Rvc,
+}
+
+impl LiveFeature {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Translation => "translation",
+            Self::Listening => "listening",
+            Self::Ocr => "ocr",
+            Self::Mic => "mic",
+            Self::Tts => "tts",
+            Self::Rvc => "rvc",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "translation" => Some(Self::Translation),
+            "listening" => Some(Self::Listening),
+            "ocr" => Some(Self::Ocr),
+            "mic" => Some(Self::Mic),
+            "tts" => Some(Self::Tts),
+            "rvc" => Some(Self::Rvc),
+            _ => None,
+        }
+    }
+
+    fn active_index(self) -> usize {
+        match self {
+            Self::Translation => 0,
+            Self::Mic => 1,
+            Self::Listening => 2,
+            Self::Ocr => 3,
+            Self::Tts => 4,
+            Self::Rvc => 5,
+        }
+    }
+}
+
+/// Allowlisted typed live RPC requests.
+/// Stop operations, consent grants, secrets, Talk AI start, and file recording start are omitted by design.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum LiveRequest {
+    // Stage 1: read-only inspection
+    Status,
+    ListPlans,
+    GetPlan {
+        id: u64,
+    },
+    GetGraph {
+        id: u64,
+        #[serde(default)]
+        with_ports: bool,
+    },
+    ValidatePlan {
+        id: u64,
+    },
+    ValidateDocument {
+        bytes: Vec<u8>,
+        #[serde(default)]
+        graph: bool,
+    },
+    // Stage 2: workflow write & idle switch
+    MutateGraph {
+        id: u64,
+        ops: Vec<GraphOp>,
+        #[serde(default)]
+        expected_rev: Option<u64>,
+        #[serde(default)]
+        dry_run: bool,
+    },
+    SavePlan {
+        id: u64,
+        name: String,
+        #[serde(default)]
+        expected_rev: Option<u64>,
+        #[serde(default)]
+        dry_run: bool,
+    },
+    ExportPreset {
+        id: u64,
+        #[serde(default)]
+        expected_rev: Option<u64>,
+    },
+    ImportPreset {
+        bytes: Vec<u8>,
+        name: String,
+        #[serde(default)]
+        dry_run: bool,
+    },
+    DeleteWorkflow {
+        id: u64,
+        expected_rev: u64,
+        confirm_name: String,
+        #[serde(default)]
+        dry_run: bool,
+    },
+    UndoDeleteWorkflow {
+        token: String,
+    },
+    ReorderWorkflows {
+        ids: Vec<u64>,
+        expected_order: Vec<u64>,
+    },
+    ApplyWorkflow {
+        id: u64,
+        #[serde(default)]
+        expected_rev: Option<u64>,
+    },
+    // Stage 3: asymmetric start & output mute/unmute
+    StartFeature {
+        feature: LiveFeature,
+    },
+    MuteVoice,
+    UnmuteVoice {
+        expected_observation: String,
+    },
+}
+
+/// Monotonic watch event emitted to `live watch` subscribers.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveEvent {
+    pub seq: u64,
+    pub boot_generation: u64,
+    pub kind: String,
+    pub payload: Value,
+}
+
+/// UI notifications emitted by live operations (routed through `AppCommands` in PR 5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveUiEvent {
+    WorkflowsChanged,
+    WorkflowApplied { id: u64, revision: u64 },
+    FeatureStarted { feature: LiveFeature },
+    VoiceMutedByCli,
+    VoiceUnmutePending { request_id: u64, previous_origin: MuteOrigin },
+    VoiceUnmuteCommitted { request_id: u64, previous_origin: MuteOrigin },
+    VoiceUnmuteAborted { request_id: u64, reason: String },
+}
+
+/// Structured audit record for high-risk live operations (especially output unmute, D12 & D18).
+/// Contains only metadata — never speech text, API keys, nonces, or raw CLI arguments.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveAuditRecord {
+    pub timestamp_ms: u64,
+    pub request_id: u64,
+    pub phase: String,
+    pub actor: String,
+    pub action: String,
+    pub previous_mute_origin: MuteOrigin,
+    pub route_id: String,
+    pub outcome: String,
+    pub reason: Option<String>,
+}
+
+/// Persistent audit sink for mandatory unmute records (D12 & D18).
+pub trait LiveAuditSink: Send + Sync {
+    fn write(&self, record: &LiveAuditRecord) -> Result<(), String>;
+}
+
+/// Default audit sink appending JSONL to `<state_dir>/live-audit.log` even when diagnostic logs are off.
+pub struct FileAuditSink {
+    path: PathBuf,
+    lock: Mutex<()>,
+}
+
+impl FileAuditSink {
+    pub fn new(state_dir: &Path) -> Self {
+        Self {
+            path: state_dir.join("live-audit.log"),
+            lock: Mutex::new(()),
+        }
+    }
+}
+
+impl LiveAuditSink for FileAuditSink {
+    fn write(&self, record: &LiveAuditRecord) -> Result<(), String> {
+        let _guard = self.lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let line = serde_json::to_string(record).map_err(|e| e.to_string())?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .map_err(|e| e.to_string())?;
+        writeln!(file, "{line}").map_err(|e| e.to_string())?;
+        file.flush().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+/// UI notification sink for live operations.
+/// `register_unmute_notice` runs BEFORE unmuting output; failing it keeps output muted (D12).
+pub trait LiveUiSink: Send + Sync {
+    fn notify(&self, event: LiveUiEvent);
+    fn register_unmute_notice(&self, request_id: u64, previous_origin: MuteOrigin) -> Result<(), String>;
+    fn commit_unmute_notice(&self, request_id: u64, previous_origin: MuteOrigin) -> Result<(), String>;
+    fn cancel_unmute_notice(&self, request_id: u64, reason: &str);
+}
+
+#[derive(Default)]
+struct NoopUiSink;
+
+impl LiveUiSink for NoopUiSink {
+    fn notify(&self, _event: LiveUiEvent) {}
+    fn register_unmute_notice(&self, _request_id: u64, _previous_origin: MuteOrigin) -> Result<(), String> {
+        Ok(())
+    }
+    fn commit_unmute_notice(&self, _request_id: u64, _previous_origin: MuteOrigin) -> Result<(), String> {
+        Ok(())
+    }
+    fn cancel_unmute_notice(&self, _request_id: u64, _reason: &str) {}
+}
+
+/// Injectable feature starter so live Stage 3 start can invoke the real Dispatcher in production
+/// and deterministic fakes in tests (e.g., racing a user stop mid-start).
+pub trait LiveFeatureStarter: Send + Sync {
+    fn start(&self, core: &Core, feature: LiveFeature) -> Result<Value, PlanError>;
+}
+
+/// Real Dispatcher-backed feature starter (start endpoints only; never stop).
+pub struct DispatcherFeatureStarter {
+    dispatcher: Arc<Dispatcher>,
+}
+
+impl DispatcherFeatureStarter {
+    pub fn new(dispatcher: Arc<Dispatcher>) -> Self {
+        Self { dispatcher }
+    }
+}
+
+impl LiveFeatureStarter for DispatcherFeatureStarter {
+    fn start(&self, core: &Core, feature: LiveFeature) -> Result<Value, PlanError> {
+        let (endpoint, mut data) = match feature {
+            LiveFeature::Translation => ("/set/enable/translation", Value::Null),
+            LiveFeature::Mic => ("/set/enable/transcription_send", json!({})),
+            LiveFeature::Listening => ("/set/enable/transcription_receive", json!({})),
+            LiveFeature::Ocr => ("/set/enable/ocr_capture", Value::Null),
+            LiveFeature::Tts => {
+                let status = self
+                    .dispatcher
+                    .call(Some("/get/data/voice_status"), &Value::Null);
+                let generation = status
+                    .result
+                    .get("tts_generation")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                ("/run/enable_tts", json!({"generation": generation}))
+            }
+            LiveFeature::Rvc => ("/run/start_direct_voice", json!({})),
+        };
+        core.stamp(endpoint, &mut data);
+        let Reply { status, result } = self.dispatcher.call(Some(endpoint), &data);
+        if status == 200 {
+            Ok(result)
+        } else if status == 409 || status == 423 {
+            Err(PlanError::WorkflowBusy(vec![
+                result
+                    .get("error_code")
+                    .and_then(Value::as_str)
+                    .unwrap_or("feature_busy")
+                    .to_owned(),
+            ]))
+        } else {
+            Err(PlanError::ValidationFailed(vec![
+                result
+                    .get("error_code")
+                    .and_then(Value::as_str)
+                    .or_else(|| result.get("message").and_then(Value::as_str))
+                    .unwrap_or("feature start refused")
+                    .to_owned(),
+            ]))
+        }
+    }
+}
+
+/// Saved CLI deletion entry kept completely separate from UI's `Delivery::deleted` (D10).
+#[derive(Clone, Debug)]
+pub(crate) struct CliDeletedEntry {
+    pub id: u64,
+    pub token: String,
+    pub name: String,
+    pub data: Value,
+}
+
+#[derive(Default)]
+struct StartupPolicy {
+    /// True when `--enable-live-cli` was passed at app startup (this launch only, never saved).
+    startup_enabled: bool,
+    /// Cleared if the user disables live CLI in the UI during this launch.
+    override_cleared: bool,
+    /// Pre-approved capabilities snapshotted from config at launch when `--enable-live-cli` is used.
+    startup_cap: Option<LiveCapabilities>,
+    /// Last observed config snapshot to detect config writes and advance capability generation.
+    last_config: Option<(bool, LiveCapabilities)>,
+}
+
+#[derive(Default)]
+struct VoiceMuteTrack {
+    origin: MuteOrigin,
+    route_id: String,
+    observation_generation: u64,
+    pending_notice_recovery: Vec<u64>,
+}
+
+/// Shared live control state owned by [`Core`].
+pub struct LiveState {
+    boot_generation: u64,
+    capability_generation: AtomicU64,
+    stop_generation: AtomicU64,
+    audit_seq: AtomicU64,
+    event_seq: AtomicU64,
+    undo_seq: AtomicU64,
+    policy: Mutex<StartupPolicy>,
+    editor: RwLock<EditorState>,
+    cli_deleted: Mutex<Option<CliDeletedEntry>>,
+    voice_mute: Mutex<VoiceMuteTrack>,
+    events: Mutex<VecDeque<LiveEvent>>,
+    event_subscribers: Mutex<Vec<std::sync::mpsc::SyncSender<LiveEvent>>>,
+    audit_sink: RwLock<Option<Arc<dyn LiveAuditSink>>>,
+    ui_sink: RwLock<Arc<dyn LiveUiSink>>,
+    feature_starter: RwLock<Option<Arc<dyn LiveFeatureStarter>>>,
+}
+
+impl LiveState {
+    pub(crate) fn new() -> Self {
+        let boot_generation = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1)
+            .max(1);
+        Self {
+            boot_generation,
+            capability_generation: AtomicU64::new(1),
+            stop_generation: AtomicU64::new(1),
+            audit_seq: AtomicU64::new(0),
+            event_seq: AtomicU64::new(0),
+            undo_seq: AtomicU64::new(0),
+            policy: Mutex::new(StartupPolicy::default()),
+            editor: RwLock::new(EditorState::default()),
+            cli_deleted: Mutex::new(None),
+            voice_mute: Mutex::new(VoiceMuteTrack {
+                origin: MuteOrigin::None,
+                route_id: "default".into(),
+                observation_generation: 1,
+                pending_notice_recovery: Vec::new(),
+            }),
+            events: Mutex::new(VecDeque::with_capacity(64)),
+            event_subscribers: Mutex::new(Vec::new()),
+            audit_sink: RwLock::new(None),
+            ui_sink: RwLock::new(Arc::new(NoopUiSink)),
+            feature_starter: RwLock::new(None),
+        }
+    }
+
+    pub fn boot_generation(&self) -> u64 {
+        self.boot_generation
+    }
+
+    pub fn capability_generation(&self) -> u64 {
+        self.capability_generation.load(Ordering::Acquire)
+    }
+
+    pub fn stop_generation(&self) -> u64 {
+        self.stop_generation.load(Ordering::Acquire)
+    }
+
+    pub fn bump_stop_generation(&self) -> u64 {
+        self.stop_generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn bump_capability_generation(&self) -> u64 {
+        self.capability_generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// Enables live acceptance for THIS launch only (`--enable-live-cli`, D15).
+    /// Caps capabilities to what was already allowed in settings at launch and never writes config.
+    pub fn enable_for_launch(&self, config: &Config) {
+        let preapproved = LiveCapabilities::from_config(config);
+        let mut policy = self.policy.lock().unwrap();
+        policy.startup_enabled = true;
+        policy.override_cleared = false;
+        policy.startup_cap = Some(preapproved);
+        policy.last_config = Some((config.read(keys::LIVE_CLI_ENABLED), preapproved));
+        self.bump_capability_generation();
+    }
+
+    /// Called when the user disables live CLI in the UI: immediately overrides `--enable-live-cli`.
+    pub fn disable_from_ui(&self, config: &Config) {
+        let _ = config.write(keys::LIVE_CLI_ENABLED, false);
+        let mut policy = self.policy.lock().unwrap();
+        policy.override_cleared = true;
+        policy.startup_enabled = false;
+        policy.last_config = Some((false, LiveCapabilities::from_config(config)));
+        self.bump_capability_generation();
+        self.emit_event("live_disabled", json!({}));
+    }
+
+    /// Computes effective `(accepted, capabilities, capability_generation)` from live in-memory config.
+    pub fn effective_policy(&self, config: &Config) -> (bool, LiveCapabilities, u64) {
+        let cfg_enabled = config.read(keys::LIVE_CLI_ENABLED);
+        let cfg_caps = LiveCapabilities::from_config(config);
+        let mut policy = self.policy.lock().unwrap();
+        if let Some((prev_enabled, prev_caps)) = policy.last_config {
+            if prev_enabled != cfg_enabled || prev_caps != cfg_caps {
+                if prev_enabled && !cfg_enabled {
+                    policy.override_cleared = true;
+                    policy.startup_enabled = false;
+                }
+                self.capability_generation.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+        policy.last_config = Some((cfg_enabled, cfg_caps));
+        let cap_gen = self.capability_generation.load(Ordering::Acquire);
+        if cfg_enabled {
+            return (true, cfg_caps, cap_gen);
+        }
+        if policy.startup_enabled && !policy.override_cleared {
+            let capped = policy
+                .startup_cap
+                .unwrap_or_default()
+                .intersect(cfg_caps);
+            return (true, capped, cap_gen);
+        }
+        (false, LiveCapabilities::default(), cap_gen)
+    }
+
+    /// Marks that a desktop UI host is attached and must sync editor state before live apply/delete.
+    pub fn require_editor_sync(&self) {
+        let mut ed = self.editor.write().unwrap();
+        ed.synced = false;
+        ed.generation = ed.generation.wrapping_add(1);
+    }
+
+    /// Pushes the UI editor's current `(open_plan_id, dirty)` state into `Core` (D5).
+    pub fn update_editor_state(&self, open_plan_id: Option<u64>, dirty: bool) {
+        let mut ed = self.editor.write().unwrap();
+        let changed = !ed.synced || ed.open_plan_id != open_plan_id || ed.dirty != dirty;
+        ed.open_plan_id = open_plan_id;
+        ed.dirty = dirty;
+        ed.synced = true;
+        if changed {
+            ed.generation = ed.generation.wrapping_add(1);
+        }
+    }
+
+    pub fn editor_snapshot(&self) -> EditorState {
+        *self.editor.read().unwrap()
+    }
+
+    pub fn set_audit_sink(&self, sink: Arc<dyn LiveAuditSink>) {
+        *self.audit_sink.write().unwrap() = Some(sink);
+    }
+
+    pub fn set_ui_sink(&self, sink: Arc<dyn LiveUiSink>) {
+        *self.ui_sink.write().unwrap() = sink;
+    }
+
+    pub fn set_feature_starter(&self, starter: Arc<dyn LiveFeatureStarter>) {
+        *self.feature_starter.write().unwrap() = Some(starter);
+    }
+
+    pub fn record_mute_origin(&self, origin: MuteOrigin, route_id: String, already_muted_bump: bool) {
+        let mut track = self.voice_mute.lock().unwrap();
+        if !route_id.is_empty() {
+            track.route_id = route_id;
+        }
+        // Never overwrite an existing origin (e.g. User) with a subsequent CLI mute (D9/D12).
+        if track.origin == MuteOrigin::None || origin == MuteOrigin::User {
+            if track.origin == MuteOrigin::None {
+                track.origin = origin;
+            }
+        }
+        if already_muted_bump {
+            track.observation_generation = track.observation_generation.wrapping_add(1);
+        }
+    }
+
+    pub fn record_unmute(&self, route_id: String) {
+        let mut track = self.voice_mute.lock().unwrap();
+        if !route_id.is_empty() {
+            track.route_id = route_id;
+        }
+        track.origin = MuteOrigin::None;
+        track.observation_generation = track.observation_generation.wrapping_add(1);
+    }
+
+    pub fn voice_observation(&self, current_route_id: &str) -> (String, MuteOrigin, u64) {
+        let mut track = self.voice_mute.lock().unwrap();
+        if !current_route_id.is_empty() && track.route_id != current_route_id {
+            track.route_id = current_route_id.to_owned();
+            track.observation_generation = track.observation_generation.wrapping_add(1);
+        }
+        let token = format!(
+            "{}:{}:{}",
+            self.boot_generation, track.route_id, track.observation_generation
+        );
+        (token, track.origin, track.observation_generation)
+    }
+
+    pub fn pending_notice_recoveries(&self) -> Vec<u64> {
+        self.voice_mute.lock().unwrap().pending_notice_recovery.clone()
+    }
+
+    pub fn subscribe_events(&self) -> std::sync::mpsc::Receiver<LiveEvent> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        self.event_subscribers.lock().unwrap().push(tx);
+        rx
+    }
+
+    pub fn emit_event(&self, kind: &str, payload: Value) -> LiveEvent {
+        let seq = self.event_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let event = LiveEvent {
+            seq,
+            boot_generation: self.boot_generation,
+            kind: kind.to_owned(),
+            payload,
+        };
+        {
+            let mut ring = self.events.lock().unwrap();
+            if ring.len() >= 64 {
+                ring.pop_front();
+            }
+            ring.push_back(event.clone());
+        }
+        let mut subs = self.event_subscribers.lock().unwrap();
+        subs.retain(|tx| match tx.try_send(event.clone()) {
+            Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => true,
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false,
+        });
+        event
+    }
+
+    pub(crate) fn peek_cli_undo(&self) -> Option<(u64, String)> {
+        self.cli_deleted
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|e| (e.id, e.name.clone()))
+    }
+
+    pub(crate) fn store_cli_undo(&self, id: u64, name: String, data: Value) -> String {
+        let seq = self.undo_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let token = format!("cli-undo-{}-{id}-{seq}", self.boot_generation);
+        *self.cli_deleted.lock().unwrap() = Some(CliDeletedEntry {
+            id,
+            token: token.clone(),
+            name,
+            data,
+        });
+        token
+    }
+
+    pub(crate) fn match_cli_undo(&self, token: &str) -> Result<CliDeletedEntry, PlanError> {
+        let guard = self.cli_deleted.lock().unwrap();
+        let Some(entry) = guard.as_ref() else {
+            return Err(PlanError::NotFound);
+        };
+        if entry.token != token {
+            return Err(PlanError::RevisionConflict);
+        }
+        Ok(entry.clone())
+    }
+
+    pub(crate) fn clear_cli_undo_if_token(&self, token: &str) {
+        let mut guard = self.cli_deleted.lock().unwrap();
+        if guard.as_ref().is_some_and(|e| e.token == token) {
+            *guard = None;
+        }
+    }
+
+    fn audit_sink_for(&self, core: &Core) -> Arc<dyn LiveAuditSink> {
+        if let Some(sink) = self.audit_sink.read().unwrap().as_ref() {
+            return Arc::clone(sink);
+        }
+        Arc::new(FileAuditSink::new(&core.config().environment().state_dir))
+    }
+
+    fn ui_sink(&self) -> Arc<dyn LiveUiSink> {
+        Arc::clone(&self.ui_sink.read().unwrap())
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Computes all Stage 3 capabilities required to start `feature` under the currently applied graph.
+fn required_capabilities_for_start(
+    project: &Project,
+    feature: LiveFeature,
+) -> Result<Vec<&'static str>, PlanError> {
+    if !project.unresolved.is_empty() {
+        return Err(PlanError::UnresolvedNodes);
+    }
+    let mut needed: Vec<&'static str> = Vec::new();
+    match feature {
+        LiveFeature::Translation | LiveFeature::Listening | LiveFeature::Ocr => {
+            needed.push("startPassive");
+        }
+        LiveFeature::Mic => {
+            needed.push("startMic");
+        }
+        LiveFeature::Tts => {
+            needed.push("startVoiceOut");
+        }
+        LiveFeature::Rvc => {
+            needed.push("startVoiceOut");
+            // Check whether the applied graph feeds microphone input into RVC (or default direct mic mode).
+            let mic_feeds_rvc = project.graph.nodes.iter().any(|mic| {
+                mic.kind == "core.mic"
+                    && project.graph.nodes.iter().any(|rvc| {
+                        rvc.kind == "core.rvc" && project.graph.is_reachable(&mic.id, &rvc.id)
+                    })
+            }) || project.id == 0;
+            if mic_feeds_rvc {
+                needed.push("startMic");
+            }
+        }
+    }
+    Ok(needed)
+}
+
+fn has_capability(caps: &LiveCapabilities, name: &str) -> bool {
+    match name {
+        "workflowWrite" => caps.workflow_write,
+        "workflowSwitch" => caps.workflow_switch,
+        "startPassive" => caps.start_passive,
+        "startMic" => caps.start_mic,
+        "startVoiceOut" => caps.start_voice_out,
+        "voiceMute" => caps.voice_mute,
+        "voiceUnmute" => caps.voice_unmute,
+        _ => false,
+    }
+}
+
+/// Allowlisted RPC service operating directly against a running [`Core`].
+pub struct LiveService {
+    core: Arc<Core>,
+}
+
+impl LiveService {
+    pub fn new(core: Arc<Core>) -> Self {
+        Self { core }
+    }
+
+    pub fn core(&self) -> &Arc<Core> {
+        &self.core
+    }
+
+    fn require_enabled(&self) -> Result<(LiveCapabilities, u64), PlanError> {
+        if self.core.shutdown_requested() {
+            return Err(PlanError::LiveUnavailable);
+        }
+        let (enabled, caps, cap_gen) = self.core.live().effective_policy(self.core.config());
+        if !enabled {
+            return Err(PlanError::LiveDisabled);
+        }
+        Ok((caps, cap_gen))
+    }
+
+    fn require_capability(&self, cap_name: &str) -> Result<u64, PlanError> {
+        let (caps, cap_gen) = self.require_enabled()?;
+        if !has_capability(&caps, cap_name) {
+            return Err(PlanError::CapabilityDenied(cap_name.to_owned()));
+        }
+        Ok(cap_gen)
+    }
+
+    fn current_route_id(&self) -> String {
+        self.core
+            .voice()
+            .map(|v| v.live_route_id())
+            .unwrap_or_else(|| "default".into())
+    }
+
+    fn current_muted(&self) -> bool {
+        self.core.voice().is_some_and(|v| v.muted())
+    }
+
+    fn status_payload(&self, caps: LiveCapabilities, cap_gen: u64) -> Value {
+        let active = self.core.active_project();
+        let running = self.core.running_workflow();
+        let busy_reasons = self.core.live_busy_reasons();
+        let editor = self.core.live().editor_snapshot();
+        let route_id = self.current_route_id();
+        let (obs_token, mute_origin, obs_gen) = self.core.live().voice_observation(&route_id);
+        let voice_route = self
+            .core
+            .voice()
+            .map(|v| v.live_route_snapshot())
+            .unwrap_or(Value::Null);
+        let file_status = self.core.file_status();
+        let active_features = self.core.active_features();
+        json!({
+            "protocol": LIVE_PROTOCOL_VERSION,
+            "bootGeneration": self.core.live().boot_generation(),
+            "capabilityGeneration": cap_gen,
+            "capabilities": caps,
+            "uiLanguage": self.core.config().read(keys::UI_LANGUAGE),
+            "deliveryEpoch": self.core.delivery_epoch(),
+            "canSwitchNow": busy_reasons.is_empty(),
+            "busyReasons": busy_reasons,
+            "activeWorkflow": active.as_ref().map(|p| json!({"id": p.id, "revision": p.revision, "name": p.name})),
+            "runningWorkflow": running.as_ref().map(|p| json!({"id": p.id, "revision": p.revision, "name": p.name})),
+            "features": {
+                "translation": active_features[0],
+                "mic": active_features[1],
+                "listening": active_features[2],
+                "ocr": active_features[3],
+                "tts": active_features[4],
+                "rvc": active_features[5],
+            },
+            "featureReadiness": self.core.feature_readiness(),
+            "savingFiles": self.core.saving_files(),
+            "finalizingFiles": !file_status.finalizing.is_empty(),
+            "stoppingFiles": file_status.stopping,
+            "talkAiActive": self.core.talk_ai_active(),
+            "recordingPhrase": self.core.recording_phrase(),
+            "editor": editor,
+            "voice": {
+                "muted": self.current_muted(),
+                "muteOrigin": mute_origin,
+                "routeId": route_id,
+                "observationGeneration": obs_gen,
+                "observationToken": obs_token,
+                "route": voice_route,
+            },
+            "cliUndo": self.core.live().peek_cli_undo().map(|(id, name)| json!({"id": id, "name": name})),
+        })
+    }
+
+    fn plans_summary(&self) -> Vec<Summary> {
+        let mut rows = Vec::new();
+        let default = self.core.default_project();
+        rows.push(Summary {
+            id: 0,
+            name: Some("default".into()),
+            revision: Some(0),
+            schema: Some(3),
+            broken: false,
+            unresolved: false,
+        });
+        let (projects, broken, _) = self.core.workflow_library();
+        for p in projects {
+            rows.push(Summary {
+                id: p.id,
+                name: Some(p.name),
+                revision: Some(p.revision),
+                schema: Some(3),
+                broken: false,
+                unresolved: !p.unresolved.is_empty(),
+            });
+        }
+        for id in broken {
+            rows.push(Summary {
+                id,
+                name: None,
+                revision: None,
+                schema: None,
+                broken: true,
+                unresolved: false,
+            });
+        }
+        let _ = default;
+        rows
+    }
+
+    /// Executes one allowlisted [`LiveRequest`].
+    pub fn handle(&self, req: LiveRequest) -> Result<Value, PlanError> {
+        let (caps, cap_gen) = self.require_enabled()?;
+        let state_dir = self.core.config().environment().state_dir.clone();
+        let library = Library { directory: &state_dir };
+        match req {
+            // ---------------- Stage 1 ----------------
+            LiveRequest::Status => Ok(self.status_payload(caps, cap_gen)),
+            LiveRequest::ListPlans => Ok(json!(self.plans_summary())),
+            LiveRequest::GetPlan { id } => {
+                if id == 0 {
+                    let p = self.core.default_project();
+                    let mut doc = p.schema3_graph_json(false);
+                    doc["providerMatches"] = json!(true);
+                    doc["unresolved"] = json!(false);
+                    return Ok(doc);
+                }
+                match library.execute(FileRequest::GetPlan(id), None, false)? {
+                    FileResponse::Document(doc) => Ok(doc),
+                    _ => Err(PlanError::Io),
+                }
+            }
+            LiveRequest::GetGraph { id, with_ports } => {
+                if id == 0 {
+                    return Ok(self.core.default_project().schema3_graph_json(with_ports));
+                }
+                match library.execute(FileRequest::GetGraph { id, with_ports }, None, false)? {
+                    FileResponse::Document(doc) => Ok(doc),
+                    _ => Err(PlanError::Io),
+                }
+            }
+            LiveRequest::ValidatePlan { id } => {
+                if id == 0 {
+                    self.core
+                        .default_project()
+                        .graph
+                        .validate()
+                        .map_err(|_| PlanError::ValidationFailed(vec!["invalid default plan".into()]))?;
+                    return Ok(json!({"valid": true}));
+                }
+                match library.execute(FileRequest::ValidatePlan(id), None, false)? {
+                    FileResponse::Valid { valid } => Ok(json!({"valid": valid})),
+                    _ => Err(PlanError::Io),
+                }
+            }
+            LiveRequest::ValidateDocument { bytes, graph } => {
+                match library.execute(FileRequest::ValidateDocument { bytes, graph }, None, false)? {
+                    FileResponse::Valid { valid } => Ok(json!({"valid": valid})),
+                    _ => Err(PlanError::Io),
+                }
+            }
+
+            // ---------------- Stage 2 ----------------
+            LiveRequest::MutateGraph {
+                id,
+                ops,
+                expected_rev,
+                dry_run,
+            } => {
+                let start_cap = self.require_capability("workflowWrite")?;
+                let res = library.execute_checked(
+                    FileRequest::MutateGraph { id, ops },
+                    expected_rev,
+                    dry_run,
+                    || {
+                        let (_, now_gen) = self.require_enabled()?;
+                        let _ = self.require_capability("workflowWrite")?;
+                        if now_gen != start_cap {
+                            return Err(PlanError::CapabilityDenied("workflowWrite".into()));
+                        }
+                        Ok(())
+                    },
+                )?;
+                let FileResponse::Document(doc) = res else {
+                    return Err(PlanError::Io);
+                };
+                if !dry_run {
+                    self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
+                    self.core
+                        .live()
+                        .emit_event("workflow_saved", json!({"id": id, "revision": doc["revision"]}));
+                }
+                Ok(doc)
+            }
+            LiveRequest::SavePlan {
+                id,
+                name,
+                expected_rev,
+                dry_run,
+            } => {
+                let start_cap = self.require_capability("workflowWrite")?;
+                let res = library.execute_checked(
+                    FileRequest::SavePlan { id, name },
+                    expected_rev,
+                    dry_run,
+                    || {
+                        let (_, now_gen) = self.require_enabled()?;
+                        let _ = self.require_capability("workflowWrite")?;
+                        if now_gen != start_cap {
+                            return Err(PlanError::CapabilityDenied("workflowWrite".into()));
+                        }
+                        Ok(())
+                    },
+                )?;
+                let FileResponse::Document(doc) = res else {
+                    return Err(PlanError::Io);
+                };
+                if !dry_run {
+                    self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
+                    self.core.live().emit_event(
+                        "workflow_created",
+                        json!({"id": doc["projectId"], "revision": doc["revision"]}),
+                    );
+                }
+                Ok(doc)
+            }
+            LiveRequest::ExportPreset { id, expected_rev } => {
+                match library.execute(FileRequest::ExportPreset(id), expected_rev, false)? {
+                    FileResponse::Document(doc) => Ok(doc),
+                    _ => Err(PlanError::Io),
+                }
+            }
+            LiveRequest::ImportPreset { bytes, name, dry_run } => {
+                let start_cap = self.require_capability("workflowWrite")?;
+                let res = library.execute_checked(
+                    FileRequest::ImportPreset { bytes, name },
+                    None,
+                    dry_run,
+                    || {
+                        let (_, now_gen) = self.require_enabled()?;
+                        let _ = self.require_capability("workflowWrite")?;
+                        if now_gen != start_cap {
+                            return Err(PlanError::CapabilityDenied("workflowWrite".into()));
+                        }
+                        Ok(())
+                    },
+                )?;
+                let FileResponse::Document(doc) = res else {
+                    return Err(PlanError::Io);
+                };
+                if !dry_run {
+                    self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
+                    self.core.live().emit_event(
+                        "workflow_imported",
+                        json!({"id": doc["projectId"], "revision": doc["revision"]}),
+                    );
+                }
+                Ok(doc)
+            }
+            LiveRequest::DeleteWorkflow {
+                id,
+                expected_rev,
+                confirm_name,
+                dry_run,
+            } => {
+                self.require_capability("workflowWrite")?;
+                let result = self
+                    .core
+                    .delete_workflow_from_cli(id, expected_rev, &confirm_name, dry_run)?;
+                if !dry_run {
+                    self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
+                    self.core
+                        .live()
+                        .emit_event("workflow_deleted", json!({"id": id}));
+                }
+                Ok(result)
+            }
+            LiveRequest::UndoDeleteWorkflow { token } => {
+                self.require_capability("workflowWrite")?;
+                let restored = self.core.undo_delete_workflow_from_cli(&token)?;
+                self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
+                self.core.live().emit_event(
+                    "workflow_restored",
+                    json!({"id": restored.id, "revision": restored.revision}),
+                );
+                Ok(json!({
+                    "restored": true,
+                    "id": restored.id,
+                    "revision": restored.revision,
+                    "name": restored.name,
+                }))
+            }
+            LiveRequest::ReorderWorkflows { ids, expected_order } => {
+                self.require_capability("workflowWrite")?;
+                let order = self
+                    .core
+                    .reorder_workflows_from_cli(&ids, &expected_order)?;
+                self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
+                self.core
+                    .live()
+                    .emit_event("workflows_reordered", json!({"order": order}));
+                Ok(json!({"order": order}))
+            }
+            LiveRequest::ApplyWorkflow { id, expected_rev } => {
+                let start_cap = self.require_capability("workflowSwitch")?;
+                let applied = self.core.activate_workflow_if_idle(id, expected_rev)?;
+                let (_, now_gen) = self.require_enabled()?;
+                if now_gen != start_cap {
+                    // Capability was revoked concurrently after commit; report status cleanly.
+                    let _ = now_gen;
+                }
+                self.core.live().ui_sink().notify(LiveUiEvent::WorkflowApplied {
+                    id: applied.id,
+                    revision: applied.revision,
+                });
+                self.core.live().emit_event(
+                    "workflow_applied",
+                    json!({"id": applied.id, "revision": applied.revision, "name": applied.name}),
+                );
+                Ok(json!({
+                    "applied": true,
+                    "id": applied.id,
+                    "revision": applied.revision,
+                    "name": applied.name,
+                    "deliveryEpoch": self.core.delivery_epoch(),
+                }))
+            }
+
+            // ---------------- Stage 3 ----------------
+            LiveRequest::StartFeature { feature } => self.handle_start_feature(feature),
+            LiveRequest::MuteVoice => self.handle_mute_voice(),
+            LiveRequest::UnmuteVoice { expected_observation } => {
+                self.handle_unmute_voice(&expected_observation)
+            }
+        }
+    }
+
+    fn handle_start_feature(&self, feature: LiveFeature) -> Result<Value, PlanError> {
+        let (caps, start_cap_gen) = self.require_enabled()?;
+        let applied = self
+            .core
+            .active_project()
+            .unwrap_or_else(|| self.core.default_project());
+        let needed = required_capabilities_for_start(&applied, feature)?;
+        for cap in &needed {
+            if !has_capability(&caps, cap) {
+                return Err(PlanError::CapabilityDenied((*cap).to_owned()));
+            }
+        }
+
+        // Already running: return unchanged without restarting.
+        if self.core.active_features()[feature.active_index()] {
+            return Ok(json!({
+                "feature": feature,
+                "started": true,
+                "unchanged": true,
+            }));
+        }
+
+        // Prevent Voice::start_direct from preempting user audition or phrase recording (D1).
+        if feature == LiveFeature::Rvc
+            && (self.core.recording_phrase()
+                || self.core.voice().is_some_and(|v| v.audition_active()))
+        {
+            return Err(PlanError::WorkflowBusy(vec!["audition_or_recording".into()]));
+        }
+
+        let start_stop_gen = self.core.live().stop_generation();
+        let applied_id = applied.id;
+        let applied_rev = applied.revision;
+
+        // Re-verify before calling starter.
+        let starter = self
+            .core
+            .live()
+            .feature_starter
+            .read()
+            .unwrap()
+            .clone()
+            .ok_or(PlanError::LiveUnavailable)?;
+
+        // Check races right before dispatch.
+        if self.core.live().stop_generation() != start_stop_gen {
+            return Err(PlanError::WorkflowBusy(vec!["user_stopped".into()]));
+        }
+        let (caps_now, cap_gen_now) = self.require_enabled()?;
+        if cap_gen_now != start_cap_gen || needed.iter().any(|c| !has_capability(&caps_now, c)) {
+            return Err(PlanError::CapabilityDenied(
+                needed.first().copied().unwrap_or("start").to_owned(),
+            ));
+        }
+
+        let starter_result = starter.start(&self.core, feature)?;
+
+        // Re-check stop generation, capability generation, and applied workflow after start returns.
+        if self.core.live().stop_generation() != start_stop_gen {
+            return Err(PlanError::WorkflowBusy(vec!["user_stopped".into()]));
+        }
+        let current_applied = self
+            .core
+            .active_project()
+            .unwrap_or_else(|| self.core.default_project());
+        if current_applied.id != applied_id || current_applied.revision != applied_rev {
+            return Err(PlanError::RevisionConflict);
+        }
+        let (caps_after, cap_gen_after) = self.require_enabled()?;
+        if cap_gen_after != start_cap_gen || needed.iter().any(|c| !has_capability(&caps_after, c)) {
+            return Err(PlanError::CapabilityDenied(
+                needed.first().copied().unwrap_or("start").to_owned(),
+            ));
+        }
+
+        self.core.step_with(
+            "live_cli_feature_started",
+            &json!({"feature": feature.as_str(), "outcome": "started"}),
+        );
+        self.core
+            .live()
+            .ui_sink()
+            .notify(LiveUiEvent::FeatureStarted { feature });
+        self.core
+            .live()
+            .emit_event("feature_started", json!({"feature": feature}));
+        Ok(json!({
+            "feature": feature,
+            "started": true,
+            "unchanged": false,
+            "result": starter_result,
+        }))
+    }
+
+    fn handle_mute_voice(&self) -> Result<Value, PlanError> {
+        self.require_capability("voiceMute")?;
+        let voice = self.core.voice().ok_or(PlanError::LiveUnavailable)?;
+        let route_id = voice.live_route_id();
+        let was_muted = voice.muted();
+        let route_status = if was_muted {
+            // Preserve first mute origin (e.g., User), while advancing observation generation so
+            // stale unmute tokens are rejected (D9 & D12).
+            self.core.live().record_mute_origin(MuteOrigin::Cli, route_id.clone(), true);
+            voice.live_route_snapshot()
+        } else {
+            let status = voice.mute_output_only().map_err(|_| PlanError::Io)?;
+            self.core.live().record_mute_origin(MuteOrigin::Cli, route_id.clone(), true);
+            status
+        };
+        let (obs_token, origin, obs_gen) = self.core.live().voice_observation(&route_id);
+        self.core.step_with(
+            "live_cli_voice_mute",
+            &json!({"routeId": route_id, "unchanged": was_muted, "origin": origin.as_str()}),
+        );
+        if !was_muted {
+            self.core.live().ui_sink().notify(LiveUiEvent::VoiceMutedByCli);
+        }
+        self.core.live().emit_event(
+            "voice_muted",
+            json!({"origin": origin, "observationToken": obs_token}),
+        );
+        Ok(json!({
+            "muted": true,
+            "unchanged": was_muted,
+            "muteOrigin": origin,
+            "routeId": route_id,
+            "observationGeneration": obs_gen,
+            "observationToken": obs_token,
+            "route": route_status,
+        }))
+    }
+
+    fn handle_unmute_voice(&self, expected_observation: &str) -> Result<Value, PlanError> {
+        let start_cap_gen = self.require_capability("voiceUnmute")?;
+        let voice = self.core.voice().ok_or(PlanError::LiveUnavailable)?;
+        let route_id = voice.live_route_id();
+        let route_status = voice.live_route_snapshot();
+        if route_status["closed"].as_bool() == Some(true)
+            || route_status["preparing"].as_bool() == Some(true)
+            || route_status["pending"].as_bool() == Some(true)
+            || !route_status["error"].is_null()
+        {
+            return Err(PlanError::WorkflowBusy(vec!["voice_route_transitioning".into()]));
+        }
+
+        let (current_obs, prev_origin, _) = self.core.live().voice_observation(&route_id);
+        if expected_observation != current_obs {
+            return Err(PlanError::RevisionConflict);
+        }
+        if !voice.muted() {
+            return Ok(json!({
+                "unmuted": true,
+                "unchanged": true,
+                "routeId": route_id,
+                "observationToken": current_obs,
+            }));
+        }
+
+        let request_id = self.core.live().audit_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let audit_sink = self.core.live().audit_sink_for(&self.core);
+        let ui_sink = self.core.live().ui_sink();
+
+        // Step 1: Mandatory pre-unmute audit write (no voice lock held). Failure keeps output muted.
+        let pending_record = LiveAuditRecord {
+            timestamp_ms: now_ms(),
+            request_id,
+            phase: "pending".into(),
+            actor: "cli".into(),
+            action: "voice_unmute".into(),
+            previous_mute_origin: prev_origin,
+            route_id: route_id.clone(),
+            outcome: "pending".into(),
+            reason: None,
+        };
+        if let Err(err) = audit_sink.write(&pending_record) {
+            self.core.step_with(
+                "live_cli_voice_unmute_audit_failed",
+                &json!({"requestId": request_id, "reason": err}),
+            );
+            return Err(PlanError::Io);
+        }
+
+        // Step 2: Mandatory UI notice registration (no voice lock held). Failure keeps output muted.
+        if let Err(err) = ui_sink.register_unmute_notice(request_id, prev_origin) {
+            let _ = audit_sink.write(&LiveAuditRecord {
+                timestamp_ms: now_ms(),
+                phase: "aborted".into(),
+                outcome: "aborted".into(),
+                reason: Some(format!("notice_registration_failed: {err}")),
+                ..pending_record
+            });
+            return Err(PlanError::Io);
+        }
+
+        // Step 3: Re-check capability, observation, and route state right before unmuting.
+        let recheck_cap = match self.require_capability("voiceUnmute") {
+            Ok(cap_gen) if cap_gen == start_cap_gen => Ok(()),
+            _ => Err(PlanError::CapabilityDenied("voiceUnmute".into())),
+        };
+        if let Err(err) = recheck_cap {
+            ui_sink.cancel_unmute_notice(request_id, "capability_revoked");
+            let _ = audit_sink.write(&LiveAuditRecord {
+                timestamp_ms: now_ms(),
+                phase: "refused".into(),
+                outcome: "refused".into(),
+                reason: Some("capability_revoked".into()),
+                ..pending_record
+            });
+            return Err(err);
+        }
+
+        let route_id_now = voice.live_route_id();
+        let (obs_now, _, _) = self.core.live().voice_observation(&route_id_now);
+        if route_id_now != route_id || obs_now != expected_observation {
+            ui_sink.cancel_unmute_notice(request_id, "observation_changed");
+            let _ = audit_sink.write(&LiveAuditRecord {
+                timestamp_ms: now_ms(),
+                phase: "refused".into(),
+                outcome: "refused".into(),
+                reason: Some("observation_changed".into()),
+                ..pending_record
+            });
+            return Err(PlanError::RevisionConflict);
+        }
+
+        // Step 4: Commit output-only unmute (never alters OSC mic suppression or VRChat mute).
+        let after_route = match voice.resume_output_only() {
+            Ok(status) => status,
+            Err(code) => {
+                ui_sink.cancel_unmute_notice(request_id, &code);
+                let _ = audit_sink.write(&LiveAuditRecord {
+                    timestamp_ms: now_ms(),
+                    phase: "failed".into(),
+                    outcome: "failed".into(),
+                    reason: Some(code.clone()),
+                    ..pending_record
+                });
+                return Err(PlanError::WorkflowBusy(vec![code]));
+            }
+        };
+        self.core.live().record_unmute(route_id_now.clone());
+        let (new_obs, _, new_obs_gen) = self.core.live().voice_observation(&route_id_now);
+
+        // Step 5: Post-commit audit outcome & notice update.
+        // If either fails after output already unmuted, DO NOT re-execute unmute; report both
+        // committed state and recording failure, and queue notice recovery.
+        let mut recording_errors: Vec<String> = Vec::new();
+        if let Err(err) = audit_sink.write(&LiveAuditRecord {
+            timestamp_ms: now_ms(),
+            phase: "committed".into(),
+            outcome: "unmuted".into(),
+            reason: None,
+            ..pending_record
+        }) {
+            recording_errors.push(format!("audit_finalize_failed: {err}"));
+        }
+        if let Err(err) = ui_sink.commit_unmute_notice(request_id, prev_origin) {
+            recording_errors.push(format!("notice_update_failed: {err}"));
+            self.core
+                .live()
+                .voice_mute
+                .lock()
+                .unwrap()
+                .pending_notice_recovery
+                .push(request_id);
+        }
+
+        self.core.step_with(
+            "live_cli_voice_unmute",
+            &json!({
+                "requestId": request_id,
+                "previousMuteOrigin": prev_origin.as_str(),
+                "routeId": route_id_now,
+                "outcome": "unmuted",
+                "recordingErrors": recording_errors,
+            }),
+        );
+        self.core.live().emit_event(
+            "voice_unmuted",
+            json!({
+                "requestId": request_id,
+                "previousMuteOrigin": prev_origin,
+                "observationToken": new_obs,
+            }),
+        );
+
+        let mut response = json!({
+            "unmuted": true,
+            "committed": true,
+            "unchanged": false,
+            "requestId": request_id,
+            "previousMuteOrigin": prev_origin,
+            "routeId": route_id_now,
+            "observationGeneration": new_obs_gen,
+            "observationToken": new_obs,
+            "route": after_route,
+        });
+        if !recording_errors.is_empty() {
+            response["recordingError"] = json!(recording_errors);
+        }
+        Ok(response)
+    }
+}
