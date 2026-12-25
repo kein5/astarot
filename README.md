@@ -23,11 +23,6 @@
 </p>
 
 <p align="center">
-  <a href="docs/readmes/images/translation-en.webp"><img src="docs/readmes/images/translation-en.webp" width="54%" alt="Translation settings on the desktop"></a>
-  <br><sub>Translation settings</sub>
-</p>
-
-<p align="center">
   <a href="#features">Features</a> &nbsp; · &nbsp; <a href="#status-and-downloads">Status and downloads</a> &nbsp; · &nbsp; <a href="#performance">Performance</a> &nbsp; · &nbsp; <a href="#privacy-and-models">Privacy and models</a> &nbsp; · &nbsp; <a href="#development">Development</a>
 </p>
 
@@ -39,9 +34,18 @@ ASTAROT is based on [VRCT](https://github.com/misyaguziya/VRCT) and maintained b
 
 1. Check the [system requirements](https://kein5.github.io/astarot/en/guide/requirements) and [download ASTAROT](https://github.com/kein5/astarot/releases/latest) for Windows or Linux.
 2. Follow the [installation guide](https://kein5.github.io/astarot/en/guide/install). Open ASTAROT and choose your language, where you use the app and which features you want.
-3. To send translations to the chatbox, [enable OSC in VRChat](https://kein5.github.io/astarot/en/guide/first-setup). In ASTAROT, choose your languages and turn on Translation.
+3. To send a translation, follow [First setup](https://kein5.github.io/astarot/en/guide/first-setup) to prepare a translation model and enable OSC in VRChat. In ASTAROT, turn on "Send message to VRChat" under Settings → "VRChat". A new installation leaves it off.
+4. Choose your languages under Settings → "Translation". Open "Default workflow" in the sidebar and select "Edit a copy". Turn on "VRC chat", review the confirmation and turn off any inputs you do not need.
+5. Select "Save workflow" and turn on the copy in the sidebar. This starts any enabled microphone input.
+6. Open the control panel from the tray menu, turn on "Translation" and send a short message. Check the result in "Log" in the sidebar.
 
 ## Features
+
+### Workflows on the desktop and in VR
+
+In ASTAROT 0.10.0, the main window shows a node graph. Start with a template and connect the cards. For example, you can connect typed chat and transcribed speech to the same translation node. Save the workflow and turn it on in the sidebar. In SteamVR, use the [launcher on your wrist](https://kein5.github.io/astarot/en/features/vr) to switch between saved workflows or read the log.
+
+A [plugin](https://kein5.github.io/astarot/en/guide/privacy) can process final text in a workflow. Register only programs you trust. They run with your permissions and can access files and the network.
 
 ### Live captions and translated speech
 
@@ -61,9 +65,9 @@ ASTAROT dropped Seed-VC in 0.5.0. If you saved Seed-VC as your setting, the app 
 
 Add your own TranslateGemma GGUF file to translate on your PC. Before adding the file, check the box to confirm the Gemma terms of use. ASTAROT uses the Vulkan build of the llama.cpp server for translation and downloads it only with your consent.
 
-### Talk AI (0.8.0 only)
+### Talk AI
 
-Talk to an AI by voice while sharing your screen. In Settings → Talk AI, choose a service outside ASTAROT (OpenAI Realtime, Gemini Live or your own vLLM-Omni server). ASTAROT sends your voice and screen only after you press "Start conversation" and agree.
+Turn on "Talk AI" under Settings → "Experimental". Open Settings → "Talk AI" to choose a service and review where answers will play. A conversation sends microphone audio to that service after you agree. Screen sharing requires separate consent and is unavailable on Windows.
 
 <details><summary>Voice engines, model downloads and Linux support</summary>
 
@@ -71,7 +75,7 @@ Talk to an AI by voice while sharing your screen. In Settings → Talk AI, choos
 
   Under "External servers and engines", you can also connect to VOICEVOX, AivisSpeech, SHAREVOX or COEIROINK running on your PC. Credit each voice as its terms require.
 - **Hear yourself.** Optionally play the same speech on your own speakers or headphones.
-- **Bundled servers.** The speech.cpp servers start automatically when you turn on the corresponding switches on the control panel in the system tray or press "Play sample" in the settings.
+- **Bundled servers.** The speech.cpp servers start automatically when you turn on the corresponding switches on the control panel.
 - **Model downloads.** You can download fixed versions of Irodori-TTS, Qwen3-TTS and RVC models from Hugging Face. Hugging Face also provides M2M100 and NLLB-200 for translation. For speech recognition, you can download any model that speech.cpp supports, including Qwen3-ASR, ReazonSpeech and Haas-ja.
 
   ASTAROT suggests standard or lighter models based on your GPU and VRAM. These suggestions do not guarantee that a model will run. Before each download, the app shows the license and size and asks for your consent.
@@ -84,9 +88,9 @@ Talk to an AI by voice while sharing your screen. In Settings → Talk AI, choos
   - For speech recognition models, Mic input has no model selected yet.
 
   If ASTAROT skips applying the model, it will not try again automatically. To apply it yourself, open the model card and choose "Apply model path" or "Use this model". If Mic input already has a speech recognition model, choose "Use this model" to select the input.
-- **Linux desktop.** Global shortcuts require X11 in 0.9.0. Wayland portal shortcuts were available in 0.8.0. With PipeWire, ASTAROT manages a virtual microphone and lets you select a microphone. The AppImage supports Japanese input with fcitx/Mozc or ibus.
+- **Linux desktop.** Global shortcuts work on X11 and through the GlobalShortcuts portal on Wayland. With PipeWire, ASTAROT manages a virtual microphone and lets you select a microphone. The AppImage supports Japanese input with fcitx/Mozc or ibus.
 
-  In Voice Typing Mode, you can paste into X11/XWayland windows. ASTAROT 0.9.0 and earlier also have the VR UI.
+  In Voice Typing Mode, you can paste into X11/XWayland windows.
 
 RVC also needs its runtime, HuBERT and RMVPE. The [voice changer guide](https://kein5.github.io/astarot/en/features/voice-conversion) explains how to set them up. To send the audio to VRChat, see the audio route for [Windows](https://kein5.github.io/astarot/en/guide/windows-audio) or [Linux](https://kein5.github.io/astarot/en/guide/linux-audio).
 
@@ -97,8 +101,6 @@ RVC also needs its runtime, HuBERT and RMVPE. The [voice changer guide](https://
 <a href="https://github.com/kein5/astarot/releases"><img alt="Downloads from GitHub Releases" src="https://img.shields.io/github/downloads/kein5/astarot/total?label=downloads"></a>
 
 Download the latest release from **[GitHub Releases](https://github.com/kein5/astarot/releases/latest)**. The release badge above shows the version number. ASTAROT has its own version history starting at 0.1.0, separate from upstream VRCT 3.x.
-
-Betas, stable releases and patches come from `release/X.Y` branches cut from `main`.
 
 | Platform | Package | Updates |
 | --- | --- | --- |
@@ -124,8 +126,8 @@ The **[Code signing policy](https://kein5.github.io/astarot/en/guide/code-signin
 
 - Chat reading (OCR) requires models that are not bundled. Go to Settings → Chat reading (OCR) → Recognition models and accept the terms to download them.
 
-  On Linux, ASTAROT reads the VRChat window through XWayland. Only in 0.8.0: To read a native Wayland window, such as VRChat running inside gamescope, share it first. Choose Settings → Chat reading (OCR) → "Share a window…" to open your desktop's window picker.
-- We tested Linux builds only on KDE Plasma (Wayland). For chat reading from the headset view, and for the VR UI in 0.9.0 and earlier, we used a stand-in for SteamVR. We have not tested either feature on Linux with a real headset.
+  On Linux, run VRChat under X11 or XWayland. Chat reading cannot capture native Wayland windows.
+- We tested Linux builds only on KDE Plasma (Wayland). We have not verified headset chat reading or the wrist launcher on Linux with a real headset.
 - The Google, Bing and Papago web translators are unavailable (see License).
 
 ## Code signing policy
@@ -137,7 +139,7 @@ Free code signing provided by SignPath.io, certificate by SignPath Foundation
 - Committers and reviewers: kein5 (maintainer)
 - Approvers: kein5 (repository owner)
 
-ASTAROT sends information to other networked systems only when you ask it to, with two exceptions. It can check for updates at startup, and on Windows, WebView2 in version 0.8.x connects to Microsoft for security checks and updates.
+ASTAROT can check for updates at startup. See [Privacy](https://kein5.github.io/astarot/en/guide/privacy) for the data each service receives and the permissions plugins have.
 
 ## Documentation
 
@@ -227,7 +229,7 @@ Use [mise](https://mise.jdx.dev/) to set up your development environment. Run `m
 
 The [developer guide](docs/development.md) covers voice, UI, Rust, and repository checks and Cocogitto. See [CONTRIBUTING.md](CONTRIBUTING.md) for branches, commit messages and pull requests.
 
-[CHANGELOG.md](CHANGELOG.md) lists changes in each stable release since 0.2.0. See [GitHub Releases](https://github.com/kein5/astarot/releases) for betas and earlier releases.
+[CHANGELOG.md](CHANGELOG.md) lists changes in each stable release since 0.2.0. See [GitHub Releases](https://github.com/kein5/astarot/releases) for the full history.
 
 - [Build and CI guide](/docs/readme_build.md)
 - [Linux build pipeline](/docs/internals/linux-build-pipeline.md) and [AppImage](/docs/internals/appimage.md)
