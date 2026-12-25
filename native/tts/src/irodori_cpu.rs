@@ -26,7 +26,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -36,16 +36,15 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::cancel::CancelToken;
+use crate::client::validate_speech_options;
 use crate::code::Code;
-use crate::engines::{put, split_text, EngineFrames, Item, MAX_TEXT};
+use crate::engines::{put, split_text, EngineFrames, Item};
 use crate::error::{SpeechError, TtsError};
-use crate::in_app_voicevox::{spawn_owned, Exit, Pipes};
-use crate::model_options::{SynthesisOptions, SAFE_SEED_MAX};
+use crate::in_app_voicevox::{spawn_owned, Exit, LeftTracker, Pipes, WorkerSlot};
+use crate::model_options::SynthesisOptions;
 use crate::playback::Frames;
 use crate::scheduler::Synthesizer;
-use crate::settings::{
-    has_unsafe_control, is_blank, resolved_irodori_cpu_threads, valid_style_tag, valid_voice_caption, IrodoriCpuAsk, IrodoriPrecision, SpeechRequest,
-};
+use crate::settings::{is_blank, resolved_irodori_cpu_threads, IrodoriCpuAsk, IrodoriPrecision, SpeechRequest};
 
 /// How long a worker may take to load the model and emit its `ready` line.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
@@ -101,46 +100,7 @@ impl Launcher for OwnedLauncher {
     }
 }
 
-/// Processes whose end a stop could not confirm within its wait: each holds its model RAM until it
-/// ends, which the resource budget counts meanwhile.
-#[derive(Default)]
-struct Left {
-    processes: Mutex<Vec<Exit>>,
-    changed: OnceLock<Arc<dyn Fn() + Send + Sync>>,
-}
-
-impl Left {
-    fn end(self: &Arc<Self>, stop: &(dyn Fn() -> bool + Send + Sync), exit: &Exit) {
-        if stop() {
-            return;
-        }
-        locked(&self.processes).push(exit.clone());
-        self.tell();
-        let left = Arc::downgrade(self);
-        let watched = exit.clone();
-        thread::Builder::new().name("astarot-irodori-left".into()).spawn(move || {
-            while !watched.told() {
-                thread::sleep(Duration::from_millis(50));
-            }
-            if let Some(left) = left.upgrade() {
-                left.running();
-                left.tell();
-            }
-        }).ok();
-    }
-
-    fn running(&self) -> usize {
-        let mut processes = locked(&self.processes);
-        processes.retain(|exit| !exit.told());
-        processes.len()
-    }
-
-    fn tell(&self) {
-        if let Some(changed) = self.changed.get() {
-            changed();
-        }
-    }
-}
+type Left = LeftTracker<()>;
 
 /// A worker that [`IrodoriCpu::release`] let go of, or none (`default`). Its process ends when
 /// dropped.
@@ -245,17 +205,14 @@ impl Worker {
         // Closing stdin lets `irodori-cpu worker` break out of its read loop cleanly when idle.
         locked(&self.input).take();
         self.alive.store(false, Ordering::SeqCst);
-        self.left.end(&*self.stop, &self.exit);
+        self.left.end((), &*self.stop, &self.exit);
     }
 }
 
 struct Shared {
     launcher: Arc<dyn Launcher>,
     locate: Locate,
-    starting: Mutex<()>,
-    worker: Mutex<Option<Arc<Worker>>>,
-    state: Mutex<State>,
-    stops: AtomicU64,
+    slot: WorkerSlot<Worker, State>,
     left: Arc<Left>,
 }
 
@@ -626,23 +583,13 @@ fn first_ready_line(
 
 impl IrodoriCpu {
     pub fn new(launcher: Arc<dyn Launcher>, locate: Locate) -> Self {
-        Self {
-            shared: Arc::new(Shared {
-                launcher,
-                locate,
-                starting: Mutex::new(()),
-                worker: Mutex::new(None),
-                state: Mutex::new(State::Stopped),
-                stops: AtomicU64::new(0),
-                left: Arc::default(),
-            }),
-        }
+        Self { shared: Arc::new(Shared { launcher, locate, slot: WorkerSlot::new(State::Stopped), left: Arc::default() }) }
     }
 
     /// `{state, precision, threads, low_memory, fast_24k, error_code}` for status queries. Never
     /// includes paths or spoken text.
     pub fn status(&self) -> Value {
-        match &*locked(&self.shared.state) {
+        match &*locked(&self.shared.slot.state) {
             State::Stopped => json!({ "state": "stopped", "precision": null, "threads": null, "low_memory": null, "fast_24k": null, "error_code": null }),
             State::Starting { low_memory, fast_24k, .. } => {
                 json!({ "state": "starting", "precision": null, "threads": null, "low_memory": low_memory, "fast_24k": fast_24k, "error_code": null })
@@ -657,9 +604,9 @@ impl IrodoriCpu {
 
     /// What the worker holds while starting or running, for the resource budget.
     pub fn placement(&self) -> Option<Placement> {
-        let worker = locked(&self.shared.worker);
+        let worker = locked(&self.shared.slot.worker);
         let runs = worker.as_ref().is_some_and(|w| w.alive.load(Ordering::SeqCst));
-        match &*locked(&self.shared.state) {
+        match &*locked(&self.shared.slot.state) {
             State::Starting { model, fast_24k, low_memory } => Some(Placement { model: model.clone(), fast_24k: *fast_24k, low_memory: *low_memory }),
             State::Ready { model, fast_24k, low_memory, .. } if runs => Some(Placement { model: model.clone(), fast_24k: *fast_24k, low_memory: *low_memory }),
             State::Ready { .. } | State::Stopped | State::Failed(_) => None,
@@ -668,12 +615,12 @@ impl IrodoriCpu {
 
     /// How many stopped worker processes have not yet confirmed their exit.
     pub fn left_running(&self) -> usize {
-        self.shared.left.running()
+        self.shared.left.running().len()
     }
 
     /// Registers a callback fired whenever [`left_running`](Self::left_running) changes.
     pub fn on_left_change(&self, changed: Arc<dyn Fn() + Send + Sync>) {
-        let _ = self.shared.left.changed.set(changed);
+        self.shared.left.on_change(changed);
     }
 
     /// Ends the running worker, if any.
@@ -683,13 +630,7 @@ impl IrodoriCpu {
 
     /// Detaches the running worker without blocking; its process ends when [`Released`] drops.
     pub fn release(&self) -> Released {
-        let mut worker = locked(&self.shared.worker);
-        let mut state = locked(&self.shared.state);
-        self.shared.stops.fetch_add(1, Ordering::SeqCst);
-        if !matches!(*state, State::Failed(_)) {
-            *state = State::Stopped;
-        }
-        Released(worker.take())
+        Released(self.shared.slot.release(|state| matches!(state, State::Failed(_)), State::Stopped))
     }
 
     /// Pre-starts the worker for `ask` (and checks `fast-24k` when `require_fast_24k` is true).
@@ -699,64 +640,29 @@ impl IrodoriCpu {
 
     fn worker(&self, ask: IrodoriCpuAsk, require_fast_24k: bool, cancelled: &dyn Fn() -> bool) -> Result<Arc<Worker>, SpeechError> {
         let shared = &self.shared;
-        let stops = shared.stops.load(Ordering::SeqCst);
-        let overtaken = || shared.stops.load(Ordering::SeqCst) != stops;
+        let stops = shared.slot.stops();
         let files = (shared.locate)().map_err(SpeechError::from_code)?;
         let fast_24k_ready = prepare_fast_24k(&files);
         if require_fast_24k && !fast_24k_ready {
             return Err(SpeechError::new(Code::IrodoriCpuFastDecoderMissing));
         }
         let key = WorkerKey { model: files.model.clone(), voice_file: files.voice_file.clone(), ask, fast_24k_ready };
-        let _one = locked(&shared.starting);
-        if cancelled() {
-            return Err(SpeechError::new(Code::Cancelled));
-        }
-        let old = {
-            let mut current = locked(&shared.worker);
-            let mut state = locked(&shared.state);
-            if overtaken() {
-                return Err(SpeechError::new(Code::Cancelled));
-            }
-            if let Some(worker) = current.as_ref()
-                && worker.alive.load(Ordering::SeqCst)
-                && worker.key == key
-            {
-                return Ok(worker.clone());
-            }
-            *state = State::Starting { model: files.model.clone(), fast_24k: fast_24k_ready, low_memory: ask.low_memory };
-            current.take()
-        };
-        if let Some(old) = old {
-            old.end();
-        }
-        let started = self.start(&files, key, &|| overtaken() || cancelled());
-        let mut current = locked(&shared.worker);
-        let mut state = locked(&shared.state);
-        if overtaken() {
-            drop((state, current));
-            if let Ok(worker) = started {
-                worker.end();
-            }
-            return Err(SpeechError::new(Code::Cancelled));
-        }
-        match started {
-            Ok(worker) => {
-                let fast_24k = worker.ready.codec_decoders.iter().any(|name| name == "fast-24k");
-                *state = State::Ready {
-                    model: worker.key.model.clone(),
-                    precision: worker.key.ask.precision,
-                    threads: resolved_irodori_cpu_threads(worker.key.ask.threads),
-                    low_memory: worker.key.ask.low_memory,
-                    fast_24k,
-                };
-                *current = Some(worker.clone());
-                Ok(worker)
-            }
-            Err(error) => {
-                *state = if error.code() == "cancelled" { State::Stopped } else { State::Failed(error.code().to_owned()) };
-                Err(error)
-            }
-        }
+        shared.slot.get_or_start(
+            stops,
+            cancelled,
+            |worker| worker.alive.load(Ordering::SeqCst) && worker.key == key,
+            || State::Starting { model: files.model.clone(), fast_24k: fast_24k_ready, low_memory: ask.low_memory },
+            Worker::end,
+            |stop_check| self.start(&files, key.clone(), stop_check).map(|w| (w, ())),
+            |worker, ()| State::Ready {
+                model: worker.key.model.clone(),
+                precision: worker.key.ask.precision,
+                threads: resolved_irodori_cpu_threads(worker.key.ask.threads),
+                low_memory: worker.key.ask.low_memory,
+                fast_24k: worker.ready.codec_decoders.iter().any(|name| name == "fast-24k"),
+            },
+            |error| if error.code() == "cancelled" { State::Stopped } else { State::Failed(error.code().to_owned()) },
+        )
     }
 
     fn start(&self, files: &Files, key: WorkerKey, cancelled: &dyn Fn() -> bool) -> Result<Arc<Worker>, SpeechError> {
@@ -769,7 +675,7 @@ impl IrodoriCpu {
         let Pipes { input, output, stop, exit } = launcher
             .start(&files.worker, &args, &env)
             .map_err(|_| SpeechError::new(Code::IrodoriCpuWorkerFailed))?;
-        let end = || left.end(&*stop, &exit);
+        let end = || left.end((), &*stop, &exit);
         let (ready, reader_stream) = match first_ready_line(output, READY_TIMEOUT, cancelled) {
             Ok(pair) => pair,
             Err(error) => {
@@ -817,21 +723,7 @@ impl IrodoriCpu {
         if request.language != "ja" {
             return Err(SpeechError::new(Code::TtsEngineLanguage));
         }
-        if is_blank(&request.text) || request.text.chars().count() > MAX_TEXT {
-            return Err(SpeechError::new(Code::InvalidText));
-        }
-        if options.seed.is_some_and(|seed| seed > SAFE_SEED_MAX) {
-            return Err(SpeechError::new(Code::InvalidSeed));
-        }
-        if options.instructions.chars().count() > 4000 || has_unsafe_control(&options.instructions) {
-            return Err(SpeechError::new(Code::InvalidInstructions));
-        }
-        if !valid_voice_caption(&options.voice_caption) {
-            return Err(SpeechError::new(Code::InvalidVoiceCaption));
-        }
-        if !valid_style_tag(&options.style_tag) {
-            return Err(SpeechError::new(Code::InvalidStyleTag));
-        }
+        validate_speech_options(&request.text, options)?;
         let pieces = split_text(&request.text);
         if pieces.is_empty() {
             return Err(SpeechError::new(Code::InvalidText));
@@ -906,10 +798,10 @@ fn map_worker_error(option: Option<&str>, requested_fast_24k: bool) -> SpeechErr
 }
 
 fn detach_worker(shared: &Shared, worker: &Worker, fail_code: Option<&'static str>) -> Option<Arc<Worker>> {
-    let mut current = locked(&shared.worker);
+    let mut current = locked(&shared.slot.worker);
     if current.as_ref().is_some_and(|w| std::ptr::eq(Arc::as_ptr(w), worker)) {
         let taken = current.take();
-        let mut state = locked(&shared.state);
+        let mut state = locked(&shared.slot.state);
         *state = match fail_code {
             Some(code) => State::Failed(code.to_owned()),
             None => State::Stopped,
