@@ -39,13 +39,28 @@ pub fn language_supported(model: &Model, language: &str) -> bool {
     if language == "auto" { model.detects_language } else { model.languages.iter().any(|l| l == language) }
 }
 
-/// `local_url`: speech.cpp is reached on this PC only, over plain HTTP.
+/// `local_url`: speech.cpp under the shared client network policy (ADR-030): plain HTTP on this PC
+/// and the LAN (RFC 1918, link-local, IPv6 ULA, `.local`), or HTTPS elsewhere, with an optional
+/// base path prefix. Query strings, fragments, userinfo, and plain HTTP outside this PC and the LAN
+/// (including `100.64.0.0/10`) are refused.
 pub fn local_url(url: &str) -> Option<String> {
-    let parsed = astarot_translation::http::Url::parse(url).ok()?;
-    let host = parsed.host.trim_start_matches('[').trim_end_matches(']');
-    let loopback =
-        host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
-    (!parsed.tls && loopback).then(|| url.trim_end_matches('/').to_string())
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.contains('?') {
+        return None;
+    }
+    let parsed = astarot_translation::http::Url::parse(trimmed).ok()?;
+    if parsed.host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_unspecified()) {
+        return None;
+    }
+    Some(trimmed.trim_end_matches('/').to_string())
+}
+
+/// Whether `base_url` passes the network policy and answers a TCP/TLS connection within `timeout`.
+pub fn probe(base_url: &str, timeout: Duration) -> bool {
+    let Some(base) = local_url(base_url) else { return false };
+    let Ok(url) = astarot_net_transport::Url::parse(&base) else { return false };
+    let timeouts = astarot_net_transport::Timeouts { connect: timeout, read: timeout, write: timeout };
+    astarot_net_transport::open_url(&url, timeouts, None, None).is_ok()
 }
 
 /// `_detects`: the language option defaults to "auto" with several choices.
@@ -525,10 +540,18 @@ mod tests {
     }
 
     #[test]
-    fn only_this_pc_over_plain_http() {
+    fn speechcpp_urls_follow_the_shared_lan_and_https_policy() {
         assert_eq!(local_url("http://127.0.0.1:8080/").as_deref(), Some("http://127.0.0.1:8080"));
         assert_eq!(local_url("http://localhost:1"), Some("http://localhost:1".into()));
-        assert_eq!(local_url("http://192.168.1.2:8080"), None);
-        assert_eq!(local_url("https://127.0.0.1:8080"), None);
+        assert_eq!(local_url("http://192.168.1.2:8080/"), Some("http://192.168.1.2:8080".into()));
+        assert_eq!(local_url("http://192.168.1.2:8080/asr/"), Some("http://192.168.1.2:8080/asr".into()));
+        assert_eq!(local_url("http://studio.local:8080"), Some("http://studio.local:8080".into()));
+        assert_eq!(local_url("http://[fd00::1]:8080"), Some("http://[fd00::1]:8080".into()));
+        assert_eq!(local_url("https://127.0.0.1:8080"), Some("https://127.0.0.1:8080".into()));
+        assert_eq!(local_url("https://asr.example.com/asr/"), Some("https://asr.example.com/asr".into()));
+        assert_eq!(local_url("http://example.com:8080"), None);
+        assert_eq!(local_url("http://100.64.0.1:8080"), None);
+        assert_eq!(local_url("http://0.0.0.0:8080"), None);
+        assert_eq!(local_url("http://127.0.0.1:8080?key=1"), None);
     }
 }

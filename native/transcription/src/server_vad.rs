@@ -168,8 +168,8 @@ fn open(resolve: &Resolve, options: Options) -> Result<Socket, Unusable> {
         return Err(SESSION_FAILED);
     }
     // From here a read or a write does not wait: WouldBlock when it cannot go on now.
-    socket.get_mut().tcp().set_nonblocking(true).map_err(|_| SESSION_FAILED)?;
-    socket.get_mut().set_read_wait(Some(Duration::ZERO));
+    socket.get_mut().socket_mut().tcp().set_nonblocking(true).map_err(|_| SESSION_FAILED)?;
+    socket.get_mut().socket_mut().set_read_wait(Some(Duration::ZERO));
     Ok(socket)
 }
 

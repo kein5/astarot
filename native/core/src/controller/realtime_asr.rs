@@ -434,13 +434,7 @@ impl Core {
         if settings.bundled() {
             return None;
         }
-        let reachable = astarot_translation::http::Url::parse(&settings.base_url)
-            .ok()
-            .and_then(|url| {
-                use std::net::ToSocketAddrs;
-                (url.host.trim_start_matches('[').trim_end_matches(']'), url.port).to_socket_addrs().ok()
-            })
-            .is_some_and(|mut addresses| addresses.any(|address| std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok()));
+        let reachable = speechcpp::probe(&settings.base_url, Duration::from_secs(1));
         (!reachable).then_some(UiErrorCode::RealtimeModelsUnavailable.as_str())
     }
 

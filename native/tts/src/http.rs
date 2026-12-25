@@ -1,9 +1,10 @@
-//! A minimal HTTP/1.1 client for one local request per connection, on the shared transport
-//! (`astarot-net-transport`, #1343).
+//! A minimal HTTP/1.1 client for one request per connection, on the shared transport
+//! (`astarot-net-transport`, #1343): plain HTTP only to this PC and the LAN, TLS with the Mozilla
+//! roots elsewhere, optional base path prefixes, and optional extra headers.
 //!
-//! Only what speech.cpp's documented API needs: a GET or a JSON POST, a status line and headers,
-//! and a body framed by `Content-Length`, chunked transfer coding or the connection's end.
-//! Redirects are not followed.
+//! Only what speech.cpp's documented API and external speech engines need: a GET or a JSON POST,
+//! a status line and headers, and a body framed by `Content-Length`, chunked transfer coding or
+//! the connection's end. Redirects are not followed.
 //!
 //! Every receive waits with `poll` (`WSAPoll` on Windows) at most 20 ms at a time and then looks
 //! at the [`Interrupter`]'s cancel, so cancellation is bounded even where shutting a socket down
@@ -14,14 +15,22 @@ use std::io::{self, Read};
 use std::time::{Duration, Instant};
 
 use astarot_net_transport::http::{self as wire, send_request};
-use astarot_net_transport::{Cancel, Socket};
+use astarot_net_transport::{open_url, Cancel, OpenError, Stream, Timeouts, Url};
 
-/// Wakes a connection's reader from another thread. Never closes the socket; the reader owns
-/// the final close.
+/// Wakes a connection's reader (and any pending connect/lookup) from another thread. Never closes
+/// the socket; the reader owns the final close.
 #[derive(Clone)]
 pub(crate) struct Interrupter(Cancel);
 
 impl Interrupter {
+    pub(crate) fn new() -> Self {
+        Self(Cancel::new())
+    }
+
+    pub(crate) fn cancel(&self) -> Cancel {
+        self.0.clone()
+    }
+
     pub(crate) fn interrupt(&self) {
         self.0.cancel();
     }
@@ -74,65 +83,77 @@ fn classify(error: io::Error, cancel: &Cancel) -> HttpError {
 }
 
 pub(crate) struct Connection {
-    socket: Socket,
+    stream: Stream,
     host_header: String,
+    base_path: String,
     /// The limit for each receive and send; `None` waits without limit.
     timeout: Option<Duration>,
 }
 
-/// Resolve and connect within `timeout`, trying each address in turn. A closed loopback port is
-/// refused at once on Windows too (`astarot_net_transport::connect_address`).
-pub(crate) fn connect(host: &str, port: u16, timeout: Duration) -> Result<Connection, HttpError> {
-    let tcp = astarot_net_transport::connect(host, port, timeout).map_err(|error| match error.kind() {
-        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => HttpError::Timeout,
-        _ => HttpError::Transport(Fault::Socket),
+/// Resolve and connect to `base_url` under the shared network policy within `timeout`: plain HTTP
+/// only to this PC and the LAN (re-checked after DNS lookup), TLS with the Mozilla roots elsewhere.
+/// `cancel` aborts DNS lookup, connecting, and reads.
+pub(crate) fn connect(base_url: &str, timeout: Duration, cancel: Cancel) -> Result<Connection, HttpError> {
+    let url = Url::parse(base_url).map_err(|_| HttpError::Transport(Fault::Socket))?;
+    let base_path = url.target.trim_end_matches('/').to_owned();
+    let host_header = url.host_header();
+    let timeouts = Timeouts { connect: timeout, read: timeout, write: timeout };
+    let stream = open_url(&url, timeouts, Some(&cancel), None).map_err(|error| {
+        if cancel.is_cancelled() {
+            return HttpError::Interrupted;
+        }
+        match error {
+            OpenError::Cancelled => HttpError::Interrupted,
+            OpenError::Io(io_err) if matches!(io_err.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => HttpError::Timeout,
+            _ => HttpError::Transport(Fault::Socket),
+        }
     })?;
-    let _ = tcp.set_nodelay(true);
-    let host_header = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
-    let mut socket = Socket::new(tcp, Cancel::new());
-    socket.set_read_wait(Some(timeout));
-    Ok(Connection { socket, host_header, timeout: Some(timeout) })
+    Ok(Connection { stream, host_header, base_path, timeout: Some(timeout) })
 }
 
 impl Connection {
-    pub(crate) fn interrupter(&self) -> Interrupter {
-        Interrupter(self.socket.cancel().clone())
-    }
-
     pub(crate) fn set_timeout(&mut self, timeout: Option<Duration>) {
         self.timeout = timeout;
-        self.socket.set_read_wait(timeout);
+        self.stream.socket_mut().set_read_wait(timeout);
     }
 
     pub(crate) fn set_deadline(&mut self, deadline: Option<Instant>) {
-        self.socket.set_deadline(deadline);
+        self.stream.socket_mut().set_deadline(deadline);
     }
 
-    pub(crate) fn send(&mut self, method: &str, path: &str, body: Option<(&str, &[u8])>) -> Result<(), HttpError> {
-        let cancel = self.socket.cancel().clone();
+    pub(crate) fn send(&mut self, method: &str, path: &str, extra_headers: &[(&str, &str)], body: Option<(&str, &[u8])>) -> Result<(), HttpError> {
+        let cancel = self.stream.socket().cancel().clone();
         if cancel.is_cancelled() {
             return Err(HttpError::Interrupted);
         }
+        let full_path = if self.base_path.is_empty() {
+            path.to_owned()
+        } else {
+            format!("{}{path}", self.base_path)
+        };
         let length = body.map(|(_, body)| body.len().to_string());
-        let mut headers = vec![("Host", self.host_header.as_str()), ("Accept-Encoding", "identity")];
+        let mut headers = Vec::with_capacity(2 + extra_headers.len() + 2);
+        headers.push(("Host", self.host_header.as_str()));
+        headers.push(("Accept-Encoding", "identity"));
+        headers.extend_from_slice(extra_headers);
         if let (Some((content_type, _)), Some(length)) = (body, &length) {
             headers.extend([("Content-Length", length.as_str()), ("Content-Type", content_type)]);
         }
-        let _ = self.socket.tcp().set_write_timeout(self.timeout);
-        send_request(&mut self.socket, method, path, &headers, body.map_or(&[][..], |(_, body)| body)).map_err(|error| classify(error, &cancel))
+        let _ = self.stream.socket_mut().tcp().set_write_timeout(self.timeout);
+        send_request(&mut self.stream, method, &full_path, &headers, body.map_or(&[][..], |(_, body)| body)).map_err(|error| classify(error, &cancel))
     }
 
     /// Read the status line and headers.
     pub(crate) fn response(self) -> Result<Response, HttpError> {
-        let cancel = self.socket.cancel().clone();
-        let answer = wire::read_response(self.socket, "GET").map_err(|error| classify(error, &cancel))?;
+        let cancel = self.stream.socket().cancel().clone();
+        let answer = wire::read_response(self.stream, "GET").map_err(|error| classify(error, &cancel))?;
         let headers = answer.headers.into_iter().map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_owned())).collect();
         Ok(Response { body: answer.body, cancel, status: answer.status, headers })
     }
 }
 
 pub(crate) struct Response {
-    body: wire::Body<Socket>,
+    body: wire::Body<Stream>,
     cancel: Cancel,
     pub(crate) status: u16,
     headers: Vec<(String, String)>,
@@ -145,11 +166,11 @@ impl Response {
     }
 
     pub(crate) fn set_timeout(&mut self, timeout: Option<Duration>) {
-        self.body.stream_mut().set_read_wait(timeout);
+        self.body.stream_mut().socket_mut().set_read_wait(timeout);
     }
 
     pub(crate) fn set_deadline(&mut self, deadline: Option<Instant>) {
-        self.body.stream_mut().set_deadline(deadline);
+        self.body.stream_mut().socket_mut().set_deadline(deadline);
     }
 
     /// Body bytes still announced by `Content-Length` (Python's `response.length`).
@@ -206,8 +227,8 @@ mod tests {
     }
 
     fn get(port: u16) -> Response {
-        let mut connection = connect("127.0.0.1", port, Duration::from_secs(2)).unwrap();
-        connection.send("GET", "/", None).unwrap();
+        let mut connection = connect(&format!("http://127.0.0.1:{port}"), Duration::from_secs(2), Cancel::new()).unwrap();
+        connection.send("GET", "/", &[], None).unwrap();
         connection.response().unwrap()
     }
 
@@ -256,8 +277,8 @@ mod tests {
         let mut response = get(serve(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nabXY\r\n"));
         assert!(matches!(response.read_body(10), Err(HttpError::Transport(Fault::Malformed))));
         let port = serve(b"HTTP/1.1 200 OK\r\nContent-Le");
-        let mut connection = connect("127.0.0.1", port, Duration::from_secs(2)).unwrap();
-        connection.send("GET", "/", None).unwrap();
+        let mut connection = connect(&format!("http://127.0.0.1:{port}"), Duration::from_secs(2), Cancel::new()).unwrap();
+        connection.send("GET", "/", &[], None).unwrap();
         assert!(matches!(connection.response(), Err(HttpError::Transport(Fault::EndedEarly))));
         assert_eq!([Fault::Socket.word(), Fault::EndedEarly.word(), Fault::Malformed.word()], ["socket", "ended_early", "malformed"]);
     }
@@ -265,9 +286,29 @@ mod tests {
     #[test]
     fn malformed_status_is_rejected() {
         let port = serve(b"SPEECH 200 OK\r\n\r\n");
-        let mut connection = connect("127.0.0.1", port, Duration::from_secs(2)).unwrap();
-        connection.send("GET", "/", None).unwrap();
+        let mut connection = connect(&format!("http://127.0.0.1:{port}"), Duration::from_secs(2), Cancel::new()).unwrap();
+        connection.send("GET", "/", &[], None).unwrap();
         assert!(matches!(connection.response(), Err(HttpError::Transport(Fault::Malformed))));
+    }
+
+    #[test]
+    fn base_path_prefix_and_extra_headers_are_sent() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let n = socket.read(&mut request).unwrap();
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+            String::from_utf8_lossy(&request[..n]).into_owned()
+        });
+        let mut connection = connect(&format!("http://127.0.0.1:{port}/tts/ja"), Duration::from_secs(2), Cancel::new()).unwrap();
+        connection.send("GET", "/health", &[("Authorization", "Bearer secret-token")], None).unwrap();
+        let mut response = connection.response().unwrap();
+        assert_eq!(response.read_body(16).unwrap().unwrap(), b"ok");
+        let raw = handle.join().unwrap();
+        assert!(raw.starts_with("GET /tts/ja/health HTTP/1.1\r\n"), "{raw}");
+        assert!(raw.contains("Authorization: Bearer secret-token\r\n"), "{raw}");
     }
 
     #[test]
@@ -276,7 +317,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         drop(listener);
         let started = Instant::now();
-        let error = connect("127.0.0.1", port, Duration::from_secs(2)).err().expect("closed port must fail");
+        let error = connect(&format!("http://127.0.0.1:{port}"), Duration::from_secs(2), Cancel::new()).err().expect("closed port must fail");
         assert!(matches!(error, HttpError::Transport(Fault::Socket)), "expected Socket fault, got {error:?}");
         assert!(started.elapsed() < Duration::from_secs(1), "refused loopback connect waited {:?}", started.elapsed());
     }

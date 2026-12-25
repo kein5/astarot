@@ -22,15 +22,16 @@ use crate::speechcpp;
 use crate::terms::Dictionary;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
-use std::net::ToSocketAddrs;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+use tungstenite::client::IntoClientRequest;
+use tungstenite::http::HeaderValue;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 use astarot_audio_routing::graph::Endpoint;
 use astarot_error_codes::{Area, DiagnosticCause};
-use astarot_net_transport::{connect_address, Cancel, Url};
+use astarot_net_transport::{open_url, Cancel, Stream, Timeouts, Url};
 
 pub const RATE: u32 = 24000;
 const MAX_EVENT: usize = 1024 * 1024;
@@ -415,34 +416,44 @@ mod wire;
 mod stream;
 pub use wire::{CHILD_ARG, caption_address, child};
 use wire::Link;
-pub(crate) type Socket = WebSocket<astarot_net_transport::Socket>;
+pub(crate) type Socket = WebSocket<Stream>;
 
-/// Opens `/v1/realtime` of a speech.cpp server on this computer, with `model` as the query when
-/// one is named (the server's recognition model otherwise). Connecting and each read wait at
-/// most `wait`, each read with `poll` (`WSAPoll` on Windows), never with a socket timeout that
-/// would leave a Windows socket in no defined state (#884, #1343). A `cancel` gives the
-/// connection up, and ends the handshake and each read within 20 ms until it is set aside
-/// (`astarot_net_transport::Socket::set_cancel`).
+/// Opens `/v1/realtime` of a speech.cpp server under ASTAROT's shared client network policy
+/// (ADR-030): plain `ws://` on this PC and the LAN (re-checked after DNS lookup), `wss://` with
+/// the Mozilla roots elsewhere, optional base path prefix, and optional `Authorization: Bearer`
+/// header. Connecting and each read wait at most `wait`, each read with `poll` (`WSAPoll` on
+/// Windows), never with a socket timeout that would leave a Windows socket in no defined state
+/// (#884, #1343). A `cancel` gives the connection up, and ends the handshake and each read within
+/// 20 ms until it is set aside (`astarot_net_transport::Socket::set_cancel`).
 pub(crate) fn open_socket(base_url: &str, model: Option<&str>, wait: Duration, cancel: Option<&Cancel>) -> Option<Socket> {
-    let base = base_url.trim_end_matches('/');
-    let url = Url::parse(base).ok()?;
-    let address = (url.host.trim_start_matches('[').trim_end_matches(']'), url.port).to_socket_addrs().ok()?.next()?;
-    let stream = match cancel {
-        Some(cancel) => cancel.connect(address, wait).ok()?,
-        None => connect_address(&address, wait).ok()?,
-    };
-    let _ = stream.set_nodelay(true);
-    // A backstop: a read starts only once the socket has data, so it never waits for this.
-    stream.set_read_timeout(Some(wait)).ok()?;
-    stream.set_write_timeout(Some(Duration::from_secs(1))).ok()?;
-    let mut stream = astarot_net_transport::Socket::new(stream, cancel.cloned().unwrap_or_default());
-    stream.set_read_wait(Some(wait));
-    let mut target = format!("{}/v1/realtime", base.replacen("http://", "ws://", 1));
+    open_socket_with_auth(base_url, model, None, wait, cancel)
+}
+
+pub(crate) fn open_socket_with_auth(
+    base_url: &str,
+    model: Option<&str>,
+    auth_key: Option<&str>,
+    wait: Duration,
+    cancel: Option<&Cancel>,
+) -> Option<Socket> {
+    let base = speechcpp::local_url(base_url)?;
+    let url = Url::parse(&base).ok()?;
+    let timeouts = Timeouts { connect: wait, read: wait, write: Duration::from_secs(1) };
+    let stream = open_url(&url, timeouts, cancel, None).ok()?;
+    let ws_scheme = if url.tls { "wss" } else { "ws" };
+    let prefix = url.target.trim_end_matches('/');
+    let mut target = format!("{ws_scheme}://{}{prefix}/v1/realtime", url.host_header());
     if let Some(model) = model {
         target.push_str(&format!("?model={}", percent(model)));
     }
+    let mut request = target.into_client_request().ok()?;
+    if let Some(key) = auth_key.map(str::trim).filter(|k| !k.is_empty()) {
+        let mut value = HeaderValue::from_str(&format!("Bearer {key}")).ok()?;
+        value.set_sensitive(true);
+        request.headers_mut().insert("authorization", value);
+    }
     let config = WebSocketConfig::default().max_message_size(Some(MAX_EVENT)).max_frame_size(Some(MAX_EVENT));
-    tungstenite::client::client_with_config(target, stream, Some(config)).ok().map(|(socket, _)| socket)
+    tungstenite::client::client_with_config(request, stream, Some(config)).ok().map(|(socket, _)| socket)
 }
 
 impl Session {
@@ -1679,5 +1690,35 @@ mod tests {
         assert_eq!(sent(Some(100)), (100, 50));
         // Never more than speech.cpp's own 300 ms.
         assert_eq!(sent(Some(1000)), (1000, 300));
+    }
+
+    #[test]
+    fn open_socket_supports_base_path_prefix_and_optional_bearer_auth() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let captured = Arc::new(Mutex::new(None::<(String, Option<String>)>));
+        let seen = Arc::clone(&captured);
+        let server = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let callback = |request: &tungstenite::handshake::server::Request, response: tungstenite::handshake::server::Response| {
+                let path = request.uri().to_string();
+                let auth = request.headers().get("authorization").and_then(|v| v.to_str().ok()).map(str::to_owned);
+                *seen.lock().unwrap() = Some((path, auth));
+                Ok(response)
+            };
+            let mut socket = tungstenite::accept_hdr(tcp, callback).unwrap();
+            let _ = socket.close(None);
+        });
+        let base = format!("http://127.0.0.1:{port}/asr/prefix/");
+        let mut ws = open_socket_with_auth(&base, Some("haas-ja"), Some("lan-secret"), Duration::from_secs(2), None)
+            .expect("websocket handshake with prefix and bearer header");
+        let _ = ws.close(None);
+        server.join().unwrap();
+        let (path, auth) = captured.lock().unwrap().clone().expect("server saw handshake");
+        assert_eq!(path, "/asr/prefix/v1/realtime?model=haas-ja");
+        assert_eq!(auth.as_deref(), Some("Bearer lan-secret"));
+        // Public plaintext HTTP and CGNAT/Tailscale plaintext HTTP are refused before connecting.
+        assert!(open_socket_with_auth("http://example.com:8080", None, None, Duration::from_millis(200), None).is_none());
+        assert!(open_socket_with_auth("http://100.64.0.1:8080", None, None, Duration::from_millis(200), None).is_none());
     }
 }

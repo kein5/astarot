@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use crate::cancel::CancelToken;
 use crate::code::Code;
+use crate::settings::is_loopback_host;
 use crate::sync::{lock, Event};
 
 /// A host (`127.0.0.1`, `::1` or `localhost`) and port.
@@ -340,7 +341,12 @@ pub fn listener_missing(address: &Address, stopped: &Event) -> bool {
 }
 
 /// [`listener_missing`] with an explicit listener table (Windows' or a test's).
+/// Non-loopback (LAN/remote) addresses never consult the local OS listener table or send TCP
+/// probes: HTTP stream deadlines govern remote disconnects (ADR-030).
 pub fn listener_missing_with(address: &Address, stopped: &Event, table: Option<&ListenerTableProbe>) -> bool {
+    if !is_loopback_host(&address.0) {
+        return false;
+    }
     if let Some(table) = table {
         if let Some(missing) = table_listener_missing(address, stopped, table) {
             return missing && !stopped.is_set();
@@ -379,6 +385,9 @@ const TABLE_BUDGET: f64 = 0.05;
 /// [`table_listener_missing`] with its time budget in seconds (tests that check the
 /// matching, not the budget, give the table worker time to be scheduled).
 fn table_listener_missing_within(address: &Address, stopped: &Event, table: &ListenerTableProbe, budget: f64) -> Option<bool> {
+    if !is_loopback_host(&address.0) {
+        return None;
+    }
     let (host, port) = (address.0.as_str(), address.1);
     let mut addresses: Vec<&str> = if host == "::1" { vec!["::1", "::"] } else { vec!["127.0.0.1", "0.0.0.0", "::"] };
     if host == "localhost" {
@@ -896,6 +905,26 @@ mod tests {
         let stopped = Event::new();
         stopped.set();
         assert!(!listener_missing_with(&address, &stopped, Some(&probe)));
+        assert!(probe.close(Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn non_loopback_addresses_never_query_the_local_listener_table() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let probe = ListenerTableProbe::new(
+            move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Some(HashSet::new())
+            },
+            0.02,
+        );
+        for host in ["192.168.1.20", "10.0.0.5", "studio.local", "fd00::1", "tts.example.com"] {
+            let address: Address = (host.into(), 8080);
+            assert_eq!(table_listener_missing(&address, &Event::new(), &probe), None, "{host}");
+            assert!(!listener_missing_with(&address, &Event::new(), Some(&probe)), "{host}");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "local TCP listener table must never run for remote hosts");
         assert!(probe.close(Duration::from_millis(500)));
     }
 }

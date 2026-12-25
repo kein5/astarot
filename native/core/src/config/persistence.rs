@@ -2445,12 +2445,13 @@ mod persistence_api_tests {
             assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], json!("SpeechCpp"));
         }
 
-        // 5. External server with missing model OR non-local URL stays unselected, even when
+        // 5. External server with missing model OR refused URL stays unselected, even when
         //    bundled asr.{model, vad_model} paths happen to be filled.
         for (url, model) in [
             ("http://127.0.0.1:8080", ""),
             ("http://127.0.0.1:8080", "   "),
-            ("https://example.invalid", "qwen3-asr"),
+            ("http://example.invalid", "qwen3-asr"),
+            ("http://100.64.0.1:8080", "qwen3-asr"),
             ("", "qwen3-asr"),
         ] {
             let saved = json!({

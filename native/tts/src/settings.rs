@@ -83,74 +83,56 @@ pub fn valid_style_tag(tag: &str) -> bool {
     tag.chars().count() <= STYLE_TAG_MAX_CHARS && !tag.chars().any(|c| (c as u32) < 32 || c as u32 == 127 || matches!(c, '[' | ']' | '<' | '>'))
 }
 
-/// Accept only a plain local HTTP server and return its canonical base URL,
-/// `http://127.0.0.1:PORT` or `http://[::1]:PORT`.
-///
-/// This follows Python's `urllib.parse.urlsplit` for the inputs that matter:
-/// leading control characters and spaces are ignored, tabs and line breaks are
-/// removed, and a missing port is 80.
-pub fn local_url(value: &str) -> Result<String, SettingsError> {
-    const INVALID: SettingsError = SettingsError("Use http://127.0.0.1:PORT (local server only)");
-    let cleaned: String = value.trim_start_matches(|c: char| (c as u32) <= 32).chars().filter(|c| !matches!(c, '\t' | '\r' | '\n')).collect();
-    let (scheme, rest) = split_scheme(&cleaned).ok_or(INVALID)?;
-    if scheme != "http" {
-        return Err(INVALID);
-    }
-    let rest = rest.strip_prefix("//").ok_or(INVALID)?;
-    let netloc_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (netloc, tail) = rest.split_at(netloc_end);
-    let (tail, fragment) = tail.split_once('#').unwrap_or((tail, ""));
-    let (path, query) = tail.split_once('?').unwrap_or((tail, ""));
-    if !query.is_empty() || !fragment.is_empty() || !matches!(path, "" | "/") {
-        return Err(INVALID);
-    }
-    if netloc.contains('[') != netloc.contains(']') {
-        return Err(INVALID);
-    }
-    let (userinfo, hostinfo) = match netloc.rsplit_once('@') {
-        Some((userinfo, hostinfo)) => (Some(userinfo), hostinfo),
-        None => (None, netloc),
-    };
-    if let Some(userinfo) = userinfo {
-        let (username, password) = userinfo.split_once(':').unwrap_or((userinfo, ""));
-        if !username.is_empty() || !password.is_empty() {
-            return Err(INVALID);
-        }
-    }
-    let (hostname, port) = match hostinfo.split_once('[') {
-        Some((_, bracketed)) => {
-            let (hostname, after) = bracketed.split_once(']').unwrap_or((bracketed, ""));
-            (hostname, after.split_once(':').map(|(_, port)| port).unwrap_or(""))
-        }
-        None => hostinfo.split_once(':').unwrap_or((hostinfo, "")),
-    };
-    let hostname = hostname.to_ascii_lowercase();
-    if !matches!(hostname.as_str(), "127.0.0.1" | "localhost" | "::1") {
-        return Err(INVALID);
-    }
-    let port: u32 = if port.is_empty() {
-        80
-    } else if port.bytes().all(|b| b.is_ascii_digit()) {
-        port.parse().map_err(|_| SettingsError("Invalid port"))?
-    } else {
-        return Err(SettingsError("Invalid port"));
-    };
-    if !(1..=65535).contains(&port) {
-        return Err(SettingsError("Invalid port"));
-    }
-    let host = if hostname == "::1" { "[::1]" } else { "127.0.0.1" };
-    Ok(format!("http://{host}:{port}"))
+/// Whether `host` names this PC (`localhost`, `127.0.0.0/8`, or `::1`), with or without IPv6
+/// brackets or a trailing root dot.
+pub fn is_loopback_host(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.trim_end_matches('.').eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-fn split_scheme(url: &str) -> Option<(String, &str)> {
-    let colon = url.find(':')?;
-    let scheme = &url[..colon];
-    let mut chars = scheme.chars();
-    let first = chars.next()?;
-    if !first.is_ascii_alphabetic() || !scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) {
-        return None;
+/// Accept a speech server or installed engine URL under ASTAROT's shared client network policy
+/// (ADR-030): plain `http://` to this PC or the LAN (RFC 1918, link-local, IPv6 ULA, `.local`),
+/// or `https://` to any valid host, with an optional base path prefix. Query strings, fragments,
+/// userinfo, backslashes, control characters, and plain HTTP outside this PC and the LAN (including
+/// `100.64.0.0/10`) are refused.
+pub fn local_url(value: &str) -> Result<String, SettingsError> {
+    const INVALID: SettingsError = SettingsError("Use http:// for a local or LAN server, or https://");
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.contains('?') {
+        return Err(INVALID);
     }
-    Some((scheme.to_ascii_lowercase(), &url[colon + 1..]))
+    let parsed = astarot_net_transport::Url::parse(trimmed).map_err(|_| INVALID)?;
+    if parsed.host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_unspecified()) {
+        return Err(INVALID);
+    }
+    let path = parsed.target.trim_end_matches('/');
+    let host_lower = parsed.host.to_ascii_lowercase();
+    if parsed.tls {
+        let host = if host_lower.contains(':') { format!("[{host_lower}]") } else { host_lower };
+        let authority = if parsed.port == 443 { host } else { format!("{host}:{}", parsed.port) };
+        Ok(format!("https://{authority}{path}"))
+    } else {
+        let host = if host_lower.trim_end_matches('.') == "localhost" {
+            "127.0.0.1".to_owned()
+        } else if host_lower.contains(':') {
+            format!("[{host_lower}]")
+        } else {
+            host_lower
+        };
+        Ok(format!("http://{host}:{}{path}", parsed.port))
+    }
+}
+
+/// Accept only a plain loopback HTTP server without a base path, for bundled speech.cpp processes.
+pub fn loopback_url(value: &str) -> Result<String, SettingsError> {
+    const INVALID: SettingsError = SettingsError("Use http://127.0.0.1:PORT (local server only)");
+    let canonical = local_url(value)?;
+    let parsed = astarot_net_transport::Url::parse(&canonical).map_err(|_| INVALID)?;
+    if parsed.tls || !is_loopback_host(&parsed.host) || parsed.target != "/" {
+        return Err(INVALID);
+    }
+    Ok(canonical)
 }
 
 /// Explicit language selection; never guessed from a script, never `auto`.
@@ -755,7 +737,7 @@ impl VoiceSettings {
         let japanese = language == "ja";
         let (server, voice) = if japanese { (&self.japanese_server, &self.japanese_voice) } else { (&self.multilingual_server, &self.multilingual_voice) };
         let url = if server == "bundled" {
-            local_url(&resolve_server?(if japanese { "japanese" } else { "multilingual" }).ok()?).ok()?
+            loopback_url(&resolve_server?(if japanese { "japanese" } else { "multilingual" }).ok()?).ok()?
         } else if japanese {
             self.japanese_url.clone()
         } else if self.multilingual_url.is_empty() {
@@ -829,7 +811,7 @@ impl VoiceSettings {
         let (server, voice) = if japanese { (&self.japanese_server, &self.japanese_voice) } else { (&self.multilingual_server, &self.multilingual_voice) };
         if server == "bundled" {
             let resolve = resolve_server.ok_or(SettingsError("speech_server_not_ready"))?;
-            let url = local_url(&resolve(if japanese { "japanese" } else { "multilingual" })?)?;
+            let url = loopback_url(&resolve(if japanese { "japanese" } else { "multilingual" })?)?;
             return Ok(SpeechRequest::speechcpp(url, voice, language, text));
         }
         if japanese {
@@ -837,9 +819,6 @@ impl VoiceSettings {
         }
         if self.multilingual_url.is_empty() {
             return Err(SettingsError("Configure a separate Qwen3-TTS server for this language").into());
-        }
-        if self.japanese_engine == SPEECHCPP && self.japanese_server == "external" && local_url(&self.multilingual_url)? == local_url(&self.japanese_url)? {
-            return Err(SettingsError("Japanese and multilingual TTS require separate servers").into());
         }
         Ok(SpeechRequest::speechcpp(self.multilingual_url.clone(), voice, language, text))
     }
@@ -884,22 +863,25 @@ mod tests {
     }
 
     #[test]
-    fn local_only() {
+    fn local_and_lan_urls_follow_the_network_policy() {
         for url in [
             "http://example.com",
-            "http://192.168.1.1:8080",
-            "https://127.0.0.1",
+            "http://100.64.0.1:8080",
+            "http://172.32.0.1:8080",
             "http://user:pass@127.0.0.1",
-            "http://127.0.0.1/a",
             "http://127.0.0.1?x=y",
-            "http://0.0.0.0",
+            "http://0.0.0.0:8080",
+            "http://[::]:8080",
+            "https://0.0.0.0:8443",
             "http://127.0.0.1:70000",
             "http://127.0.0.1:0",
             "http://127.0.0.1#fragment",
+            "http://127.0.0.1/a\\b",
             "file:///tmp/audio",
             "127.0.0.1:8080",
             "http://127.0.0.1:８０",
             "http://[::1",
+            "http://127.0.0.1:80\n80",
         ] {
             assert!(local_url(url).is_err(), "{url}");
         }
@@ -907,9 +889,19 @@ mod tests {
         assert_eq!(local_url("http://localhost").unwrap(), "http://127.0.0.1:80");
         assert_eq!(local_url("HTTP://LocalHost:9/").unwrap(), "http://127.0.0.1:9");
         assert_eq!(local_url("http://[::1]:8081").unwrap(), "http://[::1]:8081");
-        assert_eq!(local_url(" http://127.0.0.1:80\n80").unwrap(), "http://127.0.0.1:8080");
         assert_eq!(local_url("http://127.0.0.1:").unwrap(), "http://127.0.0.1:80");
-        assert_eq!(local_url("http://127.0.0.1?#").unwrap(), "http://127.0.0.1:80");
+        assert_eq!(local_url("http://192.168.1.10:8080/").unwrap(), "http://192.168.1.10:8080");
+        assert_eq!(local_url("http://192.168.1.10:8080/tts/ja/").unwrap(), "http://192.168.1.10:8080/tts/ja");
+        assert_eq!(local_url("http://10.0.0.5:8080").unwrap(), "http://10.0.0.5:8080");
+        assert_eq!(local_url("http://172.16.0.2:8080").unwrap(), "http://172.16.0.2:8080");
+        assert_eq!(local_url("http://[fd00::5]:8080/tts").unwrap(), "http://[fd00::5]:8080/tts");
+        assert_eq!(local_url("http://studio.local:8080").unwrap(), "http://studio.local:8080");
+        assert_eq!(local_url("https://tts.example.com/tts/ja/").unwrap(), "https://tts.example.com/tts/ja");
+        assert_eq!(local_url("https://tts.example.com:8443/v1").unwrap(), "https://tts.example.com:8443/v1");
+        assert!(loopback_url("http://127.0.0.1:8080").is_ok());
+        assert!(loopback_url("http://192.168.1.10:8080").is_err());
+        assert!(loopback_url("https://127.0.0.1:8080").is_err());
+        assert!(loopback_url("http://127.0.0.1:8080/prefix").is_err());
     }
 
     #[test]
@@ -933,10 +925,13 @@ mod tests {
     }
 
     #[test]
-    fn same_external_server_for_both_roles_is_rejected() {
+    fn same_external_server_for_both_roles_is_allowed_for_unified_gateways() {
         let both = settings(json!({"mode": "original", "output_device": "c", "japanese_server": "external",
-            "multilingual_server": "external", "multilingual_url": "http://localhost:8080"}));
-        assert_eq!(both.request_for(&chat("hi", "en"), None), Err(TtsError::Unavailable("Japanese and multilingual TTS require separate servers")));
+            "multilingual_server": "external", "japanese_url": "http://192.168.1.10:8080", "multilingual_url": "http://192.168.1.10:8080"}));
+        assert_eq!(
+            both.request_for(&chat("hi", "en"), None).unwrap(),
+            SpeechRequest::speechcpp("http://192.168.1.10:8080".into(), "ryan", "en", "hi".into())
+        );
     }
 
     #[test]
@@ -1179,9 +1174,9 @@ mod tests {
         for value in [
             json!({"japanese_engine": "unknown"}),
             json!({"japanese_engine": "multilingual"}),
-            json!({"voicevox_url": "http://192.168.1.5:50021"}),
-            json!({"coeiroink_url": "https://127.0.0.1:50032"}),
-            json!({"aivis_url": "http://127.0.0.1:10101/path"}),
+            json!({"voicevox_url": "http://example.com:50021"}),
+            json!({"coeiroink_url": "http://100.64.0.1:50032"}),
+            json!({"aivis_url": "http://127.0.0.1:10101?key=1"}),
             json!({"engine_voice_id": "1 or 1"}),
             json!({"engine_voice_id": "x".repeat(80)}),
             json!({"engine_voice_id": "-1"}),

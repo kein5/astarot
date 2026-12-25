@@ -15,7 +15,7 @@ use crate::events::{valid_rate, AudioFrame};
 use crate::http::{self, Connection, HttpError, Response};
 use crate::listener::{listener_missing, listener_monitors, Address, ListenerMonitors, ListenerWatch, Probe};
 use crate::model_options::{parse_options, ModelOptions, SynthesisOptions, SAFE_SEED_MAX};
-use crate::settings::{has_unsafe_control, is_blank, local_url, valid_style_tag, valid_voice_caption, SettingsError};
+use crate::settings::{has_unsafe_control, is_blank, is_loopback_host, local_url, valid_style_tag, valid_voice_caption, SettingsError};
 use crate::sync::Event;
 use crate::code::Code;
 
@@ -31,6 +31,7 @@ pub struct SpeechCppTts {
     base_url: String,
     host: String,
     port: u16,
+    loopback: bool,
     timeout: Duration,
     first_audio_timeout: Duration,
     adaptive_reads: bool,
@@ -55,11 +56,12 @@ impl SpeechCppTts {
 
     pub fn with_timeouts(base_url: &str, timeout: Duration, first_audio_timeout: Duration) -> Result<Self, SettingsError> {
         let base_url = local_url(base_url)?;
-        let authority = base_url.trim_start_matches("http://");
-        let (host, port) = authority.rsplit_once(':').expect("local_url always has a port");
+        let parsed = astarot_net_transport::Url::parse(&base_url).map_err(|_| SettingsError("Use http:// for a local or LAN server, or https://"))?;
+        let loopback = !parsed.tls && is_loopback_host(&parsed.host);
         Ok(Self {
-            host: host.trim_start_matches('[').trim_end_matches(']').to_owned(),
-            port: port.parse().expect("local_url ports are valid"),
+            host: parsed.host,
+            port: parsed.port,
+            loopback,
             base_url,
             timeout,
             first_audio_timeout,
@@ -93,13 +95,15 @@ impl SpeechCppTts {
     pub fn warm_up(&self, voice: &str, language: &str, token: &CancelToken) -> Result<(), SpeechError> {
         let failed = transport_error;
         token.check()?;
-        let mut connection = http::connect(&self.host, self.port, self.timeout).map_err(failed)?;
-        let interrupter = connection.interrupter();
+        let interrupter = http::Interrupter::new();
+        let cancel = interrupter.cancel();
         token.register(move || interrupter.interrupt());
+        token.check()?;
+        let mut connection = http::connect(&self.base_url, self.timeout, cancel).map_err(failed)?;
         token.check()?;
         connection.set_deadline(Some(Instant::now() + self.first_audio_timeout));
         let body = serde_json::json!({ "input": WARM_UP_TEXT, "voice": voice, "language": language, "response_format": "pcm", "max_seconds": WARM_UP_SECONDS });
-        connection.send("POST", "/v1/audio/speech", Some(("application/json", body.to_string().as_bytes()))).map_err(failed)?;
+        connection.send("POST", "/v1/audio/speech", &[], Some(("application/json", body.to_string().as_bytes()))).map_err(failed)?;
         let mut response = connection.response().map_err(failed)?;
         if response.status != 200 {
             return Err(SpeechError::http_status(response.status));
@@ -135,15 +139,17 @@ impl SpeechCppTts {
             }
         };
         token.check()?;
-        let mut connection = http::connect(&self.host, self.port, self.timeout).map_err(|_| fail(token))?;
-        connection.set_deadline(Some(deadline));
-        let interrupter = connection.interrupter();
+        let interrupter = http::Interrupter::new();
+        let cancel = interrupter.cancel();
         token.register(move || interrupter.interrupt());
+        token.check()?;
+        let mut connection = http::connect(&self.base_url, self.timeout, cancel).map_err(|_| fail(token))?;
+        connection.set_deadline(Some(deadline));
         token.check()?;
         if Instant::now() >= deadline {
             return Err(SpeechError::new(error_code));
         }
-        connection.send("GET", path, None).map_err(|_| fail(token))?;
+        connection.send("GET", path, &[], None).map_err(|_| fail(token))?;
         let mut response = connection.response().map_err(|_| fail(token))?;
         let body = response.read_body(limit).map_err(|_| fail(token))?;
         token.check()?;
@@ -322,15 +328,17 @@ impl PcmStream {
         let address = client.address();
         // Capture the process generation before connecting, not after the first
         // PCM: a restarted server may already be using the same port.
-        let owner = client.monitors.owned(&address);
-        let mut connection: Connection = http::connect(&client.host, client.port, client.timeout).map_err(|e| transport(e, false))?;
-        let interrupter = connection.interrupter();
-        // Shutting down wakes the reader; the stream owns the final close.
+        let owner = client.loopback.then(|| client.monitors.owned(&address)).flatten();
+        let interrupter = http::Interrupter::new();
+        let cancel = interrupter.cancel();
+        // Shutting down wakes the reader and aborts a slow connect; the stream owns the final close.
         token.register(move || interrupter.interrupt());
+        token.check()?;
+        let mut connection: Connection = http::connect(&client.base_url, client.timeout, cancel).map_err(|e| transport(e, false))?;
         token.check()?;
         let body = serde_json::to_vec(&SpeechBody { model, input: &input, voice: &voice, language: &language, response_format: "pcm", seed, instructions, voice_caption, codec_decoder })
             .expect("strings and integers always serialize");
-        connection.send("POST", "/v1/audio/speech", Some(("application/json", &body))).map_err(|e| transport(e, false))?;
+        connection.send("POST", "/v1/audio/speech", &[], Some(("application/json", &body))).map_err(|e| transport(e, false))?;
         let requested_at = Instant::now();
         let first_audio_deadline = requested_at + client.first_audio_timeout;
         connection.set_timeout(Some(client.first_audio_timeout));
@@ -408,9 +416,13 @@ impl PcmStream {
                 // Each next_frame sets one absolute deadline across partial reads.
                 streaming.response.set_timeout(None);
                 // The consumer may next be suspended inside a slow output
-                // write; do not wait for its next HTTP read to notice that the
-                // server is no longer there.
-                streaming.watch = Some(self.client.monitors.watch(&self.client.address(), token, streaming.watch_stopped.clone(), self.client.probe.clone(), streaming.owner.clone()));
+                // write; for loopback/owned servers, do not wait for the next
+                // HTTP read to notice that the server is no longer there.
+                // Remote LAN/HTTPS servers skip local listener-table and 20 ms
+                // reconnect probing and rely on HTTP deadlines instead (ADR-030).
+                if self.client.loopback || streaming.owner.is_some() {
+                    streaming.watch = Some(self.client.monitors.watch(&self.client.address(), token, streaming.watch_stopped.clone(), self.client.probe.clone(), streaming.owner.clone()));
+                }
                 token.check()?;
             }
             streaming.samples += complete as u64 / 2;

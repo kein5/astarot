@@ -865,9 +865,12 @@ mod tests {
         assert_eq!(check(true, &engine, &bundled, &asr("a.gguf", "v.gguf"), false, false), Recognition::BundledModelInvalid);
         // Linux (realtime_toggles == true) with a cloud engine selected still checks bundled models.
         assert_eq!(check(true, &json!("OpenAI_Whisper"), &bundled, &asr("", ""), false, false), Recognition::BundledModelsMissing);
-        // External server needs both a valid local base_url and a non-empty model name.
+        // External server needs both a valid local/LAN/HTTPS base_url and a non-empty model name.
         assert_eq!(check(true, &engine, &realtime(json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" })), &asr("a.gguf", "v.gguf"), false, true), Recognition::ExternalModelMissing);
-        assert_eq!(check(true, &engine, &realtime(json!({ "server": "external", "base_url": "https://example.invalid", "model": "qwen" })), &asr("", ""), false, false), Recognition::ExternalServerInvalid);
+        assert_eq!(check(true, &engine, &realtime(json!({ "server": "external", "base_url": "http://example.invalid", "model": "qwen" })), &asr("", ""), false, false), Recognition::ExternalServerInvalid);
+        assert_eq!(check(true, &engine, &realtime(json!({ "server": "external", "base_url": "http://100.64.0.1:8080", "model": "qwen" })), &asr("", ""), false, false), Recognition::ExternalServerInvalid);
+        assert_eq!(check(true, &engine, &realtime(json!({ "server": "external", "base_url": "http://192.168.1.10:8080", "model": "qwen" })), &asr("", ""), false, false), Recognition::Ready);
+        assert_eq!(check(true, &engine, &realtime(json!({ "server": "external", "base_url": "https://asr.example.invalid/asr", "model": "qwen" })), &asr("", ""), false, false), Recognition::Ready);
         assert_eq!(check(true, &engine, &realtime(json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "qwen" })), &asr("", ""), false, false), Recognition::Ready);
         // Missing pinned endpoint and missing caption permission block before start.
         assert_eq!(check(true, &engine, &realtime(json!({ "server": "bundled", "mic": { "follow_devices": false, "follow_default": false, "endpoint": null } })), &asr("a.gguf", "v.gguf"), false, true), Recognition::EndpointMissing);

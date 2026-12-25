@@ -177,8 +177,12 @@ fn settings_are_normalized_saved_and_refused_with_a_code() {
 
     let answer = run.ui.request("/set/data/realtime_asr_settings", Some(json!({ "server": "cloud" })));
     assert_eq!((answer["status"].clone(), answer["result"].clone()), (json!(400), json!({ "error_code": "realtime_settings_invalid" })));
-    let answer = run.ui.request("/set/data/realtime_asr_settings", Some(json!({ "base_url": "http://192.168.0.2:8080" })));
-    assert_eq!(answer["result"]["error_code"], "realtime_settings_invalid", "only this PC");
+    let answer = run.ui.request("/set/data/realtime_asr_settings", Some(json!({ "base_url": "http://example.invalid:8080" })));
+    assert_eq!(answer["result"]["error_code"], "realtime_settings_invalid", "plain HTTP outside LAN refused");
+    let answer = run.ui.request("/set/data/realtime_asr_settings", Some(json!({ "base_url": "http://100.64.0.1:8080" })));
+    assert_eq!(answer["result"]["error_code"], "realtime_settings_invalid", "CGNAT/Tailscale plain HTTP refused");
+    let lan = run.ui.ok("/set/data/realtime_asr_settings", Some(json!({ "base_url": "http://192.168.0.2:8080/asr/" })));
+    assert_eq!(lan["base_url"], "http://192.168.0.2:8080/asr");
 
     let mut wanted = settings(&run.asr);
     wanted["mic"]["endpoint"] = json!({ "cookie": "7", "serial": "100", "name": "alsa.mic", "media_class": "Audio/Source" });
@@ -825,7 +829,8 @@ fn the_realtime_requests_are_answered_and_saved_field_by_field() {
         Some(json!({ "server": null })),
         Some(json!({ "start_server": "yes" })),
         Some(json!({ "base_url": 8080 })),
-        Some(json!({ "base_url": "http://192.168.0.2:8080" })),
+        Some(json!({ "base_url": "http://example.invalid:8080" })),
+        Some(json!({ "base_url": "http://100.64.0.1:8080" })),
         Some(with("model", json!(5))),
         Some(with("model", json!("a\nb"))),
         Some(with("vocabulary", json!([]))),
