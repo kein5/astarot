@@ -83,8 +83,9 @@ if grep -q '"app": "cpui"' /opt/astarot/build-manifest.json; then
 fi
 # Both bundled speech engines start. The backend runs inside astarot, whose libraries are
 # checked above; starting the GUI needs a display and is left to the AppImage and tar.gz tests.
-# The CPU build needs only the declared requirements.
+# The CPU builds need only the declared requirements.
 /opt/astarot/_internal/build/speechcpp-cpu/speech --help > /dev/null
+/opt/astarot/_internal/build/irodori-cpu/irodori-cpu --version > /dev/null
 # The Vulkan build needs the Vulkan loader, which is only recommended: without it the app runs
 # "auto" on the CPU build. Install the loader the way a user would, then start the Vulkan build.
 if ldd /opt/astarot/_internal/build/speechcpp/speech | grep -q 'libvulkan.so.1 => not found'; then

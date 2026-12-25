@@ -659,6 +659,12 @@ On 2026-12-09, the model cards at the pinned revisions and the Hugging Face API 
 
 Each Cohere model has five entries, one per type of speech.cpp's catalog, with the sizes and SHA-256 that speech.cpp 0.15.0 lists. Irodori-TTS v5 has only the Q8_0 file that the name fetches (1,658,369,632 bytes, SHA-256 `b7e32a22…`), as the other Irodori entries offer one or two types, and the v4.1 entries stay. Aratako publishes v5 only as v5-Small: `Aratako/Irodori-TTS-v5` does not exist on Hugging Face, so there was no larger v5 to review. None of the three is chosen by default or recommended in place of another model; that is left to a decision (the pull request of this update). `haru-122b-preview` was not reviewed, as ADR-018 records.
 
+## irodori-cpu 0.2.1 and fast-24k decoder (2026-12-26)
+
+By the decision on 2026-12-26 ([ADR-029](../adr/adr-029-irodori-cpu-tts-runtime-exception.md)), [nyosegawa/irodori-cpu 0.2.1](https://github.com/nyosegawa/irodori-cpu/releases/tag/v0.2.1) (commit `471bd7beacfff0463167534748e69a544b528e4b`, published 2026-12-20, Apache-2.0) was adopted as a one-time exception to the 14-day waiting period for Linux packages only; upstream does not support Windows. Both Linux archives (`linux-x64` and `linux-arm64`) matched `SHA256SUMS`, and `SHA256SUMS.sig` verified against the upstream ECDSA release key. Linux packages bundle `_internal/build/irodori-cpu/irodori-cpu`, `bundle.json`, `irodori-cpu-LICENSE`, `GCC-COPYING3`, `GCC-COPYING.RUNTIME` and `NOTICE.md` (`licenses/irodori-cpu/`).
+
+Aratako's [Semantic-DACVAE-Japanese-32dim-Fast-Decoder](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder/blob/07a777cadedefe89c69a542abf3299b9f90e98c0/README.md) (`fast-24k`, MIT) is offered by consent-gated download only (`irodori-fast-24k` in `native/model-catalog/src/entries.rs`, `weights.pth` at revision `07a777ca…`, 146,453,769 bytes, SHA-256 `32a47bc0…`). ASTAROT extracts the 24 kHz decoder tensors locally into `fast-24k.gguf` (SHA-256 `028131a0…`) so `irodori-cpu` never downloads weights on its own. The repository is not gated and requires no login.
+
 ## speech.cpp 0.20.0 (2026-12-20)
 
 The decision on 2026-12-20 waived the 14-day wait for [speech.cpp 0.20.0](https://github.com/nyosegawa/speech.cpp/releases/tag/v0.20.0) alone (commit `f1e4765a8d2d4c73f5393df331561af8be32b3f4`). The SHA-256 hashes of all three ZIPs matched the release checksums. The MIT license, vendored libraries and GGML revision are unchanged from 0.19.0, but all twelve Windows GGML DLLs have new hashes. The app offers no new models.
@@ -701,6 +707,7 @@ From 0.5.0, the backend is the Rust core running inside the app (`vrct-vox`) ([c
 |---|---|---|
 | `_internal/build/speechcpp/` | The pinned speech.cpp (Vulkan build) and the dependency notices | MIT and the licenses in each notice (the sections above) |
 | `_internal/build/speechcpp-cpu/` on Linux | The pinned speech.cpp (CPU build) and the dependency notices | Same as above ("The two speech.cpp builds on Linux" below) |
+| `_internal/build/irodori-cpu/` on Linux | The pinned `irodori-cpu` binary and notices (`licenses/irodori-cpu/`) | Apache-2.0 and GCC runtime exception ("irodori-cpu 0.2.1 and fast-24k decoder" above) |
 | `_internal/build/sudachi/` | The reading dictionary SudachiDict full, with `LEGAL` and `LICENSE-2.0.txt` | Apache-2.0 ("The reading analyzer and dictionary" below) |
 | `_internal/build/astarot-rvc-worker(.exe)` | The bundled RVC worker | MIT (ASTAROT's own code). Its Rust dependencies are in `licenses/rust` |
 | `_internal/build/astarot-*` on Linux | Audio helper programs (`astarot-voice-gate` and others) | ASTAROT's own code |
@@ -1649,6 +1656,12 @@ speech.cpp 0.15.0への更新にあわせて、そのカタログに増えたモ
 
 Cohereの2つは、speech.cppのカタログの種類ごとに5件ずつ置き、大きさとSHA-256はspeech.cpp 0.15.0の示す値である。Irodori-TTS v5は、ほかのIrodoriの項目が1〜2種類であるのに合わせて、名前が取得するQ8_0のファイル（1,658,369,632バイト、SHA-256は`b7e32a22…`）だけを置き、v4.1の項目は残す。Aratakoがv5を公開しているのはv5-Smallだけで、Hugging Faceに`Aratako/Irodori-TTS-v5`はないので、大きいv5は審査の対象がなかった。3つとも既定にはせず、ほかのモデルの代わりにも勧めない。それはこの更新のプルリクエストで判断を待つ。`haru-122b-preview`は、ADR-018にあるとおり審査していない。
 
+## irodori-cpu 0.2.1とfast-24kデコーダー（2026-12-26）
+
+2026-12-26の決定（[ADR-029](../adr/adr-029-irodori-cpu-tts-runtime-exception.md)）により、[nyosegawa/irodori-cpu 0.2.1](https://github.com/nyosegawa/irodori-cpu/releases/tag/v0.2.1)（コミット`471bd7beacfff0463167534748e69a544b528e4b`、2026-12-20公開、Apache-2.0）に限り14日ルールの1回限りの例外としてLinux配布物へ導入した。上流はWindowsに非対応である。Linux向けアーカイブ2種（`linux-x64`・`linux-arm64`）は`SHA256SUMS`と一致し、`SHA256SUMS.sig`は上流のECDSA公開鍵で検証した。Linux配布物には`_internal/build/irodori-cpu/irodori-cpu`、`bundle.json`、`irodori-cpu-LICENSE`、`GCC-COPYING3`、`GCC-COPYING.RUNTIME`、`NOTICE.md`（`licenses/irodori-cpu/`）を同梱する。
+
+Aratakoの[Semantic-DACVAE-Japanese-32dim-Fast-Decoder](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder/blob/07a777cadedefe89c69a542abf3299b9f90e98c0/README.md)（`fast-24k`、MIT）は同意付きの取得のみで提供する（`native/model-catalog/src/entries.rs`の`irodori-fast-24k`、リビジョン`07a777ca…`の`weights.pth`、146,453,769バイト、SHA-256 `32a47bc0…`）。ASTAROTがローカルで24 kHzデコーダーのテンソルから`fast-24k.gguf`（SHA-256 `028131a0…`）を生成するため、`irodori-cpu`が自前で重みを取得することはない。リポジトリにアクセス制限やログイン要件はない。
+
 ## speech.cpp 0.20.0（2026-12-20）
 
 2026-12-20の決定により、[speech.cpp 0.20.0](https://github.com/nyosegawa/speech.cpp/releases/tag/v0.20.0)（コミット`f1e4765a8d2d4c73f5393df331561af8be32b3f4`）に限り、公開から14日を待たずに採用した。3種類のZIPのSHA-256は公式のチェックサムと一致した。MITライセンス、ソースに含まれるライブラリ、GGMLのリビジョンは0.19.0と同じだが、Windows用のGGMLのDLLは12本ともハッシュが変わった。アプリで取得できるモデルに変更はない。
@@ -1691,6 +1704,7 @@ v5 Smallと同じく、名前が取得するQ8_0のファイル（1,647,491,296�
 |---|---|---|
 | `_internal/build/speechcpp/` | 固定版のspeech.cpp（Vulkan版）と依存の通知 | MITと通知の各ライセンス（上の各節） |
 | Linuxの`_internal/build/speechcpp-cpu/` | 固定版のspeech.cpp（CPU版）と依存の通知 | 同上（下の「Linuxの2つのspeech.cpp」） |
+| Linuxの`_internal/build/irodori-cpu/` | 固定版の`irodori-cpu`バイナリと通知（`licenses/irodori-cpu/`） | Apache-2.0とGCCランタイム例外（上の「irodori-cpu 0.2.1とfast-24kデコーダー」） |
 | `_internal/build/sudachi/` | 読みの辞書SudachiDict fullと`LEGAL`、`LICENSE-2.0.txt` | Apache-2.0（下の「読みの解析器と辞書」） |
 | `_internal/build/astarot-rvc-worker(.exe)` | RVCの同梱ワーカー | MIT（ASTAROT自身のコード）。Rustの依存は`licenses/rust` |
 | Linuxの`_internal/build/astarot-*` | 音声の補助プログラム（`astarot-voice-gate`など） | ASTAROT自身のコード |

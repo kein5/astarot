@@ -65,6 +65,7 @@
 /tools/build_rvc_worker.py @kein5
 /tools/build_voicevox_worker.py @kein5
 /tools/speechcpp_bundle.py @kein5
+/tools/irodori_cpu_bundle.py @kein5
 /tools/sudachi_dictionary.py @kein5
 /tools/runtime_libraries.py @kein5
 /tools/download_retry.py @kein5
@@ -72,6 +73,7 @@
 /tools/distribution_policy.py @kein5
 /tools/check_voice_distribution.py @kein5
 /tools/speechcpp-bundle-artifacts.json @kein5
+/tools/irodori-cpu-bundle-artifacts.json @kein5
 
 # The licenses and notices shipped with the packages.
 /LICENSE @kein5

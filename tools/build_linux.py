@@ -21,6 +21,10 @@ import sys
 try:
     from .app_resources import (INCLUDE_CPUI_FONTS_ENV, resolve_include_cpui_fonts,
                                 stage as stage_resources)
+    from .irodori_cpu_bundle import (fetch_archive as fetch_irodori_cpu_archive,
+                                     load_manifest as load_irodori_cpu_manifest,
+                                     stage_bundle as stage_irodori_cpu_bundle,
+                                     verify_bundle as verify_irodori_cpu_bundle)
     from .linux_package import check_tree, inventory, normalize_modes, pack
     from .speechcpp_bundle import stage_bundle, fetch_archive, load_manifest, verify_bundle
     from .runtime_libraries import stage as stage_runtime_libraries
@@ -28,6 +32,10 @@ try:
 except ImportError:
     from app_resources import (INCLUDE_CPUI_FONTS_ENV, resolve_include_cpui_fonts,
                                stage as stage_resources)
+    from irodori_cpu_bundle import (fetch_archive as fetch_irodori_cpu_archive,
+                                    load_manifest as load_irodori_cpu_manifest,
+                                    stage_bundle as stage_irodori_cpu_bundle,
+                                    verify_bundle as verify_irodori_cpu_bundle)
     from linux_package import check_tree, inventory, normalize_modes, pack
     from speechcpp_bundle import stage_bundle, fetch_archive, load_manifest, verify_bundle
     from runtime_libraries import stage as stage_runtime_libraries
@@ -62,6 +70,8 @@ SHIPPED_DOCS = ('licensing.md', 'linux-build-pipeline.md')
 # Both speech.cpp builds ship in one package, each in its own folder of _internal/build
 # (app_resources.SPEECH_BUNDLES): (pinned variant, folder).
 SPEECH_BUILDS = (('linux-x64-vulkan', 'speechcpp'), ('linux-x64-cpu', 'speechcpp-cpu'))
+# Linux-only fast CPU TTS runtime (ADR-029): (pinned variant, folder).
+IRODORI_CPU_BUILD = ('linux-x64', 'irodori-cpu')
 # The package's own name part: one package per architecture, with both builds.
 PACKAGE_VARIANT = 'linux-x64'
 
@@ -71,16 +81,23 @@ def speech_archives(manifest, directory):
     return {variant: Path(directory) / manifest['assets'][variant]['name'] for variant, _ in SPEECH_BUILDS}
 
 
+def irodori_cpu_archive(manifest, directory):
+    """Path of the pinned irodori-cpu archive in `directory`."""
+    variant, _ = IRODORI_CPU_BUILD
+    return Path(directory) / manifest['assets'][variant]['name']
+
+
 def dictionary_archive(directory):
     """Where the build keeps the archive of the shipped SudachiDict: beside the speech.cpp ones."""
     return Path(directory) / archive_name(SHIPPED_EDITION)
 
 
-def stage_internal(work, archives, *, app='cpui', offline=False, download=False, dictionary=None, include_cpui_fonts=False):
+def stage_internal(work, archives, *, app='cpui', offline=False, download=False, dictionary=None, irodori_cpu=None, include_cpui_fonts=False):
     """Builds the helpers and returns the staged `_internal` folder (tools/app_resources.py).
 
     `archives` maps each variant of SPEECH_BUILDS to its pinned speech.cpp archive; `dictionary`
-    is the SudachiDict archive (`dictionary_archive`, in `work` when None)."""
+    is the SudachiDict archive (`dictionary_archive`, in `work` when None); `irodori_cpu` is the
+    pinned irodori-cpu archive (`irodori_cpu_archive`, in `work` when None)."""
     build = work / 'build'
     if build.exists():
         shutil.rmtree(build)
@@ -101,6 +118,14 @@ def stage_internal(work, archives, *, app='cpui', offline=False, download=False,
             fetch_archive(manifest['assets'][variant], archive)
         stage_bundle(archive, build / folder, manifest['assets'][variant])
         verify_bundle(build / folder)
+    irodori_manifest = load_irodori_cpu_manifest()
+    irodori_variant, irodori_folder = IRODORI_CPU_BUILD
+    irodori_asset = irodori_manifest['assets'][irodori_variant]
+    irodori_path = irodori_cpu if irodori_cpu is not None else irodori_cpu_archive(irodori_manifest, work)
+    if download and not irodori_path.exists():
+        fetch_irodori_cpu_archive(irodori_asset, irodori_path)
+    stage_irodori_cpu_bundle(irodori_path, build / irodori_folder, irodori_asset)
+    verify_irodori_cpu_bundle(build / irodori_folder)
     # ONNX Runtime and the OpenVR client library, pinned like the engine binaries (issue #509).
     stage_runtime_libraries('linux', build, download=download)
     # The readings' dictionary, the edition the packages ship (decision 3, issue #924).
@@ -163,8 +188,10 @@ def main():
     work = prepare_work(args.work_dir)
     archive_dir = args.speech_archive_dir.resolve() if args.speech_archive_dir else work
     archives = speech_archives(load_manifest(), archive_dir)
+    irodori_path = irodori_cpu_archive(load_irodori_cpu_manifest(), archive_dir)
     internal = stage_internal(work, archives, app=args.app, offline=args.offline, download=args.download_speech,
                               dictionary=dictionary_archive(archive_dir),
+                              irodori_cpu=irodori_path,
                               include_cpui_fonts=include_cpui_fonts)
     if args.resources_only:
         print(f'Staged _internal ready: {internal}')
@@ -181,6 +208,7 @@ def main():
     check_tree(candidate, require_runtime=True, include_cpui_fonts=include_cpui_fonts)
     for _, folder in SPEECH_BUILDS:
         verify_bundle(candidate / '_internal/build' / folder)
+    verify_irodori_cpu_bundle(candidate / '_internal/build' / IRODORI_CPU_BUILD[1])
     version = tomllib.loads((ROOT / "native/app/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     report = {'schema': 1, 'version': version, 'app': args.app, 'profile': args.profile, 'variant': PACKAGE_VARIANT,
               'speech_builds': [variant for variant, _ in SPEECH_BUILDS],
