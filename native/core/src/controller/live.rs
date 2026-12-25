@@ -6,6 +6,7 @@
 //! transcripts) are structurally absent from [`LiveRequest`].
 
 use super::Core;
+pub mod transport;
 use super::messages::plan::{
     Project,
     graph::{GraphOp, Library, PlanError, Request as FileRequest, Response as FileResponse, Summary},

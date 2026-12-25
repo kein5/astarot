@@ -79,6 +79,9 @@ zbus = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
+    # Current-user SID DACL for the live CLI Named Pipe and discovery file (ADR-029).
+    "Win32_Security",
+    "Win32_Security_Authorization",
     # The API keys in the Credential Manager (src/config/secrets/credential_manager.rs).
     "Win32_Security_Credentials",
     # DPAPI for the API keys' file that keys move from (src/config/secrets.rs).
@@ -88,6 +91,9 @@ windows-sys = { workspace = true, features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Win32_System_IO",
+    # Named Pipe transport for live CLI control (ADR-029).
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
     "Win32_UI_Shell",
 ] }
 # The GPU memory of the flow panel (src/gpu_memory/windows.rs): DXGI's adapters, the performance
