@@ -386,7 +386,7 @@ fn llm_temperature_valid(text: &str) -> bool {
 }
 
 /// One line of at most [`LLM_INSTRUCTIONS_MAX_CHARS`] characters, without control characters.
-fn llm_instructions_valid(text: &str) -> bool {
+pub fn llm_instructions_valid(text: &str) -> bool {
     text.chars().count() <= LLM_INSTRUCTIONS_MAX_CHARS && !text.chars().any(char::is_control)
 }
 

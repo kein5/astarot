@@ -30,6 +30,7 @@ use serde_json::{Number, Value, json};
 const TRANSLATION_KINDS: &[&str] = &["core.translate"];
 const DEVICE: &str = "device";
 const LANGUAGES: &str = "languagePreset";
+const TRANSLATION_INSTRUCTIONS: &str = "translationInstructions";
 const VOICE: &str = "voice";
 const ENGINE_VOICE: &str = "engineVoice";
 const PITCH: &str = "pitch";
@@ -71,6 +72,9 @@ pub enum NodeValue {
     Output { id: String, name: String },
     /// The language preset of a translation, one of [`TABS`].
     Languages(String),
+    /// Per-node custom translation instructions overriding `LLM_TRANSLATION_INSTRUCTIONS`.
+    /// Empty or whitespace clears the override so the node inherits the common setting.
+    TranslationInstructions(String),
     /// The voice of a speech node; `none` reads without a reference recording.
     Voice(String),
     /// A voice of the engine a speech node runs with, for every engine but speech.cpp.
@@ -122,7 +126,7 @@ fn keys(kind: &str) -> &'static [&'static str] {
         kind if runtime_of(kind).is_some_and(|runtime| runtime.engine == SPEECHCPP) => &[VOICE],
         kind if voices_of(kind).is_some() => &[ENGINE_VOICE],
         "core.rvc" => &[PITCH, INDEX_RATE],
-        "core.translate" => &[LANGUAGES],
+        "core.translate" => &[LANGUAGES, TRANSLATION_INSTRUCTIONS],
         _ => &[],
     }
 }
@@ -185,6 +189,13 @@ impl GraphNode {
         TABS.into_iter().find(|tab| *tab == held)
     }
 
+    /// Per-node custom translation instructions for a `core.translate` node.
+    /// `None` means the node inherits the common `LLM_TRANSLATION_INSTRUCTIONS`.
+    pub fn own_translation_instructions(&self) -> Option<&str> {
+        let text = self.own(TRANSLATION_INSTRUCTIONS)?.as_str()?;
+        (!text.trim().is_empty() && crate::config::schema::llm_instructions_valid(text)).then_some(text)
+    }
+
     pub fn own_voice(&self) -> Option<&str> {
         self.own(VOICE)?.as_str().filter(|voice| !voice.trim().is_empty() && plain(voice, VOICE_CHARS))
     }
@@ -209,11 +220,20 @@ impl GraphNode {
     /// Gives the node a setting of its own. Answers whether it changed: a value that is not the
     /// node's to hold, or that breaks the limits, changes nothing.
     pub fn set_own(&mut self, value: &NodeValue) -> bool {
+        if let NodeValue::TranslationInstructions(text) = value
+            && text.trim().is_empty()
+        {
+            if !keys(&self.kind).contains(&TRANSLATION_INSTRUCTIONS) {
+                return false;
+            }
+            return self.settings.remove(TRANSLATION_INSTRUCTIONS).is_some();
+        }
         let (key, stored) = match value {
             NodeValue::Capture(Saved { auto: true, .. }) => (DEVICE, json!({ "auto": true })),
             NodeValue::Capture(saved) => (DEVICE, json!({ "auto": false, "id": saved.id, "name": saved.name, "host": saved.host })),
             NodeValue::Output { id, name } => (DEVICE, json!({ "id": id, "name": name })),
             NodeValue::Languages(tab) => (LANGUAGES, json!(tab)),
+            NodeValue::TranslationInstructions(text) => (TRANSLATION_INSTRUCTIONS, json!(text)),
             NodeValue::Voice(voice) => (VOICE, json!(voice)),
             NodeValue::EngineVoice(voice) => (ENGINE_VOICE, stored_voice(voices_of(&self.kind).unwrap_or_default(), voice)),
             NodeValue::Pitch(pitch) => (PITCH, json!(pitch)),
@@ -228,6 +248,7 @@ impl GraphNode {
             NodeValue::Capture(_) => matches!(self.kind.as_str(), "core.mic" | "core.speaker") && next.capture_choice().is_some(),
             NodeValue::Output { .. } => next.output_choice().is_some(),
             NodeValue::Languages(_) => next.own_languages().is_some(),
+            NodeValue::TranslationInstructions(_) => next.own_translation_instructions().is_some(),
             NodeValue::Voice(_) => next.own_voice().is_some(),
             NodeValue::EngineVoice(_) => next.own_engine_voice().is_some(),
             NodeValue::Pitch(_) => next.own_pitch().is_some(),
@@ -241,8 +262,14 @@ impl GraphNode {
 
     /// Whether the node holds a setting of its own.
     pub fn has_own(&self) -> bool {
-        self.capture_choice().is_some() || self.output_choice().is_some() || self.own_languages().is_some()
-            || self.own_voice().is_some() || self.own_engine_voice().is_some() || self.own_pitch().is_some() || self.own_index_rate().is_some()
+        self.capture_choice().is_some()
+            || self.output_choice().is_some()
+            || self.own_languages().is_some()
+            || self.own_translation_instructions().is_some()
+            || self.own_voice().is_some()
+            || self.own_engine_voice().is_some()
+            || self.own_pitch().is_some()
+            || self.own_index_rate().is_some()
     }
 
     /// Drops the node's own settings: it follows the common ones again. Answers whether it had any.
@@ -361,6 +388,12 @@ impl Project {
         self.graph.translation_of(source).map_or(&self.tab, |node| self.preset_of_node(node))
     }
 
+    /// The custom translation instructions of what `source` says: the node's own override, or
+    /// `None` to inherit the common `LLM_TRANSLATION_INSTRUCTIONS`.
+    pub fn translation_instructions_of(&self, source: TextSource) -> Option<&str> {
+        self.graph.translation_of(source).and_then(GraphNode::own_translation_instructions)
+    }
+
     /// Whether a translation holds a language preset of its own.
     pub fn has_node_presets(&self) -> bool {
         self.graph.nodes.iter().any(|node| node.own_languages().is_some())
@@ -385,7 +418,10 @@ impl Project {
     pub fn used_instead(&self, id: &str) -> Option<&GraphNode> {
         let node = self.graph.nodes.iter().find(|node| node.id == id)?;
         if node.kind == "core.translate" {
-            return self.graph.others_instead(id, TRANSLATION_KINDS).into_iter().find(|used| self.preset_of_node(used) != self.preset_of_node(node));
+            return self.graph.others_instead(id, TRANSLATION_KINDS).into_iter().find(|used| {
+                self.preset_of_node(used) != self.preset_of_node(node)
+                    || used.own_translation_instructions() != node.own_translation_instructions()
+            });
         }
         if is_recognition(&node.kind) {
             return self.graph.others_instead(id, RECOGNITION_KINDS).into_iter().find(|used| used.kind != node.kind);
@@ -812,5 +848,41 @@ mod tests {
         assert_eq!(start, json!({ "engine": "rvc", "pitch": -3, "index_rate": 0.25 }));
         let direct = nodes.over_direct(DirectSettings::default());
         assert_eq!((direct.rvc_pitch.as_i64(), direct.rvc_index_rate), (Some(-3), DirectSettings::default().rvc_index_rate));
+    }
+
+    #[test]
+    fn translation_instructions_inherit_override_validate_and_stay_out_of_shared_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("Custom prompt".into());
+        assert_eq!(plan.translation_instructions_of(TextSource::Mic), None);
+        assert_eq!(plan.translation_instructions_of(TextSource::Chat), None);
+        assert_eq!(plan.translation_instructions_of(TextSource::Speaker), None);
+
+        // Non-translation nodes reject translation instructions.
+        assert!(!node(&mut plan.graph, "in.mic").set_own(&NodeValue::TranslationInstructions("Casual".into())));
+        // Over-length and control characters are rejected.
+        let too_long = "a".repeat(crate::config::schema::LLM_INSTRUCTIONS_MAX_CHARS + 1);
+        assert!(!node(&mut plan.graph, "tx.send").set_own(&NodeValue::TranslationInstructions(too_long)));
+        assert!(!node(&mut plan.graph, "tx.send").set_own(&NodeValue::TranslationInstructions("line1\nline2".into())));
+        assert!(!node(&mut plan.graph, "tx.send").has_own());
+
+        // Setting an override applies only to sources routed through that node.
+        assert!(node(&mut plan.graph, "tx.send").set_own(&NodeValue::TranslationInstructions("Use casual tone".into())));
+        assert!(node(&mut plan.graph, "tx.send").has_own());
+        assert_eq!(plan.translation_instructions_of(TextSource::Mic), Some("Use casual tone"));
+        assert_eq!(plan.translation_instructions_of(TextSource::Chat), Some("Use casual tone"));
+        assert_eq!(plan.translation_instructions_of(TextSource::Speaker), None);
+
+        // Shared workflow files exclude personal node translation instructions.
+        let shared = plan.share().to_string();
+        assert!(!shared.contains("translationInstructions"));
+        assert!(!shared.contains("Use casual tone"));
+
+        // Clearing with empty/whitespace removes the override so the node inherits common settings.
+        assert!(node(&mut plan.graph, "tx.send").set_own(&NodeValue::TranslationInstructions("   ".into())));
+        assert!(!node(&mut plan.graph, "tx.send").has_own());
+        assert_eq!(plan.translation_instructions_of(TextSource::Mic), None);
+        assert!(!node(&mut plan.graph, "tx.send").set_own(&NodeValue::TranslationInstructions(String::new())));
     }
 }

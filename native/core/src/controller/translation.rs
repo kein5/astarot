@@ -1575,6 +1575,7 @@ impl Core {
         history: &[HistoryItem],
         generation: u64,
         speakers: &[String],
+        custom_instructions: Option<&str>,
     ) -> Attempt {
         #[cfg(test)]
         self.received_by(if engine == LOCAL_ENGINE { "local" } else { "external" });
@@ -1626,7 +1627,10 @@ impl Core {
         // What the user asks the AI providers for besides the text (#392); the others ignore it.
         let config = self.config();
         let temperature = config.read(keys::LLM_TRANSLATION_TEMPERATURE).parse::<f64>().ok();
-        let instructions = config.read(keys::LLM_TRANSLATION_INSTRUCTIONS);
+        let common_instructions = config.read(keys::LLM_TRANSLATION_INSTRUCTIONS);
+        let instructions = custom_instructions
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&common_instructions);
         let request = providers::Translation {
             text,
             source: &source,
@@ -1635,7 +1639,7 @@ impl Core {
             history,
             glossary: &glossary,
             temperature,
-            instructions: &instructions,
+            instructions,
             speakers,
         };
         if self.translation.stop_generation.load(Ordering::Acquire) != stop_generation {
@@ -1742,7 +1746,7 @@ impl Core {
         country: &str,
         text: &str,
     ) -> Result<Translated, String> {
-        self.translate(engine, weight, source, target, country, text, None, 0)
+        self.translate(engine, weight, source, target, country, text, None, 0, None)
     }
 
     /// `getTranslate`: the selected engine, then the local translation when it failed or
@@ -1759,6 +1763,7 @@ impl Core {
         text: &str,
         voices: Option<&super::messages::Voices>,
         generation: u64,
+        custom_instructions: Option<&str>,
     ) -> Result<Translated, String> {
         let voices = voices.filter(|v| !v.speakers.is_empty());
         let history = self.history_for(engine, generation, voices.map(|v| v.session.as_str()));
@@ -1767,7 +1772,7 @@ impl Core {
             Attempt::Text(t) if t.trim().is_empty() && !text.trim().is_empty() => Attempt::Failed,
             other => other,
         };
-        let first = empty(self.attempt(engine, weight, source, target, country, text, &history, generation, speakers));
+        let first = empty(self.attempt(engine, weight, source, target, country, text, &history, generation, speakers, custom_instructions));
         let primary_failed = match first {
             Attempt::Text(t) => return Ok(Translated { text: t, success: true, provenance: "translated" }),
             Attempt::OutOfMemory(message) => return Err(message),
@@ -1776,7 +1781,7 @@ impl Core {
         };
         let mut fallback = Attempt::Failed;
         for _ in 0..20 {
-            fallback = self.attempt(LOCAL_ENGINE, weight, source, target, country, text, &[], generation, &[]);
+            fallback = self.attempt(LOCAL_ENGINE, weight, source, target, country, text, &[], generation, &[], None);
             match fallback {
                 Attempt::Text(_) | Attempt::Unsupported | Attempt::OutOfMemory(_) => break,
                 Attempt::Failed if self.translation.local.loaded().is_none() => break,
@@ -2787,7 +2792,7 @@ mod tests {
 
     /// One try of a message admitted under `generation`, with the history it read.
     fn attempt_with(core: &Core, engine: &str, history: &[HistoryItem], generation: u64) -> bool {
-        let attempt = core.attempt(engine, "", Some("Japanese"), "English", "United States", "now", history, generation, &[]);
+        let attempt = core.attempt(engine, "", Some("Japanese"), "English", "United States", "now", history, generation, &[], None);
         matches!(attempt, Attempt::Text(_))
     }
 

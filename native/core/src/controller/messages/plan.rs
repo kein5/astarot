@@ -1148,6 +1148,9 @@ pub(crate) struct DeliveryInputs {
     pub target: TabSlots,
     pub engine: String,
     pub available: bool,
+    /// Per-node custom translation instructions override from `core.translate`, or `None` to
+    /// inherit `LLM_TRANSLATION_INSTRUCTIONS`.
+    pub custom_instructions: Option<String>,
 }
 
 #[derive(Default)]
@@ -1489,7 +1492,8 @@ impl Core {
         }
         let engine = engines.engine(&tab).to_owned();
         let available = saved.is_none_or(|project| self.translates_with(project, &tab, &engine));
-        DeliveryInputs { epoch, routes, your: own.tab(&tab).clone(), target: targets.tab(&tab).clone(), tab, engine, available }
+        let custom_instructions = saved.and_then(|project| project.translation_instructions_of(source)).map(str::to_owned);
+        DeliveryInputs { epoch, routes, your: own.tab(&tab).clone(), target: targets.tab(&tab).clone(), tab, engine, available, custom_instructions }
     }
 
     /// Whether the applied workflow goes on with the local translator that the core put in the

@@ -1583,3 +1583,47 @@ fn a_saved_workflow_falls_back_even_when_common_languages_changed_and_settles_si
     assert_eq!(fake.seen().len(), asked);
     ui.stop();
 }
+
+#[test]
+fn translation_node_custom_instructions_override_common_setting_with_two_layer_inheritance() {
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+    let fake = FakeProviders::start();
+    let key = openai_key();
+    fake.key("/openai/v1", &key).models("/openai/v1", &["gpt-4o-mini"]);
+    let (ui, _) = start(&fake, json!({}));
+    ui.ok("/set/data/openai_auth_key", Some(json!(key)));
+    ui.ok(
+        "/set/data/selected_translation_engines",
+        Some(json!({ "1": "OpenAI_API", "2": "OpenAI_API", "3": "OpenAI_API" })),
+    );
+    ui.ok("/set/data/llm_translation_instructions", Some(json!("Common style instruction")));
+    ui.ok("/set/enable/translation", None);
+
+    // Layer 1: without a node override, the provider receives the common instruction.
+    ui.ok("/run/send_message_box", Some(json!({ "id": "m1", "message": "こんにちは" })));
+    let last_system = || {
+        fake.seen()
+            .into_iter()
+            .rev()
+            .find(|req| req.path.ends_with("/chat/completions"))
+            .and_then(|req| req.body["messages"][0]["content"].as_str().map(str::to_owned))
+            .expect("chat completion system prompt")
+    };
+    assert!(last_system().contains("Common style instruction"));
+
+    // Layer 2: setting per-node instructions on tx.send overrides the common setting for chat/mic.
+    let core = ui.backend.core();
+    let mut plan = core.default_project().duplicate("Override prompt".into());
+    let send = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.send").unwrap();
+    assert!(send.set_own(&NodeValue::TranslationInstructions("Node casual tone".into())));
+    let saved = core.save_project(plan).unwrap();
+    ui.ok("/set/disable/translation", None);
+    assert!(core.activate_workflow(saved, core.revoke_delivery()));
+    ui.ok("/set/enable/translation", None);
+
+    ui.ok("/run/send_message_box", Some(json!({ "id": "m2", "message": "ありがとう" })));
+    let overridden = last_system();
+    assert!(overridden.contains("Node casual tone"), "{overridden}");
+    assert!(!overridden.contains("Common style instruction"), "{overridden}");
+    ui.stop();
+}
