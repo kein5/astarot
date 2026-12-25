@@ -8,14 +8,6 @@ Under Settings → "Translation" → "On your PC", press "Review download" in "T
 
 Choose the languages and the engine of the default workflow in "Languages of the default workflow" at the top of Settings → "Translation". Then press the "Translation" icon on the control panel to turn it on. Type in a language field to narrow down the list. A saved workflow keeps the languages you had when you made it. To change them, see [Use a workflow with other languages](../guide/tasks#use-a-workflow-with-other-languages).
 
-> **0.9.0** Since 0.9.0, additional instructions are directly under Translation, and GPU runtimes and your own models are under Advanced. You cannot add an API in Settings.
-
-The steps and screenshots below are for 0.8.0 unless marked otherwise.
-
-Translates what you type and what speech recognition turns into text. Turn it on and off with "Translation" on the main screen, and choose the engine under "Translator". The settings are under Settings → "Translation". The engine can also be chosen under "Engine used for translation" at the top of that page; both are the same choice, made for each language preset.
-
-What you say is translated into the "Target language" on the main screen, and what others say into "Your language".
-
 ![Settings → Translation](/screenshots/en/translation.webp)
 
 ## What you need

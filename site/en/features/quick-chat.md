@@ -22,7 +22,7 @@ In 0.9.0, ASTAROT assigns Ctrl+Shift+Q once, even if you cleared the shortcut in
 
 You can send text from the Quick Chat window without bringing ASTAROT's main window forward. It works even while the main window is minimized. While Quick Chat is open, it stays in front of other windows.
 
-- To check or change the shortcut, find "Open quick chat" in "Quick Chat" under Settings → "Hotkeys". You can also press "Open input window" there. Up to 0.9.0, both are inside "More settings".
+- To check or change the shortcut, find "Open quick chat" in "Quick Chat" under Settings → "Hotkeys". You can also press "Open input window" there.
 - Enter sends the text, and Shift+Enter adds a line break. With "Message send button" under Settings → "Appearance" set to "Show and disable sending using the Enter key.", Enter adds a line break.
 - Esc closes it. Your draft is kept.
 - While a message waits to be confirmed, you cannot send another one. If it is not sent, your draft stays and the window says why.
@@ -65,14 +65,14 @@ Saved phrases are still being tested. Turn on "Saved phrases" under Settings →
 
 - Under Settings → "Saved phrases", write the phrase in the fields "Saved phrase 1" to "Saved phrase 8". It is saved when you leave the field or press Enter. All are empty at first.
 - Assign a key in the field under it, such as "Key for saved phrase 1", and that key sends the phrase. No key is assigned at first.
-- A phrase you send works the same as text sent from the input box. In 0.8.0 it appears in the conversation log. Your settings control whether ASTAROT translates the phrase, sends it to the chatbox or reads it aloud. It is read aloud only while "Text to speech (TTS)" is on. It is read in the changed voice while "Voice changer (RVC)" is on and "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On". A phrase with audio plays the audio instead (see the next section).
+- A phrase you send works the same as text sent from the input box. Your settings control whether ASTAROT translates the phrase, sends it to the chatbox or reads it aloud. It is read aloud only while "Text to speech (TTS)" is on. It is read in the changed voice while "Voice changer (RVC)" is on and "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On". A phrase with audio plays the audio instead (see the next section).
 - A phrase is one line of up to 500 characters. VRChat's chatbox shows up to 144 characters.
 - Pressing the key of a slot with neither a phrase nor audio sends nothing, and a notice says which slot is empty.
 - In the tray's control panel (and with "Show the hexagram at the screen edge" on under Settings → "Appearance" → "Hexagram overlay"), the saved phrases with text or audio in them are also listed. Pressing one sends it.
 
 ### Add audio to a saved phrase
 
-A saved phrase can have a WAV file, or a recording of the phrase read aloud by text to speech. The audio then plays instead of reading the phrase aloud. The words still go to translation and the chatbox. In 0.8.0 they also appear in the conversation log.
+A saved phrase can have a WAV file, or a recording of the phrase read aloud by text to speech. The audio then plays instead of reading the phrase aloud. The words still go to translation and the chatbox.
 
 On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the first phrase says what plays, and so on for each phrase. Without audio it says "No audio file. The phrase is read aloud." Choosing another file or recording again replaces the audio. "Remove" deletes it, and the phrase is read aloud again.
 
@@ -86,17 +86,15 @@ On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the fi
 
 #### Record the phrase
 
-> **0.8.0** These steps use the main screen. In 0.9.0, use the switches and language settings of the same names on the control panel. In later versions, use the icons of the same names there, and "Languages of the default workflow" under Settings → "Translation".
+"Record" records the phrase as text to speech reads it now: in the voice and with the settings you use, in "Your language" on the control panel, and with the words as you wrote them. Nothing plays while it records, and nothing reaches VRChat.
 
-"Record" records the phrase as text to speech reads it now: in the voice and with the settings you use, in "Your language" on the main screen, and with the words as you wrote them. Nothing plays while it records, and nothing reaches VRChat.
-
-1. Turn on "Text to speech (TTS)" on the main screen.
+1. Turn on "Text to speech (TTS)" on the control panel.
 2. In the phrase's audio row, press "Record". It cannot be pressed until the phrase has words.
 3. The row shows each step, such as "Recording: reading the phrase aloud…". When it ends, the row says that the recorded voice plays instead of reading the phrase aloud.
 
 "Stop" ends the recording and keeps nothing. The audio the phrase had before stays. Turning off "Text to speech (TTS)" ends the recording the same way.
 
-- When "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On", the recording keeps the voice converted with the voice model chosen under Settings → "Voice changer (RVC)". A voice whose terms do not allow a voice changer is kept as it is. In this case, turn off "Voice changer (RVC)" on the main screen while you record: the recording converts the voice on its own.
+- When "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On", the recording keeps the voice converted with the voice model chosen under Settings → "Voice changer (RVC)". A voice whose terms do not allow a voice changer is kept as it is. In this case, turn off "Voice changer (RVC)" on the control panel while you record: the recording converts the voice on its own.
 - The voice for the phrase's language has to be ready. Wait until "Text to speech (TTS)" has started before you record.
 - One phrase is recorded at a time, and a recording can be up to 30 seconds long.
 - If you change the phrase's words after recording, the row says so. The audio keeps the old words until you record again.
@@ -111,18 +109,16 @@ On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the fi
 
 ### Hotkeys
 
-> **0.8.0** "Main screen" in the table is the 0.8.0 screen. In 0.9.0 and later, the switches or icons of the same names are on the control panel. The Talk AI and proxy conversation actions are not available in 0.9.0.
-
 Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop speech" and "Mute or unmute ASTAROT's audio output" are at the top of the page; the others are in "More settings".
 
 | Action | What it does |
 |---|---|
 | Open quick chat | Opens the Quick Chat window |
 | Toggle ASTAROT visibility | Minimizes the main window; the same key brings it back |
-| Toggle Translation, Mic input, Listening | Flips the switch of the same name on the main screen |
+| Toggle Translation, Mic input, Listening | Flips the switch of the same name on the control panel |
 | Stop speech | The same as "Stop speech" at the top of the main screen (0.8.0). In 0.9.0 and later, use "Stop speech" at the top of the settings window |
 | Mute or unmute ASTAROT's audio output | The same as "Mute ASTAROT's audio output" at the top of the main screen (0.8.0). In 0.9.0, use "Mute" at the top of the settings window. In the 0.10.0 beta, use the speaker button in the bottom bar of the workflow editor |
-| Toggle Text to speech (TTS), Voice changer (RVC) | Flips the switch of the same name on the main screen |
+| Toggle Text to speech (TTS), Voice changer (RVC) | Flips the switch of the same name on the control panel |
 | End the Talk AI conversation | Ends an open Talk AI conversation (no hotkey starts one) |
 | Stop the Talk AI answer | Stops the answer the Talk AI is speaking now |
 | Done speaking (vLLM-Omni) | Ends your turn when talking with a vLLM-Omni server |

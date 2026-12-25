@@ -48,12 +48,6 @@ The translation switch belongs to the workflow. To change it in the default work
 2. Turn on the switch of that workflow in the sidebar.
 3. Press the "Translation" icon on the control panel to turn it on, and send from the box at the bottom. To send while you keep playing, use the [Quick Chat window](../features/quick-chat).
 
-> **0.8.0** These steps use the main screen.
-
-1. In VRChat's Action Menu, set "Options" → "OSC" to "Enabled".
-2. In "Language settings" on the left of the main screen, choose your language and theirs.
-3. Turn on "Translation" and send from the box at the bottom.
-
 See [First setup](./first-setup) and [Translation](../features/translation).
 
 ## Send what you say as text
@@ -65,12 +59,6 @@ See [First setup](./first-setup) and [Translation](../features/translation).
 3. Turn on that workflow in the sidebar and speak. The microphone starts with it. To send the translation too, press the "Translation" icon on the control panel.
 
 To stop only the microphone, press the "Mic input" icon on the control panel.
-
-> **0.8.0** These steps use the main screen.
-
-1. Under Settings → "Speech recognition (ASR)", download a recognition model. [First-run setup](./first-setup) can download it too.
-2. Under Settings → "Device" → "Microphone", turn off "Auto select" and choose the microphone that picks up your voice (it starts at the system's default input, and can be overridden for captions only under "Speech recognition (ASR)" → "More settings" → "Realtime captions"; if an earlier version saved a separate microphone there, choose "Same as the Device page" to follow this setting). It is saved at once.
-3. Turn on "Mic input" on the main screen and speak. With "Translation" on too, the translation is sent with it.
 
 See [Speech recognition (ASR) and realtime captions](../features/transcription).
 
@@ -87,23 +75,15 @@ See [Speech recognition (ASR) and realtime captions](../features/transcription).
 
 The captions show the words of the inputs connected to the captions card.
 
-> **0.8.0** These steps use the main screen.
-
-1. In Settings → "Device" → "Speaker", turn off "Auto select" and choose the output that plays only VRChat audio. On Linux you can choose a USB, PCI or Bluetooth playback output that PipeWire can identify. For Bluetooth, use the music playback profile (A2DP). If the output disconnects, listening stops. After reconnecting, select the device again or turn on "Auto select" to use the system default. If you previously chose a separate output for captions, select "Same as the Device page" under Settings → "Speech recognition (ASR)" → "More settings" → "Realtime captions" → "Listening output".
-2. Turn on "Listening" on the main screen. Captions appear in the main screen's log.
-3. To lay them over the screen, turn on the desktop caption overlay; to see them in VR, turn on the caption overlay.
-
 See [Speech recognition (ASR) and realtime captions](../features/transcription) and [Captions and VR](../features/vr).
 
 ## Read and translate the other players' chatbox
-
-> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 3.
 
 <Needs>You need: the chat reading (OCR) models</Needs>
 
 1. Under Settings → "Chat reading (OCR)", download the recognition models.
 2. Start VRChat.
-3. Turn on "Chat reading (OCR)" on the main screen.
+3. Turn on "Chat reading (OCR)" on the control panel.
 
 See [Chat reading (OCR)](../features/chat-reading).
 
@@ -120,36 +100,25 @@ See [Chat reading (OCR)](../features/chat-reading).
 5. In the sidebar, turn on "Default workflow" or a workflow whose speech card is connected.
 6. Turn on "Translation" and "Text to speech (TTS)" on the control panel and send from the box at the bottom.
 
-> **0.8.0** These steps use the main screen.
-
-1. Under Settings → "Text to speech (TTS)", download a model. [First-run setup](./first-setup) can download it too.
-2. Choose a virtual microphone under "Output device", and choose the same one as your microphone in VRChat. On Windows use a virtual cable you install separately ("CABLE Input" and "CABLE Output"); on Linux, the managed virtual microphone.
-3. In "Chat voice", choose whether to speak the original or the translation.
-4. Turn on "Text to speech (TTS)" on the main screen.
-
 See [Text to speech (TTS)](../features/tts), [Windows audio route](./windows-audio) and [Linux audio route](./linux-audio).
 
 ## Change your voice for others to hear
-
-> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 3.
 
 <Needs>You need: the RVC runtime and a model, and a virtual microphone</Needs>
 
 1. Under Settings → "Voice changer (RVC)", download the runtime and a model, or point to files you have.
 2. Set up a virtual microphone that carries the changed voice to VRChat.
-3. Turn on "Voice changer (RVC)" on the main screen.
+3. Turn on "Voice changer (RVC)" on the control panel.
 
 See [Voice changer (RVC)](../features/voice-conversion).
 
 ## Say the translation of your words in your changed voice
 
-> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 3.
-
 <Needs>You need: both text to speech (TTS) and the voice changer (RVC) set up</Needs>
 
 1. Do the two sections above (say your translated text aloud, change your voice).
 2. Under Settings → "Text to speech (TTS)", set "Realtime microphone speech" to "Speak final translations" and "Speak through voice conversion" to "On".
-3. On the main screen, turn on "Translation", "Mic input", "Text to speech (TTS)" and "Voice changer (RVC)", and speak. Your microphone is captioned by realtime captions.
+3. On the control panel, turn on "Translation", "Mic input", "Text to speech (TTS)" and "Voice changer (RVC)", and speak. Your microphone is captioned by realtime captions.
 
 See [Voice changer (RVC)](../features/voice-conversion).
 
@@ -170,10 +139,6 @@ You can use models you trained, models published elsewhere, and models you bough
 See [Use your own models](./custom-models).
 
 ## Check where your voice and text go right now
-
-> **0.8.0** These steps show the graph on the main screen. In 0.9.0, open "Inputs and outputs" on the control panel. It lists the outputs and times without a graph. In 0.10.0, an output card that is working says who gets its output, and "Log" in the sidebar shows how long each step took.
-
-Press "Inputs and outputs" in the bar at the top of the main screen. A graph shows where your voice and chat go, with how long each step took.
 
 See [Inputs and outputs](../features/io-flow).
 

@@ -10,10 +10,6 @@ You can choose a recognition model for each input. Press "Use for Mic input" or 
 
 When you turn on a workflow with the microphone or listening connected, recognition starts too. To start or stop one of them, press the "Mic input" or "Listening" icon on the control panel.
 
-> **0.9.0** Since 0.9.0, the detailed realtime caption controls below, transfer to a draft and speaker naming in the log are unavailable. In 0.9.0, start recognition with the switches on the control panel.
-
-The steps and screenshots below are for 0.8.0 unless marked otherwise.
-
 ### Microphone captions in a separate process
 
 If you run your own speech.cpp server with a recognition model and Silero VAD, select "External server" in Speech recognition settings. Enter its local URL, such as `http://127.0.0.1:8080`, and the model ID. These settings also apply to Listening.
@@ -22,11 +18,9 @@ Choose "Allow for captions only" to pass microphone audio through a separate AST
 
 Review access again after an app update or a change of server or model. Choose "Revoke and use direct recognition" to restore the usual message outputs the next time you start Mic input.
 
-
-
 Turns your voice and other players' voices into text. The settings are under Settings → "Speech recognition (ASR)".
 
-What you and others say appears as text in the conversation log on the main screen, and in the VR caption overlay too. "Multiple lines" shows what you and others say while it is still being recognized; "Single line" shows only the game audio, once a sentence is final (and translated, when translation is on).
+What you and others say appears as text in the conversation log on the control panel, and in the VR caption overlay too. "Multiple lines" shows what you and others say while it is still being recognized; "Single line" shows only the game audio, once a sentence is final (and translated, when translation is on).
 
 ## What you need
 
@@ -46,7 +40,7 @@ Neither comes with the app: download them, or point to files you have ([Model do
 | Parakeet TDT 0.6B v3 | 25 European languages, detects the language (no Japanese) | 1.17 GiB | CC BY 4.0 |
 | Haas-ja v1.0 | Japanese only | 0.61 GiB | Apache-2.0 |
 | Haas-ja v1.5 (unreleased) | Japanese only | 0.64 GiB | Apache-2.0 |
-| Cohere Transcribe 2.0 / 2.0 Nano (0.9.0) | 14 languages, detects the language | 2.14 / 0.46 GiB | Apache-2.0 |
+| Cohere Transcribe 2.0 / 2.0 Nano | 14 languages, detects the language | 2.14 / 0.46 GiB | Apache-2.0 |
 | Nemotron 3.5 Transcribe 30B-A4B | 40 languages (a large model) | 17.69 GiB | OpenMDW-1.1 |
 | Silero VAD v6.2 · F32 | (finds where speech starts and ends) | about 1.2 MB | MIT |
 
@@ -59,20 +53,6 @@ With the bundled server, microphone captions and game audio captions can use dif
 
 ## Steps
 
-### First steps
-
-1. Open "Models and servers" under "On your PC (speech.cpp)" in Settings → "Speech recognition (ASR)", and download a recognition model under "ASR + VAD". While no VAD model is set, Silero VAD is downloaded with it.
-
-   ![The "ASR + VAD" section of "Models and servers" in Settings → Speech recognition (ASR)](/screenshots/en/asr-models.webp)
-
-2. Under "Realtime captions" in "More settings" on the same page, choose which sound to turn into text. Your choice is saved at once.
-   - "Mic input captions" transcribe the microphone chosen under "Microphone". At first it is "Same as the Device page": the microphone chosen under "Device", which the cloud engines record too. Another choice here overrides it for the captions only.
-   - "Listening captions" transcribe other players' voices from "Listening output". Choose an output device that plays only VRChat's sound. If other apps play through the same output, their sound is transcribed too. At first it is "Same as the Device page" too, the speaker chosen under "Device".
-
-   ![Settings → Speech recognition (ASR)](/screenshots/en/transcription.webp)
-
-3. On the main screen, the "Mic input" switch starts and stops microphone captions, and the "Listening" switch does the same for game audio captions. If you chose the bundled server, turning a switch on always starts the server it needs. On Windows these switches run realtime captions while "Local (speech.cpp)" is the engine chosen under "Transcription engine used for speech recognition" ([Choose the speech recognition engine](#engines)). With "Check recognized lines before sending" on under "More settings" → "Mic input", recognized microphone lines go into the main window's message box instead of being sent right away.
-
 After a restart, captions start off.
 
 The first caption can take a while after you turn a switch on, because the model and the GPU are still getting ready. ASTAROT waits up to 120 seconds for the first result.
@@ -80,16 +60,6 @@ The first caption can take a while after you turn a switch on, because the model
 After that, captions stop if a result takes more than 15 seconds. ASTAROT does not reconnect by itself, so turn the switch on again ([Error messages and codes](../guide/error-messages#captions)).
 
 "Listening" reads the sound that goes to the chosen speakers. While nothing plays, it is treated as silence.
-
-If a switch cannot turn on because the models are missing, or because the model does not recognize the chosen language, a dialog says so where the switch is and offers the fix: getting the recommended models (their size is shown before anything is downloaded), choosing the spoken language from the ones the model recognizes, or, for a model that cannot detect the language, getting Qwen3-ASR. A download starts only after you agree. The dialog can also open the setting itself.
-
-[First-run setup](../guide/first-setup) can also choose and download the recognition model and Silero VAD.
-
-#### Pauses and sensitivity
-
-"Silence that ends an utterance" under "Realtime captions" sets how long a silence must last before an utterance is settled. The default is 0.4 s (0.5 s in versions up to 0.5). A shorter silence gives results sooner, but a pause in the middle of a sentence may split it into more than one message. To keep the earlier behavior, choose "0.5 s".
-
-"Speech detection threshold" is how sure the server must be that a sound is a voice. Raise it in a noisy place and lower it for a quiet voice; by default the server decides. Changing either stops both captions, so save and start them again.
 
 ::: info Other players' words are not sent to VRChat
 What ASTAROT transcribes from game audio is never sent to your chatbox or played into your microphone.
@@ -111,30 +81,6 @@ To use it, download and apply the diarization model under "Models and servers" �
 - A GPU is needed. A CPU alone cannot keep up, so while the server runs on the CPU, speakers are not told apart even with the model.
 - Mic input captions do not tell speakers apart.
 
-#### Name the speakers
-
-Press "Speaker A" in the conversation log to give that voice a name. The name shows in the conversation log, the desktop caption overlay and the VR caption overlay (single line and multiple lines). A single-line caption already showing is not drawn again; the next one has the name. The OBS browser source and WebSocket show the name only when "Send the names given to voices" is on under Advanced (off by default).
-
-Names last while this listening session runs and are not saved. When listening starts again, the letters are handed out again, so name the voices again too. The conversation log of the VR UI (0.9.0 and earlier) cannot name voices.
-
-### Add words to recognize
-
-Use 0.8.0 to view, edit, import or export your dictionary. In 0.8.0 you can save up to 100 terms, counting both your own terms and built-in terms whose readings you changed.
-
-Version 0.9.0 can apply up to 2,000 such entries from a saved dictionary but has no dictionary editor. If you return to 0.8.0 with more than 100 entries, it resets the dictionary and other real-time caption settings. Back them up first.
-
-Under "Term dictionary", add words you want recognized and how to write them. Common VRChat terms are built in. From 0.6.0 you can edit their readings, remove individual terms and restore the defaults. Saved changes survive app updates.
-
-Proper nouns such as world names and your friends' names are worth adding. The dictionary is used beyond speech recognition:
-
-- Recognized text from any engine gets the written form you registered. A word written as one of its readings is changed too.
-- Japanese speech reads a term with the reading you registered.
-- AI translators (OpenAI, Gemini, Groq and the like) are told which of your terms a text holds, as names.
-
-A reading that is also an everyday word changes that word too, so choose readings that no other word shares.
-
-The term dictionary is under "Realtime captions" in "More settings". Enter the "Written form" and the readings, then press "Add term". To add many terms, use "Import from a file" to read a text file; importing replaces the current dictionary with the file's content. "Export to a file" keeps the dictionary in a file, to move it to another PC or keep a copy. Changes are saved at once. A term with a short reading, or a reading that is an everyday word, is more likely to be put in place of words it does not mean.
-
 ### Paste what you say into an input field
 
 With "Voice typing mode" on under Settings → "Captions and VR", what you say is transcribed and pasted into an input field in VRChat or another app. The paste goes through the clipboard.
@@ -146,14 +92,14 @@ On Linux it pastes into apps that run as X11/XWayland windows, such as VRChat un
 
 ### Choose the speech recognition engine (Windows) {#engines}
 
-On Windows, the speech recognition used by the main screen's "Mic input" and "Listening" switches is chosen under Settings → "Speech recognition (ASR)" → "Transcription engine used for speech recognition". If you turn transcription on before choosing an engine, a "Choose speech recognition" screen opens.
+On Windows, the speech recognition used by the control panel's "Mic input" and "Listening" switches is chosen under Settings → "Speech recognition (ASR)" → "Transcription engine used for speech recognition". If you turn transcription on before choosing an engine, a "Choose speech recognition" screen opens.
 
 The engines come in two systems. The choice lists them under the two names, and the page shows each system's settings below it in the same order.
 
 - "On your PC (speech.cpp)": with "Local (speech.cpp)", audio is turned into text by a speech.cpp server on your PC, and it never leaves your PC. The switches run realtime captions. It needs a recognition model and Silero VAD ([What you need](#what-you-need)). Download them under this system's "Models and servers", or register model files of your own ([Use your own models](../guide/custom-models#asr)); a model you registered is marked "Your model".
 - "API (cloud or your own server)": Groq Whisper, OpenAI Whisper, Deepgram and Custom Whisper server. Audio is sent to that service or server to be turned into text. An engine can be chosen once you open its line and register its API key. Custom Whisper server is a Whisper server you provide yourself, marked "Your server" ([Use your own models](../guide/custom-models#whisper-server)). At start the app contacts only the engine you have selected and servers running on your PC; any other engine has its key checked when you select it.
 
-> **Beta** In 0.10.0, a saved workflow recognizes with the engine of its card. The choice here is for the default workflow, and for a workflow made with an earlier version that you have not saved again ([Choose the engine for speech recognition and speech](./io-flow#choose-the-engine-for-speech-recognition-and-speech)).
+In 0.10.0, a saved workflow recognizes with the engine of its card. The choice here is for the default workflow, and for a workflow made with an earlier version that you have not saved again ([Choose the engine for speech recognition and speech](./io-flow#choose-the-engine-for-speech-recognition-and-speech)).
 
 The app never switches from the engine you chose to another one on its own. Switching between "Local (speech.cpp)" and another engine turns "Mic input" and "Listening" off if they were on. Turn them on again to start with the new engine.
 

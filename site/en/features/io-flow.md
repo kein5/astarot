@@ -16,7 +16,7 @@ ASTAROT opens on the graph. To copy the default workflow, press the **Edit a cop
 2. Press the place for it on the graph. To stop, press **Cancel** below the graph or Esc.
 3. Drag from the dot of an output to the dot of an input on the next card. Audio connects to audio inputs, and text to text inputs. The captions card has two inputs, **Text (original)** and **Text (translated)**. Hover over a dot to see its name.
 
-One input takes one line. A new line replaces the one before. If you make a mistake, press **Undo**.
+A translation input accepts several wires. A plugin input accepts only one. If you replace a wire by mistake, press **Undo**.
 
 A new card starts on, except Talk AI, VRC chat and plugins, which start off. The first time you turn on Talk AI or VRC chat, ASTAROT asks you to confirm what will happen.
 
@@ -57,7 +57,7 @@ A card that is not working shows a reason. Press it to open the place where you 
 
 You make, change and save workflows in the graph only. If you open another workflow or the settings, or quit, before you save, ASTAROT asks first. **Keep editing** takes you back with your edits as they were. Edits you discard cannot be brought back.
 
-## Use a workflow from the control panel (beta)
+## Use a workflow from the control panel
 
 The control panel follows the workflow that is on. Its name is at the top, with its switch. Under it is a row of icons: the inputs that its cards use, then translation, then the outputs. The default workflow has all of them.
 
@@ -71,7 +71,7 @@ An icon in color on a tinted square is on, and a green dot shows that it runs. P
 
 **Stop all** at the top right of the panel and **Quit ASTAROT** at the bottom right ask before they stop anything. To change the languages of the default workflow, see [Translation](./translation).
 
-## See and change the workflow from the system tray (beta)
+## See and change the workflow from the system tray
 
 The ASTAROT icon in the system tray has a small mark at its lower right for the workflow that is on. Hover over the icon to see its name and the inputs and outputs that run.
 
