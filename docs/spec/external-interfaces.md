@@ -16,9 +16,15 @@ In a schema 3 workflow, connect a single source to a `core.plugin` node and conn
 {"id":"org.example.prefix","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"prefix","protocol":1,"kind":"text.final"}
 ```
 
-Use the target OS and architecture names from Rust. Windows requires an `.exe` file. The executable runs with the user's permissions and can access files and the network. ASTAROT stores a copy under `state_dir/plugins` and checks its SHA-256 before launch. Each node has its own working directory, so what a program keeps at one node does not mix with another's. A node that receives speech from others or text from the screen uses a different directory from the one it uses with the microphone or typed text, so a node that takes the user's own text does not find text from others there, even when it has the ID of a deleted node. The child inherits no environment variables except SystemRoot on Windows.
+With `protocol: 2`, one plugin may declare up to 32 final-text transform nodes in a `nodes` array. Each node specifies a unique `id`, a display `name` (up to 64 characters), an optional `description` (up to 200 characters), a `category` (`"transform"` or `"extension"`, defaulting to `"extension"`), and `"kind":"text.final"`. Workflow files keep `kind: "core.plugin"` and store the chosen declared node identifier in `settings.pluginNodeId` (`requires.plugins[].protocolMajor` is `2`). Protocol 1 manifests remain valid without `nodes`.
 
-The host starts one process per final message. It writes one UTF-8 JSON object such as `{"text":"abc"}` and a newline to stdin, then closes it. Return one JSON object with the same single string field on stdout and exit successfully within two seconds. Each direction allows 65,536 bytes including whitespace. A failure stops the branch until the user reapplies the workflow. The host discards stderr and never retries or sends the original in place of a failed result.
+```json
+{"id":"org.example.texttools","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"texttools","protocol":2,"kind":"text.final","nodes":[{"id":"prefix","name":"Prefix","description":"Adds a prefix.","category":"transform","kind":"text.final"}]}
+```
+
+Use the target OS and architecture names from Rust. Windows requires an `.exe` file. The executable runs with the user's permissions and can access files and the network. ASTAROT stores a copy under `state_dir/plugins` and checks its SHA-256 before launch. For protocol 2, the declared nodes list is stored in `nodes.json` inside the copy's folder and bound to the local permission, leaving `registry.json` readable by earlier versions. Each node has its own working directory, so what a program keeps at one node does not mix with another's. A node that receives speech from others or text from the screen uses a different directory from the one it uses with the microphone or typed text, so a node that takes the user's own text does not find text from others there, even when it has the ID of a deleted node. The child inherits no environment variables except SystemRoot on Windows.
+
+The host starts one process per final message. For protocol 1 it writes one UTF-8 JSON object such as `{"text":"abc"}` and a newline to stdin, then closes it. For protocol 2 it includes the declared node identifier, such as `{"text":"abc","node":"prefix"}`. Return one JSON object with the single string field `text` on stdout and exit successfully within two seconds. Each direction allows 65,536 bytes including whitespace. A failure stops the branch until the user reapplies the workflow. The host discards stderr and never retries or sends the original in place of a failed result.
 
 A plugin holds back only its own output. On the way to the chatbox it runs beside the other outputs of the same message: the voices, the VR logs, the clipboard and the WebSocket do not wait for it. The line goes to VRChat when the plugin has answered, in the order the messages came in. The next sentence recognized from the same source starts after that.
 
@@ -572,9 +578,15 @@ ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[I
 {"id":"org.example.prefix","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"prefix","protocol":1,"kind":"text.final"}
 ```
 
-OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必要です。プラグインは利用者の権限で動き、ファイルやネットワークにアクセスできます。ASTAROTは`state_dir/plugins`にコピーを保存し、起動前にSHA-256を照合します。作業フォルダーはノードごとに分け、あるノードで残したファイルがほかのノードの分と混ざらないようにします。同じノードでも、聞き取った声や画面の文を受け取るときと、マイクや入力した文を受け取るときでは、別のフォルダーを使います。自分の文を受け取るノードは、削除したノードと同じIDになっても、ほかの人の文が入ったフォルダーを引き継ぎません。子プロセスに引き継ぐ環境変数はWindowsのSystemRootだけです。
+`protocol: 2`では、1つのプラグインから`nodes`配列で最大32個の確定文変換ノードを宣言できます。各ノードには重複しない`id`、表示名`name`（64文字まで）、任意の説明`description`（200文字まで）、分類`category`（`"transform"`または`"extension"`、省略時は`"extension"`）、`"kind":"text.final"`を書きます。ワークフローファイルでは`kind`を`core.plugin`のまま保ち、選んだ宣言ノードの識別子を`settings.pluginNodeId`に記録します（`requires.plugins[].protocolMajor`は`2`になります）。`protocol: 1`の形式は`nodes`なしで引き続き使えます。
 
-確定文ごとに子プロセスを1つ起動します。標準入力にUTF-8のJSONオブジェクト（例は`{"text":"abc"}`）と改行を書いて閉じます。同じ形式で文字列のフィールドを1つだけ持つJSONオブジェクトを標準出力に返し、2秒以内に正常終了してください。入出力は空白を含めてそれぞれ65,536バイトまでです。失敗した枝は利用者がワークフローを再び適用するまで止まります。標準エラー出力は破棄します。自動での再試行や元の文の代送はしません。
+```json
+{"id":"org.example.texttools","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"texttools","protocol":2,"kind":"text.final","nodes":[{"id":"prefix","name":"Prefix","description":"Adds a prefix.","category":"transform","kind":"text.final"}]}
+```
+
+OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必要です。プラグインは利用者の権限で動き、ファイルやネットワークにアクセスできます。ASTAROTは`state_dir/plugins`にコピーを保存し、起動前にSHA-256を照合します。`protocol: 2`では宣言ノード一覧をコピーごとのフォルダー内の`nodes.json`に保存してローカルの許可と結び付け、`registry.json`は旧版でも読める形を保ちます。作業フォルダーはノードごとに分け、あるノードで残したファイルがほかのノードの分と混ざらないようにします。同じノードでも、聞き取った声や画面の文を受け取るときと、マイクや入力した文を受け取るときでは、別のフォルダーを使います。自分の文を受け取るノードは、削除したノードと同じIDになっても、ほかの人の文が入ったフォルダーを引き継ぎません。子プロセスに引き継ぐ環境変数はWindowsのSystemRootだけです。
+
+確定文ごとに子プロセスを1つ起動します。`protocol: 1`では標準入力にUTF-8のJSONオブジェクト（例は`{"text":"abc"}`）と改行を書いて閉じます。`protocol: 2`では宣言ノードの識別子を加えたJSONオブジェクト（例は`{"text":"abc","node":"prefix"}`）を送ります。標準出力には文字列フィールド`text`だけを1つ持つJSONオブジェクトを返し、2秒以内に正常終了してください。入出力は空白を含めてそれぞれ65,536バイトまでです。失敗した枝は利用者がワークフローを再び適用するまで止まります。標準エラー出力は破棄します。自動での再試行や元の文の代送はしません。
 
 プラグインの処理を待つのは、そのプラグインを通る出力だけです。VRChatチャットの手前のプラグインは、同じ文のほかの出力と並べて動かします。読み上げ、VRのログ、クリップボード、WebSocketはプラグインを待ちません。文はプラグインが返したあとに、届いた順番を守ってVRChatへ送ります。同じ入力で認識した次の文は、そのあとに処理します。
 

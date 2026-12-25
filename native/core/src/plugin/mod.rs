@@ -3,7 +3,7 @@ mod registry;
 mod route;
 mod text_runner;
 use crate::controller::{Core, messages::plan::Project};
-pub use registry::{Candidate, Entry, Installation, Manifest};
+pub use registry::{Candidate, DeclaredNode, Entry, Installation, Manifest, NodeCategoryTag};
 pub(crate) use route::Route;
 use std::{collections::HashMap, io, path::PathBuf};
 pub use text_runner::Fault;

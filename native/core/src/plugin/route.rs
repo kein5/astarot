@@ -18,6 +18,7 @@ use std::{
 pub(crate) struct Route {
     node: String,
     entry: Entry,
+    declared_node: Option<String>,
     source: &'static str,
     target: String,
     sink: String,
@@ -26,6 +27,9 @@ pub(crate) struct Route {
 impl Route {
     pub(crate) fn entry(&self) -> &Entry {
         &self.entry
+    }
+    pub(crate) fn declared_node(&self) -> Option<&str> {
+        self.declared_node.as_deref()
     }
     pub(crate) fn source(&self) -> &str {
         self.source
@@ -85,6 +89,26 @@ impl Route {
         {
             return Err(Refusal::Program);
         }
+        let declared_node = match entry.manifest.protocol {
+            1 => {
+                if plugin.settings.contains_key("pluginNodeId") {
+                    return Err(Refusal::Program);
+                }
+                None
+            }
+            2 => {
+                let node_id = plugin
+                    .settings
+                    .get("pluginNodeId")
+                    .and_then(|v| v.as_str())
+                    .ok_or(Refusal::Program)?;
+                if entry.manifest.declared_node(node_id).is_none() {
+                    return Err(Refusal::Program);
+                }
+                Some(node_id.to_owned())
+            }
+            _ => return Err(Refusal::Program),
+        };
         let mut outputs = g.edges.iter().filter(|e| e.from[0] == id);
         let edge = outputs.next().ok_or(Refusal::NoOutput)?;
         let target = node(&edge.to[0]).ok_or(Refusal::NoOutput)?;
@@ -150,6 +174,7 @@ impl Route {
         Ok(Self {
             node: id.into(),
             entry: entry.clone(),
+            declared_node,
             source,
             target: target.id.clone(),
             sink: target.kind.clone(),
@@ -171,10 +196,30 @@ impl Entry {
             id: self.manifest.id.clone(),
             version: self.manifest.version.clone(),
             sha256: self.sha256.clone(),
-            protocol_major: 1,
+            protocol_major: self.manifest.protocol,
         }
     }
     pub fn bind(&self, p: &mut Project, id: &str) -> io::Result<()> {
+        let default_node = self.manifest.nodes.first().map(|node| node.id.as_str());
+        self.bind_node(p, id, default_node)
+    }
+    pub fn bind_node(&self, p: &mut Project, id: &str, declared_node: Option<&str>) -> io::Result<()> {
+        match self.manifest.protocol {
+            1 => {
+                if declared_node.is_some() {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            }
+            2 => {
+                let Some(node_id) = declared_node else {
+                    return Err(io::ErrorKind::InvalidData.into());
+                };
+                if self.manifest.declared_node(node_id).is_none() {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            }
+            _ => return Err(io::ErrorKind::InvalidData.into()),
+        }
         let n = p
             .graph
             .nodes
@@ -185,6 +230,14 @@ impl Entry {
             .insert("pluginId".into(), json!(self.manifest.id));
         n.settings
             .insert("command".into(), json!(self.manifest.program));
+        match declared_node {
+            Some(node_id) => {
+                n.settings.insert("pluginNodeId".into(), json!(node_id));
+            }
+            None => {
+                n.settings.remove("pluginNodeId");
+            }
+        }
         n.settings.insert("enabled".into(), json!(false));
         p.graph.programs.remove(id);
         p.graph

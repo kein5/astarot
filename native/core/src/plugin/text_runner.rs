@@ -29,9 +29,15 @@ pub enum Fault {
     Stopped,
     Busy,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
+struct RequestFrame<'a> {
+    text: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    node: Option<&'a str>,
+}
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Frame {
+struct ResponseFrame {
     text: String,
 }
 
@@ -356,6 +362,7 @@ impl Branch {
                     "plan": key.0,
                     "node": key.1,
                     "plugin": self.route.entry().manifest.id,
+                    "declared_node": self.route.declared_node(),
                     "reason": format!("{fault:?}"),
                 })),
             );
@@ -370,8 +377,11 @@ impl Branch {
         if text.len() > LIMIT {
             return Err(Fault::Size);
         }
-        let mut input =
-            serde_json::to_vec(&Frame { text: text.into() }).map_err(|_| Fault::Output)?;
+        let mut input = serde_json::to_vec(&RequestFrame {
+            text,
+            node: self.route.declared_node(),
+        })
+        .map_err(|_| Fault::Output)?;
         input.push(b'\n');
         if input.len() > LIMIT {
             return Err(Fault::Size);
@@ -513,7 +523,7 @@ impl Branch {
             if output.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
                 return Err(Fault::Output);
             }
-            let frame: Frame = serde_json::from_slice(&output).map_err(|_| Fault::Output)?;
+            let frame: ResponseFrame = serde_json::from_slice(&output).map_err(|_| Fault::Output)?;
             entry.permitted(&self.root).map_err(|_| Fault::Permission)?;
             Ok(frame.text)
         })();
