@@ -1195,16 +1195,11 @@ impl FreeGraph {
             });
         }
         // Prevent rewiring or adding a parallel bypass around an active required guard into a
-        // public sink: inspect both replaced edges (Single) and surviving enabled incoming edges
-        // on `to_node` (Multi).
+        // public sink: check both replaced guards (Single-input) and every active required guard
+        // feeding any public sink in the candidate graph (including `from_node` itself on Multi).
         if is_public_sink_kind(&dst.kind) {
-            let guard_sources: BTreeSet<&str> = removed
-                .iter()
-                .chain(self.edges.iter().filter(|e| e.to[0] == to_node && e.is_enabled()))
-                .map(|e| e.from[0].as_str())
-                .collect();
-            for old_src_id in guard_sources {
-                if let Some(old_src) = self.nodes.iter().find(|n| n.id == old_src_id)
+            for old_edge in &removed {
+                if let Some(old_src) = self.nodes.iter().find(|n| n.id == old_edge.from[0])
                     && old_src.is_required_guard()
                     && old_src.id != from_node
                     && (!candidate.is_reachable_enabled(&old_src.id, from_node)
@@ -1213,6 +1208,9 @@ impl FreeGraph {
                     return Err(GraphEditError::SafetyGuardBypass("rewire_bypassed_guard".into()));
                 }
             }
+        }
+        if candidate.has_public_sink_guard_bypass() {
+            return Err(GraphEditError::SafetyGuardBypass("rewire_bypassed_guard".into()));
         }
         // Canonical file outputs (`out.file.<source>.<fmt>`) are backed by `Project.files[source]`,
         // so refuse direct OR intermediate rewiring that disconnects a downstream canonical file
@@ -1923,6 +1921,26 @@ impl FreeGraph {
         false
     }
 
+    /// Returns true if any active `requiredGuard` node feeding a public sink (`core.chatbox` /
+    /// `core.output`) along enabled edges is bypassed by another enabled path into that sink.
+    pub(crate) fn has_public_sink_guard_bypass(&self) -> bool {
+        for sink in &self.nodes {
+            if !is_public_sink_kind(&sink.kind) {
+                continue;
+            }
+            for guard in &self.nodes {
+                if guard.is_required_guard()
+                    && guard.id != sink.id
+                    && self.is_reachable_enabled(&guard.id, &sink.id)
+                    && self.has_enabled_source_bypass(&guard.id, &sink.id)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// Returns true if `target_id` is reachable from `start_id` following directed edges.
     pub fn is_reachable(&self, start_id: &str, target_id: &str) -> bool {
         self.bfs_reaches(start_id, target_id, |_| true, |_| true)
@@ -2157,6 +2175,13 @@ impl FreeGraph {
             return Err(GraphValidationError::Invalid(format!(
                 "private source {src} cannot connect to public output {dst}"
             )));
+        }
+        // Safety invariant: once a required guard feeds a public sink along enabled edges, no
+        // parallel enabled path into that sink may bypass it.
+        if self.has_public_sink_guard_bypass() {
+            return Err(GraphValidationError::Invalid(
+                "required safety guard cannot be bypassed by a parallel public-sink path".into(),
+            ));
         }
         Ok(())
     }
@@ -2511,8 +2536,8 @@ mod tests {
             Err(GraphEditError::PrivateSourceToPublicSink { .. })
         ));
 
-        // 2. Deleting a required filter/confirmation guard node is rejected, and adding a parallel
-        //    wire around it into a multi-input public sink (`out.chatbox`) is also rejected.
+        // 2. Deleting a required filter/confirmation guard node is rejected, and adding a guard
+        //    alongside an unguarded direct wire (or adding a parallel bypass wire later) is rejected.
         let guard_id = graph.add_node("core.glossary", [900, 40]).unwrap();
         graph
             .nodes
@@ -2521,9 +2546,22 @@ mod tests {
             .unwrap()
             .settings
             .insert("wordFilterGuard".into(), json!(true));
-        graph.disconnect_edge("tx.send", "text", "out.chatbox", "text").unwrap();
         graph.connect_ports("tx.send", "text", &guard_id, "text").unwrap();
+        // While direct `tx.send -> out.chatbox` is still present, attaching the required guard
+        // onto multi-input `out.chatbox` would leave an unguarded parallel path and must fail.
+        assert!(matches!(
+            graph.connect_ports(&guard_id, "text", "out.chatbox", "text"),
+            Err(GraphEditError::SafetyGuardBypass(_))
+        ));
+        // Removing the direct wire first allows attaching the required guard cleanly.
+        graph.disconnect_edge("tx.send", "text", "out.chatbox", "text").unwrap();
         graph.connect_ports(&guard_id, "text", "out.chatbox", "text").unwrap();
+        assert!(graph.validate().is_ok());
+
+        // A tampered graph with both a required guard and a parallel direct wire fails validate().
+        let mut bypassed = graph.clone();
+        bypassed.edges.push(edge("tx.send", "text", "out.chatbox", "text", true));
+        assert!(matches!(bypassed.validate(), Err(GraphValidationError::Invalid(_))));
 
         // Removing the required guard node is refused.
         assert!(matches!(

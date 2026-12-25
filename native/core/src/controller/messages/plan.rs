@@ -359,54 +359,98 @@ impl Project {
                     }
                 }
                 if needs_canonical_lane_sync {
+                    let lane_split = self.routes.get(lane_routes[0]).translate
+                        != self.routes.get(lane_routes[1]).translate;
+                    let had_direct_chatbox = lane_tx == "tx.send"
+                        && self.graph.edges.iter().any(|e| {
+                            matches!(e.from[0].as_str(), "asr.mic" | "in.chat" | "tx.send")
+                                && e.to[0] == "out.chatbox"
+                        });
+                    let had_direct_tts = lane_tx == "tx.send"
+                        && self.graph.edges.iter().any(|e| {
+                            matches!(e.from[0].as_str(), "asr.mic" | "in.chat" | "tx.send")
+                                && e.to[0] == "tts.self"
+                        });
+                    if lane_tx == "tx.send" && lane_split && !had_direct_chatbox {
+                        // A split translate bypass cannot be spliced into `out.chatbox` when the
+                        // direct canonical wire was replaced by a custom or guarded path.
+                        continue;
+                    }
+                    let mut candidate_graph = self.graph.clone();
                     if let Some(cn) = canonical.nodes.iter().find(|n| n.id == lane_tx)
                         && let Some(val) = cn.settings.get("translate")
-                        && let Some(existing) = self.graph.nodes.iter_mut().find(|n| n.id == lane_tx)
+                        && let Some(existing) = candidate_graph.nodes.iter_mut().find(|n| n.id == lane_tx)
                     {
                         existing.settings.insert("translate".into(), val.clone());
                     }
-                    let is_lane_tx_edge = |e: &free_graph::GraphEdge| -> bool {
+                    let is_lane_route_edge = |e: &free_graph::GraphEdge| -> bool {
                         if lane_tx == "tx.send" {
-                            let canonical_text_route = matches!(
+                            matches!(
                                 (e.from[0].as_str(), e.to[0].as_str()),
                                 ("asr.mic" | "in.chat", "tx.send" | "out.chatbox" | "tts.self")
                                     | ("tx.send", "out.chatbox" | "tts.self")
-                            );
-                            let canonical_text_file = matches!(e.from[0].as_str(), "asr.mic" | "in.chat" | "tx.send")
-                                && (e.to[0].starts_with("out.file.mic.") || e.to[0].starts_with("out.file.chat."))
-                                && !e.to[0].ends_with(".wav");
-                            canonical_text_route || canonical_text_file
+                            )
                         } else {
-                            let canonical_text_route = matches!(
+                            matches!(
                                 (e.from[0].as_str(), e.to[0].as_str(), e.to[1].as_str()),
                                 ("asr.speaker" | "in.ocr", "tx.receive", "text")
                                     | ("tx.receive", "out.caption", "translated")
-                            );
-                            let canonical_text_file = matches!(e.from[0].as_str(), "asr.speaker" | "in.ocr" | "tx.receive")
-                                && (e.to[0].starts_with("out.file.speaker.") || e.to[0].starts_with("out.file.ocr."))
-                                && !e.to[0].ends_with(".wav");
-                            canonical_text_route || canonical_text_file
+                            )
                         }
                     };
-                    let insert_at = self
-                        .graph
+                    let insert_at = candidate_graph
                         .edges
                         .iter()
-                        .position(is_lane_tx_edge)
-                        .unwrap_or(self.graph.edges.len());
-                    self.graph.edges.retain(|e| !is_lane_tx_edge(e));
+                        .position(is_lane_route_edge)
+                        .unwrap_or(candidate_graph.edges.len());
+                    candidate_graph.edges.retain(|e| !is_lane_route_edge(e));
                     let replacement: Vec<_> = canonical
                         .edges
                         .iter()
                         .filter(|ce| {
-                            is_lane_tx_edge(ce)
-                                && self.graph.nodes.iter().any(|n| n.id == ce.from[0])
-                                && self.graph.nodes.iter().any(|n| n.id == ce.to[0])
+                            is_lane_route_edge(ce)
+                                && (lane_tx != "tx.send" || had_direct_chatbox || ce.to[0] != "out.chatbox")
+                                && (lane_tx != "tx.send" || had_direct_tts || ce.to[0] != "tts.self")
+                                && candidate_graph.nodes.iter().any(|n| n.id == ce.from[0])
+                                && candidate_graph.nodes.iter().any(|n| n.id == ce.to[0])
                         })
                         .cloned()
                         .collect();
-                    let insert_at = insert_at.min(self.graph.edges.len());
-                    self.graph.edges.splice(insert_at..insert_at, replacement);
+                    let insert_at = insert_at.min(candidate_graph.edges.len());
+                    candidate_graph.edges.splice(insert_at..insert_at, replacement);
+
+                    // Re-point existing canonical text-file edges in this lane (including disabled
+                    // cards whose `self.files` bit is currently 0) in place instead of dropping them.
+                    let lane_file_specs: [(&str, &str, bool); 2] = if lane_tx == "tx.send" {
+                        let mic_tx = !lane_split || self.routes.get("mic_chatbox").translate;
+                        let chat_tx = !lane_split || self.routes.get("chat_chatbox").translate;
+                        [("out.file.mic.", "asr.mic", mic_tx), ("out.file.chat.", "in.chat", chat_tx)]
+                    } else {
+                        let spk_tx = !lane_split || self.routes.get("speaker_caption").translate;
+                        let ocr_tx = !lane_split || self.routes.get("ocr_caption").translate;
+                        [("out.file.speaker.", "asr.speaker", spk_tx), ("out.file.ocr.", "in.ocr", ocr_tx)]
+                    };
+                    let existing_nodes: std::collections::BTreeSet<String> =
+                        candidate_graph.nodes.iter().map(|n| n.id.clone()).collect();
+                    for edge in &mut candidate_graph.edges {
+                        if edge.to[0].ends_with(".wav") {
+                            continue;
+                        }
+                        for (prefix, direct_up, uses_tx) in lane_file_specs {
+                            if edge.to[0].starts_with(prefix)
+                                && (edge.from[0] == lane_tx || edge.from[0] == direct_up)
+                            {
+                                let next_up = if uses_tx { lane_tx } else { direct_up };
+                                if existing_nodes.contains(next_up) {
+                                    edge.from[0] = next_up.to_owned();
+                                }
+                            }
+                        }
+                    }
+
+                    if !candidate_graph.has_public_sink_guard_bypass() {
+                        self.graph = candidate_graph;
+                    }
                 }
             }
         }
@@ -3051,5 +3095,93 @@ mod tests {
         let copy_cb = copy.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap();
         assert!(!copy_cb.consent_confirmed());
         assert_eq!(copy_cb.explicit_enabled(), Some(false));
+    }
+
+    #[test]
+    fn disabled_canonical_file_card_keeps_rewired_upstream_across_lane_translate_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = approved(&core, "DisabledFileLaneSync");
+
+        assert_eq!(plan.set_file_output_enabled(0, files::SRT, true), Ok(true));
+        assert_eq!(plan.files[0] & files::SRT, files::SRT);
+
+        // Turn the file card OFF via graph toggle so its bit clears while the card stays on canvas.
+        plan.graph.set_node_enabled("out.file.mic.srt", false).unwrap();
+        plan.sync_runtime_from_graph();
+        assert_eq!(plan.files[0] & files::SRT, 0);
+
+        // CLI disables mic translation (splitting the shared `tx.send` lane): the disabled file card
+        // must keep its incoming wire updated to `asr.mic`, stay OFF, and resume cleanly later.
+        plan.edit(graph::Edit::Set {
+            key: "route.mic_chatbox.translate".into(),
+            value: "false".into(),
+        })
+        .unwrap();
+        assert_eq!(plan.files[0] & files::SRT, 0, "disabled file card must not turn on by itself");
+        assert!(
+            plan.graph
+                .edges
+                .iter()
+                .any(|e| e.from[0] == "asr.mic" && e.to[0] == "out.file.mic.srt"),
+            "disabled file card must re-point to the lane's new upstream"
+        );
+        assert_eq!(plan.set_file_output_enabled(0, files::SRT, true), Ok(true));
+        assert_eq!(plan.files[0] & files::SRT, files::SRT);
+    }
+
+    #[test]
+    fn lane_translate_sync_never_restores_direct_chatbox_wire_around_required_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = approved(&core, "GuardedLaneSync");
+
+        // Replace direct `tx.send -> out.chatbox` with `tx.send -> g(requiredGuard) -> out.chatbox`.
+        let guard = plan.graph.add_node("core.glossary", [900, 84]).unwrap();
+        plan.graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == guard)
+            .unwrap()
+            .settings
+            .insert("requiredGuard".into(), json!(true));
+        plan.graph.disconnect_edge("tx.send", "text", "out.chatbox", "text").unwrap();
+        plan.graph.connect_ports("tx.send", "text", &guard, "text").unwrap();
+        plan.graph.connect_ports(&guard, "text", "out.chatbox", "text").unwrap();
+        plan.sync_runtime_from_graph();
+        assert!(plan.graph.validate().is_ok());
+
+        // Splitting `mic_chatbox.translate = false` via CLI cannot bypass `tx.send` without
+        // bypassing the required guard, so it must be refused and leave the guarded graph intact.
+        let before = plan.clone();
+        assert!(matches!(
+            plan.edit(graph::Edit::Set {
+                key: "route.mic_chatbox.translate".into(),
+                value: "false".into(),
+            }),
+            Err(graph::PlanError::UnsupportedInSchema)
+        ));
+        assert_eq!(plan, before);
+        assert!(!plan.graph.edges.iter().any(|e| e.from[0] == "asr.mic" && e.to[0] == "out.chatbox"));
+        assert!(!plan.graph.edges.iter().any(|e| e.from[0] == "tx.send" && e.to[0] == "out.chatbox"));
+
+        // Turning BOTH routes in the lane to `translate = false` updates `tx.send` in place
+        // without restoring a direct `tx.send -> out.chatbox` bypass wire.
+        plan.routes.get_mut("mic_chatbox").unwrap().translate = false;
+        plan.routes.get_mut("chat_chatbox").unwrap().translate = false;
+        plan.sync_graph();
+        assert!(plan.graph.validate().is_ok());
+        assert!(!plan.graph.edges.iter().any(|e| e.from[0] == "tx.send" && e.to[0] == "out.chatbox"));
+        assert!(plan.graph.edges.iter().any(|e| e.from[0] == guard && e.to[0] == "out.chatbox"));
+        assert_eq!(
+            plan.graph
+                .nodes
+                .iter()
+                .find(|n| n.id == "tx.send")
+                .unwrap()
+                .settings
+                .get("translate"),
+            Some(&json!(false))
+        );
     }
 }
