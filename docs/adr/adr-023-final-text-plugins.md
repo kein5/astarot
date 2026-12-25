@@ -4,16 +4,21 @@ status: accepted
 era: rust-core
 validity: current
 implementation_status: partial
-implementation_checked: 2026-12-24
-implementation_note: プラグインを管理する設定の専用ページは未実装で、ノードのパネルで管理する。登録時の許可は、Windowsの実機では確かめていない。
+implementation_checked: 2026-12-25
+implementation_note: 設定の「プラグイン」専用ページ（PageId::Plugins）、プロトコルv2マニフェストの複数ノード宣言、登録同意画面での宣言ノード一覧表示、「ノードを追加」への統合、Linux実機受け入れ試験の項目まで実装済み。Windows配布物での実機登録と停止確認は未確認。
 evidence:
   - docs/adr/adr-023-final-text-plugins.md
   - docs/spec/external-interfaces.md
+  - docs/spec/workflows.md
   - docs/spec/contracts.md
   - native/core/src/plugin/registry.rs
   - native/core/src/plugin/route.rs
   - native/core/src/plugin/text_runner.rs
+  - native/ui/src/plugins_page.rs
+  - native/ui/src/settings_frame/pages.rs
+  - native/ui/src/node_graph/catalog.rs
   - native/ui/src/node_graph/plugin.rs
+  - tests/platform/test_cpui_plugins.py
 ---
 # ADR-023: Run programs the user registers as plugins, and give them only final text
 

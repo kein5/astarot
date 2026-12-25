@@ -33,6 +33,7 @@ def groups():
         "appimage": (["test_appimage.py::test_appimage_cpui_app_starts_and_draws_its_window"],
                      {"ASTAROT_TEST_APPIMAGE_FUSE": "1"}, "packaged"),
         "ui": (["test_cpui_settings.py"], {}, "any"),
+        "plugins": (["test_cpui_plugins.py"], {}, "any"),
     }
 
 
