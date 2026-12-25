@@ -1579,3 +1579,44 @@ fn applying_a_missing_model_does_not_block_downloading_it_again() {
     assert_eq!(fs::read(path).unwrap(), CONTENT);
     assert!(unreadable(&s.manager).is_empty());
 }
+
+#[test]
+fn on_settle_reports_every_terminal_phase_with_state_unlocked() {
+    let s = Arc::new(setup());
+    let phases: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&phases);
+    let weak = Arc::downgrade(&s);
+    s.manager.on_settle(Arc::new(move || {
+        let state = weak.upgrade().expect("setup alive during worker settle").manager.state();
+        observed.lock().unwrap().push(phase(&job_in(&state)).to_owned());
+    }));
+    let ignored = Arc::new(AtomicBool::new(false));
+    let ignored_flag = Arc::clone(&ignored);
+    s.manager.on_settle(Arc::new(move || ignored_flag.store(true, Ordering::SeqCst)));
+
+    s.manager.set_transport(Arc::new(|_: &str| Err(Error::Code("download_http_error"))));
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "failed");
+
+    let (entered, aborted) = (Arc::new(Flag::default()), Arc::new(Flag::default()));
+    let (e, a) = (Arc::clone(&entered), Arc::clone(&aborted));
+    s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(Blocked { entered: e.clone(), aborted: a.clone() })) }));
+    start(&s.manager).unwrap();
+    assert!(entered.wait(STUCK));
+    assert!(s.manager.cancel_active(s.manager.generation(), || true));
+    assert_eq!(phase(&finish(&s.manager)), "cancelled");
+
+    s.manager.set_transport(Arc::new(|_: &str| body(CONTENT)));
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+
+    verify(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "verified");
+
+    check(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+
+    assert!(s.manager.close(STUCK));
+    assert!(!ignored.load(Ordering::SeqCst));
+    assert_eq!(*phases.lock().unwrap(), vec!["failed", "cancelled", "ready", "verified", "ready"]);
+}

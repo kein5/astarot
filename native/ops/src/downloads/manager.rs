@@ -252,6 +252,7 @@ struct Inner {
     unreadable: Mutex<Marks>,
     generation: std::sync::atomic::AtomicU64,
     closing: AtomicBool,
+    on_settle: std::sync::OnceLock<Arc<dyn Fn() + Send + Sync>>,
     #[cfg(test)]
     hooks: Mutex<TestHooks>,
 }
@@ -299,6 +300,7 @@ impl Downloads {
                 unreadable: Mutex::new(Marks::default()),
                 generation: Default::default(),
                 closing: AtomicBool::new(false),
+                on_settle: std::sync::OnceLock::new(),
                 #[cfg(test)]
                 hooks: Mutex::new(TestHooks::default()),
             }),
@@ -320,6 +322,13 @@ impl Downloads {
 
     pub fn entries(&self) -> &[Model] {
         &self.inner.entries
+    }
+
+    /// Calls `settled` after each download, check or verification worker finishes (ready,
+    /// verified, failed or cancelled) and releases the state lock. Set once: later calls change
+    /// nothing.
+    pub fn on_settle(&self, settled: Arc<dyn Fn() + Send + Sync>) {
+        let _ = self.inner.on_settle.set(settled);
     }
 
     #[cfg(test)]
@@ -872,17 +881,22 @@ impl Inner {
             }
         }
         lease.close();
-        let mut state = self.state.lock().unwrap();
-        state.response = None;
-        // A failure or cancellation is reported only once its partial files are gone, so a
-        // finished job never leaves staging behind.
-        if let Some((phase, code)) = terminal {
-            if let Some(job) = state.job(&entry.id).filter(|j| j.job_id == job_id) {
-                job.on_download = None;
-                job.phase = phase;
-                job.paths.clear();
-                job.error_code = code;
+        {
+            let mut state = self.state.lock().unwrap();
+            state.response = None;
+            // A failure or cancellation is reported only once its partial files are gone, so a
+            // finished job never leaves staging behind.
+            if let Some((phase, code)) = terminal {
+                if let Some(job) = state.job(&entry.id).filter(|j| j.job_id == job_id) {
+                    job.on_download = None;
+                    job.phase = phase;
+                    job.paths.clear();
+                    job.error_code = code;
+                }
             }
+        }
+        if let Some(settled) = self.on_settle.get() {
+            settled();
         }
     }
 
