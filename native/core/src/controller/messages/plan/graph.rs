@@ -1245,6 +1245,18 @@ impl Library<'_> {
         self.execute_checked(request, expected_revision, dry_run, || Ok(()))
     }
 
+    /// Saves a duplicate of an already-loaded in-memory project (such as the live default project)
+    /// through the same validation, size-limit, lock, and pre-commit check path as `SavePlan`.
+    pub(crate) fn save_duplicate_checked(
+        &self,
+        project: Project,
+        name: String,
+        dry_run: bool,
+        check: impl FnOnce() -> Result<()>,
+    ) -> Result<Response> {
+        self.save(project.duplicate(name), None, dry_run, None, check)
+    }
+
     /// Recheck the caller's selector under the same lock as the compare and replace.
     /// The check must only read the library. It runs only for a real plan write.
     pub fn execute_checked(

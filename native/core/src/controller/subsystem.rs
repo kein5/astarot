@@ -316,6 +316,7 @@ impl Core {
             safe_mode_holds: _,
             // Dictionaries in memory, made from the settings; nothing runs.
             terms: _,
+            live: _,
         } = self;
         [readiness, gpu_check, talk_ai, transcription, voice, speech, translation, ops, audio, ocr, avatar, adapters, messages, vr, steamvr, config]
     }
