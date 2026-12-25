@@ -86,7 +86,7 @@ On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the fi
 
 #### Record the phrase
 
-"Record" records the phrase as text to speech reads it now: in the voice and with the settings you use, in "Your language" on the control panel, and with the words as you wrote them. Nothing plays while it records, and nothing reaches VRChat.
+"Record" records the phrase as text to speech reads it now: in the voice and with the settings you use, in "Your language" under Settings → "Translation" → "Languages of the default workflow" (or the running saved workflow's language), and with the words as you wrote them. Nothing plays while it records, and nothing reaches VRChat.
 
 1. Turn on "Text to speech (TTS)" on the control panel.
 2. In the phrase's audio row, press "Record". It cannot be pressed until the phrase has words.

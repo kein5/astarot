@@ -20,7 +20,7 @@ Review access again after an app update or a change of server or model. Choose "
 
 Turns your voice and other players' voices into text. The settings are under Settings → "Speech recognition (ASR)".
 
-What you and others say appears as text in the conversation log on the control panel, and in the VR caption overlay too. "Multiple lines" shows what you and others say while it is still being recognized; "Single line" shows only the game audio, once a sentence is final (and translated, when translation is on).
+What you and others say appears as text in "Log" in the sidebar, and in the VR caption overlay too. "Multiple lines" shows what you and others say while it is still being recognized; "Single line" shows only the game audio, once a sentence is final (and translated, when translation is on).
 
 ## What you need
 
