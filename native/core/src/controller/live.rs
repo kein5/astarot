@@ -908,6 +908,40 @@ impl LiveService {
         rows
     }
 
+    fn execute_workflow_write(
+        &self,
+        library: &Library<'_>,
+        request: FileRequest,
+        expected_rev: Option<u64>,
+        dry_run: bool,
+        event_kind: &str,
+        explicit_id: Option<u64>,
+    ) -> Result<Value, PlanError> {
+        let start_cap = self.require_capability("workflowWrite")?;
+        let res = library.execute_checked(request, expected_rev, dry_run, || {
+            let (_, now_gen) = self.require_enabled()?;
+            let _ = self.require_capability("workflowWrite")?;
+            if now_gen != start_cap {
+                return Err(PlanError::CapabilityDenied("workflowWrite".into()));
+            }
+            Ok(())
+        })?;
+        let FileResponse::Document(doc) = res else {
+            return Err(PlanError::Io);
+        };
+        if !dry_run {
+            self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
+            let id_value = explicit_id
+                .map(|v| json!(v))
+                .unwrap_or_else(|| doc["projectId"].clone());
+            self.core.live().emit_event(
+                event_kind,
+                json!({"id": id_value, "revision": doc["revision"]}),
+            );
+        }
+        Ok(doc)
+    }
+
     /// Executes one allowlisted [`LiveRequest`].
     pub fn handle(&self, req: LiveRequest) -> Result<Value, PlanError> {
         let (caps, cap_gen) = self.require_enabled()?;
@@ -966,97 +1000,41 @@ impl LiveService {
                 ops,
                 expected_rev,
                 dry_run,
-            } => {
-                let start_cap = self.require_capability("workflowWrite")?;
-                let res = library.execute_checked(
-                    FileRequest::MutateGraph { id, ops },
-                    expected_rev,
-                    dry_run,
-                    || {
-                        let (_, now_gen) = self.require_enabled()?;
-                        let _ = self.require_capability("workflowWrite")?;
-                        if now_gen != start_cap {
-                            return Err(PlanError::CapabilityDenied("workflowWrite".into()));
-                        }
-                        Ok(())
-                    },
-                )?;
-                let FileResponse::Document(doc) = res else {
-                    return Err(PlanError::Io);
-                };
-                if !dry_run {
-                    self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
-                    self.core
-                        .live()
-                        .emit_event("workflow_saved", json!({"id": id, "revision": doc["revision"]}));
-                }
-                Ok(doc)
-            }
+            } => self.execute_workflow_write(
+                &library,
+                FileRequest::MutateGraph { id, ops },
+                expected_rev,
+                dry_run,
+                "workflow_saved",
+                Some(id),
+            ),
             LiveRequest::SavePlan {
                 id,
                 name,
                 expected_rev,
                 dry_run,
-            } => {
-                let start_cap = self.require_capability("workflowWrite")?;
-                let res = library.execute_checked(
-                    FileRequest::SavePlan { id, name },
-                    expected_rev,
-                    dry_run,
-                    || {
-                        let (_, now_gen) = self.require_enabled()?;
-                        let _ = self.require_capability("workflowWrite")?;
-                        if now_gen != start_cap {
-                            return Err(PlanError::CapabilityDenied("workflowWrite".into()));
-                        }
-                        Ok(())
-                    },
-                )?;
-                let FileResponse::Document(doc) = res else {
-                    return Err(PlanError::Io);
-                };
-                if !dry_run {
-                    self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
-                    self.core.live().emit_event(
-                        "workflow_created",
-                        json!({"id": doc["projectId"], "revision": doc["revision"]}),
-                    );
-                }
-                Ok(doc)
-            }
+            } => self.execute_workflow_write(
+                &library,
+                FileRequest::SavePlan { id, name },
+                expected_rev,
+                dry_run,
+                "workflow_created",
+                None,
+            ),
             LiveRequest::ExportPreset { id, expected_rev } => {
                 match library.execute(FileRequest::ExportPreset(id), expected_rev, false)? {
                     FileResponse::Document(doc) => Ok(doc),
                     _ => Err(PlanError::Io),
                 }
             }
-            LiveRequest::ImportPreset { bytes, name, dry_run } => {
-                let start_cap = self.require_capability("workflowWrite")?;
-                let res = library.execute_checked(
-                    FileRequest::ImportPreset { bytes, name },
-                    None,
-                    dry_run,
-                    || {
-                        let (_, now_gen) = self.require_enabled()?;
-                        let _ = self.require_capability("workflowWrite")?;
-                        if now_gen != start_cap {
-                            return Err(PlanError::CapabilityDenied("workflowWrite".into()));
-                        }
-                        Ok(())
-                    },
-                )?;
-                let FileResponse::Document(doc) = res else {
-                    return Err(PlanError::Io);
-                };
-                if !dry_run {
-                    self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
-                    self.core.live().emit_event(
-                        "workflow_imported",
-                        json!({"id": doc["projectId"], "revision": doc["revision"]}),
-                    );
-                }
-                Ok(doc)
-            }
+            LiveRequest::ImportPreset { bytes, name, dry_run } => self.execute_workflow_write(
+                &library,
+                FileRequest::ImportPreset { bytes, name },
+                None,
+                dry_run,
+                "workflow_imported",
+                None,
+            ),
             LiveRequest::DeleteWorkflow {
                 id,
                 expected_rev,

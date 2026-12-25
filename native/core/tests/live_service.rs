@@ -490,8 +490,30 @@ fn voice_unmute_handles_user_mute_stale_observation_audit_and_notice_failures() 
     core.live().set_audit_sink(audit.clone());
     core.live().set_ui_sink(ui_sink.clone());
 
-    // User mutes output via UI/hotkey endpoint.
+    let wait_route_settled = || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let s = svc.handle(LiveRequest::Status).unwrap();
+            let route = &s["voice"]["route"];
+            if route["closed"].as_bool() != Some(true)
+                && route["preparing"].as_bool() != Some(true)
+                && route["pending"].as_bool() != Some(true)
+                && route["error"].is_null()
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "voice route stayed transitioning: {route}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    wait_route_settled();
+
+    // User mutes output via UI/hotkey endpoint, then wait for VoiceRoute worker to confirm mute.
     let _ = ui.ok("/run/mute_voice", None);
+    wait_route_settled();
     let status = svc.handle(LiveRequest::Status).unwrap();
     assert_eq!(status["voice"]["muted"], true);
     assert_eq!(status["voice"]["muteOrigin"], "user");
@@ -499,6 +521,7 @@ fn voice_unmute_handles_user_mute_stale_observation_audit_and_notice_failures() 
 
     // Repeated CLI mute keeps `user` as original mute origin while advancing observation generation!
     let mute_again = svc.handle(LiveRequest::MuteVoice).unwrap();
+    wait_route_settled();
     assert_eq!(mute_again["unchanged"], true);
     assert_eq!(mute_again["muteOrigin"], "user");
     let token_after_remute = mute_again["observationToken"].as_str().unwrap().to_owned();
@@ -565,6 +588,7 @@ fn voice_unmute_handles_user_mute_stale_observation_audit_and_notice_failures() 
     assert_eq!(res["unmuted"], true);
     assert_eq!(res["committed"], true);
     assert_eq!(res["previousMuteOrigin"], "user");
+    wait_route_settled();
     assert_eq!(svc.handle(LiveRequest::Status).unwrap()["voice"]["muted"], false);
     assert!(
         audit
@@ -577,6 +601,7 @@ fn voice_unmute_handles_user_mute_stale_observation_audit_and_notice_failures() 
 
     // Post-commit audit & notice failure reports committed unmute + recordingError and queues notice recovery.
     let _ = svc.handle(LiveRequest::MuteVoice).unwrap();
+    wait_route_settled();
     let tok = svc.handle(LiveRequest::Status).unwrap()["voice"]["observationToken"]
         .as_str()
         .unwrap()

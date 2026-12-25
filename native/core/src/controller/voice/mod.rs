@@ -1569,7 +1569,7 @@ impl Voice {
     pub(crate) fn mute_output_only(&self) -> Result<Value, &'static str> {
         let status = self.route.status();
         if status.closed {
-            return Err("voice_route_closed");
+            return Err(RouteCode::VoiceRouteClosed.as_str());
         }
         if self.route.mute().is_err() {
             return Err("voice_route_mute_failed");
@@ -1581,7 +1581,7 @@ impl Voice {
     pub(crate) fn resume_output_only(&self) -> Result<Value, String> {
         let status = self.route.status();
         if status.closed || status.preparing || status.pending || status.error.is_some() {
-            return Err("voice_route_unavailable".into());
+            return Err(RouteCode::VoiceRouteUnavailable.as_str().into());
         }
         self.route.resume().map_err(|err| err.code().to_owned())?;
         Ok(self.route_status())
