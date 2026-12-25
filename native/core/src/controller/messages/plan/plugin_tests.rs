@@ -1353,3 +1353,219 @@ fn directory_package_plugin_reads_bundled_dictionary_and_stops_on_tamper() {
         Err(Fault::Permission)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn serial_plugin_chain_runs_up_to_limit_refuses_deeper_and_enforces_cumulative_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let src = tempfile::tempdir().unwrap();
+    let manifest = json!({
+        "id": "org.example.chain",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "chain_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {
+                "id": "tag",
+                "name": "Tag",
+                "category": "transform",
+                "kind": "text.final",
+                "params": [
+                    {"key": "suffix", "label": "Suffix", "type": "string", "default": "+"}
+                ]
+            },
+            {
+                "id": "slow",
+                "name": "Slow",
+                "category": "transform",
+                "kind": "text.final"
+            }
+        ]
+    });
+    fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+    fs::write(
+        src.path().join("chain_plugin"),
+        "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"slow\"'; then\n  /bin/sleep 0.2\n  printf '{\"text\":\"slow-ok\"}\\n'\n  exit 0\nfi\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nsuffix=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"suffix\":\"\\([^\"]*\\)\".*/\\1/p')\n[ -z \"$suffix\" ] && suffix='+'\nprintf '{\"text\":\"%s%s\"}\\n' \"$text\" \"$suffix\"\n",
+    )
+    .unwrap();
+    let entry = c.install_plugin(&Candidate::read(src.path()).unwrap(), None).unwrap().entry;
+
+    // 4-stage serial chain (MAX_SERIAL_STAGES) runs in order.
+    let mut p = c.default_project().duplicate("serial-4".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let input = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let out = p.graph.add_node("core.file.srt", [1000, 0]).unwrap();
+    let mut prev = input.clone();
+    let mut stages = Vec::new();
+    for (idx, suffix) in ["1", "2", "3", "4"].into_iter().enumerate() {
+        let id = p.graph.add_node("core.plugin", [(idx as i32 + 1) * 180, 0]).unwrap();
+        entry.bind_node(&mut p, &id, Some("tag")).unwrap();
+        p.set_plugin_param(&id, &entry, "suffix", json!(suffix)).unwrap();
+        p.graph.connect_ports(&prev, "text", &id, "text").unwrap();
+        prev = id.clone();
+        stages.push(id);
+    }
+    p.graph.connect_ports(&prev, "text", &out, "text").unwrap();
+    // Turning on stages in reverse order works without deadlock; chain stays inactive until all are on.
+    for id in stages.iter().rev() {
+        c.enable_plugin(&mut p, id).unwrap();
+    }
+    assert_eq!(p.graph.max_plugin_chain_depth(), crate::plugin::MAX_SERIAL_STAGES);
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    assert_eq!(
+        c.plugin_branch(&p, "chat", "core.file.srt").unwrap().run("a").unwrap(),
+        "a1234"
+    );
+
+    // Adding a 5th serial stage exceeds MAX_SERIAL_STAGES and is refused with Refusal::ChainLimit.
+    let mut too_deep = p.clone();
+    let extra = too_deep.graph.add_node("core.plugin", [900, 0]).unwrap();
+    entry.bind_node(&mut too_deep, &extra, Some("tag")).unwrap();
+    too_deep.graph.disconnect_edge(&stages[3], "text", &out, "text").unwrap();
+    too_deep.graph.connect_ports(&stages[3], "text", &extra, "text").unwrap();
+    too_deep.graph.connect_ports(&extra, "text", &out, "text").unwrap();
+    assert_eq!(c.enable_plugin(&mut too_deep, &extra), Err(Refusal::ChainLimit));
+    assert_eq!(too_deep.plugin_refusal(&stages[0]), Some(Refusal::ChainLimit));
+
+    // Cumulative chain timeout stops stage 2 when shared budget is exhausted.
+    let mut slow_p = c.default_project().duplicate("budget".into());
+    slow_p.graph.nodes.clear();
+    slow_p.graph.edges.clear();
+    let s_in = slow_p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let s1 = slow_p.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let s2 = slow_p.graph.add_node("core.plugin", [400, 0]).unwrap();
+    let s_out = slow_p.graph.add_node("core.file.srt", [600, 0]).unwrap();
+    for id in [&s1, &s2] {
+        entry.bind_node(&mut slow_p, id, Some("slow")).unwrap();
+    }
+    slow_p.graph.connect_ports(&s_in, "text", &s1, "text").unwrap();
+    slow_p.graph.connect_ports(&s1, "text", &s2, "text").unwrap();
+    slow_p.graph.connect_ports(&s2, "text", &s_out, "text").unwrap();
+    c.enable_plugin(&mut slow_p, &s1).unwrap();
+    c.enable_plugin(&mut slow_p, &s2).unwrap();
+    let slow_p = c.save_project(slow_p).unwrap();
+    assert!(c.select_project(slow_p.clone(), c.delivery_epoch()));
+    let branch = c.plugin_branch(&slow_p, "chat", "core.file.srt").unwrap();
+    assert_eq!(
+        branch.run_with_budget("go", Duration::from_millis(280)),
+        Err(Fault::Timeout)
+    );
+    assert_eq!(c.plugin_fault(slow_p.id, &s2), Some(Fault::Timeout));
+}
+
+#[cfg(unix)]
+#[test]
+fn output_only_sink_plugin_runs_and_enforces_safety_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let src = tempfile::tempdir().unwrap();
+    let sink_log = dir.path().join("sink-received.txt");
+    let manifest = json!({
+        "id": "org.example.sink",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "sink_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "prefix", "name": "Prefix", "category": "transform", "kind": "text.final"},
+            {"id": "audit_sink", "name": "Audit Sink", "category": "sink", "kind": "text.sink"}
+        ]
+    });
+    fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+    fs::write(
+        src.path().join("sink_plugin"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"audit_sink\"'; then\n  printf '%s\\n' \"$line\" >> '{}'\n  printf '{{}}\\n'\n  exit 0\nfi\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nprintf '{{\"text\":\"[X]%s\"}}\\n' \"$text\"\n",
+            sink_log.display()
+        ),
+    )
+    .unwrap();
+    let entry = c.install_plugin(&Candidate::read(src.path()).unwrap(), None).unwrap().entry;
+
+    // Transform -> Sink chain on receiving side (speaker -> asr) works, and sink refuses outgoing edges.
+    let mut p = c.default_project().duplicate("sink-chain".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let speaker = p.graph.add_node("core.speaker", [0, 0]).unwrap();
+    let asr = p.graph.add_node("core.asr.speechcpp", [150, 0]).unwrap();
+    let xform = p.graph.add_node("core.plugin", [350, 0]).unwrap();
+    let sink = p.graph.add_node("core.plugin", [550, 0]).unwrap();
+    entry.bind_node(&mut p, &xform, Some("prefix")).unwrap();
+    entry.bind_node(&mut p, &sink, Some("audit_sink")).unwrap();
+    p.graph.connect_ports(&speaker, "audio", &asr, "audio").unwrap();
+    p.graph.connect_ports(&asr, "text", &xform, "text").unwrap();
+    p.graph.connect_ports(&xform, "text", &sink, "text").unwrap();
+    c.enable_plugin(&mut p, &xform).unwrap();
+    c.enable_plugin(&mut p, &sink).unwrap();
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    let sinks = c.plugin_sinks(&p, "speaker");
+    assert_eq!(sinks.len(), 1);
+    assert!(!sinks[0].after_translate);
+    sinks[0].branch.run_sink("heard").unwrap();
+    let logged = fs::read_to_string(&sink_log).unwrap();
+    assert!(logged.contains("\"[X]heard\""), "sink received transformed text: {logged}");
+    assert!(logged.contains("\"node\":\"audit_sink\""), "{logged}");
+
+    // Wiring an output edge out of a text.sink node is refused with Refusal::Output.
+    let mut bad_sink = p.clone();
+    let srt = bad_sink.graph.add_node("core.file.srt", [750, 0]).unwrap();
+    bad_sink.graph.connect_ports(&sink, "text", &srt, "text").unwrap();
+    assert_eq!(bad_sink.plugin_refusal(&sink), Some(Refusal::Output));
+
+    // Multi-hop safety: speaker -> p1 -> p2 -> confirmed chatbox is still refused with Refusal::Received,
+    // and chat -> p1 -> p2 -> unconfirmed chatbox is refused with Refusal::Chatbox.
+    let mut recv_chatbox = c.default_project().duplicate("recv-chain".into());
+    recv_chatbox.graph.nodes.clear();
+    recv_chatbox.graph.edges.clear();
+    let spk = recv_chatbox.graph.add_node("core.speaker", [0, 0]).unwrap();
+    let spk_asr = recv_chatbox.graph.add_node("core.asr.speechcpp", [120, 0]).unwrap();
+    let p1 = recv_chatbox.graph.add_node("core.plugin", [260, 0]).unwrap();
+    let p2 = recv_chatbox.graph.add_node("core.plugin", [420, 0]).unwrap();
+    let cb = recv_chatbox.graph.add_node("core.chatbox", [600, 0]).unwrap();
+    let cb_node = recv_chatbox.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+    cb_node.confirm_consent();
+    cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    entry.bind_node(&mut recv_chatbox, &p1, Some("prefix")).unwrap();
+    entry.bind_node(&mut recv_chatbox, &p2, Some("prefix")).unwrap();
+    recv_chatbox.graph.connect_ports(&spk, "audio", &spk_asr, "audio").unwrap();
+    recv_chatbox.graph.connect_ports(&spk_asr, "text", &p1, "text").unwrap();
+    recv_chatbox.graph.connect_ports(&p1, "text", &p2, "text").unwrap();
+    assert!(matches!(
+        recv_chatbox.graph.connect_ports(&p2, "text", &cb, "text"),
+        Err(super::free_graph::GraphEditError::PrivateSourceToPublicSink { .. })
+    ));
+    // Defense-in-depth: even if an external file injects the edge, Route refuses with Received.
+    recv_chatbox.graph.edges.push(super::free_graph::GraphEdge {
+        from: [p2.clone(), "text".into()],
+        to: [cb.clone(), "text".into()],
+        enabled: None,
+    });
+    assert_eq!(c.enable_plugin(&mut recv_chatbox, &p1), Err(Refusal::Received));
+    assert_eq!(c.enable_plugin(&mut recv_chatbox, &p2), Err(Refusal::Received));
+
+    let mut unconfirmed = c.default_project().duplicate("unconfirmed-chain".into());
+    unconfirmed.graph.nodes.clear();
+    unconfirmed.graph.edges.clear();
+    let ch = unconfirmed.graph.add_node("core.chat", [0, 0]).unwrap();
+    let u1 = unconfirmed.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let u2 = unconfirmed.graph.add_node("core.plugin", [400, 0]).unwrap();
+    let ucb = unconfirmed.graph.add_node("core.chatbox", [600, 0]).unwrap();
+    entry.bind_node(&mut unconfirmed, &u1, Some("prefix")).unwrap();
+    entry.bind_node(&mut unconfirmed, &u2, Some("prefix")).unwrap();
+    unconfirmed.graph.connect_ports(&ch, "text", &u1, "text").unwrap();
+    unconfirmed.graph.connect_ports(&u1, "text", &u2, "text").unwrap();
+    unconfirmed.graph.connect_ports(&u2, "text", &ucb, "text").unwrap();
+    assert_eq!(c.enable_plugin(&mut unconfirmed, &u1), Err(Refusal::Chatbox));
+    assert_eq!(c.enable_plugin(&mut unconfirmed, &u2), Err(Refusal::Chatbox));
+}

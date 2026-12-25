@@ -10,9 +10,22 @@ pub use registry::{
     MAX_PACKAGE_BYTES, MAX_PROGRAM_BYTES, Manifest, NodeCategoryTag, PackageError,
 };
 pub(crate) use route::Route;
-use std::{collections::HashMap, io, path::PathBuf};
+use std::{collections::HashMap, io, path::PathBuf, time::Duration};
 pub use text_runner::Fault;
 pub(crate) use text_runner::{Branch, Host};
+
+/// Maximum number of plugins allowed in series along any single source-to-sink path (ADR-032).
+pub const MAX_SERIAL_STAGES: usize = 4;
+/// Per-stage execution timeout for a single final-text plugin invocation.
+pub const STAGE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Cumulative timeout shared across all stages of a serial plugin chain (ADR-032).
+pub const MAX_CHAIN_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// An enabled output-only sink plugin branch resolved from the workflow graph.
+pub(crate) struct SinkBranch {
+    pub(crate) branch: Branch,
+    pub(crate) after_translate: bool,
+}
 
 /// Why a plugin node cannot run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +57,8 @@ pub enum Refusal {
     Received,
     /// A node or a connection on the way is off.
     Off,
+    /// More than [`MAX_SERIAL_STAGES`] plugins are chained in series along one route (ADR-032).
+    ChainLimit,
 }
 
 impl Core {
@@ -106,17 +121,29 @@ impl Core {
         self.plugins.fault(plan, node)
     }
     pub(crate) fn plugin_branch(&self, p: &Project, source: &str, sink: &str) -> Option<Branch> {
-        let route = p.graph.plugin_routes().find(|r| {
-            r.source() == source
-                && r.sink() == sink
-                && p.graph.node_is_enabled_in_graph(r.destination())
-        })?;
+        let chain = p.graph.plugin_chain_for_sink(source, sink)?;
         Some(self.plugins.branch(
             self.plugin_root(),
             p.id,
-            route,
+            chain,
             self.log().clone(),
             self.config().clone(),
         ))
+    }
+    pub(crate) fn plugin_sinks(&self, p: &Project, source: &str) -> Vec<SinkBranch> {
+        p.graph
+            .plugin_sink_chains(source)
+            .into_iter()
+            .map(|(chain, after_translate)| SinkBranch {
+                branch: self.plugins.branch(
+                    self.plugin_root(),
+                    p.id,
+                    chain,
+                    self.log().clone(),
+                    self.config().clone(),
+                ),
+                after_translate,
+            })
+            .collect()
     }
 }

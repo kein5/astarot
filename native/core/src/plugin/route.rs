@@ -1,11 +1,11 @@
 //! Where a plugin node stands in a workflow: what its text comes from and where it goes.
 //! Permission belongs to the registered copy of the program ([`Entry::permitted`]). A workflow
 //! file can name a program, but cannot provide the permission.
-use super::{Entry, Refusal, params, registry};
+use super::{Entry, MAX_SERIAL_STAGES, Refusal, params, registry};
 use crate::controller::messages::plan::{
-    runtimes,
     Project,
-    free_graph::{FreeGraph, PluginRequirement},
+    free_graph::{FreeGraph, GraphNode, PluginRequirement},
+    runtimes,
 };
 use serde_json::{Value, json};
 use std::{
@@ -14,17 +14,54 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Virtual sink kind representing an output-only `text.sink` plugin node.
+pub(crate) const PLUGIN_SINK_KIND: &str = "core.plugin.sink";
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct RouteDestination {
+    pub(crate) target: String,
+    pub(crate) sink: String,
+    pub(crate) reaches_public: bool,
+    pub(crate) downstream_plugins: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Route {
     node: String,
     entry: Entry,
     declared_node: Option<String>,
     params: Option<BTreeMap<String, Value>>,
+    is_sink: bool,
     source: &'static str,
-    target: String,
-    sink: String,
-    path: Vec<String>,
+    destinations: Vec<RouteDestination>,
+    upstream_path: Vec<String>,
+    upstream_plugins: Vec<String>,
+    after_translate: bool,
+    max_chain_depth: usize,
 }
+
+fn is_file_sink(kind: &str) -> bool {
+    matches!(
+        kind,
+        "core.file.srt" | "core.file.txt" | "core.file.translated_srt"
+    )
+}
+
+fn is_plugin_sink_node(g: &FreeGraph, node: &GraphNode) -> bool {
+    if let Some(entry) = g.programs.get(&node.id) {
+        return node
+            .settings
+            .get("pluginNodeId")
+            .and_then(Value::as_str)
+            .and_then(|nid| entry.manifest.declared_node(nid))
+            .is_some_and(|decl| decl.is_sink());
+    }
+    node.settings
+        .get("pluginRole")
+        .and_then(Value::as_str)
+        == Some("sink")
+}
+
 impl Route {
     pub(crate) fn entry(&self) -> &Entry {
         &self.entry
@@ -35,38 +72,50 @@ impl Route {
     pub(crate) fn params(&self) -> Option<&BTreeMap<String, Value>> {
         self.params.as_ref()
     }
-    /// Whether `self` and `other` have identical connections, destination and program copy.
+    pub(crate) fn is_sink(&self) -> bool {
+        self.is_sink
+    }
+    /// Whether `self` and `other` have identical connections, destinations and program copy.
     /// Parameter value edits do not count as rewiring.
     pub(crate) fn same_wiring(&self, other: &Self) -> bool {
         self.node == other.node
             && self.entry == other.entry
             && self.declared_node == other.declared_node
+            && self.is_sink == other.is_sink
             && self.source == other.source
-            && self.target == other.target
-            && self.sink == other.sink
-            && self.path == other.path
+            && self.destinations == other.destinations
+            && self.upstream_path == other.upstream_path
+            && self.upstream_plugins == other.upstream_plugins
+            && self.after_translate == other.after_translate
     }
     pub(crate) fn source(&self) -> &str {
         self.source
     }
-    pub(crate) fn destination(&self) -> &str {
-        &self.target
+    /// Whether every reachable destination of this route is a file recording sink.
+    pub(crate) fn is_recording_only(&self) -> bool {
+        !self.destinations.is_empty()
+            && self.destinations.iter().all(|d| is_file_sink(&d.sink))
     }
-    pub(crate) fn recording_nodes(&self) -> BTreeSet<String> {
-        self.path
-            .iter()
-            .chain([&self.node, &self.target])
-            .cloned()
-            .collect()
+    /// Whether any reachable destination sends to other people in VRChat (chatbox or virtual mic).
+    pub(crate) fn reaches_public(&self) -> bool {
+        self.destinations.iter().any(|d| d.reaches_public)
+    }
+    pub(crate) fn recording_nodes_for(&self, target: &str) -> Option<BTreeSet<String>> {
+        let dest = self.destinations.iter().find(|d| d.target == target)?;
+        let mut nodes: BTreeSet<String> = self.upstream_path.iter().cloned().collect();
+        nodes.insert(self.node.clone());
+        nodes.extend(dest.downstream_plugins.iter().cloned());
+        nodes.insert(dest.target.clone());
+        Some(nodes)
     }
     /// Whether this and `other` let one program both receive what the user hears or reads on
     /// the screen and send to VRChat. What came from others must not reach VRChat (ADR-022), and
     /// the app cannot see what a program carries from one of its nodes to the other.
     fn crosses(&self, other: &Self) -> bool {
-        let sends = |r: &Self| r.sink == "core.chatbox";
         (self.entry.manifest.id == other.entry.manifest.id
             || self.entry.sha256 == other.entry.sha256)
-            && ((self.receives() && sends(other)) || (sends(self) && other.receives()))
+            && ((self.receives() && other.reaches_public())
+                || (self.reaches_public() && other.receives()))
     }
     /// Whether its text is what the user hears or reads on the screen.
     fn receives(&self) -> bool {
@@ -74,9 +123,6 @@ impl Route {
     }
     pub(crate) fn node(&self) -> &str {
         &self.node
-    }
-    pub(super) fn sink(&self) -> &str {
-        &self.sink
     }
     /// The folder the program runs in, one for each node of each workflow: what it keeps at one
     /// node does not mix with another's. A new node can get the ID of a deleted one, and a node can
@@ -89,6 +135,98 @@ impl Route {
             .join("work")
             .join(format!("{plan}-{node}-{side}"))
     }
+
+    fn collect_downstream(
+        g: &FreeGraph,
+        current_id: &str,
+        downstream_plugins: &mut Vec<String>,
+        visiting: &mut BTreeSet<String>,
+        out: &mut Vec<RouteDestination>,
+    ) -> Result<(), Refusal> {
+        let node = |id: &str| g.nodes.iter().find(|n| n.id == id);
+        let edges: Vec<_> = g.edges.iter().filter(|e| e.from[0] == current_id).collect();
+        if edges.is_empty() {
+            return Err(Refusal::NoOutput);
+        }
+        for edge in edges {
+            if !edge.is_enabled() {
+                return Err(Refusal::Off);
+            }
+            let target = node(&edge.to[0]).ok_or(Refusal::NoOutput)?;
+            if !visiting.insert(target.id.clone()) {
+                return Err(Refusal::Output);
+            }
+            let res = match target.kind.as_str() {
+                kind if is_file_sink(kind) => {
+                    out.push(RouteDestination {
+                        target: target.id.clone(),
+                        sink: target.kind.clone(),
+                        reaches_public: false,
+                        downstream_plugins: downstream_plugins.clone(),
+                    });
+                    Ok(())
+                }
+                "core.chatbox" => {
+                    if !target.consent_confirmed()
+                        || target
+                            .settings
+                            .get("guard")
+                            .is_none_or(|v| v != "confirm_and_filter")
+                    {
+                        Err(Refusal::Chatbox)
+                    } else {
+                        out.push(RouteDestination {
+                            target: target.id.clone(),
+                            sink: target.kind.clone(),
+                            reaches_public: true,
+                            downstream_plugins: downstream_plugins.clone(),
+                        });
+                        Ok(())
+                    }
+                }
+                "core.plugin" => {
+                    let bound = target
+                        .settings
+                        .get("pluginId")
+                        .and_then(Value::as_str)
+                        .is_some();
+                    if !bound {
+                        Err(Refusal::Output)
+                    } else {
+                        downstream_plugins.push(target.id.clone());
+                        let r = if is_plugin_sink_node(g, target) {
+                            if g.edges.iter().any(|e| e.from[0] == target.id) {
+                                Err(Refusal::Output)
+                            } else {
+                                out.push(RouteDestination {
+                                    target: target.id.clone(),
+                                    sink: PLUGIN_SINK_KIND.to_owned(),
+                                    reaches_public: false,
+                                    downstream_plugins: downstream_plugins.clone(),
+                                });
+                                Ok(())
+                            }
+                        } else {
+                            Self::collect_downstream(
+                                g,
+                                &target.id,
+                                downstream_plugins,
+                                visiting,
+                                out,
+                            )
+                        };
+                        downstream_plugins.pop();
+                        r
+                    }
+                }
+                _ => Err(Refusal::Output),
+            };
+            visiting.remove(&target.id);
+            res?;
+        }
+        Ok(())
+    }
+
     // Each recording worker owns one (source, format) slot. Never substitute
     // transformed text for a sibling or accept a sink with no executor.
     fn for_graph(g: &FreeGraph, id: &str, entry: &Entry) -> Result<Self, Refusal> {
@@ -104,12 +242,12 @@ impl Route {
         {
             return Err(Refusal::Program);
         }
-        let (declared_node, resolved_params) = match entry.manifest.protocol {
+        let (declared_node, resolved_params, is_sink) = match entry.manifest.protocol {
             1 => {
                 if plugin.settings.contains_key("pluginNodeId") {
                     return Err(Refusal::Program);
                 }
-                (None, None)
+                (None, None, false)
             }
             2 => {
                 let node_id = plugin
@@ -129,84 +267,151 @@ impl Route {
                         plugin.settings.get("pluginParams"),
                     ))
                 };
-                (Some(node_id.to_owned()), resolved)
+                (Some(node_id.to_owned()), resolved, decl.is_sink())
             }
             _ => return Err(Refusal::Program),
         };
-        let mut outputs = g.edges.iter().filter(|e| e.from[0] == id);
-        let edge = outputs.next().ok_or(Refusal::NoOutput)?;
-        let target = node(&edge.to[0]).ok_or(Refusal::NoOutput)?;
-        if outputs.next().is_some() {
-            return Err(Refusal::ManyOutputs);
+
+        // Resolve downstream destinations first so upstream validation knows
+        // whether any destination is public or non-file.
+        let mut destinations = Vec::new();
+        if is_sink {
+            if g.edges.iter().any(|e| e.from[0] == id) {
+                return Err(Refusal::Output);
+            }
+            destinations.push(RouteDestination {
+                target: id.to_owned(),
+                sink: PLUGIN_SINK_KIND.to_owned(),
+                reaches_public: false,
+                downstream_plugins: Vec::new(),
+            });
+        } else {
+            let mut downstream_plugins = Vec::new();
+            let mut visiting = BTreeSet::from([id.to_owned()]);
+            Self::collect_downstream(g, id, &mut downstream_plugins, &mut visiting, &mut destinations)?;
+            destinations.sort();
+            destinations.dedup();
         }
-        if !matches!(
-            target.kind.as_str(),
-            "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.chatbox"
-        ) {
-            return Err(Refusal::Output);
-        }
-        if !edge.is_enabled() {
-            return Err(Refusal::Off);
-        }
-        if g.edges.iter().filter(|e| e.to[0] == target.id).count() != 1 {
-            return Err(Refusal::SharedOutput);
-        }
-        if target.kind == "core.chatbox"
-            && (!target.consent_confirmed()
-                || target.settings.get("guard").is_none_or(|v| v != "confirm_and_filter"))
-        {
-            return Err(Refusal::Chatbox);
-        }
-        let mut path = Vec::new();
+
+        let all_files = !destinations.is_empty()
+            && destinations.iter().all(|d| is_file_sink(&d.sink));
+        let reaches_public = destinations.iter().any(|d| d.reaches_public);
+
+        // Walk upstream to find the single source and any upstream plugins.
+        let mut upstream_path = Vec::new();
+        let mut upstream_plugins = Vec::new();
+        let mut after_translate = false;
         let mut cursor = id;
         let source = loop {
             let mut inputs = g.edges.iter().filter(|e| e.to[0] == cursor);
             let input = inputs.next().ok_or(Refusal::NoInput)?;
-            if inputs.next().is_some() || path.len() >= g.nodes.len() {
+            if inputs.next().is_some() || upstream_path.len() >= g.nodes.len() {
                 return Err(Refusal::ManyInputs);
             }
             let prev = node(&input.from[0]).ok_or(Refusal::NoInput)?;
-            if prev.explicit_enabled() == Some(false)
-                || (!input.is_enabled()
-                    && (target.kind == "core.chatbox" || !input.is_recording_upstream()))
+            if (prev.kind != "core.plugin" && prev.explicit_enabled() == Some(false))
+                || (!input.is_enabled() && (!all_files || !input.is_recording_upstream()))
             {
                 return Err(Refusal::Off);
             }
-            path.push(prev.id.clone());
+            upstream_path.push(prev.id.clone());
             match runtimes::feature_of(&prev.kind) {
                 "core.chat" => break "chat",
                 "core.mic" => break "mic",
-                "core.speaker" if target.kind != "core.chatbox" => break "speaker",
-                "core.ocr" if target.kind != "core.chatbox" => break "ocr",
+                "core.speaker" if !reaches_public => break "speaker",
+                "core.ocr" if !reaches_public => break "ocr",
                 "core.speaker" | "core.ocr" => return Err(Refusal::Received),
-                "core.translate" | runtimes::RECOGNITION | "core.glossary" => cursor = &prev.id,
+                "core.translate" => {
+                    after_translate = true;
+                    cursor = &prev.id;
+                }
+                runtimes::RECOGNITION | "core.glossary" => cursor = &prev.id,
+                "core.plugin" => {
+                    let bound = prev
+                        .settings
+                        .get("pluginId")
+                        .and_then(Value::as_str)
+                        .is_some();
+                    if !bound || is_plugin_sink_node(g, prev) {
+                        return Err(Refusal::Input);
+                    }
+                    upstream_plugins.push(prev.id.clone());
+                    cursor = &prev.id;
+                }
                 _ => return Err(Refusal::Input),
             }
         };
-        let source_kind = path.last().and_then(|id| node(id)).map_or("", |n| &n.kind);
-        if g.nodes
-            .iter()
-            .filter(|n| n.kind == target.kind && n.id != target.id)
-            .any(|other| {
-                g.nodes
-                    .iter()
-                    .any(|n| n.kind == source_kind && g.is_reachable(&n.id, &other.id))
-            })
-        {
-            return Err(Refusal::SameOutput);
+        upstream_plugins.reverse();
+
+        // Enforce serial stage depth cap across every path through this node.
+        let mut max_chain_depth = 0usize;
+        for dest in &destinations {
+            let depth = upstream_plugins.len() + 1 + dest.downstream_plugins.len();
+            if depth > MAX_SERIAL_STAGES {
+                return Err(Refusal::ChainLimit);
+            }
+            max_chain_depth = max_chain_depth.max(depth);
         }
+
+        // Check ambiguous shared inputs and duplicate same-kind outputs for non-sink destinations.
+        let source_kind = upstream_path
+            .last()
+            .and_then(|nid| node(nid))
+            .map_or("", |n| n.kind.as_str());
+        for dest in &destinations {
+            if dest.sink == PLUGIN_SINK_KIND {
+                continue;
+            }
+            let last_hop = dest
+                .downstream_plugins
+                .last()
+                .map(String::as_str)
+                .unwrap_or(id);
+            let other_inputs = g
+                .edges
+                .iter()
+                .filter(|e| e.to[0] == dest.target && e.from[0] != last_hop);
+            if dest.sink == "core.chatbox" {
+                let same_source_competes = other_inputs.into_iter().any(|e| {
+                    g.nodes
+                        .iter()
+                        .any(|n| n.kind == source_kind && g.is_reachable(&n.id, &e.from[0]))
+                });
+                if same_source_competes {
+                    return Err(Refusal::SharedOutput);
+                }
+            } else if other_inputs.count() > 0 {
+                return Err(Refusal::SharedOutput);
+            }
+            if g.nodes
+                .iter()
+                .filter(|n| n.kind == dest.sink && n.id != dest.target)
+                .any(|other| {
+                    g.nodes
+                        .iter()
+                        .any(|n| n.kind == source_kind && g.is_reachable(&n.id, &other.id))
+                })
+            {
+                return Err(Refusal::SameOutput);
+            }
+        }
+
         Ok(Self {
             node: id.into(),
             entry: entry.clone(),
             declared_node,
             params: resolved_params,
+            is_sink,
             source,
-            target: target.id.clone(),
-            sink: target.kind.clone(),
-            path,
+            destinations,
+            upstream_path,
+            upstream_plugins,
+            after_translate,
+            max_chain_depth,
         })
     }
 }
+
 impl Entry {
     /// Whether the program can run on this device, apart from the workflow that uses it.
     pub(super) fn check(&self, root: &Path) -> Result<(), Refusal> {
@@ -229,22 +434,24 @@ impl Entry {
         self.bind_node(p, id, default_node)
     }
     pub fn bind_node(&self, p: &mut Project, id: &str, declared_node: Option<&str>) -> io::Result<()> {
-        match self.manifest.protocol {
+        let is_sink = match self.manifest.protocol {
             1 => {
                 if declared_node.is_some() {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
+                false
             }
             2 => {
                 let Some(node_id) = declared_node else {
                     return Err(io::ErrorKind::InvalidData.into());
                 };
-                if self.manifest.declared_node(node_id).is_none() {
+                let Some(decl) = self.manifest.declared_node(node_id) else {
                     return Err(io::ErrorKind::InvalidData.into());
-                }
+                };
+                decl.is_sink()
             }
             _ => return Err(io::ErrorKind::InvalidData.into()),
-        }
+        };
         let n = p
             .graph
             .nodes
@@ -271,6 +478,11 @@ impl Entry {
             None => {
                 n.settings.remove("pluginNodeId");
             }
+        }
+        if is_sink {
+            n.settings.insert("pluginRole".into(), json!("sink"));
+        } else {
+            n.settings.remove("pluginRole");
         }
         if keep_params
             && let Some(decl) = declared_node.and_then(|nid| self.manifest.declared_node(nid))
@@ -302,6 +514,7 @@ impl Entry {
         Ok(())
     }
 }
+
 impl FreeGraph {
     /// The route of a plugin node the user turned on, or why its connections do not let it run.
     /// Worked out from the graph each time, so that it follows every edit.
@@ -314,6 +527,54 @@ impl FreeGraph {
         self.programs
             .keys()
             .filter_map(|id| self.plugin_route(id)?.ok())
+    }
+    /// Resolves the ordered chain of enabled plugin [`Route`]s feeding a built-in sink
+    /// (`core.chatbox` or `core.file.*`) from `source`. Every plugin stage on the chain
+    /// and the destination node itself must be enabled.
+    pub(crate) fn plugin_chain_for_sink(&self, source: &str, sink: &str) -> Option<Vec<Route>> {
+        // Find the terminal plugin directly feeding the enabled sink node.
+        let leaf = self.plugin_routes().find(|r| {
+            r.source == source
+                && r.destinations.iter().any(|d| {
+                    d.sink == sink
+                        && d.downstream_plugins.is_empty()
+                        && self.node_is_enabled_in_graph(&d.target)
+                })
+        })?;
+        self.assemble_chain(leaf)
+    }
+    /// Resolves all enabled output-only sink plugin chains reachable from `source`,
+    /// returning `(ordered_routes, after_translate)` for each sink node.
+    pub(crate) fn plugin_sink_chains(&self, source: &str) -> Vec<(Vec<Route>, bool)> {
+        let mut leaves: Vec<Route> = self
+            .plugin_routes()
+            .filter(|r| r.source == source && r.is_sink)
+            .collect();
+        leaves.sort_by(|a, b| a.node.cmp(&b.node));
+        leaves
+            .into_iter()
+            .filter_map(|leaf| {
+                let after_translate = leaf.after_translate;
+                let chain = self.assemble_chain(leaf)?;
+                Some((chain, after_translate))
+            })
+            .collect()
+    }
+    fn assemble_chain(&self, leaf: Route) -> Option<Vec<Route>> {
+        let mut chain = Vec::with_capacity(leaf.upstream_plugins.len() + 1);
+        for up_id in &leaf.upstream_plugins {
+            let up_route = self.plugin_route(up_id)?.ok()?;
+            chain.push(up_route);
+        }
+        chain.push(leaf);
+        Some(chain)
+    }
+    /// Longest serial plugin chain depth among all enabled plugin routes in this graph.
+    pub fn max_plugin_chain_depth(&self) -> usize {
+        self.plugin_routes()
+            .map(|r| r.max_chain_depth)
+            .max()
+            .unwrap_or(0)
     }
     /// Reads the registration of each plugin node that a workflow file has on. One whose program
     /// has no permission here, or cannot run where it is, comes back off.
@@ -339,6 +600,7 @@ impl FreeGraph {
         disabled
     }
 }
+
 impl Project {
     /// Turns a plugin node on. It asks nothing: the user allowed the program when registering it.
     pub(super) fn enable_plugin(&mut self, root: &Path, id: &str) -> Result<(), Refusal> {
@@ -434,6 +696,7 @@ impl Project {
             .collect()
     }
 }
+
 /// The program chosen for a node, if the user allowed it and its copy is the one that was allowed.
 fn registered(root: &Path, g: &FreeGraph, id: &str) -> Result<Entry, Refusal> {
     let entry = g

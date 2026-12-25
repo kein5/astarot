@@ -1,4 +1,4 @@
-use super::{Route, registry};
+use super::{MAX_CHAIN_TIMEOUT, Route, STAGE_TIMEOUT, registry};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -16,7 +16,6 @@ use astarot_ops::process::OwnedChild as Child;
 use std::process::Child;
 
 const LIMIT: usize = 65536;
-const TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     Permission,
@@ -41,6 +40,13 @@ struct RequestFrame<'a> {
 #[serde(deny_unknown_fields)]
 struct ResponseFrame {
     text: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SinkResponseFrame {
+    #[serde(default)]
+    #[allow(dead_code)]
+    text: Option<String>,
 }
 
 #[derive(Default)]
@@ -182,7 +188,7 @@ impl Host {
         let mut state = self.state.lock().unwrap();
         state.closing = true;
         state.children.retain(|_, (route, child)| {
-            if route.sink() != "core.chatbox" {
+            if route.is_recording_only() {
                 return true;
             }
             terminate(child);
@@ -239,14 +245,15 @@ impl Host {
         &self,
         root: PathBuf,
         plan: u64,
-        route: Route,
+        routes: Vec<Route>,
         log: Arc<crate::log::Log>,
         config: Arc<crate::config::Config>,
     ) -> Branch {
+        debug_assert!(!routes.is_empty());
         Branch {
             root,
             plan,
-            route,
+            routes,
             log,
             config,
             host: self.clone(),
@@ -279,19 +286,22 @@ pub(crate) struct Branch {
     config: Arc<crate::config::Config>,
     root: PathBuf,
     plan: u64,
-    route: Route,
+    routes: Vec<Route>,
     host: Host,
     generation: u64,
 }
 impl Branch {
-    fn key(&self) -> (u64, String) {
-        (self.plan, self.route.node().into())
+    fn key_of(&self, route: &Route) -> (u64, String) {
+        (self.plan, route.node().into())
     }
-    fn stopped(&self, state: &State) -> bool {
+    fn stopped_route(&self, route: &Route, state: &State) -> bool {
         state.generation != self.generation
             || state.stopped
-            || state.retired.contains(&self.route.entry().installation)
-            || (state.closing && self.route.sink() == "core.chatbox")
+            || state.retired.contains(&route.entry().installation)
+            || (state.closing && !route.is_recording_only())
+    }
+    fn stopped(&self, state: &State) -> bool {
+        self.routes.iter().any(|r| self.stopped_route(r, state))
     }
     pub(crate) fn accepts_output(&self, text: &str) -> bool {
         !text.trim().is_empty()
@@ -304,7 +314,12 @@ impl Branch {
     // Keep the guard through dispatch so saving a disconnect cannot overtake it.
     pub(crate) fn delivery_guard(&self) -> Option<impl Drop + '_> {
         let state = self.host.state.lock().unwrap();
-        if self.stopped(&state) || state.failures.contains_key(&self.key()) {
+        if self.stopped(&state)
+            || self
+                .routes
+                .iter()
+                .any(|r| state.failures.contains_key(&self.key_of(r)))
+        {
             return None;
         }
         Some(state)
@@ -316,9 +331,16 @@ impl Branch {
         self.check_publication()?;
         let rewired = {
             let state = self.host.state.lock().unwrap();
-            state.failures.get(&self.key()) == Some(&Fault::Rewired)
+            self.routes
+                .iter()
+                .any(|r| state.failures.get(&self.key_of(r)) == Some(&Fault::Rewired))
         };
-        if rewired || self.route.entry().permitted(&self.root).is_err() {
+        if rewired
+            || self
+                .routes
+                .iter()
+                .any(|r| r.entry().permitted(&self.root).is_err())
+        {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
         Ok(recording)
@@ -337,28 +359,73 @@ impl Branch {
         drop(self.delivery_guard()?);
         Some(recording)
     }
+    /// Runs every plugin stage in this branch in serial order under [`MAX_CHAIN_TIMEOUT`].
     pub(crate) fn run(&self, text: &str) -> Result<String, Fault> {
-        let key = self.key();
+        self.run_with_budget(text, MAX_CHAIN_TIMEOUT)
+            .map(|(out, _)| out)
+    }
+    /// Runs every plugin stage in this branch in serial order within `budget` (capped at
+    /// [`MAX_CHAIN_TIMEOUT`]), returning `(output_text, remaining_budget)`.
+    pub(crate) fn run_with_budget(
+        &self,
+        text: &str,
+        budget: Duration,
+    ) -> Result<(String, Duration), Fault> {
+        let chain_deadline = Instant::now() + budget.min(MAX_CHAIN_TIMEOUT);
+        let mut current = text.to_owned();
+        for route in &self.routes {
+            current = self.run_stage(route, &current, chain_deadline)?;
+        }
+        Ok((
+            current,
+            chain_deadline.saturating_duration_since(Instant::now()),
+        ))
+    }
+    /// Runs a branch ending in an output-only `text.sink` stage, discarding any output text.
+    pub(crate) fn run_sink(&self, text: &str) -> Result<(), Fault> {
+        let chain_deadline = Instant::now() + MAX_CHAIN_TIMEOUT;
+        let mut current = text.to_owned();
+        let last_idx = self.routes.len().saturating_sub(1);
+        for (idx, route) in self.routes.iter().enumerate() {
+            current = self.run_stage(route, &current, chain_deadline)?;
+            if idx < last_idx && !self.accepts_output(&current) {
+                return Err(Fault::Output);
+            }
+        }
+        Ok(())
+    }
+    fn run_stage(
+        &self,
+        route: &Route,
+        text: &str,
+        chain_deadline: Instant,
+    ) -> Result<String, Fault> {
+        let key = self.key_of(route);
         {
             let mut state = self.host.state.lock().unwrap();
-            if self.stopped(&state) {
+            if self.stopped_route(route, &state) {
                 return Err(Fault::Stopped);
             }
             if let Some(fault) = state.failures.get(&key) {
                 return Err(*fault);
+            }
+            if Instant::now() >= chain_deadline {
+                state.failures.insert(key, Fault::Timeout);
+                return Err(Fault::Timeout);
             }
             if !state.busy.insert(key.1.clone()) {
                 state.failures.insert(key, Fault::Busy);
                 return Err(Fault::Busy);
             }
         }
-        let result = self.exchange(text);
+        let result = self.exchange(route, text, chain_deadline);
         #[cfg(test)]
         if let Some(hook) = &self.after_exchange {
             hook();
         }
         let mut state = self.host.state.lock().unwrap();
-        if self.stopped(&state) {
+        if self.stopped_route(route, &state) {
+            state.busy.remove(&key.1);
             return Err(Fault::Stopped);
         }
         state.busy.remove(&key.1);
@@ -368,8 +435,8 @@ impl Branch {
                 Some(&serde_json::json!({
                     "plan": key.0,
                     "node": key.1,
-                    "plugin": self.route.entry().manifest.id,
-                    "declared_node": self.route.declared_node(),
+                    "plugin": route.entry().manifest.id,
+                    "declared_node": route.declared_node(),
                     "reason": format!("{fault:?}"),
                 })),
             );
@@ -380,22 +447,27 @@ impl Branch {
         }
         result
     }
-    fn exchange(&self, text: &str) -> Result<String, Fault> {
+    fn exchange(
+        &self,
+        route: &Route,
+        text: &str,
+        chain_deadline: Instant,
+    ) -> Result<String, Fault> {
         if text.len() > LIMIT {
             return Err(Fault::Size);
         }
         let mut input = serde_json::to_vec(&RequestFrame {
             text,
-            node: self.route.declared_node(),
-            params: self.route.params(),
+            node: route.declared_node(),
+            params: route.params(),
         })
         .map_err(|_| Fault::Output)?;
         input.push(b'\n');
         if input.len() > LIMIT {
             return Err(Fault::Size);
         }
-        let work = self.route.work(&self.root, self.plan);
-        let entry = self.route.entry();
+        let work = route.work(&self.root, self.plan);
+        let entry = route.entry();
         let exe = entry.permitted(&self.root).map_err(|_| Fault::Permission)?;
         let files_dir = entry
             .files_dir(&self.root)
@@ -436,15 +508,18 @@ impl Branch {
         if let Some(hook) = &self.before_spawn {
             hook();
         }
-        let key = self.key();
-        let deadline = Instant::now() + TIMEOUT;
+        let key = self.key_of(route);
+        let deadline = (Instant::now() + STAGE_TIMEOUT).min(chain_deadline);
         let (mut stdin, stdout) = {
             let mut s = self.host.state.lock().unwrap();
-            if self.stopped(&s) {
+            if self.stopped_route(route, &s) {
                 return Err(Fault::Stopped);
             }
             if let Some(f) = s.failures.get(&key) {
                 return Err(*f);
+            }
+            if Instant::now() >= deadline {
+                return Err(Fault::Timeout);
             }
             // Serialize final admission with revocation. Never hold this lock over pipe I/O.
             entry.permitted(&self.root).map_err(|_| Fault::Permission)?;
@@ -464,7 +539,7 @@ impl Branch {
                 let pipes = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
                 (child, pipes)
             };
-            s.children.insert(key.clone(), (self.route.clone(), child));
+            s.children.insert(key.clone(), (route.clone(), child));
             pipes
         };
         // Neither a blocked write nor a child holding stdout open can prevent stop.
@@ -537,9 +612,17 @@ impl Branch {
             if output.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
                 return Err(Fault::Output);
             }
-            let frame: ResponseFrame = serde_json::from_slice(&output).map_err(|_| Fault::Output)?;
+            let text_out = if route.is_sink() {
+                let _frame: SinkResponseFrame =
+                    serde_json::from_slice(&output).map_err(|_| Fault::Output)?;
+                String::new()
+            } else {
+                let frame: ResponseFrame =
+                    serde_json::from_slice(&output).map_err(|_| Fault::Output)?;
+                frame.text
+            };
             entry.permitted(&self.root).map_err(|_| Fault::Permission)?;
-            Ok(frame.text)
+            Ok(text_out)
         })();
         let mut s = self.host.state.lock().unwrap();
         if s.generation == self.generation

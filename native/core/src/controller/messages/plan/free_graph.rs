@@ -1728,8 +1728,8 @@ impl FreeGraph {
     // exception. Disabled edges elsewhere, including Chatbox, stay disabled.
     fn plugin_recording_nodes(&self, target: &str, slot: usize) -> Option<BTreeSet<String>> {
         self.plugin_routes()
-            .find(|r| r.destination() == target && files::SOURCES.get(slot) == Some(&r.source()))
-            .map(|r| r.recording_nodes())
+            .filter(|r| files::SOURCES.get(slot) == Some(&r.source()))
+            .find_map(|r| r.recording_nodes_for(target))
     }
 
     fn visit_recordings(&self, mut visit: impl FnMut(usize, u8, BTreeSet<String>)) {

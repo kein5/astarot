@@ -1913,3 +1913,78 @@ fn activating_workflow_with_different_tts_language_preset_pushes_feature_readine
     assert_eq!(restored["tts"], json!({ "ready": true }), "{restored}");
     ui.stop();
 }
+
+#[cfg(unix)]
+#[test]
+fn plugin_sink_runs_without_delaying_chatbox_and_serial_chatbox_chain_transforms_in_order() {
+    let run = start(json!({ "SEND_MESSAGE_TO_VRC": true }), None);
+    let core = run.ui.backend.core().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let sink_out = dir.path().join("sink.log");
+    let sink_gate = dir.path().join("sink.go");
+    let manifest = json!({
+        "id": "org.example.stage3sink",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "stage3_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "step_a", "name": "Step A", "category": "transform", "kind": "text.final"},
+            {"id": "step_b", "name": "Step B", "category": "transform", "kind": "text.final"},
+            {"id": "slow_sink", "name": "Slow Sink", "category": "sink", "kind": "text.sink"}
+        ]
+    });
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("stage3_plugin"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"slow_sink\"'; then\n  while [ ! -f '{}' ]; do /bin/sleep 0.02; done\n  printf '%s\\n' \"$line\" >> '{}'\n  printf '{{}}\\n'\n  exit 0\nfi\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"step_a\"'; then\n  printf '{{\"text\":\"A(%s)\"}}\\n' \"$text\"\nelse\n  printf '{{\"text\":\"B(%s)\"}}\\n' \"$text\"\nfi\n",
+            sink_gate.display(),
+            sink_out.display(),
+        ),
+    )
+    .unwrap();
+    let entry = core
+        .install_plugin(&astarot_core::plugin::Candidate::read(dir.path()).unwrap(), None)
+        .unwrap()
+        .entry;
+
+    let mut p = core.default_project().duplicate("stage3-sink-and-serial".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let step_a = p.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let step_b = p.graph.add_node("core.plugin", [400, 0]).unwrap();
+    let cb = p.graph.add_node("core.chatbox", [600, 0]).unwrap();
+    let sink = p.graph.add_node("core.plugin", [200, 180]).unwrap();
+    let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+    cb_node.confirm_consent();
+    cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    cb_node.settings.insert("enabled".into(), json!(true));
+    entry.bind_node(&mut p, &step_a, Some("step_a")).unwrap();
+    entry.bind_node(&mut p, &step_b, Some("step_b")).unwrap();
+    entry.bind_node(&mut p, &sink, Some("slow_sink")).unwrap();
+    p.graph.connect_ports(&chat, "text", &step_a, "text").unwrap();
+    p.graph.connect_ports(&step_a, "text", &step_b, "text").unwrap();
+    p.graph.connect_ports(&step_b, "text", &cb, "text").unwrap();
+    p.graph.connect_ports(&chat, "text", &sink, "text").unwrap();
+    core.enable_plugin(&mut p, &step_a).unwrap();
+    core.enable_plugin(&mut p, &step_b).unwrap();
+    core.enable_plugin(&mut p, &sink).unwrap();
+    let p = core.save_project(p).unwrap();
+    assert!(core.select_project(p.clone(), core.delivery_epoch()));
+
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "s3", "message": "hello"})));
+    // Chatbox receives the 2-stage serial output while the slow sink is still blocked on sink_gate.
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("B(A(hello))"));
+    assert!(!sink_out.exists(), "slow sink is still waiting while chatbox already sent");
+    std::fs::write(&sink_gate, "go").unwrap();
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    let logged = std::fs::read_to_string(&sink_out).unwrap();
+    assert!(logged.contains("\"hello\""), "sink received original final text: {logged}");
+    run.ui.stop();
+}

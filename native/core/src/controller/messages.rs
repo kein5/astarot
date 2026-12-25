@@ -526,6 +526,27 @@ impl Transform {
     }
 }
 
+/// An output-only sink plugin chain running asynchronously beside the other outputs.
+struct SinkTask {
+    answer: std::io::Result<std::thread::JoinHandle<Result<(), Fault>>>,
+}
+
+impl SinkTask {
+    fn start(branch: Branch, text: String) -> Self {
+        Self {
+            answer: std::thread::Builder::new()
+                .name("sink-plugin".into())
+                .spawn(move || branch.run_sink(&text)),
+        }
+    }
+
+    fn finish(self) -> Result<(), Fault> {
+        self.answer
+            .map_err(|_| Fault::Exit)
+            .and_then(|worker| worker.join().unwrap_or(Err(Fault::Exit)))
+    }
+}
+
 /// Concurrent typed lines can overlap while translation is pending.
 struct ManualChat<'a>(&'a AtomicU64);
 
@@ -1057,6 +1078,18 @@ impl Core {
         } else {
             None
         };
+        let active_project = feature_enabled.then(|| self.active_project()).flatten();
+        let mut pre_sink_tasks: Vec<SinkTask> = Vec::new();
+        let mut post_sinks: Vec<Branch> = Vec::new();
+        if let Some(project) = active_project.as_ref().filter(|_| current()) {
+            for sink in self.plugin_sinks(project, spec.kind) {
+                if sink.after_translate {
+                    post_sinks.push(sink.branch);
+                } else {
+                    pre_sink_tasks.push(SinkTask::start(sink.branch, message.to_owned()));
+                }
+            }
+        }
         let started = Instant::now();
         let started_ns = astarot_tts::clock::monotonic_ns();
         let trace = self.io_trace_begin(spec.kind, message, id.as_deref(), started_ns, upstream);
@@ -1152,6 +1185,30 @@ impl Core {
         if feature_enabled {
             let first = outcomes.first().filter(|o| o.success && o.provenance == "translated").map(|o| o.text.as_str());
             self.file_text(spec.kind, admitted_at, interval, first, true);
+        }
+        let mut post_sink_tasks: Vec<SinkTask> = Vec::new();
+        if feature_enabled && current() && !post_sinks.is_empty() {
+            let sink_text = if translate && !translations.is_empty() {
+                let successful: Vec<&str> = outcomes
+                    .iter()
+                    .filter(|o| o.success && !o.text.trim().is_empty())
+                    .map(|o| o.text.as_str())
+                    .collect();
+                if successful.is_empty() {
+                    None
+                } else {
+                    Some(successful.join(" / "))
+                }
+            } else if !translate {
+                Some(message.to_owned())
+            } else {
+                None
+            };
+            if let Some(text) = sink_text {
+                for branch in post_sinks {
+                    post_sink_tasks.push(SinkTask::start(branch, text.clone()));
+                }
+            }
         }
 
         // Readings
@@ -1477,6 +1534,11 @@ impl Core {
         if let Some((gate, sequence, route, running)) = transforming {
             send_chatbox(gate, sequence, route, Some(running.finish()), &mut payload, &mut failures);
             push_row(&payload);
+        }
+        for task in pre_sink_tasks.into_iter().chain(post_sink_tasks) {
+            if task.finish().is_err() && current() {
+                self.output_failed("plugin_sink", spec, id.as_ref(), &current, &mut failures);
+            }
         }
 
         if !current() {

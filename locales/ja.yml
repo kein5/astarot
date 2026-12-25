@@ -5025,6 +5025,7 @@ node_graph:
         plugin_chatbox_first: "先にVRChatチャットのノードをオンにして、送信を確認してください。"
         plugin_received: "聞き取った声や画面から読み取った文は、VRChatへ送れません。"
         plugin_path_off: "プラグインにつながるノードと線をオンにしてください。"
+        plugin_chain_limit: "1つの経路に直列でつなげるプラグインは最大4段です。余分なプラグインを外してください。"
         plugin_restart: "もう一度動かすには、「{{apply}}」を押してください。"
         plugin_crossing: "1つのプラグインを、聞き取った声や画面の文を受け取る場所と、VRChatへ送る場所の両方で使っています。作業フォルダーは分けていますが、悪意のあるプラグインは防げません。"
         plugin_crossing_card: "受信とVRChat送信で共用"
