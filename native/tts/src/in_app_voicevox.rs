@@ -141,7 +141,7 @@ pub struct OwnedLauncher;
 
 /// Starts `program` as an owned child (`astarot_ops::process`) with the AppImage host environment
 /// restored (#924, item 22) and optional extra environment overrides (`env`). Shared by in-app
-/// VOICEVOX (ADR-019) and Linux in-app `irodori-cpu` (ADR-029).
+/// VOICEVOX (ADR-019) and Linux in-app `irodori-cpu` (ADR-031).
 pub(crate) fn spawn_owned(program: &Path, args: &[OsString], env: &[(OsString, OsString)], thread_name: &str) -> io::Result<Pipes> {
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());

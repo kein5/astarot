@@ -57,7 +57,7 @@ struct Inner {
     capture_fails: Mutex<Option<String>>,
     /// How in-app VOICEVOX starts its worker, when not as the app does (`hold_voicevox_ends`).
     voicevox_launcher: Mutex<Option<Arc<dyn Launcher>>>,
-    /// Optional stand-in worker binary and launcher for in-app `irodori-cpu` (ADR-029).
+    /// Optional stand-in worker binary and launcher for in-app `irodori-cpu` (ADR-031).
     irodori_cpu_worker: Mutex<Option<PathBuf>>,
     irodori_cpu_launcher: Mutex<Option<Arc<dyn astarot_tts::irodori_cpu::Launcher>>>,
 }

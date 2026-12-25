@@ -650,7 +650,7 @@ const VOICE_ADDED_FOR_IN_APP_VOICEVOX: [&str; 5] = ["voicevox_core_device", "voi
 /// caption and tag, and the Japanese codec decoder.
 const VOICE_ADDED_FOR_IRODORI_V5: [&str; 5] = ["japanese_codec_decoder", "japanese_voice_caption", "multilingual_voice_caption", "japanese_style_tag", "multilingual_style_tag"];
 
-/// The fields in-app `irodori-cpu` added to the speech settings (ADR-029): precision, thread cap
+/// The fields in-app `irodori-cpu` added to the speech settings (ADR-031): precision, thread cap
 /// and low-memory mode.
 const VOICE_ADDED_FOR_IRODORI_CPU: [&str; 3] = ["irodori_cpu_precision", "irodori_cpu_threads", "irodori_cpu_low_memory"];
 

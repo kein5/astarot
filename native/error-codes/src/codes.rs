@@ -452,7 +452,7 @@ codes! {
     VoicevoxWorkerMissing = "voicevox_worker_missing" => refusal(Conflict),
     VoicevoxRuntimeMissing = "voicevox_runtime_missing" => refusal(Conflict),
     VoicevoxModelMissing = "voicevox_model_missing" => refusal(Conflict),
-    // In-app irodori-cpu (`controller/voice/irodori_cpu.rs`, ADR-029): what is missing to read with it.
+    // In-app irodori-cpu (`controller/voice/irodori_cpu.rs`, ADR-031): what is missing to read with it.
     IrodoriCpuWorkerMissing = "irodori_cpu_worker_missing" => refusal(Conflict),
     IrodoriCpuModelMissing = "irodori_cpu_model_missing" => refusal(Conflict),
     /// The voice's settings would move the output while direct voice plays on it.

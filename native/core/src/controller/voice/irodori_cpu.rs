@@ -1,4 +1,4 @@
-//! In-app `irodori-cpu` in the core (ADR-029): Linux CPU-only Irodori-TTS v5 worker.
+//! In-app `irodori-cpu` in the core (ADR-031): Linux CPU-only Irodori-TTS v5 worker.
 //!
 //! The worker binary ships in Linux packages (`build/irodori-cpu/irodori-cpu`); Windows and
 //! packages without it refuse starts with a fixed code (`irodori_cpu_platform_unsupported` or

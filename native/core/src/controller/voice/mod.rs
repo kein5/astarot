@@ -239,7 +239,7 @@ pub struct Voice {
     voicevox: InAppVoicevox,
     /// Where in-app VOICEVOX finds its worker, runtime and voice models.
     voicevox_places: VoicevoxPlaces,
-    /// In-app `irodori-cpu` (ADR-029): Linux CPU-only Irodori-TTS v5 worker.
+    /// In-app `irodori-cpu` (ADR-031): Linux CPU-only Irodori-TTS v5 worker.
     irodori_cpu: IrodoriCpu,
     /// Where in-app `irodori-cpu` finds its shipped binary, downloads and isolated cache.
     irodori_cpu_places: IrodoriCpuPlaces,
@@ -591,7 +591,7 @@ impl Voice {
         let readiness = Arc::clone(core.readiness_watch());
         irodori_cpu.on_left_change(Arc::new(move || readiness.poke()));
         // Japanese from an installed engine (ADR-008), in-app VOICEVOX (ADR-019), or Linux
-        // in-app `irodori-cpu` (ADR-029).
+        // in-app `irodori-cpu` (ADR-031).
         let installed = astarot_tts::engines::engine_factory();
         let in_app = voicevox.clone();
         let in_app_irodori = irodori_cpu.clone();
@@ -1064,7 +1064,7 @@ impl Voice {
             let style: u32 = voice.parse().map_err(|_| TtsCode::TtsEngineVoiceMissing.as_str())?;
             self.voicevox.prepare(device, style, &|| attempt.load(Ordering::SeqCst)).map_err(|error| if error.code() == "cancelled" { UiErrorCode::TtsEnableCancelled.as_str() } else { voicevox::static_code(error.code()) })?;
         }
-        // In-app `irodori-cpu` (ADR-029): pre-start the Linux CPU worker without holding the
+        // In-app `irodori-cpu` (ADR-031): pre-start the Linux CPU worker without holding the
         // settings lock so the first message does not wait for model loading.
         let irodori_ask = {
             let _settings = self.settings_lock.lock().unwrap();
@@ -3454,7 +3454,7 @@ pub(crate) struct VoiceBudget {
     /// What in-app VOICEVOX is asked for by speech accepted and not ended
     /// ([`astarot_tts::VoiceEventBus::voicevox_asks`]).
     pub voicevox_asked: Vec<resource_budget::VoicevoxRead>,
-    /// In-app `irodori-cpu`'s worker, starting or ready (ADR-029).
+    /// In-app `irodori-cpu`'s worker, starting or ready (ADR-031).
     pub irodori_cpu_running: bool,
     /// Processes of in-app `irodori-cpu` whose exit a stop could not yet confirm.
     pub irodori_cpu_left: usize,

@@ -17,7 +17,7 @@ pub struct VoicevoxAsk {
     pub style: u32,
 }
 
-/// Numerical precision for `irodori-cpu` (`--precision`, ADR-029).
+/// Numerical precision for `irodori-cpu` (`--precision`, ADR-031).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IrodoriPrecision {
     #[default]
@@ -45,7 +45,7 @@ impl IrodoriPrecision {
     }
 }
 
-/// What in-app `irodori-cpu` is asked for to start its worker (ADR-029). A worker started with
+/// What in-app `irodori-cpu` is asked for to start its worker (ADR-031). A worker started with
 /// different parameters is restarted before the next message is synthesized.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IrodoriCpuAsk {
@@ -226,7 +226,7 @@ pub type ServerResolver<'a> = &'a dyn Fn(&str) -> Result<String, TtsError>;
 
 /// Engines that can read Japanese. The installed engines (ADR-008): the app only connects to
 /// one on this PC; it never installs, starts or bundles one. In-app VOICEVOX
-/// ([`VOICEVOX_CORE`], ADR-019) and Linux CPU-only `irodori-cpu` ([`IRODORI_CPU`], ADR-029)
+/// ([`VOICEVOX_CORE`], ADR-019) and Linux CPU-only `irodori-cpu` ([`IRODORI_CPU`], ADR-031)
 /// run in the app's own workers.
 pub const ENGINES: &[&str] = &["speechcpp", "voicevox", "coeiroink", "aivis", "sharevox", VOICEVOX_CORE, IRODORI_CPU];
 
@@ -234,7 +234,7 @@ pub const ENGINES: &[&str] = &["speechcpp", "voicevox", "coeiroink", "aivis", "s
 /// voice models downloaded after consent. Not an installed engine: it has no URL.
 pub const VOICEVOX_CORE: &str = "voicevox_core";
 
-/// In-app `irodori-cpu` (ADR-029): Linux CPU-only Irodori-TTS v5 worker (`irodori-cpu worker`).
+/// In-app `irodori-cpu` (ADR-031): Linux CPU-only Irodori-TTS v5 worker (`irodori-cpu worker`).
 /// Not an installed engine: it has no URL.
 pub const IRODORI_CPU: &str = "irodori_cpu";
 
@@ -492,7 +492,7 @@ voice_settings! {
     voicevox_core_volume = "1.0",
     voicevox_core_pitch = "0.0",
     voicevox_core_intonation = "1.0",
-    // In-app irodori-cpu (ADR-029, Linux CPU-only Irodori-TTS v5 worker).
+    // In-app irodori-cpu (ADR-031, Linux CPU-only Irodori-TTS v5 worker).
     irodori_cpu_precision = "int8", // int8 | bf16 | f32
     irodori_cpu_threads = "auto",   // auto | 1..=64
     irodori_cpu_low_memory = "off", // off | on
@@ -763,7 +763,7 @@ impl VoiceSettings {
         }
     }
 
-    /// Worker parameters for in-app `irodori-cpu` (ADR-029). Validated settings always parse;
+    /// Worker parameters for in-app `irodori-cpu` (ADR-031). Validated settings always parse;
     /// anything else falls back to the defaults.
     pub fn irodori_cpu_ask(&self) -> IrodoriCpuAsk {
         IrodoriCpuAsk {

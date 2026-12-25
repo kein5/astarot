@@ -24,7 +24,7 @@ astarot-model-catalog = { path = "../model-catalog" }
 astarot-ops = { path = "../ops" }
 # The saved phrases' audio files (#1746): the WAV reader and writer the RVC worker already ships.
 hound = { workspace = true }
-# In-app irodori-cpu worker (ADR-029): base64 PCM chunks and fast-24k GGUF hash verification.
+# In-app irodori-cpu worker (ADR-031): base64 PCM chunks and fast-24k GGUF hash verification.
 base64 = { workspace = true }
 sha2 = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

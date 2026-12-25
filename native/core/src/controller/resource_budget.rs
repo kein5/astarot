@@ -102,7 +102,7 @@ pub fn measured_model_load(id: &str) -> Option<Load> {
 
 /// The in-app VOICEVOX after its first speech (DirectML).
 const VOICEVOX_IN_APP: Load = Load::mib(162, 142);
-/// In-app `irodori-cpu` (ADR-029, Linux x64 CPU-only, `int8`, v0.2.1 measurements): peak RSS by
+/// In-app `irodori-cpu` (ADR-031, Linux x64 CPU-only, `int8`, v0.2.1 measurements): peak RSS by
 /// codec decoder (`original` 1,019 MiB, distilled `w384-48k`/`w768-48k` 899 MiB, `fast-24k`
 /// 845 MiB). Uses no VRAM.
 const IRODORI_CPU_ORIGINAL: Load = Load::mib(0, 1019);
@@ -439,7 +439,7 @@ pub struct Running {
     pub voicevox: Option<VoicevoxWorker>,
     /// The processes of in-app VOICEVOX's worker that a stop left running, until they end.
     pub voicevox_left: Vec<VoicevoxLeft>,
-    /// In-app `irodori-cpu`'s worker, starting or ready (ADR-029).
+    /// In-app `irodori-cpu`'s worker, starting or ready (ADR-031).
     pub irodori_cpu: bool,
     /// Processes of in-app `irodori-cpu` whose exit a stop could not yet confirm.
     pub irodori_cpu_left: usize,

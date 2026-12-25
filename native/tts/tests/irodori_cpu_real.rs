@@ -1,4 +1,4 @@
-//! Real-binary smoke test for in-app `irodori-cpu` (ADR-029). Ignored in default `cargo test`
+//! Real-binary smoke test for in-app `irodori-cpu` (ADR-031). Ignored in default `cargo test`
 //! runs because it requires an `irodori-cpu` Linux binary and an Irodori-TTS v5 GGUF model on disk.
 //!
 //! Run explicitly:

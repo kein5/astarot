@@ -1,4 +1,4 @@
-//! In-app `irodori-cpu` (ADR-029): Japanese read on the CPU by `irodori-cpu worker`, shipped in
+//! In-app `irodori-cpu` (ADR-031): Japanese read on the CPU by `irodori-cpu worker`, shipped in
 //! Linux packages (`build/irodori-cpu/irodori-cpu`). Upstream `irodori-cpu` does not support
 //! native Windows; the core refuses starts on other platforms before this module launches a
 //! process.

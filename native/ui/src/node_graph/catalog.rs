@@ -680,7 +680,7 @@ pub struct AddNodeDialog {
     pub query: String,
     /// Whether the recognition services run on this system. The list has their nodes only then.
     pub services_run: bool,
-    /// Whether `irodori-cpu` runs on this system (Linux only, ADR-029).
+    /// Whether `irodori-cpu` runs on this system (Linux only, ADR-031).
     pub irodori_cpu_runs: bool,
     /// Registered plugins whose declared nodes appear directly in the catalog (ADR-028 style).
     pub plugins: Vec<Entry>,

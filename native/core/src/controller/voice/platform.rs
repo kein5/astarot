@@ -62,7 +62,7 @@ pub trait VoicePlatform: Send + Sync {
         Arc::new(astarot_tts::in_app_voicevox::OwnedLauncher)
     }
     /// The `irodori-cpu` worker binary shipped in Linux packages (`build/irodori-cpu/irodori-cpu`,
-    /// ADR-029), or `None` on Windows or in a package without it.
+    /// ADR-031), or `None` on Windows or in a package without it.
     fn irodori_cpu_worker(&self, _app_dir: &Path) -> Option<PathBuf> {
         None
     }

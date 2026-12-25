@@ -56,7 +56,7 @@ astarot_error_codes::code_table! {
         VoicevoxWorkerExited = "voicevox_worker_exited";
         VoicevoxWorkerStalled = "voicevox_worker_stalled";
 
-        // In-app irodori-cpu's worker (ADR-029): Linux CPU-only Irodori-TTS v5 worker.
+        // In-app irodori-cpu's worker (ADR-031): Linux CPU-only Irodori-TTS v5 worker.
         IrodoriCpuWorkerFailed = "irodori_cpu_worker_failed";
         IrodoriCpuWorkerExited = "irodori_cpu_worker_exited";
         IrodoriCpuWorkerStalled = "irodori_cpu_worker_stalled";

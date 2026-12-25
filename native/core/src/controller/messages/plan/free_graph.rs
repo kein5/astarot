@@ -199,7 +199,7 @@ pub struct NodeConfigSummary {
     pub recognition_services: BTreeMap<String, String>,
     /// Whether the recognition services run on this system.
     pub services_run: bool,
-    /// Whether `irodori-cpu` runs on this system (Linux only, ADR-029).
+    /// Whether `irodori-cpu` runs on this system (Linux only, ADR-031).
     pub irodori_cpu_runs: bool,
     pub vocabulary_builtin: bool,
     pub vocabulary_builtin_count: usize,
