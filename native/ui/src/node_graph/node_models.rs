@@ -541,7 +541,7 @@ mod tests {
         assert_eq!(of("asr.mic"), [ListOf { target: "asr", listening: false }]);
         assert_eq!(of("asr.speaker"), [ListOf { target: "asr", listening: true }]);
         assert_eq!(of("tts.self").iter().map(|list| list.target).collect::<Vec<_>>(), ["japanese", "multilingual"]);
-        assert_eq!(of("tx.mic"), []);
+        assert_eq!(of("tx.send"), []);
         assert_eq!(of("in.mic"), []);
     }
 

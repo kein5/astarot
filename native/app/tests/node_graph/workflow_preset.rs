@@ -57,9 +57,9 @@ impl Desk {
         self.frames(4);
     }
 
-    /// The presets that the nodes hold themselves, in the order of `TextSource::ALL`.
-    fn own_presets(&self) -> [Option<&'static str>; 4] {
-        ["tx.mic", "tx.chat", "tx.speaker", "tx.ocr"].map(|id| self.node(id).own_languages())
+    /// The presets that the shared translation nodes hold themselves (`tx.send`, `tx.receive`).
+    fn own_presets(&self) -> [Option<&'static str>; 2] {
+        ["tx.send", "tx.receive"].map(|id| self.node(id).own_languages())
     }
 
     fn says(&self, words: astarot_i18n::Key) -> bool {
@@ -99,7 +99,7 @@ fn the_bar_sets_the_language_preset_of_the_nodes_that_hold_none() {
     assert_eq!((desk.app.node_graph().current_plan_id(), desk.project().tab.as_str()), (0, "1"));
     desk.choose_preset("2");
     assert_ne!(desk.app.node_graph().current_plan_id(), 0);
-    assert_eq!((desk.project().tab.as_str(), desk.own_presets()), ("2", [None; 4]));
+    assert_eq!((desk.project().tab.as_str(), desk.own_presets()), ("2", [None; 2]));
 
     // A node with a preset of its own keeps it, and the menu says so.
     desk.open(TRANSLATE);
@@ -107,7 +107,7 @@ fn the_bar_sets_the_language_preset_of_the_nodes_that_hold_none() {
     desk.frames(20);
     let three = desk.preset("3");
     desk.click_on(Role::ListBoxOption, &three);
-    assert_eq!(desk.own_presets(), [Some("3"), None, None, None]);
+    assert_eq!(desk.own_presets(), [Some("3"), None]);
     desk.open_presets();
     assert!(desk.says(ng::workflow_preset::NODES_KEEP) && !desk.says(ng::workflow_preset::MAKES_COPY));
     assert!(desk.says(ng::workflow_preset::SETTINGS_LEAVE));
@@ -115,7 +115,7 @@ fn the_bar_sets_the_language_preset_of_the_nodes_that_hold_none() {
     desk.key(Key::Escape);
     desk.frames(20);
     desk.choose_preset("1");
-    assert_eq!((desk.project().tab.as_str(), desk.own_presets()), ("1", [Some("3"), None, None, None]));
+    assert_eq!((desk.project().tab.as_str(), desk.own_presets()), ("1", [Some("3"), None]));
 
     // Each choice is one edit, and the one in use is none.
     desk.choose_preset("1");
@@ -130,7 +130,7 @@ fn the_bar_sets_the_language_preset_of_the_nodes_that_hold_none() {
     desk.click_on(Role::Button, &flow_text::SAVE_PLAN.to_string());
     desk.until("the workflow is saved", |desk| desk.find(Role::Button, &ng::APPLY_ROUTE.to_string()).is_some_and(|apply| !apply.is_disabled()));
     let saved = core.saved_projects().into_iter().find(|saved| saved.name == name).unwrap();
-    assert_eq!(TextSource::ALL.map(|source| saved.preset_of(source)), ["3", "2", "2", "2"]);
+    assert_eq!(TextSource::ALL.map(|source| saved.preset_of(source)), ["3", "3", "2", "2"]);
     desk.click_on(Role::Button, &ng::APPLY_ROUTE.to_string());
     desk.until("the workflow is applied", |_| core.active_project().as_ref() == Some(&saved));
     assert_eq!(desk.config("SELECTED_TAB_NO"), json!("1"));
@@ -154,7 +154,7 @@ fn a_saved_workflow_takes_the_languages_of_the_settings_and_nothing_else() {
     let mut first = core.default_project().duplicate("配信用".into());
     core.config().store_computed(ENGINES, local);
     first.tab = "3".into();
-    assert!(first.graph.nodes.iter_mut().find(|node| node.id == "tx.mic").unwrap().set_own(&NodeValue::Languages("2".into())));
+    assert!(first.graph.nodes.iter_mut().find(|node| node.id == "tx.send").unwrap().set_own(&NodeValue::Languages("2".into())));
     let first = core.save_project(first).unwrap();
     assert!(core.activate_workflow(first.clone(), core.revoke_delivery()));
     desk.show_workflow("配信用");
@@ -281,9 +281,9 @@ fn the_menu_works_by_keyboard_and_what_is_done_in_it_does_not_reach_the_graph() 
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::new();
     desk.edit_a_copy();
-    let body = desk.on_card("tx.mic", 100.0, 62.0);
+    let body = desk.on_card("tx.send", 100.0, 62.0);
     desk.click(body);
-    let drawer = DetailDrawer::Node("tx.mic".into());
+    let drawer = DetailDrawer::Node("tx.send".into());
     assert_eq!(desk.app.node_graph().drawer, drawer);
     desk.choose_preset("3");
 
@@ -316,7 +316,7 @@ fn the_menu_works_by_keyboard_and_what_is_done_in_it_does_not_reach_the_graph() 
     assert_eq!((desk.project().tab.as_str(), desk.preset_item("1").is_none()), ("2", true));
 
     // A press beside the menu closes it and does nothing else, on the switch of a card as well.
-    let switch = desk.on_card("tx.speaker", 260.0, 20.0);
+    let switch = desk.on_card("tx.receive", 260.0, 20.0);
     let project = desk.project();
     let view = desk.app.node_graph().canvas.viewport;
     let empty = (view.x + 100.0, view.y + view.h - 60.0);

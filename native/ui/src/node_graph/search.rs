@@ -283,7 +283,7 @@ fn describe_node(
         NodeLane::Files
     } else if matches!(
         node.id.as_str(),
-        "in.speaker" | "asr.speaker" | "tx.speaker" | "in.ocr" | "tx.ocr" | "out.caption"
+        "in.speaker" | "asr.speaker" | "tx.receive" | "tx.speaker" | "in.ocr" | "tx.ocr" | "out.caption"
     ) || matches!(node.kind.as_str(), "core.speaker" | "core.ocr" | "core.caption")
     {
         NodeLane::Incoming
@@ -292,8 +292,8 @@ fn describe_node(
     };
 
     let destination = match node.id.as_str() {
-        "in.mic" | "asr.mic" | "tx.mic" | "in.chat" | "tx.chat" | "out.chatbox" => ng::dest::CHATBOX.to_string(),
-        "in.speaker" | "asr.speaker" | "tx.speaker" | "in.ocr" | "tx.ocr" | "out.caption" => ng::dest::CAPTION.to_string(),
+        "in.mic" | "asr.mic" | "tx.send" | "tx.mic" | "in.chat" | "tx.chat" | "out.chatbox" => ng::dest::CHATBOX.to_string(),
+        "in.speaker" | "asr.speaker" | "tx.receive" | "tx.speaker" | "in.ocr" | "tx.ocr" | "out.caption" => ng::dest::CAPTION.to_string(),
         "tts.self" | "rvc.self" | "out.audio" => ng::dest::VOICE_OUTPUT.to_string(),
         id if id.starts_with("out.file.") => ng::dest::FILE_OUTPUT.to_string(),
         _ => match node.kind.as_str() {
@@ -933,9 +933,9 @@ mod tests {
         let catalog = build_node_catalog(&project);
         // Full-width "Ｔｅｍｐｅｒａｔｕｒｅ" matches translation nodes via NFKC folding.
         let found = filter_catalog(&catalog, "Ｔｅｍｐｅｒａｔｕｒｅ");
-        assert_eq!(found.len(), 4);
-        assert!(found.iter().any(|m| m.id == "tx.mic"));
-        assert!(found.iter().any(|m| m.id == "tx.speaker"));
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().any(|m| m.id == "tx.send"));
+        assert!(found.iter().any(|m| m.id == "tx.receive"));
         // Empty query preserves logical order starting with in.mic.
         let all = filter_catalog(&catalog, "");
         assert_eq!(all.first().map(|m| m.id.as_str()), Some("in.mic"));
@@ -992,7 +992,7 @@ mod tests {
         let _ = ctx.frame(&mut target, &mut host);
         assert_eq!(
             host.last_action,
-            Some(SearchAction::JumpToNode("tx.mic".into())),
+            Some(SearchAction::JumpToNode("tx.send".into())),
             "Enter on the visible match must jump to the first filtered translation node, not in.mic"
         );
     }
@@ -1062,9 +1062,9 @@ mod tests {
                 ctx.input.push_key(cpui::Key::Enter);
             }
             let _ = ctx.frame(&mut target, &mut host);
-            assert_eq!(host.action.take(), Some(SearchAction::JumpToNode("tx.mic".into())));
+            assert_eq!(host.action.take(), Some(SearchAction::JumpToNode("tx.send".into())));
             let tree = ctx.accessibility();
-            let number = host.catalog.iter().find(|node| node.id == "tx.mic").unwrap().number;
+            let number = host.catalog.iter().find(|node| node.id == "tx.send").unwrap().number;
             let prefix = format!("{number:02} ");
             let first = tree.nodes.iter().find_map(|(_, n)| {
                 (n.role() == Role::Button && n.label()?.starts_with(&prefix)).then(|| n.bounds()).flatten()

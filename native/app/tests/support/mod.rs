@@ -347,7 +347,7 @@ pub fn caption_own_voice(core: &astarot_core::controller::Core) {
 pub fn lead_own_voice_to_captions(graph: &mut astarot_core::controller::messages::plan::free_graph::FreeGraph) {
     let captions = graph.add_node("core.caption", [0, 0]).unwrap();
     graph.connect_ports("asr.mic", "text", &captions, "text").unwrap();
-    graph.connect_ports("tx.mic", "text", &captions, "translated").unwrap();
+    graph.connect_ports("tx.send", "text", &captions, "translated").unwrap();
 }
 
 pub fn eventually(what: &str, mut condition: impl FnMut() -> bool) {

@@ -391,9 +391,9 @@ fn escape_closes_a_menu_or_a_list_before_the_panel() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::sized(1280.0, 720.0, 100);
     desk.edit_a_copy();
-    let body = desk.on_card("tx.mic", 142.0, 62.0);
+    let body = desk.on_card("tx.send", 142.0, 62.0);
     desk.click(body);
-    let panel = DetailDrawer::Node("tx.mic".into());
+    let panel = DetailDrawer::Node("tx.send".into());
     let entries = |desk: &Desk| {
         desk.ctx.accessibility().nodes.iter()
             .filter(|(_, node)| matches!(node.role(), Role::MenuItem | Role::MenuItemCheckBox | Role::ListBoxOption)).count()
@@ -419,7 +419,7 @@ fn only_a_node_with_nothing_to_show_has_no_chevron() {
     let mut names: Vec<String> = desk.labels().into_iter().filter(|label| label.ends_with("の設定を開く")).collect();
     names.dedup();
     let expected = [
-        MIC, ASR, TRANSLATE, "テキスト入力", TRANSLATE, "VRChatチャット送信", TTS, RVC, OUTPUT,
+        MIC, ASR, "テキスト入力", TRANSLATE, "VRChatチャット送信", TTS, RVC, OUTPUT,
         "スピーカー聞き取り", ASR, TRANSLATE, "字幕オーバーレイ",
     ].map(show);
     assert_eq!(names, expected, "chat reading has no setting of its own");
@@ -740,10 +740,10 @@ fn each_translation_holds_a_language_preset_that_the_card_the_panel_and_the_file
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::new();
     let core = Arc::clone(desk.run.realtime.backend().core());
-    let own = |desk: &Desk| ["tx.mic", "tx.chat", "tx.speaker", "tx.ocr"].map(|id| desk.node(id).own_languages());
+    let own = |desk: &Desk| ["tx.send", "tx.receive"].map(|id| desk.node(id).own_languages());
     let option = |desk: &Desk, tab: &str| format!("{tab} {}", astarot_ui::language_names::preset(&desk.project().languages_of(tab)));
     // Listening translates into your language.
-    let heard = |desk: &Desk, tab: &str| format!("{tab} {}", astarot_ui::language_names::preset(&desk.project().languages_at(&desk.node("tx.speaker"), tab)));
+    let heard = |desk: &Desk, tab: &str| format!("{tab} {}", astarot_ui::language_names::preset(&desk.project().languages_at(&desk.node("tx.receive"), tab)));
     let on_card = field(TRANSLATE, ng::LANGUAGE_TAB);
     let in_panel = ng::LANGUAGE_TAB.to_string();
     let choose = |desk: &mut Desk, field: &str, option: &str| {
@@ -753,16 +753,13 @@ fn each_translation_holds_a_language_preset_that_the_card_the_panel_and_the_file
         assert_eq!(shown(desk, Role::ComboBox, field), option);
     };
     desk.open(TRANSLATE);
-    // The route's switch is not edited in the default workflow. The node's preset goes to a copy.
-    let switch = desk.get(Role::Switch, &field(TRANSLATE, ng::settings::TRANSLATE));
-    assert_eq!((switch.is_disabled(), switch.description()), (true, Some(ng::settings::READ_ONLY.to_string().as_str())));
     let two = option(&desk, "2");
     choose(&mut desk, &on_card, &two);
     assert_ne!(desk.app.node_graph().current_plan_id(), 0);
-    assert_eq!((own(&desk), desk.project().tab.as_str()), ([Some("2"), None, None, None], "1"));
+    assert_eq!((own(&desk), desk.project().tab.as_str()), ([Some("2"), None], "1"));
     save_offscreen_png(&desk.target, "accordion-preset-own.png");
 
-    let body = desk.on_card("tx.mic", 100.0, 100.0);
+    let body = desk.on_card("tx.send", 100.0, 100.0);
     desk.click(body);
     assert_eq!(shown(&desk, Role::ComboBox, &in_panel), option(&desk, "2"), "the panel shows the preset of the card");
     let three = option(&desk, "3");
@@ -777,20 +774,20 @@ fn each_translation_holds_a_language_preset_that_the_card_the_panel_and_the_file
     // Another translation keeps its own beside it.
     desk.app.node_graph_mut().canvas.camera.pan_y -= 300.0;
     desk.frames(2);
-    let body = desk.on_card("tx.speaker", 142.0, 61.0);
+    let body = desk.on_card("tx.receive", 142.0, 61.0);
     desk.click(body);
     assert_eq!(shown(&desk, Role::ComboBox, &in_panel), heard(&desk, "1"));
     assert_ne!(heard(&desk, "1"), option(&desk, "1"));
     let three = heard(&desk, "3");
     choose(&mut desk, &in_panel, &three);
-    assert_eq!(own(&desk), [Some("2"), None, Some("3"), None]);
+    assert_eq!(own(&desk), [Some("2"), Some("3")]);
 
     // Saved, applied, and opened again over the same files.
     let name = desk.project().name;
     desk.click_on(Role::Button, &flow_text::SAVE_PLAN.to_string());
     desk.until("the workflow is saved", |desk| desk.find(Role::Button, &ng::APPLY_ROUTE.to_string()).is_some_and(|apply| !apply.is_disabled()));
     let saved = core.saved_projects().into_iter().find(|saved| saved.name == name).unwrap();
-    assert_eq!(TextSource::ALL.map(|source| saved.preset_of(source)), ["2", "1", "3", "1"]);
+    assert_eq!(TextSource::ALL.map(|source| saved.preset_of(source)), ["2", "2", "3", "3"]);
     desk.click_on(Role::Button, &ng::APPLY_ROUTE.to_string());
     desk.until("the workflow is applied", |_| core.active_project().as_ref() == Some(&saved));
     assert_eq!(desk.config("SELECTED_TAB_NO"), json!("1"), "the common settings keep their preset");
@@ -852,7 +849,7 @@ fn the_keyboard_opens_a_card_reaches_its_fields_and_comes_back() {
     assert_eq!(card(&desk), field(RVC, ng::settings::BLEND));
     desk.key(Key::Escape);
     desk.frame();
-    assert!(card(&desk).starts_with("08 "), "Escape leads back to the card: {}", card(&desk));
+    assert!(card(&desk).starts_with("07 "), "Escape leads back to the card: {}", card(&desk));
     assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Closed);
     desk.done();
 }
@@ -1072,8 +1069,27 @@ fn what_was_typed_stays_in_the_field_while_the_graph_zooms() {
 fn a_switch_of_the_route_on_the_card_is_the_one_in_the_panel() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::new();
-    desk.edit_a_copy();
-    // The copy leaves the microphone's route off, as its text waits for a consent. The speaker's is on.
+    let core = Arc::clone(desk.run.realtime.backend().core());
+    // A saved legacy 4-translate workflow carries a dedicated `tx.speaker` node whose card and
+    // detail panel share the route's translate switch.
+    let mut legacy = core.default_project().duplicate("旧4翻訳".into());
+    for node in &mut legacy.graph.nodes {
+        if node.id == "tx.receive" {
+            node.id = "tx.speaker".into();
+            node.settings.insert("route".into(), json!("speaker_caption"));
+        }
+    }
+    for edge in &mut legacy.graph.edges {
+        if edge.from[0] == "tx.receive" { edge.from[0] = "tx.speaker".into(); }
+        if edge.to[0] == "tx.receive" { edge.to[0] = "tx.speaker".into(); }
+    }
+    legacy.graph.edges.retain(|e| !(e.from[0] == "in.ocr" && e.to[0] == "tx.speaker"));
+    core.save_project(legacy).unwrap();
+    desk.app = desk.run.build_app();
+    desk.ctx = Context::new(desk.app.theme().to_cpui_theme());
+    desk.ctx.set_window_focused(true);
+    desk.frames(4);
+    desk.show_workflow("旧4翻訳");
     let chevron = desk.on_card("tx.speaker", 262.0, 90.0);
     desk.click(chevron);
     desk.past_a_second_press();
