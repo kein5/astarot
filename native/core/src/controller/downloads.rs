@@ -79,11 +79,12 @@ pub(crate) struct Ops {
 }
 
 impl Ops {
-    fn new(env: &Environment, ports: &OpsPorts) -> Self {
+    fn new(env: &Environment, ports: &OpsPorts, readiness: Arc<super::readiness::Watch>) -> Self {
         // Next to config.json, as Python's `Path(config_path).parent / 'downloaded_models'`;
         // chat reading finds the OCR models there too.
         let root = env.state_dir.join("downloaded_models");
         let downloads = (ports.model_downloads)(&root).expect("the reviewed catalog is valid");
+        downloads.on_settle(Arc::new(move || readiness.poke()));
         let (source, env_copy) = (Arc::clone(&ports.speech_binary), env.clone());
         let binary: BinarySource = Arc::new(move || source(&env_copy));
         let hardware = HardwareProbe::new(Arc::clone(&binary), PROBE_TIMEOUT);
@@ -128,7 +129,7 @@ impl Core {
 
     /// Made on first use, so that a run that never asks touches nothing.
     pub(crate) fn ops(&self) -> &Ops {
-        self.ops.get_or_init(|| Ops::new(self.config().environment(), &self.services().ops))
+        self.ops.get_or_init(|| Ops::new(self.config().environment(), &self.services().ops, Arc::clone(self.readiness_watch())))
     }
 
     pub(crate) fn download_generation(&self) -> u64 {

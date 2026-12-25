@@ -1155,3 +1155,243 @@ fn recorder_vad_does_not_claim_bundled_asr_budget_without_a_cloud_recorder() {
     assert_eq!(win_cloud.backend.core().configured_model_labels()[1..3], [Some("qwen3-asr-06b-q8".to_owned()), None]);
     win_cloud.stop();
 }
+
+#[test]
+fn failed_translation_download_clears_translation_downloading_without_polling() {
+    use astarot_ops::downloads::catalog::{Artifact, CATALOG_VERSION, Model};
+    use astarot_ops::downloads::transport::{Body, Transport};
+    use astarot_ops::downloads::{Downloads, Error, Options};
+    use std::path::Path;
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+
+    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    let gate_for_transport = Arc::clone(&gate);
+    let transport: Arc<dyn Transport> = Arc::new(move |_url: &str| -> Result<Box<dyn Body>, Error> {
+        let (lock, cond) = &*gate_for_transport;
+        let mut state = lock.lock().unwrap();
+        state.0 = true;
+        cond.notify_all();
+        while !state.1 {
+            state = cond.wait(state).unwrap();
+        }
+        Err(Error::Code("download_http_error"))
+    });
+    let entry = Model {
+        id: "m2m100-418m-onnx-int8".into(),
+        target: "translation".into(),
+        name: "Test M2M100".into(),
+        provider: "Test".into(),
+        repo: "test/models".into(),
+        revision: "0123456789abcdef0123456789abcdef01234567".into(),
+        license: "MIT".into(),
+        licenses: vec!["https://example.invalid/LICENSE".into()],
+        notice: "translation".into(),
+        artifacts: vec![Artifact {
+            filename: "manifest.json".into(),
+            size: 64,
+            sha256: "b5b15e9ef45baba45ea245a6986c481a123459e7d328ec8723b1f555d3584bbe".into(),
+            role: "manifest".into(),
+            remote: None,
+        }],
+    };
+    let options = Options { reserve_bytes: 0, free_space: Arc::new(|_| Ok(1 << 40)) };
+    let services = common::Setup::default().services.with(|s| {
+        let entries = vec![entry.clone()];
+        let transport = Arc::clone(&transport);
+        let options = options.clone();
+        s.ops.model_downloads = Arc::new(move |root: &Path| {
+            Downloads::with(root, entries.clone(), Arc::clone(&transport), options.clone())
+        });
+    });
+    let ui = Ui::with(common::Setup {
+        saved: Some(json!({ "CTRANSLATE2_WEIGHT_TYPE": "m2m100_418M-ct2-int8" })),
+        services,
+        ..common::Setup::default()
+    });
+    let initial = ui.ready()[ENDPOINT].clone();
+    assert_eq!(initial["translation"], json!({ "ready": false, "reason": "translation_model", "action": "translation" }));
+
+    let start_mark = ui.send(
+        "/run/start_model_download",
+        Some(json!({
+            "id": "m2m100-418m-onnx-int8",
+            "consent": true,
+            "catalog_version": CATALOG_VERSION,
+        })),
+    );
+    let downloading = readiness_after(&ui, start_mark, "translation switches to downloading", |result| {
+        result["translation"]["reason"] == "translation_downloading"
+    });
+    assert_eq!(downloading["translation"], json!({ "ready": false, "reason": "translation_downloading", "action": null }));
+
+    {
+        let (lock, cond) = &*gate;
+        let mut state = lock.lock().unwrap();
+        while !state.0 {
+            state = cond.wait(state).unwrap();
+        }
+    }
+    const WATCH_PACE_SETTLE: Duration = Duration::from_millis(250);
+    std::thread::sleep(WATCH_PACE_SETTLE);
+
+    let after_downloading = ui.lines().len();
+    {
+        let (lock, cond) = &*gate;
+        lock.lock().unwrap().1 = true;
+        cond.notify_all();
+    }
+
+    let recovered = readiness_after(&ui, after_downloading, "failed translation download returns to retryable model block", |result| {
+        result["translation"]["reason"] == "translation_model"
+    });
+    assert_eq!(recovered["translation"], json!({ "ready": false, "reason": "translation_model", "action": "translation" }));
+    ui.stop();
+}
+
+#[test]
+fn completed_ocr_model_download_marks_chat_reading_ready_without_polling() {
+    use astarot_ops::downloads::catalog::{Artifact, CATALOG_VERSION, Model};
+    use astarot_ops::downloads::transport::{Body, Transport};
+    use astarot_ops::downloads::{Downloads, Error, Options};
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    use std::path::Path;
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+
+    struct Zeros(u64);
+
+    impl Read for Zeros {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = (self.0 as usize).min(buf.len());
+            buf[..n].fill(0);
+            self.0 -= n as u64;
+            Ok(n)
+        }
+    }
+
+    impl Body for Zeros {}
+
+    fn zeros_sha256(size: u64) -> String {
+        let mut hasher = Sha256::new();
+        let chunk = [0u8; 64 * 1024];
+        let mut left = size;
+        while left > 0 {
+            let n = (left as usize).min(chunk.len());
+            hasher.update(&chunk[..n]);
+            left -= n as u64;
+        }
+        hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let models_root = dir.path().join("downloaded_models");
+
+    let base_entry = astarot_model_catalog::of_target("ocr")
+        .find(|entry| entry.id == "ppocrv6-small")
+        .expect("base OCR catalog entry");
+    let base_dir = models_root.join(base_entry.id).join(base_entry.revision);
+    std::fs::create_dir_all(&base_dir).unwrap();
+    for artifact in base_entry.artifacts {
+        let file = std::fs::File::create(base_dir.join(artifact.filename)).unwrap();
+        file.set_len(artifact.size).unwrap();
+    }
+
+    let thai_entry = astarot_model_catalog::of_target("ocr")
+        .find(|entry| entry.id == "ppocrv5-thai")
+        .expect("Thai OCR catalog entry");
+    let test_artifacts: Vec<Artifact> = thai_entry
+        .artifacts
+        .iter()
+        .map(|artifact| Artifact {
+            filename: artifact.filename.into(),
+            size: artifact.size,
+            sha256: zeros_sha256(artifact.size),
+            role: artifact.role.into(),
+            remote: None,
+        })
+        .collect();
+    let sizes: Vec<(String, u64)> = test_artifacts
+        .iter()
+        .map(|artifact| (artifact.filename.clone(), artifact.size))
+        .collect();
+    let entry = Model {
+        id: thai_entry.id.into(),
+        target: "ocr".into(),
+        name: thai_entry.name.into(),
+        provider: thai_entry.provider.into(),
+        repo: thai_entry.repo.into(),
+        revision: thai_entry.revision.into(),
+        license: thai_entry.license.into(),
+        licenses: thai_entry.licenses.iter().map(|s| (*s).into()).collect(),
+        notice: thai_entry.notice.into(),
+        artifacts: test_artifacts,
+    };
+
+    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    let gate_for_transport = Arc::clone(&gate);
+    let transport: Arc<dyn Transport> = Arc::new(move |url: &str| -> Result<Box<dyn Body>, Error> {
+        let (lock, cond) = &*gate_for_transport;
+        let mut state = lock.lock().unwrap();
+        state.0 = true;
+        cond.notify_all();
+        while !state.1 {
+            state = cond.wait(state).unwrap();
+        }
+        let size = sizes
+            .iter()
+            .find(|(name, _)| url.ends_with(name.as_str()))
+            .map(|(_, size)| *size)
+            .expect("artifact URL matches Thai OCR file");
+        Ok(Box::new(Zeros(size)))
+    });
+    let options = Options { reserve_bytes: 0, free_space: Arc::new(|_| Ok(1 << 40)) };
+    let services = common::Setup::default().services.with(|s| {
+        let entries = vec![entry.clone()];
+        let transport = Arc::clone(&transport);
+        let options = options.clone();
+        s.ops.model_downloads = Arc::new(move |root: &Path| {
+            Downloads::with(root, entries.clone(), Arc::clone(&transport), options.clone())
+        });
+    });
+    let ui = Ui::with(common::Setup {
+        saved: Some(json!({ "OCR_SOURCE_LANGUAGE": "Thai" })),
+        services,
+        dir: Some(dir.path().to_path_buf()),
+        ..common::Setup::default()
+    });
+    let initial = ui.ready()[ENDPOINT].clone();
+    assert_eq!(initial["ocr"], json!({ "ready": false, "reason": "ocr_models", "action": "ocr_models" }));
+
+    ui.ok(
+        "/run/start_model_download",
+        Some(json!({
+            "id": "ppocrv5-thai",
+            "consent": true,
+            "catalog_version": CATALOG_VERSION,
+        })),
+    );
+    {
+        let (lock, cond) = &*gate;
+        let mut state = lock.lock().unwrap();
+        while !state.0 {
+            state = cond.wait(state).unwrap();
+        }
+    }
+    const WATCH_PACE_SETTLE: Duration = Duration::from_millis(250);
+    std::thread::sleep(WATCH_PACE_SETTLE);
+
+    let after_start = ui.lines().len();
+    {
+        let (lock, cond) = &*gate;
+        lock.lock().unwrap().1 = true;
+        cond.notify_all();
+    }
+
+    let ready = readiness_after(&ui, after_start, "OCR becomes ready once its missing model finishes downloading", |result| {
+        result["ocr"]["ready"] == true
+    });
+    assert_eq!(ready["ocr"], json!({ "ready": true }));
+    ui.stop();
+}
