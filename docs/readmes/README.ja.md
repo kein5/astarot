@@ -23,11 +23,6 @@
 </p>
 
 <p align="center">
-  <a href="images/translation-ja.webp"><img src="images/translation-ja.webp" width="54%" alt="デスクトップの翻訳設定"></a>
-  <br><sub>翻訳設定</sub>
-</p>
-
-<p align="center">
   <a href="#できること">できること</a> &nbsp; · &nbsp; <a href="#配布状況">配布状況</a> &nbsp; · &nbsp; <a href="#パフォーマンス">パフォーマンス</a> &nbsp; · &nbsp; <a href="#プライバシーとモデル">プライバシーとモデル</a> &nbsp; · &nbsp; <a href="#開発">開発</a>
 </p>
 
@@ -39,9 +34,20 @@ ASTAROT（旧名VRCT-VOX）はVRChat向けのデスクトップアプリです�
 
 1. [動作環境](https://kein5.github.io/astarot/ja/guide/requirements)を確認し、[GitHub Releases](https://github.com/kein5/astarot/releases/latest)からお使いのOSに合うファイルをダウンロードします。
 2. [インストール](https://kein5.github.io/astarot/ja/guide/install)後にASTAROTを開き、初期設定で言語と使う場所、使いたい機能を選びます。
-3. 訳文をチャットボックスに送るには、[VRChatでOSCを有効にし](https://kein5.github.io/astarot/ja/guide/first-setup)、ASTAROTで自分と相手の言語を選んで「翻訳」をオンにします。
+3. 訳文を送るには、[初期設定](https://kein5.github.io/astarot/ja/guide/first-setup)に沿って翻訳モデルを用意し、VRChatでOSCを有効にします。ASTAROTの「設定」→「VRChat」で「VRChatにメッセージを送信する」をオンにします。初めはオフです。
+4. 「設定」→「翻訳」で自分と相手の言語を選びます。サイドバーの「既定のワークフロー」を開き、「複製して編集」を押します。「VRC送信」をオンにして確認事項を読み、使わない入力をオフにします。
+5. 「ワークフローを保存」を押し、サイドバーで複製したワークフローをオンにします。マイクも有効にしている場合は、音声入力が始まります。
+6. トレイからコントロールパネルを開いて「翻訳」をオンにし、短い文を送ります。送信結果はサイドバーの「ログ」で確認できます。
 
 ## できること
+
+### デスクトップとVRでワークフローを使う
+
+ASTAROT 0.10.0のメイン画面にはノードグラフが表示されます。テンプレートを選び、カード同士を線でつなぎます。たとえば、キーボードで打った文と音声認識で文字にした文を同じ翻訳ノードにつなげます。
+
+ワークフローを保存し、サイドバーでオンにします。SteamVRでは[手首のランチャー](https://kein5.github.io/astarot/ja/features/vr)で保存したワークフローを切り替えたり、ログを読んだりできます。
+
+[プラグイン](https://kein5.github.io/astarot/ja/guide/privacy)を使うと、ワークフローの中で確定した文を加工できます。プラグインはお使いのアカウントの権限でファイルを読んだり通信したりできます。信頼できるプログラムだけを登録してください。
 
 ### リアルタイム字幕と訳文の読み上げ
 
@@ -61,9 +67,11 @@ Seed-VCは0.5.0で廃止しました。保存してあったSeed-VCの設定はR
 
 llama.cppのサーバー（Vulkan版）を使い、お使いのPCで翻訳します。同意するとアプリがサーバーを取得します。TranslateGemmaのGGUFファイルは自分で用意します。ファイルを追加する前に、チェック欄でGemmaの利用規約を確認します。
 
-### おしゃべりAI（0.8.0のみ）
+### おしゃべりAI
 
-画面を見せながら、AIと声で話します（「設定」→「おしゃべりAI」）。対話にはASTAROTの外で動くサービスを使います。OpenAI Realtime、Gemini Live、自分で動かすvLLM-Omniのサーバーから選びます。声や画面を送るのは、「対話を始める」を押して同意したときだけです。
+「設定」→「実験的機能」で「おしゃべりAI」をオンにします。「設定」→「おしゃべりAI」で接続先を選び、応答を流す機器を確認します。
+
+開始に同意するとマイクの音声を接続先に送ります。画面の共有には別に同意が必要です。Windowsでは画面を共有できません。
 
 <details><summary>音声エンジン、モデルの取得、Linux対応</summary>
 
@@ -71,7 +79,7 @@ llama.cppのサーバー（Vulkan版）を使い、お使いのPCで翻訳しま
 
   「外部のサーバーとエンジン」からはお使いのPCで動かしているVOICEVOX、AivisSpeech、SHAREVOX、COEIROINKに接続できます。声のクレジットはそれぞれの規約に従って表記してください。
 - **モニター出力**: 同じ読み上げ音声を自分のスピーカーやヘッドホンでも聞けます（任意）。
-- **同梱サーバー**: トレイのコントロールパネルで対応する機能をオンにするか、設定で「試聴する」を押すと、同梱のspeech.cppサーバーが自動で起動します。
+- **同梱サーバー**: トレイのコントロールパネルで対応する機能をオンにすると、同梱のspeech.cppサーバーが自動で起動します。
 - **モデルの取得**: Hugging FaceからIrodori-TTS、Qwen3-TTS、RVCの既定モデルと翻訳モデル（M2M100、NLLB-200）を取得できます。音声認識ではQwen3-ASR、ReazonSpeech、Haas-jaなど、speech.cppが扱うすべてのモデルを取得できます。
 
   GPUとそのメモリ容量に応じて、標準モデルと軽量モデルのどちらが適しているかをアプリが示します。これは目安で、動作を保証するものではありません。取得のたびに、アプリがライセンスと容量を示して同意を求めます。
@@ -84,9 +92,9 @@ llama.cppのサーバー（Vulkan版）を使い、お使いのPCで翻訳しま
   - 音声認識モデルの場合は、マイク入力のモデルが未設定です。
 
   モデルの適用を見送った場合、アプリは自動で再試行しません。モデルのカードで「モデルパスを適用」か「このモデルを使う」を押してください。マイク入力に音声認識モデルを設定済みの場合は「このモデルを使う」で入力を選びます。
-- **Linux対応**: 0.9.0のグローバルショートカットにはX11が必要です。Waylandのポータルを使えるのは0.8.0です。PipeWireでは仮想マイクを使ったり、マイクを選んだりできます。AppImageは日本語入力（fcitx/Mozc、ibus）に対応しています。
+- **Linux対応**: グローバルショートカットはX11とWaylandで使えます。WaylandではGlobalShortcutsポータルを使います。PipeWireでは仮想マイクを使ったり、マイクを選んだりできます。AppImageは日本語入力（fcitx/Mozc、ibus）に対応しています。
 
-  音声タイピングモードではX11/XWaylandのウィンドウに貼り付けられます。0.9.0まではVR UIも使えます。
+  音声タイピングモードではX11/XWaylandのウィンドウに貼り付けられます。
 
 RVCには音声モデルのほかに実行環境、HuBERT、RMVPEが必要です。準備の手順は[ボイスチェンジャー（RVC）のガイド](https://kein5.github.io/astarot/ja/features/voice-conversion)にあります。VRChatへ音声を送る方法は[Windowsの音声経路](https://kein5.github.io/astarot/ja/guide/windows-audio)か[Linuxの音声経路](https://kein5.github.io/astarot/ja/guide/linux-audio)を参照してください。
 
@@ -96,7 +104,7 @@ RVCには音声モデルのほかに実行環境、HuBERT、RMVPEが必要です
 
 <a href="https://github.com/kein5/astarot/releases"><img alt="GitHub Releasesからのダウンロード数" src="https://img.shields.io/github/downloads/kein5/astarot/total?label=downloads"></a>
 
-最新の版は **[GitHub Releases](https://github.com/kein5/astarot/releases/latest)** にあります。上のreleaseバッジでバージョン番号を確認できます。ASTAROTの版は本家VRCT（3.x）とは別に0.1.0から数えます。`main`から`release/X.Y`ブランチを作り、そこからベータ版、正式版、パッチ版を公開します。
+最新の正式版は **[GitHub Releases](https://github.com/kein5/astarot/releases/latest)** にあります。上のreleaseバッジでバージョン番号を確認できます。ASTAROTの版は本家VRCT（3.x）とは別に0.1.0から数えます。
 
 | OS | 配布形式 | 更新方法 |
 | --- | --- | --- |
@@ -122,8 +130,8 @@ AURでの配布は予定していますが、まだ登録していません。
 
 - チャット読み取り（OCR）に必要なモデルは同梱していません。「設定」→「チャット読み取り（OCR）」→「認識モデル」で利用条件に同意して取得してください。
 
-  LinuxではVRChatのウィンドウをXWayland経由で読み取ります。0.8.0に限り、Waylandネイティブのウィンドウ（gamescope内のVRChatなど）は、共有すると読み取れます。「設定」→「チャット読み取り（OCR）」で「ウィンドウを共有…」を押すと、デスクトップのウィンドウ選択画面が開きます。
-- Linux版の動作を確認したのはKDE Plasma（Wayland）だけです。ヘッドセットの画面からのチャット読み取りと0.9.0までのVR UIは、SteamVRを模した試験環境で確認しました。実際のヘッドセットでは確認していません。
+  LinuxではX11かXWaylandでVRChatを起動してください。Waylandネイティブのウィンドウは読み取れません。
+- Linux版の動作を確認したのはKDE Plasma（Wayland）だけです。Linuxではヘッドセットの画面からのチャット読み取りと手首のランチャーを実際のヘッドセットで確認していません。
 - Google・Bing・PapagoのWeb翻訳は使えません（ライセンスの項を参照）。
 
 ## コード署名のポリシー
@@ -135,7 +143,7 @@ Free code signing provided by SignPath.io, certificate by SignPath Foundation
 - コミットとレビューの担当はkein5（保守担当者）です。
 - 署名の承認者はkein5（リポジトリの所有者）です。
 
-ASTAROTはご自身が求めた場合を除き、ネットワーク上のほかのシステムに情報を送りません。例外は起動時の更新確認と、Windows版の0.8.xでWebView2が安全性の確認や更新のためにMicrosoftへ接続する場合です。
+ASTAROTは起動時に更新を確認できます。各サービスに送るデータとプラグインの権限は[プライバシー](https://kein5.github.io/astarot/ja/guide/privacy)で確認できます。
 
 ## ドキュメント
 
@@ -160,7 +168,7 @@ ASTAROTはご自身が求めた場合を除き、ネットワーク上のほか�
 
 ### Linuxでの画面の試作
 
-ASTAROTの画面に使うライブラリを選ぶため、CPUIとTauriで[同じ設定画面を試作して比べました](../records/ui-base-prototypes-2026-12-05.md)。ASTAROTの0.9.0はCPUIを使っています。
+ASTAROTの画面に使うライブラリを選ぶため、CPUIとTauriで[同じ設定画面を試作して比べました](../records/ui-base-prototypes-2026-12-05.md)。ASTAROTはCPUIを使っています。
 
 2026年12月13日に、同じLinux PC（Wayland）で8種類の試作を測定しました。CPUIとTauriはほかの6種類とは別の時間帯に測定し、PCの負荷も異なりました。そのため、CPUIとTauriの結果はほかの6種類の結果と直接比較できません。値の範囲と測り方は[測定の記録](../records/readme-performance-2026-12-13.md#linux-での画面の試作)にあります。
 
@@ -225,7 +233,7 @@ Linuxでは0.6.0から設定とデータを`astarot`ディレクトリ（`~/.con
 
 [開発ガイド](/docs/development.md)では音声・バックエンド・Rustの検査、Cocogittoを説明しています。ブランチ、コミットメッセージ、PRの決まりは[CONTRIBUTING.md](/CONTRIBUTING.md)を参照してください。
 
-[CHANGELOG.md](/CHANGELOG.md)には0.2.0以降の正式版ごとの変更をまとめています。ベータ版やそれ以前のリリースについては[GitHub Releases](https://github.com/kein5/astarot/releases)を参照してください。
+[CHANGELOG.md](/CHANGELOG.md)には0.2.0以降の正式版ごとの変更をまとめています。全履歴は[GitHub Releases](https://github.com/kein5/astarot/releases)で確認できます。
 
 - [ビルドとCIのガイド](/docs/readme_build.md)
 - [Linuxのビルドパイプライン](/docs/internals/linux-build-pipeline.md)と[AppImage](/docs/internals/appimage.md)
