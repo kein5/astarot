@@ -636,6 +636,7 @@ mod tests {
         let vars = vec![
             ("PATH".into(), "/usr/bin".into()),
             ("HOME".into(), "/home/test".into()),
+            ("USERPROFILE".into(), "C:\\Users\\test".into()),
             ("CODEX_HOME".into(), "/home/test/.codex".into()),
             ("OPENAI_API_KEY".into(), "sk-secret".into()),
             ("ANTHROPIC_API_KEY".into(), "sk-ant-secret".into()),
@@ -646,6 +647,9 @@ mod tests {
         let kept = filter_env(vars);
         let keys: Vec<&str> = kept.iter().map(|(k, _)| k.as_str()).collect();
         assert!(keys.contains(&"PATH"));
+        #[cfg(windows)]
+        assert!(keys.contains(&"USERPROFILE"));
+        #[cfg(not(windows))]
         assert!(keys.contains(&"HOME"));
         assert!(keys.contains(&"CODEX_HOME"));
         assert!(!keys.contains(&"OPENAI_API_KEY"));
