@@ -71,7 +71,7 @@ pub mod rows {
 }
 
 /// The dialog that asks for the agreement to a non-commercial license.
-const LICENSE_DIALOG: &str = "translation-weight-license";
+pub(crate) const LICENSE_DIALOG: &str = "translation-weight-license";
 /// How long the page waits before it reads again what it could not read.
 const READ_AGAIN: Duration = Duration::from_secs(2);
 

@@ -1417,19 +1417,44 @@ impl Core {
     /// one and the provider counts as unavailable, unless the selection changed meanwhile.
     pub(crate) fn fall_back_to_local(&self, snapshot: &super::messages::Snapshot) {
         let _guard = self.language_lock.lock().unwrap();
-        let config = self.config();
-        let tab = config.read(keys::SELECTED_TAB_NO);
-        let engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
-        if tab != snapshot.tab
-            || engines.engine(&tab) != snapshot.engine
-            || *config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab) != snapshot.your
-            || *config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab) != snapshot.target
-        {
+        if self.delivery_epoch() != snapshot.delivery_epoch {
             return;
         }
-        self.set_engine_status(engines.engine(&tab), false);
-        self.put_local_in_place(&tab);
-        self.fallback_unsupported_languages(&tab, LOCAL_ENGINE);
+        let config = self.config();
+        let tab = snapshot.tab.as_str();
+        let engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        if engines.engine(tab) != snapshot.engine {
+            return;
+        }
+        let selected_tab = config.read(keys::SELECTED_TAB_NO);
+        let active_saved = self.active_project();
+        let matches = match &active_saved {
+            Some(project) => {
+                let (own, targets, _) = project.shared_preset(tab);
+                project.presets_in_use().contains(&tab) && *own == snapshot.your && *targets == snapshot.target
+            }
+            None => {
+                selected_tab == tab
+                    && *config.read(keys::SELECTED_YOUR_LANGUAGES).tab(tab) == snapshot.your
+                    && *config.read(keys::SELECTED_TARGET_LANGUAGES).tab(tab) == snapshot.target
+            }
+        };
+        if !matches {
+            return;
+        }
+        self.set_engine_status(&snapshot.engine, false);
+        self.put_local_in_place(tab);
+        if let Some(project) = &active_saved {
+            for other in project.presets_in_use() {
+                if engines.engine(other) == snapshot.engine {
+                    self.put_local_in_place(other);
+                }
+            }
+        }
+        if selected_tab == tab || (snapshot.engine != LOCAL_ENGINE && engines.engine(&selected_tab) == snapshot.engine) {
+            self.put_local_in_place(&selected_tab);
+            self.fallback_unsupported_languages(&selected_tab, LOCAL_ENGINE);
+        }
         let selectable = self.selectable_translation_engines();
         self.notify("selected_translation_engines", config.read_json(keys::SELECTED_TRANSLATION_ENGINES));
         self.notify("translation_engines", json!(selectable));
@@ -2291,6 +2316,99 @@ mod tests {
         core.enable_translation();
         assert!(config.read(keys::ENABLE_TRANSLATION));
         assert_eq!(config.read(keys::SELECTED_TAB_NO), "1");
+    }
+
+    #[test]
+    fn fall_back_to_local_respects_snapshot_guards_and_only_replaces_the_failed_provider() {
+        use crate::config::LanguageChoice;
+        use super::super::messages::{CHAT, Snapshot};
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), Default::default());
+        let config = core.config();
+        let set_engines = |a: &str, b: &str, c: &str| {
+            let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+            engines.set("1", a);
+            engines.set("2", b);
+            engines.set("3", c);
+            config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        };
+        let engine_on = |tab: &str| config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(tab).to_owned();
+
+        // Without a saved workflow: stale epoch, tab, own language, or target language each refuse fallback.
+        set_engines("DeepL_API", "DeepL_API", "DeepL_API");
+        core.set_engine_status("DeepL_API", true);
+        let base = Snapshot::capture(&core, &CHAT, None);
+        let mut wrong_epoch = base.clone();
+        wrong_epoch.delivery_epoch += 1;
+        let mut wrong_tab = base.clone();
+        wrong_tab.tab = "2".into();
+        let mut wrong_your = base.clone();
+        *wrong_your.your.first_mut().unwrap() = LanguageChoice::new("French", "France", true);
+        let mut wrong_target = base.clone();
+        *wrong_target.target.first_mut().unwrap() = LanguageChoice::new("French", "France", true);
+        for stale in [wrong_epoch, wrong_tab, wrong_your, wrong_target] {
+            core.fall_back_to_local(&stale);
+            assert_eq!(engine_on("1"), "DeepL_API");
+            assert_eq!(engine_on("2"), "DeepL_API");
+            assert!(core.engine_status("DeepL_API"));
+        }
+        // Matching snapshot without a saved workflow falls back and resets languages M2M100 lacks.
+        let mut targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
+        *targets.tab_mut("1").unwrap().first_mut().unwrap() = LanguageChoice::new("Basque", "Spain", true);
+        config.write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+        let snap = Snapshot::capture(&core, &CHAT, None);
+        core.fall_back_to_local(&snap);
+        assert_eq!(engine_on("1"), LOCAL_ENGINE);
+        assert!(!core.engine_status("DeepL_API"));
+        assert_ne!(config.read(keys::SELECTED_TARGET_LANGUAGES).tab("1").first().unwrap().language, "Basque");
+
+        // Saved workflow on preset "2" alone while SELECTED_TAB_NO is "1": stale preset/languages refuse,
+        // local failure on "2" does not reset "1", and a provider failure on "2" also settles "1" if it
+        // uses that same provider.
+        let mut targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
+        *targets.tab_mut("1").unwrap().first_mut().unwrap() = LanguageChoice::new("Basque", "Spain", true);
+        config.write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+        set_engines("DeepL_API", "DeepL_API", "DeepL_API");
+        core.set_engine_status("DeepL_API", true);
+        let mut plan = core.default_project().duplicate("Tab two".into());
+        plan.tab = "2".into();
+        let saved = core.save_project(plan).unwrap();
+        assert!(core.select_project(saved, core.delivery_epoch()));
+        let active_snap = Snapshot::capture(&core, &CHAT, None);
+        assert_eq!(active_snap.tab, "2");
+        let mut unused_tab = active_snap.clone();
+        unused_tab.tab = "3".into();
+        let mut stale_own = active_snap.clone();
+        *stale_own.your.first_mut().unwrap() = LanguageChoice::new("French", "France", true);
+        let mut stale_tgt = active_snap.clone();
+        *stale_tgt.target.first_mut().unwrap() = LanguageChoice::new("French", "France", true);
+        for stale in [unused_tab, stale_own, stale_tgt] {
+            core.fall_back_to_local(&stale);
+            assert_eq!(engine_on("2"), "DeepL_API");
+            assert!(core.engine_status("DeepL_API"));
+        }
+        // A local-engine failure on preset "2" must not reset SELECTED_TAB_NO ("1") when "1" is also local.
+        set_engines(LOCAL_ENGINE, LOCAL_ENGINE, "DeepL_API");
+        let local_snap = Snapshot::capture(&core, &CHAT, None);
+        core.fall_back_to_local(&local_snap);
+        assert_eq!(config.read(keys::SELECTED_TARGET_LANGUAGES).tab("1").first().unwrap().language, "Basque");
+        // Provider failure on preset "2" settles SELECTED_TAB_NO ("1") when "1" used the same provider.
+        set_engines("DeepL_API", "DeepL_API", "DeepL_API");
+        core.set_engine_status("DeepL_API", true);
+        let provider_snap = Snapshot::capture(&core, &CHAT, None);
+        core.fall_back_to_local(&provider_snap);
+        assert_eq!((engine_on("1").as_str(), engine_on("2").as_str(), engine_on("3").as_str()), (LOCAL_ENGINE, LOCAL_ENGINE, "DeepL_API"));
+        assert_ne!(config.read(keys::SELECTED_TARGET_LANGUAGES).tab("1").first().unwrap().language, "Basque");
+
+        // Same-language selectable list stays empty when the local engine is unavailable.
+        let mut targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
+        let own = config.read(keys::SELECTED_YOUR_LANGUAGES).tab("1").first().unwrap().clone();
+        *targets.tab_mut("1").unwrap().first_mut().unwrap() = own;
+        config.write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+        core.set_engine_status(LOCAL_ENGINE, false);
+        assert!(core.selectable_translation_engines().is_empty());
+        core.set_engine_status(LOCAL_ENGINE, true);
+        assert_eq!(core.selectable_translation_engines(), [LOCAL_ENGINE]);
     }
 
     /// The services of a core whose providers are stand-ins on `fake`.

@@ -1,18 +1,16 @@
 //! The panel: the workflows with their switches, and the frame of its other pages. It has the parts
 //! of the sidebar: the icon all workflows share, the marks of their states and their switches.
 use super::tune::{self, Change};
-use super::{Ask, Content, Page, Shown, WorkflowRow, readouts};
-use crate::confirm::STOP_ALL;
+use super::{ArmedStopView, Ask, Content, Page, Shown, WorkflowRow, readouts};
 use crate::io_flow::IoFlow;
 use crate::node_graph::paint_workflows;
 use crate::realtime::RealtimeController;
 use crate::resources_page::ResourcesSnapshot;
-use crate::settings::stop_question::{LOOK_AGAIN, what_stops};
 use std::sync::Arc;
 
 use astarot_i18n::keys::{common, io_flow as flow_text};
 use cpui::{App, FontWeight, IconName, Rect, Sizing, Ui};
-use segal_cpui::{ItemLine, ItemMark, ReadoutTone, SegalTheme, SwitchOptions, mark_turn, paint_item_mark, scaled_switch, status_readout};
+use segal_cpui::{ItemLine, ItemMark, ReadoutTone, SegalTheme, SwitchOptions, danger_theme, mark_turn, paint_item_mark, scaled_switch, status_readout, tint_over};
 
 /// The panel's width. At its place it is about as large as a page on a monitor.
 pub(super) const PANEL_WIDTH: f32 = 480.;
@@ -59,9 +57,8 @@ pub(super) enum Press {
     Close,
     /// A workflow's switch, and what it was asked to be.
     Switch(u64, bool),
-    StopAll,
-    /// The question before Stop all was answered with the way back.
-    KeepAll,
+    /// Second press on an armed workflow row after the 0.4s guard.
+    ConfirmStopAll(u64),
     Change(Change),
 }
 
@@ -73,6 +70,8 @@ pub(super) struct PanelPage {
     pub controller: Arc<RealtimeController>,
     pub flow: IoFlow,
     pub ask: Ask,
+    /// Armed inline 5-second Stop all confirmation on a workflow row.
+    pub armed_stop: Option<(u64, ArmedStopView)>,
     pub pressed: Option<Press>,
 }
 
@@ -100,11 +99,15 @@ impl App for PanelPage {
 
 impl PanelPage {
     fn workflows(&mut self, ui: &mut Ui<'_>) {
+        if let Some((_, armed)) = &self.armed_stop {
+            ui.request_repaint_after(armed.next_repaint);
+        }
         let scroll = ui.scroll().w_fill().h_fill().gap(ROW_GAP);
         scroll.children(|ui| {
             for row in &self.shown.rows {
-                if let Some(on) = workflow(ui, &self.theme, row, !self.shown.busy) {
-                    self.pressed = Some(Press::Switch(row.id, on));
+                let armed = self.armed_stop.as_ref().filter(|(id, _)| *id == row.id).map(|(_, view)| view);
+                if let Some(press) = workflow(ui, &self.theme, row, !self.shown.busy, armed) {
+                    self.pressed = Some(press);
                 }
             }
         });
@@ -139,41 +142,27 @@ impl PanelPage {
         });
     }
 
-    /// The desktop's own questions, asked where the switch was pressed.
+    /// The desktop's workflow-switch question, asked where the switch was pressed.
     fn questions(&mut self, ui: &mut Ui<'_>) {
         let requested = std::mem::take(&mut self.ask.switch);
         self.flow.confirm_switch(ui, &self.theme, &self.controller, requested);
-        if std::mem::take(&mut self.ask.stop) {
-            ui.open_dialog(STOP_ALL);
-        }
-        self.ask.stop_open = ui.is_dialog_open(STOP_ALL);
-        if !self.ask.stop_open {
-            return;
-        }
-        ui.request_repaint_after(LOOK_AGAIN);
-        let core = self.controller.backend().core();
-        if let Some(idle) = core.workflow_downloads_idle() {
-            self.ask.downloading = !idle;
-        }
-        let detail = what_stops(core, self.ask.downloading);
-        if crate::confirm::ask(ui, &self.theme, STOP_ALL, &flow_text::STOP_QUESTION.to_string(), Some(&detail), &flow_text::STOP_ALL.to_string()) {
-            self.pressed = Some(Press::StopAll);
-        }
-        self.ask.stop_open = ui.is_dialog_open(STOP_ALL);
-        if !self.ask.stop_open && self.pressed.is_none() {
-            self.pressed = Some(Press::KeepAll);
-        }
     }
 }
 
-/// One workflow. Returns what it was asked to be, once it was pressed anywhere on its row.
-fn workflow(ui: &mut Ui<'_>, theme: &SegalTheme, row: &WorkflowRow, enabled: bool) -> Option<bool> {
+/// One workflow. Returns what was pressed anywhere on its row.
+fn workflow(ui: &mut Ui<'_>, theme: &SegalTheme, row: &WorkflowRow, enabled: bool, armed: Option<&ArmedStopView>) -> Option<Press> {
     let p = theme.palette;
     let enabled = enabled && row.can_switch;
     let turn = mark_turn(ui, theme, row.run.mark);
     let (colors, mark) = (*theme, row.run.mark);
     let mut on = row.run.on;
-    let (switched, whole) = ui
+    let (bg, hover_bg) = if armed.is_some() {
+        let red = danger_theme(&ui.theme(), theme).foreground;
+        (tint_over(red.alpha(0.14), p.surface), tint_over(red.alpha(0.22), p.surface))
+    } else {
+        (p.surface.alpha(0.6), p.surface_elevated)
+    };
+    let (control_pressed, whole) = ui
         .row()
         .w_fill()
         .h(ROW)
@@ -182,8 +171,8 @@ fn workflow(ui: &mut Ui<'_>, theme: &SegalTheme, row: &WorkflowRow, enabled: boo
         .gap(MARK_GAP)
         .items_center()
         .rounded(theme.radii.control)
-        .bg(p.surface.alpha(0.6))
-        .when(enabled, |r| r.hover(|style| style.bg(p.surface_elevated)))
+        .bg(bg)
+        .when(enabled, |r| r.hover(|style| style.bg(hover_bg)))
         .children_with_response(|ui| {
             ui.canvas(MARK, MARK).pointer_events_none().paint(move |painter| paint_item_mark(painter, &colors, mark, (0., 0.), MARK, turn));
             ui.column().w_fill().children(|ui| {
@@ -196,10 +185,28 @@ fn workflow(ui: &mut Ui<'_>, theme: &SegalTheme, row: &WorkflowRow, enabled: boo
                     });
                 }
             });
-            let options = SwitchOptions { disabled: !enabled, name: Some(&row.name), description: Some(&row.run.detail), at_row_end: true, ..SwitchOptions::default() };
-            scaled_switch(ui, theme, &mut on, "", options).changed()
+            if let Some(armed) = armed {
+                crate::confirm::armed_button(
+                    ui,
+                    theme,
+                    &flow_text::CONFIRM_STOP_ALL.to_string(),
+                    Some(&armed.detail),
+                    armed.remaining,
+                    true,
+                )
+                .clicked()
+            } else {
+                let options = SwitchOptions { disabled: !enabled, name: Some(&row.name), description: Some(&row.run.detail), at_row_end: true, ..SwitchOptions::default() };
+                scaled_switch(ui, theme, &mut on, "", options).changed()
+            }
         });
-    // The switch turned `on` around itself. A press beside it asks for the same.
-    let wanted = !row.run.on;
-    (enabled && (switched || whole.clicked())).then_some(wanted)
+    if !enabled || !(control_pressed || whole.clicked()) {
+        return None;
+    }
+    if let Some(armed) = armed {
+        armed.confirmable.then_some(Press::ConfirmStopAll(row.id))
+    } else {
+        // The switch turned `on` around itself. A press beside it asks for the same.
+        Some(Press::Switch(row.id, !row.run.on))
+    }
 }

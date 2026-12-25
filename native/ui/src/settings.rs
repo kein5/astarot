@@ -1869,6 +1869,8 @@ impl App for SettingsApp {
         let setup = (!dismissed).then(|| self.setup_progress());
         self.node_graph.guidance(setup, self.io_flow.stop_report);
         self.node_graph.sidebar_online(graph_online);
+        let (armed_main, refocus_stop) = self.prepare_armed_confirm(ui, &theme, AskedIn::Main);
+        self.node_graph.set_armed_confirm(armed_main, refocus_stop);
         frame.set_news(MenuNews {
             update: self.updater.offered().map(|offered| offered.version.clone()),
             usage_data_unanswered: self.telemetry.state().is_some_and(|state| state.pending),
@@ -2233,6 +2235,13 @@ impl App for SettingsApp {
                 }
                 NodeGraphAction::StopAll => {
                     self.ask_stop(AskedIn::Main);
+                    ui.request_repaint();
+                }
+                NodeGraphAction::ConfirmStopAll => {
+                    self.execute_armed_stop(ui);
+                }
+                NodeGraphAction::ConfirmQuit => {
+                    self.execute_armed_quit(ui);
                 }
                 NodeGraphAction::ToggleMute => {
                     toggle_mute_clicked = true;
@@ -2493,40 +2502,29 @@ impl App for SettingsApp {
             self.request_close(ui);
         }
 
-        // The virtual microphone guide, over the settings while it is open. It keeps looking for
-        // a cable and takes its test's answer whichever page is open under it.
+        // Always keep background polling running, even while a modal is shown.
         if self.virtual_mic.is_open()
             && let Some(link) = self.core_link.clone()
+            && let Some(wait) = self.virtual_mic.poll(&link, Instant::now())
         {
-            if let Some(wait) = self.virtual_mic.poll(&link, Instant::now()) {
-                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
-            }
-            let action = self.virtual_mic.show_guide(ui, &theme, Some(&link), self.platform.urls.as_ref());
-            if action == Some(GuideAction::OpenTtsSettings) {
-                self.leave_graph_for(Some(PageId::Tts));
-            }
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
         }
-
-        // The one-time notice about usage data: asked of the core once it is ready, and shown
-        // over the settings while an answer is pending. Nothing is sent before the answer.
         if let Some(link) = self.core_link.clone() {
             self.telemetry.poll(&link);
-            self.telemetry.show_notice(ui, &theme, Some(&link));
-            // The first-run setup opens by itself once, after the notice is settled.
-            self.first_run.poll(&link, self.telemetry.is_settled());
+            // The first-run setup opens by itself once, after the notice is settled and no other
+            // modal is blocking it, so the persisted auto-open flag is never consumed unseen.
+            let can_auto_open = self.telemetry.is_settled()
+                && !self.has_page_dialog_open(ui)
+                && !self.virtual_mic.is_open()
+                && !self.startup_failure_pending(&link);
+            self.first_run.poll(&link, can_auto_open);
             let poll_vrchat = (self.first_run.is_open() && self.first_run.step() == first_run::Step::Prepare)
                 || !self.config.read(keys::WORKFLOW_CARD_DISMISSED);
             if let Some(wait) = self.setup_monitor.poll(&link, &self.config, Instant::now(), poll_vrchat) {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
-        }
-        if self.first_run.is_open() {
-            self.show_first_run(ui, &theme);
-        }
-
-        // What the core says by itself: its notices show here unless the control panel is open
-        // and shows them, and a start-up that failed is said over the settings.
-        if let Some(link) = self.core_link.clone() {
+            // What the core says by itself: its notices show here unless the control panel is open
+            // and shows them.
             self.hear_notices(&link);
             self.say_mic_wait(ui, &link);
         }
@@ -2538,11 +2536,11 @@ impl App for SettingsApp {
         } else {
             self.tell_notices(ui);
         }
-        if let Some(link) = self.core_link.clone() {
-            self.show_startup_failure(ui, &theme, &link);
-        }
 
-        self.confirm_stop(ui, &theme, AskedIn::Main);
+        // Single-modal coordination: render at most one global dialog at a time and
+        // never nest it on top of an open page or node-graph modal.
+        self.show_active_global_modal(ui, &theme);
+
         self.end_when_asked(ui);
 
         // After everything that may have asked for a picker in this frame.
@@ -2902,6 +2900,103 @@ impl SettingsApp {
         }
     }
 
+    /// Whether any global modal (`STARTUP_FAILURE_DIALOG`, `GUIDE_DIALOG`, `NOTICE_DIALOG`,
+    /// `SETUP_DIALOG`) is currently open in CPUI.
+    fn has_global_dialog_open(&self, ui: &Ui<'_>) -> bool {
+        [
+            STARTUP_FAILURE_DIALOG,
+            crate::virtual_mic::GUIDE_DIALOG,
+            crate::telemetry::NOTICE_DIALOG,
+            crate::first_run::SETUP_DIALOG,
+        ]
+        .iter()
+        .any(|key| ui.is_dialog_open(*key))
+    }
+
+    /// Whether any page-local or node-graph modal (excluding global overlays and Stop All / Quit)
+    /// is open in this window.
+    fn has_page_dialog_open(&self, ui: &Ui<'_>) -> bool {
+        let dialog_keys = [
+            crate::model_downloads::REVIEW_DIALOG,
+            crate::model_downloads::CANCEL_DIALOG,
+            crate::runtime_setup::REVIEW_DIALOG,
+            crate::translation_page::LICENSE_DIALOG,
+            crate::talk_ai_page::REVIEW_DIALOG,
+            crate::talk_ai_page::transcript::CLEAR,
+            crate::stream_servers::TOKEN_DIALOG,
+            crate::io_flow::IoFlow::WORKFLOW_SWITCH_DIALOG,
+            crate::bundled_asr_proposal::DIALOG_KEY,
+            crate::bundled_asr_proposal::DOWNLOADS_DIALOG_KEY,
+            crate::bundled_asr_proposal::TRANSCRIPTION_DIALOG_KEY,
+            crate::bundled_asr_proposal::USER_MODELS_DIALOG_KEY,
+            crate::bundled_asr_proposal::TTS_DIALOG_KEY,
+        ];
+        self.node_graph.any_dialog_open(ui) || dialog_keys.iter().any(|key| ui.is_dialog_open(*key))
+    }
+
+    /// Whether the startup-failure modal should currently take over the window.
+    fn startup_failure_pending(&self, link: &CoreLink) -> bool {
+        link.exit_code().is_some() && !self.notices.was_ready() && !self.startup_failure_closed
+    }
+
+    /// Coordinates the independent global modals (`STARTUP_FAILURE_DIALOG`, `GUIDE_DIALOG`,
+    /// `NOTICE_DIALOG`, `SETUP_DIALOG`) so at most one displays at a time and never over a
+    /// page/graph modal.
+    fn show_active_global_modal(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
+        if !self.telemetry.notice_is_due() && ui.is_dialog_open(crate::telemetry::NOTICE_DIALOG) {
+            ui.close_dialog(crate::telemetry::NOTICE_DIALOG);
+        }
+        if !self.first_run.is_open() && ui.is_dialog_open(crate::first_run::SETUP_DIALOG) {
+            ui.close_dialog(crate::first_run::SETUP_DIALOG);
+        }
+
+        let startup_link = self.core_link.clone().filter(|link| self.startup_failure_pending(link));
+        if let Some(link) = startup_link {
+            for key in [
+                crate::virtual_mic::GUIDE_DIALOG,
+                crate::telemetry::NOTICE_DIALOG,
+                crate::first_run::SETUP_DIALOG,
+            ] {
+                if ui.is_dialog_open(key) {
+                    ui.close_dialog(key);
+                }
+            }
+            self.show_startup_failure(ui, theme, &link);
+            return;
+        }
+
+        if self.has_page_dialog_open(ui) {
+            return;
+        }
+
+        // Let an already-open global modal finish before handing off to another pending one.
+        if ui.is_dialog_open(crate::telemetry::NOTICE_DIALOG) {
+            if let Some(link) = self.core_link.clone() {
+                self.telemetry.show_notice(ui, theme, Some(&link));
+            }
+            return;
+        }
+        if ui.is_dialog_open(crate::first_run::SETUP_DIALOG) {
+            self.show_first_run(ui, theme);
+            return;
+        }
+
+        if self.virtual_mic.is_open() {
+            if let Some(link) = self.core_link.clone() {
+                let action = self.virtual_mic.show_guide(ui, theme, Some(&link), self.platform.urls.as_ref());
+                if action == Some(GuideAction::OpenTtsSettings) {
+                    self.leave_graph_for(Some(PageId::Tts));
+                }
+            }
+        } else if self.telemetry.notice_is_due() {
+            if let Some(link) = self.core_link.clone() {
+                self.telemetry.show_notice(ui, theme, Some(&link));
+            }
+        } else if self.first_run.is_open() {
+            self.show_first_run(ui, theme);
+        }
+    }
+
     /// A core that ended before it was ever ready did not start: says how its start-up ended
     /// and what to do, with the two ways on, starting again and quitting. Shown once; put away,
     /// it stays away for this run, and the panel goes on saying that the core is gone.
@@ -3161,6 +3256,7 @@ impl SettingsApp {
         } else {
             Vec::new()
         };
+        let (armed_panel, escape_consumed) = self.prepare_armed_confirm(ui, &theme, AskedIn::Panel);
         let mut draft = std::mem::take(&mut self.message.text);
         let actions = self.panel.show(
             ui,
@@ -3179,6 +3275,8 @@ impl SettingsApp {
                 caption_overlay,
                 workflows: workflows.as_ref(),
                 phrases: &phrases,
+                armed_confirm: armed_panel,
+                escape_consumed,
             },
             &mut draft,
         );
@@ -3200,6 +3298,10 @@ impl SettingsApp {
                 }
                 PanelAction::StopAll => {
                     self.ask_stop(AskedIn::Panel);
+                    ui.request_repaint();
+                }
+                PanelAction::ConfirmStopAll => {
+                    self.execute_armed_stop(ui);
                 }
                 PanelAction::ApplyProject(project) => {
                     if let Some(controller) = &self.realtime {
@@ -3287,6 +3389,9 @@ impl SettingsApp {
                     }
                     ui.request_repaint();
                 }
+                PanelAction::ConfirmQuit => {
+                    self.execute_armed_quit(ui);
+                }
                 PanelAction::Close => {
                     self.panel_theme = None;
                     self.panel_drawn = None;
@@ -3303,7 +3408,6 @@ impl SettingsApp {
         if let Some(controller) = &self.realtime {
             self.io_flow.confirm_switch(ui, &theme, controller, requested);
         }
-        self.confirm_stop(ui, &theme, AskedIn::Panel);
         self.end_when_asked(ui);
     }
 
@@ -4551,11 +4655,17 @@ impl SettingsApp {
         }
 
         // If an ASR model apply completed in the background while viewing another Settings page,
-        // still surface the bundled-server proposal dialog right away.
+        // surface at most one bundled-server proposal dialog and never over another open dialog.
         let mut open_transcription = false;
         let link = self.core_link.clone();
+        let any_other_dialog_open = self.has_page_dialog_open(ui) || self.has_global_dialog_open(ui);
+        let can_surface_proposal = |ui: &Ui<'_>, key: &'static str| ui.is_dialog_open(key) || !any_other_dialog_open;
+        let tx_key = self.transcription_page.downloads_mut().bundled_proposal().dialog_key();
+        let dl_key = self.downloads.bundled_proposal().dialog_key();
+        let um_key = self.user_models.bundled_proposal().dialog_key();
         if page.id() != PageId::Transcription
             && self.transcription_page.downloads_mut().bundled_proposal().is_open_or_pending()
+            && can_surface_proposal(ui, tx_key)
         {
             let mut open_page = || { open_transcription = true; };
             self.transcription_page.downloads_mut().show_bundled_proposal(
@@ -4565,8 +4675,10 @@ impl SettingsApp {
                 Some(&self.config),
                 Some(&mut open_page),
             );
-        }
-        if page.id() != PageId::AdvancedSettings && self.downloads.bundled_proposal().is_open_or_pending() {
+        } else if page.id() != PageId::AdvancedSettings
+            && self.downloads.bundled_proposal().is_open_or_pending()
+            && can_surface_proposal(ui, dl_key)
+        {
             let mut open_page = || { open_transcription = true; };
             self.downloads.show_bundled_proposal(
                 ui,
@@ -4575,8 +4687,10 @@ impl SettingsApp {
                 Some(&self.config),
                 Some(&mut open_page),
             );
-        }
-        if page.id() != PageId::AdvancedSettings && self.user_models.bundled_proposal().is_open_or_pending() {
+        } else if page.id() != PageId::AdvancedSettings
+            && self.user_models.bundled_proposal().is_open_or_pending()
+            && can_surface_proposal(ui, um_key)
+        {
             let mut open_page = || { open_transcription = true; };
             self.user_models.show_bundled_proposal(
                 ui,
@@ -5051,28 +5165,43 @@ mod tests {
         let theme = app.theme().to_cpui_theme();
         let mut ctx = cpui::Context::new(theme);
         let mut target = cpui::Offscreen::new(1280.0, 720.0, 1.0).unwrap();
-        let mut frame = |ctx: &mut cpui::Context, app: &mut SettingsApp| {
+        let mut now = Instant::now();
+        let mut frame = |ctx: &mut cpui::Context, app: &mut SettingsApp, now: &mut Instant| {
             let mut quit = false;
-            for _ in 0..4 { quit |= ctx.frame(&mut target, app).quit; }
+            for _ in 0..4 {
+                *now += Duration::from_millis(16);
+                ctx.input.time = Some(*now);
+                quit |= ctx.frame(&mut target, app).quit;
+            }
             quit
         };
         let dialogs = |ctx: &cpui::Context| ctx.accessibility().nodes.into_iter()
             .filter(|(_, n)| n.role() == Role::Dialog).map(|(_, n)| n.label().unwrap_or_default().to_owned()).collect::<Vec<_>>();
-        frame(&mut ctx, &mut app);
+        frame(&mut ctx, &mut app, &mut now);
         app.node_graph.create_workflow_from_template("New".into(), WorkflowTemplate::CaptionOnly, &crate::node_graph::tests::sample_projects());
         assert!(!app.close_requested(Window::MAIN));
-        assert!(!frame(&mut ctx, &mut app));
-        assert_eq!(dialogs(&ctx), [safeguard::QUIT.to_string()]);
-        // Yes to the first question: the second follows.
+        assert!(!frame(&mut ctx, &mut app, &mut now));
+        assert!(dialogs(&ctx).is_empty(), "Quit uses inline confirmation instead of a modal");
+        let confirm_quit = safeguard::CONFIRM_QUIT.to_string();
         let quit = ctx.accessibility().nodes.into_iter()
-            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(&astarot_i18n::keys::companion::MENU_QUIT.to_string()))
-            .and_then(|(_, n)| n.bounds()).expect("quit button");
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(&confirm_quit))
+            .and_then(|(_, n)| n.bounds()).expect("inline confirm quit button");
+        // Double-click guard: pressing within 400 ms does not execute quit.
         ctx.input.pointer = Some((((quit.x0 + quit.x1) / 2.0) as f32, ((quit.y0 + quit.y1) / 2.0) as f32));
-        frame(&mut ctx, &mut app);
         (ctx.input.pressed, ctx.input.down) = (true, true);
-        frame(&mut ctx, &mut app);
-        (ctx.input.released, ctx.input.down) = (true, false);
-        assert!(!frame(&mut ctx, &mut app));
+        frame(&mut ctx, &mut app, &mut now);
+        (ctx.input.pressed, ctx.input.released, ctx.input.down) = (false, true, false);
+        assert!(!frame(&mut ctx, &mut app, &mut now));
+        ctx.input.released = false;
+        assert!(dialogs(&ctx).is_empty(), "press inside double-click guard must not confirm");
+
+        // After the 400 ms guard: confirming opens the unsaved-edits dialog next.
+        now += crate::settings::stop_question::CONFIRM_GUARD + Duration::from_millis(50);
+        frame(&mut ctx, &mut app, &mut now);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        frame(&mut ctx, &mut app, &mut now);
+        (ctx.input.pressed, ctx.input.released, ctx.input.down) = (false, true, false);
+        assert!(!frame(&mut ctx, &mut app, &mut now));
         assert_eq!(dialogs(&ctx), [tr!(astarot_i18n::keys::node_graph::leave::TITLE_NEW, name = "New").to_string()]);
     }
 
@@ -5432,6 +5561,99 @@ mod tests {
             Some(&crate::bundled_asr_proposal::Phase::Ask),
             "background poll must surface the bundled-server proposal even after leaving Advanced settings"
         );
+        let _ = link.shutdown(Duration::from_secs(5));
+    }
+
+    #[test]
+    fn global_modals_do_not_nest_over_page_dialogs_or_each_other() {
+        use cpui::{App, Context, Offscreen};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let env = Environment {
+            version: "0.10.0-test".to_string(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let mut options = astarot_core::backend::Options::new(env);
+        options.logs = false;
+        let link = CoreLink::start(options, crate::core_link::Hooks::default());
+        let config = Arc::clone(link.backend().core().config());
+        let mut app = SettingsApp::new(config, Platform::noop("0.10.0-test", true), FontConfig::default())
+            .with_core_link(Arc::clone(&link))
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        app.telemetry.set_for_test(crate::telemetry::NoticeState { pending: true, enabled: false }, None);
+
+        struct Harness {
+            app: SettingsApp,
+            open_page_dialog: bool,
+            close_page_dialog: bool,
+            open_guide: bool,
+            close_guide: bool,
+            notice_open: bool,
+            guide_open: bool,
+        }
+
+        impl App for Harness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                if std::mem::take(&mut self.open_page_dialog) {
+                    ui.open_dialog(crate::model_downloads::REVIEW_DIALOG);
+                }
+                if std::mem::take(&mut self.close_page_dialog) {
+                    ui.close_dialog(crate::model_downloads::REVIEW_DIALOG);
+                }
+                if std::mem::take(&mut self.open_guide) {
+                    self.app.virtual_mic.open_guide(ui);
+                }
+                if std::mem::take(&mut self.close_guide) {
+                    ui.close_dialog(crate::virtual_mic::GUIDE_DIALOG);
+                }
+                let theme = *self.app.theme();
+                self.app.show_active_global_modal(ui, &theme);
+                self.notice_open = ui.is_dialog_open(crate::telemetry::NOTICE_DIALOG);
+                self.guide_open = ui.is_dialog_open(crate::virtual_mic::GUIDE_DIALOG);
+            }
+        }
+
+        let font_set = FontConfig::default().to_cpui_font_set();
+        let mut target = Offscreen::with_fonts(800.0, 600.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        let mut harness = Harness {
+            app,
+            open_page_dialog: true,
+            close_page_dialog: false,
+            open_guide: false,
+            close_guide: false,
+            notice_open: false,
+            guide_open: false,
+        };
+
+        // 1. While a page dialog (model review) is open, telemetry notice must stay deferred.
+        //    Also verify a stale `models.dialog_open = true` snapshot does not block once the
+        //    live CPUI dialog is closed.
+        harness.app.node_graph.models.dialog_open = true;
+        let _ = ctx.frame(&mut target, &mut harness);
+        assert!(!harness.notice_open, "telemetry notice must not nest over an open page dialog");
+
+        // 2. When virtual mic guide is open (after page dialog closes), telemetry notice still waits.
+        harness.close_page_dialog = true;
+        harness.open_guide = true;
+        let _ = ctx.frame(&mut target, &mut harness);
+        assert!(harness.guide_open, "virtual mic guide should be open");
+        assert!(!harness.notice_open, "telemetry notice must not nest over virtual mic guide");
+
+        // 3. Once virtual mic guide closes, telemetry notice surfaces cleanly even if the
+        //    pre-render `models.dialog_open` snapshot is still stale `true`.
+        harness.close_guide = true;
+        let _ = ctx.frame(&mut target, &mut harness);
+        let _ = ctx.frame(&mut target, &mut harness);
+        assert!(!harness.guide_open);
+        assert!(harness.notice_open, "deferred telemetry notice should open after guide closes");
+
         let _ = link.shutdown(Duration::from_secs(5));
     }
 }

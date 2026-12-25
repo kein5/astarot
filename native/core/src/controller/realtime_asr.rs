@@ -1233,10 +1233,8 @@ impl Core {
     /// the saved settings.
     pub(crate) fn asr_servers_at_launch(&self) -> Vec<Profile> {
         let bundled = self.vad_server_settings().bundled();
-        let config = self.config();
-        let vad = [config.read(keys::MIC_ENABLE_VAD), config.read(keys::SPEAKER_ENABLE_VAD)];
         let profiles = [Source::Mic, Source::Speaker].map(|source| self.recognition_profile(source));
-        launch_servers(bundled, [Source::Mic, Source::Speaker].map(|source| self.realtime_toggles(source)), vad, profiles)
+        launch_servers(bundled, self.local_recognition(), self.recorder_vad_active(), profiles)
     }
 
     /// Starts the bundled ASR server `profile` at launch, held until a switch takes it over
@@ -3007,6 +3005,62 @@ mod tests {
         assert_eq!(launch_servers(true, [false; 2], [true, true], shared), [Profile::Asr]);
         // An external server is the user's to start.
         assert_eq!(launch_servers(false, [true; 2], [true, true], apart), []);
+    }
+
+    #[test]
+    fn asr_servers_at_launch_skips_unselected_and_refused_engines_and_inactive_vad() {
+        use crate::controller::messages::plan::runtimes::OWN_RUNTIME;
+        use crate::controller::test_support::core_for;
+
+        let configure_apart = |core: &Arc<Core>| {
+            let mut servers = core.config().read(keys::SPEECH_SERVER_SETTINGS);
+            *servers.file_mut(Profile::Asr, "model").unwrap() = "mic.gguf".into();
+            *servers.file_mut(Profile::Asr, "vad_model").unwrap() = "vad.gguf".into();
+            *servers.file_mut(Profile::Asr, "listening_model").unwrap() = "listen.gguf".into();
+            core.config().write(keys::SPEECH_SERVER_SETTINGS, servers).unwrap();
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let linux = core_for(dir.path(), Platform::Linux);
+        configure_apart(&linux);
+        linux.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, None).unwrap();
+        linux.config().write(keys::MIC_ENABLE_VAD, true).unwrap();
+        linux.config().write(keys::SPEAKER_ENABLE_VAD, true).unwrap();
+        assert_eq!(linux.asr_servers_at_launch(), Vec::<Profile>::new());
+
+        linux.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".into())).unwrap();
+        assert_eq!(linux.asr_servers_at_launch(), vec![Profile::Asr, Profile::AsrListening]);
+
+        let mut plan = linux.default_project().duplicate("Refused mic".into());
+        for (id, kind) in [("asr.mic", "core.asr.groq"), ("asr.speaker", "core.asr.speechcpp")] {
+            let node = plan.graph.nodes.iter_mut().find(|node| node.id == id).unwrap();
+            (node.kind, node.version) = (kind.into(), OWN_RUNTIME);
+        }
+        let saved = linux.save_project(plan).unwrap();
+        assert!(linux.select_project(saved, linux.delivery_epoch()));
+        assert_eq!(linux.asr_servers_at_launch(), vec![Profile::AsrListening]);
+
+        let win_dir = tempfile::tempdir().unwrap();
+        let windows = core_for(win_dir.path(), Platform::Windows);
+        configure_apart(&windows);
+        windows.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, None).unwrap();
+        windows.config().write(keys::MIC_ENABLE_VAD, true).unwrap();
+        windows.config().write(keys::SPEAKER_ENABLE_VAD, true).unwrap();
+        assert_eq!(windows.asr_servers_at_launch(), Vec::<Profile>::new());
+
+        windows.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("OpenAI_Whisper".into())).unwrap();
+        windows.config().write(keys::SPEAKER_ENABLE_VAD, false).unwrap();
+        assert_eq!(windows.asr_servers_at_launch(), vec![Profile::Asr]);
+
+        let mut win_plan = windows.default_project().duplicate("Speaker local".into());
+        for (id, kind) in [("asr.mic", "core.asr.openai"), ("asr.speaker", "core.asr.speechcpp")] {
+            let node = win_plan.graph.nodes.iter_mut().find(|node| node.id == id).unwrap();
+            (node.kind, node.version) = (kind.into(), OWN_RUNTIME);
+        }
+        let saved_win = windows.save_project(win_plan).unwrap();
+        assert!(windows.select_project(saved_win, windows.delivery_epoch()));
+        windows.config().write(keys::MIC_ENABLE_VAD, false).unwrap();
+        assert_eq!(windows.asr_servers_at_launch(), vec![Profile::AsrListening]);
     }
 
     struct Silent;

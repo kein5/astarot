@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use astarot_i18n::keys::io_flow as flow_text;
 use cpui::{App, Color, Font, FontWeight, IconName, Painter, Rect, Response, Sizing, Ui};
-use segal_cpui::{ItemMark, SegalTheme, danger_theme, mark_turn, paint_item_mark};
+use segal_cpui::{ItemMark, SegalTheme, danger_theme, mark_turn, paint_item_mark, tint_over};
 
 use super::io::{IoState, IoView};
-use super::{Page, Shown};
+use super::{ArmedStopView, Page, Shown};
 use crate::drawn_button::drawn_button;
 use crate::node_graph::card_frame::draw_kind_icon_zoomed;
 use crate::node_graph::catalog::kind_visual;
@@ -36,6 +36,7 @@ const WORKFLOWS_SCALE: i64 = 125;
 pub(super) enum LauncherPress {
     Page(Page),
     StopAll,
+    ConfirmStopAll,
     Io(super::io::Io),
 }
 
@@ -51,13 +52,15 @@ pub(super) struct LauncherPage {
     pub shown: Arc<Shown>,
     /// The page of the open panel.
     pub open: Option<Page>,
+    /// Armed inline 5-second confirmation on the Stop all button.
+    pub armed_stop: Option<ArmedStopView>,
     pub pressed: Option<LauncherPress>,
     said: Option<Said>,
 }
 
 impl LauncherPage {
     pub fn new(theme: SegalTheme, shown: Arc<Shown>) -> Self {
-        Self { theme, shown, open: None, pressed: None, said: None }
+        Self { theme, shown, open: None, armed_stop: None, pressed: None, said: None }
     }
 }
 
@@ -76,9 +79,16 @@ impl App for LauncherPage {
                 pressed = press;
             }
         };
+        let fallback_said = self.armed_stop.as_ref().map(|armed| Said {
+            name: flow_text::CONFIRM_STOP_ALL.to_string(),
+            state: armed.detail.clone(),
+        });
+        if let Some(armed) = &self.armed_stop {
+            ui.request_repaint_after(armed.next_repaint);
+        }
         ui.column().fill().children(|ui| {
             ui.column().w_fill().h(NAME).pb(4.).justify_end().items_center().children(|ui| {
-                if let Some(said) = &self.said {
+                if let Some(said) = self.said.as_ref().or(fallback_said.as_ref()) {
                     name_plate(ui, &theme, said);
                 }
             });
@@ -91,11 +101,34 @@ impl App for LauncherPage {
                         look(&button, Some(LauncherPress::Page(page)), name, state);
                     }
                     ui.column().w_fill().children(|_| {});
-                    let name = flow_text::STOP_ALL.to_string();
                     let red = danger_theme(&ui.theme(), &theme).foreground;
-                    let red = if shown.offline { red.alpha(FAINT) } else { red };
-                    let button = square(ui, &theme, None, !shown.offline, (&name, ""), |painter| painter.icon(IconName::Stop, middle(painter, ICON), red));
-                    look(&button, Some(LauncherPress::StopAll), name, String::new());
+                    if let Some(armed) = &self.armed_stop {
+                        let name = flow_text::CONFIRM_STOP_ALL.to_string();
+                        let remaining = armed.remaining.clamp(0.0, 1.0);
+                        let radius = theme.radii.control;
+                        let ground = tint_over(red.alpha(0.20), p.rail);
+                        let button = square(ui, &theme, None, !shown.offline, (&name, &armed.detail), |painter| {
+                            let edge = 1.5_f32;
+                            let inner_w = (SIDE - 2.0 * edge).max(0.0);
+                            let inner_h = (SIDE - 2.0 * edge).max(0.0);
+                            painter.rounded(Rect::new(0., 0., SIDE, SIDE), radius, red);
+                            painter.rounded(Rect::new(edge, edge, inner_w, inner_h), (radius - edge).max(0.0), ground);
+                            if remaining > 0.0 {
+                                let fill_w = (inner_w * remaining).clamp(0.0, inner_w);
+                                painter.rect(Rect::new(edge, edge, fill_w, inner_h), red.alpha(0.18));
+                                let bar_h = 3.5_f32.min(inner_h);
+                                painter.rect(Rect::new(edge, SIDE - edge - bar_h, fill_w, bar_h), red);
+                            }
+                            painter.icon(IconName::Stop, middle(painter, ICON), red);
+                        });
+                        let press = armed.confirmable.then_some(LauncherPress::ConfirmStopAll);
+                        look(&button, press, name, armed.detail.clone());
+                    } else {
+                        let name = flow_text::STOP_ALL.to_string();
+                        let red = if shown.offline { red.alpha(FAINT) } else { red };
+                        let button = square(ui, &theme, None, !shown.offline, (&name, ""), |painter| painter.icon(IconName::Stop, middle(painter, ICON), red));
+                        look(&button, Some(LauncherPress::StopAll), name, String::new());
+                    }
                 });
                 ui.row().w_fill().gap(GAP).children(|ui| {
                     for (at, view) in shown.ios.iter().enumerate() {

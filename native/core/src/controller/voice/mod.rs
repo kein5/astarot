@@ -865,8 +865,7 @@ impl Voice {
         let targets: Vec<_> = read.iter().filter(|(mode, _)| *mode == "translated").map(|(_, inputs)| inputs.target.get(&settings.target_slot)).collect();
         if !targets.is_empty() {
             let ready: Vec<_> = targets.iter().flatten().filter(|target| translating && target.enable).map(|target| target.language.clone()).collect();
-            // The microphone's own words are read without a translation.
-            if ready.is_empty() && settings.mic_mode != "original" {
+            if ready.is_empty() && languages.is_empty() {
                 let missing = targets.iter().all(Option::is_none);
                 return Err(if missing { UiErrorCode::SpeechServerOrSettingsNotReady } else { UiErrorCode::TtsTranslationNotReady }.as_str());
             }
@@ -2307,12 +2306,14 @@ impl Core {
         if !virtual_mic {
             return (false, true);
         }
-        if !voice.bus.settings().monitor_choice().is_some_and(|(_, volume)| volume > 0) {
+        let settings = voice.bus.settings();
+        if !settings.monitor_choice().is_some_and(|(_, volume)| volume > 0) {
             return (virtual_mic, false);
         }
         let speech = voice.bus.status();
         let direct = voice.direct.health();
-        let monitored = (speech.tts_enabled && !speech.closed && speech.mode != "off" && speech.monitor_error.is_none())
+        let speech_reads = settings.mode != "off" || settings.mic_mode != "off";
+        let monitored = (speech.tts_enabled && !speech.closed && speech_reads && speech.monitor_error.is_none())
             || (converts(&direct) && direct.monitor_error.is_none());
         (virtual_mic, monitored)
     }
@@ -3042,8 +3043,10 @@ mod tests {
         assert!(core.select_project(core.save_project(plan).unwrap(), core.delivery_epoch()));
         let both = VoiceSettings { mic_mode: "translated".into(), ..settings.clone() };
         assert_eq!(Voice::roles_of(&core, &both, true).unwrap(), ["multilingual", "japanese"]);
-        assert_eq!(Voice::roles_of(&core, &VoiceSettings { mode: "off".into(), ..both }, true).unwrap(), ["japanese"]);
+        assert_eq!(Voice::roles_of(&core, &VoiceSettings { mode: "off".into(), ..both.clone() }, true).unwrap(), ["japanese"]);
         assert_eq!(Voice::roles_of(&core, &settings, false), Err(UiErrorCode::TtsTranslationNotReady.as_str()));
+        assert_eq!(Voice::roles_of(&core, &VoiceSettings { mode: "off".into(), ..both.clone() }, false), Err(UiErrorCode::TtsTranslationNotReady.as_str()));
+        assert_eq!(Voice::roles_of(&core, &VoiceSettings { mode: "original".into(), ..both }, false).unwrap(), ["japanese"]);
     }
 
     // #1971: a proxy answer is spoken in Japanese or English whatever languages text to speech
