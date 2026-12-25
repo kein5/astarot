@@ -56,6 +56,15 @@ pub(super) const TRANSPORT_NAME: &str = "named_pipe";
 
 const PIPE_BUFFER_SIZE: u32 = 64 * 1024;
 const PIPE_DEFAULT_TIMEOUT_MS: u32 = 2_000;
+const ERROR_BAD_PIPE: u32 = 230;
+const ERROR_PIPE_NOT_CONNECTED: u32 = 233;
+
+fn is_pipe_disconnected(code: u32) -> bool {
+    matches!(
+        code,
+        ERROR_BROKEN_PIPE | ERROR_NO_DATA | ERROR_BAD_PIPE | ERROR_PIPE_NOT_CONNECTED
+    )
+}
 
 fn encode_wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
@@ -148,12 +157,16 @@ fn create_pipe_instance(
         open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
     }
     let pipe_mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
+    // Allow one extra listening instance beyond MAX_LIVE_CONNECTIONS so accept_loop can accept
+    // and immediately reject a (MAX_LIVE_CONNECTIONS + 1)th client with LiveUnavailable instead
+    // of stalling that client in WaitNamedPipeW until Timeout.
+    let max_instances = (MAX_LIVE_CONNECTIONS + 1) as u32;
     let handle = unsafe {
         CreateNamedPipeW(
             wide_name.as_ptr(),
             open_mode,
             pipe_mode,
-            MAX_LIVE_CONNECTIONS as u32,
+            max_instances,
             PIPE_BUFFER_SIZE,
             PIPE_BUFFER_SIZE,
             PIPE_DEFAULT_TIMEOUT_MS,
@@ -324,6 +337,7 @@ impl Stream {
         overlapped: &mut OVERLAPPED,
         event: HANDLE,
         timeout: Option<Duration>,
+        eof_on_disconnect: bool,
     ) -> io::Result<u32> {
         let handle = self.inner.handle as HANDLE;
         let timeout_ms = timeout
@@ -335,8 +349,12 @@ impl Stream {
             let ok = unsafe { GetOverlappedResult(handle, overlapped, &mut transferred, 0) };
             if ok == 0 {
                 let code = unsafe { GetLastError() };
-                if code == ERROR_BROKEN_PIPE || code == ERROR_NO_DATA {
-                    return Ok(0);
+                if is_pipe_disconnected(code) {
+                    return if eof_on_disconnect {
+                        Ok(0)
+                    } else {
+                        Err(io::Error::new(io::ErrorKind::BrokenPipe, "broken pipe"))
+                    };
                 }
                 return Err(io::Error::from_raw_os_error(code as i32));
             }
@@ -386,9 +404,9 @@ impl Read for Stream {
             let code = unsafe { GetLastError() };
             if code == ERROR_IO_PENDING {
                 let timeout = *self.inner.read_timeout.lock().unwrap();
-                self.wait_overlapped(&mut overlapped, event, timeout)
+                self.wait_overlapped(&mut overlapped, event, timeout, true)
                     .map(|n| n as usize)
-            } else if code == ERROR_BROKEN_PIPE || code == ERROR_NO_DATA {
+            } else if is_pipe_disconnected(code) {
                 Ok(0)
             } else if code == ERROR_OPERATION_ABORTED {
                 Err(io::Error::new(io::ErrorKind::TimedOut, "read aborted"))
@@ -432,9 +450,9 @@ impl Write for Stream {
             let code = unsafe { GetLastError() };
             if code == ERROR_IO_PENDING {
                 let timeout = *self.inner.write_timeout.lock().unwrap();
-                self.wait_overlapped(&mut overlapped, event, timeout)
+                self.wait_overlapped(&mut overlapped, event, timeout, false)
                     .map(|n| n as usize)
-            } else if code == ERROR_BROKEN_PIPE || code == ERROR_NO_DATA {
+            } else if is_pipe_disconnected(code) {
                 Err(io::Error::new(io::ErrorKind::BrokenPipe, "broken pipe"))
             } else {
                 Err(io::Error::from_raw_os_error(code as i32))
@@ -451,7 +469,7 @@ impl Write for Stream {
         let ok = unsafe { FlushFileBuffers(handle) };
         if ok == 0 {
             let code = unsafe { GetLastError() };
-            if code == ERROR_BROKEN_PIPE || code == ERROR_NO_DATA {
+            if is_pipe_disconnected(code) {
                 return Err(io::Error::new(io::ErrorKind::BrokenPipe, "broken pipe"));
             }
         }

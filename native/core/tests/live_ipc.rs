@@ -15,7 +15,9 @@ use common::fake_audio::FakeAudio;
 use common::fake_voice::FakeVoice;
 use common::{Setup, Ui};
 use serde_json::json;
-use std::{fs, path::Path, sync::Arc, time::Duration};
+#[cfg(unix)]
+use std::path::Path;
+use std::{fs, sync::Arc, time::Duration};
 
 fn start_ui() -> Ui {
     let voice = FakeVoice::new();
@@ -127,6 +129,7 @@ fn round_trip_handshake_requests_watch_and_permissions() {
         Err(PlanError::CapabilityDenied("workflowSwitch".into()))
     );
 
+    #[cfg(unix)]
     let endpoint_path = record.endpoint.clone();
     host.stop();
     assert!(!state_dir.join(ENDPOINT_FILE_NAME).exists());

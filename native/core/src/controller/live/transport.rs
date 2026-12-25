@@ -34,7 +34,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// Discovery file placed in `<state_dir>/live-endpoint.json` while live acceptance is active.
@@ -760,6 +760,19 @@ fn handle_connection(
                 }
                 let rx = core.live().subscribe_events();
                 let _ = writer_stream.set_write_timeout(Some(DEFAULT_IO_TIMEOUT));
+                if write_ndjson_line(
+                    &mut writer_stream,
+                    &ServerFrame::Response {
+                        id: 0,
+                        ok: true,
+                        data: Some(serde_json::json!({"watching": true})),
+                        error: None,
+                    },
+                )
+                .is_err()
+                {
+                    break;
+                }
                 while !stopped.load(Ordering::Acquire) && !core.shutdown_requested() {
                     let (enabled_now, _, _) = core.live().effective_policy(core.config());
                     if !enabled_now {
@@ -822,12 +835,26 @@ impl LiveClient {
             protocol: record.protocol,
             instance: record.instance.clone(),
         };
-        write_ndjson_line(&mut writer, &req).map_err(PlanError::from)?;
+        let map_handshake_err = |err: FrameError| match err {
+            FrameError::Io(ref io_err)
+                if matches!(
+                    io_err.kind(),
+                    io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::UnexpectedEof
+                ) =>
+            {
+                PlanError::LiveUnavailable
+            }
+            other => PlanError::from(other),
+        };
+        write_ndjson_line(&mut writer, &req).map_err(map_handshake_err)?;
 
         let line = match read_ndjson_line(&mut reader, MAX_LIVE_FRAME_BYTES) {
             Ok(Some(line)) => line,
             Ok(None) => return Err(PlanError::LiveUnavailable),
-            Err(err) => return Err(err.into()),
+            Err(err) => return Err(map_handshake_err(err)),
         };
         let reply: HandshakeReply =
             serde_json::from_str(&line).map_err(|_| PlanError::ProtocolMismatch)?;
@@ -916,16 +943,15 @@ impl LiveClient {
     /// Switches this connection into streaming watch mode and invokes `on_event` for each event.
     ///
     /// Returns `Ok(())` when the server closes the stream or `on_event` returns `Ok(false)`.
-    pub fn watch<F>(mut self, mut on_event: F) -> Result<(), PlanError>
+    pub fn watch<F>(self, mut on_event: F) -> Result<(), PlanError>
     where
         F: FnMut(LiveEvent) -> Result<bool, PlanError>,
     {
-        let _ = self.writer.set_write_timeout(Some(DEFAULT_IO_TIMEOUT));
-        write_ndjson_line(&mut self.writer, &ClientFrame::Watch).map_err(PlanError::from)?;
-        let _ = self.reader.get_ref().set_read_timeout(None);
+        let mut stream = self.start_watch()?;
+        let _ = stream.reader.get_ref().set_read_timeout(None);
 
         loop {
-            let line = match read_ndjson_line(&mut self.reader, MAX_LIVE_FRAME_BYTES) {
+            let line = match read_ndjson_line(&mut stream.reader, MAX_LIVE_FRAME_BYTES) {
                 Ok(Some(line)) => line,
                 Ok(None) => return Ok(()),
                 Err(err) => return Err(err.into()),
@@ -948,13 +974,28 @@ impl LiveClient {
         }
     }
 
-    /// Reads the next watch event up to `deadline` (used by tests to wait deterministically).
+    /// Switches into watch mode and waits for the server's subscription acknowledgment so callers
+    /// cannot miss events emitted immediately after `start_watch` returns.
     pub fn start_watch(mut self) -> Result<WatchStream, PlanError> {
         let _ = self.writer.set_write_timeout(Some(DEFAULT_IO_TIMEOUT));
+        let _ = self.reader.get_ref().set_read_timeout(Some(DEFAULT_IO_TIMEOUT));
         write_ndjson_line(&mut self.writer, &ClientFrame::Watch).map_err(PlanError::from)?;
-        Ok(WatchStream {
-            reader: self.reader,
-        })
+        let line = match read_ndjson_line(&mut self.reader, MAX_LIVE_FRAME_BYTES) {
+            Ok(Some(line)) => line,
+            Ok(None) => return Err(PlanError::LiveUnavailable),
+            Err(err) => return Err(err.into()),
+        };
+        let ack: ServerFrame =
+            serde_json::from_str(&line).map_err(|_| PlanError::ProtocolMismatch)?;
+        match ack {
+            ServerFrame::Response { ok: true, .. } => Ok(WatchStream {
+                reader: self.reader,
+            }),
+            ServerFrame::Response {
+                ok: false, error, ..
+            } => Err(error.unwrap_or(PlanError::LiveDisabled)),
+            ServerFrame::Event { .. } => Err(PlanError::ProtocolMismatch),
+        }
     }
 }
 
@@ -965,31 +1006,25 @@ pub struct WatchStream {
 
 impl WatchStream {
     pub fn next_event(&mut self, timeout: Duration) -> Result<Option<LiveEvent>, PlanError> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return Err(PlanError::Timeout);
-            };
-            let _ = self
-                .reader
-                .get_ref()
-                .set_read_timeout(Some(remaining.max(Duration::from_millis(1))));
-            let line = match read_ndjson_line(&mut self.reader, MAX_LIVE_FRAME_BYTES) {
-                Ok(Some(line)) => line,
-                Ok(None) => return Ok(None),
-                Err(err) => return Err(err.into()),
-            };
-            let frame: ServerFrame =
-                serde_json::from_str(&line).map_err(|_| PlanError::ProtocolMismatch)?;
-            match frame {
-                ServerFrame::Event { event } => return Ok(Some(event)),
-                ServerFrame::Response {
-                    ok: false,
-                    error,
-                    ..
-                } => return Err(error.unwrap_or(PlanError::LiveDisabled)),
-                ServerFrame::Response { .. } => return Err(PlanError::ProtocolMismatch),
-            }
+        let _ = self
+            .reader
+            .get_ref()
+            .set_read_timeout(Some(timeout.max(Duration::from_millis(1))));
+        let line = match read_ndjson_line(&mut self.reader, MAX_LIVE_FRAME_BYTES) {
+            Ok(Some(line)) => line,
+            Ok(None) => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
+        let frame: ServerFrame =
+            serde_json::from_str(&line).map_err(|_| PlanError::ProtocolMismatch)?;
+        match frame {
+            ServerFrame::Event { event } => Ok(Some(event)),
+            ServerFrame::Response {
+                ok: false,
+                error,
+                ..
+            } => Err(error.unwrap_or(PlanError::LiveDisabled)),
+            ServerFrame::Response { .. } => Err(PlanError::ProtocolMismatch),
         }
     }
 }
