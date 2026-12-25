@@ -21,6 +21,59 @@ pub const STAGE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Cumulative timeout shared across all stages of a serial plugin chain (ADR-032).
 pub const MAX_CHAIN_TIMEOUT: Duration = Duration::from_secs(6);
 
+/// Resource forecast and execution-limit summary for plugins in a workflow (Issue #1925, ADR-032).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PluginResourceSummary {
+    /// Total `core.plugin` nodes placed in the workflow.
+    pub total_nodes: usize,
+    /// Enabled `core.plugin` nodes with a valid route in the workflow.
+    pub active_nodes: usize,
+    /// Longest serial plugin chain depth in the workflow.
+    pub max_serial_depth: usize,
+    /// Hard upper bound on serial plugin stages along one route ([`MAX_SERIAL_STAGES`]).
+    pub serial_stage_limit: usize,
+    /// Per-stage execution timeout in milliseconds ([`STAGE_TIMEOUT`]).
+    pub stage_timeout_ms: u64,
+    /// Cumulative timeout across a serial plugin chain in milliseconds ([`MAX_CHAIN_TIMEOUT`]).
+    pub chain_timeout_ms: u64,
+    /// External plugin memory and CPU usage are not measured.
+    pub measured: bool,
+}
+
+impl Default for PluginResourceSummary {
+    fn default() -> Self {
+        Self {
+            total_nodes: 0,
+            active_nodes: 0,
+            max_serial_depth: 0,
+            serial_stage_limit: MAX_SERIAL_STAGES,
+            stage_timeout_ms: STAGE_TIMEOUT.as_millis() as u64,
+            chain_timeout_ms: MAX_CHAIN_TIMEOUT.as_millis() as u64,
+            measured: false,
+        }
+    }
+}
+
+impl Project {
+    /// Summarizes the plugin nodes and serial chain depth of this workflow for the Resources screen.
+    pub fn plugin_resource_summary(&self) -> PluginResourceSummary {
+        let total_nodes = self
+            .graph
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "core.plugin")
+            .count();
+        let active_nodes = self.graph.plugin_routes().count();
+        let max_serial_depth = self.graph.max_plugin_chain_depth();
+        PluginResourceSummary {
+            total_nodes,
+            active_nodes,
+            max_serial_depth,
+            ..PluginResourceSummary::default()
+        }
+    }
+}
+
 /// An enabled output-only sink plugin branch resolved from the workflow graph.
 pub(crate) struct SinkBranch {
     pub(crate) branch: Branch,
@@ -131,6 +184,12 @@ impl Core {
     }
     pub fn plugin_fault(&self, plan: u64, node: &str) -> Option<Fault> {
         self.plugins.fault(plan, node)
+    }
+    /// Summarizes active plugins and serial execution limits for the active workflow.
+    pub fn plugin_resource_summary(&self) -> PluginResourceSummary {
+        self.active_project()
+            .map(|p| p.plugin_resource_summary())
+            .unwrap_or_default()
     }
     fn make_branch(&self, p: &Project, chain: Vec<Route>) -> Branch {
         let guard_routes = p.graph.stage_guard_routes(&chain);

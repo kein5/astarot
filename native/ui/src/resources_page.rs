@@ -163,6 +163,7 @@ pub struct ResourcesSnapshot {
     pub translation_reloading: bool,
     pub safe_mode: bool,
     pub deduction_gib: i64,
+    pub plugins: astarot_core::plugin::PluginResourceSummary,
 }
 
 impl ResourcesSnapshot {
@@ -232,6 +233,7 @@ fn assess(core: &std::sync::Arc<astarot_core::controller::Core>) -> ResourcesSna
         translation_reloading: core.local_translation_reloading(),
         safe_mode,
         deduction_gib,
+        plugins: core.plugin_resource_summary(),
         ..Default::default()
     }
 }
@@ -491,6 +493,40 @@ impl ResourcesPage {
                 show_ram(ui, theme, page, &snap, self.preview);
                 rule(ui, theme);
                 show_cpu(ui, theme, &snap);
+            });
+        });
+
+        // 5. External plugins (unmeasured load slot) and serial execution limits (ADR-032).
+        setting_group(ui, theme, &text::SECTION_PLUGINS.to_string(), |ui| {
+            ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.xsmall).children(|ui| {
+                let p = snap.plugins;
+                let active_line = tr!(
+                    text::PLUGIN_ACTIVE_SUMMARY,
+                    active = p.active_nodes,
+                    total = p.total_nodes
+                )
+                .to_string();
+                let serial_line = tr!(
+                    text::PLUGIN_SERIAL_LIMIT,
+                    depth = p.max_serial_depth,
+                    limit = p.serial_stage_limit
+                )
+                .to_string();
+                let timeout_line = tr!(
+                    text::PLUGIN_TIMEOUT_LIMIT,
+                    chain_sec = p.chain_timeout_ms / 1000,
+                    stage_sec = p.stage_timeout_ms / 1000
+                )
+                .to_string();
+                ui.text(active_line).w_fill().text_size(theme.typography.body);
+                ui.text(serial_line).w_fill().text_size(theme.typography.body);
+                ui.text(timeout_line).w_fill().text_size(theme.typography.body);
+                quiet_line_with_hint(
+                    ui,
+                    theme,
+                    &text::STATE_UNMEASURED.to_string(),
+                    &text::PLUGIN_UNMEASURED.to_string(),
+                );
             });
         });
 
@@ -2163,6 +2199,7 @@ mod tests {
             translation_reloading: true,
             safe_mode: true,
             deduction_gib: 4,
+            plugins: Default::default(),
         };
 
         let vram = build_memory_graph(&snap, &theme, Resource::Vram, Some(Feature::Rvc)).unwrap();

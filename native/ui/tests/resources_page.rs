@@ -499,6 +499,7 @@ fn snap_no_models() -> ResourcesSnapshot {
         translation_reloading: false,
         safe_mode: true,
         deduction_gib: 4,
+        plugins: Default::default(),
     }
 }
 
@@ -569,6 +570,7 @@ fn snap_multi_models() -> ResourcesSnapshot {
         translation_reloading: false,
         safe_mode: true,
         deduction_gib: 4,
+        plugins: Default::default(),
     }
 }
 
@@ -661,6 +663,7 @@ fn snap_over_budget() -> ResourcesSnapshot {
         translation_reloading: true,
         safe_mode: true,
         deduction_gib: 4,
+        plugins: Default::default(),
     }
 }
 

@@ -59,11 +59,29 @@ impl Use {
     }
 }
 
-/// The models of `project` in the order of its nodes. A node that needs none is left out.
-fn uses(project: &Project, outlook: &Outlook, held: &[Feature]) -> Vec<Use> {
-    let mut found: Vec<(Feature, Use)> = Vec::new();
+/// The models (and external plugins as an unmeasured slot) of `project` in the order of its nodes.
+fn uses(project: &Project, outlook: &Outlook, held: &[Feature], workflow_running: bool) -> Vec<Use> {
+    let mut found: Vec<(Option<Feature>, Use)> = Vec::new();
     for meta in build_node_catalog(project) {
         let Some(node) = project.graph.nodes.iter().find(|node| node.id == meta.id) else { continue };
+        if meta.kind == "core.plugin" {
+            let state = if workflow_running && project.graph.node_is_enabled_in_graph(&meta.id) {
+                State::Running
+            } else {
+                State::Stopped
+            };
+            let new = new_use(meta, Load::default(), false, state);
+            match found.iter_mut().find(|(other, each)| other.is_none() && each.kind == "core.plugin") {
+                None => found.push((None, new)),
+                Some((_, old)) => {
+                    old.nodes += 1;
+                    if old.state != State::Running && new.state == State::Running {
+                        old.state = State::Running;
+                    }
+                }
+            }
+            continue;
+        }
         let Some(feature) = feature_of(&meta.kind, is_listening(node, &project.graph)) else { continue };
         let index = feature_index(feature);
         // The prediction is of the engine in use. What another one would take is not known, unless
@@ -76,11 +94,11 @@ fn uses(project: &Project, outlook: &Outlook, held: &[Feature]) -> Vec<Use> {
         }
         // The two kinds of recognition share one server, unless Listening has its own.
         let recognition = |feature| matches!(feature, Feature::MicInput | Feature::Listening);
-        let same = |other: Feature| other == feature || !outlook.recognition_apart && recognition(other) && recognition(feature);
+        let same = |other: Option<Feature>| other.is_some_and(|other| other == feature || !outlook.recognition_apart && recognition(other) && recognition(feature));
         let state = if !in_use { State::Stopped } else if outlook.on[index] { State::Running } else if held.contains(&feature) { State::Held } else { State::Stopped };
         let new = new_use(meta, prediction.load, prediction.measured, state);
         match found.iter_mut().find(|(other, each)| each.kind == new.kind && same(*other)) {
-            None => found.push((feature, new)),
+            None => found.push((Some(feature), new)),
             Some((_, old)) => {
                 old.nodes += 1;
                 old.load = Load { vram: old.load.vram.max(new.load.vram), ram: old.load.ram.max(new.load.ram) };
@@ -144,7 +162,9 @@ impl NodeGraphViewState {
         let project = running.clone().unwrap_or_else(|| self.current_project(cx.projects));
         let held: Vec<Feature> = snap.held.iter().map(|held| held.feature).collect();
         let known = project.unresolved.is_empty();
-        let uses = snap.outlook.filter(|_| known).map(|outlook| uses(&project, &outlook, &held));
+        let workflow_running = running.is_some();
+        let uses = snap.outlook.filter(|_| known).map(|outlook| uses(&project, &outlook, &held, workflow_running));
+        let plugin_summary = project.plugin_resource_summary();
         // A PC without a GPU of its own runs everything in the main memory.
         let resource = if build_memory_graph(&snap, theme, Resource::Vram, None).is_some() || build_memory_graph(&snap, theme, Resource::Ram, None).is_none() {
             Resource::Vram
@@ -176,6 +196,29 @@ impl NodeGraphViewState {
                 }
             }));
         }
+        ui.key("plugin-limits", |ui| {
+            card(ui, theme, &words::PLUGIN_LIMITS_HEADING.to_string(), |ui| {
+                let small = theme.typography.description;
+                let serial = tr!(
+                    words::PLUGIN_LIMITS_SERIAL,
+                    depth = plugin_summary.max_serial_depth,
+                    limit = plugin_summary.serial_stage_limit
+                )
+                .to_string();
+                let timeout = tr!(
+                    words::PLUGIN_LIMITS_TIMEOUT,
+                    chain_sec = plugin_summary.chain_timeout_ms / 1000,
+                    stage_sec = plugin_summary.stage_timeout_ms / 1000
+                )
+                .to_string();
+                ui.text(serial).w_fill().text_size(theme.typography.body);
+                ui.text(timeout).w_fill().text_size(theme.typography.body);
+                ui.text(words::PLUGIN_LIMITS_UNMEASURED.to_string())
+                    .w_fill()
+                    .text_size(small)
+                    .text_color(theme.palette.description_text);
+            });
+        });
         ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
             // Do not offer a dead link in builds without the resource page.
             if let Some(page) = PageId::from_id("resources") {
@@ -362,7 +405,7 @@ mod tests {
         let (asr, translate) = (all("core.asr.speechcpp"), all("core.translate"));
         assert!(asr > 1 && translate > 1, "the default workflow has several of both");
         let mut looked = outlook([true, true, false, false, false, false]);
-        let shared = uses(&project, &looked, &[Feature::Rvc]);
+        let shared = uses(&project, &looked, &[Feature::Rvc], true);
         let recognition: Vec<_> = kinds(&shared).into_iter().filter(|(kind, ..)| *kind == "core.asr.speechcpp").collect();
         assert_eq!(recognition, [("core.asr.speechcpp", asr, State::Running)], "one server for both");
         assert!(kinds(&shared).contains(&("core.translate", translate, State::Running)));
@@ -373,13 +416,60 @@ mod tests {
         assert!(shared.iter().find(|each| each.kind == "core.translate").unwrap().title().contains(&translate.to_string()));
 
         looked.recognition_apart = true;
-        let apart = uses(&project, &looked, &[]);
+        let apart = uses(&project, &looked, &[], true);
         assert_eq!(kinds(&apart).iter().filter(|(kind, ..)| *kind == "core.asr.speechcpp").count(), 2);
         // An engine that runs elsewhere takes nothing here.
         looked.predictions[0].load = Load::default();
-        assert!(!kinds(&uses(&project, &looked, &[])).iter().any(|(kind, ..)| *kind == "core.translate"));
+        assert!(!kinds(&uses(&project, &looked, &[], true)).iter().any(|(kind, ..)| *kind == "core.translate"));
         looked.predictions[0].measured = false;
-        assert!(kinds(&uses(&project, &looked, &[])).iter().any(|(kind, ..)| *kind == "core.translate"), "not measured is not nothing");
+        assert!(kinds(&uses(&project, &looked, &[], true)).iter().any(|(kind, ..)| *kind == "core.translate"), "not measured is not nothing");
+    }
+
+    #[test]
+    fn resources_screen_shows_plugin_unmeasured_slot_and_serial_timeout_limits() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut projects = sample_projects();
+        let plugin_id = projects.default.graph.add_node("core.plugin", [400, 300]).unwrap();
+        let looked = outlook([false; 6]);
+        let rows = uses(&projects.default, &looked, &[], false);
+        let plugin_row = rows.iter().find(|u| u.kind == "core.plugin").expect("plugin row appears as unmeasured");
+        assert!(!plugin_row.measured);
+        assert_eq!(plugin_row.node, plugin_id);
+        assert_eq!(plugin_row.load, Load::default());
+
+        for width in [1280., 640.] {
+            let mut host = Host(NodeGraphView::new(), projects.clone(), width);
+            host.0.sidebar.show_resources();
+            host.0.resources = crate::resources_page::ResourcesSnapshot {
+                outlook: Some(outlook([false; 6])),
+                ..Default::default()
+            };
+            let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::new(width, 900., 1.).unwrap();
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            let tree = ctx.accessibility();
+            let texts: Vec<_> = tree.nodes.iter().flat_map(|(_, node)| [node.label(), node.value()]).flatten().map(str::to_owned).collect();
+            let expected_serial = tr!(
+                words::PLUGIN_LIMITS_SERIAL,
+                depth = 0usize,
+                limit = astarot_core::plugin::MAX_SERIAL_STAGES
+            )
+            .to_string();
+            let expected_timeout = tr!(
+                words::PLUGIN_LIMITS_TIMEOUT,
+                chain_sec = astarot_core::plugin::MAX_CHAIN_TIMEOUT.as_secs(),
+                stage_sec = astarot_core::plugin::STAGE_TIMEOUT.as_secs()
+            )
+            .to_string();
+            assert!(texts.contains(&words::PLUGIN_LIMITS_HEADING.to_string()), "{width}: {texts:?}");
+            assert!(texts.contains(&expected_serial), "{width}: {expected_serial} not in {texts:?}");
+            assert!(texts.contains(&expected_timeout), "{width}: {expected_timeout} not in {texts:?}");
+            assert!(texts.contains(&text::STATE_UNMEASURED.to_string()), "{width}: unmeasured badge missing");
+            assert!(tree.nodes.iter().all(|(_, node)| node.bounds().is_none_or(|bounds| bounds.x1 <= f64::from(width) + 0.5)), "{width} overflow");
+        }
     }
 
     struct Host(NodeGraphView, crate::io_flow::Projects, f32);
