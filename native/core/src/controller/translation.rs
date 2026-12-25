@@ -501,6 +501,7 @@ pub(crate) struct Translators {
     pub(crate) transport: Transport,
     endpoints: Endpoints,
     pub(crate) siwc: super::translation_siwc::SiwcState,
+    pub(crate) cli: super::translation_cli::CliState,
     clients: Mutex<HashMap<Provider, Live>>,
     /// How many times each provider's session was put in or dropped ([`Translators::commit`],
     /// [`Translators::forget`]). A check that read the saved address before it asked keeps what
@@ -547,6 +548,7 @@ impl Translators {
             transport: ports.transport.clone(),
             endpoints: ports.endpoints.clone(),
             siwc: super::translation_siwc::SiwcState::new(ports),
+            cli: super::translation_cli::CliState::new(),
             clients: Mutex::new(HashMap::new()),
             changes: Mutex::new(HashMap::new()),
             recent: Mutex::new(HashMap::new()),
@@ -1291,6 +1293,7 @@ impl Core {
         if !current() { return false; }
         self.translation.stop_generation.fetch_add(1, Ordering::AcqRel);
         self.translation.siwc.cancel_all();
+        self.translation.cli.cancel_all();
         for provider in Provider::ALL {
             self.translation.forget(provider);
         }
@@ -1604,6 +1607,20 @@ impl Core {
                 history,
                 instructions,
                 stop_generation,
+            );
+        }
+        if engine == super::translation_cli::EXTERNAL_CLI_ENGINE {
+            let common_instructions = self.config().read(keys::LLM_TRANSLATION_INSTRUCTIONS);
+            let instructions = custom_instructions
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&common_instructions);
+            return self.attempt_external_cli(
+                source_kind,
+                &source,
+                &target,
+                text,
+                history,
+                (!instructions.trim().is_empty()).then_some(instructions),
             );
         }
         if engine == LOCAL_ENGINE {
@@ -2004,6 +2021,9 @@ impl Core {
         if engine == super::translation_siwc::CHATGPT_PLAN_ENGINE {
             return Checked { available: self.chatgpt_plan_configured(), deferred: true, ..Checked::NONE };
         }
+        if engine == super::translation_cli::EXTERNAL_CLI_ENGINE {
+            return Checked { available: self.external_cli_configured(), deferred: true, ..Checked::NONE };
+        }
         let Some(provider) = Provider::from_engine(engine) else { return Checked::NONE };
         let config = self.config();
         let key = keys.has(engine);
@@ -2025,6 +2045,9 @@ impl Core {
         }
         if engine == super::translation_siwc::CHATGPT_PLAN_ENGINE {
             return self.ensure_chatgpt_plan();
+        }
+        if engine == super::translation_cli::EXTERNAL_CLI_ENGINE {
+            return self.external_cli_configured();
         }
         let Some(provider) = Provider::from_engine(engine) else { return false };
         if self.translation.session(provider).is_some() {
@@ -2128,6 +2151,9 @@ impl Core {
         }
         if engine == super::translation_siwc::CHATGPT_PLAN_ENGINE {
             return Checked { available: self.ensure_chatgpt_plan(), ..none };
+        }
+        if engine == super::translation_cli::EXTERNAL_CLI_ENGINE {
+            return Checked { available: self.external_cli_configured(), ..none };
         }
         // An engine without a client. The web translators Python let through (every request
         // failed) are not in the list any more (`languages::RETIRED_WEB_TRANSLATORS`).
@@ -2247,6 +2273,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.command("/set/data/selected_ctranslate2_weight_type", OPEN, |core, choice| core.set_weight_type(choice));
     b.with("/set/enable/translation", WAIT, |core, _| core.enable_translation());
     super::translation_siwc::add_siwc_routes(b);
+    super::translation_cli::add_cli_routes(b);
 }
 
 /// What the Python tests of the translation checked against the Python tables and the UI, held

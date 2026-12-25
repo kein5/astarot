@@ -1223,6 +1223,7 @@ impl Core {
         self.stop_plugins();
         self.stop_files();
         self.translation.siwc.cancel_all();
+        self.translation.cli.cancel_all();
         epoch
     }
 
@@ -1234,6 +1235,7 @@ impl Core {
         self.stop_plugins();
         self.stop_files();
         self.translation.siwc.cancel_all();
+        self.translation.cli.cancel_all();
         Some(next)
     }
 

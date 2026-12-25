@@ -48,6 +48,7 @@ fn with_official_apis(python: Map<String, Value>) -> Map<String, Value> {
             table.insert("Papago_API".into(), papago.clone());
         } else if engine == "OpenAI_API" {
             table.insert("ChatGPT_Plan".into(), openai.clone());
+            table.insert("External_CLI".into(), openai.clone());
         }
     }
     table

@@ -9,7 +9,7 @@ The codes that the core answers with a full error body, listed from the code tab
 - Default message: the English `message` that the core returns. In most cases the UI shows the text from `locales/` instead.
 - UI handling (frozen 0.8.x snapshot from `tests/contracts/ui.json`, independent of CPUI): the browser (`errors/backendErrorRoutes.ts`) has a route of its own for the code (how it is said, the value it rolls back, what it reads again, the fix it leads to). A code with this cell empty is handled on another path, such as audio or model downloads, or becomes a generic notice.
 
-## Codes (119)
+## Codes (127)
 
 | Code | Category | Default message | Severity | User action | UI handling |
 |---|---|---|---|---|---|
@@ -132,6 +132,14 @@ The codes that the core answers with a full error body, listed from the code tab
 | `AUTH_CHATGPT_PLAN_SCOPE_MISSING` | auth | The signed-in ChatGPT account did not grant direct translation permission | warning | required |  |
 | `MODEL_CHATGPT_PLAN_INVALID` | model | ChatGPT Plan model is not valid | warning | required |  |
 | `CHATGPT_PLAN_RATE_LIMITED` | translation | ChatGPT Plan usage limit reached; check your ChatGPT usage settings | warning | required |  |
+| `EXTERNAL_CLI_DISABLED` | translation | Enable External CLI translation in Experimental Features first | warning | required |  |
+| `EXTERNAL_CLI_CONSENT_REQUIRED` | translation | Confirm the external CLI warning and terms notice before enabling | warning | required |  |
+| `EXTERNAL_CLI_NOT_FOUND` | translation | Configured external CLI executable was not found | error | required |  |
+| `EXTERNAL_CLI_AUTH_FAILED` | auth | External CLI authentication failed; sign in using the CLI directly | error | required |  |
+| `EXTERNAL_CLI_RATE_LIMITED` | translation | External CLI usage or rate limit reached | warning | required |  |
+| `EXTERNAL_CLI_TIMEOUT` | translation | External CLI translation timed out | error |  |  |
+| `EXTERNAL_CLI_TOOL_CALL_REJECTED` | translation | External CLI attempted a tool call and was aborted | error |  |  |
+| `EXTERNAL_CLI_FAILED` | translation | External CLI translation failed | error |  |  |
 
 ---
 
@@ -142,7 +150,7 @@ The codes that the core answers with a full error body, listed from the code tab
 - 既定メッセージ: 中核が返す英語の`message`。UIは多くの場合`locales/`の文言に置き換えて表示する。
 - UIの個別処理（`tests/contracts/ui.json`に凍結した0.8.xの記録。CPUIは対象外）: ブラウザー版の`errors/backendErrorRoutes.ts`に専用の経路（言い方、値の巻き戻し、読み直し、直しへの案内）がある。空欄のコードは、音声やモデル取得など別の経路で処理されるか、汎用の通知になる。
 
-## コード（119件）
+## コード（127件）
 
 | コード | 分類 | 既定メッセージ | 重大度 | 利用者の対処 | UIの個別処理 |
 |---|---|---|---|---|---|
@@ -265,3 +273,11 @@ The codes that the core answers with a full error body, listed from the code tab
 | `AUTH_CHATGPT_PLAN_SCOPE_MISSING` | auth | The signed-in ChatGPT account did not grant direct translation permission | warning | 要 |  |
 | `MODEL_CHATGPT_PLAN_INVALID` | model | ChatGPT Plan model is not valid | warning | 要 |  |
 | `CHATGPT_PLAN_RATE_LIMITED` | translation | ChatGPT Plan usage limit reached; check your ChatGPT usage settings | warning | 要 |  |
+| `EXTERNAL_CLI_DISABLED` | translation | Enable External CLI translation in Experimental Features first | warning | 要 |  |
+| `EXTERNAL_CLI_CONSENT_REQUIRED` | translation | Confirm the external CLI warning and terms notice before enabling | warning | 要 |  |
+| `EXTERNAL_CLI_NOT_FOUND` | translation | Configured external CLI executable was not found | error | 要 |  |
+| `EXTERNAL_CLI_AUTH_FAILED` | auth | External CLI authentication failed; sign in using the CLI directly | error | 要 |  |
+| `EXTERNAL_CLI_RATE_LIMITED` | translation | External CLI usage or rate limit reached | warning | 要 |  |
+| `EXTERNAL_CLI_TIMEOUT` | translation | External CLI translation timed out | error |  |  |
+| `EXTERNAL_CLI_TOOL_CALL_REJECTED` | translation | External CLI attempted a tool call and was aborted | error |  |  |
+| `EXTERNAL_CLI_FAILED` | translation | External CLI translation failed | error |  |  |

@@ -134,9 +134,10 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // too: the Python backend had no launcher in VR to ask it. SAFE_MODE
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
 // TTS_ENGINE_VOICES too: the Python backend kept the voice of the engine in use alone.
-const CORE_ONLY_KEYS: [&str; 57] = [
+const CORE_ONLY_KEYS: [&str; 58] = [
     "CHATGPT_PLAN_HOST_ID",
     "CHATGPT_PLAN_CONSENT",
+    "EXTERNAL_CLI_TRANSLATION",
     "SELECTED_CHATGPT_PLAN_MODEL",
     "SEND_MESSAGE_TO_VRC_CONFIRMED",
     "WORKFLOW_CARD_DISMISSED",
@@ -207,6 +208,7 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
         assert_eq!(features.shift_remove("talk_ai_conversation"), Some(Value::Bool(false)));
         features.shift_remove("talk_ai_proxy");
         features.shift_remove("avatar_parameters");
+        features.shift_remove("external_cli_translation");
     }
     if let Some(Value::Object(hotkeys)) = saved.get_mut("HOTKEYS") {
         for slot in astarot_core::config::schema::SAVED_PHRASE_IDS {
@@ -510,6 +512,7 @@ fn the_lists_the_settings_are_checked_against_are_pythons() {
     }
     let after_openai = engines.iter().position(|e| e == "OpenAI_API").unwrap() + 1;
     engines.insert(after_openai, json!("ChatGPT_Plan"));
+    engines.insert(after_openai + 1, json!("External_CLI"));
     assert_eq!(config.get("SELECTABLE_TRANSLATION_ENGINE_LIST"), json!(engines));
     assert_eq!(config.get("SELECTABLE_OCR_SOURCE_LANGUAGE_LIST"), lists["selectable_ocr_source_languages"]);
     // Python's list less the weights no longer offered (#565).

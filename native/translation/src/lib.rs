@@ -16,6 +16,7 @@
 //!
 //! Nothing here logs. Errors are fixed codes: no key, URL or text is in them.
 
+pub mod cli;
 #[cfg(feature = "fake-server")]
 pub mod fake;
 pub mod http;

@@ -233,6 +233,15 @@ codes! {
     AuthChatgptPlanScopeMissing = "AUTH_CHATGPT_PLAN_SCOPE_MISSING" => reply(Auth, Warning, action: true, reported: false, "The signed-in ChatGPT account did not grant direct translation permission"),
     ModelChatgptPlanInvalid = "MODEL_CHATGPT_PLAN_INVALID" => reply(Model, Warning, action: true, reported: true, "ChatGPT Plan model is not valid"),
     ChatgptPlanRateLimited = "CHATGPT_PLAN_RATE_LIMITED" => reply(Translation, Warning, action: true, reported: false, "ChatGPT Plan usage limit reached; check your ChatGPT usage settings"),
+    /// Experimental external CLI translation provider.
+    ExternalCliDisabled = "EXTERNAL_CLI_DISABLED" => reply(Translation, Warning, action: true, reported: false, "Enable External CLI translation in Experimental Features first"),
+    ExternalCliConsentRequired = "EXTERNAL_CLI_CONSENT_REQUIRED" => reply(Translation, Warning, action: true, reported: false, "Confirm the external CLI warning and terms notice before enabling"),
+    ExternalCliNotFound = "EXTERNAL_CLI_NOT_FOUND" => reply(Translation, Error, action: true, reported: false, "Configured external CLI executable was not found"),
+    ExternalCliAuthFailed = "EXTERNAL_CLI_AUTH_FAILED" => reply(Auth, Error, action: true, reported: false, "External CLI authentication failed; sign in using the CLI directly"),
+    ExternalCliRateLimited = "EXTERNAL_CLI_RATE_LIMITED" => reply(Translation, Warning, action: true, reported: false, "External CLI usage or rate limit reached"),
+    ExternalCliTimeout = "EXTERNAL_CLI_TIMEOUT" => reply(Translation, Error, action: false, reported: false, "External CLI translation timed out"),
+    ExternalCliToolCallRejected = "EXTERNAL_CLI_TOOL_CALL_REJECTED" => reply(Translation, Error, action: false, reported: false, "External CLI attempted a tool call and was aborted"),
+    ExternalCliFailed = "EXTERNAL_CLI_FAILED" => reply(Translation, Error, action: false, reported: false, "External CLI translation failed"),
 
     // The failures of running voice features: failure(area).
     // The speech.cpp servers of recognition and speech ([`Area::SpeechServer`]).

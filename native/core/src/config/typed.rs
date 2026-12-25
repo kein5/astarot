@@ -39,7 +39,7 @@
 //! JSON, shaped by their checks.
 
 use super::{
-    AuthKeys, AvatarParameters, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, Invalid, MessageFormat, RouteSwitches, TabEngines,
+    AuthKeys, AvatarParameters, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, Invalid, MessageFormat, RouteSwitches, TabEngines,
     TargetLanguages, TranscriptionKeys, YourLanguages,
 };
 use super::talk_ai::ProxyOptions;
@@ -319,7 +319,7 @@ macro_rules! groups {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
             use super::{
-                AuthKeys, AvatarParameters, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, MessageFormat, ProxyOptions,
+                AuthKeys, AvatarParameters, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, MessageFormat, ProxyOptions,
                 RealtimeAsrSettings, RouteSwitches, Setting, SpeechServerSettings, TabEngines, TargetLanguages, TranscriptionKeys,
                 VoiceSettings, YourLanguages,
             };
@@ -496,6 +496,8 @@ groups! {
         chatgpt_plan_consent: bool = CHATGPT_PLAN_CONSENT,
         /// OAuth tokens kept only in the OS credential store (`SECRET_SETTINGS`).
         chatgpt_plan_tokens: String = CHATGPT_PLAN_TOKENS,
+        /// Experimental external CLI translation provider settings.
+        external_cli_translation: ExternalCliTranslation = EXTERNAL_CLI_TRANSLATION,
         groq_model: Option<String> = SELECTED_GROQ_MODEL,
         openrouter_model: Option<String> = SELECTED_OPENROUTER_MODEL,
         lmstudio_model: Option<String> = SELECTED_LMSTUDIO_MODEL,
@@ -911,12 +913,12 @@ mod tests {
         assert!(!features.is_on("tray_companion"), "an id that is not listed");
         assert_eq!(ExperimentalFeatures::from_stored(&json!([])), ExperimentalFeatures::default());
         // The form the check keeps: every listed id, a bool each.
-        assert!(ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false })));
+        assert!(ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "external_cli_translation": false })));
         assert!(!ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_proxy": true })), "an id left out");
         assert!(!ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": 1, "avatar_parameters": false })));
         let on = ExperimentalFeatures::from_stored(&json!({ "talk_ai_proxy": true }));
         assert_eq!(config.write(keys::EXPERIMENTAL_FEATURES, on.clone()), Ok(on.clone()));
-        assert_eq!(config.read_json(keys::EXPERIMENTAL_FEATURES), json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false }));
+        assert_eq!(config.read_json(keys::EXPERIMENTAL_FEATURES), json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "external_cli_translation": false }));
         assert!(config.experimental().is_on("talk_ai_proxy"));
 
         // A switch is on unless it says false; a name is the default unless one is given.

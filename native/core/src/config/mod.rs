@@ -30,7 +30,7 @@ pub use persistence::{
     infer_linux_ui_language, linux_ui_language_from_env, to_python_json, version_newer,
 };
 pub use objects::{
-    AvatarParameters, EngineVoices, ExperimentalFeatures, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
+    AvatarParameters, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
 };
 pub use astarot_tts::settings::EngineVoice;
 pub use service_keys::{
@@ -58,9 +58,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 
 /// Settings whose change ends what the translation history may reuse.
-const TRANSLATION_HISTORY_SETTINGS: [&str; 19] = [
+const TRANSLATION_HISTORY_SETTINGS: [&str; 20] = [
     "ENABLE_TRANSLATION", "SELECTED_TAB_NO", "SELECTED_TRANSLATION_ENGINES", "CTRANSLATE2_WEIGHT_TYPE", "AUTH_KEYS",
     "LMSTUDIO_URL", "OLLAMA_URL", "PAPAGO_CLIENT_ID", "OPENAI_COMPATIBLE_URL", "CHATGPT_PLAN_TOKENS",
+    "EXTERNAL_CLI_TRANSLATION",
     "SELECTED_PLAMO_MODEL", "SELECTED_GEMINI_MODEL", "SELECTED_OPENAI_MODEL", "SELECTED_CHATGPT_PLAN_MODEL",
     "SELECTED_GROQ_MODEL", "SELECTED_OPENROUTER_MODEL", "SELECTED_LMSTUDIO_MODEL", "SELECTED_OPENAI_COMPATIBLE_MODEL",
     "SELECTED_OLLAMA_MODEL",

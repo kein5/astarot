@@ -776,7 +776,13 @@ fn hotkeys() -> Check {
 /// `talk_ai` value cannot opt anyone in. Consent is still required for each start. A saved id that is no longer listed is dropped when the file is loaded.
 ///
 /// [`src-python/models/experimental_features.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/experimental_features.py
-pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["saved_phrases", "talk_ai_conversation", "talk_ai_proxy", "avatar_parameters"];
+pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &[
+    "saved_phrases",
+    "talk_ai_conversation",
+    "talk_ai_proxy",
+    "avatar_parameters",
+    "external_cli_translation",
+];
 
 fn experimental_features_default() -> Value {
     Value::Object(EXPERIMENTAL_FEATURE_IDS.iter().map(|id| (id.to_string(), Value::Bool(false))).collect())
@@ -801,6 +807,170 @@ fn normalize_experimental_features(ids: &[&str], value: &Value, current: &Value)
 fn experimental_features() -> Check {
     validated(|value, ctx| {
         normalize_experimental_features(EXPERIMENTAL_FEATURE_IDS, value, &ctx.get("EXPERIMENTAL_FEATURES"))
+    })
+}
+
+fn external_cli_translation_default() -> Value {
+    json!({
+        "preset": "codex",
+        "executable": "",
+        "args": [],
+        "model": "",
+        "effort": "low",
+        "output_format": "codex_jsonl",
+        "timeout_secs": astarot_translation::cli::DEFAULT_TIMEOUT_SECS,
+        "consent_confirmed": false,
+    })
+}
+
+fn is_safe_cli_string(value: &str, max_chars: usize) -> bool {
+    value.chars().count() <= max_chars && !value.chars().any(char::is_control)
+}
+
+/// `EXTERNAL_CLI_TRANSLATION`: experimental 1-translation-per-process external CLI provider.
+/// Partial updates merge with the current saved value; unknown fields, invalid presets (including
+/// `agy`), out-of-range timeouts (`5..=60`), or control characters reject the request.
+fn external_cli_translation() -> Check {
+    validated(|value, ctx| {
+        use astarot_translation::cli::{
+            CliEffort, CliOutputFormat, CliPreset, MAX_CUSTOM_ARGS, MAX_CUSTOM_ARG_CHARS,
+            MAX_EXECUTABLE_CHARS, MAX_MODEL_CHARS, MAX_TIMEOUT_SECS, MIN_TIMEOUT_SECS,
+        };
+        let given = value.as_object()?;
+        let allowed = [
+            "preset",
+            "executable",
+            "args",
+            "model",
+            "effort",
+            "output_format",
+            "timeout_secs",
+            "consent_confirmed",
+        ];
+        if given.keys().any(|k| !allowed.contains(&k.as_str())) {
+            return None;
+        }
+        let current = ctx.get("EXTERNAL_CLI_TRANSLATION");
+        let default = external_cli_translation_default();
+
+        let preset_str = match given.get("preset") {
+            Some(v) => {
+                let s = v.as_str()?;
+                CliPreset::parse(s)?.as_str()
+            }
+            None => current
+                .get("preset")
+                .and_then(Value::as_str)
+                .and_then(CliPreset::parse)
+                .unwrap_or_default()
+                .as_str(),
+        };
+        let executable = match given.get("executable") {
+            Some(v) => {
+                let s = v.as_str()?;
+                if !is_safe_cli_string(s, MAX_EXECUTABLE_CHARS) {
+                    return None;
+                }
+                s.to_string()
+            }
+            None => current
+                .get("executable")
+                .and_then(Value::as_str)
+                .filter(|s| is_safe_cli_string(s, MAX_EXECUTABLE_CHARS))
+                .unwrap_or("")
+                .to_string(),
+        };
+        let args: Vec<Value> = match given.get("args") {
+            Some(v) => {
+                let list = v.as_array()?;
+                if list.len() > MAX_CUSTOM_ARGS {
+                    return None;
+                }
+                let mut out = Vec::with_capacity(list.len());
+                for item in list {
+                    let s = item.as_str()?;
+                    if !is_safe_cli_string(s, MAX_CUSTOM_ARG_CHARS) {
+                        return None;
+                    }
+                    out.push(json!(s));
+                }
+                out
+            }
+            None => current
+                .get("args")
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(Value::as_str)
+                        .filter(|s| is_safe_cli_string(s, MAX_CUSTOM_ARG_CHARS))
+                        .take(MAX_CUSTOM_ARGS)
+                        .map(|s| json!(s))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        };
+        let model = match given.get("model") {
+            Some(v) => {
+                let s = v.as_str()?;
+                if !is_safe_cli_string(s, MAX_MODEL_CHARS) {
+                    return None;
+                }
+                s.to_string()
+            }
+            None => current
+                .get("model")
+                .and_then(Value::as_str)
+                .filter(|s| is_safe_cli_string(s, MAX_MODEL_CHARS))
+                .unwrap_or("")
+                .to_string(),
+        };
+        let effort_str = match given.get("effort") {
+            Some(v) => CliEffort::parse(v.as_str()?)?.as_str(),
+            None => current
+                .get("effort")
+                .and_then(Value::as_str)
+                .and_then(CliEffort::parse)
+                .unwrap_or_default()
+                .as_str(),
+        };
+        let format_str = match given.get("output_format") {
+            Some(v) => CliOutputFormat::parse(v.as_str()?)?.as_str(),
+            None => current
+                .get("output_format")
+                .and_then(Value::as_str)
+                .and_then(CliOutputFormat::parse)
+                .unwrap_or_else(|| CliPreset::parse(preset_str).unwrap_or_default().default_output_format())
+                .as_str(),
+        };
+        let timeout_secs = match given.get("timeout_secs") {
+            Some(v) => {
+                let n = v.as_u64()?;
+                if !(MIN_TIMEOUT_SECS..=MAX_TIMEOUT_SECS).contains(&n) {
+                    return None;
+                }
+                n
+            }
+            None => current
+                .get("timeout_secs")
+                .and_then(Value::as_u64)
+                .filter(|n| (MIN_TIMEOUT_SECS..=MAX_TIMEOUT_SECS).contains(n))
+                .unwrap_or_else(|| default["timeout_secs"].as_u64().unwrap()),
+        };
+        let consent_confirmed = match given.get("consent_confirmed") {
+            Some(v) => v.as_bool()?,
+            None => current.get("consent_confirmed").and_then(Value::as_bool).unwrap_or(false),
+        };
+
+        Some(json!({
+            "preset": preset_str,
+            "executable": executable,
+            "args": args,
+            "model": model,
+            "effort": effort_str,
+            "output_format": format_str,
+            "timeout_secs": timeout_secs,
+            "consent_confirmed": consent_confirmed,
+        }))
     })
 }
 
@@ -1173,6 +1343,7 @@ pub fn keys() -> Vec<Key> {
         key("CHATGPT_PLAN_TOKENS", managed(Ty::Str, false, |v, _| v.is_string())),
         key("CHATGPT_PLAN_HOST_ID", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|s| s.chars().count() <= 128 && !s.chars().any(char::is_control)))),
         key("CHATGPT_PLAN_CONSENT", b()),
+        key("EXTERNAL_CLI_TRANSLATION", external_cli_translation()),
         key("SELECTED_GROQ_MODEL", in_populated("SELECTABLE_GROQ_MODEL_LIST")),
         key("SELECTED_OPENROUTER_MODEL", in_populated("SELECTABLE_OPENROUTER_MODEL_LIST")),
         key("SELECTED_LMSTUDIO_MODEL", in_populated("SELECTABLE_LMSTUDIO_MODEL_LIST")),
@@ -1452,6 +1623,7 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("CHATGPT_PLAN_TOKENS", json!("")),
         ("CHATGPT_PLAN_HOST_ID", json!("")),
         ("CHATGPT_PLAN_CONSENT", json!(false)),
+        ("EXTERNAL_CLI_TRANSLATION", external_cli_translation_default()),
         ("SELECTED_GROQ_MODEL", Value::Null),
         ("SELECTED_OPENROUTER_MODEL", Value::Null),
         ("SELECTED_LMSTUDIO_MODEL", Value::Null),

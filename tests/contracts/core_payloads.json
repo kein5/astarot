@@ -9054,6 +9054,13 @@
           "available": false
         },
         {
+          "id": "External_CLI",
+          "origin": "builtin",
+          "name": "External_CLI",
+          "kind": "cloud",
+          "available": false
+        },
+        {
           "id": "LMStudio",
           "origin": "builtin",
           "name": "LMStudio",
@@ -10436,13 +10443,15 @@
       "saved_phrases": false,
       "talk_ai_conversation": false,
       "talk_ai_proxy": false,
-      "avatar_parameters": false
+      "avatar_parameters": false,
+      "external_cli_translation": false
     },
     "/set/data/experimental_features": {
       "saved_phrases": false,
       "talk_ai_conversation": false,
       "talk_ai_proxy": false,
-      "avatar_parameters": false
+      "avatar_parameters": false,
+      "external_cli_translation": false
     },
     "/get/data/talk_ai_proxy_options": {
       "resume_seconds": 20,

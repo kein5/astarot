@@ -31,6 +31,8 @@ SITES = {
     "native/core/src/controller/files.rs": "appimage::restore_host_environment(",
     # Final-text plugins must inherit neither AppImage paths nor private host variables.
     "native/core/src/plugin/text_runner.rs": ".env_clear(",
+    # Experimental external CLI translation uses env_clear + allowlist and restores host PATH.
+    "native/core/src/controller/translation_cli.rs": ".env_clear(",
     "native/core/src/gpu_memory/linux.rs": "appimage::restore_host_environment(",
     "native/ops/src/downloads/hardware.rs": "appimage::restore_host_environment(",
     # The CPUI app's links, handed to `xdg-open` or `gio`.
