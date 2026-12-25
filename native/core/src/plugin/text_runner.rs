@@ -477,8 +477,13 @@ impl Branch {
         ))
     }
     /// Runs a branch ending in an output-only `text.sink` stage, discarding any output text.
+    #[cfg(test)]
     pub(crate) fn run_sink(&self, text: &str) -> Result<(), Fault> {
-        let chain_deadline = Instant::now() + MAX_CHAIN_TIMEOUT;
+        self.run_sink_with_budget(text, MAX_CHAIN_TIMEOUT)
+    }
+    /// Runs a sink branch within `budget` (capped at [`MAX_CHAIN_TIMEOUT`]).
+    pub(crate) fn run_sink_with_budget(&self, text: &str, budget: Duration) -> Result<(), Fault> {
+        let chain_deadline = Instant::now() + budget.min(MAX_CHAIN_TIMEOUT);
         let mut current = text.to_owned();
         let last_idx = self.routes.len().saturating_sub(1);
         for idx in 0..self.routes.len() {

@@ -27,7 +27,7 @@ pub mod plan;
 use super::routes::{Builder, WAIT};
 use super::{ok, Core};
 use crate::errors::{ErrorReply, UiErrorCode};
-use crate::plugin::{Branch, Fault, StageCache};
+use crate::plugin::{Branch, Fault, MAX_CHAIN_TIMEOUT, StageCache};
 use crate::protocol::Reply;
 use serde_json::{json, Map, Value};
 use std::fs::{File, OpenOptions};
@@ -512,10 +512,15 @@ struct Transform {
 }
 
 impl Transform {
-    fn start(branch: Branch, line: String) -> Self {
+    fn start(branch: Branch, line: String, budget: std::time::Duration) -> Self {
         let branch = Arc::new(branch);
         let worker = Arc::clone(&branch);
-        Self { branch, answer: std::thread::Builder::new().name("chatbox-plugin".into()).spawn(move || worker.run(&line)) }
+        Self {
+            branch,
+            answer: std::thread::Builder::new()
+                .name("chatbox-plugin".into())
+                .spawn(move || worker.run_with_budget(&line, budget).map(|(out, _)| out)),
+        }
     }
 
     /// Waits for the answer, for as long as [`Branch::run`] does. Without a thread there is none,
@@ -538,6 +543,7 @@ impl CaptionTask {
         branch: Branch,
         inputs: Vec<String>,
         transforms_translation: bool,
+        budget: std::time::Duration,
         alive: Arc<dyn Fn() -> bool + Send + Sync>,
     ) -> Self {
         let branch = Arc::new(branch.with_cancel(alive));
@@ -548,7 +554,7 @@ impl CaptionTask {
             answer: std::thread::Builder::new()
                 .name("caption-plugin".into())
                 .spawn(move || {
-                    let mut remaining = crate::plugin::MAX_CHAIN_TIMEOUT;
+                    let mut remaining = budget;
                     let mut outputs = Vec::with_capacity(inputs.len());
                     for input in inputs {
                         if input.trim().is_empty() {
@@ -583,6 +589,7 @@ impl SinkTask {
     fn start(
         branch: Branch,
         text: String,
+        budget: std::time::Duration,
         alive: Arc<dyn Fn() -> bool + Send + Sync>,
     ) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -593,7 +600,7 @@ impl SinkTask {
             answer: Some(
                 std::thread::Builder::new()
                     .name("sink-plugin".into())
-                    .spawn(move || branch.run_sink(&text)),
+                    .spawn(move || branch.run_sink_with_budget(&text, budget)),
             ),
         }
     }
@@ -1181,6 +1188,7 @@ impl Core {
                     pre_sink_tasks.push(SinkTask::start(
                         branch,
                         message.to_owned(),
+                        MAX_CHAIN_TIMEOUT,
                         Arc::clone(&sink_alive),
                     ));
                 }
@@ -1216,13 +1224,47 @@ impl Core {
             self.speak(SpeechStage::Original, spec, &snapshot, id.as_ref(), message, &[], voice, &current, &mut failures);
         }
 
+        // Pre-translation plugin chain (Tier 3, ADR-032): transforms text before `core.translate`
+        // and passes the remaining cumulative chain budget to downstream post-translation plugins.
+        // Failure, blank output or word-filter rejection stops the translated branch without
+        // falling back to translating the original text.
+        let mut post_translate_budget = MAX_CHAIN_TIMEOUT;
+        let mut pre_translate_failed = false;
+        let mut translate_input: Option<String> = None;
+        if translate && feature_enabled && current()
+            && let Some(pre_branch) = active_project
+                .as_ref()
+                .and_then(|p| self.plugin_pre_translate_branch(p, spec.kind))
+        {
+            let pre_branch = pre_branch
+                .with_cache(Arc::clone(&stage_cache))
+                .with_cancel(Arc::clone(&sink_alive));
+            match pre_branch.run_with_budget(message, MAX_CHAIN_TIMEOUT) {
+                Ok((transformed, remaining))
+                    if current()
+                        && pre_branch.accepts_output(&transformed)
+                        && pre_branch.delivery_guard().is_some() =>
+                {
+                    post_translate_budget = remaining;
+                    translate_input = Some(transformed);
+                }
+                _ => {
+                    pre_translate_failed = true;
+                    if current() {
+                        self.output_failed("translation", spec, id.as_ref(), &current, &mut failures);
+                    }
+                }
+            }
+        }
+
         // Translation
         let mut translations: Vec<String> = Vec::new();
         let mut outcomes: Vec<super::translation::Translated> = Vec::new();
         let mut translate_ms = 0;
-        if translate {
+        if translate && !pre_translate_failed {
             let translate_started = Instant::now();
-            let result = self.translate_message(spec, &snapshot, message, voices);
+            let input_for_translate = translate_input.as_deref().unwrap_or(message);
+            let result = self.translate_message(spec, &snapshot, input_for_translate, voices);
             translate_ms = translate_started.elapsed().as_millis();
             if !current() || result.is_err() {
                 // Slow translation is kept even when the message goes no further.
@@ -1283,7 +1325,7 @@ impl Core {
             self.file_text_with_cache(spec.kind, admitted_at, interval, first, true, Some(&stage_cache));
         }
         let mut post_sink_tasks: Vec<SinkTask> = Vec::new();
-        if feature_enabled && current() && !post_sinks.is_empty() {
+        if feature_enabled && current() && !post_sinks.is_empty() && !pre_translate_failed {
             let sink_text = if translate && !translations.is_empty() {
                 let successful: Vec<&str> = outcomes
                     .iter()
@@ -1305,6 +1347,7 @@ impl Core {
                     post_sink_tasks.push(SinkTask::start(
                         branch,
                         text.clone(),
+                        post_translate_budget,
                         Arc::clone(&sink_alive),
                     ));
                 }
@@ -1486,6 +1529,13 @@ impl Core {
                     if spec.format == "SEND" {
                         payload.insert("delivery_reason".into(), json!("vrchat_off"));
                     }
+                } else if pre_translate_failed && route.translate {
+                    // A pre-translation plugin feeding this translated chatbox branch stopped.
+                    // Never fall back to sending the untransformed original text.
+                    Self::io_trace_chatbox(trace.as_ref(), "withheld");
+                    if spec.realtime && spec.kind == "mic" {
+                        payload.insert("delivery_outcome".into(), json!("not_delivered"));
+                    }
                 } else if current() {
                     let plugin = self.active_project().and_then(|p| self.plugin_branch(&p, spec.kind, "core.chatbox"));
                     if let Some(branch) = plugin {
@@ -1506,7 +1556,8 @@ impl Core {
                         };
                         #[cfg(test)]
                         self.received_by("plugin");
-                        let running = Transform::start(branch, input);
+                        let budget = if translated { post_translate_budget } else { MAX_CHAIN_TIMEOUT };
+                        let running = Transform::start(branch, input, budget);
                         transforming = Some((gate, sequence, route, running));
                     } else {
                         send_chatbox(gate, sequence, route, None, &mut payload, &mut failures);
@@ -1517,11 +1568,16 @@ impl Core {
 
         // Caption plugin (Tier 2, ADR-032): starts concurrently with chatbox and other outputs
         // so slow caption plugins never block chatbox, TTS, WebSocket or files.
+        let mut caption_suppressed_by_pre_translate = false;
         let caption_task = if feature_enabled && current() {
             active_project
                 .as_ref()
                 .and_then(|p| self.plugin_caption_branch(p, spec.kind))
-                .map(|cap| {
+                .and_then(|cap| {
+                    if cap.after_translate && pre_translate_failed {
+                        caption_suppressed_by_pre_translate = true;
+                        return None;
+                    }
                     let transforms_translation =
                         cap.after_translate && snapshot.translation_enabled && !translations.is_empty();
                     let inputs = if transforms_translation {
@@ -1529,16 +1585,25 @@ impl Core {
                     } else {
                         vec![message.to_owned()]
                     };
-                    CaptionTask::start(
+                    let budget = if cap.after_translate {
+                        post_translate_budget
+                    } else {
+                        MAX_CHAIN_TIMEOUT
+                    };
+                    Some(CaptionTask::start(
                         cap.branch.with_cache(Arc::clone(&stage_cache)),
                         inputs,
                         transforms_translation,
+                        budget,
                         Arc::clone(&sink_alive),
-                    )
+                    ))
                 })
         } else {
             None
         };
+        if caption_suppressed_by_pre_translate {
+            payload.insert("desktop_caption".into(), json!(false));
+        }
 
         // The translated speech, before the outputs that take time: drawing a VR overlay's
         // picture takes tens of milliseconds, and the voice would wait for it (#556). Each request
@@ -1651,7 +1716,7 @@ impl Core {
         };
         if feature_enabled {
             // The VR overlay (runs synchronously when no caption plugin is attached)
-            if caption_task.is_none() {
+            if caption_task.is_none() && !caption_suppressed_by_pre_translate {
                 draw_overlays(message, &translations, &readings_message, &readings_translations, None, &mut failures);
             }
 

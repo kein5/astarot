@@ -165,4 +165,14 @@ impl Core {
             after_translate,
         })
     }
+    pub(crate) fn plugin_pre_translate_branch(&self, p: &Project, source: &str) -> Option<Branch> {
+        let chain = p.graph.plugin_pre_translate_chain(source)?;
+        Some(self.plugins.branch(
+            self.plugin_root(),
+            p.id,
+            chain,
+            self.log().clone(),
+            self.config().clone(),
+        ))
+    }
 }

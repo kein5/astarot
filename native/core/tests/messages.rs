@@ -2353,3 +2353,120 @@ fn caption_plugin_preserves_multitarget_slots_and_regenerates_readings() {
     assert_eq!(shown.languages["2"]["language"], json!("French"));
     run.ui.stop();
 }
+
+#[cfg(unix)]
+#[test]
+fn pre_and_post_translate_plugin_pipeline_transforms_and_stops_branch_on_pre_failure() {
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "SEND_ONLY_TRANSLATED_MESSAGES": true,
+        }),
+        None,
+    );
+    run.translate_with_deepl();
+    run.ui.ok("/set/disable/translation", None);
+    let core = run.ui.backend.core().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let sink_log = dir.path().join("direct-sink.log");
+    let manifest = json!({
+        "id": "org.example.txpipe",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "txpipe",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "pre", "name": "Pre", "category": "transform", "kind": "text.final"},
+            {"id": "pre_fail", "name": "Pre Fail", "category": "transform", "kind": "text.final"},
+            {"id": "post", "name": "Post", "category": "transform", "kind": "text.final"},
+            {"id": "direct_sink", "name": "Direct Sink", "category": "sink", "kind": "text.sink"}
+        ]
+    });
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("txpipe"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"pre_fail\"'; then\n  exit 1\nfi\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"direct_sink\"'; then\n  printf '%s\\n' \"$line\" >> '{}'\n  printf '{{}}\\n'\n  exit 0\nfi\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"pre\"'; then\n  printf '{{\"text\":\"PRE(%s)\"}}\\n' \"$text\"\nelse\n  printf '{{\"text\":\"POST(%s)\"}}\\n' \"$text\"\nfi\n",
+            sink_log.display(),
+        ),
+    )
+    .unwrap();
+    let entry = core
+        .install_plugin(&astarot_core::plugin::Candidate::read(dir.path()).unwrap(), None)
+        .unwrap()
+        .entry;
+
+    let build = |pre_node: &str| {
+        let mut p = core.default_project().duplicate(format!("tx-{pre_node}"));
+        p.graph.nodes.clear();
+        p.graph.edges.clear();
+        let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+        let pre = p.graph.add_node("core.plugin", [180, 0]).unwrap();
+        let tx = p.graph.add_node("core.translate", [360, 0]).unwrap();
+        p.graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == tx)
+            .unwrap()
+            .settings
+            .insert("translate".into(), json!(true));
+        let post = p.graph.add_node("core.plugin", [540, 0]).unwrap();
+        let cb = p.graph.add_node("core.chatbox", [720, 0]).unwrap();
+        let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+        cb_node.confirm_consent();
+        cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+        cb_node.settings.insert("enabled".into(), json!(true));
+        let sink = p.graph.add_node("core.plugin", [180, 180]).unwrap();
+        entry.bind_node(&mut p, &pre, Some(pre_node)).unwrap();
+        entry.bind_node(&mut p, &post, Some("post")).unwrap();
+        entry.bind_node(&mut p, &sink, Some("direct_sink")).unwrap();
+        p.graph.connect_ports(&chat, "text", &pre, "text").unwrap();
+        p.graph.connect_ports(&pre, "text", &tx, "text").unwrap();
+        p.graph.connect_ports(&tx, "text", &post, "text").unwrap();
+        p.graph.connect_ports(&post, "text", &cb, "text").unwrap();
+        p.graph.connect_ports(&chat, "text", &sink, "text").unwrap();
+        core.enable_plugin(&mut p, &pre).unwrap();
+        core.enable_plugin(&mut p, &post).unwrap();
+        core.enable_plugin(&mut p, &sink).unwrap();
+        core.save_project(p).unwrap()
+    };
+
+    // 1. Pre-translate -> DeepL -> Post-translate -> Chatbox runs end-to-end in order.
+    let p_ok = build("pre");
+    assert!(core.select_project(p_ok, core.delivery_epoch()));
+    run.ui.ok("/set/enable/translation", None);
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "tx1", "message": "hello"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    assert_eq!(
+        run.chatbox_text(Duration::from_secs(5)).as_deref(),
+        Some("POST(deepl-free:EN-US:PRE(hello))")
+    );
+
+    // 2. Failing pre-translate plugin withholds translated chatbox without fallback, while the
+    // independent direct sink sibling still receives the original text.
+    run.ui.ok("/set/disable/translation", None);
+    let _ = std::fs::remove_file(&sink_log);
+    let p_fail = build("pre_fail");
+    assert!(core.select_project(p_fail, core.delivery_epoch()));
+    run.ui.ok("/set/enable/translation", None);
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "tx2", "message": "hello"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert!(
+        reply["result"]["output_failures"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|f| f["output"] == "translation")),
+        "{reply}"
+    );
+    assert_eq!(
+        run.chatbox_text(Duration::from_millis(200)),
+        None,
+        "failed pre-translate plugin must not fall back to sending original text to chatbox"
+    );
+    let logged = std::fs::read_to_string(&sink_log).unwrap();
+    assert!(logged.contains("\"hello\""), "independent sibling sink still ran: {logged}");
+    run.ui.stop();
+}
