@@ -52,7 +52,7 @@ pub fn is_local_ip(ip: IpAddr) -> bool {
 /// digits and hyphens before `.local`.
 fn is_mdns_name(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
-    let host = host.trim_end_matches('.');
+    let host = host.strip_suffix('.').unwrap_or(&host);
     let Some(name) = host.strip_suffix(".local") else { return false };
     !name.is_empty()
         && name.split('.').all(|label| {
@@ -69,8 +69,10 @@ fn is_mdns_name(host: &str) -> bool {
 /// A `.local` name is checked again when it is looked up: [`open_url`](crate::open_url) connects
 /// over plain HTTP only to the addresses of [`is_local_ip`].
 pub fn is_local_host(host: &str) -> bool {
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    if host.to_ascii_lowercase().trim_end_matches('.') == "localhost" {
+    if let Some(inner) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return inner.parse::<Ipv6Addr>().is_ok_and(|ip| is_local_ip(IpAddr::V6(ip)));
+    }
+    if host.strip_suffix('.').unwrap_or(host).eq_ignore_ascii_case("localhost") {
         return true;
     }
     match host.parse::<IpAddr>() {
@@ -199,6 +201,24 @@ mod tests {
             assert!(!is_local_host(public), "{public}");
         }
         assert!(Url::parse("http://studio.local:1234/v1").is_ok());
+    }
+
+    #[test]
+    fn multiple_trailing_dots_and_malformed_brackets_are_refused() {
+        for ok in ["localhost.", "LOCALHOST.", "studio.local.", "[::1]", "[fd12::1]", "[fe80::1]"] {
+            assert!(is_local_host(ok), "{ok}");
+        }
+        for bad in [
+            "localhost..", "LOCALHOST...", "studio.local..", "studio.local...",
+            "[[127.0.0.1]]", "[127.0.0.1]", "[localhost]", "127.0.0.1]", "[127.0.0.1",
+            "[studio.local]", "[[::1]]", "[::1", "::1]", "[2001:db8::1]",
+        ] {
+            assert!(!is_local_host(bad), "{bad}");
+        }
+        assert!(Url::parse("http://localhost./").is_ok());
+        assert!(Url::parse("http://studio.local./").is_ok());
+        assert_eq!(Url::parse("http://localhost../"), Err(InvalidUrl));
+        assert_eq!(Url::parse("http://studio.local.../"), Err(InvalidUrl));
     }
 
     mod properties {
