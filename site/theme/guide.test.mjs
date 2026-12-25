@@ -73,30 +73,14 @@ for (const lang of ['en', 'ja']) {
     }
   })
 
-  test(`${lang} mute instructions distinguish 0.8.0 from the beta`, async () => {
-    const beta = lang === 'en' ? /\bbeta\b/i : /ベータ/
-    const legacy = lang === 'en' ? /top of the main screen/i : /メイン画面の上/
+  test(`${lang} mute instructions point to the workflow editor`, async () => {
     const current = lang === 'en' ? /bottom bar/i : /下部バー/
+    const speaker = lang === 'en' ? /speaker button/i : /スピーカー/
     for (const file of ['guide/windows-audio', 'guide/troubleshooting', 'features/quick-chat', 'features/tts']) {
       const html = await readFile(new URL(`${file}.html`, root), 'utf8')
       const lines = guideLines(html)
-      if (file === 'features/quick-chat') {
-        assert.ok(lines.some(line => beta.test(line) && current.test(line)), file)
-      } else {
-        const sections = guideSections(html).filter(section => section.lines.some(line => current.test(line)))
-        assert.ok(sections.length, file)
-        for (const { heading, notice } of sections) {
-          assert.match(heading, lang === 'en' ? /\(beta\)$/ : /（ベータ）$/, file)
-          assert.match(notice, lang === 'en' ? /^Beta\b.*0\.10\.0/ : /^ベータ.*0\.10\.0/, `${file}: ${heading}`)
-        }
-      }
-      const old = lines.find(line => legacy.test(line) && /mute|ミュート/i.test(line))
-      assert.ok(old, file)
-      if (file === 'guide/windows-audio') {
-        assert.match(old, /0\.8\.0/)
-        assert.match(old, lang === 'en' ? /unrecognized cables/i : /仮想ケーブルと判定できない/)
-      }
-      if (file === 'guide/troubleshooting') assert.ok(lines.some(line => line.startsWith('0.8.0')), file)
+      assert.ok(lines.some(line => speaker.test(line) && current.test(line)), file)
+      assert.doesNotMatch(html, /\(beta\)|（ベータ）|0\.10\.0-beta/i, file)
     }
   })
 

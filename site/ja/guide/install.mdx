@@ -1,8 +1,8 @@
 # インストール
 
-配布物は[GitHub Releases](https://github.com/kein5/astarot/releases)にあります。正式版には「Latest」の印が付きます。ベータ版は「Pre-release」として公開しています。対応するOSと、機能ごとに必要なメモリ、GPU、空き容量は[動作環境と必要スペック](requirements)にあります。
+配布物は[GitHub Releases](https://github.com/kein5/astarot/releases)にあります。正式版には「Latest」の印が付きます。対応するOSと、機能ごとに必要なメモリ、GPU、空き容量は[動作環境と必要スペック](requirements)にあります。
 
-[0.9.0正式版](https://github.com/kein5/astarot/releases/tag/v0.9.0)はCPUI版です。起動すると設定画面が開きます。メッセージを送るにはトレイのメニューからコントロールパネルを開くか、入力の小窓を使います。デスクトップの会話ログとおしゃべりAIは使えません。
+[初期設定](./first-setup)を済ませ、サイドバーでワークフローを開くとノードグラフが表示されます。文はトレイのコントロールパネルか入力の小窓から送ります。結果はサイドバーの「ログ」で確認できます。
 
 Windowsはこのすぐ下、Linuxは[Linuxの節](#linux)にあります。
 
@@ -68,7 +68,7 @@ AppImageの起動には通常<Term tip="アプリがカーネルを変えずに�
 
 ### tar.gz
 
-展開した`ASTAROT`フォルダーの中身は一緒に置いてください。0.9.0はGTKやWebKitGTKを使いません。tar.gz版を起動する前に、[Linuxのtar.gz版に必要なライブラリ](requirements#linuxのtargz版に必要なライブラリ)をインストールしてください。
+展開した`ASTAROT`フォルダーの中身は一緒に置いてください。ASTAROTはGTKやWebKitGTKを使いません。tar.gz版を起動する前に、[Linuxのtar.gz版に必要なライブラリ](requirements#linuxのtargz版に必要なライブラリ)をインストールしてください。
 
 ```sh
 tar -xzf ASTAROT-<バージョン>-linux-x64-release.tar.gz
@@ -123,22 +123,11 @@ Free code signing provided by SignPath.io, certificate by SignPath Foundation
 - コミットとレビューの担当はkein5（保守担当者）です。
 - 署名の承認者はkein5（リポジトリの所有者）です。
 
-ASTAROTは、ご自身が求めた場合を除き、ネットワーク上のほかのシステムに情報を送りません。例外は起動時の更新確認と、Windows版の0.8.xでWebView2が安全性の確認や更新のためにMicrosoftへ接続する場合です。
+通信の内容とプラグインの権限は[プライバシー](./privacy)で確認できます。
 
 ## 更新
 
-Stableに切り替えても、前の版やその設定には戻りません。
-
-::: warning LinuxのAppImageでBetaを選ぶ前に
-1. ASTAROTを終了する前に、上の保存先の表を参考に、実際に使っている設定用とデータ用のフォルダーを確認します。環境変数を設定していなくても、保存先ごとに確認してください。`ASTAROT_CONFIG_DIR`や`ASTAROT_DATA_DIR`で直接指定していない保存先では、`vrct-vox`と`astarot`が別々のフォルダーで、`astarot`に`storage_migration.json`がなければ、アプリは`vrct-vox`を使い続けます。
-2. ASTAROTを終了し、今使っているAppImageを保存します。確認した両フォルダーの元の場所を控えて、それぞれ別の場所にコピーします。取得したモデルは設定用フォルダーの`downloaded_models`にあります。
-3. 前の版に戻すときはベータ版を終了し、ベータ版のAppImageと両フォルダーをそれぞれ別の場所に移します。バックアップから元の場所にAppImageと両フォルダーをコピーし、前の版のAppImageを起動します。
-
-フォルダーを復元しても、OSの資格情報ストアにあるAPIキーは元に戻りません。ベータ版でキーを変更すると、前の版でも変更後のキーを使います。必要に応じて以前のキーを入力し直してください。
-
-:::
-
-「設定」→「アップデート」で更新を確認します。「アップデートのチャンネル」を選べる場合はStableかBetaを選びます。「起動時に更新を確認する」をオンにすると自動で確認します。
+「設定」→「アップデート」で更新を確認します。「アップデートのチャンネル」を選べる場合はStableを選びます。「起動時に更新を確認する」をオンにすると自動で確認します。
 
 | 入れ方 | 更新のしかた |
 |---|---|

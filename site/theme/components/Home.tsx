@@ -21,10 +21,10 @@ interface Action {
 // Rspress renders the product name in a span. Keep its hero styles on a real heading.
 export function HomeHero() {
   const { frontmatter } = useFrontmatter()
-  const { hero, releaseNote, betaLink } = frontmatter as {
+  const { hero, releaseNote, installLink } = frontmatter as {
     hero: { name: string; text: string; tagline: string }
     releaseNote: string
-    betaLink: string
+    installLink: string
   }
   const lang = useLang()
   return (
@@ -37,7 +37,7 @@ export function HomeHero() {
         <p className="rp-home-hero__tagline">{hero.tagline}</p>
         <HomeActions />
         <p className={styles.release}>
-          {releaseNote} <a href={withBase(`/${lang}/guide/install`)}>{betaLink}</a>
+          {releaseNote} <a href={withBase(`/${lang}/guide/install`)}>{installLink}</a>
         </p>
       </div>
       <div className="rp-home-hero__image"><HomeMascot /></div>

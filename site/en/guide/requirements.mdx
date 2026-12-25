@@ -4,7 +4,7 @@ The load figures on this page were measured by running ASTAROT 0.8.0. They show 
 
 ## Operating systems
 
-Version 0.9.0 uses CPUI. Only the older 0.8.x interface requires WebView2 on Windows or GTK 3 and WebKitGTK 4.1 on Linux.
+ASTAROT uses CPUI and Segal. It runs without WebView2, GTK or WebKitGTK.
 
 | OS | Requirements |
 |---|---|
@@ -147,7 +147,7 @@ The following have not been measured yet. This page will be updated as the figur
 
 ## Checking usage in the app
 
-In 0.8.0, look above the settings button at the bottom left of the main window. It shows how much GPU memory (VRAM) and main memory (RAM) ASTAROT uses and its share of the CPU. Press it to see each part of ASTAROT, the other apps and the limit that leaves room for VRChat. The limit is the size of each memory less "Memory to leave for VRChat and the rest of the PC" under Settings → "Advanced" (4 GB by default). Once ASTAROT passes the limit, the stripe at its left changes color and it says "Using VRChat's share". Once the GPU memory or the main memory of the whole PC is nearly full, it says "Memory nearly full". When the column is narrowed to icons, only the color changes. The CPU figure there is a share of the whole processor (100% = every core busy), not a count of cores as in the tables on this page. In VR, open "More windows" → "PC usage". With the hexagram on, its two rings change color at the same points, and pointing at its middle shows the GPU memory figure (the main memory on a PC with no separate GPU).
+In VR, use the memory icon on the top row of the wrist launcher to check memory use.
 
 Before you turn on a feature, point at its switch, or move to it with the keyboard, to see what turning it on is expected to add. One bar for the GPU memory and one for the main memory show what is in use now, with what this feature adds striped on top. The part past the limit that leaves room for VRChat is amber, and the part past the whole memory is red. The figures are written under each bar, then the CPU load as light, medium or heavy. Used together with chat reading, the CPU load can be more than the two added up, and the switch says so. The figures come from measuring each model on one PC, so what your PC uses can differ. A model that has not been measured yet is not counted, and the switch says so.
 
