@@ -105,6 +105,8 @@ pub struct CardPortSpec<'a> {
     pub label: &'a str,
     pub color: Color,
     pub state: PortVisualState,
+    /// True for multi-input ports so they render with a distinct non-color shape (vertical capsule).
+    pub multi: bool,
 }
 
 /// What one node card shows.
@@ -450,7 +452,7 @@ pub fn paint_card_frame(
     let port_font = Font::ui(theme.typography.description);
     for (idx, port) in spec.in_ports.iter().enumerate() {
         let (cx, cy) = port_center_widget(PortDirection::In, idx);
-        paint_port_circle(p, (cx, cy), port, content_alpha, palette.focus);
+        paint_port_circle(p, (cx, cy), port, content_alpha, palette.focus, palette.surface);
         if spec.show_detail {
             let label_alpha = match port.state {
                 PortVisualState::Incompatible => INCOMPATIBLE_PORT_OPACITY,
@@ -465,7 +467,7 @@ pub fn paint_card_frame(
     for (idx, port) in spec.out_ports.iter().enumerate() {
         let (_, cy) = port_center_at(width, PortDirection::Out, idx);
         let cx = ox + width;
-        paint_port_circle(p, (cx, cy), port, content_alpha, palette.focus);
+        paint_port_circle(p, (cx, cy), port, content_alpha, palette.focus, palette.surface);
         if spec.show_detail {
             let label_alpha = match port.state {
                 PortVisualState::Incompatible => INCOMPATIBLE_PORT_OPACITY,
@@ -755,6 +757,7 @@ fn paint_port_circle(
     port: &CardPortSpec<'_>,
     card_alpha: f32,
     focus_color: Color,
+    cutout_bg: Color,
 ) {
     let (r, alpha) = match port.state {
         PortVisualState::Compatible => (PORT_RADIUS_COMPATIBLE, 1.0),
@@ -763,6 +766,22 @@ fn paint_port_circle(
         PortVisualState::Normal => (PORT_RADIUS, card_alpha.max(0.75)),
     };
     let color = port.color.alpha(alpha);
+    if port.multi {
+        // Multi-input socket: vertical double-ring capsule (taller than wide, distinct without relying on color alone).
+        let half_w = r * 0.82;
+        let half_h = r * 1.32;
+        if port.state == PortVisualState::KeyboardTarget {
+            let (hw, hh) = (half_w + 3.0, half_h + 3.0);
+            p.rounded(Rect::new(center.0 - hw, center.1 - hh, hw * 2.0, hh * 2.0), hw, focus_color.alpha(0.45));
+        }
+        p.rounded(Rect::new(center.0 - half_w, center.1 - half_h, half_w * 2.0, half_h * 2.0), half_w, color);
+        let ring = 2.0_f32;
+        let (iw, ih) = ((half_w - ring).max(1.0), (half_h - ring).max(1.0));
+        p.rounded(Rect::new(center.0 - iw, center.1 - ih, iw * 2.0, ih * 2.0), iw, cutout_bg);
+        let (cw, ch) = ((iw - 1.5).max(1.0), (ih - 1.5).max(1.0));
+        p.rounded(Rect::new(center.0 - cw, center.1 - ch, cw * 2.0, ch * 2.0), cw, color);
+        return;
+    }
     if port.state == PortVisualState::KeyboardTarget {
         let halo_r = r + 3.0;
         p.rounded(
@@ -929,5 +948,58 @@ mod tests {
         }
         // Two cards one row of the templates apart do not meet.
         assert!(card_height(1, 1) < 150.0);
+    }
+
+    #[test]
+    fn multi_input_port_paints_taller_capsule_than_single_input_circle() {
+        use cpui::{App, Context, Offscreen};
+
+        struct PortProbe {
+            multi: bool,
+        }
+        impl App for PortProbe {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let multi = self.multi;
+                let bg = Color::hex(0x181820);
+                ui.canvas(60.0, 60.0).paint(move |p| {
+                    p.rect(Rect::new(0.0, 0.0, 60.0, 60.0), bg);
+                    let spec = CardPortSpec {
+                        id: "text",
+                        label: "Text",
+                        color: Color::hex(0xa855f7),
+                        state: PortVisualState::Normal,
+                        multi,
+                    };
+                    paint_port_circle(p, (30.0, 30.0), &spec, 1.0, Color::hex(0xffffff), bg);
+                });
+            }
+        }
+
+        let measure_span = |multi: bool| -> (u32, u32) {
+            let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+            let mut target = Offscreen::new(60.0, 60.0, 1.0).unwrap();
+            let mut app = PortProbe { multi };
+            let _ = ctx.frame(&mut target, &mut app);
+            let shot = target.snapshot();
+            let bg = shot.pixels[0];
+            let (mut min_x, mut max_x, mut min_y, mut max_y) = (u32::MAX, 0, u32::MAX, 0);
+            for y in 0..shot.height {
+                for x in 0..shot.width {
+                    if shot.pixels[(y * shot.width + x) as usize] != bg {
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                        min_y = min_y.min(y);
+                        max_y = max_y.max(y);
+                    }
+                }
+            }
+            (max_x - min_x + 1, max_y - min_y + 1)
+        };
+
+        let (sw, sh) = measure_span(false);
+        let (mw, mh) = measure_span(true);
+        assert!((sw as i32 - sh as i32).abs() <= 1, "single port is a circle: {sw}x{sh}");
+        assert!(mh > mw + 3, "multi-input port is a taller vertical capsule: {mw}x{mh}");
+        assert!(mh > sh, "multi-input capsule stands taller than single circle: single={sh}, multi={mh}");
     }
 }

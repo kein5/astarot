@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
-    GraphEdge, GraphNode, PortKind, ports_for_kind,
+    FreeGraph, GraphEdge, GraphNode, PortKind, ports_for_kind,
 };
 use astarot_core::controller::messages::plan::view_state::{PAN_LIMIT, SavedViewport, ZOOM_FIT_MIN, ZOOM_MAX, ZOOM_MIN};
 use astarot_i18n::keys::node_graph as ng;
@@ -421,6 +421,62 @@ struct Glide {
 }
 
 /// Interactive state of the graph canvas.
+/// What releasing an active wire drag or confirming keyboard wiring will do at the target port.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WirePreviewMode {
+    /// Target input port has no existing edge.
+    Connect,
+    /// Target is a multi-input port that already has at least one edge (existing edges stay).
+    Add,
+    /// Target is a single-input port that already has an edge (existing edge will be replaced).
+    Replace,
+    /// Identical edge already exists.
+    AlreadyConnected,
+}
+
+/// Resolved snap target and add/replace preview state during pointer drag or keyboard wiring.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WirePreviewTarget {
+    pub from_node: String,
+    pub from_port: String,
+    pub to_node: String,
+    pub to_port: String,
+    pub mode: WirePreviewMode,
+}
+
+/// Classifies what connecting `(from_node, from_port) -> (to_node, to_port)` will do on `graph`.
+pub(super) fn classify_wire_preview(
+    graph: &FreeGraph,
+    from_node: &str,
+    from_port: &str,
+    to_node: &str,
+    to_port: &str,
+) -> WirePreviewMode {
+    if graph.edges.iter().any(|e| {
+        e.from[0] == from_node && e.from[1] == from_port && e.to[0] == to_node && e.to[1] == to_port
+    }) {
+        return WirePreviewMode::AlreadyConnected;
+    }
+    let has_existing = graph
+        .edges
+        .iter()
+        .any(|e| e.to[0] == to_node && e.to[1] == to_port);
+    if !has_existing {
+        return WirePreviewMode::Connect;
+    }
+    let allows_multi = graph
+        .nodes
+        .iter()
+        .find(|n| n.id == to_node)
+        .and_then(|n| ports_for_kind(&n.kind).0.iter().find(|p| p.id == to_port))
+        .is_some_and(|p| p.allows_multiple_inputs());
+    if allows_multi {
+        WirePreviewMode::Add
+    } else {
+        WirePreviewMode::Replace
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct GraphCanvas {
     pub camera: Camera,
@@ -457,6 +513,10 @@ pub struct GraphCanvas {
     hint: Option<(Response, String)>,
     /// Currently selected edge (shows thick stroke + red × midpoint button).
     pub selected_edge: Option<EdgeKey>,
+    /// Edge currently hovered by the pointer (highlighted at 3.6px while sibling wires dim).
+    pub hovered_edge: Option<EdgeKey>,
+    /// Active drag or keyboard wire preview target and add/replace classification.
+    pub wire_preview: Option<WirePreviewTarget>,
     /// Active placement mode kind (`Some("core.asr")` -> crosshair + translucent 10 px ghost card).
     pub placing_kind: Option<String>,
     /// Active inline rename overlay on a card's title.
@@ -737,11 +797,17 @@ impl GraphCanvas {
                 .map(str::to_owned)
                 .or_else(|| catalog.first().map(|m| m.id.clone()));
         }
-        // Clear stale selected edge if removed.
+        // Clear stale selected / hovered edge if removed.
         if let Some(sel) = &self.selected_edge {
             let exists = project.graph.edges.iter().any(|e| EdgeKey::from_edge(e) == *sel);
             if !exists {
                 self.selected_edge = None;
+            }
+        }
+        if let Some(hov) = &self.hovered_edge {
+            let exists = project.graph.edges.iter().any(|e| EdgeKey::from_edge(e) == *hov);
+            if !exists {
+                self.hovered_edge = None;
             }
         }
 
@@ -779,23 +845,65 @@ impl GraphCanvas {
         let meta_by_id: HashMap<&str, &NodeMeta> =
             catalog.iter().map(|m| (m.id.as_str(), m)).collect();
 
-        // Compute discrete flow phase ONLY when at least one edge is actively flowing.
-        let edges_snapshot: Vec<PaintedEdge> = project
-            .graph
-            .edges
-            .iter()
-            .filter_map(|edge| {
-                build_painted_edge(
-                    edge,
-                    &nodes_by_id,
-                    &meta_by_id,
-                    selected_id,
-                    self.selected_edge.as_ref(),
-                    wires_still,
-                    theme,
-                )
+        let camera = self.camera;
+        let palette = theme.palette;
+        let active_wire = self.active_wire().cloned();
+        let kb_wire = self.keyboard_wire.clone();
+        let placing_kind = self.placing_kind.clone();
+
+        // Resolve live add/replace preview target while dragging a wire or using keyboard wiring.
+        let wire_covers = [self.notice_rects.as_slice(), &[self.overlay_rect, self.tools_rect]].concat();
+        let wire_preview = if let Some(w) = &active_wire {
+            find_nearest_compatible_port_visible(
+                &nodes_by_id,
+                w,
+                WIRE_SNAP_RADIUS,
+                camera,
+                self.viewport,
+                &wire_covers,
+            )
+            .map(|(target_node, target_port)| {
+                let (from_node, from_port, to_node, to_port) = match w.from_dir {
+                    PortDirection::Out => (w.from_node.clone(), w.from_port.clone(), target_node, target_port),
+                    PortDirection::In => (target_node, target_port, w.from_node.clone(), w.from_port.clone()),
+                };
+                let mode = classify_wire_preview(&project.graph, &from_node, &from_port, &to_node, &to_port);
+                WirePreviewTarget { from_node, from_port, to_node, to_port, mode }
             })
-            .collect();
+        } else if let Some(kw) = &kb_wire {
+            kw.current().map(|cand| {
+                let mode = classify_wire_preview(
+                    &project.graph,
+                    &kw.from_node,
+                    &cand.from_port,
+                    &cand.to_node,
+                    &cand.to_port,
+                );
+                WirePreviewTarget {
+                    from_node: kw.from_node.clone(),
+                    from_port: cand.from_port.clone(),
+                    to_node: cand.to_node.clone(),
+                    to_port: cand.to_port.clone(),
+                    mode,
+                }
+            })
+        } else {
+            None
+        };
+        self.wire_preview = wire_preview.clone();
+
+        // Compute fanned edge geometry, hover/selection highlighting, sibling dimming, and replace preview.
+        let edges_snapshot = build_painted_edges(
+            &project.graph.edges,
+            &nodes_by_id,
+            &meta_by_id,
+            selected_id,
+            self.selected_edge.as_ref(),
+            self.hovered_edge.as_ref(),
+            wire_preview.as_ref(),
+            wires_still,
+            theme,
+        );
         let animate_edges = self.animate_active_edges && !theme.motion.reduced;
         let any_flowing = animate_edges
             && !wires_still
@@ -808,11 +916,6 @@ impl GraphCanvas {
             0.0
         };
 
-        let camera = self.camera;
-        let palette = theme.palette;
-        let active_wire = self.active_wire().cloned();
-        let kb_wire = self.keyboard_wire.clone();
-        let placing_kind = self.placing_kind.clone();
         let marquee_rect = match &self.drag {
             Some(DragGesture::Marquee { start_local, current_local }) => {
                 let x = start_local.0.min(current_local.0);
@@ -824,31 +927,48 @@ impl GraphCanvas {
             _ => None,
         };
 
-        // Precompute temporary wire endpoints (from pointer drag or keyboard 2-step wiring).
-        let temp_wire_preview: Option<((f32, f32), (f32, f32), Color)> = if let Some(w) = &active_wire {
-            nodes_by_id
-                .get(w.from_node.as_str())
-                .and_then(|n| port_graph_position(n, w.from_dir, &w.from_port))
-                .map(|start| {
-                    let color = port_kind_color(w.port_kind, theme);
-                    match w.from_dir {
-                        PortDirection::Out => (start, w.current_graph, color),
-                        PortDirection::In => (w.current_graph, start, color),
-                    }
+        // Precompute temporary wire endpoints (from pointer drag or keyboard 2-step wiring)
+        // plus optional add/replace badge near the snapped target port.
+        let temp_wire_preview: Option<((f32, f32), (f32, f32), Color, Option<(WirePreviewMode, (f32, f32))>)> =
+            if let Some(w) = &active_wire {
+                nodes_by_id
+                    .get(w.from_node.as_str())
+                    .and_then(|n| port_graph_position(n, w.from_dir, &w.from_port))
+                    .map(|start| {
+                        let color = port_kind_color(w.port_kind, theme);
+                        let snapped_end = wire_preview.as_ref().and_then(|tp| match w.from_dir {
+                            PortDirection::Out => nodes_by_id
+                                .get(tp.to_node.as_str())
+                                .and_then(|n| port_graph_position(n, PortDirection::In, &tp.to_port)),
+                            PortDirection::In => nodes_by_id
+                                .get(tp.from_node.as_str())
+                                .and_then(|n| port_graph_position(n, PortDirection::Out, &tp.from_port)),
+                        });
+                        let end = snapped_end.unwrap_or(w.current_graph);
+                        let badge = wire_preview.as_ref().and_then(|tp| {
+                            (!matches!(tp.mode, WirePreviewMode::Connect)).then_some((tp.mode, end))
+                        });
+                        match w.from_dir {
+                            PortDirection::Out => (start, end, color, badge),
+                            PortDirection::In => (end, start, color, badge),
+                        }
+                    })
+            } else if let Some(kw) = &kb_wire {
+                kw.candidates.get(kw.candidate_index).and_then(|cand| {
+                    let start = nodes_by_id
+                        .get(kw.from_node.as_str())
+                        .and_then(|n| port_graph_position(n, PortDirection::Out, &cand.from_port))?;
+                    let end = nodes_by_id
+                        .get(cand.to_node.as_str())
+                        .and_then(|n| port_graph_position(n, PortDirection::In, &cand.to_port))?;
+                    let badge = wire_preview.as_ref().and_then(|tp| {
+                        (!matches!(tp.mode, WirePreviewMode::Connect)).then_some((tp.mode, end))
+                    });
+                    Some((start, end, port_kind_color(cand.port_kind, theme), badge))
                 })
-        } else if let Some(kw) = &kb_wire {
-            kw.candidates.get(kw.candidate_index).and_then(|cand| {
-                let start = nodes_by_id
-                    .get(kw.from_node.as_str())
-                    .and_then(|n| port_graph_position(n, PortDirection::Out, &cand.from_port))?;
-                let end = nodes_by_id
-                    .get(cand.to_node.as_str())
-                    .and_then(|n| port_graph_position(n, PortDirection::In, &cand.to_port))?;
-                Some((start, end, port_kind_color(cand.port_kind, theme)))
-            })
-        } else {
-            None
-        };
+            } else {
+                None
+            };
 
         let pointer_for_ghost = ui.input().pointer;
         let viewport_prev = self.viewport;
@@ -900,8 +1020,14 @@ impl GraphCanvas {
                 let bg_resp = bg_canvas.paint(|p| {
                         let (vw, vh) = p.size();
                         paint_dot_grid(p, vw, vh, camera, palette.border);
-                        for pe in &edges_snapshot {
-                            paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed);
+                        for pe in edges_snapshot.iter().filter(|e| !e.selected && !e.hovered) {
+                            paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed, palette.state_warning);
+                        }
+                        for pe in edges_snapshot.iter().filter(|e| e.hovered && !e.selected) {
+                            paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed, palette.state_warning);
+                        }
+                        for pe in edges_snapshot.iter().filter(|e| e.selected) {
+                            paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed, palette.state_warning);
                         }
                     });
                 if self.pending_canvas_focus {
@@ -952,6 +1078,7 @@ impl GraphCanvas {
                                 }
                             }
 
+                            let shared_peers = super::catalog::shared_server_peers(project, catalog, &meta.id);
                             let mut actions = Vec::new();
                             let (resp, rows, toggled) = ui.key(("ng-node", meta.id.as_str()), |ui| {
                                 render_node_widget(
@@ -960,6 +1087,7 @@ impl GraphCanvas {
                                     project,
                                     node,
                                     meta,
+                                    &shared_peers,
                                     &mut settings,
                                     &mut actions,
                                     &mut self.hint,
@@ -1009,9 +1137,13 @@ impl GraphCanvas {
                 // Layer 2.5: Foreground overlay for active wire drag, placement ghost card,
                 // and marquee box so dragged wires are NEVER hidden beneath node cards.
                 if temp_wire_preview.is_some() || ghost_preview.is_some() || marquee_rect.is_some() {
+                    let badge_theme = *theme;
                     let _overlay = ui.canvas(Sizing::FILL, Sizing::FILL).paint(|p| {
-                        if let Some((from_g, to_g, color)) = temp_wire_preview {
+                        if let Some((from_g, to_g, color, badge)) = temp_wire_preview {
                             paint_temp_wire(p, from_g, to_g, color, camera);
+                            if let Some((mode, at_g)) = badge {
+                                paint_wire_preview_badge(p, &badge_theme, at_g, mode, camera);
+                            }
                         }
                         if let Some((lx, ly, ref title, glyph, color, in_c, out_c)) = ghost_preview {
                             let size = camera.zoom * if camera.zoom >= LOD_DETAIL_THRESHOLD { 1.1 } else { 1.5 };
@@ -1207,12 +1339,26 @@ impl GraphCanvas {
                             let kw_port = kw_target
                                 .as_ref()
                                 .and_then(|(tid, plabel)| (tid == &meta.id).then_some(plabel.as_str()));
+                            let sep = astarot_i18n::keys::io_flow::LIST_SEPARATOR.to_string();
+                            let incoming_names: Vec<&str> = project
+                                .graph
+                                .edges
+                                .iter()
+                                .filter(|e| e.to[0] == meta.id)
+                                .filter_map(|e| catalog.iter().find(|m| m.id == e.from[0]).map(|m| m.title.as_str()))
+                                .collect();
+                            let incoming_text = (!incoming_names.is_empty()).then(|| {
+                                tr!(ng::multi_input::VERTICAL_INPUTS, list = incoming_names.join(&sep)).to_string()
+                            });
                             let base_aria = node_aria_label(meta, is_selected);
-                            let aria = if let Some(plabel) = kw_port {
+                            let mut aria = if let Some(plabel) = kw_port {
                                 format!("{base_aria} · → {plabel}")
                             } else {
                                 base_aria
                             };
+                            if let Some(inc) = &incoming_text {
+                                aria = format!("{aria}\n{inc}");
+                            }
                             let short_status = &meta.status_line;
                             let label = if let Some(plabel) = kw_port {
                                 format!("{:02}  {} · → {} · {}", meta.number, meta.title, plabel, short_status)
@@ -1220,7 +1366,7 @@ impl GraphCanvas {
                                 format!("{:02}  {} · {}", meta.number, meta.title, short_status)
                             };
                             let resp = ui.key(("ng-vnode", meta.id.as_str()), |ui| {
-                                ui.button(&label)
+                                let resp = ui.button(&label)
                                     .tooltip(&aria)
                                     .small()
                                     .when(is_selected || kw_port.is_some(), |b| b.primary())
@@ -1228,7 +1374,16 @@ impl GraphCanvas {
                                     .w_fill()
                                     .tab_stop(is_roving)
                                     .aria_label(&aria)
-                                    .response()
+                                    .response();
+                                if let Some(inc) = &incoming_text {
+                                    ui.text(inc)
+                                        .w_fill()
+                                        .ml(theme.spacing.small)
+                                        .text_size(theme.typography.description)
+                                        .text_color(theme.palette.description_text)
+                                        .truncate();
+                                }
+                                resp
                             });
                             if self.pending_focus.as_deref() == Some(meta.id.as_str()) {
                                 ui.focus(&resp);
@@ -1322,6 +1477,20 @@ impl GraphCanvas {
             events.push(CanvasEvent::CameraChanged);
         }
 
+        // Update hovered edge for single-wire highlight & sibling dimming.
+        let any_node_hovered = node_resps.iter().any(|(_, r)| r.hovered());
+        if pointer_in_viewport && self.drag.is_none() && self.placing_kind.is_none() && !any_node_hovered
+            && let Some((px, py)) = pointer
+        {
+            let next = hit_test_edges(edges_snapshot, self.camera, px - viewport.x, py - viewport.y);
+            if self.hovered_edge != next {
+                self.hovered_edge = next;
+                ui.request_repaint();
+            }
+        } else if self.hovered_edge.take().is_some() {
+            ui.request_repaint();
+        }
+
         // Cursor feedback for placement mode and active drag gestures.
         if pointer_in_viewport {
             if self.placing_kind.is_some() {
@@ -1330,6 +1499,8 @@ impl GraphCanvas {
                 ui.set_cursor(CursorIcon::Grabbing);
             } else if self.drag.is_none() && can_edit_graph && pointer.is_some_and(|at| self.over_name(at, node_resps, nodes_by_id)) {
                 ui.set_cursor(CursorIcon::Grab);
+            } else if self.drag.is_none() && self.hovered_edge.is_some() {
+                ui.set_cursor(CursorIcon::Pointer);
             }
         }
 
@@ -1939,6 +2110,7 @@ fn render_node_widget(
     project: &Project,
     node: &GraphNode,
     meta: &NodeMeta,
+    shared_peers: &[String],
     settings: &mut CardSettings<'_>,
     actions: &mut Vec<InspectorAction>,
     hint: &mut Option<(Response, String)>,
@@ -1983,7 +2155,7 @@ fn render_node_widget(
         PortVisualState::Normal
     };
 
-    let in_owned: Vec<(String, String, Color, PortVisualState)> = in_specs
+    let in_owned: Vec<(String, String, Color, PortVisualState, bool)> = in_specs
         .iter()
         .map(|p| {
             (
@@ -1991,10 +2163,11 @@ fn render_node_widget(
                 port_display_label(&node.kind, PortDirection::In, p.id, p.kind),
                 port_kind_color(p.kind, theme),
                 build_port_visual(PortDirection::In, p.id, p.kind),
+                p.allows_multiple_inputs(),
             )
         })
         .collect();
-    let out_owned: Vec<(String, String, Color, PortVisualState)> = out_specs
+    let out_owned: Vec<(String, String, Color, PortVisualState, bool)> = out_specs
         .iter()
         .map(|p| {
             (
@@ -2002,6 +2175,7 @@ fn render_node_widget(
                 port_display_label(&node.kind, PortDirection::Out, p.id, p.kind),
                 port_kind_color(p.kind, theme),
                 build_port_visual(PortDirection::Out, p.id, p.kind),
+                false,
             )
         })
         .collect();
@@ -2070,20 +2244,22 @@ fn render_node_widget(
                 let focused = p.response().focused();
                 let in_ports: Vec<CardPortSpec<'_>> = in_owned
                     .iter()
-                    .map(|(id, label, color, state)| CardPortSpec {
+                    .map(|(id, label, color, state, multi)| CardPortSpec {
                         id: id.as_str(),
                         label: label.as_str(),
                         color: *color,
                         state: *state,
+                        multi: *multi,
                     })
                     .collect();
                 let out_ports: Vec<CardPortSpec<'_>> = out_owned
                     .iter()
-                    .map(|(id, label, color, state)| CardPortSpec {
+                    .map(|(id, label, color, state, multi)| CardPortSpec {
                         id: id.as_str(),
                         label: label.as_str(),
                         color: *color,
                         state: *state,
+                        multi: *multi,
                     })
                     .collect();
 
@@ -2117,7 +2293,13 @@ fn render_node_widget(
                 });
             });
             if active_wire.is_none() && !resp.pressed() && (resp.focused() || resp.hovered()) {
-                *hint = Some((resp, format!("{aria}\n{}", ng::RESIZE_HINT)));
+                let mut tip = format!("{aria}\n{}", ng::RESIZE_HINT);
+                if !shared_peers.is_empty() {
+                    let sep = astarot_i18n::keys::io_flow::LIST_SEPARATOR.to_string();
+                    let shared = tr!(ng::multi_input::SHARED_SERVER_WITH, names = shared_peers.join(&sep)).to_string();
+                    tip = format!("{tip}\n{shared}");
+                }
+                *hint = Some((resp, tip));
             }
             result = Some(resp);
             // There with and without words that lead somewhere: what follows keeps its state.
@@ -2172,75 +2354,172 @@ fn render_node_widget(
     (response, used, toggled)
 }
 
-/// Precomputed edge geometry in graph space using exact per-port positions.
+/// Precomputed edge geometry in graph space using exact per-port positions and curvature fan.
 struct PaintedEdge {
     key: EdgeKey,
     from: (f32, f32),
     to: (f32, f32),
+    /// Outgoing control-point Y fan offset (graph px; spreads diverging output branches).
+    out_fan: f32,
+    /// Incoming control-point Y fan offset (graph px; spreads converging multi-input wires).
+    in_fan: f32,
     color: Color,
     flowing: bool,
     selected: bool,
+    hovered: bool,
     highlighted: bool,
+    will_replace: bool,
 }
 
-fn build_painted_edge(
-    edge: &GraphEdge,
+#[allow(clippy::too_many_arguments)]
+fn build_painted_edges(
+    edges: &[GraphEdge],
     nodes: &HashMap<&str, &GraphNode>,
     metas: &HashMap<&str, &NodeMeta>,
     selected_node: Option<&str>,
     selected_edge: Option<&EdgeKey>,
+    hovered_edge: Option<&EdgeKey>,
+    wire_preview: Option<&WirePreviewTarget>,
     wires_still: bool,
     theme: &SegalTheme,
-) -> Option<PaintedEdge> {
-    let from_node = nodes.get(edge.from[0].as_str())?;
-    let to_node = nodes.get(edge.to[0].as_str())?;
-    let (_, out_ports) = ports_for_kind(&from_node.kind);
-    let kind = out_ports
+) -> Vec<PaintedEdge> {
+    let active_edge = selected_edge.or(hovered_edge);
+    let mut built: Vec<PaintedEdge> = edges
         .iter()
-        .find(|p| p.id == edge.from[1])
-        .map_or(PortKind::Text, |p| p.kind);
+        .filter_map(|edge| {
+            let from_node = nodes.get(edge.from[0].as_str())?;
+            let to_node = nodes.get(edge.to[0].as_str())?;
+            let (_, out_ports) = ports_for_kind(&from_node.kind);
+            let kind = out_ports
+                .iter()
+                .find(|p| p.id == edge.from[1])
+                .map_or(PortKind::Text, |p| p.kind);
 
-    let from_pos = port_graph_position(from_node, PortDirection::Out, &edge.from[1])?;
-    let to_pos = port_graph_position(to_node, PortDirection::In, &edge.to[1])?;
+            let from_pos = port_graph_position(from_node, PortDirection::Out, &edge.from[1])?;
+            let to_pos = port_graph_position(to_node, PortDirection::In, &edge.to[1])?;
 
-    let from_running = metas
-        .get(from_node.id.as_str())
-        .is_some_and(|m| m.card_state == NodeCardState::Running);
-    let to_running = metas
-        .get(to_node.id.as_str())
-        .is_some_and(|m| m.card_state == NodeCardState::Running);
-    let flowing = !wires_still && edge.is_enabled() && from_running && to_running;
+            let from_running = metas
+                .get(from_node.id.as_str())
+                .is_some_and(|m| m.card_state == NodeCardState::Running);
+            let to_running = metas
+                .get(to_node.id.as_str())
+                .is_some_and(|m| m.card_state == NodeCardState::Running);
+            let flowing = !wires_still && edge.is_enabled() && from_running && to_running;
 
-    let key = EdgeKey::from_edge(edge);
-    let is_selected_edge = selected_edge.is_some_and(|se| *se == key);
-    let highlighted = is_selected_edge
-        || selected_node.is_some_and(|sel| sel == from_node.id || sel == to_node.id);
+            let key = EdgeKey::from_edge(edge);
+            let is_selected_edge = selected_edge.is_some_and(|se| *se == key);
+            let is_hovered_edge = hovered_edge.is_some_and(|he| *he == key);
+            let is_active = is_selected_edge || is_hovered_edge;
+            let highlighted = is_active
+                || selected_node.is_some_and(|sel| sel == from_node.id || sel == to_node.id);
+            let will_replace = wire_preview.is_some_and(|tp| {
+                tp.mode == WirePreviewMode::Replace
+                    && tp.to_node == edge.to[0]
+                    && tp.to_port == edge.to[1]
+            });
 
-    let base_color = port_kind_color(kind, theme);
-    let color = if is_selected_edge {
-        base_color
-    } else if !flowing {
-        base_color.alpha(0.28)
-    } else if highlighted {
-        base_color
-    } else {
-        base_color.alpha(0.84)
-    };
+            let base_color = port_kind_color(kind, theme);
+            let mut color = if is_active {
+                base_color
+            } else if !flowing {
+                base_color.alpha(0.28)
+            } else if highlighted {
+                base_color
+            } else {
+                base_color.alpha(0.84)
+            };
+            // Slightly dim sibling/other wires whenever one specific wire is hovered or selected.
+            if active_edge.is_some() && !is_active && !will_replace {
+                color = color.alpha(0.45);
+            }
 
-    Some(PaintedEdge {
-        key,
-        from: from_pos,
-        to: to_pos,
-        color,
-        flowing,
-        selected: is_selected_edge,
-        highlighted,
-    })
+            Some(PaintedEdge {
+                key,
+                from: from_pos,
+                to: to_pos,
+                out_fan: 0.0,
+                in_fan: 0.0,
+                color,
+                flowing,
+                selected: is_selected_edge,
+                hovered: is_hovered_edge,
+                highlighted,
+                will_replace,
+            })
+        })
+        .collect();
+
+    // Spread converging edges that enter the same (to_node, to_port) along the vertical capsule
+    // and fan their arrival Bezier control points so 3+ wires remain distinct and individually clickable.
+    let mut by_in_port: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    let mut by_out_port: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    for (idx, edge) in built.iter().enumerate() {
+        by_in_port
+            .entry((edge.key.to_node.clone(), edge.key.to_port.clone()))
+            .or_default()
+            .push(idx);
+        by_out_port
+            .entry((edge.key.from_node.clone(), edge.key.from_port.clone()))
+            .or_default()
+            .push(idx);
+    }
+    for indices in by_in_port.values_mut() {
+        if indices.len() < 2 {
+            continue;
+        }
+        indices.sort_by(|&a, &b| {
+            built[a]
+                .from
+                .1
+                .total_cmp(&built[b].from.1)
+                .then_with(|| built[a].from.0.total_cmp(&built[b].from.0))
+                .then_with(|| built[a].key.from_node.cmp(&built[b].key.from_node))
+                .then_with(|| built[a].key.from_port.cmp(&built[b].key.from_port))
+        });
+        let count = indices.len() as f32;
+        for (pos, &idx) in indices.iter().enumerate() {
+            let slot = pos as f32 - (count - 1.0) * 0.5;
+            built[idx].to.1 += (slot * 3.5).clamp(-5.5, 5.5);
+            built[idx].in_fan = (slot * 24.0).clamp(-64.0, 64.0);
+        }
+    }
+    for indices in by_out_port.values_mut() {
+        if indices.len() < 2 {
+            continue;
+        }
+        indices.sort_by(|&a, &b| {
+            built[a]
+                .to
+                .1
+                .total_cmp(&built[b].to.1)
+                .then_with(|| built[a].to.0.total_cmp(&built[b].to.0))
+                .then_with(|| built[a].key.to_node.cmp(&built[b].key.to_node))
+                .then_with(|| built[a].key.to_port.cmp(&built[b].key.to_port))
+        });
+        let count = indices.len() as f32;
+        for (pos, &idx) in indices.iter().enumerate() {
+            let slot = pos as f32 - (count - 1.0) * 0.5;
+            built[idx].out_fan = (slot * 16.0).clamp(-48.0, 48.0);
+        }
+    }
+    built
 }
 
 fn bezier_controls(x0: f32, y0: f32, x1: f32, y1: f32, zoom: f32) -> ((f32, f32), (f32, f32)) {
+    bezier_controls_fanned(x0, y0, x1, y1, 0.0, 0.0, zoom)
+}
+
+fn bezier_controls_fanned(
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    out_fan: f32,
+    in_fan: f32,
+    zoom: f32,
+) -> ((f32, f32), (f32, f32)) {
     let dx = ((x1 - x0).abs() * 0.45).max(44.0 * zoom);
-    ((x0 + dx, y0), (x1 - dx, y1))
+    ((x0 + dx, y0 + out_fan * zoom), (x1 - dx, y1 + in_fan * zoom))
 }
 
 fn eval_cubic(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f32) -> (f32, f32) {
@@ -2257,7 +2536,7 @@ fn eval_cubic(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t:
 fn edge_midpoint_local(edge: &PaintedEdge, camera: Camera) -> (f32, f32) {
     let p0 = camera.graph_to_local(edge.from.0, edge.from.1);
     let p3 = camera.graph_to_local(edge.to.0, edge.to.1);
-    let (p1, p2) = bezier_controls(p0.0, p0.1, p3.0, p3.1, camera.zoom);
+    let (p1, p2) = bezier_controls_fanned(p0.0, p0.1, p3.0, p3.1, edge.out_fan, edge.in_fan, camera.zoom);
     eval_cubic(p0, p1, p2, p3, 0.5)
 }
 
@@ -2281,7 +2560,7 @@ fn hit_test_edges(edges: &[PaintedEdge], camera: Camera, lx: f32, ly: f32) -> Op
     for edge in edges {
         let p0 = camera.graph_to_local(edge.from.0, edge.from.1);
         let p3 = camera.graph_to_local(edge.to.0, edge.to.1);
-        let (p1, p2) = bezier_controls(p0.0, p0.1, p3.0, p3.1, camera.zoom);
+        let (p1, p2) = bezier_controls_fanned(p0.0, p0.1, p3.0, p3.1, edge.out_fan, edge.in_fan, camera.zoom);
         let mut min_d = f32::INFINITY;
         let mut prev = p0;
         // A chord over 1/n has error <= max |B''| / (8 n²). The cubic's
@@ -2346,6 +2625,7 @@ fn paint_edge(
     dash_phase: f32,
     animate_edges: bool,
     danger_color: Color,
+    warning_color: Color,
 ) {
     let (x0, y0) = camera.graph_to_local(edge.from.0, edge.from.1);
     let (x1, y1) = camera.graph_to_local(edge.to.0, edge.to.1);
@@ -2354,18 +2634,24 @@ fn paint_edge(
     let max_x = x0.max(x1);
     let min_y = y0.min(y1);
     let max_y = y0.max(y1);
-    if max_x < -CULL_MARGIN || min_x > vw + CULL_MARGIN || max_y < -CULL_MARGIN || min_y > vh + CULL_MARGIN {
+    let fan_pad = edge.in_fan.abs().max(edge.out_fan.abs()) * camera.zoom;
+    if max_x < -CULL_MARGIN
+        || min_x > vw + CULL_MARGIN
+        || max_y + fan_pad < -CULL_MARGIN
+        || min_y - fan_pad > vh + CULL_MARGIN
+    {
         return;
     }
 
     let clamp = |v: f32| v.clamp(-MAX_SAFE_PATH_COORD, MAX_SAFE_PATH_COORD);
     let (x0, y0, x1, y1) = (clamp(x0), clamp(y0), clamp(x1), clamp(y1));
-    let ((cx0, cy0), (cx1, cy1)) = bezier_controls(x0, y0, x1, y1, camera.zoom);
+    let ((cx0, cy0), (cx1, cy1)) =
+        bezier_controls_fanned(x0, y0, x1, y1, edge.out_fan, edge.in_fan, camera.zoom);
     let mut path = Path::new();
     path.move_to(x0, y0)
         .cubic_to(clamp(cx0), clamp(cy0), clamp(cx1), clamp(cy1), x1, y1);
 
-    let width = if edge.selected {
+    let width = if edge.selected || edge.hovered {
         (3.6 * camera.zoom).clamp(2.4, 4.6)
     } else if edge.highlighted {
         (2.6 * camera.zoom).clamp(1.8, 3.6)
@@ -2373,7 +2659,18 @@ fn paint_edge(
         (2.0 * camera.zoom).clamp(1.3, 3.0)
     };
 
-    if animate_edges && edge.flowing && !edge.selected && camera.zoom >= LOD_DETAIL_THRESHOLD {
+    if edge.will_replace {
+        // Foreshadow replacement of an existing single-input wire with a dashed warning stroke.
+        let scale = camera.zoom.clamp(0.5, 1.5);
+        let dashes = [5.0 * scale, 5.0 * scale];
+        p.stroke_path(
+            &path,
+            StrokeStyle::new((2.6 * camera.zoom).clamp(1.8, 3.6))
+                .cap(LineCap::Round)
+                .dash(&dashes, 0.0),
+            warning_color.alpha(0.85),
+        );
+    } else if animate_edges && edge.flowing && !edge.selected && !edge.hovered && camera.zoom >= LOD_DETAIL_THRESHOLD {
         // Single flowing dashed Bezier stroke (only when flowing animation is enabled).
         let scale = camera.zoom.clamp(0.5, 1.5);
         let dashes = [9.0 * scale, 5.0 * scale];
@@ -2426,6 +2723,35 @@ fn paint_temp_wire(
             .dash(&dashes, 0.0),
         color,
     );
+}
+
+/// Paints a compact pill badge beside the snapped target port indicating add vs replace during wiring.
+fn paint_wire_preview_badge(
+    p: &mut cpui::Painter<'_>,
+    theme: &SegalTheme,
+    at_g: (f32, f32),
+    mode: WirePreviewMode,
+    camera: Camera,
+) {
+    let (label, accent) = match mode {
+        WirePreviewMode::Add => (ng::multi_input::WIRE_ADD_BADGE.to_string(), theme.palette.primary),
+        WirePreviewMode::Replace => (ng::multi_input::WIRE_REPLACE_BADGE.to_string(), theme.palette.state_warning),
+        WirePreviewMode::AlreadyConnected => (ng::multi_input::WIRE_ALREADY_CONNECTED.to_string(), theme.palette.secondary_text),
+        WirePreviewMode::Connect => return,
+    };
+    let (lx, ly) = camera.graph_to_local(at_g.0, at_g.1);
+    let font = cpui::Font::ui(theme.typography.description.clamp(11.0, 14.0)).weight(FontWeight::SEMIBOLD);
+    let text_w = p.measure(font, &label).ceil();
+    let pad_x = 8.0;
+    let pill_w = text_w + pad_x * 2.0;
+    let pill_h = (font.size + 8.0).ceil();
+    let (vw, vh) = p.size();
+    let x = (lx - pill_w * 0.5).clamp(6.0, (vw - pill_w - 6.0).max(6.0));
+    let y = (ly - pill_h - 14.0).clamp(6.0, (vh - pill_h - 6.0).max(6.0));
+    let r = pill_h * 0.5;
+    p.rounded(Rect::new(x - 1.0, y - 1.0, pill_w + 2.0, pill_h + 2.0), r + 1.0, accent.alpha(0.85));
+    p.rounded(Rect::new(x, y, pill_w, pill_h), r, theme.palette.surface_elevated);
+    p.text(font, (x + pad_x, y + (pill_h - font.size * 1.25) * 0.5), &label, theme.palette.text);
 }
 
 #[cfg(test)]
@@ -2915,10 +3241,14 @@ mod tests {
             },
             from: (0.0, 100.0),
             to: (10000.0, 10100.0),
+            out_fan: 0.0,
+            in_fan: 0.0,
             color: Color::hex(0xffffff),
             flowing: true,
             selected: false,
+            hovered: false,
             highlighted: false,
+            will_replace: false,
         };
         let cam = Camera { zoom: 1.0, pan_x: 0.0, pan_y: 0.0 };
         let (a, b) = bezier_controls(0.0, 100.0, 10000.0, 10100.0, cam.zoom);
@@ -2937,10 +3267,14 @@ mod tests {
             },
             from: (0.0, 100.0),
             to: (2400.0, 100.0),
+            out_fan: 0.0,
+            in_fan: 0.0,
             color: Color::hex(0xffffff),
             flowing: true,
             selected: false,
+            hovered: false,
             highlighted: false,
+            will_replace: false,
         };
         let cam = Camera { zoom: 1.0, pan_x: 0.0, pan_y: 0.0 };
         // Probe at x = 1250 (halfway between coarse sample points on a 2400px straight edge).
@@ -2979,5 +3313,116 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn classify_wire_preview_distinguishes_add_replace_connect_and_already_connected() {
+        let mut project = sample_project();
+        // Existing canonical wire in.chat -> tx.send: AlreadyConnected.
+        assert_eq!(
+            classify_wire_preview(&project.graph, "in.chat", "text", "tx.send", "text"),
+            WirePreviewMode::AlreadyConnected
+        );
+        // Adding a third text input to multi-input tx.send: Add (existing wires stay).
+        let extra_chat = project.graph.add_node("core.chat", [0, 600]).unwrap();
+        assert_eq!(
+            classify_wire_preview(&project.graph, &extra_chat, "text", "tx.send", "text"),
+            WirePreviewMode::Add
+        );
+        // Connecting a second audio source to single-input asr.mic: Replace.
+        let extra_mic = project.graph.add_node("core.mic", [0, 700]).unwrap();
+        assert_eq!(
+            classify_wire_preview(&project.graph, &extra_mic, "audio", "asr.mic", "audio"),
+            WirePreviewMode::Replace
+        );
+        // Direct bypass (decision set 547): branching in.chat -> fresh glossary or caption connects cleanly.
+        let glossary = project.graph.add_node("core.glossary", [400, 600]).unwrap();
+        assert_eq!(
+            classify_wire_preview(&project.graph, "in.chat", "text", &glossary, "text"),
+            WirePreviewMode::Connect
+        );
+    }
+
+    #[test]
+    fn converging_and_diverging_edges_fan_out_and_each_hits_individually() {
+        let mut project = sample_project();
+        let extra_chat = project.graph.add_node("core.chat", [40, 520]).unwrap();
+        project.graph.connect_ports(&extra_chat, "text", "tx.send", "text").unwrap();
+        // Direct bypass branch from in.chat -> out.chatbox alongside in.chat -> tx.send (decision set 547).
+        project.graph.connect_ports("in.chat", "text", "out.chatbox", "text").unwrap();
+
+        let catalog = super::super::search::build_node_catalog(&project);
+        let nodes: HashMap<&str, &GraphNode> = project.graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        let metas: HashMap<&str, &NodeMeta> = catalog.iter().map(|m| (m.id.as_str(), m)).collect();
+        let theme = SegalTheme::lilac();
+        let cam = Camera { zoom: 1.0, pan_x: 0.0, pan_y: 0.0 };
+
+        let edges = build_painted_edges(&project.graph.edges, &nodes, &metas, None, None, None, None, false, &theme);
+        let into_tx: Vec<&PaintedEdge> = edges.iter().filter(|e| e.key.to_node == "tx.send" && e.key.to_port == "text").collect();
+        assert_eq!(into_tx.len(), 3, "three converging wires into tx.send:text");
+        // All 3 arrival points and curvature fans must be distinct.
+        let ys: Vec<f32> = into_tx.iter().map(|e| e.to.1).collect();
+        let fans: Vec<f32> = into_tx.iter().map(|e| e.in_fan).collect();
+        assert!(ys[0] != ys[1] && ys[1] != ys[2] && ys[0] != ys[2], "arrival Y must fan: {ys:?}");
+        assert!(fans[0] != fans[1] && fans[1] != fans[2], "in_fan must spread: {fans:?}");
+        // Hit-testing each wire's midpoint selects THAT exact wire.
+        for edge in &into_tx {
+            let (mx, my) = edge_midpoint_local(edge, cam);
+            assert_eq!(hit_test_edges(&edges, cam, mx, my).as_ref(), Some(&edge.key));
+        }
+
+        // Diverging wires from in.chat:text (translated route + direct bypass) have opposite out_fan.
+        let from_chat: Vec<&PaintedEdge> = edges.iter().filter(|e| e.key.from_node == "in.chat" && e.key.from_port == "text").collect();
+        assert_eq!(from_chat.len(), 2);
+        assert!(from_chat[0].out_fan * from_chat[1].out_fan < 0.0, "diverging wires fan apart: {:?}", from_chat.iter().map(|e| e.out_fan).collect::<Vec<_>>());
+
+        // Hovering one converging wire dims its siblings without changing its own alpha.
+        let hovered_key = into_tx[0].key.clone();
+        let hovered_edges = build_painted_edges(&project.graph.edges, &nodes, &metas, None, None, Some(&hovered_key), None, false, &theme);
+        let active = hovered_edges.iter().find(|e| e.key == hovered_key).unwrap();
+        let sibling = hovered_edges.iter().find(|e| e.key == into_tx[1].key).unwrap();
+        assert!(active.hovered && !sibling.hovered);
+        assert!(sibling.color.a < active.color.a, "sibling must dim when another wire is hovered");
+
+        // Replace preview on single-input asr.mic flags its existing edge; Add preview on tx.send does not.
+        let replace_preview = WirePreviewTarget {
+            from_node: "in.speaker".into(),
+            from_port: "audio".into(),
+            to_node: "asr.mic".into(),
+            to_port: "audio".into(),
+            mode: WirePreviewMode::Replace,
+        };
+        let replace_edges = build_painted_edges(&project.graph.edges, &nodes, &metas, None, None, None, Some(&replace_preview), false, &theme);
+        assert!(replace_edges.iter().any(|e| e.key.to_node == "asr.mic" && e.will_replace));
+
+        let add_preview = WirePreviewTarget {
+            from_node: extra_chat,
+            from_port: "text".into(),
+            to_node: "tx.send".into(),
+            to_port: "text".into(),
+            mode: WirePreviewMode::Add,
+        };
+        let add_edges = build_painted_edges(&project.graph.edges, &nodes, &metas, None, None, None, Some(&add_preview), false, &theme);
+        assert!(add_edges.iter().all(|e| !e.will_replace));
+    }
+
+    #[test]
+    fn per_edge_flow_animates_only_active_upstream_branch_on_multi_input_node() {
+        let project = sample_project();
+        let live = std::collections::BTreeSet::from(["in.chat".to_owned(), "tx.send".to_owned(), "out.chatbox".to_owned()]);
+        let catalog = super::super::search::build_node_catalog_with_state(
+            &project,
+            &project.config_summary,
+            false,
+            &std::collections::BTreeSet::new(),
+            &live,
+        );
+        let nodes: HashMap<&str, &GraphNode> = project.graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        let metas: HashMap<&str, &NodeMeta> = catalog.iter().map(|m| (m.id.as_str(), m)).collect();
+        let edges = build_painted_edges(&project.graph.edges, &nodes, &metas, None, None, None, None, false, &SegalTheme::lilac());
+        let chat_to_tx = edges.iter().find(|e| e.key.from_node == "in.chat" && e.key.to_node == "tx.send").unwrap();
+        let asr_to_tx = edges.iter().find(|e| e.key.from_node == "asr.mic" && e.key.to_node == "tx.send").unwrap();
+        assert!(chat_to_tx.flowing, "active upstream branch must flow");
+        assert!(!asr_to_tx.flowing, "idle upstream branch must stay still");
     }
 }
