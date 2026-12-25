@@ -3,7 +3,8 @@
 //! `data/translation_languages.json` is `languages.yml` of the translation engines (engine, then
 //! `source` and `target` display names to codes; CTranslate2 has one table per model), and
 //! `data/transcription_languages.json` is [`transcription_languages.py`] (language, then country,
-//! then each recognition engine's code). Both are written by `reference/dump_reference.py`.
+//! then each recognition engine's code). Both were first written from the Python
+//! backend by `native/core/reference/dump_reference.py` of v0.5.2.
 //!
 //! The official APIs the core adds (#277) get their columns here, after `DeepL_API`, so that the
 //! file stays Python's: `Google_Cloud_API` has the codes of the `Google` column (Cloud
@@ -12,6 +13,7 @@
 //!
 //! [`transcription_languages.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/transcription_languages.py
 
+use crate::config::TabSlots;
 use crate::errors::UiErrorCode;
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
@@ -102,6 +104,41 @@ pub fn known_language(language: &str, country: &str) -> bool {
     transcription().get(language).and_then(Value::as_object).is_some_and(|countries| countries.contains_key(country))
 }
 
+/// The code by which a speech.cpp model lists a language of the app (`listed`), as the model
+/// writes it: the table's Whisper code (`en`), its Google code (`en-US`) or that one's first part,
+/// which is where Filipino (`tl`) is `fil`. A model that lists Bokmål (`nb`) hears Norwegian.
+pub fn recognition_code<'a>(language: &str, country: &str, listed: &'a [String]) -> Option<&'a str> {
+    let row = transcription().get(language)?.get(country)?;
+    let (whisper, google) = (row["Whisper"].as_str()?, row["Google"].as_str()?);
+    let first = google.split('-').next().unwrap_or(google);
+    let bokmal = if whisper == "no" { "nb" } else { whisper };
+    [whisper, google, first, bokmal].into_iter().find_map(|code| listed.iter().find(|listed| listed.eq_ignore_ascii_case(code))).map(String::as_str)
+}
+
+/// What a speech.cpp model listens for to hear the languages of a preset.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PresetLanguage {
+    /// The code the model is given, or `auto`.
+    pub code: String,
+    /// The language's name in the app; none with `auto`.
+    pub name: Option<String>,
+}
+
+/// How a model that lists the codes `listed`, and tells the language itself where it `detects`,
+/// hears a preset's languages (`slots`): the one of them that it recognizes, or with several, which
+/// one is spoken where it can tell and else the first. `None` when it recognizes none of them. A
+/// model that lists no language says nothing about them, and is left to tell.
+pub fn preset_language(slots: &TabSlots, listed: &[String], detects: bool) -> Option<PresetLanguage> {
+    let told = || detects.then(|| PresetLanguage { code: "auto".into(), name: None });
+    if listed.is_empty() {
+        return told();
+    }
+    let mut heard = slots.enabled().filter_map(|(_, slot)| Some((recognition_code(&slot.language, &slot.country, listed)?, slot.language.as_str())));
+    let (code, name) = heard.next()?;
+    let several = heard.any(|(other, _)| other != code);
+    told().filter(|_| several).or_else(|| Some(PresetLanguage { code: code.into(), name: Some(name.into()) }))
+}
+
 /// The local translation weights, by the names the settings keep (`ctranslate2_weights`).
 pub const TRANSLATION_WEIGHTS: [&str; 4] = [
     "m2m100_418M-ct2-int8",
@@ -168,5 +205,83 @@ mod tests {
         assert!(!known_language("Japanese", "United States"));
         assert!(!known_language("Japan", "Japanese"));
         assert!(!known_language("", ""));
+    }
+}
+
+#[cfg(test)]
+mod recognition_code_tests {
+    use super::*;
+    use crate::config::{LanguageChoice, SettingValue, TargetLanguages};
+
+    fn listed(codes: &[&str]) -> Vec<String> {
+        codes.iter().map(|code| (*code).to_owned()).collect()
+    }
+
+    /// A preset's targets, each `(language, country)` in a slot that is used.
+    fn targets(languages: &[(&str, &str)]) -> TabSlots {
+        let mut slots = TargetLanguages::from_stored(&Value::Null).tab("1").clone();
+        for (n, (_, slot)) in slots.iter_mut().enumerate() {
+            *slot = languages.get(n).map_or_else(|| LanguageChoice::new("French", "France", false), |(language, country)| LanguageChoice::new(*language, *country, true));
+        }
+        slots
+    }
+
+    #[test]
+    fn every_language_a_model_of_the_catalog_lists_is_one_of_the_apps_or_known_not_to_be() {
+        let catalog: Value = serde_json::from_str(include_str!("../../ops/data/speechcpp_models.json")).unwrap();
+        let mut unreached: Vec<String> = Vec::new();
+        for model in catalog["models"].as_array().unwrap().iter().filter(|model| model["task"] == "recognition") {
+            let codes: Vec<String> = model["languages"].as_array().unwrap().iter().filter_map(Value::as_str).map(str::to_owned).collect();
+            for code in &codes {
+                let reached = transcription().iter().any(|(language, countries)| {
+                    countries.as_object().unwrap().keys().any(|country| recognition_code(language, country, std::slice::from_ref(code)).is_some())
+                });
+                if !reached && !unreached.contains(code) {
+                    unreached.push(code.clone());
+                }
+            }
+        }
+        unreached.sort();
+        assert_eq!(unreached, ["mr", "mt"], "Marathi and Maltese are not among the app's languages");
+    }
+
+    #[test]
+    fn a_language_is_found_by_the_code_the_model_writes_for_it() {
+        for (language, country, codes, code) in [
+            ("Japanese", "Japan", &["en", "ja"][..], Some("ja")),
+            ("English", "United Kingdom", &["en-US", "en-GB"], Some("en-GB")),
+            ("English", "United States", &["EN"], Some("EN")),
+            ("Filipino", "Philippines", &["fil"], Some("fil")),
+            ("Filipino", "Philippines", &["tl"], Some("tl")),
+            ("Norwegian", "Norway", &["nb"], Some("nb")),
+            ("Chinese Traditional", "Taiwan", &["yue", "zh"], Some("zh")),
+            // Cantonese is not what a model of Mandarin hears.
+            ("Chinese Traditional", "Hong Kong", &["yue", "zh"], Some("yue")),
+            ("Chinese Traditional", "Hong Kong", &["zh"], None),
+            ("Thai", "Thailand", &["en", "ja"], None),
+            ("Klingon", "Japan", &["ja"], None),
+            ("Japanese", "France", &["ja"], None),
+        ] {
+            assert_eq!(recognition_code(language, country, &listed(codes)), code, "{language} ({country}) of {codes:?}");
+        }
+    }
+
+    #[test]
+    fn a_preset_is_heard_in_the_language_the_model_recognizes_or_told_apart_among_several() {
+        let (english, british, korean, thai) = (("English", "United States"), ("English", "United Kingdom"), ("Korean", "South Korea"), ("Thai", "Thailand"));
+        let codes = listed(&["en", "ja", "ko"]);
+        let named = |code: &str, name: &str| Some(PresetLanguage { code: code.into(), name: Some(name.into()) });
+        for (slots, detects, heard) in [
+            (&[english][..], true, named("en", "English")),
+            (&[english, korean], true, Some(PresetLanguage { code: "auto".into(), name: None })),
+            (&[english, korean], false, named("en", "English")),
+            (&[english, british], true, named("en", "English")),
+            (&[thai, korean], true, named("ko", "Korean")),
+            (&[thai], true, None),
+        ] {
+            assert_eq!(preset_language(&targets(slots), &codes, detects), heard, "{slots:?}, detects: {detects}");
+        }
+        assert_eq!(preset_language(&targets(&[thai]), &[], true), Some(PresetLanguage { code: "auto".into(), name: None }));
+        assert_eq!(preset_language(&targets(&[thai]), &[], false), None);
     }
 }

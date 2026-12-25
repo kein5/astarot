@@ -53,6 +53,7 @@ pub mod updates;
 pub mod voice;
 
 pub use adapters::Osc;
+pub use overlay::VrPages;
 pub use astarot_speech_server::server::PreviewMemoryRefusal;
 pub use realtime_asr::{CaptionPermission, RealtimeLimits};
 pub use routes::routes;
@@ -61,11 +62,6 @@ pub use services::{
     VrPorts,
 };
 pub use adapters::MicMuteHooks;
-
-/// Launches the bundled speech.cpp servers from `folder` (a development checkout's bundle).
-pub fn speech_launch_from(folder: std::path::PathBuf) -> astarot_speech_server::server::Launch {
-    astarot_speech_server::server::Launch::bundled(folder)
-}
 
 use crate::config::Config;
 use crate::dispatch::Output;
@@ -76,7 +72,6 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 use lock_order::{Level, OrderedMutex};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 /// The notifications, by the names the backend uses (`run_mapping` in [`mainloop.py`]).
 ///
@@ -157,12 +152,6 @@ pub const RUN_MAPPING: &[(&str, &str)] = &[
     ("selectable_deepgram_model_list", "/run/selectable_deepgram_model_list"),
     ("selected_deepgram_model", "/run/selected_deepgram_model"),
     ("overlay_small_log_settings", "/run/overlay_small_log_settings"),
-    ("vr_panel_pointer", "/run/vr_panel_pointer"),
-    ("vr_panel_log_out_of_view", "/run/vr_panel_log_out_of_view"),
-    ("overlay_vr_launcher_hand", "/run/overlay_vr_launcher_hand"),
-    ("vr_panel_launcher_intro", "/run/vr_panel_launcher_intro"),
-    ("overlay_vr_panel_anchor", "/run/overlay_vr_panel_anchor"),
-    ("vr_panel_layout", "/run/vr_panel_layout"),
     ("overlay_large_log_settings", "/run/overlay_large_log_settings"),
     ("selectable_mic_host_list", "/run/selectable_mic_host_list"),
     ("selectable_mic_device_list", "/run/selectable_mic_device_list"),
@@ -176,6 +165,8 @@ pub const RUN_MAPPING: &[(&str, &str)] = &[
     ("config_save_recovered", "/run/config_save_recovered"),
     ("secret_store_failed", "/run/secret_store_failed"),
     ("talk_ai_status", "/run/talk_ai_status"),
+    // What Talk AI answered in a conversation, for the log page. Never logged.
+    ("talk_ai_answer", "/run/talk_ai_answer"),
     // The proxy session's transcript, to the settings windows only (#1563).
     ("talk_ai_proxy_transcript", "/run/talk_ai_proxy_transcript"),
     // What the AI's avatar on the screen shows, while it is on (#977).
@@ -200,7 +191,6 @@ pub struct Core {
     log: Arc<Log>,
     output: Arc<dyn Output>,
     services: Services,
-    watchdog: Mutex<Option<astarot_ops::watchdog::Watchdog>>,
     shutdown_requested: AtomicBool,
     /// Recording a stop and opening the endpoints at the end of start-up take turns under it
     /// ([`Core::open_unless_stopping`]). Nothing else is taken while it is held.
@@ -215,8 +205,8 @@ pub struct Core {
     /// A local server's model list is read under its lock key only, and start-up writes without
     /// it; `Level::Credentials` says which requests can run meanwhile.
     pub(crate) credential_lock: OrderedMutex<()>,
-    /// The VR windows' saved settings (the subtitle logs', the VR panel's and the launcher's)
-    /// change under this lock (`_VR_WINDOW_SETTINGS_LOCK`).
+    /// The subtitle logs' saved settings change under this lock (`_VR_WINDOW_SETTINGS_LOCK`): the
+    /// UI's requests and the controllers' grabs in VR both write them.
     pub(crate) vr_window_lock: OrderedMutex<()>,
     /// The usage events' setting and the notice's answer are written, and sending started or
     /// stopped as they then allow, under this lock ([`telemetry`]).
@@ -287,7 +277,6 @@ impl Core {
             log,
             output,
             services,
-            watchdog: Mutex::new(None),
             shutdown_requested: AtomicBool::new(false),
             opening: Mutex::new(()),
             shut_down: OrderedMutex::at(Level::Shutdown),
@@ -381,19 +370,6 @@ impl Core {
         self.stamp_voice(endpoint, data);
     }
 
-    pub fn start_watchdog(&self, timeout: Duration, interval: Duration, on_timeout: Arc<dyn Fn() + Send + Sync>) {
-        let watchdog = astarot_ops::watchdog::Watchdog::new(timeout, interval);
-        watchdog.set_callback(move || on_timeout());
-        watchdog.start_in_thread();
-        *self.watchdog.lock().unwrap() = Some(watchdog);
-    }
-
-    pub fn feed_watchdog(&self) {
-        if let Some(watchdog) = self.watchdog.lock().unwrap().as_ref() {
-            watchdog.feed();
-        }
-    }
-
     pub fn shutdown_requested(&self) -> bool {
         self.shutdown_requested.load(Ordering::SeqCst)
     }
@@ -446,11 +422,8 @@ impl Core {
         self.stop_plugins();
     }
 
-    /// The end of the run: the watchdog and the settings saver stop.
+    /// The end of the run: the settings saver stops.
     pub fn close(&self) {
-        if let Some(watchdog) = self.watchdog.lock().unwrap().as_ref() {
-            watchdog.stop(Some(Duration::from_secs(1)));
-        }
         self.config.close();
     }
 

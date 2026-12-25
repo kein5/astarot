@@ -1,12 +1,15 @@
-//! Settings pages and their groups in menu order. A page's name is the text of
+//! Settings pages, their groups, and the order the menu shows them in ([`MENU`]). A page's name is the text of
 //! `config_page.side_menu_labels.<id>`, and a group's heading that of
 //! `config_page.side_menu_groups.<id>`, the keys the Tauri UI shows.
 
+use astarot_core::controller::messages::plan::runtimes::{RECOGNITION, SPEECH};
 use astarot_i18n::Key;
 use astarot_i18n::keys::config_page::{side_menu_groups, side_menu_labels};
 use cpui::IconName;
 
-/// A group of the settings menu, in the menu's order.
+use crate::role_icon::RoleIcon;
+
+/// A group of the settings, in the catalog's order. The menu has its own order, [`MENU`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PageGroup {
     Conversation,
@@ -16,7 +19,7 @@ pub enum PageGroup {
 }
 
 impl PageGroup {
-    /// Every group, in the menu's order.
+    /// Every group, in the catalog's order.
     pub const ALL: [PageGroup; 4] =
         [PageGroup::Conversation, PageGroup::VoiceAndReading, PageGroup::Comfort, PageGroup::App];
 
@@ -40,17 +43,15 @@ impl PageGroup {
         }
     }
 
-    /// The group's pages, in the menu's order.
+    /// The group's pages, in the catalog's order.
     pub fn pages(self) -> impl Iterator<Item = PageId> {
         PAGES.iter().filter(move |page| page.group == self).map(|page| page.id)
     }
 }
 
-/// A page of the settings, in the menu's order.
+/// A page of the settings, in the catalog's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PageId {
-    /// The page the settings open on before another was chosen: the first one in the menu.
-    #[default]
     Translation,
     Transcription,
     Vrchat,
@@ -61,6 +62,8 @@ pub enum PageId {
     Rvc,
     Ocr,
     Device,
+    /// The page the settings open on before another was chosen: the first one in the menu.
+    #[default]
     Appearance,
     Hotkeys,
     Updater,
@@ -91,7 +94,24 @@ const fn page(id: PageId, group: PageGroup, always: bool) -> PageSpec {
     PageSpec { id, group, always, tucked: false, feature: None, hidden: false }
 }
 
-/// Every page, in the menu's order (`SETTINGS_PAGES` of the Tauri UI's catalog).
+/// The menu, from its top: the pages about the whole app first, since those are what the
+/// settings are opened for, then the pages whose settings the nodes also have. Every page stands
+/// here once. The uses choose among the pages of the groups after [`FIRST_NODE_GROUP`].
+pub const MENU: [(PageGroup, &[PageId]); 4] = [
+    (PageGroup::Comfort, &[PageId::Appearance, PageId::Hotkeys]),
+    (PageGroup::App, &[
+        PageId::Updater, PageId::Resources, PageId::AdvancedSettings, PageId::ExperimentalFeatures, PageId::AboutVrct,
+    ]),
+    (PageGroup::Conversation, &[
+        PageId::Translation, PageId::Transcription, PageId::Vrchat, PageId::Vr, PageId::TalkAi, PageId::SavedPhrases,
+    ]),
+    (PageGroup::VoiceAndReading, &[PageId::Device, PageId::Tts, PageId::Rvc, PageId::Ocr]),
+];
+
+/// The first group of [`MENU`] the uses choose pages of.
+pub const FIRST_NODE_GROUP: PageGroup = PageGroup::Conversation;
+
+/// Every page, in the order of the frozen catalog (`tests/contracts/ui.json`).
 pub const PAGES: [PageSpec; 17] = [
     page(PageId::Translation, PageGroup::Conversation, false),
     page(PageId::Transcription, PageGroup::Conversation, false),
@@ -141,7 +161,7 @@ impl PageId {
         PAGES.iter().map(|page| page.id).find(|page| page.id() == id)
     }
 
-    /// Every page, in the menu's order.
+    /// Every page, in the catalog's order.
     pub fn all() -> impl Iterator<Item = PageId> {
         PAGES.iter().map(|page| page.id)
     }
@@ -174,27 +194,26 @@ impl PageId {
         }
     }
 
-    /// The page's icon in the menu. The Tauri UI draws its own pictures; these are the nearest
-    /// of CPUI's set.
-    pub const fn icon(self) -> IconName {
+    /// The page's icon in the menu: that of the nodes whose settings it holds.
+    pub(crate) fn icon(self) -> RoleIcon {
         match self {
-            PageId::Translation => IconName::Globe,
-            PageId::Transcription => IconName::Mic,
-            PageId::Vrchat => IconName::MessageSquare,
-            PageId::Vr => IconName::Monitor,
-            PageId::TalkAi => IconName::Sparkle,
-            PageId::SavedPhrases => IconName::Send,
-            PageId::Tts => IconName::VolumeHigh,
-            PageId::Rvc => IconName::MusicNote,
-            PageId::Ocr => IconName::Eye,
-            PageId::Device => IconName::Headphones,
-            PageId::Appearance => IconName::Palette,
-            PageId::Hotkeys => IconName::Keyboard,
-            PageId::Updater => IconName::Refresh,
-            PageId::Resources => IconName::Cpu,
-            PageId::AdvancedSettings => IconName::Code,
-            PageId::ExperimentalFeatures => IconName::Lightbulb,
-            PageId::AboutVrct => IconName::Info,
+            PageId::Translation => RoleIcon::of("core.translate"),
+            PageId::Transcription => RoleIcon::of(RECOGNITION),
+            PageId::Vrchat => RoleIcon::of("core.chatbox"),
+            PageId::TalkAi => RoleIcon::of("core.talk_ai"),
+            PageId::Tts => RoleIcon::of(SPEECH),
+            PageId::Rvc => RoleIcon::of("core.rvc"),
+            PageId::Ocr => RoleIcon::of("core.ocr"),
+            PageId::Vr => RoleIcon::of("core.caption"),
+            PageId::SavedPhrases => IconName::Bookmark.into(),
+            PageId::Device => IconName::Headphones.into(),
+            PageId::Appearance => IconName::Palette.into(),
+            PageId::Hotkeys => IconName::Keyboard.into(),
+            PageId::Updater => IconName::Refresh.into(),
+            PageId::Resources => IconName::Cpu.into(),
+            PageId::AdvancedSettings => IconName::Code.into(),
+            PageId::ExperimentalFeatures => IconName::Lightbulb.into(),
+            PageId::AboutVrct => IconName::Info.into(),
         }
     }
 }
@@ -228,8 +247,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn no_two_pages_share_an_icon() {
+        let pages: Vec<_> = PageId::all().collect();
+        for (at, page) in pages.iter().enumerate() {
+            assert!(pages[..at].iter().all(|other| other.icon() != page.icon()), "{}", page.id());
+        }
+    }
+
+    #[test]
     fn the_first_page_is_the_first_of_the_menu() {
-        assert_eq!(PageId::default(), PAGES[0].id);
+        assert_eq!(PageId::default(), MENU[0].1[0]);
         assert_eq!(PageId::all().count(), 17);
         for page in PageId::all() {
             assert_eq!(PageId::from_id(page.id()), Some(page));
@@ -245,6 +272,17 @@ mod tests {
         runs.dedup();
         assert_eq!(runs, PageGroup::ALL);
         assert_eq!(PageGroup::ALL.iter().map(|group| group.pages().count()).collect::<Vec<_>>(), [6, 3, 3, 5]);
+    }
+
+    #[test]
+    fn the_menu_has_every_page_once_and_leaves_no_choice_of_the_uses_above_their_button() {
+        let menu: Vec<PageId> = MENU.iter().flat_map(|(_, pages)| pages.iter().copied()).collect();
+        assert_eq!(menu.len(), PAGES.len());
+        assert!(PageId::all().all(|page| menu.contains(&page)), "{menu:?}");
+        let above = MENU.iter().take_while(|(group, _)| *group != FIRST_NODE_GROUP).flat_map(|(_, pages)| pages.iter());
+        for page in above {
+            assert!(page.spec().always, "{page:?} would be hidden by a button that stands under it");
+        }
     }
 
     #[test]

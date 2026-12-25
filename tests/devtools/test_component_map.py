@@ -74,6 +74,7 @@ label_ja = "移す予定"
 
 
 class ComponentMapRepositoryTests(unittest.TestCase):
+    # CT-05 (docs/spec/contracts.md): the component map is current.
     def test_repository_passes_the_check(self):
         run = subprocess.run([sys.executable, str(SCRIPT), "--check"], cwd=ROOT,
                              capture_output=True, text=True, encoding="utf-8", timeout=60)

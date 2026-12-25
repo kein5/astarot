@@ -141,12 +141,12 @@ mod tests {
     #[test]
     fn noop_tray_records_state_transitions() {
         let tray = NoopTray::default();
-        tray.set_state(TrayState::InUse { active_switches: 2 });
+        tray.set_state(TrayState::Running);
         tray.set_tooltip("ASTAROT (2 on)");
         tray.set_visible(true);
         assert_eq!(
             tray.snapshot(),
-            (TrayState::InUse { active_switches: 2 }, "ASTAROT (2 on)".into(), true)
+            (TrayState::Running, "ASTAROT (2 on)".into(), true)
         );
     }
 

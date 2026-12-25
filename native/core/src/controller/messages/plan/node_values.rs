@@ -1,0 +1,808 @@
+//! The settings a node holds for itself: the device of a capture or of the virtual microphone, the
+//! language preset of a translation, the voice of a speech node, and the pitch and the blend of a
+//! voice changer.
+//!
+//! The voice of a speech node is a reference recording for speech.cpp, and one of the engine's own
+//! voices for the others. A node holds the latter with the engine it is of, and never reads with
+//! the voice of another one.
+//!
+//! - They are kept in [`GraphNode::settings`], and so in the workflow's file. The schema stays 3:
+//!   an older version keeps the keys it does not know and uses its common settings.
+//! - A node without a value follows the common settings, and a translation the preset of its
+//!   workflow. So does every node of a file written before, of a template and of a new workflow. A
+//!   value that breaks the rules below counts as none.
+//! - The runtime opens one microphone, one speaker capture, one voice, one conversion and one
+//!   output. [`FreeGraph::node_in_use`] says whose settings it takes when a workflow has more nodes.
+//! - A recognition and a text to speech run with the engine of their kind ([`super::runtimes`]).
+//!   Each input goes through one recognition, as a text goes through one translation.
+//! - A text is translated once, by the preset of the translation its source goes through
+//!   ([`FreeGraph::translation_of`]). Each source can go through another one.
+
+use super::Project;
+use super::free_graph::{FreeGraph, GraphNode, ports_for_kind};
+use super::runtimes::{RECOGNITION_KINDS, SPEECH, SPEECH_KINDS, SettingsEngines, feature_of, is_recognition, runtime_of};
+use crate::config::{EngineVoices, TABS};
+use crate::voice_settings::DirectSettings;
+pub use astarot_audio_routing::selection::Saved;
+use astarot_tts::settings::{EngineVoice, SPEECHCPP, VoiceSettings};
+use serde_json::{Number, Value, json};
+
+const TRANSLATION_KINDS: &[&str] = &["core.translate"];
+const DEVICE: &str = "device";
+const LANGUAGES: &str = "languagePreset";
+const VOICE: &str = "voice";
+const ENGINE_VOICE: &str = "engineVoice";
+const PITCH: &str = "pitch";
+const INDEX_RATE: &str = "indexRate";
+/// The limits of the common settings for the same values.
+const DEVICE_CHARS: usize = 512;
+const VOICE_CHARS: usize = 128;
+const PITCHES: std::ops::RangeInclusive<i64> = -24..=24;
+
+/// Where a text comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextSource {
+    Mic,
+    Chat,
+    Speaker,
+    Ocr,
+}
+
+impl TextSource {
+    pub const ALL: [Self; 4] = [Self::Mic, Self::Chat, Self::Speaker, Self::Ocr];
+
+    pub(super) fn node_kind(self) -> &'static str {
+        match self {
+            Self::Mic => "core.mic",
+            Self::Chat => "core.chat",
+            Self::Speaker => "core.speaker",
+            Self::Ocr => "core.ocr",
+        }
+    }
+}
+
+/// A setting of a node's own.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NodeValue {
+    /// The device of a microphone or speaker node, or the system's default device.
+    Capture(Saved),
+    /// The device others hear, by its id and its name.
+    Output { id: String, name: String },
+    /// The language preset of a translation, one of [`TABS`].
+    Languages(String),
+    /// The voice of a speech node; `none` reads without a reference recording.
+    Voice(String),
+    /// A voice of the engine a speech node runs with, for every engine but speech.cpp.
+    EngineVoice(EngineVoice),
+    /// In semitones.
+    Pitch(i64),
+    /// From 0 to 1.
+    IndexRate(f64),
+}
+
+/// What the nodes in use say for the runtime. `None` follows the common settings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NodeValues {
+    pub mic: Option<Saved>,
+    pub speaker: Option<Saved>,
+    pub output: Option<String>,
+    pub voice: Option<String>,
+    /// The voice of an engine, with the engine it is of.
+    pub engine_voice: Option<(&'static str, EngineVoice)>,
+    pub pitch: Option<i64>,
+    pub index_rate: Option<f64>,
+    /// The recognition engine of the microphone and of the speaker.
+    pub recognition: [Option<&'static str>; 2],
+    /// The engine that reads Japanese aloud.
+    pub speech: Option<&'static str>,
+}
+
+fn plain(text: &str, most: usize) -> bool {
+    text.chars().count() <= most && !text.chars().any(char::is_control)
+}
+
+/// The kinds the runtime runs one of, together with `kind`. Empty for a kind without settings of
+/// its own, and for a translation: each source has its own.
+fn one_of(kind: &str) -> &'static [&'static str] {
+    match feature_of(kind) {
+        "core.mic" => &["core.mic"],
+        "core.speaker" => &["core.speaker"],
+        SPEECH => SPEECH_KINDS,
+        "core.rvc" => &["core.rvc"],
+        "core.output" => &["core.output"],
+        _ => &[],
+    }
+}
+
+fn keys(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "core.mic" | "core.speaker" | "core.output" => &[DEVICE],
+        SPEECH | "core.tts.irodori" => &[VOICE],
+        kind if runtime_of(kind).is_some_and(|runtime| runtime.engine == SPEECHCPP) => &[VOICE],
+        kind if voices_of(kind).is_some() => &[ENGINE_VOICE],
+        "core.rvc" => &[PITCH, INDEX_RATE],
+        "core.translate" => &[LANGUAGES],
+        _ => &[],
+    }
+}
+
+fn stored_voice(engine: &str, voice: &EngineVoice) -> Value {
+    json!({ "engine": engine, "id": voice.id, "speaker": voice.speaker, "style": voice.style })
+}
+
+/// The engine whose voices a speech node of `kind` reads with. `None` for speech.cpp, which reads
+/// with a reference recording, and for what is no speech node.
+pub fn voices_of(kind: &str) -> Option<&'static str> {
+    runtime_of(kind).filter(|runtime| runtime.feature == SPEECH && runtime.engine != SPEECHCPP).map(|runtime| runtime.engine)
+}
+
+impl GraphNode {
+    fn own(&self, key: &str) -> Option<&Value> {
+        self.settings.get(key).filter(|_| keys(&self.kind).contains(&key))
+    }
+
+    /// Whether a file for another person takes the node's own setting `key` along. A device and a
+    /// reference recording are of this PC. A key that is not named here stays.
+    pub(super) fn shares(&self, key: &str) -> bool {
+        match key {
+            LANGUAGES => self.own_languages().is_some(),
+            ENGINE_VOICE => self.own_engine_voice().is_some_and(|(engine, voice)| self.settings[ENGINE_VOICE] == stored_voice(engine, &voice)),
+            PITCH => self.own_pitch().is_some(),
+            INDEX_RATE => self.own_index_rate().is_some(),
+            _ => false,
+        }
+    }
+
+    /// The device a microphone or speaker node captures.
+    pub fn capture_choice(&self) -> Option<Saved> {
+        let device = self.own(DEVICE)?;
+        let auto = device.get("auto")?.as_bool()?;
+        if auto {
+            return Some(Saved { auto, ..Saved::default() });
+        }
+        let text = |key: &str| device.get(key).and_then(Value::as_str).filter(|text| plain(text, DEVICE_CHARS)).map(str::to_owned);
+        Some(Saved { host: text("host").unwrap_or_default(), name: text("name")?, id: text("id")?, auto })
+    }
+
+    /// The device of a virtual microphone node: its id and its name.
+    pub fn output_choice(&self) -> Option<(&str, &str)> {
+        let device = self.own(DEVICE).filter(|_| self.kind == "core.output")?;
+        let text = |key: &str| device.get(key)?.as_str().filter(|text| plain(text, DEVICE_CHARS));
+        Some((text("id")?, text("name").unwrap_or_default()))
+    }
+
+    /// The language preset a translation node holds, one of [`TABS`].
+    pub fn own_languages(&self) -> Option<&'static str> {
+        let held = self.own(LANGUAGES)?.as_str()?;
+        TABS.into_iter().find(|tab| *tab == held)
+    }
+
+    pub fn own_voice(&self) -> Option<&str> {
+        self.own(VOICE)?.as_str().filter(|voice| !voice.trim().is_empty() && plain(voice, VOICE_CHARS))
+    }
+
+    /// The voice of its engine that a speech node holds, with that engine.
+    pub fn own_engine_voice(&self) -> Option<(&'static str, EngineVoice)> {
+        let held = self.own(ENGINE_VOICE)?;
+        let text = |field: &str| held.get(field)?.as_str().map(str::to_owned);
+        let engine = voices_of(&self.kind).filter(|engine| text("engine").as_deref() == Some(*engine))?;
+        let voice = EngineVoice { id: text("id")?, speaker: text("speaker")?, style: text("style")? };
+        EngineVoices::takes(&voice).then_some((engine, voice))
+    }
+
+    pub fn own_pitch(&self) -> Option<i64> {
+        self.own(PITCH)?.as_i64().filter(|pitch| PITCHES.contains(pitch))
+    }
+
+    pub fn own_index_rate(&self) -> Option<f64> {
+        self.own(INDEX_RATE)?.as_f64().filter(|rate| (0.0..=1.0).contains(rate))
+    }
+
+    /// Gives the node a setting of its own. Answers whether it changed: a value that is not the
+    /// node's to hold, or that breaks the limits, changes nothing.
+    pub fn set_own(&mut self, value: &NodeValue) -> bool {
+        let (key, stored) = match value {
+            NodeValue::Capture(Saved { auto: true, .. }) => (DEVICE, json!({ "auto": true })),
+            NodeValue::Capture(saved) => (DEVICE, json!({ "auto": false, "id": saved.id, "name": saved.name, "host": saved.host })),
+            NodeValue::Output { id, name } => (DEVICE, json!({ "id": id, "name": name })),
+            NodeValue::Languages(tab) => (LANGUAGES, json!(tab)),
+            NodeValue::Voice(voice) => (VOICE, json!(voice)),
+            NodeValue::EngineVoice(voice) => (ENGINE_VOICE, stored_voice(voices_of(&self.kind).unwrap_or_default(), voice)),
+            NodeValue::Pitch(pitch) => (PITCH, json!(pitch)),
+            NodeValue::IndexRate(rate) => (INDEX_RATE, json!(rate)),
+        };
+        if self.settings.get(key) == Some(&stored) {
+            return false;
+        }
+        let mut next = self.clone();
+        next.settings.insert(key.into(), stored);
+        let holds = match value {
+            NodeValue::Capture(_) => matches!(self.kind.as_str(), "core.mic" | "core.speaker") && next.capture_choice().is_some(),
+            NodeValue::Output { .. } => next.output_choice().is_some(),
+            NodeValue::Languages(_) => next.own_languages().is_some(),
+            NodeValue::Voice(_) => next.own_voice().is_some(),
+            NodeValue::EngineVoice(_) => next.own_engine_voice().is_some(),
+            NodeValue::Pitch(_) => next.own_pitch().is_some(),
+            NodeValue::IndexRate(_) => next.own_index_rate().is_some(),
+        };
+        if holds {
+            *self = next;
+        }
+        holds
+    }
+
+    /// Whether the node holds a setting of its own.
+    pub fn has_own(&self) -> bool {
+        self.capture_choice().is_some() || self.output_choice().is_some() || self.own_languages().is_some()
+            || self.own_voice().is_some() || self.own_engine_voice().is_some() || self.own_pitch().is_some() || self.own_index_rate().is_some()
+    }
+
+    /// Drops the node's own settings: it follows the common ones again. Answers whether it had any.
+    pub fn clear_own(&mut self) -> bool {
+        let before = self.settings.len();
+        for key in keys(&self.kind) {
+            self.settings.remove(*key);
+        }
+        self.settings.len() != before
+    }
+
+    fn same_own(&self, other: &Self) -> bool {
+        self.own_engine() == other.own_engine() && self.capture_choice() == other.capture_choice() && self.output_choice() == other.output_choice() && self.own_voice() == other.own_voice()
+            && self.own_engine_voice() == other.own_engine_voice()
+            && self.own_pitch() == other.own_pitch() && self.own_index_rate() == other.own_index_rate()
+    }
+}
+
+impl FreeGraph {
+    /// Whether every side of the node with ports has an enabled wire to an enabled node.
+    fn wired(&self, node: &GraphNode) -> bool {
+        let (inputs, outputs) = ports_for_kind(&node.kind);
+        let joined = |own: usize, other: usize| {
+            self.edges.iter().any(|edge| {
+                let ends = [&edge.from[0], &edge.to[0]];
+                edge.is_enabled() && *ends[own] == node.id && self.node_is_enabled_in_graph(ends[other])
+            })
+        };
+        (inputs.is_empty() || joined(1, 0)) && (outputs.is_empty() || joined(0, 1))
+    }
+
+    /// The node whose own settings the runtime takes for `kind`: of the nodes that are on, one that
+    /// is wired before one that is not, and then the one placed first.
+    pub fn node_in_use(&self, kind: &str) -> Option<&GraphNode> {
+        let kinds = one_of(kind);
+        let on = || self.nodes.iter().filter(|node| kinds.contains(&node.kind.as_str()) && self.node_is_enabled_in_graph(&node.id));
+        on().find(|node| self.wired(node)).or_else(|| on().next())
+    }
+
+    /// The nodes of `kinds` that `source` reaches: over the nodes and the wires that are on, or
+    /// over all of them.
+    fn reached(&self, source: TextSource, kinds: &[&str], on: bool) -> Vec<&GraphNode> {
+        let reached = self.nodes_between_kinds(&[source.node_kind()], kinds, on);
+        self.nodes.iter().filter(|node| kinds.contains(&node.kind.as_str()) && reached.contains(&node.id)).collect()
+    }
+
+    fn translations_of(&self, source: TextSource, on: bool) -> Vec<&GraphNode> {
+        self.reached(source, TRANSLATION_KINDS, on)
+    }
+
+    /// The translation node whose preset a text of `source` takes: of the ones it reaches, one that
+    /// goes on to an output before one that does not, and then the one placed first. A source whose
+    /// way is off keeps the preset of the translation on it.
+    pub fn translation_of(&self, source: TextSource) -> Option<&GraphNode> {
+        self.first_of(source, TRANSLATION_KINDS)
+    }
+
+    /// The recognition node that hears `source`, chosen as a translation is
+    /// ([`Self::translation_of`]).
+    pub fn recognition_of(&self, source: TextSource) -> Option<&GraphNode> {
+        self.first_of(source, RECOGNITION_KINDS)
+    }
+
+    fn first_of(&self, source: TextSource, kinds: &[&str]) -> Option<&GraphNode> {
+        [true, false].into_iter().find_map(|on| {
+            let nodes = self.reached(source, kinds, on);
+            nodes.iter().find(|node| self.wired(node)).or(nodes.first()).copied()
+        })
+    }
+
+    /// The node in use in place of `id`, where that makes a difference: both are on, and their own
+    /// settings are not the same.
+    pub fn used_instead(&self, id: &str) -> Option<&GraphNode> {
+        let node = self.nodes.iter().find(|node| node.id == id)?;
+        self.node_in_use(&node.kind)
+            .filter(|used| used.id != id && self.node_is_enabled_in_graph(id) && !used.same_own(node))
+    }
+
+    /// The nodes of `kinds` used in place of the node `id` by the sources that reach it. Empty
+    /// where one of them uses it, and where none reaches it.
+    fn others_instead(&self, id: &str, kinds: &[&str]) -> Vec<&GraphNode> {
+        let mut others = Vec::new();
+        for source in TextSource::ALL {
+            if self.reached(source, kinds, true).iter().any(|reached| reached.id == id) {
+                match self.first_of(source, kinds) {
+                    Some(used) if used.id != id => others.push(used),
+                    _ => return Vec::new(),
+                }
+            }
+        }
+        others
+    }
+}
+
+impl Project {
+    /// The language preset of a translation node: its own, or the workflow's.
+    pub fn preset_of_node<'a>(&'a self, node: &GraphNode) -> &'a str {
+        node.own_languages().unwrap_or(&self.tab)
+    }
+
+    /// The languages of the preset `tab` as the translation `node` takes them: from yours, or into
+    /// yours where only what others say reaches it.
+    pub fn languages_at(&self, node: &GraphNode, tab: &str) -> String {
+        let reached = |source: TextSource| self.graph.translations_of(source, false).iter().any(|reached| reached.id == node.id);
+        let others = reached(TextSource::Speaker) || reached(TextSource::Ocr);
+        if others && !reached(TextSource::Mic) && !reached(TextSource::Chat) {
+            let (yours, theirs) = self.sides_of(tab);
+            return format!("{theirs} → {yours}");
+        }
+        self.languages_of(tab)
+    }
+
+    /// The language preset of what `source` says: of the translation it goes through, or the
+    /// workflow's without one.
+    pub fn preset_of(&self, source: TextSource) -> &str {
+        self.graph.translation_of(source).map_or(&self.tab, |node| self.preset_of_node(node))
+    }
+
+    /// Whether a translation holds a language preset of its own.
+    pub fn has_node_presets(&self) -> bool {
+        self.graph.nodes.iter().any(|node| node.own_languages().is_some())
+    }
+
+    /// The language presets that the sources of this workflow use, in their order. The workflow's
+    /// own is one of them only where a source follows it.
+    pub fn presets_in_use(&self) -> Vec<&'static str> {
+        let mut used: Vec<&str> = TextSource::ALL.into_iter()
+            .filter(|source| self.graph.nodes.iter().any(|node| node.kind == source.node_kind()))
+            .map(|source| self.preset_of(source))
+            .collect();
+        if used.is_empty() {
+            used.push(&self.tab);
+        }
+        TABS.into_iter().filter(|tab| used.contains(tab)).collect()
+    }
+
+    /// The node in use in place of `id`, where that makes a difference
+    /// ([`FreeGraph::used_instead`]). A translation and a recognition give way to another one of
+    /// the same source.
+    pub fn used_instead(&self, id: &str) -> Option<&GraphNode> {
+        let node = self.graph.nodes.iter().find(|node| node.id == id)?;
+        if node.kind == "core.translate" {
+            return self.graph.others_instead(id, TRANSLATION_KINDS).into_iter().find(|used| self.preset_of_node(used) != self.preset_of_node(node));
+        }
+        if is_recognition(&node.kind) {
+            return self.graph.others_instead(id, RECOGNITION_KINDS).into_iter().find(|used| used.kind != node.kind);
+        }
+        self.graph.used_instead(id)
+    }
+
+    /// What this workflow's nodes say for the runtime.
+    pub fn node_values(&self) -> NodeValues {
+        let of = |kind: &str| self.graph.node_in_use(kind);
+        let (conversion, speech) = (of("core.rvc"), of(SPEECH));
+        let heard = |source: TextSource| self.graph.recognition_of(source).and_then(GraphNode::own_engine);
+        NodeValues {
+            mic: of("core.mic").and_then(GraphNode::capture_choice),
+            speaker: of("core.speaker").and_then(GraphNode::capture_choice),
+            output: of("core.output").and_then(GraphNode::output_choice).map(|(id, _)| id.to_owned()),
+            voice: speech.and_then(GraphNode::own_voice).map(str::to_owned),
+            engine_voice: speech.and_then(GraphNode::own_engine_voice),
+            pitch: conversion.and_then(GraphNode::own_pitch),
+            index_rate: conversion.and_then(GraphNode::own_index_rate),
+            recognition: [heard(TextSource::Mic), heard(TextSource::Speaker)],
+            speech: speech.and_then(GraphNode::own_engine),
+        }
+    }
+}
+
+impl NodeValues {
+    /// Whether a node recognizes, and whether one reads aloud, with another engine than `settings`.
+    pub fn other_engines(&self, settings: &SettingsEngines) -> (bool, bool) {
+        let recognition = settings.recognition.as_deref().unwrap_or(crate::languages::LOCAL_SPEECH_ENGINE);
+        (self.recognition.iter().flatten().any(|engine| *engine != recognition), self.speech.is_some_and(|engine| engine != settings.speech))
+    }
+
+    /// The speech settings with the nodes' voice and output device over them. On the managed route
+    /// (Linux) speech plays on the route itself, and the device waits.
+    ///
+    /// An engine reads with the node's voice of it. Without one, another engine than the common one
+    /// reads with the voice last chosen for it, in `voices`.
+    pub(crate) fn over_voice(&self, common: &VoiceSettings, voices: &EngineVoices) -> VoiceSettings {
+        let mut settings = common.clone();
+        if let Some(engine) = self.speech {
+            engine.clone_into(&mut settings.japanese_engine);
+            let common_voice = engine == common.japanese_engine && !common.engine_voice_id.is_empty();
+            if engine != SPEECHCPP && !common_voice {
+                let voice = voices.get(engine);
+                let text = |field: fn(&EngineVoice) -> &String| voice.map(field).cloned().unwrap_or_default();
+                settings.engine_voice_id = text(|voice| &voice.id);
+                settings.engine_voice_speaker = text(|voice| &voice.speaker);
+                settings.engine_voice_style = text(|voice| &voice.style);
+            }
+        }
+        if let Some(voice) = &self.voice {
+            settings.japanese_voice.clone_from(voice);
+        }
+        if let Some((_, voice)) = self.engine_voice.as_ref().filter(|(engine, _)| *engine == settings.japanese_engine) {
+            settings.engine_voice_id.clone_from(&voice.id);
+            settings.engine_voice_speaker.clone_from(&voice.speaker);
+            settings.engine_voice_style.clone_from(&voice.style);
+        }
+        if let Some(device) = self.output.as_ref().filter(|_| settings.routing != "managed") {
+            settings.output_device.clone_from(device);
+            // The user's own copy never plays into the device others hear.
+            if !device.is_empty() && settings.monitor_device == *device {
+                settings.monitor = "off".into();
+            }
+        }
+        settings
+    }
+
+    /// The voice changer's settings with the node's pitch and blend over them.
+    pub(crate) fn over_direct(&self, mut settings: DirectSettings) -> DirectSettings {
+        if let Some(pitch) = self.pitch {
+            settings.rvc_pitch = pitch.into();
+        }
+        if let Some(rate) = self.index_rate.and_then(Number::from_f64) {
+            settings.rvc_index_rate = rate;
+        }
+        settings
+    }
+
+    /// The options of a converted start with the node's pitch and blend over them.
+    pub(crate) fn over_start(&self, mut options: Value) -> Value {
+        if let Some(options) = options.as_object_mut() {
+            options.extend(self.pitch.map(|pitch| ("pitch".to_owned(), json!(pitch))));
+            options.extend(self.index_rate.map(|rate| ("index_rate".to_owned(), json!(rate))));
+        }
+        options
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::RouteSwitches;
+    use crate::controller::{Services, test_support::core};
+
+    fn fixed(name: &str) -> Saved {
+        Saved { host: "PipeWire".into(), name: name.into(), id: format!("pipewire:{name}"), auto: false }
+    }
+
+    fn node<'a>(graph: &'a mut FreeGraph, id: &str) -> &'a mut GraphNode {
+        graph.nodes.iter_mut().find(|node| node.id == id).unwrap_or_else(|| panic!("no node {id}"))
+    }
+
+    fn canonical() -> FreeGraph {
+        let on = crate::config::RouteSwitch { on: true, translate: true };
+        let mut routes = RouteSwitches::default();
+        for id in Project::ROUTE_IDS {
+            *routes.get_mut(id).unwrap() = on;
+        }
+        FreeGraph::canonical(&routes, "1", [0; 4], &Default::default())
+    }
+
+    #[test]
+    fn a_node_takes_only_the_settings_of_its_kind_within_their_limits() {
+        let mut graph = canonical();
+        assert!(graph.nodes.iter().all(|node| !node.has_own()), "a new workflow follows the common settings");
+        let automatic = Saved { auto: true, ..Saved::default() };
+        for value in [NodeValue::Capture(fixed("desk")), NodeValue::Capture(automatic.clone())] {
+            let NodeValue::Capture(saved) = &value else { unreachable!() };
+            let mic = node(&mut graph, "in.mic");
+            assert!(mic.set_own(&value) && mic.has_own());
+            assert_eq!(mic.capture_choice().as_ref(), Some(saved));
+            assert!(!mic.set_own(&value), "the same value again changes nothing");
+        }
+        assert!(node(&mut graph, "in.mic").clear_own());
+        assert!(!node(&mut graph, "in.mic").has_own() && !node(&mut graph, "in.mic").clear_own());
+
+        for (id, value) in [
+            ("in.mic", NodeValue::Pitch(3)),
+            ("in.mic", NodeValue::Output { id: "a".into(), name: "A".into() }),
+            ("in.mic", NodeValue::Capture(Saved { id: "a\nb".into(), ..fixed("desk") })),
+            ("in.mic", NodeValue::Languages("2".into())),
+            ("tx.send", NodeValue::Languages("4".into())),
+            ("tx.send", NodeValue::Languages(String::new())),
+            ("out.audio", NodeValue::Capture(fixed("desk"))),
+            ("out.audio", NodeValue::Output { id: "x".repeat(513), name: String::new() }),
+            ("tts.self", NodeValue::Voice("x".repeat(129))),
+            ("tts.self", NodeValue::Voice(" ".into())),
+            ("rvc.self", NodeValue::Voice("aoi".into())),
+            ("rvc.self", NodeValue::Pitch(25)),
+            ("rvc.self", NodeValue::IndexRate(1.01)),
+            ("rvc.self", NodeValue::IndexRate(f64::NAN)),
+            ("out.caption", NodeValue::Pitch(0)),
+        ] {
+            let before = node(&mut graph, id).clone();
+            assert!(!node(&mut graph, id).set_own(&value), "{id} {value:?}");
+            assert_eq!(*node(&mut graph, id), before, "{id} {value:?}");
+        }
+        let rvc = node(&mut graph, "rvc.self");
+        assert!(rvc.set_own(&NodeValue::Pitch(-24)) && rvc.set_own(&NodeValue::IndexRate(1.0)));
+        assert_eq!((rvc.own_pitch(), rvc.own_index_rate()), (Some(-24), Some(1.0)));
+        // What a file holds out of the limits counts as none.
+        for broken in [json!(25), json!("3"), json!(1.5), Value::Null] {
+            rvc.settings.insert(PITCH.into(), broken.clone());
+            assert_eq!(rvc.own_pitch(), None, "{broken}");
+        }
+        for broken in [json!("desk"), json!({}), json!({ "auto": "yes" }), json!({ "auto": false, "id": 3, "name": "desk" }), json!({ "auto": false, "name": "desk" })] {
+            node(&mut graph, "in.mic").settings.insert(DEVICE.into(), broken.clone());
+            assert_eq!(node(&mut graph, "in.mic").capture_choice(), None, "{broken}");
+        }
+    }
+
+    #[test]
+    fn a_source_takes_the_preset_of_the_translation_it_goes_through() {
+        use TextSource::*;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("Two languages".into());
+        let presets = |plan: &Project| TextSource::ALL.map(|source| plan.preset_of(source).to_owned());
+        assert_eq!((presets(&plan), plan.presets_in_use()), (["1", "1", "1", "1"].map(String::from), vec!["1"]));
+        assert!(node(&mut plan.graph, "tx.receive").set_own(&NodeValue::Languages("2".into())));
+        assert_eq!((presets(&plan), plan.presets_in_use()), (["1", "1", "2", "2"].map(String::from), vec!["1", "2"]));
+        assert_eq!(plan.languages(), ["1", "2"].map(|tab| plan.languages_of(tab)).join(" / "));
+        // A translation of what others say goes the other way.
+        let at = |plan: &Project, id: &str| plan.languages_at(plan.graph.nodes.iter().find(|node| node.id == id).unwrap(), "2");
+        assert_eq!(["tx.send", "tx.receive"].map(|id| at(&plan, id)), ["Japanese → English", "English → Japanese"]);
+        // The workflow's preset moves the translations without one of their own.
+        plan.tab = "3".into();
+        plan.sync_graph();
+        assert_eq!((presets(&plan), plan.presets_in_use()), (["3", "3", "2", "2"].map(String::from), vec!["2", "3"]));
+        assert!(plan.is_runtime_in_sync_with_graph());
+        // A route that is off keeps the languages of its translation.
+        plan.routes.get_mut("speaker_caption").unwrap().on = false;
+        plan.routes.get_mut("ocr_caption").unwrap().on = false;
+        plan.sync_graph();
+        assert!(!plan.graph.node_is_enabled_in_graph("tx.receive"));
+        assert_eq!(plan.preset_of(Speaker), "2");
+        for broken in [json!("4"), json!(2), Value::Null] {
+            node(&mut plan.graph, "tx.receive").settings.insert(LANGUAGES.into(), broken.clone());
+            assert_eq!(plan.preset_of(Speaker), "3", "{broken}");
+        }
+        // A source without a translation follows the workflow, and one that is not there uses none.
+        let mut captions = Project { graph: FreeGraph::default(), ..plan };
+        let ids = ["core.mic", "core.asr", "core.caption"].map(|kind| captions.graph.add_node(kind, [0, 0]).unwrap());
+        captions.graph.connect_ports(&ids[0], "audio", &ids[1], "audio").unwrap();
+        captions.graph.connect_ports(&ids[1], "text", &ids[2], "text").unwrap();
+        assert_eq!((captions.preset_of(Mic), captions.presets_in_use()), ("3", vec!["3"]));
+        captions.graph = FreeGraph::default();
+        assert_eq!(captions.presets_in_use(), ["3"]);
+    }
+
+    #[test]
+    fn of_two_translations_of_a_source_the_wired_one_placed_first_is_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("Two translations".into());
+        node(&mut plan.graph, "out.chatbox").confirm_consent();
+        plan.graph.set_node_enabled("out.chatbox", true).unwrap();
+        let second = plan.graph.duplicate_node("tx.send", [40, 40]).unwrap();
+        plan.graph.set_node_enabled(&second, true).unwrap();
+        node(&mut plan.graph, &second).set_own(&NodeValue::Languages("2".into()));
+        assert!(plan.used_instead(&second).is_none(), "nothing reaches it: its card says so");
+        plan.graph.connect_ports("asr.mic", "text", &second, "text").unwrap();
+        let instead = |plan: &Project, id: &str| plan.used_instead(id).map(|node| node.id.clone());
+        assert_eq!((plan.preset_of(TextSource::Mic), instead(&plan, &second).as_deref()), ("1", Some("tx.send")));
+        assert_eq!(instead(&plan, "tx.send"), None);
+        assert_eq!(plan.languages_at(plan.graph.nodes.iter().find(|node| node.id == second).unwrap(), "1"), plan.languages_of("1"));
+        // With the same languages it makes no difference which one is used.
+        node(&mut plan.graph, &second).set_own(&NodeValue::Languages("1".into()));
+        assert_eq!(instead(&plan, &second), None);
+        // Typed chat goes through `second` too, and through no other: it is in use.
+        node(&mut plan.graph, &second).set_own(&NodeValue::Languages("2".into()));
+        plan.graph.connect_ports(&second, "text", "out.chatbox", "text").unwrap();
+        plan.graph.disconnect_edge("in.chat", "text", "tx.send", "text").unwrap();
+        plan.graph.connect_ports("in.chat", "text", &second, "text").unwrap();
+        assert_eq!((plan.preset_of(TextSource::Chat), plan.preset_of(TextSource::Mic)), ("2", "1"));
+        assert_eq!(instead(&plan, &second), None);
+        // The first one goes nowhere: the microphone takes the second too.
+        plan.graph.edges.retain(|edge| edge.from[0] != "tx.send");
+        assert_eq!((plan.preset_of(TextSource::Mic), instead(&plan, "tx.send")), ("2", Some(second)));
+    }
+
+    #[test]
+    fn of_two_nodes_of_a_kind_the_wired_one_placed_first_is_in_use() {
+        let mut graph = canonical();
+        let second = graph.duplicate_node("in.mic", [40, 40]).unwrap();
+        node(&mut graph, "in.mic").set_own(&NodeValue::Capture(fixed("desk")));
+        node(&mut graph, &second).set_own(&NodeValue::Capture(fixed("headset")));
+        let used = |graph: &FreeGraph| graph.node_in_use("core.mic").map(|node| node.id.clone());
+        // The copy starts turned off.
+        assert_eq!(used(&graph).as_deref(), Some("in.mic"));
+        assert!(graph.used_instead(&second).is_none(), "a node that is off explains itself");
+        graph.set_node_enabled(&second, true).unwrap();
+        assert_eq!(used(&graph).as_deref(), Some("in.mic"));
+        assert_eq!(graph.used_instead(&second).map(|node| node.id.as_str()), Some("in.mic"));
+        assert!(graph.used_instead("in.mic").is_none());
+        // The first one is off: the runtime takes the second.
+        graph.set_node_enabled("in.mic", false).unwrap();
+        assert_eq!(used(&graph), Some(second.clone()));
+        // On, and only the second is wired.
+        graph.set_node_enabled("in.mic", true).unwrap();
+        graph.edges.retain(|edge| edge.from[0] != "in.mic");
+        let asr = graph.nodes.iter().find(|node| node.kind == "core.asr").unwrap().id.clone();
+        graph.connect_ports(&second, "audio", &asr, "audio").unwrap();
+        assert_eq!(used(&graph), Some(second.clone()));
+        assert_eq!(graph.used_instead("in.mic").map(|node| node.id.clone()), Some(second.clone()));
+        // With the same settings it makes no difference which one runs.
+        node(&mut graph, "in.mic").set_own(&NodeValue::Capture(fixed("headset")));
+        assert!(graph.used_instead("in.mic").is_none());
+        graph.nodes.retain(|node| node.kind != "core.mic");
+        assert_eq!(used(&graph), None);
+    }
+
+    #[test]
+    fn the_values_come_back_from_the_file_and_an_older_file_follows_the_common_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        core.config().write(crate::config::keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".into())).unwrap();
+        let mut plan = core.default_project().duplicate("Two voices".into());
+        let copy = plan.graph.duplicate_node("rvc.self", [40, 40]).unwrap();
+        for (id, value) in [
+            ("in.mic", NodeValue::Capture(fixed("desk"))),
+            ("in.speaker", NodeValue::Capture(Saved { auto: true, ..Saved::default() })),
+            ("tts.self", NodeValue::Voice("aoi".into())),
+            ("rvc.self", NodeValue::Pitch(3)),
+            ("rvc.self", NodeValue::IndexRate(0.5)),
+            (copy.as_str(), NodeValue::Pitch(-5)),
+            ("tx.receive", NodeValue::Languages("2".into())),
+            ("out.audio", NodeValue::Output { id: "headphones".into(), name: "Headphones".into() }),
+        ] {
+            assert!(node(&mut plan.graph, id).set_own(&value), "{id} {value:?}");
+        }
+        let saved = core.save_project(plan.clone()).unwrap();
+        let read = core.read_project(saved.id).unwrap();
+        assert!(read.unresolved.is_empty());
+        assert_eq!(read, saved);
+        assert_eq!(read.node_values(), NodeValues {
+            mic: Some(fixed("desk")),
+            speaker: Some(Saved { auto: true, ..Saved::default() }),
+            output: Some("headphones".into()),
+            voice: Some("aoi".into()),
+            engine_voice: None,
+            pitch: Some(3),
+            index_rate: Some(0.5),
+            recognition: [Some("SpeechCpp"); 2],
+            speech: Some("speechcpp"),
+        });
+        assert_eq!(read.graph.nodes.iter().find(|node| node.id == copy).unwrap().own_pitch(), Some(-5));
+        // The format is the one an older version reads: only the open settings of a node grew.
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(core.project_path(saved.id)).unwrap()).unwrap();
+        assert_eq!(raw["schema"], 3);
+        let stored = |id: &str| raw["nodes"].as_array().unwrap().iter().find(|node| node["id"] == id).unwrap()["settings"].clone();
+        assert_eq!(stored("in.mic")["device"], json!({ "auto": false, "id": "pipewire:desk", "name": "desk", "host": "PipeWire" }));
+        assert_eq!(stored("in.speaker")["device"], json!({ "auto": true }));
+        assert_eq!((read.preset_of(TextSource::Speaker), read.preset_of(TextSource::Mic)), ("2", "1"));
+        // An older version reads the preset of the workflow here, and one on every translation.
+        assert_eq!((stored("tx.receive")["languagePreset"].clone(), stored("tx.receive")["tab"].clone(), raw["tab"].clone()), (json!("2"), json!("1"), json!("1")));
+        assert_eq!((stored("rvc.self")["pitch"].clone(), stored("rvc.self")["indexRate"].clone()), (json!(3), json!(0.5)));
+        // A shared file leaves the devices and the names of this PC behind.
+        let shared = read.share();
+        assert!(!shared.to_string().contains("desk") && !shared.to_string().contains("headphones") && !shared.to_string().contains("aoi"));
+
+        // Without values of their own the nodes still have the runtimes they were saved with.
+        let mut older = core.default_project().duplicate("Older".into());
+        older.graph.duplicate_node("rvc.self", [40, 40]).unwrap();
+        let older = core.save_project(older).unwrap();
+        let read = core.read_project(older.id).unwrap();
+        assert!(read.unresolved.is_empty());
+        assert_eq!(read.node_values(), NodeValues { recognition: [Some("SpeechCpp"); 2], speech: Some("speechcpp"), ..NodeValues::default() });
+        // Schema 1 and 2 have no nodes.
+        let legacy = Project::decode(&core.default_project().duplicate("Legacy".into()).encode_legacy()).unwrap();
+        assert!(legacy.unresolved.is_empty());
+        assert_eq!(legacy.node_values(), NodeValues::default());
+    }
+
+    #[test]
+    fn each_input_goes_through_the_recognition_wired_to_it() {
+        let mut plan = Project { graph: canonical(), ..crate::controller::test_support::core_for(tempfile::tempdir().unwrap().path(), crate::config::Platform::Windows).default_project() };
+        let of = |graph: &FreeGraph, source| graph.recognition_of(source).map(|node| node.id.clone());
+        let asr = ["asr.mic", "asr.speaker"];
+        assert_eq!((of(&plan.graph, TextSource::Mic), of(&plan.graph, TextSource::Speaker)), (Some(asr[0].into()), Some(asr[1].into())));
+        assert_eq!(plan.node_values().recognition, [None; 2], "the engine of the settings");
+        // A second recognition of the microphone: the one placed first hears it for both.
+        let second = plan.graph.add_node("core.asr.deepgram", [0, 0]).unwrap();
+        plan.graph.connect_ports("in.mic", "audio", &second, "audio").unwrap();
+        plan.graph.connect_ports(&second, "text", "out.caption", "text").unwrap();
+        plan.graph.set_node_enabled(&second, true).unwrap();
+        for (id, kind) in [(asr[0], "core.asr.speechcpp"), (asr[1], "core.asr.groq")] {
+            let node = node(&mut plan.graph, id);
+            (node.kind, node.version) = (kind.into(), super::super::runtimes::OWN_RUNTIME);
+        }
+        assert_eq!(plan.node_values().recognition, [Some("SpeechCpp"), Some("Groq_Whisper")]);
+        assert_eq!(plan.used_instead(&second).map(|node| node.id.as_str()), Some(asr[0]));
+        assert!(asr.iter().all(|id| plan.used_instead(id).is_none()));
+        // Of the same runtime it makes no difference which one hears.
+        node(&mut plan.graph, &second).kind = "core.asr.speechcpp".into();
+        assert!(plan.used_instead(&second).is_none());
+        plan.graph.set_node_enabled(asr[0], false).unwrap();
+        assert_eq!(of(&plan.graph, TextSource::Mic), Some(second));
+    }
+
+    #[test]
+    fn a_node_of_another_engine_reads_with_the_voice_chosen_for_it() {
+        let voice = |engine: &str, id: &str| VoiceSettings { japanese_engine: engine.into(), engine_voice_id: id.into(), engine_voice_speaker: format!("{engine} {id}"), ..VoiceSettings::default() };
+        let mut voices = EngineVoices::default();
+        assert!(voices.remember(&voice("voicevox", "3")) && !voices.remember(&voice("voicevox", "3")));
+        assert!(!voices.remember(&voice("voicevox", "")) && !voices.remember(&voice(SPEECHCPP, "1")), "nothing to keep");
+        let read = |engine: &'static str, common: &VoiceSettings| {
+            let over = NodeValues { speech: Some(engine), ..NodeValues::default() }.over_voice(common, &voices);
+            (over.japanese_engine, over.engine_voice_id, over.engine_voice_speaker)
+        };
+        let expected = |engine: &str, id: &str, name: &str| (engine.to_owned(), id.to_owned(), name.to_owned());
+        assert_eq!(read("voicevox", &VoiceSettings::default()), expected("voicevox", "3", "voicevox 3"));
+        assert_eq!(read("voicevox", &voice("voicevox", "8")), expected("voicevox", "8", "voicevox 8"), "the voice of the settings, of the same engine");
+        assert_eq!(read("voicevox", &voice("voicevox", "")), expected("voicevox", "3", "voicevox 3"));
+        assert_eq!(read("voicevox", &voice("aivis", "8")).1, "3", "never a voice of another engine");
+        assert_eq!(read("coeiroink", &voice("aivis", "8")), expected("coeiroink", "", ""), "none is chosen yet");
+        assert_eq!(read(SPEECHCPP, &voice("aivis", "8")).0, SPEECHCPP);
+    }
+
+    #[test]
+    fn a_node_reads_with_its_own_voice_of_its_engine_alone() {
+        let voice = |id: &str| EngineVoice { id: id.into(), speaker: "ずんだもん".into(), style: "ノーマル".into() };
+        let mut plan = Project { graph: canonical(), ..core(tempfile::tempdir().unwrap().path(), Services::default()).default_project() };
+        let set = |plan: &mut Project, kind: &str| {
+            let speech = node(&mut plan.graph, "tts.self");
+            (speech.kind, speech.version) = (kind.into(), super::super::runtimes::OWN_RUNTIME);
+        };
+        set(&mut plan, "core.tts.speechcpp");
+        assert!(!node(&mut plan.graph, "tts.self").set_own(&NodeValue::EngineVoice(voice("3"))), "speech.cpp reads with a recording");
+        set(&mut plan, "core.tts.voicevox_app");
+        for id in ["", "a", "3\n"] {
+            assert!(!node(&mut plan.graph, "tts.self").set_own(&NodeValue::EngineVoice(voice(id))), "{id:?}");
+        }
+        assert!(node(&mut plan.graph, "tts.self").set_own(&NodeValue::EngineVoice(voice("3"))));
+        assert!(!node(&mut plan.graph, "tts.self").set_own(&NodeValue::EngineVoice(voice("3"))) && node(&mut plan.graph, "tts.self").has_own());
+        let read = |plan: &Project, engine: &str| {
+            let common = VoiceSettings { japanese_engine: engine.into(), engine_voice_id: "8".into(), engine_voice_speaker: "四国めたん".into(), ..VoiceSettings::default() };
+            let over = plan.node_values().over_voice(&common, &EngineVoices::default());
+            (over.japanese_engine, over.engine_voice_id, over.engine_voice_speaker)
+        };
+        let own = ("voicevox".to_owned(), "3".to_owned(), "ずんだもん".to_owned());
+        assert_eq!([read(&plan, "voicevox"), read(&plan, "aivis")], [own.clone(), own]);
+
+        // The node runs with another engine now: the voice is not of it, and its own is not known.
+        set(&mut plan, "core.tts.aivis");
+        assert!(!node(&mut plan.graph, "tts.self").has_own());
+        assert_eq!(read(&plan, "aivis").1, "8", "the voice of the settings");
+        assert_eq!(read(&plan, "voicevox").1, "", "none is chosen for this engine");
+        // It is still the node's if the engine comes back, until the node follows the settings.
+        set(&mut plan, "core.tts.voicevox_app");
+        assert!(node(&mut plan.graph, "tts.self").clear_own());
+        assert_eq!(read(&plan, "voicevox").1, "8");
+    }
+
+    #[test]
+    fn the_nodes_values_go_over_the_common_settings_and_the_rest_stays() {
+        let common = VoiceSettings {
+            japanese_voice: "ryan".into(), output_device: "cable".into(), monitor: "on".into(), monitor_device: "headphones".into(), ..VoiceSettings::default()
+        };
+        assert_eq!(NodeValues::default().over_voice(&common, &EngineVoices::default()), common);
+        let nodes = NodeValues { voice: Some("aoi".into()), output: Some("speakers".into()), pitch: Some(-3), ..NodeValues::default() };
+        let over = nodes.over_voice(&common, &EngineVoices::default());
+        assert_eq!((over.japanese_voice.as_str(), over.output_device.as_str(), over.monitor.as_str()), ("aoi", "speakers", "on"));
+        // The user's own copy is not played into the device others hear.
+        let nodes = NodeValues { output: Some("headphones".into()), ..nodes };
+        assert_eq!(nodes.over_voice(&common, &EngineVoices::default()).monitor, "off");
+        // On the managed route the device waits, as in the common settings.
+        let managed = VoiceSettings { routing: "managed".into(), ..common.clone() };
+        assert_eq!(nodes.over_voice(&managed, &EngineVoices::default()), VoiceSettings { japanese_voice: "aoi".into(), ..managed.clone() });
+
+        let start = nodes.over_start(json!({ "engine": "rvc", "pitch": 5, "index_rate": 0.25 }));
+        assert_eq!(start, json!({ "engine": "rvc", "pitch": -3, "index_rate": 0.25 }));
+        let direct = nodes.over_direct(DirectSettings::default());
+        assert_eq!((direct.rvc_pitch.as_i64(), direct.rvc_index_rate), (Some(-3), DirectSettings::default().rvc_index_rate));
+    }
+}

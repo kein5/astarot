@@ -14,7 +14,7 @@
 //!   of its recognition, or it ends with `speech_expired`; speech that has
 //!   started is never cut short by that deadline.
 //! - Typed chat does not count the time it waited while the worker spoke an
-//!   earlier message (decision 61 of `docs/internals/core-integration.md`):
+//!   earlier message (decision 61 of `docs/records/core-integration.md`):
 //!   messages sent one after another are spoken however long the earlier ones
 //!   are, and only one left waiting while nothing speaks expires. Python
 //!   counted that time for chat too.
@@ -30,7 +30,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -100,11 +100,22 @@ pub type MonitorFactory = Arc<dyn Fn(MonitorRequest) -> Result<Arc<dyn Monitor>,
 /// Receives a short fixed code (a failure or a monitor notice).
 pub type Notice = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// `(event, first audible write in monotonic ns, spoken through the conversion, when this
-/// message's synthesis was asked for in monotonic ns)`. The last one is taken when the worker
-/// picks the message from the queue, before the engine is reached, so that the time from it to
-/// the first write is the synthesis alone, without the wait in the queue.
-pub type FirstAudioHook = Arc<dyn Fn(&SpeechMessageEvent, i64, bool, i64) + Send + Sync>;
+/// When a message became audible and what led up to it, in monotonic ns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpeechStart {
+    /// The message was taken into the queue.
+    pub queued_ns: i64,
+    /// The worker picked it from the queue, before the engine is reached: the time from here to
+    /// the first write is the synthesis alone, without the wait in the queue.
+    pub synthesis_ns: i64,
+    /// The first audible write.
+    pub written_ns: i64,
+    /// Spoken through the conversion.
+    pub converted: bool,
+}
+
+/// Told once for each message, at its first audible write.
+pub type FirstAudioHook = Arc<dyn Fn(&SpeechMessageEvent, SpeechStart) + Send + Sync>;
 
 /// Synthesized PCM before volume and conversion. None marks a missing utterance.
 pub type AudioTap = Arc<dyn Fn(&SpeechMessageEvent, Option<&crate::events::AudioFrame>) + Send + Sync>;
@@ -210,6 +221,7 @@ struct Job {
     event: Arc<SpeechMessageEvent>,
     settings: Arc<VoiceSettings>,
     epoch: u64,
+    queued_ns: i64,
     /// [`Busy::total`] when the message was queued.
     busy_at_queue: i64,
     /// A saved phrase's audio, played in place of the message's speech (#1746).
@@ -276,17 +288,13 @@ struct State {
     ready_at: Option<Instant>,
 }
 
-struct Hooks {
-    converted_router: Option<Arc<dyn ConvertedRouter>>,
-    on_first_audio: Option<FirstAudioHook>,
-    monitor_factory: Option<MonitorFactory>,
-}
-
 struct Inner {
     audio_tap: Option<AudioTap>,
     state: Mutex<State>,
     changed: Condvar,
-    hooks: RwLock<Hooks>,
+    converted_router: Option<Arc<dyn ConvertedRouter>>,
+    on_first_audio: Option<FirstAudioHook>,
+    monitor_factory: Option<MonitorFactory>,
     provider_factory: ProviderFactory,
     warm_up: WarmUp,
     engine_factory: Option<EngineFactory>,
@@ -365,7 +373,9 @@ impl VoiceEventBus {
                     ready_at: None,
                 }),
                 changed: Condvar::new(),
-                hooks: RwLock::new(Hooks { converted_router: options.converted_router, on_first_audio: options.on_first_audio, monitor_factory: options.monitor_factory }),
+                converted_router: options.converted_router,
+                on_first_audio: options.on_first_audio,
+                monitor_factory: options.monitor_factory,
                 provider_factory: options.provider_factory,
                 warm_up: options.warm_up,
                 engine_factory: options.engine_factory,
@@ -380,20 +390,6 @@ impl VoiceEventBus {
                 on_failure: options.on_failure,
             }),
         }
-    }
-
-    /// Speech through the running voice conversion, when settings ask for it.
-    pub fn set_converted_router(&self, router: Option<Arc<dyn ConvertedRouter>>) {
-        self.inner.hooks.write().unwrap_or_else(|p| p.into_inner()).converted_router = router;
-    }
-
-    /// Called on the worker thread when a message becomes audible.
-    pub fn set_on_first_audio(&self, hook: Option<FirstAudioHook>) {
-        self.inner.hooks.write().unwrap_or_else(|p| p.into_inner()).on_first_audio = hook;
-    }
-
-    pub fn set_monitor_factory(&self, factory: Option<MonitorFactory>) {
-        self.inner.hooks.write().unwrap_or_else(|p| p.into_inner()).monitor_factory = factory;
     }
 
     pub fn settings(&self) -> Arc<VoiceSettings> {
@@ -625,9 +621,10 @@ impl VoiceEventBus {
             let (key, _) = state.seen_order.pop_front().expect("longer than 512");
             state.seen.remove(&key);
         }
-        let busy_at_queue = state.busy.total(monotonic_ns());
+        let queued_ns = monotonic_ns();
+        let busy_at_queue = state.busy.total(queued_ns);
         let voicevox = if clip.is_none() { state.settings.voicevox_ask_for(&event) } else { None };
-        let job = Job { event: Arc::new(event), settings: state.settings.clone(), epoch: state.epoch, busy_at_queue, clip, voicevox };
+        let job = Job { event: Arc::new(event), settings: state.settings.clone(), epoch: state.epoch, queued_ns, busy_at_queue, clip, voicevox };
         state.queue.push_back(job);
         state.stats.accepted += 1;
         if state.worker.is_none() {
@@ -824,7 +821,7 @@ impl RequestTimer {
 /// speech error.
 fn open_monitor(inner: &Arc<Inner>, settings: &VoiceSettings, epoch: u64) -> Option<Arc<dyn Monitor>> {
     let (device, volume) = settings.monitor_choice()?;
-    let factory = inner.hooks.read().unwrap_or_else(|p| p.into_inner()).monitor_factory.clone()?;
+    let factory = inner.monitor_factory.clone()?;
     let weak: Weak<Inner> = Arc::downgrade(inner);
     let failed: Notice = Arc::new(move |code: &str| {
         if let Some(inner) = weak.upgrade() {
@@ -1051,7 +1048,7 @@ fn synthesize(inner: &Inner, settings: &VoiceSettings, event: &SpeechMessageEven
 }
 
 fn speak(inner: &Arc<Inner>, job: &Job, token: &CancelToken, first_write: &mut Option<(i64, u32)>, monitor_slot: &mut Option<Arc<dyn Monitor>>) -> Result<(), TtsError> {
-    let synthesis_started = monotonic_ns();
+    let synthesis_ns = monotonic_ns();
     let event = &job.event;
     let settings = &job.settings;
     let (mut frames, convertible) = utterance(inner, job, token)?;
@@ -1068,11 +1065,8 @@ fn speak(inner: &Arc<Inner>, job: &Job, token: &CancelToken, first_write: &mut O
             }
         }));
     }
-    let (converted_router, on_first_audio) = {
-        let hooks = inner.hooks.read().unwrap_or_else(|p| p.into_inner());
-        (hooks.converted_router.clone(), hooks.on_first_audio.clone())
-    };
-    let converted_router = converted_router.filter(|router| convertible && settings.conversion == "on" && router.available());
+    let on_first_audio = inner.on_first_audio.clone();
+    let converted_router = inner.converted_router.clone().filter(|router| convertible && settings.conversion == "on" && router.available());
     let converted = converted_router.is_some();
     let mut first_audio = |timestamp: i64, rate: u32| -> Result<(), SpeechError> {
         *first_write = Some((timestamp, rate));
@@ -1084,7 +1078,8 @@ fn speak(inner: &Arc<Inner>, job: &Job, token: &CancelToken, first_write: &mut O
         if let Some(hook) = &on_first_audio {
             // The flow panel: when this message became audible, and by which
             // path. A readout never stops speech.
-            let _ = catch_unwind(AssertUnwindSafe(|| hook(event, timestamp, converted, synthesis_started)));
+            let start = SpeechStart { queued_ns: job.queued_ns, synthesis_ns, written_ns: timestamp, converted };
+            let _ = catch_unwind(AssertUnwindSafe(|| hook(event, start)));
         }
         Ok(())
     };

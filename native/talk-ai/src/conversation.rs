@@ -10,8 +10,10 @@
 //! The service makes an answer's audio faster than it plays. When the user cuts in, the app stops
 //! playing it, and the service is told where the user stopped hearing it
 //! ([`ProviderCommand::Truncate`]), so that the model knows what was said. The app tells how far it
-//! played each item; the cut is never past the audio that came. The audio of an answer that was
-//! stopped is dropped by the answer's response ID, also when it comes late.
+//! played each item; the cut is never past the audio that came. Each answer is assumed to carry one
+//! audio item: if a response brings a second audio item, tracking moves to the latest item, so
+//! interrupting only truncates that last item. The audio of an answer that was stopped is dropped
+//! by the answer's response ID, also when it comes late.
 //!
 //! Nothing goes to the service before it is there, only the settings go before it took them, and
 //! nothing at all goes once the app stopped the conversation (ADR-018).
@@ -136,7 +138,8 @@ pub enum Effect {
 pub struct Answer {
     /// Known from [`ProviderEvent::ResponseStarted`] (or its first audio).
     pub response_id: String,
-    /// The item its audio belongs to, from its first audio.
+    /// The item its audio belongs to, from its first audio. Each answer is assumed to carry one
+    /// audio item; a later item in the same response replaces the tracked item and its counts.
     pub item_id: Option<String>,
     /// Bytes of audio that came for the item.
     pub received: u64,
@@ -189,6 +192,11 @@ impl Conversation {
     /// stopped the conversation.
     pub fn ready(&self) -> bool {
         matches!(self.phase, Phase::Listening | Phase::Answering(_))
+    }
+
+    /// Whether an answer still has unheard audio playing.
+    pub fn playing(&self) -> bool {
+        matches!(&self.phase, Phase::Answering(answer) if answer.unheard())
     }
 
     pub fn step(&mut self, input: Input) -> Vec<Effect> {
@@ -263,6 +271,13 @@ impl Conversation {
                         self.phase = Phase::Listening;
                     }
                 }
+                let status = if self.cut.as_deref() == Some(response_id.as_str())
+                    && !matches!(status, Status::Cancelled | Status::Incomplete | Status::Failed)
+                {
+                    Status::Cancelled
+                } else {
+                    status
+                };
                 vec![Effect::Tell(Event::AnswerDone { status })]
             }
         }
@@ -621,5 +636,86 @@ mod tests {
                 was_ready |= conversation.ready();
             }
         }
+    }
+
+    #[test]
+    fn gap_every_part_of_an_items_audio_counts() {
+        let mut c = ready(TurnTaking::App);
+        c.step(audio("r1", "item_1", 100));
+        c.step(audio("r1", "item_1", 100));
+        c.step(played("item_1", 150));
+        assert_eq!(sent(&c.step(Input::Interrupt)), vec![ProviderCommand::CancelResponse { response_id: "r1".into() }, truncate("item_1", 150)]);
+    }
+
+    #[test]
+    fn gap_a_second_item_has_its_own_count() {
+        let mut c = ready(TurnTaking::App);
+        c.step(audio("r1", "item_1", 300));
+        c.step(played("item_1", 300));
+        c.step(audio("r1", "item_2", 100));
+        assert!(matches!(c.phase(), Phase::Answering(Answer { played_ms: 0, .. })));
+        c.step(done("r1", Status::Completed));
+        c.step(played("item_2", 100));
+        assert_eq!(c.phase(), &Phase::Listening);
+    }
+
+    #[test]
+    fn gap_an_answer_heard_before_its_end_is_told_ends_with_it() {
+        let mut c = ready(TurnTaking::App);
+        c.step(audio("r1", "item_1", 100));
+        c.step(played("item_1", 100));
+        assert!(matches!(c.phase(), Phase::Answering(_)));
+        c.step(done("r1", Status::Completed));
+        assert_eq!(c.phase(), &Phase::Listening);
+    }
+
+    #[test]
+    fn gap_another_answer_replaces_one_without_cancelling_it() {
+        for (start, first) in [(false, audio("r2", "item_2", 10)), (true, started("r2"))] {
+            let mut c = ready(TurnTaking::App);
+            c.step(audio("r1", "item_1", 600));
+            c.step(played("item_1", 50));
+            let effects = c.step(first);
+            assert_eq!(effects[..2], [Effect::Tell(Event::StopPlayback), Effect::Send(truncate("item_1", 50))], "{start}");
+            assert_eq!(effects.len(), 3);
+        }
+    }
+
+    #[test]
+    fn gap_an_answer_that_starts_without_an_id_takes_it_from_its_audio() {
+        let mut c = ready(TurnTaking::App);
+        c.step(started(""));
+        c.step(audio("r1", "item_1", 10));
+        assert_eq!(sent(&c.step(Input::Interrupt))[0], ProviderCommand::CancelResponse { response_id: "r1".into() });
+    }
+
+    #[test]
+    fn a_cut_answer_whose_completion_arrives_late_is_reported_as_cancelled() {
+        let mut c = ready(TurnTaking::Service);
+        c.step(started("r1"));
+        c.step(audio("r1", "item_1", 100));
+        c.step(played("item_1", 100));
+        assert!(!c.playing());
+        c.step(Input::Interrupt);
+        assert_eq!(c.step(done("r1", Status::Completed)), vec![Effect::Tell(Event::AnswerDone { status: Status::Cancelled })]);
+        assert_eq!(c.step(done("r1", Status::Other)), vec![Effect::Tell(Event::AnswerDone { status: Status::Cancelled })]);
+        assert_eq!(c.step(done("r1", Status::Incomplete)), vec![Effect::Tell(Event::AnswerDone { status: Status::Incomplete })]);
+        assert_eq!(c.step(done("r1", Status::Failed)), vec![Effect::Tell(Event::AnswerDone { status: Status::Failed })]);
+    }
+
+    #[test]
+    fn playing_tracks_whether_an_answer_still_has_unheard_audio() {
+        let mut c = ready(TurnTaking::App);
+        assert!(!c.playing());
+        c.step(started("r1"));
+        assert!(!c.playing());
+        c.step(audio("r1", "item_1", 500));
+        assert!(c.playing());
+        c.step(done("r1", Status::Completed));
+        assert!(c.playing());
+        c.step(played("item_1", 200));
+        assert!(c.playing());
+        c.step(played("item_1", 500));
+        assert!(!c.playing());
     }
 }

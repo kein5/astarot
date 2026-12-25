@@ -29,6 +29,9 @@
 //!   `DEVICE_NO_SPEAKER`.
 //! - [`AudioDevices::outputs`]: the outputs speech can play to (`enumerate_outputs`, with the
 //!   saved choices from other Windows hosts in `keep`).
+//! - [`AudioDevices::set_node_choices`]: the devices the nodes of the running workflow hold for
+//!   themselves. While a source has one, [`AudioDevices::saved`] answers with it, what a capture
+//!   opens is kept with it in memory, and the settings change only by the user's own choice in them.
 //! - [`AudioDevices::stop_virtual_mic_check`]: the stop and mute requests end a running check.
 //!   [`AudioDevices::set_voice_muted`]: the voice route tells whether the voice is muted (until
 //!   it does, the saved mute intent `voice_mute_state.json` is read).
@@ -111,6 +114,34 @@ pub enum Reopened {
     Unchanged,
 }
 
+/// What publishing `device` makes of a saved choice.
+struct Published {
+    host: String,
+    name: String,
+    identity: String,
+    /// The saved choice stays as it is, and is shown: its device is disconnected.
+    missing: bool,
+    /// The saved name stays: it is not known which of two devices it means.
+    ambiguous: bool,
+}
+
+impl Published {
+    fn of(snapshot: &DeviceSnapshot, source: Source, device: Option<&Device>, saved: &Saved) -> Self {
+        // Report the disconnected selection without replacing the saved host, name or ID.
+        let missing = device.is_none() && match source {
+            Source::Mic => !saved.auto,
+            Source::Speaker => saved.pinned_monitor(),
+        };
+        let (host, name, identity) = if missing {
+            (saved.host.clone(), saved.name.clone(), saved.id.clone())
+        } else {
+            let host = if source == Source::Mic { selection::host_of(snapshot, device) } else { String::new() };
+            (host, device.map_or_else(|| NO_DEVICE.to_owned(), |d| d.name.clone()), device_id(device).to_owned())
+        };
+        Self { host, name, identity, missing, ambiguous: selection::ambiguous(snapshot, source, device, saved) }
+    }
+}
+
 /// The settings of a source's device choice.
 struct DeviceKeys {
     device: Setting<String>,
@@ -168,6 +199,9 @@ pub struct AudioDevices {
     // Only a change of microphone should cancel a pending Talk AI return.
     mic_choice_revision: AtomicU64,
     speaker: SourceState,
+    /// The choices of the running workflow's nodes, for the microphone and the speaker. A leaf
+    /// lock: nothing is called while it is held.
+    node_choices: Mutex<[Option<Saved>; 2]>,
     capture: Mutex<Option<Arc<dyn CaptureOwner>>>,
     /// Told after the choice of a source is saved, whatever saved it (#1510): see
     /// [`AudioDevices::on_choice`].
@@ -197,6 +231,7 @@ impl AudioDevices {
             mic: SourceState::default(),
             mic_choice_revision: AtomicU64::new(0),
             speaker: SourceState::default(),
+            node_choices: Mutex::default(),
             capture: Mutex::new(None),
             choice_observers: Mutex::new(Vec::new()),
             check: VirtualMicCheck::new(),
@@ -264,8 +299,65 @@ impl AudioDevices {
         self.notify(run_endpoint(name), value);
     }
 
-    /// What the settings hold for a source.
+    /// The choice a capture of a source follows: the one of the running workflow's node, or the
+    /// one in the settings.
     pub fn saved(&self, source: Source) -> Saved {
+        self.node_choice(source).unwrap_or_else(|| self.common(source))
+    }
+
+    /// The choice of the running workflow's node, if it holds one.
+    pub fn node_choice(&self, source: Source) -> Option<Saved> {
+        self.node_choices.lock().unwrap_or_else(|e| e.into_inner())[source as usize].clone()
+    }
+
+    /// Takes the choices of a workflow's nodes, as it is made the running one. Answers the sources
+    /// whose choice changed, for [`follow_node_choices`](Self::follow_node_choices) once the locks
+    /// of the switch are gone.
+    pub(crate) fn set_node_choices(&self, choices: [Option<Saved>; 2]) -> Vec<Source> {
+        let mut held = self.node_choices.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = [Source::Mic, Source::Speaker].into_iter().filter(|source| {
+            let (before, after) = (&held[*source as usize], &choices[*source as usize]);
+            // Of a node that follows the default only that is its choice, not the device it follows.
+            let same = match (before, after) {
+                (Some(before), Some(after)) => before == after || (before.auto && after.auto),
+                (before, after) => before.is_none() && after.is_none(),
+            };
+            !same
+        }).collect::<Vec<_>>();
+        for source in &changed {
+            held[*source as usize].clone_from(&choices[*source as usize]);
+        }
+        changed
+    }
+
+    /// Watches the default device where a changed choice follows it, and moves a volume check that
+    /// runs to the new choice. Nothing recognizes speech while a workflow is switched.
+    pub(crate) fn follow_node_choices(self: &Arc<Self>, changed: &[Source]) {
+        for source in changed.iter().copied() {
+            let generation = {
+                let _guard = self.lock(source);
+                if source == Source::Mic {
+                    self.mic_choice_revision.fetch_add(1, Ordering::SeqCst);
+                }
+                self.advance(source)
+            };
+            if self.follows_default(source) {
+                self.apply_auto(source);
+            } else {
+                self.stop_following(source);
+                self.reconcile(source, Some(generation), false);
+            }
+        }
+    }
+
+    /// Whether the default device of a source matters: the running choice follows it, or the one
+    /// in the settings does and has to stay up to date behind a node's.
+    fn follows_default(&self, source: Source) -> bool {
+        self.saved(source).auto || self.common(source).auto
+    }
+
+    /// What the settings hold for a source.
+    fn common(&self, source: Source) -> Saved {
         let choice = device_keys(source);
         Saved {
             host: if source == Source::Mic { self.config.read(keys::SELECTED_MIC_HOST) } else { String::new() },
@@ -367,27 +459,65 @@ impl AudioDevices {
 
     // Publishing the choice
 
-    /// Saves `device` as the choice and tells the UI (`_publishAudioDeviceLocked`).
+    /// Saves `device` as the choice and tells the UI (`_publishAudioDeviceLocked`). The choice of a
+    /// workflow's node is kept in memory: neither the settings nor the pages that show them take
+    /// the device it opened.
     fn publish_locked(&self, source: Source, device: Option<&Device>, previous: Option<&Device>) {
         let snapshot = self.snapshot();
-        let saved = self.saved(source);
-        // Report the disconnected selection without replacing the saved host, name or ID.
-        let missing = device.is_none() && match source {
-            Source::Mic => !saved.auto,
-            Source::Speaker => saved.pinned_monitor(),
-        };
-        let choice = device_keys(source);
-        let (name, identity) = if missing {
-            (saved.name.clone(), saved.id.clone())
-        } else {
-            (device.map_or_else(|| NO_DEVICE.to_owned(), |d| d.name.clone()), device_id(device).to_owned())
-        };
-        let ambiguous = selection::ambiguous(&snapshot, source, device, &saved);
+        let own = self.node_choice(source);
+        let saved = own.clone().unwrap_or_else(|| self.common(source));
+        let Published { host, name, identity, missing, ambiguous } = Published::of(&snapshot, source, device, &saved);
         if source == Source::Mic && (!selection::same_device_id(Source::Mic, &saved.id, &identity) || (!ambiguous && saved.name != name)) {
             self.mic_choice_revision.fetch_add(1, Ordering::SeqCst);
         }
+        if own.is_some() {
+            if !missing {
+                let mut held = self.node_choices.lock().unwrap_or_else(|e| e.into_inner());
+                // The workflow may have been switched meanwhile.
+                if let Some(choice) = held[source as usize].as_mut().filter(|choice| **choice == saved) {
+                    choice.id.clone_from(&identity);
+                    if !ambiguous {
+                        choice.name.clone_from(&name);
+                        choice.host = host;
+                    }
+                }
+            }
+            self.refresh_common(source);
+        } else {
+            self.publish_common(source, device);
+        }
+        let observers = self.choice_observers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for observer in observers {
+            observer(source);
+        }
+        if let (Some(previous), Some(_)) = (previous, device)
+            && (device_id(Some(previous)), previous.name.as_str()) != (identity.as_str(), name.as_str())
+        {
+            self.notify_named(
+                "audio_device_switched",
+                json!({
+                    "source": source.as_str(),
+                    "old_device": { "id": device_id(Some(previous)), "name": previous.name },
+                    "new_device": { "id": identity, "name": name },
+                }),
+            );
+        }
+    }
+
+    /// The device of the settings behind a node's own choice, after the devices or the default
+    /// changed: the pages of the settings go on showing what is there.
+    fn refresh_common(&self, source: Source) {
+        let common = self.common(source);
+        let device = selection::target(&self.snapshot(), source, &common, common.auto);
+        self.publish_common(source, device.as_ref());
+    }
+
+    /// Saves `device` as the choice in the settings and tells the UI.
+    fn publish_common(&self, source: Source, device: Option<&Device>) {
+        let saved = self.common(source);
+        let choice = device_keys(source);
+        let Published { host, name, identity, missing, ambiguous } = Published::of(&self.snapshot(), source, device, &saved);
         if source == Source::Mic && !ambiguous {
-            let host = if missing { saved.host.clone() } else { selection::host_of(&snapshot, device) };
             if !missing { self.config.store_json(keys::SELECTED_MIC_HOST, json!(host)); }
             self.notify_named("selectable_mic_host_list", json!(self.host_list()));
             self.notify_named("selected_mic_host", json!(host));
@@ -403,22 +533,6 @@ impl AudioDevices {
         self.notify(&format!("/run/selectable_{s}_device_options"), self.options_locked(source));
         self.notify(&format!("/run/selected_{s}_device"), json!(name));
         self.notify(&format!("/run/selected_{s}_device_id"), json!(identity));
-        let observers = self.choice_observers.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        for observer in observers {
-            observer(source);
-        }
-        if let (Some(previous), Some(_)) = (previous, device)
-            && (device_id(Some(previous)), previous.name.as_str()) != (identity.as_str(), name.as_str())
-        {
-            self.notify_named(
-                "audio_device_switched",
-                json!({
-                    "source": s,
-                    "old_device": { "id": device_id(Some(previous)), "name": previous.name },
-                    "new_device": { "id": identity, "name": name },
-                }),
-            );
-        }
     }
 
     /// A capture opened `device` by itself (its own fallback); `previous` is the one it left.
@@ -465,7 +579,11 @@ impl AudioDevices {
             Reopened::On(device) => self.publish_locked(source, Some(&device), None),
             Reopened::Moved(device, from) => self.publish_locked(source, Some(&device), Some(&from)),
             Reopened::Off => self.publish_locked(source, None, None),
-            Reopened::Unchanged => {}
+            Reopened::Unchanged => {
+                if self.node_choice(source).is_some() {
+                    self.refresh_common(source);
+                }
+            }
         }
         if speaker {
             self.manager().resume_speaker_endpoint_tracker();
@@ -479,9 +597,13 @@ impl AudioDevices {
     }
 
     /// `_queueAudioReconciliation`: after a device or default change.
-    fn queue_reconciliation(&self, source: Source) {
+    fn queue_reconciliation(&self, source: Source, default_only: bool) {
         let generation = {
             let _guard = self.lock(source);
+            if default_only && self.node_choice(source).is_some_and(|own| !own.auto) {
+                self.refresh_common(source);
+                return;
+            }
             if self.owner().is_none() || !self.features_on(source) {
                 self.publish_locked(source, self.target(source, true).as_ref(), None);
                 return;
@@ -494,7 +616,7 @@ impl AudioDevices {
 
     /// `updateMicDeviceList` / `updateSpeakerDeviceList`: the list changed.
     fn device_list_changed(&self, source: Source) {
-        self.queue_reconciliation(source);
+        self.queue_reconciliation(source, false);
         let s = source.as_str();
         self.notify(&format!("/run/selectable_{s}_device_list"), json!(self.device_list(source)));
         let options = self.options(source);
@@ -524,39 +646,43 @@ impl AudioDevices {
 
     // Auto Select
 
+    fn watch_default_locked(self: &Arc<Self>, manager: &Arc<DeviceManager>, source: Source) {
+        let weak = Arc::downgrade(self);
+        manager.update_callbacks(|callbacks| match source {
+            Source::Mic => {
+                callbacks.before_update_mic_devices = None;
+                callbacks.after_update_mic_devices = None;
+                callbacks.default_mic_device = Some(Arc::new(move |_, _| {
+                    if let Some(area) = weak.upgrade() {
+                        area.queue_reconciliation(Source::Mic, true);
+                    }
+                }));
+            }
+            Source::Speaker => {
+                callbacks.before_update_speaker_devices = None;
+                callbacks.after_update_speaker_devices = None;
+                callbacks.default_speaker_device = Some(Arc::new(move |_| {
+                    if let Some(area) = weak.upgrade() {
+                        area.queue_reconciliation(Source::Speaker, true);
+                    }
+                }));
+            }
+        });
+        match source {
+            Source::Mic => manager.set_mic_auto_active(true),
+            Source::Speaker => manager.set_speaker_auto_active(true),
+        }
+    }
+
     /// `applyAutoMicSelect` / `applyAutoSpeakerSelect`.
     fn apply_auto(self: &Arc<Self>, source: Source) {
         let manager = Arc::clone(self.manager());
         let generation = {
             let _guard = self.lock(source);
-            if !self.saved(source).auto {
+            if !self.follows_default(source) {
                 return;
             }
-            let weak = Arc::downgrade(self);
-            manager.update_callbacks(|callbacks| match source {
-                Source::Mic => {
-                    callbacks.before_update_mic_devices = None;
-                    callbacks.after_update_mic_devices = None;
-                    callbacks.default_mic_device = Some(Arc::new(move |_, _| {
-                        if let Some(area) = weak.upgrade() {
-                            area.queue_reconciliation(Source::Mic);
-                        }
-                    }));
-                }
-                Source::Speaker => {
-                    callbacks.before_update_speaker_devices = None;
-                    callbacks.after_update_speaker_devices = None;
-                    callbacks.default_speaker_device = Some(Arc::new(move |_| {
-                        if let Some(area) = weak.upgrade() {
-                            area.queue_reconciliation(Source::Speaker);
-                        }
-                    }));
-                }
-            });
-            match source {
-                Source::Mic => manager.set_mic_auto_active(true),
-                Source::Speaker => manager.set_speaker_auto_active(true),
-            }
+            self.watch_default_locked(&manager, source);
             self.generation(source)
         };
         // A forced listing does not run the change callbacks: apply it once, then send the names.
@@ -566,32 +692,70 @@ impl AudioDevices {
         self.notify(&format!("/run/selectable_{s}_device_list"), json!(self.device_list(source)));
     }
 
+    /// Stops watching the default device of a source.
+    fn stop_following(&self, source: Source) {
+        let _guard = self.lock(source);
+        self.stop_following_locked(source);
+    }
+
+    fn stop_following_locked(&self, source: Source) {
+        let manager = self.manager();
+        manager.update_callbacks(|callbacks| match source {
+            Source::Mic => callbacks.default_mic_device = None,
+            Source::Speaker => callbacks.default_speaker_device = None,
+        });
+        match source {
+            Source::Mic => manager.set_mic_auto_active(false),
+            Source::Speaker => manager.set_speaker_auto_active(false),
+        }
+    }
+
     fn set_auto(self: &Arc<Self>, source: Source, on: bool) -> Reply {
+        enum Next {
+            CommonRefresh(Arc<DeviceManager>),
+            CommonDone,
+            ReconcileAuto,
+            ReconcileManual(u64),
+        }
         let key = device_keys(source).auto;
-        if on {
-            {
-                let _guard = self.lock(source);
-                let _ = self.config.write(key, true);
-                self.advance(source);
-            }
-            self.apply_auto(source);
-        } else {
-            let generation = {
-                let _guard = self.lock(source);
-                let _ = self.config.write(key, false);
-                let generation = self.advance(source);
-                let manager = self.manager();
-                manager.update_callbacks(|callbacks| match source {
-                    Source::Mic => callbacks.default_mic_device = None,
-                    Source::Speaker => callbacks.default_speaker_device = None,
-                });
-                match source {
-                    Source::Mic => manager.set_mic_auto_active(false),
-                    Source::Speaker => manager.set_speaker_auto_active(false),
+        let next = {
+            let _guard = self.lock(source);
+            let _ = self.config.write(key, on);
+            if self.node_choice(source).is_some() {
+                // What runs follows the workflow's node: only the settings change.
+                if on {
+                    let manager = Arc::clone(self.manager());
+                    self.watch_default_locked(&manager, source);
+                    Next::CommonRefresh(manager)
+                } else {
+                    self.refresh_common(source);
+                    if !self.follows_default(source) {
+                        self.stop_following_locked(source);
+                    }
+                    Next::CommonDone
                 }
-                generation
-            };
-            self.reconcile(source, Some(generation), false);
+            } else if on {
+                self.advance(source);
+                Next::ReconcileAuto
+            } else {
+                let generation = self.advance(source);
+                self.stop_following_locked(source);
+                Next::ReconcileManual(generation)
+            }
+        };
+        match next {
+            Next::CommonRefresh(manager) => {
+                manager.update();
+                {
+                    let _guard = self.lock(source);
+                    self.refresh_common(source);
+                }
+                let s = source.as_str();
+                self.notify(&format!("/run/selectable_{s}_device_list"), json!(self.device_list(source)));
+            }
+            Next::CommonDone => {}
+            Next::ReconcileAuto => self.apply_auto(source),
+            Next::ReconcileManual(generation) => self.reconcile(source, Some(generation), false),
         }
         ok(self.config.read_json(key))
     }
@@ -613,8 +777,11 @@ impl AudioDevices {
         let Some(devices) = data.as_str().and_then(|host| snapshot.mics(host)) else {
             return self.rollback(keys::SELECTED_MIC_HOST);
         };
-        self.advance(Source::Mic);
-        let saved = self.saved(Source::Mic);
+        let own = self.node_choice(Source::Mic).is_some();
+        if !own {
+            self.advance(Source::Mic);
+        }
+        let saved = self.common(Source::Mic);
         let chosen = if saved.auto {
             resolve_device(devices, "", Some(&saved.name)).or_else(|| devices.iter().find(|d| !d.is_no_device())).cloned()
         } else {
@@ -623,7 +790,11 @@ impl AudioDevices {
             let lookup = canonical.as_deref().unwrap_or(saved.id.as_str());
             resolve_device(devices, lookup, Some(&saved.name)).cloned()
         };
-        self.reconcile_locked(Source::Mic, None, false, Some(chosen), None);
+        if own {
+            self.publish_common(Source::Mic, chosen.as_ref());
+        } else {
+            self.reconcile_locked(Source::Mic, None, false, Some(chosen), None);
+        }
         self.notify_named("selectable_mic_device_list", json!(self.mic_device_list()));
         ok(self.config.read_json(keys::SELECTED_MIC_HOST))
     }
@@ -643,6 +814,10 @@ impl AudioDevices {
             _ => None,
         };
         let Some(chosen) = chosen.cloned() else { return self.rollback(key) };
+        if self.node_choice(source).is_some() {
+            self.publish_common(source, Some(&chosen));
+            return ok(self.config.read_json(key));
+        }
         self.advance(source);
         self.reconcile_locked(source, None, false, Some(Some(chosen)), None);
         ok(self.config.read_json(key))
@@ -686,7 +861,7 @@ impl AudioDevices {
 
     /// Choices saved by the Python backend under a Windows host this list no longer has (MME,
     /// DirectSound, WDM-KS) move to the same device under WASAPI, so the user keeps them. See
-    /// decision 4 in `docs/internals/core-integration.md`.
+    /// decision 4 in `docs/records/core-integration.md`.
     fn migrate_saved_choices(&self) {
         let snapshot = self.snapshot();
         if let Some((host, device)) = selection::migrate_mic(&snapshot, &self.saved(Source::Mic)) {

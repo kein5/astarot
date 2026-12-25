@@ -98,7 +98,7 @@ pub enum Closed {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Update {
     Event(Event),
-    Closed(Closed),
+    Closed { reason: Closed, playing: bool },
 }
 
 pub type OnUpdate = Box<dyn FnMut(Update) + Send>;
@@ -235,12 +235,12 @@ pub(crate) fn start<S: Read + Write>(
     mut on_update: OnUpdate,
 ) -> Talk {
     Talk::spawn(move |media, control, cancel| {
-        let closed = match open(&cancel) {
+        let (reason, playing) = match open(&cancel) {
             Ok(socket) => Session::new(socket, provider, wait).serve(&media, &control, &cancel, &mut on_update),
-            Err(_) if cancel.is_cancelled() => Closed::Stopped,
-            Err(error) => Closed::Failed(Failure::Open(error)),
+            Err(_) if cancel.is_cancelled() => (Closed::Stopped, false),
+            Err(error) => (Closed::Failed(Failure::Open(error)), false),
         };
-        on_update(Update::Closed(closed));
+        on_update(Update::Closed { reason, playing });
     })
 }
 
@@ -255,29 +255,38 @@ struct Session<S> {
     conversation: Conversation,
     wait: Duration,
     opened: Instant,
+    playing_at_stop: bool,
 }
 
 impl<S: Read + Write> Session<S> {
     fn new(socket: WebSocket<S>, provider: Box<dyn TalkProvider>, wait: Duration) -> Session<S> {
         let conversation = Conversation::new(provider.turn_taking());
-        Session { socket, provider, conversation, wait, opened: Instant::now() }
+        Session { socket, provider, conversation, wait, opened: Instant::now(), playing_at_stop: false }
     }
 
-    fn serve(mut self, media: &Receiver<Media>, control: &Receiver<Control>, cancel: &Cancel, on_update: &mut OnUpdate) -> Closed {
-        let result = self.exchange(media, control, cancel, on_update);
+    fn stop_conversation(&mut self) {
+        if self.conversation.playing() {
+            self.playing_at_stop = true;
+        }
         self.conversation.step(Input::Stop);
-        match result {
+    }
+
+    fn serve(mut self, media: &Receiver<Media>, control: &Receiver<Control>, cancel: &Cancel, on_update: &mut OnUpdate) -> (Closed, bool) {
+        let result = self.exchange(media, control, cancel, on_update);
+        self.stop_conversation();
+        let reason = match result {
             Ok(()) => Closed::Stopped,
             Err(_) if cancel.is_cancelled() => Closed::Stopped,
             Err(failure) => Closed::Failed(failure),
-        }
+        };
+        (reason, self.playing_at_stop)
     }
 
     /// Whether the app stopped the conversation. From the first time it is seen, the
     /// conversation asks for nothing more.
     fn stopped(&mut self, cancel: &Cancel) -> bool {
         if cancel.is_cancelled() {
-            self.conversation.step(Input::Stop);
+            self.stop_conversation();
             return true;
         }
         false

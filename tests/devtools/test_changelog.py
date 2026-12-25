@@ -1,4 +1,6 @@
 """tools/changelog.py: how commits are sorted, how CHANGELOG.md is written, and the release notes."""
+import contextlib
+import io
 import json
 import os
 import re
@@ -441,7 +443,7 @@ class NotesScaffoldTest(unittest.TestCase):
         self.assertIn("[Code signing policy](https://kein5.github.io/astarot/en/guide/code-signing)",
                       cl.CODE_SIGNING_LINE)
         format_text = (ROOT / "docs/release-notes/README.md").read_text(encoding="utf-8")
-        self.assertEqual(format_text.count(f"`{cl.CODE_SIGNING_LINE}`"), 2)  # the English and Japanese versions
+        self.assertEqual(format_text.count(f"\n{cl.CODE_SIGNING_LINE}\n```"), 2)  # the English and Japanese versions
 
     def test_a_release_without_pull_requests_says_so(self):
         notes = self.scaffold()
@@ -458,6 +460,79 @@ class NotesScaffoldTest(unittest.TestCase):
         self.assertIn("CHANGELOG.md#051---2026-11-18", notes)
         notes = (ROOT / "docs/release-notes/0.7.0.md").read_text(encoding="utf-8")
         self.assertIn("CHANGELOG.md#070---2026-11-28", notes)
+
+
+class NotesFormTest(unittest.TestCase):
+    """check-notes: the part of docs/release-notes/README.md that a pattern can tell."""
+
+    STABLE = "\n\n".join([
+        "# ASTAROT 0.11.0", "ASTAROT 0.11.0 starts sooner.", "## 🔄 Update in the app", "Press Update.",
+        "## ℹ️ The About page", "It names the version.", "## ⚠️ When you update", "- Restart the app.",
+        "## 🐞 Known issues", "Not checked on macOS.", "## 🔧 Internal changes",
+        "- Split the module (#1007〜#1009, #1071)\n- Bumped a tool (0123abc)",
+        f"All changes are in [CHANGELOG.md]({cl.REPO_URL}/blob/main/CHANGELOG.md#0110---2027-01-05).",
+        cl.CODE_SIGNING_LINE, ""])
+    BETA = STABLE.replace("0.11.0", "0.11.0-beta.1").replace(
+        "All changes are in [CHANGELOG.md]", "[Compare]").replace("blob/main/CHANGELOG.md#0110---2027-01-05", "compare/v0.10.0...v0.11.0-beta.1")
+
+    def problems(self, old="", new="", text=None, version="0.11.0"):
+        text = self.STABLE if text is None else text
+        self.assertIn(old, text)
+        return [problem.split(": ", 1)[1] for problem in cl.notes_problems(text.replace(old, new, 1), version)]
+
+    def test_notes_in_the_form_pass(self):
+        self.assertEqual(self.problems(), [])
+        self.assertEqual(self.problems(text=self.BETA, version="0.11.0-beta.1"), [])
+
+    def test_each_part_out_of_form_is_named(self):
+        for old, new, message in (
+            ("# ASTAROT 0.11.0\n", "# ASTAROT 0.10.0\n", 'the first line is "# ASTAROT 0.11.0"'),
+            ("ASTAROT 0.11.0 starts sooner.\n\n", "", "an opening paragraph follows the title, without a heading"),
+            ("## 🔄 Update", "## Update", 'a heading is one emoji and a short title ("## 🔄 Update in the app")'),
+            ("## 🔄 Update", "### 🔄 Update", 'every heading below the title is "##"'),
+            ("Press Update.", "Press Update 🎉.", "emoji stand only at the start of a heading"),
+            ("Press Update.", "「アップデート」を押します。", "the notes are in English only"),
+            ("(#1007〜#1009, #1071)", "", 'an internal change ends with its pull request number, such as "(#341)"'),
+            ("CHANGELOG.md#0110---", "CHANGELOG.md#0100---", "the internal changes link to the 0.11.0 section of CHANGELOG.md"),
+            (cl.CODE_SIGNING_LINE, "", f'the last line is "{cl.CODE_SIGNING_LINE}"'),
+            ("## 🔧 Internal changes", "## 🔧 Changes for developers", 'the notes end with the section "## 🔧 Internal changes"'),
+        ):
+            with self.subTest(message):
+                self.assertEqual(self.problems(old, new), [message])
+
+    def test_the_three_last_sections_keep_their_order(self):
+        order = ['"⚠️ When you update", "🐞 Known issues" and "🔧 Internal changes" come last, in this order and once each']
+        self.assertEqual(self.problems("## 🔄 Update in the app", "## 🐞 Known issues"), order)
+        swapped = self.STABLE.replace("## ⚠️ When you update", "@").replace("## 🐞 Known issues", "## ⚠️ When you update")
+        self.assertEqual(self.problems(text=swapped.replace("@", "## 🐞 Known issues")), order)
+
+    def test_the_sections_with_nothing_to_write_may_be_left_out(self):
+        text = self.STABLE.replace("## ⚠️ When you update\n\n- Restart the app.\n\n", "")
+        self.assertEqual(self.problems(text=text), [])
+
+    def test_a_beta_links_to_the_comparison(self):
+        self.assertEqual(self.problems("compare/", "tree/", text=self.BETA, version="0.11.0-beta.1"),
+                         ["the internal changes link to the page that compares the beta with the previous release tag"])
+
+    def test_the_file_or_the_title_gives_the_version(self):
+        with tempfile.TemporaryDirectory() as folder:
+            beta, older = Path(folder) / "body.md", Path(folder) / "0.9.0.md"
+            beta.write_text(self.BETA, encoding="utf-8")
+            older.write_text("# ASTAROT 0.9.0\n", encoding="utf-8")
+            self.assertEqual(cl.check_notes(beta), [])
+            self.assertIsNone(cl.check_notes(older))
+            beta.write_text("ASTAROT\n", encoding="utf-8")
+            self.assertEqual(cl.check_notes(beta), ['line 1: the first line is "# ASTAROT <version>"'])
+
+    def test_the_notes_in_the_repository_follow_the_form(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cl.main(["check-notes"]), 0)
+
+    def test_the_scaffold_leaves_only_the_placeholders_to_fix(self):
+        scaffold = cl.notes_scaffold("0.11.0", "2027-01-05", "v0.10.0", [])
+        text = re.sub(r"<!--.*?-->\s*", "", scaffold, flags=re.S)
+        self.assertEqual(self.problems(text=text),
+                         ['a heading is one emoji and a short title ("## 🔄 Update in the app")'])
 
 
 class VersionTest(unittest.TestCase):

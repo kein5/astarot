@@ -1,5 +1,5 @@
 //! The proxy that requests to the internet go through: speech recognition's (decision 15 (4) in
-//! `docs/internals/core-integration.md`), translation's (item 18, from 0.7.0), the talk AI's and
+//! `docs/records/core-integration.md`), translation's (item 18, from 0.7.0), the talk AI's and
 //! the app update's. Python's requests and httpx found it with `urllib.request.getproxies`: the
 //! `*_proxy` environment variables, or, when none of them is set, the user's Internet Settings on
 //! Windows. A host of this PC or the LAN never goes through it (`network_policy.api_http_client`

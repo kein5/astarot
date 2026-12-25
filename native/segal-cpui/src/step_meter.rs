@@ -11,8 +11,9 @@ pub fn step_meter(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, completed: u
     let scale = (theme.ui_scaling_percent as f32 / 100.).max(1.);
     let colors = theme.palette;
     let font = Font::ui(13. * scale);
+    // Never higher than the buttons it stands beside, which stop at 40 px.
     let meter =
-        ui.canvas(Sizing::FILL, 24. * scale).aria_role(Role::ProgressIndicator).aria_label(label).aria_value(&count);
+        ui.canvas(Sizing::FILL, (24. * scale).min(40.)).aria_role(Role::ProgressIndicator).aria_label(label).aria_value(&count);
     let meter = if total == 0 { meter } else { meter.aria_range(completed as f64, 0., total as f64) };
     meter.paint(|p| {
         let (width, height) = p.size();
@@ -47,7 +48,7 @@ mod tests {
     #[test]
     fn readout_has_the_same_label_and_progress_at_all_widths() {
         for (scale, width) in [(100, 230.), (200, 280.), (200, 66.)] {
-            let theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+            let theme = SegalTheme::lilac().with_ui_scaling(scale);
             let mut target = Offscreen::new(width, 64., 1.).unwrap();
             let mut ctx = Context::new(theme.to_cpui_theme());
             for (done, total) in [(0, 4), (2, 4), (4, 4), (5, 4), (0, 0)] {

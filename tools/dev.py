@@ -34,7 +34,7 @@ NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/server-r
                  "native/translate-onnx", "native/tts", "native/core", "native/ocr-runtime", "native/rvc-runtime",
                  "native/talk-ai", "native/error-codes", "native/graph-cli", "native/model-catalog",
                  "native/llama-server", "native/voicevox",
-                 "native/platform", "native/i18n", "native/segal-cpui", "native/ui", "native/ui-vr",
+                 "native/platform", "native/i18n", "native/segal-cpui", "native/ui",
                  "native/overlay", "native/app")
 # tests/devtools/test_cargo_workspace.py keeps the root manifest's list equal to this one.
 CARGO_MEMBERS = ("tools/text-gates", *NATIVE_CRATES, "native/test-fakes")
@@ -59,20 +59,31 @@ OSV_LOCKFILES = ("uv.lock", "tools/updater-sign/Cargo.lock", "site/package-lock.
 # Without --base, as on pushes and the daily run, a finding fails.
 DEPENDENCY_FILES = ("Cargo.toml", "Cargo.lock", "package.json", "package-lock.json", "pyproject.toml", "uv.lock")
 OSV_CONFIG = "osv-scanner.toml"
+# The helper programs in native/ that are C and no Cargo package.
+C_HELPERS = ("native/screen-capture/", "native/source-bridge/", "native/voice-gate/")
+# The files outside native/ that the crates and their tests read, so a change to one is a change to
+# them. tests/devtools/test_dev_changed.py fails when a path in the Rust sources is missing here.
+RUST_READS = ("NOTICE.md", "config/pipewire/", "distribution/icons/", "distribution/nsis/", "distribution/product.json",
+              "distribution/steamvr/", "docs/brand/astarot/", "docs/records/core-integration.md",
+              "docs/records/rvc-base-artifacts.proposal.json",
+              "docs/spec/reference/error-codes.md", "docs/spec/reference/ipc-endpoints.md", "fonts/", "locales/",
+              "tests/contracts/", "tools/appimage/astarot.desktop", "tools/spec_core_catalog.json", "tools/state_machines/")
+# What check --changed runs for any change. These scopes finish in seconds, and they read files all
+# over the repository (tests/voice reads Rust sources, lock files and pages of the guide), so a list
+# of what they read would fall behind.
+FOR_ANY_CHANGE = ("voice", "links", "refs")
 # osv-scanner's exit code when it finds a known vulnerability; its other failures are errors (127).
 OSV_FOUND = 1
 # What a Git hook sets to point git at its repository. No child gets them, so that git, cog and
 # gitleaks read the checkout at root even when dev.py runs from another repository's hook.
 GIT_LOCATION = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
                 "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX")
-SETUP_SCOPES = ("headless", "ui", "browser", "rust", "resources", "integration", "hooks")
+SETUP_SCOPES = ("headless", "ui", "rust", "resources", "integration", "hooks")
 OWNER_FILE = ".vrct-vox-dev-env"
 OWNER = "VRCT-VOX developer environment v1\n"
-# Plain unit tests that live in tests/platform next to the helpers they test; the rest of
-# that folder needs a desktop, a driver or real devices and runs only when asked.
+# Plain unit tests that live in tests/platform; the rest of that folder needs a built app and a
+# display, and runs only when asked.
 PLATFORM_UNIT_TESTS = (
-    # The teardown of the GUI tests' driver, on throwaway processes (Linux only).
-    "tests/platform/test_native_driver_teardown.py",
     "tests/platform/test_display_power_guard.py",
 )
 LINT_PATHS = [
@@ -81,7 +92,7 @@ LINT_PATHS = [
     "tools/prepare_release.py", "tools/release_automation.py", "tools/changelog.py", "tools/dev.py", "tools/build_linux.py",
     "tools/check_python_lock.py", "tools/rust_licenses.py", "tools/rust_coverage.py", "tools/rust_coverage_ledger.py",
     "tools/app_resources.py", "tools/adr_catalog.py", "tools/bilingual_docs.py", "tools/component_map.py", "tools/spec_diagrams.py",
-    "tools/rvc_worker_bench.py", "tools/pipeline_latency_real.py", "tools/update_channels.py", "tools/mutation_changed.py",
+    "tools/rvc_worker_bench.py", "tools/pipeline_latency_real.py", "tools/update_channels.py", "tools/mutation_changed.py", "tools/merge_ready.py",
     "tests/devtools",
 ]
 
@@ -184,13 +195,13 @@ def env_series(directory):
     return (int(match[1]), int(match[2])) if match else None
 
 
-def choose_python(root, explicit=None, *, profile="headless"):
+def choose_python(root, explicit=None):
     if explicit:
         candidate = Path(explicit).expanduser()
         if not candidate.is_absolute():
             candidate = root / candidate
         return str(candidate.absolute())
-    candidates = [env_python(root / f"build/dev/{profile}-venv"), env_python(root / ".venv")]
+    candidates = [env_python(root / "build/dev/headless-venv"), env_python(root / ".venv")]
     return str(next((p for p in candidates if p.is_file()), candidates[0]))
 
 
@@ -210,7 +221,63 @@ def setup_resources(args, root):
 
 
 def scopes(args):
-    return GROUPS.get(args.scope, (args.scope,))
+    return getattr(args, "selected", None) or GROUPS.get(args.scope, (args.scope,))
+
+
+def scopes_for(path):
+    """The scopes besides the light checks and FOR_ANY_CHANGE that a change to `path` can fail
+    (check --changed). Two are left out because they are no part of `all` either: vulns asks osv.dev
+    over the network, and CI runs secrets on every pull request. integration is a test of native/app,
+    which rust runs."""
+    if path in ("mise.toml", "mise.lock"):
+        # They pin the tool of every scope.
+        return set(GROUPS["all"]) - set(GROUPS["quick"]) - set(FOR_ANY_CHANGE) - {"integration"}
+    name, found = PurePosixPath(path).name, set()
+    if path.startswith("native/") and not path.startswith(C_HELPERS) and not path.endswith(".md"):
+        found.add("rust")
+    if path.startswith(RUST_READS) or path in ("Cargo.toml", "Cargo.lock", ".config/nextest.toml"):
+        found.add("rust")
+    if name.endswith(".rs") or name in ("Cargo.toml", "Cargo.lock"):
+        found.add("rustdoc")
+    if name.endswith(".mjs") or path == "biome.json":
+        found.add("ui")
+    if path.startswith((".github/workflows/", ".github/actions/")) or path in (".github/dependabot.yml", ".github/zizmor.yml"):
+        found.add("workflows")
+    if name in ("Cargo.toml", "Cargo.lock") or path == "deny.toml":
+        found.add("crates")
+    if path == "hk.pkl":
+        found.add("hooks")
+    return found
+
+
+def select_changed(args, root):
+    """Sets `args.selected` to the light checks, FOR_ANY_CHANGE and the scopes of the files that differ
+    from the merge base of --base (origin/HEAD without it), and says which file brought each scope in."""
+    args.base = args.base or "origin/HEAD"
+    base, changed = changed_files(args, root, "--changed")
+    reasons = {}
+    for path in changed:
+        for scope in scopes_for(path):
+            reasons.setdefault(scope, []).append(path)
+    commits = probe(["git", "rev-list", "--count", f"{base}..HEAD"], root)
+    if commits.returncode:
+        raise DevError("Cannot count the commits since --base.")
+    always = GROUPS["quick"] + (FOR_ANY_CHANGE if changed else ())
+    selected = [scope for scope in GROUPS["all"] if scope in always or scope in reasons]
+    print(f"{len(changed)} changed files since {args.base}. In any case: {', '.join(always)}")
+    for scope in selected:
+        if paths := reasons.get(scope):
+            print(f"  {scope}: {printable(paths[0])}" + (f" and {len(paths) - 1} more" if len(paths) > 1 else ""))
+    if int(commits.stdout):
+        selected.append("commits")
+        print(f"  commits: {commits.stdout.strip()} new")
+    args.selected = tuple(selected)
+
+
+def printable(path):
+    """A path from Git without control characters: a line break in one would start a line of its own
+    in CI's log, where GitHub reads workflow commands."""
+    return re.sub(r"[\x00-\x1f\x7f]", lambda c: f"\\x{ord(c[0]):02x}", path)
 
 
 def feature_binaries(root, crate):
@@ -323,9 +390,7 @@ def checks_plan(args, root):
             elif args.dry_run:
                 steps.append(Step(f"osv-scanner, failing only if a dependency file changed since {args.base}", argv))
             elif changed := dependency_changes(args, root):
-                # The paths come from the commits: a control character in one (a line break) would
-                # start a line of its own in CI's log, where GitHub reads workflow commands.
-                shown = ", ".join(re.sub(r"[\x00-\x1f\x7f]", lambda c: f"\\x{ord(c[0]):02x}", path) for path in changed)
+                shown = ", ".join(map(printable, changed))
                 steps.append(Step(f"osv-scanner, dependency files changed: {shown}", argv))
             else:
                 steps.append(Step("osv-scanner, no dependency file changed", argv, warn_on=(OSV_FOUND,),
@@ -344,16 +409,20 @@ def checks_plan(args, root):
 
 
 def dependency_changes(args, root):
-    """The dependency files (DEPENDENCY_FILES, by name) and osv-scanner.toml that differ from the
-    merge base of --base: in the commits after it, not yet committed, or new and not yet added
-    (files .gitignore leaves out, such as node_modules/, are not)."""
-    base = commit_base(args, root, "vulns")
+    """The dependency files (DEPENDENCY_FILES, by name) and osv-scanner.toml among the changed files."""
+    return [path for path in changed_files(args, root, "vulns")[1]
+            if PurePosixPath(path).name in DEPENDENCY_FILES or path == OSV_CONFIG]
+
+
+def changed_files(args, root, purpose):
+    """The merge base of --base, and the files that differ from it: in the commits after it, not yet
+    committed, or new and not yet added (files .gitignore leaves out, such as node_modules/, are not)."""
+    base = commit_base(argparse.Namespace(base=args.base, dry_run=False), root, purpose)
     changed = probe(["git", "diff", "--name-only", "--no-renames", "-z", base, "--"], root)
     untracked = probe(["git", "ls-files", "--others", "--exclude-standard", "-z"], root)
     if changed.returncode or untracked.returncode:
         raise DevError("Cannot list the files changed since --base.")
-    return sorted({path for path in (changed.stdout + "\0" + untracked.stdout).split("\0")
-                   if path and (PurePosixPath(path).name in DEPENDENCY_FILES or path == OSV_CONFIG)})
+    return base, sorted({path for path in (changed.stdout + "\0" + untracked.stdout).split("\0") if path})
 
 
 def commit_base(args, root, scope):
@@ -499,18 +568,16 @@ def doctor(args, root, *, preflight=False):
     pinned = pinned_versions(root)
     for tool_name in sorted(needed_tools):
         tool(tool_name, pinned.get(tool_name))
-    python_scopes = set(selected) & {"voice", "lint", "browser"}
+    python_scopes = set(selected) & {"voice", "lint"}
     series = python_series(root)
     for scope in sorted(python_scopes):
-        python = choose_python(root, args.python, profile="browser" if scope == "browser" else "headless")
-        remedy_scope = "browser" if scope == "browser" else "headless"
-        remedy = f"python tools/dev.py setup --scope {remedy_scope} (or pass --python /path/to/python)"
+        python = choose_python(root, args.python)
+        remedy = "python tools/dev.py setup --scope headless (or pass --python /path/to/python)"
         if not Path(python).is_file():
             row(scope, "missing", f"Python environment missing: {python}", remedy)
             continue
-        packages = {"voice": ["pytest", "PyYAML", "numpy", "psutil", "pillow", "tqdm", "python-osc", "openvr"],
-            "lint": ["ruff"],
-            "browser": ["pytest", "playwright", "python-osc"]}[scope]
+        packages = {"voice": ["pytest", "PyYAML", "numpy", "psutil", "pillow", "tqdm", "openvr"],
+            "lint": ["ruff"]}[scope]
         script = "import sys, importlib.metadata as m; print(sys.version); " + "; ".join(
             f"print({p!r}, m.version({p!r}))" for p in packages)
         if scope != "lint" and series:
@@ -544,14 +611,12 @@ def owned_environment(target, root):
     if target.exists():
         marker = target / OWNER_FILE
         if not target.is_dir() or not marker.is_file() or marker.read_text(encoding="utf-8") != OWNER:
-            raise DevError(f"Environment is not owned by dev.py: {target}. Preserve it and choose an explicit existing Python for browser dependencies.")
+            raise DevError(f"Environment is not owned by dev.py: {target}. Move it away before running setup again.")
         if not env_python(target).is_file():
             raise DevError(f"Owned environment is incomplete: {target}. Inspect it before recreating it manually.")
 
 
 def setup(args, root):
-    if args.python and args.scope != "browser":
-        raise DevError("setup --python is supported only with --scope browser (additive install). Other scopes use owned environments.")
     if args.scope == "resources":
         return setup_resources(args, root)
     if args.scope == "hooks":
@@ -566,73 +631,58 @@ def setup(args, root):
             f"net.offline={'true' if args.offline else 'false'}", "fetch", "--locked",
             "--manifest-path", "Cargo.toml"])], root, dry_run=args.dry_run)
     uv = ["uv", *(["--offline"] if args.offline else [])]
-    # Every scope installs an exact subset of uv.lock (pyproject.toml groups).
-    groups = {"headless": ["--only-group", "voice-test"], "browser": ["--only-group", "voice-ui-test"]}[args.scope]
-    requirement = f"build/dev/{args.scope}-requirements.txt"
-    target = root / f"build/dev/{args.scope}-venv"
-    python = choose_python(root, args.python) if args.python else str(env_python(target))
+    # The headless scope installs an exact subset of uv.lock (a pyproject.toml group).
+    requirement = "build/dev/headless-requirements.txt"
+    target = root / "build/dev/headless-venv"
     # The Python mise.toml pins; uv finds it on PATH and never fetches one of its own.
     series = python_series(root)
     label = f"Python {series[0]}.{series[1]}" if series else "Python"
-    if args.python:
-        if not args.dry_run and not Path(python).is_file():
-            raise DevError(f"Existing Python not found: {python}")
+    owned_environment(target, root)
+    # An owned environment from an earlier pin cannot take the lock's wheels: make it again.
+    stale = bool(series) and target.exists() and env_series(target) != series
+    if not target.exists() or stale:
+        version = ["--python", f"{series[0]}.{series[1]}"] if series else []
+        step = Step(f"isolated {label} environment", [*uv, "venv", *version, *(["--clear"] if stale else []),
+            "--no-python-downloads", str(target)])
+        result = execute([step], root, dry_run=args.dry_run)
+        if result:
+            return result
         if not args.dry_run:
-            result = probe([python, "-c", "import sys,json; print(json.dumps({'venv': sys.prefix != sys.base_prefix, 'version': list(sys.version_info[:2])}))"], root)
-            try:
-                info = json.loads(result.stdout) if result.returncode == 0 else {}
-            except ValueError:
-                info = {}
-            if not info.get("venv") or (series and info.get("version") != list(series)):
-                raise DevError(f"Browser dependencies require an existing {label} virtual environment; system Python is never modified.")
-    else:
-        owned_environment(target, root)
-        # An owned environment from an earlier pin cannot take the lock's wheels: make it again.
-        stale = bool(series) and target.exists() and env_series(target) != series
-        if not target.exists() or stale:
-            version = ["--python", f"{series[0]}.{series[1]}"] if series else []
-            step = Step(f"isolated {label} environment", [*uv, "venv", *version, *(["--clear"] if stale else []),
-                "--no-python-downloads", str(target)])
-            result = execute([step], root, dry_run=args.dry_run)
-            if result:
-                return result
-            if not args.dry_run:
-                (target / OWNER_FILE).write_text(OWNER, encoding="utf8")
-    # The export is a complete transitive set. Owned environments are synced
-    # to it exactly; an explicit existing environment only gains packages.
+            (target / OWNER_FILE).write_text(OWNER, encoding="utf8")
+    # The export is a complete transitive set. The environment is synced to it exactly.
     # --no-build takes wheels only, as CI does: building a source distribution
     # would run the package's own scripts. A Python or system that the lock's
     # wheels do not cover stops here instead of building one.
-    method = "install" if args.python else "sync"
     return execute([
         Step("verify Python lock", [sys.executable, str(root / "tools/check_python_lock.py"), str(root / "uv.lock")]),
         Step("locked requirements", [*uv, "export", "--quiet", "--frozen", "--no-header",
-            "--no-annotate", "--format", "requirements-txt", "--no-emit-project", *groups,
+            "--no-annotate", "--format", "requirements-txt", "--no-emit-project", "--only-group", "voice-test",
             "--output-file", requirement]),
-        Step("Python dependencies", [*uv, "pip", method, "--no-build", "--python", python,
-            *([] if method == "sync" else ["-r"]), requirement]),
+        Step("Python dependencies", [*uv, "pip", "sync", "--no-build", "--python", str(env_python(target)), requirement]),
     ], root, dry_run=args.dry_run)
 
 
 def parser():
     result = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Examples:\n  python tools/dev.py doctor\n  python tools/dev.py setup --scope headless\n  python tools/dev.py check --scope voice --python .venv/bin/python\n  python tools/dev.py check --scope commits --base origin/main")
+        epilog="Examples:\n  python tools/dev.py doctor\n  python tools/dev.py setup --scope headless\n  python tools/dev.py check --scope voice --python .venv/bin/python\n  python tools/dev.py check --scope commits --base origin/main\n  python tools/dev.py check --changed --base origin/main")
     commands = result.add_subparsers(dest="command", required=True)
     for command in ("doctor", "check"):
         sub = commands.add_parser(command, help="Inspect local prerequisites" if command == "doctor" else "Run selected model-free checks")
-        sub.add_argument("--scope", choices=(*SCOPES, "browser") if command == "doctor" else SCOPES,
+        which = sub.add_mutually_exclusive_group()
+        which.add_argument("--scope", choices=SCOPES,
                          default="quick", help="quick = tooling + text + lint; all also runs ui, voice, Rust, integration, workflows, crates, links, refs and hooks (default: quick)")
         sub.add_argument("--python", help="Existing environment's Python executable; never installs packages")
         if command == "doctor":
             sub.add_argument("--json", action="store_true", help="Machine-readable diagnostics; missing prerequisites exit 2")
         else:
-            sub.add_argument("--base", help="Local Git ref for the commits, secrets and vulns scopes; uses its merge base "
+            which.add_argument("--changed", action="store_true", help="The light checks and the scopes that the files "
+                             "changed since --base (default: origin/HEAD) can fail, committed or not")
+            sub.add_argument("--base", help="Local Git ref for --changed and the commits, secrets and vulns scopes; uses its merge base "
                              "with HEAD. With vulns, a finding fails only if a lock file, a dependency manifest or "
                              "osv-scanner.toml changed since then, and warns otherwise")
             sub.add_argument("--dry-run", action="store_true", help="Print commands without executing them")
     sub = commands.add_parser("setup", help="Explicitly install development dependencies (no system installs)")
     sub.add_argument("--scope", choices=SETUP_SCOPES, default="headless")
-    sub.add_argument("--python", help="Existing Python for additive browser dependencies only")
     sub.add_argument("--offline", action="store_true", help="Require populated dependency caches")
     sub.add_argument("--dry-run", action="store_true", help="Print commands without changing anything")
     return result
@@ -645,6 +695,8 @@ def main(argv=None, *, root=ROOT):
             return doctor(args, root)
         if args.command == "setup":
             return setup(args, root)
+        if args.changed:
+            select_changed(args, root)
         steps = checks_plan(args, root)
         if not args.dry_run and doctor(args, root, preflight=True):
             return 2

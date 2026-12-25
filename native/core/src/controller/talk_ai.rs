@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use crate::config::{Setting, keys};
 
+mod answers;
 mod audio;
 mod avatar_cues;
 mod proxy;
@@ -21,13 +22,11 @@ mod proxy_engine;
 mod screen;
 mod review;
 pub use review::{Candidate, OscTarget, ReviewView};
+pub use crate::config::talk_ai::{ProxyOptions, valid_avatar_model};
 #[cfg(target_os = "linux")]
 pub use astarot_ocr_runtime::capture::portal::SharedWindowCapture;
 pub use astarot_ocr_runtime::image::BgrImage;
-pub use proxy::ProxyOptions;
 pub(crate) use proxy::{OPENAI_BASE as PROXY_OPENAI_BASE, ProxySlot};
-pub(crate) use proxy::{options as proxy_options, options_default as proxy_options_default};
-pub(crate) use proxy::{valid_local_url as valid_proxy_local_url, valid_model as valid_proxy_model, valid_names as valid_proxy_names, valid_note as valid_proxy_note};
 pub use screen::{Reader as ScreenReader, ScreenFactory, open_native_screen};
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
@@ -61,69 +60,6 @@ const GEMINI: Provider = Provider {
     id: "gemini",
     name: "Gemini Live",
 };
-
-/// A model name as Gemini Live takes it (`models/` and a name of letters, digits and `.-_`), or
-/// empty for none yet (#1504). It is the user's: the app ships no default (PR #1504, Decisions
-/// needed 1).
-pub(crate) fn valid_model(model: &str) -> bool {
-    let name = model.strip_prefix("models/").unwrap_or(model);
-    model.is_empty()
-        || (name.len() <= 128
-            && !name.is_empty()
-            && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')))
-}
-
-/// A voice by the service's name for it, or empty for the service's own (#1504).
-pub(crate) fn valid_voice(voice: &str) -> bool {
-    voice.len() <= 64 && voice.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
-}
-
-/// Short instructions for the AI, on a few lines (#1504).
-pub(crate) const INSTRUCTIONS_MAX_CHARS: usize = 1000;
-pub(crate) fn valid_instructions(text: &str) -> bool {
-    text.chars().count() <= INSTRUCTIONS_MAX_CHARS && !text.chars().any(|c| c.is_control() && c != '\n')
-}
-
-/// The longest path of the avatar's VRM file, in characters.
-pub(crate) const AVATAR_MODEL_MAX_CHARS: usize = 1024;
-/// The avatar's VRM file (#977): empty for none, or a path on the user's PC that ends in `.vrm`, on
-/// one line. The file is read only by the avatar's window, when it opens; whether it exists then is
-/// not checked here.
-pub fn valid_avatar_model(path: &str) -> bool {
-    if path.is_empty() {
-        return true;
-    }
-    let network = matches!(path.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..]);
-    !network
-        && !path.contains("://")
-        && path.chars().count() <= AVATAR_MODEL_MAX_CHARS
-        && !path.chars().any(char::is_control)
-        && path.trim() == path
-        && path.len() > 4
-        && path.get(path.len() - 4..).is_some_and(|end| end.eq_ignore_ascii_case(".vrm"))
-}
-
-/// Validate a local endpoint without resolving names. The web transport repeats the LAN check
-/// at connection time for plaintext connections.
-pub(crate) fn valid_local_url(url: &str) -> bool {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return false;
-    };
-    let requires_ip = scheme == "wss";
-    let scheme = match scheme {
-        "ws" => "http",
-        "wss" => "https",
-        _ => return false,
-    };
-    let http = format!("{scheme}://{rest}");
-    if rest.contains(['?', '#']) || crate::net_policy::validate_api_url(&http, false).is_err() {
-        return false;
-    }
-    astarot_translation::http::Url::parse(&http).is_ok_and(|url| {
-        crate::net_policy::is_local_host(&url.host)
-            && (!requires_ip || url.host.parse::<std::net::IpAddr>().is_ok())
-    })
-}
 
 #[derive(Default)]
 pub(super) struct Session {
@@ -265,7 +201,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         None => core.services().audio.local_playback(),
     };
     let reviewed = data["consent"]["answers"].get("microphone").is_some();
-    let manual = !core.config().read(keys::AUTO_MIC_SELECT);
+    let manual = !core.audio_devices().saved(super::audio_devices::Source::Mic).auto;
     let microphone = if reviewed || manual {
         core.audio_devices().refresh();
         core.audio_devices().review_microphone()
@@ -333,6 +269,18 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
     let cues = Arc::new(avatar_cues::Cues::new(id, Arc::downgrade(core)));
     let review = Arc::new(Mutex::new(review::Review::new(core, id)));
+    // The words of each answer, for the log page. Gemini Live's come by the observer below.
+    let answers_said = Arc::new(Mutex::new(answers::Answers::new(id)));
+    let tell_answer = {
+        let notifier = Arc::downgrade(core);
+        move |answer: Option<Value>| {
+            if let (Some(mut answer), Some(core)) = (answer, notifier.upgrade()) {
+                answer["desktop_caption"] = json!(core.captions_take_answers());
+                core.notify(answers::NOTICE, answer);
+            }
+        }
+    };
+    let (gemini_said, tell_gemini) = (Arc::clone(&answers_said), tell_answer.clone());
     let state = Arc::new(Mutex::new(State {
         review: review.clone(),
         id,
@@ -358,7 +306,19 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     }
     let voice = Some(core.config().read(keys::TALK_AI_VOICE)).filter(|voice| !voice.is_empty());
     let on_update: astarot_talk_ai::session::OnUpdate = Box::new(move |update| {
-            let report = matches!(update, Update::Event(Event::Ready) | Update::Closed(_));
+            let report = matches!(update, Update::Event(Event::Ready) | Update::Closed { .. });
+            match &update {
+                Update::Event(event) => {
+                    let answer = answers_said.lock().unwrap().hear(event);
+                    tell_answer(answer);
+                }
+                Update::Closed { playing, .. } => {
+                    let notices = answers_said.lock().unwrap().closed(*playing);
+                    for notice in notices {
+                        tell_answer(Some(notice));
+                    }
+                }
+            }
             // What the avatar hears of it, told after the state is let go (#977).
             let cue = match &update {
                 Update::Event(Event::Ready) => Some(avatar_cues::Happening::Ready),
@@ -367,7 +327,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
                 Update::Event(Event::Transcript { text, .. }) => Some(avatar_cues::Happening::Transcript(text.clone())),
                 Update::Event(Event::AnswerDone { .. }) => Some(avatar_cues::Happening::AnswerDone),
                 Update::Event(Event::Audio { .. }) => Some(avatar_cues::Happening::AudioCame),
-                Update::Closed(_) => Some(avatar_cues::Happening::Closed),
+                Update::Closed { .. } => Some(avatar_cues::Happening::Closed),
                 _ => None,
             };
             if let Some(cue) = cue {
@@ -390,10 +350,10 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
                         audio.push(item_id, pcm);
                     }
                 }
-                Update::Closed(closed) => {
+                Update::Closed { reason, .. } => {
                     state.stop_media();
                     if state.phase != "failed" {
-                        match closed {
+                        match reason {
                             Closed::Failed(error) => {
                                 state.phase = "failed";
                                 state.error = Some(error.code());
@@ -418,11 +378,26 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
             Network::SystemProxy,
             key.expect("Gemini Live has its key"),
             gemini::Settings { model, instructions, voice },
-            Box::new(move |event| review.lock().unwrap().observe(event)),
+            Box::new(move |event| {
+                let mut review = review.lock().unwrap();
+                let answer = match &event {
+                    // A draft of a reply to VRChat stays with its review.
+                    gemini::Observation::Audio(turn) | gemini::Observation::Text(turn, _) if review.drafts(*turn) => {
+                        gemini_said.lock().unwrap().withhold(*turn)
+                    }
+                    gemini::Observation::Text(turn, text) => gemini_said.lock().unwrap().say(Some(*turn), text),
+                    _ => None,
+                };
+                review.observe(event);
+                drop(review);
+                tell_gemini(answer);
+            }),
             on_update,
         )
     } else {
-        openai::start(
+        let log = Arc::clone(core.log());
+        let provider_id = if local { VLLM_OMNI.id } else { OPENAI.id };
+        openai::start_observed(
             Service {
                 url: url.as_str().unwrap_or_default().to_owned(),
                 model: (!local).then(|| OPENAI_MODEL.to_owned()),
@@ -438,6 +413,14 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
                 image_detail: (!local).then(|| screen::detail(core)),
                 ..Options::default()
             },
+            Box::new(move |observation| match observation {
+                openai::Observation::MultipleAudioItems => {
+                    log.step(
+                        "Talk AI: OpenAI response carried more than one audio item",
+                        Some(&json!({ "provider": provider_id })),
+                    );
+                }
+            }),
             on_update,
         )
     };

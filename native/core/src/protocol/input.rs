@@ -455,37 +455,6 @@ impl ObjectSetting for IoFlowOverlay {
     }
 }
 
-/// Which of the VR page's windows are open (`/run/vr_panel_windows`, which the page alone sends):
-/// the log and the pop-up, each open only when its field is `true`. Any other value, type or field
-/// closes it; nothing is refused.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct VrPanelWindows {
-    pub log: bool,
-    pub popup: bool,
-}
-
-impl FromRequest for VrPanelWindows {
-    fn from_request(data: &Value) -> Self {
-        let open = |name: &str| data.get(name).and_then(Value::as_bool) == Some(true);
-        VrPanelWindows { log: open("log"), popup: open("popup") }
-    }
-}
-
-/// The log size the VR page drew (`/run/vr_panel_layout_rendered`): a list of two whole numbers,
-/// its width and height in px. Anything else is refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RenderedLayout {
-    pub width: i64,
-    pub height: i64,
-}
-
-impl FromRequest for Option<RenderedLayout> {
-    fn from_request(data: &Value) -> Self {
-        let [width, height] = data.as_array()?.as_slice() else { return None };
-        Some(RenderedLayout { width: width.as_i64()?, height: height.as_i64()? })
-    }
-}
-
 /// A change of the bundled speech servers' settings (`/set/data/speech_server_settings`): some rows
 /// of [`normalize_settings`]'s, and some fields of each row (AR-07 in `docs/spec/atomicity.md`).
 /// The `profile_order` the settings are answered with is left out whatever its value, and
@@ -1239,7 +1208,7 @@ mod tests {
     /// and keeps its fields; the inputs name the same fields.
     #[test]
     fn each_object_input_has_the_fields_of_its_settings_default() {
-        let defaults = crate::config::schema::defaults(&environment());
+        let defaults = crate::config::schema::defaults(&environment(), &[]);
         let fields = |key: &str| defaults[key].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
         assert_eq!(fields("OVERLAY_SMALL_LOG_SETTINGS"), LogWindow::FIELDS);
         assert_eq!(fields("OVERLAY_LARGE_LOG_SETTINGS"), LogWindow::FIELDS);
@@ -1397,22 +1366,6 @@ mod tests {
     }
 
     #[test]
-    fn the_vr_pages_messages_read_their_fields() {
-        let windows = |data: Value| VrPanelWindows::from_request(&data);
-        assert_eq!(windows(json!({ "log": true, "popup": "yes" })), VrPanelWindows { log: true, popup: false });
-        assert_eq!(windows(json!({ "popup": true, "log": 1, "menu": true })), VrPanelWindows { log: false, popup: true });
-        assert_eq!(windows(json!([true, true])), VrPanelWindows::default());
-        assert_eq!(windows(json!(null)), VrPanelWindows::default());
-
-        let layout = |data: Value| Option::<RenderedLayout>::from_request(&data);
-        assert_eq!(layout(json!([900, 700])), Some(RenderedLayout { width: 900, height: 700 }));
-        assert_eq!(layout(json!([-1, 5_000_000_000_i64])), Some(RenderedLayout { width: -1, height: 5_000_000_000 }));
-        for refused in [json!([900]), json!([900, 700, 1]), json!([900.0, 700]), json!([900, true]), json!([u64::MAX, 1]), json!({ "width": 900 })] {
-            assert_eq!(layout(refused.clone()), None, "{refused}");
-        }
-    }
-
-    #[test]
     fn a_speech_servers_settings_change_leaves_out_the_profile_order_and_keeps_a_missing_field() {
         let decode = |data: Value| Option::<SpeechServerSettingsChange>::from_request(&data);
         let saved = normalize_settings(&json!({ "profiles": {
@@ -1565,6 +1518,25 @@ mod tests {
         assert_eq!(device_only["mic"], json!({ "language": "ja", "endpoint": endpoint, "follow_default": true, "follow_devices": true }));
         let kept = change(json!({ "mic": { "language": "en" } })).unwrap().settings(&pinned).unwrap();
         assert_eq!(kept["mic"], json!({ "language": "en", "endpoint": endpoint, "follow_default": false }), "a pinned device stays the override");
+        // A language is chosen, or the preset's is taken again. The language each source is saved
+        // with while it follows its preset is a choice only where the change says so, so that the
+        // settings sent back as they were read change nothing.
+        let mic = |data: Value, saved: &Value| change(json!({ "mic": data })).unwrap().settings(saved).unwrap();
+        let language = |settings: &Value| (settings["mic"]["language"].as_str().unwrap().to_owned(), settings["mic"].get("follow_preset").cloned());
+        let (preset, japanese) = (("ja".to_owned(), None), ("ja".to_owned(), Some(json!(false))));
+        let english = mic(json!({ "language": "en", "follow_preset": false }), &saved);
+        assert_eq!(language(&english), ("en".to_owned(), None));
+        let chosen = mic(json!({ "language": "ja", "follow_preset": false }), &english);
+        assert_eq!(language(&chosen), japanese);
+        assert_eq!(mic(chosen["mic"].clone(), &chosen), chosen);
+        assert_eq!(language(&mic(json!({ "follow_default": false }), &chosen)), japanese, "a change of the device keeps the choice");
+        assert_eq!(language(&mic(json!({ "language": "en" }), &chosen)), ("en".to_owned(), None));
+        assert_eq!(mic(json!({ "language": "ja" }), &chosen), chosen);
+        for followed in [mic(json!({ "follow_preset": true }), &chosen), mic(json!({ "follow_preset": true }), &english), mic(json!({ "language": "ja" }), &english)] {
+            assert_eq!(language(&followed), preset);
+            assert_eq!(mic(followed["mic"].clone(), &followed), followed);
+        }
+        assert!(change(json!({ "mic": { "follow_preset": "yes" } })).is_none());
         // Null resets it: the device decides.
         let reset = change(json!({ "mic": { "endpoint": endpoint, "follow_devices": null } })).unwrap().settings(&device_only).unwrap();
         assert_eq!(reset["mic"], json!({ "language": "ja", "endpoint": endpoint, "follow_default": true }));

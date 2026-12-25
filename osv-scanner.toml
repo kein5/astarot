@@ -4,9 +4,10 @@
 # check. On that day the exception ends and the check fails until it is looked at again: fixed,
 # or listed again with a new day and the reason it still holds.
 #
-# None of these has a release that fixes it by updating within the same major version. Each was
-# checked on 2026-11-21 with `cargo tree -i` in the workspaces that held it; since #1353 there is
-# one workspace and one Cargo.lock.
+# No Rust crate below has a release that fixes its notice by updating within the same major
+# version. Each was checked on 2026-11-21 with `cargo tree -i` in the workspaces that held it;
+# since #1353 there is one workspace and one Cargo.lock. The Python package at the end has its
+# own note.
 
 # ttf-parser: unmaintained (alternative: skrifa). It comes through ab_glyph, which draws the VR
 # subtitles in astarot-vr-overlay; leaving it means changing how the subtitles are drawn.
@@ -36,3 +37,17 @@ reason = "zvariant_derive is part of zbus 6; CPUI uses zbus 5 through AccessKit 
 id = "RUSTSEC-2024-0436"
 ignoreUntil = 2027-02-21
 reason = "paste comes through tokenizers 0.23 (the local translation); no tokenizers release leaves it"
+
+# pillow: ImageMath's integer division and modulo crash the process when INT32_MIN is divided by
+# -1. pillow is in the voice-test group of pyproject.toml, for tests and development scripts. The
+# packages hold no Python, and the one thing they take from a wheel of that group is the OpenVR
+# library (tools/runtime_libraries.py). No code here imports ImageMath, the only module of pillow
+# that calls _imagingmath, where the fault is. Checked on 2026-12-22: no release has the fix. It
+# is merged upstream (python-pillow/Pillow#10641), so the next release should have it; the 13.1.0
+# milestone is due on 2027-01-02. Update pillow as soon as a release has the fix (the 14 days do
+# not apply: ci-triage skill, section 7) and remove this entry. The two weeks after the due day
+# allow for a late release.
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-01-16
+reason = "pillow is only for tests and development scripts, and none imports ImageMath; no release has the fix yet"

@@ -1,7 +1,7 @@
 [package]
 name = "segal-cpui"
 version = "0.0.0"
-description = "Segal design system redesigned for CPUI: Dark Studio tokens, font strategy, and layout primitives"
+description = "Segal design system redesigned for CPUI: tokens and themes, font strategy, and layout primitives"
 edition = "2024"
 license.workspace = true
 repository = "https://github.com/kein5/segal"

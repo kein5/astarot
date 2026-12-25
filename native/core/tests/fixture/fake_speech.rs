@@ -30,10 +30,11 @@
 //! speech.cpp 0.11 prints on stderr:
 //!
 //! - `info MODEL --json`: a TTS model (Japanese, the voice `none`) or, for a stem starting
-//!   with `asr`, a recognition model; `...unreadable...` fails.
+//!   with `asr`, a recognition model; `...unreadable...` fails, and `...stall...` leaves
+//!   `MODEL.info` and then takes 20 s.
 //! - `tts MODEL -o FILE ... -- TEXT`: a short WAVE file, and the text in `FILE.text` for the
 //!   fake recognition to hear. `...gpufail...` fails on a GPU with `out_of_memory`, and
-//!   `...slow...` takes 20 s.
+//!   `...slow...` leaves `MODEL.tts` and then takes 20 s.
 //! - `asr MODEL --format json --device D ... FILE`: the text of `FILE.text`; `...garble...`
 //!   hears it backwards on a GPU.
 
@@ -69,7 +70,7 @@ fn handle(mut stream: TcpStream, asr: bool, model: &Path, slow: bool) {
         let tasks: &[&str] = if asr { &["recognition", "detection"] } else { &["synthesis"] };
         let rows: Vec<String> = tasks
             .iter()
-            .map(|task| format!(r#"{{"id":"{task}","speech":{{"task":"{task}","architecture":"other","device":"CPU"}}}}"#))
+            .map(|task| format!(r#"{{"id":"{task}","speech":{{"task":"{task}","architecture":"other","device":"CPU","options":[]}}}}"#))
             .collect();
         return respond(&mut stream, "200 OK", format!(r#"{{"data":[{}]}}"#, rows.join(",")).as_bytes());
     }
@@ -141,6 +142,10 @@ fn command_line(args: &[String]) -> ! {
                 eprintln!("speech: model_invalid: {} is not a model", model.display());
                 std::process::exit(1);
             }
+            if stem.contains("stall") {
+                let _ = std::fs::write(marker(&model, ".info"), b"");
+                std::thread::sleep(Duration::from_secs(20));
+            }
             if stem.starts_with("asr") {
                 println!(r#"{{"name":"Fake-ASR","weight_type":"Q8_0","task":"recognition","languages":["ja","en"],"options":[{{"name":"language"}}]}}"#);
             } else {
@@ -151,6 +156,7 @@ fn command_line(args: &[String]) -> ! {
             let out = PathBuf::from(option(args, "-o").unwrap_or_default());
             let text = args.iter().position(|arg| arg == "--").and_then(|at| args.get(at + 1)).cloned().unwrap_or_default();
             if stem.contains("slow") {
+                let _ = std::fs::write(marker(&model, ".tts"), b"");
                 std::thread::sleep(Duration::from_secs(20));
             }
             eprintln!("Loaded Fake-TTS on {} in 0.10 s", loaded_on(&device));

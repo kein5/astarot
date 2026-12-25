@@ -18,8 +18,8 @@ pub mod wire;
 
 pub use coerce::truthy;
 pub use wire::{
-    Incoming, REQUEST_ID_MAX_LEN, ReplyTo, Request, decode_data, encode_data, parse_line, request_line, response_line,
-    response_line_for,
+    Incoming, REQUEST_ID_MAX_LEN, ReplyTo, Request, decode_data, encode_data, parse_line, request_line,
+    request_line_with_id, response_line, response_line_for,
 };
 
 use serde_json::{Value, json};

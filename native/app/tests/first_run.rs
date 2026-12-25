@@ -14,7 +14,7 @@ use astarot_i18n::keys::first_run_setup as text;
 use astarot_i18n::tr;
 use astarot_ui::core_link::CoreLink;
 use astarot_ui::first_run::{FirstRun, Found, Outcome, Step};
-use astarot_ui::setup_progress::SetupMonitor;
+use astarot_ui::setup_progress::{FEATURE_READINESS_ENDPOINT, SetupMonitor};
 use cpui::accesskit::Role;
 use cpui::{App, Ui};
 use segal_cpui::SegalTheme;
@@ -93,6 +93,32 @@ fn over_saved_settings_it_never_opens_by_itself() {
     assert!(run.link.shutdown(support::TIMEOUT));
 }
 
+/// The core tells of a change once, so a change told while the answer to the first question still
+/// waits for a frame must stay: the answer is the older of the two.
+#[test]
+fn a_change_told_before_the_older_answer_is_taken_stays_in_the_checklist() {
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let config = link.backend().core().config();
+    let mut monitor = SetupMonitor::new();
+    let frame = |monitor: &mut SetupMonitor| {
+        monitor.poll(link, config, std::time::Instant::now(), false);
+        monitor.readiness().recognition_block().map(|block| block.reason)
+    };
+    // Asked while no speech recognition engine is chosen, and answered before the next frame.
+    frame(&mut monitor);
+    assert!(link.backend().dispatcher().wait_idle(support::TIMEOUT));
+    // An engine is chosen, and the core says what is missing now, before that frame too.
+    let _ = link.request("/set/data/selected_transcription_engine", Some(&json!("SpeechCpp")));
+    eventually("the core tells of the change", || {
+        link.latest_push(FEATURE_READINESS_ENDPOINT).is_some_and(|told| told.result["transcription_send"]["reason"] == "asr_external_model")
+    });
+    assert_eq!(frame(&mut monitor).as_deref(), Some("asr_external_model"));
+    assert_eq!(frame(&mut monitor).as_deref(), Some("asr_external_model"), "and in the frames after it");
+    assert!(run.link.shutdown(support::TIMEOUT));
+}
+
 /// Draws the setup over a running core, as the settings window does.
 struct Host {
     applied_language: String,
@@ -115,11 +141,11 @@ impl App for Host {
         let theme = self.theme;
         let link = Arc::clone(&self.link);
         self.first_run.poll(&link, true);
-        let found = Found { mic: None, virtual_mic: None, desktop_captions: None };
+        let found = Found::default();
         let config = link.backend().core().config();
         let poll_vrchat = self.first_run.is_open() && self.first_run.step() == Step::Prepare;
         self.monitor.poll(&link, config, std::time::Instant::now(), poll_vrchat);
-        let progress = self.monitor.evaluate(config, found.mic.clone(), found.virtual_mic, found.desktop_captions);
+        let progress = self.monitor.evaluate(config, &found);
         let outcome = self.first_run.show(ui, &theme, config, Some(&link), &found, &progress);
         assert_eq!(astarot_i18n::language(), before, "a selector must not preview an unconfirmed language");
         astarot_ui::settings::apply_saved_language(ui, config, &mut self.applied_language);
@@ -137,7 +163,7 @@ fn the_ticked_display_settings_and_done_are_saved_by_the_core() {
         settings["OVERLAY_SMALL_LOG"] = json!(false);
     });
     run.ready();
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut first_run = FirstRun::new();
     first_run.open();
     let applied_language = run.link.backend().core().config().read(keys::UI_LANGUAGE);
@@ -166,7 +192,7 @@ fn choosing_a_language_in_first_run_switches_the_screen_at_once() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut first_run = FirstRun::new();
     first_run.open();
     let applied_language = run.link.backend().core().config().read(keys::UI_LANGUAGE);
@@ -187,6 +213,39 @@ fn choosing_a_language_in_first_run_switches_the_screen_at_once() {
     assert!(run.link.shutdown(support::TIMEOUT));
 }
 
+/// In a window that becomes too narrow, the languages move under their heading. The keyboard stays
+/// on the one it was on.
+#[test]
+fn a_language_keeps_the_keyboard_when_the_window_becomes_narrow() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let theme = SegalTheme::lilac().with_reduced_motion(true).with_ui_scaling(125);
+    let mut first_run = FirstRun::new();
+    first_run.open();
+    let applied_language = run.link.backend().core().config().read(keys::UI_LANGUAGE);
+    let host = Host { applied_language, first_run, monitor: SetupMonitor::new(), link: Arc::clone(&run.link), theme, outcomes: Vec::new() };
+    let mut stage = Stage::new(host, theme.to_cpui_theme(), 900.0, 1400.0);
+    stage.frames_until("language radios are ready", |stage| {
+        stage.find(Role::RadioButton, "English").is_some_and(|node| !node.is_disabled())
+    });
+    let under_its_heading = |stage: &Stage<Host>| {
+        let heading = stage.node(Role::Heading, "1. UI Language / 言語").bounds().expect("bounds");
+        stage.node(Role::RadioButton, "English").bounds().expect("bounds").y0 >= heading.y1
+    };
+    let english = Some((Role::RadioButton, "English".to_owned()));
+
+    stage.click(Role::RadioButton, "English");
+    assert_eq!((under_its_heading(&stage), stage.focused()), (false, english.clone()));
+
+    for (width, under) in [(420.0, true), (900.0, false)] {
+        stage.target = cpui::Offscreen::new(width, 1400.0, 1.0).expect("offscreen");
+        stage.frames(3);
+        assert_eq!((under_its_heading(&stage), stage.focused()), (under, english.clone()), "{width} px");
+    }
+    assert!(run.link.shutdown(support::TIMEOUT));
+}
+
 mod walkthrough {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
@@ -197,16 +256,20 @@ mod walkthrough {
     use astarot_core::config::{Environment, Platform as CorePlatform, keys};
     use astarot_core::controller::Services;
     use astarot_core::controller::messages::{Recognized, Source as Heard};
+    use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved};
     use astarot_audio_routing::graph::Endpoint;
+    use astarot_audio_routing::platform::AudioPlatform;
     use astarot_transcription::capture::{
         Capture, CaptureError, CapturePlatform, Code as CaptureCode, OnAudio, OnError,
         Source as CaptureSource, Target as CaptureTarget,
     };
+    use astarot_i18n::keys::config_page::device::mic_host_device;
     use astarot_i18n::keys::cpui::first_run as own_text;
     use astarot_i18n::keys::cpui::safeguard;
     use astarot_i18n::keys::first_run_setup as text;
     use astarot_overlay::{OverlayBackend, OverlayCapabilities, OverlayError, OverlayKind, OverlayWindowSpec};
     use astarot_platform::{AppCommand, Platform};
+    use astarot_ui::RealtimeController;
     use astarot_ui::first_run::Step;
     use astarot_ui::settings::SettingsApp;
     use astarot_ui::settings_frame::PageId;
@@ -281,6 +344,11 @@ mod walkthrough {
         }
     }
 
+    /// The button of the settings' menu, which this window is too narrow to keep beside the page.
+    fn menu_button() -> String {
+        astarot_i18n::keys::config_page::SIDE_MENU_LABEL.to_string()
+    }
+
     struct AppStage {
         ctx: Context,
         target: Offscreen,
@@ -338,6 +406,14 @@ mod walkthrough {
                     .flatten()
                     .any(|t| t.contains(needle))
             })
+        }
+
+        /// Opens the settings' menu, looks for "First-run setup" in it and closes it again.
+        fn menu_offers_setup(&mut self) -> bool {
+            self.click(Role::Button, &menu_button());
+            let offers = self.find(Role::Button, &text::TITLE.to_string()).is_some();
+            self.click(Role::Button, &menu_button());
+            offers
         }
 
         fn click(&mut self, role: Role, label: &str) {
@@ -492,10 +568,13 @@ mod walkthrough {
         assert!(!stage.app.first_run_mut().is_open());
         assert_eq!(stage.app.settings_frame_mut().page(), PageId::Transcription);
         stage.frames(3);
-        // Contextual bridges to VRChat / Captions, Back to setup, and permanent sidebar entry exist.
+        // The page says so too, without sending the user to the page they are on.
+        assert!(stage.says(&own_text::REASON_ASR_ENGINE.to_string()));
+        assert!(!stage.says(&astarot_i18n::keys::main_page::switch_blocked::ASR_ENGINE.to_string()));
+        // Contextual bridges to VRChat / Captions, Back to setup, and the permanent menu entry exist.
         assert!(stage.find(Role::Button, "Open the Captions and VR page").is_some());
         assert!(stage.find(Role::Button, &safeguard::RETURN_SETUP.to_string()).is_some());
-        assert!(stage.find(Role::Button, &text::TITLE.to_string()).is_some());
+        assert!(stage.menu_offers_setup());
 
         // Simulate applying SpeechCpp with local model + VAD GGUF files (no large model download).
         let mock_asr = dir.path().join("mock-asr.gguf");
@@ -519,9 +598,9 @@ mod walkthrough {
         stage.until("core readiness marks speech recognition ready", |s| {
             s.app.setup_monitor_mut().readiness().is_ready(astarot_ui::Feature::MicInput) == Some(true)
         });
-        // Even after ASR is ready, BOTH "Back to setup" and sidebar "First-run setup" remain!
+        // Even after ASR is ready, BOTH "Back to setup" and the menu's "First-run setup" remain!
         assert!(stage.find(Role::Button, &safeguard::RETURN_SETUP.to_string()).is_some());
-        assert!(stage.find(Role::Button, &text::TITLE.to_string()).is_some());
+        assert!(stage.menu_offers_setup());
 
         // 4. Return to checklist -> Translation -> configure a ready translator (no download needed).
         stage.click(Role::Button, &safeguard::RETURN_SETUP.to_string());
@@ -592,6 +671,7 @@ mod walkthrough {
             config.read(keys::SELECTED_TRANSCRIPTION_ENGINE).as_deref() == Some("OpenAI_Whisper")
                 && s.app.setup_monitor_mut().readiness().is_ready(astarot_ui::Feature::MicInput) == Some(true)
         });
+        support::caption_own_voice(realtime.backend().core());
         realtime.start_mic_pipeline();
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
@@ -680,8 +760,252 @@ mod walkthrough {
         realtime.shutdown();
     }
 
+    /// The settings window of someone past the first run, over a core that is ready.
+    fn returning_user(dir: &std::path::Path, audio: Arc<dyn AudioPlatform>, saved: serde_json::Value) -> (Arc<RealtimeController>, AppStage) {
+        let mut settings = json!({
+            "UI_LANGUAGE": "en",
+            "TELEMETRY_NOTICE": 1,
+            "OSC_QUERY": false,
+            "CHECK_SOFTWARE_UPDATES": false,
+            "SEND_MESSAGE_TO_VRC": false,
+        });
+        settings.as_object_mut().unwrap().extend(saved.as_object().unwrap().clone());
+        std::fs::write(dir.join("config.json"), settings.to_string()).unwrap();
+        let mut services = test_services();
+        services.audio = audio;
+        let overlay: Box<dyn OverlayBackend> = Box::new(RecordingOverlay { state: Arc::default() });
+        let realtime = start_realtime_controller(env_for(dir, CorePlatform::Windows), true, Some(services), Ok(overlay));
+        let font_config = FontConfig::default();
+        let app = SettingsApp::new(realtime.config(), Platform::noop("0.10.0-beta.1", true), font_config.clone())
+            .with_realtime(Arc::clone(&realtime))
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        let mut stage = AppStage::new(app, 900.0, 1400.0, &font_config);
+        stage.until("core is ready", |s| s.app.realtime().is_some_and(|r| r.link().is_ready()));
+        (realtime, stage)
+    }
+
     #[test]
-    fn existing_profile_does_not_auto_open_and_sidebar_reopens_after_done() {
+    fn a_chosen_mic_that_is_unplugged_is_not_shown_as_ready() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let dir = tempfile::tempdir().expect("config dir");
+        let (realtime, mut stage) = returning_user(dir.path(), Arc::new(support::TwoOfEach), json!({
+            "AUTO_MIC_SELECT": false,
+            "SELECTED_MIC_HOST": support::AUDIO_SYSTEM,
+            "SELECTED_MIC_DEVICE": "Mic C",
+        }));
+        assert_eq!(realtime.config().read(keys::SELECTED_MIC_DEVICE), "Mic C", "the core keeps the choice");
+        assert_eq!(stage.app.setup_progress().step(SetupStepId::Device).status, StepStatus::NeedsSetup);
+
+        stage.click(Role::Button, &menu_button());
+        stage.click(Role::Button, &text::TITLE.to_string());
+        stage.click(Role::Button, &text::uses::NEXT.to_string());
+        assert!(stage.says(&text::found::MIC_MISSING.to_string()));
+        assert!(!stage.says("Mic C"));
+
+        stage.click(Role::Button, "Open the Speech recognition (ASR) page");
+        stage.frames(3);
+        assert!(stage.says(&mic_host_device::DISCONNECTED.to_string()));
+        assert!(!stage.says(&own_text::BRIDGE_MIC_MISSING.to_string()), "a microphone is selected");
+        stage.click(Role::Button, "Open the Device page");
+        assert_eq!(stage.app.settings_frame_mut().page(), PageId::Device);
+
+        realtime.shutdown();
+    }
+
+    #[test]
+    fn the_setup_asks_for_the_speaker_where_the_uses_listen() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let device_step = |audio: Arc<dyn AudioPlatform>, saved: serde_json::Value| {
+            let dir = tempfile::tempdir().expect("config dir");
+            let (realtime, mut stage) = returning_user(dir.path(), audio, saved);
+            let status = stage.app.setup_progress().step(SetupStepId::Device).status;
+            stage.app.first_run_mut().open_checklist();
+            stage.frames(3);
+            let said = ["Speaker: Speaker A", "Speaker: Headset", "Speaker: None found. Connect speakers or headphones. You can also choose them in Settings → Device."]
+                .map(|words| stage.says(words));
+            realtime.shutdown();
+            (status, said)
+        };
+        let listens = json!({ "USAGE_PRESETS": ["accessibility"] });
+        let unplugged = json!({
+            "USAGE_PRESETS": ["accessibility"],
+            "AUTO_SPEAKER_SELECT": false,
+            "SELECTED_SPEAKER_DEVICE": "Headset",
+            "SELECTED_SPEAKER_DEVICE_ID": "pipewire:gone",
+        });
+        let own_input = json!({
+            "USAGE_PRESETS": ["accessibility"],
+            "REALTIME_ASR_SETTINGS": { "speaker": { "follow_devices": false } },
+        });
+        assert_eq!(
+            [
+                device_step(Arc::new(support::TwoOfEach), listens.clone()),
+                device_step(Arc::new(support::NoAudio), listens),
+                device_step(Arc::new(support::TestAudio::PipeWireSpeaker), unplugged),
+                device_step(Arc::new(support::NoAudio), own_input),
+                device_step(Arc::new(support::TwoOfEach), json!({ "USAGE_PRESETS": ["voice_changer"], "USAGE_ENVIRONMENT": "both" })),
+            ],
+            [
+                (StepStatus::Ready, [true, false, false]),
+                (StepStatus::NeedsSetup, [false, false, true]),
+                (StepStatus::NeedsSetup, [false, false, true]),
+                (StepStatus::Ready, [false; 3]),
+                (StepStatus::Ready, [false; 3]),
+            ],
+            "a speaker, no speaker, the chosen one unplugged, an input of Listening's own, a use that does not listen"
+        );
+    }
+
+    /// The core listens to a device a node of the applied workflow holds before an input of speech
+    /// recognition's own.
+    #[test]
+    fn the_setup_asks_for_the_device_of_the_workflows_node_and_not_for_recognitions_own() {
+        let _language = astarot_i18n::testing::use_language("en");
+        for node_id in ["in.mic", "in.speaker"] {
+            let dir = tempfile::tempdir().expect("config dir");
+            let saved = json!({ "USAGE_PRESETS": ["translation"], "REALTIME_ASR_SETTINGS": own_inputs() });
+            let (realtime, stage) = returning_user(dir.path(), Arc::new(support::NoAudio), saved);
+            let core = realtime.backend().core();
+            let mut plan = core.default_project().duplicate("Headset".into());
+            let default_device = Saved { auto: true, ..Saved::default() };
+            assert!(plan.graph.nodes.iter_mut().find(|node| node.id == node_id).unwrap().set_own(&NodeValue::Capture(default_device)));
+            let plan = core.save_project(plan).unwrap();
+            for (project, status) in [(plan, StepStatus::NeedsSetup), (core.default_project(), StepStatus::Ready)] {
+                assert!(core.select_project(project, core.delivery_epoch()));
+                assert_eq!(stage.app.setup_progress().step(SetupStepId::Device).status, status, "{node_id}: {status:?}");
+            }
+            realtime.shutdown();
+        }
+    }
+
+    /// Speech recognition with a microphone and a speaker of its own, as 0.8 saved them.
+    fn own_inputs() -> serde_json::Value {
+        json!({ "mic": { "follow_devices": false }, "speaker": { "follow_devices": false } })
+    }
+
+    /// Speech recognition does not open the Device page's microphone where it has its own, and the
+    /// voice changer still does.
+    #[test]
+    fn the_setup_asks_for_the_device_pages_microphone_only_where_something_hears_it() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let look = |audio: Arc<dyn AudioPlatform>, saved: serde_json::Value| {
+            let dir = tempfile::tempdir().expect("config dir");
+            let (realtime, mut stage) = returning_user(dir.path(), audio, saved);
+            stage.app.settings_frame_mut().open_page(PageId::Transcription);
+            stage.frames(3);
+            let warned = stage.says(&own_text::BRIDGE_MIC_MISSING.to_string());
+            stage.app.first_run_mut().open_checklist();
+            stage.frames(3);
+            let said = ["Microphone: Mic A".to_owned(), format!("Microphone: {}", text::found::MIC_MISSING)].map(|words| stage.says(&words));
+            realtime.shutdown();
+            (said, warned)
+        };
+        let uses = |uses: &[&str], own: bool| {
+            let realtime = if own { own_inputs() } else { json!({}) };
+            json!({ "USAGE_PRESETS": uses, "USAGE_ENVIRONMENT": "both", "REALTIME_ASR_SETTINGS": realtime })
+        };
+        let none = || Arc::new(support::NoAudio);
+        assert_eq!(
+            [
+                look(none(), uses(&["translation"], false)),
+                look(none(), uses(&["translation"], true)),
+                look(Arc::new(support::TwoOfEach), uses(&["translation"], true)),
+                look(none(), uses(&["translation", "voice_changer"], true)),
+                look(Arc::new(support::TwoOfEach), uses(&["translation", "voice_changer"], true)),
+                look(none(), uses(&["voice_changer"], true)),
+            ],
+            [
+                ([false, true], true),
+                ([false, false], false),
+                ([false, false], false),
+                ([false, true], false),
+                ([true, false], false),
+                ([false, true], false),
+            ],
+            "(the checklist names it, the checklist finds none), the Speech recognition page warns"
+        );
+    }
+
+    /// While the setup is suggested, a page leads on to VRChat and the captions only for a use that
+    /// has them.
+    #[test]
+    fn a_page_leads_on_only_to_what_the_uses_have() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let leads = |uses: &str| {
+            let dir = tempfile::tempdir().expect("config dir");
+            let (realtime, mut stage) = returning_user(dir.path(), Arc::new(support::TwoOfEach), json!({ "USAGE_PRESETS": [uses], "USAGE_ENVIRONMENT": "both" }));
+            stage.until("the setup is suggested", |s| s.app.first_run_mut().is_suggested());
+            let found = [PageId::Device, PageId::Transcription].map(|page| {
+                stage.app.settings_frame_mut().open_page(page);
+                stage.frames(3);
+                ["Open the VRChat page", "Open the Captions and VR page"].map(|way| stage.find(Role::Button, way).is_some())
+            });
+            realtime.shutdown();
+            found
+        };
+        assert_eq!(
+            ["translation", "accessibility", "voice_changer"].map(leads),
+            [[[true, true]; 2], [[false, true]; 2], [[false, false]; 2]],
+            "from the Device page and the Speech recognition page: (to VRChat, to the captions)"
+        );
+    }
+
+    #[test]
+    fn a_missing_virtual_cable_is_not_told_as_a_missing_mic() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let dir = tempfile::tempdir().expect("config dir");
+        let (realtime, mut stage) = returning_user(dir.path(), Arc::new(support::TestAudio::TwoOfEachWithoutCable), json!({}));
+        stage.until("the missing cable is found out", |s| {
+            s.app.setup_progress().step(SetupStepId::Device).status == StepStatus::NeedsSetup
+        });
+
+        stage.app.settings_frame_mut().open_page(PageId::Transcription);
+        stage.frames(3);
+        assert_eq!(stage.app.settings_frame_mut().page(), PageId::Transcription);
+        assert!(!stage.says(&own_text::BRIDGE_MIC_MISSING.to_string()));
+
+        realtime.shutdown();
+    }
+
+    /// Listening may have a recognition model of its own, so it can miss a file that Mic input has.
+    #[test]
+    fn the_setup_asks_for_the_recognition_model_of_every_source_the_uses_need() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let words = astarot_i18n::keys::main_page::switch_blocked::ASR_MODEL_INVALID;
+        let recognition_without = |gone: &str, uses: &str| {
+            let dir = tempfile::tempdir().expect("config dir");
+            let files = ["model", "listening_model", "vad_model"].map(|field| {
+                let file = dir.path().join(format!("{field}.gguf"));
+                if field != gone {
+                    std::fs::write(&file, b"GGUFtest").expect("write the model file");
+                }
+                (field.to_owned(), json!(file.to_string_lossy()))
+            });
+            let (realtime, mut stage) = returning_user(dir.path(), Arc::new(support::TwoOfEach), json!({
+                "USAGE_PRESETS": [uses],
+                "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": { "version": 1, "profiles": { "asr": serde_json::Map::from_iter(files) } },
+            }));
+            stage.until("the core says what is missing", |s| {
+                matches!(s.app.setup_monitor_mut().readiness(), ReadinessSource::Loaded(_))
+            });
+            let recognition = stage.app.setup_progress().features[0].status;
+            stage.app.settings_frame_mut().open_page(PageId::Transcription);
+            stage.frames(3);
+            let page_names_listening = stage.says(&format!("Listening: {words}"));
+            realtime.shutdown();
+            (recognition, page_names_listening)
+        };
+        assert_eq!(recognition_without("nothing", "translation"), (StepStatus::Ready, false));
+        assert_eq!(recognition_without("listening_model", "translation"), (StepStatus::NeedsSetup, true));
+        assert_eq!(recognition_without("listening_model", "accessibility"), (StepStatus::NeedsSetup, true));
+        assert_eq!(recognition_without("model", "accessibility"), (StepStatus::Ready, false), "this use only listens");
+    }
+
+    #[test]
+    fn existing_profile_does_not_auto_open_and_the_menu_reopens_after_done() {
         let _language = astarot_i18n::testing::use_language("en");
         let dir = tempfile::tempdir().expect("existing config dir");
         std::fs::write(
@@ -712,19 +1036,21 @@ mod walkthrough {
             .with_realtime(Arc::clone(&realtime))
             .with_close_config_on_exit(false)
             .with_bench_disabled();
-        let mut stage = AppStage::new(app, 900.0, 1400.0, &font_config);
+        // High enough for every step of the setup, down to its last button.
+        let mut stage = AppStage::new(app, 900.0, 1800.0, &font_config);
 
         stage.until("core is ready", |s| s.app.realtime().is_some_and(|r| r.link().is_ready()));
         for _ in 0..15 {
             stage.frame();
             std::thread::sleep(Duration::from_millis(10));
         }
-        // Existing user: never auto-opens, stays on Translation page, language untouched.
+        // Existing user: never auto-opens, stays on the first page of the settings, language untouched.
         assert!(!stage.app.first_run_mut().is_open());
-        assert_eq!(stage.app.settings_frame_mut().page(), PageId::Translation);
+        assert_eq!(stage.app.settings_frame_mut().page(), PageId::Appearance);
         assert_eq!(config.read(keys::UI_LANGUAGE), "en");
 
-        // Reopen from permanent sidebar entry -> advance to Step 2 -> click "End setup guide".
+        // Reopen from the permanent menu entry -> advance to Step 2 -> click "End setup guide".
+        stage.click(Role::Button, &menu_button());
         stage.click(Role::Button, &text::TITLE.to_string());
         assert!(stage.app.first_run_mut().is_open());
         assert_eq!(stage.app.first_run_mut().step(), Step::Uses);
@@ -734,7 +1060,8 @@ mod walkthrough {
         stage.until("first_run_setup_pending turns false", |_| !config.read(keys::FIRST_RUN_SETUP_PENDING));
         assert!(!stage.app.first_run_mut().is_open());
 
-        // Even after Done, the sidebar entry can still reopen First-run setup.
+        // Even after Done, the menu can still reopen First-run setup. It closed as the setup opened.
+        stage.click(Role::Button, &menu_button());
         stage.click(Role::Button, &text::TITLE.to_string());
         assert!(stage.app.first_run_mut().is_open());
 

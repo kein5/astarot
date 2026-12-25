@@ -75,7 +75,6 @@ pub struct Events {
     pub source: &'static str,
     pub namespace: String,
     pub closed: bool,
-    pub clearing: bool,
     pub(super) connection_revision: u64,
     opened: u64,
     pending: Vec<(String, Pending)>,
@@ -145,7 +144,6 @@ impl Events {
             source,
             namespace,
             closed: false,
-            clearing: false,
             connection_revision: 0,
             opened: 0,
             pending: Vec::new(),
@@ -197,14 +195,6 @@ impl Events {
         updates
     }
 
-    pub fn begin_clear(&mut self) -> Vec<Update> {
-        if self.closed {
-            return Vec::new();
-        }
-        self.clearing = true;
-        self.discard()
-    }
-
     pub fn pending_ids(&self) -> Vec<String> {
         self.pending.iter().map(|(id, _)| id.clone()).collect()
     }
@@ -240,11 +230,6 @@ impl Events {
         }
         self.events.remember(event_id);
         observe(event);
-        if kind == "input_audio_buffer.cleared" {
-            let updates = self.discard();
-            self.clearing = false;
-            return Ok(updates);
-        }
         let delta = format!("{PREFIX}delta");
         let completed = format!("{PREFIX}completed");
         let failed = format!("{PREFIX}failed");
@@ -256,10 +241,6 @@ impl Events {
             return self.fail("invalid_item");
         };
         let item = item.to_string();
-        if self.clearing {
-            self.retire(&item);
-            return Ok(Vec::new());
-        }
         if self.terminal.contains(&item) {
             return Ok(Vec::new());
         }

@@ -16,7 +16,7 @@ use astarot_ui::settings::{
     PAGE_HEADING, TITLE_BAR_CLOSE, TITLE_BAR_CLOSE_TO_TRAY, TITLE_BAR_MAXIMIZE, TITLE_BAR_MINIMIZE,
 };
 use cpui::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
-use cpui::{App, Context, FrameOutput, Key, Offscreen, Window};
+use cpui::{App, Color, Context, FrameOutput, Key, Offscreen, Window};
 use segal_cpui::{FontConfig, SegalTheme};
 use serde_json::json;
 
@@ -111,7 +111,7 @@ impl Stage {
         let config = open_temp_config(dir.path());
         let font_config = FontConfig::default();
         let font_set = font_config.to_cpui_font_set();
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut app = SettingsApp::new(Arc::clone(&config), platform, font_config)
             .with_close_config_on_exit(false)
             .with_bench_disabled();
@@ -221,18 +221,19 @@ fn title_bar_is_drawn_only_when_asked_and_its_buttons_end_the_tab_order() {
 }
 
 #[test]
-fn the_caption_and_search_share_a_backdrop_only_with_custom_chrome() {
+fn the_caption_and_the_room_beside_the_search_share_one_backdrop() {
     for custom in [false, true] {
         let stage = Stage::new(Platform::noop("0.8.0-cpui-test", true), custom);
         let shot = stage.target.snapshot();
         let search = stage.app.settings_frame().layout().search;
         assert!(search.h > 0.0);
-        // The left gutter stays clear of text, fields and the window border.
+        // The gutter left of the panes stays clear of text, fields and the window border. It is the
+        // ground the panes stand on, with and without a caption of our own.
         let gutter = |y: u32| shot.pixels[(y * shot.width + 6) as usize];
         let by_search = ((search.y + search.h * 0.5) * 1.25) as u32;
         assert!((5..=by_search).all(|y| gutter(y) == gutter(5)));
         let palette = astarot_ui::settings::theme_from_config(&stage.config, true).palette;
-        let color = if custom { palette.rail } else { palette.canvas };
+        let color = palette.rail;
         let byte = |v: f32| (v * 255.0).round() as u32;
         assert_eq!(gutter(5) & 0x00ff_ffff, (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b));
     }
@@ -295,7 +296,12 @@ fn chrome_learns_where_the_title_bar_is() {
         (physical(metrics.frame_inset), physical(metrics.bar_bottom), physical(metrics.button_width)),
         (1.0, 44.0, 55.0)
     );
-    assert_eq!(metrics.frame_color, 0x4e3d5d);
+    let palette = SegalTheme::default().palette;
+    let rgb = |color: Color| {
+        let byte = |v: f32| (v * 255.0).round() as u32;
+        (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b)
+    };
+    assert_eq!(metrics.frame_color, rgb(palette.border));
     stage.ctx.set_window_maximized(true);
     stage.frame();
     let metrics = chrome.metrics.lock().unwrap().expect("synced each frame");
@@ -303,7 +309,7 @@ fn chrome_learns_where_the_title_bar_is() {
     stage.ctx.set_window_focused(false);
     stage.frame();
     let metrics = chrome.metrics.lock().unwrap().expect("synced each frame");
-    assert_eq!(metrics.frame_color, 0x332341, "the quieter border of a window that is not active");
+    assert_eq!(metrics.frame_color, rgb(palette.surface), "the quieter border of a window that is not active");
 }
 
 #[test]

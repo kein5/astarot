@@ -18,10 +18,10 @@ use astarot_i18n::keys::cpui::settings::translation as feedback;
 
 use astarot_i18n::keys::{cpui::settings::placeholders as placeholder_text, voice_ui};
 use astarot_i18n::{Key, errors, tr};
-use cpui::{Response, Ui};
+use cpui::{IconName, Response, Ui};
 use segal_cpui::{
-    ReadoutTone, RowDescription, SegalTheme, SwitchOptions, TrailingControl, lead_description, scaled_switch,
-    setting_row_trailing, setting_row_trailing_with_lead, setting_row_with_focus, status_readout,
+    FieldWork, NamedOption, ReadoutTone, RowDescription, SegalTheme, SwitchOptions, TrailingControl, lead_description, named_choice, scaled_switch,
+    setting_row_trailing, setting_row_trailing_with_lead, setting_row_with_focus, status_readout, working_field,
 };
 use serde_json::Value;
 
@@ -198,7 +198,12 @@ impl Writes {
         self.take_ended(id);
         let mut request = Pending::new(endpoint);
         request.slot.send(link, endpoint, data);
-        if matches!(endpoint, "/set/data/direct_voice_settings" | "/set/data/voice_settings") { request.draft = data.cloned(); }
+        if matches!(
+            endpoint,
+            "/set/data/direct_voice_settings" | "/set/data/voice_settings" | "/set/data/overlay_small_log_settings" | "/set/data/overlay_large_log_settings"
+        ) {
+            request.draft = data.cloned();
+        }
         self.pending.insert(id, request);
         true
     }
@@ -352,7 +357,7 @@ enum SwitchWords {
 /// Draws a row with a switch. A press asks the core for the other value.
 pub fn switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &mut Writes, link: Option<&CoreLink>, row: SwitchRow<'_>) {
     let words = SwitchWords::Hint(row.description.map(|key| key.to_string()));
-    draw_switch_row(ui, theme, page, writes, link, row, words);
+    page.row(ui, row.id, 0.0, |ui, page| draw_switch_row(ui, theme, page, writes, link, row, words));
 }
 
 /// Draws a row with a switch and a sentence under its name ([`setting_row_trailing_with_lead`]). The
@@ -361,7 +366,7 @@ pub fn switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, wr
 pub fn switch_row_with_lead(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &mut Writes, link: Option<&CoreLink>, row: LeadSwitchRow<'_>) {
     let words = SwitchWords::Lead { lead: row.lead.to_string(), details: row.details.to_string() };
     let row = SwitchRow { id: row.id, label: row.label, description: None, on: row.on, name: row.name, blocked: row.blocked };
-    draw_switch_row(ui, theme, page, writes, link, row, words);
+    page.row(ui, row.id, 0.0, |ui, page| draw_switch_row(ui, theme, page, writes, link, row, words));
 }
 
 /// Draws a row with a switch that says `words` beside it; the row's own description is not read.
@@ -377,7 +382,7 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
     let disabled = !ready || row.blocked.is_some();
     if writes.is_pending(row.id) { ui.request_repaint_after(Duration::from_millis(100)); }
     let current = writes.switch_value(row.id, row.on);
-    let mut pressed = false;
+    let mut switch_resp = None;
     let refusal = writes.refusal(row.id).map(str::to_owned);
     let control = |ui: &mut Ui<'_>| {
         let mut shown = current;
@@ -386,23 +391,25 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
             theme,
             &mut shown,
             "",
-            SwitchOptions { disabled, name: Some(&label), description: described.as_deref(), at_row_end: true },
+            SwitchOptions { disabled, name: Some(&label), description: described.as_deref(), at_row_end: true, ..SwitchOptions::default() },
         );
         land(ui, page, row.id, &response, disabled);
-        pressed = response.changed();
-        response.focused()
+        let focused = response.focused();
+        switch_resp = Some(response);
+        focused
     };
     let under = |ui: &mut Ui<'_>| {
         said_under(ui, theme, row.blocked, refusal.as_deref());
     };
-    match &words {
+    let interaction = match &words {
         SwitchWords::Hint(description) => {
-            setting_row_trailing(ui, theme, &label, description.as_deref(), TrailingControl::Switch, control, under);
+            setting_row_trailing(ui, theme, &label, description.as_deref(), TrailingControl::Switch, control, under)
         }
         SwitchWords::Lead { lead, details } => {
-            setting_row_trailing_with_lead(ui, theme, &label, lead, details, TrailingControl::Switch, control, under);
+            setting_row_trailing_with_lead(ui, theme, &label, lead, details, TrailingControl::Switch, control, under)
         }
-    }
+    };
+    let pressed = switch_resp.as_ref().is_some_and(|switch| interaction.toggle_switch(ui, switch, disabled));
     if pressed
         && !disabled
         && let Some(link) = link
@@ -420,18 +427,20 @@ pub fn land(ui: &mut Ui<'_>, page: &mut PageUi<'_>, id: &str, control: &Response
     }
 }
 
-/// Rows already named by their page or disclosure do not need a second heading.
+/// Rows already named by their page or disclosure do not need a second heading. They stand on a
+/// card as the rows with a heading do.
 pub(crate) fn page_rows(ui: &mut Ui<'_>, theme: &SegalTheme, body: impl FnOnce(&mut Ui<'_>)) {
     ui.column().w_fill().px(theme.spacing.medium).py(theme.spacing.small)
-        .gap(theme.spacing.xsmall).children(body);
+        .gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.group).children(body);
 }
 
 /// Under a row's control: why it cannot be changed now, and what the core refused of its last
-/// change.
+/// change. Only what went wrong has the color and the mark of a warning.
 pub fn said_under(ui: &mut Ui<'_>, theme: &SegalTheme, blocked: Option<&str>, refusal: Option<&str>) {
     // A reason without words still blocks the row; nothing is said for it.
     if let Some(why) = blocked.filter(|why| !why.is_empty()) {
-        status_readout(ui, theme, ReadoutTone::Warning, why);
+        let failed = why == feedback::LIST_FAILED.to_string();
+        status_readout(ui, theme, if failed { ReadoutTone::Warning } else { ReadoutTone::Info }, why);
     }
     if let Some(refusal) = refusal {
         status_readout(ui, theme, ReadoutTone::Failed, refusal);
@@ -444,7 +453,7 @@ pub struct ButtonRow<'a> {
     /// The row's id among the settings the search finds.
     pub id: &'static str,
     pub label: Key,
-    pub description: Option<Key>,
+    pub description: Option<&'a str>,
     /// What the button says.
     pub button: Key,
     /// Why it cannot be pressed now, in words.
@@ -455,28 +464,29 @@ pub struct ButtonRow<'a> {
 /// [`Writes::send`] under the row's id, so that the row waits for the answer and says a refusal.
 pub fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &Writes, ready: bool, row: ButtonRow<'_>) -> bool {
     let label = row.label.to_string();
-    let description = row.description.map(|key| key.to_string());
     let disabled = !ready || writes.is_pending(row.id) || row.blocked.is_some();
     let mut pressed = false;
-    setting_row_trailing(
-        ui,
-        theme,
-        &label,
-        description.as_deref(),
-        TrailingControl::Button,
-        |ui| {
-            // The button's own words say what it does; its name adds what it does it to.
-            let words = row.button.to_string();
-            let said = [label.as_str(), words.as_str()].join(": ");
-            let response = ui.button(&words).small().ghost().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
-            land(ui, page, row.id, &response, disabled);
-            pressed = response.clicked() && !disabled;
-            response.focused()
-        },
-        |ui| {
-            said_under(ui, theme, row.blocked, writes.refusal(row.id));
-        },
-    );
+    page.row(ui, row.id, 0.0, |ui, page| {
+        setting_row_trailing(
+            ui,
+            theme,
+            &label,
+            row.description,
+            TrailingControl::Button,
+            |ui| {
+                // The button's own words say what it does; its name adds what it does it to.
+                let words = row.button.to_string();
+                let said = [label.as_str(), words.as_str()].join(": ");
+                let response = ui.button(&words).small().ghost().disabled(disabled).aria_label(&said).row_description(row.description).response();
+                land(ui, page, row.id, &response, disabled);
+                pressed = response.clicked() && !disabled;
+                response.focused()
+            },
+            |ui| {
+                said_under(ui, theme, row.blocked, writes.refusal(row.id));
+            },
+        );
+    });
     pressed
 }
 
@@ -513,11 +523,6 @@ pub struct Sliders {
 impl Sliders {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Whether the slider is held now, or was in the last frame.
-    pub fn is_held(&self, id: &str) -> bool {
-        self.held.contains_key(id)
     }
 
     /// The value the slider holds while it is held, before it is let go.
@@ -566,19 +571,21 @@ pub fn slider_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, sl
     let label = row.label.to_string();
     let description = row.description.map(|key| key.to_string());
     let mut save = None;
-    setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
-        let mut focused = false;
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                let spec = SliderSpec { blocked: row.blocked, id: row.id, name: &label, description: description.as_deref(), value: row.value, min: row.min, max: row.max, step: row.step, said: row.said, disabled: row.disabled };
-                let slid = slider_field(ui, page, sliders, spec);
-                focused = slid.focused;
-                save = slid.save;
-                ui.text((row.said)(slid.shown)).text_color(theme.palette.secondary_text);
+    page.row(ui, row.id, 0.0, |ui, page| {
+        setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+            let mut focused = false;
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                    let spec = SliderSpec { blocked: row.blocked, id: row.id, name: &label, description: description.as_deref(), value: row.value, min: row.min, max: row.max, step: row.step, said: row.said, disabled: row.disabled };
+                    let slid = slider_field(ui, page, sliders, spec);
+                    focused = slid.focused;
+                    save = slid.save;
+                    ui.text((row.said)(slid.shown)).text_color(theme.palette.secondary_text);
+                });
+                said_under(ui, theme, row.blocked.map(|key| key.to_string()).as_deref(), row.refusal);
             });
-            said_under(ui, theme, row.blocked.map(|key| key.to_string()).as_deref(), row.refusal);
+            focused
         });
-        focused
     });
     save
 }
@@ -636,8 +643,8 @@ pub fn slider_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, sliders: &mut Slider
     Slid { focused, shown, save }
 }
 
-/// A row with one choice among a few.
-pub struct ChoiceRow<'a> {
+/// A row with one choice. Each option of a [`choice_row`] is what is saved and what is shown.
+pub struct ChoiceRow<'a, O = (String, String)> {
     /// Why the control cannot be used. Shown at the control and read with it.
     pub blocked: Option<Key>,
     /// The row's id among the settings the search finds.
@@ -646,8 +653,8 @@ pub struct ChoiceRow<'a> {
     pub description: Option<Key>,
     /// The choice to show: the saved one.
     pub value: &'a str,
-    /// The choices: what is saved, and what is shown.
-    pub options: &'a [(String, String)],
+    /// The choices.
+    pub options: &'a [O],
     /// Whether the row takes no change now.
     pub disabled: bool,
     /// What the core refused of the last change, in words.
@@ -657,22 +664,163 @@ pub struct ChoiceRow<'a> {
 /// Draws a row with a select. Answers the choice to save when another one was chosen. Its host
 /// sends the change.
 pub fn choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_>) -> Option<String> {
+    let field = select_field(&row);
+    choice(ui, theme, page, row, Beside::default(), field).0
+}
+
+/// [`choice_row`] for a choice among many, found by typing a part of one of its names.
+pub fn found_choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_, NamedOption<String>>) -> Option<String> {
+    let (saved, options, disabled) = (row.value, row.options, row.disabled);
+    choice(ui, theme, page, row, Beside::default(), |ui, label, hint| combo_field(ui, label, hint, saved, options, disabled)).0
+}
+
+/// How long a choice is shown before the core's value follows.
+const FOLLOWS_WITHIN: Duration = Duration::from_secs(1);
+
+/// What was chosen in a [`combo_field`], and the saved value until then.
+struct Asked {
+    from: String,
+    to: String,
+    at: Instant,
+    /// Whether the field took no change since: it waits for the answer.
+    waited: bool,
+}
+
+/// A field with a choice among many, found by typing a part of one of its names. Answers the
+/// choice to save when another one was chosen.
+///
+/// It shows the choice until `value` follows, or until the field takes a change again without
+/// it: the old name between the two would leave a part of the new one selected.
+pub fn combo_field(ui: &mut Ui<'_>, name: &str, hint: Option<&str>, value: &str, options: &[NamedOption<String>], disabled: bool) -> (Response, Option<String>) {
+    let now = ui.input().time.unwrap_or_else(Instant::now);
+    let asked = ui.local_mut("asked", || None::<Asked>, |asked| {
+        if let Some(it) = asked {
+            let answered = it.waited && !disabled;
+            it.waited |= disabled;
+            if value != it.from || answered || now.saturating_duration_since(it.at) >= FOLLOWS_WITHIN {
+                *asked = None;
+            }
+        }
+        asked.as_ref().map(|it| it.to.clone())
+    });
+    if asked.is_some() {
+        ui.request_repaint_after(FOLLOWS_WITHIN);
+    }
+    let mut shown = asked.unwrap_or_else(|| value.to_owned());
+    let before = shown.clone();
+    let response = named_choice(ui, name, hint, &mut shown, options, disabled);
+    if shown == before || disabled {
+        return (response, None);
+    }
+    ui.local_mut("asked", || None::<Asked>, |asked| {
+        *asked = Some(Asked { from: value.to_owned(), to: shown.clone(), at: now, waited: false });
+    });
+    (response, Some(shown))
+}
+
+/// What a row with a choice has besides the choice.
+#[derive(Default)]
+struct Beside<'a> {
+    /// Why it takes no choice for now: work that is under way.
+    work: Option<&'a FieldWork>,
+    /// The button that reads the choices again.
+    again: Option<Again>,
+}
+
+/// The button beside a choice that reads what there is to choose from again.
+#[derive(Clone, Copy)]
+pub struct Again {
+    /// What it does, for its hint and for assistive technology.
+    pub words: Key,
+    pub disabled: bool,
+}
+
+/// [`choice_row`] for a choice that waits for work: the work shows in the field.
+pub fn working_choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_>, work: Option<&FieldWork>) -> Option<String> {
+    let field = select_field(&row);
+    choice(ui, theme, page, row, Beside { work, ..Beside::default() }, field).0
+}
+
+/// [`choice_row`] with a button beside the field that reads the choices again. Answers whether it
+/// was pressed too.
+pub fn listed_choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_>, again: Again) -> (Option<String>, bool) {
+    let field = select_field(&row);
+    choice(ui, theme, page, row, Beside { again: Some(again), ..Beside::default() }, field)
+}
+
+/// The reasons that are work under way and not something to put right: what the field offers is
+/// being read, or what was chosen is being taken over.
+pub fn work_of(blocked: Option<Key>) -> Option<FieldWork> {
+    let words = blocked.filter(|key| [feedback::LOADING, feedback::APPLYING].contains(key))?;
+    Some(FieldWork { words: words.to_string(), fraction: None, with_amount: None, own: words == feedback::APPLYING })
+}
+
+/// Draws the button of [`Again`] for the row `name`, as a stop of Tab.
+pub fn again_button(ui: &mut Ui<'_>, page: &mut PageUi<'_>, name: &str, description: Option<&str>, again: Again) -> Response {
+    let response = again_icon(ui, name, description, again);
+    if !again.disabled {
+        page.tab_stop(&response);
+    }
+    response
+}
+
+/// [`again_button`] for a caller that tells the page of the stop itself.
+pub fn again_icon(ui: &mut Ui<'_>, name: &str, description: Option<&str>, again: Again) -> Response {
+    let words = again.words.to_string();
+    let side = ui.theme().control_height;
+    ui.button("").icon(IconName::Refresh).icon_only().ghost().w(side).tooltip(&words).disabled(again.disabled)
+        .aria_label([name, words.as_str()].join(": ")).row_description(description).response()
+}
+
+/// The select of a row: what draws it from the row's name and what describes it.
+fn select_field<'a>(row: &ChoiceRow<'a>) -> impl FnOnce(&mut Ui<'_>, &str, Option<&str>) -> (Response, Option<String>) + use<'a> {
+    let (saved, options, disabled) = (row.value, row.options, row.disabled);
+    move |ui, label, hint| {
+        let mut chosen = saved.to_owned();
+        let response = ui.select(&mut chosen, options).w_fill().disabled(disabled).aria_label(label).row_description(hint).response();
+        (response, (chosen != saved && !disabled).then_some(chosen))
+    }
+}
+
+/// The row of a choice. `field` draws its control from its name and what describes it.
+fn choice<O>(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    page: &mut PageUi<'_>,
+    row: ChoiceRow<'_, O>,
+    beside: Beside<'_>,
+    field: impl FnOnce(&mut Ui<'_>, &str, Option<&str>) -> (Response, Option<String>),
+) -> (Option<String>, bool) {
     let label = row.label.to_string();
     let description = row.description.map(|key| key.to_string());
-    let mut chosen = row.value.to_owned();
-    setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
-        let mut focused = false;
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let reason = row.blocked.map(|key| key.to_string());
-            let hint = [description.as_deref(), reason.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
-            let response = ui.select(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).row_description((!hint.is_empty()).then_some(hint.as_str())).response();
-            land(ui, page, row.id, &response, row.disabled);
-            focused = response.focused();
-            said_under(ui, theme, row.blocked.map(|key| key.to_string()).as_deref(), row.refusal);
+    let (mut save, mut again_pressed) = (None, false);
+    let under_way = work_of(row.blocked);
+    let blocked = row.blocked.filter(|_| under_way.is_none()).map(|key| key.to_string());
+    let work = beside.work.or(under_way.as_ref());
+    page.row(ui, row.id, 0.0, |ui, page| {
+        setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+            let mut focused = false;
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                let waits = work.map(|work| work.words.as_str());
+                let hint = [description.as_deref(), blocked.as_deref(), waits].into_iter().flatten().collect::<Vec<_>>().join(" ");
+                let hint = (!hint.is_empty()).then_some(hint.as_str());
+                ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
+                    let response;
+                    (response, save) = working_field(ui, theme, work, |ui| field(ui, &label, hint));
+                    land(ui, page, row.id, &response, row.disabled);
+                    focused = response.focused();
+                    if let Some(again) = beside.again {
+                        let button = again_button(ui, page, &label, description.as_deref(), again);
+                        again_pressed = button.clicked() && !again.disabled;
+                        focused |= button.focused();
+                    }
+                });
+                said_under(ui, theme, blocked.as_deref(), row.refusal);
+            });
+            focused
         });
-        focused
     });
-    (chosen != row.value && !row.disabled).then_some(chosen)
+    (save, again_pressed)
 }
 
 /// A sample value as an empty field shows it, said to be an example. A field that refuses an
@@ -714,6 +862,8 @@ struct TextField {
     problem: Option<String>,
     /// Whether the text was sent and its answer was not taken into the field yet.
     sent: bool,
+    /// The field as it was drawn last, for [`Texts::focus`].
+    drawn: Option<Response>,
 }
 
 impl Texts {
@@ -763,6 +913,14 @@ impl Texts {
         field.sent = false;
         field.text = text.to_owned();
         field.problem = None;
+    }
+
+    /// Gives the keyboard to the field, from a button that goes away with what it removes: left
+    /// there, the keyboard is lost.
+    pub(crate) fn focus(&self, ui: &mut Ui<'_>, id: &str) {
+        if let Some(drawn) = self.fields.get(id).and_then(|field| field.drawn) {
+            ui.focus(&drawn);
+        }
     }
 
     /// What the field holds now.
@@ -946,6 +1104,7 @@ fn text_field_opts(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, sp
         field.problem = None;
     }
     land(ui, page, spec.id, &response, disabled);
+    field.drawn = Some(response);
     let focused = response.focused();
     // CPUI takes the keyboard out of the field on Escape, in the same frame.
     if (focused || response.lost_focus()) && ui.key_pressed(cpui::Key::Escape) {
@@ -993,13 +1152,15 @@ pub fn text_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, text
     let label = row.label.to_string();
     let description = row.description.map(|key| key.to_string());
     let (mut focused, mut submitted) = (false, false);
-    setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let spec = TextSpec { blocked: row.blocked, range: row.range, id: row.id, name: &label, description: description.as_deref(), saved: row.saved, placeholder: row.placeholder.as_deref(), width: Some(row.width), disabled: row.disabled, pending: row.pending };
-            (focused, submitted) = text_field(ui, page, texts, spec);
-            said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
+    page.row(ui, row.id, 0.0, |ui, page| {
+        setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                let spec = TextSpec { blocked: row.blocked, range: row.range, id: row.id, name: &label, description: description.as_deref(), saved: row.saved, placeholder: row.placeholder.as_deref(), width: Some(row.width), disabled: row.disabled, pending: row.pending };
+                (focused, submitted) = text_field(ui, page, texts, spec);
+                said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
+            });
+            focused
         });
-        focused
     });
     texts.settle(row.id, row.saved, focused, submitted)
 }
@@ -1101,6 +1262,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
     if delete && let Some(link) = link {
         // What was typed over the saved key is given up with it: it is not sent later when the
         // keyboard leaves the row.
+        texts.focus(ui, row.id);
         texts.forget(row.id);
         writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
         ui.request_repaint();
@@ -1133,6 +1295,67 @@ mod tests {
         assert!(!writes.has_pending());
         assert_eq!(writes.list_state("provider", false, false), feedback::LIST_FAILED);
         assert_eq!(writes.refusal("provider"), Some(feedback::SAVE_FAILED.to_string().as_str()));
+    }
+
+    #[test]
+    fn a_choice_stays_in_its_field_until_the_core_has_it_or_refuses_it() {
+        use cpui::{Context, Key as Button, Offscreen};
+
+        struct Field {
+            value: String,
+            busy: bool,
+            asked: Vec<String>,
+        }
+        impl cpui::App for Field {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let options = [("ja", "日本語"), ("en", "英語（アイルランド）"), ("ko", "韓国語")].map(|(id, name)| NamedOption { value: id.to_owned(), label: name.to_owned(), also: Vec::new() });
+                let (_, chosen) = ui.key("field", |ui| combo_field(ui, "言語", None, &self.value, &options, self.busy));
+                if let Some(chosen) = chosen {
+                    self.asked.push(chosen);
+                    self.busy = true;
+                }
+            }
+        }
+        let mut field = Field { value: "ja".into(), busy: false, asked: Vec::new() };
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(400.0, 400.0, 1.0).expect("offscreen");
+        let start = Instant::now();
+        let mut ms = 0;
+        let mut frame = |ctx: &mut Context, field: &mut Field, key: Option<Button>| {
+            ms += 16;
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            if let Some(key) = key {
+                ctx.input.push_key(key);
+            }
+            let _ = ctx.frame(&mut target, field);
+            ctx.accessibility().nodes.iter().find(|(_, n)| n.label() == Some("言語")).and_then(|(_, n)| n.value().map(str::to_owned)).expect("the field")
+        };
+        frame(&mut ctx, &mut field, None);
+        // While the list is open, a reader hears the option the arrows are on.
+        for (key, heard) in [(Button::Tab, "日本語"), (Button::Down, "日本語"), (Button::Down, "英語（アイルランド）"), (Button::Escape, "日本語")] {
+            assert_eq!(frame(&mut ctx, &mut field, Some(key)), heard);
+        }
+        assert!(field.asked.is_empty(), "nothing was chosen yet");
+        for key in [Button::Tab, Button::Down, Button::Down] {
+            frame(&mut ctx, &mut field, Some(key));
+        }
+        assert_eq!(frame(&mut ctx, &mut field, Some(Button::Enter)), "英語（アイルランド）");
+        assert_eq!(field.asked, ["en"], "asked once");
+        for _ in 0..3 {
+            assert_eq!(frame(&mut ctx, &mut field, None), "英語（アイルランド）", "the old name does not come back");
+        }
+        (field.value, field.busy) = ("en".into(), false);
+        assert_eq!(frame(&mut ctx, &mut field, None), "英語（アイルランド）");
+
+        // Refused: the field takes a change again, and the core kept what it had.
+        for key in [Button::Down, Button::Down, Button::Enter] {
+            frame(&mut ctx, &mut field, Some(key));
+        }
+        assert_eq!(field.asked, ["en", "ko"]);
+        assert_eq!(frame(&mut ctx, &mut field, None), "韓国語");
+        field.busy = false;
+        assert_eq!(frame(&mut ctx, &mut field, None), "英語（アイルランド）");
     }
 
     #[test]

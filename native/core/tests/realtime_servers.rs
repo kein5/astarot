@@ -760,3 +760,64 @@ fn planned_mic_reuses_the_launch_server_and_releases_it_after_session_failure() 
     assert!(!run.ui.backend.core().recognition_models_busy());
     run.ui.stop();
 }
+
+#[test]
+fn the_launch_skips_bundled_asr_servers_without_a_usable_engine() {
+    let launch_with = |platform: Platform, engine: Value, mic_vad: bool, speaker_vad: bool| {
+        let models = tempfile::tempdir().unwrap();
+        let gguf = |name: &str| {
+            let path = models.path().join(format!("{name}.gguf"));
+            std::fs::write(&path, b"GGUF\0\0\0\0\0\0\0\0").unwrap();
+            path.canonicalize().unwrap().to_str().unwrap().to_owned()
+        };
+        let empty = json!({ "model": "", "vad_model": "", "diarization_model": "", "listening_model": "", "voice_file": "", "device": "auto", "low_latency": false });
+        let mut asr = empty.clone();
+        asr["model"] = json!(gguf("asr_mic"));
+        asr["vad_model"] = json!(gguf("vad"));
+        asr["listening_model"] = json!(gguf("asr_listen"));
+        let saved = json!({
+            "SELECTED_TRANSCRIPTION_ENGINE": engine,
+            "MIC_ENABLE_VAD": mic_vad,
+            "SPEAKER_ENABLE_VAD": speaker_vad,
+            "REALTIME_ASR_SETTINGS": { "version": 1, "server": "bundled", "base_url": "http://127.0.0.1:8080", "model": "" },
+            "SPEECH_SERVER_SETTINGS": { "version": 1, "profiles": { "japanese": empty, "multilingual": empty, "asr": asr } },
+            "START_SPEECH_SERVERS_AT_LAUNCH": true,
+        });
+        let fake = env!("CARGO_BIN_EXE_fake-speech-core");
+        let services = Setup::default().services.with(|s| {
+            s.speech_server_launch = Arc::new(move |_| {
+                let mut launch = astarot_speech_server::server::Launch::fixed(fake);
+                launch.start_timeout = Duration::from_secs(10);
+                launch
+            });
+        });
+        let ui = Ui::with(Setup { saved: Some(saved), services, platform, ..Setup::default() });
+        ui.ready();
+        (models, ui)
+    };
+
+    let (linux_models, linux) = launch_with(Platform::Linux, json!("UnknownEngine"), true, true);
+    assert_eq!(linux.ok("/get/data/selected_transcription_engine", None), Value::Null);
+    assert_eq!(linux.ok("/get/data/speech_server_state", None)["asr"]["generation"], 0);
+    assert_eq!(linux.ok("/get/data/speech_server_state", None)["asr_listening"]["generation"], 0);
+    assert!(!linux_models.path().join("asr_mic.gguf.started").exists());
+    assert!(!linux_models.path().join("asr_listen.gguf.started").exists());
+    linux.stop();
+
+    let (win_unset_models, win_unset) = launch_with(Platform::Windows, Value::Null, true, true);
+    assert_eq!(win_unset.ok("/get/data/selected_transcription_engine", None), Value::Null);
+    assert_eq!(win_unset.ok("/get/data/speech_server_state", None)["asr"]["generation"], 0);
+    assert_eq!(win_unset.ok("/get/data/speech_server_state", None)["asr_listening"]["generation"], 0);
+    assert!(!win_unset_models.path().join("asr_mic.gguf.started").exists());
+    assert!(!win_unset_models.path().join("asr_listen.gguf.started").exists());
+    win_unset.stop();
+
+    let (win_cloud_models, win_cloud) = launch_with(Platform::Windows, json!("OpenAI_Whisper"), true, false);
+    common::net::eventually("Windows cloud VAD starts Mic server at launch", || {
+        win_cloud.ok("/get/data/speech_server_state", None)["asr"]["state"] == "ready"
+    });
+    assert!(win_cloud_models.path().join("asr_mic.gguf.started").exists());
+    assert_eq!(win_cloud.ok("/get/data/speech_server_state", None)["asr_listening"]["generation"], 0);
+    assert!(!win_cloud_models.path().join("asr_listen.gguf.started").exists());
+    win_cloud.stop();
+}

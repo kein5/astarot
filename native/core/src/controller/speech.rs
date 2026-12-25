@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_speech_server::server::{Binary, Hooks, Launch};
-pub use astarot_speech_server::settings::expand_user as expand_model_path;
+pub use astarot_speech_server::settings::{expand_user as expand_model_path, usable_gguf};
 use astarot_speech_server::settings::Settings;
 use astarot_speech_server::{Code, Profile, Stage, StartOptions, State, builds, devices};
 use crate::config::{Setting, keys};
@@ -197,6 +197,12 @@ impl SpeechServers {
         !matches!(state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed)
     }
 
+    /// Whether a speech recognition server was stopped and has not ended yet. Until it has, a
+    /// switch that needs it is refused with [`Code::SpeechServerBusy`].
+    pub fn recognition_ending(&self) -> bool {
+        Profile::ALL.into_iter().any(|p| p.recognizes() && self.hub.profile_state(p).health.state == State::Stopping)
+    }
+
     pub(super) fn file_in_use(&self, profile: Profile, field: &str) -> bool {
         self.is_running(profile)
             || (profile == Profile::Asr && matches!(field, "vad_model" | "diarization_model") && self.is_running(Profile::AsrListening))
@@ -342,7 +348,8 @@ impl SpeechServers {
         (builds, self.environment.clone())
     }
 
-    pub(crate) fn owned_idle(&self) -> bool {
+    /// Whether none of the servers ASTAROT starts runs.
+    pub fn owned_idle(&self) -> bool {
         Profile::ALL.into_iter().all(|p| !self.is_running(p))
     }
 
@@ -453,7 +460,7 @@ impl Core {
         let row = settings.profile(profile);
         let model = if profile == Profile::AsrListening { &row.listening_model } else { &row.model };
         for path in [model, &row.vad_model, &row.diarization_model, &row.voice_file] {
-            if !path.is_empty() && !astarot_speech_server::settings::usable_gguf(path) {
+            if !path.is_empty() && !usable_gguf(path) {
                 self.mark_download(profile, path);
             }
         }

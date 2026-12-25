@@ -27,6 +27,7 @@ Each row has this metadata (`Metadata`):
 | `status_class` | How the code reaches the UI: `BadRequest` (status 400), `Conflict` (status 409), `Forbidden` (status 403) or `Event` (not the answer to a request) |
 | `reported_to_telemetry` | Whether the code is sent as a usage event. False for a code that answers an expected state rather than a failure |
 | `family` | Which kind of code it is, below |
+| `feature` | The voice feature the code is about (`Area`): a failure's area, or the one that the row of a refusal or a state names. None for a code that is about no one voice feature, and for a `Reply`, whose category says the part of the app |
 
 | Family | Status | Shape of the answer | Usage event | Wire string |
 |---|---|---|---|---|
@@ -37,7 +38,7 @@ Each row has this metadata (`Metadata`):
 
 - `Body` gives the full error body's `category` and `severity`, whether the user has to act (`user_action_required`) and the default English `message`. The UI usually shows the `locales/` string for the code instead of the message.
 - `Area` is the voice feature a failure belongs to: `SpeechServer`, `VoiceConversion`, `Realtime` or `Tts`. The core reports a feature's failure by its own code when the table lists it under that area, and otherwise by the area's `…_failed_other` code (`errors::reported_failure` in `native/core/src/errors/mod.rs`). Text to speech has no such code: its other failures are not reported.
-- A refusal's row gives the status it is answered with: 409 (`Conflict`) when the request may pass once the state changes, 400 (`BadRequest`) when it cannot be done as asked, 403 (`Forbidden`) when the window that sent it may not ask for it (a request relayed for the VR panel outside the panel's list). `errors::refusal_status` gives a refusal of the table its row's status, and any other code 400.
+- A refusal's row gives the status it is answered with: 409 (`Conflict`) when the request may pass once the state changes, 400 (`BadRequest`) when it cannot be done as asked, 403 (`Forbidden`) when the one that sent it may not ask for it (a request that names an origin the core does not know). `errors::refusal_status` gives a refusal of the table its row's status, and any other code 400.
 - A `State` code says how a feature is, not that a request or a feature failed: a list the core could not read, a check's result, or a warning beside a successful answer. No answer carries it alone, and it is not a usage event (decided on 2026-12-03, #1796).
 - A 400 answer (`ErrorReply`) whose code has no `Body` is described with `GENERAL_UNKNOWN`'s fields, as the Python backend described a code it did not know.
 
@@ -60,7 +61,7 @@ Other crates write their few codes in a `match` on their error enum (`Failure::c
 - A crate raises its own codes as variants of its table, never as string literals. A code that another crate raised is carried as it is: as that crate's error where the crate depends on it (`astarot_voice_conversion::Error` and the capture's `CaptureError` hold the audio route's errors), or as its wire string where it does not (`SpeechError` of `astarot-tts` holds an output device's or the voice changer's code that way, and the server VAD's `Unusable` a speech server's code that the core gave as the reason it has no server).
 - A code may be a row of more than one table when more than one crate raises it, with the same wire string in each: `vc_block_expired` in the voice changer's and the audio route's, and seven codes of the capture's in the audio route's, which raises them too, in its own captures and when it reads the system's default. Two of the seven, `asr_capture_start_timeout` and `asr_capture_stream_create_failed`, are realtime recognition's too, which reports them as its own.
 - A crate's code reaches the UI and the usage events by its wire string. The core's table decides how: a failure code reported under its area, a refusal answered with its row's status, or neither. A crate's code that the UI must tell apart needs a row in the core's table too.
-- Do not classify codes at a boundary by a prefix of their string (`starts_with("vc_")`) or by a hand-written list. Use what the tables say: the family and area of the core's table, or the group or stage of the crate's.
+- Do not classify codes at a boundary by a prefix of their string (`starts_with("vc_")`) or by a hand-written list. Use what the tables say: the family, category and feature of the core's table, or the group or stage of the crate's. `errors::feature_of` in the core gives the voice feature of any code, from its row or from the crate whose table holds it. The UI picks the settings page of a failure by it (`refusal_page` in `native/ui/src/notices.rs`).
 
 ## Causes
 
@@ -94,7 +95,7 @@ The core's log writes each of its two files on a thread of its own (#1797). A wr
 - `native/error-codes/tests/codes.rs`: every row comes back from its wire string, no two rows share one, the wire strings are upper case for `Reply` and lower case for the other families; `Reply` is answered with 400, `Refusal` with 409, 400 or 403, and `Failure` and `State` with no answer; and among the codes of `Reply` and `Failure`, only the expected states are kept out of the usage events.
 - `native/error-codes/tests/cause.rs`: a name that is not a name is held as `unnamed`, and a cause's text holds only names and numbers.
 - `native/error-codes/tests/sink.rs`: a cause goes to the sink the host set last.
-- `native/core/tests/error_codes.rs`: the codes of the full error body are those of the [error code list](reference/error-codes.md), in its order and with its fields; the core's own code names each code of the table as a `UiErrorCode` variant, not as a string, except in the files of `STILL_STRINGS`, which lists exactly the files that still write a code other than the full error body's as a string; and each code the core reports under a voice area (the speech server's, the voice changer's, text to speech's and realtime recognition's) is in the table of a crate that raises it.
+- `native/core/tests/error_codes.rs`: the codes of the full error body are those of the [error code list](reference/error-codes.md), in its order and with its fields; the core's own code names each code of the table as a `UiErrorCode` variant, not as a string; and each code the core reports under a voice area (the speech server's, the voice changer's, text to speech's and realtime recognition's) is in the table of a crate that raises it.
 - Each crate's table has a test that every row comes back from its wire string. The examples of `code_table!` (`cargo test --doc` of `native/error-codes`) check that two rows with the same wire string do not build.
 - `native/speech-server/tests/causes.rs` and `native/llama-server/tests/causes.rs`: each failure of a server's run writes its line, with speech.cpp's own code where it printed one and the exit status or the signal it ended with, a bundle that fails its check writes a line for each folder, a run that was stopped writes none, and no line holds what the server printed. `native/speech-server/tests/builds.rs` checks that each check of a bundle folder fails with its own reason, under the folder's name.
 
@@ -129,6 +130,7 @@ Rustのクレート（`native/`）が失敗をどう表すかを決める（#135
 | `status_class` | コードがUIに届く形。`BadRequest`（状態400）、`Conflict`（状態409）、`Forbidden`（状態403）、`Event`（要求への応答ではない）のどれか |
 | `reported_to_telemetry` | 利用状況の通知として送るか。失敗ではなく想定した状態に答えるコードでは偽 |
 | `family` | コードの種類。下の表のとおり |
+| `feature` | コードが何の音声の機能のものか（`Area`）。失敗では領域、断りと状態では行が挙げる機能。1つの音声の機能に決まらないコードと、分類がアプリの部分を示す`Reply`にはない |
 
 | 種類 | 状態 | 応答の形 | 利用状況の通知 | 通信の文字列 |
 |---|---|---|---|---|
@@ -139,7 +141,7 @@ Rustのクレート（`native/`）が失敗をどう表すかを決める（#135
 
 - `Body`は、エラーの本体の`category`と`severity`、利用者の操作が要るか（`user_action_required`）、既定の英語の`message`を持つ。UIはふつう`message`の代わりに、コードに対応する`locales/`の文言を出す。
 - `Area`は、失敗が属する音声の機能で、`SpeechServer`、`VoiceConversion`、`Realtime`、`Tts`のどれかである。中核は、機能の失敗を、表がその領域のコードとして載せていればそのコードで、そうでなければ領域の`…_failed_other`のコードで報告する（`native/core/src/errors/mod.rs`の`errors::reported_failure`）。読み上げにはこのコードがなく、ほかの失敗は報告しない。
-- 断りの行は、それを答える状態を決める。状態が変われば通るかもしれない要求は409（`Conflict`）、頼まれたとおりにはできない要求は400（`BadRequest`）、送ったウィンドウには求められない要求は403（`Forbidden`）である。403は、VR UIのために中継した要求のうち、その一覧にないものに当たる。`errors::refusal_status`は、表の断りには行の状態を、ほかのコードには400を返す。
+- 断りの行は、それを答える状態を決める。状態が変われば通るかもしれない要求は409（`Conflict`）、頼まれたとおりにはできない要求は400（`BadRequest`）、送った側には求められない要求は403（`Forbidden`）である。403は、中核の知らない出どころ（`origin`）を名乗る要求に当たる。`errors::refusal_status`は、表の断りには行の状態を、ほかのコードには400を返す。
 - `State`のコードは、要求や機能が失敗したことではなく、機能がどうなっているかを言う。中核が読めなかった一覧、確認の結果、成功の答えに添える警告がそうである。どの応答もこのコードだけでは答えず、利用状況の通知にも送らない（2026-12-03の決定、#1796）。
 - `Body`のないコードを400の応答（`ErrorReply`）で答えるときは、`GENERAL_UNKNOWN`の項目で説明する。Pythonのバックエンドが知らないコードを説明したのと同じである。
 
@@ -162,7 +164,7 @@ Rustのクレート（`native/`）が失敗をどう表すかを決める（#135
 - クレートは自分のコードを表の列挙子で出し、文字列のリテラルでは出さない。ほかのクレートが出したコードは、そのまま運ぶ。そのクレートに依存しているならそのクレートのエラーとして運び（`astarot_voice_conversion::Error`と録音の`CaptureError`は音声経路のエラーを持つ）、依存していないなら通信の文字列として運ぶ（`astarot-tts`の`SpeechError`は、出力の機器やボイスチェンジャーのコードをそうして持つ。サーバーのVADの`Unusable`は、サーバーがない理由として中核が返した音声サーバーのコードをそうして持つ）。
 - 2つ以上のクレートが出すコードは、それぞれの表の行になってよい。通信の文字列は同じにする。ボイスチェンジャーと音声経路の`vc_block_expired`と、録音の表の7つのコードがそうである。この7つは、音声経路も自分の録音とシステムの既定の読み取りで出すので、音声経路の表にも行がある。そのうち`asr_capture_start_timeout`と`asr_capture_stream_create_failed`の2つは、リアルタイム認識が自分のコードとして報告するので、リアルタイム認識の表にも行がある。
 - クレートのコードは、通信の文字列でUIと利用状況の通知に届く。どう扱うかは中核の表が決める。領域の失敗のコードとして報告するか、行の状態で答える断りか、どちらでもないかである。UIが見分ける必要のあるクレートのコードには、中核の表にも行が要る。
-- 境界でコードを文字列の接頭辞（`starts_with("vc_")`）や手書きの一覧で分類しない。表が持つこと、つまり中核の表の種類と領域、クレートの表のグループや段階を使う。
+- 境界でコードを文字列の接頭辞（`starts_with("vc_")`）や手書きの一覧で分類しない。表が持つこと、つまり中核の表の種類と分類と機能、クレートの表のグループや段階を使う。中核の`errors::feature_of`は、どのコードについても、行か、表にそのコードを持つクレートから音声の機能を返す。UIは失敗から開く設定のページをこれで選ぶ（`native/ui/src/notices.rs`の`refusal_page`）。
 
 ## 原因
 
@@ -196,7 +198,7 @@ Rustのクレート（`native/`）が失敗をどう表すかを決める（#135
 - `native/error-codes/tests/codes.rs`：どの行も通信の文字列から引き当てられること、2行が同じ文字列を持たないこと、通信の文字列が`Reply`では大文字でほかの種類では小文字であること、`Reply`は400、`Refusal`は409、400、403のどれかで答え、`Failure`と`State`は応答にならないこと、`Reply`と`Failure`のコードのうち利用状況の通知から外すのは想定した状態だけであること。
 - `native/error-codes/tests/cause.rs`：名前にならない名前は`unnamed`として持つこと、原因の文には名前と数しか入らないこと。
 - `native/error-codes/tests/sink.rs`：原因は、ホストが最後に向けた報告先に行くこと。
-- `native/core/tests/error_codes.rs`：エラーの本体のコードが[エラーコード一覧](reference/error-codes.md)のコードと同じ順で同じ項目を持つこと、中核自身のコードが表のコードを文字列ではなく`UiErrorCode`の列挙子で書いていること（例外は`STILL_STRINGS`のファイルで、エラーの本体のコード以外をまだ文字列で書くファイルをちょうど挙げる）、中核が音声の領域（音声サーバー、ボイスチェンジャー、読み上げ、リアルタイム認識）で報告するコードが、それを出すクレートの表にあること。
+- `native/core/tests/error_codes.rs`：エラーの本体のコードが[エラーコード一覧](reference/error-codes.md)のコードと同じ順で同じ項目を持つこと、中核自身のコードが表のコードを文字列ではなく`UiErrorCode`の列挙子で書いていること、中核が音声の領域（音声サーバー、ボイスチェンジャー、読み上げ、リアルタイム認識）で報告するコードが、それを出すクレートの表にあること。
 - 各クレートの表には、どの行も通信の文字列から引き当てられることを確かめる試験がある。`code_table!`の例（`native/error-codes`の`cargo test --doc`）は、同じ通信の文字列の2行がビルドできないことを確かめる。
 - `native/speech-server/tests/causes.rs`と`native/llama-server/tests/causes.rs`：サーバーの実行の失敗ごとにその行を書くこと、speech.cppが失敗の行を出したときはspeech.cpp自身のコードを、終わったときは終了状態かシグナルを書くこと、検査に通らないバンドルはフォルダーごとに1行を書くこと、止めた実行は何も書かないこと、どの行にもサーバーが出した文が入らないこと。`native/speech-server/tests/builds.rs`は、バンドルのフォルダーの検査がそれぞれ自分の理由で、フォルダーの名前の下に通らないことを確かめる。
 

@@ -1,5 +1,6 @@
-//! Model downloads over the connection the UI uses (`tests/voice/test_model_download_controller.py`,
-//! `test_model_download_policy.py`, the controller side of `test_model_downloads_ui.py`).
+//! Model downloads over the connection the UI uses. Ported from the Python backend's
+//! `tests/voice/test_model_download_controller.py`, `test_model_download_policy.py` and the
+//! controller side of `test_model_downloads_ui.py` (v0.5.2).
 //!
 //! Nothing leaves the PC: the manager gets a catalog of its own and a transport that serves
 //! fixed bytes from memory, and the hardware probe finds no speech.cpp to run.
@@ -836,7 +837,7 @@ fn a_late_stop_neither_cancels_a_new_download_nor_reports_it_stopped() {
     let world = World::default();
     let ui = world.start();
     let core = ui.backend.core();
-    let targets = core.workflow_stop_targets(None);
+    let targets = core.workflow_stop_targets(core.delivery_epoch(), None);
     let mut report = core.stop_workflow_targets(targets);
     assert_eq!(report.downloads, StopState::Stopped);
     let mut delayed = report;

@@ -117,8 +117,8 @@ thread_local! {
     static WORKER_STATE: RefCell<Option<WorkerThreadState>> = const { RefCell::new(None) };
 }
 
-/// Real Win32 desktop overlay backend supporting all three ASTAROT overlay window classes
-/// (`Caption`, `CompanionHexagram`, `Avatar`).
+/// Real Win32 desktop overlay backend supporting both ASTAROT overlay window classes
+/// (`Caption`, `Avatar`).
 pub struct WindowsOverlayBackend {
     coord_hwnd: isize,
     shared: Arc<WorkerShared>,
@@ -1141,7 +1141,7 @@ mod tests {
     use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
     #[test]
-    fn win32_backend_creates_all_three_overlays_toggles_click_through_and_cleans_up() {
+    fn win32_backend_creates_both_overlays_toggles_click_through_and_cleans_up() {
         let backend = WindowsOverlayBackend::new().expect("start win32 overlay backend");
         let mut mgr = OverlayManager::new(backend);
 
@@ -1151,12 +1151,6 @@ mod tests {
             width: 480,
             height: 96,
         });
-        let companion = OverlayWindowSpec::companion_hexagram_default(OverlayRect {
-            x: 640,
-            y: 200,
-            width: 112,
-            height: 112,
-        });
         let avatar = OverlayWindowSpec::avatar_default(OverlayRect {
             x: 800,
             y: 220,
@@ -1165,17 +1159,12 @@ mod tests {
         });
 
         mgr.show(&caption).expect("open caption overlay");
-        mgr.show(&companion).expect("open companion overlay");
         mgr.show(&avatar).expect("open avatar overlay");
 
         let caption_hwnd = mgr
             .backend()
             .hwnd(OverlayKind::Caption)
             .expect("caption HWND") as HWND;
-        let companion_hwnd = mgr
-            .backend()
-            .hwnd(OverlayKind::CompanionHexagram)
-            .expect("companion HWND") as HWND;
         let avatar_hwnd = mgr
             .backend()
             .hwnd(OverlayKind::Avatar)
@@ -1183,7 +1172,6 @@ mod tests {
 
         unsafe {
             assert_ne!(IsWindow(caption_hwnd), 0);
-            assert_ne!(IsWindow(companion_hwnd), 0);
             assert_ne!(IsWindow(avatar_hwnd), 0);
 
             let style = get_window_long_ptr(caption_hwnd, GWL_STYLE) as u32;
@@ -1201,12 +1189,6 @@ mod tests {
                 "caption must be hidden from taskbar"
             );
             assert_ne!(ex_style & WS_EX_TOPMOST, 0, "caption must be topmost");
-
-            // Companion starts interactive (not click-through).
-            let comp_ex = get_window_long_ptr(companion_hwnd, GWL_EXSTYLE) as u32;
-            assert_eq!(comp_ex & WS_EX_TRANSPARENT, 0);
-            assert_ne!(comp_ex & WS_EX_LAYERED, 0);
-            assert_ne!(comp_ex & WS_EX_TOOLWINDOW, 0);
 
             let mut rect = RECT {
                 left: 0,
@@ -1276,7 +1258,6 @@ mod tests {
         drop(mgr);
         unsafe {
             assert_eq!(IsWindow(caption_hwnd), 0);
-            assert_eq!(IsWindow(companion_hwnd), 0);
         }
     }
 

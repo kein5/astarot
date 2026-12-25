@@ -9,15 +9,15 @@ pub mod fake_osc;
 pub mod fake_tts;
 pub mod fake_voice;
 pub mod net;
-pub mod readiness;
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use astarot_core::config::{Environment, Platform};
+use astarot_core::config::{Environment, Platform, SaveOutcome};
 use astarot_core::controller::Services;
-use astarot_core::protocol::request_line;
+use astarot_core::protocol::{request_line, request_line_with_id};
 use astarot_core::{Backend, Options, Sink};
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
@@ -32,6 +32,7 @@ struct Seen {
 pub struct Ui {
     pub backend: Backend,
     seen: Arc<(Mutex<Seen>, Condvar)>,
+    next_request_id: AtomicU64,
     pub dir: PathBuf,
     _temp: Option<tempfile::TempDir>,
 }
@@ -40,7 +41,6 @@ pub struct Setup {
     pub saved: Option<Value>,
     pub raw: Option<String>,
     pub services: Services,
-    pub watchdog: Option<(Duration, Duration)>,
     pub grace: Duration,
     /// The start-up's deadline; none unless a test is about it.
     pub startup_limit: Option<Duration>,
@@ -61,8 +61,7 @@ impl Default for Setup {
             raw: None,
             // The OSC link without mDNS: no test joins UDP 5353 on every interface. The
             // translation providers never leave this PC: a saved key is not sent anywhere. No
-            // audio device is listed or watched. No VR runtime: a SteamVR that does not run, and
-            // no VR panel page.
+            // audio device is listed or watched. No VR runtime: a SteamVR that does not run.
             services: Services::default().with(|s| {
                 s.adapters.osc = fake_osc::factory(false).0;
                 s.translation.transport = astarot_translation::http::loopback_only();
@@ -70,7 +69,6 @@ impl Default for Setup {
                 s.translation.endpoints = astarot_translation::providers::Endpoints::all_at("http://provider.invalid");
                 s.audio = fake_audio::FakeAudio::new().platform();
                 s.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
-                s.vr.panel_surface = None;
                 s.vr.steamvr_poll = Duration::from_millis(20);
                 // No real microphone or speaker, and no recognition service beyond this PC.
                 s.transcription.capture = fake_capture::FakeCapture::new().factory();
@@ -84,7 +82,6 @@ impl Default for Setup {
                 // The PC's memory sizes are not read: safe mode draws no limit and holds nothing.
                 s.machine_memory = Arc::new(astarot_core::controller::resource_budget::Machine::default);
             }),
-            watchdog: None,
             grace: Duration::from_secs(5),
             startup_limit: None,
             platform: Platform::current(),
@@ -163,7 +160,6 @@ impl Ui {
             }),
         };
         let mut options = Options::new(environment(&dir, setup.platform));
-        options.watchdog = setup.watchdog;
         options.grace = setup.grace;
         options.startup_limit = setup.startup_limit;
         options.continue_logs = setup.continue_logs;
@@ -171,13 +167,22 @@ impl Ui {
         options.ui_observer = setup.ui_observer;
         options.first_generation = setup.first_generation;
         let backend = Backend::start(options, sink);
-        Ui { backend, seen, dir, _temp: temp }
+        Ui { backend, seen, next_request_id: AtomicU64::new(1), dir, _temp: temp }
     }
 
     pub fn send(&self, endpoint: &str, data: Option<Value>) -> usize {
         let mark = self.seen.0.lock().unwrap().lines.len();
         self.backend.write_line(&request_line(endpoint, data.as_ref()));
         mark
+    }
+
+    /// Sends a request with a monotonic `request_id`, returning the log mark and id so
+    /// [`Ui::wait_reply`] matches only its direct answer and skips unsolicited pushes (#2468).
+    pub fn send_request(&self, endpoint: &str, data: Option<Value>) -> (usize, String) {
+        let id = format!("test-req-{}", self.next_request_id.fetch_add(1, Ordering::Relaxed));
+        let mark = self.seen.0.lock().unwrap().lines.len();
+        self.backend.write_line(&request_line_with_id(endpoint, data.as_ref(), &id));
+        (mark, id)
     }
 
     pub fn send_raw(&self, line: &str) -> usize {
@@ -205,10 +210,17 @@ impl Ui {
         self.wait_from(from, endpoint, |l| l["endpoint"] == endpoint)
     }
 
-    /// Sends a request and returns its answer.
+    /// Waits for the direct reply to a request sent with [`Ui::send_request`].
+    pub fn wait_reply(&self, from: usize, endpoint: &str, request_id: &str) -> Value {
+        self.wait_from(from, &format!("{endpoint} ({request_id})"), |l| {
+            l["endpoint"] == endpoint && l["request_id"] == request_id
+        })
+    }
+
+    /// Sends a request and returns its direct answer, matched by `request_id`.
     pub fn request(&self, endpoint: &str, data: Option<Value>) -> Value {
-        let mark = self.send(endpoint, data);
-        self.wait_endpoint(mark, endpoint)
+        let (mark, id) = self.send_request(endpoint, data);
+        self.wait_reply(mark, endpoint, &id)
     }
 
     /// The result of a request that must succeed.
@@ -247,6 +259,19 @@ impl Ui {
 
     pub fn saved(&self) -> Value {
         serde_json::from_str(&std::fs::read_to_string(self.dir.join("config.json")).unwrap()).unwrap()
+    }
+
+    /// [`Ui::saved`] without waiting for the delayed save, for a test that is not about when the
+    /// core saves. Most settings are saved 2 s after the last change, and waits of 5 s for that
+    /// save ran out in CI (#1073). If the core counts any change as unsaved, this saves now, and
+    /// otherwise it only reads. `a_change_is_saved_two_seconds_after_the_last_one`
+    /// (`lifecycle.rs`) checks that the delayed save comes.
+    pub fn saved_changes(&self) -> Value {
+        let config = self.backend.core().config();
+        if config.holds_unsaved_change() {
+            assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        }
+        self.saved()
     }
 
     /// Waits until the log has written every line it was handed so far. It writes on a thread of
@@ -290,6 +315,43 @@ impl Ui {
         self.backend.kill_and_wait(TIMEOUT);
         code
     }
+}
+
+/// The files under `dir` that hold any of `texts`, as written or escaped as JSON escapes them.
+pub fn files_holding(dir: &Path, texts: &[&str]) -> Vec<PathBuf> {
+    let escaped = |text: &str| -> String {
+        text.chars().map(|c| if c.is_ascii() { c.to_string() } else { format!("\\u{:04x}", u32::from(c)) }).collect()
+    };
+    let forms: Vec<String> = texts.iter().flat_map(|&text| [text.to_owned(), escaped(text)]).collect();
+    let mut found = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    // A file or folder gone by the time it is read holds nothing. Any other error leaves it
+    // unread, and then the test cannot say the conversation is not there.
+    let gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    while let Some(folder) = folders.pop() {
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if gone(&error) => continue,
+            Err(error) => panic!("cannot read {}: {error}", folder.display()),
+        };
+        for entry in entries {
+            let path = entry.unwrap_or_else(|error| panic!("cannot read an entry of {}: {error}", folder.display())).path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) if gone(&error) => continue,
+                Err(error) => panic!("cannot read {}: {error}", path.display()),
+            };
+            let text = String::from_utf8_lossy(&bytes).to_lowercase();
+            if forms.iter().any(|form| text.contains(form.as_str())) {
+                found.push(path);
+            }
+        }
+    }
+    found
 }
 
 pub fn error_code(answer: &Value) -> &str {

@@ -2,9 +2,9 @@
 
 [日本語版](#cpui-版-segal-のテーマ日本語版)
 
-> The workspace builds the [Segal source and tests](../../../native/segal-cpui/) from [0ad916d](https://github.com/kein5/segal/tree/0ad916d69937f0c2c7a8d56dc9629dc8cf12629f) with its own CPUI dependency. Local React paths refer to the archived 0.8.x design.
+> The kit that ASTAROT builds is the crate [`native/segal-cpui`](../../../native/segal-cpui/) in this repository. Where this document and that source differ, the source is right. Local React paths refer to the archived 0.8.x design.
 
-This document describes how Segal for CPUI ([`segal-cpui`](../../../native/segal-cpui/)) gives a theme its colors: two scales of ten steps, the roles that each take one step, and the projection of the roles onto CPUI's theme. It is stage 2 of the plan to grow Segal into a shadcn/ui for CPUI, the completion of the theme projection. Stage 1 is the [component inventory](segal-inventory.md). The document also says how each of the ten rules of color that the stage follows is checked, and what CPUI does not let Segal set.
+This document describes how Segal for CPUI ([`segal-cpui`](../../../native/segal-cpui/)) gives a theme its colors: two scales of ten steps, the roles that each take one step, and the projection of the roles onto CPUI's theme. It is stage 2 of the plan to grow Segal into a shadcn/ui for CPUI, the completion of the theme projection. Stage 1 is the [component inventory](segal-inventory.md), which is now a record. The document also says how each of the ten rules of color that the stage follows is checked, and what CPUI does not let Segal set.
 
 - Checked against: `main` at `f3522f1c8` (2026-12-11), with `cpui` pinned to `=0.2.0`, and the change that added this document
 - Code: [`src/tokens.rs`](../../../native/segal-cpui/src/tokens.rs) (the scales, the roles and the projection), `themes.rs` (the scales of the presets and of the user's own colors), `widgets.rs` (themes scoped to one widget), `rules.rs` (the tests of the ten rules)
@@ -12,7 +12,7 @@ This document describes how Segal for CPUI ([`segal-cpui`](../../../native/segal
 
 ## Three layers
 
-1. Two scales of ten steps, from 50 (the lightest) to 900 (the darkest). The brand scale comes from the theme's accent color, and the neutral scale from its base color, which gives the grounds, the greys, the text and the shadows their hue. In the default theme the steps are the stylesheet's tokens (`src-ui/views/app/_index_css/variables.css`). In any other theme they are the tokens the theme derivation gives, which is the Tauri app's derivation (`themes.rs`, tested against [`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt)), so the two apps have the same steps.
+1. Two scales of ten steps, from 50 (the lightest) to 900 (the darkest). The brand scale comes from the theme's accent color, and the neutral scale from its base color, which gives the grounds, the greys, the text and the shadows their hue. In the theme Lilac the steps are the stylesheet's tokens (`src-ui/views/app/_index_css/variables.css`). In any other theme, the default Graphite too, they are the tokens the theme derivation gives, which is the Tauri app's derivation (`themes.rs`, tested against [`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt)), so the two apps have the same steps.
 2. The roles of `SegalPalette`. A role names what a color is for, and takes one step of a scale, whole or at a fixed alpha. Only the colors that keep their meaning in every theme are outside the scales: warning, failed, the destructive fill, success and the four speakers.
 3. The projection, `SegalTheme::to_cpui_theme`. Every color of CPUI's theme takes a role. A theme scoped to one widget in `widgets.rs` narrows a color where CPUI uses one color for several jobs.
 
@@ -20,7 +20,7 @@ A role drawn with an alpha (a tint) shows over its ground as `tint_over(tint, gr
 
 ## The scales
 
-The default theme's steps, and the tokens they are:
+The steps of the theme Lilac, and the tokens they are:
 
 | Step | Brand | Token | Neutral | Token |
 |---|---|---|---|---|
@@ -40,7 +40,7 @@ The default theme's steps, and the tokens they are:
 | Role | Step | What it is for |
 |---|---|---|
 | `canvas` | Neutral 700 | The main ground of a window |
-| `rail` | Neutral 800 | The navigation rail and the tooltips |
+| `rail` | Neutral 800 | The navigation rail and the gaps between the panes |
 | `surface` | Neutral 600 | Fields, groups and menus |
 | `surface_elevated` | Neutral 500 | A surface raised over the surface: the selected tab, a toggle that is on, the default button |
 | `dialog` | Neutral 500 | The ground of a modal dialog |
@@ -81,7 +81,7 @@ The default theme's steps, and the tokens they are:
 | `warning` | `state_warning` | Warning marks |
 | `ring` | `focus` at 55% | The 3 px focus ring, which still reaches 3:1 on every ground |
 | `shadow`, `scrim`, `selection` | `shadow`, `scrim`, `selection` | |
-| `tooltip`, `tooltip_foreground` | `rail`, `text` | Tooltips |
+| `tooltip`, `tooltip_foreground` | `surface_elevated`, `text` | Tooltips, a step lighter than the panes and the gaps between them, so that their edge shows (decision of 2026-12-23) |
 
 The themes scoped to one widget:
 
@@ -92,6 +92,7 @@ The themes scoped to one widget:
 | `idle_danger_theme`, `DangerButton::idle` | `danger_theme` with the words, the edge and the fill at half strength (`disabled_opacity`), and the same fill under the pointer: the danger button while a press would do nothing. The panel's stop speech uses it while there is nothing to stop or a stop is being answered, and stop all in the VR UI's routes window while no route runs, as the Tauri app draws them. The button stays enabled, so it keeps its place in the Tab order and its tooltip |
 | `confirm_dialog` (destructive) | `danger` to `dialog`, `danger_hover` to `surface`, `danger_active` to `canvas`, `danger_foreground` to `state_failed`: the confirming button is red words on the dialog's ground |
 | `dialog` | `surface` to `dialog`, `border` to `dialog_border`, no shadow |
+| `on_raised` | `tooltip` to `secondary_hover`: what stands on a panel as light as a tooltip, such as a dialog, the search or the details of a node. One step more keeps the edge of its tooltips |
 | `sidebar_item`, `sidebar_entry`, `sidebar_action` | `muted` to `selected`, `muted_foreground` to `secondary_text` |
 | `fold`, `combobox` | `muted` to `secondary_hover`; the combobox's field edge lightens to `description_text` under the pointer |
 | `progress` | `muted` to `track`, `accent` to the tone's color: `state_active`, `state_warning` or `state_failed` |
@@ -114,7 +115,7 @@ The tests are in [`src/rules.rs`](../../../native/segal-cpui/src/rules.rs) unles
 | 9. Color is never the only sign | Edges, marks, the focus ring and a progress bar's value reach 3:1 on what is beside them. The screens say a state in words or a shape as well: a readout has words, a toast in a tone has the tone's icon, the restart offer's badge says what it means, a switch moves its knob, and mute says its state to assistive technology | `edges_marks_and_the_focus_reach_3_on_what_is_beside_them`; `mute_shows_the_reported_mute_and_asks_for_the_toggle` (`control_panel.rs`) |
 | 10. Greys and shadows carry the brand's hue | The neutral scale has the base color's hue, the shadow and the scrim are neutral 900 rather than black, and a preset's base color is within 20 degrees of its accent's hue | `the_greys_and_the_shadows_carry_the_base_hue` |
 
-One pair is left out of rule 8 on purpose: `muted_foreground` on `muted` (3.9:1 in the default theme). CPUI draws it only for a menu item's description or shortcut and for the chosen values of a combobox that takes several. ASTAROT uses neither, and the fold and the sidebar scope the pair to one that reaches 4.5:1.
+One pair is left out of rule 8 on purpose: `muted_foreground` on `muted` (3.9:1 in Lilac). CPUI draws it only for a menu item's description or shortcut and for the chosen values of a combobox that takes several. ASTAROT uses neither, and the fold and the sidebar scope the pair to one that reaches 4.5:1.
 
 ## The 60-30-10 shares on the screens
 
@@ -144,8 +145,8 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 | In CPUI 0.2.0 | Effect | What Segal does |
 |---|---|---|
-| The knob of a switch that is off is white in every theme; on, it takes the accent's text color (`paint.rs`) | The off knob reaches 3:1 on its track, but it is not a step and has no hue of the base (rule 10). The Tauri app's off knob is `--dark_300_color` (`#e0dbe6`). On, both apps draw the knob in the text color of the primary fill (Dark Plum in the default theme) | Nothing. The tests check both knobs on their tracks |
-| A switch's track is 36 × 20 px at any scaling, and only the track and its words take the pointer | At 200% the switch takes a quarter of the target it would if it scaled (impeccable critique P2 #13) | `scaled_switch` stands it in a box as large as the track would be at the scaling, and a press in the box toggles it |
+| The knob of a switch that is off is white in every theme; on, it takes the accent's text color (`paint.rs`) | The off knob reaches 3:1 on its track, but it is not a step and has no hue of the base (rule 10). The Tauri app's off knob is `--dark_300_color` (`#e0dbe6`). On, both apps draw the knob in the text color of the primary fill (Dark Plum in the theme Lilac) | Nothing. The tests check both knobs on their tracks |
+| A switch's track is 36 × 20 px at any scaling, and only the track and its words take the pointer | At 200% the switch takes a quarter of the target it would if it scaled (impeccable critique P2 #13) | `scaled_switch` stands it in a box no smaller than the track would be at the scaling, and a press in the box toggles it |
 | A slider is 16 px tall at any scaling, its thumb too | Its target does not grow taller with the scaling | Nothing: a press beside the slider cannot give it a value. Recorded in the [inventory](segal-inventory.md) |
 | One color (`border_strong`) is the outline button's edge, a field's edge under the pointer and the track of a switch while off | A field's edge does not change under the pointer, except in the combobox, which scopes it | The color is the field border, which every one of those jobs can take |
 | CPUI mixes some fills itself: the default button 5% and 10% toward its text under the pointer and pressed, the outline and ghost buttons 6% toward their text when pressed, and the sidebar's selection at half strength under the pointer | These fills are not steps of a scale | Each lies between two roles; left as CPUI draws it |
@@ -157,9 +158,9 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 # CPUI 版 Segal のテーマ（日本語版）
 
-> [Segalの部品と試験](../../../native/segal-cpui/)は[0ad916d](https://github.com/kein5/segal/tree/0ad916d69937f0c2c7a8d56dc9629dc8cf12629f)から取り込みました。CPUIの版はワークスペースで指定します。Reactのパスは0.8.xの設計記録です。
+> ASTAROT がビルドするキットは、このリポジトリのクレート [`native/segal-cpui`](../../../native/segal-cpui/) です。この文書とソースが食い違うときは、ソースが正しいものとします。React のパスは 0.8.x の設計記録です。
 
-この文書は、CPUI 版の Segal（[`segal-cpui`](../../../native/segal-cpui/)）がテーマに色を与えるしくみを説明します。しくみは、10段の階調が2つ、それぞれが1つの段を取る役割、そして役割から CPUI のテーマへの投影からなります。Segal を CPUI 向けの shadcn/ui に育てる計画の第2段、テーマ投影の完成にあたります。第1段は[部品の棚卸し](segal-inventory.md)です。この段が従う10の色の決まりをそれぞれどう確かめるか、CPUI が Segal に決めさせない部分も、この文書に書きます。
+この文書は、CPUI 版の Segal（[`segal-cpui`](../../../native/segal-cpui/)）がテーマに色を与えるしくみを説明します。しくみは、10段の階調が2つ、それぞれが1つの段を取る役割、そして役割から CPUI のテーマへの投影からなります。Segal を CPUI 向けの shadcn/ui に育てる計画の第2段、テーマ投影の完成にあたります。第1段は[部品の棚卸し](segal-inventory.md)で、いまは記録です。この段が従う10の色の決まりをそれぞれどう確かめるか、CPUI が Segal に決めさせない部分も、この文書に書きます。
 
 - 照合した版: `main` の `f3522f1c8`（2026-12-11）、`cpui` は `=0.2.0` に固定。この文書を足した変更を含む
 - コード: [`src/tokens.rs`](../../../native/segal-cpui/src/tokens.rs)（階調、役割、投影）、`themes.rs`（プリセットと利用者の色の階調）、`widgets.rs`（1つの部品に絞ったテーマ）、`rules.rs`（10の決まりの試験）
@@ -167,7 +168,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 ## 3つの層
 
-1. 10段の階調が2つあります。段は 50（いちばん明るい）から 900（いちばん暗い）までです。brand の階調はテーマのアクセント色から、neutral の階調はベース色から作ります。地、灰色、文字、影の色相はベース色から来ます。既定のテーマでは、段はスタイルシートのトークン（`src-ui/views/app/_index_css/variables.css`）そのものです。ほかのテーマでは、テーマの導出が出すトークンを使います。この導出は Tauri 版のアプリと同じもので（`themes.rs`、[`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt) と照合）、2つのアプリの段は同じになります。
+1. 10段の階調が2つあります。段は 50（いちばん明るい）から 900（いちばん暗い）までです。brand の階調はテーマのアクセント色から、neutral の階調はベース色から作ります。地、灰色、文字、影の色相はベース色から来ます。テーマ「Lilac」では、段はスタイルシートのトークン（`src-ui/views/app/_index_css/variables.css`）そのものです。既定の Graphite を含むほかのテーマでは、テーマの導出が出すトークンを使います。この導出は Tauri 版のアプリと同じもので（`themes.rs`、[`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt) と照合）、2つのアプリの段は同じになります。
 2. `SegalPalette` の役割です。役割は色を何に使うかを名前にし、階調の1つの段を、そのままか決まった透明度で取ります。階調の外にあるのは、どのテーマでも意味を変えない色だけです。警告、失敗、破壊的な操作の塗り、成功、4人の話者の色がそれにあたります。
 3. 投影（`SegalTheme::to_cpui_theme`）です。CPUI のテーマの色は、どれも1つの役割を取ります。CPUI が1つの色をいくつもの仕事に使うところは、`widgets.rs` で1つの部品に絞ったテーマが色を狭めます。
 
@@ -175,7 +176,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 ## 階調
 
-既定のテーマの段と、そのもとのトークンです。
+テーマ「Lilac」の段と、そのもとのトークンです。
 
 | 段 | brand | トークン | neutral | トークン |
 |---|---|---|---|---|
@@ -195,7 +196,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | 役割 | 段 | 使い道 |
 |---|---|---|
 | `canvas` | neutral 700 | ウィンドウの地 |
-| `rail` | neutral 800 | ナビゲーションのレールとツールチップ |
+| `rail` | neutral 800 | ナビゲーションのレールと、パネルの間のすき間 |
 | `surface` | neutral 600 | 入力欄、グループ、メニュー |
 | `surface_elevated` | neutral 500 | 面の上に一段上げた面。選んだタブ、オンのトグル、既定のボタン |
 | `dialog` | neutral 500 | モーダルのダイアログの地 |
@@ -236,7 +237,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | `warning` | `state_warning` | 警告の印 |
 | `ring` | `focus` の 55% | 3 px のフォーカスの輪。どの地の上でも 3:1 に届きます |
 | `shadow`、`scrim`、`selection` | `shadow`、`scrim`、`selection` | |
-| `tooltip`、`tooltip_foreground` | `rail`、`text` | ツールチップ |
+| `tooltip`、`tooltip_foreground` | `surface_elevated`、`text` | ツールチップ。縁が見えるように、パネルとその間のすき間より一段明るくします（2026-12-23の決定） |
 
 1つの部品に絞ったテーマは次のとおりです。
 
@@ -247,6 +248,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | `idle_danger_theme`、`DangerButton::idle` | `danger_theme` の文字、縁、塗りを半分の強さ（`disabled_opacity`）にし、ポインターの下でも塗りを変えません。押しても何も起きない間の danger ボタンです。パネルの「読み上げを停止」は止めるものがない間と止める要求に答えを待つ間に、VR UI の経路のウィンドウの「すべて停止」はどの経路も動いていない間に使います。Tauri 版の描き方と同じです。ボタンは使える状態のままなので、Tab の順番の中の位置とツールチップを保ちます |
 | `confirm_dialog`（取り消せない操作） | `danger` を `dialog` に、`danger_hover` を `surface` に、`danger_active` を `canvas` に、`danger_foreground` を `state_failed` に。確定のボタンは、ダイアログの地の上の赤い文字になります |
 | `dialog` | `surface` を `dialog` に、`border` を `dialog_border` に。影はなし |
+| `on_raised` | `tooltip` を `secondary_hover` に。ダイアログ、検索、ノードの詳細のように、ツールチップと同じ明るさのパネルに載るものに使います。さらに一段明るくして、ツールチップの縁を見せます |
 | `sidebar_item`、`sidebar_entry`、`sidebar_action` | `muted` を `selected` に、`muted_foreground` を `secondary_text` に |
 | `fold`、`combobox` | `muted` を `secondary_hover` に。コンボボックスの縁は、ポインターの下で `description_text` まで明るくなります |
 | `progress` | `muted` を `track` に、`accent` を状態の色（`state_active`、`state_warning`、`state_failed`）に |
@@ -269,7 +271,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | 9. 色だけで伝えない | 縁、印、フォーカスの輪、進捗バーの値は、隣の色に対して 3:1 に届きます。画面は状態を言葉か形でも伝えます。表示欄には言葉があり、状態の付いた通知にはその状態のアイコンがあり、再起動の案内のバッジは意味を言葉で言い、スイッチはつまみが動き、ミュートは状態を支援技術に伝えます | `edges_marks_and_the_focus_reach_3_on_what_is_beside_them`、`mute_shows_the_reported_mute_and_asks_for_the_toggle`（`control_panel.rs`） |
 | 10. グレーと影にはブランドの色味を含める | neutral の階調はベース色の色相を持ちます。影と暗幕は黒ではなく neutral 900 です。プリセットのベース色の色相は、アクセントの色相から 20 度以内です | `the_greys_and_the_shadows_carry_the_base_hue` |
 
-決まり8から、わざと1つの組を外しています。`muted` の上の `muted_foreground`（既定のテーマで 3.9:1）です。CPUI がこの組を描くのは、メニューの項目の説明とショートカット、いくつも選べるコンボボックスの選んだ値だけです。ASTAROT はどちらも使いません。折りたたみとサイドバーは、この組を 4.5:1 に届く組に絞っています。
+決まり8から、わざと1つの組を外しています。`muted` の上の `muted_foreground`（Lilac で 3.9:1）です。CPUI がこの組を描くのは、メニューの項目の説明とショートカット、いくつも選べるコンボボックスの選んだ値だけです。ASTAROT はどちらも使いません。折りたたみとサイドバーは、この組を 4.5:1 に届く組に絞っています。
 
 ## 画面での 60-30-10 の割合
 
@@ -299,8 +301,8 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 | CPUI 0.2.0 の挙動 | 影響 | Segal の対応 |
 |---|---|---|
-| オフのスイッチのつまみは、どのテーマでも白。オンのときはアクセントの上の文字の色を取る（`paint.rs`） | オフのつまみはトラックの上で 3:1 に届きますが、階調の段ではなく、ベースの色相も持ちません（決まり10）。Tauri 版のオフのつまみは `--dark_300_color`（`#e0dbe6`）です。オンのつまみは、どちらのアプリでも主な塗りの上の文字の色（既定のテーマでは Dark Plum）です | なし。試験は、オンとオフの両方のつまみをトラックの上で確かめます |
-| スイッチのトラックは UI の拡大率によらず 36 × 20 px で、ポインターを受けるのはトラックとその文字だけ | 200% では、拡大した場合の4分の1の範囲しか押せない（impeccable の批評の P2 #13） | `scaled_switch` が、その倍率でトラックが取るはずの大きさの箱にスイッチを置き、箱の中を押せば切り替える |
+| オフのスイッチのつまみは、どのテーマでも白。オンのときはアクセントの上の文字の色を取る（`paint.rs`） | オフのつまみはトラックの上で 3:1 に届きますが、階調の段ではなく、ベースの色相も持ちません（決まり10）。Tauri 版のオフのつまみは `--dark_300_color`（`#e0dbe6`）です。オンのつまみは、どちらのアプリでも主な塗りの上の文字の色（テーマ「Lilac」では Dark Plum）です | なし。試験は、オンとオフの両方のつまみをトラックの上で確かめます |
+| スイッチのトラックは UI の拡大率によらず 36 × 20 px で、ポインターを受けるのはトラックとその文字だけ | 200% では、拡大した場合の4分の1の範囲しか押せない（impeccable の批評の P2 #13） | `scaled_switch` が、その倍率でトラックが取るはずの大きさ以上の箱にスイッチを置き、箱の中を押せば切り替える |
 | スライダーは拡大率によらず高さ 16 px で、つまみも同じ | 押せる範囲が拡大率に合わせて高くならない | なし。スライダーの横を押しても値を決められないため。[棚卸し](segal-inventory.md)に記録済み |
 | 1つの色（`border_strong`）が、輪郭のボタンの縁、ポインターの下の入力欄の縁、オフのスイッチのトラックを兼ねる | 入力欄の縁はポインターの下で変わりません。コンボボックスだけは絞ったテーマで変えます | どの仕事にも使える入力欄の枠線の色にしています |
 | CPUI がいくつかの塗りを自分で混ぜる。既定のボタンはポインターの下で文字の色へ 5%、押すと 10%、輪郭のボタンと枠のないボタンは押すと文字の色へ 6%、サイドバーはポインターの下で選択の色を半分の濃さで描く | これらの塗りは階調の段ではありません | どれも2つの役割の間の色です。CPUI の描くままにしています |

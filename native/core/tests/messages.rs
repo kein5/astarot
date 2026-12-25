@@ -20,6 +20,7 @@ use astarot_adapters::osc::{decode_packet, OscArg};
 use astarot_core::controller::messages::{OverlayLog, OverlayMessage, Recognized, Source, SpeechStage, SpokenMessage};
 use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
 use astarot_core::controller::Services;
+use astarot_core::plugin::{Candidate, Refusal};
 use astarot_translation::fake::FakeProviders;
 use astarot_translation::http;
 use astarot_translation::providers::Endpoints;
@@ -166,6 +167,7 @@ impl Run {
     }
 }
 
+// CT-30 (docs/spec/contracts.md): the text goes to the conversation log and not to the diagnostic log.
 #[test]
 fn a_typed_message_reaches_the_chatbox_websocket_and_log_untranslated() {
     let run = start(json!({ "LOGGER_FEATURE": true }), None);
@@ -176,7 +178,7 @@ fn a_typed_message_reaches_the_chatbox_websocket_and_log_untranslated() {
     let result = run.chat("m-1", "こんにちは");
     assert_eq!(
         result,
-        json!({ "id": "m-1", "original": { "message": "こんにちは", "transliteration": [] }, "translations": [] })
+        json!({ "id": "m-1", "original": { "message": "こんにちは", "transliteration": [] }, "translations": [], "desktop_caption": false })
     );
     assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんにちは"));
     let frame: Value = serde_json::from_str(&read_text(&mut stream, Duration::from_secs(5)).unwrap()).unwrap();
@@ -395,7 +397,7 @@ fn recognised_speech_is_filtered_deduplicated_and_pushed() {
     let pushed = run.ui.wait_endpoint(mark, "/run/transcription_send_mic_message");
     assert_eq!(
         pushed["result"],
-        json!({ "original": { "message": "おはよう", "transliteration": [] }, "translations": [] })
+        json!({ "original": { "message": "おはよう", "transliteration": [] }, "translations": [], "desktop_caption": false })
     );
     assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("おはよう"));
     assert_eq!(run.clipboard.lock().unwrap().as_slice(), ["おはよう"]);
@@ -406,8 +408,8 @@ fn recognised_speech_is_filtered_deduplicated_and_pushed() {
     let mark = run.ui.lines().len();
     core.deliver_transcription(Source::Mic, heard("this is SPAM"), None);
     assert_eq!(
-        run.ui.wait_endpoint(mark, "/run/word_filter")["result"]["message"],
-        "Detected by word filter: this is SPAM"
+        run.ui.wait_endpoint(mark, "/run/word_filter")["result"],
+        json!({ "message": "Detected by word filter: this is SPAM", "source": "mic", "id": null, "text": "this is SPAM" })
     );
     assert!(run.ui.on(mark, "/run/transcription_send_mic_message").is_empty());
 
@@ -415,12 +417,16 @@ fn recognised_speech_is_filtered_deduplicated_and_pushed() {
     core.config().set("ENABLE_OCR_CAPTURE", json!(true)).unwrap();
     let mark = run.ui.lines().len();
     let read =
-        Recognized { text: "hello".into(), language: None, id: Some("transcription-ocr-7".into()), asr_ms: None };
+        Recognized { text: "hello".into(), language: None, id: Some("transcription-ocr-7".into()), ..Recognized::default() };
     assert!(core.deliver_transcription(Source::Ocr, read, None));
     let pushed = run.ui.wait_endpoint(mark, "/run/transcription_ocr_message");
     assert_eq!(pushed["result"]["id"], "transcription-ocr-7");
     assert_eq!(pushed["result"]["source"], "ocr");
     assert!(run.chatbox_text(Duration::from_millis(300)).is_none());
+    // The word filter says which input it took a line from.
+    let mark = run.ui.lines().len();
+    core.deliver_transcription(Source::Ocr, heard("more spam"), None);
+    assert_eq!(run.ui.wait_endpoint(mark, "/run/word_filter")["result"]["source"], "ocr");
 
     // Speech from the speaker reaches the chatbox only when the user asked for it.
     core.config().set("ENABLE_TRANSCRIPTION_RECEIVE", json!(true)).unwrap();
@@ -495,6 +501,54 @@ fn a_microphone_line_that_loses_its_chatbox_turn_says_so_on_its_row_and_in_the_l
     assert_eq!(skipped.len(), 1, "{log}");
     assert!(skipped[0].contains(r#""source":"mic""#), "{}", skipped[0]);
     assert!(!log.contains("マイクの文"), "the text reached process.log");
+    run.ui.stop();
+}
+
+#[test]
+fn the_trace_of_a_typed_message_has_all_of_its_text_and_every_translation() {
+    let slot = |language: &str, country: &str| json!({ "language": language, "country": country, "enable": true });
+    let run = start(json!({}), None);
+    let mut targets = run.ui.ok("/get/data/selected_target_languages", None);
+    targets["1"]["2"] = slot("Korean", "South Korea");
+    targets["1"]["3"] = slot("French", "France");
+    run.ui.ok("/set/data/selected_target_languages", Some(targets));
+    run.translate_with_deepl();
+    let long = "とても長い話です。".repeat(60);
+    let mark = run.ui.lines().len();
+    let answer = run.chat("m-1", &long);
+    let trace = run.ui.wait_endpoint(mark, "/run/io_trace")["result"].clone();
+    assert_eq!((trace["id"].as_str(), trace["text"].as_str()), (Some("m-1"), Some(long.as_str())));
+    let translated: Vec<&Value> = answer["translations"].as_array().unwrap().iter().map(|text| &text["message"]).collect();
+    assert_eq!(translated.len(), 3);
+    assert_eq!(trace["translations"].as_array().unwrap().iter().collect::<Vec<_>>(), translated);
+    assert!(trace["translations"][2].as_str().unwrap().ends_with(&long), "{trace}");
+    assert!(!run.process_log().contains("とても長い話"), "the text reached process.log");
+    run.ui.stop();
+}
+
+#[test]
+fn a_message_from_before_a_stop_of_everything_is_not_sent_and_does_not_blame_a_newer_one() {
+    let run = start(json!({}), None);
+    run.translate_with_deepl();
+    let core = run.ui.backend.core().clone();
+    let release = hold_translation(&run.fake, "止める前の文");
+    let before = run.fake.seen_under(TRANSLATE).len();
+    let asked = run.ui.send("/run/send_message_box", Some(json!({ "id": "c-1", "message": "止める前の文" })));
+    eventually("the message is being translated", || run.fake.seen_under(TRANSLATE).len() > before);
+    core.revoke_delivery();
+    core.stop_workflow_resources();
+    release.send(()).unwrap();
+
+    let answer = run.ui.wait_endpoint(asked, "/run/send_message_box");
+    assert_ne!(answer["result"]["delivery_reason"], "superseded", "{answer}");
+    assert!(run.chatbox_text(Duration::from_millis(300)).is_none(), "a message from before the stop went out after it");
+    assert_eq!(run.osc.0.lock().unwrap().len(), 1, "it opened the link again");
+    assert!(run.ui.on(asked, "/run/io_trace").is_empty(), "a message that a stop ended was recorded");
+
+    // The next one is sent.
+    run.chat("c-2", "止めたあとの文");
+    let sent = run.chatbox_text(Duration::from_secs(5)).expect("the message after the stop went out");
+    assert!(sent.contains("止めたあとの文"), "{sent}");
     run.ui.stop();
 }
 
@@ -708,7 +762,7 @@ fn the_overlay_and_speech_hooks_get_each_message_and_a_failure_is_reported() {
     run.ui.stop();
 }
 
-/// #1077: the VR panel's route switches of the chatbox. Each of the voice and typed chat has its
+/// #1077: the route switches of the chatbox. Each of the voice and typed chat has its
 /// own: off, its chatbox is not sent (said as sending to VRChat off); without its translation, the
 /// original goes alone. The other route is not touched, and the switches are saved.
 #[test]
@@ -795,7 +849,9 @@ fn the_subtitles_of_the_other_party_follow_their_routes() {
         let endpoint = if source == Source::Ocr { "/run/transcription_ocr_message" } else { "/run/transcription_receive_speaker_message" };
         let mark = run.ui.lines().len();
         core.deliver_transcription(source, heard(text), None);
-        run.ui.wait_endpoint(mark, endpoint);
+        // The captions on the desktop follow the same switches, by what the line says.
+        let route = if source == Source::Ocr { "ocr_caption" } else { "speaker_caption" };
+        assert_eq!(run.ui.wait_endpoint(mark, endpoint)["result"]["desktop_caption"], core.config().get("ROUTE_SWITCHES")[route]["on"]);
         overlays.lock().unwrap().iter().map(|o| (o.log, o.message.clone(), o.translations.len())).collect::<Vec<_>>()
     };
 
@@ -817,6 +873,14 @@ fn the_subtitles_of_the_other_party_follow_their_routes() {
     assert_eq!(shown(Source::Speaker, "good morning"), [(OverlayLog::Small, Some("good morning".into()), 0), (OverlayLog::Large, Some("good morning".into()), 0)]);
     assert_eq!(shown(Source::Ocr, "bye"), [(OverlayLog::Large, None, 1)]);
     run.ui.ok("/set/disable/overlay_show_only_translated_messages", None);
+
+    // The user's own lines lead to the chatbox in the built-in workflow, and are no captions.
+    let mark = run.ui.lines().len();
+    core.config().set("ENABLE_TRANSCRIPTION_SEND", json!(true)).unwrap();
+    core.deliver_transcription(Source::Mic, heard("mine"), None);
+    assert_eq!(run.ui.wait_endpoint(mark, "/run/transcription_send_mic_message")["result"]["desktop_caption"], false);
+    let typed = run.ui.ok("/run/send_message_box", Some(json!({ "id": "typed", "message": "typed" })));
+    assert_eq!(typed["desktop_caption"], false);
 
     // Off: neither log shows them; the main window's log still does (the push above waited for it).
     run.ui.ok("/set/data/route_switches", Some(json!({ "speaker_caption": { "on": false }, "ocr_caption": { "on": false } })));
@@ -1287,6 +1351,129 @@ fn a_project_limits_typed_chat_on_both_paths_without_duplicating_delivery() {
 }
 
 #[test]
+fn a_workflow_translates_each_source_by_the_language_preset_of_its_translation() {
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+    let slot = |language: &str, country: &str| json!({ "language": language, "country": country, "enable": true });
+    let run = start(json!({}), None);
+    let mut engines = run.ui.ok("/get/data/selected_translation_engines", None);
+    for tab in ["1", "2"] {
+        engines[tab] = json!("DeepL_API");
+    }
+    run.ui.ok("/set/data/selected_translation_engines", Some(engines));
+    // Preset 1 is Japanese to English. In preset 2 what others say in Korean is read in French.
+    for (endpoint, language) in [("selected_your_languages", slot("French", "France")), ("selected_target_languages", slot("Korean", "South Korea"))] {
+        let mut languages = run.ui.ok(&format!("/get/data/{endpoint}"), None);
+        languages["2"]["1"] = language;
+        run.ui.ok(&format!("/set/data/{endpoint}"), Some(languages));
+    }
+    let core = run.ui.backend.core();
+    let mut plan = core.default_project().duplicate("Two languages".into());
+    let receive = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.receive").unwrap();
+    assert!(receive.set_own(&NodeValue::Languages("2".into())));
+    let plan = core.save_project(plan).unwrap();
+    assert!(core.select_project(plan, core.revoke_delivery()));
+    assert_eq!(run.ui.ok("/set/enable/translation", None), true);
+    let asked = || {
+        let sent = run.fake.seen_under("/deepl-free/v2/translate").pop().unwrap();
+        (sent.body["source_lang"].as_str().unwrap().to_owned(), sent.body["target_lang"].as_str().unwrap().to_owned())
+    };
+    run.chat("typed", "こんにちは");
+    assert_eq!(asked(), ("JA".into(), "EN-US".into()));
+    core.config().set("ENABLE_TRANSCRIPTION_RECEIVE", json!(true)).unwrap();
+    let mark = run.ui.lines().len();
+    core.deliver_transcription(Source::Speaker, heard("annyeong", "Korean"), None);
+    run.ui.wait_endpoint(mark, "/run/transcription_receive_speaker_message");
+    assert_eq!(asked(), ("KO".into(), "FR".into()));
+    // The flow of typed chat and of your voice keeps the languages of theirs.
+    let flow = run.ui.ok("/get/data/io_flow", None);
+    for side in ["chat", "voice"] {
+        assert_eq!(flow[side]["translation"], json!({ "on": true, "source": "Japanese", "targets": ["English"] }), "{side}");
+    }
+    run.ui.stop();
+}
+
+/// The built-in workflow is made from the settings, so what the user changes in them counts while
+/// it is on. A saved workflow keeps the languages it was saved with, and its text goes to no
+/// other translator.
+#[test]
+fn a_change_in_the_settings_reaches_messages_in_the_built_in_workflow_and_not_in_a_saved_one() {
+    let slot = |language: &str, country: &str| json!({ "language": language, "country": country, "enable": true });
+    for saved in [false, true] {
+        let run = start(json!({}), None);
+        let key = format!("gsk{}", "q".repeat(40));
+        run.fake.key("/groq/v1", &key).models("/groq/v1", &["llama"]);
+        run.ui.ok("/set/data/groq_auth_key", Some(json!(key)));
+        // Preset 1 is Japanese to English by DeepL, and preset 2 Japanese to Korean by Groq.
+        let mut engines = run.ui.ok("/get/data/selected_translation_engines", None);
+        (engines["1"], engines["2"]) = (json!("DeepL_API"), json!("Groq_API"));
+        run.ui.ok("/set/data/selected_translation_engines", Some(engines.clone()));
+        let mut targets = run.ui.ok("/get/data/selected_target_languages", None);
+        targets["2"]["1"] = slot("Korean", "South Korea");
+        run.ui.ok("/set/data/selected_target_languages", Some(targets.clone()));
+        let core = run.ui.backend.core();
+        let plan = if saved {
+            core.save_project(core.default_project().duplicate("Copy".into())).unwrap()
+        } else {
+            core.default_project()
+        };
+        assert!(core.activate_workflow(plan, core.revoke_delivery()));
+        assert_eq!(run.ui.ok("/set/enable/translation", None), true);
+        let translated = |text: &str| {
+            let result = run.chat(text, text);
+            result["translations"].as_array().unwrap().iter().map(|t| t["message"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let expected = |built_in: &str, kept: &[&str]| if saved { kept.iter().map(|text| text.to_string()).collect() } else { vec![built_in.to_owned()] };
+        assert_eq!(translated("朝"), ["deepl-free:EN-US:朝"]);
+
+        targets["1"]["1"] = slot("French", "France");
+        run.ui.ok("/set/data/selected_target_languages", Some(targets));
+        assert_eq!(translated("昼"), expected("deepl-free:FR:昼", &["deepl-free:EN-US:昼"]), "another language, saved: {saved}");
+
+        run.ui.ok("/set/data/selected_tab_no", Some(json!("2")));
+        assert_eq!(translated("夕"), expected("groq/v1:Korean:夕", &["deepl-free:EN-US:夕"]), "another preset, saved: {saved}");
+        assert_eq!(translated("夜"), expected("groq/v1:Korean:夜", &["deepl-free:EN-US:夜"]), "another preset, saved: {saved}");
+        if !saved {
+            // Another preset starts the conversation again: the new translator gets nothing said before.
+            let sent = run.fake.seen_under("/groq/v1/chat").pop().unwrap();
+            let system = sent.body["messages"][0]["content"].as_str().unwrap();
+            assert!(system.contains("][chat] 夕\n"), "{system}");
+            assert!(!system.contains("朝") && !system.contains("昼"), "{system}");
+        }
+
+        run.ui.ok("/set/data/selected_tab_no", Some(json!("1")));
+        engines["1"] = json!("Groq_API");
+        run.ui.ok("/set/data/selected_translation_engines", Some(engines));
+        assert_eq!(translated("星"), expected("groq/v1:French:星", &[]), "another translator, saved: {saved}");
+        // Neither workflow has the consent for the chatbox, and a change in the settings gives none.
+        assert_eq!(run.ui.ok("/get/data/io_flow", None)["chat"]["outputs"][0]["on"], false);
+        assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+        run.ui.stop();
+    }
+}
+
+#[test]
+fn a_provider_that_fails_leaves_the_translation_of_the_built_in_workflow_on() {
+    let run = start(json!({}), None);
+    let mut engines = run.ui.ok("/get/data/selected_translation_engines", None);
+    engines["1"] = json!("DeepL_API");
+    run.ui.ok("/set/data/selected_translation_engines", Some(engines));
+    let core = run.ui.backend.core();
+    assert!(core.activate_workflow(core.default_project(), core.revoke_delivery()));
+    assert_eq!(run.ui.ok("/set/enable/translation", None), true);
+    run.fake.fail("/deepl-free", 503);
+    let mark = run.ui.lines().len();
+    run.chat("m-1", "こんにちは");
+    assert_eq!(run.ui.wait_endpoint(mark, "/run/selected_translation_engines")["result"]["1"], "CTranslate2");
+    // The local model takes over. It is not there in this test, so the original stands in and the
+    // user is told again.
+    let mark = run.ui.lines().len();
+    assert_eq!(run.chat("m-2", "またね")["translations"][0]["message"], "またね");
+    assert_eq!(error_code(&run.ui.wait_endpoint(mark, "/run/error_translation_engine")), "TRANSLATION_ENGINE_LIMIT");
+    assert_eq!(run.ui.ok("/get/data/io_flow", None)["chat"]["translation"]["on"], true);
+    run.ui.stop();
+}
+
+#[test]
 fn imported_outputs_do_not_grant_public_delivery_or_record_unconfirmed_lines() {
     use astarot_core::controller::messages::plan::files::TXT;
     let run = start(json!({"MIC_CONFIRM_BEFORE_SEND":true,"SEND_MESSAGE_TO_VRC":false}), None);
@@ -1431,17 +1618,16 @@ fn plugin_chatbox_with(folder: Option<&std::path::Path>) -> (Run, astarot_core::
     let sink = p.graph.add_node("core.chatbox", [600, 0]).unwrap();
     p.graph.connect_ports(&input, "text", &plugin, "text").unwrap();
     p.graph.connect_ports(&plugin, "text", &sink, "text").unwrap();
-    core.install_plugin(folder, None).unwrap().bind(&mut p, &plugin).unwrap();
-    let mut p = core.save_project(p).unwrap();
-    assert!(core.plugin_proposal(&p, &plugin).is_err());
+    let program = folder.map_or_else(|| Ok(Candidate::example()), Candidate::read).unwrap();
+    core.install_plugin(&program, None).unwrap().entry.bind(&mut p, &plugin).unwrap();
+    assert_eq!(core.enable_plugin(&mut p, &plugin), Err(Refusal::Chatbox));
     let target = p.graph.nodes.iter_mut().find(|n| n.id == sink).unwrap();
     target.settings.insert("consentConfirmed".into(), json!(true));
     assert!(p.graph.set_node_enabled(&sink, true).is_err());
-    assert!(core.plugin_proposal(&p, &plugin).is_err());
+    assert_eq!(core.enable_plugin(&mut p, &plugin), Err(Refusal::Chatbox));
     p.graph.nodes.iter_mut().find(|n| n.id == sink).unwrap().confirm_consent();
     p.graph.set_node_enabled(&sink, true).unwrap();
-    let shown = core.plugin_proposal(&p, &plugin).unwrap();
-    core.approve_plugin(&mut p, &shown).unwrap();
+    core.enable_plugin(&mut p, &plugin).unwrap();
     let p = core.save_project(p).unwrap();
     assert!(core.select_project(p.clone(), core.revoke_delivery()));
     (run, p, plugin, sink)
@@ -1498,7 +1684,7 @@ fn plugin_retired_installation_cannot_send_pending_chatbox_output() {
         osc.hold_sends(true);
         let mark = run.ui.send("/run/send_message_box", Some(json!({"id":"held", "message":"pending"})));
         eventually("plugin output waiting for OSC", || osc.sends_waiting.load(std::sync::atomic::Ordering::SeqCst) == 1);
-        let changed = if replace { core.install_plugin(None, Some(&entry)).map(drop) } else { core.remove_plugin(&entry) };
+        let changed = if replace { core.install_plugin(&Candidate::example(), Some(&entry)).map(drop) } else { core.remove_plugin(&entry) };
         osc.hold_sends(false);
         changed.unwrap();
         let answer = run.ui.wait_endpoint(mark, "/run/send_message_box");
@@ -1521,6 +1707,26 @@ fn plugin_filtered_chatbox_result_reports_output_failure() {
 
 #[cfg(unix)]
 #[test]
+fn plugin_failure_names_the_node_and_the_plugin_in_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = json!({"id":"broken","version":"1","license":"MIT","os":std::env::consts::OS,
+        "arch":std::env::consts::ARCH,"program":"child","protocol":1,"kind":"text.final"});
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(dir.path().join("child"), "#!/bin/sh\n/bin/cat >/dev/null\nexit 9\n").unwrap();
+    let (run, _, plugin, _) = plugin_chatbox_with(Some(dir.path()));
+    run.chat("one", "private words");
+    run.ui.flush_log();
+    let log = run.process_log();
+    let line = log.lines().find(|line| line.contains("Final text plugin stopped")).expect("the failure is in the log");
+    for part in ["\"broken\"", &format!("\"{plugin}\""), "\"Exit\""] {
+        assert!(line.contains(part), "{part} is not in {line}");
+    }
+    assert!(!log.contains("private words"));
+    run.ui.stop();
+}
+
+#[cfg(unix)]
+#[test]
 fn plugin_blank_chatbox_result_reports_output_failure() {
     let dir = tempfile::tempdir().unwrap();
     let manifest = json!({"id":"blank","version":"1","license":"MIT","os":std::env::consts::OS,
@@ -1536,4 +1742,51 @@ echo '{"text":"   "}'
     assert_eq!(run.ui.backend.core().plugin_fault(p.id, &plugin), None);
     assert_eq!(answer["result"]["output_failures"], json!([{"output":"osc", "error_code":"MESSAGE_OUTPUT_FAILED"}]));
     assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+}
+
+/// A plugin that holds its answer keeps back its own chatbox line alone. The child answers only
+/// after every other output has arrived, so an output that waited for it would never come.
+#[cfg(unix)]
+#[test]
+fn plugin_at_work_holds_back_only_its_own_chatbox_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = json!({"id":"held","version":"1","license":"MIT","os":std::env::consts::OS,
+        "arch":std::env::consts::ARCH,"program":"child","protocol":1,"kind":"text.final"});
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    let answer = dir.path().join("answer");
+    std::fs::write(dir.path().join("child"), format!(r#"#!/bin/sh
+/bin/cat >/dev/null
+while [ ! -e '{}' ]; do /bin/sleep 0.01; done
+echo '{{"text":"changed"}}'
+"#, answer.display())).unwrap();
+    let (run, p, plugin, _) = plugin_chatbox_with(Some(dir.path()));
+    let core = run.ui.backend.core();
+    core.config().set("OVERLAY_LARGE_LOG", json!(true)).unwrap();
+    let (seen, arrived) = std::sync::mpsc::channel();
+    let spoken = seen.clone();
+    core.set_message_hooks(
+        Some(Arc::new(move |event: &OverlayMessage| {
+            seen.send(format!("{:?}", event.log)).unwrap();
+            Ok(())
+        })),
+        Some(Arc::new(move |event: &SpokenMessage| {
+            spoken.send(format!("{:?}", event.stage)).unwrap();
+            Ok(())
+        })),
+    );
+    let (_, stream) = websocket("127.0.0.1", run.websocket_port, Some("test-token"));
+    let mut stream = stream.unwrap();
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id":"one","message":"hello"})));
+    let outputs: Vec<String> = (0..3).map_while(|_| arrived.recv_timeout(Duration::from_secs(10)).ok()).collect();
+    let event = read_text(&mut stream, Duration::from_secs(10));
+    let fault = core.plugin_fault(p.id, &plugin);
+    let sent = run.chatbox_text(Duration::from_millis(50));
+    std::fs::write(&answer, "").unwrap();
+    assert_eq!(outputs, ["Original", "Translated", "Large"]);
+    assert_eq!(serde_json::from_str::<Value>(&event.unwrap()).unwrap()["message"], "hello");
+    assert_eq!((fault, sent), (None, None), "the outputs came while the plugin was at work");
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("changed"));
+    run.ui.stop();
 }

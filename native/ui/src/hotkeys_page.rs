@@ -15,21 +15,25 @@
 //!
 //! The page changes no key by being shown.
 
+use std::cell::Cell;
+
 use astarot_core::config::{Config, keys, schema::TALK_AI_HOTKEYS};
 use astarot_i18n::keys::config_page::hotkeys as text;
 use astarot_i18n::keys::cpui::settings::hotkeys as own_text;
 use astarot_i18n::keys::config_page::saved_phrases as phrase_text;
+use astarot_i18n::keys::config_page::experimental_features::items as feature_text;
 use astarot_i18n::keys::{main_page, quick_chat};
 use astarot_i18n::tr;
 use astarot_platform::hotkey::ShortcutStatus;
 use astarot_platform::{Chord, HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
-use cpui::{Key, KeyCode, Shortcut, Ui};
-use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use cpui::{IconName, Key, KeyCode, Shortcut, Sizing, Ui};
+use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, TrailingControl, setting_group, setting_row_trailing, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, endpoint};
+use crate::drawn_button::{HotkeyFace, drawn_button};
 use crate::setting_rows::{Writes, land, said_under};
-use crate::settings_frame::{PageUi, sections};
+use crate::settings_frame::{PageUi, REPEAT_GAP, sections};
 
 /// The hotkey actions (the names in `HOTKEYS`) this app carries out. Only these are bound and
 /// shown: a key bound for nothing would be taken from every other program for no effect.
@@ -82,10 +86,6 @@ pub(crate) fn quick_chat_default(saved: &Value) -> Option<Value> {
 }
 /// The actions of the "Window and feature toggles" part, in the page's "More settings" fold.
 const TOGGLES: [&str; 6] = ["toggle_vrct_visibility", "toggle_translation", "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc"];
-
-/// How long after the key that started a wait the same key still counts as held: longer than
-/// a keyboard's delay before it repeats.
-const REPEAT_GAP: std::time::Duration = std::time::Duration::from_millis(1200);
 
 /// Whether `key` presses a button: the key that may have started a wait for keys.
 fn is_starter_key(key: KeyCode) -> bool {
@@ -211,6 +211,23 @@ pub fn names_of(shortcut: &Shortcut) -> Option<Vec<String>> {
     Some(names)
 }
 
+/// Why keys that `owner` has cannot be given to another action. An action whose experimental feature is
+/// off has no row to clear its keys in, so the words name the feature to turn on first.
+fn taken_words(owner: &str, keys: &str, config: &Config) -> String {
+    let action = action_label(owner);
+    if served_actions(config).contains(&owner) {
+        return tr!(own_text::TAKEN, keys = keys, action = action).to_string();
+    }
+    let feature = if !TALK_AI_HOTKEYS.contains(&owner) {
+        feature_text::saved_phrases::LABEL
+    } else if !config.read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled() {
+        feature_text::talk_ai_conversation::LABEL
+    } else {
+        feature_text::talk_ai_proxy::LABEL
+    };
+    tr!(own_text::TAKEN_WHILE_OFF, keys = keys, action = action, feature = feature.to_string()).to_string()
+}
+
 /// The action other than `action` whose saved keys are the same chord as `chord`.
 pub fn taken_by(saved: &Value, action: &str, chord: &Chord) -> Option<String> {
     let actions = saved.as_object()?;
@@ -218,6 +235,11 @@ pub fn taken_by(saved: &Value, action: &str, chord: &Chord) -> Option<String> {
         let names = saved_keys(saved, name)?;
         (Chord::from_keys(&names).ok()? == *chord).then(|| name.clone())
     })
+}
+
+/// What is said of an action whose saved keys could not be bound.
+pub(crate) fn unbound_words(action: &str, keys: &str) -> String {
+    tr!(text::ERROR_FAILED_TO_REGISTER_AT_LAUNCH, action_name = action_label(action), hotkey = keys).to_string()
 }
 
 /// Replace the saved keys of the actions in `served`. A desktop portal reports
@@ -275,7 +297,7 @@ pub(crate) fn desktop_controls(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut P
         ShortcutStatus::Empty => {}
         ShortcutStatus::Pending => status_readout(ui, theme, ReadoutTone::Info, &own_text::DESKTOP_PENDING.to_string()),
         ShortcutStatus::Active { configurable: true, .. } => {
-            let configure = ui.button(own_text::DESKTOP_CONFIGURE.to_string()).small().ghost().response();
+            let configure = ui.button(own_text::DESKTOP_CONFIGURE.to_string()).small().outline().response();
             page.tab_stop(&configure);
             if configure.clicked() { desktop.configure(); }
         }
@@ -287,7 +309,7 @@ pub(crate) fn desktop_controls(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut P
                 _ => own_text::DESKTOP_FAILED.to_string(),
             };
             status_readout(ui, theme, ReadoutTone::Warning, &words);
-            let retry = ui.button(own_text::DESKTOP_RETRY.to_string()).small().ghost().response();
+            let retry = ui.button(own_text::DESKTOP_RETRY.to_string()).small().outline().response();
             page.tab_stop(&retry);
             if retry.clicked() { desktop.retry(); }
         }
@@ -317,6 +339,8 @@ pub struct HotkeysPage {
     paused: bool,
     /// The actions whose saved keys could not be bound the last time, with the keys.
     unbound: Vec<(String, String)>,
+    /// Those of them whose keys another program holds and that no notice has told yet.
+    newly_unbound: Vec<(String, String)>,
     /// The button that opens Quick Chat was pressed: its host opens the window.
     open_quick_chat: bool,
 }
@@ -339,6 +363,12 @@ impl HotkeysPage {
     /// Whether the button that opens Quick Chat was pressed since the last call.
     pub fn take_open_quick_chat(&mut self) -> bool {
         std::mem::take(&mut self.open_quick_chat)
+    }
+
+    /// The actions whose keys another program turned out to hold since the last call, with the
+    /// keys. One that still could not be bound the next time is not among them again.
+    pub fn take_newly_unbound(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.newly_unbound)
     }
 
     /// Once a frame while the page is shown: takes the core's answers.
@@ -370,14 +400,31 @@ impl HotkeysPage {
             }
         }
         self.paused = false;
+        self.bind(config, hotkeys);
+    }
+
+    fn bind(&mut self, config: &Config, hotkeys: &dyn HotkeyService) {
+        let failed = bind_saved_hotkeys(hotkeys, &config.hotkeys().hotkeys, &served_actions(config));
+        self.could_not_bind(config, failed);
+    }
+
+    /// Keeps which actions [`bind_saved_hotkeys`] could not bind, to say so under their rows.
+    pub fn could_not_bind(&mut self, config: &Config, failed: Vec<(String, HotkeyError)>) {
         let saved = config.hotkeys().hotkeys;
-        self.unbound = bind_saved_hotkeys(hotkeys, &saved, &served_actions(config))
-            .into_iter()
-            .map(|(action, _)| {
-                let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
-                (action, keys)
-            })
-            .collect();
+        let mut unbound = Vec::new();
+        for (action, error) in failed {
+            // No key works in this session: the page says that once, over the rows.
+            if error == HotkeyError::Unsupported {
+                continue;
+            }
+            let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
+            let failed = (action, keys);
+            if matches!(error, HotkeyError::AlreadyRegistered(_)) && !self.unbound.contains(&failed) {
+                self.newly_unbound.push(failed.clone());
+            }
+            unbound.push(failed);
+        }
+        self.unbound = unbound;
     }
 
     /// Another page that sets keys is shown (the Saved phrases page): the hotkeys are paused
@@ -397,40 +444,28 @@ impl HotkeysPage {
     /// paused ([`Self::pause`]): the Saved phrases page draws each phrase's key with it.
     #[allow(clippy::too_many_arguments)]
     pub fn action_row(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, action: &'static str, config: &Config, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
-        let saved = config.hotkeys().hotkeys;
         let ready = link.is_some_and(CoreLink::is_ready);
         let busy = self.writes.has_pending();
-        self.row(ui, theme, page, action, &saved, link, hotkeys, ready, busy);
+        self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
     }
 
     /// Binds the saved keys of the actions served now again, where the page is not shown and the
     /// actions served changed: the Saved phrases feature was turned on or off.
     pub fn rebind(&mut self, config: &Config, hotkeys: &dyn HotkeyService) {
-        if self.paused {
-            return;
+        if !self.paused {
+            self.bind(config, hotkeys);
         }
-        let saved = config.hotkeys().hotkeys;
-        let served = served_actions(config);
-        self.unbound = bind_saved_hotkeys(hotkeys, &saved, &served)
-            .into_iter()
-            .map(|(action, _)| {
-                let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
-                (action, keys)
-            })
-            .collect();
     }
 
     /// Takes the keys `names` for `action`: checks them, tries them, and sends them.
-    fn take(&mut self, action: &'static str, names: Vec<String>, saved: &Value, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
-        let label = action_label(action);
-        let in_use = |keys: &str| tr!(text::ERROR_IN_USE, action_name = &label, hotkey = keys).to_string();
+    fn take(&mut self, action: &'static str, names: Vec<String>, config: &Config, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
         let keys = shown_keys(&names);
         let Ok(chord) = Chord::from_keys(&names) else {
             self.said = Some((action, Said::Refused(own_text::KEY_UNUSABLE.to_string())));
             return;
         };
-        if taken_by(saved, action, &chord).is_some() {
-            self.said = Some((action, Said::Refused(in_use(&keys))));
+        if let Some(owner) = taken_by(&config.hotkeys().hotkeys, action, &chord) {
+            self.said = Some((action, Said::Refused(taken_words(&owner, &keys, config))));
             return;
         }
         // On Windows and X11, the keys are tried first: the system or another
@@ -442,7 +477,8 @@ impl HotkeysPage {
                     let _ = hotkeys.unregister(&trial);
                 }
                 Err(_) => {
-                    self.said = Some((action, Said::Refused(in_use(&keys))));
+                    let words = tr!(text::ERROR_IN_USE, action_name = action_label(action), hotkey = keys).to_string();
+                    self.said = Some((action, Said::Refused(words)));
                     return;
                 }
             }
@@ -469,13 +505,12 @@ impl HotkeysPage {
         } else {
             self.left(config, link, hotkeys);
         }
-        let saved = config.hotkeys().hotkeys;
         let ready = link.is_some_and(CoreLink::is_ready);
         // One change at a time: every row waits while one is on its way.
         let busy = SERVED.iter().any(|action| self.writes.is_pending(row_id(action)));
 
         page.section(ui, sections::HOTKEYS_STOP, |ui, page| {
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+            ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
                 if self.paused {
                     status_readout(ui, theme, ReadoutTone::Info, &text::DISABLED_NOTICE.to_string());
                 }
@@ -485,17 +520,17 @@ impl HotkeysPage {
                 }
                 setting_group(ui, theme, &text::SECTION_LABEL_STOP.to_string(), |ui| {
                     for action in STOP {
-                        self.row(ui, theme, page, action, &saved, link, hotkeys, ready, busy);
+                        self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
                     }
                 });
             });
         });
         page.section(ui, sections::HOTKEYS_QUICK_CHAT, |ui, page| {
             setting_group(ui, theme, &text::SECTION_LABEL_QUICK_CHAT.to_string(), |ui| {
-                self.row(ui, theme, page, QUICK_CHAT, &saved, link, hotkeys, ready, busy);
+                self.row(ui, theme, page, QUICK_CHAT, config, link, hotkeys, ready, busy);
                 // The window opens from here too, with or without a key: as its hotkey
                 // opens it, while the hotkeys are paused for this page.
-                let open = ui.button(quick_chat::OPEN.to_string()).small().ghost().response();
+                let open = ui.button(quick_chat::OPEN.to_string()).small().outline().response();
                 page.tab_stop(&open);
                 if open.clicked() {
                     self.open_quick_chat = true;
@@ -512,11 +547,11 @@ impl HotkeysPage {
                             if action == "talk_ai_resume" {
                                 if features.talk_ai_proxy_enabled() {
                                     page.section(ui, sections::HOTKEYS_PROXY, |ui, page| {
-                                        self.row(ui, theme, page, action, &saved, link, hotkeys, ready, busy);
+                                        self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
                                     });
                                 }
                             } else {
-                                self.row(ui, theme, page, action, &saved, link, hotkeys, ready, busy);
+                                self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
                             }
                         }
                     });
@@ -525,7 +560,7 @@ impl HotkeysPage {
             page.section(ui, sections::HOTKEYS_TOGGLES, |ui, page| {
                 setting_group(ui, theme, &text::SECTION_LABEL_TOGGLES.to_string(), |ui| {
                     for action in TOGGLES {
-                        self.row(ui, theme, page, action, &saved, link, hotkeys, ready, busy);
+                        self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
                     }
                 });
             });
@@ -541,95 +576,129 @@ impl HotkeysPage {
         theme: &SegalTheme,
         page: &mut PageUi<'_>,
         action: &'static str,
-        saved: &Value,
+        config: &Config,
         link: Option<&CoreLink>,
         hotkeys: &dyn HotkeyService,
         ready: bool,
         busy: bool,
     ) {
+        let saved = &config.hotkeys().hotkeys;
         let label = action_label(action);
         let keys = saved_keys(saved, action);
         let id = row_id(action);
         let recording = self.recording == Some(action);
         let disabled = !ready || busy;
         let description = (action == QUICK_CHAT).then(|| quick_chat::SHORTCUT_HINT.to_string());
-        setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+        // The button of the keys, and whether the ✕ beside it was pressed.
+        let pressed: Cell<Option<cpui::Response>> = Cell::new(None);
+        let cleared = Cell::new(false);
+        let control = |ui: &mut Ui<'_>| {
             let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let words = if recording {
-                        text::INPUT_PLACEHOLDER.to_string()
-                    } else {
-                        keys.as_deref().map(shown_keys).unwrap_or_else(|| text::UNASSIGNED_PLACEHOLDER.to_string())
-                    };
-                    let said = [label.as_str(), words.as_str()].join(": ");
-                    let field = ui.button(&words).small().ghost().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
-                    land(ui, page, id, &field, disabled);
-                    focused |= field.focused();
-                    if recording {
-                        self.listen(ui, action, &field, saved, link, hotkeys);
-                    } else if field.clicked() && !disabled {
-                        // The button waits for keys; it keeps the keyboard, so that the keys
-                        // pressed next come to it.
-                        self.recording = Some(action);
-                        // Started by the keyboard: the key that pressed the button is noted.
-                        let started_by = ui
-                            .input()
-                            .shortcuts
-                            .iter()
-                            .find(|shortcut| shortcut.mods == cpui::Mods::default() && is_starter_key(shortcut.key))
-                            .map(|shortcut| shortcut.key);
-                        self.starter = started_by.map(|key| (key, std::time::Instant::now()));
-                        self.said = None;
-                        ui.focus(&field);
-                    }
+            ui.row().gap(theme.spacing.xsmall).items_center().children(|ui| {
+                let words = if recording {
+                    text::INPUT_PLACEHOLDER.to_string()
+                } else {
+                    keys.as_deref().map(shown_keys).unwrap_or_else(|| text::UNASSIGNED_PLACEHOLDER.to_string())
+                };
+                let said = [label.as_str(), words.as_str()].join(": ");
+                let face = match keys.as_deref() {
+                    _ if recording => HotkeyFace::Waiting(&words),
+                    Some(keys) => HotkeyFace::Keys(keys),
+                    None => HotkeyFace::Unassigned(&words),
+                };
+                let factor = theme.ui_scaling_percent as f32 / 100.0;
+                let size = (Sizing::from(face.width(ui, theme, factor)), ui.theme().control_height_sm);
+                let field = drawn_button(ui, theme, size, |painter| face.paint(painter, theme, factor, disabled), |ui| {
+                    ui.button(&words).small().ghost().w_fill().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response()
+                });
+                land(ui, page, id, &field, disabled);
+                focused |= field.focused();
+                pressed.set(Some(field));
+                // A saved value this screen cannot read is still keys to clear. With none saved
+                // there is nothing to clear and nothing to press: the words end the row.
+                if saved.get(action).is_some_and(|keys| !keys.is_null()) {
                     let clear_words = tr!(quick_chat::CLEAR_SHORTCUT, action = &label).to_string();
-                    // A saved value this screen cannot read is still keys to clear: only an
-                    // action with none saved has nothing to clear.
-                    let cannot_clear = disabled || saved.get(action).is_none_or(Value::is_null);
-                    let clear = ui.button(own_text::CLEAR.to_string()).small().ghost().disabled(cannot_clear).aria_label(&clear_words).row_description(description.as_deref()).response();
-                    if !cannot_clear {
+                    let clear = ui
+                        .button("")
+                        .icon(IconName::Close)
+                        .icon_only()
+                        .small()
+                        .ghost()
+                        .disabled(disabled)
+                        .aria_label(&clear_words)
+                        .row_description(description.as_deref())
+                        .tooltip(&clear_words)
+                        .response();
+                    if !disabled {
                         page.tab_stop(&clear);
                     }
                     focused |= clear.focused();
-                    if clear.clicked() && !cannot_clear {
-                        self.recording = None;
-                        self.send(action, Value::Null, link);
+                    if clear.clicked() && !disabled {
+                        cleared.set(true);
+                        // The ✕ goes away with the keys.
+                        page.hand_over(ui, &field);
                     }
-                });
-                if let Some(ShortcutStatus::Active { assigned, .. }) = hotkeys.desktop().map(|desktop| desktop.status()) {
-                    if let Some(actual) = assigned.get(action) {
-                        let words = tr!(own_text::DESKTOP_ASSIGNED, keys = actual).to_string();
-                        status_readout(ui, theme, ReadoutTone::Info, &words);
-                    } else if keys.is_some() {
-                        status_readout(ui, theme, ReadoutTone::Warning, &own_text::DESKTOP_UNASSIGNED.to_string());
-                    }
-                }
-                if self.recording == Some(action) {
-                    status_readout(ui, theme, ReadoutTone::Info, &own_text::RECORDING_HINT.to_string());
-                }
-                let refused = match &self.said {
-                    Some((said_for, Said::Refused(words))) if *said_for == action => Some(words.as_str()),
-                    _ => None,
-                };
-                said_under(ui, theme, refused, self.writes.refusal(id));
-                if action == QUICK_CHAT && keys.is_none() && let Some(owner) = quick_chat_conflict(saved) {
-                    let words = tr!(own_text::QUICK_CHAT_CONFLICT, action = action_label(&owner)).to_string();
-                    status_readout(ui, theme, ReadoutTone::Info, &words);
-                }
-                if let Some((_, keys)) = self.unbound.iter().find(|(unbound, _)| unbound == action) {
-                    let words = tr!(text::ERROR_FAILED_TO_REGISTER_AT_LAUNCH, action_name = &label, hotkey = keys).to_string();
-                    status_readout(ui, theme, ReadoutTone::Warning, &words);
                 }
             });
             focused
+        };
+        setting_row_trailing(ui, theme, &label, description.as_deref(), TrailingControl::Button, control, |ui| {
+            if let Some(field) = pressed.take() {
+                if recording {
+                    self.listen(ui, action, &field, config, link, hotkeys);
+                } else if field.clicked() && !disabled {
+                    // The button waits for keys; it keeps the keyboard, so that the keys
+                    // pressed next come to it.
+                    self.recording = Some(action);
+                    // Started by the keyboard: the key that pressed the button is noted.
+                    let started_by = ui
+                        .input()
+                        .shortcuts
+                        .iter()
+                        .find(|shortcut| shortcut.mods == cpui::Mods::default() && is_starter_key(shortcut.key))
+                        .map(|shortcut| shortcut.key);
+                    self.starter = started_by.map(|key| (key, std::time::Instant::now()));
+                    self.said = None;
+                    ui.focus(&field);
+                }
+            }
+            if cleared.get() {
+                self.recording = None;
+                self.send(action, Value::Null, link);
+            }
+            if let Some(ShortcutStatus::Active { assigned, .. }) = hotkeys.desktop().map(|desktop| desktop.status()) {
+                if let Some(actual) = assigned.get(action) {
+                    let words = tr!(own_text::DESKTOP_ASSIGNED, keys = actual).to_string();
+                    status_readout(ui, theme, ReadoutTone::Info, &words);
+                } else if keys.is_some() {
+                    status_readout(ui, theme, ReadoutTone::Warning, &own_text::DESKTOP_UNASSIGNED.to_string());
+                }
+            }
+            if self.recording == Some(action) {
+                status_readout(ui, theme, ReadoutTone::Info, &own_text::RECORDING_HINT.to_string());
+            }
+            let refused = match &self.said {
+                Some((said_for, Said::Refused(words))) if *said_for == action => Some(words.as_str()),
+                _ => None,
+            };
+            if let Some(refused) = refused {
+                status_readout(ui, theme, ReadoutTone::Warning, refused);
+            }
+            said_under(ui, theme, None, self.writes.refusal(id));
+            if action == QUICK_CHAT && keys.is_none() && let Some(owner) = quick_chat_conflict(saved) {
+                let words = tr!(own_text::QUICK_CHAT_CONFLICT, action = action_label(&owner)).to_string();
+                status_readout(ui, theme, ReadoutTone::Info, &words);
+            }
+            if let Some((_, keys)) = self.unbound.iter().find(|(unbound, _)| unbound == action) {
+                status_readout(ui, theme, ReadoutTone::Warning, &unbound_words(action, keys));
+            }
         });
     }
 
     /// While the row of `action` waits for keys: takes the first key pressed with the modifiers
     /// held, or stops waiting on Esc, on Tab, on a press of the pointer elsewhere, or on a press
     /// of the button itself.
-    fn listen(&mut self, ui: &mut Ui<'_>, action: &'static str, field: &cpui::Response, saved: &Value, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
+    fn listen(&mut self, ui: &mut Ui<'_>, action: &'static str, field: &cpui::Response, config: &Config, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
         // The first key of the frame that counts ends the wait. The key that started the wait,
         // alone, within REPEAT_GAP of its last coming, is that key repeating while it is held:
         // it is passed over, and the keys after it in the same frame are looked at. Pressed
@@ -656,7 +725,7 @@ impl HotkeysPage {
             self.recording = None;
             if !matches!(shortcut.key, KeyCode::Named(Key::Escape | Key::Tab)) {
                 match names_of(&shortcut) {
-                    Some(names) => self.take(action, names, saved, link, hotkeys),
+                    Some(names) => self.take(action, names, config, link, hotkeys),
                     None => self.said = Some((action, Said::Refused(own_text::KEY_UNUSABLE.to_string()))),
                 }
             }

@@ -18,9 +18,11 @@ You do not need administrator rights. Automatic setup uses PipeWire and systemd 
 
 ### What the app does
 
-- Creates and enables three user services, `astarot-managed-source`, `astarot-managed-tts` and `astarot-managed-vc`, in <CopyText>\~/.config/systemd/user/</CopyText>.
+- Creates and enables three user services, `astarot-managed-source`, `astarot-managed-tts` and `astarot-managed-vc`, in <CopyText>\~/.config/systemd/user/</CopyText>. If `$XDG_CONFIG_HOME` is set, they go to `systemd/user` in that folder.
 - Keeps the virtual microphone after ASTAROT exits. At your next login it is created again, muted.
 - If a working virtual microphone already exists, it uses that one instead of making a new one.
+- Stops and deletes the `vrct-managed-*` services that ASTAROT 0.6.0 or earlier made, and makes them again under the new names. Afterward, choose the microphone again in VRChat.
+- Leaves a service alone if its content differs from what ASTAROT wrote, and reports a conflict ([`managed_setup_conflict`](./error-messages#managed)).
 
 ### What the app does not do
 
@@ -32,6 +34,10 @@ You do not need administrator rights. Automatic setup uses PipeWire and systemd 
 
 "Mute now" under "Device" → "More settings" → "Audio route" stops speech, the voice changer and the Talk AI's answer going through this virtual microphone. Press "Unmute" to unmute. When you start ASTAROT again, it starts muted.
 
+Quitting ASTAROT mutes the virtual microphone. If ASTAROT is force-quit or the PC loses power, the virtual microphone keeps the state it had. When it was unmuted, sound that another app plays into it still reaches VRChat until you start ASTAROT again.
+
+If PipeWire itself stops, the virtual microphone goes away with it. Afterward, check which microphone is chosen in VRChat.
+
 ## Removing the virtual microphone
 
 1. Quit ASTAROT.
@@ -42,6 +48,47 @@ You do not need administrator rights. Automatic setup uses PipeWire and systemd 
 systemctl --user disable --now astarot-managed-source.service astarot-managed-tts.service astarot-managed-vc.service
 ```
 
+## Set it up by hand without systemd {#manual-setup}
+
+Automatic setup needs systemd user services. On a system without systemd, you can have PipeWire make the same virtual microphone from a configuration file. This setup was tested on a PC with systemd, not on one without it.
+
+::: warning This interrupts all sound
+Restarting PipeWire cuts the sound of every app for a moment, VRChat and wireless VR streaming included. Do it when that is all right.
+:::
+
+1. Get `90-astarot-managed.conf`. In the tar.gz, deb and rpm packages it is in `_internal/config/pipewire` inside the app's folder (`/opt/astarot` for deb and rpm). If you use the AppImage, download [the file from the 0.9.0 source](https://github.com/kein5/astarot/blob/v0.9.0/config/pipewire/90-astarot-managed.conf).
+2. Copy it to PipeWire's configuration folder. If a file with the same name is already there, check what is in it before you replace it.
+
+   ```sh
+   mkdir -p ~/.config/pipewire/pipewire.conf.d
+   cp 90-astarot-managed.conf ~/.config/pipewire/pipewire.conf.d/
+   ```
+
+3. If you placed `90-vrct-managed.conf` for ASTAROT 0.6.0 or earlier, delete it from the same folder. ASTAROT 0.9.0 and later do not read the names it makes.
+4. Connect your headphones or speakers, then restart PipeWire. Logging out and in again also works.
+5. Check that your headphones or speakers are still the default output, with `wpctl status`. Do not choose the virtual microphone's input as the default output, because every app's sound would go to VRChat.
+6. In ASTAROT, set "Audio route" to "Managed virtual microphone (Linux)" and press "Unmute". In VRChat, choose "ASTAROT Managed Virtual Microphone" as your microphone.
+
+To undo it, press "Mute now", set "Audio route" to "Existing external cable" and choose another microphone in VRChat. Then delete `90-astarot-managed.conf` from the folder and restart PipeWire. Delete only that file, not the whole folder.
+
 ## Using an existing external cable
 
 If you already have a virtual cable, set "Audio route" to "Existing external cable" and choose the cable under "Output device" on the "Text to speech (TTS)" page. In VRChat, choose the cable's recording end as your microphone. On this route, the voice changer (RVC) cannot start, and "Mute now" stops ASTAROT's speech plus the Talk AI's spoken answer when the output device's name is recognized as a virtual cable (unrecognized loopback or cable names and answers on headphones or speakers continue).
+
+### Make a temporary cable {#temporary-cable}
+
+If you have no virtual cable and only want one for a while, PipeWire's `pw-loopback` can make one. It goes away when you stop the command.
+
+1. Connect your headphones or speakers first, and check with `wpctl status` that VRChat's sound goes to them. If `Dummy Output` is the only output, do not go on: the game's sound could move to the new cable and be sent to VRChat.
+2. Run this command in a terminal and leave it running.
+
+   ```sh
+   pw-loopback \
+     --capture-props='media.class=Audio/Sink node.name=voice.cable.sink node.description="Voice Cable Input" audio.position=[MONO]' \
+     --playback-props='media.class=Audio/Source node.name=voice.cable.source node.description="Voice Cable Output" audio.position=[MONO] node.passive=true'
+   ```
+
+3. In ASTAROT, press "Refresh devices" on the "Text to speech (TTS)" page and choose "Voice Cable Input" as "Output device". In VRChat, choose "Voice Cable Output" as your microphone.
+4. Check with `wpctl status` that the default output and input are still your own devices. While your headphones are disconnected, the system may choose the cable instead.
+
+Do not send your microphone or the game's sound straight into the cable. To finish, press Ctrl+C in the terminal.

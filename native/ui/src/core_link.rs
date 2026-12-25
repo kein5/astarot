@@ -21,8 +21,7 @@
 //!
 //! # Nothing goes back
 //!
-//! - A change older than the one kept is not taken, so the slices only move forward
-//!   (as `src-tauri/src/ui_state.rs` takes them).
+//! - A change older than the one kept is not taken, so the slices only move forward.
 //! - A [`RequestSlot`] belongs to one control. Sending from it again gives up the request before,
 //!   so the answer to an earlier choice never arrives after the answer to a later one. This is the
 //!   matching of request ids `RealtimeController` does for its stop and its caption switch, for
@@ -142,13 +141,11 @@ const NEWEST_ONLY: [&str; 6] = [
 /// How many of the lines the core sent by itself are kept for the screens to read.
 const PUSHES_KEPT: usize = 256;
 
-/// Keep the latest state even after the ordered queue fills up. In particular,
-/// the VR page can be switched on long after the overlay announces its layout.
-const STATE_LINES: [&str; 4] = [
+/// Keep the latest state even after the ordered queue fills up.
+const STATE_LINES: [&str; 3] = [
     "/run/enable_osc_query",
     "/run/steamvr_auto_launch",
     "/run/software_update_info",
-    "/run/vr_panel_layout",
 ];
 
 /// A line the core sent by itself: a notification, or a refusal no request asked for by id.
@@ -1011,7 +1008,7 @@ impl CoreLink {
 
     /// Sends a request and keeps its answer for [`CoreLink::take_reply`]. Take the answer or
     /// [`forget`](CoreLink::forget) the request: an answer nobody takes is kept as long as the
-    /// link. `/run/feed_watchdog` answers without the id; send it with [`CoreLink::send`].
+    /// link.
     pub fn request(&self, endpoint: &str, data: Option<&Value>) -> RequestId {
         let (id, send) = self.shared.begin(endpoint);
         if send {

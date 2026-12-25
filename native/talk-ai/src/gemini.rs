@@ -38,17 +38,12 @@ pub fn start(key: Key, settings: Settings, on_update: OnUpdate) -> Talk {
     start_at(URL.into(), Network::SystemProxy, Duration::from_secs(10), key, settings, on_update)
 }
 
-/// [`start`] at another address and network: the app passes [`URL`] and the system's proxy, and its
-/// tests a loopback service.
-pub fn start_to(url: String, network: Network, key: Key, settings: Settings, on_update: OnUpdate) -> Talk {
-    start_at(url, network, Duration::from_secs(10), key, settings, on_update)
-}
-
 fn start_at(url: String, network: Network, wait: Duration, key: Key, settings: Settings, on_update: OnUpdate) -> Talk {
     session::start(Box::new(Gemini::new(settings)), wait, move |cancel| connection::open_gemini(&url, key, network, wait, POLL, cancel), on_update)
 }
 
-/// Private input to the review controller. Never forward these values to avatar or status events.
+/// Private input to the review controller; the words also go to the log page's notice, which is
+/// never logged. Never forward these values to avatar or status events.
 pub enum Observation<'a> {
     Audio(u64),
     Text(u64, &'a str),
@@ -81,6 +76,11 @@ pub(crate) struct Gemini {
 /// The ID the conversation knows an answer by, for its response and its item alike.
 fn answer_id(turn: u64) -> String {
     format!("gemini_{turn}")
+}
+
+/// The turn number of an ID [`answer_id`] made, or `None` for another service's ID.
+pub fn turn_of(item_id: &str) -> Option<u64> {
+    item_id.strip_prefix("gemini_")?.parse().ok()
 }
 
 impl Gemini {
@@ -288,6 +288,11 @@ mod tests {
         // Audio in another format is left.
         let other = json!({ "serverContent": { "modelTurn": { "parts": [{ "inlineData": { "mimeType": "audio/pcm;rate=16000", "data": "AQI=" } }] } } });
         assert_eq!(gemini.read(&other.to_string()), Ok(Vec::new()));
+        assert_eq!(turn_of(&answer_id(0)), Some(0));
+        assert_eq!(turn_of(&answer_id(12)), Some(12));
+        assert_eq!(turn_of("item_1"), None);
+        assert_eq!(turn_of("gemini_"), None);
+        assert_eq!(turn_of("gemini_abc"), None);
     }
 
     #[test]
@@ -366,7 +371,7 @@ mod tests {
         assert_eq!(rx.recv_timeout(wait).unwrap(), Update::Event(Event::StopPlayback));
         assert_eq!(rx.recv_timeout(wait).unwrap(), Update::Event(Event::AnswerDone { status: Status::Cancelled }));
         assert!(talk.stop(wait));
-        assert_eq!(rx.recv_timeout(wait).unwrap(), Update::Closed(Closed::Stopped));
+        assert_eq!(rx.recv_timeout(wait).unwrap(), Update::Closed { reason: Closed::Stopped, playing: false });
         server.join().unwrap();
     }
 }

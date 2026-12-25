@@ -4,7 +4,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,6 +17,10 @@ struct State {
     requests: Mutex<Vec<Value>>,
     /// How long each 20 ms piece of speech waits before it is sent.
     pace: Mutex<Duration>,
+    /// The speech being sent goes on past its length until this is off.
+    endless: AtomicBool,
+    /// Bytes of speech sent, by every request.
+    sent: AtomicUsize,
     /// Down, as a server that crashed: a speech being sent is cut off, and a new request is
     /// closed unanswered.
     down: AtomicBool,
@@ -53,9 +57,10 @@ impl FakeTts {
         })
     }
 
-    /// A VOICEVOX-family engine with one speaker of two styles.
+    /// A VOICEVOX-family engine with one speaker of two styles. It makes no speech:
+    /// [`requests`](Self::requests) holds the paths it was asked for some with.
     pub fn voicevox() -> FakeTts {
-        Self::start(0.1, |_, method, path, _| match (method, path.split('?').next().unwrap_or("")) {
+        Self::start(0.1, |state, method, path, _| match (method, path.split('?').next().unwrap_or("")) {
             ("GET", "/version") => (200, "application/json", Vec::new(), vec![br#""0.26.1""#.to_vec()]),
             ("GET", "/speakers") => (
                 200,
@@ -63,7 +68,10 @@ impl FakeTts {
                 Vec::new(),
                 vec![serde_json::to_vec(&json!([{"name": "Speaker A", "styles": [{"id": 3, "name": "Normal"}, {"id": 7, "name": "Song", "type": "sing"}]}, {"name": "\u{7}bad", "styles": [{"id": 9, "name": "x"}]}])).unwrap()],
             ),
-            _ => (404, "text/plain", Vec::new(), vec![Vec::new()]),
+            _ => {
+                state.requests.lock().unwrap().push(json!(path));
+                (404, "text/plain", Vec::new(), vec![Vec::new()])
+            }
         })
     }
 
@@ -126,14 +134,20 @@ impl FakeTts {
                     if socket.write_all(head.as_bytes()).is_err() {
                         return;
                     }
-                    let pace = *state.pace.lock().unwrap();
-                    for chunk in chunks.into_iter().filter(|c| !c.is_empty()) {
+                    let speech = kind == "audio/pcm";
+                    let last = chunks.last().cloned().filter(|_| speech);
+                    let more = std::iter::from_fn(|| last.clone().filter(|_| state.endless.load(Ordering::SeqCst)));
+                    for chunk in chunks.into_iter().filter(|c| !c.is_empty()).chain(more) {
+                        let pace = *state.pace.lock().unwrap();
                         std::thread::sleep(pace);
                         if state.down.load(Ordering::SeqCst) {
                             return;
                         }
                         if socket.write_all(format!("{:x}\r\n", chunk.len()).as_bytes()).and_then(|()| socket.write_all(&chunk)).and_then(|()| socket.write_all(b"\r\n")).is_err() {
                             return;
+                        }
+                        if speech {
+                            state.sent.fetch_add(chunk.len(), Ordering::SeqCst);
                         }
                     }
                     let _ = socket.write_all(b"0\r\n\r\n");
@@ -150,6 +164,20 @@ impl FakeTts {
     /// How long each piece of speech waits, so that a stop can come while it plays.
     pub fn set_pace(&self, pace: Duration) {
         *self.state.pace.lock().unwrap() = pace;
+    }
+
+    /// Makes the speech being sent go on until this is off, for a test that acts while it plays:
+    /// the speech is not over before the test has acted, and little is left to play after. A
+    /// speech long enough for the first can take more than the 5 s a test waits for its end. Each
+    /// 20 ms of it costs a sleep here and two in the output that records it, and a sleep can take
+    /// a whole tick of 15.6 ms on Windows (#1073).
+    pub fn set_endless(&self, endless: bool) {
+        self.state.endless.store(endless, Ordering::SeqCst);
+    }
+
+    /// Bytes of speech sent so far.
+    pub fn sent(&self) -> usize {
+        self.state.sent.load(Ordering::SeqCst)
     }
 
     /// How many seconds of speech each later request answers with.
@@ -180,6 +208,7 @@ impl FakeTts {
 
 impl Drop for FakeTts {
     fn drop(&mut self) {
+        self.set_endless(false);
         self.stop.store(true, Ordering::SeqCst);
     }
 }

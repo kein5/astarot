@@ -27,8 +27,8 @@ description_ja = "プロセスがループバックのアドレスで応答し�
 
 [[state]]
 id = "Stopping"
-description = "A stop was asked for: the address is withdrawn and the process is being ended and reaped. When the cleanup's waits cannot confirm the process gone, the server stays here while the process is looked for, up to 30 s from the start of the cleanup (#1786)."
-description_ja = "停止を求められたところである。アドレスを取り下げ、プロセスを終わらせて回収している。後始末の待ちでプロセスがなくなったことを確かめられないときは、後始末を始めてから30秒まで、プロセスを探しながらこの状態にとどまる（#1786）。"
+description = "A stop was asked for: the address is withdrawn, the process is being ended and reaped, and the owner is told of the end. An ordinary recognizer with a second GPU recognizer beside it for previews stays here until that second process has ended too. A new start of the profile is refused until this is over. When the cleanup's waits cannot confirm a process gone, the server stays here while the process is looked for, up to 30 s from the start of the cleanup (#1786)."
+description_ja = "停止を求められたところである。アドレスを取り下げ、プロセスを終わらせて回収し、終わったことを持ち主に伝える。逐次認識を並べて動かしていた通常認識のサーバーは、逐次認識のプロセスが終わるまでこの状態にとどまる。これが済むまで、そのプロファイルの新しい起動は断られる。後始末の待ちでプロセスがなくなったことを確かめられないときは、後始末を始めてから30秒まで、プロセスを探しながらこの状態にとどまる（#1786）。"
 
 [[state]]
 id = "Failed"
@@ -101,8 +101,8 @@ from = "Stopping"
 to = "Stopped"
 event = "process ended"
 event_ja = "プロセスが終わった"
-guard = "The process and its standby are known to be gone: at the end of the cleanup's waits, or when a later look finds the process gone. The looks go on until 30 s after the start of the cleanup (#1786)."
-guard_ja = "プロセスと待機の処理がなくなったことを確かめられたとき。後始末の待ちの終わりに確かめられたときと、あとで探してプロセスがなくなったのを見つけたときである。探すのは、後始末を始めてから30秒までである（#1786）。"
+guard = "The owner was told of the end, and the process and its standby are known to be gone: at the end of the cleanup's waits, or when a later look finds the process gone. The looks go on until 30 s after the start of the cleanup (#1786). The process of the second GPU recognizer is looked for in the same way. When it is still there at its limit, the ordinary recognizer says Stopped all the same, and each new start looks for that process again and is refused until it is gone."
+guard_ja = "終わったことを持ち主に伝え、プロセスと待機の処理がなくなったことを確かめられたとき。後始末の待ちの終わりに確かめられたときと、あとで探してプロセスがなくなったのを見つけたときである。探すのは、後始末を始めてから30秒までである（#1786）。逐次認識のプロセスも同じように探す。上限まで残っていたときも通常認識のサーバーは`Stopped`になる。新しい起動はそのたびに逐次認識のプロセスを探し直し、なくなるまで断られる。"
 
 [[transition]]
 id = "stop_unconfirmed"

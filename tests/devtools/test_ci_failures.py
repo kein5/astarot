@@ -67,6 +67,10 @@ class CountTests(unittest.TestCase):
         self.assertFalse(ci_failures.counted(run(3, "w", "push", "feature")))
         self.assertFalse(ci_failures.counted(run(4, "w", "schedule", "main")))
 
+    def test_the_check_that_waits_for_a_label_is_not_counted(self):
+        self.assertTrue((ROOT / ci_failures.WAITS_FOR_A_LABEL).is_file())
+        self.assertFalse(ci_failures.counted(run(1, "w", "pull_request") | {"path": ci_failures.WAITS_FOR_A_LABEL}))
+
     def test_default_branch_reads_repository_metadata(self):
         self.assertEqual(ci_failures.default_branch(lambda path: {"default_branch": "develop"}, "o/r"), "develop")
         self.assertEqual(ci_failures.default_branch(lambda path: {"default_branch": "main"}, "o/r"), "main")

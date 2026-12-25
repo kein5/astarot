@@ -1,7 +1,7 @@
 //! The settings a user saved with the Python backend carry over (Issue #285: 設定の移行).
 //!
-//! For every saved `config.json` in `reference/dump_reference.py`, on Windows and on Linux, the
-//! Rust core must write back the same file the Python backend wrote after its start-up, and
+//! For every saved `config.json` of `native/core/reference/dump_reference.py` (v0.5.2), on Windows
+//! and on Linux, the Rust core must write back the same file the Python backend wrote after its start-up, and
 //! notice the same things (a file moved aside, URLs dropped, the local ASR notice). The expected
 //! results are `tests/data/python_config_reference.json`, written by the Python backend itself.
 //!
@@ -24,7 +24,9 @@
 //! install recognizes through the bundled server since #1266, where Python's default was the
 //! external one: [`with_bundled_realtime_for_new_installs`] adds that to what Python wrote. And
 //! sending to VRChat's chatbox starts off (decided on 2026-12-22), where Python's default was on:
-//! [`with_chatbox_sending_off_unless_saved`] adds that wherever the saved file holds no switch.
+//! [`with_chatbox_sending_off_unless_saved`] adds that wherever the saved file holds no switch. And
+//! the settings of features the core removed are dropped from the file ([`RETIRED_KEYS`]):
+//! [`without_retired`] takes them out of what Python wrote.
 
 use serde_json::{json, Map, Value};
 
@@ -119,29 +121,31 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // OSC_QUERY (#559) too: the Python backend could not turn OSCQuery off. CATALOG_LAYOUT too: the
 // Python backend's UI had no layouts of the model catalogs. The AI translation's temperature and
 // instructions (#392) too: Python sent neither. RELEASE_CHANNEL_CHOSEN (#466) too: Python always
-// took the channel from the version. TRAY_COMPANION_WHEEL_HINT_SHOWN (#536) too: the Python
-// backend's hexagram had no wheel hint. MANAGED_ROUTE_RENAME_NOTICE_PENDING (ADR-014, 2.8) too:
+// took the channel from the version. MANAGED_ROUTE_RENAME_NOTICE_PENDING (ADR-014, 2.8) too:
 // the Python backend's virtual microphone never changed its name. THEME (#965) too: the Python
 // backend's UI had one look. SETTINGS_WINDOW_GEOMETRY (#1236) too: the Python backend's settings
 // were a page of the main window. WEBSOCKET_SPEAKER_NAMES (#1035) too: the Python backend's
 // WebSocket messages named no speaker. START_SPEECH_SERVERS_AT_LAUNCH (#1154) too: the Python
 // backend started a server only from Settings or a switch. SAVED_PHRASES (#445) too, and the
-// hotkeys of its slots: the Python backend had no saved phrases. TRAY_COMPANION_POSITION and
-// TRAY_COMPANION_ROTATION (#1502) too: the Python backend's hexagram stood at the middle of its
-// edge and came out unturned. AVATAR_PARAMETERS (#382) too: the Python backend sent no avatar
+// hotkeys of its slots: the Python backend had no saved phrases. AVATAR_PARAMETERS (#382) too: the Python backend sent no avatar
 // parameter. VRCHAT_PRESENCE_CHECK (#1662) too: the Python backend had no switch for its check
 // of VRChat's presence. MIC_CONFIRM_BEFORE_SEND (#1622) too: the Python backend sent every line
-// it recognized. ROUTE_SWITCHES (#1077) too: the Python backend had no route switches. SAFE_MODE
+// it recognized. ROUTE_SWITCHES (#1077) too: the Python backend had no route switches. SEND_MESSAGE_TO_VRC_CONFIRMED
+// too: the Python backend had no launcher in VR to ask it. SAFE_MODE
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
-const CORE_ONLY_KEYS: [&str; 53] = [
+// TTS_ENGINE_VOICES too: the Python backend kept the voice of the engine in use alone.
+const CORE_ONLY_KEYS: [&str; 54] = [
+    "SEND_MESSAGE_TO_VRC_CONFIRMED",
     "WORKFLOW_CARD_DISMISSED",
     "WORKFLOW_SIDEBAR_COLLAPSED",
+    "WORKFLOW_SIDEBAR_WIDTH",
     "QUICK_CHAT_HOTKEY_MIGRATED",
     "OLLAMA_URL",
     "SAFE_MODE",
     "RESOURCE_BUDGET_DEDUCTION_GIB",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
+    "VR_LAUNCHER",
     "USAGE_PRESETS",
     "USAGE_ENVIRONMENT",
     "FIRST_RUN_SETUP_AUTO_OPEN",
@@ -153,7 +157,6 @@ const CORE_ONLY_KEYS: [&str; 53] = [
     "LLM_TRANSLATION_TEMPERATURE",
     "LLM_TRANSLATION_INSTRUCTIONS",
     "RELEASE_CHANNEL_CHOSEN",
-    "TRAY_COMPANION_WHEEL_HINT_SHOWN",
     "MANAGED_ROUTE_RENAME_NOTICE_PENDING",
     "THEME",
     "CONVERSATION_LOG_DIRECTORY",
@@ -182,11 +185,10 @@ const CORE_ONLY_KEYS: [&str; 53] = [
     "START_SPEECH_SERVERS_AT_LAUNCH",
     "AVATAR_PARAMETERS",
     "SAVED_PHRASES",
-    "TRAY_COMPANION_POSITION",
-    "TRAY_COMPANION_ROTATION",
     "VRCHAT_PRESENCE_CHECK",
     "MIC_CONFIRM_BEFORE_SEND",
     "ROUTE_SWITCHES",
+    "TTS_ENGINE_VOICES",
 ];
 const CORE_ONLY_AUTH_KEYS: [&str; 2] = ["Google_Cloud_API", "Papago_API"];
 /// The engines the core adds after DeepL (the official APIs, #277).
@@ -196,19 +198,12 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
     for key in CORE_ONLY_KEYS {
         saved.shift_remove(key);
     }
-    // The tray companion graduated from the experimental features (#355): the core keeps its one
-    // switch, the hexagram's, as TRAY_COMPANION_HEXAGRAM, where Python kept the feature as
-    // EXPERIMENTAL_FEATURES.tray_companion. It goes back there before comparing.
-    let tray_companion = saved.shift_remove("TRAY_COMPANION_HEXAGRAM");
     if let Some(Value::Object(features)) = saved.get_mut("EXPERIMENTAL_FEATURES") {
         // Python had none of these switches. A migration must leave Talk AI off (#2197).
         features.shift_remove("saved_phrases");
         assert_eq!(features.shift_remove("talk_ai_conversation"), Some(Value::Bool(false)));
         features.shift_remove("talk_ai_proxy");
         features.shift_remove("avatar_parameters");
-        if let Some(on) = tray_companion {
-            features.insert("tray_companion".into(), on);
-        }
     }
     if let Some(Value::Object(hotkeys)) = saved.get_mut("HOTKEYS") {
         for slot in astarot_core::config::schema::SAVED_PHRASE_IDS {
@@ -372,6 +367,28 @@ fn with_chatbox_sending_off_unless_saved(want: &mut Value, input: &Value) {
     }
 }
 
+/// The eleventh intended difference: a setting of a feature the core removed is dropped from the
+/// file, where Python kept it ([`RETIRED_KEYS`]), and so is the experimental feature the hexagram
+/// was in Python (`tray_companion`).
+fn without_retired(settings: &mut Map<String, Value>) {
+    settings.retain(|key, _| !RETIRED_KEYS.contains(&key.as_str()));
+    if let Some(Value::Object(features)) = settings.get_mut("EXPERIMENTAL_FEATURES") {
+        features.shift_remove("tray_companion");
+    }
+}
+
+fn without_retired_changes(want: &mut Value, defaults: &Map<String, Value>) {
+    if let Some(changed) = want["changed"].as_object_mut() {
+        without_retired(changed);
+        if changed.contains_key("EXPERIMENTAL_FEATURES") && changed.get("EXPERIMENTAL_FEATURES") == defaults.get("EXPERIMENTAL_FEATURES") {
+            changed.shift_remove("EXPERIMENTAL_FEATURES");
+        }
+    }
+    if let Some(missing) = want["missing"].as_array_mut() {
+        missing.retain(|key| !RETIRED_KEYS.contains(&key.as_str().unwrap_or_default()));
+    }
+}
+
 fn check_platform(name: &str, platform: Platform) {
     let reference = reference();
     let expected = &reference["platforms"][name];
@@ -381,8 +398,8 @@ fn check_platform(name: &str, platform: Platform) {
     // Intended (#391): Seed-VC, Python's default engine of direct voice, ended with Python, so
     // the core's default is RVC and a saved Seed-VC loads as RVC.
     defaults.get_mut("DIRECT_VOICE_SETTINGS").unwrap()["engine"] = json!("rvc");
-    // Intended (#288): the notice of the move to speech.cpp went in 0.6.0, with its key.
-    defaults.shift_remove("LOCAL_ASR_NOTICE_PENDING");
+    // Intended: the settings of the features removed since went with them.
+    without_retired(&mut defaults);
     without_start_server(&mut defaults);
     let defaults = &defaults;
     let mut failures = Vec::new();
@@ -411,6 +428,7 @@ fn check_platform(name: &str, platform: Platform) {
         without_start_server_change(&mut want, defaults);
         with_linux_transcription_engine_backfill(&mut want, platform, &reference["inputs"][case], &expected["defaults"]);
         with_chatbox_sending_off_unless_saved(&mut want, &reference["inputs"][case]);
+        without_retired_changes(&mut want, defaults);
         let wanted_keys = moved_keys(&mut want);
         moved += wanted_keys.len();
         let kept_keys: Vec<(String, String)> = store.snapshot().into_iter().collect();

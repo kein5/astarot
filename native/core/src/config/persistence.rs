@@ -30,6 +30,9 @@
 //!   old one, under the byte lock of `config.json.lock` that the Python backend also took. Most
 //!   changes are saved 2 s after the last one; a few at once. A failed save is reported once,
 //!   tried again every 30 s while the values stay in memory, and its recovery is reported too.
+//!   A save that only found another writer at work is made again after 1 s, and is reported when
+//!   that has gone on for 10 s. On Windows a save waits a moment for another program that has the
+//!   file open.
 //!   At start the file is written only when that changes what it holds (or, on Unix, when others
 //!   may read it): the Python backend wrote it on every start (#560).
 //! - API keys are not written to `config.json` but to a store of their own ([`secrets`]: the OS
@@ -118,21 +121,36 @@ pub fn version_newer(a: &str, b: &str) -> bool {
 }
 
 /// Settings an earlier version saved that this one retired. They are dropped, where any other
-/// unknown key is kept (#560). These are the keys of the local Whisper engine and its options,
+/// unknown key is kept (#560). The first are the keys of the local Whisper engine and its options,
 /// removed with it (#288; `docs/spec/data-and-persistence.md`): every tagged version's settings
 /// (the Python [`config.py`], `ManagedProperty` and `ValidatedProperty`, and this schema) were
 /// compared with this schema, and they were the only ones it no longer had. The notice of that
-/// removal went in 0.6.0 (`LOCAL_ASR_NOTICE_PENDING`, #288). A key retired from now on goes in
-/// this list too, or the file keeps it for ever.
+/// removal went in 0.6.0 (`LOCAL_ASR_NOTICE_PENDING`, #288). The `TRAY_COMPANION_*` keys are the
+/// hexagram's overlay at the screen edge, which no version since 0.9.0 draws. The `OVERLAY_VR_*`
+/// keys are the VR UI's (its launcher, its panel and its tooltips), removed to be designed again. A
+/// key retired from now on goes in this list too, or the file keeps it for ever.
 ///
 /// [`config.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py
-pub const RETIRED_KEYS: [&str; 6] = [
+pub const RETIRED_KEYS: [&str; 19] = [
     "WHISPER_WEIGHT_TYPE",
     "SELECTED_TRANSCRIPTION_COMPUTE_DEVICE",
     "SELECTED_TRANSCRIPTION_COMPUTE_TYPE",
     "MIC_NO_REPEAT_NGRAM_SIZE",
     "SPEAKER_NO_REPEAT_NGRAM_SIZE",
     "LOCAL_ASR_NOTICE_PENDING",
+    "TRAY_COMPANION_HEXAGRAM",
+    "TRAY_COMPANION_EDGE",
+    "TRAY_COMPANION_MONITOR",
+    "TRAY_COMPANION_WHEEL_HINT_SHOWN",
+    "TRAY_COMPANION_POSITION",
+    "TRAY_COMPANION_ROTATION",
+    "OVERLAY_VR_PANEL",
+    "OVERLAY_VR_PANEL_SETTINGS",
+    "OVERLAY_VR_PANEL_LOCKED",
+    "OVERLAY_VR_PANEL_FONT_SIZE",
+    "OVERLAY_VR_LAUNCHER_SETTINGS",
+    "OVERLAY_VR_LAUNCHER_AUTO_HIDE",
+    "OVERLAY_VR_TOOLTIP",
 ];
 /// The usage presets of #554 and the purposes each became in #1569 (the design
 /// `docs/design/information-architecture/usage-presets-review-2026-11-30.md`, 4.1): each shows at
@@ -151,6 +169,21 @@ const FIRST_USAGE_PRESETS: [(&str, &[&str]); 5] = [
 const RETIRED_USAGE_PRESETS: [&str; 2] = ["basic", "multilingual"];
 const DEBOUNCE: Duration = Duration::from_secs(2);
 const SAVE_RETRY: Duration = Duration::from_secs(30);
+/// When a save that found another writer at work is made again.
+const BUSY_RETRY: Duration = Duration::from_secs(1);
+/// For how long other writers may keep the settings from being saved before that is told.
+const BUSY_UNTOLD: Duration = Duration::from_secs(10);
+/// How many times a save is made again while another program has its file open, and how long it
+/// waits before each ([`retry_held_open`]). Chromium's `ImportantFileWriter` does the same.
+#[cfg(not(test))]
+const HELD_OPEN_RETRIES: u32 = 5;
+/// Enough that a stall of the test machine does not decide a test.
+#[cfg(test)]
+const HELD_OPEN_RETRIES: u32 = 300;
+const HELD_OPEN_WAIT: Duration = Duration::from_millis(100);
+/// The files whose save was refused and is made again, for the tests that hold one open.
+#[cfg(all(test, windows))]
+pub(crate) static REFUSED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// Where a failed or recovered save is reported.
 pub type SaveFailed = Arc<dyn Fn(&str, &Path) + Send + Sync>;
@@ -210,6 +243,17 @@ enum By {
     Caller,
     /// The saver, which starts no exchange with the store once the settings are closed.
     Saver,
+}
+
+/// What a save makes of another writer at work on the settings folder: a save of a workflow, say,
+/// which takes the same lock and can take longer than a save waits for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Busy {
+    /// The place the settings are kept in is fine, so the saver makes the save again in
+    /// [`BUSY_RETRY`], and nothing is told unless that goes on for [`BUSY_UNTOLD`].
+    Waits,
+    /// It is a failed save.
+    Fails,
 }
 
 /// The keys on their way to or from the store.
@@ -289,6 +333,8 @@ pub(super) struct FileState {
     newest_saving_version: String,
     save_due: Option<Instant>,
     retry_due: Option<Instant>,
+    /// Since when every save has found another writer at work.
+    busy_since: Option<Instant>,
     save_failed: bool,
     failure_reason: Option<String>,
     on_failed: Option<SaveFailed>,
@@ -319,6 +365,7 @@ impl FileState {
             newest_saving_version,
             save_due: None,
             retry_due: None,
+            busy_since: None,
             save_failed: false,
             failure_reason: None,
             on_failed: None,
@@ -760,11 +807,11 @@ impl Config {
                 }
                 if k.name == "DIRECT_VOICE_SETTINGS" {
                     // Readable by 0.4 while the new choices are unchanged.
-                    return Some((k.name.to_string(), crate::voice_settings::file_direct(&value)));
+                    return Some((k.name.to_string(), super::voice_settings::file_direct(&value)));
                 }
                 if k.name == "VOICE_SETTINGS" {
                     // Readable by 0.5 while the new engine readings are unchanged.
-                    let mut voice = crate::voice_settings::file_voice(&value);
+                    let mut voice = super::voice_settings::file_voice(&value);
                     if let (Some(fields), Some(saved)) = (voice.as_object_mut(), state.file.saved.get(k.name).and_then(Value::as_object)) {
                         fields.extend(saved.iter().filter(|(k, _)| Self::sampling_override(k)).map(|(k, v)| (k.clone(), v.clone())));
                     }
@@ -783,13 +830,16 @@ impl Config {
 
     /// Writes `config.json` now (`saveConfigToFile`), after handing changed keys to the store.
     pub fn save_now(&self) {
-        let _ = self.save(false);
+        self.save(false);
     }
 
     /// Writes `config.json` now and returns the synchronous persistence outcome without changing
-    /// [`Config::save_now`]'s existing signature.
+    /// [`Config::save_now`]'s existing signature. The caller hears of any failure, so another
+    /// writer at work counts as one at once.
     pub fn try_save_now(&self) -> SaveOutcome {
-        self.save(false)
+        self.flush_secrets_left(By::Caller);
+        let _file = self.file_lock.lock().unwrap();
+        self.save_locked(false, Busy::Fails)
     }
 
     /// The start-up save: as [`Config::save_now`], but the file is left alone when it already
@@ -797,13 +847,13 @@ impl Config {
     /// another one, and does not touch it at all when nothing changed. On Unix a file others may
     /// read is written anyway, so that it becomes the owner's only.
     fn save_if_changed(&self) {
-        let _ = self.save(true);
+        self.save(true);
     }
 
-    fn save(&self, only_if_changed: bool) -> SaveOutcome {
+    fn save(&self, only_if_changed: bool) {
         self.flush_secrets_left(By::Caller);
         let _file = self.file_lock.lock().unwrap();
-        self.save_locked(only_if_changed)
+        let _ = self.save_locked(only_if_changed, Busy::Waits);
     }
 
     /// The saver's save of what is due, unless the settings are closed. [`Config::close`] closes
@@ -814,7 +864,7 @@ impl Config {
         self.flush_secrets_left(By::Saver);
         let _file = self.file_lock.lock().unwrap();
         if !self.state.lock().unwrap().file.closed {
-            let _ = self.save_locked(false);
+            let _ = self.save_locked(false, Busy::Waits);
         }
     }
 
@@ -826,7 +876,7 @@ impl Config {
     }
 
     /// Writes the file; the caller holds the file's mutex.
-    fn save_locked(&self, only_if_changed: bool) -> SaveOutcome {
+    fn save_locked(&self, only_if_changed: bool, busy: Busy) -> SaveOutcome {
         let (snapshot, changes) = {
             let state = self.state.lock().unwrap();
             if !state.file.loaded {
@@ -842,6 +892,11 @@ impl Config {
         };
         let result = write_config(&self.path(), &Value::Object(snapshot));
         let mut state = self.state.lock().unwrap();
+        let found_busy = matches!(&result, Err(error) if error.kind() == io::ErrorKind::WouldBlock);
+        if !found_busy && state.file.busy_since.take().is_some() {
+            // That wait was for the other writer. A failure has a longer one of its own.
+            state.file.retry_due = None;
+        }
         match result {
             Ok(()) => {
                 let recovered = state.file.save_failed;
@@ -861,7 +916,15 @@ impl Config {
             }
             Err(error) => {
                 let reason = failure_reason(&error);
-                self.failed(state, reason, true);
+                let now = Instant::now();
+                // Closed settings have no saver left to make the save again.
+                if found_busy && busy == Busy::Waits && !state.file.closed && now.duration_since(*state.file.busy_since.get_or_insert(now)) < BUSY_UNTOLD {
+                    state.file.retry_due = Some(now + BUSY_RETRY);
+                    drop(state);
+                    self.wake.notify_all();
+                } else {
+                    self.failed(state, reason, true);
+                }
                 SaveOutcome::Failed { reason: reason.to_string() }
             }
         }
@@ -887,7 +950,8 @@ impl Config {
     }
 
     /// Where failed and recovered saves are reported; a failure before this call is reported now.
-    pub fn set_save_callbacks(&self, on_failed: SaveFailed, on_recovered: SaveRecovered) {
+    /// Only the core calls this: a second call takes the place of the first.
+    pub(crate) fn set_save_callbacks(&self, on_failed: SaveFailed, on_recovered: SaveRecovered) {
         let pending = {
             let mut state = self.state.lock().unwrap();
             state.file.on_failed = Some(on_failed.clone());
@@ -903,8 +967,8 @@ impl Config {
     ///
     /// - a setting not in the file: its save is still to come, failed, or will not come because
     ///   the settings were closed before the change ([`Config::close`]). The last save having
-    ///   failed counts by itself, whatever it was to write. Not counted while the file could not
-    ///   be read, as nothing is saved then.
+    ///   failed or found another writer at work counts by itself, whatever it was to write. Not
+    ///   counted while the file could not be read, as nothing is saved then.
     /// - a key not in the store: one the store did not take or did not delete, or one still to
     ///   move there. The store is tried again with every save, also while the file cannot be
     ///   saved, and no longer by itself once the settings are closed.
@@ -915,9 +979,9 @@ impl Config {
     pub fn holds_unsaved_change(&self) -> bool {
         let state = self.state.lock().unwrap();
         let file = &state.file;
-        // A save that failed leaves the file behind also when no setting changed: a key the
-        // store took since is still in it.
-        file.secrets.left() || (file.loaded && (file.save_failed || file.changes != file.changes_saved))
+        // A save that failed, or that another writer holds up, leaves the file behind also when no
+        // setting changed: a key the store took since is still in it.
+        file.secrets.left() || (file.loaded && (file.save_failed || file.busy_since.is_some() || file.changes != file.changes_saved))
     }
 
     /// Stops the saver and saves what is pending. The settings are closed first, under the file's
@@ -1115,7 +1179,6 @@ impl Config {
         self.migrate_speech_servers(&saved);
         self.migrate_realtime_server(&saved);
         self.migrate_linux_transcription_engine(&saved);
-        self.migrate_tray_companion(&saved);
         // The update channel the user chose stays (#466); until a choice it follows the running
         // version, as it always did: a beta build is on the beta channel.
         if !self.read(super::keys::RELEASE_CHANNEL_CHOSEN) {
@@ -1301,20 +1364,6 @@ impl Config {
         }
     }
 
-    /// The tray companion graduated from the experimental features (#355): it lives in the tray in
-    /// every run, and only its hexagram has a switch. A file saved before keeps the feature as
-    /// `EXPERIMENTAL_FEATURES.tray_companion`, which the features' check now drops: the hexagram
-    /// takes its value. On stays on; off or absent stays off. A file that already has
-    /// `TRAY_COMPANION_HEXAGRAM` keeps what it says.
-    fn migrate_tray_companion(&self, saved: &Map<String, Value>) {
-        if saved.contains_key("TRAY_COMPANION_HEXAGRAM") {
-            return;
-        }
-        if saved.get("EXPERIMENTAL_FEATURES").and_then(|features| features.get("tray_companion")).and_then(Value::as_bool) == Some(true) {
-            self.set_loading("TRAY_COMPANION_HEXAGRAM", json!(true));
-        }
-    }
-
     /// On a fresh Linux profile (no saved `config.json`), infer the initial `UI_LANGUAGE` from
     /// `LC_MESSAGES` then `LANG`, falling back to `"en"` when unrecognized. Existing profiles
     /// keep their saved language untouched.
@@ -1434,9 +1483,42 @@ fn owner_only(path: &Path) -> bool {
 }
 
 /// Writes the file under the shared lock, through a fresh temporary file and a rename.
+///
+/// A save that another program may refuse only for a moment is made again: nothing does that for
+/// the save at exit, and the last changes would be lost.
 pub(crate) fn write_config(path: &Path, value: &Value) -> io::Result<()> {
-    let _lock = lock::FileLock::for_save(&path.with_file_name("config.json.lock"))?;
-    replace_locked(path, value)
+    retry_held_open(path, || {
+        let _lock = lock::FileLock::for_save(&path.with_file_name("config.json.lock"))?;
+        replace_locked(path, value)
+    })
+}
+
+/// Makes `save` again while another program may have `path` open ([`may_be_held_open`]). `save`
+/// takes the lock of the settings folder for itself, so that the lock is free between the tries:
+/// the microphone caption permission is withdrawn under it.
+pub(crate) fn retry_held_open(path: &Path, mut save: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let mut retries = HELD_OPEN_RETRIES;
+    loop {
+        match save() {
+            Err(error) if retries > 0 && may_be_held_open(&error, path) => {
+                retries -= 1;
+                #[cfg(all(test, windows))]
+                REFUSED.lock().unwrap().push(path.into());
+                std::thread::sleep(HELD_OPEN_WAIT);
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Whether `path` could not be replaced because, as far as the error tells, a program has it open,
+/// as virus scanners and backups do for a moment. Only Windows refuses that
+/// (`ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`). It says the first of a missing permission
+/// too, which cannot be told apart, and of a folder and a read-only file, which can.
+fn may_be_held_open(error: &io::Error, path: &Path) -> bool {
+    cfg!(windows)
+        && matches!(error.raw_os_error(), Some(5 | 32))
+        && !fs::metadata(path).is_ok_and(|kept| kept.is_dir() || kept.permissions().readonly())
 }
 
 /// Delete only the original document under the same lock as a save.
@@ -1856,6 +1938,96 @@ mod persistence_api_tests {
         blocked.close();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn the_close_saves_a_change_while_another_program_has_the_file_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        let file = dir.path().join("config.json");
+        let held = hold_open(&file);
+
+        config.set("UI_SCALING", serde_json::json!(140)).unwrap();
+        std::thread::scope(|scope| {
+            let closing = scope.spawn(|| config.close());
+            // Each try writes a temporary file of its own name, so the fourth name follows three
+            // refusals.
+            let mut tries = std::collections::HashSet::new();
+            while tries.len() < 4 && !closing.is_finished() {
+                tries.extend(temporaries(dir.path()));
+                std::thread::yield_now();
+            }
+            drop(held);
+        });
+        let kept: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(kept["UI_SCALING"], serde_json::json!(140));
+        assert!(!config.holds_unsaved_change() && !config.persistence_status().is_failed());
+    }
+
+    /// Another program opens the file without `FILE_SHARE_DELETE`: Windows then lets nothing take
+    /// its place.
+    #[cfg(windows)]
+    fn hold_open(file: &Path) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(file).unwrap()
+    }
+
+    #[cfg(windows)]
+    fn temporaries(folder: &Path) -> Vec<std::ffi::OsString> {
+        fs::read_dir(folder).unwrap().flatten().map(|entry| entry.file_name()).filter(|name| name.to_string_lossy().ends_with(".tmp")).collect()
+    }
+
+    /// The caption permission is a file of its own under the same lock ([`write_project`]).
+    #[cfg(windows)]
+    #[test]
+    fn a_permission_is_withdrawn_while_a_save_waits_for_another_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        let permission = dir.path().join("permission.json");
+        let granted = serde_json::json!({ "granted": true });
+        write_project(&permission, None, &granted).unwrap();
+        let held = hold_open(&dir.path().join("config.json"));
+        std::thread::scope(|scope| {
+            let saving = scope.spawn(|| config.try_save_now());
+            while temporaries(dir.path()).is_empty() && !saving.is_finished() {
+                std::thread::yield_now();
+            }
+            // A slow flush of the save can take the lock's whole wait once, so more than one try.
+            let mut withdrawn = write_project(&permission, Some(&granted), &Value::Null);
+            while withdrawn.is_err() && !saving.is_finished() {
+                withdrawn = write_project(&permission, Some(&granted), &Value::Null);
+            }
+            let still_saving = !saving.is_finished();
+            drop(held);
+            assert!(withdrawn.is_ok() && still_saving, "{withdrawn:?}");
+            assert_eq!(saving.join().unwrap(), SaveOutcome::Saved);
+        });
+        config.close();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_save_does_not_wait_for_a_read_only_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        let file = dir.path().join("config.json");
+        let read_only = |on: bool| {
+            let mut permissions = fs::metadata(&file).unwrap().permissions();
+            permissions.set_readonly(on);
+            fs::set_permissions(&file, permissions).unwrap();
+        };
+        read_only(true);
+        let began = Instant::now();
+        assert_eq!(config.try_save_now(), SaveOutcome::Failed { reason: "permission_denied".into() });
+        assert!(began.elapsed() < HELD_OPEN_WAIT * HELD_OPEN_RETRIES);
+        read_only(false);
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        config.close();
+    }
+
     #[test]
     fn close_leaves_a_change_unsaved_when_another_writer_keeps_the_lock() {
         let dir = tempfile::tempdir().unwrap();
@@ -1875,6 +2047,86 @@ mod persistence_api_tests {
         result.unwrap();
         assert!(config.holds_unsaved_change());
         assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+    }
+
+    #[test]
+    fn a_save_another_writer_keeps_waiting_for_long_is_told_as_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        let held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        config.set("UI_SCALING", serde_json::json!(140)).unwrap();
+        config.save_now();
+        assert!(!config.persistence_status().is_failed());
+        assert!(config.holds_unsaved_change());
+
+        config.state.lock().unwrap().file.busy_since = Instant::now().checked_sub(BUSY_UNTOLD);
+        config.save_now();
+        assert_eq!(config.persistence_status().failure_reason.as_deref(), Some("write_failed"));
+
+        // Told, it stays so until a save reaches the file, and the next wait starts anew.
+        drop(held);
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        assert!(!config.persistence_status().is_failed());
+        let held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        config.save_now();
+        assert!(!config.persistence_status().is_failed());
+        drop(held);
+    }
+
+    /// When the saver makes the save again. It takes the time away just before it does.
+    fn next_try(config: &Config) -> Instant {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(due) = config.state.lock().unwrap().file.retry_due {
+                return due;
+            }
+            assert!(Instant::now() < deadline, "no save is to be made again");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_save_is_made_again_in_1_s_behind_another_writer_and_in_30_s_after_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        let held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        config.set("UI_SCALING", serde_json::json!(140)).unwrap();
+        config.save_now();
+        assert!(next_try(&config) <= Instant::now() + Duration::from_secs(1));
+
+        // The other writer is done, and the save now fails by itself before that second is over.
+        let path = dir.path().join("config.json");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        drop(held);
+        config.save_now();
+        assert!(config.persistence_status().is_failed());
+        assert!(next_try(&config) > Instant::now() + Duration::from_secs(20));
+    }
+
+    // The saver takes the time of a save away before it starts on the save. Settings closed
+    // between the two have no save left to come, so the close has to know that one is missing.
+    #[test]
+    fn close_makes_the_start_up_save_that_another_writer_held_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        assert!(!dir.path().join("config.json").exists());
+        assert!(!config.persistence_status().is_failed());
+        config.state.lock().unwrap().file.retry_due = None;
+        drop(held);
+        config.close();
+        assert!(dir.path().join("config.json").exists());
+        assert!(!config.holds_unsaved_change());
+    }
+
+    #[test]
+    fn a_save_a_caller_asks_the_outcome_of_fails_at_once_behind_another_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        let _held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        assert!(matches!(config.try_save_now(), SaveOutcome::Failed { .. }));
+        assert!(config.persistence_status().is_failed());
     }
 
     // A change saved at once leaves its delayed save due, and the saver may be writing that save

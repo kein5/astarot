@@ -5,6 +5,7 @@
 # that fails now and then fails there too. The ci profile is what the core-integration job runs on
 # native/core (.github/workflows/voice-tests.yml): it writes a JUnit report, from which the job
 # lists the tests that passed only on a retry (tools/ci/nextest_flaky_summary.py).
+# The crates job runs native/ui and native/app under it as well.
 #
 # The ci profile retries no test. Until 2026-11-23 it retried the ten tests of issue #861 twice;
 # repeated runs on Linux and Windows showed they no longer fail, and #861 records it. To retry a

@@ -23,14 +23,15 @@ use astarot_i18n::keys::config_page::{appearance as text, others};
 use astarot_i18n::keys::cpui::settings::appearance as own_text;
 use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::{Key, tr};
-use cpui::{IconName, Rect, Ui};
+use cpui::{IconName, Rect, Sizing, Ui};
 use segal_cpui::themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS, ThemeColors};
 use segal_cpui::{
-    ReadoutTone, RowDescription, SegalPalette, SegalTheme, ThemePreviewCard, setting_group, status_readout, theme_preview_card,
+    ReadoutTone, RowDescription, SegalPalette, SegalTheme, ThemePreviewCard, setting_group, setting_row_with_focus, status_readout, theme_preview_card,
 };
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::drawn_button::drawn_button;
 use crate::setting_rows::{ChoiceRow, SwitchRow, TextRow, Texts, Writes, choice_row, land, said_under, switch_row, text_row};
 use crate::settings_frame::{PageUi, sections};
 
@@ -90,6 +91,23 @@ pub fn caption_font_options(saved: &str, families: &[(String, String)]) -> Vec<(
     }
     options.extend(families.into_iter().cloned());
     options
+}
+
+/// The face of the button that opens the theme's previews: the theme in use, in its own color,
+/// in the frame of a select.
+fn theme_face(painter: &mut cpui::Painter<'_>, theme: &SegalTheme, name: &str, open: bool) {
+    let (width, height) = painter.size();
+    let p = theme.palette;
+    let radius = theme.radii.control;
+    painter.rounded(Rect::new(0.0, 0.0, width, height), radius, if open { p.state_active } else { p.field_border });
+    painter.rounded(Rect::new(1.0, 1.0, width - 2.0, height - 2.0), radius - 1.0, p.surface);
+    let size = theme.typography.body;
+    let pad = theme.spacing.small + theme.spacing.xsmall;
+    painter.rounded(Rect::new(pad, ((height - size) * 0.5).floor(), size, size), size * 0.5, p.primary);
+    let at = (pad + size + theme.spacing.small, ((height - size * 1.35) * 0.5).floor());
+    painter.text(cpui::Font::ui(size), at, name, p.text);
+    let icon = if open { IconName::ChevronUp } else { IconName::ChevronDown };
+    painter.icon(icon, Rect::new(width - pad - size, ((height - size) * 0.5).floor(), size, size), p.secondary_text);
 }
 
 /// A language the core names for the caption fonts, in the language of the screen
@@ -244,8 +262,7 @@ impl AppearancePage {
 
                 let mut chosen: Option<String> = None;
 
-
-                ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
+                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                     let current = if active_preset == CUSTOM_PRESET {
                         text::theme::CUSTOM.to_string()
                     } else {
@@ -253,19 +270,21 @@ impl AppearancePage {
                             .map_or_else(|| active_preset.clone(), |key| key.to_string())
                     };
                     let label = format!("{theme_label}  {current}");
-                    ui.row().gap(theme.spacing.small).items_center().children(|ui| {
-                        let size = theme.typography.body;
-                        ui.canvas(size, size).paint(|p| {
-                            p.rounded(Rect::new(0., 0., size, size), theme.radii.control, theme.palette.primary);
+                    setting_row_with_focus(ui, theme, &theme_label, Some(&theme_desc), |ui| {
+                        // As a field of the other rows, but it opens the previews under the row.
+                        let height = ui.theme().control_height;
+                        let open = self.theme_choices_open;
+                        let trigger = drawn_button(ui, theme, (Sizing::FILL, height), |painter| theme_face(painter, theme, &current, open), |ui| {
+                            // A toggle has no width of its own to set, so the column stretches it over the field.
+                            ui.column().w_fill().items_stretch().children(|ui| {
+                                ui.toggle(&mut self.theme_choices_open, &label).aria_label(&label).row_description(Some(&theme_desc)).response()
+                            })
                         });
-                        let icon = if self.theme_choices_open { IconName::ChevronUp } else { IconName::ChevronDown };
-                        let trigger = ui.toggle(&mut self.theme_choices_open, &label).icon(icon)
-                            .aria_label(&label).row_description(Some(&theme_desc)).response();
-                        ui.tooltip(&trigger, &theme_desc);
                         land(ui, page, rows::THEME, &trigger, false);
+                        trigger.focused()
                     });
                     if self.theme_choices_open {
-                        ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_start().children(|ui| {
+                        ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_start().pb(theme.spacing.small).children(|ui| {
                             for item in PRESETS {
                                 let name = Key::find(&format!("config_page.appearance.theme.presets.{}", item.id))
                                     .map_or_else(|| item.id.to_owned(), |key| key.to_string());
@@ -452,6 +471,8 @@ mod tests {
         // A preset this version does not know shows as the default one; the user's own stays.
         assert_eq!(preset_choice("neon"), DEFAULT_PRESET);
         assert_eq!(preset_choice("rose"), "rose");
+        // Lilac's id is the one it had as the default, so a theme saved then is still a choice.
+        assert_eq!(preset_choice("dark_plum"), "dark_plum");
         assert_eq!(preset_choice(CUSTOM_PRESET), CUSTOM_PRESET);
     }
 

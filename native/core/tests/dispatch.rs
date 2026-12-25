@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_core::dispatch::{Dispatcher, IMMEDIATE_ENDPOINTS, Output, Routes, canonical_lock_key};
-use astarot_core::protocol::{Incoming, Reply, ReplyTo, encode_data, parse_line, request_line, response_line_for};
+use astarot_core::protocol::{
+    Incoming, Reply, ReplyTo, encode_data, parse_line, request_line, request_line_with_id, response_line_for,
+};
 
 #[derive(Default)]
 struct Lines(Mutex<Vec<(u16, Option<String>, Value, Instant)>>);
@@ -406,23 +408,31 @@ fn every_stop_request_skips_a_busy_queue() {
     dispatcher.stop(Duration::from_secs(3));
 }
 
+// CT-31 (docs/spec/contracts.md): a request that names an origin the core does not know is refused
+// before its handler runs, whatever it asks for.
 #[test]
-fn the_vr_panel_may_use_only_its_endpoints() {
+fn a_request_from_an_unknown_origin_is_refused() {
+    let ran = Arc::new(AtomicUsize::new(0));
     let mut routes = Routes::new();
-    routes.add("/set/data/selected_tab_no", false, |d| Reply::ok(d.clone()));
-    routes.add("/set/data/deepl_auth_key", false, |d| Reply::ok(d.clone()));
+    for endpoint in ["/set/data/selected_tab_no", "/run/shutdown"] {
+        let ran = Arc::clone(&ran);
+        routes.add(endpoint, false, move |d| {
+            ran.fetch_add(1, Ordering::SeqCst);
+            Reply::ok(d.clone())
+        });
+    }
     let (dispatcher, lines) = dispatcher(routes);
     let relayed = |endpoint: &str, origin: &str| {
         format!(r#"{{"endpoint": "{endpoint}", "data": "{}", "origin": "{origin}"}}"#, encode_data(&json!("2")))
     };
+    // "vr_panel" named the VR UI until it was removed.
     dispatcher.receive_line(&relayed("/set/data/selected_tab_no", "vr_panel"));
-    dispatcher.receive_line(&relayed("/set/data/deepl_auth_key", "vr_panel"));
     dispatcher.receive_line(&relayed("/set/data/selected_tab_no", "elsewhere"));
+    dispatcher.receive_line(&relayed("/run/shutdown", "elsewhere"));
     let lines = lines.wait(3);
-    let refused: Vec<_> = lines.iter().filter(|l| l.0 == 403).collect();
-    assert_eq!(refused.len(), 2);
-    assert!(refused.iter().all(|l| l.2 == json!({ "error_code": "vr_panel_request_refused" })));
-    assert!(lines.iter().any(|l| l.0 == 200 && l.1.as_deref() == Some("/set/data/selected_tab_no")));
+    assert_eq!(lines.len(), 3);
+    assert!(lines.iter().all(|l| l.0 == 403 && l.2 == json!({ "error_code": "request_origin_refused" })), "{lines:?}");
+    assert_eq!(ran.load(Ordering::SeqCst), 0, "no handler ran");
     dispatcher.stop(Duration::from_secs(1));
 }
 
@@ -472,7 +482,7 @@ fn an_answer_repeats_the_request_id_of_its_request() {
     };
     dispatcher.receive_line(&line("/set/data/osc_port", r#", "request_id": "queued""#));
     dispatcher.receive_line(&line("/run/stop_voice", r#", "request_id": "at-once""#));
-    dispatcher.receive_line(&line("/set/data/osc_port", r#", "request_id": "relayed", "origin": "vr_panel""#));
+    dispatcher.receive_line(&line("/set/data/osc_port", r#", "request_id": "relayed", "origin": "elsewhere""#));
     dispatcher.receive_line(&line("/set/data/osc_port", ""));
     let deadline = Instant::now() + Duration::from_secs(10);
     while ids.0.lock().unwrap().len() < 4 && Instant::now() < deadline {
@@ -485,9 +495,32 @@ fn an_answer_repeats_the_request_id_of_its_request() {
         (200, Some("/run/stop_voice".to_string()), to(Some("at-once"), None)),
         (200, Some("/set/data/osc_port".to_string()), to(None, None)),
         (200, Some("/set/data/osc_port".to_string()), to(Some("queued"), None)),
-        (403, Some("/set/data/osc_port".to_string()), to(Some("relayed"), Some("vr_panel"))),
+        (403, Some("/set/data/osc_port".to_string()), to(Some("relayed"), Some("elsewhere"))),
     ]);
     dispatcher.stop(Duration::from_secs(1));
+}
+
+#[test]
+fn request_line_with_id_round_trips_through_parse_line() {
+    let bare = parse_line(&request_line_with_id("/get/data/feature_readiness", None, "req-1"));
+    match bare {
+        Incoming::Request(request) => {
+            assert_eq!(request.endpoint.as_deref(), Some("/get/data/feature_readiness"));
+            assert_eq!(request.data, Value::Null);
+            assert_eq!(request.reply_to.request_id.as_deref(), Some("req-1"));
+        }
+        other => panic!("expected request: {other:?}"),
+    }
+
+    let with_data = parse_line(&request_line_with_id("/set/data/osc_port", Some(&json!(9001)), "req-2"));
+    match with_data {
+        Incoming::Request(request) => {
+            assert_eq!(request.endpoint.as_deref(), Some("/set/data/osc_port"));
+            assert_eq!(request.data, json!(9001));
+            assert_eq!(request.reply_to.request_id.as_deref(), Some("req-2"));
+        }
+        other => panic!("expected request: {other:?}"),
+    }
 }
 
 #[test]

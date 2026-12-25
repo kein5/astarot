@@ -10,6 +10,7 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
+use crate::way_out::{open_page, told_with_link};
 use crate::core_link::{CoreLink, RequestSlot, endpoint, talk_ai::Phase};
 use crate::setting_rows::{
     ChoiceRow, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, key_placeholder, multiline_field, refusal_words, said_under, switch_row,
@@ -18,13 +19,13 @@ use crate::setting_rows::{
 use crate::settings_frame::{PageId, PageUi};
 
 mod proxy;
-mod transcript;
+pub(crate) mod transcript;
 use proxy::Proxy;
 
 mod avatar;
 mod replies;
 
-const REVIEW_DIALOG: &str = "conversation-output-review";
+pub(crate) const REVIEW_DIALOG: &str = "conversation-output-review";
 const PROVIDER: &str = "talk_ai_provider";
 const VOICE: &str = "talk_ai_voice";
 const INSTRUCTIONS: &str = "talk_ai_instructions";
@@ -349,9 +350,7 @@ impl TalkAiPage {
         };
         if review.microphone.is_none() {
             blocked = true;
-            status_readout(ui, theme, ReadoutTone::Warning, &text::errors::TALK_MICROPHONE_MISSING.to_string());
-            let label = tr!(astarot_i18n::keys::main_page::feature_settings::OPEN_PAGE, page = PageId::Device.label().to_string()).to_string();
-            let device = ui.button(label).small().outline().response();
+            let device = told_with_link(ui, theme, ReadoutTone::Warning, &text::errors::TALK_MICROPHONE_MISSING.to_string(), &open_page(PageId::Device));
             page.tab_stop(&device);
             if device.clicked() {
                 open = Some(PageId::Device);
@@ -362,7 +361,7 @@ impl TalkAiPage {
             status_readout(ui, theme, ReadoutTone::Info, &reason);
         }
         if pending {
-            status_readout(ui, theme, ReadoutTone::Info, &output::CHECKING.to_string());
+            segal_cpui::loading_readout(ui, theme, &output::CHECKING.to_string(), 0);
         }
         // Start shows a fresh review. Agree only proceeds if the same review
         // survived the read, including the identity and sharing of both sinks.
@@ -406,7 +405,7 @@ impl TalkAiPage {
         let Some(microphone) = &review.microphone else { return open };
         let (mut cancelled, mut agreed) = (false, false);
         dialog(ui, theme, REVIEW_DIALOG, &consent::TITLE.to_string(), |ui| {
-            if pending { status_readout(ui, theme, ReadoutTone::Info, &output::CHECKING.to_string()); }
+            if pending { segal_cpui::loading_readout(ui, theme, &output::CHECKING.to_string(), 0); }
             ui.text(output::SENDS.to_string()).w_fill();
             ui.text(format!("{} · {}", output::MICROPHONE, microphone.1)).w_fill();
             let name = entry["name"].as_str().unwrap_or_default();
@@ -617,7 +616,7 @@ impl TalkAiPage {
                         self.writes.clear_refusal(VOICE);
                     }
                 } else {
-                    status_readout(ui, theme, ReadoutTone::Info, &text::providers::LOADING.to_string());
+                    segal_cpui::loading_readout(ui, theme, &text::providers::LOADING.to_string(), 2);
                 }
             });
             setting_group(ui, theme, &text::providers::group::LOCAL.to_string(), |ui| {
@@ -816,6 +815,7 @@ impl TalkAiPage {
             focused
         });
         if remove && let Some(link) = edit {
+            self.fields.focus(ui, id);
             self.fields.forget(id);
             self.writes.send(link, id, &endpoint::set_data(id), Some(&Value::Null));
         } else if let Some(value) = self.fields.settle(id, saved, focused, submitted)

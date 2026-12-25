@@ -167,7 +167,7 @@ impl Project {
         Ok(())
     }
 
-    pub(super) fn edit(&mut self, op: Edit) -> Result<()> {
+    pub(in super::super) fn edit(&mut self, op: Edit) -> Result<()> {
         let mut candidate = self.clone();
         let requested_routes = match &op {
             Edit::Set { key, value } if key.starts_with("route.") && key.ends_with(".on") => {

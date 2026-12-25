@@ -77,8 +77,8 @@ impl DesktopCaptions {
                 let label = text::desktop_overlay::LABEL.to_string();
                 let description = own_text::SWITCH_DESC.to_string();
                 let disabled = !ready;
-                let mut pressed = false;
-                setting_row_trailing(
+                let mut switch_resp = None;
+                let interaction = setting_row_trailing(
                     ui,
                     theme,
                     &label,
@@ -91,15 +91,16 @@ impl DesktopCaptions {
                             theme,
                             &mut shown,
                             "",
-                            SwitchOptions { disabled, name: Some(&label), description: Some(&description), at_row_end: true },
+                            SwitchOptions { disabled, name: Some(&label), description: Some(&description), at_row_end: true, ..SwitchOptions::default() },
                         );
                         land(ui, page, "vr.desktop_overlay", &response, disabled);
-                        pressed = response.changed() && !disabled;
-                        response.focused()
+                        let focused = response.focused();
+                        switch_resp = Some(response);
+                        focused
                     },
                     |_| {},
                 );
-                if pressed {
+                if switch_resp.as_ref().is_some_and(|switch| interaction.toggle_switch(ui, switch, disabled)) {
                     self.toggled = Some(!on);
                     ui.request_repaint();
                 }

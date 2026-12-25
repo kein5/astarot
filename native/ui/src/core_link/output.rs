@@ -60,13 +60,28 @@ impl MuteRequest {
 pub(crate) struct SpeechStatus {
     pub active: bool,
     pub queued: u64,
+    pub unread: Unread,
+    /// Why the last message failed. None once a later one was read or the settings changed.
+    pub last_error: Option<String>,
+}
+
+/// How many messages the core has not read aloud since its start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Unread {
+    /// Those that waited too long for their turn.
+    pub expired: u64,
+    /// Those that failed once their turn had come.
+    pub failed: u64,
 }
 
 impl From<&Value> for SpeechStatus {
     fn from(status: &Value) -> Self {
+        let count = |name: &str| status.get(name).and_then(Value::as_u64).unwrap_or(0);
         Self {
             active: status.get("active").and_then(Value::as_bool) == Some(true),
-            queued: status.get("queued").and_then(Value::as_u64).unwrap_or(0),
+            queued: count("queued"),
+            unread: Unread { expired: count("expired"), failed: count("errors") },
+            last_error: status.get("last_error").and_then(Value::as_str).map(str::to_owned),
         }
     }
 }

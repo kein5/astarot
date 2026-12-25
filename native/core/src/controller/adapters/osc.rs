@@ -178,10 +178,10 @@ impl Adapters {
     fn typing(&self) -> Reply {
         let mut active = self.typing.lock().unwrap();
         if self.config.read(keys::SEND_MESSAGE_TO_VRC) {
-            if self.send_typing(true).is_err() {
+            let Ok(shown) = self.send_typing(true) else {
                 return Reply::status(500, "Internal error");
-            }
-            *active = true;
+            };
+            *active = shown;
         }
         ok_true()
     }
@@ -202,17 +202,25 @@ impl Adapters {
         Ok(())
     }
 
-    fn send_typing(&self, typing: bool) -> std::io::Result<()> {
+    /// Whether the indicator went out. It does not while the link is closed, as after a stop of
+    /// everything: typing sends nothing by itself, so it opens nothing either
+    /// ([`Self::reopen_osc`]).
+    fn send_typing(&self, typing: bool) -> std::io::Result<bool> {
         match self.osc() {
-            Some(osc) => osc.send_typing(typing),
-            None => Err(std::io::Error::new(std::io::ErrorKind::NotConnected, "no OSC destination")),
+            Some(osc) => osc.send_typing(typing).map(|()| true),
+            None => Ok(false),
         }
     }
 
-    /// Turning sending off also ends the typing indicator, under the typing lock.
+    /// Turning sending off also ends the typing indicator, under the typing lock. That it was on is
+    /// remembered: the desktop is where it is turned on for the first time.
     fn set_send_message_to_vrc(&self, on: bool) -> Reply {
         let mut active = self.typing.lock().unwrap();
-        if self.config.read(keys::SEND_MESSAGE_TO_VRC) != on {
+        let was_on = self.config.read(keys::SEND_MESSAGE_TO_VRC);
+        if (on || was_on) && !self.config.read(keys::SEND_MESSAGE_TO_VRC_CONFIRMED) {
+            let _ = self.config.write(keys::SEND_MESSAGE_TO_VRC_CONFIRMED, true);
+        }
+        if was_on != on {
             let _ = self.config.write(keys::SEND_MESSAGE_TO_VRC, on);
         }
         if !on && self.stop_typing_locked(&mut active).is_err() {
@@ -361,8 +369,8 @@ impl Adapters {
         ]
     }
 
-    /// A stopped handler cannot be reused. Opening the destination again needs
-    /// a new explicit request, and must not turn off mute sync.
+    /// A stopped handler cannot be reused. The destination opens again for what the user starts
+    /// or sends after the stop ([`Self::reopen_osc`]), and mute sync stays as it was set.
     pub(super) fn stop_workflow_osc(&self, current: &impl Fn() -> bool) -> bool {
         let _control = self.osc_control.lock().unwrap();
         if !current() { return false; }
@@ -408,6 +416,16 @@ impl Adapters {
         *slot = Some(osc);
         let _ = publish.send(());
         true
+    }
+
+    /// Opens the link to VRChat again where a stop of everything closed it: for a line that is
+    /// about to be sent, and for a microphone that waits for VRChat's mute. `current` is asked
+    /// under the lock a stop closes the link with, so what was started before a stop never opens
+    /// it after.
+    pub(crate) fn reopen_osc(self: &Arc<Self>, current: &dyn Fn() -> bool) {
+        if (self.osc().is_none() || self.osc_retiring.load(Ordering::Acquire)) && self.with_workflow_osc(current) {
+            self.step("OSC: opened again after a stop");
+        }
     }
 
     /// Closes admission and tells OSC to refuse everything, without waiting (`requestOSCShutdown`).
@@ -488,12 +506,14 @@ impl Adapters {
     }
 
     /// Sends chatbox text with the notification sound as set (`model.oscSendMessage`). `false`
-    /// when `current` said no or nothing could be opened.
+    /// when `message` said no, and an error when no link to VRChat is open.
     pub(crate) fn send_chatbox(&self, reviewed_sound: Option<bool>, message: &dyn Fn() -> Option<String>) -> std::io::Result<bool> {
         if self.shutting_down() {
             return Ok(false);
         }
-        let Some(osc) = self.osc() else { return Ok(false) };
+        let Some(osc) = self.osc() else {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotConnected, "no OSC destination"));
+        };
         osc.send_message_with(reviewed_sound.unwrap_or_else(|| self.config.read(keys::NOTIFICATION_VRC_SFX)), message)
     }
 

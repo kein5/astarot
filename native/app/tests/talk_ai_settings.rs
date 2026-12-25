@@ -132,6 +132,7 @@ fn keys_are_separate_masked_and_removed_without_echo() {
         stage.click(Role::Button, &format!("{label}: Confirm deletion"));
         stage.frames_until("key removed", |s| s.find(Role::Button, &remove).is_none());
         assert_eq!(run.read(id)["configured"], false);
+        stage.frames_until("the keyboard is on the field of the key", |s| s.focused() == Some((Role::PasswordInput, label.to_owned())));
     }
 }
 
@@ -339,6 +340,7 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
     assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));
 }
 
+// CT-16 (docs/spec/contracts.md): neither the settings, their readiness nor moving between pages starts a session.
 #[test]
 fn proxy_settings_preserve_the_switch_and_never_start_from_readiness_or_navigation() {
     use astarot_i18n::keys::{cpui::settings::talk_ai as labels, talk_ai::proxy as p};

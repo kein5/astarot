@@ -272,9 +272,10 @@ impl Fetch {
                     ui.request_repaint();
                 }
             }
+        } else if self.catalog == Catalog::Loaded {
+            ui.text(empty.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
         } else {
-            let message = if self.catalog == Catalog::Loaded { empty } else { loading };
-            ui.text(message.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            segal_cpui::loading_readout(ui, theme, &loading.to_string(), 3);
         }
     }
 
@@ -586,7 +587,7 @@ mod tests {
         impl App for List {
             fn ui(&mut self, ui: &mut Ui<'_>) {
                 ui.column().fill().children(|ui| {
-                    self.0.show_missing(ui, &SegalTheme::dark_studio(), true, &mut |_| {}, self.1);
+                    self.0.show_missing(ui, &SegalTheme::lilac(), true, &mut |_| {}, self.1);
                 });
             }
         }
@@ -598,7 +599,7 @@ mod tests {
             ] {
                 let mut list = List(Fetch { catalog: Catalog::Failed, ..Fetch::default() }, words);
                 let mut target = Offscreen::new(480.0, 260.0, 1.0).expect("offscreen");
-                let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+                let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
                 ctx.set_window_focused(true);
                 let _ = ctx.frame(&mut target, &mut list);
                 let tree = ctx.accessibility();

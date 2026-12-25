@@ -1,10 +1,71 @@
-//! A shared plan describes fixed, typed edges. Machine bindings and free text never cross this boundary.
+//! A workflow in a file that another person can open: its nodes with their places, their names and
+//! their settings, its connections, and its language presets.
+//!
+//! - Nothing of this PC crosses the boundary: no device, no reference recording, no program of a
+//!   plugin, no path and no id or name of the workflow. [`carried`] lists what a node takes along,
+//!   so a setting that it does not name stays here.
+//! - Nor does a permission. What waits for consent is off in the file and off after reading it.
+//! - The names of the nodes are the only free text. The dialog shows them before the file is
+//!   written.
+//! - A file is read only if writing what was read gives the same document again. Every field is one
+//!   that this module writes, with a value that it would write.
+//!
+//! Files of [`ROUTES`], from before, hold the switches of the four fixed routes instead of the
+//! nodes. They are read, and no longer written.
+use super::free_graph::{FreeGraph, GraphEdge, GraphNode, is_known_kind};
+use super::runtimes::{OWN_RUNTIME, SettingsEngines, feature_of};
 use super::*;
 use crate::config::project_file;
 use std::{
+    collections::BTreeMap,
     io::{self, ErrorKind::InvalidData},
     path::Path,
 };
+
+/// The `format` of a file that holds the nodes.
+const WORKFLOW: &str = "astarot-workflow-1";
+/// The `format` of a file that holds the switches of the fixed routes.
+const ROUTES: &str = "astarot-routes-1";
+/// The longest id of a node in a file.
+const ID_CHARS: usize = 128;
+
+/// The settings of `node` that a file takes along.
+fn carried(node: &GraphNode) -> BTreeMap<String, Value> {
+    let one_of = |value: &Value, list: &[&str]| value.as_str().is_some_and(|text| list.contains(&text));
+    let keeps = |key: &str, value: &Value| match key {
+        "enabled" | "translate" | "standalone" | "requiredGuard" | "wordFilterGuard" => value.is_boolean(),
+        "name" => value.as_str().is_some_and(|name| GraphNode::takes_name(name)),
+        "cardWidth" => value.as_i64().is_some_and(|width| i64::from(node.card_width()) == width),
+        "guard" => value == "confirm_and_filter",
+        "tab" => one_of(value, &TABS),
+        "route" => one_of(value, &Project::ROUTE_IDS),
+        "source" => one_of(value, &files::SOURCES),
+        "format" => Project::FILE_FORMAT_BITS.iter().any(|(format, ..)| value == format),
+        "deviceRole" => one_of(value, &["mic", "speaker", "voice_output"]),
+        key => node.shares(key),
+    };
+    node.settings.iter().filter(|(key, value)| keeps(key, value)).map(|(key, value)| (key.clone(), value.clone())).collect()
+}
+
+/// `node` as a file holds it. One that follows the settings is written without the engine those
+/// have here.
+fn shared_node(node: &GraphNode) -> GraphNode {
+    let mut node = node.clone();
+    if node.follows_settings() {
+        node.kind = feature_of(&node.kind).to_owned();
+    }
+    GraphNode { settings: carried(&node), ..node }
+}
+
+/// The text of a file. Indented, unless only the short form fits.
+pub(super) fn text(data: &Value) -> io::Result<String> {
+    let fits = |text: &String| text.len() as u64 <= project_file::LIMIT;
+    let indented = serde_json::to_string_pretty(data)?;
+    if fits(&indented) {
+        return Ok(indented);
+    }
+    Some(data.to_string()).filter(fits).ok_or_else(|| io::ErrorKind::FileTooLarge.into())
+}
 
 impl Project {
     pub(super) fn portable(&self, engines: &Value) -> bool {
@@ -24,20 +85,50 @@ impl Project {
                     })
                 })
             })
+            && self.graph.nodes.iter().all(|node| {
+                is_known_kind(&node.kind)
+                    && (1..=OWN_RUNTIME).contains(&node.version)
+                    && node.id.chars().count() <= ID_CHARS
+                    && !node.id.chars().any(char::is_control)
+            })
+            && self.graph.validate().is_ok()
     }
 
+    /// The document of a file of [`WORKFLOW`].
     pub(super) fn share(&self) -> Value {
-        json!({"format":"astarot-routes-1","tab":self.tab,"routes":self.routes.to_stored(),
-               "own":self.own.to_stored(),"targets":self.targets.to_stored(),"engines":self.engines.to_stored(),"files":self.files})
+        let mut plan = self.clone();
+        plan.sync_graph();
+        // No permission goes along: what waits for consent is off.
+        plan.enforce_consent(true);
+        let nodes: Vec<_> = plan.graph.nodes.iter().map(shared_node).collect();
+        // The switches of the routes say whether a text without a translation node is translated.
+        json!({"format": WORKFLOW, "nodes": nodes, "edges": plan.graph.edges, "tab": plan.tab, "routes": plan.routes.to_stored(),
+               "own": plan.own.to_stored(), "targets": plan.targets.to_stored(), "engines": plan.engines.to_stored()})
+    }
+
+    fn share_routes(&self) -> Value {
+        json!({"format": ROUTES, "tab": self.tab, "routes": self.routes.to_stored(), "own": self.own.to_stored(),
+               "targets": self.targets.to_stored(), "engines": self.engines.to_stored(), "files": self.files})
     }
 }
 
 impl Core {
+    /// The text of the file for `project`. Each recognition and text to speech takes the engine
+    /// along that it has here.
     pub fn shared_plan(&self, project: &Project) -> io::Result<String> {
-        if !project.portable(&self.config().get("SELECTABLE_TRANSLATION_ENGINE_LIST")) {
+        if !project.unresolved.is_empty() {
             return Err(InvalidData.into());
         }
-        Ok(serde_json::to_string_pretty(&project.share())?)
+        let engines = self.config().get("SELECTABLE_TRANSLATION_ENGINE_LIST");
+        let mut project = project.clone();
+        let settings = SettingsEngines::read(self.config());
+        project.graph.follow_settings(&settings);
+        project.graph.own_runtimes(&settings);
+        let data = project.share();
+        // What cannot be read back and saved on import is not written.
+        let imported = decode_preset(&data, String::new(), &engines)?;
+        check_saved_size(imported, Some(&settings))?;
+        text(&data)
     }
 
     pub fn export_plan(&self, project: &Project, preview: &str, path: &Path) -> io::Result<()> {
@@ -60,27 +151,59 @@ impl Core {
     }
 }
 
+/// Checks that `imported` fits within [`project_file::LIMIT`] under the worst-case save encoding
+/// used on import (`to_python_json` with a max-length UTF-8 name and `u64::MAX` id).
+pub(super) fn check_saved_size(mut imported: Project, settings: Option<&SettingsEngines>) -> io::Result<()> {
+    imported.id = u64::MAX;
+    imported.revision = 1;
+    // Worst-case 64-char name (4 bytes/char in UTF-8) so import can always save it.
+    imported.name = "\u{1F600}".repeat(64);
+    imported.sync_graph();
+    if let Some(settings) = settings {
+        imported.graph.follow_settings(settings);
+        imported.graph.own_runtimes(settings);
+    }
+    imported.enforce_consent(false);
+    if crate::config::to_python_json(&imported.encode()).len() as u64 > project_file::LIMIT {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(())
+}
+
+/// Reads the document of a file as a new workflow, with what waits for consent off.
 pub(super) fn decode_preset(data: &Value, name: String, engines: &Value) -> io::Result<Project> {
-    let tab: String = data["tab"].as_str().ok_or(InvalidData)?.into();
-    let routes = RouteSwitches::from_stored(&data["routes"]);
-    let files: [u8; 4] = serde_json::from_value(data["files"].clone())?;
-    let graph = super::free_graph::FreeGraph::canonical(&routes, &tab, files, &std::collections::HashMap::new());
     let mut project = Project {
         id: 0,
         revision: 0,
         name,
-        tab,
-        routes,
+        tab: data["tab"].as_str().ok_or(InvalidData)?.into(),
+        routes: RouteSwitches::from_stored(&data["routes"]),
         own: YourLanguages::from_stored(&data["own"]),
         targets: TargetLanguages::from_stored(&data["targets"]),
         engines: TabEngines::from_stored(&data["engines"]),
-        files,
-        graph,
+        files: [0; 4],
+        graph: FreeGraph::default(),
         unresolved: vec![],
         config_summary: Box::default(),
     };
-    // Reconstruct every edge. No user-defined endpoints, loops or extra fields.
-    if !project.portable(engines) || project.share() != *data {
+    let written = match data["format"].as_str() {
+        Some(WORKFLOW) => {
+            project.graph.nodes = serde_json::from_value::<Vec<GraphNode>>(data["nodes"].clone())?;
+            project.graph.edges = serde_json::from_value::<Vec<GraphEdge>>(data["edges"].clone())?;
+            // Before anything follows the connections: they may form a circle.
+            project.graph.validate().map_err(|_| InvalidData)?;
+            project.sync_runtime_from_graph();
+            project.share()
+        }
+        Some(ROUTES) => {
+            project.files = serde_json::from_value(data["files"].clone())?;
+            // Reconstruct every edge. No user-defined endpoints, loops or extra fields.
+            project.graph = FreeGraph::canonical(&project.routes, &project.tab, project.files, &std::collections::HashMap::new());
+            project.share_routes()
+        }
+        _ => return Err(InvalidData.into()),
+    };
+    if !project.portable(engines) || written != *data {
         return Err(InvalidData.into());
     }
     project.enforce_consent(true);
@@ -147,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn sharing_keeps_edges_but_neither_free_text_nor_permission() {
+    fn sharing_keeps_edges_but_neither_the_name_of_the_workflow_nor_a_permission() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
         let mut copy = core.default_project().duplicate("test-secret-token".into());
@@ -173,7 +296,8 @@ mod tests {
             preview[..preview.len() / 2].to_owned(),
             " ".repeat(65537),
             preview.replace("}", ",\"path\":\"secret\"}"),
-            preview.replace("astarot-routes-1", "unknown"),
+            preview.replace(WORKFLOW, "unknown"),
+            preview.replace(WORKFLOW, ROUTES),
         ] {
             fs::write(&path, bytes).unwrap();
             assert!(core.import_plan(&path, "Bad".into()).is_err());
@@ -181,5 +305,210 @@ mod tests {
         assert_eq!(core.saved_projects(), [copy, imported]);
         fs::write(&path, preview).unwrap();
         assert!(core.import_plan(&path, "Retry".into()).is_ok());
+    }
+
+    fn setting(plan: &mut Project, id: &str, key: &str, value: Value) {
+        plan.graph.nodes.iter_mut().find(|node| node.id == id).unwrap().settings.insert(key.into(), value);
+    }
+
+    /// Reads the text of a file as this PC would.
+    fn read(core: &Core, text: &str) -> io::Result<Project> {
+        decode_preset(&project_file::parse_json(text.as_bytes())?, "Read".into(), &core.config().get("SELECTABLE_TRANSLATION_ENGINE_LIST"))
+    }
+
+    #[test]
+    fn a_workflow_comes_back_from_a_file_as_it_was_drawn() {
+        use crate::controller::messages::plan::free_graph::WorkflowTemplate;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plans: Vec<_> = WorkflowTemplate::ALL.into_iter().map(|template| {
+            let mut plan = core.default_project().duplicate("Template".into());
+            plan.graph = template.build_graph(&plan.tab);
+            plan
+        }).collect();
+        plans.push(core.default_project());
+
+        // One that no switch of the four routes describes.
+        let mut drawn = core.default_project().duplicate("Drawn".into());
+        let translation = drawn.graph.add_node("core.translate", [-340, 910]).unwrap();
+        let speech = drawn.graph.add_node("core.tts.voicevox_core", [120, 640]).unwrap();
+        let text_file = drawn.graph.add_node("core.file.txt", [980, 1200]).unwrap();
+        drawn.graph.connect_ports("in.chat", "text", &translation, "text").unwrap();
+        drawn.graph.connect_ports(&translation, "text", &speech, "text").unwrap();
+        drawn.graph.connect_ports(&translation, "text", &text_file, "text").unwrap();
+        drawn.graph.remove_node("in.ocr").unwrap();
+        drawn.graph.rename_node("asr.mic", "聞き取り").unwrap();
+        drawn.graph.set_node_enabled("rvc.self", false).unwrap();
+        assert!(drawn.graph.set_node_xy("out.caption", [2000, -75]));
+        for (id, key, value) in [
+            ("asr.mic", "cardWidth", json!(420)),
+            (translation.as_str(), "languagePreset", json!("2")),
+            ("rvc.self", "pitch", json!(-5)),
+            ("rvc.self", "indexRate", json!(0.25)),
+            (speech.as_str(), "engineVoice", json!({"engine": "voicevox_core", "id": "3", "speaker": "ずんだもん", "style": "ノーマル"})),
+        ] {
+            setting(&mut drawn, id, key, value);
+        }
+        drawn.sync_runtime_from_graph();
+        assert!(!drawn.graph.matches_canonical_structure());
+        plans.push(drawn);
+
+        let path = dir.path().join("workflow.json");
+        for plan in plans {
+            let source = core.save_project(Project { id: 0, revision: 0, name: "Source".into(), ..plan }).unwrap();
+            let text = core.shared_plan(&source).unwrap();
+            let _ = fs::remove_file(&path);
+            core.export_plan(&source, &text, &path).unwrap();
+            let read = core.import_plan(&path, "Read".into()).unwrap();
+            let mut expected = source.duplicate("Read".into());
+            expected.graph.template_origin = None;
+            (expected.id, expected.revision) = (read.id, read.revision);
+            assert_eq!(read, expected);
+            assert_eq!(core.saved_projects().into_iter().find(|p| p.id == read.id), Some(read.clone()));
+            assert_eq!(core.shared_plan(&read).unwrap(), text, "and can be passed on");
+        }
+    }
+
+    #[test]
+    fn nothing_of_this_pc_and_no_permission_goes_into_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("kept-here-workflow".into());
+        let plugin = plan.graph.add_node("core.plugin", [0, 900]).unwrap();
+        let talk = plan.graph.add_node("core.talk_ai", [300, 900]).unwrap();
+        for id in ["out.chatbox", talk.as_str()] {
+            plan.graph.nodes.iter_mut().find(|node| node.id == id).unwrap().confirm_consent();
+            plan.graph.set_node_enabled(id, true).unwrap();
+        }
+        let device = json!({"auto": false, "id": "kept-here-id", "name": "kept-here-name", "host": "kept-here-host"});
+        for (id, key, value) in [
+            ("in.mic", "device", device.clone()),
+            ("in.speaker", "device", device.clone()),
+            ("out.audio", "device", device),
+            ("tts.self", "voice", json!("kept-here-voice")),
+            (plugin.as_str(), "pluginId", json!("kept-here-plugin")),
+            (plugin.as_str(), "command", json!("kept-here-command")),
+            ("asr.mic", "later", json!("kept-here-later")),
+            ("asr.mic", "name", json!(format!("kept-here-{}", "n".repeat(64)))),
+            // Of another kind of node.
+            ("asr.mic", "pitch", json!(3)),
+        ] {
+            setting(&mut plan, id, key, value);
+        }
+        plan.graph.requires.plugins.push(serde_json::from_value(
+            json!({"id": "kept-here-plugin", "version": "1", "sha256": "kept-here-sum", "protocolMajor": 1})).unwrap());
+        plan.graph.template_origin = Some(free_graph::TemplateOrigin { id: "kept-here-template".into(), version: 1 });
+        plan.sync_runtime_from_graph();
+        assert!(plan.graph.node_is_enabled_in_graph("out.chatbox"));
+        let text = core.shared_plan(&plan).unwrap();
+        for absent in ["kept-here", "consent", "device\"", "voice\"", "pluginId", "command", "later", "pitch", "requires", "template"] {
+            assert!(!text.contains(absent), "{absent}: {text}");
+        }
+        let read = read(&core, &text).unwrap();
+        for id in ["out.chatbox", talk.as_str(), plugin.as_str()] {
+            let node = read.graph.nodes.iter().find(|node| node.id == id).unwrap();
+            assert!(node.explicit_enabled() == Some(false) && !node.consent_confirmed(), "{id}");
+        }
+        assert_eq!(read.graph.nodes.len(), plan.graph.nodes.len());
+        assert_eq!(read.graph.edges, plan.graph.edges);
+    }
+
+    #[test]
+    fn a_file_with_anything_that_would_not_be_written_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let good: Value = serde_json::from_str(&core.shared_plan(&core.default_project()).unwrap()).unwrap();
+        let place = |id: &str| good["nodes"].as_array().unwrap().iter().position(|node| node["id"] == id).unwrap();
+        let (chatbox, recognition, conversion) = (place("out.chatbox"), place("asr.mic"), place("rvc.self"));
+        assert!(read(&core, &good.to_string()).is_ok());
+        type Change = Box<dyn Fn(&mut Value)>;
+        let set = |index: usize, key: &'static str, value: Value| -> Change { Box::new(move |file| file["nodes"][index]["settings"][key] = value.clone()) };
+        let changes: Vec<(&str, Change)> = vec![
+            ("the consent of another person", set(chatbox, "consentConfirmed", json!(true))),
+            ("VRChat turned on", set(chatbox, "enabled", json!(true))),
+            ("no guard", Box::new(move |file| drop(file["nodes"][chatbox]["settings"].as_object_mut().unwrap().remove("guard")))),
+            ("a guard to bypass", set(chatbox, "bypassGuard", json!(true))),
+            ("a device", set(place("in.mic"), "device", json!({"auto": true}))),
+            ("a recording", set(place("tts.self"), "voice", json!("me.wav"))),
+            ("a model to download", set(recognition, "autoDownloadModel", json!(true))),
+            ("a name of two lines", set(recognition, "name", json!("a\nb"))),
+            ("a pitch out of range", set(conversion, "pitch", json!(90))),
+            ("a width out of range", set(recognition, "cardWidth", json!(90_000))),
+            ("a text for a switch", set(recognition, "enabled", json!("true"))),
+            ("an unknown kind", Box::new(move |file| file["nodes"][recognition]["kind"] = json!("later.kind"))),
+            ("a later version", Box::new(move |file| file["nodes"][recognition]["version"] = json!(9))),
+            ("a place far away", Box::new(move |file| file["nodes"][recognition]["xy"] = json!([90_000, 0]))),
+            ("another field of a node", Box::new(move |file| file["nodes"][recognition]["path"] = json!("/home"))),
+            ("a long id", Box::new(move |file| file["nodes"][conversion]["id"] = json!("x".repeat(ID_CHARS + 1)))),
+            ("two nodes of one id", Box::new(move |file| file["nodes"][recognition]["id"] = json!("in.mic"))),
+            ("a connection to nowhere", Box::new(|file| file["edges"][0]["to"][0] = json!("nowhere"))),
+            ("what others say to VRChat", Box::new(|file| file["edges"].as_array_mut().unwrap().push(json!({"from": ["in.ocr", "text"], "to": ["out.chatbox", "text"]})))),
+            ("a circle", Box::new(|file| file["edges"].as_array_mut().unwrap().push(json!({"from": ["tx.send", "text"], "to": ["tx.send", "text"]})))),
+            ("a route that the nodes do not make", Box::new(|file| file["routes"]["chat_chatbox"]["on"] = json!(true))),
+            ("another field", Box::new(|file| file["requires"] = json!({}))),
+            ("a program", Box::new(|file| file["plugins"] = json!(["run"]))),
+        ];
+        for (what, change) in changes {
+            let mut file = good.clone();
+            change(&mut file);
+            assert_ne!(file, good, "{what}");
+            assert!(read(&core, &file.to_string()).is_err(), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_large_workflow_near_the_limit_can_be_imported_and_one_over_the_limit_is_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project();
+        let mut last_ok = plan.clone();
+        while core.shared_plan(&plan).is_ok() {
+            last_ok = plan.clone();
+            for _ in 0..5 {
+                plan.graph.add_node("core.translate", [0, 0]).unwrap();
+            }
+        }
+        assert_eq!(core.shared_plan(&plan).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+        let text = core.shared_plan(&last_ok).unwrap();
+        assert!(text.len() as u64 <= project_file::LIMIT);
+        let path = dir.path().join("near-limit.json");
+        fs::write(&path, &text).unwrap();
+        let saved = core.import_plan(&path, "あ".repeat(64)).unwrap();
+        assert_eq!(saved.graph.nodes.len(), last_ok.graph.nodes.len());
+    }
+
+    #[test]
+    fn an_unresolved_workflow_is_not_exported() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project();
+        plan.unresolved.push("modified connection".into());
+        assert_eq!(core.shared_plan(&plan).unwrap_err().kind(), InvalidData);
+    }
+
+    /// As version 0.9 wrote it.
+    const OF_BEFORE: &str = include_str!("share_routes_1.json");
+
+    #[test]
+    fn a_file_of_the_fixed_routes_is_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let path = dir.path().join("before.json");
+        fs::write(&path, OF_BEFORE).unwrap();
+        let read = core.import_plan(&path, "Before".into()).unwrap();
+        // The standard graph with the outputs the file names, each node at its own place.
+        let ids: Vec<_> = read.graph.nodes.iter().map(|node| node.id.as_str()).collect();
+        assert_eq!(ids[..13], core.default_project().graph.nodes.iter().map(|node| node.id.clone()).collect::<Vec<_>>());
+        assert_eq!(ids[13..], ["out.file.mic.txt", "out.file.mic.srt", "out.file.mic.wav", "out.file.speaker.txt"]);
+        assert!(read.graph.nodes.iter().all(|node| node.xy == free_graph::default_xy(&node.id)));
+        assert_eq!(read.files, [files::TXT | files::SRT | files::WAV, 0, files::TXT, 0]);
+        // The file has both routes to VRChat on. Consent is asked for here, whether or not it is saved.
+        for plan in [&read, &self::read(&core, OF_BEFORE).unwrap()] {
+            assert!(!plan.routes.get("mic_chatbox").on && !plan.routes.get("chat_chatbox").on);
+        }
+        assert!(read.routes.get("speaker_caption").on && !read.routes.get("ocr_caption").on);
+        assert!(!read.routes.get("speaker_caption").translate);
+        // It is passed on with its nodes.
+        assert!(core.shared_plan(&read).unwrap().contains(WORKFLOW));
     }
 }

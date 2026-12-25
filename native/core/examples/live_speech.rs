@@ -431,14 +431,6 @@ fn main() {
     let run = Run {
         backend: Backend::start(Options::new(environment), sink),
     };
-    // The UI feeds the watchdog from the start; without it the core stops itself.
-    let core = run.backend.core().clone();
-    std::thread::spawn(move || {
-        loop {
-            core.feed_watchdog();
-            std::thread::sleep(Duration::from_secs(2));
-        }
-    });
     ready
         .recv_timeout(Duration::from_secs(180))
         .expect("start-up ends within 180 s");

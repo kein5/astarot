@@ -103,7 +103,7 @@ fn voices(count: usize) -> Value {
 
 impl Stage {
     fn new(state: Value) -> Self {
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut downloads = ModelDownloads::new();
         downloads.set_for_test(&catalog(), &state);
         let app = Host { config: None, downloads, theme, urls: RecordingUrlOpener::default(), stops: TabStops::new(), group: None };
@@ -187,8 +187,8 @@ fn the_list_names_each_model_with_its_license_and_size_and_starts_nothing() {
         let _language = astarot_i18n::testing::use_language(language);
         let stage = Stage::new(json!({}));
         assert!(stage.says("Free Voice") && stage.says("NC Translator"), "{language}: {:?}", stage.names());
-        assert!(stage.says("Apache-2.0 · 30.0 MiB"), "{language}: {:?}", stage.names());
-        assert!(stage.says("CC-BY-NC-4.0 · 0.61 GiB"), "{language}");
+        assert!(stage.says("Apache-2.0") && stage.says("30.0 MiB"), "{language}: {:?}", stage.names());
+        assert!(stage.says("CC-BY-NC-4.0") && stage.says("0.61 GiB"), "{language}");
         for name in ["Free Voice", "NC Translator", "Odd Terms"] {
             let label = tr!(model_catalog::REVIEW_NAMED, name = name).to_string();
             assert_eq!(stage.named(Role::Button, &label).len(), 1, "{language}: review button named for {name}");
@@ -658,7 +658,7 @@ fn clicking_review_near_viewport_bottom_opens_review_in_grid_and_list() {
         config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
 
         for extra_steps in [0, 1, 2, 4] {
-            let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+            let theme = SegalTheme::lilac().with_reduced_motion(true);
             let mut frame = SettingsFrame::new();
             frame.open_page(PageId::Transcription);
             let mut page = TranscriptionPage::new();
@@ -722,7 +722,7 @@ fn clicking_review_near_viewport_bottom_opens_review_in_grid_and_list() {
 
 #[test]
 fn download_start_progress_and_apply_keep_viewed_card_pinned_in_grid_and_list() {
-    use astarot_ui::settings_frame::{PageId, SettingsFrame};
+    use astarot_ui::settings_frame::SettingsFrame;
     use astarot_ui::transcription_page::TranscriptionPage;
 
     let _language = astarot_i18n::testing::use_language("ja");
@@ -739,9 +739,10 @@ fn download_start_progress_and_apply_keep_viewed_card_pinned_in_grid_and_list() 
         let config = open_config(dir.path());
         config.write(keys::CATALOG_LAYOUT, layout.to_owned()).unwrap();
         config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
-        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
-        frame.open_page(PageId::Transcription);
+        // Led to the models, the page has their list open.
+        assert!(frame.open_setting("transcription.downloads"));
         let mut page = TranscriptionPage::new();
         page.downloads_mut().set_for_test(&full_catalog, &json!({}));
         let mut app = TxHost { frame, config: Arc::clone(&config), theme, page, urls: RecordingUrlOpener::default() };
@@ -768,11 +769,10 @@ fn download_start_progress_and_apply_keep_viewed_card_pinned_in_grid_and_list() 
         };
 
         step(&mut ctx, &mut app, 4);
-        for _ in 0..8 {
-            ctx.input.pointer = Some((500.0, 300.0));
-            ctx.input.scroll = 60.0;
-            step(&mut ctx, &mut app, 2);
-        }
+        // The page opens at the head of the list. A scroll of the user's ends the hold on that place.
+        ctx.input.pointer = Some((500.0, 300.0));
+        ctx.input.scroll = 60.0;
+        step(&mut ctx, &mut app, 2);
         let initial_vad_y = label_y(&ctx, vad_name);
 
         // Download start -> progress -> ready -> applied (removes VAD_MISSING_NOTE above the catalog).
@@ -831,7 +831,7 @@ fn other_catalog_buttons_fire_on_first_click_near_viewport_bottom() {
     config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
 
     // 1. Layout switch button ("グリッド") near viewport bottom on TranscriptionPage fires on first click.
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(PageId::Transcription);
     let mut page = TranscriptionPage::new();

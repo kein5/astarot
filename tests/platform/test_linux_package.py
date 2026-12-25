@@ -20,7 +20,7 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture
-def installation(tmp_path, monkeypatch):
+def installation(tmp_path):
     archive = Path(os.environ['ASTAROT_TEST_LINUX_ARCHIVE']).resolve()
     inspect_tar(archive)
     location = tmp_path / 'relocated install with spaces'
@@ -43,7 +43,6 @@ def installation(tmp_path, monkeypatch):
             path.chmod(path.stat().st_mode & ~0o222)
     assert not os.access(root, os.W_OK), 'run package acceptance as an unprivileged user'
     before = inventory(root)
-    monkeypatch.setenv('ASTAROT_TEST_APP', str(root / 'astarot'))
     try:
         yield root
         assert inventory(root) == before, 'installation mutated during acceptance'
@@ -69,16 +68,3 @@ def test_relocated_cpui_app_starts_and_draws_its_window(installation, tmp_path):
     # The packages carry the CPUI app from 0.9.0 (tools/build_linux.py --app cpui).
     from cpui_start import assert_cpui_starts
     assert_cpui_starts(installation / 'astarot', tmp_path)
-
-
-# The Tauri app's (tools/build_linux.py --app tauri), through tauri-driver.
-@pytest.mark.skipif(os.environ.get('ASTAROT_TEST_NATIVE_GUI') != '1', reason='requires WebKit driver/display')
-def test_relocated_native_gui(installation, tmp_path):
-    from test_native_ui import test_model_free_native_app_renders_text_input_without_fatal_warning
-    test_model_free_native_app_renders_text_input_without_fatal_warning(tmp_path)
-
-
-@pytest.mark.skipif(os.environ.get('ASTAROT_TEST_NATIVE_GUI') != '1', reason='requires WebKit driver/display')
-def test_relocated_desktop_captions(installation, tmp_path):
-    from test_native_ui import test_desktop_captions_are_an_unmanaged_window_above_the_others
-    test_desktop_captions_are_an_unmanaged_window_above_the_others(tmp_path)

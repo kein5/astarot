@@ -5,7 +5,7 @@ use crate::core_link::talk_ai::Consent;
 use crate::experimental_page::AvatarParameters;
 use crate::model_downloads::ModelDownloads;
 use crate::setting_rows::{SliderRow, Sliders, land, slider_row};
-use segal_cpui::{SwitchOptions, scaled_switch};
+use segal_cpui::{SwitchOptions, scaled_switch, setting_toggle_row};
 use std::time::{Duration, Instant};
 use text::proxy::{self as p, consent};
 
@@ -241,7 +241,7 @@ impl TalkAiPage {
         let Some(ready) = self.proxy.ready.as_ref() else {
             self.proxy.review = None;
             if self.proxy.error.is_none() {
-                ui.text(labels::PROXY_CHECKING.to_string()).w_fill();
+                segal_cpui::loading_readout(ui, theme, &labels::PROXY_CHECKING.to_string(), 0);
             }
             return open;
         };
@@ -325,20 +325,25 @@ impl TalkAiPage {
             let desc = desc.to_string();
             let mut on = options[id] == true;
             let disabled = self.writes.is_pending(OPTIONS);
-            setting_row_with_focus(ui, theme, &label, Some(&desc), |ui| {
+            let mut switch_resp = None;
+            let interaction = setting_toggle_row(ui, theme, &label, Some(&desc), |ui| {
                 let response = scaled_switch(
                     ui,
                     theme,
                     &mut on,
                     "",
-                    SwitchOptions { disabled, name: Some(&label), description: Some(&desc), ..Default::default() },
+                    SwitchOptions { disabled, name: Some(&label), description: Some(&desc), at_row_end: true, ..Default::default() },
                 );
                 land(ui, page, id, &response, disabled);
-                if response.changed() && !disabled {
-                    self.writes.send(link, OPTIONS, &endpoint::set_data(OPTIONS), Some(&json!({(id):on})));
-                }
-                response.focused()
+                let focused = response.focused();
+                switch_resp = Some(response);
+                focused
             });
+            if let Some(switch) = switch_resp.as_ref()
+                && interaction.apply_to_switch(ui, switch, &mut on, disabled)
+            {
+                self.writes.send(link, OPTIONS, &endpoint::set_data(OPTIONS), Some(&json!({(id):on})));
+            }
         }
         said_under(ui, theme, None, self.writes.refusal(OPTIONS));
     }

@@ -16,7 +16,7 @@
 //! [`LocalTranslation`] given by [`super::TranslationPorts::local`]: the registered runtimes
 //! ([`super::translation_registry`]), ONNX Runtime (`native/translate-onnx`) when the core is built
 //! with the `onnx-translation` feature, else nothing (see "判断が要ること" 1 and 2 in
-//! `docs/internals/core-integration.md`), and llama.cpp's server for the translation LLMs.
+//! `docs/records/core-integration.md`), and llama.cpp's server for the translation LLMs.
 //!
 //! Keys, URLs with their queries and the user's text never reach the log.
 //!
@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 use astarot_translation::http::Transport;
 use astarot_translation::prompt::HistoryItem;
 use astarot_translation::providers::{self as providers, deepl, Access, Endpoints, Provider};
-use crate::config::{AuthKeys, ComputeDevice, Setting, keys};
+use crate::config::{AuthKeys, ComputeDevice, Setting, TabEngines, keys};
 
 // ------------------------------------------------------------------------- local translation
 
@@ -509,6 +509,9 @@ pub(crate) struct Translators {
     lmstudio_connected: AtomicBool,
     ollama_connected: AtomicBool,
     local: Arc<dyn LocalTranslation>,
+    /// The translator of each preset that the core put the local one in the place of
+    /// ([`Core::put_local_in_place`]). The local one stands for none.
+    replaced: Mutex<TabEngines>,
     /// Loading and translating with the local model, one at a time (`_ctranslate2_lock`).
     local_lock: Mutex<()>,
     history: Mutex<History>,
@@ -548,6 +551,7 @@ impl Translators {
             lmstudio_connected: AtomicBool::new(false),
             ollama_connected: AtomicBool::new(false),
             local: (ports.local)(env),
+            replaced: Mutex::default(),
             local_lock: Mutex::new(()),
             history: Mutex::new(History::default()),
             budget_seen: Mutex::new(None),
@@ -1413,24 +1417,78 @@ impl Core {
     /// one and the provider counts as unavailable, unless the selection changed meanwhile.
     pub(crate) fn fall_back_to_local(&self, snapshot: &super::messages::Snapshot) {
         let _guard = self.language_lock.lock().unwrap();
-        let config = self.config();
-        let tab = config.read(keys::SELECTED_TAB_NO);
-        let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
-        if tab != snapshot.tab
-            || engines.engine(&tab) != snapshot.engine
-            || *config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab) != snapshot.your
-            || *config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab) != snapshot.target
-        {
+        if self.delivery_epoch() != snapshot.delivery_epoch {
             return;
         }
-        let engine = engines.engine(&tab).to_owned();
-        self.set_engine_status(&engine, false);
-        engines.set(&tab, LOCAL_ENGINE);
-        let _ = config.write(keys::SELECTED_TRANSLATION_ENGINES, engines);
-        self.fallback_unsupported_languages(&tab, LOCAL_ENGINE);
+        let config = self.config();
+        let tab = snapshot.tab.as_str();
+        let engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        if engines.engine(tab) != snapshot.engine {
+            return;
+        }
+        let selected_tab = config.read(keys::SELECTED_TAB_NO);
+        let active_saved = self.active_project();
+        let matches = match &active_saved {
+            Some(project) => {
+                let (own, targets, _) = project.shared_preset(tab);
+                project.presets_in_use().contains(&tab) && *own == snapshot.your && *targets == snapshot.target
+            }
+            None => {
+                selected_tab == tab
+                    && *config.read(keys::SELECTED_YOUR_LANGUAGES).tab(tab) == snapshot.your
+                    && *config.read(keys::SELECTED_TARGET_LANGUAGES).tab(tab) == snapshot.target
+            }
+        };
+        if !matches {
+            return;
+        }
+        self.set_engine_status(&snapshot.engine, false);
+        self.put_local_in_place(tab);
+        if let Some(project) = &active_saved {
+            for other in project.presets_in_use() {
+                if engines.engine(other) == snapshot.engine {
+                    self.put_local_in_place(other);
+                }
+            }
+        }
+        if selected_tab == tab || (snapshot.engine != LOCAL_ENGINE && engines.engine(&selected_tab) == snapshot.engine) {
+            self.put_local_in_place(&selected_tab);
+            self.fallback_unsupported_languages(&selected_tab, LOCAL_ENGINE);
+        }
         let selectable = self.selectable_translation_engines();
         self.notify("selected_translation_engines", config.read_json(keys::SELECTED_TRANSLATION_ENGINES));
         self.notify("translation_engines", json!(selectable));
+    }
+
+    /// Gives `tab` the local translator in the place of one that cannot be used, and keeps which
+    /// one that was: a workflow saved with it goes on with the local one. Called under the
+    /// language lock.
+    pub(super) fn put_local_in_place(&self, tab: &str) {
+        let config = self.config();
+        let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        if engines.engine(tab) == LOCAL_ENGINE {
+            return;
+        }
+        // Kept first: a reader without the lock would take the local translator for the user's
+        // choice in between.
+        self.translation.replaced.lock().unwrap().set(tab, engines.engine(tab));
+        engines.set(tab, LOCAL_ENGINE);
+        let _ = config.write(keys::SELECTED_TRANSLATION_ENGINES, engines);
+    }
+
+    /// The user chose `engines`. A preset with another translator than the local one has none that
+    /// the local one stands for: a local one chosen after that is the user's. Called under the
+    /// language lock.
+    pub(super) fn keep_chosen_translators(&self, engines: &TabEngines) {
+        let mut replaced = self.translation.replaced.lock().unwrap();
+        for (tab, _) in engines.iter().filter(|(_, engine)| *engine != LOCAL_ENGINE) {
+            replaced.set(tab, LOCAL_ENGINE);
+        }
+    }
+
+    /// Whether the local translator is in `tab` because the core put it in the place of `engine`.
+    pub(super) fn local_in_place_of(&self, tab: &str, engine: &str) -> bool {
+        engine != LOCAL_ENGINE && self.translation.replaced.lock().unwrap().engine(tab) == engine
     }
 
     // ------------------------------------------------------------ translating
@@ -1576,7 +1634,7 @@ impl Core {
             history.items.clear();
             history.generation = current;
         }
-        let selected = self.delivery_inputs().engine == engine;
+        let selected = self.translators_in_use().iter().any(|used| used == engine);
         if !config.read(keys::ENABLE_TRANSLATION) || !selected || generation != current {
             return Vec::new();
         }
@@ -2260,6 +2318,99 @@ mod tests {
         assert_eq!(config.read(keys::SELECTED_TAB_NO), "1");
     }
 
+    #[test]
+    fn fall_back_to_local_respects_snapshot_guards_and_only_replaces_the_failed_provider() {
+        use crate::config::LanguageChoice;
+        use super::super::messages::{CHAT, Snapshot};
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), Default::default());
+        let config = core.config();
+        let set_engines = |a: &str, b: &str, c: &str| {
+            let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+            engines.set("1", a);
+            engines.set("2", b);
+            engines.set("3", c);
+            config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        };
+        let engine_on = |tab: &str| config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(tab).to_owned();
+
+        // Without a saved workflow: stale epoch, tab, own language, or target language each refuse fallback.
+        set_engines("DeepL_API", "DeepL_API", "DeepL_API");
+        core.set_engine_status("DeepL_API", true);
+        let base = Snapshot::capture(&core, &CHAT, None);
+        let mut wrong_epoch = base.clone();
+        wrong_epoch.delivery_epoch += 1;
+        let mut wrong_tab = base.clone();
+        wrong_tab.tab = "2".into();
+        let mut wrong_your = base.clone();
+        *wrong_your.your.first_mut().unwrap() = LanguageChoice::new("French", "France", true);
+        let mut wrong_target = base.clone();
+        *wrong_target.target.first_mut().unwrap() = LanguageChoice::new("French", "France", true);
+        for stale in [wrong_epoch, wrong_tab, wrong_your, wrong_target] {
+            core.fall_back_to_local(&stale);
+            assert_eq!(engine_on("1"), "DeepL_API");
+            assert_eq!(engine_on("2"), "DeepL_API");
+            assert!(core.engine_status("DeepL_API"));
+        }
+        // Matching snapshot without a saved workflow falls back and resets languages M2M100 lacks.
+        let mut targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
+        *targets.tab_mut("1").unwrap().first_mut().unwrap() = LanguageChoice::new("Basque", "Spain", true);
+        config.write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+        let snap = Snapshot::capture(&core, &CHAT, None);
+        core.fall_back_to_local(&snap);
+        assert_eq!(engine_on("1"), LOCAL_ENGINE);
+        assert!(!core.engine_status("DeepL_API"));
+        assert_ne!(config.read(keys::SELECTED_TARGET_LANGUAGES).tab("1").first().unwrap().language, "Basque");
+
+        // Saved workflow on preset "2" alone while SELECTED_TAB_NO is "1": stale preset/languages refuse,
+        // local failure on "2" does not reset "1", and a provider failure on "2" also settles "1" if it
+        // uses that same provider.
+        let mut targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
+        *targets.tab_mut("1").unwrap().first_mut().unwrap() = LanguageChoice::new("Basque", "Spain", true);
+        config.write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+        set_engines("DeepL_API", "DeepL_API", "DeepL_API");
+        core.set_engine_status("DeepL_API", true);
+        let mut plan = core.default_project().duplicate("Tab two".into());
+        plan.tab = "2".into();
+        let saved = core.save_project(plan).unwrap();
+        assert!(core.select_project(saved, core.delivery_epoch()));
+        let active_snap = Snapshot::capture(&core, &CHAT, None);
+        assert_eq!(active_snap.tab, "2");
+        let mut unused_tab = active_snap.clone();
+        unused_tab.tab = "3".into();
+        let mut stale_own = active_snap.clone();
+        *stale_own.your.first_mut().unwrap() = LanguageChoice::new("French", "France", true);
+        let mut stale_tgt = active_snap.clone();
+        *stale_tgt.target.first_mut().unwrap() = LanguageChoice::new("French", "France", true);
+        for stale in [unused_tab, stale_own, stale_tgt] {
+            core.fall_back_to_local(&stale);
+            assert_eq!(engine_on("2"), "DeepL_API");
+            assert!(core.engine_status("DeepL_API"));
+        }
+        // A local-engine failure on preset "2" must not reset SELECTED_TAB_NO ("1") when "1" is also local.
+        set_engines(LOCAL_ENGINE, LOCAL_ENGINE, "DeepL_API");
+        let local_snap = Snapshot::capture(&core, &CHAT, None);
+        core.fall_back_to_local(&local_snap);
+        assert_eq!(config.read(keys::SELECTED_TARGET_LANGUAGES).tab("1").first().unwrap().language, "Basque");
+        // Provider failure on preset "2" settles SELECTED_TAB_NO ("1") when "1" used the same provider.
+        set_engines("DeepL_API", "DeepL_API", "DeepL_API");
+        core.set_engine_status("DeepL_API", true);
+        let provider_snap = Snapshot::capture(&core, &CHAT, None);
+        core.fall_back_to_local(&provider_snap);
+        assert_eq!((engine_on("1").as_str(), engine_on("2").as_str(), engine_on("3").as_str()), (LOCAL_ENGINE, LOCAL_ENGINE, "DeepL_API"));
+        assert_ne!(config.read(keys::SELECTED_TARGET_LANGUAGES).tab("1").first().unwrap().language, "Basque");
+
+        // Same-language selectable list stays empty when the local engine is unavailable.
+        let mut targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
+        let own = config.read(keys::SELECTED_YOUR_LANGUAGES).tab("1").first().unwrap().clone();
+        *targets.tab_mut("1").unwrap().first_mut().unwrap() = own;
+        config.write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+        core.set_engine_status(LOCAL_ENGINE, false);
+        assert!(core.selectable_translation_engines().is_empty());
+        core.set_engine_status(LOCAL_ENGINE, true);
+        assert_eq!(core.selectable_translation_engines(), [LOCAL_ENGINE]);
+    }
+
     /// The services of a core whose providers are stand-ins on `fake`.
     fn faked(fake: &astarot_translation::fake::FakeProviders) -> super::super::Services {
         super::super::Services::default().with(|s| {
@@ -2850,6 +3001,15 @@ mod tests {
         // Nothing told apart: nothing labelled.
         let plain = [said("chat", "hi", None), said("mic", "yo", None)];
         assert_eq!(labels(&labelled_history(&plain, None)), ["hi:", "yo:"]);
+        // Multi-input incoming merge (`speaker` + `ocr` into shared `tx.receive`): OCR carries no
+        // speaker label space, and two distinct speaker sessions never mix their "A" labels.
+        let merged = [
+            said("speaker", "first", Some(("sess-1", &["A"]))),
+            said("ocr", "from-ocr", None),
+            said("speaker", "second", Some(("sess-2", &["A"]))),
+        ];
+        assert_eq!(labels(&labelled_history(&merged, Some("sess-1"))), ["first:A", "from-ocr:", "second:"]);
+        assert_eq!(labels(&labelled_history(&merged, Some("sess-2"))), ["first:", "from-ocr:", "second:A"]);
     }
 
     #[test]
@@ -2957,10 +3117,10 @@ impl Core {
     }
 
     pub(crate) fn translation_loads_local(&self) -> bool {
-        // As `enable_translation` decides: only a connected provider of the tab, with the local
-        // model unavailable, turns translation on without loading the local model.
-        let engine = self.delivery_inputs().engine;
-        !(engine != LOCAL_ENGINE && self.engine_status(&engine) && !self.engine_status(LOCAL_ENGINE))
+        // As `enable_translation` decides: only connected providers in every preset in use, with
+        // the local model unavailable, turn translation on without loading the local model.
+        self.engine_status(LOCAL_ENGINE)
+            || !self.translators_in_use().iter().all(|engine| engine != LOCAL_ENGINE && self.engine_status(engine))
     }
 
     /// The local translation model loaded now, when it runs on the CPU: its weight, for the

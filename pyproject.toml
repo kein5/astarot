@@ -2,7 +2,6 @@
 # Python since 0.5.0, and the Python backend (src-python) went in 0.6.0 (#285).
 #
 #   uv sync --only-group voice-test     # model-free contract tests (tools/dev.py setup --scope headless)
-#   uv sync --only-group voice-ui-test  # legacy 0.8.0 fixtures only
 #
 # The version follows native/app/Cargo.toml; tools/update_version.py updates it and
 # uv.lock together.
@@ -30,8 +29,6 @@ voice-test = [
     "tqdm==4.70.1",
     # Verifies updater signatures in the release-draft tests (tools/updater_manifest.py).
     "cryptography==51.0.1",
-    # The Quick Chat native GUI test reads what the app sends over OSC (tests/platform/test_native_quick_chat.py).
-    "python-osc==1.10.3",
     # pyopenvr: the Rust crates' copy of its function tables is checked against it
     # (tests/voice/test_openvr_fn_tables.py), and the packages bundle the OpenVR client library
     # from this wheel (tools/runtime_libraries.py; its hash is held to uv.lock's).
@@ -45,12 +42,6 @@ windows-package = [
 # The driver of the installer's wizard in the GUI scenarios (tests/installer, installer-update-tests.yml).
 installer-test = [
     "pywinauto==0.6.9",
-]
-# Legacy browser fixtures for 0.8.0, unused by CPUI.
-voice-ui-test = [
-    {include-group = "voice-test"},
-    "playwright==1.65.3",
-    "python-osc==1.10.3",
 ]
 
 [tool.uv]

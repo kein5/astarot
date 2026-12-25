@@ -154,13 +154,8 @@ pub fn open_public(url: &str, timeout: Duration, hosts: &[&str]) -> Result<Publi
 /// ([`astarot_net_transport::proxy`]). Each redirect is checked against `hosts` as before, and
 /// asks for its own host's proxy. A proxy that cannot be used fails the request; nothing goes
 /// around it. For requests a user behind a proxy expects to work as their browser does, such as
-/// the update check. The model downloads keep [`open_public`].
-pub fn open_public_through_system_proxy(url: &str, timeout: Duration, hosts: &[&str]) -> Result<PublicResponse, Error> {
-    open_public_through_system_proxy_until(url, timeout, hosts, &Cancel::new())
-}
-
-/// [`open_public_through_system_proxy`] that `stop` ends from another thread: the connection
-/// being made, each redirect's, and every read of the body after it.
+/// the update check. The model downloads keep [`open_public`]. `stop` ends it from another
+/// thread: the connection being made, each redirect's, and every read of the body after it.
 pub fn open_public_through_system_proxy_until(url: &str, timeout: Duration, hosts: &[&str], stop: &Cancel) -> Result<PublicResponse, Error> {
     open_via(url, hosts, &|host: &str, port: u16| {
         let cancel = stop.clone();
@@ -227,25 +222,15 @@ pub(crate) fn open_via(url: &str, hosts: &[&str], connect: Connect) -> Result<Pu
     }
 }
 
-/// Whether huggingface.co answers a HEAD with 200: no body, credentials, proxy or redirect.
-pub fn probe_download_host(timeout: Duration) -> bool {
-    let probe = || -> io::Result<bool> {
-        let (mut stream, _) = connect("huggingface.co", 443, timeout, Some(astarot_net_transport::client_config()))?;
-        let headers = [("Host", "huggingface.co"), ("User-Agent", USER_AGENT), ("Accept-Encoding", "identity"), ("Connection", "close")];
-        send_request(&mut stream, "HEAD", "/", &headers, b"")?;
-        Ok(read_response(stream, "HEAD")?.status == 200)
-    };
-    probe().unwrap_or(false)
-}
-
 /// A plain-HTTP body from a loopback test server: the production path refuses HTTP and local
-/// hosts, so tests inject at the transport boundary, as the Python tests did.
+/// hosts, so tests inject at the transport boundary, as the Python tests did. `timeout` is for
+/// connecting and for each read and write, as in [`connect`].
 #[cfg(test)]
-pub(crate) fn open_loopback(url: &str) -> io::Result<PublicResponse> {
+pub(crate) fn open_loopback(url: &str, timeout: Duration) -> io::Result<PublicResponse> {
     let parts = url::urlsplit(url).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
     let host = parts.hostname().unwrap_or_default();
     let port = parts.port().ok().flatten().unwrap_or(80);
-    let (mut stream, cancel) = connect(&host, port, TIMEOUT, None)?;
+    let (mut stream, cancel) = connect(&host, port, timeout, None)?;
     let headers = [("Host", parts.hostinfo()), ("User-Agent", USER_AGENT), ("Accept-Encoding", "identity"), ("Connection", "close")];
     send_request(&mut stream, "GET", &parts.selector(), &headers, b"")?;
     Ok(PublicResponse { body: read_response(stream, "GET")?.body, cancel, length: None })

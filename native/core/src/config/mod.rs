@@ -19,8 +19,10 @@ pub mod schema;
 pub mod secrets;
 pub mod window_placement;
 mod service_keys;
+pub(crate) mod talk_ai;
 mod translation;
 mod typed;
+pub mod voice_settings;
 
 pub use persistence::{
     Kept, LOCAL_ASR_MIGRATION_LATEST, NEWEST_SAVING_VERSION, PersistenceStatus, RETIRED_KEYS,
@@ -28,8 +30,9 @@ pub use persistence::{
     infer_linux_ui_language, linux_ui_language_from_env, to_python_json, version_newer,
 };
 pub use objects::{
-    AvatarParameters, ExperimentalFeatures, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
+    AvatarParameters, EngineVoices, ExperimentalFeatures, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
 };
+pub use astarot_tts::settings::EngineVoice;
 pub use service_keys::{
     AuthKeys, KEY_SERVICES, KeyServices, RecognitionServices, ServiceKeys, TRANSCRIPTION_KEY_SERVICES, TranscriptionKeys, TranslationServices,
 };
@@ -37,7 +40,9 @@ pub use translation::{
     ComputeDevice, LOCAL_ENGINE, LanguageChoice, OWN_SLOT, Own, SlotsOfTab, TABS, TARGET_SLOTS, TabEngines, TabLanguages, TabSlots,
     TargetLanguages, Targets, YourLanguages,
 };
-pub(crate) use persistence::{delete_project, random_suffix, remove_leftover_temporaries, repair_caption_permission, write_config, write_project, write_project_checked};
+pub(crate) use persistence::{delete_project, random_suffix, remove_leftover_temporaries, repair_caption_permission, retry_held_open, write_config, write_project, write_project_checked};
+#[cfg(all(test, windows))]
+pub(crate) use persistence::REFUSED;
 pub use typed::{
     AdapterConfig, AppConfig, AppearanceConfig, AudioConfig, ExperimentalConfig, FixedValues, GROUPS, HotkeyConfig, Kind, LiveSwitches,
     MessageConfig, OcrConfig, OfferedChoices, OverlayConfig, Setting, SettingValue, SpeechServerConfig, TalkAiConfig, TranscriptionConfig,
@@ -169,47 +174,20 @@ pub fn new_token() -> String {
 }
 
 impl Config {
-    /// Fills in the defaults, reads `config.json` and saves it back when that changes it. The
-    /// keys go to the app's store ([`secrets::default_store`]).
-    pub fn open(env: Environment) -> Arc<Config> {
-        let store = secrets::default_store(&env);
-        Self::open_with(env, store)
-    }
-
-    /// [`Config::open`] with the keys in `store`.
-    pub fn open_with(env: Environment, store: Arc<dyn secrets::SecretStore>) -> Arc<Config> {
-        Self::open_for_host_with_locale(env, store, None, None)
-    }
-
-    /// [`Config::open_with`] with explicit Linux locale values (`LC_MESSAGES`, `LANG`) instead of
-    /// reading the process environment. Used by tests to verify first-run OS language inference
-    /// deterministically.
-    pub fn open_with_linux_locale(
+    /// Fills in the defaults, reads `config.json` and saves it back when that changes it. The keys
+    /// are in `store`, and `weights` are the translation weights the settings may name
+    /// ([`schema::defaults`]). The ways the app and its tests open the settings are in
+    /// `open_settings.rs`, above the settings: they ask the local translation's runtimes for the
+    /// weights.
+    pub(crate) fn open_with_weights(
         env: Environment,
         store: Arc<dyn secrets::SecretStore>,
-        lc_messages: Option<&str>,
-        lang: Option<&str>,
-    ) -> Arc<Config> {
-        let inferred = persistence::infer_linux_ui_language(lc_messages, lang);
-        Self::open_for_host_with_locale(env, store, None, Some(inferred))
-    }
-
-    pub(crate) fn open_for_host(
-        env: Environment,
-        store: Arc<dyn secrets::SecretStore>,
-        quick_chat_default: Option<fn(&Value) -> Option<Value>>,
-    ) -> Arc<Config> {
-        Self::open_for_host_with_locale(env, store, quick_chat_default, None)
-    }
-
-    fn open_for_host_with_locale(
-        env: Environment,
-        store: Arc<dyn secrets::SecretStore>,
+        weights: &[String],
         quick_chat_default: Option<fn(&Value) -> Option<Value>>,
         linux_locale_language: Option<&'static str>,
     ) -> Arc<Config> {
         let keys = schema::keys();
-        let values = schema::defaults(&env);
+        let values = schema::defaults(&env, weights);
         let version = env.version.clone();
         debug_assert!(keys.iter().all(|k| values.contains_key(k.name)), "every key has a default");
         let config = Arc::new(Config {

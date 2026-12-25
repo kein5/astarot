@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, UdpSocket};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -570,6 +570,50 @@ fn receiving_applies_packets_and_bundles_on_one_thread_and_serves_oscquery() {
 }
 
 #[test]
+fn what_comes_while_the_receive_thread_is_away_is_received_when_it_is_back() {
+    // A new avatar can bring hundreds of parameters at once. The receive thread does not take them
+    // while it sleeps or runs a handler: here it is held in the avatar change's handler, so all of
+    // them have to wait in the socket, with the mute behind them.
+    if !mdns_available() {
+        return;
+    }
+    let handler = OscHandler::new("127.0.0.1", 9000).unwrap();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let (away, left) = mpsc::channel();
+    let (back, called_back) = mpsc::channel::<()>();
+    let (sink, called_back) = (heard.clone(), Mutex::new(called_back));
+    let hold: Target = Arc::new(move |_, _| {
+        away.send(()).unwrap();
+        let _ = called_back.lock().unwrap().recv();
+    });
+    let hear: Target = Arc::new(move |address, args| sink.lock().unwrap().push((address.to_string(), args.to_vec())));
+    handler.set_dict_filter_and_target(vec![
+        ("/avatar/change".to_string(), hold),
+        ("/avatar/parameters/*".to_string(), hear),
+    ]);
+    handler.receive_osc_parameters().unwrap();
+    let receiver = (Ipv4Addr::LOCALHOST, handler.osc_server_port().unwrap());
+    let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let send = |message: OscMessage| sender.send_to(&message.encode(), receiver).unwrap();
+    send(OscMessage::new("/avatar/change", vec![OscArg::String("avtr_x".into())]));
+    left.recv_timeout(Duration::from_secs(5)).expect("the avatar change is received");
+    // More than Linux's default buffer holds (about 220), and fewer than twice that, which is what
+    // the receiver gets there by asking for more.
+    let mut sent: Vec<(String, Vec<OscArg>)> =
+        (0..300).map(|n| (format!("/avatar/parameters/P{n}"), vec![OscArg::Int(n)])).collect();
+    sent.push(("/avatar/parameters/MuteSelf".to_string(), vec![OscArg::Bool(true)]));
+    for (address, args) in &sent {
+        send(OscMessage::new(address, args.clone()));
+    }
+    back.send(()).unwrap();
+    wait_until(|| heard.lock().unwrap().len() >= sent.len(), Duration::from_secs(5));
+    let heard = heard.lock().unwrap().clone();
+    assert_eq!(heard.len(), sent.len(), "of the packets sent while the receive thread was away");
+    assert_eq!(heard, sent);
+    handler.osc_server_stop().unwrap();
+}
+
+#[test]
 fn the_oscquery_http_server_has_an_absolute_request_deadline() {
     if !mdns_available() {
         return;
@@ -848,7 +892,9 @@ impl LoopbackPeer {
         socket.bind(&std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, mdns::MDNS_PORT)).into()).unwrap();
         socket.join_multicast_v4(&mdns::MDNS_GROUP, &Ipv4Addr::LOCALHOST).unwrap();
         let socket: UdpSocket = socket.into();
-        socket.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        // Not a receive timeout: on Windows, a packet that arrives as a receive times out is lost,
+        // and each announcement comes only once (#1073).
+        socket.set_nonblocking(true).unwrap();
         let (stop, heard, answers, askers) = (
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
             Arc::new(Mutex::new(HashMap::<String, Heard>::new())),
@@ -861,7 +907,11 @@ impl LoopbackPeer {
             thread::spawn(move || {
                 let mut buffer = [0u8; 9000];
                 while !stop.load(Ordering::SeqCst) {
-                    let Ok((size, from)) = socket.recv_from(&mut buffer) else { continue };
+                    let Ok((size, from)) = socket.recv_from(&mut buffer) else {
+                        // Nothing yet. What comes meanwhile waits in the socket.
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    };
                     let Some(message) = mdns::decode(&buffer[..size]) else { continue };
                     if message.is_response() {
                         let mut heard = heard.lock().unwrap();

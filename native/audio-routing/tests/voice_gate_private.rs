@@ -1,8 +1,8 @@
 //! The real `astarot-voice-gate` on a private PipeWire graph (decision 89 in
-//! `docs/internals/core-integration.md`): the C helper refuses, by itself, a node whose
+//! `docs/records/core-integration.md`): the C helper refuses, by itself, a node whose
 //! identity is not the one it was given, and a resume whose direct branch is not as expected.
 //! `pipewire/gate.rs` tests the Rust side with a fake helper; this is the helper's own part, as
-//! `tests/voice/test_spoken_route_native.py` checked it in Python.
+//! `tests/voice/test_spoken_route_native.py` of v0.5.2 checked it in Python.
 //!
 //! Ignored by default: it starts `pipewire` and `wireplumber` of its own and builds the helper
 //! with `cc` and libpipewire's development files. The Linux CI runs it
@@ -34,6 +34,7 @@ fn helper(binary: &std::path::Path, args: &[String]) -> bool {
 }
 
 /// Both cases share one graph: the environment that points at it is the process's.
+// CT-23 (docs/spec/contracts.md): the helper keeps the mute when the route is not the one it was given.
 #[test]
 #[ignore = "starts a private PipeWire and WirePlumber and builds astarot-voice-gate; the Linux CI runs it"]
 fn the_gate_helper_refuses_what_it_was_not_given() {

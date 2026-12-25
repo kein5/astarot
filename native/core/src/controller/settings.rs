@@ -89,18 +89,6 @@ pub fn store_object(core: &Core, key: Setting<Value>, input: Option<impl ObjectS
     }
 }
 
-/// `str(data)` stored through its check (release channel, compute type).
-pub fn store_text(core: &Arc<Core>, key: Setting<String>, code: UiErrorCode) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
-    let core = Arc::clone(core);
-    move |data| {
-        let Text(text) = Text::from_request(data);
-        match core.config().write_json(key, json!(text)) {
-            Ok(value) => ok(value),
-            Err(_) => error(code, core.config().read_json(key)),
-        }
-    }
-}
-
 /// An integer through `int(data)`, a range test of the handler, and the setting's own check.
 pub fn integer(
     core: &Arc<Core>,
@@ -168,18 +156,6 @@ pub fn transcription_model(
             return ok(core.config().read_json(key));
         }
         error(UiErrorCode::ModelTranscriptionInvalid, core.config().read_json(key))
-    }
-}
-
-pub fn vr_panel_font_size(core: &Arc<Core>) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
-    let core = Arc::clone(core);
-    move |data| {
-        let valid = (data.is_i64() || data.is_u64()) && data.as_i64().is_some_and(|v| (14..=28).contains(&v));
-        if !valid {
-            return error(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(keys::OVERLAY_VR_PANEL_FONT_SIZE));
-        }
-        let _ = core.config().write_json(keys::OVERLAY_VR_PANEL_FONT_SIZE, data.clone());
-        ok(core.config().read_json(keys::OVERLAY_VR_PANEL_FONT_SIZE))
     }
 }
 

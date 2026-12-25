@@ -1,5 +1,5 @@
-//! The Python suites `tests/voice/test_model_downloads.py` and `test_model_download_http.py`,
-//! case for case: no network, no model, the real file transaction.
+//! Ported case for case from the Python backend's `tests/voice/test_model_downloads.py` and
+//! `test_model_download_http.py` (v0.5.2): no network, no model, the real file transaction.
 
 use super::*;
 use crate::downloads::catalog::{Artifact, Remote};
@@ -634,6 +634,87 @@ fn restart_right_after_ready_waits_for_the_finishing_worker() {
     assert_eq!(s.opened.lock().unwrap().len(), 1);
 }
 
+/// Another program opens the model's file as soon as it is written, as a virus scanner does, and
+/// keeps it open until the answer is emptied.
+#[cfg(windows)]
+fn hold_the_new_file(s: &Setup) -> Arc<Mutex<Option<File>>> {
+    let held = Arc::new(Mutex::new(None));
+    let (root, handle) = (s.root.clone(), held.clone());
+    s.manager.hooks().sync = Some(Box::new(move |file| {
+        *handle.lock().unwrap() = Some(File::open(&files_named(&root, "model.gguf")[0])?);
+        file.sync_all()
+    }));
+    held
+}
+
+#[cfg(windows)]
+#[test]
+fn a_finished_download_waits_until_another_program_closes_its_files() {
+    let s = setup();
+    let held = hold_the_new_file(&s);
+    let refused = Arc::new(AtomicUsize::new(0));
+    let (times, handle) = (refused.clone(), held.clone());
+    s.manager.hooks().held_open = Some(Arc::new(move || {
+        if times.fetch_add(1, Ordering::SeqCst) == 2 {
+            handle.lock().unwrap().take();
+        }
+    }));
+    start(&s.manager).unwrap();
+    let job = finish(&s.manager);
+    assert_eq!((phase(&job), text(&job, "error_code")), ("ready", ""));
+    assert_eq!(fs::read(model_path(&job)).unwrap(), CONTENT);
+    assert!(refused.load(Ordering::SeqCst) >= 3 && partials(&s.root).is_empty());
+    assert_eq!(s.opened.lock().unwrap().len(), 1, "fetched once");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_finished_download_that_waits_for_another_program_can_be_cancelled() {
+    let s = setup();
+    let _held = hold_the_new_file(&s);
+    let waits = Arc::new(Flag::default());
+    let waiting = waits.clone();
+    s.manager.hooks().held_open = Some(Arc::new(move || waiting.set()));
+    start(&s.manager).unwrap();
+    assert!(waits.wait(STUCK));
+    let id = text(&job(&s.manager), "job_id").to_string();
+    s.manager.cancel("test-model", &id).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "cancelled");
+    assert!(files_named(&s.root, "model.gguf").is_empty() && partials(&s.root).is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_finished_download_whose_files_stay_open_fails_in_the_end() {
+    let s = setup();
+    let _held = hold_the_new_file(&s);
+    s.manager.hooks().held_open_limit = Some(Duration::from_millis(200));
+    start(&s.manager).unwrap();
+    let job = finish(&s.manager);
+    assert_eq!((phase(&job), text(&job, "error_code")), ("failed", "download_failed"));
+    assert!(files_named(&s.root, "model.gguf").is_empty() && partials(&s.root).is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_finished_download_whose_files_cannot_be_deleted_says_so() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    let s = setup();
+    let held = Arc::new(Mutex::new(None));
+    let (root, handle) = (s.root.clone(), held.clone());
+    s.manager.hooks().sync = Some(Box::new(move |file| {
+        let model = &files_named(&root, "model.gguf")[0];
+        *handle.lock().unwrap() = Some(File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(model)?);
+        file.sync_all()
+    }));
+    s.manager.hooks().held_open_limit = Some(Duration::from_millis(200));
+    start(&s.manager).unwrap();
+    let job = finish(&s.manager);
+    assert_eq!((phase(&job), text(&job, "error_code")), ("failed", "partial_cleanup_failed"));
+    assert_eq!((files_named(&s.root, "model.gguf").len(), partials(&s.root).len()), (1, 1));
+}
+
 #[cfg(unix)]
 #[test]
 fn symlink_destination_cannot_overwrite_outside_file() {
@@ -872,7 +953,11 @@ fn a_chunked_body_is_read_whole() {
     assert_eq!(out, b"GGUFabc");
 }
 
-/// Answers 200 with a long declared length, sends one byte and stalls.
+/// How long a stalled server keeps its connection, and how long a read of its body waits for
+/// data: longer than a test waits for a close ([`STUCK`]), so that neither ends the read first.
+const OUTLASTS_THE_TEST: Duration = STUCK.saturating_mul(2);
+
+/// Answers 200 with a long declared length, sends one byte and stalls until it is released.
 fn stalled_server() -> (crate::testing::Server, Arc<Flag>, Arc<Flag>) {
     let (entered, release) = (Arc::new(Flag::default()), Arc::new(Flag::default()));
     let (e, r) = (entered.clone(), release.clone());
@@ -880,27 +965,44 @@ fn stalled_server() -> (crate::testing::Server, Arc<Flag>, Arc<Flag>) {
         let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\nG");
         let _ = stream.flush();
         e.set();
-        r.wait(Duration::from_secs(5));
+        r.wait(OUTLASTS_THE_TEST);
     });
     (server, entered, release)
 }
 
-// A body that stalls after its first byte ends as soon as the manager closes, on Windows too:
-// there a read blocked on the socket did not end when another thread shut the socket down, and
-// closing waited for the read's timeout (15 s, #884). Reads now wait with poll and look whether
-// they were stopped (`astarot_net_transport::Socket`).
+// A body that stalls after its first byte ends when the manager closes, on Windows too: there a
+// read blocked on the socket did not end when another thread shut the socket down, and closing
+// waited for the read's timeout (15 s, #884). Reads now wait with poll and look whether they
+// were stopped (`astarot_net_transport::Socket`).
+//
+// The test closes once the job has counted the first byte: the job is then in the read that
+// stalls, past its last look at the cancel flag. Only the close's abort can end that read: the
+// server keeps the connection, and the read's own timeout is longer than the test waits. So the
+// test does not time the close. With a limit of one second it failed when the runner stood still
+// for a second while the close waited (#1073).
 #[test]
 fn real_stopped_http_body_is_aborted_on_close() {
     let s = setup();
     let (server, entered, release) = stalled_server();
     let url = server.url("/body");
-    s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(open_loopback(&url)?)) }));
+    s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(open_loopback(&url, OUTLASTS_THE_TEST)?)) }));
+    let started = Instant::now();
     start(&s.manager).unwrap();
     assert!(entered.wait(STUCK));
-    thread::sleep(Duration::from_millis(100));
     let began = Instant::now();
-    assert!(s.manager.close(Duration::from_secs(1)));
-    assert!(began.elapsed() < Duration::from_secs(1));
+    loop {
+        // As in `finish`, the limit is looked at before the job.
+        let late = began.elapsed() >= STUCK;
+        if job(&s.manager).get("received_bytes") == Some(&Json::from(1u64)) {
+            break;
+        }
+        assert!(!late, "the job did not count the first byte: {:?}", s.manager.state());
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(s.manager.close(STUCK), "the close did not end the stalled read: {:?}", s.manager.state());
+    // The server lets go of the connection, and the read gives up, OUTLASTS_THE_TEST after the job
+    // started at the earliest. A close that returned later may owe its end to either.
+    assert!(started.elapsed() < OUTLASTS_THE_TEST, "the test took {:?}, so the close's abort was not checked", started.elapsed());
     assert_eq!(phase(&finish(&s.manager)), "cancelled");
     assert!(partials(&s.root).is_empty() && files_named(&s.root, ".gguf").is_empty());
     release.set();
@@ -936,6 +1038,52 @@ fn a_live_owners_partial_is_kept_and_a_dead_owners_is_reclaimed() {
     assert!(!partial.exists());
     assert_eq!(fs::read_to_string(foreign.join("keep")).unwrap(), "keep");
     assert_eq!(fs::read_to_string(unknown.join("notes.txt")).unwrap(), "mine");
+}
+
+/// Keeps a file from being deleted until the answer is called: on Windows another program has it
+/// open without sharing its deletion, elsewhere its folder is read-only.
+fn undeletable(file: &Path) -> Box<dyn FnOnce() + Send> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        let held = File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(file).unwrap();
+        Box::new(move || drop(held))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = file.parent().unwrap().to_path_buf();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+        Box::new(move || fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap())
+    }
+}
+
+#[test]
+fn a_folder_that_could_not_be_removed_stops_no_later_download_and_goes_once_it_can() {
+    // Windows lists a folder by name, so this file comes after the marker.
+    let artifact = Artifact { filename: "weights.gguf".into(), ..entry().artifacts.remove(0) };
+    let s = setup_with(Model { artifacts: vec![artifact], ..entry() }, None);
+    let release = Arc::new(Mutex::new(None));
+    let (root, held) = (s.root.clone(), release.clone());
+    s.manager.hooks().sync = Some(Box::new(move |_| {
+        *held.lock().unwrap() = Some(undeletable(&files_named(&root, "weights.gguf")[0]));
+        Err(io::Error::other("the download stops here"))
+    }));
+    start(&s.manager).unwrap();
+    let stopped = finish(&s.manager);
+    assert_eq!((phase(&stopped), text(&stopped, "error_code")), ("failed", "partial_cleanup_failed"));
+    s.manager.hooks().sync = None;
+
+    start(&s.manager).unwrap();
+    let next = finish(&s.manager);
+    assert_eq!((phase(&next), text(&next, "error_code")), ("ready", ""), "while the old folder is still held");
+    assert_eq!(partials(&s.root).len(), 1);
+
+    release.lock().unwrap().take().unwrap()();
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+    assert!(partials(&s.root).is_empty());
 }
 
 #[test]
@@ -1430,4 +1578,45 @@ fn applying_a_missing_model_does_not_block_downloading_it_again() {
     assert_eq!(phase(&retry), "ready");
     assert_eq!(fs::read(path).unwrap(), CONTENT);
     assert!(unreadable(&s.manager).is_empty());
+}
+
+#[test]
+fn on_settle_reports_every_terminal_phase_with_state_unlocked() {
+    let s = Arc::new(setup());
+    let phases: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&phases);
+    let weak = Arc::downgrade(&s);
+    s.manager.on_settle(Arc::new(move || {
+        let state = weak.upgrade().expect("setup alive during worker settle").manager.state();
+        observed.lock().unwrap().push(phase(&job_in(&state)).to_owned());
+    }));
+    let ignored = Arc::new(AtomicBool::new(false));
+    let ignored_flag = Arc::clone(&ignored);
+    s.manager.on_settle(Arc::new(move || ignored_flag.store(true, Ordering::SeqCst)));
+
+    s.manager.set_transport(Arc::new(|_: &str| Err(Error::Code("download_http_error"))));
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "failed");
+
+    let (entered, aborted) = (Arc::new(Flag::default()), Arc::new(Flag::default()));
+    let (e, a) = (Arc::clone(&entered), Arc::clone(&aborted));
+    s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(Blocked { entered: e.clone(), aborted: a.clone() })) }));
+    start(&s.manager).unwrap();
+    assert!(entered.wait(STUCK));
+    assert!(s.manager.cancel_active(s.manager.generation(), || true));
+    assert_eq!(phase(&finish(&s.manager)), "cancelled");
+
+    s.manager.set_transport(Arc::new(|_: &str| body(CONTENT)));
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+
+    verify(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "verified");
+
+    check(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+
+    assert!(s.manager.close(STUCK));
+    assert!(!ignored.load(Ordering::SeqCst));
+    assert_eq!(*phases.lock().unwrap(), vec!["failed", "cancelled", "ready", "verified", "ready"]);
 }

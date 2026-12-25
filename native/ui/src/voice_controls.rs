@@ -26,7 +26,7 @@ use astarot_platform::TrayVoice;
 use serde_json::Value;
 
 pub use crate::core_link::output::RoutePhase;
-use crate::core_link::output::{MuteRequest, OutputMute, SpeechStatus, SpeechStop, VoiceRoute};
+use crate::core_link::output::{MuteRequest, OutputMute, SpeechStatus, SpeechStop, Unread, VoiceRoute};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 
 /// How often the voice's state is read, as the shipping app reads it.
@@ -88,6 +88,11 @@ pub struct VoiceState {
     /// Whether speech is being read now, and how many wait to be read.
     active: bool,
     queued: u64,
+    /// How many messages were not read by the last status; none before the core's first.
+    unread: Option<Unread>,
+    /// Why messages were not read since [`Self::take_unread`], by the core's codes; none for a
+    /// failure the core no longer has the code of.
+    unread_codes: Vec<Option<String>>,
     /// Whether a voice is being auditioned, which the stop also ends.
     auditioning: bool,
     /// Whether the virtual microphone's test tone plays, which the stop also ends.
@@ -104,6 +109,8 @@ pub struct VoiceState {
     stop_since: Option<Instant>,
     /// How many stops the core has answered: tells one stop from the next.
     stops: u64,
+    /// When the last stop that the core has answered was pressed.
+    stopped_from: Option<Instant>,
     refusal: Option<VoiceRefusal>,
 }
 
@@ -116,6 +123,19 @@ impl VoiceState {
     fn set_status(&mut self, status: SpeechStatus) {
         self.active = status.active;
         self.queued = status.queued;
+        // The first status counts what was lost before this looked.
+        let Some(seen) = self.unread.replace(status.unread) else { return };
+        if status.unread.expired > seen.expired {
+            self.unread_codes.push(Some("speech_expired".to_owned()));
+        }
+        if status.unread.failed > seen.failed {
+            self.unread_codes.push(status.last_error);
+        }
+    }
+
+    /// Why messages were not read aloud since this was last asked, for each to be said once.
+    pub(crate) fn take_unread(&mut self) -> Vec<Option<String>> {
+        std::mem::take(&mut self.unread_codes)
     }
 
     /// Takes an answer of `/get/data/voice_audition_state`: an audition that plays is something
@@ -251,7 +271,7 @@ impl VoiceState {
         self.checking = false;
         if self.stop == StopPhase::Stopping {
             self.stop = StopPhase::Stopped;
-            self.stop_since = Some(now);
+            self.stopped_from = self.stop_since.replace(now);
             self.stops += 1;
         }
     }
@@ -260,6 +280,12 @@ impl VoiceState {
     /// by it a stop it has said from the one after, also when it saw nothing in between.
     pub fn stops(&self) -> u64 {
         self.stops
+    }
+
+    /// When the last stop that the core has answered was pressed: what waited to be read aloud
+    /// then is not read any more.
+    pub fn stopped_from(&self) -> Option<Instant> {
+        self.stopped_from
     }
 
     /// The stop was refused or could not be sent: idle at once, and the refusal is kept to be
@@ -361,8 +387,6 @@ impl VoiceState {
             can_stop_speech: ready && self.can_stop(),
             can_toggle_mute: ready && !self.resume_blocked(),
             muted: self.muted(),
-            // Mic input is the feature switches', which tell it apart.
-            mic_input: None,
         }
     }
 }
@@ -394,6 +418,11 @@ impl VoiceControls {
 
     pub fn dismiss_refusal(&mut self) {
         self.state.dismiss_refusal();
+    }
+
+    /// Why messages were not read aloud since this was last asked ([`VoiceState::take_unread`]).
+    pub(crate) fn take_unread(&mut self) -> Vec<Option<String>> {
+        self.state.take_unread()
     }
 
     /// Once a frame, or once a turn of the app with no window: takes the answers that came,
@@ -551,6 +580,28 @@ mod tests {
     }
 
     #[test]
+    fn each_message_not_read_is_told_once_and_none_from_before_the_first_status() {
+        let mut state = VoiceState::default();
+        let mut stopped = 0;
+        let mut told = |expired: u64, errors: u64, last_error: Option<&str>| {
+            stopped += 1;
+            state.apply_status(&json!({ "expired": expired, "errors": errors, "last_error": last_error, "cancelled": stopped, "dropped": stopped }));
+            state.take_unread()
+        };
+        let code = |code: &str| Some(code.to_owned());
+        assert!(told(2, 1, Some("http_503")).is_empty(), "lost before the first status");
+        assert_eq!(told(3, 1, Some("http_503")), [code("speech_expired")]);
+        assert_eq!(told(3, 2, Some("http_503")), [code("http_503")], "the same failure again");
+        assert!(told(3, 2, Some("http_503")).is_empty(), "only what the user stopped since");
+        assert_eq!(told(3, 3, None), [None], "a later message was read since");
+        assert_eq!(told(4, 4, Some("output_missing")), [code("speech_expired"), code("output_missing")]);
+
+        state.reset();
+        state.apply_status(&json!({ "expired": 9, "errors": 9, "last_error": "http_503" }));
+        assert!(state.take_unread().is_empty(), "the core started again");
+    }
+
+    #[test]
     fn a_stop_from_where_the_state_is_not_seen_is_sent_whatever_the_state_says() {
         let mut state = VoiceState::default();
         let now = Instant::now();
@@ -591,8 +642,11 @@ mod tests {
         assert_eq!(state.stop_phase(), StopPhase::Stopping);
         assert!(!state.press_stop(start), "a second press while stopping is not sent");
 
+        assert_eq!(state.stopped_from(), None);
+
         state.stop_answered(&json!({ "active": false, "queued": 0 }), start + Duration::from_millis(30));
         assert_eq!(state.stop_phase(), StopPhase::Stopped);
+        assert_eq!(state.stopped_from(), Some(start), "what came after the press is still read");
         assert!(state.stop_offered(), "the answer keeps its place while it is said");
         assert!(!state.can_stop());
 
@@ -617,6 +671,7 @@ mod tests {
         assert!(state.press_stop(start));
         state.stop_refused(Some("backend_unavailable"));
         assert_eq!(state.stop_phase(), StopPhase::Idle);
+        assert_eq!(state.stopped_from(), None);
         assert_eq!(
             state.refusal(),
             Some(&VoiceRefusal { action: VoiceAction::Stop, code: "backend_unavailable".into() })
@@ -693,12 +748,12 @@ mod tests {
         let state = VoiceState::default();
         assert_eq!(
             state.tray_voice(false),
-            TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: false, muted: false, mic_input: None },
+            TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: false, muted: false },
             "nothing is offered before the core is ready"
         );
         assert_eq!(
             state.tray_voice(true),
-            TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: false, mic_input: None }
+            TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: false }
         );
         assert!(speaking().tray_voice(true).can_stop_speech);
     }

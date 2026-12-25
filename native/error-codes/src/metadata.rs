@@ -12,8 +12,8 @@ pub enum StatusClass {
     /// 409: the request may pass once the state changes, such as a download that is running or
     /// settings that changed meanwhile ([`Family::Refusal`]).
     Conflict,
-    /// 403: the window that sent the request may not ask for it, such as a request relayed for
-    /// the VR panel outside the panel's list ([`Family::Refusal`], #1796).
+    /// 403: the sender may not ask for it, such as a request that names an origin that is none of
+    /// the app's windows ([`Family::Refusal`], #1796).
     Forbidden,
     /// Not the answer to a request. A feature that was running failed: the code goes out in a
     /// notification or a state the UI reads, and to the usage events ([`Family::Failure`]). Or a
@@ -180,4 +180,8 @@ pub struct Metadata {
     /// state rather than a failure.
     pub reported_to_telemetry: bool,
     pub family: Family,
+    /// The voice feature the code is about: a [`Family::Failure`]'s area, or the one the row of a
+    /// refusal or a state names. `None` for a code that is about no one voice feature, and for a
+    /// reply, whose [`Category`] says the part of the app.
+    pub feature: Option<Area>,
 }

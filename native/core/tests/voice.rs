@@ -1,8 +1,8 @@
-//! TTS, direct voice, voice conversion and the voice route over the connection the UI uses:
-//! the controller parts of `tests/voice/test_tts_toggle.py`, `test_tts_toggle_server.py`,
-//! `test_spoken_controls.py`, `test_direct_voice_controller.py`, `test_io_flow_controller.py`,
-//! `test_managed_controller.py`, `test_vc_runtime_setup.py` and
-//! [`src-python/test/test_voice_settings_patches.py`], [`test_voice_route_monitor_mute.py`].
+//! TTS, direct voice, voice conversion and the voice route over the connection the UI uses.
+//! Ported from the controller parts of the Python backend's `tests/voice/test_tts_toggle.py`,
+//! `test_tts_toggle_server.py`, `test_spoken_controls.py`, `test_direct_voice_controller.py`,
+//! `test_io_flow_controller.py`, `test_managed_controller.py`, `test_vc_runtime_setup.py` (v0.5.2),
+//! [`src-python/test/test_voice_settings_patches.py`] and [`test_voice_route_monitor_mute.py`].
 //!
 //! Speech servers are fakes on loopback ports (`common::fake_tts`) or the speech.cpp stand-in
 //! (`fake-speech-core`); outputs, microphones and the managed route's gate are in memory
@@ -124,7 +124,14 @@ fn tts_starts_off_and_its_switch_names_each_blocking_condition() {
 
     // A mode needs an output; a refusal answers what the UI shows and changes nothing.
     let refused = run.settings(json!({ "mode": "original" }));
-    assert_eq!(refused, json!({ "status": 400, "endpoint": "/set/data/voice_settings", "result": { "error_code": "VOICE_SETTINGS_INVALID", "message": "Invalid voice settings; select an output and local server.", "data": null } }));
+    assert_eq!(
+        (refused["status"].clone(), refused["endpoint"].clone(), refused["result"].clone()),
+        (
+            json!(400),
+            json!("/set/data/voice_settings"),
+            json!({ "error_code": "VOICE_SETTINGS_INVALID", "message": "Invalid voice settings; select an output and local server.", "data": null }),
+        ),
+    );
     assert_eq!(error_code(&run.settings(json!({ "routing": "managed", "output_device": OUTPUT }))), "VOICE_SETTINGS_INVALID", "no managed route on Windows");
     assert_eq!(error_code(&run.settings(json!({ "unknown": "x" }))), "VOICE_SETTINGS_INVALID");
     assert_eq!(run.ui.ok("/get/data/voice_settings", None)["mode"], "off");
@@ -143,7 +150,7 @@ fn tts_starts_off_and_its_switch_names_each_blocking_condition() {
     run.settings(json!({ "mode": "translated" }));
     assert_eq!(error_code(&run.enable()), "tts_translation_not_ready");
     // The settings were saved, with the masked instructions never logged.
-    eventually("the voice settings are saved", || run.ui.saved()["VOICE_SETTINGS"]["mode"] == "translated");
+    assert_eq!(run.ui.saved_changes()["VOICE_SETTINGS"]["mode"], "translated");
     assert!(!run.process_log().contains(&server.url), "the server address of the voice settings reached the log");
     run.ui.stop();
 }
@@ -167,6 +174,10 @@ fn typed_chat_is_spoken_once_to_the_chosen_output_and_never_logged() {
     let traces = || run.ui.on(mark, "/run/io_trace");
     eventually("the trace says the speech played", || traces().iter().any(|t| t["result"]["outputs"]["speech"]["state"] == "playing"));
     assert_eq!(traces()[0]["result"]["input"], "chat");
+    // When the speech was asked for, when its synthesis began and when it was heard, in that order.
+    let speech = traces().last().unwrap()["result"]["outputs"]["speech"].clone();
+    let ms = |name: &str| speech[name].as_u64().unwrap_or_else(|| panic!("{name} in {speech}"));
+    assert!(ms("asked_ms") + ms("synthesis_ms") <= ms("at_ms") + 1, "each is rounded: {speech}");
     // The same message twice is spoken once (`duplicates`).
     run.ui.ok("/run/send_message_box", Some(json!({ "id": "m-1", "message": "spoken words" })));
     eventually("the duplicate is counted", || run.status()["duplicates"] == 1);
@@ -396,8 +407,9 @@ fn speech_starts_while_the_server_still_streams_and_messages_follow_in_order() {
     // #279: the start delay and speech one after another (`test_scheduler.py`,
     // `test_tts.py::test_audio_arrives_before_response_completes` through the endpoints).
     let run = start(json!({}), Platform::Windows);
-    let server = FakeTts::speechcpp(1.5);
+    let server = FakeTts::speechcpp(0.1);
     server.set_pace(Duration::from_millis(15));
+    server.set_endless(true);
     speaking(&run, &server);
     run.ui.ok("/run/send_message_box", Some(json!({ "id": "o-1", "message": "first" })));
     run.ui.ok("/run/send_message_box", Some(json!({ "id": "o-2", "message": "second" })));
@@ -412,11 +424,10 @@ fn speech_starts_while_the_server_still_streams_and_messages_follow_in_order() {
     assert_eq!(spoken_inputs(&server), ["first"], "a later message was asked for while the first one speaks");
 
     // Each message is spoken whole, once, in the order it came.
-    server.set_pace(Duration::ZERO);
+    server.set_endless(false);
     eventually("all three are spoken", || run.status()["completed"] == 3);
     assert_eq!(spoken_inputs(&server), ["first", "second", "third"]);
-    let whole = (24000.0 * 1.5) as usize * 2;
-    assert_eq!(run.played_on(OUTPUT), whole * 3, "a message was cut or played twice");
+    assert_eq!(run.played_on(OUTPUT), server.sent(), "a message was cut or played twice");
     assert!(run.voice.played().iter().filter(|p| p.device == OUTPUT).all(|p| p.closed));
     let status = run.status();
     assert_eq!((status["dropped"].clone(), status["cancelled"].clone(), status["errors"].clone(), status["queued"].clone()), (json!(0), json!(0), json!(0), json!(0)), "{status}");
@@ -694,6 +705,26 @@ fn speech_servers_the_switch_starts_are_its_own_and_go_with_it() {
     run.ui.stop();
 }
 
+// Decided on 2026-12-23: what 0.8 saved for one model, and the pages no longer offer, keeps no other
+// model silent. The stand-in is not Irodori-TTS, runs on the CPU and takes no options.
+#[test]
+fn values_saved_for_another_model_do_not_keep_tts_silent() {
+    let models = tempfile::tempdir().unwrap();
+    let model = models.path().join("tts.gguf");
+    std::fs::write(&model, b"GGUF\0\0\0\0\0\0\0\0").unwrap();
+    let model = model.canonicalize().unwrap();
+    let speech = json!({ "version": 1, "profiles": { "japanese": { "model": model.to_str().unwrap(), "low_latency": true } } });
+    let voice = json!({ "mode": "original", "output_device": OUTPUT, "japanese_server": "bundled", "japanese_seed": "7", "japanese_instructions": "slowly", "japanese_style_tag": "calm" });
+    let run = start_with(json!({ "SPEECH_SERVER_SETTINGS": speech, "VOICE_SETTINGS": voice }), Platform::Windows, FakeVoice::new(), FakeAudio::new(), true);
+    let on = run.enable();
+    assert_eq!(on["status"], 200, "{on}");
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "b-1", "message": "bundled" })));
+    eventually("the message is read", || run.played_on(OUTPUT) >= 9600);
+    let sent: Value = serde_json::from_slice(&std::fs::read(format!("{}.speech", model.display())).unwrap()).unwrap();
+    assert_eq!(sent, json!({ "input": "bundled", "voice": "none", "language": "ja", "response_format": "pcm" }));
+    run.ui.stop();
+}
+
 // #1971 (decided on 2026-12-11): a server TTS reads with that ends turns TTS off, and in-app
 // VOICEVOX's worker, which read Japanese beside it, ends with it, as at the switch's OFF.
 #[test]
@@ -784,7 +815,7 @@ fn left_running_counts(machine: Machine, each: (u64, u64), held: (&str, u64)) {
     let changed = run.settings(json!({ "mode": "original", "output_device": OUTPUT, "japanese_engine": "voicevox_core",
         "engine_voice_id": "3", "engine_voice_speaker": "ずんだもん", "engine_voice_style": "ノーマル" }));
     assert_eq!(changed["status"], 200, "{changed}");
-    let tts = || common::readiness::request_readiness(&run.ui)["tts"].clone();
+    let tts = || run.ui.ok("/get/data/feature_readiness", None)["tts"].clone();
     let in_use = || {
         let in_use = run.ui.ok("/get/data/resource_forecast", None)["in_use"].clone();
         (in_use["vram"].as_u64().unwrap(), in_use["ram"].as_u64().unwrap())
@@ -1276,6 +1307,45 @@ fn model_options_and_installed_engines_are_asked_without_speaking() {
     run.ui.stop();
 }
 
+/// The kind of a text to speech node says which engine reads. The settings hold a voice for their
+/// own engine alone, so a node of another one reads with the voice last chosen for it there.
+#[test]
+fn a_workflow_reads_with_the_engine_of_its_node() {
+    let (server, engine) = (FakeTts::speechcpp(0.05), FakeTts::voicevox());
+    let run = start(json!({}), Platform::Windows);
+    let core = run.ui.backend.core().clone();
+    let common = json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": server.url, "japanese_voice": "ryan", "voicevox_url": engine.url,
+        "japanese_engine": "voicevox", "engine_voice_id": "3", "engine_voice_speaker": "Speaker A", "engine_voice_style": "Normal" });
+    assert_eq!(run.settings(common)["status"], 200);
+    // The page clears the voice as it changes the engine.
+    let back = json!({ "japanese_engine": "speechcpp", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "" });
+    assert_eq!(run.settings(back)["status"], 200);
+    let mut plan = core.default_project().duplicate("VOICEVOX".into());
+    let node = plan.graph.nodes.iter_mut().find(|node| node.id == "tts.self").unwrap();
+    (node.kind, node.version) = ("core.tts.voicevox_app".into(), astarot_core::controller::messages::plan::runtimes::OWN_RUNTIME);
+    let plan = core.save_project(plan).unwrap();
+
+    let asked = |id: &str| {
+        let before = [server.requests().len(), engine.requests().len()];
+        assert_eq!(run.enable()["result"]["tts_enabled"], true);
+        run.ui.ok("/run/send_message_box", Some(json!({ "id": id, "message": "こんにちは" })));
+        let now = || [server.requests()[before[0]..].to_vec(), engine.requests()[before[1]..].to_vec()];
+        eventually("an engine is asked for the speech", || now().iter().any(|requests| !requests.is_empty()));
+        run.ui.ok("/run/disable_tts", None);
+        now()
+    };
+    assert!(asked("e-1")[1].is_empty(), "speech.cpp, as the settings say");
+    assert!(core.select_project(plan, core.delivery_epoch()));
+    let [other, own] = asked("e-2");
+    assert!(other.is_empty(), "VOICEVOX, as the node says");
+    assert!(own[0].as_str().unwrap().contains("speaker=3"), "{own:?}");
+    assert!(core.select_project(core.default_project(), core.delivery_epoch()));
+    assert!(asked("e-3")[1].is_empty());
+    run.ui.ok("/run/shutdown", None);
+    assert_eq!(run.ui.saved()["TTS_ENGINE_VOICES"], json!({ "voicevox": { "id": "3", "speaker": "Speaker A", "style": "Normal" } }));
+    run.ui.stop();
+}
+
 /// An answer as its status and the text of its result, so that the order of the fields counts too.
 fn answered(run: &Run, endpoint: &str, data: Option<Value>) -> (u64, String) {
     let answer = run.ui.request(endpoint, data);
@@ -1521,6 +1591,12 @@ fn route_settled(run: &Run) {
     });
 }
 
+/// Waits until every monitor opened so far has closed: none of them plays any more.
+fn monitors_closed(run: &Run) {
+    let monitors = || run.voice.played().into_iter().filter(|p| p.device.starts_with("monitor:")).map(|p| (p.closed, p.bytes.len())).collect::<Vec<_>>();
+    eventually_or("the monitor closes", || monitors().iter().all(|(closed, _)| *closed), || format!("(closed, bytes) of each: {:?}", monitors()));
+}
+
 fn start_direct(run: &Run, body: Value) -> Value {
     // The receiver stamps the generation; the UI never sends it.
     run.ui.request("/run/start_direct_voice", Some(body))
@@ -1565,6 +1641,69 @@ fn direct_voice_passes_the_microphone_through_on_its_own_switch() {
     // A start decided before that stop is refused.
     let stale = run.ui.backend.dispatcher().call(Some("/run/start_direct_voice"), &json!({ "source": mic, "_direct_generation": 0 }));
     assert_eq!(stale.result["error_code"], "source_bridge_stale_start");
+    run.ui.stop();
+}
+
+#[test]
+fn a_workflow_reads_and_converts_with_the_values_of_its_nodes() {
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+    const HEADPHONES: &str = "Windows WASAPI: Headphones";
+    let voice = FakeVoice::new();
+    voice.set_sources(Some(&["Mic (Realtek)"]));
+    voice.set_outputs(&[OUTPUT, HEADPHONES]);
+    let run = start_with(json!({}), Platform::Windows, voice, FakeAudio::new(), false);
+    let server = FakeTts::speechcpp(0.2);
+    let (files, options) = rvc_files("convert");
+    let mut start = options.clone();
+    start["pitch"] = json!(5);
+    let common = json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": server.url, "japanese_voice": "ryan" });
+    assert_eq!(run.settings(common)["status"], 200);
+    let core = run.ui.backend.core().clone();
+    let mut plan = core.default_project().duplicate("Own voice".into());
+    for (id, value) in [
+        ("tts.self", NodeValue::Voice("ono_anna".into())),
+        ("rvc.self", NodeValue::Pitch(-7)),
+        ("out.audio", NodeValue::Output { id: HEADPHONES.into(), name: "Headphones".into() }),
+    ] {
+        assert!(plan.graph.nodes.iter_mut().find(|node| node.id == id).unwrap().set_own(&value));
+    }
+    let plan = core.save_project(plan).unwrap();
+    let spoken = |id: &str, device: &str| {
+        let (heard, requests) = (run.voice.played().len(), server.requests().len());
+        assert_eq!(run.enable()["result"]["tts_enabled"], true);
+        run.ui.ok("/run/send_message_box", Some(json!({ "id": id, "message": "こんにちは" })));
+        eventually("the speech is played", || run.voice.played()[heard..].iter().any(|played| played.closed && !played.bytes.is_empty()));
+        assert!(run.voice.played()[heard..].iter().all(|played| played.device == device), "{device}");
+        run.ui.ok("/run/disable_tts", None);
+        server.requests()[requests]["voice"].clone()
+    };
+    let converted = || {
+        let mic = source("Mic (Realtek)").id.to_json();
+        let started = start_direct(&run, json!({ "source": mic, "mode": "converted", "options": start }));
+        assert_eq!(started["status"], 200, "{started}");
+        let asked = files.path().join("rvc").join("asked-pitch");
+        eventually("the conversion is verified", || run.ui.ok("/get/data/direct_voice_state", None)["conversion_verified"] == true);
+        run.ui.ok("/run/stop_direct_voice", None);
+        eventually("the conversion stops", || core.voice_target_idle("rvc"));
+        let pitch = std::fs::read_to_string(&asked).unwrap();
+        std::fs::remove_file(asked).unwrap();
+        pitch
+    };
+    assert_eq!(spoken("m-1", OUTPUT), "ryan");
+    assert_eq!(converted(), "5 0");
+
+    assert!(core.select_project(plan, core.delivery_epoch()));
+    assert_eq!(spoken("m-2", HEADPHONES), "ono_anna");
+    assert_eq!(converted(), "-7 0");
+    // The common settings change behind it: saved, and not used while this workflow runs.
+    let answer = run.settings(json!({ "japanese_voice": "other", "output_device": "Windows WASAPI: Speakers" }));
+    assert_eq!((answer["result"]["japanese_voice"].as_str(), answer["result"]["output_device"].as_str()), (Some("other"), Some("Windows WASAPI: Speakers")));
+    assert_eq!(spoken("m-3", HEADPHONES), "ono_anna");
+    assert_eq!(run.settings(json!({ "output_device": OUTPUT }))["status"], 200);
+
+    assert!(core.select_project(core.default_project(), core.delivery_epoch()));
+    assert_eq!(spoken("m-4", OUTPUT), "other");
+    assert_eq!(converted(), "5 0");
     run.ui.stop();
 }
 
@@ -1754,7 +1893,7 @@ fn a_conversion_runs_through_the_worker_and_never_passes_the_microphone_through(
     let saved = run.ui.ok("/set/data/direct_voice_settings", Some(json!({ "mode": "converted", "engine": "rvc", "rvc_pitch": 3 })));
     assert_eq!(saved["settings"]["rvc_pitch"], 3);
     assert_eq!(error_code(&run.ui.request("/set/data/direct_voice_settings", Some(json!({ "rvc_pitch": 99 })))), "vc_settings_invalid");
-    eventually("the direct voice settings are saved", || run.ui.saved()["DIRECT_VOICE_SETTINGS"]["rvc_pitch"] == 3);
+    assert_eq!(run.ui.saved_changes()["DIRECT_VOICE_SETTINGS"]["rvc_pitch"], 3);
     run.ui.stop();
 }
 
@@ -1836,10 +1975,10 @@ fn a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_co
     run.ui.ok("/run/mute_voice", None);
     eventually("the gate is closed", || *gate.source_muted.lock().unwrap());
     assert_eq!(run.ui.backend.core().voice_output_routes(), (true, false));
-    // What the monitor had taken before the mute may still play out (at most 500 ms).
-    std::thread::sleep(Duration::from_millis(700));
+    monitors_closed(&run);
     let (heard, written) = (monitor_bytes(), converted());
-    eventually("the conversion goes on while muted", || converted() > written + 7680);
+    // Several blocks: a monitor that opened again would have been given some of them.
+    eventually("the conversion goes on while muted", || converted() > written + 4 * 7680);
     assert_eq!(monitor_bytes(), heard, "the monitor went on while muted");
     route_settled(&run);
     run.ui.ok("/run/resume_voice", None);
@@ -1850,9 +1989,9 @@ fn a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_co
     gate.fail.store(true, std::sync::atomic::Ordering::SeqCst);
     run.ui.ok("/run/mute_voice", None);
     eventually("the failure is reported", || run.ui.ok("/get/data/voice_route", None)["error"] == "managed_endpoint_missing_or_invalid");
-    std::thread::sleep(Duration::from_millis(700));
+    monitors_closed(&run);
     let (heard, written) = (monitor_bytes(), converted());
-    eventually("the conversion goes on", || converted() > written + 7680);
+    eventually("the conversion goes on", || converted() > written + 4 * 7680);
     assert_eq!(monitor_bytes(), heard, "the monitor went on while the gate failed");
     let state = run.ui.ok("/get/data/direct_voice_state", None);
     assert_eq!((state["requested"].clone(), state["active"].clone()), (json!(true), json!(true)));
@@ -1864,7 +2003,11 @@ fn a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_co
         state["requested"] == false && state["pending"] == false
     });
 
-    // The external route converts nothing and never touches the gate.
+    // The external route converts nothing and never touches the gate. The managed one is left once
+    // it has confirmed the mute that failed: it tries again at most once in 2 s, and leaving waits
+    // only 3 s for a confirmed mute (#1073).
+    let route = || run.ui.ok("/get/data/voice_route", None);
+    eventually_or("the route confirms the mute", || route()["phase"] == "muted", || route().to_string());
     assert_eq!(run.settings(json!({ "routing": "external" }))["status"], 200);
     let (source_muted, direct_muted) = (*gate.source_muted.lock().unwrap(), *gate.direct_muted.lock().unwrap());
     assert_eq!(error_code(&start_direct(&run, json!({ "source": mic, "mode": "converted", "options": options }))), "source_bridge_managed_required");
@@ -1937,9 +2080,10 @@ fn a_resume_waits_for_the_gate_and_keeps_tts_and_the_conversion_on() {
     let monitor_bytes = || run.voice.played().iter().filter(|p| p.device == monitor).map(|p| p.bytes.len()).sum::<usize>();
     assert_eq!(start_direct(&run, json!({ "source": mic, "mode": "converted", "options": options }))["status"], 200);
     eventually("the conversion is verified", || run.ui.ok("/get/data/direct_voice_state", None)["conversion_verified"] == true);
+    // Several blocks: a monitor that should be silent would have been given some of them.
     let next_conversion = || {
         let bytes = run.played_on(MANAGED_VC);
-        eventually("another converted block reaches the managed route", || run.played_on(MANAGED_VC) > bytes);
+        eventually("more converted blocks reach the managed route", || run.played_on(MANAGED_VC) > bytes + 4 * 7680);
     };
     next_conversion();
     assert_eq!(monitor_bytes(), 0, "the monitor was heard while the route was muted");
@@ -1956,7 +2100,7 @@ fn a_resume_waits_for_the_gate_and_keeps_tts_and_the_conversion_on() {
     run.ui.ok("/run/mute_voice", None);
     route_settled(&run);
     assert!(*gate.source_muted.lock().unwrap());
-    next_conversion();
+    monitors_closed(&run);
     let heard = monitor_bytes();
     next_conversion();
     assert_eq!(monitor_bytes(), heard, "the monitor went on while muted");
@@ -2378,7 +2522,7 @@ fn speech_goes_through_a_running_conversion_when_chosen() {
 #[test]
 fn turning_the_conversion_off_leaves_tts_on_and_its_speech_playing() {
     let run = converting_run();
-    let server = FakeTts::speechcpp(3.0);
+    let server = FakeTts::speechcpp(0.1);
     server.set_pace(Duration::from_millis(15));
     let mic = source("Mic (Realtek)").id.to_json();
     let (_files, options) = rvc_files("convert");
@@ -2400,15 +2544,14 @@ fn turning_the_conversion_off_leaves_tts_on_and_its_speech_playing() {
 
     // The conversion off while TTS reads: TTS stays on and the speech is not cut. The speech has
     // an output of its own at the server's 24 kHz, apart from the conversion's 48 kHz on the same
-    // device, and the conversion is turned off once that output has audio and the speech is not
-    // over (`active` is set before the speech is made).
+    // device. The conversion is turned off once that output has audio, and the speech goes on
+    // until the conversion has stopped.
     eventually("TTS turns on", || run.enable()["result"]["tts_enabled"] == true);
     let generation = run.generation();
     let speech_played = || run.voice.played().iter().filter(|p| p.device == OUTPUT && p.rate != 48000).map(|p| p.bytes.len()).sum::<usize>();
+    server.set_endless(true);
     run.ui.ok("/run/send_message_box", Some(json!({ "id": "v-1", "message": "goes on" })));
     eventually("the speech is audible", || speech_played() > 0);
-    let status = run.status();
-    assert_eq!((status["active"].clone(), status["completed"].clone()), (json!(true), json!(0)), "the speech was over before the conversion was turned off: {status}");
     run.ui.ok("/run/stop_direct_voice", None);
     eventually("the conversion stops", || {
         let state = run.ui.ok("/get/data/direct_voice_state", None);
@@ -2416,10 +2559,11 @@ fn turning_the_conversion_off_leaves_tts_on_and_its_speech_playing() {
     });
     let status = run.status();
     assert_eq!((status["tts_enabled"].clone(), status["tts_generation"].clone(), status["cancelled"].clone()), (json!(true), generation, json!(0)), "{status}");
-    server.set_pace(Duration::ZERO);
+    assert_eq!((status["active"].clone(), status["completed"].clone()), (json!(true), json!(0)), "the speech ended with the conversion: {status}");
+    server.set_endless(false);
     eventually("the speech plays to its end", || run.status()["completed"] == 1);
     assert_eq!((run.status()["cancelled"].clone(), run.status()["dropped"].clone()), (json!(0), json!(0)));
-    assert_eq!(speech_played(), (24000.0 * 3.0) as usize * 2, "the speech was cut or played twice");
+    assert_eq!(speech_played(), server.sent(), "the speech was cut or played twice");
     run.ui.ok("/run/send_message_box", Some(json!({ "id": "v-2", "message": "next" })));
     eventually("the next message is spoken", || run.status()["completed"] == 2);
     assert_eq!(spoken_inputs(&server), ["goes on", "next"]);
@@ -3004,7 +3148,8 @@ fn assert_realtime_mic_original(translation_on: bool, chat_mode: &str) {
     });
     if !translation_on {
         assert_eq!(run.ui.ok("/set/disable/translation", None), false);
-        // The recognizer is set to Japanese even when the selected tab says English.
+        // Japanese is chosen for the recognizer even when the selected tab says English.
+        run.ui.ok("/set/data/realtime_asr_settings", Some(json!({ "mic": { "language": "ja", "follow_preset": false } })));
         let mut your = run.ui.ok("/get/data/selected_your_languages", None);
         your["1"]["1"] = json!({ "language": "English", "country": "United States", "enable": true });
         assert_eq!(run.ui.ok("/set/data/selected_your_languages", Some(your))["1"]["1"]["language"], "English");
@@ -3102,7 +3247,9 @@ fn the_avatar_hears_speech_while_it_is_heard() {
     // #382: while text to speech is heard, the avatar's `speaking` is on; it goes back once the
     // speech ends.
     let vrchat = std::net::UdpSocket::bind(("127.0.0.2", 0)).unwrap();
-    vrchat.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    // Not a receive timeout: on Windows, a packet that arrives as a receive times out is lost, and
+    // each value is sent only once (#1073).
+    vrchat.set_nonblocking(true).unwrap();
     let port = vrchat.local_addr().unwrap().port();
     let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "OSC_PORT": port, "EXPERIMENTAL_FEATURES": { "avatar_parameters": true }, "AVATAR_PARAMETERS": { "names": { "translating": "", "rvc": "", "proxy": "" } } });
     let run = start(saved, Platform::Windows);
@@ -3115,7 +3262,11 @@ fn the_avatar_hears_speech_while_it_is_heard() {
         std::thread::spawn(move || {
             let mut buffer = [0u8; 2048];
             while listening.load(Ordering::SeqCst) {
-                let Ok((size, _)) = vrchat.recv_from(&mut buffer) else { continue };
+                let Ok((size, _)) = vrchat.recv_from(&mut buffer) else {
+                    // Nothing yet. What comes meanwhile waits in the socket.
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
                 for message in astarot_adapters::osc::decode_packet(&buffer[..size]).unwrap() {
                     if let Some(name) = message.address.strip_prefix("/avatar/parameters/") {
                         heard.lock().unwrap().push((name.to_string(), message.args[0].clone()));
@@ -3263,5 +3414,84 @@ fn the_voice_changer_binds_pipewire_manual_mic_to_live_serial_and_refuses_missin
     let sources = run.ui.ok("/get/data/direct_voice_sources", None);
     assert_eq!(sources["preferred"]["name"], solocast, "live PipeWire source bound even when snapshot serial differs from live graph");
     assert_eq!(sources["preferred"]["serial"], "478");
+    run.ui.stop();
+}
+
+#[test]
+fn original_chat_tts_stays_ready_and_enables_while_mic_translated_waits_for_translation() {
+    let run = start(json!({}), Platform::Windows);
+    let server = FakeTts::speechcpp(0.2);
+
+    let answer = run.settings(json!({
+        "mode": "original",
+        "mic_mode": "translated",
+        "output_device": OUTPUT,
+        "japanese_url": server.url,
+    }));
+    assert_eq!(answer["status"], 200, "{answer}");
+
+    let readiness = run.ui.ok("/get/data/feature_readiness", None);
+    assert_eq!(readiness["tts"], json!({ "ready": true }), "original chat mode should not be blocked on translation: {readiness}");
+
+    let enabled = run.enable();
+    assert_eq!(enabled["status"], 200, "{enabled}");
+    assert_eq!(enabled["result"]["tts_enabled"], true);
+
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "orig-chat-1", "message": "hello chat" })));
+    eventually("typed chat speaks without translation", || run.played_on(OUTPUT) > 0);
+    assert_eq!(server.requests().last().and_then(|r| r["input"].as_str()), Some("hello chat"));
+
+    run.ui.ok("/run/disable_tts", None);
+    let mic_only_translated = run.settings(json!({ "mode": "off", "mic_mode": "translated" }));
+    assert_eq!(mic_only_translated["status"], 200, "{mic_only_translated}");
+    let blocked = run.ui.ok("/get/data/feature_readiness", None);
+    assert_eq!(blocked["tts"], json!({ "ready": false, "reason": "tts_translation", "action": "tts" }));
+    assert_eq!(error_code(&run.enable()), "tts_translation_not_ready");
+
+    let symmetric = run.settings(json!({ "mode": "translated", "mic_mode": "original" }));
+    assert_eq!(symmetric["status"], 200, "{symmetric}");
+    let readiness = run.ui.ok("/get/data/feature_readiness", None);
+    assert_eq!(readiness["tts"], json!({ "ready": true }), "{readiness}");
+    let enabled = run.enable();
+    assert_eq!(enabled["status"], 200, "{enabled}");
+    assert_eq!(enabled["result"]["tts_enabled"], true);
+
+    run.ui.stop();
+}
+
+#[test]
+fn mic_only_tts_with_monitor_reports_local_speaker_route() {
+    let run = start(json!({}), Platform::Windows);
+    let server = FakeTts::speechcpp(0.2);
+
+    let answer = run.settings(json!({
+        "mode": "off",
+        "mic_mode": "original",
+        "output_device": OUTPUT,
+        "monitor": "on",
+        "monitor_device": "Windows WASAPI: Headphones",
+        "monitor_volume": "100",
+        "japanese_url": server.url,
+    }));
+    assert_eq!(answer["status"], 200, "{answer}");
+    let routes = || run.ui.backend.core().voice_output_routes();
+    assert_eq!(routes(), (true, false));
+
+    let enabled = run.enable();
+    assert_eq!(enabled["status"], 200, "{enabled}");
+    assert_eq!(routes(), (true, true));
+
+    assert_eq!(run.settings(json!({ "mode": "original", "mic_mode": "off" }))["status"], 200);
+    assert_eq!(routes(), (true, true));
+
+    assert_eq!(run.settings(json!({ "mode": "off", "mic_mode": "off" }))["status"], 200);
+    assert_eq!(routes(), (true, false));
+
+    assert_eq!(run.settings(json!({ "mode": "off", "mic_mode": "original", "monitor": "on", "monitor_volume": "0" }))["status"], 200);
+    assert_eq!(routes(), (true, false));
+
+    assert_eq!(run.settings(json!({ "mode": "off", "mic_mode": "original", "monitor": "off", "monitor_volume": "100" }))["status"], 200);
+    assert_eq!(routes(), (true, false));
+
     run.ui.stop();
 }
