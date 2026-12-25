@@ -152,6 +152,8 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-029: Ship astarot-cli with a stable Schema 3 contract and opt-in live control over OS-native IPC](adr-029-live-graph-cli-and-shipping-contract.md) — Replaces ADR-024. Ships `astarot-cli` under the `astarot-cli-1` contract with Schema 3 free-graph editing, opt-in OS-native IPC live control, risk-split permissions (all off by default), and permanent prohibitions on stops, busy switching, consent, and secrets.
 
+[ADR-030: Allow LAN remote inference for speech and translation under the shared network policy, with optional client API keys and a later server mode](adr-030-lan-remote-speech-and-translation.md) — Revises the loopback-only boundary of ADR-001 and ADR-008 to allow LAN plain HTTP/WebSocket (with UI warnings) and HTTPS/WSS with optional client API keys, keeps `100.64.0.0/10` plaintext refused, and plans an ASTAROT server mode for Stage 2.
+
 ## Relocation (2026-11-18)
 
 Until 2026-11-18 the ADRs were in `docs/voice-stack/`. Their subjects had spread beyond voice (the frontend, the brand, secrets and so on), so they were gathered in this directory (Issue #587). The numbers and file names did not change. At the old paths, only pointers to this directory were left.
@@ -220,6 +222,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [027](adr-027-remove-vr-ui-until-rebuilt.md) | Remove the VR UI until it is rebuilt to fit the node graph | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
 | [028](adr-028-node-kinds-by-runtime.md) | Give speech recognition and text to speech one kind of node for each runtime | 2026-12-24 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [029](adr-029-live-graph-cli-and-shipping-contract.md) | Ship astarot-cli with a stable Schema 3 contract and opt-in live control over OS-native IPC | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
+| [030](adr-030-lan-remote-speech-and-translation.md) | Allow LAN remote inference for speech and translation under the shared network policy, with optional client API keys and a later server mode | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
@@ -365,6 +368,8 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 [ADR-028: 音声認識と読み上げのノードを、ランタイムごとの種類に分ける](adr-028-node-kinds-by-runtime.md) — 「ASR（speech.cpp）」「TTS（VOICEVOX）」をそれぞれ別の種類にし、エンジンはノードが決めます。以前に保存したワークフローはそのまま動きます。
 
 [ADR-029: astarot-cliを安定したSchema 3契約とオプトインのOSネイティブIPCライブ操作付きで同梱する](adr-029-live-graph-cli-and-shipping-contract.md) — ADR-024を置き換えます。`astarot-cli`を安定契約`astarot-cli-1`とSchema 3自由編集付きで同梱し、OSネイティブIPCのオプトインライブ操作、既定オフの権限分割、停止・稼働中切り替え・同意・秘密情報の恒久禁止を定めます。
+
+[ADR-030: 音声認識・読み上げ・翻訳のLANリモート推論を、共通の通信方針と任意のクライアントAPIキーおよび後続のサーバーモードで許可する](adr-030-lan-remote-speech-and-translation.md) — ADR-001とADR-008のループバック限定を改訂し、LAN内の平文HTTP/WebSocket（警告付き）とHTTPS/WSSおよび任意のクライアントAPIキーを許可します。`100.64.0.0/10`の平文は拒否のまま維持し、第2段階でASTAROTサーバーモードを入れる方針です。
 
 ## 配置の移行（2026-11-18）
 
