@@ -233,6 +233,9 @@ pub struct NodeSettings {
     edits: Vec<NodeEdit>,
     /// The node whose settings the detail panel shows.
     panel: Option<String>,
+    pub(super) wiring_hint: super::inspector::WiringHint,
+    /// A shorter list can put another disconnect button under the same pointer.
+    pub(super) last_disconnect: Option<super::inspector::DisconnectPress>,
     /// What this frame drew: the panel's rows, a field to type in, the field of the draft, and a
     /// field to type in that has the keyboard.
     drew: Drew,
@@ -412,6 +415,7 @@ impl NodeSettings {
 
     /// Starts a frame of the workspace. Answers whether the last one drew a field to type in.
     pub(super) fn begin(&mut self) -> bool {
+        self.wiring_hint.begin_frame();
         let drew = std::mem::take(&mut self.drew);
         if !drew.panel {
             self.panel = None;

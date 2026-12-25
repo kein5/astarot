@@ -2854,6 +2854,13 @@ fn resize_keeps_both_ends_and_commits_once() {
         ctx.input.time = Some(now);
         let _=ctx.frame(&mut target,&mut app);
     }
+    assert!(!ctx.accessibility().nodes.iter().any(|(_,n)|n.value().is_some_and(|s|s.contains(&ng::RESIZE_HINT.to_string()))));
+    ctx.input.pointer = Some(grip(&ctx));
+    for _ in 0..10 {
+        now += Duration::from_millis(60);
+        ctx.input.time = Some(now);
+        let _ = ctx.frame(&mut target, &mut app);
+    }
     save_offscreen_png(&target,"width-tooltip100.png");
     assert!(ctx.accessibility().nodes.iter().any(|(_,n)|n.value().is_some_and(|s|s.contains(name) && s.contains(&ng::RESIZE_HINT.to_string()))));
     ctx.input.shift=true;

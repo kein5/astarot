@@ -356,7 +356,11 @@ impl NodeGraphViewState {
         if let Some(Command::Bind { entry, declared_node }) = self.plugins.command.take() {
             match core.check_plugin(&entry) {
                 Err(Refusal::NotAllowed(entry)) => {
-                    let asked = PluginConsent::Allow { entry: *entry, turn_on: false };
+                    let asked = PluginConsent::Allow {
+                        entry: *entry,
+                        turn_on: false,
+                        declared_node,
+                    };
                     self.ask_about_plugin(&id, asked, &self.current_project(projects));
                 }
                 checked => {
@@ -514,7 +518,11 @@ impl NodeGraphViewState {
                     Err(_) => self.plugin_warning(t::PLUGIN_INVALID.to_string()),
                 }
             }
-            PluginConsent::Allow { entry, turn_on } => match core.allow_plugin(&entry) {
+            PluginConsent::Allow {
+                entry,
+                turn_on,
+                declared_node,
+            } => match core.allow_plugin(&entry) {
                 Ok(()) if turn_on => {
                     self.plugins.checked = None;
                     let mut candidate = self.current_project(projects);
@@ -523,7 +531,7 @@ impl NodeGraphViewState {
                     }
                 }
                 Ok(()) => {
-                    self.bind_plugin_node(id, &entry, None, projects);
+                    self.bind_plugin_node(id, &entry, declared_node.as_deref(), projects);
                 }
                 Err(_) => self.plugin_warning(t::PLUGIN_DAMAGED.to_string()),
             },
@@ -537,7 +545,15 @@ impl NodeGraphViewState {
         match core.enable_plugin(candidate, id) {
             Ok(()) => return true,
             Err(Refusal::NotAllowed(entry)) => {
-                self.ask_about_plugin(id, PluginConsent::Allow { entry: *entry, turn_on: true }, candidate);
+                self.ask_about_plugin(
+                    id,
+                    PluginConsent::Allow {
+                        entry: *entry,
+                        turn_on: true,
+                        declared_node: None,
+                    },
+                    candidate,
+                );
             }
             Err(why) => self.plugin_warning(refusal(&why).to_string()),
         }
@@ -824,7 +840,14 @@ mod tests {
         view.plugin_frame(core, &projects);
         view.toggle_node_with_consent(&ids[0], Some(true), &projects);
         let asked = view.pending_consent.take().expect("the question").plugin.unwrap();
-        assert_eq!(asked, PluginConsent::Allow { entry: entry.clone(), turn_on: true });
+        assert_eq!(
+            asked,
+            PluginConsent::Allow {
+                entry: entry.clone(),
+                turn_on: true,
+                declared_node: None,
+            }
+        );
         assert!(!view.current_project(&projects).graph.node_is_enabled_in_graph(&ids[0]));
         view.allow_plugin(&ids[0], asked, &projects);
         view.toggle_node_with_consent(&ids[1], Some(true), &projects);
@@ -853,6 +876,72 @@ mod tests {
             view.plugin_frame(core, &projects);
             std::thread::yield_now();
         }
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn reconsent_preserves_selected_v2_declared_node() {
+        let (dir, link) = setup();
+        let core = link.backend().core();
+        let src = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "v2.exe" } else { "v2" };
+        let manifest = serde_json::json!({
+            "id": "org.example.v2reconsent",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [
+                {"id": "first", "name": "Node A", "description": "", "category": "transform", "kind": "text.final"},
+                {"id": "second", "name": "Node B", "description": "", "category": "extension", "kind": "text.final"}
+            ]
+        });
+        std::fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(src.path().join(prog), b"#!/bin/sh\necho '{\"text\":\"ok\"}'\n").unwrap();
+        let entry = core
+            .install_plugin(&Candidate::read(src.path()).unwrap(), None)
+            .unwrap()
+            .entry;
+        // Simulate missing permission so selecting Node B requires re-consent.
+        for folder in std::fs::read_dir(dir.path().join("plugins")).unwrap().flatten() {
+            let _ = std::fs::remove_file(folder.path().join("allowed"));
+        }
+
+        let mut projects = super::super::tests::sample_projects();
+        let id = projects.saved[0].graph.add_node("core.plugin", [300, 400]).unwrap();
+        let mut view = super::super::NodeGraphView::new();
+        view.open_plan(1, &projects);
+        view.selected_node = Some(id.clone());
+        view.plugins.command = Some(Command::Bind {
+            entry: entry.clone(),
+            declared_node: Some("second".into()),
+        });
+        view.plugin_frame(core, &projects);
+
+        let asked = view
+            .pending_consent
+            .take()
+            .expect("re-consent question")
+            .plugin
+            .unwrap();
+        assert_eq!(
+            asked,
+            PluginConsent::Allow {
+                entry,
+                turn_on: false,
+                declared_node: Some("second".into()),
+            }
+        );
+        view.allow_plugin(&id, asked, &projects);
+
+        let p = view.current_project(&projects);
+        let node = p.graph.nodes.iter().find(|n| n.id == id).unwrap();
+        assert_eq!(node.settings["pluginId"], "org.example.v2reconsent");
+        assert_eq!(node.settings["pluginNodeId"], "second");
+        assert_eq!(node.explicit_enabled(), Some(false));
         let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 

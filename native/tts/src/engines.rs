@@ -26,7 +26,7 @@ use crate::http::{self, HttpError};
 use crate::model_options::SynthesisOptions;
 use crate::playback::Frames;
 use crate::scheduler::{EngineFactory, Synthesizer};
-use crate::settings::{local_url, AudioQueryScales, CoeiroinkParams, EngineVoice, SettingsError, SpeechRequest};
+use crate::settings::{local_url, parse_style_id, AudioQueryScales, CoeiroinkParams, EngineVoice, SettingsError, SpeechRequest};
 use crate::code::Code;
 
 /// On the project's test PC a 32-character sentence took about 4 s in VOICEVOX 0.26.1 and
@@ -243,12 +243,12 @@ fn quote_plus(text: &str) -> String {
     out
 }
 
-/// `[0-9A-Fa-f-]{1,64}:[0-9]{1,9}`, COEIROINK's speaker UUID and style id.
+/// `[0-9A-Fa-f-]{1,64}:<style_id>`, COEIROINK's speaker UUID and style id (`0..=2_147_483_647`).
 fn coeiroink_voice(id: &str) -> Option<(&str, u64)> {
     let (speaker, style) = id.split_once(':')?;
     let speaker_ok = (1..=64).contains(&speaker.len()) && speaker.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
-    let style_ok = (1..=9).contains(&style.len()) && style.bytes().all(|b| b.is_ascii_digit());
-    (speaker_ok && style_ok).then(|| (speaker, style.parse().expect("nine digits fit")))
+    let style = parse_style_id(style)?;
+    speaker_ok.then_some((speaker, u64::from(style)))
 }
 
 /// HTTP to one engine. One request at a time; cancellation shuts the socket.

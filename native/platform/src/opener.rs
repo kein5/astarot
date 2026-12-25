@@ -218,6 +218,9 @@ mod tests {
             "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/1.24.4/License",
             "https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4/License",
             "https://github.com/kein5/astarot/issues/new?template=gpu_report.yml&title=GPU%20report%3A%20AMD%20Radeon",
+            "https://github.com/Aivis-Project/ACML",
+            "https://github.com/Aivis-Project/AivisSpeech-Engine/blob/master/LICENSE",
+            "https://www.sharevox.app/terms",
         ] {
             assert!(scope.allows(url), "{url} should open");
         }

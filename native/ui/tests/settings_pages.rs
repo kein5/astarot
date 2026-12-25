@@ -2379,6 +2379,42 @@ fn the_tts_page_shows_what_is_saved_and_reaches_no_engine_by_being_shown() {
     stage.click(Role::Button, "VOICEVOX website");
     assert_eq!(stage.app.urls.opened(), ["https://voicevox.hiroshiba.jp/"]);
 
+    // AivisSpeech links to both the model license (ACML) and the engine license.
+    stage.app.config.update("VOICE_SETTINGS", |voice| {
+        let mut voice = voice.clone();
+        voice["japanese_engine"] = serde_json::json!("aivis");
+        voice
+    });
+    stage.frames(2);
+    stage.click(Role::Button, "AivisSpeech: Model license (ACML)");
+    stage.click(Role::Button, "AivisSpeech: Engine license");
+    assert_eq!(
+        stage.app.urls.opened(),
+        [
+            "https://voicevox.hiroshiba.jp/",
+            "https://github.com/Aivis-Project/ACML",
+            "https://github.com/Aivis-Project/AivisSpeech-Engine/blob/master/LICENSE",
+        ]
+    );
+
+    // SHAREVOX links to its official terms of use.
+    stage.app.config.update("VOICE_SETTINGS", |voice| {
+        let mut voice = voice.clone();
+        voice["japanese_engine"] = serde_json::json!("sharevox");
+        voice
+    });
+    stage.frames(2);
+    stage.click(Role::Button, "SHAREVOX: Terms of use");
+    assert_eq!(
+        stage.app.urls.opened(),
+        [
+            "https://voicevox.hiroshiba.jp/",
+            "https://github.com/Aivis-Project/ACML",
+            "https://github.com/Aivis-Project/AivisSpeech-Engine/blob/master/LICENSE",
+            "https://www.sharevox.app/terms",
+        ]
+    );
+
     stage.app.tts.downloads_mut().set_for_test(&serde_json::json!({"models":[]}), &serde_json::json!({}));
     stage.frames(2);
     assert!(stage.says("No models available."));
