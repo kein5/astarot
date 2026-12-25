@@ -177,8 +177,8 @@ export default defineConfig({
   },
   head: [
     // The browser's own bar takes the canvas colour of each scheme (theme/tokens.css).
-    ['meta', { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#fafafc' }],
-    ['meta', { name: 'theme-color', media: '(prefers-color-scheme: dark)', content: '#261633' }],
+    ['meta', { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#fafafa' }],
+    ['meta', { name: 'theme-color', media: '(prefers-color-scheme: dark)', content: '#1e1e20' }],
     // The favicon drawn again for 16 px with one-pixel lines (docs/brand/astarot/favicon-16.png),
     // for a tab of that size. The app icon, the symbol on a Dark Plum tile, is for home screens.
     ['link', { rel: 'icon', type: 'image/png', sizes: '16x16', href: `${base}favicon-16.png` }],

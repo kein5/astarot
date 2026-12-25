@@ -1,8 +1,5 @@
-/* The guide wears the app's palette (DESIGN.md): Dark Plum, Lilac and Off-White, in a light and a
-   dark scheme. The role tokens (--a-*) are in tokens.css, which tools/site_tokens.mjs writes from
-   DESIGN.md; the guide's parts use only those. Here Rspress's own variables take their values from
-   the tokens, so its parts wear the same colours. Rspress sets its own under :where(), so these win;
-   a variable that refers to a token follows the scheme, because both sit on <html>. */
+/* The guide uses Segal Graphite and a light variant. tools/site_tokens.mjs generates
+   tokens.css for both schemes. Rspress variables follow the guide's role tokens on <html>. */
 :root {
   --rp-c-bg: var(--a-canvas);
   --rp-c-bg-soft: var(--a-rail);
@@ -16,7 +13,7 @@
   --rp-c-text-3: var(--a-description-text);
   --rp-c-text-4: var(--a-description-text);
   /* Rspress draws its brand colour as text (the page you are on, a hover, a search match), so it
-     is the Lilac that reads as text in both schemes. The Lilac fill of a button is --a-primary. */
+     uses the text accent in both schemes. Button fills use --a-primary. */
   --rp-c-brand: var(--a-state-active);
   --rp-c-brand-light: var(--a-state-active);
   --rp-c-brand-lighter: var(--a-state-active);
