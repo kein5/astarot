@@ -24,7 +24,7 @@ Reads the text of chatboxes shown on the VRChat screen, so it can be logged or t
 
 1. Under Settings → "Chat reading (OCR)", download the recognition models. Check the provider, license and size, then agree and download.
 
-   ![Settings → Chat reading (OCR)](/screenshots/en/chat-reading.webp)
+   ![Recognition model download options](/screenshots/en/chat-reading.webp)
 
 2. Start VRChat.
 3. Turn on chat reading on the control panel.

@@ -33,7 +33,7 @@ The PC's hardware means:
 - the amount of memory, rounded to a common size such as 8, 16 or 32 GB
 - for up to four GPUs: the name, whether it is integrated or discrete, the amount of video memory, and the driver version when it can be read
 
-![The dialog that asks about usage data, as 0.8.x shows it](/screenshots/en/telemetry-notice.webp)
+![The dialog that asks about usage data](/screenshots/en/telemetry-notice.webp)
 
 Open "See what gets sent" to review the fields and values before you decide.
 

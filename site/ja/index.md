@@ -23,6 +23,9 @@ heroActions:
   - theme: alt
     text: 困ったとき
     link: /ja/guide/troubleshooting
+shot:
+  src: /screenshots/ja/main.webp
+  alt: 既定のワークフローで入力、翻訳、出力をつなぐ経路グラフ
 # Each feature beside a short loop of what it does (theme/components/Home.tsx). The id names the
 # loop under public/motion/ja/, rendered by site/motion.
 showcase:

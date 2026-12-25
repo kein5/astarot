@@ -22,6 +22,9 @@ heroActions:
   - theme: alt
     text: Troubleshooting
     link: /en/guide/troubleshooting
+shot:
+  src: /screenshots/en/main.webp
+  alt: The default workflow with inputs wired to translation and outputs
 # Each feature beside a short loop of what it does (theme/components/Home.tsx). The id names the
 # loop under public/motion/en/, rendered by site/motion.
 showcase:

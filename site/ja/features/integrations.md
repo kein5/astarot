@@ -4,7 +4,7 @@
 
 配信ソフトや自作のツールに翻訳や字幕を渡せます。設定は「設定」→「高度な設定」にあります。OBSブラウザソースとWebSocketは、どちらも既定では、ASTAROTと同じPCの中（`127.0.0.1`）からだけつなげます。
 
-![「設定」→「高度な設定」の画面](/screenshots/ja/advanced.webp)
+![OBSブラウザーソースのURLと表示設定](/screenshots/ja/advanced.webp)
 
 ## 必要なもの
 

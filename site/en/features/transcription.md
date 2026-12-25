@@ -6,6 +6,8 @@ route: transcription
 
 Under Settings → "Speech recognition (ASR)" → "On your PC (speech.cpp)", download Silero VAD in "Voice activity detection (VAD)" and a recognition model in "Speech recognition". Check the license and size, then agree to download. If no engine is selected, "Local (speech.cpp)" is selected by itself when the download finishes. If you already use a cloud engine, it stays selected.
 
+![Download options for Silero VAD and speech recognition models](/screenshots/en/asr-models.webp)
+
 You can choose a recognition model for each input. Press "Use for Mic input" or "Use for Listening" on a model's card, or choose it in "Mic input's model" and "Listening's model". At first, recognition listens for the languages of the language preset. To change that, choose a language in "Mic input language" and "Listening language". A model that recognizes one language only does not let you choose another.
 
 When you turn on a workflow with the microphone or listening connected, recognition starts too. To start or stop one of them, press the "Mic input" or "Listening" icon on the control panel.
@@ -46,12 +48,14 @@ Neither comes with the app: download them, or point to files you have ([Model do
 
 The sizes are those of the file speech.cpp fetches by default. Each recognition model also comes in other file types (quantizations), which you choose when you download it ([Downloading models](../guide/models)).
 
-With the bundled server, microphone captions and game audio captions can use different models. Choose them under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)", from the recognition models on your PC; the catalog under "Models and servers" downloads them and says which input uses each. Listening starts as "Same as Mic input", one model for both. Another model runs on a second server, so the two use more memory. With the screen in Japanese, First-run setup picks a model that tells the language (Qwen3-ASR 1.7B when the GPU has room, otherwise Qwen3-ASR 0.6B) for Listening.
+With the bundled server, microphone captions and game audio captions can use different models. Choose them under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)", from the recognition models on your PC; the catalog below downloads them and says which input uses each. Listening starts as "Same as Mic input", one model for both. Another model runs on a second server, so the two use more memory. With the screen in Japanese, First-run setup picks a model that tells the language (Qwen3-ASR 1.7B when the GPU has room, otherwise Qwen3-ASR 0.6B) for Listening.
 
 - If you talk with people who don't speak Japanese, choose Qwen3-ASR.
 - "Detect automatically (auto)" needs a model that can detect the language, such as Qwen3-ASR.
 
 ## Steps
+
+![Microphone selection and switches for translation and captions](/screenshots/en/transcription.webp)
 
 After a restart, captions start off.
 
@@ -69,9 +73,9 @@ What ASTAROT transcribes from game audio is never sent to your chatbox or played
 
 Listening captions can show who is speaking. ASTAROT tells the voices apart and marks them "Speaker A", "Speaker B" and so on.
 
-To use it, download and apply the diarization model under "Models and servers" → "ASR + VAD". This is the model that tells speakers apart (Nemotron 3 Diarization, about 106 MB, OpenMDW-1.1). It is used from the next time the server starts. To stop using it, clear "Diarization GGUF path (optional)".
+To use it, download and apply the diarization model under "On your PC (speech.cpp)" → "Telling speakers apart (optional)". This is the model that tells speakers apart (Nemotron 3 Diarization, about 106 MB, OpenMDW-1.1). It is used from the next time the server starts. To stop using it, clear "Diarization GGUF path (optional)".
 
-- The conversation log shows "Speaker A". In the desktop caption overlay, a letter comes before the words and each person gets their own colour. In the VR caption overlay, "Multiple lines" shows it after "Receive" and "Single line" above the words.
+- The conversation log shows "Speaker A". In the VR caption overlay, "Multiple lines" shows it after "Receive" and "Single line" above the words.
 - The OBS browser source shows the letter above the words, and WebSocket messages carry it too ([OBS and WebSocket](./integrations#who-spoke)).
 - When the same person keeps talking, the conversation log shows who it is on the first line only, so their lines read as one run.
 - Speakers are told apart by the sound of their voices, so their names are not known. People with similar voices can be taken for one person.
@@ -96,7 +100,7 @@ On Windows, the speech recognition used by the control panel's "Mic input" and "
 
 The engines come in two systems. The choice lists them under the two names, and the page shows each system's settings below it in the same order.
 
-- "On your PC (speech.cpp)": with "Local (speech.cpp)", audio is turned into text by a speech.cpp server on your PC, and it never leaves your PC. The switches run realtime captions. It needs a recognition model and Silero VAD ([What you need](#what-you-need)). Download them under this system's "Models and servers", or register model files of your own ([Use your own models](../guide/custom-models#asr)); a model you registered is marked "Your model".
+- "On your PC (speech.cpp)": with "Local (speech.cpp)", audio is turned into text by a speech.cpp server on your PC, and it never leaves your PC. The switches run realtime captions. It needs a recognition model and Silero VAD ([What you need](#what-you-need)). Download them under "On your PC (speech.cpp)", or register model files of your own ([Use your own models](../guide/custom-models#asr)); a model you registered is marked "Your model".
 - "API (cloud or your own server)": Groq Whisper, OpenAI Whisper, Deepgram and Custom Whisper server. Audio is sent to that service or server to be turned into text. An engine can be chosen once you open its line and register its API key. Custom Whisper server is a Whisper server you provide yourself, marked "Your server" ([Use your own models](../guide/custom-models#whisper-server)). At start the app contacts only the engine you have selected and servers running on your PC; any other engine has its key checked when you select it.
 
 In 0.10.0, a saved workflow recognizes with the engine of its card. The choice here is for the default workflow, and for a workflow made with an earlier version that you have not saved again ([Choose the engine for speech recognition and speech](./io-flow#choose-the-engine-for-speech-recognition-and-speech)).
