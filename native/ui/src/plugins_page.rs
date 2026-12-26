@@ -22,7 +22,8 @@ use cpui::{FontWeight, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, setting_group, status_readout};
 
 use crate::node_graph::catalog::{
-    PluginConsent, plugin_capability_name, plugin_declared_node_lines, show_plugin_consent_body,
+    PluginConsent, plugin_declared_action_lines, plugin_declared_capabilities_line,
+    plugin_declared_node_lines, show_plugin_consent_body,
 };
 use crate::settings_frame::{PageUi, sections};
 
@@ -413,41 +414,29 @@ impl PluginsPage {
                                                 }
                                             });
 
-                                            let capabilities = entry.manifest.required_capabilities();
-                                            if !capabilities.is_empty() {
+                                            if let Some(cap_line) = plugin_declared_capabilities_line(&entry.manifest) {
                                                 ui.column().w_fill().gap(2.0).children(|ui| {
                                                     ui.text(tr!(t::PLUGIN_DECLARED_CAPABILITIES))
                                                         .w_fill()
                                                         .text_size(theme.typography.description)
                                                         .font_weight(FontWeight::SEMIBOLD);
-                                                    let cap_line: Vec<String> = capabilities
-                                                        .iter()
-                                                        .map(|cap| format!("{} ({})", plugin_capability_name(*cap), cap.as_str()))
-                                                        .collect();
-                                                    ui.text(&cap_line.join(" · "))
+                                                    ui.text(&cap_line)
                                                         .w_fill()
                                                         .text_size(theme.typography.description)
                                                         .text_color(theme.palette.secondary_text);
                                                 });
                                             }
 
-                                            if !entry.manifest.actions.is_empty() {
-                                                let vr_badge = t::PLUGIN_VR_MENU_BADGE.to_string();
+                                            let action_lines = plugin_declared_action_lines(&entry.manifest);
+                                            if !action_lines.is_empty() {
                                                 ui.column().w_fill().gap(2.0).children(|ui| {
                                                     ui.text(tr!(t::PLUGIN_DECLARED_ACTIONS))
                                                         .w_fill()
                                                         .text_size(theme.typography.description)
                                                         .font_weight(FontWeight::SEMIBOLD);
-                                                    for (idx, act) in entry.manifest.actions.iter().enumerate() {
+                                                    for (idx, line) in action_lines.iter().enumerate() {
                                                         ui.key(("declared-action", idx), |ui| {
-                                                            let desc = act.description.trim();
-                                                            let line = match (act.vr_menu, desc.is_empty()) {
-                                                                (true, true) => format!("{} [{}]", act.label, vr_badge),
-                                                                (true, false) => format!("{} [{}] — {desc}", act.label, vr_badge),
-                                                                (false, true) => act.label.clone(),
-                                                                (false, false) => format!("{} — {desc}", act.label),
-                                                            };
-                                                            ui.text(&line)
+                                                            ui.text(line)
                                                                 .w_fill()
                                                                 .text_size(theme.typography.description)
                                                                 .text_color(theme.palette.secondary_text);

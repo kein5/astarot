@@ -1078,6 +1078,79 @@ pub fn plugin_capability_check(cap: PluginCapability) -> astarot_i18n::Key {
     }
 }
 
+/// Comma-separated localized capability summary for a plugin manifest, or `None` if empty.
+pub fn plugin_declared_capabilities_line(manifest: &Manifest) -> Option<String> {
+    let caps = manifest.required_capabilities();
+    if caps.is_empty() {
+        return None;
+    }
+    let labels: Vec<String> = caps
+        .iter()
+        .map(|cap| format!("{} ({})", plugin_capability_name(*cap), cap.as_str()))
+        .collect();
+    Some(labels.join(" · "))
+}
+
+/// Formatted lines for declared Stage 4 actions (including VR menu badge and description).
+pub fn plugin_declared_action_lines(manifest: &Manifest) -> Vec<String> {
+    if manifest.actions.is_empty() {
+        return Vec::new();
+    }
+    let vr_badge = ng::stage2::PLUGIN_VR_MENU_BADGE.to_string();
+    manifest
+        .actions
+        .iter()
+        .map(|act| {
+            let desc = act.description.trim();
+            match (act.vr_menu, desc.is_empty()) {
+                (true, true) => format!("{} [{}]", act.label, vr_badge),
+                (true, false) => format!("{} [{}] — {desc}", act.label, vr_badge),
+                (false, true) => act.label.clone(),
+                (false, false) => format!("{} — {desc}", act.label),
+            }
+        })
+        .collect()
+}
+
+fn consent_info_card(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    heading: astarot_i18n::Key,
+    key_prefix: &'static str,
+    lines: &[String],
+    mono: bool,
+) {
+    if lines.is_empty() {
+        return;
+    }
+    ui.column()
+        .w_fill()
+        .bg(theme.palette.surface)
+        .rounded(theme.radii.control)
+        .border(1.0, theme.palette.border)
+        .p(theme.spacing.small)
+        .gap(theme.spacing.xsmall)
+        .children(|ui| {
+            ui.text(heading)
+                .w_fill()
+                .text_size(theme.typography.description)
+                .font_weight(FontWeight::SEMIBOLD);
+            for (idx, line) in lines.iter().enumerate() {
+                ui.key((key_prefix, idx), |ui| {
+                    let mut text = ui
+                        .text(line)
+                        .w_fill()
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.secondary_text);
+                    if mono {
+                        text = text.mono();
+                    }
+                    let _ = text;
+                });
+            }
+        });
+}
+
 /// The node names and functional types that a plugin declares, for the registration consent modal
 /// (Decision 3) and the Plugins settings page.
 pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> {
@@ -1162,111 +1235,29 @@ pub fn show_plugin_consent_body(
                 ui.text(&line).w_fill().text_size(theme.typography.description);
             }
 
-            // Declared nodes and functional types (Decision 3).
-            let declared = plugin_declared_node_lines(info);
-            ui.column()
-                .w_fill()
-                .bg(theme.palette.surface)
-                .rounded(theme.radii.control)
-                .border(1.0, theme.palette.border)
-                .p(theme.spacing.small)
-                .gap(theme.spacing.xsmall)
-                .children(|ui| {
-                    ui.text(ng::stage2::PLUGIN_DECLARED_NODES)
-                        .w_fill()
-                        .text_size(theme.typography.description)
-                        .font_weight(FontWeight::SEMIBOLD);
-                    for (idx, (name, kind)) in declared.iter().enumerate() {
-                        ui.key(("plugin-consent-node", idx), |ui| {
-                            ui.text(&format!("{name} · {kind}"))
-                                .w_fill()
-                                .text_size(theme.typography.description)
-                                .text_color(theme.palette.secondary_text);
-                        });
-                    }
-                });
+            // Declared nodes, capabilities, actions and bundled files (Decision 3 & Decision 10).
+            let node_lines: Vec<String> = plugin_declared_node_lines(info)
+                .into_iter()
+                .map(|(name, kind)| format!("{name} · {kind}"))
+                .collect();
+            consent_info_card(ui, theme, ng::stage2::PLUGIN_DECLARED_NODES, "plugin-consent-node", &node_lines, false);
 
-            if !capabilities.is_empty() {
-                ui.column()
-                    .w_fill()
-                    .bg(theme.palette.surface)
-                    .rounded(theme.radii.control)
-                    .border(1.0, theme.palette.border)
-                    .p(theme.spacing.small)
-                    .gap(theme.spacing.xsmall)
-                    .children(|ui| {
-                        ui.text(ng::stage2::PLUGIN_DECLARED_CAPABILITIES)
-                            .w_fill()
-                            .text_size(theme.typography.description)
-                            .font_weight(FontWeight::SEMIBOLD);
-                        let labels: Vec<String> = capabilities
-                            .iter()
-                            .map(|cap| format!("{} ({})", plugin_capability_name(*cap), cap.as_str()))
-                            .collect();
-                        ui.text(&labels.join(" · "))
-                            .w_fill()
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.secondary_text);
-                    });
+            if let Some(cap_line) = plugin_declared_capabilities_line(info) {
+                consent_info_card(ui, theme, ng::stage2::PLUGIN_DECLARED_CAPABILITIES, "plugin-consent-cap", &[cap_line], false);
             }
 
-            if !info.actions.is_empty() {
-                let vr_badge = ng::stage2::PLUGIN_VR_MENU_BADGE.to_string();
-                ui.column()
-                    .w_fill()
-                    .bg(theme.palette.surface)
-                    .rounded(theme.radii.control)
-                    .border(1.0, theme.palette.border)
-                    .p(theme.spacing.small)
-                    .gap(theme.spacing.xsmall)
-                    .children(|ui| {
-                        ui.text(ng::stage2::PLUGIN_DECLARED_ACTIONS)
-                            .w_fill()
-                            .text_size(theme.typography.description)
-                            .font_weight(FontWeight::SEMIBOLD);
-                        for (idx, act) in info.actions.iter().enumerate() {
-                            ui.key(("plugin-consent-action", idx), |ui| {
-                                let desc = act.description.trim();
-                                let line = match (act.vr_menu, desc.is_empty()) {
-                                    (true, true) => format!("{} [{}]", act.label, vr_badge),
-                                    (true, false) => format!("{} [{}] — {desc}", act.label, vr_badge),
-                                    (false, true) => act.label.clone(),
-                                    (false, false) => format!("{} — {desc}", act.label),
-                                };
-                                ui.text(&line)
-                                    .w_fill()
-                                    .text_size(theme.typography.description)
-                                    .text_color(theme.palette.secondary_text);
-                            });
-                        }
-                    });
-            }
+            let action_lines = plugin_declared_action_lines(info);
+            consent_info_card(ui, theme, ng::stage2::PLUGIN_DECLARED_ACTIONS, "plugin-consent-action", &action_lines, false);
 
-            if !info.files.is_empty() {
-                ui.column()
-                    .w_fill()
-                    .bg(theme.palette.surface)
-                    .rounded(theme.radii.control)
-                    .border(1.0, theme.palette.border)
-                    .p(theme.spacing.small)
-                    .gap(theme.spacing.xsmall)
-                    .children(|ui| {
-                        ui.text(ng::stage2::PLUGIN_BUNDLED_FILES)
-                            .w_fill()
-                            .text_size(theme.typography.description)
-                            .font_weight(FontWeight::SEMIBOLD);
-                        for (idx, file) in info.files.iter().enumerate() {
-                            ui.key(("plugin-consent-file", idx), |ui| {
-                                let short = &file.sha256[..file.sha256.len().min(12)];
-                                ui.text(&format!("{} · {short}…", file.path))
-                                    .w_fill()
-                                    .mono()
-                                    .text_size(theme.typography.description)
-                                    .text_color(theme.palette.secondary_text);
-                            });
-                        }
-                    });
-            }
+            let file_lines: Vec<String> = info
+                .files
+                .iter()
+                .map(|file| {
+                    let short = &file.sha256[..file.sha256.len().min(12)];
+                    format!("{} · {short}…", file.path)
+                })
+                .collect();
+            consent_info_card(ui, theme, ng::stage2::PLUGIN_BUNDLED_FILES, "plugin-consent-file", &file_lines, true);
 
             ui.column()
                 .w_fill()
