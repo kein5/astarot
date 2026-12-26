@@ -179,13 +179,14 @@ struct TtsOwner {
     waiting: Vec<&'static str>,
 }
 
-/// The speech bus as the route's software mute. A mute also ends a voice audition.
-struct BusMute(Arc<VoiceEventBus>, Arc<audition::Audition>);
+/// The speech bus as the route's software mute. A user mute also ends a voice audition;
+/// live CLI output-only mute suppresses that side effect via the flag.
+struct BusMute(Arc<VoiceEventBus>, Arc<audition::Audition>, Arc<AtomicBool>);
 
 impl MuteBus for BusMute {
     fn set_muted(&self, muted: bool) {
         self.0.set_muted(muted);
-        if muted {
+        if muted && !self.2.load(Ordering::Acquire) {
             self.1.stop();
         }
     }
@@ -208,6 +209,7 @@ pub struct Voice {
     owner: Mutex<TtsOwner>,
     direct: Arc<DirectVoice>,
     route: VoiceRoute,
+    skip_audition_stop: Arc<AtomicBool>,
     direct_closed: AtomicBool,
     direct_engine: Mutex<Option<String>>,
     traces: IoTraces,
@@ -590,8 +592,9 @@ impl Voice {
                 core.step("[voice] the managed route retired its legacy units");
             }
         });
+        let skip_audition_stop = Arc::new(AtomicBool::new(false));
         let route = VoiceRoute::new(
-            Arc::new(BusMute(bus.clone(), audition.clone())),
+            Arc::new(BusMute(bus.clone(), audition.clone(), skip_audition_stop.clone())),
             platform.gate(&app_dir),
             Arc::new(store),
             RouteOptions {
@@ -636,6 +639,7 @@ impl Voice {
             owner: Mutex::new(TtsOwner::default()),
             direct,
             route,
+            skip_audition_stop,
             direct_closed: AtomicBool::new(false),
             direct_engine: Mutex::new(None),
             traces,
@@ -1548,14 +1552,76 @@ impl Voice {
 
     fn mute(&self, core: &Core) -> Reply {
         // Before the route: a mute that fails to reach the OS still silences the audition.
+        self.skip_audition_stop.store(false, Ordering::Release);
         self.audition.stop();
         core.cancel_reply();
-        if self.route.mute().is_err() {
-            // Python let a closed route raise.
-            return Reply::status(500, "Internal error");
-        }
+        let status = {
+            let _commit = core.live().lock_voice_mute_commit();
+            if self.route.mute().is_err() {
+                // Python let a closed route raise.
+                return Reply::status(500, "Internal error");
+            }
+            core.live().record_mute_origin(
+                crate::controller::live::MuteOrigin::User,
+                self.live_route_id(),
+                true,
+            );
+            self.route_status()
+        };
         core.audio_devices().stop_virtual_mic_check();
-        ok(self.route_status())
+        ok(status)
+    }
+
+    /// Output-only mute for live CLI: blocks the voice output route without cancelling audition,
+    /// Talk AI replies, or virtual microphone checks.
+    pub(crate) fn mute_output_only(&self) -> Result<Value, &'static str> {
+        let status = self.route.status();
+        if status.closed {
+            return Err(RouteCode::VoiceRouteClosed.as_str());
+        }
+        self.skip_audition_stop.store(true, Ordering::Release);
+        if self.route.mute().is_err() {
+            return Err("voice_route_mute_failed");
+        }
+        Ok(self.route_status())
+    }
+
+    /// Output-only unmute for live CLI: resumes the voice output route only, returning the
+    /// route generation to wait on for OS confirmation.
+    pub(crate) fn resume_output_only(&self) -> Result<(u64, Value), String> {
+        let status = self.route.status();
+        if status.closed || status.preparing || status.pending || status.error.is_some() {
+            return Err(RouteCode::VoiceRouteUnavailable.as_str().into());
+        }
+        self.skip_audition_stop.store(false, Ordering::Release);
+        self.route.resume().map_err(|err| err.code().to_owned())?;
+        let after = self.route.status();
+        Ok((after.generation, self.route_status()))
+    }
+
+    /// Internal route identifier used to bind live CLI observation tokens to the active output route.
+    pub(crate) fn live_route_id(&self) -> String {
+        let status = self.route.status();
+        if self.windows {
+            let output = self.bus.settings().output_device.clone();
+            if output.is_empty() {
+                "windows:default".into()
+            } else {
+                format!("windows:{output}")
+            }
+        } else if status.managed {
+            "linux:managed".into()
+        } else {
+            "linux:direct".into()
+        }
+    }
+
+    pub(crate) fn live_route_snapshot(&self) -> Value {
+        self.route_status()
+    }
+
+    pub(crate) fn audition_active(&self) -> bool {
+        self.audition.status()["state"].as_str() == Some("playing")
     }
 
     /// A voice audition (#415), on the monitor output only: the fixed sentence by the profile's
@@ -1830,7 +1896,12 @@ impl Voice {
 
     fn resume(&self) -> Reply {
         match self.route.resume() {
-            Ok(()) => ok(self.route_status()),
+            Ok(()) => {
+                if let Some(core) = self.core() {
+                    core.live().record_unmute(self.live_route_id());
+                }
+                ok(self.route_status())
+            }
             Err(error) => refused(409, error.code()),
         }
     }

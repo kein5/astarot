@@ -2,7 +2,10 @@
 
 [日本語版](#cliプロトコルastarot-cli-1日本語版)
 
-This page specifies the contract of `astarot-cli` (`native/graph-cli`) and the live control service (`controller::live` in `native/core`) introduced for 0.11.0 under [ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md). It covers offline file mode, opt-in live mode over OS-native IPC, capabilities, safety invariants, Schema 3 editing, JSON envelopes, exit codes, localization, and migration from the experimental `astarot-graph` tool.
+> [!NOTE]
+> **Implementation status (`pending` in [ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md))**: This page defines the target 0.11.0 contract for `astarot-cli` and opt-in live control, which is being rolled out in follow-up changes. In the current repository state, only the unshipped offline developer tool `astarot-graph` (`native/graph-cli`) is available; it edits saved workflow files offline and rejects `--mode live`.
+
+This page specifies the target contract of `astarot-cli` (`native/graph-cli`) and the live control service (`controller::live` in `native/core`) being rolled out for 0.11.0 under [ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md). It covers offline file mode, opt-in live mode over OS-native IPC, capabilities, safety invariants, Schema 3 editing, JSON envelopes, exit codes, localization, and migration from the experimental `astarot-graph` tool.
 
 ## Modes and distribution
 
@@ -69,10 +72,10 @@ When live acceptance is active, the app writes `<state_dir>/live-endpoint.json` 
 ```
 
 - **Handshake**: the client sends `protocol` and `instance` as its first frame. The server verifies `instance` in constant time and rejects mismatched protocols (`ProtocolMismatch`, exit code 5) or stale endpoints. Current capabilities are returned from live in-memory settings in the handshake response and in `live status`, not cached in the discovery file.
-- **Linux**: Unix domain socket under `$XDG_RUNTIME_DIR/astarot/live-<sha256(canonical_state_dir)[..16]>-<pid>.sock` (directory `0o700`, socket `0o600`, falling back to a `0o700` user-private temporary directory when `XDG_RUNTIME_DIR` is unset) to stay below the 108-byte `sun_path` limit. After `accept()`, `SO_PEERCRED` checks that the peer UID equals the server UID and closes mismatched connections immediately.
+- **Linux**: Unix domain socket under `$XDG_RUNTIME_DIR/astarot/live-<sha256(canonical_state_dir)[..16]>-<pid>.sock` (directory `0o700`, socket `0o600`). The path length is checked in bytes; if `XDG_RUNTIME_DIR` is unset or the full path including the directory and filename suffix would exceed the 108-byte `sun_path` limit, the server falls back to a shorter `0o700` user-private temporary directory. After `accept()`, `SO_PEERCRED` checks that the peer UID equals the server UID and closes mismatched connections immediately.
 - **Windows**: Named Pipe `\\.\pipe\astarot-live-<sha256(canonical_state_dir)[..16]>-<pid>-<random8>` created with `PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_REJECT_REMOTE_CLIENTS`, `FILE_FLAG_FIRST_PIPE_INSTANCE` on the first instance, and a DACL granting only the current user SID client read/write access (denying creation of extra pipe instances by other clients).
 - **Framing and limits**: UTF-8 NDJSON, 256 KiB maximum per line (saved workflow files keep their 64 KiB limit). Lines above the limit are rejected without partial application (`SizeLimitExceeded`). At most 8 concurrent connections; 2-second connect timeout; 5-second read/write timeout per ordinary request; up to 30 seconds for Stage 3 start requests that wait on model or server startup.
-- **State directory resolution**: `--config-dir` -> `ASTAROT_CONFIG_DIR` -> `VRCT_CONFIG_DIR` -> platform default (`$XDG_CONFIG_HOME/astarot` or `~/.config/astarot` when present, else beside the executable on Linux; beside the executable on Windows, matching `native/platform` folders).
+- **State directory resolution**: `--config-dir` -> `ASTAROT_CONFIG_DIR` -> `VRCT_CONFIG_DIR` -> platform default, matching the desktop app's folder rules (`native/app/src/folders.rs` and `astarot_core::storage::linux`). On packaged Linux builds (`ASTAROT_LINUX_BUNDLE=1`), the default is `$XDG_CONFIG_HOME/astarot` (or `$HOME/.config/astarot`) and never falls back beside the executable; if the legacy `$XDG_CONFIG_HOME/vrct-vox` (or `$HOME/.config/vrct-vox`) directory exists and `astarot/storage_migration.json` is absent, the legacy `vrct-vox` directory is used instead. On unpackaged Linux development builds and on Windows, the default is beside the executable.
 - **Trust boundary**: another process running as the same OS user can read `live-endpoint.json`. The `instance` nonce identifies the running server generation and does not authenticate the official CLI binary. Permission checks run both at connection time and immediately before commit.
 
 ## Live conflict, delete, reorder, and undo rules
@@ -182,7 +185,10 @@ Language resolution order: `--lang en|ja` -> connected app's `UI_LANGUAGE` (live
 
 # CLIプロトコル（`astarot-cli-1`）（日本語版）
 
-このページは、[ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md#adr-029-astarot-cliを安定したschema-3契約とオプトインのosネイティブipcライブ操作付きで同梱する日本語版)に基づき0.11.0向けに導入する`astarot-cli`（`native/graph-cli`）とライブ操作サービス（`native/core`の`controller::live`）の契約を定める。オフラインのファイルモード、OSネイティブIPCによるオプトインのライブモード、権限、安全境界、Schema 3編集、JSONエンベロープ、終了コード、日英対応、実験版`astarot-graph`からの移行を扱う。
+> [!NOTE]
+> **実装状態（[ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md#adr-029-astarot-cliを安定したschema-3契約とオプトインのosネイティブipcライブ操作付きで同梱する日本語版)では`pending`）**: このページは0.11.0向けに後続の変更で段階的に実装する`astarot-cli`とオプトインのライブ操作の予定契約を定める。現時点のリポジトリで利用できるのは未同梱のオフライン開発ツール`astarot-graph`（`native/graph-cli`）のみであり、保存済みワークフローファイルのオフライン編集だけを行い、`--mode live`は拒否する。
+
+このページは、[ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md#adr-029-astarot-cliを安定したschema-3契約とオプトインのosネイティブipcライブ操作付きで同梱する日本語版)に基づき0.11.0向けに段階的に導入する`astarot-cli`（`native/graph-cli`）とライブ操作サービス（`native/core`の`controller::live`）の予定契約を定める。オフラインのファイルモード、OSネイティブIPCによるオプトインのライブモード、権限、安全境界、Schema 3編集、JSONエンベロープ、終了コード、日英対応、実験版`astarot-graph`からの移行を扱う。
 
 ## モードと配布
 
@@ -249,10 +255,10 @@ Language resolution order: `--lang en|ja` -> connected app's `UI_LANGUAGE` (live
 ```
 
 - **ハンドシェイク**: クライアントは最初のフレームで`protocol`と`instance`を送る。サーバーは`instance`を定数時間比較で検証し、プロトコル不一致（`ProtocolMismatch`、終了コード5）や古い発見ファイルへの誤接続を拒否する。現在の権限は発見ファイルへ固定せず、ハンドシェイク応答と`live status`でメモリ上の最新設定から返す。
-- **Linux**: `sun_path`の108バイト制限を避けるため、`$XDG_RUNTIME_DIR/astarot/live-<sha256(canonical_state_dir)[..16]>-<pid>.sock`（ディレクトリ`0o700`、ソケット`0o600`、`$XDG_RUNTIME_DIR`未設定時はユーザー専用の`0o700`一時ディレクトリ）にUnixドメインソケットを作る。`accept()`後に`SO_PEERCRED`でクライアントUIDと自プロセスUIDの一致を検証し、不一致なら即切断する。
+- **Linux**: `$XDG_RUNTIME_DIR/astarot/live-<sha256(canonical_state_dir)[..16]>-<pid>.sock`（ディレクトリ`0o700`、ソケット`0o600`）にUnixドメインソケットを作る。パスの長さはバイト単位で検査し、`$XDG_RUNTIME_DIR`が未設定のときだけでなく、ディレクトリと接尾辞を含めた完全なパスが`sun_path`の108バイト上限を超えるときも、より短いユーザー専用の`0o700`一時ディレクトリへ切り替える。`accept()`後に`SO_PEERCRED`でクライアントUIDと自プロセスUIDの一致を検証し、不一致なら即切断する。
 - **Windows**: `\\.\pipe\astarot-live-<sha256(canonical_state_dir)[..16]>-<pid>-<random8>`を`PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_REJECT_REMOTE_CLIENTS`、初回インスタンス時`FILE_FLAG_FIRST_PIPE_INSTANCE`、現在ユーザーSIDにクライアント読み書き権限だけを与えるDACLで作成する（他クライアントによる別インスタンス作成を拒否する）。
 - **フレームと上限**: UTF-8のNDJSONとし、1行の上限は256 KiBとする（保存済みワークフローの64 KiB上限は維持）。超過時は途中まで適用せず`SizeLimitExceeded`を返す。同時接続は最大8本、接続タイムアウト2秒、通常要求の読み書きタイムアウト5秒、モデルやサーバー起動を伴うStage 3開始要求は最長30秒とする。
-- **設定ディレクトリの解決順**: `--config-dir` -> `ASTAROT_CONFIG_DIR` -> `VRCT_CONFIG_DIR` -> OS既定（Linuxは`$XDG_CONFIG_HOME/astarot`または`~/.config/astarot`が存在すればそちら、なければ実行ファイル隣。Windowsは実行ファイル隣で`native/platform`の解決と一致させる）。
+- **設定ディレクトリの解決順**: `--config-dir` -> `ASTAROT_CONFIG_DIR` -> `VRCT_CONFIG_DIR` -> OS既定とし、デスクトップアプリのフォルダ規則（`native/app/src/folders.rs`および`astarot_core::storage::linux`）と一致させる。パッケージ版Linuxビルド（`ASTAROT_LINUX_BUNDLE=1`）では`$XDG_CONFIG_HOME/astarot`（または`$HOME/.config/astarot`）を既定とし、実行ファイル隣へはフォールバックしない。旧名の`$XDG_CONFIG_HOME/vrct-vox`（または`$HOME/.config/vrct-vox`）が存在し`astarot/storage_migration.json`が未作成の場合は旧名`vrct-vox`側を使う。開発用LinuxビルドとWindowsでは実行ファイル隣を既定とする。
 - **信頼境界**: 同じOSユーザーの別プロセスも`live-endpoint.json`を読める。`instance`は接続先サーバーの世代識別子であり、公式CLIバイナリの身元証明ではない。権限検査は接続時と確定直前の両方で行う。
 
 ## ライブ競合・削除・並び替え・復元の規則

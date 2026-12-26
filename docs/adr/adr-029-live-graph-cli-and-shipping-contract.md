@@ -38,7 +38,7 @@ Connecting an external process to a running voice app carries safety risks: inte
 4. **Enforce permanent prohibitions structurally.** Regardless of capability settings, the live service provides no operation to stop running features or quit the app, switch a workflow while any feature, voice conversion, Talk AI, file saving, or recording is active, grant consent for chatbox, Talk AI, or plugins, access API keys or secrets, or read utterance or conversation text.
 5. **Protect active routes, unsaved screen edits, and deletion recovery.**
    - Switching a workflow is allowed only when all features, voice conversion, Talk AI, file saving, and phrase recording are off; otherwise it fails with exit code 5 (`WorkflowBusy`) without stopping anything. Applying a workflow never starts microphone or listening inputs automatically.
-   - Switching to or deleting a workflow with unsaved edits in the UI fails with exit code 4 (`EditorDirty`).
+   - Switching to or deleting a workflow with unsaved edits in the UI fails with exit code 4 (`EditorDirty`), except when the app is also busy, in which case `WorkflowBusy` (exit code 5) takes precedence.
    - Deleting a workflow requires exact confirmation of its ID, revision, and name. The UI undo slot and the CLI undo slot are kept separate so a CLI deletion never overwrites the user's UI undo history.
 6. **Split live capabilities by risk, all off by default, including Stage 3 start and mute controls.** Stage 1 read-only inspection is available when live acceptance is enabled. Stage 2 adds two independent switches for workflow writes (edit, save, delete, undo-delete, reorder) and idle switching. Stage 3 adds five independent switches: passive feature starts (translation, listening, chat reading), microphone input start, voice output start (TTS, voice conversion), output mute, and output unmute.
    - Start operations are asymmetric: the CLI can start allowed features, while stopping stays exclusive to the user. User stops always take precedence over in-flight start requests.
@@ -70,7 +70,7 @@ Connecting an external process to a running voice app carries safety risks: inte
 | Aspect | What to check | How |
 |---|---|---|
 | Default-off live IPC | No socket, pipe, or discovery file is created when live control is off; startup flags cannot exceed pre-approved settings | Core, IPC, and app tests |
-| Busy and editor conflicts | Running features reject switching with exit code 5 (`WorkflowBusy`); unsaved UI edits reject switching and deletion with exit code 4 (`EditorDirty`) | Core, UI sync, and live CLI tests |
+| Busy and editor conflicts | Running features reject switching with exit code 5 (`WorkflowBusy`); unsaved UI edits reject switching and deletion with exit code 4 (`EditorDirty`); when both apply, `WorkflowBusy` (exit code 5) takes precedence | Core, UI sync, and live CLI tests |
 | Delete and undo isolation | Deletion requires exact ID, revision, and name; CLI deletion never overwrites the UI undo slot | Core and live CLI tests |
 | Stage 3 safety | No stop or consent path exists; user stop wins races; mute avoids side-effect cancellations; unmute requires permission, fresh observation, audit log, and UI notice | Core, app, and live CLI tests |
 | Schema 3 editing | Multi-input wiring, splice safety, consent stripping, legacy four-translation compatibility, and legacy projection rejection | Core and offline CLI tests |
@@ -118,7 +118,7 @@ ADR-024では、固定4経路の射影（スキーマ1・2）を通じて保存�
 4. **恒久禁止の操作を構造的に排除する。** どの権限を有効にしても、ライブサービスには稼働中機能の停止やアプリ終了、機能・声質変換・おしゃべりAI・ファイル保存・録音が動作中のワークフロー切り替え、チャットボックス・おしゃべりAI・プラグインの同意付与、APIキーや秘密情報の読み書き、発話や会話本文の取得を行える経路を持たせない。
 5. **稼働中経路、画面の未保存編集、削除の復元を守る。**
    - ワークフロー切り替えは全機能・声質変換・おしゃべりAI・ファイル保存・定型文録音がすべてオフの待機状態に限って許可し、それ以外は停止処理を呼ばずに終了コード5（`WorkflowBusy`）で拒否する。適用時にマイクやリスニングは自動開始しない。
-   - 画面で未保存編集中のワークフローに対する切り替えと削除は、終了コード4（`EditorDirty`）で拒否する。
+   - 画面で未保存編集中のワークフローに対する切り替えと削除は、終了コード4（`EditorDirty`）で拒否する。ただしアプリが稼働中でもある場合は、`WorkflowBusy`（終了コード5）を優先する。
    - 削除にはID・版・名前の完全一致確認を必須とする。画面側の取り消し枠とCLI側の取り消し枠を分離し、CLIからの削除で画面側の取り消し履歴を上書きしない。
 6. **ライブ権限をリスク別に分割してすべて既定オフとし、Stage 3の開始とミュートを含める。** 受け付け有効時にStage 1（読み取り専用）が使える。Stage 2はワークフロー書き込み（編集・保存・削除・削除復元・並び替え）と待機切り替えの2トグルに分ける。Stage 3は受信・補助の開始（翻訳・リスニング・チャット読み取り）、マイク入力の開始、音声出力の開始（TTS・声質変換）、出力ミュート、出力ミュート解除の5トグルに分ける。
    - 開始操作は非対称とし、許可された機能の開始だけを受け付け、停止は利用者の操作に限定する。利用者の停止は進行中の開始要求より常に優先する。
@@ -150,7 +150,7 @@ ADR-024では、固定4経路の射影（スキーマ1・2）を通じて保存�
 | 観点 | 確かめること | 方法 |
 |---|---|---|
 | 既定オフのライブIPC | 無効時にソケット・パイプ・発見ファイルを作らないこと、起動引数が事前許可を超えないこと | 中核・IPC・アプリの試験 |
-| 稼働中・編集中の競合 | 稼働中の切り替えを終了コード5（`WorkflowBusy`）で拒否、画面の未保存編集中の切り替え・削除を終了コード4（`EditorDirty`）で拒否 | 中核・UI同期・ライブCLIの試験 |
+| 稼働中・編集中の競合 | 稼働中の切り替えを終了コード5（`WorkflowBusy`）で拒否、画面の未保存編集中の切り替え・削除を終了コード4（`EditorDirty`）で拒否（両方が重なるときは`WorkflowBusy`を優先） | 中核・UI同期・ライブCLIの試験 |
 | 削除と取り消し枠の分離 | ID・版・名前の完全一致を必須とし、CLI削除が画面の取り消し枠を上書きしないこと | 中核・ライブCLIの試験 |
 | Stage 3の安全境界 | 停止や同意の経路が存在しないこと、利用者停止が競合に勝つこと、ミュートが副作用キャンセルを起こさないこと、解除に許可・観測一致・監査・通知が必須であること | 中核・アプリ・ライブCLIの試験 |
 | Schema 3編集 | 多入力配線、spliceの安全性、同意剥奪、旧4翻訳ワークフロー互換、旧射影の拒否 | 中核・オフラインCLIの試験 |
