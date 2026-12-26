@@ -11,6 +11,8 @@
         "https://plamo.preferredai.jp/api",
         "https://aistudio.google.com/api-keys",
         "https://platform.openai.com/api-keys",
+        "https://auth.openai.com/api/accounts/authorize[?]*",
+        "https://chatgpt.com/settings/usage",
         "https://console.groq.com/keys",
         "https://console.deepgram.com/",
         "https://openrouter.ai/keys",

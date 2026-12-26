@@ -1383,8 +1383,7 @@ impl Core {
         // ensure_translator on a later explicit start.
         let _guard = self.credential_lock.lock().unwrap();
         if !current() { return false; }
-        self.translation.stop_generation.fetch_add(1, Ordering::AcqRel);
-        self.translation.siwc.cancel_all();
+        self.translation.siwc.stop_with(&self.translation.stop_generation);
         for provider in Provider::ALL {
             self.translation.forget(provider);
         }
@@ -1696,6 +1695,7 @@ impl Core {
                 &target,
                 text,
                 history,
+                generation,
                 instructions,
                 stop_generation,
             );
