@@ -95,7 +95,7 @@ impl Project {
     }
 
     /// The document of a file of [`WORKFLOW`].
-    pub(super) fn share(&self) -> Value {
+    pub(crate) fn share(&self) -> Value {
         let mut plan = self.clone();
         plan.sync_graph();
         // No permission goes along: what waits for consent is off.

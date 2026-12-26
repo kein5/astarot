@@ -460,6 +460,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "astarot-cli"
+version = "0.0.0"
+dependencies = [
+ "astarot-app-identity",
+ "astarot-core",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "astarot-core"
 version = "0.0.0"
 dependencies = [
@@ -504,17 +515,6 @@ dependencies = [
 [[package]]
 name = "astarot-error-codes"
 version = "0.0.0"
-
-[[package]]
-name = "astarot-graph"
-version = "0.0.0"
-dependencies = [
- "astarot-app-identity",
- "astarot-core",
- "serde_json",
- "tempfile",
- "windows-sys 0.101.0",
-]
 
 [[package]]
 name = "astarot-i18n"
