@@ -5,7 +5,7 @@ use crate::feature_switches::SwitchView;
 use crate::node_graph::run_state::{CoreState, WorkflowRow, held_back};
 use crate::node_graph::{feature_kinds, uses};
 use astarot_i18n::keys::{companion, node_graph::sidebar as words};
-use astarot_platform::{TrayMic, TrayRun, TrayState, TrayWorkflow};
+use astarot_platform::{MAX_TRAY_PLUGIN_ACTIONS, TrayMic, TrayPluginAction, TrayRun, TrayState, TrayWorkflow};
 use segal_cpui::ItemMark;
 
 /// How often it is read while a window draws. Without one the voice's clock wakes the app every
@@ -46,6 +46,7 @@ pub fn tray_labels() -> TrayLabels {
         mic: Feature::MicInput.label().to_string(),
         stop_all: io_flow::STOP_ALL.to_string(),
         workflow: companion::TRAY_WORKFLOW.to_string(),
+        plugin_actions: companion::TRAY_PLUGIN_ACTIONS.to_string(),
         quit: companion::MENU_QUIT.to_string(),
     }
 }
@@ -135,6 +136,19 @@ impl SettingsApp {
         let current = observed.current();
         let Some(row) = rows.iter().find(|row| row.id == current.id) else { return Said::default() };
         let (hold, mic_on) = (self.capture_hold(), self.mic_is_on(&mic));
+        let plugin_actions: Vec<TrayPluginAction> = if ready {
+            core.active_plugin_actions()
+                .into_iter()
+                .take(MAX_TRAY_PLUGIN_ACTIONS)
+                .map(|a| TrayPluginAction {
+                    node_id: a.node_id,
+                    action_id: a.action_id,
+                    label: shortened(&a.label),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let run = ready.then(|| TrayRun {
             workflow: row.run.on.then(|| TrayWorkflow {
                 id: row.id,
@@ -145,6 +159,7 @@ impl SettingsApp {
                 }),
             }),
             can_stop_all: !projects.stopping && (observed.stop_failed || row.run.on),
+            plugin_actions,
         });
         Said { state: state_of(row.run.mark), tooltip: tooltip(row), run }
     }

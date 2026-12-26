@@ -100,6 +100,11 @@ pub enum AppCommand {
     Restart,
     /// A global hotkey was pressed: its action, as `HOTKEYS` names it.
     Hotkey(crate::hotkey::HotkeyId),
+    /// Trigger one declared safe action on an active resident plugin node (ADR-034).
+    TriggerPluginAction {
+        node_id: String,
+        action_id: String,
+    },
     /// A notification from the live CLI control service (ADR-029).
     LiveCli(LiveCliUiCommand),
 }

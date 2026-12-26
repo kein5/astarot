@@ -2958,6 +2958,12 @@ companion:
     tray_off: "オフ"
     # Stands over the name of the workflow that is on, in the tray menu.
     tray_workflow: "ワークフロー"
+    # 実行中ワークフローのプラグイン操作の見出しと結果通知（ADR-034）。
+    plugin_actions: "プラグインの操作"
+    tray_plugin_actions: "プラグインの操作"
+    plugin_action_empty: "実行中のワークフローで使えるプラグイン操作はありません。"
+    plugin_action_done: "「{{label}}」を実行しました。"
+    plugin_action_failed: "「{{label}}」を実行できませんでした。"
     # ASTAROT's own panel, not the system's Control Panel.
     menu_panel: "ASTAROTのコントロールパネルを開く"
     menu_main: "ASTAROTを開く"
@@ -4460,6 +4466,7 @@ node_graph:
         show_setup: "初回設定を表示"
         catalog: "モデルカタログ"
         report: "停止結果"
+        plugin_actions: "プラグイン操作"
         routes: "経路"
         downloads: "ダウンロード"
         servers: "音声サーバー"

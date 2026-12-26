@@ -8,7 +8,8 @@ use crate::realtime::RealtimeController;
 use crate::resources_page::ResourcesSnapshot;
 use std::sync::Arc;
 
-use astarot_i18n::keys::{common, io_flow as flow_text};
+use astarot_core::plugin::PluginActionInfo;
+use astarot_i18n::keys::{common, companion, io_flow as flow_text};
 use cpui::{App, FontWeight, IconName, Rect, Sizing, Ui};
 use segal_cpui::{ItemLine, ItemMark, ReadoutTone, SegalTheme, SwitchOptions, danger_theme, mark_turn, paint_item_mark, scaled_switch, status_readout, tint_over};
 
@@ -52,7 +53,7 @@ fn workflows_icon(ui: &mut Ui<'_>, theme: SegalTheme, side: f32, mark: ItemMark,
 }
 
 /// What was pressed on the panel.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum Press {
     Close,
     /// A workflow's switch, and what it was asked to be.
@@ -60,6 +61,12 @@ pub(super) enum Press {
     /// Second press on an armed workflow row after the 0.4s guard.
     ConfirmStopAll(u64),
     Change(Change),
+    /// Trigger one VR-menu safe action declared by an active resident plugin (Issue #2793).
+    PluginAction {
+        node_id: String,
+        action_id: String,
+        label: String,
+    },
 }
 
 pub(super) struct PanelPage {
@@ -91,6 +98,7 @@ impl App for PanelPage {
                         self.pressed = Some(Press::Change(change));
                     }
                 }
+                Content::PluginActions(actions) => self.plugin_actions(ui, actions),
             }
         });
         self.questions(ui);
@@ -115,6 +123,42 @@ impl PanelPage {
             let tone = if notice == flow_text::STOPPING { ReadoutTone::Active } else { ReadoutTone::Warning };
             ui.column().w_fill().pt(8.).children(|ui| status_readout(ui, &self.theme, tone, &notice.to_string()));
         }
+    }
+
+    fn plugin_actions(&mut self, ui: &mut Ui<'_>, actions: &[PluginActionInfo]) {
+        let p = self.theme.palette;
+        if actions.is_empty() {
+            return readouts::nothing(ui, &self.theme, IconName::Code, &companion::PLUGIN_ACTION_EMPTY.to_string());
+        }
+        let enabled = !self.shown.offline && !self.shown.busy;
+        ui.scroll().w_fill().h_fill().gap(ROW_GAP).children(|ui| {
+            for act in actions {
+                ui.key(("vr-plugin-action", &act.node_id, &act.action_id), |ui| {
+                    let desc = act.description.trim();
+                    let button = ui
+                        .button(&act.label)
+                        .w_fill()
+                        .outline()
+                        .disabled(!enabled)
+                        .aria_label(&act.label)
+                        .when(!desc.is_empty(), |b| b.aria_description(desc))
+                        .response();
+                    if !desc.is_empty() {
+                        ui.text(desc)
+                            .w_fill()
+                            .text_size(12.)
+                            .text_color(p.secondary_text);
+                    }
+                    if button.clicked() && enabled {
+                        self.pressed = Some(Press::PluginAction {
+                            node_id: act.node_id.clone(),
+                            action_id: act.action_id.clone(),
+                            label: act.label.clone(),
+                        });
+                    }
+                });
+            }
+        });
     }
 
     fn header(&mut self, ui: &mut Ui<'_>) {

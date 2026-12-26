@@ -1556,3 +1556,152 @@ fn the_memory_is_drawn_when_its_reading_comes_after_the_page() {
     assert!(!stage.reads(&title), "the old reading is gone");
     stage.until("it is read again", |stage| stage.reads(&title));
 }
+
+#[test]
+fn vr_overlay_exposes_only_vr_menu_plugin_actions_and_routes_notices_and_faults() {
+    let mut stage = Stage::new(&[]);
+    let core = Arc::clone(stage.controller.backend().core());
+
+    // Build a cross-platform resident protocol v3 plugin declaring one vr_menu=true action and
+    // one vr_menu=false desktop-only action.
+    let build_dir = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let rs = build_dir.path().join("vr_act.rs");
+    let prog_name = if cfg!(windows) { "vr_act.exe" } else { "vr_act" };
+    let built_path = build_dir.path().join(prog_name);
+    let prog_path = src.path().join(prog_name);
+    std::fs::write(
+        &rs,
+        r##"
+use std::io::{self, BufRead, Write};
+fn main() {
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        if line.contains("\"type\":\"init\"") {
+            let _ = writeln!(stdout, r#"{{"type":"ready"}}"#);
+            let _ = stdout.flush();
+        } else if line.contains("\"type\":\"action\"") {
+            let id = line
+                .split("\"id\":")
+                .nth(1)
+                .map(|s| s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>())
+                .unwrap_or_else(|| "0".into());
+            let _ = writeln!(stdout, r#"{{"type":"action_result","id":{id},"ok":true,"notice":"Synced preset from VR"}}"#);
+            let _ = stdout.flush();
+        } else if line.contains("\"type\":\"shutdown\"") {
+            break;
+        }
+    }
+}
+"##,
+    )
+    .unwrap();
+    let status = std::process::Command::new("rustc")
+        .arg("-O")
+        .arg("-C")
+        .arg("debuginfo=0")
+        .arg(&rs)
+        .arg("-o")
+        .arg(&built_path)
+        .status()
+        .expect("rustc available");
+    assert!(status.success(), "compile vr_act plugin");
+    std::fs::copy(&built_path, &prog_path).unwrap();
+
+    let manifest = serde_json::json!({
+        "id": "org.example.vraction",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": prog_name,
+        "protocol": 3,
+        "kind": "text.input",
+        "capabilities": ["resident", "input", "actions"],
+        "actions": [
+            { "id": "vr_sync", "label": "VR Sync Action", "description": "Safe VR trigger", "vr_menu": true },
+            { "id": "desk_only", "label": "Desktop Only Action", "vr_menu": false }
+        ],
+        "nodes": [
+            { "id": "in1", "name": "Feed", "category": "input", "kind": "text.input" }
+        ]
+    });
+    std::fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+
+    let candidate = astarot_core::plugin::Candidate::read(src.path()).unwrap();
+    let caps = candidate.manifest.required_capabilities();
+    let entry = core.install_plugin_with_consent(&candidate, None, &caps).unwrap().entry;
+
+    // Without an applied workflow using the resident plugin, the VR PluginActions launcher icon is hidden.
+    stage.view.launcher = true;
+    stage.turn(&[]);
+    assert!(!stage.launcher_has(&Page::PluginActions.name().to_string()));
+
+    // Apply a workflow with the resident plugin enabled.
+    let mut project = core.default_project().duplicate("VR Plugin Flow".into());
+    project.graph = WorkflowTemplate::Empty.build_graph("1");
+    let p_id = project.graph.add_node("core.plugin", [0, 0]).unwrap();
+    let cap_id = project.graph.add_node("core.caption", [300, 0]).unwrap();
+    entry.bind_node(&mut project, &p_id, Some("in1")).unwrap();
+    project.graph.connect_ports(&p_id, "text", &cap_id, "text").unwrap();
+    project.graph.set_node_enabled(&cap_id, true).unwrap();
+    core.enable_plugin(&mut project, &p_id).unwrap();
+    project.sync_runtime_from_graph();
+    let saved = core.save_project(project).unwrap();
+    let saved_id = saved.id;
+    stage.on_the_desktop(ProjectAction::Apply(Box::new(saved)));
+    assert_eq!(
+        core.plugin_fault(saved_id, &p_id),
+        None,
+        "resident plugin faulted on apply; notices={:?}, actions={:?}, summary={:?}",
+        stage.notices(),
+        core.active_plugin_actions(),
+        core.active_project().map(|p| (p.id, p.plugin_resource_summary()))
+    );
+    assert!(!core.active_plugin_actions().is_empty(), "expected active plugin actions; summary={:?}, fault={:?}", core.active_project().map(|p| (p.id, p.plugin_resource_summary())), core.plugin_fault(saved_id, &p_id));
+
+    // Wait for the launcher to pick up the vr_menu=true action and open Page::PluginActions.
+    stage.until("VR launcher shows PluginActions button", |s| {
+        s.view.launcher = true;
+        s.launcher_has(&Page::PluginActions.name().to_string())
+    });
+    stage.press(Page::PluginActions.name());
+    stage.turn(&[]);
+    assert_eq!(stage.page(), Some(Page::PluginActions));
+
+    let labels: Vec<String> = stage
+        .nodes()
+        .into_iter()
+        .filter_map(|n| n.label().or_else(|| n.value()).map(str::to_owned))
+        .collect();
+    assert!(labels.iter().any(|l| l == "VR Sync Action"), "vr_menu=true action must show: {labels:?}");
+    assert!(!labels.iter().any(|l| l.contains("Desktop Only Action")), "vr_menu=false action must stay hidden in VR: {labels:?}");
+    // Decision 11 / ADR-027: no plugin registration, consent, update, or removal controls in VR.
+    assert!(!labels.iter().any(|l| l.contains("Register") || l.contains("登録") || l.contains("削除")));
+
+    // Click the VR action button and wait for its sanitized notice to arrive in VR Notices.
+    let btn = stage
+        .nodes()
+        .into_iter()
+        .find(|n| n.role() == Role::Button && n.label() == Some("VR Sync Action"))
+        .expect("VR Sync Action button");
+    let panel_size = (PANEL_WIDTH, panel_height(Page::PluginActions, stage.ui.panel.shown.rows.len()));
+    let pos = middle(&btn, panel_size);
+    stage.click_at(Pane::Panel, pos);
+    stage.until("VR action notice arrives", |s| {
+        s.notices().iter().any(|row| row.says("Synced preset from VR"))
+    });
+
+    // Core plugin fault push also surfaces in VR Notices with unread flag.
+    core.run(
+        200,
+        "/run/plugin_fault",
+        serde_json::json!({ "plan": saved_id, "node": p_id, "plugin_id": "org.example.vraction", "reason": "Exit" }),
+    );
+    stage.until("plugin fault arrives in VR notices", |s| {
+        s.notices().iter().any(|row| row.contains("org.example.vraction"))
+    });
+    assert!(stage.ui.notices.unread);
+}

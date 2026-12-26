@@ -74,7 +74,7 @@ pub fn tooltip_words(words: &str) -> String {
 /// The dbusmenu id of an action's line. An id belongs to its action for good, whatever lines
 /// the menu holds: a desktop that still shows an older menu then picks the line the user saw,
 /// never the one that took its place. 0 is the menu itself.
-pub fn menu_id(action: TrayAction) -> i32 {
+pub fn menu_id(action: &TrayAction) -> i32 {
     match action {
         // A desktop may keep the previous conversation's menu open.
         TrayAction::StopTalk(generation) => generation.menu_id(),
@@ -89,8 +89,20 @@ pub fn menu_id(action: TrayAction) -> i32 {
         // on: it may have been turned off since.
         TrayAction::TurnOnMic => 8,
         TrayAction::TurnOffMic => 9,
-        TrayAction::TurnOffWorkflow(id) => workflow_menu_id(id),
+        TrayAction::TurnOffWorkflow(id) => workflow_menu_id(*id),
+        TrayAction::PluginAction { node_id, action_id } => plugin_action_menu_id(node_id, action_id),
     }
+}
+
+/// Stable dbusmenu id for one resident plugin action, in `0x2000_0000..0x4000_0000` (disjoint from
+/// fixed items, TalkTarget ids, and workflow ids).
+fn plugin_action_menu_id(node_id: &str, action_id: &str) -> i32 {
+    let mut hash: u32 = 2166136261;
+    for byte in node_id.as_bytes().iter().chain([&0u8]).chain(action_id.as_bytes()) {
+        hash ^= *byte as u32;
+        hash = hash.wrapping_mul(16777619);
+    }
+    ((1u32 << 29) | (hash & ((1u32 << 29) - 1))) as i32
 }
 
 /// The id of a workflow's line, over those of the conversations. Each workflow has its own, so that a
@@ -111,7 +123,7 @@ pub fn menu_ids(menu: &[TrayMenuEntry]) -> Vec<i32> {
     let (mut headings, mut separators) = (FIRST_HEADING_ID.., FIRST_SEPARATOR_ID..);
     menu.iter()
         .filter_map(|entry| match entry {
-            TrayMenuEntry::Item { action, .. } => Some(menu_id(*action)),
+            TrayMenuEntry::Item { action, .. } => Some(menu_id(action)),
             TrayMenuEntry::Heading(_) => headings.next(),
             TrayMenuEntry::Separator => separators.next(),
         })
@@ -122,7 +134,7 @@ pub fn menu_ids(menu: &[TrayMenuEntry]) -> Vec<i32> {
 /// the menu holds its line and the line is not greyed out. Anything else picks nothing.
 pub fn action_for_menu_id(menu: &[TrayMenuEntry], id: i32) -> Option<TrayAction> {
     menu.iter().find_map(|entry| match entry {
-        TrayMenuEntry::Item { action, enabled: true, .. } if menu_id(*action) == id => Some(*action),
+        TrayMenuEntry::Item { action, enabled: true, .. } if menu_id(action) == id => Some(action.clone()),
         _ => None,
     })
 }
@@ -725,8 +737,8 @@ mod tests {
             (TrayAction::TurnOffMic, "it never turns the microphone on"),
             (TrayAction::TurnOffWorkflow(3), "it never stops the workflow that took its place"),
         ] {
-            assert_eq!(action_for_menu_id(&drawn, menu_id(shown)), Some(shown));
-            assert_eq!(action_for_menu_id(&now, menu_id(shown)), None, "{what}");
+            assert_eq!(action_for_menu_id(&drawn, menu_id(&shown)), Some(shown.clone()));
+            assert_eq!(action_for_menu_id(&now, menu_id(&shown)), None, "{what}");
         }
     }
 
@@ -741,7 +753,7 @@ mod tests {
         }
         for (id, entry) in ids.iter().zip(&menu) {
             if let TrayMenuEntry::Item { action, enabled: true, .. } = entry {
-                assert_eq!(action_for_menu_id(&menu, *id), Some(*action));
+                assert_eq!(action_for_menu_id(&menu, *id), Some(action.clone()));
             }
         }
         let unique: std::collections::HashSet<_> = ids.iter().collect();
@@ -755,7 +767,7 @@ mod tests {
             let same = ids.iter().zip(&menu).find(|(other, _)| *other == id).map(|(_, entry)| entry);
             assert!(same.is_none_or(|same| std::mem::discriminant(same) == std::mem::discriminant(entry)), "{id}");
         }
-        assert_eq!(action_for_menu_id(&plain, menu_id(TrayAction::ToggleMute)), None);
+        assert_eq!(action_for_menu_id(&plain, menu_id(&TrayAction::ToggleMute)), None);
     }
 
     #[test]

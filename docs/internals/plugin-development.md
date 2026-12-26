@@ -2,7 +2,7 @@
 
 [日本語版](#プラグイン開発ガイド日本語版)
 
-This guide covers authoring, packaging and validating a local `protocol: 2` final-text plugin for ASTAROT. The authoritative contract is [Final text plugins](../spec/external-interfaces.md#final-text-plugins) and [ADR-023](../adr/adr-023-final-text-plugins.md).
+This guide covers authoring, packaging and validating local `protocol: 2` (one-shot) and `protocol: 3` (resident) plugins for ASTAROT. The authoritative contracts are [Final text plugins](../spec/external-interfaces.md#final-text-plugins), [ADR-023](../adr/adr-023-final-text-plugins.md) and [ADR-034](../adr/adr-034-resident-plugins-inputs-events-and-actions.md).
 
 ## 1. Reference templates
 
@@ -39,10 +39,12 @@ ASTAROT walks the package folder without following symlinks when validating or r
 | `id` | Yes | 1 to 64 ASCII alphanumeric characters plus `._-+`, starting with an alphanumeric character. `org.astarot.prefix` is reserved. |
 | `version`, `license`, `program` | Yes | Same token rules as `id`. On Windows, `program` must end with `.exe`. |
 | `os`, `arch` | Yes | Rust target constants (`linux`, `windows`; `x86_64`, `aarch64`). |
-| `protocol` | Yes | `2` (or `1` without `nodes`, `params` or `files`). |
-| `kind` | Yes | `"text.final"` (or `"text.sink"` in `protocol: 2` for sink-only packages). |
-| `nodes` | Yes (v2) | 1 to 32 node declarations with unique `id`, `name` (up to 64 chars), optional `description` (up to 200 chars), optional `category` (`"transform"`, `"sink"` or `"extension"`), `"kind": "text.final"` (transform) or `"kind": "text.sink"` (output-only sink) and optional `params`. |
-| `files` | No (v2) | Up to `MAX_BUNDLED_FILES` (64) entries of `{"path": "...", "sha256": "..."}`. Paths use POSIX `/` separators with no `..`, no drive letters and no reserved filenames. Digests are 64 lowercase hex characters. |
+| `protocol` | Yes | `3` (resident NDJSON), `2` (one-shot with `nodes`/`params`/`files`), or `1` (minimal one-shot). |
+| `kind` | Yes | `"text.final"`, `"text.sink"`, or in `protocol: 3` also `"text.input"`, `"event.source"`, `"event.sink"`. |
+| `capabilities` | Yes (v3) | Non-empty unique list of declared capabilities (`"resident"`, `"input"`, `"event"`, `"actions"`, `"network"`). Must include `"resident"` in `protocol: 3`, `"input"` for `text.input`, `"event"` for `event.source`/`event.sink`, and `"actions"` when `actions` is non-empty. |
+| `actions` | No (v3) | Up to 16 parameterless safe actions of `{"id": "...", "label": "...", "description": "...", "vr_menu": false}`. Set `"vr_menu": true` only for actions safe to trigger from the VR overlay menu. |
+| `nodes` | Yes (v2/v3) | 1 to 32 node declarations with unique `id`, `name` (up to 64 chars), optional `description` (up to 200 chars), optional `category` (`"input"`, `"transform"`, `"sink"` or `"extension"`), `kind` (`"text.final"`, `"text.sink"`, or in v3 `"text.input"`, `"event.source"`, `"event.sink"`), optional `events` (core lifecycle topics for `event.sink`), and optional `params`. |
+| `files` | No (v2/v3) | Up to `MAX_BUNDLED_FILES` (64) entries of `{"path": "...", "sha256": "..."}`. Paths use POSIX `/` separators with no `..`, no drive letters and no reserved filenames. Digests are 64 lowercase hex characters. |
 
 ### Parameter schemas (`nodes[].params`)
 
@@ -71,6 +73,16 @@ ASTAROT starts one process per final sentence, writes one UTF-8 JSON object foll
 - Stderr is discarded. Any non-zero exit, timeout, size overflow or malformed JSON stops that branch until the user reapplies the workflow.
 - The process runs in a private per-node working directory. Environment variables are cleared except `SystemRoot` on Windows and, when `files` is non-empty, `ASTAROT_PLUGIN_FILES_DIR` pointing to the installed read-only `files/` directory.
 - On Stop All, ASTAROT terminates the process and its descendants immediately (Job Object on Windows; process group and seccomp filter on Linux).
+
+### Resident NDJSON frames (`protocol: 3`)
+
+For `protocol: 3`, ASTAROT keeps one child process per active node while the workflow is applied and exchanges newline-delimited UTF-8 JSON frames (max 65,536 bytes per line):
+
+- Startup handshake: host writes `{"type":"init","protocol":3,"node":"<id>","params":{...}}`; plugin must answer `{"type":"ready"}` within 2 seconds.
+- Text request / reply: host writes `{"type":"text","id":1,"text":"..."}`; plugin replies `{"type":"text_result","id":1,"text":"..."}` (or `{"type":"text_result","id":1}` for `text.sink`).
+- Safe UI action: host writes `{"type":"action","id":2,"action":"<action_id>"}`; plugin replies `{"type":"action_result","id":2,"ok":true,"notice":"optional status"}`.
+- Unsolicited plugin frames (capability-gated and rate-limited): `{"type":"input","text":"..."}` (requires `input` capability; strictly receiver-side), `{"type":"event","topic":"...","payload":{...}}` (requires `event` capability), and `{"type":"notify","level":"info"|"warning"|"error","message":"..."}`.
+- Shutdown: host writes `{"type":"shutdown"}`, closes stdin and terminates the process group/job object immediately on Stop All or workflow switch.
 
 ## 4. Local validation command
 
@@ -103,7 +115,7 @@ Exit codes match `astarot-graph`: `0` for a valid package, `2` for invalid CLI a
 
 # プラグイン開発ガイド（日本語版）
 
-この文書では、ASTAROT向けのローカル `protocol: 2` 確定文プラグインを作成し、パッケージ構成を整えてローカル検証する手順を説明します。仕様の正本は[確定文のプラグイン](../spec/external-interfaces.md#確定文のプラグイン)と[ADR-023](../adr/adr-023-final-text-plugins.md)です。
+この文書では、ASTAROT向けのローカル `protocol: 2`（単発実行）および `protocol: 3`（常駐実行）プラグインを作成し、パッケージ構成を整えてローカル検証する手順を説明します。仕様の正本は[確定文のプラグイン](../spec/external-interfaces.md#確定文のプラグイン)、[ADR-023](../adr/adr-023-final-text-plugins.md)および[ADR-034](../adr/adr-034-resident-plugins-inputs-events-and-actions.md#adr-034-能力別の登録時同意のもとで常駐プラグイン受信側扱いの入力ノードイベントポート安全な画面アクションを解禁する日本語版)です。
 
 ## 1. 参照テンプレート
 
@@ -140,10 +152,12 @@ ASTAROTは検証時と登録時にシンボリックリンクをたどらずフ�
 | `id` | 必須 | 先頭が英数字の1〜64文字（ASCII英数字と `._-+`）。`org.astarot.prefix` は予約済みです。 |
 | `version`・`license`・`program` | 必須 | `id` と同じトークン規則です。Windowsでは `program` の末尾に `.exe` が要ります。 |
 | `os`・`arch` | 必須 | Rustのターゲット定数名（`linux`・`windows` と `x86_64`・`aarch64`）を書きます。 |
-| `protocol` | 必須 | `2`（`nodes`・`params`・`files` を使わない場合は `1` も可）。 |
-| `kind` | 必須 | `"text.final"`（`protocol: 2` の出力専用パッケージでは `"text.sink"` も可）。 |
-| `nodes` | 必須（v2） | 1〜32件のノード宣言。重複しない `id`・表示名 `name`（64文字まで）・任意の説明 `description`（200文字まで）・任意の `category`（`"transform"`・`"sink"`・`"extension"`）・`"kind": "text.final"`（変換）または `"kind": "text.sink"`（出力専用シンク）・任意の `params` を持ちます。 |
-| `files` | 任意（v2） | 最大 `MAX_BUNDLED_FILES`（64件）の `{"path": "...", "sha256": "..."}` 配列。パスはPOSIXの `/` 区切りで `..` やドライブ文字や予約名を禁じます。ハッシュは小文字64桁の16進文字列です。 |
+| `protocol` | 必須 | `3`（常駐NDJSON）・`2`（単発実行で `nodes`・`params`・`files` 対応）・`1`（最小の単発実行）。 |
+| `kind` | 必須 | `"text.final"`・`"text.sink"`、および `protocol: 3` では `"text.input"`・`"event.source"`・`"event.sink"` も可。 |
+| `capabilities` | 必須（v3） | 重複のない宣言capability一覧（`"resident"`・`"input"`・`"event"`・`"actions"`・`"network"`）。`protocol: 3` では `"resident"` が必須で、`text.input` には `"input"`、`event.source`・`event.sink` には `"event"`、`actions` が空でないときは `"actions"` が必須です。 |
+| `actions` | 任意（v3） | 最大16件の引数なし安全操作 `{"id": "...", "label": "...", "description": "...", "vr_menu": false}`。VRオーバーレイメニューから実行してよい操作にだけ `"vr_menu": true` を付けます。 |
+| `nodes` | 必須（v2/v3） | 1〜32件のノード宣言。重複しない `id`・表示名 `name`（64文字まで）・任意の説明 `description`（200文字まで）・任意の `category`（`"input"`・`"transform"`・`"sink"`・`"extension"`）・`kind`（`"text.final"`・`"text.sink"`、v3では `"text.input"`・`"event.source"`・`"event.sink"` も可）・任意の `events`（`event.sink` 向けコアイベント購読）・任意の `params` を持ちます。 |
+| `files` | 任意（v2/v3） | 最大 `MAX_BUNDLED_FILES`（64件）の `{"path": "...", "sha256": "..."}` 配列。パスはPOSIXの `/` 区切りで `..` やドライブ文字や予約名を禁じます。ハッシュは小文字64桁の16進文字列です。 |
 
 ### パラメータースキーマ（`nodes[].params`）
 
@@ -172,6 +186,16 @@ ASTAROTは確定文1件ごとにプロセスを1回起動し、UTF-8のJSONオ�
 - 標準エラー出力は破棄します。異常終了・時間切れ・サイズ超過・不正なJSONは、利用者がワークフローを再適用するまでその枝を止めます。
 - 子プロセスはノードごとの作業フォルダーで動きます。環境変数はWindowsの `SystemRoot` と、付属ファイルを宣言したプラグイン向けの `ASTAROT_PLUGIN_FILES_DIR`（コピー済み `files/` を指すパス）を除き空です。
 - 「すべて停止」時は子プロセスと派生プロセスを即座に終了させます（WindowsはJob Object、Linuxはプロセスグループとseccompフィルター）。
+
+### 常駐NDJSONフレーム（`protocol: 3`）
+
+`protocol: 3`では、ワークフロー適用中のノードごとに子プロセスを1つ常駐させ、改行区切りUTF-8 JSON（1行65,536バイト上限）をやり取りします。
+
+- 起動ハンドシェイク: ホストが `{"type":"init","protocol":3,"node":"<id>","params":{...}}` を送り、プラグインは2秒以内に `{"type":"ready"}` を返します。
+- テキスト要求と応答: ホストが `{"type":"text","id":1,"text":"..."}` を送り、プラグインは `{"type":"text_result","id":1,"text":"..."}`（`text.sink` は `{"type":"text_result","id":1}`）を返します。
+- 安全な画面操作: ホストが `{"type":"action","id":2,"action":"<action_id>"}` を送り、プラグインは `{"type":"action_result","id":2,"ok":true,"notice":"任意の状態文言"}` を返します。
+- 自発フレーム（capability検証とレート制限あり）: `{"type":"input","text":"..."}`（`input` が必須、受信側専用）、`{"type":"event","topic":"...","payload":{...}}`（`event` が必須）、`{"type":"notify","level":"info"|"warning"|"error","message":"..."}`。
+- 終了: ホストは `{"type":"shutdown"}` を送って標準入力を閉じ、「すべて停止」やワークフロー切替時はプロセスグループ／Job Objectを即座に終了させます。
 
 ## 4. ローカル検証コマンド
 

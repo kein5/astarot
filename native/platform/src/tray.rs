@@ -33,8 +33,11 @@ pub struct TrayPicture {
 /// Draws the icon with the mark of a state, in every size there is of it.
 pub type TrayPictures = fn(TrayState) -> Vec<TrayPicture>;
 
+/// Maximum number of active resident plugin actions placed in the system tray menu (ADR-034).
+pub const MAX_TRAY_PLUGIN_ACTIONS: usize = 8;
+
 /// User actions emitted from the system tray menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayAction {
     OpenMainWindow,
     OpenSettings,
@@ -49,12 +52,17 @@ pub enum TrayAction {
     TurnOffMic,
     /// Turn off the workflow of this number, which stops everything.
     TurnOffWorkflow(u64),
+    /// Trigger one safe action declared by an active resident plugin node (ADR-034).
+    PluginAction {
+        node_id: String,
+        action_id: String,
+    },
     StopAll,
     Quit,
 }
 
 /// What became of a [`TrayAction`] handed to `Platform::tray_action`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayOutcome {
     /// The platform took it on. For "open" this means a live main window was asked to show
     /// itself, not that it is on screen yet: the window does so on its own thread. A window
@@ -96,6 +104,14 @@ pub struct TrayWorkflow {
     pub mic: Option<TrayMic>,
 }
 
+/// One safe action declared by an active resident plugin node, shown in the tray menu (ADR-034).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayPluginAction {
+    pub node_id: String,
+    pub action_id: String,
+    pub label: String,
+}
+
 /// What runs, as the tray menu has it once the core is ready.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TrayRun {
@@ -103,6 +119,8 @@ pub struct TrayRun {
     pub workflow: Option<TrayWorkflow>,
     /// Whether there is anything to stop.
     pub can_stop_all: bool,
+    /// Active resident plugin actions exposed in the tray menu (bounded by [`MAX_TRAY_PLUGIN_ACTIONS`]).
+    pub plugin_actions: Vec<TrayPluginAction>,
 }
 
 /// The words of the tray menu, in the UI language.
@@ -119,6 +137,8 @@ pub struct TrayLabels {
     pub stop_all: String,
     /// Stands over the line of the workflow, which has only the name that the user gave it.
     pub workflow: String,
+    /// Stands over active resident plugin actions when present.
+    pub plugin_actions: String,
     pub quit: String,
 }
 
@@ -161,6 +181,21 @@ pub fn tray_menu(labels: &TrayLabels, voice: Option<TrayVoice>, run: Option<&Tra
             menu.push(TrayMenuEntry::Separator);
             menu.push(TrayMenuEntry::Heading(labels.workflow.clone()));
             menu.push(item(TrayAction::TurnOffWorkflow(workflow.id), &workflow.name, run.can_stop_all, Some(true)));
+        }
+        if !run.plugin_actions.is_empty() {
+            menu.push(TrayMenuEntry::Separator);
+            menu.push(TrayMenuEntry::Heading(labels.plugin_actions.clone()));
+            for action in run.plugin_actions.iter().take(MAX_TRAY_PLUGIN_ACTIONS) {
+                menu.push(item(
+                    TrayAction::PluginAction {
+                        node_id: action.node_id.clone(),
+                        action_id: action.action_id.clone(),
+                    },
+                    &action.label,
+                    true,
+                    None,
+                ));
+            }
         }
     }
     if !menu.is_empty() {
@@ -215,6 +250,7 @@ pub(crate) mod tests {
             mic: "Mic input".into(),
             stop_all: "Stop all".into(),
             workflow: "Workflow".into(),
+            plugin_actions: "Plugin actions".into(),
             quit: "Quit".into(),
         }
     }
@@ -222,7 +258,7 @@ pub(crate) mod tests {
     /// A workflow of the user's own is on, with its microphone.
     pub fn run() -> TrayRun {
         let mic = Some(TrayMic { on: true, can_switch: true });
-        TrayRun { workflow: Some(TrayWorkflow { id: 3, name: "Captions".into(), mic }), can_stop_all: true }
+        TrayRun { workflow: Some(TrayWorkflow { id: 3, name: "Captions".into(), mic }), can_stop_all: true, plugin_actions: Vec::new() }
     }
 
     /// The menu as it reads: each line with its check mark, those that cannot be pressed in
@@ -243,6 +279,29 @@ pub(crate) mod tests {
     #[test]
     fn before_the_core_is_ready_the_menu_opens_the_windows_and_quits() {
         assert_eq!(read(&tray_menu(&labels(), None, None)), ["Open ASTAROT", "Open settings", "Open the ASTAROT control panel", "", "Quit"]);
+    }
+
+    #[test]
+    fn active_plugin_actions_appear_in_the_tray_menu_bounded_to_limit() {
+        let mut r = run();
+        for i in 0..10 {
+            r.plugin_actions.push(TrayPluginAction {
+                node_id: "p1".into(),
+                action_id: format!("act_{i}"),
+                label: format!("Action {i}"),
+            });
+        }
+        let menu = tray_menu(&labels(), None, Some(&r));
+        let lines = read(&menu);
+        assert!(lines.contains(&"[Plugin actions]".to_owned()), "{lines:?}");
+        assert!(lines.contains(&"Action 0".to_owned()), "{lines:?}");
+        assert!(lines.contains(&"Action 7".to_owned()), "{lines:?}");
+        assert!(!lines.contains(&"Action 8".to_owned()), "must cap at MAX_TRAY_PLUGIN_ACTIONS: {lines:?}");
+        let plugin_items: Vec<_> = menu
+            .iter()
+            .filter(|e| matches!(e, TrayMenuEntry::Item { action: TrayAction::PluginAction { .. }, .. }))
+            .collect();
+        assert_eq!(plugin_items.len(), MAX_TRAY_PLUGIN_ACTIONS);
     }
 
     #[test]

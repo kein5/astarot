@@ -28,6 +28,9 @@ pub fn command_for(action: TrayAction) -> AppCommand {
         TrayAction::TurnOffMic => AppCommand::SetMicInput(false),
         // One workflow runs at a time, and turning it off stops all there is, as its switch does.
         TrayAction::TurnOffWorkflow(_) | TrayAction::StopAll => AppCommand::StopAll,
+        TrayAction::PluginAction { node_id, action_id } => {
+            AppCommand::TriggerPluginAction { node_id, action_id }
+        }
         TrayAction::Quit => AppCommand::Quit,
     }
 }
@@ -291,7 +294,7 @@ pub mod win32 {
     /// greyed out pick nothing.
     pub fn action_for_command(menu: &[TrayMenuEntry], command: u32) -> Option<TrayAction> {
         match menu.get((command as usize).checked_sub(1)?)? {
-            TrayMenuEntry::Item { action, enabled: true, .. } => Some(*action),
+            TrayMenuEntry::Item { action, enabled: true, .. } => Some(action.clone()),
             _ => None,
         }
     }
@@ -628,13 +631,13 @@ mod tests {
 
         let voice = TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: false };
         let mine = TrayWorkflow { id: 3, name: "Captions".into(), mic: Some(TrayMic { on: true, can_switch: false }) };
-        let run = TrayRun { workflow: Some(mine), can_stop_all: true };
+        let run = TrayRun { workflow: Some(mine), can_stop_all: true, plugin_actions: Vec::new() };
         let menu = tray_menu(&default_labels(), Some(voice), Some(&run));
         assert_eq!(action_for_command(&menu, 0), None, "0 is the menu closed without a pick");
         assert_eq!(action_for_command(&menu, menu.len() as u32 + 1), None, "past the end");
         for (entry, command) in menu.iter().zip(1..) {
             let expected = match entry {
-                TrayMenuEntry::Item { action, enabled: true, .. } => Some(*action),
+                TrayMenuEntry::Item { action, enabled: true, .. } => Some(action.clone()),
                 _ => None,
             };
             assert_eq!(action_for_command(&menu, command), expected, "{entry:?}");
