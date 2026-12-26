@@ -45,6 +45,8 @@ pub struct NodeMeta {
     pub status_line: String,
     /// A stopped node can still need attention. Never infer this from localized text.
     pub(super) attention: Option<String>,
+    /// A running per-app speaker capture that is waiting for its target application to start.
+    pub(super) waiting: Option<String>,
     /// Why it stands still while its workflow is on.
     pub(super) idle: Option<super::idle::Idle>,
     /// Where what keeps it from running is changed ([`NodeMeta::leads`]).
@@ -76,7 +78,10 @@ impl NodeMeta {
                 Some(reason) => return (ItemMark::Attention, reason.clone()),
                 None => return (ItemMark::Off, self.idle.as_ref().map(|idle| idle.short.clone()).unwrap_or_default()),
             },
-            NodeCardState::Running => super::catalog::outlet_words(&self.kind),
+            NodeCardState::Running => match &self.waiting {
+                Some(reason) => return (ItemMark::Attention, reason.clone()),
+                None => super::catalog::outlet_words(&self.kind),
+            },
             NodeCardState::Starting => Some(ng::stage2::STATUS_PREFIX_STARTING),
             NodeCardState::Failed => match &self.attention {
                 Some(why) => return (ItemMark::Failed, why.clone()),
@@ -242,7 +247,12 @@ fn own_values<'a>(common: &'a NodeConfigSummary, node: &GraphNode) -> Cow<'a, No
         return Cow::Borrowed(common);
     }
     let mut own = common.clone();
-    if let Some(device) = node.capture_choice() {
+    if node.kind == "core.speaker"
+        && let Some(app) = node.speaker_app()
+    {
+        own.speaker_device = app.display_label().to_owned();
+        own.auto_speaker_select = false;
+    } else if let Some(device) = node.capture_choice() {
         let (name, auto) = match node.kind.as_str() {
             "core.mic" => (&mut own.mic_device, &mut own.auto_mic_select),
             _ => (&mut own.speaker_device, &mut own.auto_speaker_select),
@@ -389,6 +399,7 @@ fn describe_node(
         values: super::catalog::node_values(node, project, config_summary).into_iter().map(|(name, value)| (name.to_string(), value)).collect(),
         status_line,
         attention,
+        waiting: None,
         idle: None,
         way,
         outlet,

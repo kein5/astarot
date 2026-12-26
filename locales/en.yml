@@ -1542,6 +1542,7 @@ realtime_toggle:
   realtime_default_endpoint_feedback: "The system default is a virtual device, which would capture ASTAROT's own speech. Choose your real device in Settings → Device or change the system default, then turn this on again."
   asr_capture_stream_create_failed: "The microphone could not be opened. Check that no other app holds it. On Windows, also check that ASTAROT is allowed under Settings → Privacy & security → Microphone. Leaving Windows' permission question unanswered counts as a refusal."
   asr_capture_start_timeout: "No audio arrived from the microphone. If Windows is asking for permission, allow it and start again. Otherwise check the device, and Settings → Privacy & security → Microphone."
+  asr_capture_app_loopback_unsupported: "Per-application speaker capture requires Windows 10 version 2004 (build 19041) or later. Update Windows, or switch the Listening audio node back to an output device."
   # Listening captures a speaker: its own words for the codes whose general words name the microphone.
   listening:
     asr_capture_stream_create_failed: "The speaker's sound could not be captured. Check that the speaker is connected and that no other app holds it, then turn this on again."
@@ -4863,6 +4864,20 @@ node_graph:
         voicevox_pack_missing: "No voice pack is downloaded."
         managed: "The audio route \"Managed virtual microphone (Linux)\" sets the output device."
         read_only: "Duplicate the default workflow to change this."
+        speaker_target: "Capture target"
+        speaker_target_device: "Output device (all audio)"
+        speaker_target_app: "Specific application"
+        speaker_app: "Application"
+        speaker_app_select: "Select a running application"
+        speaker_app_none_running: "No audio applications detected"
+        speaker_app_not_running: "{{name}} (not running)"
+        speaker_app_refresh: "Refresh list"
+        speaker_app_executable: "Executable name"
+        speaker_app_executable_placeholder: "e.g. VRChat.exe or firefox"
+        speaker_app_executable_hint: "Used to match the app across restarts. While the app is not running, ASTAROT waits silently until it starts."
+        speaker_app_invalid: "Enter a valid executable name without control characters or path separators."
+        speaker_app_missing_hint: "Choose a running application or enter its executable name."
+        speaker_app_waiting: "Waiting for {{app}} to start"
         # What is chosen for a node and only shown on its card, under its settings.
         value:
             hotkey: "Shortcut"

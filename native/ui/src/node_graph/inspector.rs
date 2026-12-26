@@ -349,7 +349,10 @@ impl Band {
             (None, None) => Self { hint: Some(hint.to_string()), ..plain(ItemMark::Off, title, meta.summary.clone()) },
         };
         match meta.card_state {
-            NodeCardState::Running => plain(ItemMark::Running, ng::STATE_RUNNING, meta.outlet.as_ref().unwrap_or(&meta.summary).clone()),
+            NodeCardState::Running => match &meta.waiting {
+                Some(reason) => plain(ItemMark::Attention, ng::STATE_RUNNING, reason.clone()),
+                None => plain(ItemMark::Running, ng::STATE_RUNNING, meta.outlet.as_ref().unwrap_or(&meta.summary).clone()),
+            },
             NodeCardState::Starting => plain(ItemMark::Starting, stage2::STATUS_PREFIX_STARTING, words::STARTING_TAKES_TIME.to_string()),
             NodeCardState::Failed => Self {
                 way: way(),

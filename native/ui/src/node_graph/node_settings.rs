@@ -21,7 +21,7 @@ use std::time::Duration;
 use astarot_core::config::{Config, EngineVoice, EngineVoices, TABS, keys, schema};
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::GraphNode;
-use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved, voices_of};
+use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved, SpeakerApp, voices_of};
 use astarot_i18n::keys::config_page::device as device_text;
 use astarot_i18n::keys::config_page::translation::llm_translation_instructions as instructions_text;
 use astarot_i18n::keys::cpui::settings::{translation as feedback, tts as tts_text};
@@ -56,6 +56,12 @@ pub enum SettingId {
     MicDevice,
     SpeakerAuto,
     SpeakerDevice,
+    /// Whether `core.speaker` captures an output device or a single application.
+    SpeakerTargetMode,
+    /// Running audio application selected for per-app `core.speaker` capture.
+    SpeakerApp,
+    /// Executable name typed for per-app `core.speaker` capture (also works before app launch).
+    SpeakerAppExecutable,
     Translate,
     LanguagePreset,
     /// Per-node custom translation instructions (overrides `LLM_TRANSLATION_INSTRUCTIONS`).
@@ -76,7 +82,14 @@ impl SettingId {
 
     /// Whether the card has its field too. The others are in the detail panel alone.
     fn on_card(self) -> bool {
-        !matches!(self, Self::EngineVoice | Self::TranslationInstructions)
+        !matches!(
+            self,
+            Self::EngineVoice
+                | Self::TranslationInstructions
+                | Self::SpeakerTargetMode
+                | Self::SpeakerApp
+                | Self::SpeakerAppExecutable
+        )
     }
 
     /// The space its field takes on a card.
@@ -84,7 +97,16 @@ impl SettingId {
         match self {
             Self::MicAuto | Self::SpeakerAuto | Self::Translate => CardField::Switch,
             Self::RvcPitch | Self::RvcBlend => CardField::Number,
-            Self::MicDevice | Self::SpeakerDevice | Self::LanguagePreset | Self::TranslationInstructions | Self::Voice | Self::EngineVoice | Self::OutputDevice => CardField::Words,
+            Self::MicDevice
+            | Self::SpeakerDevice
+            | Self::SpeakerTargetMode
+            | Self::SpeakerApp
+            | Self::SpeakerAppExecutable
+            | Self::LanguagePreset
+            | Self::TranslationInstructions
+            | Self::Voice
+            | Self::EngineVoice
+            | Self::OutputDevice => CardField::Words,
         }
     }
 }
@@ -158,6 +180,10 @@ pub struct CommonValues {
     pub direct: Value,
     /// The common custom translation instructions (`LLM_TRANSLATION_INSTRUCTIONS`).
     pub llm_instructions: String,
+    /// Running audio applications `(executable, label)` reported by the core.
+    pub speaker_apps: Vec<(String, String)>,
+    pub speaker_apps_loading: bool,
+    pub speaker_apps_failed: bool,
 }
 
 /// A change of a node for the workflow it was made in. `value` is what the node holds from now on;
@@ -221,6 +247,10 @@ pub struct NodeSettings {
     pub values: CommonValues,
     /// The lists of the microphones, the speakers and the outputs.
     lists: [DeviceRead; 3],
+    /// Running audio applications for per-app `core.speaker` selection.
+    apps: DeviceRead,
+    /// `core.speaker` nodes switched to application mode in the detail panel before choosing an app.
+    app_mode_nodes: BTreeSet<String>,
     /// The voices of the engine whose node the detail panel shows.
     voices: VoiceCheck,
     /// The engine to ask for its voices before the next frame, with its address.
@@ -319,6 +349,7 @@ impl NodeSettings {
     pub(super) fn forget_changes(&mut self) {
         self.draft = None;
         self.edits.clear();
+        self.app_mode_nodes.clear();
     }
 
     /// An unsaved workflow took a number of its own as it was saved.
@@ -375,6 +406,7 @@ impl NodeSettings {
             list.asked &= !list.failed;
         }
         self.lists[2].asked = false;
+        self.apps.asked = false;
         self.voices_read = false;
     }
 
@@ -441,6 +473,9 @@ impl NodeSettings {
             SettingValue::Text(typed) if draft.place.id == SettingId::TranslationInstructions => {
                 schema::llm_instructions_valid(&typed).then_some(SettingValue::Text(typed))
             }
+            SettingValue::Text(typed) if draft.place.id == SettingId::SpeakerAppExecutable => {
+                speaker_app_input_valid(&typed).then_some(SettingValue::Text(typed))
+            }
             SettingValue::Text(typed) => tts_page::voice_to_save(&typed).map(SettingValue::Text),
             value => Some(value),
         };
@@ -494,6 +529,7 @@ impl NodeSettings {
         if ready != self.was_ready {
             self.was_ready = ready;
             self.lists = Default::default();
+            self.apps = DeviceRead::default();
             self.voices = VoiceCheck::default();
             self.voices_read = false;
             self.push_seq = link.map_or(0, CoreLink::push_seq);
@@ -513,6 +549,7 @@ impl NodeSettings {
         mic.poll(link, "selectable_mic_device_options", device_options);
         speaker.poll(link, "selectable_speaker_device_options", device_options);
         outputs.poll(link, "voice_output_devices", tts_page::output_list);
+        self.apps.poll(link, "selectable_speaker_app_options", speaker_app_options);
         // The core says the lists again by itself when a device comes or goes.
         for push in link.pushes_since(self.push_seq) {
             self.push_seq = push.seq;
@@ -548,6 +585,9 @@ impl NodeSettings {
             outputs_failed: outputs.failed,
             direct: rvc_page::with_defaults(&config.read_json(keys::DIRECT_VOICE_SETTINGS)),
             llm_instructions: config.translation().llm_instructions,
+            speaker_apps: self.apps.listed.clone(),
+            speaker_apps_loading: self.apps.loading(),
+            speaker_apps_failed: self.apps.failed,
         };
     }
 
@@ -566,6 +606,37 @@ impl NodeSettings {
             (SettingId::MicDevice | SettingId::SpeakerDevice, SettingValue::Choice(device)) => {
                 let (id, name) = common.listed.iter().find(|(id, _)| *id == device)?.clone();
                 NodeValue::Capture(Saved { host: common.saved.host.clone(), name, id, auto: false })
+            }
+            (SettingId::SpeakerApp, SettingValue::Choice(executable)) => {
+                if executable.is_empty() {
+                    return None;
+                }
+                let label = self
+                    .values
+                    .speaker_apps
+                    .iter()
+                    .find(|(exec, _)| *exec == executable)
+                    .map(|(_, label)| label.as_str())
+                    .unwrap_or("");
+                NodeValue::SpeakerApp(Some(SpeakerApp::new(&executable, label)?))
+            }
+            (SettingId::SpeakerAppExecutable, SettingValue::Text(text)) => {
+                if text.trim().is_empty() {
+                    NodeValue::SpeakerApp(None)
+                } else {
+                    if !speaker_app_input_valid(&text) {
+                        return None;
+                    }
+                    let trimmed = text.trim();
+                    let label = self
+                        .values
+                        .speaker_apps
+                        .iter()
+                        .find(|(exec, _)| exec.eq_ignore_ascii_case(trimmed))
+                        .map(|(_, label)| label.as_str())
+                        .unwrap_or("");
+                    NodeValue::SpeakerApp(Some(SpeakerApp::new(trimmed, label)?))
+                }
             }
             (SettingId::LanguagePreset, SettingValue::Choice(tab)) => NodeValue::Languages(tab),
             (SettingId::TranslationInstructions, SettingValue::Text(text)) => NodeValue::TranslationInstructions(text),
@@ -630,7 +701,13 @@ impl NodeSettings {
     pub fn ids(&self, meta: &NodeMeta) -> &'static [SettingId] {
         match meta.kind.as_str() {
             "core.mic" => &[SettingId::MicAuto, SettingId::MicDevice],
-            "core.speaker" => &[SettingId::SpeakerAuto, SettingId::SpeakerDevice],
+            "core.speaker" => &[
+                SettingId::SpeakerTargetMode,
+                SettingId::SpeakerAuto,
+                SettingId::SpeakerDevice,
+                SettingId::SpeakerApp,
+                SettingId::SpeakerAppExecutable,
+            ],
             // The panel has the route's settings only for a node of one of the routes.
             "core.translate" if meta.route_id.is_none() => &[SettingId::LanguagePreset, SettingId::TranslationInstructions],
             "core.translate" => &[SettingId::Translate, SettingId::LanguagePreset, SettingId::TranslationInstructions],
@@ -702,6 +779,81 @@ impl NodeSettings {
             SettingId::MicDevice | SettingId::SpeakerDevice => {
                 let own = node.and_then(GraphNode::capture_choice);
                 self.device_row(row(device_text::LABEL_DEVICE.to_string(), own.is_some(), SettingInput::Switch(false)), own.as_ref())
+            }
+            SettingId::SpeakerTargetMode => {
+                let own = node.and_then(GraphNode::speaker_app);
+                let in_app_mode = own.is_some() || self.app_mode_nodes.contains(&meta.id);
+                let value = if in_app_mode { "app" } else { "device" }.to_owned();
+                let options = vec![
+                    ("device".to_owned(), ng::settings::SPEAKER_TARGET_DEVICE.to_string()),
+                    ("app".to_owned(), ng::settings::SPEAKER_TARGET_APP.to_string()),
+                ];
+                row(ng::settings::SPEAKER_TARGET.to_string(), own.is_some(), SettingInput::Choice { value, options })
+            }
+            SettingId::SpeakerApp => {
+                let own = node.and_then(GraphNode::speaker_app);
+                let listed = &values.speaker_apps;
+                let mut options = Vec::new();
+                if own.is_none() {
+                    let placeholder = if listed.is_empty() && !values.speaker_apps_loading && !values.speaker_apps_failed {
+                        ng::settings::SPEAKER_APP_NONE_RUNNING.to_string()
+                    } else {
+                        ng::settings::SPEAKER_APP_SELECT.to_string()
+                    };
+                    options.push((String::new(), placeholder));
+                }
+                for (exec, label) in listed {
+                    options.push((exec.clone(), label.clone()));
+                }
+                let mut not_running = false;
+                let selected = if let Some(app) = &own {
+                    if let Some((exec, _)) = listed.iter().find(|(exec, _)| exec.eq_ignore_ascii_case(&app.executable)) {
+                        exec.clone()
+                    } else {
+                        not_running = true;
+                        let label = if values.speaker_apps_loading {
+                            app.display_label().to_owned()
+                        } else {
+                            tr!(ng::settings::SPEAKER_APP_NOT_RUNNING, name = app.display_label()).to_string()
+                        };
+                        options.push((app.executable.clone(), label));
+                        app.executable.clone()
+                    }
+                } else {
+                    String::new()
+                };
+                let reason = if values.speaker_apps_loading {
+                    Some(feedback::LOADING.to_string())
+                } else if values.speaker_apps_failed {
+                    Some(feedback::LIST_FAILED.to_string())
+                } else {
+                    None
+                };
+                let hint = if own.is_none() {
+                    Some(ng::settings::SPEAKER_APP_MISSING_HINT.to_string())
+                } else if not_running && !values.speaker_apps_loading && !values.speaker_apps_failed {
+                    Some(tr!(ng::settings::SPEAKER_APP_WAITING, app = own.as_ref().unwrap().display_label()).to_string())
+                } else {
+                    None
+                };
+                NodeSetting {
+                    hint,
+                    disabled: !unlocked || values.speaker_apps_loading || values.speaker_apps_failed || (listed.is_empty() && own.is_none()),
+                    reason,
+                    ..row(ng::settings::SPEAKER_APP.to_string(), own.is_some(), SettingInput::Choice { value: selected, options })
+                }
+            }
+            SettingId::SpeakerAppExecutable => {
+                let own = node.and_then(GraphNode::speaker_app);
+                let value = own.as_ref().map(|app| app.executable.clone()).unwrap_or_default();
+                let input = SettingInput::Text {
+                    value,
+                    placeholder: ng::settings::SPEAKER_APP_EXECUTABLE_PLACEHOLDER.to_string(),
+                };
+                NodeSetting {
+                    hint: Some(ng::settings::SPEAKER_APP_EXECUTABLE_HINT.to_string()),
+                    ..row(ng::settings::SPEAKER_APP_EXECUTABLE.to_string(), own.is_some(), input)
+                }
             }
             SettingId::Translate => {
                 let route = meta.route_id.map(|route| project.routes.get(route));
@@ -800,6 +952,13 @@ impl NodeSettings {
     /// Notes which lists the drawn rows show, so that the next frame reads them.
     fn want_lists(&mut self, ui: &mut Ui<'_>, rows: &[NodeSetting]) {
         for row in rows {
+            if row.id == SettingId::SpeakerApp {
+                self.apps.wanted = true;
+                if self.was_ready && !self.apps.asked {
+                    ui.request_repaint();
+                }
+                continue;
+            }
             let list = match row.id {
                 SettingId::MicDevice => 0,
                 SettingId::SpeakerDevice => 1,
@@ -899,7 +1058,27 @@ impl NodeSettings {
     /// Draws the rows that no other section of the detail panel has: the settings of the node's own.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn show_in_panel(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, layout: &InspectorRowLayout<'_>, panel_width: f32, meta: &NodeMeta, rows: &[NodeSetting], unlocked: bool) -> Option<InspectorAction> {
-        let rows: Vec<NodeSetting> = rows.iter().filter(|row| !row.id.is_of_route()).cloned().collect();
+        let speaker_app_mode = meta.kind == "core.speaker"
+            && rows.iter().any(|row| {
+                row.id == SettingId::SpeakerTargetMode
+                    && matches!(&row.input, SettingInput::Choice { value, .. } if value == "app")
+            });
+        let rows: Vec<NodeSetting> = rows
+            .iter()
+            .filter(|row| {
+                if row.id.is_of_route() {
+                    return false;
+                }
+                if meta.kind == "core.speaker" {
+                    if speaker_app_mode {
+                        return !matches!(row.id, SettingId::SpeakerAuto | SettingId::SpeakerDevice);
+                    }
+                    return !matches!(row.id, SettingId::SpeakerApp | SettingId::SpeakerAppExecutable);
+                }
+                true
+            })
+            .cloned()
+            .collect();
         if rows.is_empty() {
             return None;
         }
@@ -961,6 +1140,17 @@ impl NodeSettings {
                 if let Some(problem) = self.problem_of(row) {
                     status_readout(ui, theme, ReadoutTone::Failed, &problem);
                 }
+                if row.id == SettingId::SpeakerApp {
+                    let refresh = ng::settings::SPEAKER_APP_REFRESH.to_string();
+                    let off = !self.was_ready || self.apps.loading();
+                    ui.row().w_fill().justify_end().py(theme.spacing.xsmall).children(|ui| {
+                        if ui.button(&refresh).small().outline().disabled(off).clicked() {
+                            self.apps.asked = false;
+                            self.apps.wanted = true;
+                            ui.request_repaint();
+                        }
+                    });
+                }
                 if row.id == SettingId::EngineVoice {
                     open = self.under_voice(ui, theme, layout, stacked, meta, row);
                 }
@@ -984,6 +1174,7 @@ impl NodeSettings {
                 }
                 if follow && unlocked {
                     self.draft = None;
+                    self.app_mode_nodes.remove(&meta.id);
                     self.edits.push(NodeEdit { plan: self.plan, node: meta.id.clone(), value: None });
                     ui.request_repaint();
                 }
@@ -1225,6 +1416,16 @@ impl NodeSettings {
                             self.give(ui, meta, row.id, SettingValue::Text(typed), actions);
                         }
                     }
+                } else if row.id == SettingId::SpeakerAppExecutable {
+                    if !speaker_app_input_valid(&typed) {
+                        draft.problem = Some(ng::settings::SPEAKER_APP_INVALID.to_string());
+                    } else {
+                        self.draft = None;
+                        let trimmed = typed.trim().to_owned();
+                        if !matches!(&row.input, SettingInput::Text { value, .. } if *value == trimmed) {
+                            self.give(ui, meta, row.id, SettingValue::Text(trimmed), actions);
+                        }
+                    }
                 } else {
                     match tts_page::voice_to_save(&typed) {
                         None => draft.problem = Some(tts_text::VOICE_INVALID.to_string()),
@@ -1247,14 +1448,61 @@ impl NodeSettings {
             (SettingId::Translate, SettingValue::Switch(translate)) => {
                 actions.extend(meta.route_id.map(|route| InspectorAction::SetRouteTranslate { route, translate }));
             }
+            (SettingId::SpeakerTargetMode, SettingValue::Choice(mode)) => {
+                if mode == "app" {
+                    self.app_mode_nodes.insert(meta.id.clone());
+                    self.apps.wanted = true;
+                    self.apps.asked = false;
+                } else {
+                    self.app_mode_nodes.remove(&meta.id);
+                    self.edits.push(NodeEdit {
+                        plan: self.plan,
+                        node: meta.id.clone(),
+                        value: Some(NodeValue::SpeakerApp(None)),
+                    });
+                }
+            }
             (id, value) => {
                 if let Some(value) = self.node_value(id, value) {
+                    if matches!(value, NodeValue::SpeakerApp(Some(_))) {
+                        self.app_mode_nodes.insert(meta.id.clone());
+                    }
                     self.edits.push(NodeEdit { plan: self.plan, node: meta.id.clone(), value: Some(value) });
                 }
             }
         }
         ui.request_repaint();
     }
+}
+
+fn speaker_app_options(answer: &Value) -> Vec<(String, String)> {
+    let Some(items) = answer.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let executable = item.get("executable")?.as_str()?.trim();
+            if executable.is_empty() {
+                return None;
+            }
+            let label = item
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(executable);
+            Some((executable.to_owned(), label.to_owned()))
+        })
+        .collect()
+}
+
+fn speaker_app_input_valid(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    !trimmed.contains(['/', '\\']) && SpeakerApp::new(trimmed, "").is_some()
 }
 
 /// The mark beside a credit, whose tooltip says where the credit has to be written.
@@ -1349,7 +1597,14 @@ mod tests {
         let mut shown = Shown::new();
         let ids = |shown: &Shown, kind: &str| shown.settings.ids(&shown.meta(kind)).to_vec();
         assert_eq!(ids(&shown, "core.mic"), [MicAuto, MicDevice]);
-        assert_eq!(ids(&shown, "core.speaker"), [SpeakerAuto, SpeakerDevice]);
+        assert_eq!(
+            ids(&shown, "core.speaker"),
+            [SpeakerTargetMode, SpeakerAuto, SpeakerDevice, SpeakerApp, SpeakerAppExecutable]
+        );
+        assert!(
+            !SpeakerTargetMode.on_card() && !SpeakerApp.on_card() && !SpeakerAppExecutable.on_card(),
+            "per-app speaker controls live in the detail panel"
+        );
         assert_eq!(ids(&shown, "core.translate"), [LanguagePreset, TranslationInstructions]);
         assert!(!TranslationInstructions.on_card(), "custom instructions live in the detail panel");
         assert_eq!(ids(&shown, "core.rvc"), [RvcPitch, RvcBlend]);
@@ -1697,5 +1952,48 @@ mod tests {
         let overridden = shown.row("core.translate", SettingId::TranslationInstructions, true, true);
         assert!(overridden.own);
         assert!(matches!(overridden.input, SettingInput::Text { ref value, .. } if value == "Formal polite style"));
+    }
+
+    #[test]
+    fn speaker_app_rows_show_mode_running_apps_and_not_running_status() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut shown = Shown::new();
+        shown.settings.values.speaker_apps = vec![
+            ("firefox".into(), "Firefox".into()),
+            ("VRChat.exe".into(), "VRChat".into()),
+        ];
+        shown.settings.values.speaker_apps_loading = false;
+
+        // Default workflow starts in whole-device mode.
+        let mode = shown.row("core.speaker", SettingId::SpeakerTargetMode, true, true);
+        assert!(!mode.own);
+        assert!(matches!(mode.input, SettingInput::Choice { ref value, .. } if value == "device"));
+
+        // Selecting a running app switches mode to app and converts to NodeValue::SpeakerApp.
+        let picked = shown
+            .settings
+            .node_value(SettingId::SpeakerApp, SettingValue::Choice("VRChat.exe".into()))
+            .unwrap();
+        assert_eq!(picked, NodeValue::SpeakerApp(SpeakerApp::new("VRChat.exe", "VRChat")));
+
+        shown.own("in.speaker", picked);
+        let mode = shown.row("core.speaker", SettingId::SpeakerTargetMode, true, true);
+        assert!(mode.own);
+        assert!(matches!(mode.input, SettingInput::Choice { ref value, .. } if value == "app"));
+
+        // When the saved app is no longer running, the dropdown keeps it with an explicit not-running marker.
+        shown.settings.values.speaker_apps = vec![("firefox".into(), "Firefox".into())];
+        let app_row = shown.row("core.speaker", SettingId::SpeakerApp, true, true);
+        assert!(app_row.own);
+        let SettingInput::Choice { value, options } = &app_row.input else { panic!("expected choice") };
+        assert_eq!(value, "VRChat.exe");
+        assert!(options.iter().any(|(id, label)| id == "VRChat.exe" && label.contains("not running")));
+        assert!(app_row.hint.as_deref().is_some_and(|h| h.contains("VRChat")));
+
+        // Executable input validates against path separators and control characters.
+        assert!(speaker_app_input_valid("VRChat.exe"));
+        assert!(speaker_app_input_valid(""));
+        assert!(!speaker_app_input_valid(r"C:\VRChat.exe"));
+        assert!(!speaker_app_input_valid("bad\napp"));
     }
 }

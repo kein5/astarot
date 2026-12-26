@@ -1540,6 +1540,7 @@ realtime_toggle:
   realtime_default_endpoint_feedback: "システムの既定が仮想デバイスのため、ASTAROT自身の音声を拾ってしまいます。設定 → デバイスで実際のデバイスを選ぶか、システムの既定を変えてから、もう一度オンにしてください。"
   asr_capture_stream_create_failed: "マイクを開けませんでした。ほかのアプリが占有していないか確かめてください。Windowsでは設定の「プライバシーとセキュリティ」→「マイク」で、ASTAROTが許可されているかも確かめてください。Windowsの許可の確認に答えなかったときは、拒否の扱いになります。"
   asr_capture_start_timeout: "マイクから音が届きません。Windowsが許可を確認していたら、許可してからもう一度開始してください。確認が出ていなければ、デバイスの接続と、設定の「プライバシーとセキュリティ」→「マイク」を確かめてください。"
+  asr_capture_app_loopback_unsupported: "アプリ単位のスピーカー取り込みにはWindows 10バージョン2004（ビルド19041）以降が必要です。Windowsを更新するか、聞き取り音声ノードの出力先を出力デバイス全体へ戻してください。"
   # Listening captures a speaker: its own words for the codes whose general words name the microphone.
   listening:
     asr_capture_stream_create_failed: "スピーカーの音を取り込めませんでした。スピーカーがつながっていて、ほかのアプリが占有していないことを確かめてから、もう一度オンにしてください。"
@@ -4849,6 +4850,20 @@ node_graph:
         voicevox_pack_missing: "声のパックが取得されていません。"
         managed: "音声経路が「管理対象の仮想マイク（Linux）」のため、出力デバイスは変更できません。"
         read_only: "既定のワークフローを複製すると変更できます。"
+        speaker_target: "取り込み対象"
+        speaker_target_device: "出力デバイス全体"
+        speaker_target_app: "特定のアプリケーション"
+        speaker_app: "アプリケーション"
+        speaker_app_select: "起動中のアプリを選ぶ"
+        speaker_app_none_running: "音を出しているアプリが見つかりません"
+        speaker_app_not_running: "{{name}}（未起動）"
+        speaker_app_refresh: "一覧を更新"
+        speaker_app_executable: "実行ファイル名"
+        speaker_app_executable_placeholder: "例：VRChat.exe、firefox"
+        speaker_app_executable_hint: "再起動後も同じアプリを見つけるために使います。未起動のあいだは無音で待機します。"
+        speaker_app_invalid: "制御文字やパス区切りを含まない実行ファイル名を入力してください。"
+        speaker_app_missing_hint: "起動中のアプリを選ぶか、実行ファイル名を入力してください。"
+        speaker_app_waiting: "{{app}}の起動を待っています"
         # What is chosen for a node and only shown on its card, under its settings.
         value:
             hotkey: "ショートカット"
