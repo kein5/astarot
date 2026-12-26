@@ -3,6 +3,7 @@ use astarot_core::controller::live::{LiveFeature, LiveRequest, transport::LiveCl
 use astarot_core::controller::messages::plan::graph::{
     self, GraphOp, Library, PlanError, Request, Response, Summary,
 };
+use astarot_i18n::keys::cli as cli_text;
 use serde_json::{Value, json};
 use std::{
     env,
@@ -13,41 +14,59 @@ use std::{
 
 const SCHEMA_VERSION: &str = "astarot-cli-1";
 
-const HELP: &str = r#"astarot-cli [--config-dir DIR] [--mode file|live] [--json] [--dry-run] [--expected-rev N]
-  plan list | show PLAN | validate PLAN_OR_FILE
-  plan save PLAN (--name NAME | --preset FILE.json)
-  plan apply --preset FILE.json [--name NAME]
-  plan apply PLAN [--expected-rev N] (live mode only)
-  plan rm ID --expected-rev REV --confirm-name NAME [--dry-run] (live mode only)
-  plan undo-delete [--token] TOKEN (live mode only)
-  plan reorder ID ... --expected-order ID,... (live mode only)
-  graph json PLAN [--with-ports]
-  graph validate PLAN_OR_STDIN
-  graph add PLAN KIND [--xy X,Y] [--name NAME]
-  graph dup PLAN NODE_ID [--offset DX,DY]
-  graph rm PLAN NODE_ID [--splice]
-  graph connect PLAN FROM:PORT TO:PORT
-  graph disconnect PLAN FROM:PORT TO:PORT
-  graph node enable|disable PLAN NODE_ID
-  graph node set PLAN NODE_ID KEY=VALUE ...
-  graph node clear PLAN NODE_ID
-  graph node rename PLAN NODE_ID NAME
-  graph node mv PLAN NODE_ID X Y
-  graph set PLAN KEY=VALUE ...
-  graph batch PLAN -
-  live status (live mode only)
-  live watch (live mode only)
-  live start translation|listening|ocr|mic|tts|rvc (live mode only)
-  live voice mute (live mode only)
-  live voice unmute --expected-observation TOKEN (live mode only)
-  plugin validate FOLDER
-PLAN is default, an ID or a unique name. Resolve conflicts with id:2, name:2,
-id:0 (the default) or name:default. Use file:PATH to validate a file explicitly.
-Use - for Schema 3 graph JSON or batch ops JSON array on stdin. Before applying
-a saved plan, match the translation engine on its selected tab to the app. Live
-mode never falls back to file mode automatically.
-Exit codes: 0 success, 2 usage, 3 invalid input/plan/policy, 4 conflict,
-5 live unavailable/disabled/denied/busy, 6 timeout or I/O error."#;
+fn parse_lang_tag(raw: &str) -> Option<&'static str> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower == "en" || lower.starts_with("en_") || lower.starts_with("en-") {
+        Some("en")
+    } else if lower == "ja" || lower.starts_with("ja_") || lower.starts_with("ja-") {
+        Some("ja")
+    } else {
+        None
+    }
+}
+
+fn parse_explicit_lang(raw: &str) -> Result<&'static str> {
+    match raw {
+        "en" => Ok("en"),
+        "ja" => Ok("ja"),
+        _ => Err(Usage),
+    }
+}
+
+fn detect_system_language() -> &'static str {
+    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(val) = env::var(var)
+            && !val.trim().is_empty()
+            && let Some(lang) = parse_lang_tag(&val)
+        {
+            return lang;
+        }
+    }
+    #[cfg(windows)]
+    {
+        // Primary language ID 0x11 is LANG_JAPANESE.
+        let lang_id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+        if (lang_id & 0x03ff) == 0x11 {
+            return "ja";
+        }
+    }
+    "en"
+}
+
+/// Extracts `--lang en|ja` before full parsing so Usage errors localize in the requested language.
+fn preselect_language(args: &[String]) -> &'static str {
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--lang"
+            && let Some(next) = args.get(i + 1)
+            && let Ok(lang) = parse_explicit_lang(next)
+        {
+            return lang;
+        }
+        i += 1;
+    }
+    detect_system_language()
+}
 
 #[derive(Debug)]
 enum Error {
@@ -63,94 +82,124 @@ impl From<PlanError> for Error {
 }
 
 impl Error {
-    fn report(self, json_mode: bool) -> ExitCode {
+    fn report(self, json_mode: bool, lang: &str) -> ExitCode {
         use PlanError::*;
         let (status, code, message, details) = match self {
             Usage => (
                 2,
                 "Usage",
-                "Invalid arguments. Run astarot-cli --help.".to_owned(),
+                cli_text::errors::USAGE.text_for(lang).to_owned(),
                 Value::Null,
             ),
             Error::Plan(e) => match e {
-                NotFound => (3, "NotFound", "No such plan.".to_owned(), Value::Null),
+                NotFound => (
+                    3,
+                    "NotFound",
+                    cli_text::errors::NOT_FOUND.text_for(lang).to_owned(),
+                    Value::Null,
+                ),
                 RevisionConflict => (
                     4,
                     "RevisionConflict",
-                    "The plan or its name changed. Check plan list before retrying.".to_owned(),
+                    cli_text::errors::REVISION_CONFLICT.text_for(lang).to_owned(),
                     Value::Null,
                 ),
                 EditorDirty => (
                     4,
                     "EditorDirty",
-                    "The workflow has unsaved edits in the app. Save or discard them first.".to_owned(),
+                    cli_text::errors::EDITOR_DIRTY.text_for(lang).to_owned(),
                     Value::Null,
                 ),
-                OutputExists => (4, "OutputExists", "Choose a new preset file.".to_owned(), Value::Null),
+                OutputExists => (
+                    4,
+                    "OutputExists",
+                    cli_text::errors::OUTPUT_EXISTS.text_for(lang).to_owned(),
+                    Value::Null,
+                ),
                 UnresolvedNodes => (
                     3,
                     "UnresolvedNodes",
-                    "Unknown or invalid plan. The original is read-only.".to_owned(),
+                    cli_text::errors::UNRESOLVED_NODES.text_for(lang).to_owned(),
                     Value::Null,
                 ),
-                ValidationFailed(issues) => (3, "ValidationFailed", "Validation failed.".to_owned(), json!(issues)),
-                GraphEditError(reason) => (3, "GraphEditError", reason.clone(), json!({"reason": reason})),
+                ValidationFailed(issues) => (
+                    3,
+                    "ValidationFailed",
+                    cli_text::errors::VALIDATION_FAILED.text_for(lang).to_owned(),
+                    json!(issues),
+                ),
+                GraphEditError(reason) => (
+                    3,
+                    "GraphEditError",
+                    reason.clone(),
+                    json!({"reason": reason}),
+                ),
                 ConsentRequired(reason) => (
                     3,
                     "ConsentRequired",
-                    "Consent must be confirmed in the app before enabling this node.".to_owned(),
+                    cli_text::errors::CONSENT_REQUIRED.text_for(lang).to_owned(),
                     json!({"reason": reason}),
                 ),
                 SizeLimitExceeded => (
                     3,
                     "SizeLimitExceeded",
-                    "The document exceeds 64 KiB.".to_owned(),
+                    cli_text::errors::SIZE_LIMIT_EXCEEDED.text_for(lang).to_owned(),
                     Value::Null,
                 ),
                 PolicyDenied => (
                     3,
                     "PolicyDenied",
-                    "Operation refused by policy. First run plan save default --name <name>.".to_owned(),
+                    cli_text::errors::POLICY_DENIED.text_for(lang).to_owned(),
                     Value::Null,
                 ),
                 LiveUnavailable => (
                     5,
                     "LiveUnavailable",
-                    "Live mode is unavailable. Enable live CLI in ASTAROT or use --mode file.".to_owned(),
+                    cli_text::errors::LIVE_UNAVAILABLE.text_for(lang).to_owned(),
                     Value::Null,
                 ),
                 LiveDisabled => (
                     5,
                     "LiveDisabled",
-                    "Live CLI is disabled in ASTAROT settings.".to_owned(),
+                    cli_text::errors::LIVE_DISABLED.text_for(lang).to_owned(),
                     Value::Null,
                 ),
                 CapabilityDenied(cap) => (
                     5,
                     "CapabilityDenied",
-                    "This live operation is not allowed by current ASTAROT settings.".to_owned(),
+                    cli_text::errors::CAPABILITY_DENIED.text_for(lang).to_owned(),
                     json!({"capability": cap}),
                 ),
                 ProtocolMismatch => (
                     5,
                     "ProtocolMismatch",
-                    "CLI protocol version does not match the running ASTAROT instance.".to_owned(),
+                    cli_text::errors::PROTOCOL_MISMATCH.text_for(lang).to_owned(),
                     Value::Null,
                 ),
                 WorkflowBusy(reasons) => (
                     5,
                     "WorkflowBusy",
-                    "A feature is running. Stop it in the app before switching workflows.".to_owned(),
+                    cli_text::errors::WORKFLOW_BUSY.text_for(lang).to_owned(),
                     json!({"reasons": reasons}),
                 ),
                 LockTimeout => (
                     6,
                     "LockTimeout",
-                    "Timed out waiting for the settings lock. Retry the save.".to_owned(),
+                    cli_text::errors::LOCK_TIMEOUT.text_for(lang).to_owned(),
                     Value::Null,
                 ),
-                Timeout => (6, "Timeout", "Operation timed out.".to_owned(), Value::Null),
-                Io => (6, "Io", "Cannot read or write the requested file.".to_owned(), Value::Null),
+                Timeout => (
+                    6,
+                    "Timeout",
+                    cli_text::errors::TIMEOUT.text_for(lang).to_owned(),
+                    Value::Null,
+                ),
+                Io => (
+                    6,
+                    "Io",
+                    cli_text::errors::IO.text_for(lang).to_owned(),
+                    Value::Null,
+                ),
             },
         };
         if json_mode {
@@ -189,6 +238,7 @@ enum Mode {
 #[derive(Default)]
 struct Args {
     mode: Mode,
+    lang: Option<&'static str>,
     words: Vec<String>,
     dir: Option<PathBuf>,
     rev: Option<u64>,
@@ -284,6 +334,10 @@ impl Args {
                 "--mode" => {
                     let v = iter.next().filter(|v| !v.is_empty() && !v.starts_with("--")).ok_or(Usage)?;
                     once(&mut mode, v)?;
+                }
+                "--lang" => {
+                    let v = iter.next().filter(|v| !v.is_empty() && !v.starts_with("--")).ok_or(Usage)?;
+                    once(&mut a.lang, parse_explicit_lang(&v)?)?;
                 }
                 "-" => a.words.push(arg),
                 // Allow negative coordinates for `graph node mv PLAN NODE X Y`.
@@ -578,10 +632,15 @@ fn execute(library: &Library, a: &Args, request: Request, observed: Option<u64>)
     })?)
 }
 
-fn preset_warning(location: Option<&Path>, json_mode: bool) -> Value {
+fn preset_warning(location: Option<&Path>, json_mode: bool, lang: &str) -> Value {
     let message = match location {
-        Some(path) => format!("Preset published at {}. The destination changed.", path.display()),
-        None => "Preset published. Its current location could not be verified.".into(),
+        Some(path) => cli_text::notices::PRESET_PUBLISHED_AT.format_for(
+            lang,
+            &[("path", &path.display().to_string())],
+        ),
+        None => cli_text::notices::PRESET_PUBLISHED_UNVERIFIED
+            .text_for(lang)
+            .to_owned(),
     };
     if !json_mode {
         eprintln!("{message}");
@@ -837,7 +896,12 @@ fn build_graph_ops(a: &Args, words: &[&str]) -> Result<Vec<GraphOp>> {
     }
 }
 
-fn run_live(a: &Args, directory: &Path, json_mode: bool) -> Result<()> {
+fn run_live(
+    a: &Args,
+    directory: &Path,
+    json_mode: bool,
+    active_lang: &mut &'static str,
+) -> Result<()> {
     let words: Vec<&str> = a.words.iter().map(String::as_str).collect();
     if words.is_empty() {
         return Err(Usage);
@@ -1044,6 +1108,12 @@ fn run_live(a: &Args, directory: &Path, json_mode: bool) -> Result<()> {
 
     // Connect over OS-native IPC; never falls back to file mode.
     let mut client = LiveClient::connect(directory)?;
+    if a.lang.is_none()
+        && let Some(ui_lang) = client.handshake().ui_language.as_deref()
+        && let Some(resolved) = parse_lang_tag(ui_lang)
+    {
+        *active_lang = resolved;
+    }
 
     if matches!(cmd, LiveCommandKind::Watch) {
         return client
@@ -1187,7 +1257,7 @@ fn run_live(a: &Args, directory: &Path, json_mode: bool) -> Result<()> {
         && let graph::PresetLocation::Changed(location) =
             graph::write_preset(&preset_path, &data, a.dry)?
     {
-        warnings.push(preset_warning(location.as_deref(), json_mode));
+        warnings.push(preset_warning(location.as_deref(), json_mode, active_lang));
     }
 
     let text = if json_mode {
@@ -1229,10 +1299,13 @@ fn format_plan_table(rows: &[Summary]) -> String {
     text
 }
 
-fn run(args: Vec<String>, json_mode: bool) -> Result<()> {
+fn run(args: Vec<String>, json_mode: bool, active_lang: &mut &'static str) -> Result<()> {
     let a = Args::parse(args)?;
+    if let Some(lang) = a.lang {
+        *active_lang = lang;
+    }
     if a.help {
-        println!("{HELP}");
+        println!("{}", cli_text::HELP.text_for(active_lang));
         return Ok(());
     }
     if a.words.first().map(String::as_str) == Some("plugin") {
@@ -1240,7 +1313,7 @@ fn run(args: Vec<String>, json_mode: bool) -> Result<()> {
     }
     let directory = resolve_state_dir(a.dir.as_deref())?;
     if a.mode == Mode::Live {
-        return run_live(&a, &directory, json_mode);
+        return run_live(&a, &directory, json_mode, active_lang);
     }
     if a.confirm_name.is_some()
         || a.token.is_some()
@@ -1272,22 +1345,18 @@ fn run(args: Vec<String>, json_mode: bool) -> Result<()> {
         && let graph::PresetLocation::Changed(location) =
             graph::write_preset(a.preset.as_deref().ok_or(Usage)?, data, a.dry)?
     {
-        warnings.push(preset_warning(location.as_deref(), json_mode));
+        warnings.push(preset_warning(location.as_deref(), json_mode, active_lang));
     }
     if update && !a.dry {
         if let Response::Document(data) = &response
             && library.saved_provider_matches(data) == Some(false)
         {
-            eprintln!(
-                "Saved. The translation engine differs. Match it on the selected tab in ASTAROT before applying this plan."
-            );
+            eprintln!("{}", cli_text::notices::ENGINE_DIFFERS.text_for(active_lang));
         }
         if running(&directory) {
-            eprintln!(
-                "ASTAROT is running. Reopen the plan list, match the selected tab's translation engine and reapply the plan."
-            );
+            eprintln!("{}", cli_text::notices::RUNNING_REAPPLY.text_for(active_lang));
         } else {
-            eprintln!("If ASTAROT is running, reopen the plan list and reapply the plan.");
+            eprintln!("{}", cli_text::notices::MAYBE_RUNNING_REAPPLY.text_for(active_lang));
         }
     }
     let text = if json_mode {
@@ -1311,12 +1380,13 @@ fn main() -> ExitCode {
         .map(|v| v.into_string())
         .collect::<std::result::Result<Vec<_>, _>>()
     else {
-        return Usage.report(false);
+        return Usage.report(false, detect_system_language());
     };
     let json_mode = args.iter().any(|s| s == "--json");
-    match run(args, json_mode) {
+    let mut active_lang = preselect_language(&args);
+    match run(args, json_mode, &mut active_lang) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => error.report(json_mode),
+        Err(error) => error.report(json_mode, active_lang),
     }
 }
 
@@ -1416,10 +1486,10 @@ mod tests {
 
     #[test]
     fn published_warning_only_reports_a_verified_path() {
-        let warning = preset_warning(Some(Path::new("moved/demo.json")), true);
+        let warning = preset_warning(Some(Path::new("moved/demo.json")), true, "en");
         assert_eq!(warning["code"], "PresetPublished");
         assert_eq!(warning["path"], "moved/demo.json");
-        assert_eq!(preset_warning(None, true)["path"], Value::Null);
+        assert_eq!(preset_warning(None, true, "en")["path"], Value::Null);
     }
 
     #[test]
@@ -1451,18 +1521,19 @@ mod tests {
         std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
 
         let folder = dir.path().to_str().unwrap().to_owned();
-        assert!(run(vec!["plugin".into(), "validate".into(), folder.clone()], false).is_ok());
-        assert!(run(vec!["plugin".into(), "validate".into(), folder.clone()], true).is_ok());
+        let mut lang = "en";
+        assert!(run(vec!["plugin".into(), "validate".into(), folder.clone()], false, &mut lang).is_ok());
+        assert!(run(vec!["plugin".into(), "validate".into(), folder.clone()], true, &mut lang).is_ok());
 
         // Undeclared file fails validation with exit 3 (ValidationFailed).
         std::fs::write(dir.path().join("extra.txt"), b"x").unwrap();
-        let err = run(vec!["plugin".into(), "validate".into(), folder.clone()], true).unwrap_err();
+        let err = run(vec!["plugin".into(), "validate".into(), folder.clone()], true, &mut lang).unwrap_err();
         assert!(matches!(err, Error::Plan(PlanError::ValidationFailed(ref msgs)) if msgs[0].contains("undeclared")));
         std::fs::remove_file(dir.path().join("extra.txt")).unwrap();
 
         // Hash mismatch fails validation.
         std::fs::write(dir.path().join("data/dict.tsv"), b"other").unwrap();
-        let err = run(vec!["plugin".into(), "validate".into(), folder.clone()], true).unwrap_err();
+        let err = run(vec!["plugin".into(), "validate".into(), folder.clone()], true, &mut lang).unwrap_err();
         assert!(matches!(err, Error::Plan(PlanError::ValidationFailed(ref msgs)) if msgs[0].contains("SHA-256 mismatch")));
         std::fs::write(dir.path().join("data/dict.tsv"), dict).unwrap();
 
@@ -1470,13 +1541,13 @@ mod tests {
         let mut bad = manifest;
         bad["nodes"][0]["params"] = json!([{"key": "k", "label": "K", "type": "secret", "default": ""}]);
         std::fs::write(dir.path().join("plugin.json"), bad.to_string()).unwrap();
-        let err = run(vec!["plugin".into(), "validate".into(), folder.clone()], true).unwrap_err();
+        let err = run(vec!["plugin".into(), "validate".into(), folder.clone()], true, &mut lang).unwrap_err();
         assert!(matches!(err, Error::Plan(PlanError::ValidationFailed(_))));
 
         // Usage error on missing folder argument or disallowed flags.
-        assert!(matches!(run(vec!["plugin".into(), "validate".into()], false), Err(Error::Usage)));
+        assert!(matches!(run(vec!["plugin".into(), "validate".into()], false, &mut lang), Err(Error::Usage)));
         assert!(matches!(
-            run(vec!["--dry-run".into(), "plugin".into(), "validate".into(), folder], false),
+            run(vec!["--dry-run".into(), "plugin".into(), "validate".into(), folder], false, &mut lang),
             Err(Error::Usage)
         ));
     }

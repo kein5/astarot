@@ -225,7 +225,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [026](adr-026-bevy-avatar-renderer.md) | Draw the AI's avatar with Bevy in a separate process | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [027](adr-027-remove-vr-ui-until-rebuilt.md) | Remove the VR UI until it is rebuilt to fit the node graph | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
 | [028](adr-028-node-kinds-by-runtime.md) | Give speech recognition and text to speech one kind of node for each runtime | 2026-12-24 | 採用 | 実装済み | 有効 | Rust の中核 |
-| [029](adr-029-live-graph-cli-and-shipping-contract.md) | Ship astarot-cli with a stable Schema 3 contract and opt-in live control over OS-native IPC | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
+| [029](adr-029-live-graph-cli-and-shipping-contract.md) | Ship astarot-cli with a stable Schema 3 contract and opt-in live control over OS-native IPC | 2026-12-26 | 採用 | 一部 | 有効 | Rust の中核 |
 | [030](adr-030-lan-remote-speech-and-translation.md) | Allow LAN remote inference for speech and translation under the shared network policy, with optional client API keys and a later server mode | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
 | [031](adr-031-irodori-cpu-tts-runtime-exception.md) | Add irodori-cpu as a Linux-only TTS runtime driven over its worker protocol (an exception to ADR-012) | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
 | [032](adr-032-graph-text-execution-and-plugin-placement.md) | Generalize text graph execution and expand final-text plugin placement up to before speech | 2026-12-25 | 採用 | 未着手 | 有効 | Rust の中核 |

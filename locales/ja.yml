@@ -5115,3 +5115,32 @@ node_graph:
         shared_server_summary: "サーバー共有\n追加メモリなし"
         shared_server_with: "{{names}}とサーバーを共有（追加メモリなし）"
         shared_server_label: "サーバー共有"
+
+# コマンドラインのワークフロー編集・ライブ操作（astarot-cli、ADR-029）。
+cli:
+    help: "astarot-cli [--config-dir DIR] [--mode file|live] [--lang en|ja] [--json] [--dry-run] [--expected-rev N]\n  plan list | show PLAN | validate PLAN_OR_FILE\n  plan save PLAN (--name NAME | --preset FILE.json)\n  plan apply --preset FILE.json [--name NAME]\n  plan apply PLAN [--expected-rev N]（ライブモード専用）\n  plan rm ID --expected-rev REV --confirm-name NAME [--dry-run]（ライブモード専用）\n  plan undo-delete [--token] TOKEN（ライブモード専用）\n  plan reorder ID ... --expected-order ID,...（ライブモード専用）\n  graph json PLAN [--with-ports]\n  graph validate PLAN_OR_STDIN\n  graph add PLAN KIND [--xy X,Y] [--name NAME]\n  graph dup PLAN NODE_ID [--offset DX,DY]\n  graph rm PLAN NODE_ID [--splice]\n  graph connect PLAN FROM:PORT TO:PORT\n  graph disconnect PLAN FROM:PORT TO:PORT\n  graph node enable|disable PLAN NODE_ID\n  graph node set PLAN NODE_ID KEY=VALUE ...\n  graph node clear PLAN NODE_ID\n  graph node rename PLAN NODE_ID NAME\n  graph node mv PLAN NODE_ID X Y\n  graph set PLAN KEY=VALUE ...\n  graph batch PLAN -\n  live status（ライブモード専用）\n  live watch（ライブモード専用）\n  live start translation|listening|ocr|mic|tts|rvc（ライブモード専用）\n  live voice mute（ライブモード専用）\n  live voice unmute --expected-observation TOKEN（ライブモード専用）\n  plugin validate FOLDER\nPLANにはdefault、ID、または一意の名前を指定します。重複する場合はid:2、name:2、id:0、name:defaultで区別します。\nファイルを明示して検証するときはfile:PATHを使います。標準入力のSchema 3グラフJSONやバッチ操作配列には-を指定します。\n保存したプランを適用する前に、選択中タブの翻訳エンジンをアプリ側と揃えてください。ライブモードからファイルモードへは自動で切り替わりません。\n終了コード: 0 成功、2 引数不正、3 対象なし・検証失敗・ポリシー拒否、4 競合・未保存編集、5 ライブ無効・権限不足・稼働中、6 タイムアウト・I/Oエラー。"
+    errors:
+        usage: "引数が正しくありません。astarot-cli --helpを確認してください。"
+        not_found: "指定されたプランが見つかりません。"
+        revision_conflict: "プラン、名前、並び順、または音声ミュートの状態が変わりました。現在の状態を確認してからやり直してください。"
+        editor_dirty: "アプリ画面でワークフローを編集中（未保存）です。保存または破棄してから再実行してください。"
+        output_exists: "出力先ファイルがすでにあります。別のプリセットファイル名を指定してください。"
+        unresolved_nodes: "未解決ノードを含むか不正なプランです。元のプランは読み取り専用です。"
+        validation_failed: "検証に失敗しました。"
+        consent_required: "このノードを有効にする前に、アプリ画面で同意を確定してください。"
+        size_limit_exceeded: "文書またはメッセージがサイズ上限を超えています。"
+        policy_denied: "ポリシーにより拒否されました。先にplan save default --name <名前>を実行してください。"
+        live_unavailable: "ライブモードを利用できません。ASTAROTでライブCLIを有効にするか、--mode fileを使ってください。"
+        live_disabled: "ASTAROTの設定でライブCLIが無効になっています。"
+        capability_denied: "現在のASTAROT設定ではこのライブ操作が許可されていません。"
+        protocol_mismatch: "実行中のASTAROTとCLIプロトコル版が一致しません。"
+        workflow_busy: "機能が稼働中です。ワークフローを切り替える前にアプリ画面で停止してください。"
+        lock_timeout: "設定ロックの待機がタイムアウトしました。保存をやり直してください。"
+        timeout: "操作がタイムアウトしました。再実行する前にlive statusで状態を確認してください。"
+        io: "ファイルまたは接続先の読み書きに失敗しました。"
+    notices:
+        engine_differs: "保存しました。翻訳エンジンが異なります。このプランを適用する前にASTAROTの選択中タブを揃えてください。"
+        running_reapply: "ASTAROTが起動中です。プラン一覧を開き直し、選択中タブの翻訳エンジンを揃えてから適用し直してください。"
+        maybe_running_reapply: "ASTAROTが起動中の場合は、プラン一覧を開き直して適用し直してください。"
+        preset_published_at: "プリセットを{{path}}へ書き出しました。出力先が変更されています。"
+        preset_published_unverified: "プリセットを書き出しました。現在の保存先を確認できませんでした。"

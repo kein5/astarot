@@ -51,6 +51,16 @@ fn generate() -> Result<(), String> {
     write(
         &out_dir.join("reference_texts.rs"),
         &convert::rust_reference_texts(&catalog.messages),
+    )?;
+    let ja_messages = catalog
+        .locale_messages
+        .iter()
+        .find(|(lang, _)| lang == "ja")
+        .map(|(_, msgs)| msgs.as_slice())
+        .unwrap_or(&[]);
+    write(
+        &out_dir.join("japanese_texts.rs"),
+        &convert::rust_locale_texts(&catalog.messages, ja_messages, "JAPANESE_TEXTS"),
     )
 }
 

@@ -5129,3 +5129,32 @@ node_graph:
         shared_server_summary: "Shared server\nNo extra memory"
         shared_server_with: "Sharing a server with {{names}} (no extra memory)"
         shared_server_label: "Shared server"
+
+# Command-line workflow editor and live controller (astarot-cli, ADR-029).
+cli:
+    help: "astarot-cli [--config-dir DIR] [--mode file|live] [--lang en|ja] [--json] [--dry-run] [--expected-rev N]\n  plan list | show PLAN | validate PLAN_OR_FILE\n  plan save PLAN (--name NAME | --preset FILE.json)\n  plan apply --preset FILE.json [--name NAME]\n  plan apply PLAN [--expected-rev N] (live mode only)\n  plan rm ID --expected-rev REV --confirm-name NAME [--dry-run] (live mode only)\n  plan undo-delete [--token] TOKEN (live mode only)\n  plan reorder ID ... --expected-order ID,... (live mode only)\n  graph json PLAN [--with-ports]\n  graph validate PLAN_OR_STDIN\n  graph add PLAN KIND [--xy X,Y] [--name NAME]\n  graph dup PLAN NODE_ID [--offset DX,DY]\n  graph rm PLAN NODE_ID [--splice]\n  graph connect PLAN FROM:PORT TO:PORT\n  graph disconnect PLAN FROM:PORT TO:PORT\n  graph node enable|disable PLAN NODE_ID\n  graph node set PLAN NODE_ID KEY=VALUE ...\n  graph node clear PLAN NODE_ID\n  graph node rename PLAN NODE_ID NAME\n  graph node mv PLAN NODE_ID X Y\n  graph set PLAN KEY=VALUE ...\n  graph batch PLAN -\n  live status (live mode only)\n  live watch (live mode only)\n  live start translation|listening|ocr|mic|tts|rvc (live mode only)\n  live voice mute (live mode only)\n  live voice unmute --expected-observation TOKEN (live mode only)\n  plugin validate FOLDER\nPLAN is default, an ID or a unique name. Resolve conflicts with id:2, name:2,\nid:0 (the default) or name:default. Use file:PATH to validate a file explicitly.\nPass \"-\" for Schema 3 graph JSON or batch ops JSON array on stdin. Before applying\na saved plan, match the translation engine on its selected tab to the app. Live\nmode never falls back to file mode automatically.\nExit codes: 0 success, 2 usage, 3 invalid input/plan/policy, 4 conflict,\n5 live unavailable/disabled/denied/busy, 6 timeout or I/O error."
+    errors:
+        usage: "Invalid arguments. Run astarot-cli --help."
+        not_found: "No such plan."
+        revision_conflict: "The plan, name, order, or voice observation changed. Check the current state before retrying."
+        editor_dirty: "The workflow has unsaved edits in the app. Save or discard them first."
+        output_exists: "The output file already exists. Choose a new preset file."
+        unresolved_nodes: "Unknown or invalid plan. The original is read-only."
+        validation_failed: "Validation failed."
+        consent_required: "Consent must be confirmed in the app before enabling this node."
+        size_limit_exceeded: "The document or message exceeds the size limit."
+        policy_denied: "Operation refused by policy. First run plan save default --name <name>."
+        live_unavailable: "Live mode is unavailable. Enable live CLI in ASTAROT or use --mode file."
+        live_disabled: "Live CLI is disabled in ASTAROT settings."
+        capability_denied: "This live operation is not allowed by current ASTAROT settings."
+        protocol_mismatch: "CLI protocol version does not match the running ASTAROT instance."
+        workflow_busy: "A feature is running. Stop it in the app before switching workflows."
+        lock_timeout: "Timed out waiting for the settings lock. Retry the save."
+        timeout: "Operation timed out. Check live status before retrying."
+        io: "Cannot read or write the requested file or endpoint."
+    notices:
+        engine_differs: "Saved. The translation engine differs. Match it on the selected tab in ASTAROT before applying this plan."
+        running_reapply: "ASTAROT is running. Reopen the plan list, match the selected tab's translation engine and reapply the plan."
+        maybe_running_reapply: "If ASTAROT is running, reopen the plan list and reapply the plan."
+        preset_published_at: "Preset published at {{path}}. The destination changed."
+        preset_published_unverified: "Preset published. Its current location could not be verified."

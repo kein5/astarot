@@ -2,6 +2,12 @@
 set -eu
 APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 export APPDIR
+# Forward leading --cli directly to the bundled astarot-cli before any GUI environment mutation
+# or directory change (ADR-029). Preserves original cwd, host env, args, stdio, and exit code.
+if [ "${1-}" = "--cli" ]; then
+    shift
+    exec "$APPDIR/usr/bin/astarot-cli" "$@"
+fi
 # Keep the host environment before linuxdeploy's GUI hooks modify it.
 # A record that is already there stays: the app restarting itself after an in-app update starts
 # this image with the GUI's environment, and recording that again would give the programs the app
