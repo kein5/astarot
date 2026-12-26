@@ -19,12 +19,16 @@ mod voicevox;
 
 pub use platform::{NativeVoice, NoGate, VoicePlatform};
 
+use super::credentials::{
+    TTS_JAPANESE_SECRET, TTS_MULTILINGUAL_SECRET, apply_speech_remote_key, has_saved_speech_secret,
+    parse_speech_remote_key_value, read_speech_remote_key, speech_secret_status,
+};
 use super::messages::plan::DeliveryInputs;
 use super::messages::plan::node_values::{NodeValues, TextSource};
 use super::messages::{SpeechStage, SpokenMessage, Upstream};
 use super::resource_budget;
 use super::routes::{Builder, OPEN};
-use super::{Core, ok};
+use super::{Core, error, ok};
 use crate::config::{Platform, TabSlots};
 use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
@@ -90,6 +94,14 @@ const ENGINE_VOICE_LIMIT: usize = 500;
 
 fn profile(role: &str) -> Profile {
     if role == "japanese" { Profile::Japanese } else { Profile::Multilingual }
+}
+
+fn tts_secret_slot(role: &str) -> &'static str {
+    if role == "japanese" { TTS_JAPANESE_SECRET } else { TTS_MULTILINGUAL_SECRET }
+}
+
+fn tts_remote_key(core: &Core, role: &str) -> Option<String> {
+    read_speech_remote_key(core.config(), tts_secret_slot(role))
 }
 
 fn refused(status: u16, code: &str) -> Reply {
@@ -539,6 +551,11 @@ impl Voice {
             let core = servers.upgrade().ok_or(TtsError::Speech(SpeechError::new(astarot_tts::Code::SpeechServerNotReady)))?;
             core.speech_servers().hub().binding(profile(role)).map_err(|_| TtsError::Speech(SpeechError::new(astarot_tts::Code::SpeechServerNotReady)))
         }));
+        let auth_core = weak.clone();
+        options.auth_for_role = Some(Arc::new(move |role: &str| {
+            let core = auth_core.upgrade()?;
+            tts_remote_key(&core, role)
+        }));
         let monitor_platform = platform.clone();
         options.monitor_factory = Some(Arc::new(move |request: MonitorRequest| -> Result<Arc<dyn Monitor>, TtsError> {
             let on_error = request.on_error.clone();
@@ -975,21 +992,26 @@ impl Voice {
             let client = EngineClient::new(engine, settings.engine_url(engine)).map_err(|_| UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?;
             client.check_health(None).map_err(|_| TtsCode::TtsEngineNotReady.as_str())?;
         }
-        let mut urls = Vec::new();
+        let mut targets = Vec::new();
         for role in roles.iter().filter(|role| settings.uses_speechcpp(role)) {
-            let url = if Self::role_server(&settings, role) == "bundled" {
+            let bundled = Self::role_server(&settings, role) == "bundled";
+            let url = if bundled {
                 core.speech_servers().hub().binding(profile(role)).map_err(|_| UiErrorCode::SpeechServerNotReady.as_str())?
             } else {
                 Self::role_url(&settings, role).to_owned()
             };
-            if !urls.contains(&url) {
-                urls.push(url);
+            let auth_key = if bundled { None } else { tts_remote_key(core, role) };
+            let target = (url, auth_key);
+            if !targets.contains(&target) {
+                targets.push(target);
             }
         }
-        for url in urls {
+        for (url, auth_key) in targets {
             // A stopped bundled server and an unreachable external URL both need the user to
             // start (or fix) the server for that language.
-            let client = SpeechCppTts::new(&url).map_err(|_| UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?;
+            let client = SpeechCppTts::new(&url)
+                .map_err(|_| UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?
+                .with_auth_key(auth_key);
             client.check_health().map_err(|_| UiErrorCode::SpeechServerNotReady.as_str())?;
         }
         // OFF bypasses the settings lock: the epoch is checked again under the owner's.
@@ -1290,9 +1312,12 @@ impl Voice {
         }
         // The base is set before the server is asked, so it stays when the asking fails.
         let base = if server == "bundled" { core.speech_servers().hub().binding(profile(role)).map_err(|_| UiErrorCode::SpeechServerNotReady.as_str().to_owned()) } else { Ok(configured_url.clone()) };
+        let auth_key = if server == "bundled" { None } else { tts_remote_key(core, role) };
         let outcome = base.and_then(|base| {
             result.insert("base_url".into(), json!(base));
-            let client = SpeechCppTts::new(&base).map_err(|_| TtsCode::TtsModelOptionsUnavailable.as_str().to_owned())?;
+            let client = SpeechCppTts::new(&base)
+                .map_err(|_| TtsCode::TtsModelOptionsUnavailable.as_str().to_owned())?
+                .with_auth_key(auth_key);
             let options = client.get_model_options(None).map_err(|e| e.code().to_owned())?;
             let current = core.speech_servers().hub().state().iter().find(|(p, _)| *p == profile(role)).map(|(_, s)| s.generation);
             if server == "bundled" && current != generation {
@@ -1378,6 +1403,12 @@ impl Voice {
         let current = self.common.lock().unwrap().clone();
         let Some(change) = change else { return invalid() };
         let Ok(settings) = VoiceSettings::from_value_on(&change.setting(&current.to_value()), self.tts_platform()) else { return invalid() };
+        if settings.japanese_url != current.japanese_url && has_saved_speech_secret(core.config(), TTS_JAPANESE_SECRET) {
+            return error(UiErrorCode::CredentialReentryRequired, core.config().read_json(SETTINGS_KEY));
+        }
+        if settings.multilingual_url != current.multilingual_url && has_saved_speech_secret(core.config(), TTS_MULTILINGUAL_SECRET) {
+            return error(UiErrorCode::CredentialReentryRequired, core.config().read_json(SETTINGS_KEY));
+        }
         if settings.routing == "managed" && !self.linux {
             return invalid();
         }
@@ -1408,6 +1439,48 @@ impl Voice {
         *self.common.lock().unwrap() = settings;
         self.configure_speech(after);
         ok(core.config().read_json(SETTINGS_KEY))
+    }
+
+    /// Optional Bearer key for an external TTS speech.cpp role (`japanese` or `multilingual`).
+    /// Accepts a string (set), `null` / blank string (delete), or paired `{"url", "auth_key"}`
+    /// to change the role's URL and key together without hitting `CREDENTIAL_REENTRY_REQUIRED`.
+    fn set_tts_auth_key(&self, core: &Core, role: &'static str, data: &Value) -> Reply {
+        let slot = tts_secret_slot(role);
+        let url_field = if role == "japanese" { "japanese_url" } else { "multilingual_url" };
+        if let Some(object) = data.as_object() {
+            if object.len() != 2 || !object.contains_key("url") || !object.contains_key("auth_key") {
+                return refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str());
+            }
+            let Some(raw_url) = object["url"].as_str() else {
+                return refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str());
+            };
+            let Ok(key) = parse_speech_remote_key_value(&object["auth_key"]) else {
+                return refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str());
+            };
+            let _settings = self.settings_lock.lock().unwrap();
+            let _cred = core.credential_lock.lock().unwrap();
+            let current = self.common.lock().unwrap().clone();
+            let mut next_value = current.to_value();
+            next_value[url_field] = json!(raw_url.trim());
+            let Ok(settings) = VoiceSettings::from_value_on(&next_value, self.tts_platform()) else {
+                return refused(400, "VOICE_SETTINGS_INVALID");
+            };
+            let updated_url = Self::role_url(&settings, role).to_owned();
+            let voices = core.config().read(keys::TTS_ENGINE_VOICES);
+            let after = self.running_settings(&settings, &voices);
+            let _ = core.config().write(SETTINGS_KEY, settings.clone());
+            *self.common.lock().unwrap() = settings;
+            self.configure_speech(after);
+            let (configured, stored) = apply_speech_remote_key(core.config(), slot, key.as_deref());
+            return ok(json!({ "url": updated_url, "configured": configured, "stored": stored }));
+        }
+        let Ok(key) = parse_speech_remote_key_value(data) else {
+            return refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str());
+        };
+        let _settings = self.settings_lock.lock().unwrap();
+        let _cred = core.credential_lock.lock().unwrap();
+        let (configured, stored) = apply_speech_remote_key(core.config(), slot, key.as_deref());
+        ok(json!({ "configured": configured, "stored": stored }))
     }
 
     fn output_devices(&self, core: &Core, talk: bool) -> Reply {
@@ -2765,6 +2838,12 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     core.audio_devices().set_voice_muted(Arc::new(move || route.upgrade().is_none_or(|voice| voice.route.status().requested_muted)));
 
     b.command("/set/data/voice_settings", OPEN, |core, change| with_voice(core, |voice| voice.set_settings(core, change)));
+    b.with("/get/data/tts_japanese_auth_key", OPEN, |core, _| speech_secret_status(core.config(), TTS_JAPANESE_SECRET));
+    b.with("/set/data/tts_japanese_auth_key", OPEN, |core, data| with_voice(core, |voice| voice.set_tts_auth_key(core, "japanese", data)));
+    b.with("/delete/data/tts_japanese_auth_key", OPEN, |core, _| with_voice(core, |voice| voice.set_tts_auth_key(core, "japanese", &Value::Null)));
+    b.with("/get/data/tts_multilingual_auth_key", OPEN, |core, _| speech_secret_status(core.config(), TTS_MULTILINGUAL_SECRET));
+    b.with("/set/data/tts_multilingual_auth_key", OPEN, |core, data| with_voice(core, |voice| voice.set_tts_auth_key(core, "multilingual", data)));
+    b.with("/delete/data/tts_multilingual_auth_key", OPEN, |core, _| with_voice(core, |voice| voice.set_tts_auth_key(core, "multilingual", &Value::Null)));
     b.with("/get/data/voice_status", OPEN, |core, _| with_voice(core, |voice| ok(voice.status())));
     b.command("/get/data/tts_model_options", OPEN, |core, query| with_voice(core, |voice| voice.model_options(core, query)));
     b.command("/get/data/tts_engine_voices", OPEN, |core, query| with_voice(core, |voice| voice.engine_voices(query)));

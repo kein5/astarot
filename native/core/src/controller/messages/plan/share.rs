@@ -5,8 +5,8 @@
 //!   plugin, no path and no id or name of the workflow. [`carried`] lists what a node takes along,
 //!   so a setting that it does not name stays here.
 //! - Nor does a permission. What waits for consent is off in the file and off after reading it.
-//! - The names of the nodes are the only free text. The dialog shows them before the file is
-//!   written.
+//! - The names of the nodes, non-secret plugin parameters, and per-node translation instructions
+//!   are the only free text. The dialog shows the export preview before the file is written.
 //! - A file is read only if writing what was read gives the same document again. Every field is one
 //!   that this module writes, with a value that it would write.
 //!
@@ -343,6 +343,7 @@ mod tests {
         for (id, key, value) in [
             ("asr.mic", "cardWidth", json!(420)),
             (translation.as_str(), "languagePreset", json!("2")),
+            (translation.as_str(), "translationInstructions", json!("Keep VRChat terms in English")),
             ("rvc.self", "pitch", json!(-5)),
             ("rvc.self", "indexRate", json!(0.25)),
             (speech.as_str(), "engineVoice", json!({"engine": "voicevox_core", "id": "3", "speaker": "ずんだもん", "style": "ノーマル"})),
@@ -611,6 +612,58 @@ mod tests {
         // pluginParams on a non-plugin node is rejected.
         let mut wrong_kind = good;
         wrong_kind["nodes"][asr_idx]["settings"]["pluginParams"] = json!({"prefix": "x"});
+        assert!(read(&core, &wrong_kind.to_string()).is_err());
+    }
+
+    #[test]
+    fn workflow_sharing_carries_translation_instructions_and_rejects_invalid_values() {
+        use super::node_values::{NodeValue, TextSource};
+
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("ShareInstructions".into());
+        let send = plan.graph.nodes.iter_mut().find(|n| n.id == "tx.send").unwrap();
+        assert!(send.set_own(&NodeValue::TranslationInstructions("Keep VRChat terms in English".into())));
+        plan.sync_runtime_from_graph();
+
+        let preview = core.shared_plan(&plan).unwrap();
+        assert!(preview.contains("translationInstructions"));
+        assert!(preview.contains("Keep VRChat terms in English"));
+
+        let path = dir.path().join("translation-instructions.json");
+        core.export_plan(&plan, &preview, &path).unwrap();
+        let imported = core.import_plan(&path, "Imported".into()).unwrap();
+        assert_eq!(imported.translation_instructions_of(TextSource::Mic), Some("Keep VRChat terms in English"));
+        assert_eq!(imported.translation_instructions_of(TextSource::Chat), Some("Keep VRChat terms in English"));
+        assert_eq!(imported.translation_instructions_of(TextSource::Speaker), None);
+        assert_eq!(core.shared_plan(&imported).unwrap(), preview);
+
+        // Invalid translationInstructions values are rejected on import.
+        let good: Value = serde_json::from_str(&preview).unwrap();
+        let tx_idx = good["nodes"].as_array().unwrap().iter().position(|n| n["id"] == "tx.send").unwrap();
+        let asr_idx = good["nodes"].as_array().unwrap().iter().position(|n| n["id"] == "asr.mic").unwrap();
+        let over_limit = "a".repeat(crate::config::schema::LLM_INSTRUCTIONS_MAX_CHARS + 1);
+        for bad_val in [
+            json!(""),
+            json!("   "),
+            json!(123),
+            json!(true),
+            json!(null),
+            json!({"text": "nested"}),
+            json!(["list"]),
+            json!("line1\nline2"),
+            json!("line1\rline2"),
+            json!("null\0byte"),
+            json!(over_limit),
+        ] {
+            let mut bad = good.clone();
+            bad["nodes"][tx_idx]["settings"]["translationInstructions"] = bad_val.clone();
+            assert!(read(&core, &bad.to_string()).is_err(), "should reject {bad_val}");
+        }
+
+        // translationInstructions on a non-translation node is rejected.
+        let mut wrong_kind = good;
+        wrong_kind["nodes"][asr_idx]["settings"]["translationInstructions"] = json!("Valid text on wrong node");
         assert!(read(&core, &wrong_kind.to_string()).is_err());
     }
 }

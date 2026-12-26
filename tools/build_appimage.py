@@ -23,12 +23,14 @@ try:
                                 normalize_modes, resolve_include_cpui_fonts, runtime_files, sha256,
                                 unexpected_cpui_font_files)
     from .speechcpp_bundle import verify_bundle
+    from .irodori_cpu_bundle import verify_bundle as verify_irodori_cpu_bundle
 except ImportError:
     from build_linux import prepare_work, run
     from linux_package import (INCLUDE_CPUI_FONTS_ENV, check_tree, inventory,
                                normalize_modes, resolve_include_cpui_fonts, runtime_files, sha256,
                                unexpected_cpui_font_files)
     from speechcpp_bundle import verify_bundle
+    from irodori_cpu_bundle import verify_bundle as verify_irodori_cpu_bundle
 try:
     from .download_retry import retrying
 except ImportError:
@@ -270,6 +272,7 @@ def main():
     # Both speech.cpp builds: the Vulkan build and the CPU build (tools/build_linux.py).
     for folder in ('speechcpp', 'speechcpp-cpu'):
         verify_bundle(candidate / '_internal/build' / folder)
+    verify_irodori_cpu_bundle(candidate / '_internal/build/irodori-cpu')
     tools = verify_tools(args.tools_dir, download=args.download_tools)
     work = prepare_work(args.work_dir)
     appdir = work / 'ASTAROT.AppDir'

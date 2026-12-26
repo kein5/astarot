@@ -135,7 +135,10 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
 // TTS_ENGINE_VOICES too: the Python backend kept the voice of the engine in use alone.
 // LIVE_CLI_* (ADR-029) too: the Python backend had no live CLI control.
-const CORE_ONLY_KEYS: [&str; 62] = [
+const CORE_ONLY_KEYS: [&str; 65] = [
+    "CHATGPT_PLAN_HOST_ID",
+    "CHATGPT_PLAN_CONSENT",
+    "SELECTED_CHATGPT_PLAN_MODEL",
     "SEND_MESSAGE_TO_VRC_CONFIRMED",
     "WORKFLOW_CARD_DISMISSED",
     "WORKFLOW_SIDEBAR_COLLAPSED",
@@ -200,7 +203,7 @@ const CORE_ONLY_KEYS: [&str; 62] = [
     "LIVE_CLI_ALLOW_VOICE_UNMUTE",
 ];
 const CORE_ONLY_AUTH_KEYS: [&str; 2] = ["Google_Cloud_API", "Papago_API"];
-/// The engines the core adds after DeepL (the official APIs, #277).
+/// The engines the core adds beyond Python's list (the official APIs #277 and ChatGPT Plan).
 const CORE_ONLY_ENGINES: [&str; 2] = ["Google_Cloud_API", "Papago_API"];
 
 fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
@@ -514,6 +517,8 @@ fn the_lists_the_settings_are_checked_against_are_pythons() {
     for (offset, engine) in CORE_ONLY_ENGINES.iter().enumerate() {
         engines.insert(after_deepl + offset, json!(engine));
     }
+    let after_openai = engines.iter().position(|e| e == "OpenAI_API").unwrap() + 1;
+    engines.insert(after_openai, json!("ChatGPT_Plan"));
     assert_eq!(config.get("SELECTABLE_TRANSLATION_ENGINE_LIST"), json!(engines));
     assert_eq!(config.get("SELECTABLE_OCR_SOURCE_LANGUAGE_LIST"), lists["selectable_ocr_source_languages"]);
     // Python's list less the weights no longer offered (#565).

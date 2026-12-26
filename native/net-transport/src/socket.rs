@@ -15,6 +15,14 @@ pub const STOP_CHECK: Duration = Duration::from_millis(20);
 #[derive(Clone, Debug, Default)]
 pub struct Cancel(Arc<AtomicBool>);
 
+/// Why [`Cancel::run_until`] returned without the worker's value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunAbort {
+    Cancelled,
+    TimedOut,
+    SpawnFailed,
+}
+
 impl Cancel {
     pub fn new() -> Cancel {
         Cancel::default()
@@ -34,21 +42,54 @@ impl Cancel {
     /// stopped, a name lookup or a connection being made: the standard library can give up
     /// neither.
     pub fn run<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        self.run_until(work, None).ok()
+    }
+
+    /// Like [`run`](Self::run), also stopping once `deadline` has passed even if `work` is still
+    /// blocked in DNS resolution or TCP connect.
+    pub fn run_until<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+        deadline: Option<Instant>,
+    ) -> Result<T, RunAbort> {
         if self.is_cancelled() {
-            return None;
+            return Err(RunAbort::Cancelled);
+        }
+        if deadline.is_some_and(|until| Instant::now() >= until) {
+            return Err(RunAbort::TimedOut);
         }
         let (sender, receiver) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
+        if std::thread::Builder::new()
             .name("cancellable-connect".into())
             .spawn(move || {
                 let _ = sender.send(work());
             })
-            .ok()?;
+            .is_err()
+        {
+            return Err(RunAbort::SpawnFailed);
+        }
         loop {
-            match receiver.recv_timeout(STOP_CHECK) {
-                Ok(value) => return Some(value),
-                Err(mpsc::RecvTimeoutError::Timeout) if !self.is_cancelled() => {}
-                Err(_) => return None,
+            let slice = match deadline {
+                None => STOP_CHECK,
+                Some(until) => {
+                    let left = until.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(RunAbort::TimedOut);
+                    }
+                    left.min(STOP_CHECK)
+                }
+            };
+            match receiver.recv_timeout(slice) {
+                Ok(value) => return Ok(value),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if self.is_cancelled() {
+                        return Err(RunAbort::Cancelled);
+                    }
+                    if deadline.is_some_and(|until| Instant::now() >= until) {
+                        return Err(RunAbort::TimedOut);
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(RunAbort::SpawnFailed),
             }
         }
     }
@@ -102,9 +143,13 @@ impl Socket {
         self.write_wait = wait;
     }
 
-    /// A time no read goes past, whatever its read wait; `None` for none.
+    /// A time no read or write goes past, whatever its wait; `None` for none.
     pub fn set_deadline(&mut self, deadline: Option<Instant>) {
         self.deadline = deadline;
+    }
+
+    pub fn deadline(&self) -> Option<Instant> {
+        self.deadline
     }
 
     pub fn cancel(&self) -> &Cancel {
@@ -187,10 +232,16 @@ impl Read for Socket {
 
 impl Write for Socket {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let until = self.write_wait.map(|wait| Instant::now() + wait);
+        let until = match (self.write_wait.map(|wait| Instant::now() + wait), self.deadline) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         loop {
             if self.cancel.is_cancelled() {
                 return Err(cancelled());
+            }
+            if self.deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                return Err(timed_out());
             }
             match self.tcp.write(buf) {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}

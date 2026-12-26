@@ -158,6 +158,17 @@ impl<'a> Request<'a> {
         }
     }
 
+    pub fn post_form(url: &'a str, body: impl Into<String>) -> Request<'a> {
+        Request {
+            method: "POST",
+            url,
+            headers: vec![("Content-Type", "application/x-www-form-urlencoded".to_string())],
+            body: Some(body.into().into_bytes()),
+            cancel: None,
+            max_body: None,
+        }
+    }
+
     /// The body may have at most `bytes` (and never more than the client's own cap).
     pub fn max_body(mut self, bytes: usize) -> Request<'a> {
         self.max_body = Some(bytes);

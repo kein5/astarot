@@ -16,7 +16,9 @@ The fork supports external engines and a fixed speech.cpp binary bundle with
 separate third-party notices. Windows builds carry its Vulkan build and the GGML DLLs
 for the CPU and Vulkan. Linux builds
 carry its CPU build and its Vulkan build of the same release side by side, each
-with the same notices. RVC voice conversion is the fork's own
+with the same notices, plus the pinned `irodori-cpu` Linux binary bundle (Apache-2.0,
+ADR-031; Windows is not supported upstream) in `_internal/build/irodori-cpu/` with its
+notices. RVC voice conversion is the fork's own
 reimplementation (`native/rvc-runtime`, MIT), shipped as `astarot-rvc-worker`; its
 Rust dependencies are listed with the app's (see "Rust crates in ASTAROT
 builds" below). The ONNX Runtime the worker runs on (Microsoft's NuGet
@@ -65,6 +67,7 @@ the license of the original model.
 | Telling speakers apart | Nemotron 3 Diarization (GGUF) | NVIDIA | OpenMDW-1.1 |
 | Text to speech | Irodori-TTS v4.1 Small, v4.1 Small MF, v5 Small and v5 Small MF (GGUF) | Aratako | MIT (model and codec) and Apache-2.0 (the base of the codec) |
 | Text to speech | Irodori-TTS v5 Small PDD4 and PDD2 (GGUF) | DeNA, from Aratako's Irodori-TTS v5 Small | MIT (model, codec and decoders) and Apache-2.0 (the base of the codec) |
+| Text to speech (decoder) | Semantic-DACVAE-Japanese-32dim Fast Decoder (`fast-24k`) | Aratako | MIT |
 | Text to speech | Irodori-TTS v4 Large (GGUF) | Aratako | Gemma Terms of Use with the Gemma Prohibited Use Policy (its text encoder comes from Google's T5Gemma 2), MIT and Apache-2.0. The terms also bind the person who uses the model |
 | Text to speech | Qwen3-TTS 12Hz 0.6B and 1.7B CustomVoice (GGUF) | Qwen | Apache-2.0 |
 | Text to speech | VOICEVOX voice models | VOICEVOX and each character's rights holder | See "VOICEVOX CORE for in-app TTS" below |

@@ -460,10 +460,25 @@ pub const LOCAL_CHAT: Timeouts =
 /// read), also used for Google Cloud and Papago.
 pub const MACHINE_TRANSLATION: Timeouts =
     Timeouts { connect: Duration::from_secs(5), read: Duration::from_secs(10), write: Duration::from_secs(10) };
-/// Whether LM Studio or Ollama answers: most people never start them.
+/// Whether LM Studio or Ollama answers on loopback: most people never start them.
 pub const LOCAL_PROBE: Timeouts = Timeouts::all(0.2);
+/// Whether LM Studio or Ollama answers on a LAN or HTTPS address (ADR-030): allow for LAN RTT and DNS/TLS.
+pub const LAN_PROBE: Timeouts = Timeouts::all(2.0);
 /// Ollama's model list (`/api/tags`), which start-up waits for.
 pub const OLLAMA_TAGS: Timeouts = Timeouts::all(2.0);
+
+/// Probe timeout for a user-run server: 0.2 s on plain-HTTP loopback, 2.0 s on LAN/HTTPS.
+pub(crate) fn probe_wait(base: &str) -> Timeouts {
+    match crate::http::Url::parse(base) {
+        Ok(url) if !url.tls && is_loopback_host(&url.host) => LOCAL_PROBE,
+        _ => LAN_PROBE,
+    }
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let bare = host.trim_matches(|c| c == '[' || c == ']');
+    bare.eq_ignore_ascii_case("localhost") || bare.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
 
 /// One translation to ask a chat provider for.
 #[derive(Clone, Debug)]
@@ -630,5 +645,16 @@ mod tests {
         assert_eq!(without, [Provider::DeepL, Provider::GoogleCloud, Provider::Papago]);
         let local: Vec<Provider> = Provider::ALL.into_iter().filter(|p| p.local()).collect();
         assert_eq!(local, [Provider::LmStudio, Provider::Ollama]);
+    }
+
+    #[test]
+    fn probe_wait_uses_local_timeout_on_loopback_and_lan_timeout_on_remote() {
+        assert_eq!(probe_wait("http://127.0.0.1:1234/v1"), LOCAL_PROBE);
+        assert_eq!(probe_wait("http://localhost:11434"), LOCAL_PROBE);
+        assert_eq!(probe_wait("http://[::1]:11434"), LOCAL_PROBE);
+        assert_eq!(probe_wait("http://192.168.1.10:1234/v1"), LAN_PROBE);
+        assert_eq!(probe_wait("http://studio.local:11434"), LAN_PROBE);
+        assert_eq!(probe_wait("https://llm.example.com/v1"), LAN_PROBE);
+        assert_eq!(probe_wait("https://127.0.0.1:8443/v1"), LAN_PROBE);
     }
 }

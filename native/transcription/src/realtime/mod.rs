@@ -9,4 +9,4 @@ pub mod session;
 pub use code::Code;
 pub use delivery::{Admission, Delivery};
 pub use events::Update;
-pub use session::{Limits, Options, Session};
+pub use session::{AuthKey, Limits, Options, Session};

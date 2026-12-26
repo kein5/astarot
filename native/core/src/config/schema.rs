@@ -386,7 +386,7 @@ fn llm_temperature_valid(text: &str) -> bool {
 }
 
 /// One line of at most [`LLM_INSTRUCTIONS_MAX_CHARS`] characters, without control characters.
-fn llm_instructions_valid(text: &str) -> bool {
+pub fn llm_instructions_valid(text: &str) -> bool {
     text.chars().count() <= LLM_INSTRUCTIONS_MAX_CHARS && !text.chars().any(char::is_control)
 }
 
@@ -951,6 +951,7 @@ pub fn keys() -> Vec<Key> {
         runtime("SELECTABLE_PLAMO_MODEL_LIST", plain(Ty::List)),
         runtime("SELECTABLE_GEMINI_MODEL_LIST", plain(Ty::List)),
         runtime("SELECTABLE_OPENAI_MODEL_LIST", plain(Ty::List)),
+        runtime("SELECTABLE_CHATGPT_PLAN_MODEL_LIST", plain(Ty::List)),
         runtime("SELECTABLE_GROQ_MODEL_LIST", plain(Ty::List)),
         runtime("SELECTABLE_OPENROUTER_MODEL_LIST", plain(Ty::List)),
         runtime("SELECTABLE_LMSTUDIO_MODEL_LIST", plain(Ty::List)),
@@ -1175,6 +1176,12 @@ pub fn keys() -> Vec<Key> {
         key("SELECTED_PLAMO_MODEL", in_populated("SELECTABLE_PLAMO_MODEL_LIST")),
         key("SELECTED_GEMINI_MODEL", in_populated("SELECTABLE_GEMINI_MODEL_LIST")),
         key("SELECTED_OPENAI_MODEL", in_populated("SELECTABLE_OPENAI_MODEL_LIST")),
+        key("SELECTED_CHATGPT_PLAN_MODEL", in_populated("SELECTABLE_CHATGPT_PLAN_MODEL_LIST")),
+        // Sign in with ChatGPT (ChatGPT Plan): OAuth tokens live only in the OS secret store
+        // (`SECRET_SETTINGS`). The host ID is stable per settings folder and non-secret.
+        key("CHATGPT_PLAN_TOKENS", managed(Ty::Str, false, |v, _| v.is_string())),
+        key("CHATGPT_PLAN_HOST_ID", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|s| s.chars().count() <= 128 && !s.chars().any(char::is_control)))),
+        key("CHATGPT_PLAN_CONSENT", b()),
         key("SELECTED_GROQ_MODEL", in_populated("SELECTABLE_GROQ_MODEL_LIST")),
         key("SELECTED_OPENROUTER_MODEL", in_populated("SELECTABLE_OPENROUTER_MODEL_LIST")),
         key("SELECTED_LMSTUDIO_MODEL", in_populated("SELECTABLE_LMSTUDIO_MODEL_LIST")),
@@ -1293,6 +1300,7 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("SELECTABLE_PLAMO_MODEL_LIST", json!([])),
         ("SELECTABLE_GEMINI_MODEL_LIST", json!([])),
         ("SELECTABLE_OPENAI_MODEL_LIST", json!([])),
+        ("SELECTABLE_CHATGPT_PLAN_MODEL_LIST", json!([])),
         ("SELECTABLE_GROQ_MODEL_LIST", json!([])),
         ("SELECTABLE_OPENROUTER_MODEL_LIST", json!([])),
         ("SELECTABLE_LMSTUDIO_MODEL_LIST", json!([])),
@@ -1457,6 +1465,10 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("SELECTED_PLAMO_MODEL", Value::Null),
         ("SELECTED_GEMINI_MODEL", Value::Null),
         ("SELECTED_OPENAI_MODEL", Value::Null),
+        ("SELECTED_CHATGPT_PLAN_MODEL", Value::Null),
+        ("CHATGPT_PLAN_TOKENS", json!("")),
+        ("CHATGPT_PLAN_HOST_ID", json!("")),
+        ("CHATGPT_PLAN_CONSENT", json!(false)),
         ("SELECTED_GROQ_MODEL", Value::Null),
         ("SELECTED_OPENROUTER_MODEL", Value::Null),
         ("SELECTED_LMSTUDIO_MODEL", Value::Null),

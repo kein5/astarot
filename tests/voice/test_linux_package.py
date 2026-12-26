@@ -59,7 +59,7 @@ def test_check_tree_enforces_cpui_font_flag(tmp_path):
     for rel in RUNTIME:
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        if rel in ('astarot', 'astarot-cli') or rel.endswith('/speech'):
+        if rel in ('astarot', 'astarot-cli') or rel.endswith(('/speech', '/irodori-cpu')):
             target.write_bytes(elf)
             if os.name == 'posix':
                 target.chmod(0o755)

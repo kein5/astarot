@@ -32,7 +32,7 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use astarot_ops::downloads::Error;
 use astarot_ops::downloads::translation_catalog::{self as catalog, TranslationCatalog, codes};
-use astarot_translation::providers::Provider;
+use astarot_translation::providers::{Provider, openai_compatible};
 use crate::config::keys;
 
 /// The engine the API entries switch.
@@ -155,8 +155,10 @@ impl Core {
                 }
             }
             item.insert("key_in_memory".into(), json!(in_memory));
-            // What the OpenAI-compatible engine points at now.
-            item.insert("in_use".into(), json!(keyed && entry["url"] == url.as_str() && same_model));
+            // What the OpenAI-compatible engine points at now (keyed, or explicitly keyless on this PC / LAN).
+            let keyless = entry["key_optional"] == true;
+            let active = if keyless { !keyed && status[COMPATIBLE_ENGINE] == true } else { keyed };
+            item.insert("in_use".into(), json!(active && entry["url"] == url.as_str() && same_model));
             api.push(Value::Object(item));
         }
 
@@ -230,16 +232,20 @@ impl Core {
         if api {
             // Whether the store holds the key: set once it does (below).
             request.insert("key".into(), json!(false));
+            if key.is_none() {
+                request.insert("key_optional".into(), json!(true));
+            }
         }
         let row = match TranslationCatalog::normalize(&Value::Object(request)) {
             Ok(row) => row,
             Err(error) => return failure(code_of(error)),
         };
         if api {
-            if validate_api_url(row["url"].as_str().unwrap_or_default(), false).is_err() {
+            let url = row["url"].as_str().unwrap_or_default();
+            if validate_api_url(url, false).is_err() {
                 return failure(codes::URL_INVALID);
             }
-            if key.is_none() {
+            if key.is_none() && !openai_compatible::is_local(url) {
                 return failure(UiErrorCode::TranslationCatalogKeyRequired.as_str());
             }
         } else if let Err(code) = inspect_engine(&row) {
@@ -316,14 +322,18 @@ impl Core {
             return ok(self.translation_catalog_view());
         }
         // The key held in memory when the store did not take it, else the store's.
-        let key = match self.config().secret(&key_entry(id)) {
-            Ok(Some(key)) => key,
+        // Only an API entry explicitly registered without a key (`key_optional: true`) on a
+        // local/LAN URL connects keyless (ADR-030); a keyed entry whose key failed to persist to
+        // the OS store still reports `translation_catalog_key_missing`.
+        let url = entry["url"].as_str().unwrap_or_default();
+        let keyless = entry["key_optional"] == true;
+        let used = match self.config().secret(&key_entry(id)) {
+            Ok(Some(key)) => self.set_compatible_key_and_url(&json!({ "url": url, "auth_key": key })),
+            Ok(None) if keyless && openai_compatible::is_local(url) => self.set_compatible_url_keyless(url),
             Ok(None) => return failure(UiErrorCode::TranslationCatalogKeyMissing.as_str()),
             // Locked or not answering: a temporary failure, not a missing key (ADR-013).
             Err(_) => return failure(UiErrorCode::TranslationCatalogKeyUnreadable.as_str()),
         };
-        let url = entry["url"].clone();
-        let used = self.set_compatible_key_and_url(&json!({ "url": url, "auth_key": key }));
         if used.status != 200 {
             return failure(UiErrorCode::TranslationCatalogConnectFailed.as_str());
         }

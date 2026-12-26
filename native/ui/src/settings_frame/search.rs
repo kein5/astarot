@@ -403,7 +403,11 @@ pub const SETTINGS: &[SettingEntry] = &[
     },
     SettingEntry {
         names: &["OpenAI-compatible"],
-        ..entry("translation.openai_compatible_auth_key", PageId::Translation, sections::TRANSLATION_SERVERS, text::translation::COMPATIBLE_KEY, None, &[config_page::common::connection_check::BUTTON_LABEL])
+        ..entry("translation.openai_compatible_auth_key", PageId::Translation, sections::TRANSLATION_SERVERS, text::translation::COMPATIBLE_KEY, Some(text::translation::COMPATIBLE_KEY_OPTIONAL_DESC), &[config_page::common::connection_check::BUTTON_LABEL])
+    },
+    SettingEntry {
+        names: &["OpenAI-compatible"],
+        ..entry("translation.openai_compatible_connection", PageId::Translation, sections::TRANSLATION_SERVERS, text::translation::COMPATIBLE_CONNECTION, None, &[config_page::common::connection_check::BUTTON_LABEL])
     },
     SettingEntry {
         names: &["OpenAI-compatible"],

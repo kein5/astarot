@@ -1583,3 +1583,95 @@ fn a_saved_workflow_falls_back_even_when_common_languages_changed_and_settles_si
     assert_eq!(fake.seen().len(), asked);
     ui.stop();
 }
+
+#[test]
+fn openai_compatible_connects_keyless_on_lan_and_refuses_keyless_on_public_https() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+    let recorded = Arc::clone(&seen);
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let n = stream.read(&mut buf).unwrap();
+        let req = String::from_utf8_lossy(&buf[..n]);
+        let auth = req.lines().find_map(|line| {
+            let (k, v) = line.split_once(':')?;
+            k.eq_ignore_ascii_case("authorization").then(|| v.trim().to_owned())
+        });
+        recorded.lock().unwrap().push(auth);
+        let body = r#"{"data":[{"id":"lan-qwen"}]}"#;
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(reply.as_bytes()).unwrap();
+    });
+
+    let fake = FakeProviders::start();
+    let (ui, _) = start(&fake, json!({}));
+
+    // Default URL is public HTTPS: keyless connection is refused.
+    assert_eq!(
+        refused(&ui, "/run/openai_compatible_connection", Value::Null),
+        ("AUTH_OPENAI_COMPATIBLE_INVALID".into(), json!(false))
+    );
+
+    // Save a local/LAN URL without any API key and connect explicitly via /run/openai_compatible_connection.
+    let base = format!("http://127.0.0.1:{port}/v1");
+    assert_eq!(ui.ok("/set/data/openai_compatible_url", Some(json!(base))), json!(base));
+    assert_eq!(ui.ok("/run/openai_compatible_connection", None), json!(true));
+    assert_eq!(ui.ok("/get/data/selectable_openai_compatible_model_list", None), json!(["lan-qwen"]));
+    assert_eq!(ui.ok("/get/data/selected_openai_compatible_model", None), json!("lan-qwen"));
+
+    server.join().unwrap();
+    assert_eq!(*seen.lock().unwrap(), [None], "keyless LAN OpenAI-compatible request must omit Authorization header");
+    ui.stop();
+}
+
+#[test]
+fn translation_node_custom_instructions_override_common_setting_with_two_layer_inheritance() {
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+    let fake = FakeProviders::start();
+    let key = openai_key();
+    fake.key("/openai/v1", &key).models("/openai/v1", &["gpt-4o-mini"]);
+    let (ui, _) = start(&fake, json!({}));
+    ui.ok("/set/data/openai_auth_key", Some(json!(key)));
+    ui.ok(
+        "/set/data/selected_translation_engines",
+        Some(json!({ "1": "OpenAI_API", "2": "OpenAI_API", "3": "OpenAI_API" })),
+    );
+    ui.ok("/set/data/llm_translation_instructions", Some(json!("Common style instruction")));
+    ui.ok("/set/enable/translation", None);
+
+    // Layer 1: without a node override, the provider receives the common instruction.
+    ui.ok("/run/send_message_box", Some(json!({ "id": "m1", "message": "こんにちは" })));
+    let last_system = || {
+        fake.seen()
+            .into_iter()
+            .rev()
+            .find(|req| req.path.ends_with("/chat/completions"))
+            .and_then(|req| req.body["messages"][0]["content"].as_str().map(str::to_owned))
+            .expect("chat completion system prompt")
+    };
+    assert!(last_system().contains("Common style instruction"));
+
+    // Layer 2: setting per-node instructions on tx.send overrides the common setting for chat/mic.
+    let core = ui.backend.core();
+    let mut plan = core.default_project().duplicate("Override prompt".into());
+    let send = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.send").unwrap();
+    assert!(send.set_own(&NodeValue::TranslationInstructions("Node casual tone".into())));
+    let saved = core.save_project(plan).unwrap();
+    ui.ok("/set/disable/translation", None);
+    assert!(core.activate_workflow(saved, core.revoke_delivery()));
+    ui.ok("/set/enable/translation", None);
+
+    ui.ok("/run/send_message_box", Some(json!({ "id": "m2", "message": "ありがとう" })));
+    let overridden = last_system();
+    assert!(overridden.contains("Node casual tone"), "{overridden}");
+    assert!(!overridden.contains("Common style instruction"), "{overridden}");
+    ui.stop();
+}

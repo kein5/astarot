@@ -175,12 +175,21 @@ class LinuxStagingTests(unittest.TestCase):
         (output / 'bundle.json').write_text('{}')
         (output / 'notices/LICENSE').write_text('MIT')
 
+    @staticmethod
+    def fake_irodori_bundle(archive, output, asset):
+        (output / 'notices').mkdir(parents=True)
+        (output / 'irodori-cpu').write_bytes(b'engine')
+        (output / 'bundle.json').write_text('{}')
+        (output / 'notices/irodori-cpu-LICENSE').write_text('Apache-2.0')
+
     def test_licenses_follow_the_app_selected_for_the_package(self):
         for app in build_linux.APPS:
             with self.subTest(app=app), patch.object(build_linux, 'run', side_effect=self.fake_run) as run, \
                     patch.object(build_linux, 'load_manifest', return_value=MANIFEST), \
                     patch.object(build_linux, 'stage_bundle', side_effect=self.fake_bundle), \
-                    patch.object(build_linux, 'verify_bundle'):
+                    patch.object(build_linux, 'verify_bundle'), \
+                    patch.object(build_linux, 'stage_irodori_cpu_bundle', side_effect=self.fake_irodori_bundle), \
+                    patch.object(build_linux, 'verify_irodori_cpu_bundle'):
                 build_linux.stage_internal(self.work, ARCHIVES, app=app)
                 commands = [call.args[0] for call in run.call_args_list if str(call.args[0][1]).endswith('rust_licenses.py')]
                 self.assertEqual(len(commands), 1)
@@ -190,7 +199,9 @@ class LinuxStagingTests(unittest.TestCase):
         with patch.object(build_linux, 'run', side_effect=self.fake_run), \
                 patch.object(build_linux, 'load_manifest', return_value=MANIFEST), \
                 patch.object(build_linux, 'stage_bundle', side_effect=self.fake_bundle), \
-                patch.object(build_linux, 'verify_bundle'):
+                patch.object(build_linux, 'verify_bundle'), \
+                patch.object(build_linux, 'stage_irodori_cpu_bundle', side_effect=self.fake_irodori_bundle), \
+                patch.object(build_linux, 'verify_irodori_cpu_bundle'):
             internal = build_linux.stage_internal(self.work, ARCHIVES)
         names = {path.relative_to(internal).as_posix() for path in internal.rglob('*') if path.is_file()}
         self.assertLessEqual(set(app_resources.required('linux')), names)
@@ -202,6 +213,9 @@ class LinuxStagingTests(unittest.TestCase):
         for folder in ('speechcpp', 'speechcpp-cpu'):
             self.assertIn(f'build/{folder}/notices/LICENSE', names)
             self.assertIn(f'build/{folder}/bundle.json', names)
+        self.assertIn('build/irodori-cpu/irodori-cpu', names)
+        self.assertIn('build/irodori-cpu/bundle.json', names)
+        self.assertIn('build/irodori-cpu/notices/irodori-cpu-LICENSE', names)
         self.assertTrue({f'docs/{name}' for name in build_linux.SHIPPED_DOCS} <= names)
         self.assertTrue(any(name.startswith('config/pipewire/') for name in names))
         for forbidden in ('licenses/python', 'integrations', 'src-python', 'python-environment.json', 'rapidocr'):
@@ -216,7 +230,9 @@ class LinuxStagingTests(unittest.TestCase):
         with patch.object(build_linux, 'run', side_effect=self.fake_run), \
                 patch.object(build_linux, 'load_manifest', return_value=MANIFEST), \
                 patch.object(build_linux, 'stage_bundle', side_effect=record), \
-                patch.object(build_linux, 'verify_bundle'):
+                patch.object(build_linux, 'verify_bundle'), \
+                patch.object(build_linux, 'stage_irodori_cpu_bundle', side_effect=self.fake_irodori_bundle), \
+                patch.object(build_linux, 'verify_irodori_cpu_bundle'):
             build_linux.stage_internal(self.work, build_linux.speech_archives(MANIFEST, Path('/archives')))
         self.assertEqual(staged, [('vulkan.zip', 'speechcpp', 'vulkan.zip'), ('cpu.zip', 'speechcpp-cpu', 'cpu.zip')])
 
@@ -229,7 +245,9 @@ class LinuxStagingTests(unittest.TestCase):
         with patch.object(build_linux, 'run', side_effect=without_gate), \
                 patch.object(build_linux, 'load_manifest', return_value=MANIFEST), \
                 patch.object(build_linux, 'stage_bundle', side_effect=self.fake_bundle), \
-                patch.object(build_linux, 'verify_bundle'):
+                patch.object(build_linux, 'verify_bundle'), \
+                patch.object(build_linux, 'stage_irodori_cpu_bundle', side_effect=self.fake_irodori_bundle), \
+                patch.object(build_linux, 'verify_irodori_cpu_bundle'):
             with self.assertRaisesRegex(ValueError, 'astarot-voice-gate'):
                 build_linux.stage_internal(self.work, ARCHIVES)
 
@@ -254,7 +272,9 @@ class LinuxStagingTests(unittest.TestCase):
             with patch.object(build_linux, 'run', side_effect=self.fake_run), \
                     patch.object(build_linux, 'load_manifest', return_value=MANIFEST), \
                     patch.object(build_linux, 'stage_bundle', side_effect=self.fake_bundle), \
-                    patch.object(build_linux, 'verify_bundle'):
+                    patch.object(build_linux, 'verify_bundle'), \
+                    patch.object(build_linux, 'stage_irodori_cpu_bundle', side_effect=self.fake_irodori_bundle), \
+                    patch.object(build_linux, 'verify_irodori_cpu_bundle'):
                 internal = build_linux.stage_internal(
                     subwork,
                     ARCHIVES,

@@ -1280,6 +1280,191 @@ pub struct KeyAction {
     pub sent_with: Option<String>,
 }
 
+/// Whether `url` uses plain HTTP or plain WebSocket to a non-loopback address (LAN),
+/// where traffic crosses the local network without transport encryption (ADR-030).
+pub fn is_plaintext_lan_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    let rest = if let Some(prefix) = trimmed.get(..7).filter(|p| p.eq_ignore_ascii_case("http://")) {
+        &trimmed[prefix.len()..]
+    } else if let Some(prefix) = trimmed.get(..5).filter(|p| p.eq_ignore_ascii_case("ws://")) {
+        &trimmed[prefix.len()..]
+    } else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !authority.is_empty() && !astarot_core::net_policy::is_loopback_url(trimmed)
+}
+
+/// Whether `url` is a valid API URL targeting this PC or the LAN (plain HTTP or HTTPS),
+/// where an OpenAI-compatible server may be used without an API key (ADR-030).
+pub fn is_local_or_lan_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if astarot_core::net_policy::validate_api_url(trimmed, false).is_err() {
+        return false;
+    }
+    let Some((_, after)) = trimmed.split_once("://") else { return false };
+    let authority = after.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+        bracketed.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    astarot_core::net_policy::is_local_host(host)
+}
+
+/// Shows an unencrypted LAN transmission warning when `url` is a plain `http://` or `ws://`
+/// address targeting another PC on the LAN (ADR-030).
+pub fn show_plaintext_lan_warning(ui: &mut Ui<'_>, theme: &SegalTheme, url: &str) {
+    if is_plaintext_lan_url(url) {
+        status_readout(ui, theme, ReadoutTone::Warning, &feedback::PLAINTEXT_LAN_WARNING.to_string());
+    }
+}
+
+/// Shows a copyable minimal startup command hint for a remote server on another PC.
+pub fn show_remote_command_hint(ui: &mut Ui<'_>, theme: &SegalTheme, command: &str) {
+    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+        ui.text(feedback::REMOTE_COMMAND_HINT.to_string())
+            .w_fill()
+            .text_size(theme.typography.description)
+            .text_color(theme.palette.description_text);
+        // i18n-exempt: CLI command to copy onto the remote PC
+        ui.text(command).mono().w_fill().text_size(theme.typography.description).selectable();
+    });
+}
+
+/// Cached metadata for an optional remote speech.cpp Bearer key stored in the OS secret store.
+/// Never holds or displays the raw secret.
+#[derive(Default)]
+pub struct RemoteSecret {
+    pub configured: bool,
+    pub stored: bool,
+    pub loaded: bool,
+    slot: RequestSlot,
+}
+
+impl RemoteSecret {
+    pub fn read(&mut self, link: &CoreLink, name: &str) {
+        self.slot.send(link, &endpoint::get_data(name), None);
+    }
+
+    pub fn poll(&mut self, link: &CoreLink) -> bool {
+        if let Some(reply) = self.slot.poll(link) {
+            if let Ok(value) = reply.outcome {
+                self.configured = value["configured"] == true;
+                self.stored = value["stored"] == true;
+                self.loaded = true;
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.slot.is_pending()
+    }
+}
+
+/// Parameters for an optional external speech.cpp Bearer API key row.
+pub struct RemoteSecretRow<'a> {
+    pub id: &'static str,
+    /// Endpoint suffix (e.g. `"realtime_asr_auth_key"`, `"tts_japanese_auth_key"`).
+    pub name: &'static str,
+    pub label: Key,
+    pub pair_url: Option<&'a str>,
+}
+
+/// Draws an optional external speech.cpp Bearer API key row backed by `/get|set|delete/data/<name>`.
+/// Sends a plain key string on Enter, or `{"url", "auth_key"}` when `pair_url` is set after
+/// `CREDENTIAL_REENTRY_REQUIRED`. Returns `sent_with` if a paired key was submitted.
+#[allow(clippy::too_many_arguments)]
+pub fn remote_secret_row(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    page: &mut PageUi<'_>,
+    texts: &mut Texts,
+    writes: &mut Writes,
+    secret: &RemoteSecret,
+    link: Option<&CoreLink>,
+    ready: bool,
+    row: RemoteSecretRow<'_>,
+) -> Option<String> {
+    let label = row.label.to_string();
+    let placeholder = if secret.configured {
+        placeholder_text::API_KEY_REPLACE.to_string()
+    } else {
+        feedback::REMOTE_KEY_PLACEHOLDER.to_string()
+    };
+    let pending = writes.is_pending(row.id) || secret.is_pending();
+    let refusal = writes.refusal(row.id).map(str::to_owned);
+    let (mut focused, mut submitted, mut delete) = (false, false, false);
+    let mut sent_with = None;
+    setting_row_with_focus(ui, theme, &label, None, |ui| {
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            let state = if writes.is_pending(row.id) {
+                feedback::SAVING
+            } else if !secret.configured {
+                feedback::REMOTE_KEY_NOT_SET
+            } else if secret.stored {
+                feedback::REMOTE_KEY_STORED
+            } else {
+                feedback::REMOTE_KEY_MEMORY
+            };
+            ui.text(state.to_string())
+                .w_fill()
+                .text_size(theme.typography.description)
+                .text_color(theme.palette.secondary_text);
+            if let Some(url) = row.pair_url {
+                let words = tr!(feedback::KEY_WITH_URL, url = url).to_string();
+                ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.state_failed);
+            }
+            let spec = TextSpec {
+                blocked: None,
+                range: None,
+                id: row.id,
+                name: &label,
+                description: None,
+                saved: "",
+                placeholder: Some(&placeholder),
+                width: None,
+                disabled: !ready,
+                pending,
+            };
+            (focused, submitted) = text_field_with(ui, page, texts, spec, true);
+            if secret.configured {
+                let words = feedback::DELETE_KEY.to_string();
+                let (confirmed, active) = texts.delete_key(ui, page, row.id, &label, &words, !ready || pending);
+                delete = confirmed;
+                focused |= active;
+            }
+            said_under(ui, theme, None, texts.problem(row.id).or(refusal.as_deref()));
+        });
+        focused
+    });
+    if let Some(typed) = texts.settle(row.id, "", focused, submitted)
+        && ready
+        && !pending
+        && !delete
+        && !typed.trim().is_empty()
+        && let Some(link) = link
+    {
+        let payload = match row.pair_url {
+            Some(url) => serde_json::json!({ "url": url, "auth_key": typed.trim() }),
+            None => serde_json::json!(typed.trim()),
+        };
+        if writes.send(link, row.id, &endpoint::set_data(row.name), Some(&payload)) {
+            texts.sent(row.id);
+            sent_with = row.pair_url.map(str::to_owned);
+        }
+    }
+    if delete && let Some(link) = link {
+        texts.focus(ui, row.id);
+        texts.forget(row.id);
+        writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
+        ui.request_repaint();
+    }
+    sent_with
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1515,5 +1700,27 @@ mod tests {
             }
         }
         assert!(checked > 40, "the sources were read ({checked})");
+    }
+
+    #[test]
+    fn plaintext_lan_and_local_url_helpers_distinguish_loopback_lan_and_https() {
+        assert!(!is_plaintext_lan_url(""));
+        assert!(!is_plaintext_lan_url("http://"));
+        assert!(!is_plaintext_lan_url("http://127.0.0.1:8080"));
+        assert!(!is_plaintext_lan_url("http://localhost:11434"));
+        assert!(!is_plaintext_lan_url("http://[::1]:8080"));
+        assert!(!is_plaintext_lan_url("https://192.168.1.10:8443/v1"));
+        assert!(!is_plaintext_lan_url("https://api.openai.com/v1"));
+        assert!(is_plaintext_lan_url("http://192.168.1.10:8080"));
+        assert!(is_plaintext_lan_url("HTTP://10.0.0.5:50021"));
+        assert!(is_plaintext_lan_url("http://studio.local:8080/asr"));
+        assert!(is_plaintext_lan_url("ws://192.168.1.10:8080/v1/realtime"));
+
+        assert!(is_local_or_lan_url("http://127.0.0.1:8000/v1"));
+        assert!(is_local_or_lan_url("http://192.168.1.10:8000/v1"));
+        assert!(is_local_or_lan_url("https://192.168.1.10:8443/v1"));
+        assert!(is_local_or_lan_url("http://studio.local:8000/v1"));
+        assert!(!is_local_or_lan_url("https://api.openai.com/v1"));
+        assert!(!is_local_or_lan_url("http://100.64.0.1:8000/v1"));
     }
 }
