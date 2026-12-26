@@ -8,7 +8,9 @@ use super::search::NodeMeta;
 use super::*;
 use crate::feature_switches::{Block, Feature};
 use crate::settings_frame::SettingEntry;
-use astarot_core::controller::messages::plan::free_graph::{FreeGraph, GraphNode, ports_for_kind};
+use astarot_core::controller::messages::plan::free_graph::{FreeGraph, GraphNode, ports_for_node};
+#[cfg(test)]
+use astarot_core::controller::messages::plan::free_graph::ports_for_kind;
 use inspector::InspectorAction;
 use ng::idle as words;
 
@@ -67,7 +69,7 @@ fn origins<'a>(graph: &'a FreeGraph, id: &str) -> Vec<&'a GraphNode> {
                 continue;
             }
             match graph.nodes.iter().find(|node| node.id == *from) {
-                Some(node) if ports_for_kind(&node.kind).0.is_empty() => found.push(node),
+                Some(node) if ports_for_node(node).0.is_empty() => found.push(node),
                 _ => next.push(from.clone()),
             }
         }

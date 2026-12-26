@@ -21,7 +21,9 @@ use astarot_platform::{DialogKey, DialogOutcome, DialogService, PickKind, PickRe
 use cpui::{FontWeight, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, setting_group, status_readout};
 
-use crate::node_graph::catalog::{PluginConsent, plugin_declared_node_lines, show_plugin_consent_body};
+use crate::node_graph::catalog::{
+    PluginConsent, plugin_capability_name, plugin_declared_node_lines, show_plugin_consent_body,
+};
 use crate::settings_frame::{PageUi, sections};
 
 /// Modal dialog key for confirming registration, update, or legacy copy permission.
@@ -375,7 +377,7 @@ impl PluginsPage {
                                                 Some(Ok(())) => {
                                                     status_readout(ui, theme, ReadoutTone::Info, &t::PLUGIN_READY.to_string());
                                                 }
-                                                Some(Err(Refusal::NotAllowed(_))) => {
+                                                Some(Err(Refusal::NotAllowed(_))) | Some(Err(Refusal::Capability)) => {
                                                     status_readout(ui, theme, ReadoutTone::Warning, &t::PLUGIN_MISSING.to_string());
                                                 }
                                                 Some(Err(_)) => {
@@ -411,6 +413,49 @@ impl PluginsPage {
                                                 }
                                             });
 
+                                            let capabilities = entry.manifest.required_capabilities();
+                                            if !capabilities.is_empty() {
+                                                ui.column().w_fill().gap(2.0).children(|ui| {
+                                                    ui.text(tr!(t::PLUGIN_DECLARED_CAPABILITIES))
+                                                        .w_fill()
+                                                        .text_size(theme.typography.description)
+                                                        .font_weight(FontWeight::SEMIBOLD);
+                                                    let cap_line: Vec<String> = capabilities
+                                                        .iter()
+                                                        .map(|cap| format!("{} ({})", plugin_capability_name(*cap), cap.as_str()))
+                                                        .collect();
+                                                    ui.text(&cap_line.join(" · "))
+                                                        .w_fill()
+                                                        .text_size(theme.typography.description)
+                                                        .text_color(theme.palette.secondary_text);
+                                                });
+                                            }
+
+                                            if !entry.manifest.actions.is_empty() {
+                                                let vr_badge = t::PLUGIN_VR_MENU_BADGE.to_string();
+                                                ui.column().w_fill().gap(2.0).children(|ui| {
+                                                    ui.text(tr!(t::PLUGIN_DECLARED_ACTIONS))
+                                                        .w_fill()
+                                                        .text_size(theme.typography.description)
+                                                        .font_weight(FontWeight::SEMIBOLD);
+                                                    for (idx, act) in entry.manifest.actions.iter().enumerate() {
+                                                        ui.key(("declared-action", idx), |ui| {
+                                                            let desc = act.description.trim();
+                                                            let line = match (act.vr_menu, desc.is_empty()) {
+                                                                (true, true) => format!("{} [{}]", act.label, vr_badge),
+                                                                (true, false) => format!("{} [{}] — {desc}", act.label, vr_badge),
+                                                                (false, true) => act.label.clone(),
+                                                                (false, false) => format!("{} — {desc}", act.label),
+                                                            };
+                                                            ui.text(&line)
+                                                                .w_fill()
+                                                                .text_size(theme.typography.description)
+                                                                .text_color(theme.palette.secondary_text);
+                                                        });
+                                                    }
+                                                });
+                                            }
+
                                             if !entry.manifest.files.is_empty() {
                                                 ui.column().w_fill().gap(2.0).children(|ui| {
                                                     ui.text(tr!(t::PLUGIN_BUNDLED_FILES))
@@ -435,7 +480,7 @@ impl PluginsPage {
                                                 .flex_wrap()
                                                 .gap(theme.spacing.small)
                                                 .children(|ui| {
-                                                    if matches!(status, Some(Err(Refusal::NotAllowed(_)))) {
+                                                    if matches!(status, Some(Err(Refusal::NotAllowed(_))) | Some(Err(Refusal::Capability))) {
                                                         let allow = ui
                                                             .button(t::PLUGIN_ALLOW_EXISTING.to_string())
                                                             .small()
@@ -634,7 +679,8 @@ impl PluginsPage {
         match asked {
             PluginConsent::Register { program, replace } => {
                 let is_update = replace.is_some();
-                match core.install_plugin(&program, replace.as_ref()) {
+                let confirmed = program.manifest.required_capabilities();
+                match core.install_plugin_with_consent(&program, replace.as_ref(), &confirmed) {
                     Ok(installed) => {
                         self.upsert_cached_entry(installed.entry.clone());
                         self.start_load(core);
@@ -657,17 +703,20 @@ impl PluginsPage {
                     }
                 }
             }
-            PluginConsent::Allow { entry, .. } => match core.allow_plugin(&entry) {
-                Ok(()) => {
-                    self.notice = None;
-                    self.upsert_cached_entry(entry.clone());
-                    self.start_load(core);
-                    self.events.push(PluginsEvent::Allowed(entry));
+            PluginConsent::Allow { entry, .. } => {
+                let confirmed = entry.manifest.required_capabilities();
+                match core.allow_plugin_with_consent(&entry, &confirmed) {
+                    Ok(()) => {
+                        self.notice = None;
+                        self.upsert_cached_entry(entry.clone());
+                        self.start_load(core);
+                        self.events.push(PluginsEvent::Allowed(entry));
+                    }
+                    Err(_) => {
+                        self.notice = Some((ReadoutTone::Warning, t::PLUGIN_DAMAGED.to_string()));
+                    }
                 }
-                Err(_) => {
-                    self.notice = Some((ReadoutTone::Warning, t::PLUGIN_DAMAGED.to_string()));
-                }
-            },
+            }
         }
     }
 }
@@ -1026,6 +1075,132 @@ mod tests {
         }
         assert_eq!(page.registered_count(Some(&core)), 1);
         assert!(!page.is_loading());
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn v3_plugin_consent_renders_capability_checkboxes_and_requires_all_before_install() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let (_dir, link) = setup();
+        let core = link.backend().core().clone();
+        let src = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "res.exe" } else { "res" };
+        let manifest = serde_json::json!({
+            "id": "org.example.stage4",
+            "version": "1.0.0",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 3,
+            "kind": "text.input",
+            "capabilities": ["resident", "input", "event", "actions", "network"],
+            "actions": [
+                {
+                    "id": "sync",
+                    "label": "Sync State",
+                    "description": "Push current state",
+                    "vr_menu": true
+                }
+            ],
+            "nodes": [
+                {
+                    "id": "feed",
+                    "name": "Chat Feed",
+                    "description": "Brings external chat text in",
+                    "category": "input",
+                    "kind": "text.input"
+                },
+                {
+                    "id": "watch",
+                    "name": "Speech Watcher",
+                    "description": "Subscribes to speech events",
+                    "category": "extension",
+                    "kind": "event.sink",
+                    "events": ["speech.start"]
+                }
+            ]
+        });
+        std::fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(src.path().join(prog), b"#!/bin/sh\nexit 0\n").unwrap();
+
+        let dialogs = Arc::new(QueuedDialogs::new());
+        let mut frame = SettingsFrame::new();
+        frame.open_page(PageId::Plugins);
+        let mut app = Harness {
+            frame,
+            page: PluginsPage::new(),
+            link: Arc::clone(&link),
+            dialogs: Arc::clone(&dialogs),
+            theme: SegalTheme::lilac(),
+        };
+        let mut ctx = Context::new(app.theme.to_cpui_theme());
+        let mut target = Offscreen::new(960.0, 960.0, 1.0).unwrap();
+        settle(&mut ctx, &mut target, &mut app);
+
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_CHOOSE.to_string());
+        let (key, _req) = dialogs.next_request(MAIN_WINDOW_SCOPE).expect("folder picker requested");
+        dialogs.finish(&key, DialogOutcome::Picked(vec![src.path().to_path_buf()]));
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert!(app.page.has_pending_consent());
+
+        let labels: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
+            .collect();
+        assert!(labels.iter().any(|l| l.contains("Chat Feed") && l.contains(&t::PLUGIN_KIND_TEXT_INPUT.to_string())), "{labels:?}");
+        assert!(labels.iter().any(|l| l.contains("Speech Watcher") && l.contains(&t::PLUGIN_KIND_EVENT_SINK.to_string())), "{labels:?}");
+        assert!(labels.iter().any(|l| l.contains("Sync State") && l.contains(&t::PLUGIN_VR_MENU_BADGE.to_string())), "{labels:?}");
+
+        // Expect 4 base + 5 declared capability checkboxes = 9 total.
+        let checkbox_count = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Role::CheckBox)
+            .count();
+        assert_eq!(checkbox_count, 9, "must show 4 base + 5 capability checkboxes");
+
+        // Tick 8 of 9 checkboxes -> Allow button must still be disabled.
+        let pending = app.page.pending_consent.as_mut().unwrap();
+        assert_eq!(pending.checks.len(), 9);
+        for check in pending.checks.iter_mut().take(8) {
+            *check = true;
+        }
+        let _ = ctx.frame(&mut target, &mut app);
+        let allow_disabled = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(&t::PLUGIN_ALLOW.to_string()))
+            .map(|(_, n)| n.is_disabled())
+            .expect("Allow button present");
+        assert!(allow_disabled, "Allow must stay disabled until every capability checkbox is checked");
+
+        // Tick the 9th checkbox and click Allow -> installs with consent.
+        app.page.pending_consent.as_mut().unwrap().checks[8] = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        let allow_disabled_now = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(&t::PLUGIN_ALLOW.to_string()))
+            .map(|(_, n)| n.is_disabled())
+            .expect("Allow button present");
+        assert!(!allow_disabled_now, "Allow must become enabled once all 9 checkboxes are checked");
+
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_ALLOW.to_string());
+        settle(&mut ctx, &mut target, &mut app);
+        assert!(!app.page.has_pending_consent());
+        assert_eq!(app.page.registered_count(Some(&core)), 1);
+        let entries = core.plugins().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(core.check_plugin(&entries[0]), Ok(()));
+
         let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 }

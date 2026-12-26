@@ -143,7 +143,7 @@ fn refusal(why: &Refusal) -> astarot_i18n::Key {
         Refusal::Received => t::PLUGIN_RECEIVED,
         Refusal::Off => t::PLUGIN_PATH_OFF,
         Refusal::ChainLimit => t::PLUGIN_CHAIN_LIMIT,
-        Refusal::Capability => t::PLUGIN_CHANGED,
+        Refusal::Capability => t::PLUGIN_CAPABILITY,
     }
 }
 impl Panel {
@@ -343,7 +343,7 @@ impl Panel {
                     .text_color(theme.palette.secondary_text);
             } else {
                 for e in entries.iter() {
-                    if e.manifest.protocol == 2 && !e.manifest.nodes.is_empty() {
+                    if e.manifest.protocol >= 2 && !e.manifest.nodes.is_empty() {
                         for decl in &e.manifest.nodes {
                             ui.key(("plugin-entry", &e.manifest.id, &decl.id), |ui| {
                                 let row_desc = if decl.description.trim().is_empty() {
@@ -993,7 +993,7 @@ impl NodeGraphViewState {
                 }
                 let mut refused = None;
                 for (node, on, existing_declared) in users {
-                    let target_declared = if entry.manifest.protocol == 2 {
+                    let target_declared = if entry.manifest.protocol >= 2 {
                         existing_declared
                             .as_deref()
                             .filter(|d| entry.manifest.declared_node(d).is_some())
@@ -1054,7 +1054,7 @@ impl NodeGraphViewState {
         self.plugins.invalidate_entries();
         self.plugins.checked = None;
         let mut p = self.current_project(projects);
-        let result = if entry.manifest.protocol == 2 && declared_node.is_none() {
+        let result = if entry.manifest.protocol >= 2 && declared_node.is_none() {
             entry.bind(&mut p, id)
         } else {
             entry.bind_node(&mut p, id, declared_node)
@@ -1087,7 +1087,8 @@ impl NodeGraphViewState {
         match asked {
             PluginConsent::Register { program, replace } => {
                 let is_update = replace.is_some();
-                match core.install_plugin(&program, replace.as_ref()) {
+                let confirmed = program.manifest.required_capabilities();
+                match core.install_plugin_with_consent(&program, replace.as_ref(), &confirmed) {
                     Ok(installed) => {
                         let event = if is_update {
                             PluginsEvent::Updated {
@@ -1107,19 +1108,22 @@ impl NodeGraphViewState {
                 entry,
                 turn_on,
                 declared_node,
-            } => match core.allow_plugin(&entry) {
-                Ok(()) if turn_on => {
-                    self.plugins.checked = None;
-                    let mut candidate = self.current_project(projects);
-                    if self.turn_plugin_on(&mut candidate, id) {
-                        self.commit_candidate_edit(candidate, projects);
+            } => {
+                let confirmed = entry.manifest.required_capabilities();
+                match core.allow_plugin_with_consent(&entry, &confirmed) {
+                    Ok(()) if turn_on => {
+                        self.plugins.checked = None;
+                        let mut candidate = self.current_project(projects);
+                        if self.turn_plugin_on(&mut candidate, id) {
+                            self.commit_candidate_edit(candidate, projects);
+                        }
                     }
+                    Ok(()) => {
+                        self.bind_plugin_node(id, &entry, declared_node.as_deref(), projects);
+                    }
+                    Err(_) => self.plugin_warning(t::PLUGIN_DAMAGED.to_string()),
                 }
-                Ok(()) => {
-                    self.bind_plugin_node(id, &entry, declared_node.as_deref(), projects);
-                }
-                Err(_) => self.plugin_warning(t::PLUGIN_DAMAGED.to_string()),
-            },
+            }
         }
     }
 

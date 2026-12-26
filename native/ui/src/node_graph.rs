@@ -40,6 +40,7 @@ use std::time::Instant;
 use astarot_core::controller::messages::plan::{Project, runtimes, workflow::{StartPrompt, StartChoice}};
 use astarot_core::controller::messages::plan::free_graph::{
     ConnectOutcome, GraphEditError, PortKind, WorkflowTemplate, default_xy, ports_for_kind,
+    ports_for_node, ports_for_plugin_role,
     requires_consent_kind,
 };
 use astarot_core::controller::messages::plan::view_state::{GraphViewState, SavedViewport, ZOOM_MAX, ZOOM_MIN};
@@ -1615,7 +1616,7 @@ impl NodeGraphViewState {
         };
         let target = wire.current();
         // The output is named where the node has more than one.
-        let several = project.graph.nodes.iter().find(|node| node.id == wire.from_node).is_some_and(|node| ports_for_kind(&node.kind).1.len() > 1);
+        let several = project.graph.nodes.iter().find(|node| node.id == wire.from_node).is_some_and(|node| ports_for_node(node).1.len() > 1);
         let from = end(&wire.from_node, PortDirection::Out, target.filter(|_| several).map(|to| (to.from_port.as_str(), to.port_kind)));
         let to = target.map_or_else(String::new, |to| end(&to.to_node, PortDirection::In, Some((to.to_port.as_str(), to.port_kind))));
         let (current, total) = (wire.candidate_index + 1, wire.candidates.len());
@@ -2236,7 +2237,16 @@ impl NodeGraphViewState {
         filter: &catalog::LinkReleaseFilter,
         projects: &Projects,
     ) {
-        let (in_ports, out_ports) = ports_for_kind(kind);
+        let (in_ports, out_ports) = if let Some(choice) = plugin {
+            let role = choice
+                .declared_node
+                .as_deref()
+                .and_then(|id| choice.entry.manifest.declared_node(id))
+                .and_then(|n| n.plugin_role());
+            ports_for_plugin_role(role)
+        } else {
+            ports_for_kind(kind)
+        };
         let target_port = match filter.dragged_from {
             PortDirection::Out => in_ports.iter().find(|p| p.kind == filter.port_kind),
             PortDirection::In => out_ports.iter().find(|p| p.kind == filter.port_kind),

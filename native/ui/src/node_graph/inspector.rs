@@ -703,7 +703,15 @@ fn connected_inputs_section(
     hint_row: &mut Option<Rect>,
     action: &mut Option<InspectorAction>,
 ) {
-    let (in_ports, _) = astarot_core::controller::messages::plan::free_graph::ports_for_kind(&meta.kind);
+    let (in_ports, _) = project
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.id == meta.id)
+        .map_or_else(
+            || astarot_core::controller::messages::plan::free_graph::ports_for_kind(&meta.kind),
+            astarot_core::controller::messages::plan::free_graph::ports_for_node,
+        );
     if !in_ports.iter().any(|p| p.allows_multiple_inputs()) {
         return;
     }

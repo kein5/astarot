@@ -4,10 +4,10 @@
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
     ADDABLE_NODE_KINDS, GraphEditError, GraphNode, NodeCategory, NodeConfigSummary, PortKind, WorkflowTemplate,
-    category_for_kind, is_server_kind, ports_for_kind, requires_consent_kind,
+    category_for_kind, is_server_kind, ports_for_kind, ports_for_plugin_role, requires_consent_kind,
 };
 use astarot_core::controller::messages::plan::runtimes::{self, RECOGNITION, Runtime, SPEECH};
-use astarot_core::plugin::{Candidate, Entry, Manifest, NodeCategoryTag};
+use astarot_core::plugin::{Candidate, Entry, Manifest, NodeCategoryTag, PluginCapability};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::speech_servers;
 use astarot_i18n::tr;
@@ -640,13 +640,15 @@ pub fn plugin_node_display_name(manifest: &Manifest, declared_node: Option<&str>
     } else {
         manifest.id.clone()
     };
-    let is_sink = declared_node
+    let role = declared_node
         .and_then(|id| manifest.declared_node(id))
-        .is_some_and(|node| node.is_sink());
-    if is_sink {
-        tr!(ng::runtime::PLUGIN_TEXT_SINK, name = name.as_str()).to_string()
-    } else {
-        tr!(ng::runtime::PLUGIN_TEXT_TRANSFORM, name = name.as_str()).to_string()
+        .and_then(|node| node.plugin_role());
+    match role {
+        Some("sink") => tr!(ng::runtime::PLUGIN_TEXT_SINK, name = name.as_str()).to_string(),
+        Some("input") => tr!(ng::runtime::PLUGIN_TEXT_INPUT, name = name.as_str()).to_string(),
+        Some("event_source") => tr!(ng::runtime::PLUGIN_EVENT_SOURCE, name = name.as_str()).to_string(),
+        Some("event_sink") => tr!(ng::runtime::PLUGIN_EVENT_SINK, name = name.as_str()).to_string(),
+        _ => tr!(ng::runtime::PLUGIN_TEXT_TRANSFORM, name = name.as_str()).to_string(),
     }
 }
 
@@ -771,7 +773,7 @@ impl AddNodeDialog {
             .collect();
 
         let plugin_tiles_exist = self.plugins.iter().any(|entry| {
-            entry.manifest.protocol == 1 || (entry.manifest.protocol == 2 && !entry.manifest.nodes.is_empty())
+            entry.manifest.protocol == 1 || (entry.manifest.protocol >= 2 && !entry.manifest.nodes.is_empty())
         });
 
         let mut entries: Vec<CatalogEntry> = self
@@ -787,61 +789,56 @@ impl AddNodeDialog {
             })
             .collect();
 
-        // Check port compatibility for Link Release mode against `core.plugin`.
-        let plugin_port_compatible = match mode {
-            AddDialogMode::LinkRelease(filter) => {
-                let (in_ports, out_ports) = ports_for_kind("core.plugin");
+        let plugin_aliases = alias_words("core.plugin");
+        let plugin_kind_name = display_kind_name("core.plugin");
+        let mut push_plugin = |entry: &Entry, declared_node: Option<String>, role: Option<&str>| {
+            if let AddDialogMode::LinkRelease(filter) = mode {
+                let (in_ports, out_ports) = ports_for_plugin_role(role);
                 let target_ports = match filter.dragged_from {
                     PortDirection::Out => in_ports,
                     PortDirection::In => out_ports,
                 };
-                target_ports.iter().any(|p| p.kind == filter.port_kind)
-            }
-            AddDialogMode::Palette | AddDialogMode::DirectPlace(_) => true,
-        };
-
-        if plugin_port_compatible {
-            let plugin_aliases = alias_words("core.plugin");
-            let plugin_kind_name = display_kind_name("core.plugin");
-            let mut push_plugin = |entry: &Entry, declared_node: Option<String>| {
-                let title = plugin_node_display_name(&entry.manifest, declared_node.as_deref());
-                let description = plugin_node_description(&entry.manifest, declared_node.as_deref());
-                let category = plugin_node_category(&entry.manifest, declared_node.as_deref());
-                if !tokens.is_empty() {
-                    let blob = normalize_search(&format!(
-                        "core.plugin {} {} {} {} {} {} {}",
-                        entry.manifest.id,
-                        declared_node.as_deref().unwrap_or(""),
-                        title,
-                        description,
-                        category_label(category),
-                        plugin_kind_name,
-                        plugin_aliases,
-                    ));
-                    if !tokens.iter().all(|tok| blob.contains(tok.as_str())) {
-                        return;
-                    }
+                if !target_ports.iter().any(|p| p.kind == filter.port_kind) {
+                    return;
                 }
-                entries.push(CatalogEntry {
-                    kind: "core.plugin".to_owned(),
+            }
+            let title = plugin_node_display_name(&entry.manifest, declared_node.as_deref());
+            let description = plugin_node_description(&entry.manifest, declared_node.as_deref());
+            let category = plugin_node_category(&entry.manifest, declared_node.as_deref());
+            if !tokens.is_empty() {
+                let blob = normalize_search(&format!(
+                    "core.plugin {} {} {} {} {} {} {}",
+                    entry.manifest.id,
+                    declared_node.as_deref().unwrap_or(""),
                     title,
                     description,
-                    category,
-                    plugin: Some(PluginNodeChoice {
-                        entry: entry.clone(),
-                        declared_node,
-                    }),
-                });
-            };
-
-            for entry in &self.plugins {
-                if entry.manifest.protocol == 2 && !entry.manifest.nodes.is_empty() {
-                    for node in &entry.manifest.nodes {
-                        push_plugin(entry, Some(node.id.clone()));
-                    }
-                } else if entry.manifest.protocol == 1 {
-                    push_plugin(entry, None);
+                    category_label(category),
+                    plugin_kind_name,
+                    plugin_aliases,
+                ));
+                if !tokens.iter().all(|tok| blob.contains(tok.as_str())) {
+                    return;
                 }
+            }
+            entries.push(CatalogEntry {
+                kind: "core.plugin".to_owned(),
+                title,
+                description,
+                category,
+                plugin: Some(PluginNodeChoice {
+                    entry: entry.clone(),
+                    declared_node,
+                }),
+            });
+        };
+
+        for entry in &self.plugins {
+            if entry.manifest.protocol >= 2 && !entry.manifest.nodes.is_empty() {
+                for node in &entry.manifest.nodes {
+                    push_plugin(entry, Some(node.id.clone()), node.plugin_role());
+                }
+            } else if entry.manifest.protocol == 1 {
+                push_plugin(entry, None, None);
             }
         }
 
@@ -859,8 +856,10 @@ impl AddNodeDialog {
             AddDialogMode::LinkRelease(f) => match (f.dragged_from, f.port_kind) {
                 (PortDirection::Out, PortKind::Audio) => ng::stage2::LINK_RELEASE_AUDIO_IN.to_string(),
                 (PortDirection::In, PortKind::Audio) => ng::stage2::LINK_RELEASE_AUDIO_OUT.to_string(),
-                (PortDirection::Out, _) => ng::stage2::LINK_RELEASE_TEXT_IN.to_string(),
-                (PortDirection::In, _) => ng::stage2::LINK_RELEASE_TEXT_OUT.to_string(),
+                (PortDirection::Out, PortKind::Event) => ng::stage2::LINK_RELEASE_EVENT_IN.to_string(),
+                (PortDirection::In, PortKind::Event) => ng::stage2::LINK_RELEASE_EVENT_OUT.to_string(),
+                (PortDirection::Out, PortKind::Text) => ng::stage2::LINK_RELEASE_TEXT_IN.to_string(),
+                (PortDirection::In, PortKind::Text) => ng::stage2::LINK_RELEASE_TEXT_OUT.to_string(),
             },
         };
         let matching = self.filtered_entries();
@@ -1057,12 +1056,37 @@ impl PluginConsent {
     }
 }
 
+/// Short localized label for one Stage 4 capability (ADR-034, Decision 10).
+pub fn plugin_capability_name(cap: PluginCapability) -> astarot_i18n::Key {
+    match cap {
+        PluginCapability::Resident => ng::stage2::PLUGIN_CAP_RESIDENT_NAME,
+        PluginCapability::Input => ng::stage2::PLUGIN_CAP_INPUT_NAME,
+        PluginCapability::Event => ng::stage2::PLUGIN_CAP_EVENT_NAME,
+        PluginCapability::Actions => ng::stage2::PLUGIN_CAP_ACTIONS_NAME,
+        PluginCapability::Network => ng::stage2::PLUGIN_CAP_NETWORK_NAME,
+    }
+}
+
+/// Consent checkbox text for one Stage 4 capability (ADR-034, Decision 10).
+pub fn plugin_capability_check(cap: PluginCapability) -> astarot_i18n::Key {
+    match cap {
+        PluginCapability::Resident => ng::stage2::PLUGIN_CAP_RESIDENT_CHECK,
+        PluginCapability::Input => ng::stage2::PLUGIN_CAP_INPUT_CHECK,
+        PluginCapability::Event => ng::stage2::PLUGIN_CAP_EVENT_CHECK,
+        PluginCapability::Actions => ng::stage2::PLUGIN_CAP_ACTIONS_CHECK,
+        PluginCapability::Network => ng::stage2::PLUGIN_CAP_NETWORK_CHECK,
+    }
+}
+
 /// The node names and functional types that a plugin declares, for the registration consent modal
 /// (Decision 3) and the Plugins settings page.
 pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> {
     let transform_label = ng::stage2::PLUGIN_KIND_TEXT_FINAL.to_string();
     let sink_label = ng::stage2::PLUGIN_KIND_TEXT_SINK.to_string();
-    if manifest.protocol == 2 && !manifest.nodes.is_empty() {
+    let input_label = ng::stage2::PLUGIN_KIND_TEXT_INPUT.to_string();
+    let event_source_label = ng::stage2::PLUGIN_KIND_EVENT_SOURCE.to_string();
+    let event_sink_label = ng::stage2::PLUGIN_KIND_EVENT_SINK.to_string();
+    if manifest.protocol >= 2 && !manifest.nodes.is_empty() {
         manifest
             .nodes
             .iter()
@@ -1072,10 +1096,12 @@ pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> 
                 } else {
                     node.name.clone()
                 };
-                let label = if node.is_sink() {
-                    sink_label.clone()
-                } else {
-                    transform_label.clone()
+                let label = match node.plugin_role() {
+                    Some("sink") => sink_label.clone(),
+                    Some("input") => input_label.clone(),
+                    Some("event_source") => event_source_label.clone(),
+                    Some("event_sink") => event_sink_label.clone(),
+                    _ => transform_label.clone(),
                 };
                 (name, label)
             })
@@ -1090,8 +1116,9 @@ pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> 
     }
 }
 
-/// Renders the body of the plugin permission dialog: program metadata, declared nodes list,
-/// four checkboxes, trust warning and Don't allow / Allow buttons.
+/// Renders the body of the plugin permission dialog: program metadata, declared nodes,
+/// declared capabilities/actions, base + capability checkboxes, trust warning and
+/// Don't allow / Allow buttons.
 /// Returns `Some(true)` on Allow, `Some(false)` on Don't allow, or `None` while open.
 pub fn show_plugin_consent_body(
     ui: &mut Ui<'_>,
@@ -1103,89 +1130,163 @@ pub fn show_plugin_consent_body(
     let mut decision = None;
     let (info, sha256) = plugin.program();
     let (first, rest) = sha256.split_at_checked(32).unwrap_or((sha256, ""));
-    for line in [
-        format!("{} {} · {}", info.id, info.version, info.license),
-        info.program.clone(),
-        format!("SHA-256   {first}"),
-        rest.to_owned(),
-    ] {
-        ui.text(&line).w_fill().text_size(theme.typography.description);
-    }
-
-    // Declared nodes and functional types (Decision 3).
-    let declared = plugin_declared_node_lines(info);
-    ui.column()
-        .w_fill()
-        .bg(theme.palette.surface)
-        .rounded(theme.radii.control)
-        .border(1.0, theme.palette.border)
-        .p(theme.spacing.small)
-        .gap(theme.spacing.xsmall)
-        .children(|ui| {
-            ui.text(ng::stage2::PLUGIN_DECLARED_NODES)
-                .w_fill()
-                .text_size(theme.typography.description)
-                .font_weight(FontWeight::SEMIBOLD);
-            for (idx, (name, kind)) in declared.iter().enumerate() {
-                ui.key(("plugin-consent-node", idx), |ui| {
-                    ui.text(&format!("{name} · {kind}"))
-                        .w_fill()
-                        .text_size(theme.typography.description)
-                        .text_color(theme.palette.secondary_text);
-                });
-            }
-        });
-
-    if !info.files.is_empty() {
-        ui.column()
-            .w_fill()
-            .bg(theme.palette.surface)
-            .rounded(theme.radii.control)
-            .border(1.0, theme.palette.border)
-            .p(theme.spacing.small)
-            .gap(theme.spacing.xsmall)
-            .children(|ui| {
-                ui.text(ng::stage2::PLUGIN_BUNDLED_FILES)
-                    .w_fill()
-                    .text_size(theme.typography.description)
-                    .font_weight(FontWeight::SEMIBOLD);
-                for (idx, file) in info.files.iter().enumerate() {
-                    ui.key(("plugin-consent-file", idx), |ui| {
-                        let short = &file.sha256[..file.sha256.len().min(12)];
-                        ui.text(&format!("{} · {short}…", file.path))
-                            .w_fill()
-                            .mono()
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.secondary_text);
-                    });
-                }
-            });
-    }
-
-    let items = [
+    let capabilities = info.required_capabilities();
+    let mut items = vec![
         ng::stage2::PLUGIN_DATA.to_string(),
         ng::stage2::PLUGIN_RIGHTS.to_string(),
         ng::stage2::PLUGIN_BOTH_SIDES.to_string(),
         ng::stage2::PLUGIN_ONCE.to_string(),
     ];
+    for cap in &capabilities {
+        items.push(plugin_capability_check(*cap).to_string());
+    }
     checks.resize(items.len(), false);
-    ui.column()
-        .w_fill()
-        .bg(theme.palette.surface)
-        .rounded(theme.radii.control)
-        .border(1.0, theme.palette.border)
-        .p(theme.spacing.small)
-        .gap(theme.spacing.small)
-        .children(|ui| {
-            for (i, label) in items.iter().enumerate() {
-                ui.key(("ng-consent-check", i), |ui| {
-                    let resp = crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false);
-                    if let Some(stops) = stops.as_deref_mut() {
-                        stops.add(&resp);
+
+    // Keep the trust warning and Allow / Don't allow buttons pinned below the scrollable details so
+    // capability-rich protocol v3 manifests never push the action buttons off-screen.
+    let body_max_h = (ui.window_size().1 - 240.0).clamp(200.0, 440.0);
+    ui.scroll().w_fill().max_h(body_max_h).children(|ui| {
+        ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+            for line in [
+                format!(
+                    "{} {} · {} · {}",
+                    info.id,
+                    info.version,
+                    info.license,
+                    tr!(ng::stage2::PLUGIN_PROTOCOL_LABEL, version = info.protocol)
+                ),
+                info.program.clone(),
+                format!("SHA-256   {first}"),
+                rest.to_owned(),
+            ] {
+                ui.text(&line).w_fill().text_size(theme.typography.description);
+            }
+
+            // Declared nodes and functional types (Decision 3).
+            let declared = plugin_declared_node_lines(info);
+            ui.column()
+                .w_fill()
+                .bg(theme.palette.surface)
+                .rounded(theme.radii.control)
+                .border(1.0, theme.palette.border)
+                .p(theme.spacing.small)
+                .gap(theme.spacing.xsmall)
+                .children(|ui| {
+                    ui.text(ng::stage2::PLUGIN_DECLARED_NODES)
+                        .w_fill()
+                        .text_size(theme.typography.description)
+                        .font_weight(FontWeight::SEMIBOLD);
+                    for (idx, (name, kind)) in declared.iter().enumerate() {
+                        ui.key(("plugin-consent-node", idx), |ui| {
+                            ui.text(&format!("{name} · {kind}"))
+                                .w_fill()
+                                .text_size(theme.typography.description)
+                                .text_color(theme.palette.secondary_text);
+                        });
                     }
                 });
+
+            if !capabilities.is_empty() {
+                ui.column()
+                    .w_fill()
+                    .bg(theme.palette.surface)
+                    .rounded(theme.radii.control)
+                    .border(1.0, theme.palette.border)
+                    .p(theme.spacing.small)
+                    .gap(theme.spacing.xsmall)
+                    .children(|ui| {
+                        ui.text(ng::stage2::PLUGIN_DECLARED_CAPABILITIES)
+                            .w_fill()
+                            .text_size(theme.typography.description)
+                            .font_weight(FontWeight::SEMIBOLD);
+                        let labels: Vec<String> = capabilities
+                            .iter()
+                            .map(|cap| format!("{} ({})", plugin_capability_name(*cap), cap.as_str()))
+                            .collect();
+                        ui.text(&labels.join(" · "))
+                            .w_fill()
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.secondary_text);
+                    });
             }
+
+            if !info.actions.is_empty() {
+                let vr_badge = ng::stage2::PLUGIN_VR_MENU_BADGE.to_string();
+                ui.column()
+                    .w_fill()
+                    .bg(theme.palette.surface)
+                    .rounded(theme.radii.control)
+                    .border(1.0, theme.palette.border)
+                    .p(theme.spacing.small)
+                    .gap(theme.spacing.xsmall)
+                    .children(|ui| {
+                        ui.text(ng::stage2::PLUGIN_DECLARED_ACTIONS)
+                            .w_fill()
+                            .text_size(theme.typography.description)
+                            .font_weight(FontWeight::SEMIBOLD);
+                        for (idx, act) in info.actions.iter().enumerate() {
+                            ui.key(("plugin-consent-action", idx), |ui| {
+                                let desc = act.description.trim();
+                                let line = match (act.vr_menu, desc.is_empty()) {
+                                    (true, true) => format!("{} [{}]", act.label, vr_badge),
+                                    (true, false) => format!("{} [{}] — {desc}", act.label, vr_badge),
+                                    (false, true) => act.label.clone(),
+                                    (false, false) => format!("{} — {desc}", act.label),
+                                };
+                                ui.text(&line)
+                                    .w_fill()
+                                    .text_size(theme.typography.description)
+                                    .text_color(theme.palette.secondary_text);
+                            });
+                        }
+                    });
+            }
+
+            if !info.files.is_empty() {
+                ui.column()
+                    .w_fill()
+                    .bg(theme.palette.surface)
+                    .rounded(theme.radii.control)
+                    .border(1.0, theme.palette.border)
+                    .p(theme.spacing.small)
+                    .gap(theme.spacing.xsmall)
+                    .children(|ui| {
+                        ui.text(ng::stage2::PLUGIN_BUNDLED_FILES)
+                            .w_fill()
+                            .text_size(theme.typography.description)
+                            .font_weight(FontWeight::SEMIBOLD);
+                        for (idx, file) in info.files.iter().enumerate() {
+                            ui.key(("plugin-consent-file", idx), |ui| {
+                                let short = &file.sha256[..file.sha256.len().min(12)];
+                                ui.text(&format!("{} · {short}…", file.path))
+                                    .w_fill()
+                                    .mono()
+                                    .text_size(theme.typography.description)
+                                    .text_color(theme.palette.secondary_text);
+                            });
+                        }
+                    });
+            }
+
+            ui.column()
+                .w_fill()
+                .bg(theme.palette.surface)
+                .rounded(theme.radii.control)
+                .border(1.0, theme.palette.border)
+                .p(theme.spacing.small)
+                .gap(theme.spacing.small)
+                .children(|ui| {
+                    for (i, label) in items.iter().enumerate() {
+                        ui.key(("ng-consent-check", i), |ui| {
+                            let resp = crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false);
+                            if let Some(stops) = stops.as_deref_mut() {
+                                stops.add(&resp);
+                            }
+                        });
+                    }
+                });
         });
+    });
 
     status_readout(ui, theme, ReadoutTone::Warning, &ng::stage2::PLUGIN_TRUST.to_string());
 
@@ -2000,5 +2101,125 @@ mod tests {
             (ng::settings::value::MODEL, "Irodori-TTS-v5-Small-PDD-4step-Q8_0".into()),
             (ng::settings::value::PROCESSOR, "CPU".into()),
         ]);
+    }
+
+    #[test]
+    fn add_node_dialog_filters_v3_plugin_roles_for_text_and_event_link_release() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = astarot_core::backend::Options::new(Environment {
+            version: "0.11.0-test".into(),
+            state_dir: dir.path().into(),
+            data_dir: dir.path().into(),
+            app_dir: dir.path().into(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        });
+        options.logs = false;
+        let link = crate::core_link::CoreLink::start(options, crate::core_link::Hooks::default());
+        let core = link.backend().core();
+
+        let src = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "s4.exe" } else { "s4" };
+        let manifest = json!({
+            "id": "org.example.stage4roles",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 3,
+            "kind": "text.input",
+            "capabilities": ["resident", "input", "event"],
+            "nodes": [
+                {"id": "inp", "name": "Feed In", "category": "input", "kind": "text.input"},
+                {"id": "snk", "name": "Log Out", "category": "sink", "kind": "text.sink"},
+                {"id": "esrc", "name": "Emit Ev", "category": "extension", "kind": "event.source"},
+                {"id": "esnk", "name": "Recv Ev", "category": "extension", "kind": "event.sink", "events": ["speech.start"]}
+            ]
+        });
+        std::fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(src.path().join(prog), b"#!/bin/sh\nexit 0\n").unwrap();
+        let candidate = Candidate::read(src.path()).unwrap();
+        let caps = candidate.manifest.required_capabilities();
+        let v3 = core.install_plugin_with_consent(&candidate, None, &caps).unwrap().entry;
+
+        let mut dialog = AddNodeDialog {
+            plugins: vec![v3],
+            ..AddNodeDialog::default()
+        };
+        dialog.open(AddDialogMode::Palette);
+        let all: Vec<_> = dialog.filtered_entries().into_iter().filter(|e| e.plugin.is_some()).collect();
+        assert_eq!(all.len(), 4);
+        assert_eq!(all[0].category, NodeCategory::Input);
+        assert_eq!(all[0].title, "Text input (Feed In)");
+        assert_eq!(all[1].category, NodeCategory::Output);
+        assert_eq!(all[1].title, "Output sink (Log Out)");
+        assert_eq!(all[2].title, "Event source (Emit Ev)");
+        assert_eq!(all[3].title, "Event receiver (Recv Ev)");
+
+        // Dragging from a Text output should match text.sink (has Text in), NOT text.input.
+        dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
+            from_node: "in.chat".into(),
+            from_port: "text".into(),
+            dragged_from: PortDirection::Out,
+            port_kind: PortKind::Text,
+            drop_graph_xy: [200, 200],
+        }));
+        let ids: Vec<_> = dialog
+            .filtered_entries()
+            .into_iter()
+            .filter_map(|e| e.plugin.and_then(|p| p.declared_node))
+            .collect();
+        assert_eq!(ids, vec!["snk".to_owned()]);
+
+        // Dragging from a Text input should match text.input (has Text out), NOT text.sink.
+        dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
+            from_node: "out.caption".into(),
+            from_port: "text".into(),
+            dragged_from: PortDirection::In,
+            port_kind: PortKind::Text,
+            drop_graph_xy: [200, 200],
+        }));
+        let ids: Vec<_> = dialog
+            .filtered_entries()
+            .into_iter()
+            .filter_map(|e| e.plugin.and_then(|p| p.declared_node))
+            .collect();
+        assert_eq!(ids, vec!["inp".to_owned()]);
+
+        // Dragging from an Event output should match event.sink only.
+        dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
+            from_node: "p.src".into(),
+            from_port: "event".into(),
+            dragged_from: PortDirection::Out,
+            port_kind: PortKind::Event,
+            drop_graph_xy: [200, 200],
+        }));
+        let ids: Vec<_> = dialog
+            .filtered_entries()
+            .into_iter()
+            .filter_map(|e| e.plugin.and_then(|p| p.declared_node))
+            .collect();
+        assert_eq!(ids, vec!["esnk".to_owned()]);
+
+        // Dragging from an Event input should match event.source only.
+        dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
+            from_node: "p.snk".into(),
+            from_port: "event".into(),
+            dragged_from: PortDirection::In,
+            port_kind: PortKind::Event,
+            drop_graph_xy: [200, 200],
+        }));
+        let ids: Vec<_> = dialog
+            .filtered_entries()
+            .into_iter()
+            .filter_map(|e| e.plugin.and_then(|p| p.declared_node))
+            .collect();
+        assert_eq!(ids, vec!["esrc".to_owned()]);
+
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 }

@@ -26,6 +26,7 @@ use astarot_core::errors::{Area, Category, Family, UiErrorCode, feature_of, is_o
 use astarot_i18n::errors::{self, ErrorContext};
 use astarot_i18n::keys::cpui::realtime as realtime_text;
 use astarot_i18n::keys::cpui::settings::updater as updater_text;
+use astarot_i18n::keys::node_graph::stage2 as plugin_text;
 use astarot_i18n::keys::realtime::mic_wait;
 use astarot_i18n::keys::{common_error, common_warning, realtime_toggle};
 use astarot_i18n::keys::voice_ui::{self, unread};
@@ -295,6 +296,42 @@ fn told(push: &Push) -> Option<Notice> {
         "/run/config_file_unreadable" => {
             let text = words(common_warning::CONFIG_FILE_UNREADABLE, result, &[("file", field(result, "backup").unwrap_or_default())]);
             Some(Notice { tone: NoticeTone::Warning, text, key: push.endpoint.clone(), sticky: true, replaces: None })
+        }
+        "/run/plugin_notice" => {
+            let message = result.get("message").and_then(Value::as_str).map(str::trim).filter(|m| !m.is_empty())?;
+            let plugin = field(result, "plugin_id").or_else(|| field(result, "node")).unwrap_or_default();
+            let node = field(result, "node").unwrap_or_default();
+            let level = result.get("level").and_then(Value::as_str).unwrap_or("info");
+            let (tone, sticky) = match level {
+                "error" => (NoticeTone::Failed, true),
+                "warning" => (NoticeTone::Warning, false),
+                _ => (NoticeTone::Info, false),
+            };
+            let text = tr!(plugin_text::PLUGIN_NOTICE_PREFIX, plugin = plugin.as_str(), message = message).to_string();
+            Some(Notice {
+                tone,
+                text,
+                key: format!("plugin_notice:{plugin}:{node}"),
+                sticky,
+                replaces: None,
+            })
+        }
+        "/run/plugin_fault" => {
+            let plugin = field(result, "plugin_id").or_else(|| field(result, "node")).unwrap_or_default();
+            let node = field(result, "node").unwrap_or_default();
+            let reason = match result.get("reason").and_then(Value::as_str).unwrap_or_default() {
+                "Permission" => plugin_text::PLUGIN_INVALID_GRANT,
+                "Rewired" => plugin_text::PLUGIN_REWIRED,
+                "Size" => plugin_text::PLUGIN_SIZE,
+                "Timeout" => plugin_text::PLUGIN_TIMEOUT,
+                "Exit" => plugin_text::PLUGIN_EXIT,
+                "Output" => plugin_text::PLUGIN_OUTPUT,
+                "Busy" => plugin_text::PLUGIN_BUSY,
+                _ => plugin_text::PLUGIN_STOPPED,
+            }
+            .to_string();
+            let text = tr!(plugin_text::PLUGIN_FAULT_NOTICE, plugin = plugin.as_str(), reason = reason).to_string();
+            Some(failed(text, format!("plugin_fault:{plugin}:{node}"), true))
         }
         _ => None,
     }
@@ -641,5 +678,40 @@ mod tests {
         assert_eq!(startup_failure_reason(124), common_error::BACKEND_STARTUP_REASON_TIMEOUT.to_string());
         assert!(startup_failure_reason(3).contains("code 3"));
         assert!(stopped_notice(1).sticky);
+    }
+
+    #[test]
+    fn plugin_notice_and_fault_pushes_become_notices() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let info = notice_of(&push(
+            200,
+            "/run/plugin_notice",
+            json!({ "plan": 1, "node": "p1", "plugin_id": "org.example.res", "level": "info", "message": "Connected" }),
+        ))
+        .unwrap();
+        assert_eq!(info.tone, NoticeTone::Info);
+        assert!(!info.sticky);
+        assert_eq!(info.key, "plugin_notice:org.example.res:p1");
+        assert!(info.text.contains("org.example.res") && info.text.contains("Connected"), "{info:?}");
+
+        let err = notice_of(&push(
+            200,
+            "/run/plugin_notice",
+            json!({ "plan": 1, "node": "p1", "plugin_id": "org.example.res", "level": "error", "message": "Auth expired" }),
+        ))
+        .unwrap();
+        assert_eq!(err.tone, NoticeTone::Failed);
+        assert!(err.sticky);
+
+        let fault = notice_of(&push(
+            200,
+            "/run/plugin_fault",
+            json!({ "plan": 1, "node": "p1", "plugin_id": "org.example.res", "reason": "Exit" }),
+        ))
+        .unwrap();
+        assert_eq!(fault.tone, NoticeTone::Failed);
+        assert!(fault.sticky);
+        assert_eq!(fault.key, "plugin_fault:org.example.res:p1");
+        assert!(fault.text.contains("org.example.res") && fault.text.contains("Program failed"), "{fault:?}");
     }
 }
