@@ -826,7 +826,20 @@ fn show_ram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &R
     page.tab_stop(&bar);
     if snap.outlook.is_some() {
         let words = forecast_words(&data, forecast_when(preview));
-        page.tab_stop(&quiet_line_with_hint(ui, theme, &words, &forecast_hint()));
+        let hint = forecast_hint();
+        let mut tip = None;
+        ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+            ui.row().items_center().gap(theme.spacing.xsmall + 2.0).children(|ui| {
+                quiet_line(ui, theme, &words);
+                tip = Some(info(ui, theme, &words, &hint));
+            });
+            if data.estimate_has_unmeasured {
+                badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
+            }
+        });
+        if let Some(tip) = tip {
+            page.tab_stop(&tip);
+        }
         estimated_bar(ui, theme, &data, &ruler, &words);
     }
 }
