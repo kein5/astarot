@@ -4,20 +4,23 @@ status: accepted
 era: rust-core
 validity: current
 implementation_status: partial
-implementation_checked: 2026-12-26
-implementation_note: 設定の「プラグイン」専用ページ（PageId::Plugins）、プロトコルv2マニフェストの複数ノード宣言、登録同意画面での宣言ノード・付属ファイル一覧表示、「ノードを追加」への統合、宣言的非秘密パラメーターの自動生成UIと実行時受け渡し（秘密遮断境界つき）、ディレクトリ型パッケージの付属ファイル検証、ワークフロー共有への非秘密パラメーター持ち出し、開発者ガイド・テンプレート・ローカル検証コマンド、Linux実機受け入れ試験の項目まで実装済み。Windows配布物での実機登録と停止確認は未確認。
+implementation_checked: 2026-12-27
+implementation_note: 設定の「プラグイン」専用ページ（PageId::Plugins）、プロトコルv2マニフェストの複数ノード宣言、登録同意画面での宣言ノード・付属ファイル一覧表示、「ノードを追加」への統合、宣言的非秘密パラメーターの自動生成UIと実行時受け渡し（秘密遮断境界つき）、ディレクトリ型パッケージおよび単一オフラインアーカイブ（.astarot-plugin）のメモリ上ハッシュ・能力検証とファイル選択・ドラッグ＆ドロップ導入、開発者向けRust SDK（native/plugin-sdk）・公式サンプル集（Rust/Go）・ローカル検証/梱包コマンド（astarot-cli plugin validate/pack）、ワークフロー共有への非秘密パラメーター持ち出し、Linux実機受け入れ試験の項目まで実装済み。Windows配布物での実機登録と停止確認は未確認。
 evidence:
   - docs/adr/adr-023-final-text-plugins.md
   - docs/spec/external-interfaces.md
   - docs/spec/workflows.md
   - docs/spec/contracts.md
   - docs/internals/plugin-development.md
+  - native/core/src/plugin/archive.rs
   - native/core/src/plugin/params.rs
   - native/core/src/plugin/registry.rs
   - native/core/src/plugin/route.rs
   - native/core/src/plugin/text_runner.rs
   - native/core/src/controller/messages/plan/share.rs
   - native/graph-cli/src/main.rs
+  - native/plugin-sdk/src/lib.rs
+  - native/plugin-sdk/tests/samples_end_to_end.rs
   - native/ui/src/plugins_page.rs
   - native/ui/src/settings_frame/pages.rs
   - native/ui/src/node_graph/catalog.rs

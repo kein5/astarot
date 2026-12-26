@@ -173,6 +173,7 @@ paths = [
     "native/openvr-client",
     "native/overlay",
     "native/platform",
+    "native/plugin-sdk",
     "native/rvc-runtime",
     "native/segal-cpui",
     "native/server-runner",
