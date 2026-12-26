@@ -139,6 +139,8 @@ pub struct LiveAudienceSummary {
     pub failed: Vec<(crate::feature_switches::Feature, String)>,
     /// Whether speaker listening (`core.running_features()[2]`) is actively feeding captions.
     pub listening_live: bool,
+    /// Display name of the target application while per-app speaker capture is waiting for it to start.
+    pub speaker_app_waiting: Option<String>,
     /// Whether OCR chat reading (`core.running_features()[3]`) is actively feeding captions.
     pub ocr_live: bool,
     /// Whether TTS (`core.running_features()[4]`) is actively running on the host.
@@ -1016,6 +1018,13 @@ impl NodeGraphViewState {
                     "core.speaker" => cx.audience.speaker_level,
                     _ => None,
                 };
+                if card.kind == "core.speaker"
+                    && let Some(app) = &cx.audience.speaker_app_waiting
+                {
+                    let waiting = astarot_i18n::tr!(ng::settings::SPEAKER_APP_WAITING, app = app.as_str()).to_string();
+                    card.waiting = Some(waiting.clone());
+                    card.status_line = catalog::format_card_status_line(&card.kind, card.card_state, &waiting);
+                }
             } else if displayed_is_active {
                 card.show_start(cx.audience);
             }

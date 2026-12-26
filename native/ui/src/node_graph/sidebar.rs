@@ -1143,6 +1143,7 @@ impl LiveAudienceSummary {
             summary.active_routes.push(words::UNCERTAIN.to_string());
         }
         summary.listening_live = listening_on;
+        summary.speaker_app_waiting = core.speaker_app_waiting().map(|app| app.display_label().to_owned());
         summary.ocr_live = ocr_on;
         if summary.mic_captions_live || (!summary.captions_off && captions_live(&default, project, listening_on, ocr_on)) {
             summary.captions_live = true;

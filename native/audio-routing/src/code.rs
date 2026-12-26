@@ -129,6 +129,7 @@ codes! {
     OutputWriteInvalid = "output_write_invalid" => Speech, Output;
 
     // What a capture for speech recognition may say (`capture_error_code`); anything else it says is `asr_capture_failed`.
+    AsrCaptureAppLoopbackUnsupported = "asr_capture_app_loopback_unsupported" => Control, Capture;
     AsrCaptureBufferCorrupted = "asr_capture_buffer_corrupted" => Control, Capture;
     AsrCaptureBufferInvalid = "asr_capture_buffer_invalid" => Control, Capture;
     AsrCaptureClockChanged = "asr_capture_clock_changed" => Control, Capture;

@@ -531,6 +531,7 @@ A node's card can open its main settings. Which cards are open stays in memory f
 | Key | Node | Value |
 |---|---|---|
 | `device` | `core.mic`, `core.speaker` | `{"auto": true}` for the default device of the OS, or `{"auto": false, "id": "...", "name": "...", "host": "..."}` |
+| `app` | `core.speaker` | `{"executable": "...", "label": "..."}` to capture only one application's playback instead of an output device. Stays out of exported files |
 | `device` | `core.output` | `{"id": "...", "name": "..."}` |
 | `languagePreset` | `core.translate` | `"1"`, `"2"` or `"3"`: a language preset of the workflow, with its languages and its translator |
 | `voice` | `core.tts.speechcpp`, `core.tts.irodori_cpu`, and the text to speech nodes of earlier files | A name of up to 128 characters. `none` reads without a reference recording |
@@ -1224,6 +1225,7 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 | キー | ノード | 値 |
 |---|---|---|
 | `device` | `core.mic`、`core.speaker` | OSの既定のデバイスなら `{"auto": true}`、選んだデバイスなら `{"auto": false, "id": "...", "name": "...", "host": "..."}` |
+| `app` | `core.speaker` | 出力デバイス全体の代わりに特定のアプリケーションの再生音だけを取り込むときの `{"executable": "...", "label": "..."}`。書き出したファイルには入れない |
 | `device` | `core.output` | `{"id": "...", "name": "..."}` |
 | `languagePreset` | `core.translate` | `"1"`、`"2"`、`"3"`。ワークフローの言語プリセットの番号で、言語と翻訳エンジンが決まる |
 | `voice` | `core.tts.speechcpp`、`core.tts.irodori_cpu` と、以前のファイルの読み上げのノード | 128文字までの名前。`none` は参照音声なし |

@@ -6,6 +6,7 @@
 //! identity Python gave it (`mic:Windows WASAPI:<endpoint id>`,
 //! `speaker:<host index>:<endpoint id>`).
 
+pub mod app_capture;
 pub mod capture;
 pub mod output;
 

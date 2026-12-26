@@ -160,6 +160,8 @@ fn listed_before(area: &str, code: &str) -> Option<&'static str> {
             &[
                 "realtime_session_failed", "realtime_capture_failed", "realtime_capture_stop_failed", "realtime_asr_timeout",
                 "asr_capture_start_timeout", "asr_capture_stream_create_failed",
+                // Per-app speaker capture on an unsupported OS (e.g., Windows prior to 10 2004).
+                "asr_capture_app_loopback_unsupported",
                 // Its own code since 2026-12-24: it was `realtime_session_failed`.
                 "realtime_audio_late",
             ],

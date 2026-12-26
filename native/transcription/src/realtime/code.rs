@@ -37,6 +37,7 @@ astarot_error_codes::code_table! {
         RealtimeCaptureStopFailed = "realtime_capture_stop_failed";
         AsrCaptureStartTimeout = "asr_capture_start_timeout";
         AsrCaptureStreamCreateFailed = "asr_capture_stream_create_failed";
+        AsrCaptureAppLoopbackUnsupported = "asr_capture_app_loopback_unsupported";
 
         // The delivery of the finals: a queue that is full, and a final whose processing failed.
         RealtimeFinalQueueFull = "realtime_final_queue_full";
@@ -80,6 +81,7 @@ mod tests {
                 "realtime_capture_stop_failed",
                 "asr_capture_start_timeout",
                 "asr_capture_stream_create_failed",
+                "asr_capture_app_loopback_unsupported",
             ]
         );
         for &code in Code::ALL {
@@ -90,7 +92,7 @@ mod tests {
 
     #[test]
     fn the_two_failed_opens_are_the_audio_routes_codes_too() {
-        for code in [Code::AsrCaptureStartTimeout, Code::AsrCaptureStreamCreateFailed] {
+        for code in [Code::AsrCaptureStartTimeout, Code::AsrCaptureStreamCreateFailed, Code::AsrCaptureAppLoopbackUnsupported] {
             assert!(astarot_audio_routing::Code::from_wire(code.as_str()).is_some(), "{code}");
         }
     }
