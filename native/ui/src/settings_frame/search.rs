@@ -87,6 +87,8 @@ pub mod sections {
     pub const ADVANCED_RVC: &str = "advanced_rvc";
     /// Safe mode, and what its limit leaves of each memory (#1971).
     pub const ADVANCED_SAFE_MODE: &str = "advanced_safe_mode";
+    /// Opt-in live CLI control and per-stage capability switches (ADR-029).
+    pub const ADVANCED_LIVE_CLI: &str = "advanced_live_cli";
     /// Resources page: safe mode controls and budget reserve.
     pub const RESOURCES_SAFE_MODE: &str = "resources_safe_mode";
     /// Resources page: features currently held off by safe mode and session hold history.
@@ -916,14 +918,14 @@ pub const SETTINGS: &[SettingEntry] = &[
     entry("tts.output_device", PageId::Tts, sections::TTS_MAIN, voice::OUTPUT_DEVICE, Some(voice_ui::OUTPUT_HINT), &[voice::REFRESH]),
     // The engines one installs are found by their names too, as the choice lists them.
     SettingEntry {
-        names: &["VOICEVOX", "COEIROINK", "AivisSpeech", "SHAREVOX"],
+        names: &["irodori-cpu", "VOICEVOX", "COEIROINK", "AivisSpeech", "SHAREVOX"],
         ..entry(
             "tts.engine",
             PageId::Tts,
             sections::TTS_ENGINE,
             voice_ui::engine::LABEL,
             Some(voice_ui::engine::DESCRIPTION_SPEECHCPP),
-            &[voice_ui::engine::SPEECHCPP, voice_ui::engine::VOICEVOX_CORE, voice_ui::engine::VOICEVOX_EXTERNAL, voice_ui::voicevox::TITLE, speech_servers::JAPANESE],
+            &[voice_ui::engine::SPEECHCPP, voice_ui::engine::IRODORI_CPU, voice_ui::engine::VOICEVOX_CORE, voice_ui::engine::VOICEVOX_EXTERNAL, voice_ui::voicevox::TITLE, speech_servers::JAPANESE],
         )
     },
     entry("tts.multilingual_server", PageId::Tts, sections::TTS_ENGINE, speech_servers::MULTILINGUAL_SELECTION, None, &[speech_servers::MULTILINGUAL, speech_servers::BUNDLED, speech_servers::EXTERNAL]),
@@ -937,7 +939,8 @@ pub const SETTINGS: &[SettingEntry] = &[
         // These controls depend on the downloaded model. Land on its selector even before the catalog loads.
         &[
             speech_servers::JAPANESE, config_page::tts::local_section::LABEL,
-            text::tts::CODEC_DECODER, text::tts::CODEC_DECODER_DESC, text::tts::DECODER_W384, text::tts::DECODER_W768,
+            text::tts::CODEC_DECODER, text::tts::CODEC_DECODER_DESC, text::tts::DECODER_W384, text::tts::DECODER_W768, text::tts::DECODER_FAST_24K,
+            text::tts::IRODORI_CPU_PRECISION, text::tts::IRODORI_CPU_THREADS, text::tts::IRODORI_CPU_LOW_MEMORY,
             text::tts::VOICE_CAPTION, voice_ui::VOICE_CAPTION,
         ],
     ),
@@ -951,7 +954,7 @@ pub const SETTINGS: &[SettingEntry] = &[
     ),
     entry("tts.start_at_launch", PageId::Tts, sections::TTS_LOCAL, speech_servers::START_AT_LAUNCH, Some(speech_servers::START_AT_LAUNCH_HELP), &[config_page::tts::local_section::LABEL]),
     SettingEntry {
-        names: &["speech.cpp", "VOICEVOX CORE"],
+        names: &["speech.cpp", "irodori-cpu", "VOICEVOX CORE"],
         ..entry(
             "tts.downloads",
             PageId::Tts,
@@ -1572,6 +1575,73 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[config_page::advanced_settings::SECTION_LABEL_SAFE_MODE],
     ),
     entry(
+        "advanced.live_cli_enabled",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_enabled::LABEL,
+        Some(config_page::advanced_settings::live_cli_enabled::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_workflow_write",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_workflow_write::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_workflow_write::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_workflow_switch",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_workflow_switch::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_workflow_switch::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_start_passive",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_start_passive::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_start_passive::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_start_mic",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_start_mic::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_start_mic::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_start_voice_out",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_start_voice_out::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_start_voice_out::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_voice_mute",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_voice_mute::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_voice_mute::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_voice_unmute",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_voice_unmute::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_voice_unmute::DESC),
+        &[
+            config_page::advanced_settings::SECTION_LABEL_LIVE_CLI,
+            config_page::advanced_settings::live_cli_allow_voice_unmute::WARNING,
+        ],
+    ),
+    entry(
         "resources.graph",
         PageId::Resources,
         sections::RESOURCES_USAGE,
@@ -1984,6 +2054,8 @@ mod tests {
                 "experimental_features.external_cli_translation",
                 "rvc.source",
                 "advanced.rvc_block_ms",
+                "advanced.live_cli_allow_start_mic",
+                "advanced.live_cli_allow_start_voice_out",
                 "ocr.status"
             ]
         );

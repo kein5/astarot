@@ -190,8 +190,10 @@ pub fn port_kind_color(kind: PortKind, theme: &SegalTheme) -> Color {
 /// The name of what runs a node, as the settings call it. speech.cpp has no other words there.
 fn runtime_name(runtime: &Runtime) -> String {
     const SPEECHCPP: &str = "speech.cpp"; // i18n-exempt: the name of the program
+    const IRODORI_CPU: &str = "irodori-cpu"; // i18n-exempt: the name of the program
     match runtime.engine {
         transcription_page::LOCAL_ENGINE | tts_page::SPEECHCPP => SPEECHCPP.to_owned(),
+        tts_page::IRODORI_CPU => IRODORI_CPU.to_owned(),
         // The one in the app has the plain name, as the engine the app recommends of the two.
         tts_page::VOICEVOX_CORE => installed_name("voicevox"),
         "voicevox" => ng::runtime::VOICEVOX.to_string(),
@@ -221,6 +223,7 @@ fn runtime_description(runtime: &Runtime) -> String {
         "Custom_Whisper" => words::DESC_ASR_CUSTOM.to_string(),
         engine if runtime.feature == RECOGNITION => service(&transcription_page::engine_name(engine)),
         tts_page::SPEECHCPP => words::DESC_TTS_SPEECHCPP.to_string(),
+        tts_page::IRODORI_CPU => words::DESC_TTS_IRODORI_CPU.to_string(),
         tts_page::VOICEVOX_CORE => words::DESC_TTS_VOICEVOX.to_string(),
         _ => words::DESC_TTS_INSTALLED.to_string(),
     }
@@ -368,6 +371,8 @@ fn missing_in_runtime(runtime: &Runtime, cfg: &NodeConfigSummary) -> Option<asta
         (RECOGNITION, _) if !cfg.services_run => (true, words::SUMMARY_WINDOWS_ONLY),
         (RECOGNITION, engine) => (!cfg.recognition_services.contains_key(engine), words::SUMMARY_KEY_UNSET),
         (_, tts_page::SPEECHCPP) => (!cfg.tts_external && short_model_label(&cfg.tts_model).is_empty(), words::SUMMARY_MODEL_UNSET),
+        (_, tts_page::IRODORI_CPU) if !cfg.irodori_cpu_runs => (true, words::SUMMARY_LINUX_ONLY),
+        (_, tts_page::IRODORI_CPU) => (short_model_label(&cfg.tts_model).is_empty(), words::SUMMARY_MODEL_UNSET),
         (_, engine) => (speaker_of(cfg, engine).is_empty(), words::SUMMARY_VOICE_UNSET),
     };
     missing.then_some(words)
@@ -427,6 +432,7 @@ pub(super) fn node_values(node: &GraphNode, project: &Project, cfg: &NodeConfigS
             (RECOGNITION, engine) => cfg.recognition_services.get(engine).map(|name| (value::MODEL, or(name, stage2::SUMMARY_MODEL_UNSET))).into_iter().collect(),
             (SPEECH, tts_page::SPEECHCPP) if cfg.tts_external => external(""),
             (SPEECH, tts_page::SPEECHCPP) => vec![model(&cfg.tts_model), (value::PROCESSOR, format_compute_device(&cfg.tts_device))],
+            (SPEECH, tts_page::IRODORI_CPU) => vec![model(&cfg.tts_model), (value::PROCESSOR, "CPU".to_owned())],
             (_, engine) => {
                 let speaker = (value::SPEAKER, or(speaker_of(cfg, engine), stage2::SUMMARY_VOICE_UNSET));
                 // The engines that the user starts choose their own.
@@ -644,6 +650,7 @@ pub fn plugin_node_category(manifest: &Manifest, declared_node: Option<&str>) ->
         .map(|node| node.category)
     {
         Some(NodeCategoryTag::Transform) => NodeCategory::RecognizeTransform,
+        Some(NodeCategoryTag::Sink) => NodeCategory::Output,
         Some(NodeCategoryTag::Extension) | None => NodeCategory::Extension,
     }
 }
@@ -674,6 +681,8 @@ pub struct AddNodeDialog {
     pub query: String,
     /// Whether the recognition services run on this system. The list has their nodes only then.
     pub services_run: bool,
+    /// Whether `irodori-cpu` runs on this system (Linux only, ADR-031).
+    pub irodori_cpu_runs: bool,
     /// Registered plugins whose declared nodes appear directly in the catalog (ADR-028 style).
     pub plugins: Vec<Entry>,
     focus_search: bool,
@@ -711,6 +720,7 @@ impl AddNodeDialog {
             .iter()
             .copied()
             .filter(|kind| self.services_run || !runtimes::is_recognition(kind) || *kind == "core.asr.speechcpp")
+            .filter(|kind| self.irodori_cpu_runs || *kind != "core.tts.irodori_cpu")
             .filter(|kind| {
                 // Link Release mode filters strictly to kinds having a compatible port in the required direction.
                 if let AddDialogMode::LinkRelease(filter) = mode {
@@ -1847,7 +1857,7 @@ mod tests {
         let named = runtimes::RUNTIMES.map(|runtime| display_kind_name(runtime.kind));
         assert_eq!(named, [
             "ASR（speech.cpp）", "ASR（Groq Whisper）", "ASR（OpenAI Whisper）", "ASR（Deepgram）", "ASR（カスタムWhisperサーバー）",
-            "TTS（speech.cpp）", "TTS（VOICEVOX）", "TTS（外部のVOICEVOX）", "TTS（COEIROINK）", "TTS（AivisSpeech）", "TTS（SHAREVOX）",
+            "TTS（speech.cpp）", "TTS（irodori-cpu）", "TTS（VOICEVOX）", "TTS（外部のVOICEVOX）", "TTS（COEIROINK）", "TTS（AivisSpeech）", "TTS（SHAREVOX）",
         ]);
         // The engines that the user starts are told apart by their names alone.
         for runtime in runtimes::RUNTIMES.iter().filter(|runtime| runtime.feature == runtimes::SPEECH) {
@@ -1951,5 +1961,30 @@ mod tests {
         assert_eq!(dialog.filtered_entries().iter().filter(|e| e.plugin.is_some()).count(), 3);
 
         let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn irodori_cpu_node_is_linux_only_and_shows_cpu_processor_and_model() {
+        let mut dialog = AddNodeDialog::default();
+        dialog.open(AddDialogMode::Palette);
+        assert!(!dialog.filtered_kinds().contains(&"core.tts.irodori_cpu"), "hidden when irodori_cpu_runs is false (Windows)");
+        dialog.irodori_cpu_runs = true;
+        assert!(dialog.filtered_kinds().contains(&"core.tts.irodori_cpu"), "offered on Linux");
+
+        let mut cfg = NodeConfigSummary { populated: true, irodori_cpu_runs: false, ..NodeConfigSummary::default() };
+        assert_eq!(missing_setup("core.tts.irodori_cpu", &cfg), Some(ng::stage2::SUMMARY_LINUX_ONLY));
+        cfg.irodori_cpu_runs = true;
+        assert_eq!(missing_setup("core.tts.irodori_cpu", &cfg), Some(ng::stage2::SUMMARY_MODEL_UNSET));
+        cfg.tts_model = "/models/Irodori-TTS-v5-Small-PDD-4step-Q8_0.gguf".into();
+        assert_eq!(missing_setup("core.tts.irodori_cpu", &cfg), None);
+
+        let (_dir, config) = crate::model_downloads::choices::tests::memory_config();
+        let project = Project::from_config(&config);
+        let node = GraphNode { id: "tts.cpu".into(), kind: "core.tts.irodori_cpu".into(), version: 2, xy: [0, 0], settings: Default::default() };
+        let values = node_values(&node, &project, &cfg);
+        assert_eq!(values, vec![
+            (ng::settings::value::MODEL, "Irodori-TTS-v5-Small-PDD-4step-Q8_0".into()),
+            (ng::settings::value::PROCESSOR, "CPU".into()),
+        ]);
     }
 }

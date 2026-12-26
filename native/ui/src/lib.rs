@@ -32,6 +32,7 @@ pub mod io_log;
 pub mod io_switch;
 pub mod language_names;
 pub mod language_settings;
+pub mod live_cli;
 pub mod message_box;
 pub mod message_format;
 pub mod model_downloads;

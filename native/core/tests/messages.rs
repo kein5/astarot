@@ -1913,3 +1913,720 @@ fn activating_workflow_with_different_tts_language_preset_pushes_feature_readine
     assert_eq!(restored["tts"], json!({ "ready": true }), "{restored}");
     ui.stop();
 }
+
+#[cfg(unix)]
+#[test]
+fn plugin_sink_runs_without_delaying_chatbox_and_serial_chatbox_chain_transforms_in_order() {
+    let run = start(json!({ "SEND_MESSAGE_TO_VRC": true }), None);
+    let core = run.ui.backend.core().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let sink_out = dir.path().join("sink.log");
+    let sink_gate = dir.path().join("sink.go");
+    let manifest = json!({
+        "id": "org.example.stage3sink",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "stage3_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "step_a", "name": "Step A", "category": "transform", "kind": "text.final"},
+            {"id": "step_b", "name": "Step B", "category": "transform", "kind": "text.final"},
+            {"id": "slow_sink", "name": "Slow Sink", "category": "sink", "kind": "text.sink"}
+        ]
+    });
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("stage3_plugin"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"slow_sink\"'; then\n  while [ ! -f '{}' ]; do /bin/sleep 0.02; done\n  printf '%s\\n' \"$line\" >> '{}'\n  printf '{{}}\\n'\n  exit 0\nfi\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"step_a\"'; then\n  printf '{{\"text\":\"A(%s)\"}}\\n' \"$text\"\nelse\n  printf '{{\"text\":\"B(%s)\"}}\\n' \"$text\"\nfi\n",
+            sink_gate.display(),
+            sink_out.display(),
+        ),
+    )
+    .unwrap();
+    let entry = core
+        .install_plugin(&astarot_core::plugin::Candidate::read(dir.path()).unwrap(), None)
+        .unwrap()
+        .entry;
+
+    let mut p = core.default_project().duplicate("stage3-sink-and-serial".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let step_a = p.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let step_b = p.graph.add_node("core.plugin", [400, 0]).unwrap();
+    let cb = p.graph.add_node("core.chatbox", [600, 0]).unwrap();
+    let sink = p.graph.add_node("core.plugin", [200, 180]).unwrap();
+    let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+    cb_node.confirm_consent();
+    cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    cb_node.settings.insert("enabled".into(), json!(true));
+    entry.bind_node(&mut p, &step_a, Some("step_a")).unwrap();
+    entry.bind_node(&mut p, &step_b, Some("step_b")).unwrap();
+    entry.bind_node(&mut p, &sink, Some("slow_sink")).unwrap();
+    p.graph.connect_ports(&chat, "text", &step_a, "text").unwrap();
+    p.graph.connect_ports(&step_a, "text", &step_b, "text").unwrap();
+    p.graph.connect_ports(&step_b, "text", &cb, "text").unwrap();
+    p.graph.connect_ports(&chat, "text", &sink, "text").unwrap();
+    core.enable_plugin(&mut p, &step_a).unwrap();
+    core.enable_plugin(&mut p, &step_b).unwrap();
+    core.enable_plugin(&mut p, &sink).unwrap();
+    let p = core.save_project(p).unwrap();
+    assert!(core.select_project(p.clone(), core.delivery_epoch()));
+
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "s3", "message": "hello"})));
+    // Chatbox receives the 2-stage serial output while the slow sink is still blocked on sink_gate.
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("B(A(hello))"));
+    assert!(!sink_out.exists(), "slow sink is still waiting while chatbox already sent");
+    std::fs::write(&sink_gate, "go").unwrap();
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    let logged = std::fs::read_to_string(&sink_out).unwrap();
+    assert!(logged.contains("\"hello\""), "sink received original final text: {logged}");
+    run.ui.stop();
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_upstream_plugin_deduplicates_across_fanout_and_cancels_sink_on_ocr_guard() {
+    let run = start(json!({ "SEND_MESSAGE_TO_VRC": true }), None);
+    let core = run.ui.backend.core().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let xform_calls = dir.path().join("xform-calls.log");
+    let sink1_log = dir.path().join("sink1.log");
+    let sink2_log = dir.path().join("sink2.log");
+    let ocr_sink_log = dir.path().join("ocr-sink.log");
+    let ocr_started = dir.path().join("ocr-started.flag");
+    let manifest = json!({
+        "id": "org.example.fanoutcancel",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "fanout_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "shared", "name": "Shared", "category": "transform", "kind": "text.final"},
+            {"id": "slow_ocr", "name": "Slow OCR", "category": "transform", "kind": "text.final"},
+            {"id": "sink1", "name": "Sink 1", "category": "sink", "kind": "text.sink"},
+            {"id": "sink2", "name": "Sink 2", "category": "sink", "kind": "text.sink"},
+            {"id": "ocr_sink", "name": "OCR Sink", "category": "sink", "kind": "text.sink"}
+        ]
+    });
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("fanout_plugin"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"shared\"'; then\n  /bin/sleep 0.08\n  printf 'call\\n' >> '{}'\n  printf '{{\"text\":\"SHARED(%s)\"}}\\n' \"$text\"\nelif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"slow_ocr\"'; then\n  printf 'started\\n' > '{}'\n  /bin/sleep 0.4\n  printf '{{\"text\":\"OCR(%s)\"}}\\n' \"$text\"\nelif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"sink1\"'; then\n  printf '%s\\n' \"$text\" >> '{}'\n  printf '{{}}\\n'\nelif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"sink2\"'; then\n  printf '%s\\n' \"$text\" >> '{}'\n  printf '{{}}\\n'\nelse\n  printf '%s\\n' \"$text\" >> '{}'\n  printf '{{}}\\n'\nfi\n",
+            xform_calls.display(),
+            ocr_started.display(),
+            sink1_log.display(),
+            sink2_log.display(),
+            ocr_sink_log.display(),
+        ),
+    )
+    .unwrap();
+    let entry = core
+        .install_plugin(&astarot_core::plugin::Candidate::read(dir.path()).unwrap(), None)
+        .unwrap()
+        .entry;
+
+    let mut p = core.default_project().duplicate("fanout-and-ocr-cancel".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let shared = p.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let cb = p.graph.add_node("core.chatbox", [450, 0]).unwrap();
+    let s1 = p.graph.add_node("core.plugin", [450, 120]).unwrap();
+    let s2 = p.graph.add_node("core.plugin", [450, 240]).unwrap();
+    let ocr = p.graph.add_node("core.ocr", [0, 360]).unwrap();
+    let slow_ocr = p.graph.add_node("core.plugin", [200, 360]).unwrap();
+    let ocr_sink = p.graph.add_node("core.plugin", [450, 360]).unwrap();
+    let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+    cb_node.confirm_consent();
+    cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    cb_node.settings.insert("enabled".into(), json!(true));
+    entry.bind_node(&mut p, &shared, Some("shared")).unwrap();
+    entry.bind_node(&mut p, &s1, Some("sink1")).unwrap();
+    entry.bind_node(&mut p, &s2, Some("sink2")).unwrap();
+    entry.bind_node(&mut p, &slow_ocr, Some("slow_ocr")).unwrap();
+    entry.bind_node(&mut p, &ocr_sink, Some("ocr_sink")).unwrap();
+    p.graph.connect_ports(&chat, "text", &shared, "text").unwrap();
+    p.graph.connect_ports(&shared, "text", &cb, "text").unwrap();
+    p.graph.connect_ports(&shared, "text", &s1, "text").unwrap();
+    p.graph.connect_ports(&shared, "text", &s2, "text").unwrap();
+    p.graph.connect_ports(&ocr, "text", &slow_ocr, "text").unwrap();
+    p.graph.connect_ports(&slow_ocr, "text", &ocr_sink, "text").unwrap();
+    for nid in [&shared, &s1, &s2, &slow_ocr, &ocr_sink] {
+        core.enable_plugin(&mut p, nid).unwrap();
+    }
+    let p = core.save_project(p).unwrap();
+    assert!(core.select_project(p.clone(), core.delivery_epoch()));
+
+    // 1. Shared upstream P fans out to chatbox + sink1 + sink2: P runs ONCE with zero Fault::Busy.
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "fan1", "message": "hi"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("SHARED(hi)"));
+    assert_eq!(std::fs::read_to_string(&sink1_log).unwrap().trim(), "SHARED(hi)");
+    assert_eq!(std::fs::read_to_string(&sink2_log).unwrap().trim(), "SHARED(hi)");
+    let calls = std::fs::read_to_string(&xform_calls).unwrap();
+    assert_eq!(calls.lines().count(), 1, "shared upstream plugin must execute once per message: {calls}");
+    assert_eq!(core.plugin_fault(p.id, &shared), None);
+
+    // 1b. With a custom chatbox message prefix, chatbox formatting applies at the sink boundary
+    // so shared upstream P still executes ONCE for the message instead of running twice.
+    let mut format_parts = core.config().read_json(astarot_core::config::keys::SEND_MESSAGE_FORMAT_PARTS);
+    format_parts["message"]["prefix"] = json!(">");
+    core.config().set("SEND_MESSAGE_FORMAT_PARTS", format_parts).unwrap();
+    let _ = std::fs::remove_file(&xform_calls);
+    let _ = std::fs::remove_file(&sink1_log);
+    let _ = std::fs::remove_file(&sink2_log);
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "fan2", "message": "prefixed"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some(">SHARED(prefixed)"));
+    assert_eq!(std::fs::read_to_string(&sink1_log).unwrap().trim(), "SHARED(prefixed)");
+    assert_eq!(std::fs::read_to_string(&sink2_log).unwrap().trim(), "SHARED(prefixed)");
+    let calls = std::fs::read_to_string(&xform_calls).unwrap();
+    assert_eq!(
+        calls.lines().count(),
+        1,
+        "shared upstream plugin must still execute once when chatbox prefix is configured: {calls}"
+    );
+    assert_eq!(core.plugin_fault(p.id, &shared), None);
+
+    // 2. Cancelling an OCR message mid-flight aborts the sink chain without running ocr_sink or faulting.
+    core.config().set("ENABLE_OCR_CAPTURE", json!(true)).unwrap();
+    let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let alive_guard = std::sync::Arc::clone(&alive);
+    let ocr_core = core.clone();
+    let deliver = std::thread::spawn(move || {
+        ocr_core.deliver_transcription(
+            Source::Ocr,
+            heard("screen text", "English"),
+            Some(std::sync::Arc::new(move || {
+                alive_guard.load(std::sync::atomic::Ordering::Acquire)
+            })),
+        );
+    });
+    let wait_deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !ocr_started.exists() && std::time::Instant::now() < wait_deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(ocr_started.exists(), "slow_ocr started");
+    alive.store(false, std::sync::atomic::Ordering::Release);
+    deliver.join().unwrap();
+    assert!(!ocr_sink_log.exists(), "cancelled OCR message must not invoke downstream sink");
+    assert_eq!(core.plugin_fault(p.id, &slow_ocr), None);
+    assert_eq!(core.plugin_fault(p.id, &ocr_sink), None);
+    run.ui.stop();
+}
+
+#[cfg(unix)]
+#[test]
+fn plugin_before_caption_transforms_overlay_runs_async_and_never_falls_back_on_failure_or_filter() {
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "OVERLAY_LARGE_LOG": true,
+            "MIC_WORD_FILTER": ["secret"],
+        }),
+        None,
+    );
+    let core = run.ui.backend.core().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let gate = dir.path().join("cap.go");
+    let manifest = json!({
+        "id": "org.example.cap",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "cap_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "cap_ok", "name": "Cap OK", "category": "transform", "kind": "text.final"},
+            {"id": "cap_filter", "name": "Cap Filter", "category": "transform", "kind": "text.final"},
+            {"id": "cap_fail", "name": "Cap Fail", "category": "transform", "kind": "text.final"}
+        ]
+    });
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("cap_plugin"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"cap_fail\"'; then\n  exit 1\nfi\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"cap_filter\"'; then\n  printf '{{\"text\":\"contains secret\"}}\\n'\n  exit 0\nfi\nwhile [ ! -f '{}' ]; do /bin/sleep 0.02; done\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nprintf '{{\"text\":\"[CAP] %s\"}}\\n' \"$text\"\n",
+            gate.display(),
+        ),
+    )
+    .unwrap();
+    let entry = core
+        .install_plugin(&astarot_core::plugin::Candidate::read(dir.path()).unwrap(), None)
+        .unwrap()
+        .entry;
+
+    let build = |declared: &str| {
+        let mut p = core.default_project().duplicate(format!("cap-{declared}"));
+        p.graph.nodes.clear();
+        p.graph.edges.clear();
+        let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+        let cap_plug = p.graph.add_node("core.plugin", [200, 0]).unwrap();
+        let caption = p.graph.add_node("core.caption", [450, 0]).unwrap();
+        let cb = p.graph.add_node("core.chatbox", [450, 180]).unwrap();
+        let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+        cb_node.confirm_consent();
+        cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+        cb_node.settings.insert("enabled".into(), json!(true));
+        entry.bind_node(&mut p, &cap_plug, Some(declared)).unwrap();
+        p.graph.connect_ports(&chat, "text", &cap_plug, "text").unwrap();
+        p.graph.connect_ports(&cap_plug, "text", &caption, "text").unwrap();
+        p.graph.connect_ports(&chat, "text", &cb, "text").unwrap();
+        core.enable_plugin(&mut p, &cap_plug).unwrap();
+        core.save_project(p).unwrap()
+    };
+
+    // 1. Slow caption plugin transforms overlay & desktop caption without delaying chatbox.
+    let (overlay_tx, overlay_rx) = channel();
+    core.set_message_hooks(
+        Some(Arc::new(move |event: &OverlayMessage| {
+            overlay_tx.send(event.clone()).unwrap();
+            Ok(())
+        })),
+        None,
+    );
+    let p_ok = build("cap_ok");
+    assert!(core.select_project(p_ok, core.delivery_epoch()));
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "c1", "message": "hello"})));
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("hello"));
+    assert!(overlay_rx.try_recv().is_err(), "caption waits for plugin while chatbox already sent");
+    std::fs::write(&gate, "go").unwrap();
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    assert_eq!(reply["result"]["caption_text"], json!("[CAP] hello"));
+    let shown = overlay_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(shown.message.as_deref(), Some("[CAP] hello"));
+
+    // 2. Word-filtered caption plugin result suppresses overlay & desktop caption (no original fallback).
+    let p_filter = build("cap_filter");
+    assert!(core.select_project(p_filter, core.delivery_epoch()));
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "c2", "message": "clean"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["desktop_caption"], json!(false), "{reply}");
+    assert!(reply["result"]["output_failures"].as_array().is_some_and(|a| a.iter().any(|f| f["output"] == "caption")));
+    assert!(overlay_rx.try_recv().is_err(), "filtered caption must not draw original text");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("clean"));
+
+    // 3. Failing caption plugin suppresses overlay & desktop caption while chatbox still delivers.
+    let p_fail = build("cap_fail");
+    assert!(core.select_project(p_fail, core.delivery_epoch()));
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "c3", "message": "safe"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["desktop_caption"], json!(false), "{reply}");
+    assert!(overlay_rx.try_recv().is_err(), "failed caption must not draw original text");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("safe"));
+    run.ui.stop();
+}
+
+#[cfg(unix)]
+#[test]
+fn caption_plugin_preserves_multitarget_slots_and_regenerates_readings() {
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": false,
+            "OVERLAY_LARGE_LOG": true,
+            "CONVERT_MESSAGE_TO_HIRAGANA": true,
+            "CONVERT_MESSAGE_TO_ROMAJI": true,
+            "SELECTED_TARGET_LANGUAGES": {
+                "1": {
+                    "1": { "language": "English", "country": "United States", "enable": true },
+                    "2": { "language": "French", "country": "France", "enable": true },
+                    "3": { "language": "Japanese", "country": "Japan", "enable": false }
+                }
+            }
+        }),
+        Some(Arc::new(Dictionary)),
+    );
+    run.translate_with_deepl();
+    let core = run.ui.backend.core().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = json!({
+        "id": "org.example.capslots",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "capslots",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "to_ja", "name": "To Ja", "category": "transform", "kind": "text.final"},
+            {"id": "tag_slot", "name": "Tag Slot", "category": "transform", "kind": "text.final"}
+        ]
+    });
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("capslots"),
+        "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"to_ja\"'; then\n  printf '{\"text\":\"日本語です\"}\\n'\nelse\n  text=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\n  printf '{\"text\":\"SLOT(%s)\"}\\n' \"$text\"\nfi\n",
+    )
+    .unwrap();
+    let entry = core
+        .install_plugin(&astarot_core::plugin::Candidate::read(dir.path()).unwrap(), None)
+        .unwrap()
+        .entry;
+
+    let (overlay_tx, overlay_rx) = channel();
+    core.set_message_hooks(
+        Some(Arc::new(move |event: &OverlayMessage| {
+            overlay_tx.send(event.clone()).unwrap();
+            Ok(())
+        })),
+        None,
+    );
+
+    // 1. Pre-translate caption plugin replaces Japanese text -> readings regenerate for the new text.
+    run.ui.ok("/set/disable/translation", None);
+    let mut p1 = core.default_project().duplicate("cap-readings".into());
+    p1.graph.nodes.clear();
+    p1.graph.edges.clear();
+    let chat = p1.graph.add_node("core.chat", [0, 0]).unwrap();
+    let plugin = p1.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let caption = p1.graph.add_node("core.caption", [400, 0]).unwrap();
+    entry.bind_node(&mut p1, &plugin, Some("to_ja")).unwrap();
+    p1.graph.connect_ports(&chat, "text", &plugin, "text").unwrap();
+    p1.graph.connect_ports(&plugin, "text", &caption, "text").unwrap();
+    core.enable_plugin(&mut p1, &plugin).unwrap();
+    let p1 = core.save_project(p1).unwrap();
+    assert!(core.select_project(p1, core.delivery_epoch()));
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "r1", "message": "元テキスト"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["caption_text"], json!("日本語です"));
+    let shown = overlay_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(shown.message.as_deref(), Some("日本語です"));
+    assert_eq!(
+        shown.transliteration_message,
+        json!([
+            { "orig": "日本語", "hira": "にほんご", "hepburn": "nihongo" },
+            { "orig": "です", "hira": "です", "hepburn": "desu" },
+        ])
+    );
+
+    // 2. Post-translate caption plugin with 2 target slots keeps 2 distinct transformed slots.
+    let mut p2 = core.default_project().duplicate("cap-multitarget".into());
+    p2.graph.nodes.clear();
+    p2.graph.edges.clear();
+    let chat = p2.graph.add_node("core.chat", [0, 0]).unwrap();
+    let tx = p2.graph.add_node("core.translate", [200, 0]).unwrap();
+    p2.graph.nodes.iter_mut().find(|n| n.id == tx).unwrap().settings.insert("translate".into(), json!(true));
+    let plugin = p2.graph.add_node("core.plugin", [400, 0]).unwrap();
+    let caption = p2.graph.add_node("core.caption", [600, 0]).unwrap();
+    entry.bind_node(&mut p2, &plugin, Some("tag_slot")).unwrap();
+    p2.graph.connect_ports(&chat, "text", &tx, "text").unwrap();
+    p2.graph.connect_ports(&tx, "text", &plugin, "text").unwrap();
+    p2.graph.connect_ports(&plugin, "text", &caption, "text").unwrap();
+    core.enable_plugin(&mut p2, &plugin).unwrap();
+    let p2 = core.save_project(p2).unwrap();
+    assert!(core.select_project(p2, core.delivery_epoch()));
+    run.ui.ok("/set/enable/translation", None);
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "r2", "message": "hello"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(
+        reply["result"]["caption_translations"],
+        json!([
+            { "message": "SLOT(deepl-free:EN-US:hello)", "transliteration": [] },
+            { "message": "SLOT(deepl-free:FR:hello)", "transliteration": [] },
+        ])
+    );
+    let shown = overlay_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(
+        shown.translations,
+        vec![
+            "SLOT(deepl-free:EN-US:hello)".to_string(),
+            "SLOT(deepl-free:FR:hello)".to_string(),
+        ]
+    );
+    assert_eq!(shown.languages["1"]["language"], json!("English"));
+    assert_eq!(shown.languages["2"]["language"], json!("French"));
+    run.ui.stop();
+}
+
+#[cfg(unix)]
+#[test]
+fn pre_and_post_translate_plugin_pipeline_transforms_and_stops_branch_on_pre_failure() {
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "SEND_ONLY_TRANSLATED_MESSAGES": true,
+        }),
+        None,
+    );
+    run.translate_with_deepl();
+    run.ui.ok("/set/disable/translation", None);
+    let core = run.ui.backend.core().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let sink_log = dir.path().join("direct-sink.log");
+    let manifest = json!({
+        "id": "org.example.txpipe",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "txpipe",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "pre", "name": "Pre", "category": "transform", "kind": "text.final"},
+            {"id": "pre_fail", "name": "Pre Fail", "category": "transform", "kind": "text.final"},
+            {"id": "post", "name": "Post", "category": "transform", "kind": "text.final"},
+            {"id": "direct_sink", "name": "Direct Sink", "category": "sink", "kind": "text.sink"}
+        ]
+    });
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("txpipe"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"pre_fail\"'; then\n  exit 1\nfi\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"direct_sink\"'; then\n  printf '%s\\n' \"$line\" >> '{}'\n  printf '{{}}\\n'\n  exit 0\nfi\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"pre\"'; then\n  printf '{{\"text\":\"PRE(%s)\"}}\\n' \"$text\"\nelse\n  printf '{{\"text\":\"POST(%s)\"}}\\n' \"$text\"\nfi\n",
+            sink_log.display(),
+        ),
+    )
+    .unwrap();
+    let entry = core
+        .install_plugin(&astarot_core::plugin::Candidate::read(dir.path()).unwrap(), None)
+        .unwrap()
+        .entry;
+
+    let build = |pre_node: &str| {
+        let mut p = core.default_project().duplicate(format!("tx-{pre_node}"));
+        p.graph.nodes.clear();
+        p.graph.edges.clear();
+        let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+        let pre = p.graph.add_node("core.plugin", [180, 0]).unwrap();
+        let tx = p.graph.add_node("core.translate", [360, 0]).unwrap();
+        p.graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == tx)
+            .unwrap()
+            .settings
+            .insert("translate".into(), json!(true));
+        let post = p.graph.add_node("core.plugin", [540, 0]).unwrap();
+        let cb = p.graph.add_node("core.chatbox", [720, 0]).unwrap();
+        let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+        cb_node.confirm_consent();
+        cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+        cb_node.settings.insert("enabled".into(), json!(true));
+        let sink = p.graph.add_node("core.plugin", [180, 180]).unwrap();
+        entry.bind_node(&mut p, &pre, Some(pre_node)).unwrap();
+        entry.bind_node(&mut p, &post, Some("post")).unwrap();
+        entry.bind_node(&mut p, &sink, Some("direct_sink")).unwrap();
+        p.graph.connect_ports(&chat, "text", &pre, "text").unwrap();
+        p.graph.connect_ports(&pre, "text", &tx, "text").unwrap();
+        p.graph.connect_ports(&tx, "text", &post, "text").unwrap();
+        p.graph.connect_ports(&post, "text", &cb, "text").unwrap();
+        p.graph.connect_ports(&chat, "text", &sink, "text").unwrap();
+        core.enable_plugin(&mut p, &pre).unwrap();
+        core.enable_plugin(&mut p, &post).unwrap();
+        core.enable_plugin(&mut p, &sink).unwrap();
+        core.save_project(p).unwrap()
+    };
+
+    // 1. Pre-translate -> DeepL -> Post-translate -> Chatbox runs end-to-end in order.
+    let p_ok = build("pre");
+    assert!(core.select_project(p_ok, core.delivery_epoch()));
+    run.ui.ok("/set/enable/translation", None);
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "tx1", "message": "hello"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    assert_eq!(
+        run.chatbox_text(Duration::from_secs(5)).as_deref(),
+        Some("POST(deepl-free:EN-US:PRE(hello))")
+    );
+
+    // 2. Failing pre-translate plugin withholds translated chatbox without fallback, while the
+    // independent direct sink sibling still receives the original text.
+    run.ui.ok("/set/disable/translation", None);
+    let _ = std::fs::remove_file(&sink_log);
+    let p_fail = build("pre_fail");
+    assert!(core.select_project(p_fail, core.delivery_epoch()));
+    run.ui.ok("/set/enable/translation", None);
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "tx2", "message": "hello"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert!(
+        reply["result"]["output_failures"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|f| f["output"] == "translation")),
+        "{reply}"
+    );
+    assert_eq!(
+        run.chatbox_text(Duration::from_millis(200)),
+        None,
+        "failed pre-translate plugin must not fall back to sending original text to chatbox"
+    );
+    let logged = std::fs::read_to_string(&sink_log).unwrap();
+    assert!(logged.contains("\"hello\""), "independent sibling sink still ran: {logged}");
+    run.ui.stop();
+}
+
+#[cfg(unix)]
+#[test]
+fn pre_translate_failure_suppresses_translated_caption_and_removing_pre_plugin_withholds_pending_post_output() {
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "SEND_ONLY_TRANSLATED_MESSAGES": true,
+            "OVERLAY_LARGE_LOG": true,
+        }),
+        None,
+    );
+    run.translate_with_deepl();
+    run.ui.ok("/set/disable/translation", None);
+    let core = run.ui.backend.core().clone();
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let write_prog = |dir: &std::path::Path, id: &str, script: &str| {
+        let manifest = json!({
+            "id": id,
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": "prog",
+            "protocol": 1,
+            "kind": "text.final"
+        });
+        std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.join("prog"), script).unwrap();
+        core.install_plugin(&astarot_core::plugin::Candidate::read(dir).unwrap(), None)
+            .unwrap()
+            .entry
+    };
+    let entry_a = write_prog(
+        dir_a.path(),
+        "org.example.prea",
+        "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q 'failme'; then exit 1; fi\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nprintf '{\"text\":\"A(%s)\"}\\n' \"$text\"\n",
+    );
+    let entry_b = write_prog(
+        dir_b.path(),
+        "org.example.postb",
+        "#!/bin/sh\nline=$(/bin/cat)\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nprintf '{\"text\":\"B(%s)\"}\\n' \"$text\"\n",
+    );
+
+    let (overlay_tx, overlay_rx) = channel();
+    core.set_message_hooks(
+        Some(Arc::new(move |event: &OverlayMessage| {
+            overlay_tx.send(event.clone()).unwrap();
+            Ok(())
+        })),
+        None,
+    );
+
+    // 1. chat -> pre_a -> translate -> caption (NO post-translate caption plugin):
+    // when pre_a fails, translated caption must be suppressed (both overlay and desktop_caption).
+    let mut p = core.default_project().duplicate("pre-fail-caption-and-guard".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let pre = p.graph.add_node("core.plugin", [180, 0]).unwrap();
+    let tx = p.graph.add_node("core.translate", [360, 0]).unwrap();
+    p.graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == tx)
+        .unwrap()
+        .settings
+        .insert("translate".into(), json!(true));
+    let post = p.graph.add_node("core.plugin", [540, 0]).unwrap();
+    let cb = p.graph.add_node("core.chatbox", [720, 0]).unwrap();
+    let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+    cb_node.confirm_consent();
+    cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    cb_node.settings.insert("enabled".into(), json!(true));
+    let cap = p.graph.add_node("core.caption", [540, 180]).unwrap();
+    entry_a.bind(&mut p, &pre).unwrap();
+    entry_b.bind(&mut p, &post).unwrap();
+    p.graph.connect_ports(&chat, "text", &pre, "text").unwrap();
+    p.graph.connect_ports(&pre, "text", &tx, "text").unwrap();
+    p.graph.connect_ports(&tx, "text", &post, "text").unwrap();
+    p.graph.connect_ports(&post, "text", &cb, "text").unwrap();
+    p.graph.connect_ports(&tx, "text", &cap, "text").unwrap();
+    core.enable_plugin(&mut p, &pre).unwrap();
+    core.enable_plugin(&mut p, &post).unwrap();
+    let p = core.save_project(p).unwrap();
+    assert!(core.select_project(p.clone(), core.delivery_epoch()));
+    run.ui.ok("/set/enable/translation", None);
+
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "pf1", "message": "failme"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["desktop_caption"], json!(false), "{reply}");
+    assert!(overlay_rx.try_recv().is_err(), "failed pre-translate must not draw raw text on translated caption");
+
+    // 1b. When chat -> caption is a direct untranslated branch in parallel with
+    // chat -> pre_a -> translate -> chatbox, pre_a failure must NOT suppress the direct caption.
+    run.ui.ok("/set/disable/translation", None);
+    let mut p_direct = core.default_project().duplicate("pre-fail-direct-caption".into());
+    p_direct.graph.nodes.clear();
+    p_direct.graph.edges.clear();
+    let d_chat = p_direct.graph.add_node("core.chat", [0, 0]).unwrap();
+    let d_pre = p_direct.graph.add_node("core.plugin", [180, 0]).unwrap();
+    let d_tx = p_direct.graph.add_node("core.translate", [360, 0]).unwrap();
+    p_direct
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == d_tx)
+        .unwrap()
+        .settings
+        .insert("translate".into(), json!(true));
+    let d_cb = p_direct.graph.add_node("core.chatbox", [540, 0]).unwrap();
+    let d_cb_node = p_direct.graph.nodes.iter_mut().find(|n| n.id == d_cb).unwrap();
+    d_cb_node.confirm_consent();
+    d_cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    d_cb_node.settings.insert("enabled".into(), json!(true));
+    let d_cap = p_direct.graph.add_node("core.caption", [360, 180]).unwrap();
+    entry_a.bind(&mut p_direct, &d_pre).unwrap();
+    p_direct.graph.connect_ports(&d_chat, "text", &d_pre, "text").unwrap();
+    p_direct.graph.connect_ports(&d_pre, "text", &d_tx, "text").unwrap();
+    p_direct.graph.connect_ports(&d_tx, "text", &d_cb, "text").unwrap();
+    p_direct.graph.connect_ports(&d_chat, "text", &d_cap, "text").unwrap();
+    core.enable_plugin(&mut p_direct, &d_pre).unwrap();
+    let p_direct = core.save_project(p_direct).unwrap();
+    assert!(core.select_project(p_direct, core.revoke_delivery()));
+    run.ui.ok("/set/enable/translation", None);
+
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "pf1b", "message": "failme"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_ne!(reply["result"]["desktop_caption"], json!(false), "{reply}");
+    let shown = overlay_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(shown.message.as_deref(), Some("failme"));
+
+    // 2. Re-select the workflow to clear the prior exit fault, then remove pre-translate plugin A
+    // while post-translate plugin B is waiting on OSC lock -> pending chatbox output is withheld.
+    run.ui.ok("/set/disable/translation", None);
+    assert!(core.select_project(p, core.revoke_delivery()));
+    run.ui.ok("/set/enable/translation", None);
+    let osc = run.osc.last();
+    osc.hold_sends(true);
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "pf2", "message": "hello"})));
+    eventually("post-translate output waiting for OSC", || {
+        osc.sends_waiting.load(std::sync::atomic::Ordering::SeqCst) == 1
+    });
+    core.remove_plugin(&entry_a).unwrap();
+    osc.hold_sends(false);
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(
+        run.chatbox_text(Duration::from_millis(150)),
+        None,
+        "removing pre-translate plugin A must withhold pending output from post-translate plugin B"
+    );
+    assert!(
+        reply["result"]["output_failures"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|f| f["output"] == "osc")),
+        "{reply}"
+    );
+    run.ui.stop();
+}

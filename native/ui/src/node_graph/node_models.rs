@@ -18,6 +18,7 @@ use astarot_core::config::Config;
 use astarot_core::controller::Core;
 use astarot_core::controller::messages::plan::free_graph::{FreeGraph, GraphNode};
 use astarot_core::controller::messages::plan::runtimes;
+use astarot_core::controller::voice::is_irodori_v5_model;
 use astarot_core::controller::resource_budget::{Outlook, Prediction};
 use astarot_i18n::keys::cpui::resources as resource_text;
 use astarot_i18n::keys::node_graph as ng;
@@ -46,6 +47,9 @@ pub struct ListOf {
     target: &'static str,
     /// Speech recognition of what the others say, which can have a model of its own.
     listening: bool,
+    /// Linux in-app `irodori-cpu` node (ADR-031): restricts Japanese models to Irodori-TTS v5 and
+    /// runs on CPU without using an external speech.cpp server.
+    irodori_cpu: bool,
 }
 
 /// The targets of the models a node of `kind` runs with.
@@ -53,6 +57,7 @@ fn targets(kind: &str) -> &'static [&'static str] {
     match kind {
         "core.asr.speechcpp" => &["asr"],
         "core.tts.speechcpp" => &["japanese", "multilingual"],
+        "core.tts.irodori_cpu" => &["japanese", "codec_decoder"],
         _ => &[],
     }
 }
@@ -66,19 +71,36 @@ impl ListOf {
     /// The lists of a node.
     pub(super) fn node(node: &GraphNode, graph: &FreeGraph) -> Vec<Self> {
         let listening = is_listening(node, graph);
-        targets(&node.kind).iter().map(|&target| Self { target, listening }).collect()
+        let irodori_cpu = node.kind == "core.tts.irodori_cpu";
+        targets(&node.kind).iter().map(|&target| Self { target, listening, irodori_cpu }).collect()
     }
 
     /// Reads the models as they are now.
     pub(crate) fn read(self, downloads: &ModelDownloads, config: &Config, link: Option<&CoreLink>) -> ModelList {
         let external = || speech_servers::EXTERNAL.to_string();
         let voice = config.get("VOICE_SETTINGS");
-        let instead = match self.target {
-            "asr" => is_external_asr_server(Some(config)),
-            "japanese" => voice["japanese_server"] == "external",
-            _ => voice["multilingual_server"] == "external",
-        }.then(external);
-        ModelList { of: self, choices: downloads.choices(self.target, self.listening, config, link), instead }
+        let instead = if self.irodori_cpu || self.target == "codec_decoder" {
+            None
+        } else {
+            match self.target {
+                "asr" => is_external_asr_server(Some(config)),
+                "japanese" => voice["japanese_server"] == "external",
+                _ => voice["multilingual_server"] == "external",
+            }
+            .then(external)
+        };
+        let mut choices = downloads.choices(self.target, self.listening, config, link);
+        if self.irodori_cpu && self.target == "japanese" {
+            choices.models.retain(|model| is_irodori_v5_model(&model.id));
+            choices.first = choices.first.min(choices.models.len());
+            for model in &mut choices.models {
+                // `irodori-cpu` runs Irodori-TTS v5 natively on CPU (~1.0 GiB RAM), so suppress
+                // speech.cpp's CPU "impractical" warning and show CPU RAM.
+                model.warning = None;
+                model.memory = crate::model_downloads::choices::ModelMemory { on_gpu: false, bytes: Some(1019 << 20) };
+            }
+        }
+        ModelList { of: self, choices, instead }
     }
 }
 
@@ -268,7 +290,7 @@ impl NodeModels {
             }
             layout.divider(ui);
             let whose = match lists.first().map(|list| list.of) {
-                Some(ListOf { target: "asr", listening: true }) => words::COMMON_LISTENING,
+                Some(ListOf { target: "asr", listening: true, .. }) => words::COMMON_LISTENING,
                 Some(ListOf { target: "asr", .. }) => words::COMMON_MIC,
                 _ => words::COMMON_VOICE,
             };
@@ -538,8 +560,8 @@ mod tests {
             let node = project.graph.nodes.iter().find(|node| node.id == id).unwrap();
             ListOf::node(node, &project.graph)
         };
-        assert_eq!(of("asr.mic"), [ListOf { target: "asr", listening: false }]);
-        assert_eq!(of("asr.speaker"), [ListOf { target: "asr", listening: true }]);
+        assert_eq!(of("asr.mic"), [ListOf { target: "asr", listening: false, irodori_cpu: false }]);
+        assert_eq!(of("asr.speaker"), [ListOf { target: "asr", listening: true, irodori_cpu: false }]);
         assert_eq!(of("tts.self").iter().map(|list| list.target).collect::<Vec<_>>(), ["japanese", "multilingual"]);
         assert_eq!(of("tx.send"), []);
         assert_eq!(of("in.mic"), []);
@@ -558,7 +580,7 @@ mod tests {
                 saved
             });
         };
-        let instead = |target| ListOf { target, listening: false }.read(&downloads, &config, None).instead;
+        let instead = |target| ListOf { target, listening: false, irodori_cpu: false }.read(&downloads, &config, None).instead;
         set("REALTIME_ASR_SETTINGS", "server", "bundled");
         assert_eq!(["asr", "japanese", "multilingual"].map(instead), [None, None, None]);
         set("REALTIME_ASR_SETTINGS", "server", "external");
@@ -715,5 +737,51 @@ mod tests {
         shown.0.lists[0].choices.any_downloaded = false;
         shown.frames(2);
         assert!(has_badge(&shown), "without any downloaded model, the recommended badge is shown");
+    }
+
+    #[test]
+    fn irodori_cpu_node_filters_to_v5_models_adds_codec_decoder_and_ignores_external_speechcpp() {
+        let (_dir, config) = crate::model_downloads::choices::tests::memory_config();
+        let mut voice = config.get("VOICE_SETTINGS");
+        voice["japanese_server"] = json!("external");
+        config.set("VOICE_SETTINGS", voice).unwrap();
+
+        let mut downloads = ModelDownloads::new();
+        let catalog = json!({
+            "catalog_version": "1",
+            "models": [
+                {
+                    "id": "irodori-v5-pdd4-q8", "name": "Irodori v5 PDD4", "target": "japanese", "license": "MIT",
+                    "total_bytes": 1_759_757_216_u64, "speech": { "default": true },
+                    "profile": { "memory_bytes": 3_000_000_000_u64, "cpu": "impractical" }
+                },
+                {
+                    "id": "irodori-v41-f16", "name": "Irodori v4.1", "target": "japanese", "license": "MIT",
+                    "total_bytes": 2_000_000_000_u64, "speech": { "default": true },
+                    "profile": { "memory_bytes": 3_000_000_000_u64, "cpu": "impractical" }
+                },
+                {
+                    "id": "irodori-fast-24k", "name": "Irodori fast-24k", "target": "codec_decoder", "license": "MIT",
+                    "total_bytes": 146_453_769_u64, "speech": { "default": true },
+                    "profile": { "memory_bytes": 150_000_000_u64, "cpu": "comfortable" }
+                }
+            ]
+        });
+        downloads.set_for_test(&catalog, &json!({ "jobs": {}, "downloaded": {} }));
+        let node = GraphNode { id: "tts.cpu".into(), kind: "core.tts.irodori_cpu".into(), version: 2, xy: [0, 0], settings: Default::default() };
+        let lists: Vec<ModelList> = ListOf::node(&node, &FreeGraph::default())
+            .into_iter()
+            .map(|of| of.read(&downloads, &config, None))
+            .collect();
+        assert_eq!(lists.len(), 2);
+        assert_eq!(lists[0].of.target, "japanese");
+        assert_eq!(lists[1].of.target, "codec_decoder");
+        assert_eq!(lists[0].instead, None, "irodori-cpu is unaffected by external speech.cpp");
+        let ids: Vec<&str> = lists[0].choices.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["irodori-v5-pdd4-q8"], "v4.1 is excluded from irodori-cpu");
+        assert_eq!(lists[0].choices.models[0].warning, None, "speech.cpp CPU impractical warning is suppressed");
+        assert!(!lists[0].choices.models[0].memory.on_gpu);
+        assert_eq!(lists[1].choices.models.len(), 1);
+        assert_eq!(lists[1].choices.models[0].id, "irodori-fast-24k");
     }
 }

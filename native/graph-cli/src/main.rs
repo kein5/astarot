@@ -1,4 +1,5 @@
 //! Command-line workflow editor and live controller for ASTAROT (`astarot-cli-1`).
+use astarot_core::controller::live::{LiveFeature, LiveRequest, transport::LiveClient};
 use astarot_core::controller::messages::plan::graph::{
     self, GraphOp, Library, PlanError, Request, Response, Summary,
 };
@@ -16,7 +17,10 @@ const HELP: &str = r#"astarot-cli [--config-dir DIR] [--mode file|live] [--json]
   plan list | show PLAN | validate PLAN_OR_FILE
   plan save PLAN (--name NAME | --preset FILE.json)
   plan apply --preset FILE.json [--name NAME]
-  plan apply PLAN (live mode only)
+  plan apply PLAN [--expected-rev N] (live mode only)
+  plan rm ID --expected-rev REV --confirm-name NAME [--dry-run] (live mode only)
+  plan undo-delete [--token] TOKEN (live mode only)
+  plan reorder ID ... --expected-order ID,... (live mode only)
   graph json PLAN [--with-ports]
   graph validate PLAN_OR_STDIN
   graph add PLAN KIND [--xy X,Y] [--name NAME]
@@ -31,11 +35,17 @@ const HELP: &str = r#"astarot-cli [--config-dir DIR] [--mode file|live] [--json]
   graph node mv PLAN NODE_ID X Y
   graph set PLAN KEY=VALUE ...
   graph batch PLAN -
+  live status (live mode only)
+  live watch (live mode only)
+  live start translation|listening|ocr|mic|tts|rvc (live mode only)
+  live voice mute (live mode only)
+  live voice unmute --expected-observation TOKEN (live mode only)
   plugin validate FOLDER
 PLAN is default, an ID or a unique name. Resolve conflicts with id:2, name:2,
 id:0 (the default) or name:default. Use file:PATH to validate a file explicitly.
 Use - for Schema 3 graph JSON or batch ops JSON array on stdin. Before applying
-a saved plan, match the translation engine on its selected tab to the app.
+a saved plan, match the translation engine on its selected tab to the app. Live
+mode never falls back to file mode automatically.
 Exit codes: 0 success, 2 usage, 3 invalid input/plan/policy, 4 conflict,
 5 live unavailable/disabled/denied/busy, 6 timeout or I/O error."#;
 
@@ -169,8 +179,16 @@ impl Error {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Mode {
+    #[default]
+    File,
+    Live,
+}
+
 #[derive(Default)]
 struct Args {
+    mode: Mode,
     words: Vec<String>,
     dir: Option<PathBuf>,
     rev: Option<u64>,
@@ -182,6 +200,10 @@ struct Args {
     preset: Option<PathBuf>,
     xy: Option<[i32; 2]>,
     offset: Option<[i32; 2]>,
+    confirm_name: Option<String>,
+    token: Option<String>,
+    expected_order: Option<Vec<u64>>,
+    expected_observation: Option<String>,
 }
 
 fn once<T>(slot: &mut Option<T>, v: T) -> Result<()> {
@@ -197,26 +219,72 @@ fn parse_i32_token(raw: &str) -> Result<i32> {
     raw.parse::<i32>().map_err(|_| Usage)
 }
 
+fn parse_order_list(raw: &str) -> Result<Vec<u64>> {
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    raw.split(',')
+        .map(|part| part.parse::<u64>().map_err(|_| Usage))
+        .collect()
+}
+
 impl Args {
     fn parse(args: Vec<String>) -> Result<Self> {
         let mut a = Self::default();
         let mut iter = args.into_iter().peekable();
         let mut mode = None;
         while let Some(arg) = iter.next() {
-            let mut value = || iter.next().filter(|v| !v.is_empty() && !v.starts_with("--")).ok_or(Usage);
             match arg.as_str() {
-                "--config-dir" => once(&mut a.dir, value()?.into())?,
-                "--expected-rev" => once(&mut a.rev, value()?.parse().map_err(|_| Usage)?)?,
-                "--name" => once(&mut a.name, value()?)?,
-                "--preset" => once(&mut a.preset, value()?.into())?,
-                "--xy" => once(&mut a.xy, parse_pair(&value()?)?)?,
-                "--offset" => once(&mut a.offset, parse_pair(&value()?)?)?,
+                "--config-dir" => {
+                    let v = iter.next().filter(|v| !v.is_empty() && !v.starts_with("--")).ok_or(Usage)?;
+                    once(&mut a.dir, v.into())?;
+                }
+                "--expected-rev" => {
+                    let v = iter.next().filter(|v| !v.is_empty() && !v.starts_with("--")).ok_or(Usage)?;
+                    once(&mut a.rev, v.parse().map_err(|_| Usage)?)?;
+                }
+                "--name" => {
+                    let v = iter.next().filter(|v| !v.is_empty() && !v.starts_with("--")).ok_or(Usage)?;
+                    once(&mut a.name, v)?;
+                }
+                "--preset" => {
+                    let v = iter.next().filter(|v| !v.is_empty() && !v.starts_with("--")).ok_or(Usage)?;
+                    once(&mut a.preset, v.into())?;
+                }
+                "--xy" => {
+                    let v = iter.next().filter(|v| !v.is_empty() && !v.starts_with("--")).ok_or(Usage)?;
+                    once(&mut a.xy, parse_pair(&v)?)?;
+                }
+                "--offset" => {
+                    let v = iter.next().filter(|v| !v.is_empty() && !v.starts_with("--")).ok_or(Usage)?;
+                    once(&mut a.offset, parse_pair(&v)?)?;
+                }
+                // Preserve exact bytes (including spaces or leading dashes) for 3-field delete confirmation.
+                "--confirm-name" => {
+                    let v = iter.next().ok_or(Usage)?;
+                    once(&mut a.confirm_name, v)?;
+                }
+                "--token" => {
+                    let v = iter.next().filter(|v| !v.is_empty() && !v.starts_with("--")).ok_or(Usage)?;
+                    once(&mut a.token, v)?;
+                }
+                "--expected-order" => {
+                    let v = iter.next().ok_or(Usage)?;
+                    once(&mut a.expected_order, parse_order_list(&v)?)?;
+                }
+                "--expected-observation" => {
+                    let v = iter.next().filter(|v| !v.is_empty() && !v.starts_with("--")).ok_or(Usage)?;
+                    once(&mut a.expected_observation, v)?;
+                }
                 "--help" | "-h" => a.help = true,
                 "--with-ports" => a.with_ports = true,
                 "--splice" => a.splice = true,
                 "--dry-run" => a.dry = true,
                 "--json" => (),
-                "--mode" => once(&mut mode, value()?)?,
+                "--mode" => {
+                    let v = iter.next().filter(|v| !v.is_empty() && !v.starts_with("--")).ok_or(Usage)?;
+                    once(&mut mode, v)?;
+                }
                 "-" => a.words.push(arg),
                 // Allow negative coordinates for `graph node mv PLAN NODE X Y`.
                 s if s.starts_with('-')
@@ -232,11 +300,12 @@ impl Args {
                 _ => a.words.push(arg),
             }
         }
-        match mode.as_deref() {
-            None | Some("file") => Ok(a),
-            Some("live") => Err(PlanError::LiveUnavailable.into()),
-            _ => Err(Usage),
-        }
+        a.mode = match mode.as_deref() {
+            None | Some("file") => Mode::File,
+            Some("live") => Mode::Live,
+            _ => return Err(Usage),
+        };
+        Ok(a)
     }
 
     fn request(&self, library: &Library, observed: &mut Option<u64>) -> Result<Request> {
@@ -306,6 +375,9 @@ impl Args {
                 name: self.name.clone().unwrap_or_else(|| "Imported".into()),
             },
             (("plan", "apply"), [_]) if self.preset.is_none() && self.name.is_none() => {
+                return Err(PlanError::LiveUnavailable.into());
+            }
+            (("plan", "rm" | "undo-delete" | "reorder"), _) | (("live", _), _) => {
                 return Err(PlanError::LiveUnavailable.into());
             }
             (("graph", "json"), [s]) => GetGraph {
@@ -518,7 +590,8 @@ fn preset_warning(location: Option<&Path>, json_mode: bool) -> Value {
 }
 
 fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
-    if a.dir.is_some()
+    if a.mode != Mode::File
+        || a.dir.is_some()
         || a.rev.is_some()
         || a.dry
         || a.with_ports
@@ -527,6 +600,10 @@ fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
         || a.preset.is_some()
         || a.xy.is_some()
         || a.offset.is_some()
+        || a.confirm_name.is_some()
+        || a.token.is_some()
+        || a.expected_order.is_some()
+        || a.expected_observation.is_some()
     {
         return Err(Usage);
     }
@@ -594,6 +671,564 @@ fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+const LINUX_BUNDLE: bool = match option_env!("ASTAROT_LINUX_BUNDLE") {
+    Some(value) => matches!(value.as_bytes(), [b'1']),
+    None => false,
+};
+
+/// Resolves the state directory matching `native/app/src/folders.rs` without mutating disk.
+fn resolve_state_dir(explicit: Option<&Path>) -> Result<PathBuf> {
+    if let Some(dir) = explicit {
+        return Ok(dir.to_path_buf());
+    }
+    if let Some(env_dir) = astarot_app_identity::env::CONFIG_DIR.value_os() {
+        return Ok(PathBuf::from(env_dir));
+    }
+    #[cfg(target_os = "linux")]
+    if LINUX_BUNDLE {
+        let base = env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+        if let Some(base) = base {
+            let folder = astarot_app_identity::LINUX_FOLDER;
+            let current = base.join(folder.current());
+            let legacy = base.join(folder.legacy);
+            if legacy.exists() && !current.join(astarot_core::storage::linux::RECORD).exists() {
+                return Ok(legacy);
+            }
+            return Ok(current);
+        }
+    }
+    Ok(env::current_exe()
+        .map_err(|_| PlanError::Io)?
+        .parent()
+        .ok_or(PlanError::Io)?
+        .to_owned())
+}
+
+fn resolve_live_plan(
+    client: &mut LiveClient,
+    selector: &str,
+    observed: &mut Option<u64>,
+) -> Result<u64> {
+    if let Some(id) = selector.strip_prefix("id:") {
+        return id.parse().map_err(|_| Usage);
+    }
+    let explicit_name = selector.strip_prefix("name:");
+    let name = explicit_name.unwrap_or(selector);
+    let numeric_id = match (explicit_name, selector) {
+        (Some(_), _) => None,
+        (_, "default") => Some(0),
+        _ => selector.parse::<u64>().ok(),
+    };
+    let listed = client.request(LiveRequest::ListPlans)?;
+    let plans: Vec<Summary> = serde_json::from_value(listed).map_err(|_| PlanError::ProtocolMismatch)?;
+    let mut named_matches = plans
+        .iter()
+        .filter(|p| p.id != 0 && p.name.as_deref() == Some(name));
+    let named = named_matches.next();
+    let numbered = numeric_id.filter(|id| plans.iter().any(|p| p.id == *id));
+    if named_matches.next().is_some()
+        || matches!((numbered, named), (Some(id), Some(plan)) if id != plan.id)
+    {
+        return Err(PlanError::ValidationFailed(vec![
+            "ambiguous plan, use id:NUMBER or name:NAME".into(),
+        ])
+        .into());
+    }
+    let selected = numbered
+        .or_else(|| named.map(|p| p.id))
+        .ok_or(PlanError::NotFound)?;
+    *observed = plans
+        .iter()
+        .find(|p| p.id == selected)
+        .and_then(|p| p.revision);
+    Ok(selected)
+}
+
+fn build_graph_ops(a: &Args, words: &[&str]) -> Result<Vec<GraphOp>> {
+    match words {
+        ["graph", "node", sub, _plan, params @ ..] => match (*sub, params) {
+            ("enable", [node_id]) => Ok(vec![GraphOp::SetNodeEnabled {
+                id: (*node_id).into(),
+                enabled: true,
+            }]),
+            ("disable", [node_id]) => Ok(vec![GraphOp::SetNodeEnabled {
+                id: (*node_id).into(),
+                enabled: false,
+            }]),
+            ("set", [node_id, pairs @ ..]) if !pairs.is_empty() => pairs
+                .iter()
+                .map(|pair| {
+                    let (key, value) = pair.split_once('=').ok_or(Usage)?;
+                    Ok(GraphOp::SetNodeSetting {
+                        id: (*node_id).into(),
+                        key: key.into(),
+                        value: value.into(),
+                    })
+                })
+                .collect(),
+            ("clear", [node_id]) => Ok(vec![GraphOp::ClearNodeSettings {
+                id: (*node_id).into(),
+            }]),
+            ("rename", [node_id, new_name]) => Ok(vec![GraphOp::RenameNode {
+                id: (*node_id).into(),
+                name: (*new_name).into(),
+            }]),
+            ("mv", [node_id, x, y]) => Ok(vec![GraphOp::MoveNode {
+                id: (*node_id).into(),
+                xy: [parse_i32_token(x)?, parse_i32_token(y)?],
+            }]),
+            _ => Err(Usage),
+        },
+        ["graph", "batch", _plan, "-"] => {
+            let mut bytes = Vec::new();
+            io::stdin()
+                .take(262_145)
+                .read_to_end(&mut bytes)
+                .map_err(|_| PlanError::Io)?;
+            if bytes.len() > 262_144 {
+                return Err(PlanError::SizeLimitExceeded.into());
+            }
+            let ops: Vec<GraphOp> = serde_json::from_slice(&bytes).map_err(|e| {
+                PlanError::ValidationFailed(vec![format!("invalid batch JSON: {e}")])
+            })?;
+            Ok(ops)
+        }
+        ["graph", action, _plan, params @ ..] => match (*action, params) {
+            ("set", [_, ..]) => params
+                .iter()
+                .map(|pair| {
+                    let (key, value) = pair.split_once('=').ok_or(Usage)?;
+                    Ok(GraphOp::SetPlanField {
+                        key: key.into(),
+                        value: value.into(),
+                    })
+                })
+                .collect(),
+            ("add", [kind]) => Ok(vec![GraphOp::AddNode {
+                kind: (*kind).into(),
+                xy: a.xy,
+                name: a.name.clone(),
+                alias: None,
+            }]),
+            ("dup", [node]) => Ok(vec![GraphOp::DuplicateNode {
+                id: (*node).into(),
+                offset: a.offset,
+                alias: None,
+            }]),
+            ("rm", [node]) => Ok(vec![GraphOp::RemoveNode {
+                id: (*node).into(),
+                splice: a.splice,
+            }]),
+            ("connect", [from, to]) => Ok(vec![GraphOp::Connect {
+                from: (*from).into(),
+                to: (*to).into(),
+            }]),
+            ("disconnect", [from, to]) => Ok(vec![GraphOp::Disconnect {
+                from: (*from).into(),
+                to: (*to).into(),
+            }]),
+            _ => Err(Usage),
+        },
+        _ => Err(Usage),
+    }
+}
+
+fn run_live(a: &Args, directory: &Path, json_mode: bool) -> Result<()> {
+    let words: Vec<&str> = a.words.iter().map(String::as_str).collect();
+    if words.is_empty() {
+        return Err(Usage);
+    }
+
+    // Validate argument shapes before connecting so bad usage exits 2 even when app is offline.
+    enum LiveCommandKind {
+        Watch,
+        Status,
+        Start(LiveFeature),
+        VoiceMute,
+        VoiceUnmute(String),
+        ListPlans,
+        ShowPlan(String),
+        ValidatePlanOrFile(String),
+        ValidateGraphStdin,
+        SavePlan { plan: String, name: String },
+        ExportPreset { plan: String, preset: PathBuf },
+        ImportPreset { preset: PathBuf, name: String },
+        ApplyWorkflow(String),
+        DeleteWorkflow { plan: String, expected_rev: u64, confirm_name: String },
+        UndoDelete(String),
+        Reorder { ids: Vec<u64>, expected_order: Vec<u64> },
+        GetGraph { plan: String, with_ports: bool },
+        MutateGraph { plan: String, ops: Vec<GraphOp> },
+    }
+
+    let check_unused = |allow_rev: bool,
+                        allow_dry: bool,
+                        allow_name: bool,
+                        allow_preset: bool,
+                        allow_with_ports: bool,
+                        allow_splice: bool,
+                        allow_xy: bool,
+                        allow_offset: bool,
+                        allow_confirm: bool,
+                        allow_token: bool,
+                        allow_order: bool,
+                        allow_obs: bool|
+     -> Result<()> {
+        if (!allow_rev && a.rev.is_some())
+            || (!allow_dry && a.dry)
+            || (!allow_name && a.name.is_some())
+            || (!allow_preset && a.preset.is_some())
+            || (!allow_with_ports && a.with_ports)
+            || (!allow_splice && a.splice)
+            || (!allow_xy && a.xy.is_some())
+            || (!allow_offset && a.offset.is_some())
+            || (!allow_confirm && a.confirm_name.is_some())
+            || (!allow_token && a.token.is_some())
+            || (!allow_order && a.expected_order.is_some())
+            || (!allow_obs && a.expected_observation.is_some())
+        {
+            return Err(Usage);
+        }
+        Ok(())
+    };
+
+    let cmd = match words.as_slice() {
+        ["live", "status"] => {
+            check_unused(false, false, false, false, false, false, false, false, false, false, false, false)?;
+            LiveCommandKind::Status
+        }
+        ["live", "watch"] => {
+            check_unused(false, false, false, false, false, false, false, false, false, false, false, false)?;
+            LiveCommandKind::Watch
+        }
+        ["live", "start", target] => {
+            check_unused(false, false, false, false, false, false, false, false, false, false, false, false)?;
+            let feature = LiveFeature::parse(target).ok_or(Usage)?;
+            LiveCommandKind::Start(feature)
+        }
+        ["live", "voice", "mute"] => {
+            check_unused(false, false, false, false, false, false, false, false, false, false, false, false)?;
+            LiveCommandKind::VoiceMute
+        }
+        ["live", "voice", "unmute"] => {
+            check_unused(false, false, false, false, false, false, false, false, false, false, false, true)?;
+            let obs = a.expected_observation.clone().ok_or(Usage)?;
+            LiveCommandKind::VoiceUnmute(obs)
+        }
+        ["plan", "list"] => {
+            check_unused(false, false, false, false, false, false, false, false, false, false, false, false)?;
+            LiveCommandKind::ListPlans
+        }
+        ["plan", "show", plan] => {
+            check_unused(false, false, false, false, false, false, false, false, false, false, false, false)?;
+            LiveCommandKind::ShowPlan((*plan).to_owned())
+        }
+        ["plan", "validate", target] => {
+            check_unused(false, false, false, false, false, false, false, false, false, false, false, false)?;
+            LiveCommandKind::ValidatePlanOrFile((*target).to_owned())
+        }
+        ["plan", "save", plan] => match (&a.name, &a.preset) {
+            (Some(name), None) => {
+                check_unused(true, true, true, false, false, false, false, false, false, false, false, false)?;
+                LiveCommandKind::SavePlan {
+                    plan: (*plan).to_owned(),
+                    name: name.clone(),
+                }
+            }
+            (None, Some(preset)) => {
+                check_unused(true, true, false, true, false, false, false, false, false, false, false, false)?;
+                LiveCommandKind::ExportPreset {
+                    plan: (*plan).to_owned(),
+                    preset: preset.clone(),
+                }
+            }
+            _ => return Err(Usage),
+        },
+        ["plan", "apply"] => {
+            check_unused(false, true, true, true, false, false, false, false, false, false, false, false)?;
+            let preset = a.preset.clone().ok_or(Usage)?;
+            LiveCommandKind::ImportPreset {
+                preset,
+                name: a.name.clone().unwrap_or_else(|| "Imported".into()),
+            }
+        }
+        ["plan", "apply", plan] => {
+            check_unused(true, false, false, false, false, false, false, false, false, false, false, false)?;
+            LiveCommandKind::ApplyWorkflow((*plan).to_owned())
+        }
+        ["plan", "rm", plan] => {
+            check_unused(true, true, false, false, false, false, false, false, true, false, false, false)?;
+            let expected_rev = a.rev.ok_or(Usage)?;
+            let confirm_name = a.confirm_name.clone().ok_or(Usage)?;
+            LiveCommandKind::DeleteWorkflow {
+                plan: (*plan).to_owned(),
+                expected_rev,
+                confirm_name,
+            }
+        }
+        ["plan", "undo-delete"] => {
+            check_unused(false, false, false, false, false, false, false, false, false, true, false, false)?;
+            let token = a.token.clone().ok_or(Usage)?;
+            LiveCommandKind::UndoDelete(token)
+        }
+        ["plan", "undo-delete", positional_token] => {
+            check_unused(false, false, false, false, false, false, false, false, false, false, false, false)?;
+            LiveCommandKind::UndoDelete((*positional_token).to_owned())
+        }
+        ["plan", "reorder", ids @ ..] => {
+            check_unused(false, false, false, false, false, false, false, false, false, false, true, false)?;
+            let expected_order = a.expected_order.clone().ok_or(Usage)?;
+            let parsed_ids = ids
+                .iter()
+                .map(|raw| raw.strip_prefix("id:").unwrap_or(raw).parse::<u64>().map_err(|_| Usage))
+                .collect::<Result<Vec<u64>>>()?;
+            LiveCommandKind::Reorder {
+                ids: parsed_ids,
+                expected_order,
+            }
+        }
+        ["graph", "json", plan] => {
+            check_unused(false, false, false, false, true, false, false, false, false, false, false, false)?;
+            LiveCommandKind::GetGraph {
+                plan: (*plan).to_owned(),
+                with_ports: a.with_ports,
+            }
+        }
+        ["graph", "validate", "-"] => {
+            check_unused(false, false, false, false, false, false, false, false, false, false, false, false)?;
+            LiveCommandKind::ValidateGraphStdin
+        }
+        ["graph", "validate", target] => {
+            check_unused(false, false, false, false, false, false, false, false, false, false, false, false)?;
+            LiveCommandKind::ValidatePlanOrFile((*target).to_owned())
+        }
+        ["graph", "node", _, plan, ..] => {
+            check_unused(true, true, false, false, false, false, false, false, false, false, false, false)?;
+            let ops = build_graph_ops(a, &words)?;
+            LiveCommandKind::MutateGraph {
+                plan: (*plan).to_owned(),
+                ops,
+            }
+        }
+        ["graph", action, plan, ..] => {
+            let allow_xy = *action == "add";
+            let allow_name = *action == "add";
+            let allow_offset = *action == "dup";
+            let allow_splice = *action == "rm";
+            check_unused(
+                true,
+                true,
+                allow_name,
+                false,
+                false,
+                allow_splice,
+                allow_xy,
+                allow_offset,
+                false,
+                false,
+                false,
+                false,
+            )?;
+            let ops = build_graph_ops(a, &words)?;
+            LiveCommandKind::MutateGraph {
+                plan: (*plan).to_owned(),
+                ops,
+            }
+        }
+        _ => return Err(Usage),
+    };
+
+    // Connect over OS-native IPC; never falls back to file mode.
+    let mut client = LiveClient::connect(directory)?;
+
+    if matches!(cmd, LiveCommandKind::Watch) {
+        return client
+            .watch(|event| {
+                let line = serde_json::to_string(&event).map_err(|_| PlanError::Io)?;
+                let mut stdout = io::stdout().lock();
+                writeln!(stdout, "{line}").map_err(|_| PlanError::Io)?;
+                stdout.flush().map_err(|_| PlanError::Io)?;
+                Ok(true)
+            })
+            .map_err(Error::from);
+    }
+
+    let mut export_target: Option<PathBuf> = None;
+    let mut is_list_plans = false;
+
+    let live_req = match cmd {
+        LiveCommandKind::Watch => unreachable!(),
+        LiveCommandKind::Status => LiveRequest::Status,
+        LiveCommandKind::Start(feature) => LiveRequest::StartFeature { feature },
+        LiveCommandKind::VoiceMute => LiveRequest::MuteVoice,
+        LiveCommandKind::VoiceUnmute(expected_observation) => LiveRequest::UnmuteVoice {
+            expected_observation,
+        },
+        LiveCommandKind::ListPlans => {
+            is_list_plans = true;
+            LiveRequest::ListPlans
+        }
+        LiveCommandKind::ShowPlan(plan) => {
+            let mut observed = None;
+            let id = resolve_live_plan(&mut client, &plan, &mut observed)?;
+            LiveRequest::GetPlan { id }
+        }
+        LiveCommandKind::ValidateGraphStdin => {
+            let mut bytes = Vec::new();
+            io::stdin()
+                .take(65537)
+                .read_to_end(&mut bytes)
+                .map_err(|_| PlanError::Io)?;
+            LiveRequest::ValidateDocument { bytes, graph: true }
+        }
+        LiveCommandKind::ValidatePlanOrFile(target) => {
+            if let Some(path) = target.strip_prefix("file:") {
+                LiveRequest::ValidateDocument {
+                    bytes: graph::read_document(Path::new(path))?,
+                    graph: false,
+                }
+            } else {
+                let mut observed = None;
+                match resolve_live_plan(&mut client, &target, &mut observed) {
+                    Ok(id) => LiveRequest::ValidatePlan { id },
+                    Err(Error::Plan(PlanError::NotFound))
+                        if !target.starts_with("name:")
+                            && (Path::new(&target).is_file()
+                                || target.ends_with(".json")
+                                || target.contains(std::path::is_separator)) =>
+                    {
+                        LiveRequest::ValidateDocument {
+                            bytes: graph::read_document(Path::new(&target))?,
+                            graph: false,
+                        }
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+        LiveCommandKind::SavePlan { plan, name } => {
+            let mut observed = None;
+            let id = resolve_live_plan(&mut client, &plan, &mut observed)?;
+            LiveRequest::SavePlan {
+                id,
+                name,
+                expected_rev: a.rev.or(observed),
+                dry_run: a.dry,
+            }
+        }
+        LiveCommandKind::ExportPreset { plan, preset } => {
+            let mut observed = None;
+            let id = resolve_live_plan(&mut client, &plan, &mut observed)?;
+            export_target = Some(preset);
+            LiveRequest::ExportPreset {
+                id,
+                expected_rev: a.rev.or(observed),
+            }
+        }
+        LiveCommandKind::ImportPreset { preset, name } => LiveRequest::ImportPreset {
+            bytes: graph::read_document(&preset)?,
+            name,
+            dry_run: a.dry,
+        },
+        LiveCommandKind::ApplyWorkflow(plan) => {
+            let mut observed = None;
+            let id = resolve_live_plan(&mut client, &plan, &mut observed)?;
+            LiveRequest::ApplyWorkflow {
+                id,
+                expected_rev: a.rev,
+            }
+        }
+        LiveCommandKind::DeleteWorkflow {
+            plan,
+            expected_rev,
+            confirm_name,
+        } => {
+            let mut observed = None;
+            let id = resolve_live_plan(&mut client, &plan, &mut observed)?;
+            LiveRequest::DeleteWorkflow {
+                id,
+                expected_rev,
+                confirm_name,
+                dry_run: a.dry,
+            }
+        }
+        LiveCommandKind::UndoDelete(token) => LiveRequest::UndoDeleteWorkflow { token },
+        LiveCommandKind::Reorder {
+            ids,
+            expected_order,
+        } => LiveRequest::ReorderWorkflows {
+            ids,
+            expected_order,
+        },
+        LiveCommandKind::GetGraph { plan, with_ports } => {
+            let mut observed = None;
+            let id = resolve_live_plan(&mut client, &plan, &mut observed)?;
+            LiveRequest::GetGraph { id, with_ports }
+        }
+        LiveCommandKind::MutateGraph { plan, ops } => {
+            let mut observed = None;
+            let id = resolve_live_plan(&mut client, &plan, &mut observed)?;
+            LiveRequest::MutateGraph {
+                id,
+                ops,
+                expected_rev: a.rev.or(observed),
+                dry_run: a.dry,
+            }
+        }
+    };
+
+    let data = client.request(live_req)?;
+    let mut warnings: Vec<Value> = Vec::new();
+    if let Some(preset_path) = export_target
+        && let graph::PresetLocation::Changed(location) =
+            graph::write_preset(&preset_path, &data, a.dry)?
+    {
+        warnings.push(preset_warning(location.as_deref(), json_mode));
+    }
+
+    let text = if json_mode {
+        let mut result = json!({"ok": true, "schema": SCHEMA_VERSION, "data": data});
+        if !warnings.is_empty() {
+            result["warnings"] = json!(warnings);
+        }
+        result.to_string()
+    } else if is_list_plans
+        && let Ok(rows) = serde_json::from_value::<Vec<Summary>>(data.clone())
+    {
+        format_plan_table(&rows)
+    } else {
+        serde_json::to_string_pretty(&data).map_err(|_| PlanError::Io)?
+    };
+    writeln!(io::stdout(), "{text}").map_err(|_| PlanError::Io)?;
+    Ok(())
+}
+
+fn format_plan_table(rows: &[Summary]) -> String {
+    let mut text = String::from("ID\tREV\tSCHEMA\tSTATUS\tNAME");
+    for row in rows {
+        let status = if row.broken {
+            "broken"
+        } else if row.unresolved {
+            "unresolved"
+        } else {
+            "ok"
+        };
+        text.push_str(&format!(
+            "\n{}\t{}\t{}\t{}\t{}",
+            row.id,
+            row.revision.unwrap_or_default(),
+            row.schema.unwrap_or_default(),
+            status,
+            row.name.as_deref().unwrap_or_default()
+        ));
+    }
+    text
+}
+
 fn run(args: Vec<String>, json_mode: bool) -> Result<()> {
     let a = Args::parse(args)?;
     if a.help {
@@ -603,18 +1238,17 @@ fn run(args: Vec<String>, json_mode: bool) -> Result<()> {
     if a.words.first().map(String::as_str) == Some("plugin") {
         return run_plugin(&a, json_mode);
     }
-    let directory = match a
-        .dir
-        .clone()
-        .or_else(|| astarot_app_identity::env::CONFIG_DIR.value_os().map(PathBuf::from))
+    let directory = resolve_state_dir(a.dir.as_deref())?;
+    if a.mode == Mode::Live {
+        return run_live(&a, &directory, json_mode);
+    }
+    if a.confirm_name.is_some()
+        || a.token.is_some()
+        || a.expected_order.is_some()
+        || a.expected_observation.is_some()
     {
-        Some(path) => path,
-        None => env::current_exe()
-            .map_err(|_| PlanError::Io)?
-            .parent()
-            .ok_or(PlanError::Io)?
-            .to_owned(),
-    };
+        return Err(Usage);
+    }
     let library = Library { directory: &directory };
     let mut observed = None;
     let request = a.request(&library, &mut observed)?;
@@ -663,25 +1297,7 @@ fn run(args: Vec<String>, json_mode: bool) -> Result<()> {
         }
         result.to_string()
     } else if let Response::Plans(rows) = response {
-        let mut text = String::from("ID\tREV\tSCHEMA\tSTATUS\tNAME");
-        for row in rows {
-            let status = if row.broken {
-                "broken"
-            } else if row.unresolved {
-                "unresolved"
-            } else {
-                "ok"
-            };
-            text.push_str(&format!(
-                "\n{}\t{}\t{}\t{}\t{}",
-                row.id,
-                row.revision.unwrap_or_default(),
-                row.schema.unwrap_or_default(),
-                status,
-                row.name.unwrap_or_default()
-            ));
-        }
-        text
+        format_plan_table(&rows)
     } else {
         serde_json::to_string_pretty(&response).map_err(|_| PlanError::Io)?
     };

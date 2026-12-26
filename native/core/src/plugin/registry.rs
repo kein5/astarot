@@ -113,6 +113,7 @@ impl From<PackageError> for io::Error {
 #[serde(rename_all = "snake_case")]
 pub enum NodeCategoryTag {
     Transform,
+    Sink,
     #[default]
     Extension,
 }
@@ -130,6 +131,13 @@ pub struct DeclaredNode {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<ParamSpec>,
+}
+
+impl DeclaredNode {
+    /// Whether this declared node is an output-only sink (`kind: "text.sink"`).
+    pub fn is_sink(&self) -> bool {
+        self.kind == "text.sink"
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -628,12 +636,14 @@ fn read_bundled_file(
 impl Manifest {
     /// Checks the 8 base fields shared by protocol 1 and protocol 2.
     fn check_base(&self) -> io::Result<()> {
+        let valid_kind = self.kind == "text.final"
+            || (self.protocol == 2 && self.kind == "text.sink");
         if ![&self.id, &self.version, &self.program, &self.license]
             .into_iter()
             .all(|s| token(s))
             || self.os != std::env::consts::OS
             || self.arch != std::env::consts::ARCH
-            || self.kind != "text.final"
+            || !valid_kind
             || !matches!(self.protocol, 1 | 2)
             || (cfg!(windows) && !self.program.to_ascii_lowercase().ends_with(".exe"))
         {
@@ -673,7 +683,7 @@ impl Manifest {
                         || !seen.insert(node.id.as_str())
                         || !plain_text(&node.name, MAX_NODE_NAME_CHARS, false)
                         || !plain_text(&node.description, MAX_NODE_DESC_CHARS, true)
-                        || node.kind != "text.final"
+                        || !matches!(node.kind.as_str(), "text.final" | "text.sink")
                     {
                         return Err(PackageError::InvalidManifest(format!(
                             "invalid declared node '{}'",

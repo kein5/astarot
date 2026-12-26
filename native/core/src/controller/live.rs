@@ -1588,3 +1588,24 @@ impl LiveService {
         Ok(response)
     }
 }
+
+impl Core {
+    /// Mutes voice output only on behalf of the user (for example, from the persistent live-unmute
+    /// banner's one-click Re-mute button) and records `MuteOrigin::User`.
+    pub fn live_remute_output_as_user(&self) -> bool {
+        let Some(voice) = self.voice() else {
+            return false;
+        };
+        let _commit = self.live().lock_voice_mute_commit();
+        let route_id = voice.live_route_id();
+        let _ = voice.mute_output_only();
+        self.live()
+            .record_mute_origin(MuteOrigin::User, route_id, true);
+        true
+    }
+
+    /// Returns whether voice output is currently muted.
+    pub fn live_voice_muted(&self) -> bool {
+        self.voice().is_some_and(|v| v.muted())
+    }
+}

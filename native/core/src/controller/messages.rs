@@ -27,7 +27,7 @@ pub mod plan;
 use super::routes::{Builder, WAIT};
 use super::{ok, Core};
 use crate::errors::{ErrorReply, UiErrorCode};
-use crate::plugin::{Branch, Fault};
+use crate::plugin::{Branch, Fault, MAX_CHAIN_TIMEOUT, StageCache};
 use crate::protocol::Reply;
 use serde_json::{json, Map, Value};
 use std::fs::{File, OpenOptions};
@@ -512,10 +512,15 @@ struct Transform {
 }
 
 impl Transform {
-    fn start(branch: Branch, line: String) -> Self {
+    fn start(branch: Branch, line: String, budget: std::time::Duration) -> Self {
         let branch = Arc::new(branch);
         let worker = Arc::clone(&branch);
-        Self { branch, answer: std::thread::Builder::new().name("chatbox-plugin".into()).spawn(move || worker.run(&line)) }
+        Self {
+            branch,
+            answer: std::thread::Builder::new()
+                .name("chatbox-plugin".into())
+                .spawn(move || worker.run_with_budget(&line, budget).map(|(out, _)| out)),
+        }
     }
 
     /// Waits for the answer, for as long as [`Branch::run`] does. Without a thread there is none,
@@ -523,6 +528,98 @@ impl Transform {
     fn finish(self) -> (Arc<Branch>, Result<String, Fault>) {
         let answer = self.answer.map_err(|_| Fault::Exit).and_then(|worker| worker.join().unwrap_or(Err(Fault::Exit)));
         (self.branch, answer)
+    }
+}
+
+/// A caption plugin chain running asynchronously beside the other outputs.
+struct CaptionTask {
+    branch: Arc<Branch>,
+    transforms_translation: bool,
+    answer: std::io::Result<std::thread::JoinHandle<Result<Vec<String>, Fault>>>,
+}
+
+impl CaptionTask {
+    fn start(
+        branch: Branch,
+        inputs: Vec<String>,
+        transforms_translation: bool,
+        budget: std::time::Duration,
+        alive: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Self {
+        let branch = Arc::new(branch.with_cancel(alive));
+        let worker = Arc::clone(&branch);
+        Self {
+            branch,
+            transforms_translation,
+            answer: std::thread::Builder::new()
+                .name("caption-plugin".into())
+                .spawn(move || {
+                    let mut remaining = budget;
+                    let mut outputs = Vec::with_capacity(inputs.len());
+                    for input in inputs {
+                        if input.trim().is_empty() {
+                            outputs.push(String::new());
+                            continue;
+                        }
+                        let (out, left) = worker.run_with_budget(&input, remaining)?;
+                        remaining = left;
+                        outputs.push(out);
+                    }
+                    Ok(outputs)
+                }),
+        }
+    }
+
+    fn finish(self) -> (Arc<Branch>, bool, Result<Vec<String>, Fault>) {
+        let answer = self
+            .answer
+            .map_err(|_| Fault::Exit)
+            .and_then(|worker| worker.join().unwrap_or(Err(Fault::Exit)));
+        (self.branch, self.transforms_translation, answer)
+    }
+}
+
+/// An output-only sink plugin chain running asynchronously beside the other outputs.
+struct SinkTask {
+    cancelled: Arc<AtomicBool>,
+    answer: Option<std::io::Result<std::thread::JoinHandle<Result<(), Fault>>>>,
+}
+
+impl SinkTask {
+    fn start(
+        branch: Branch,
+        text: String,
+        budget: std::time::Duration,
+        alive: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Self {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
+        let branch = branch.with_cancel(Arc::new(move || !flag.load(Ordering::Acquire) && alive()));
+        Self {
+            cancelled,
+            answer: Some(
+                std::thread::Builder::new()
+                    .name("sink-plugin".into())
+                    .spawn(move || branch.run_sink_with_budget(&text, budget)),
+            ),
+        }
+    }
+
+    fn finish(mut self) -> Result<(), Fault> {
+        self.answer
+            .take()
+            .unwrap_or(Err(std::io::Error::other("sink task already finished")))
+            .map_err(|_| Fault::Exit)
+            .and_then(|worker| worker.join().unwrap_or(Err(Fault::Exit)))
+    }
+}
+
+impl Drop for SinkTask {
+    fn drop(&mut self) {
+        if let Some(Ok(worker)) = self.answer.take() {
+            self.cancelled.store(true, Ordering::Release);
+            let _ = worker.join();
+        }
     }
 }
 
@@ -556,6 +653,10 @@ pub(crate) struct Messages {
     previous_received: Mutex<Option<String>>,
     readings: OnceLock<Arc<dyn Tokenizer>>,
     no_readings_noted: AtomicBool,
+    /// Original caption plugin branches for realtime finals awaiting `publish_caption`, keyed by
+    /// `"{namespace}:{item_id}"`, so `publish_caption` serializes both VR draw and UI notification
+    /// against rewire/disable of the exact branch that produced the transformed caption.
+    realtime_caption_branches: Mutex<std::collections::HashMap<String, Arc<Branch>>>,
 }
 
 /// The settings a message keeps from its admission to its last output (`MessageSnapshot`):
@@ -746,6 +847,22 @@ impl Core {
 
     fn messages(&self) -> &Messages {
         &self.messages
+    }
+
+    pub(super) fn store_realtime_caption_branch(&self, id: &str, branch: Arc<Branch>) {
+        let mut map = self.messages().realtime_caption_branches.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= 64 {
+            map.clear();
+        }
+        map.insert(id.to_owned(), branch);
+    }
+
+    pub(super) fn take_realtime_caption_branch(&self, id: &str) -> Option<Arc<Branch>> {
+        self.messages()
+            .realtime_caption_branches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id)
     }
 
     /// Sets the hooks of the VR overlay and of speech (each area sets its own; `None` keeps
@@ -1052,11 +1169,31 @@ impl Core {
             && feature_enabled && config.read(keys::SEND_MESSAGE_TO_VRC)
             && self.output_route(spec.chatbox_route()).on)
             .then(|| ManualChat::enter(&self.messages().manual_chat));
+        let stage_cache = Arc::new(StageCache::default());
+        let sink_alive: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(session_current.clone());
         let file_run = if feature_enabled && current() {
-            self.file_text(spec.kind, admitted_at, interval, Some(message), false)
+            self.file_text_with_cache(spec.kind, admitted_at, interval, Some(message), false, Some(&stage_cache))
         } else {
             None
         };
+        let active_project = feature_enabled.then(|| self.active_project()).flatten();
+        let mut pre_sink_tasks: Vec<SinkTask> = Vec::new();
+        let mut post_sinks: Vec<Branch> = Vec::new();
+        if let Some(project) = active_project.as_ref().filter(|_| current()) {
+            for sink in self.plugin_sinks(project, spec.kind) {
+                let branch = sink.branch.with_cache(Arc::clone(&stage_cache));
+                if sink.after_translate {
+                    post_sinks.push(branch);
+                } else {
+                    pre_sink_tasks.push(SinkTask::start(
+                        branch,
+                        message.to_owned(),
+                        MAX_CHAIN_TIMEOUT,
+                        Arc::clone(&sink_alive),
+                    ));
+                }
+            }
+        }
         let started = Instant::now();
         let started_ns = astarot_tts::clock::monotonic_ns();
         let trace = self.io_trace_begin(spec.kind, message, id.as_deref(), started_ns, upstream);
@@ -1087,13 +1224,49 @@ impl Core {
             self.speak(SpeechStage::Original, spec, &snapshot, id.as_ref(), message, &[], voice, &current, &mut failures);
         }
 
+        // Pre-translation plugin chain (Tier 3, ADR-032): transforms text before `core.translate`
+        // and passes the remaining cumulative chain budget to downstream post-translation plugins.
+        // Failure, blank output or word-filter rejection stops the translated branch without
+        // falling back to translating the original text.
+        let mut post_translate_budget = MAX_CHAIN_TIMEOUT;
+        let mut pre_translate_failed = false;
+        let mut translate_input: Option<String> = None;
+        let mut pre_translate_guard: Option<Arc<Branch>> = None;
+        if translate && feature_enabled && current()
+            && let Some(pre_branch) = active_project
+                .as_ref()
+                .and_then(|p| self.plugin_pre_translate_branch(p, spec.kind))
+        {
+            let pre_branch = pre_branch
+                .with_cache(Arc::clone(&stage_cache))
+                .with_cancel(Arc::clone(&sink_alive));
+            match pre_branch.run_with_budget(message, MAX_CHAIN_TIMEOUT) {
+                Ok((transformed, remaining))
+                    if current()
+                        && pre_branch.accepts_output(&transformed)
+                        && pre_branch.delivery_guard().is_some() =>
+                {
+                    post_translate_budget = remaining;
+                    translate_input = Some(transformed);
+                    pre_translate_guard = Some(Arc::new(pre_branch));
+                }
+                _ => {
+                    pre_translate_failed = true;
+                    if current() {
+                        self.output_failed("translation", spec, id.as_ref(), &current, &mut failures);
+                    }
+                }
+            }
+        }
+
         // Translation
         let mut translations: Vec<String> = Vec::new();
         let mut outcomes: Vec<super::translation::Translated> = Vec::new();
         let mut translate_ms = 0;
-        if translate {
+        if translate && !pre_translate_failed {
             let translate_started = Instant::now();
-            let result = self.translate_message(spec, &snapshot, message, voices);
+            let input_for_translate = translate_input.as_deref().unwrap_or(message);
+            let result = self.translate_message(spec, &snapshot, input_for_translate, voices);
             translate_ms = translate_started.elapsed().as_millis();
             if !current() || result.is_err() {
                 // Slow translation is kept even when the message goes no further.
@@ -1151,7 +1324,36 @@ impl Core {
 
         if feature_enabled {
             let first = outcomes.first().filter(|o| o.success && o.provenance == "translated").map(|o| o.text.as_str());
-            self.file_text(spec.kind, admitted_at, interval, first, true);
+            self.file_text_with_cache(spec.kind, admitted_at, interval, first, true, Some(&stage_cache));
+        }
+        let mut post_sink_tasks: Vec<SinkTask> = Vec::new();
+        if feature_enabled && current() && !post_sinks.is_empty() && !pre_translate_failed {
+            let sink_text = if translate && !translations.is_empty() {
+                let successful: Vec<&str> = outcomes
+                    .iter()
+                    .filter(|o| o.success && !o.text.trim().is_empty())
+                    .map(|o| o.text.as_str())
+                    .collect();
+                if successful.is_empty() {
+                    None
+                } else {
+                    Some(successful.join(" / "))
+                }
+            } else if !translate {
+                Some(message.to_owned())
+            } else {
+                None
+            };
+            if let Some(text) = sink_text {
+                for branch in post_sinks {
+                    post_sink_tasks.push(SinkTask::start(
+                        branch,
+                        text.clone(),
+                        post_translate_budget,
+                        Arc::clone(&sink_alive),
+                    ));
+                }
+            }
         }
 
         // Readings
@@ -1231,14 +1433,34 @@ impl Core {
                             rejected.set(true);
                             return None;
                         }
+                        let translated = snapshot.translation_enabled && live.translate;
+                        let formatted = if translated {
+                            let original = if snapshot.send_only_translated { "" } else { message };
+                            format_message(&snapshot.format_parts, std::slice::from_ref(text), original)
+                        } else {
+                            format_message(&snapshot.format_parts, &[], text)
+                        };
+                        if !branch.accepts_output(&formatted) {
+                            rejected.set(true);
+                            return None;
+                        }
                         let Some(guard) = branch.delivery_guard() else {
                             rejected.set(true);
                             return None;
                         };
                         delivery.set(Some(guard));
-                        return Some(text.clone());
+                        return Some(formatted);
                     }
                     let translated = snapshot.translation_enabled && live.translate;
+                    if translated
+                        && let Some(pre) = &pre_translate_guard
+                    {
+                        let Some(guard) = pre.delivery_guard() else {
+                            rejected.set(true);
+                            return None;
+                        };
+                        delivery.set(Some(guard));
+                    }
                     let original = if snapshot.send_only_translated && translated { "" } else { message };
                     let sent: &[String] = if translated { &translations } else { &[] };
                     Some(format_message(&snapshot.format_parts, sent, original))
@@ -1318,23 +1540,89 @@ impl Core {
                     if spec.format == "SEND" {
                         payload.insert("delivery_reason".into(), json!("vrchat_off"));
                     }
+                } else if pre_translate_failed && route.translate {
+                    // A pre-translation plugin feeding this translated chatbox branch stopped.
+                    // Never fall back to sending the untransformed original text.
+                    Self::io_trace_chatbox(trace.as_ref(), "withheld");
+                    if spec.realtime && spec.kind == "mic" {
+                        payload.insert("delivery_outcome".into(), json!("not_delivered"));
+                    }
                 } else if current() {
                     let plugin = self.active_project().and_then(|p| self.plugin_branch(&p, spec.kind, "core.chatbox"));
                     if let Some(branch) = plugin {
-                        // Only the final text for this sink goes to the child. Run
-                        // outside the order and OSC locks, then recheck live gates.
+                        let branch = branch.with_cache(Arc::clone(&stage_cache));
+                        // Feed the unformatted branch text so shared upstream plugin stages
+                        // deduplicate across chatbox, sinks and recordings, then apply chatbox
+                        // formatting at the sink boundary after rechecking live gates.
                         let translated = snapshot.translation_enabled && route.translate;
-                        let original = if snapshot.send_only_translated && translated { "" } else { message };
-                        let sent: &[String] = if translated { &translations } else { &[] };
+                        let input = if translated {
+                            outcomes
+                                .iter()
+                                .filter(|o| o.success && !o.text.trim().is_empty())
+                                .map(|o| o.text.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        } else {
+                            message.to_owned()
+                        };
                         #[cfg(test)]
                         self.received_by("plugin");
-                        let running = Transform::start(branch, format_message(&snapshot.format_parts, sent, original));
+                        let budget = if translated { post_translate_budget } else { MAX_CHAIN_TIMEOUT };
+                        let running = Transform::start(branch, input, budget);
                         transforming = Some((gate, sequence, route, running));
                     } else {
                         send_chatbox(gate, sequence, route, None, &mut payload, &mut failures);
                     }
                 }
             }
+        }
+
+        // Caption plugin (Tier 2, ADR-032): starts concurrently with chatbox and other outputs
+        // so slow caption plugins never block chatbox, TTS, WebSocket or files.
+        let mut caption_suppressed_by_pre_translate = false;
+        let caption_task = if feature_enabled && current() {
+            active_project
+                .as_ref()
+                .and_then(|p| self.plugin_caption_branch(p, spec.kind))
+                .and_then(|cap| {
+                    if cap.after_translate && pre_translate_failed {
+                        caption_suppressed_by_pre_translate = true;
+                        return None;
+                    }
+                    let transforms_translation =
+                        cap.after_translate && snapshot.translation_enabled && !translations.is_empty();
+                    let inputs = if transforms_translation {
+                        translations.clone()
+                    } else {
+                        vec![message.to_owned()]
+                    };
+                    let budget = if cap.after_translate {
+                        post_translate_budget
+                    } else {
+                        MAX_CHAIN_TIMEOUT
+                    };
+                    Some(CaptionTask::start(
+                        cap.branch.with_cache(Arc::clone(&stage_cache)),
+                        inputs,
+                        transforms_translation,
+                        budget,
+                        Arc::clone(&sink_alive),
+                    ))
+                })
+        } else {
+            None
+        };
+        let caption_only_via_translate = active_project
+            .as_ref()
+            .is_some_and(|p| p.graph.caption_only_via_translate(spec.kind));
+        if pre_translate_failed
+            && !caption_suppressed_by_pre_translate
+            && caption_only_via_translate
+        {
+            caption_suppressed_by_pre_translate = true;
+        }
+        if caption_suppressed_by_pre_translate {
+            payload.insert("desktop_caption".into(), json!(false));
         }
 
         // The translated speech, before the outputs that take time: drawing a VR overlay's
@@ -1365,12 +1653,18 @@ impl Core {
         let push_row = |payload: &Map<String, Value>| {
             if let Some(name) = spec.push.filter(|_| current()) {
                 let mut row = payload.clone();
-                row.insert("desktop_caption".into(), json!(self.captions_take(spec.source())));
+                if row.get("desktop_caption") != Some(&json!(false)) {
+                    row.insert("desktop_caption".into(), json!(self.captions_take(spec.source())));
+                }
                 self.notify(name, Value::Object(row));
             }
         };
-        if feature_enabled {
-            // The VR overlay
+        let draw_overlays = |cap_message: &str,
+                             cap_translations: &[String],
+                             cap_readings_message: &Value,
+                             cap_readings_translations: &[Value],
+                             guard_branch: Option<Arc<Branch>>,
+                             failures: &mut Vec<Value>| {
             // The VR overlay area shows it unless a hook replaces it.
             let custom = self.messages().hooks.read().unwrap().overlay.clone();
             let route = spec.caption_route();
@@ -1387,20 +1681,32 @@ impl Core {
                     log,
                     kind: spec.kind,
                     direction: spec.overlay_direction,
-                    message: Some(message.to_owned()),
+                    message: Some(cap_message.to_owned()),
                     source_language: snapshot.source_language.clone(),
-                    translations: translations.clone(),
+                    translations: cap_translations.to_vec(),
                     languages: language_payload(snapshot.destinations()),
-                    transliteration_message: readings_message.clone(),
-                    transliteration_translations: Value::Array(readings_translations.clone()),
+                    transliteration_message: cap_readings_message.clone(),
+                    transliteration_translations: Value::Array(cap_readings_translations.to_vec()),
                     only_translated: snapshot.overlay_only_translated,
                     speakers: voices.map(|v| v.speakers.clone()).unwrap_or_default(),
                     session: voices.map(|v| v.session.clone()),
                 };
                 let current = session_current.clone();
+                let guard_branch = guard_branch.clone();
                 let (custom, spec, id) = (custom.clone(), *spec, id.clone());
                 let draw = move |core: &Core, failures: &mut Vec<Value>| {
                     let Some(event) = event.for_route(core.output_route(route), translation_enabled) else { return };
+                    // Hold the plugin delivery guard across overlay drawing so a rewire or disable
+                    // serializes against drawing even for queued realtime captions.
+                    let _plugin_guard = match &guard_branch {
+                        Some(branch) => {
+                            let Some(guard) = branch.delivery_guard() else {
+                                return;
+                            };
+                            Some(guard)
+                        }
+                        None => None,
+                    };
                     // RO-17 selects text once per picture. Only cancellation or
                     // disabling the log or route can revoke it during drawing.
                     let still = || current() && core.config().read(switch) && core.output_route(route).on;
@@ -1424,8 +1730,25 @@ impl Core {
                         }
                     }));
                 } else {
-                    draw(self, &mut failures);
+                    draw(self, failures);
                 }
+            }
+        };
+        if feature_enabled {
+            // The VR overlay (runs synchronously when no caption plugin is attached)
+            if caption_task.is_none() && !caption_suppressed_by_pre_translate {
+                let overlay_guard = pre_translate_guard
+                    .as_ref()
+                    .filter(|_| caption_only_via_translate)
+                    .cloned();
+                draw_overlays(
+                    message,
+                    &translations,
+                    &readings_message,
+                    &readings_translations,
+                    overlay_guard,
+                    &mut failures,
+                );
             }
 
             // The clipboard (the microphone only)
@@ -1436,8 +1759,8 @@ impl Core {
                 }
             }
 
-            // The UI. Its row says how the chatbox went.
-            if transforming.is_none() {
+            // The UI. Its row says how the chatbox and caption plugins went.
+            if transforming.is_none() && caption_task.is_none() {
                 push_row(&payload);
             }
 
@@ -1474,9 +1797,129 @@ impl Core {
                 }
             }
         }
+        let deferred_push = transforming.is_some() || caption_task.is_some();
         if let Some((gate, sequence, route, running)) = transforming {
             send_chatbox(gate, sequence, route, Some(running.finish()), &mut payload, &mut failures);
+        }
+        let mut caption_guard_branch: Option<Arc<Branch>> = None;
+        if let Some(task) = caption_task {
+            let (branch, transforms_translation, result) = task.finish();
+            let accepted = result.ok().filter(|outputs| {
+                if !current() || outputs.is_empty() {
+                    return false;
+                }
+                if transforms_translation {
+                    outputs.iter().zip(&translations).all(|(out, orig)| {
+                        orig.trim().is_empty() || branch.accepts_output(out)
+                    }) && outputs.iter().any(|out| !out.trim().is_empty())
+                } else {
+                    branch.accepts_output(&outputs[0])
+                }
+            });
+            let committed = accepted.filter(|_| branch.delivery_guard().is_some());
+            if let Some(outputs) = committed {
+                caption_guard_branch = Some(Arc::clone(&branch));
+                if transforms_translation {
+                    let mut cap_readings_translations = Vec::with_capacity(outputs.len());
+                    for (slot, text) in slots.iter().zip(&outputs) {
+                        if readings
+                            && !text.trim().is_empty()
+                            && snapshot
+                                .destinations()
+                                .get(slot)
+                                .is_some_and(|target| target.language == "Japanese")
+                        {
+                            cap_readings_translations.push(self.readings(text, &snapshot));
+                        } else {
+                            cap_readings_translations.push(Value::Array(Vec::new()));
+                        }
+                    }
+                    let joined: Vec<&str> = outputs
+                        .iter()
+                        .filter(|t| !t.trim().is_empty())
+                        .map(String::as_str)
+                        .collect();
+                    payload.insert("caption_translated_text".into(), json!(joined.join(" / ")));
+                    let rows: Vec<Value> = outputs
+                        .iter()
+                        .zip(&cap_readings_translations)
+                        .map(|(text, r)| json!({ "message": text, "transliteration": r }))
+                        .collect();
+                    payload.insert("caption_translations".into(), Value::Array(rows));
+                    draw_overlays(
+                        message,
+                        &outputs,
+                        &readings_message,
+                        &cap_readings_translations,
+                        Some(Arc::clone(&branch)),
+                        &mut failures,
+                    );
+                } else {
+                    let text = &outputs[0];
+                    let own = if spec.readings_by_own_language {
+                        snapshot.your.first().map(|own| own.language.clone())
+                    } else {
+                        snapshot.source_language.clone()
+                    };
+                    let cap_readings_message = if readings && own.as_deref() == Some("Japanese") {
+                        self.readings(text, &snapshot)
+                    } else {
+                        Value::Array(Vec::new())
+                    };
+                    payload.insert("caption_text".into(), json!(text));
+                    payload.insert(
+                        "caption_original".into(),
+                        json!({ "message": text, "transliteration": cap_readings_message }),
+                    );
+                    draw_overlays(
+                        text,
+                        &translations,
+                        &cap_readings_message,
+                        &readings_translations,
+                        Some(Arc::clone(&branch)),
+                        &mut failures,
+                    );
+                }
+            } else {
+                payload.insert("desktop_caption".into(), json!(false));
+                if current() {
+                    self.output_failed("caption", spec, id.as_ref(), &current, &mut failures);
+                }
+            }
+        }
+        if spec.realtime
+            && let (Some(id), Some(branch)) = (&id, &caption_guard_branch)
+        {
+            self.store_realtime_caption_branch(id, Arc::clone(branch));
+        }
+        if deferred_push {
+            let _notify_guard = match &caption_guard_branch {
+                Some(branch) => match branch.delivery_guard() {
+                    Some(guard) => Some(guard),
+                    None => {
+                        for key in [
+                            "caption_text",
+                            "caption_original",
+                            "caption_translated_text",
+                            "caption_translations",
+                        ] {
+                            payload.remove(key);
+                        }
+                        payload.insert("desktop_caption".into(), json!(false));
+                        if current() {
+                            self.output_failed("caption", spec, id.as_ref(), &current, &mut failures);
+                        }
+                        None
+                    }
+                },
+                None => None,
+            };
             push_row(&payload);
+        }
+        for task in pre_sink_tasks.into_iter().chain(post_sink_tasks) {
+            if task.finish().is_err() && current() {
+                self.output_failed("plugin_sink", spec, id.as_ref(), &current, &mut failures);
+            }
         }
 
         if !current() {
@@ -1734,7 +2177,9 @@ impl Core {
             Some(mut result) => {
                 // The id goes back as the UI sent it.
                 result["id"] = id.clone();
-                result["desktop_caption"] = json!(self.captions_take(CHAT.source()));
+                if result.get("desktop_caption") != Some(&json!(false)) {
+                    result["desktop_caption"] = json!(self.captions_take(CHAT.source()));
+                }
                 ok(result)
             }
             None => ok(Value::Null),

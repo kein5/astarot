@@ -6,7 +6,7 @@ validity: current
 implementation_status: implemented
 implementation_checked: 2026-12-26
 evidence:
-  - docs/adr/adr-031-llm-harness-translation.md
+  - docs/adr/adr-033-llm-harness-translation.md
   - native/translation/src/prompt.rs
   - native/translation/src/siwc.rs
   - native/translation/src/cli.rs
@@ -14,9 +14,9 @@ evidence:
   - native/core/src/controller/translation_cli.rs
   - native/ui/src/translation_page.rs
 ---
-# ADR-031: Use Sign in with ChatGPT for direct subscription translation and isolate external CLI translation as an experimental opt-in provider
+# ADR-033: Use Sign in with ChatGPT for direct subscription translation and isolate external CLI translation as an experimental opt-in provider
 
-[日本語版](#adr-031-サブスクリプション翻訳にsign-in-with-chatgpt直接接続を採用し外部cli翻訳を実験的機能として隔離する日本語版)
+[日本語版](#adr-033-サブスクリプション翻訳にsign-in-with-chatgpt直接接続を採用し外部cli翻訳を実験的機能として隔離する日本語版)
 
 Decision owners: the repository maintainers
 Related: [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-013](adr-013-secret-store.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [ADR-023](adr-023-final-text-plugins.md), [External interfaces](../spec/external-interfaces.md)
@@ -85,7 +85,7 @@ We adopt five boundaries for LLM subscription and harness translation:
 
 ---
 
-# ADR-031: サブスクリプション翻訳にSign in with ChatGPT直接接続を採用し外部CLI翻訳を実験的機能として隔離する（日本語版）
+# ADR-033: サブスクリプション翻訳にSign in with ChatGPT直接接続を採用し外部CLI翻訳を実験的機能として隔離する（日本語版）
 
 Decision owners: リポジトリの保守担当者
 Related: [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-013](adr-013-secret-store.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [ADR-023](adr-023-final-text-plugins.md), [外部インターフェース](../spec/external-interfaces.md)

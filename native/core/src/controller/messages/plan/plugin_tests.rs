@@ -941,7 +941,8 @@ fn plugin_that_cannot_run_says_why() {
     assert_eq!(why(&|p| drop(p.graph.disconnect_edge(&input, "text", id, "text"))), Some(Refusal::NoInput));
     assert_eq!(why(&|p| drop(p.graph.disconnect_edge(id, "text", &output, "text"))), Some(Refusal::NoOutput));
     assert_eq!(why(&|p| drop(p.graph.set_node_enabled(&input, false))), Some(Refusal::Off));
-    assert_eq!(why(&|p| drop(rewire(p, "core.caption"))), Some(Refusal::Output));
+    assert_eq!(why(&|p| drop(rewire(p, "core.caption"))), None, "Tier 2 allows plugins before captions");
+    assert_eq!(why(&|p| drop(rewire(p, "core.glossary"))), Some(Refusal::Output));
     assert_eq!(why(&|p| drop(rewire(p, "core.plugin"))), Some(Refusal::Output));
     assert_eq!(why(&|p| drop(rewire(p, "core.chatbox"))), Some(Refusal::Chatbox));
     let same = |p: &mut Project| {
@@ -1352,4 +1353,513 @@ fn directory_package_plugin_reads_bundled_dictionary_and_stops_on_tamper() {
         c.plugin_branch(&p, "chat", "core.file.srt").unwrap().run("hi"),
         Err(Fault::Permission)
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn serial_plugin_chain_runs_up_to_limit_refuses_deeper_and_enforces_cumulative_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let src = tempfile::tempdir().unwrap();
+    let manifest = json!({
+        "id": "org.example.chain",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "chain_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {
+                "id": "tag",
+                "name": "Tag",
+                "category": "transform",
+                "kind": "text.final",
+                "params": [
+                    {"key": "suffix", "label": "Suffix", "type": "string", "default": "+"}
+                ]
+            },
+            {
+                "id": "slow",
+                "name": "Slow",
+                "category": "transform",
+                "kind": "text.final"
+            }
+        ]
+    });
+    fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+    fs::write(
+        src.path().join("chain_plugin"),
+        "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"slow\"'; then\n  /bin/sleep 0.2\n  printf '{\"text\":\"slow-ok\"}\\n'\n  exit 0\nfi\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nsuffix=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"suffix\":\"\\([^\"]*\\)\".*/\\1/p')\n[ -z \"$suffix\" ] && suffix='+'\nprintf '{\"text\":\"%s%s\"}\\n' \"$text\" \"$suffix\"\n",
+    )
+    .unwrap();
+    let entry = c.install_plugin(&Candidate::read(src.path()).unwrap(), None).unwrap().entry;
+
+    // 4-stage serial chain (MAX_SERIAL_STAGES) runs in order.
+    let mut p = c.default_project().duplicate("serial-4".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let input = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let out = p.graph.add_node("core.file.srt", [1000, 0]).unwrap();
+    let mut prev = input.clone();
+    let mut stages = Vec::new();
+    for (idx, suffix) in ["1", "2", "3", "4"].into_iter().enumerate() {
+        let id = p.graph.add_node("core.plugin", [(idx as i32 + 1) * 180, 0]).unwrap();
+        entry.bind_node(&mut p, &id, Some("tag")).unwrap();
+        p.set_plugin_param(&id, &entry, "suffix", json!(suffix)).unwrap();
+        p.graph.connect_ports(&prev, "text", &id, "text").unwrap();
+        prev = id.clone();
+        stages.push(id);
+    }
+    p.graph.connect_ports(&prev, "text", &out, "text").unwrap();
+    // Turning on stages in reverse order works without deadlock; chain stays inactive until all are on.
+    for id in stages.iter().rev() {
+        c.enable_plugin(&mut p, id).unwrap();
+    }
+    assert_eq!(p.graph.max_plugin_chain_depth(), crate::plugin::MAX_SERIAL_STAGES);
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    assert_eq!(
+        c.plugin_branch(&p, "chat", "core.file.srt").unwrap().run("a").unwrap(),
+        "a1234"
+    );
+
+    // Adding a 5th serial stage exceeds MAX_SERIAL_STAGES and is refused with Refusal::ChainLimit.
+    let mut too_deep = p.clone();
+    let extra = too_deep.graph.add_node("core.plugin", [900, 0]).unwrap();
+    entry.bind_node(&mut too_deep, &extra, Some("tag")).unwrap();
+    too_deep.graph.disconnect_edge(&stages[3], "text", &out, "text").unwrap();
+    too_deep.graph.connect_ports(&stages[3], "text", &extra, "text").unwrap();
+    too_deep.graph.connect_ports(&extra, "text", &out, "text").unwrap();
+    assert_eq!(c.enable_plugin(&mut too_deep, &extra), Err(Refusal::ChainLimit));
+    assert_eq!(too_deep.plugin_refusal(&stages[0]), Some(Refusal::ChainLimit));
+
+    // Cumulative chain timeout stops stage 2 when shared budget is exhausted.
+    let mut slow_p = c.default_project().duplicate("budget".into());
+    slow_p.graph.nodes.clear();
+    slow_p.graph.edges.clear();
+    let s_in = slow_p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let s1 = slow_p.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let s2 = slow_p.graph.add_node("core.plugin", [400, 0]).unwrap();
+    let s_out = slow_p.graph.add_node("core.file.srt", [600, 0]).unwrap();
+    for id in [&s1, &s2] {
+        entry.bind_node(&mut slow_p, id, Some("slow")).unwrap();
+    }
+    slow_p.graph.connect_ports(&s_in, "text", &s1, "text").unwrap();
+    slow_p.graph.connect_ports(&s1, "text", &s2, "text").unwrap();
+    slow_p.graph.connect_ports(&s2, "text", &s_out, "text").unwrap();
+    c.enable_plugin(&mut slow_p, &s1).unwrap();
+    c.enable_plugin(&mut slow_p, &s2).unwrap();
+    let slow_p = c.save_project(slow_p).unwrap();
+    assert!(c.select_project(slow_p.clone(), c.delivery_epoch()));
+    let branch = c.plugin_branch(&slow_p, "chat", "core.file.srt").unwrap();
+    assert_eq!(
+        branch.run_with_budget("go", Duration::from_millis(280)),
+        Err(Fault::Timeout)
+    );
+    assert_eq!(c.plugin_fault(slow_p.id, &s2), Some(Fault::Timeout));
+}
+
+#[cfg(unix)]
+#[test]
+fn output_only_sink_plugin_runs_and_enforces_safety_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let src = tempfile::tempdir().unwrap();
+    let sink_log = dir.path().join("sink-received.txt");
+    let manifest = json!({
+        "id": "org.example.sink",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "sink_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "prefix", "name": "Prefix", "category": "transform", "kind": "text.final"},
+            {"id": "audit_sink", "name": "Audit Sink", "category": "sink", "kind": "text.sink"}
+        ]
+    });
+    fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+    fs::write(
+        src.path().join("sink_plugin"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"audit_sink\"'; then\n  printf '%s\\n' \"$line\" >> '{}'\n  printf '{{}}\\n'\n  exit 0\nfi\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nprintf '{{\"text\":\"[X]%s\"}}\\n' \"$text\"\n",
+            sink_log.display()
+        ),
+    )
+    .unwrap();
+    let entry = c.install_plugin(&Candidate::read(src.path()).unwrap(), None).unwrap().entry;
+
+    // Transform -> Sink chain on receiving side (speaker -> asr) works, and sink refuses outgoing edges.
+    let mut p = c.default_project().duplicate("sink-chain".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let speaker = p.graph.add_node("core.speaker", [0, 0]).unwrap();
+    let asr = p.graph.add_node("core.asr.speechcpp", [150, 0]).unwrap();
+    let xform = p.graph.add_node("core.plugin", [350, 0]).unwrap();
+    let sink = p.graph.add_node("core.plugin", [550, 0]).unwrap();
+    entry.bind_node(&mut p, &xform, Some("prefix")).unwrap();
+    entry.bind_node(&mut p, &sink, Some("audit_sink")).unwrap();
+    p.graph.connect_ports(&speaker, "audio", &asr, "audio").unwrap();
+    p.graph.connect_ports(&asr, "text", &xform, "text").unwrap();
+    p.graph.connect_ports(&xform, "text", &sink, "text").unwrap();
+    c.enable_plugin(&mut p, &xform).unwrap();
+    c.enable_plugin(&mut p, &sink).unwrap();
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    let sinks = c.plugin_sinks(&p, "speaker");
+    assert_eq!(sinks.len(), 1);
+    assert!(!sinks[0].after_translate);
+    sinks[0].branch.run_sink("heard").unwrap();
+    let logged = fs::read_to_string(&sink_log).unwrap();
+    assert!(logged.contains("\"[X]heard\""), "sink received transformed text: {logged}");
+    assert!(logged.contains("\"node\":\"audit_sink\""), "{logged}");
+
+    // Wiring an output edge out of a text.sink node is refused with Refusal::Output.
+    let mut bad_sink = p.clone();
+    let srt = bad_sink.graph.add_node("core.file.srt", [750, 0]).unwrap();
+    bad_sink.graph.connect_ports(&sink, "text", &srt, "text").unwrap();
+    assert_eq!(bad_sink.plugin_refusal(&sink), Some(Refusal::Output));
+
+    // Multi-hop safety: speaker -> p1 -> p2 -> confirmed chatbox is still refused with Refusal::Received,
+    // and chat -> p1 -> p2 -> unconfirmed chatbox is refused with Refusal::Chatbox.
+    let mut recv_chatbox = c.default_project().duplicate("recv-chain".into());
+    recv_chatbox.graph.nodes.clear();
+    recv_chatbox.graph.edges.clear();
+    let spk = recv_chatbox.graph.add_node("core.speaker", [0, 0]).unwrap();
+    let spk_asr = recv_chatbox.graph.add_node("core.asr.speechcpp", [120, 0]).unwrap();
+    let p1 = recv_chatbox.graph.add_node("core.plugin", [260, 0]).unwrap();
+    let p2 = recv_chatbox.graph.add_node("core.plugin", [420, 0]).unwrap();
+    let cb = recv_chatbox.graph.add_node("core.chatbox", [600, 0]).unwrap();
+    let cb_node = recv_chatbox.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+    cb_node.confirm_consent();
+    cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    entry.bind_node(&mut recv_chatbox, &p1, Some("prefix")).unwrap();
+    entry.bind_node(&mut recv_chatbox, &p2, Some("prefix")).unwrap();
+    recv_chatbox.graph.connect_ports(&spk, "audio", &spk_asr, "audio").unwrap();
+    recv_chatbox.graph.connect_ports(&spk_asr, "text", &p1, "text").unwrap();
+    recv_chatbox.graph.connect_ports(&p1, "text", &p2, "text").unwrap();
+    assert!(matches!(
+        recv_chatbox.graph.connect_ports(&p2, "text", &cb, "text"),
+        Err(super::free_graph::GraphEditError::PrivateSourceToPublicSink { .. })
+    ));
+    // Defense-in-depth: even if an external file injects the edge, Route refuses with Received.
+    recv_chatbox.graph.edges.push(super::free_graph::GraphEdge {
+        from: [p2.clone(), "text".into()],
+        to: [cb.clone(), "text".into()],
+        enabled: None,
+    });
+    assert_eq!(c.enable_plugin(&mut recv_chatbox, &p1), Err(Refusal::Received));
+    assert_eq!(c.enable_plugin(&mut recv_chatbox, &p2), Err(Refusal::Received));
+
+    let mut unconfirmed = c.default_project().duplicate("unconfirmed-chain".into());
+    unconfirmed.graph.nodes.clear();
+    unconfirmed.graph.edges.clear();
+    let ch = unconfirmed.graph.add_node("core.chat", [0, 0]).unwrap();
+    let u1 = unconfirmed.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let u2 = unconfirmed.graph.add_node("core.plugin", [400, 0]).unwrap();
+    let ucb = unconfirmed.graph.add_node("core.chatbox", [600, 0]).unwrap();
+    entry.bind_node(&mut unconfirmed, &u1, Some("prefix")).unwrap();
+    entry.bind_node(&mut unconfirmed, &u2, Some("prefix")).unwrap();
+    unconfirmed.graph.connect_ports(&ch, "text", &u1, "text").unwrap();
+    unconfirmed.graph.connect_ports(&u1, "text", &u2, "text").unwrap();
+    unconfirmed.graph.connect_ports(&u2, "text", &ucb, "text").unwrap();
+    assert_eq!(c.enable_plugin(&mut unconfirmed, &u1), Err(Refusal::Chatbox));
+    assert_eq!(c.enable_plugin(&mut unconfirmed, &u2), Err(Refusal::Chatbox));
+}
+
+#[cfg(unix)]
+#[test]
+fn disabled_sibling_branch_incomplete_recording_chain_and_midchain_rewire_are_safe() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let src = tempfile::tempdir().unwrap();
+    let sink_log = dir.path().join("sink-out.txt");
+    let manifest = json!({
+        "id": "org.example.reviewfixes",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "review_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "step", "name": "Step", "category": "transform", "kind": "text.final"},
+            {"id": "sink", "name": "Sink", "category": "sink", "kind": "text.sink"}
+        ]
+    });
+    fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+    fs::write(
+        src.path().join("review_plugin"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"sink\"'; then\n  printf '%s\\n' \"$line\" >> '{}'\n  printf '{{}}\\n'\n  exit 0\nfi\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nprintf '{{\"text\":\"[R]%s\"}}\\n' \"$text\"\n",
+            sink_log.display()
+        ),
+    )
+    .unwrap();
+    let entry = c.install_plugin(&Candidate::read(src.path()).unwrap(), None).unwrap().entry;
+
+    // 1. Disabling one outgoing sibling edge (P -> S2) must keep P -> S1 live;
+    //    disabling all outgoing edges still refuses P with Refusal::Off.
+    let mut p = c.default_project().duplicate("sibling-off".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let xform = p.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let s1 = p.graph.add_node("core.plugin", [400, 0]).unwrap();
+    let s2 = p.graph.add_node("core.plugin", [400, 150]).unwrap();
+    entry.bind_node(&mut p, &xform, Some("step")).unwrap();
+    entry.bind_node(&mut p, &s1, Some("sink")).unwrap();
+    entry.bind_node(&mut p, &s2, Some("sink")).unwrap();
+    p.graph.connect_ports(&chat, "text", &xform, "text").unwrap();
+    p.graph.connect_ports(&xform, "text", &s1, "text").unwrap();
+    p.graph.connect_ports(&xform, "text", &s2, "text").unwrap();
+    c.enable_plugin(&mut p, &xform).unwrap();
+    c.enable_plugin(&mut p, &s1).unwrap();
+    c.enable_plugin(&mut p, &s2).unwrap();
+    // Turn off edge xform -> s2 only.
+    for e in &mut p.graph.edges {
+        if e.from[0] == xform && e.to[0] == s2 {
+            e.enabled = Some(false);
+        }
+    }
+    p.sync_runtime_from_graph();
+    assert_eq!(p.plugin_refusal(&xform), None);
+    let live_sinks = c.plugin_sinks(&p, "chat");
+    assert_eq!(live_sinks.len(), 1);
+    live_sinks[0].branch.run_sink("ok").unwrap();
+    assert!(fs::read_to_string(&sink_log).unwrap().contains("[R]ok"));
+    let _ = fs::remove_file(&sink_log);
+    // Turning off the remaining edge xform -> s1 refuses xform with Refusal::Off.
+    for e in &mut p.graph.edges {
+        if e.from[0] == xform && e.to[0] == s1 {
+            e.enabled = Some(false);
+        }
+    }
+    assert_eq!(p.plugin_refusal(&xform), Some(Refusal::Off));
+
+    // 2. Incomplete serial recording chain (disabled upstream OR disabled downstream plugin)
+    //    must NOT turn on the non-canonical TXT recording bit.
+    let mut rec = c.default_project().duplicate("incomplete-rec".into());
+    rec.graph.nodes.clear();
+    rec.graph.edges.clear();
+    let r_chat = rec.graph.add_node("core.chat", [0, 0]).unwrap();
+    let r_p = rec.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let r_q = rec.graph.add_node("core.plugin", [400, 0]).unwrap();
+    let r_txt = rec.graph.add_node("core.file.txt", [600, 0]).unwrap();
+    entry.bind_node(&mut rec, &r_p, Some("step")).unwrap();
+    entry.bind_node(&mut rec, &r_q, Some("step")).unwrap();
+    rec.graph.connect_ports(&r_chat, "text", &r_p, "text").unwrap();
+    rec.graph.connect_ports(&r_p, "text", &r_q, "text").unwrap();
+    rec.graph.connect_ports(&r_q, "text", &r_txt, "text").unwrap();
+    // Only Q enabled (P disabled): TXT bit must stay 0.
+    c.enable_plugin(&mut rec, &r_q).unwrap();
+    assert_eq!(rec.files[1] & super::files::TXT, 0, "disabled upstream P must not enable TXT bit");
+    // Now enable P and disable Q: TXT bit must stay 0.
+    c.enable_plugin(&mut rec, &r_p).unwrap();
+    rec.graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == r_q)
+        .unwrap()
+        .settings
+        .insert("enabled".into(), json!(false));
+    rec.sync_runtime_from_graph();
+    assert_eq!(rec.files[1] & super::files::TXT, 0, "disabled downstream Q must not enable TXT bit");
+    // Both P and Q enabled: TXT bit turns on and plugin_branch resolves both stages.
+    c.enable_plugin(&mut rec, &r_q).unwrap();
+    assert_ne!(rec.files[1] & super::files::TXT, 0, "full enabled chain enables TXT bit");
+    assert!(c.plugin_branch(&rec, "chat", "core.file.txt").is_some());
+
+    // 3. Rewiring/disabling upstream P after P finishes must prevent downstream sink S from spawning.
+    let mut mw = c.default_project().duplicate("midchain-rewire".into());
+    mw.graph.nodes.clear();
+    mw.graph.edges.clear();
+    let m_chat = mw.graph.add_node("core.chat", [0, 0]).unwrap();
+    let m_p = mw.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let m_s = mw.graph.add_node("core.plugin", [400, 0]).unwrap();
+    entry.bind_node(&mut mw, &m_p, Some("step")).unwrap();
+    entry.bind_node(&mut mw, &m_s, Some("sink")).unwrap();
+    mw.graph.connect_ports(&m_chat, "text", &m_p, "text").unwrap();
+    mw.graph.connect_ports(&m_p, "text", &m_s, "text").unwrap();
+    c.enable_plugin(&mut mw, &m_p).unwrap();
+    c.enable_plugin(&mut mw, &m_s).unwrap();
+    let mw = c.save_project(mw).unwrap();
+    assert!(c.select_project(mw.clone(), c.delivery_epoch()));
+    let mut sink_branch = c.plugin_sinks(&mw, "chat").pop().unwrap().branch;
+    let c_hook = c.clone();
+    let mw_hook = mw.clone();
+    let m_p_hook = m_p.clone();
+    let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fired_hook = std::sync::Arc::clone(&fired);
+    sink_branch.after_exchange = Some(Box::new(move || {
+        if !fired_hook.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            let mut draft = mw_hook.clone();
+            draft
+                .graph
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == m_p_hook)
+                .unwrap()
+                .settings
+                .insert("enabled".into(), json!(false));
+            draft.sync_runtime_from_graph();
+            c_hook.save_project(draft).unwrap();
+        }
+    }));
+    assert_eq!(sink_branch.run_sink("secret"), Err(Fault::Rewired));
+    assert!(
+        !sink_log.exists(),
+        "downstream sink must never spawn after upstream stage was rewired"
+    );
+}
+
+#[test]
+fn disabled_direct_caption_edge_does_not_block_caption_plugin() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = c.install_plugin(&Candidate::example(), None).unwrap().entry;
+    let mut p = c.default_project().duplicate("disabled-direct-caption".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let plugin = p.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let caption = p.graph.add_node("core.caption", [400, 0]).unwrap();
+    entry.bind(&mut p, &plugin).unwrap();
+    p.graph.connect_ports(&chat, "text", &caption, "text").unwrap();
+    p.graph.connect_ports(&chat, "text", &plugin, "text").unwrap();
+    p.graph.connect_ports(&plugin, "text", &caption, "text").unwrap();
+    // Enabled direct edge conflicts with the plugin branch from the same source.
+    assert_eq!(c.enable_plugin(&mut p, &plugin), Err(Refusal::SharedOutput));
+    // Disabling the direct edge lets the caption plugin enable cleanly.
+    p.graph
+        .edges
+        .iter_mut()
+        .find(|e| e.from[0] == chat && e.to[0] == caption)
+        .unwrap()
+        .enabled = Some(false);
+    c.enable_plugin(&mut p, &plugin).unwrap();
+    assert!(c.plugin_caption_branch(&p, "chat").is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn pre_and_post_translate_plugins_enforce_total_depth_and_safety_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = example(&c);
+
+    // 2 plugins before translate + 2 plugins after translate = 4 total (MAX_SERIAL_STAGES) succeeds.
+    let mut p = c.default_project().duplicate("across-translate-4".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let p1 = p.graph.add_node("core.plugin", [150, 0]).unwrap();
+    let p2 = p.graph.add_node("core.plugin", [300, 0]).unwrap();
+    let tx = p.graph.add_node("core.translate", [450, 0]).unwrap();
+    let p3 = p.graph.add_node("core.plugin", [600, 0]).unwrap();
+    let p4 = p.graph.add_node("core.plugin", [750, 0]).unwrap();
+    let cb = p.graph.add_node("core.chatbox", [900, 0]).unwrap();
+    let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+    cb_node.confirm_consent();
+    cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    cb_node.settings.insert("enabled".into(), json!(true));
+    for id in [&p1, &p2, &p3, &p4] {
+        entry.bind(&mut p, id).unwrap();
+    }
+    p.graph.connect_ports(&chat, "text", &p1, "text").unwrap();
+    p.graph.connect_ports(&p1, "text", &p2, "text").unwrap();
+    p.graph.connect_ports(&p2, "text", &tx, "text").unwrap();
+    p.graph.connect_ports(&tx, "text", &p3, "text").unwrap();
+    p.graph.connect_ports(&p3, "text", &p4, "text").unwrap();
+    p.graph.connect_ports(&p4, "text", &cb, "text").unwrap();
+    for id in [&p1, &p2, &p3, &p4] {
+        c.enable_plugin(&mut p, id).unwrap();
+    }
+    assert_eq!(p.graph.max_plugin_chain_depth(), crate::plugin::MAX_SERIAL_STAGES);
+    let pre = p.graph.plugin_pre_translate_chain("chat").unwrap();
+    let post = p.graph.plugin_chain_for_sink("chat", "core.chatbox").unwrap();
+    assert_eq!(pre.len(), 2, "pre-translate chain contains only p1, p2");
+    assert_eq!(post.len(), 2, "post-translate chain contains only p3, p4");
+
+    // Adding a 5th plugin across translate is refused with Refusal::ChainLimit.
+    let mut p5_graph = p.clone();
+    let p5 = p5_graph.graph.add_node("core.plugin", [820, 0]).unwrap();
+    entry.bind(&mut p5_graph, &p5).unwrap();
+    p5_graph.graph.disconnect_edge(&p4, "text", &cb, "text").unwrap();
+    p5_graph.graph.connect_ports(&p4, "text", &p5, "text").unwrap();
+    p5_graph.graph.connect_ports(&p5, "text", &cb, "text").unwrap();
+    assert_eq!(c.enable_plugin(&mut p5_graph, &p5), Err(Refusal::ChainLimit));
+    assert_eq!(p5_graph.plugin_refusal(&p1), Some(Refusal::ChainLimit));
+
+    // Unconfirmed chatbox downstream of core.translate refuses pre-translate plugin with Chatbox.
+    let mut unconfirmed = p.clone();
+    unconfirmed
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == cb)
+        .unwrap()
+        .settings
+        .remove("consentConfirmed");
+    assert_eq!(unconfirmed.plugin_refusal(&p1), Some(Refusal::Chatbox));
+
+    // Received source -> pre-translate plugin -> core.translate -> chatbox is refused with Received.
+    let mut recv = c.default_project().duplicate("recv-across-translate".into());
+    recv.graph.nodes.clear();
+    recv.graph.edges.clear();
+    let spk = recv.graph.add_node("core.speaker", [0, 0]).unwrap();
+    let asr = recv.graph.add_node("core.asr.speechcpp", [120, 0]).unwrap();
+    let rp = recv.graph.add_node("core.plugin", [260, 0]).unwrap();
+    let rtx = recv.graph.add_node("core.translate", [420, 0]).unwrap();
+    let rcb = recv.graph.add_node("core.chatbox", [600, 0]).unwrap();
+    let rcb_node = recv.graph.nodes.iter_mut().find(|n| n.id == rcb).unwrap();
+    rcb_node.confirm_consent();
+    rcb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    entry.bind(&mut recv, &rp).unwrap();
+    recv.graph.connect_ports(&spk, "audio", &asr, "audio").unwrap();
+    recv.graph.connect_ports(&asr, "text", &rp, "text").unwrap();
+    recv.graph.connect_ports(&rp, "text", &rtx, "text").unwrap();
+    recv.graph.edges.push(super::free_graph::GraphEdge {
+        from: [rtx.clone(), "text".into()],
+        to: [rcb.clone(), "text".into()],
+        enabled: None,
+    });
+    assert_eq!(c.enable_plugin(&mut recv, &rp), Err(Refusal::Received));
+
+    // Multiple `core.translate` branches from the same source are refused when a pre-translate
+    // plugin feeds one of them (both two-plugin and plugin+direct variants).
+    for second_has_plugin in [false, true] {
+        let mut multi = c.default_project().duplicate(format!("multi-tx-{second_has_plugin}"));
+        multi.graph.nodes.clear();
+        multi.graph.edges.clear();
+        let chat = multi.graph.add_node("core.chat", [0, 0]).unwrap();
+        let pre_a = multi.graph.add_node("core.plugin", [150, 0]).unwrap();
+        let tx1 = multi.graph.add_node("core.translate", [300, 0]).unwrap();
+        let cb = multi.graph.add_node("core.chatbox", [450, 0]).unwrap();
+        let cb_node = multi.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+        cb_node.confirm_consent();
+        cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+        cb_node.settings.insert("enabled".into(), json!(true));
+        let tx2 = multi.graph.add_node("core.translate", [300, 180]).unwrap();
+        let cap = multi.graph.add_node("core.caption", [450, 180]).unwrap();
+        entry.bind(&mut multi, &pre_a).unwrap();
+        multi.graph.connect_ports(&chat, "text", &pre_a, "text").unwrap();
+        multi.graph.connect_ports(&pre_a, "text", &tx1, "text").unwrap();
+        multi.graph.connect_ports(&tx1, "text", &cb, "text").unwrap();
+        if second_has_plugin {
+            let pre_b = multi.graph.add_node("core.plugin", [150, 180]).unwrap();
+            entry.bind(&mut multi, &pre_b).unwrap();
+            multi.graph.connect_ports(&chat, "text", &pre_b, "text").unwrap();
+            multi.graph.connect_ports(&pre_b, "text", &tx2, "text").unwrap();
+        } else {
+            multi.graph.connect_ports(&chat, "text", &tx2, "text").unwrap();
+        }
+        multi.graph.connect_ports(&tx2, "text", &cap, "text").unwrap();
+        assert_eq!(c.enable_plugin(&mut multi, &pre_a), Err(Refusal::SameOutput));
+    }
 }

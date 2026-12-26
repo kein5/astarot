@@ -23,7 +23,8 @@
 
 use std::time::{Duration, Instant};
 
-use astarot_core::config::{Config, EngineVoice, TARGET_SLOTS, TabSlots, keys};
+use astarot_core::config::{Config, EngineVoice, Platform, TARGET_SLOTS, TabSlots, keys};
+use astarot_core::controller::voice::{CODEC_DECODER_TARGET, IRODORI_FAST_24K_ID, is_irodori_v5_model};
 use astarot_core::voice_settings::valid_voice_caption;
 use astarot_i18n::errors::{self, ErrorContext};
 use astarot_i18n::keys::config_page::tts as page_text;
@@ -60,6 +61,9 @@ pub mod rows {
     pub const JAPANESE_SERVER: &str = "tts.japanese_server";
     pub const JAPANESE_MODEL: &str = "tts.japanese_model";
     pub const CODEC_DECODER: &str = "tts.codec_decoder";
+    pub const IRODORI_CPU_PRECISION: &str = "tts.irodori_cpu_precision";
+    pub const IRODORI_CPU_THREADS: &str = "tts.irodori_cpu_threads";
+    pub const IRODORI_CPU_LOW_MEMORY: &str = "tts.irodori_cpu_low_memory";
     pub const VOICE_CAPTION: &str = "tts.voice_caption";
     pub const JAPANESE_VOICE: &str = "tts.japanese_voice";
     pub const MULTILINGUAL_SERVER: &str = "tts.multilingual_server";
@@ -86,6 +90,8 @@ pub mod rows {
 
 /// The engine that reads with speech.cpp, the engine the choice falls back to.
 pub const SPEECHCPP: &str = "speechcpp";
+/// In-app `irodori-cpu` (ADR-031): Linux CPU-only Irodori-TTS v5 worker.
+pub const IRODORI_CPU: &str = "irodori_cpu";
 /// In-app VOICEVOX (ADR-019): offered when the package ships its worker (`vc_runtime_catalog`
 /// includes `"voicevox"`), or while it is the saved choice.
 pub const VOICEVOX_CORE: &str = "voicevox_core";
@@ -161,6 +167,7 @@ pub fn installed_engine(id: &str) -> Option<InstalledEngine> {
 pub(crate) fn engine_words(id: &str) -> String {
     match id {
         SPEECHCPP => voice_ui::engine::SPEECHCPP.to_string(),
+        IRODORI_CPU => voice_ui::engine::IRODORI_CPU.to_string(),
         VOICEVOX_CORE => voice_ui::engine::VOICEVOX_CORE.to_string(),
         "voicevox" => voice_ui::engine::VOICEVOX_EXTERNAL.to_string(),
         id => installed_engine(id).map_or(id, |engine| engine.name).to_owned(),
@@ -257,6 +264,7 @@ pub struct TtsPage {
     /// Which catalog groups under local models are unfolded.
     japanese_open: bool,
     multilingual_open: bool,
+    codec_decoder_open: bool,
     voicevox_open: bool,
     voicevox_auto_opened: bool,
     /// The change of the settings on its way, and why the last one was refused.
@@ -310,6 +318,7 @@ impl Default for TtsPage {
             runtimes: RuntimeSetup::default(),
             japanese_open: true,
             multilingual_open: true,
+            codec_decoder_open: false,
             voicevox_open: false,
             voicevox_auto_opened: false,
             voice_refusal: None,
@@ -718,6 +727,7 @@ impl TtsPage {
         page.section(ui, sections::TTS_ENGINE, |ui, page| {
             setting_group(ui, theme, &tr!(speech_servers::JAPANESE).to_string(), |ui| {
                 let engine = engine_of(&voice);
+                let is_linux = config.environment().platform == Platform::Linux;
                 let in_app_offered = self.in_app_voicevox_offered();
                 let mut engines: Vec<(String, String)> = vec![(SPEECHCPP.to_owned(), voice_ui::engine::SPEECHCPP.to_string())];
                 if in_app_offered || engine == VOICEVOX_CORE {
@@ -731,8 +741,13 @@ impl TtsPage {
                     };
                     (item.id.to_owned(), label)
                 }));
+                if is_linux || engine == IRODORI_CPU {
+                    engines.push((IRODORI_CPU.to_owned(), voice_ui::engine::IRODORI_CPU.to_string()));
+                }
                 let description = if engine == VOICEVOX_CORE {
                     voice_ui::engine::DESCRIPTION_VOICEVOX_CORE
+                } else if engine == IRODORI_CPU {
+                    voice_ui::engine::DESCRIPTION_IRODORI_CPU
                 } else if installed_engine(&engine).is_some() {
                     voice_ui::engine::DESCRIPTION
                 } else {
@@ -755,6 +770,13 @@ impl TtsPage {
                 // In-app VOICEVOX: status, compute device (Windows), voice list and ADR-019 credits/terms.
                 if engine == VOICEVOX_CORE
                     && let Some(fields) = self.show_in_app_voicevox(ui, theme, page, &voice, link, off)
+                {
+                    change = Some(fields);
+                }
+                // In-app irodori-cpu (Linux only, ADR-031): Irodori-TTS v5 model, codec decoder,
+                // precision, CPU threads, low-memory mode, voice and caption.
+                if engine == IRODORI_CPU
+                    && let Some(fields) = self.show_irodori_cpu(ui, theme, page, config, link, &voice, off, is_linux)
                 {
                     change = Some(fields);
                 }
@@ -985,6 +1007,9 @@ impl TtsPage {
                                 ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
                                 action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "japanese", &mut self.japanese_open));
                                 action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "multilingual", &mut self.multilingual_open));
+                                if config.environment().platform == Platform::Linux || engine == IRODORI_CPU {
+                                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), CODEC_DECODER_TARGET, &mut self.codec_decoder_open));
+                                }
                             }
                             self.downloads.register_scroll_anchors(page);
                             self.pressed.merge(action);
@@ -1046,9 +1071,179 @@ impl TtsPage {
         go_to
     }
 
+    /// In-app `irodori-cpu` (Linux only, ADR-031): Irodori-TTS v5 model selector, codec decoder
+    /// (including `fast-24k`), computation precision, CPU threads, low-memory mode, voice and caption.
+    #[allow(clippy::too_many_arguments)]
+    fn show_irodori_cpu(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        config: &Config,
+        link: Option<&CoreLink>,
+        voice: &Value,
+        off: bool,
+        is_linux: bool,
+    ) -> Option<Value> {
+        let of = |name: &str| voice.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let mut change = None;
+        if !is_linux {
+            status_readout(ui, theme, ReadoutTone::Warning, &own_text::IRODORI_CPU_LINUX_ONLY.to_string());
+        }
+        let model = self.show_profile_model_filtered(ui, theme, page, config, link, Role::Japanese, true);
+        let pdd = matches!(model.as_deref(), Some("irodori-v5-pdd4-q8" | "irodori-v5-pdd2-q8"));
+        let mut decoders = vec![("original".to_owned(), own_text::DECODER_ORIGINAL.to_string())];
+        if pdd {
+            decoders.push(("w384-48k".to_owned(), own_text::DECODER_W384.to_string()));
+            decoders.push(("w768-48k".to_owned(), own_text::DECODER_W768.to_string()));
+        }
+        decoders.push(("fast-24k".to_owned(), own_text::DECODER_FAST_24K.to_string()));
+        let saved_decoder = voice["japanese_codec_decoder"].as_str().unwrap_or("original");
+        let row = ChoiceRow {
+            blocked: None,
+            id: rows::CODEC_DECODER,
+            label: own_text::CODEC_DECODER,
+            description: Some(own_text::CODEC_DECODER_DESC),
+            value: saved_decoder,
+            options: &decoders,
+            disabled: off,
+            refusal: None,
+        };
+        if let Some(chosen) = choice_row(ui, theme, page, row) {
+            change = Some(json!({ "japanese_codec_decoder": chosen }));
+        }
+        if saved_decoder == "fast-24k" && !self.downloads.is_downloaded(IRODORI_FAST_24K_ID) {
+            self.codec_decoder_open = true;
+            status_readout(ui, theme, ReadoutTone::Info, &own_text::IRODORI_CPU_FAST_24K_NOTE.to_string());
+        }
+        let precisions = [
+            ("int8", own_text::IRODORI_CPU_PRECISION_INT8),
+            ("bf16", own_text::IRODORI_CPU_PRECISION_BF16),
+            ("f32", own_text::IRODORI_CPU_PRECISION_F32),
+        ]
+        .map(|(id, label)| (id.to_owned(), label.to_string()));
+        let saved_precision = voice["irodori_cpu_precision"].as_str().unwrap_or("int8");
+        let row = ChoiceRow {
+            blocked: None,
+            id: rows::IRODORI_CPU_PRECISION,
+            label: own_text::IRODORI_CPU_PRECISION,
+            description: Some(own_text::IRODORI_CPU_PRECISION_DESC),
+            value: saved_precision,
+            options: &precisions,
+            disabled: off,
+            refusal: None,
+        };
+        if let Some(chosen) = choice_row(ui, theme, page, row) {
+            change = Some(json!({ "irodori_cpu_precision": chosen }));
+        }
+        let saved_threads = voice["irodori_cpu_threads"].as_str().unwrap_or("auto");
+        let mut thread_options: Vec<(String, String)> = vec![("auto".to_owned(), own_text::IRODORI_CPU_THREADS_AUTO.to_string())];
+        for n in ["2", "4", "6", "8", "12", "16"] {
+            thread_options.push((n.to_owned(), n.to_owned()));
+        }
+        if !thread_options.iter().any(|(id, _)| id == saved_threads) {
+            thread_options.push((saved_threads.to_owned(), saved_threads.to_owned()));
+        }
+        let row = ChoiceRow {
+            blocked: None,
+            id: rows::IRODORI_CPU_THREADS,
+            label: own_text::IRODORI_CPU_THREADS,
+            description: Some(own_text::IRODORI_CPU_THREADS_DESC),
+            value: saved_threads,
+            options: &thread_options,
+            disabled: off,
+            refusal: None,
+        };
+        if let Some(chosen) = choice_row(ui, theme, page, row) {
+            change = Some(json!({ "irodori_cpu_threads": chosen }));
+        }
+        let low_mem_options = [
+            ("off", voice::OFF),
+            ("on", astarot_i18n::keys::node_graph::STATUS_ON),
+        ]
+        .map(|(id, label)| (id.to_owned(), label.to_string()));
+        let saved_low_mem = if voice["irodori_cpu_low_memory"].as_str() == Some("on") { "on" } else { "off" };
+        let row = ChoiceRow {
+            blocked: None,
+            id: rows::IRODORI_CPU_LOW_MEMORY,
+            label: own_text::IRODORI_CPU_LOW_MEMORY,
+            description: Some(own_text::IRODORI_CPU_LOW_MEMORY_DESC),
+            value: saved_low_mem,
+            options: &low_mem_options,
+            disabled: off,
+            refusal: None,
+        };
+        if let Some(chosen) = choice_row(ui, theme, page, row) {
+            change = Some(json!({ "irodori_cpu_low_memory": chosen }));
+        }
+        let saved_voice = of("japanese_voice");
+        let shown = voice_shown(&saved_voice);
+        if let Some(typed) = self.edit_text(
+            ui,
+            theme,
+            page,
+            rows::JAPANESE_VOICE,
+            voice::JAPANESE_VOICE,
+            &own_text::REFERENCE_HINT.to_string(),
+            shown,
+            off,
+            Some(voice_ui::VOICE_NONE.to_string()),
+        ) {
+            match voice_to_save(&typed) {
+                Some(name) if name != saved_voice => {
+                    self.texts.sent(rows::JAPANESE_VOICE);
+                    change = Some(json!({ "japanese_voice": name }));
+                }
+                Some(_) => self.texts.sent(rows::JAPANESE_VOICE),
+                None => self.texts.set_problem(rows::JAPANESE_VOICE, Some(own_text::VOICE_INVALID.to_string())),
+            }
+        }
+        let takes_caption = pdd || model.as_deref() == Some("irodori-v5-q8");
+        if takes_caption && shown.is_empty() {
+            let caption = of("japanese_voice_caption");
+            if let Some(typed) = self.edit_text(
+                ui,
+                theme,
+                page,
+                rows::VOICE_CAPTION,
+                own_text::VOICE_CAPTION,
+                &own_text::VOICE_CAPTION_DESC.to_string(),
+                &caption,
+                off,
+                Some(example_placeholder(&voice_ui::VOICE_CAPTION_EXAMPLE.to_string())),
+            ) {
+                if valid_voice_caption(typed.trim()) {
+                    self.texts.sent(rows::VOICE_CAPTION);
+                    if typed.trim() != caption {
+                        change = Some(json!({ "japanese_voice_caption": typed.trim() }));
+                    }
+                } else {
+                    self.texts.set_problem(rows::VOICE_CAPTION, Some(own_text::VOICE_CAPTION_INVALID.to_string()));
+                }
+            }
+        } else {
+            self.texts.forget(rows::VOICE_CAPTION);
+        }
+        change
+    }
+
     /// The downloaded speech.cpp model chosen for a bundled TTS profile (`japanese` or
     /// `multilingual`), applied through `/run/check_model_download` and `/run/apply_model_download`.
     fn show_profile_model(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, role: Role) -> Option<String> {
+        self.show_profile_model_filtered(ui, theme, page, config, link, role, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn show_profile_model_filtered(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        config: &Config,
+        link: Option<&CoreLink>,
+        role: Role,
+        irodori_v5_only: bool,
+    ) -> Option<String> {
         let target = role.profile();
         let saved_path = config
             .get("SPEECH_SERVER_SETTINGS")
@@ -1059,7 +1254,10 @@ impl TtsPage {
             .unwrap_or_default()
             .to_owned();
         let pick = self.downloads.recommendations(Some(config)).voice.filter(|pick| pick.model.target == target);
-        let downloaded = self.downloads.model_options(target, pick);
+        let mut downloaded = self.downloads.model_options(target, pick);
+        if irodori_v5_only {
+            downloaded.retain(|(id, _)| is_irodori_v5_model(id));
+        }
         let matched = self.downloads.find_by_path(target, &saved_path).map(|model| model.id.clone());
         let mut options: Vec<(String, String)> = Vec::new();
         let value = if let Some(id) = &matched {
@@ -1753,7 +1951,7 @@ fn text_change(id: &str, typed: &str, voice: &Value) -> Option<(&'static str, St
 /// The search and the page must agree on which model selectors are drawn.
 pub(crate) fn model_row_visible(id: &str, voice: &Value) -> bool {
     match id {
-        rows::JAPANESE_MODEL => engine_of(voice) == SPEECHCPP && voice["japanese_server"] != "external",
+        rows::JAPANESE_MODEL => (engine_of(voice) == SPEECHCPP && voice["japanese_server"] != "external") || engine_of(voice) == IRODORI_CPU,
         rows::MULTILINGUAL_MODEL => voice["multilingual_server"] != "external",
         _ => true,
     }

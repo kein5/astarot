@@ -483,10 +483,22 @@ impl Core {
                 let multilingual_needed = roles.contains(&"multilingual");
                 let engine_voice_missing = japanese_needed
                     && voice.japanese_engine != astarot_tts::settings::SPEECHCPP
+                    && voice.japanese_engine != astarot_tts::settings::IRODORI_CPU
                     && !filled(&voice.engine_voice_id);
                 let japanese_ok = !japanese_needed
-                    || voice.japanese_engine != astarot_tts::settings::SPEECHCPP
-                    || self.speechcpp_tts_role_ready(Profile::Japanese, &voice.japanese_server, &voice.japanese_url, servers, true);
+                    || if voice.japanese_engine == astarot_tts::settings::SPEECHCPP {
+                        self.speechcpp_tts_role_ready(Profile::Japanese, &voice.japanese_server, &voice.japanese_url, servers, true)
+                    } else if voice.japanese_engine == astarot_tts::settings::IRODORI_CPU {
+                        self.config().environment().platform == crate::config::Platform::Linux
+                            && self.voice().is_some_and(|v| {
+                                v.irodori_cpu_ready(
+                                    &servers.profile(Profile::Japanese).model,
+                                    voice.japanese_codec_decoder == "fast-24k",
+                                )
+                            })
+                    } else {
+                        true
+                    };
                 let multilingual_ok = !multilingual_needed
                     || self.speechcpp_tts_role_ready(Profile::Multilingual, &voice.multilingual_server, &voice.multilingual_url, servers, true);
                 Speech {
@@ -598,7 +610,11 @@ fn speech_readiness(voice: &VoiceSettings, servers: Option<&SpeechServerSettings
             // user's own; there it needs the profile's model. Japanese may also be read by an
             // engine the user installed, which has its own voices.
             let bundled_without_model = |profile: Profile, server: &str| server == "bundled" && !filled(&servers.profile(profile).model);
-            let japanese = voice.japanese_engine != astarot_tts::settings::SPEECHCPP || !bundled_without_model(Profile::Japanese, &voice.japanese_server);
+            let japanese = if voice.japanese_engine == astarot_tts::settings::IRODORI_CPU {
+                filled(&servers.profile(Profile::Japanese).model)
+            } else {
+                voice.japanese_engine != astarot_tts::settings::SPEECHCPP || !bundled_without_model(Profile::Japanese, &voice.japanese_server)
+            };
             japanese || !bundled_without_model(Profile::Multilingual, &voice.multilingual_server)
         }),
     }

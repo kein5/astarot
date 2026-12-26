@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 /// The version and the digest of the catalog it names. They change together: the version is never
 /// left as it was while the digest changes.
-const REVIEWED: (&str, &str) = ("2026-12-23.1", "80559eccbd743ed0e0ac634c5b97f665594466013f323673aac2c671f94c940d");
+const REVIEWED: (&str, &str) = ("2026-12-26.1", "c9de1e0cd3736b89d978c563e490aae12d75c70b143e360c0ad62291d83a7d01");
 
 /// SHA-256 over every entry as the review shows it and the manager fetches it: the names, the
 /// licenses, the restrictions to acknowledge, and the address, size and hash of each file.

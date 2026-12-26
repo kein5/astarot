@@ -1480,6 +1480,34 @@ config_page:
             label: "Memory to leave for VRChat and the rest of the PC"
             desc: "ASTAROT subtracts this amount from both VRAM and RAM. Leave less to raise the limits or more to lower them. The default is 4 GiB."
             option: "{{gib}} GiB"
+        # ADR-029: opt-in live CLI control.
+        section_label_live_cli: "Live CLI control"
+        live_cli_enabled:
+            label: "Allow live CLI connections"
+            desc: "Opens a local OS-native IPC endpoint for astarot-cli while this app runs. Off by default. Read-only inspection works when enabled; editing, switching, starting features, and mute control stay off until allowed separately."
+            launch_override_notice: "Active for this launch only via --enable-live-cli. Turning this switch off ends acceptance immediately."
+        live_cli_allow_workflow_write:
+            label: "Allow workflow editing and deletion"
+            desc: "Allows astarot-cli to create, edit, save, reorder, and delete saved workflows."
+        live_cli_allow_workflow_switch:
+            label: "Allow idle workflow switching"
+            desc: "Allows astarot-cli to switch the applied workflow only while every feature is stopped and the editor has no unsaved changes."
+        live_cli_allow_start_passive:
+            label: "Allow starting translation, listening, and chat reading"
+            desc: "Allows astarot-cli to start translation, listening, or chat reading. External tools can never stop running features."
+        live_cli_allow_start_mic:
+            label: "Allow starting microphone input"
+            desc: "Allows astarot-cli to start microphone input when the applied workflow uses it."
+        live_cli_allow_start_voice_out:
+            label: "Allow starting text to speech and voice conversion"
+            desc: "Allows astarot-cli to start text to speech or voice conversion. Microphone-driven voice conversion also requires allowing microphone start."
+        live_cli_allow_voice_mute:
+            label: "Allow muting voice output"
+            desc: "Allows astarot-cli to mute voice output without stopping running inputs or auditions."
+        live_cli_allow_voice_unmute:
+            label: "Allow unmuting voice output"
+            desc: "Allows astarot-cli to unmute voice output, including mute that you turned on yourself."
+            warning: "Even after you mute output yourself, an external tool can unmute it and let others hear your voice."
 
     notifications:
         opened_folder: "Opened the folder."
@@ -1681,6 +1709,8 @@ voice_ui:
         description: "Install and start an engine such as VOICEVOX yourself, and Japanese is read in its voices. The app does not install or start the engine. Set its URL and voice under External servers and engines below."
         description_speechcpp: "AI voice reads aloud through a speech.cpp TTS server. By default it uses the bundled server, so download its model under \"On your PC (speech.cpp)\" below. To use a server you started yourself, choose \"External server\" and enter its URL under \"External servers and engines\" below."
         speechcpp: "AI voice (speech.cpp)"
+        irodori_cpu: "AI voice on CPU (irodori-cpu, Linux)"
+        description_irodori_cpu: "Reads Japanese on the CPU with Irodori-TTS v5 without using GPU memory (Linux only; upstream does not support native Windows). Choose an Irodori-TTS v5 model below, and optionally download fast-24k under Local models."
         url: "Engine URL"
         url_hint: "Where the engine runs on your PC. The engine's default usually works."
         recheck: "Check again"
@@ -1865,6 +1895,14 @@ voice_ui:
         voicevox_worker_failed: "VOICEVOX could not start. Turn on \"Text to speech (TTS)\" again."
         voicevox_worker_exited: "VOICEVOX stopped while reading. The next message starts it again."
         voicevox_worker_stalled: "VOICEVOX took too long to start. Turn on \"Text to speech (TTS)\" again."
+        irodori_cpu_worker_missing: "This build of ASTAROT does not include irodori-cpu. Choose another engine under Settings → \"Text to speech (TTS)\"."
+        irodori_cpu_model_missing: "Choose an Irodori-TTS v5 model under Settings → \"Text to speech (TTS)\", then turn on \"Text to speech (TTS)\"."
+        irodori_cpu_worker_failed: "irodori-cpu could not start. Turn on \"Text to speech (TTS)\" again."
+        irodori_cpu_worker_exited: "irodori-cpu stopped while reading. The next message starts it again."
+        irodori_cpu_worker_stalled: "irodori-cpu took too long to start. Turn on \"Text to speech (TTS)\" again."
+        irodori_cpu_model_unsupported: "The chosen model is not supported by irodori-cpu. Choose an Irodori-TTS v5 model under Settings → \"Text to speech (TTS)\"."
+        irodori_cpu_fast_decoder_missing: "The fast-24k decoder is not downloaded. Download it under Settings → \"Text to speech (TTS)\" or choose another codec decoder."
+        irodori_cpu_platform_unsupported: "irodori-cpu runs on Linux only. Choose another engine under Settings → \"Text to speech (TTS)\"."
         voicevox_runtime_incomplete: "Files of the VOICEVOX runtime are missing. Set it up again under Settings → \"Text to speech (TTS)\" → VOICEVOX in the app."
         voicevox_library_failed: "VOICEVOX CORE could not be loaded. Set up the VOICEVOX runtime again."
         voicevox_onnxruntime_failed: "The ONNX Runtime of VOICEVOX could not be loaded. Set up the VOICEVOX runtime again."
@@ -2149,6 +2187,7 @@ model_downloads:
     notice_irodori_v5: "Japanese TTS for speech.cpp 0.15.0 or later. MIT model and codec, with an Apache-2.0 codec base. It misreads less than v4.1 MF (CER 2.2% against 6.1% in speech.cpp's measurement), but its voice starts later and it uses close to 4 GiB of GPU memory while reading. The provider prohibits impersonation without consent and misleading synthetic speech. Text-only voices can coincidentally resemble a person; review all model-card restrictions."
     notice_irodori_v5_mf: "Japanese TTS for speech.cpp 0.16.0 or later. MIT model and codec, with an Apache-2.0 codec base. It is v5 Small made to read in 4 steps: its voice starts about as soon as v4.1 MF's, and it reads tags, but it does not take a voice description. It misreads a little more than v5 Small (CER 2.9–3.7% against 2.2% in speech.cpp's measurement) and uses about 3 GiB of GPU memory while reading. The provider prohibits impersonation without consent and misleading synthetic speech. Text-only voices can coincidentally resemble a person; review all model-card restrictions."
     notice_irodori_v5_pdd: "The model, codec and both distilled decoders use the MIT license. The codec base uses Apache-2.0. Do not imitate someone without consent or mislead people with synthetic speech. A generated voice may resemble a real person. Review the model card before downloading."
+    notice_irodori_fast_24k: "Optional 24 kHz fast codec decoder for Irodori-TTS v5 on irodori-cpu (Linux only). MIT license. Reduces CPU decoding time and memory use, with output limited to 24 kHz (no frequencies above 12 kHz). Review the model card before downloading."
     notice_qwen: "Multilingual TTS with nine preset speakers for speech.cpp 0.9.0. Apache-2.0. Use the model and generated speech responsibly and respect the rights of others."
     notice_rvc: "RVC v2 voice conversion, trained on the author's own voice according to the model card. CC BY 4.0 requires attribution: Voice model created by Saisho Utane — https://huggingface.co/Saisho-Utane — Used under the CC BY 4.0 license. Include credit in public content and project documentation, link the license, and indicate changes. Voice quality in this runtime has not yet been verified."
     notice_ppocr: "Text detection and recognition for Chat reading from PaddleOCR (PaddlePaddle), Apache-2.0. Runs on your PC's CPU; screen contents are never uploaded."
@@ -2318,6 +2357,7 @@ model_catalog:
         translation: "Translation"
         engines: "Speech engines you install"
         voicevox: "VOICEVOX voice packs"
+        codec_decoder: "Speech codec decoders (optional)"
     group_help:
         japanese: "Models that read Japanese text. A downloaded model runs in the bundled speech.cpp server."
         multilingual: "Models that read text in other languages, such as English and Chinese, and translations."
@@ -2328,6 +2368,7 @@ model_catalog:
         translation: "Models that translate text. A downloaded model runs on your own computer."
         engines: "Text-to-speech programs you install and start on your own PC. This app neither downloads nor installs them. Get one from its official site, start it, then choose it in \"Engine that reads Japanese\" above."
         voicevox: "Voice models for in-app VOICEVOX. A pack holds several characters: download the pack with the voice you want."
+        codec_decoder: "Optional lightweight decoders for Irodori-TTS v5 on irodori-cpu (Linux only)."
     languages: "Languages"
     size: "Download size"
     hardware: "Hardware"
@@ -3652,6 +3693,11 @@ cpui:
         advanced:
             memory_limits: "Memory limits  ·  VRAM {{vram}}  ·  RAM {{ram}}"
             rvc_block_remeasure: "Time GPU again"
+            live_cli_feature_started: "Started {{feature}} from astarot-cli."
+            live_cli_voice_unmuted: "Voice output was unmuted by astarot-cli."
+            live_cli_voice_unmuted_user_mute: "Voice output was unmuted by astarot-cli (you had muted it yourself)."
+            live_cli_remute: "Mute output again"
+            live_cli_dismiss: "Dismiss"
         # The languages the core checks the caption fonts for, by the names it gives them.
         caption_languages:
             japanese: "Japanese"
@@ -3913,6 +3959,19 @@ cpui:
             decoder_original: "Original (default)"
             decoder_w384: "w384-48k (distilled)"
             decoder_w768: "w768-48k (distilled)"
+            decoder_fast_24k: "fast-24k (fast CPU, separate download)"
+            irodori_cpu_precision: "Computation precision"
+            irodori_cpu_precision_desc: "int8 is fastest on modern CPUs with minimal quality difference. bf16 and f32 use more memory and time."
+            irodori_cpu_precision_int8: "int8 (default)"
+            irodori_cpu_precision_bf16: "bf16"
+            irodori_cpu_precision_f32: "f32"
+            irodori_cpu_threads: "CPU threads"
+            irodori_cpu_threads_desc: "Auto uses half of your logical CPU cores (capped at 8) to leave headroom for VRChat and other features."
+            irodori_cpu_threads_auto: "Auto"
+            irodori_cpu_low_memory: "Low-memory mode"
+            irodori_cpu_low_memory_desc: "Releases intermediate weights between sentences to save RAM, at the cost of extra latency per utterance."
+            irodori_cpu_linux_only: "irodori-cpu runs on Linux only. Choose another engine on Windows."
+            irodori_cpu_fast_24k_note: "fast-24k is not downloaded yet. Download \"Irodori fast-24k codec decoder\" under Local models below."
             voice_caption: "Voice Caption"
             voice_caption_desc: "Describe the voice, for example \"calm and low\". Leave blank for the model's own voice."
             voice_caption_invalid: "Use up to 500 characters. Remove any control characters."
@@ -4698,6 +4757,7 @@ node_graph:
         desc_asr_service: "Sends the audio to {{service}} and gets text back."
         desc_asr_custom: "Sends the audio to the server you set and gets text back."
         desc_tts_speechcpp: "Reads text aloud with an AI voice."
+        desc_tts_irodori_cpu: "Reads Japanese aloud on the CPU with Irodori-TTS v5 (Linux only). speech.cpp reads the other languages."
         desc_tts_voicevox: "Reads Japanese aloud. speech.cpp reads the other languages."
         desc_tts_installed: "You start it yourself. It reads Japanese aloud, and speech.cpp the other languages."
     card_name:
@@ -4981,6 +5041,7 @@ node_graph:
         summary_voice_unset: "No voice selected"
         summary_key_unset: "No API key"
         summary_windows_only: "Runs on Windows only"
+        summary_linux_only: "Runs on Linux only"
         summary_caption_vr_desktop: "VR & Desktop"
         summary_caption_vr_only: "VR only"
         summary_caption_desktop_only: "Desktop only"
@@ -5047,6 +5108,7 @@ node_graph:
         plugin_chatbox_first: "Turn on the VRChat chat node and confirm sending first."
         plugin_received: "Speech from others and text read from the screen can't go to VRChat."
         plugin_path_off: "Turn on the nodes and wires connected to the plugin."
+        plugin_chain_limit: "At most 4 plugins can be chained in series along one route. Remove an extra plugin from the chain."
         plugin_restart: "To run it again, select \"{{apply}}\"."
         plugin_crossing: "This workflow uses one plugin both where it receives speech from others or text from the screen and where it sends to VRChat. The working folders are separate, but ASTAROT can't stop a malicious plugin."
         plugin_crossing_card: "Used for receiving and VRChat"

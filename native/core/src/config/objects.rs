@@ -11,7 +11,7 @@
 use super::schema::{AVATAR_PARAMETER_NAMES, EXPERIMENTAL_FEATURE_IDS};
 use super::typed::SettingValue;
 use super::{Config, keys};
-use astarot_tts::settings::{ENGINES, EngineVoice, SPEECHCPP, VoiceSettings};
+use astarot_tts::settings::{ENGINES, EngineVoice, IRODORI_CPU, SPEECHCPP, VoiceSettings};
 use serde_json::{Map, Value, json};
 
 /// `EXPERIMENTAL_FEATURES`: the experimental features the user turned on (#361), one switch per
@@ -176,7 +176,7 @@ impl EngineVoices {
         for (engine, voice) in value.as_object()? {
             let text = |field: &str| voice.get(field).and_then(Value::as_str).map(str::to_owned);
             let voice = EngineVoice { id: text("id")?, speaker: text("speaker")?, style: text("style")? };
-            if engine == SPEECHCPP || !ENGINES.contains(&engine.as_str()) {
+            if engine == SPEECHCPP || engine == IRODORI_CPU || !ENGINES.contains(&engine.as_str()) {
                 continue;
             }
             if !Self::takes(&voice) {

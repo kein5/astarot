@@ -1,0 +1,479 @@
+//! End-to-end subprocess tests for `astarot-cli --mode live` (ADR-029, PR 6).
+
+use astarot_core::backend::{Backend, Options, Sink};
+use astarot_core::config::{Environment, Platform, keys, secrets::MemoryStore};
+use astarot_core::controller::Core;
+use astarot_core::controller::live::{
+    LiveFeature, LiveFeatureStarter, LiveUiEvent, LiveUiSink, MuteOrigin, transport::LiveIpcHost,
+};
+use astarot_core::controller::messages::plan::graph::PlanError;
+use serde_json::{Value, json};
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+struct OkUiSink;
+impl LiveUiSink for OkUiSink {
+    fn notify(&self, _event: LiveUiEvent) {}
+    fn register_unmute_notice(&self, _request_id: u64, _previous_origin: MuteOrigin) -> Result<(), String> {
+        Ok(())
+    }
+    fn commit_unmute_notice(&self, _request_id: u64, _previous_origin: MuteOrigin) -> Result<(), String> {
+        Ok(())
+    }
+    fn cancel_unmute_notice(&self, _request_id: u64, _reason: &str) {}
+}
+
+struct OkFeatureStarter;
+impl LiveFeatureStarter for OkFeatureStarter {
+    fn start(&self, core: &Core, feature: LiveFeature) -> Result<Value, PlanError> {
+        if feature == LiveFeature::Translation {
+            let _ = core.config().write(keys::ENABLE_TRANSLATION, true);
+        }
+        Ok(json!({"started": feature.as_str()}))
+    }
+}
+
+fn start_live_backend(dir: &Path) -> Backend {
+    let env = Environment {
+        version: "0.11.0-test".into(),
+        state_dir: dir.to_path_buf(),
+        app_dir: dir.join("app"),
+        data_dir: dir.join("data"),
+        platform: Platform::current(),
+        compute_devices: vec![json!({"device": "cpu", "device_index": 0, "device_name": "CPU"})],
+        devices: None,
+        websocket_token: Some("test-ws-token".into()),
+    };
+    let mut options = Options::new(env);
+    options.services.secret_store = Arc::new(|_| MemoryStore::new());
+    let backend = Backend::start(
+        options,
+        Sink {
+            line: Arc::new(|_| {}),
+            exit: Arc::new(|_| {}),
+        },
+    );
+    // Wait until backend is ready.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !backend.is_ready() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    backend.core().live().set_ui_sink(Arc::new(OkUiSink));
+    backend
+}
+
+fn cli(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_astarot-cli"))
+        .arg("--config-dir")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("run astarot-cli")
+}
+
+fn cli_stdin(dir: &Path, args: &[&str], stdin_bytes: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_astarot-cli"))
+        .arg("--config-dir")
+        .arg(dir)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn astarot-cli");
+    child.stdin.as_mut().unwrap().write_all(stdin_bytes).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn parse_json(out: &Output) -> Value {
+    let text = String::from_utf8_lossy(&out.stdout);
+    serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("invalid JSON stdout ({e}):\nstdout: {text}\nstderr: {}", String::from_utf8_lossy(&out.stderr)))
+}
+
+fn wait_route_settled(dir: &Path) -> Value {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let status = parse_json(&cli(dir, &["--mode", "live", "--json", "live", "status"]));
+        let route = &status["data"]["voice"]["route"];
+        if route["closed"].as_bool() != Some(true)
+            && route["preparing"].as_bool() != Some(true)
+            && route["pending"].as_bool() != Some(true)
+            && route["error"].is_null()
+        {
+            return status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "voice route stayed transitioning: {route}"
+        );
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+#[test]
+fn live_mode_never_falls_back_to_file_mode_when_app_is_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = cli(dir.path(), &["--mode", "live", "--json", "plan", "list"]);
+    assert_eq!(out.status.code(), Some(5));
+    let body = parse_json(&out);
+    assert_eq!(body["ok"], json!(false));
+    assert_eq!(body["schema"], json!("astarot-cli-1"));
+    assert_eq!(body["error"]["code"], json!("LiveUnavailable"));
+}
+
+#[test]
+fn startup_flag_preapproved_cap_comparison_across_three_profiles() {
+    // 1. No pre-approved caps: read-only status succeeds, writes/switches/unmute denied.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = start_live_backend(dir.path());
+        let core = backend.core();
+        core.live().enable_for_launch(core.config());
+        let host = LiveIpcHost::new(Arc::clone(core), "0.11.0-test");
+        assert!(host.sync().unwrap());
+
+        let status = cli(dir.path(), &["--mode", "live", "--json", "live", "status"]);
+        assert_eq!(status.status.code(), Some(0));
+        let save = cli(
+            dir.path(),
+            &["--mode", "live", "--json", "plan", "save", "default", "--name", "Blocked"],
+        );
+        assert_eq!(save.status.code(), Some(5));
+        assert_eq!(parse_json(&save)["error"]["code"], json!("CapabilityDenied"));
+        host.stop();
+        backend.kill_and_wait(Duration::from_secs(3));
+    }
+
+    // 2. Write-only pre-approved cap: save works, apply & unmute denied.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = start_live_backend(dir.path());
+        let core = backend.core();
+        core.config()
+            .write(keys::LIVE_CLI_ALLOW_WORKFLOW_WRITE, true)
+            .unwrap();
+        core.live().enable_for_launch(core.config());
+        let host = LiveIpcHost::new(Arc::clone(core), "0.11.0-test");
+        assert!(host.sync().unwrap());
+
+        let save = cli(
+            dir.path(),
+            &["--mode", "live", "--json", "plan", "save", "default", "--name", "Allowed"],
+        );
+        assert_eq!(save.status.code(), Some(0));
+        let apply = cli(
+            dir.path(),
+            &["--mode", "live", "--json", "plan", "apply", "Allowed"],
+        );
+        assert_eq!(apply.status.code(), Some(5));
+        assert_eq!(parse_json(&apply)["error"]["code"], json!("CapabilityDenied"));
+        host.stop();
+        backend.kill_and_wait(Duration::from_secs(3));
+    }
+
+    // 3. Unmute-only pre-approved cap: unmute succeeds, write & mute denied.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = start_live_backend(dir.path());
+        let core = backend.core();
+        core.config()
+            .write(keys::LIVE_CLI_ALLOW_VOICE_UNMUTE, true)
+            .unwrap();
+        core.live().enable_for_launch(core.config());
+        assert!(core.live_remute_output_as_user());
+        let host = LiveIpcHost::new(Arc::clone(core), "0.11.0-test");
+        assert!(host.sync().unwrap());
+
+        let mute = cli(dir.path(), &["--mode", "live", "--json", "live", "voice", "mute"]);
+        assert_eq!(mute.status.code(), Some(5));
+        assert_eq!(parse_json(&mute)["error"]["code"], json!("CapabilityDenied"));
+
+        let status = wait_route_settled(dir.path());
+        let obs = status["data"]["voice"]["observationToken"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let unmute = cli(
+            dir.path(),
+            &[
+                "--mode",
+                "live",
+                "--json",
+                "live",
+                "voice",
+                "unmute",
+                "--expected-observation",
+                &obs,
+            ],
+        );
+        assert_eq!(unmute.status.code(), Some(0));
+        assert_eq!(parse_json(&unmute)["data"]["committed"], json!(true));
+        host.stop();
+        backend.kill_and_wait(Duration::from_secs(3));
+    }
+}
+
+#[test]
+fn stage2_live_edit_apply_dirty_busy_delete_undo_and_reorder() {
+    let dir = tempfile::tempdir().unwrap();
+    let backend = start_live_backend(dir.path());
+    let core = backend.core();
+    core.config().write(keys::LIVE_CLI_ENABLED, true).unwrap();
+    core.config()
+        .write(keys::LIVE_CLI_ALLOW_WORKFLOW_WRITE, true)
+        .unwrap();
+    core.config()
+        .write(keys::LIVE_CLI_ALLOW_WORKFLOW_SWITCH, true)
+        .unwrap();
+    let host = LiveIpcHost::new(Arc::clone(core), "0.11.0-test");
+    assert!(host.sync().unwrap());
+
+    // Save two workflows.
+    let s1 = cli(dir.path(), &["--mode", "live", "--json", "plan", "save", "default", "--name", "Alpha"]);
+    assert_eq!(s1.status.code(), Some(0));
+    let id1 = parse_json(&s1)["data"]["projectId"].as_u64().unwrap();
+
+    let s2 = cli(dir.path(), &["--mode", "live", "--json", "plan", "save", "default", "--name", "Beta"]);
+    assert_eq!(s2.status.code(), Some(0));
+    let id2 = parse_json(&s2)["data"]["projectId"].as_u64().unwrap();
+
+    // Live Schema 3 graph batch edit on Alpha.
+    let batch = json!([
+        {"op": "setPlanField", "key": "plan.name", "value": "AlphaEdited"}
+    ]);
+    let b_out = cli_stdin(
+        dir.path(),
+        &["--mode", "live", "--json", "graph", "batch", &format!("id:{id1}"), "-"],
+        batch.to_string().as_bytes(),
+    );
+    assert_eq!(b_out.status.code(), Some(0));
+    assert_eq!(parse_json(&b_out)["data"]["name"], json!("AlphaEdited"));
+
+    // Dirty UI editor rejects apply with exit 4 (EditorDirty).
+    core.live().update_editor_state(Some(id1), true);
+    let dirty_apply = cli(dir.path(), &["--mode", "live", "--json", "plan", "apply", &format!("id:{id1}")]);
+    assert_eq!(dirty_apply.status.code(), Some(4));
+    assert_eq!(parse_json(&dirty_apply)["error"]["code"], json!("EditorDirty"));
+
+    // Busy app takes precedence over EditorDirty -> exit 5 (WorkflowBusy).
+    core.config().write(keys::ENABLE_TRANSLATION, true).unwrap();
+    let busy_apply = cli(dir.path(), &["--mode", "live", "--json", "plan", "apply", &format!("id:{id1}")]);
+    assert_eq!(busy_apply.status.code(), Some(5));
+    assert_eq!(parse_json(&busy_apply)["error"]["code"], json!("WorkflowBusy"));
+
+    // Idle and clean editor -> apply succeeds.
+    core.config().write(keys::ENABLE_TRANSLATION, false).unwrap();
+    core.live().update_editor_state(Some(id1), false);
+    let ok_apply = cli(dir.path(), &["--mode", "live", "--json", "plan", "apply", &format!("id:{id1}")]);
+    assert_eq!(ok_apply.status.code(), Some(0));
+
+    // Reorder workflows with matching --expected-order, and reject stale order.
+    let expected = format!("{id1},{id2}");
+    let reord = cli(
+        dir.path(),
+        &[
+            "--mode",
+            "live",
+            "--json",
+            "plan",
+            "reorder",
+            &id2.to_string(),
+            &id1.to_string(),
+            "--expected-order",
+            &expected,
+        ],
+    );
+    assert_eq!(reord.status.code(), Some(0));
+    let stale_reord = cli(
+        dir.path(),
+        &[
+            "--mode",
+            "live",
+            "--json",
+            "plan",
+            "reorder",
+            &id1.to_string(),
+            &id2.to_string(),
+            "--expected-order",
+            &expected,
+        ],
+    );
+    assert_eq!(stale_reord.status.code(), Some(4));
+    assert_eq!(parse_json(&stale_reord)["error"]["code"], json!("RevisionConflict"));
+
+    // 3-field delete: wrong name fails (4), dry-run previews (0), exact match deletes, undo restores.
+    let bad_rm = cli(
+        dir.path(),
+        &[
+            "--mode",
+            "live",
+            "--json",
+            "plan",
+            "rm",
+            &format!("id:{id2}"),
+            "--expected-rev",
+            "1",
+            "--confirm-name",
+            "beta",
+        ],
+    );
+    assert_eq!(bad_rm.status.code(), Some(4));
+    assert_eq!(parse_json(&bad_rm)["error"]["code"], json!("RevisionConflict"));
+
+    let dry_rm = cli(
+        dir.path(),
+        &[
+            "--mode",
+            "live",
+            "--json",
+            "--dry-run",
+            "plan",
+            "rm",
+            &format!("id:{id2}"),
+            "--expected-rev",
+            "1",
+            "--confirm-name",
+            "Beta",
+        ],
+    );
+    assert_eq!(dry_rm.status.code(), Some(0));
+    assert_eq!(parse_json(&dry_rm)["data"]["dryRun"], json!(true));
+
+    let rm = cli(
+        dir.path(),
+        &[
+            "--mode",
+            "live",
+            "--json",
+            "plan",
+            "rm",
+            &format!("id:{id2}"),
+            "--expected-rev",
+            "1",
+            "--confirm-name",
+            "Beta",
+        ],
+    );
+    assert_eq!(rm.status.code(), Some(0));
+    let undo_token = parse_json(&rm)["data"]["undoToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let undo = cli(
+        dir.path(),
+        &["--mode", "live", "--json", "plan", "undo-delete", "--token", &undo_token],
+    );
+    assert_eq!(undo.status.code(), Some(0));
+    let undo_body = parse_json(&undo);
+    assert_eq!(undo_body["data"]["restored"], json!(true));
+    assert_eq!(undo_body["data"]["id"], json!(id2));
+
+    host.stop();
+    backend.kill_and_wait(Duration::from_secs(3));
+}
+
+#[test]
+fn stage3_start_mute_unmute_and_watch_streaming() {
+    let dir = tempfile::tempdir().unwrap();
+    let backend = start_live_backend(dir.path());
+    let core = backend.core();
+    core.live().set_feature_starter(Arc::new(OkFeatureStarter));
+    core.config().write(keys::LIVE_CLI_ENABLED, true).unwrap();
+    core.config()
+        .write(keys::LIVE_CLI_ALLOW_START_PASSIVE, true)
+        .unwrap();
+    core.config()
+        .write(keys::LIVE_CLI_ALLOW_VOICE_MUTE, true)
+        .unwrap();
+    core.config()
+        .write(keys::LIVE_CLI_ALLOW_VOICE_UNMUTE, true)
+        .unwrap();
+
+    let host = LiveIpcHost::new(Arc::clone(core), "0.11.0-test");
+    assert!(host.sync().unwrap());
+
+    // Start `live watch` subprocess.
+    let watch_child = Command::new(env!("CARGO_BIN_EXE_astarot-cli"))
+        .arg("--config-dir")
+        .arg(dir.path())
+        .args(["--mode", "live", "--json", "live", "watch"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn watch");
+    std::thread::sleep(Duration::from_millis(150));
+
+    // Stage 3 start.
+    let start_out = cli(dir.path(), &["--mode", "live", "--json", "live", "start", "translation"]);
+    assert_eq!(start_out.status.code(), Some(0));
+    assert_eq!(parse_json(&start_out)["data"]["feature"], json!("translation"));
+
+    // Stage 3 output mute.
+    let mute_out = cli(dir.path(), &["--mode", "live", "--json", "live", "voice", "mute"]);
+    assert_eq!(mute_out.status.code(), Some(0));
+    assert_eq!(parse_json(&mute_out)["data"]["muted"], json!(true));
+    let settled = wait_route_settled(dir.path());
+
+    // Stale observation token fails with exit 4 (RevisionConflict).
+    let stale_unmute = cli(
+        dir.path(),
+        &[
+            "--mode",
+            "live",
+            "--json",
+            "live",
+            "voice",
+            "unmute",
+            "--expected-observation",
+            "0:stale:0",
+        ],
+    );
+    assert_eq!(stale_unmute.status.code(), Some(4));
+    assert_eq!(parse_json(&stale_unmute)["error"]["code"], json!("RevisionConflict"));
+
+    // Fresh observation token succeeds.
+    let obs = settled["data"]["voice"]["observationToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let unmute_out = cli(
+        dir.path(),
+        &[
+            "--mode",
+            "live",
+            "--json",
+            "live",
+            "voice",
+            "unmute",
+            "--expected-observation",
+            &obs,
+        ],
+    );
+    assert_eq!(unmute_out.status.code(), Some(0));
+    assert_eq!(parse_json(&unmute_out)["data"]["committed"], json!(true));
+
+    // Stop server -> watch child exits cleanly and printed NDJSON events with monotonic seq.
+    host.stop();
+    let watch_out = watch_child.wait_with_output().unwrap();
+    assert_eq!(watch_out.status.code(), Some(0));
+    let lines: Vec<Value> = String::from_utf8_lossy(&watch_out.stdout)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(lines.len() >= 2, "expected watch events, got {lines:?}");
+    let mut prev_seq = 0u64;
+    for ev in &lines {
+        let seq = ev["seq"].as_u64().unwrap();
+        assert!(seq > prev_seq, "watch seq must be monotonic: {lines:?}");
+        assert_eq!(ev["bootGeneration"], json!(core.live().boot_generation()));
+        prev_seq = seq;
+    }
+
+    backend.kill_and_wait(Duration::from_secs(3));
+}
