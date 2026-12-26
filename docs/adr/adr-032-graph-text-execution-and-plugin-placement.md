@@ -3,18 +3,30 @@ date: 2026-12-25
 status: accepted
 era: rust-core
 validity: current
-implementation_status: pending
+implementation_status: partial
 implementation_checked: 2026-12-26
+implementation_note: "グラフ由来の直列プラグイン経路解決・4段上限と6秒合算タイムアウト・出力専用シンク（text.sink）・字幕前・翻訳前後・読み上げ前の4段階開放、および負荷見込みAPIとリソース画面での未計測枠・上限表示まで実装して単体・結合・CPUIヘッドレス試験で確認済み。WindowsおよびLinuxの実機・実音声環境での確認は未実施。"
 evidence:
   - docs/adr/adr-032-graph-text-execution-and-plugin-placement.md
   - docs/adr/adr-022-route-graph-main-window.md
   - docs/adr/adr-023-final-text-plugins.md
   - docs/adr/adr-025-chatbox-sending-starts-off.md
+  - docs/spec/external-interfaces.md
+  - docs/spec/workflows.md
+  - docs/internals/plugin-development.md
+  - native/core/src/plugin/mod.rs
+  - native/core/src/plugin/registry.rs
   - native/core/src/plugin/route.rs
   - native/core/src/plugin/text_runner.rs
   - native/core/src/controller/messages.rs
-  - native/core/src/controller/messages/plan/free_graph.rs
+  - native/core/src/controller/messages/plan/plugin_tests.rs
   - native/core/src/controller/resource_forecast.rs
+  - native/core/tests/messages.rs
+  - native/ui/src/node_graph/catalog.rs
+  - native/ui/src/node_graph/plugin.rs
+  - native/ui/src/node_graph/resources.rs
+  - native/ui/src/resources_page.rs
+  - native/ui/src/realtime/others.rs
 ---
 # ADR-032: Generalize text graph execution and expand final-text plugin placement up to before speech
 

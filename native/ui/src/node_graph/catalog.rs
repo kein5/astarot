@@ -640,7 +640,14 @@ pub fn plugin_node_display_name(manifest: &Manifest, declared_node: Option<&str>
     } else {
         manifest.id.clone()
     };
-    tr!(ng::runtime::PLUGIN_TEXT_TRANSFORM, name = name.as_str()).to_string()
+    let is_sink = declared_node
+        .and_then(|id| manifest.declared_node(id))
+        .is_some_and(|node| node.is_sink());
+    if is_sink {
+        tr!(ng::runtime::PLUGIN_TEXT_SINK, name = name.as_str()).to_string()
+    } else {
+        tr!(ng::runtime::PLUGIN_TEXT_TRANSFORM, name = name.as_str()).to_string()
+    }
 }
 
 /// Catalog category for a registered plugin node.
@@ -1052,7 +1059,8 @@ impl PluginConsent {
 /// The node names and functional types that a plugin declares, for the registration consent modal
 /// (Decision 3) and the Plugins settings page.
 pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> {
-    let kind_label = ng::stage2::PLUGIN_KIND_TEXT_FINAL.to_string();
+    let transform_label = ng::stage2::PLUGIN_KIND_TEXT_FINAL.to_string();
+    let sink_label = ng::stage2::PLUGIN_KIND_TEXT_SINK.to_string();
     if manifest.protocol == 2 && !manifest.nodes.is_empty() {
         manifest
             .nodes
@@ -1063,7 +1071,12 @@ pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> 
                 } else {
                     node.name.clone()
                 };
-                (name, kind_label.clone())
+                let label = if node.is_sink() {
+                    sink_label.clone()
+                } else {
+                    transform_label.clone()
+                };
+                (name, label)
             })
             .collect()
     } else {
@@ -1072,7 +1085,7 @@ pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> 
         } else {
             manifest.id.clone()
         };
-        vec![(name, kind_label)]
+        vec![(name, transform_label)]
     }
 }
 

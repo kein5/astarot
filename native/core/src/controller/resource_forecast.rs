@@ -18,17 +18,42 @@ use super::readiness::Feature;
 use super::resource_budget::Outlook;
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
+use crate::plugin::PluginResourceSummary;
 use serde_json::{Map, Value, json};
 
 /// The answer for `outlook`, or that the sizes are being read.
 pub fn forecast(outlook: Option<&Outlook>) -> Value {
+    forecast_with_plugins(outlook, PluginResourceSummary::default())
+}
+
+/// The answer for `outlook` together with external plugin resource summary and chain limits.
+pub fn forecast_with_plugins(outlook: Option<&Outlook>, plugins: PluginResourceSummary) -> Value {
+    let plugins_json = json!({
+        "active": plugins.active_nodes,
+        "total": plugins.total_nodes,
+        "measured": plugins.measured,
+        "max_serial_depth": plugins.max_serial_depth,
+        "serial_stage_limit": plugins.serial_stage_limit,
+        "stage_timeout_ms": plugins.stage_timeout_ms,
+        "chain_timeout_ms": plugins.chain_timeout_ms,
+    });
     let Some(outlook) = outlook else {
-        return json!({ "state": "measuring", "vram": null, "ram": null, "in_use": null, "features": null });
+        return json!({
+            "state": "measuring",
+            "vram": null,
+            "ram": null,
+            "in_use": null,
+            "features": null,
+            "plugins": plugins_json,
+        });
     };
     let budget = outlook.budget();
     let in_use = budget.in_use();
     let on = |feature: Feature| outlook.on[index(feature)];
-    let in_use_measured = Feature::ALL.iter().all(|feature| !on(*feature) || outlook.predictions[index(*feature)].measured);
+    let in_use_measured = plugins.active_nodes == 0
+        && Feature::ALL
+            .iter()
+            .all(|feature| !on(*feature) || outlook.predictions[index(*feature)].measured);
     let memory = |size: Option<u64>, line: Option<u64>| size.map(|size| json!({ "size": size, "line": line.unwrap_or(size) }));
     let mut features = Map::new();
     for feature in Feature::ALL {
@@ -56,6 +81,7 @@ pub fn forecast(outlook: Option<&Outlook>) -> Value {
         "ram": memory(outlook.machine.ram, outlook.ram_limit),
         "in_use": { "vram": in_use.vram, "ram": in_use.ram, "measured": in_use_measured },
         "features": features,
+        "plugins": plugins_json,
     })
 }
 
@@ -66,7 +92,7 @@ fn index(feature: Feature) -> usize {
 impl Core {
     /// The forecast now (see the module).
     pub(crate) fn resource_forecast(&self) -> Value {
-        forecast(self.resource_outlook().as_ref())
+        forecast_with_plugins(self.resource_outlook().as_ref(), self.plugin_resource_summary())
     }
 }
 
@@ -131,7 +157,53 @@ mod tests {
         assert_eq!(answer["vram"], Value::Null, "no separate GPU");
         assert_eq!(answer["in_use"]["measured"], false);
         assert_eq!(answer["in_use"]["vram"], 3055 * MIB, "what is measured still counts");
-        assert_eq!(forecast(None), json!({ "state": "measuring", "vram": null, "ram": null, "in_use": null, "features": null }));
+        assert_eq!(
+            forecast(None),
+            json!({
+                "state": "measuring",
+                "vram": null,
+                "ram": null,
+                "in_use": null,
+                "features": null,
+                "plugins": {
+                    "active": 0,
+                    "total": 0,
+                    "measured": false,
+                    "max_serial_depth": 0,
+                    "serial_stage_limit": crate::plugin::MAX_SERIAL_STAGES,
+                    "stage_timeout_ms": crate::plugin::STAGE_TIMEOUT.as_millis() as u64,
+                    "chain_timeout_ms": crate::plugin::MAX_CHAIN_TIMEOUT.as_millis() as u64,
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn active_plugins_mark_in_use_unmeasured_and_report_serial_limits() {
+        let predictions = [measured(0, 100, CpuLoad::Light); 6];
+        let summary = PluginResourceSummary {
+            total_nodes: 3,
+            active_nodes: 2,
+            max_serial_depth: 2,
+            ..PluginResourceSummary::default()
+        };
+        let answer = forecast_with_plugins(
+            Some(&outlook([true, false, false, false, false, false], predictions)),
+            summary,
+        );
+        assert_eq!(answer["in_use"]["measured"], false, "active plugins are unmeasured");
+        assert_eq!(
+            answer["plugins"],
+            json!({
+                "active": 2,
+                "total": 3,
+                "measured": false,
+                "max_serial_depth": 2,
+                "serial_stage_limit": 4,
+                "stage_timeout_ms": 2000,
+                "chain_timeout_ms": 6000,
+            })
+        );
     }
 
     /// What the processes a stop left running hold (#2136) is in use beside the switches on, with

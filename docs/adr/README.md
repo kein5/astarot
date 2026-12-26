@@ -228,7 +228,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [029](adr-029-live-graph-cli-and-shipping-contract.md) | Ship astarot-cli with a stable Schema 3 contract and opt-in live control over OS-native IPC | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
 | [030](adr-030-lan-remote-speech-and-translation.md) | Allow LAN remote inference for speech and translation under the shared network policy, with optional client API keys and a later server mode | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
 | [031](adr-031-irodori-cpu-tts-runtime-exception.md) | Add irodori-cpu as a Linux-only TTS runtime driven over its worker protocol (an exception to ADR-012) | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
-| [032](adr-032-graph-text-execution-and-plugin-placement.md) | Generalize text graph execution and expand final-text plugin placement up to before speech | 2026-12-25 | 採用 | 未着手 | 有効 | Rust の中核 |
+| [032](adr-032-graph-text-execution-and-plugin-placement.md) | Generalize text graph execution and expand final-text plugin placement up to before speech | 2026-12-25 | 採用 | 一部 | 有効 | Rust の中核 |
 | [033](adr-033-llm-harness-translation.md) | Use Sign in with ChatGPT for direct subscription translation and isolate external CLI translation as an experimental opt-in provider | 2026-12-26 | 採用 | 実装済み | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
