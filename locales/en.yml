@@ -1296,6 +1296,10 @@ config_page:
                     characters: "A name may have letters, digits, _, -, . and / only."
                     slash: "A name cannot start or end with /, or have two / in a row."
                     taken: "Another value already uses this name. Give each value a name of its own."
+            external_cli_translation:
+                label: "External CLI translation"
+                lead: "Translate your own speech with a local CLI tool."
+                desc: "Adds External CLI as a translation engine for your microphone and chat messages only. Each translation runs one isolated process in an empty temporary folder with a minimal environment. ASTAROT never reads or stores CLI credentials. Check each service's terms before enabling."
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:

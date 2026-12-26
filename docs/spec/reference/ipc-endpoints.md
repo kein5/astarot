@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (583: get 257, set 149, delete 16, enable 50, disable 53, run 58)
+## Requests (587: get 259, set 150, delete 16, enable 50, disable 53, run 59)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -502,6 +502,10 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/selected_chatgpt_plan_model` | set | waits |  |
 | `/run/chatgpt_plan_sign_in` | run | waits |  |
 | `/run/chatgpt_plan_sign_out` | run | waits |  |
+| `/get/data/external_cli_translation` | get | accepted |  |
+| `/set/data/external_cli_translation` | set | waits |  |
+| `/get/data/external_cli_status` | get | accepted |  |
+| `/run/test_external_cli_translation` | run | waits |  |
 | `/get/data/translation_catalog` | get | accepted | masked in the log |
 | `/run/register_translation_catalog_entry` | run | waits | masked in the log |
 | `/run/remove_translation_catalog_entry` | run | waits | masked in the log |
@@ -748,7 +752,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（583件: 取得 257、設定 149、削除 16、有効化 50、無効化 53、実行 58）
+## 要求（587件: 取得 259、設定 150、削除 16、有効化 50、無効化 53、実行 59）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1238,6 +1242,10 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/selected_chatgpt_plan_model` | 設定 | 待つ |  |
 | `/run/chatgpt_plan_sign_in` | 実行 | 待つ |  |
 | `/run/chatgpt_plan_sign_out` | 実行 | 待つ |  |
+| `/get/data/external_cli_translation` | 取得 | 可 |  |
+| `/set/data/external_cli_translation` | 設定 | 待つ |  |
+| `/get/data/external_cli_status` | 取得 | 可 |  |
+| `/run/test_external_cli_translation` | 実行 | 待つ |  |
 | `/get/data/translation_catalog` | 取得 | 可 | ログで伏せる |
 | `/run/register_translation_catalog_entry` | 実行 | 待つ | ログで伏せる |
 | `/run/remove_translation_catalog_entry` | 実行 | 待つ | ログで伏せる |

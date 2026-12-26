@@ -98,6 +98,14 @@ fn only_the_expected_states_are_kept_out_of_the_usage_events() {
             "CHATGPT_PLAN_CONSENT_REQUIRED",
             "AUTH_CHATGPT_PLAN_SCOPE_MISSING",
             "CHATGPT_PLAN_RATE_LIMITED",
+            "EXTERNAL_CLI_DISABLED",
+            "EXTERNAL_CLI_CONSENT_REQUIRED",
+            "EXTERNAL_CLI_NOT_FOUND",
+            "EXTERNAL_CLI_AUTH_FAILED",
+            "EXTERNAL_CLI_RATE_LIMITED",
+            "EXTERNAL_CLI_TIMEOUT",
+            "EXTERNAL_CLI_TOOL_CALL_REJECTED",
+            "EXTERNAL_CLI_FAILED",
         ]),
         "a code that answers an expected state rather than a failure is not sent; every voice failure is"
     );
@@ -122,7 +130,7 @@ fn every_area_but_speech_has_a_code_for_its_other_failures() {
 fn the_specification_s_codes_come_first_in_its_order() {
     let families: Vec<bool> = UiErrorCode::ALL.iter().map(|code| matches!(code.metadata().family, Family::Reply(_))).collect();
     let replies = families.iter().take_while(|reply| **reply).count();
-    assert_eq!(replies, 119, "the 119 codes of docs/spec/reference/error-codes.md");
+    assert_eq!(replies, 127, "the 127 codes of docs/spec/reference/error-codes.md");
     assert!(families[replies..].iter().all(|reply| !reply), "no code of the full error body after the others");
     assert_eq!(UiErrorCode::ALL[0].as_str(), "OVERLAY_RUNTIME_FAILED");
 }

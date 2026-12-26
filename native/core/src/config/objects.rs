@@ -36,6 +36,10 @@ impl ExperimentalFeatures {
     pub fn talk_ai_proxy_enabled(&self) -> bool {
         self.talk_ai_enabled() && self.is_on("talk_ai_proxy")
     }
+
+    pub fn external_cli_translation_enabled(&self) -> bool {
+        self.is_on("external_cli_translation")
+    }
 }
 
 impl SettingValue for ExperimentalFeatures {
@@ -309,6 +313,71 @@ impl SettingValue for MessageFormat {
             "translation_first": translation_first,
         })
     }
+    fn holds(value: &Value) -> bool {
+        Self::from_stored(value).to_stored() == *value
+    }
+}
+
+/// `EXTERNAL_CLI_TRANSLATION`: experimental external CLI translation provider settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExternalCliTranslation(pub astarot_translation::cli::CliConfig);
+
+impl SettingValue for ExternalCliTranslation {
+    fn from_stored(value: &Value) -> Self {
+        use astarot_translation::cli::{CliConfig, CliEffort, CliOutputFormat, CliPreset, DEFAULT_TIMEOUT_SECS};
+        let preset = value
+            .get("preset")
+            .and_then(Value::as_str)
+            .and_then(CliPreset::parse)
+            .unwrap_or_default();
+        let executable = value.get("executable").and_then(Value::as_str).unwrap_or("").to_string();
+        let args = value
+            .get("args")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        let model = value.get("model").and_then(Value::as_str).unwrap_or("").to_string();
+        let effort = value
+            .get("effort")
+            .and_then(Value::as_str)
+            .and_then(CliEffort::parse)
+            .unwrap_or_default();
+        let output_format = value
+            .get("output_format")
+            .and_then(Value::as_str)
+            .and_then(CliOutputFormat::parse)
+            .unwrap_or_else(|| preset.default_output_format());
+        let timeout_secs = value
+            .get("timeout_secs")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_TIMEOUT_SECS);
+        let consent_confirmed = value.get("consent_confirmed").and_then(Value::as_bool).unwrap_or(false);
+        Self(CliConfig {
+            preset,
+            executable,
+            args,
+            model,
+            effort,
+            output_format,
+            timeout_secs,
+            consent_confirmed,
+        })
+    }
+
+    fn to_stored(&self) -> Value {
+        let c = &self.0;
+        json!({
+            "preset": c.preset.as_str(),
+            "executable": c.executable,
+            "args": c.args,
+            "model": c.model,
+            "effort": c.effort.as_str(),
+            "output_format": c.output_format.as_str(),
+            "timeout_secs": c.clamped_timeout_secs(),
+            "consent_confirmed": c.consent_confirmed,
+        })
+    }
+
     fn holds(value: &Value) -> bool {
         Self::from_stored(value).to_stored() == *value
     }

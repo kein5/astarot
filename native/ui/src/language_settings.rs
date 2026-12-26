@@ -38,7 +38,7 @@ pub const LOCAL_ENGINE: &str = "CTranslate2";
 
 /// The translators the shipping app names, in its order (`translator_status` of `ui_configs.ts`).
 /// i18n-exempt-start: names of translation engines and services
-const ENGINE_NAMES: [(&str, &str); 13] = [
+const ENGINE_NAMES: [(&str, &str); 14] = [
     (LOCAL_ENGINE, "AI translation (local)"),
     ("DeepL_API", "DeepL API"),
     ("Google_Cloud_API", "Google Cloud Translation"),
@@ -47,6 +47,7 @@ const ENGINE_NAMES: [(&str, &str); 13] = [
     ("Gemini_API", "Gemini API"),
     ("OpenAI_API", "OpenAI API"),
     ("ChatGPT_Plan", "ChatGPT Plan"),
+    ("External_CLI", "External CLI"),
     ("Groq_API", "Groq API"),
     ("OpenRouter_API", "OpenRouter API"),
     ("LMStudio", "LMStudio"),
