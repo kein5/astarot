@@ -307,10 +307,20 @@ impl CallbackListener {
             match self.listener.accept() {
                 Ok((mut stream, _)) => {
                     let _ = stream.set_nonblocking(false);
-                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 1024];
                     while buf.len() < CALLBACK_MAX_HEAD {
+                        if cancel.is_cancelled() {
+                            return Err(SiwcError::Cancelled);
+                        }
+                        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                            return Err(SiwcError::Timeout);
+                        };
+                        if remaining.is_zero() {
+                            return Err(SiwcError::Timeout);
+                        }
+                        let slice = remaining.min(Duration::from_millis(100));
+                        let _ = stream.set_read_timeout(Some(slice));
                         match stream.read(&mut chunk) {
                             Ok(0) => break,
                             Ok(n) => {
@@ -318,6 +328,16 @@ impl CallbackListener {
                                 if buf.windows(4).any(|w| w == b"\r\n\r\n") {
                                     break;
                                 }
+                            }
+                            Err(err)
+                                if matches!(
+                                    err.kind(),
+                                    std::io::ErrorKind::WouldBlock
+                                        | std::io::ErrorKind::TimedOut
+                                        | std::io::ErrorKind::Interrupted
+                                ) =>
+                            {
+                                continue;
                             }
                             Err(_) => break,
                         }
@@ -1201,5 +1221,33 @@ mod tests {
             verify_id_token(&tampered, &jwks, "https://auth.openai.com", "cid_123", "nonce_xyz", None, 1_900_000_000),
             Err(SiwcError::InvalidIdToken)
         );
+    }
+
+    #[test]
+    fn callback_wait_bounds_slow_client_by_cancel_and_deadline() {
+        // 1. Slow/stalled connected client honors overall deadline instead of 5s per-read wait.
+        let listener = CallbackListener::bind().unwrap();
+        let addr = listener.addr;
+        let _stalled = std::net::TcpStream::connect(addr).unwrap();
+        let start = Instant::now();
+        let res = listener.wait("state-1", false, Duration::from_millis(200), &Cancel::new());
+        assert_eq!(res, Err(SiwcError::Timeout));
+        assert!(start.elapsed() < Duration::from_secs(2), "deadline exceeded: {:?}", start.elapsed());
+
+        // 2. Slow/stalled connected client honors cancellation promptly.
+        let listener = CallbackListener::bind().unwrap();
+        let addr = listener.addr;
+        let mut partial = std::net::TcpStream::connect(addr).unwrap();
+        let _ = partial.write_all(b"GET /auth/callback?state=state-2");
+        let cancel = Cancel::new();
+        let cancel_clone = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            cancel_clone.cancel();
+        });
+        let start = Instant::now();
+        let res = listener.wait("state-2", false, Duration::from_secs(10), &cancel);
+        assert_eq!(res, Err(SiwcError::Cancelled));
+        assert!(start.elapsed() < Duration::from_secs(2), "cancel took too long: {:?}", start.elapsed());
     }
 }

@@ -67,6 +67,18 @@ impl CliState {
         *guard = Cancel::new();
     }
 
+    pub(crate) fn stop_with(&self, stop_generation: &std::sync::atomic::AtomicU64) {
+        let mut guard = self.cancel.lock().unwrap_or_else(|e| e.into_inner());
+        stop_generation.fetch_add(1, Ordering::AcqRel);
+        guard.cancel();
+        *guard = Cancel::new();
+    }
+
+    fn cancel_for_generation(&self, stop_generation: &std::sync::atomic::AtomicU64, expected: u64) -> Option<Cancel> {
+        let guard = self.cancel.lock().unwrap_or_else(|e| e.into_inner());
+        (stop_generation.load(Ordering::Acquire) == expected).then(|| guard.clone())
+    }
+
     fn current_cancel(&self) -> Cancel {
         self.cancel.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -604,6 +616,7 @@ impl Core {
         text: &str,
         history: &[HistoryItem],
         custom_instructions: Option<&str>,
+        stop_generation: u64,
     ) -> Attempt {
         // Hard guard: external CLI translation is strictly limited to own speech (Mic / Chat).
         if !source_kind.is_own_speech() {
@@ -624,9 +637,16 @@ impl Core {
             return Attempt::Failed;
         };
 
-        let cancel = self.translation.cli.current_cancel();
+        let Some(cancel) = self.translation.cli.cancel_for_generation(&self.translation.stop_generation, stop_generation) else {
+            return Attempt::Failed;
+        };
+        let own_history: Vec<HistoryItem> = history
+            .iter()
+            .filter(|item| matches!(item.source.as_str(), "mic" | "chat"))
+            .cloned()
+            .collect();
         let started = Instant::now();
-        match run_cli_translation(&cfg, Some(source), target, text, history, custom_instructions, &cancel) {
+        match run_cli_translation(&cfg, Some(source), target, text, &own_history, custom_instructions, &cancel) {
             Ok(translated) => {
                 self.step_with(
                     "External CLI: translation succeeded",

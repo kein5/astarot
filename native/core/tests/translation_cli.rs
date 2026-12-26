@@ -5,7 +5,6 @@
 
 mod common;
 
-use astarot_core::controller::Services;
 use astarot_core::controller::messages::{OCR, SPEAKER};
 use astarot_core::controller::messages::plan::node_values::NodeValue;
 use common::{Setup, Ui, error_code};
@@ -27,7 +26,7 @@ fn write_mock_script(dir: &Path, name: &str, body: &str) -> PathBuf {
 #[test]
 fn external_cli_requires_experimental_switch_consent_and_rejects_agy_preset() {
     let ui = Ui::with(Setup {
-        services: Services::default().with(|s| {
+        services: Setup::default().services.with(|s| {
             s.adapters.osc = common::fake_osc::factory(false).0;
         }),
         ..Setup::default()
@@ -115,7 +114,7 @@ time.sleep(5.0)
     );
 
     let ui = Ui::with(Setup {
-        services: Services::default().with(|s| {
+        services: Setup::default().services.with(|s| {
             s.adapters.osc = common::fake_osc::factory(false).0;
         }),
         ..Setup::default()
@@ -240,7 +239,7 @@ time.sleep(30.0)
     );
 
     let ui = Ui::with(Setup {
-        services: Services::default().with(|s| {
+        services: Setup::default().services.with(|s| {
             s.adapters.osc = common::fake_osc::factory(false).0;
         }),
         ..Setup::default()
