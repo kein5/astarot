@@ -1,9 +1,14 @@
 //! Device-local final-text extensions.
 pub mod params;
+mod archive;
 mod registry;
 mod route;
 mod text_runner;
 use crate::controller::{Core, messages::plan::Project};
+pub use archive::{
+    ARCHIVE_EXTENSION, ArchivePackage, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES,
+    MAX_UNCOMPRESSED_ARCHIVE_BYTES, is_archive_path, pack_archive,
+};
 pub use params::{FiniteF64, ParamKind, ParamOption, ParamSpec};
 pub use registry::{
     Candidate, DeclaredFile, DeclaredNode, Entry, Installation, MAX_BUNDLED_FILES,
