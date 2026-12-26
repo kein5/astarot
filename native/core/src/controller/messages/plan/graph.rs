@@ -379,6 +379,20 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
             }
             Ok(NodeValue::Languages(value.to_owned()))
         }
+        "translationInstructions" => {
+            if kind != "core.translate" {
+                return Err(invalid(format!(
+                    "node kind `{kind}` does not accept `translationInstructions`"
+                )));
+            }
+            if !value.trim().is_empty() && !crate::config::schema::llm_instructions_valid(value) {
+                return Err(invalid(format!(
+                    "translationInstructions must be at most {} characters and contain no control characters",
+                    crate::config::schema::LLM_INSTRUCTIONS_MAX_CHARS
+                )));
+            }
+            Ok(NodeValue::TranslationInstructions(value.to_owned()))
+        }
         "voice" => Ok(NodeValue::Voice(value.to_owned())),
         "engineVoice" => {
             let parsed: Value = serde_json::from_str(value)
@@ -427,6 +441,13 @@ fn node_matches_value(node: &GraphNode, value: &NodeValue) -> bool {
         NodeValue::Capture(saved) => node.capture_choice().as_ref() == Some(saved),
         NodeValue::Output { id, name } => node.output_choice() == Some((id.as_str(), name.as_str())),
         NodeValue::Languages(tab) => node.own_languages() == Some(tab.as_str()),
+        NodeValue::TranslationInstructions(text) => {
+            if text.trim().is_empty() {
+                node.kind == "core.translate" && !node.settings.contains_key("translationInstructions")
+            } else {
+                node.own_translation_instructions() == Some(text.as_str())
+            }
+        }
         NodeValue::Voice(voice) => node.own_voice() == Some(voice.as_str()),
         NodeValue::EngineVoice(voice) => node.own_engine_voice().is_some_and(|(_, cur)| &cur == voice),
         NodeValue::Pitch(pitch) => node.own_pitch() == Some(*pitch),
@@ -1552,5 +1573,51 @@ mod tests {
             matches!(err, ValidationFailed(ref issues) if issues.iter().any(|s| s.contains("astarot-cli graph json"))),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn set_node_setting_supports_translation_instructions_and_validates() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library { directory: dir.path() };
+        let mut plan = library.default_plan().unwrap().duplicate("Instructions".into());
+        plan.id = 1;
+        plan.revision = 1;
+        fs::write(library.path(1), plan.encode().to_string()).unwrap();
+
+        let set = |id: &str, value: &str| {
+            library.execute(
+                Request::MutateGraph {
+                    id: 1,
+                    ops: vec![GraphOp::SetNodeSetting {
+                        id: id.into(),
+                        key: "translationInstructions".into(),
+                        value: value.into(),
+                    }],
+                },
+                None,
+                false,
+            )
+        };
+
+        // Valid setting and idempotent re-set on core.translate succeed.
+        set("tx.send", "Use casual tone").unwrap();
+        let (loaded, _) = library.load(1).unwrap();
+        let tx = loaded.graph.nodes.iter().find(|n| n.id == "tx.send").unwrap();
+        assert_eq!(tx.own_translation_instructions(), Some("Use casual tone"));
+        set("tx.send", "Use casual tone").unwrap();
+
+        // Empty or whitespace clears the override, and repeated clear is idempotent.
+        set("tx.send", "   ").unwrap();
+        let (cleared, _) = library.load(1).unwrap();
+        let tx = cleared.graph.nodes.iter().find(|n| n.id == "tx.send").unwrap();
+        assert_eq!(tx.own_translation_instructions(), None);
+        assert!(!tx.settings.contains_key("translationInstructions"));
+        set("tx.send", "").unwrap();
+
+        // Control chars, oversized text, and non-translation nodes are rejected.
+        assert!(matches!(set("tx.send", "line1\nline2"), Err(ValidationFailed(_))));
+        let too_long = "a".repeat(crate::config::schema::LLM_INSTRUCTIONS_MAX_CHARS + 1);
+        assert!(matches!(set("tx.send", &too_long), Err(ValidationFailed(_))));
+        assert!(matches!(set("in.mic", "Use casual tone"), Err(ValidationFailed(_))));
     }
 }
