@@ -294,55 +294,48 @@ impl Recorder {
     /// nothing is held back.
     /// `Err(StartFailure)` with `failure == Failure::OPEN` when none opened; call
     /// [`StartFailure::report_causes`] after notifying the UI and releasing locks.
-    #[allow(clippy::too_many_arguments)]
-    pub fn start(
+    fn open_target(
         platform: &dyn CapturePlatform,
-        source: Source,
-        candidates: &[Device],
+        shared: &Arc<Shared>,
+        target: &Target,
+    ) -> Result<(Box<dyn Capture>, Receiver<Chunk>), CaptureError> {
+        let (sender, receiver): (SyncSender<Chunk>, Receiver<Chunk>) = sync_channel(256);
+        let feeding = Arc::clone(shared);
+        let on_audio = Box::new(move |samples: &[i16], rate: u32, channels: u16, captured_ago: Option<Duration>| {
+            if !feeding.running() {
+                return false;
+            }
+            let mut chunk = feeding.chunk(samples, rate, channels);
+            if let Some(at) = captured_ago.and_then(|age| chunk.captured.checked_sub(age)) {
+                chunk.captured = at;
+            }
+            match sender.try_send(chunk) {
+                Ok(()) | Err(TrySendError::Full(_)) => true,
+                Err(TrySendError::Disconnected(_)) => false,
+            }
+        });
+        let failing = Arc::clone(shared);
+        let on_error = Box::new(move |error: &CaptureError| {
+            if failing.fail(Failure::READ)
+                && let Some(cause) = error.cause()
+            {
+                astarot_error_codes::report_cause(Failure::READ.code.as_str(), cause);
+            }
+        });
+        let capture = platform.open(shared.source, target, OPEN_TIMEOUT, on_audio, on_error)?;
+        Ok((capture, receiver))
+    }
+
+    fn finish_start(
+        shared: Arc<Shared>,
+        capture: Box<dyn Capture>,
+        device: Device,
+        receiver: Receiver<Chunk>,
         settings: Settings,
         recognize: Option<Recognize>,
         energy: bool,
-        hold: Option<Hold>,
-        on_event: Arc<dyn Fn(Event) + Send + Sync>,
     ) -> Result<Recorder, StartFailure> {
-        let shared = Arc::new(Shared::new(source, settings.diagnostics.clone(), hold.unwrap_or_default(), on_event));
-        let mut opened = None;
-        let mut open_errors = Vec::new();
-        for candidate in candidates {
-            let (sender, receiver): (SyncSender<Chunk>, Receiver<Chunk>) = sync_channel(256);
-            let feeding = Arc::clone(&shared);
-            let on_audio = Box::new(move |samples: &[i16], rate: u32, channels: u16, captured_ago: Option<Duration>| {
-                if !feeding.running() {
-                    return false;
-                }
-                let mut chunk = feeding.chunk(samples, rate, channels);
-                if let Some(at) = captured_ago.and_then(|age| chunk.captured.checked_sub(age)) {
-                    chunk.captured = at;
-                }
-                match sender.try_send(chunk) {
-                    Ok(()) | Err(TrySendError::Full(_)) => true,
-                    Err(TrySendError::Disconnected(_)) => false,
-                }
-            });
-            let failing = Arc::clone(&shared);
-            let on_error = Box::new(move |error: &CaptureError| {
-                if failing.fail(Failure::READ)
-                    && let Some(cause) = error.cause()
-                {
-                    astarot_error_codes::report_cause(Failure::READ.code.as_str(), cause);
-                }
-            });
-            match platform.open(source, &Target::Device(candidate.clone()), OPEN_TIMEOUT, on_audio, on_error) {
-                Ok(capture) => {
-                    opened = Some((capture, candidate.clone(), receiver));
-                    break;
-                }
-                Err(error) => open_errors.push(error),
-            }
-        }
-        let Some((capture, device, receiver)) = opened else {
-            return Err(StartFailure::from_open_errors(&open_errors));
-        };
+        let source = shared.source;
         let listener = Arc::clone(&shared);
         let transcribing = recognize.is_some();
         let listening = settings.clone();
@@ -367,6 +360,35 @@ impl Recorder {
         Ok(Recorder { shared, capture: Some(capture), device })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn start(
+        platform: &dyn CapturePlatform,
+        source: Source,
+        candidates: &[Device],
+        settings: Settings,
+        recognize: Option<Recognize>,
+        energy: bool,
+        hold: Option<Hold>,
+        on_event: Arc<dyn Fn(Event) + Send + Sync>,
+    ) -> Result<Recorder, StartFailure> {
+        let shared = Arc::new(Shared::new(source, settings.diagnostics.clone(), hold.unwrap_or_default(), on_event));
+        let mut opened = None;
+        let mut open_errors = Vec::new();
+        for candidate in candidates {
+            match Self::open_target(platform, &shared, &Target::Device(candidate.clone())) {
+                Ok((capture, receiver)) => {
+                    opened = Some((capture, candidate.clone(), receiver));
+                    break;
+                }
+                Err(error) => open_errors.push(error),
+            }
+        }
+        let Some((capture, device, receiver)) = opened else {
+            return Err(StartFailure::from_open_errors(&open_errors));
+        };
+        Self::finish_start(shared, capture, device, receiver, settings, recognize, energy)
+    }
+
     /// Starts a speaker recorder capturing only the specified application.
     #[allow(clippy::too_many_arguments)]
     pub fn start_app(
@@ -378,61 +400,16 @@ impl Recorder {
         hold: Option<Hold>,
         on_event: Arc<dyn Fn(Event) + Send + Sync>,
     ) -> Result<Recorder, StartFailure> {
-        let source = Source::Speaker;
-        let shared = Arc::new(Shared::new(source, settings.diagnostics.clone(), hold.unwrap_or_default(), on_event));
-        let (sender, receiver): (SyncSender<Chunk>, Receiver<Chunk>) = sync_channel(256);
-        let feeding = Arc::clone(&shared);
-        let on_audio = Box::new(move |samples: &[i16], rate: u32, channels: u16, captured_ago: Option<Duration>| {
-            if !feeding.running() {
-                return false;
-            }
-            let mut chunk = feeding.chunk(samples, rate, channels);
-            if let Some(at) = captured_ago.and_then(|age| chunk.captured.checked_sub(age)) {
-                chunk.captured = at;
-            }
-            match sender.try_send(chunk) {
-                Ok(()) | Err(TrySendError::Full(_)) => true,
-                Err(TrySendError::Disconnected(_)) => false,
-            }
-        });
-        let failing = Arc::clone(&shared);
-        let on_error = Box::new(move |error: &CaptureError| {
-            if failing.fail(Failure::READ)
-                && let Some(cause) = error.cause()
-            {
-                astarot_error_codes::report_cause(Failure::READ.code.as_str(), cause);
-            }
-        });
-        let capture = platform
-            .open(source, &Target::App(app.clone()), OPEN_TIMEOUT, on_audio, on_error)
+        let shared = Arc::new(Shared::new(Source::Speaker, settings.diagnostics.clone(), hold.unwrap_or_default(), on_event));
+        let (capture, receiver) = Self::open_target(platform, &shared, &Target::App(app.clone()))
             .map_err(|error| StartFailure::from_open_errors(&[error]))?;
-        let listener = Arc::clone(&shared);
-        let transcribing = recognize.is_some();
-        let listening = settings.clone();
-        std::thread::Builder::new()
-            .name(format!("{}-listener", source.as_str()))
-            .spawn(move || listen(listener, receiver, listening, energy, transcribing))
-            .map_err(|_| StartFailure::spawn_failed())?;
-        if let Some(recognize) = recognize {
-            let transcriber = Arc::clone(&shared);
-            std::thread::Builder::new()
-                .name(format!("{}-transcription", source.as_str()))
-                .spawn(move || {
-                    let (source, diagnostics) = (transcriber.source, transcriber.diagnostics.clone());
-                    transcribe(transcriber, settings, recognize);
-                    if let Some(diagnostics) = diagnostics {
-                        diagnostics.flush(Some(source.as_str()), "stop");
-                    }
-                })
-                .map_err(|_| StartFailure::spawn_failed())?;
-        }
         let device = Device {
             name: app.display_label().to_owned(),
             endpoint_id: Some(format!("app:{}", app.executable)),
             is_loopback: Some(true),
             ..Device::default()
         };
-        Ok(Recorder { shared, capture: Some(capture), device })
+        Self::finish_start(shared, capture, device, receiver, settings, recognize, energy)
     }
 
     /// Whether a per-application capture is currently waiting for its target application.

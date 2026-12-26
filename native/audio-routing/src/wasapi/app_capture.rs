@@ -303,7 +303,7 @@ fn activate_process_loopback(pid: u32, gate: &DeviceStart, stop: &AtomicBool) ->
         cbSize: 0,
     };
 
-    unsafe {
+    let reader: IAudioCaptureClient = unsafe {
         client
             .Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, BUFFER_DURATION, 0, &wfx, None)
             .map_err(|err| com_failed(Code::AsrCaptureStreamCreateFailed, "initialize_failed", err))?;
@@ -315,7 +315,8 @@ fn activate_process_loopback(pid: u32, gate: &DeviceStart, stop: &AtomicBool) ->
                 .Start()
                 .map_err(|err| com_failed(Code::AsrCaptureStreamCreateFailed, "start_failed", err))
         })?;
-    }
+        reader
+    };
 
     let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }.ok().map(OwnedHandle);
     Ok(ProcessLoopbackStream { client, reader, format, process })
