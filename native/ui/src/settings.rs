@@ -1405,19 +1405,60 @@ impl SettingsApp {
 
     /// Says on a page of the common settings that the applied workflow does not take its values,
     /// where a node holds its own.
-    fn tell_node_values(&self, ui: &mut Ui<'_>, theme: &SegalTheme, page: PageId) {
+    fn tell_node_values(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, body: &mut PageUi<'_>) {
+        use astarot_core::controller::messages::plan::node_values::TextSource;
+        let page = body.id();
         use astarot_i18n::keys::config_page::{device as device_text, transcription::select_transcription_engine};
         use astarot_i18n::keys::{node_graph::settings as node_text, voice as voice_text, voice_ui};
-        if !matches!(page, PageId::Transcription | PageId::Device | PageId::Tts | PageId::Rvc) {
+        if !matches!(page, PageId::Transcription | PageId::Device | PageId::Tts | PageId::Rvc | PageId::Translation) {
             return;
         }
         let Some(project) = self.core_link.as_ref().and_then(|link| link.backend().core().active_project()) else { return };
         let values = project.node_values();
         // An engine is told only where it is not the one shown here: every saved workflow has its own.
         let (recognition, speech) = values.other_engines(&SettingsEngines::read(&self.config));
+        let graph = &project.graph;
+        let mut nodes = Vec::new();
+        let mut add = |node: Option<&GraphNode>| {
+            if let Some(node) = node && !nodes.iter().any(|id| id == &node.id) {
+                nodes.push(node.id.clone());
+            }
+        };
+        if matches!(page, PageId::Device | PageId::Transcription) && values.mic.is_some() {
+            add(graph.node_in_use("core.mic"));
+        }
+        if page == PageId::Device && (values.speaker.is_some() || values.speaker_app.is_some()) {
+            add(graph.node_in_use("core.speaker"));
+        }
+        if page == PageId::Transcription && recognition {
+            let engines = SettingsEngines::read(&self.config);
+            let common = engines.recognition.as_deref().unwrap_or(astarot_core::languages::LOCAL_SPEECH_ENGINE);
+            for source in [TextSource::Mic, TextSource::Speaker] {
+                add(graph.recognition_of(source).filter(|n| n.own_engine().is_some_and(|engine| engine != common)));
+            }
+        }
+        if page == PageId::Tts {
+            if speech || values.voice.is_some() || values.engine_voice.is_some() { add(graph.node_in_use("core.tts")); }
+            if values.output.is_some() { add(graph.node_in_use("core.output")); }
+        }
+        if page == PageId::Rvc && (values.pitch.is_some() || values.index_rate.is_some()) {
+            add(graph.node_in_use("core.rvc"));
+        }
+        let mut preset = false;
+        let mut instructions = false;
+        if page == PageId::Translation {
+            for source in TextSource::ALL {
+                if let Some(node) = graph.translation_of(source) {
+                    preset |= node.own_languages().is_some();
+                    instructions |= node.own_translation_instructions().is_some();
+                    if node.own_languages().is_some() || node.own_translation_instructions().is_some() { add(Some(node)); }
+                }
+            }
+        }
         let items: &[(bool, astarot_i18n::Key)] = match page {
+            PageId::Translation => &[(preset, astarot_i18n::keys::io_flow::LANGUAGE_PRESET), (instructions, astarot_i18n::keys::config_page::translation::llm_translation_instructions::LABEL)],
             PageId::Transcription => &[(recognition, select_transcription_engine::LABEL), (values.mic.is_some(), device_text::SECTION_LABEL_MIC)],
-            PageId::Device => &[(values.mic.is_some(), device_text::SECTION_LABEL_MIC), (values.speaker.is_some(), device_text::SECTION_LABEL_SPEAKER)],
+            PageId::Device => &[(values.mic.is_some(), device_text::SECTION_LABEL_MIC), (values.speaker.is_some() || values.speaker_app.is_some(), device_text::SECTION_LABEL_SPEAKER)],
             PageId::Tts => &[(speech, voice_ui::engine::LABEL), (values.output.is_some(), voice_text::OUTPUT_DEVICE), (values.voice.is_some() || values.engine_voice.is_some(), node_text::VOICE)],
             _ => &[(values.pitch.is_some(), voice_text::VC_RVC_PITCH), (values.index_rate.is_some(), voice_text::VC_RVC_INDEX_RATE)],
         };
@@ -1426,6 +1467,14 @@ impl SettingsApp {
             let items = items.join(&node_text::ITEM_SEPARATOR.to_string());
             let words = tr!(node_text::PAGE_NOTICE, name = project.name.as_str(), items = items).to_string();
             segal_cpui::status_readout(ui, theme, ReadoutTone::Info, &words);
+            let titles = crate::node_graph::search::distinct_titles(&project, nodes.iter().map(String::as_str));
+            for (id, title) in titles {
+                let open = ui.key(("override", id), |ui| crate::node_graph::search::named_node_link(ui, theme, &title));
+                body.tab_stop(&open);
+                if open.clicked() {
+                    self.node_graph.open_node(project.id, id.to_owned());
+                }
+            }
         }
     }
 
@@ -3758,7 +3807,7 @@ impl SettingsApp {
         // Realtime audio pipeline controls & status (only when attached in-process), on the speech
         // recognition page.
         // A node of the applied workflow goes before the same setting of these pages.
-        self.tell_node_values(ui, theme, page.id());
+        self.tell_node_values(ui, theme, page);
 
         if let Some(snap) = realtime_snap.filter(|_| page.id() == PageId::Transcription) {
             page.section(ui, sections::VOICE_ROUTE, |ui, page| {
@@ -4072,9 +4121,42 @@ impl SettingsApp {
         self.translation_page.show_local(ui, theme, page, &self.config, translation_link.as_deref());
         page.section(ui, sections::TRANSLATION, |ui, page| {
         setting_group(ui, theme, &tr!(text::translation::TITLE).to_string(), |ui| {
+            let desc: &str = &tr!(text::translation::COMPUTE_DEVICE_DESCRIPTION).to_string();
+            let label: &str = &tr!(config_page::translation::translation_compute_device::LABEL).to_string();
+            let waits = self.compute_device_waits_for_restart();
+            setting_row_with_focus(ui, theme, &row_label("translation.compute_device", label), Some(desc), |ui| {
+                let mut focused = false;
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    let response = ui
+                        .select(&mut self.selected_compute_device_key, &self.compute_device_options)
+                        .w_fill()
+                        .aria_label(label)
+                        .aria_description(desc)
+                        .response();
+                    page.reveal_target(ui, "translation.compute_device", &response);
+                    focused = response.focused();
+                    if waits {
+                        focused |= restart_offer_row(ui, theme, page, desc, &mut restart_clicked);
+                    }
+                });
+                focused
+            });
+
+            let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
+            let label: &str = &tr!(compute_text::LABEL_TYPE).to_string();
+            setting_row_with_focus(ui, theme, &row_label("translation.compute_type", label), Some(desc), |ui| {
+                let response = ui.select(&mut self.compute_type, &self.compute_type_options).w_fill().aria_label(label).aria_description(desc).response();
+                page.reveal_target(ui, "translation.compute_type", &response);
+                response.focused()
+            });
+        });
+        });
+        let mut drew_instructions = false;
+        self.translation_page.show_rest(ui, theme, page, &self.config, translation_link.as_deref(), self.platform.urls.as_ref(), translation_now, |ui, page| {
+            drew_instructions = true;
             let desc: &str = &tr!(text::translation::INSTRUCTIONS_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::translation::llm_translation_instructions::LABEL).to_string();
-            setting_row_with_focus(ui, theme, &row_label("translation.instructions", label), Some(desc), |ui| {
+            setting_row_with_focus(ui, theme, &row_label(crate::translation_page::rows::INSTRUCTIONS, label), Some(desc), |ui| {
                 let mut focused = false;
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                     let response = ui
@@ -4084,7 +4166,7 @@ impl SettingsApp {
                         .aria_label(label)
                         .aria_description(desc)
                         .response();
-                    page.reveal_target(ui, "translation.instructions", &response);
+                    page.reveal_target(ui, crate::translation_page::rows::INSTRUCTIONS, &response);
                     focused = response.focused();
                     if response.changed() {
                         // A problem is about the text it was said of.
@@ -4118,37 +4200,11 @@ impl SettingsApp {
                 focused
             });
 
-            let desc: &str = &tr!(text::translation::COMPUTE_DEVICE_DESCRIPTION).to_string();
-            let label: &str = &tr!(config_page::translation::translation_compute_device::LABEL).to_string();
-            let waits = self.compute_device_waits_for_restart();
-            setting_row_with_focus(ui, theme, &row_label("translation.compute_device", label), Some(desc), |ui| {
-                let mut focused = false;
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    let response = ui
-                        .select(&mut self.selected_compute_device_key, &self.compute_device_options)
-                        .w_fill()
-                        .aria_label(label)
-                        .aria_description(desc)
-                        .response();
-                    page.reveal_target(ui, "translation.compute_device", &response);
-                    focused = response.focused();
-                    if waits {
-                        focused |= restart_offer_row(ui, theme, page, desc, &mut restart_clicked);
-                    }
-                });
-                focused
-            });
-
-            let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
-            let label: &str = &tr!(compute_text::LABEL_TYPE).to_string();
-            setting_row_with_focus(ui, theme, &row_label("translation.compute_type", label), Some(desc), |ui| {
-                let response = ui.select(&mut self.compute_type, &self.compute_type_options).w_fill().aria_label(label).aria_description(desc).response();
-                page.reveal_target(ui, "translation.compute_type", &response);
-                response.focused()
-            });
         });
-        });
-        self.translation_page.show_rest(ui, theme, page, &self.config, translation_link.as_deref(), self.platform.urls.as_ref(), translation_now);
+        if !drew_instructions && self.llm_instructions_focused {
+            self.llm_instructions_focused = false;
+            self.llm_instructions_request = Some(FieldRequest::Leave);
+        }
         } else if self.llm_instructions_focused {
             self.llm_instructions_focused = false;
             self.llm_instructions_request = Some(FieldRequest::Leave);

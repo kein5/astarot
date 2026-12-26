@@ -137,12 +137,6 @@ pub fn cli_timeout_holds(typed: &str) -> bool {
         .is_ok_and(|n| (5..=60).contains(&n))
 }
 
-/// Whether LLM additional instructions are single-line and within the core's character limit.
-pub fn llm_instructions_holds(typed: &str) -> bool {
-    !typed.chars().any(char::is_control)
-        && typed.chars().count() <= astarot_core::config::schema::LLM_INSTRUCTIONS_MAX_CHARS
-}
-
 /// Official external CLI preset options (`agy` is intentionally excluded).
 pub fn cli_preset_options() -> Vec<(String, String)> {
     vec![
@@ -463,14 +457,6 @@ impl TranslationPage {
                 let typed = typed.trim();
                 ("llm_translation_temperature".into(), json!(typed), (!temperature_holds(typed)).then(|| text::llm_translation_temperature::errors::INVALID.to_string()))
             }
-            rows::INSTRUCTIONS => {
-                let count = typed.chars().count();
-                (
-                    "llm_translation_instructions".into(),
-                    json!(typed),
-                    (!llm_instructions_holds(typed)).then(|| tr!(text::llm_translation_instructions::errors::INVALID, count = count).to_string()),
-                )
-            }
             rows::EXTERNAL_CLI_EXECUTABLE => {
                 ("external_cli_translation".into(), json!({ "executable": typed.trim() }), None)
             }
@@ -519,7 +505,6 @@ impl TranslationPage {
         }
         let saved = match id {
             rows::TEMPERATURE => Some(translation.llm_temperature),
-            rows::INSTRUCTIONS => Some(translation.llm_instructions),
             rows::LMSTUDIO_URL => Some(translation.lmstudio_url),
             rows::OLLAMA_URL => Some(translation.ollama_url),
             rows::COMPATIBLE_URL => Some(translation.openai_compatible_url),
@@ -638,7 +623,7 @@ impl TranslationPage {
     /// Draws the APIs and the servers, and the temperature under "More settings": the page's
     /// part after the processing device. Then the reviews and dialogs over the page.
     #[allow(clippy::too_many_arguments)]
-    pub fn show_rest(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, urls: &dyn UrlOpener, now: Instant) {
+    pub fn show_rest(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, urls: &dyn UrlOpener, now: Instant, instructions: impl FnOnce(&mut Ui<'_>, &mut PageUi<'_>)) {
         let ready = link.is_some_and(CoreLink::is_ready);
         let mut open: Option<&'static str> = None;
 
@@ -743,6 +728,9 @@ impl TranslationPage {
             }
         });
 
+        if !config.translation().llm_instructions.trim().is_empty() {
+            ui.text(astarot_i18n::keys::config_page::common::INSTRUCTIONS_SET.to_string()).w_fill().text_color(theme.palette.secondary_text);
+        }
         page.advanced(ui, |ui, page| {
             page.section(ui, sections::TRANSLATION_LLM, |ui, page| {
                 setting_group(ui, theme, &tr!(text::SECTION_LABEL_LLM_OPTIONS).to_string(), |ui| {
@@ -750,7 +738,7 @@ impl TranslationPage {
                     // Empty is the right state here, so the field says that and not a number:
                     // a sample temperature would read as the one the engines are asked with.
                     self.show_text(ui, theme, page, config, link, ready, rows::TEMPERATURE, text::llm_translation_temperature::LABEL, Some(text::llm_translation_temperature::DESC), &translation.llm_temperature, Some(placeholder_text::TEMPERATURE.to_string()));
-                    self.show_text(ui, theme, page, config, link, ready, rows::INSTRUCTIONS, text::llm_translation_instructions::LABEL, Some(text::llm_translation_instructions::DESC), &translation.llm_instructions, None);
+                    instructions(ui, page);
                 });
             });
         });
@@ -1308,7 +1296,5 @@ mod tests {
         for bad in ["", "0", "4", "61", "-5", "abc"] {
             assert!(!cli_timeout_holds(bad), "{bad}");
         }
-        assert!(llm_instructions_holds("Keep VRChat terms"));
-        assert!(!llm_instructions_holds("line1\nline2"));
     }
 }
