@@ -1663,6 +1663,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[
             astarot_i18n::keys::node_graph::stage2::PLUGIN_REGISTER_SECTION,
             astarot_i18n::keys::node_graph::stage2::PLUGIN_REGISTERED_SECTION,
+            astarot_i18n::keys::node_graph::stage2::PLUGIN_CHOOSE_PACKAGE,
             astarot_i18n::keys::node_graph::stage2::PLUGIN_CHOOSE,
             astarot_i18n::keys::node_graph::stage2::PLUGIN_EXAMPLE,
         ],
