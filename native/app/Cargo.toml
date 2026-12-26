@@ -41,7 +41,7 @@ cpui = { workspace = true }
 # The tar.gz an update of the tar.gz copy unpacks (src/update.rs).
 flate2 = { workspace = true }
 # The same verifier, at the same version, as the shipping updater uses.
-minisign-verify = "=0.3.0"
+minisign-verify = { workspace = true }
 segal-cpui = { workspace = true }
 semver = "=1.0.28"
 serde_json = { workspace = true }

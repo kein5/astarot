@@ -501,6 +501,7 @@ dependencies = [
  "image",
  "jiff",
  "libc",
+ "minisign-verify",
  "proptest",
  "rcgen",
  "serde",

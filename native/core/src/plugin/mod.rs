@@ -1,5 +1,6 @@
 //! Device-local final-text extensions.
 pub mod catalog;
+pub mod official_registry;
 pub mod params;
 mod archive;
 mod registry;
@@ -17,6 +18,14 @@ pub use catalog::{
     PluginCatalogError, PluginDownloadRequest, PluginFetcher, PluginOffer, PublicSsrfSafeFetcher,
     RISK_DOWNLOAD_CONSENT, RISK_PLUGIN_BOTH_SIDES, RISK_PLUGIN_DATA, RISK_PLUGIN_ONCE,
     RISK_PLUGIN_RIGHTS, RISK_UNREVIEWED_EXTERNAL_CATALOG,
+};
+pub use official_registry::{
+    InstalledPluginAdvisory, OFFICIAL_METADATA_HOSTS, OFFICIAL_PACKAGE_HOSTS,
+    OFFICIAL_REGISTRY_ID, OFFICIAL_REGISTRY_INDEX_SIG_URL, OFFICIAL_REGISTRY_INDEX_URL,
+    OFFICIAL_REGISTRY_PUBLIC_KEY, OFFICIAL_REGISTRY_REVOCATIONS_SIG_URL,
+    OFFICIAL_REGISTRY_REVOCATIONS_URL, OfficialRegistryCheckResult, OfficialRegistryError,
+    OfficialRegistryState, PluginUpdateAvailable, RevocationDocument, RevocationEnforcementReport,
+    RevocationEntry, RevocationSeverity, verify_signed_payload,
 };
 pub use params::{FiniteF64, ParamKind, ParamOption, ParamSpec};
 pub use registry::{
@@ -138,6 +147,9 @@ pub enum Refusal {
     Off,
     /// More than [`MAX_SERIAL_STAGES`] plugins are chained in series along one route (ADR-032).
     ChainLimit,
+    /// Marked `revoked` by the signed official revocation list; permission was disabled without
+    /// deleting files on disk.
+    Revoked(String),
 }
 
 impl Core {
@@ -261,7 +273,9 @@ impl Core {
         request: &PluginDownloadRequest,
         cancel: &astarot_ops::downloads::transport::Cancel,
     ) -> Result<Installation, PluginCatalogError> {
-        self.download_and_install_plugin_with(request, &PublicSsrfSafeFetcher, None, cancel)
+        let allowed = (request.source_kind == OfferSourceKind::OfficialRegistry)
+            .then_some(OFFICIAL_PACKAGE_HOSTS.as_slice());
+        self.download_and_install_plugin_with(request, &PublicSsrfSafeFetcher, allowed, cancel)
     }
     /// Downloads, verifies, and registers a plugin using `fetcher` (for tests and stage 6c).
     pub fn download_and_install_plugin_with(
@@ -278,7 +292,7 @@ impl Core {
             fetcher,
             allowed_hosts,
             cancel,
-            |_| false,
+            |offer| self.is_plugin_offer_revoked_or_yanked(offer),
         )
     }
     /// Turns a plugin node on in a draft.
