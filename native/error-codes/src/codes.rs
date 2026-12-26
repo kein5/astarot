@@ -227,6 +227,21 @@ codes! {
     VadUnavailable = "VAD_UNAVAILABLE" => reply(Transcription, Warning, action: true, reported: false, "Voice activity detection needs the speech.cpp server with a recognition model and Silero VAD; phrases are cut by volume"),
     /// Core only (#531): the RVC block length of the Advanced settings.
     ValidationRvcBlockMs = "VALIDATION_RVC_BLOCK_MS" => reply(Validation, Warning, action: true, reported: true, "RVC block length must be automatic (0) or 20 to 200 ms in steps of 20"),
+    /// Sign in with ChatGPT (ChatGPT Plan direct translation).
+    ChatgptPlanConsentRequired = "CHATGPT_PLAN_CONSENT_REQUIRED" => reply(Auth, Warning, action: true, reported: false, "Confirm the ChatGPT Plan usage notice before signing in"),
+    AuthChatgptPlanFailed = "AUTH_CHATGPT_PLAN_FAILED" => reply(Auth, Error, action: true, reported: true, "Sign in with ChatGPT did not complete"),
+    AuthChatgptPlanScopeMissing = "AUTH_CHATGPT_PLAN_SCOPE_MISSING" => reply(Auth, Warning, action: true, reported: false, "The signed-in ChatGPT account did not grant direct translation permission"),
+    ModelChatgptPlanInvalid = "MODEL_CHATGPT_PLAN_INVALID" => reply(Model, Warning, action: true, reported: true, "ChatGPT Plan model is not valid"),
+    ChatgptPlanRateLimited = "CHATGPT_PLAN_RATE_LIMITED" => reply(Translation, Warning, action: true, reported: false, "ChatGPT Plan usage limit reached; check your ChatGPT usage settings"),
+    /// Experimental external CLI translation provider.
+    ExternalCliDisabled = "EXTERNAL_CLI_DISABLED" => reply(Translation, Warning, action: true, reported: false, "Enable External CLI translation in Experimental Features first"),
+    ExternalCliConsentRequired = "EXTERNAL_CLI_CONSENT_REQUIRED" => reply(Translation, Warning, action: true, reported: false, "Confirm the external CLI warning and terms notice before enabling"),
+    ExternalCliNotFound = "EXTERNAL_CLI_NOT_FOUND" => reply(Translation, Error, action: true, reported: false, "Configured external CLI executable was not found"),
+    ExternalCliAuthFailed = "EXTERNAL_CLI_AUTH_FAILED" => reply(Auth, Error, action: true, reported: false, "External CLI authentication failed; sign in using the CLI directly"),
+    ExternalCliRateLimited = "EXTERNAL_CLI_RATE_LIMITED" => reply(Translation, Warning, action: true, reported: false, "External CLI usage or rate limit reached"),
+    ExternalCliTimeout = "EXTERNAL_CLI_TIMEOUT" => reply(Translation, Error, action: false, reported: false, "External CLI translation timed out"),
+    ExternalCliToolCallRejected = "EXTERNAL_CLI_TOOL_CALL_REJECTED" => reply(Translation, Error, action: false, reported: false, "External CLI attempted a tool call and was aborted"),
+    ExternalCliFailed = "EXTERNAL_CLI_FAILED" => reply(Translation, Error, action: false, reported: false, "External CLI translation failed"),
 
     // The failures of running voice features: failure(area).
     // The speech.cpp servers of recognition and speech ([`Area::SpeechServer`]).
@@ -452,6 +467,9 @@ codes! {
     VoicevoxWorkerMissing = "voicevox_worker_missing" => refusal(Conflict),
     VoicevoxRuntimeMissing = "voicevox_runtime_missing" => refusal(Conflict),
     VoicevoxModelMissing = "voicevox_model_missing" => refusal(Conflict),
+    // In-app irodori-cpu (`controller/voice/irodori_cpu.rs`, ADR-031): what is missing to read with it.
+    IrodoriCpuWorkerMissing = "irodori_cpu_worker_missing" => refusal(Conflict),
+    IrodoriCpuModelMissing = "irodori_cpu_model_missing" => refusal(Conflict),
     /// The voice's settings would move the output while direct voice plays on it.
     DirectVoiceStopRequired = "direct_voice_stop_required" => refusal(Conflict),
     /// The output devices could not be listed: said beside the answers of the voice's outputs and

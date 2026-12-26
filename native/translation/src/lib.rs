@@ -16,11 +16,13 @@
 //!
 //! Nothing here logs. Errors are fixed codes: no key, URL or text is in them.
 
+pub mod cli;
 #[cfg(feature = "fake-server")]
 pub mod fake;
 pub mod http;
 pub mod prompt;
 pub mod providers;
+pub mod siwc;
 /// The proxy of the environment or of Windows' Internet Settings, now the shared transport's (#1343).
 pub use astarot_net_transport::proxy;
 pub mod translategemma;

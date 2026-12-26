@@ -14,7 +14,7 @@ These keys belong to the app. Plans have their own files. Rust types and descrip
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (183)
+## Keys saved in config.json (187)
 
 | Key | Rust type | Type and validation | Default | Saving | Description |
 |---|---|---|---|---|---|
@@ -43,7 +43,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `HOTKEYS` | `Value` | validated by `hotkeys` | `{"stop_all": null, "open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "talk_ai_resume": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | immediately | Each action's key combination, or `null`. |
 | `QUICK_CHAT_HOTKEY_MIGRATED` | `bool` | bool | `false` | immediately | CPUI has offered its default once, even if another action already had the keys. |
 | `SAVED_PHRASES` | `Value` | validated by `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | immediately | `{slot: {"text": phrase}}` for the eight slots (#445). |
-| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | validated by `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false}` | immediately | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
+| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | validated by `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "external_cli_translation": false}` | immediately | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
 | `AVATAR_PARAMETERS` | `AvatarParameters` | validated by `avatar_parameters` | `{"state": true, "controls": true, "proxy": true, "names": {"speaking": "ASTAROT/Speaking", "translating": "ASTAROT/Translating", "rvc": "ASTAROT/RVC", "toggle_translation": "ASTAROT/Toggle/Translation", "toggle_tts": "ASTAROT/Toggle/TTS", "toggle_captions": "ASTAROT/Toggle/Captions", "your_language": "ASTAROT/Lang/Mine", "target_language": "ASTAROT/Lang/Theirs", "proxy": "ASTAROT/Proxy"}}` | immediately | The avatar link's parts and the avatar's parameter names (#382). |
 | `TALK_AI_SCREEN_INTERVAL_MS` | `i64` | int (250 to 10_000) | `1000` | batched after 2 seconds |  |
 | `TALK_AI_SCREEN_LONG_EDGE` | `i64` | int (256 to 2048) | `1024` | batched after 2 seconds |  |
@@ -89,7 +89,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `IO_FLOW_OVERLAY_SETTINGS` | `Value` | validated by `io_flow_overlay` | `{"desktop": false, "count": 1}` | batched after 2 seconds |  |
 | `SEND_MESSAGE_FORMAT_PARTS` | `MessageFormat` | validated by `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | batched after 2 seconds | How a message sent and its translations are joined. |
 | `RECEIVED_MESSAGE_FORMAT_PARTS` | `MessageFormat` | validated by `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | batched after 2 seconds | How a message received and its translations are joined. |
-| `VOICE_SETTINGS` | `VoiceSettings` | validated by `tts_settings` | `{"mode": "off", "mic_mode": "off", "direct_policy": "suppress", "target_slot": "1", "japanese_server": "bundled", "japanese_url": "http://127.0.0.1:8080", "japanese_voice": "none", "multilingual_url": "", "multilingual_voice": "ryan", "multilingual_server": "bundled", "japanese_seed": "", "multilingual_seed": "", "japanese_instructions": "", "multilingual_instructions": "", "japanese_codec_decoder": "original", "japanese_voice_caption": "", "multilingual_voice_caption": "", "japanese_style_tag": "", "multilingual_style_tag": "", "output_device": "", "routing": "external", "monitor": "off", "monitor_device": "", "monitor_volume": "100", "conversion": "off", "japanese_engine": "speechcpp", "voicevox_url": "http://127.0.0.1:50021", "coeiroink_url": "http://127.0.0.1:50032", "aivis_url": "http://127.0.0.1:10101", "sharevox_url": "http://127.0.0.1:50025", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "", "coeiroink_speed": "1.0", "coeiroink_volume": "1.0", "coeiroink_pitch": "0.0", "coeiroink_intonation": "1.0", "coeiroink_pre_phoneme": "0.1", "coeiroink_post_phoneme": "0.1", "coeiroink_sampling_rate": "24000", "voicevox_speed": "1.0", "voicevox_volume": "1.0", "voicevox_pitch": "0.0", "voicevox_intonation": "1.0", "aivis_speed": "1.0", "aivis_volume": "1.0", "aivis_pitch": "0.0", "aivis_intonation": "1.0", "sharevox_speed": "1.0", "sharevox_volume": "1.0", "sharevox_pitch": "0.0", "sharevox_intonation": "1.0", "voicevox_core_device": "gpu", "voicevox_core_speed": "1.0", "voicevox_core_volume": "1.0", "voicevox_core_pitch": "0.0", "voicevox_core_intonation": "1.0"}` | batched after 2 seconds | Text to speech: the engines, the voices and the servers. |
+| `VOICE_SETTINGS` | `VoiceSettings` | validated by `tts_settings` | `{"mode": "off", "mic_mode": "off", "direct_policy": "suppress", "target_slot": "1", "japanese_server": "bundled", "japanese_url": "http://127.0.0.1:8080", "japanese_voice": "none", "multilingual_url": "", "multilingual_voice": "ryan", "multilingual_server": "bundled", "japanese_seed": "", "multilingual_seed": "", "japanese_instructions": "", "multilingual_instructions": "", "japanese_codec_decoder": "original", "japanese_voice_caption": "", "multilingual_voice_caption": "", "japanese_style_tag": "", "multilingual_style_tag": "", "output_device": "", "routing": "external", "monitor": "off", "monitor_device": "", "monitor_volume": "100", "conversion": "off", "japanese_engine": "speechcpp", "voicevox_url": "http://127.0.0.1:50021", "coeiroink_url": "http://127.0.0.1:50032", "aivis_url": "http://127.0.0.1:10101", "sharevox_url": "http://127.0.0.1:50025", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "", "coeiroink_speed": "1.0", "coeiroink_volume": "1.0", "coeiroink_pitch": "0.0", "coeiroink_intonation": "1.0", "coeiroink_pre_phoneme": "0.1", "coeiroink_post_phoneme": "0.1", "coeiroink_sampling_rate": "24000", "voicevox_speed": "1.0", "voicevox_volume": "1.0", "voicevox_pitch": "0.0", "voicevox_intonation": "1.0", "aivis_speed": "1.0", "aivis_volume": "1.0", "aivis_pitch": "0.0", "aivis_intonation": "1.0", "sharevox_speed": "1.0", "sharevox_volume": "1.0", "sharevox_pitch": "0.0", "sharevox_intonation": "1.0", "voicevox_core_device": "gpu", "voicevox_core_speed": "1.0", "voicevox_core_volume": "1.0", "voicevox_core_pitch": "0.0", "voicevox_core_intonation": "1.0", "irodori_cpu_precision": "int8", "irodori_cpu_threads": "auto", "irodori_cpu_low_memory": "off"}` | batched after 2 seconds | Text to speech: the engines, the voices and the servers. |
 | `DIRECT_VOICE_SETTINGS` | `DirectSettings` | validated by `voice_settings::load_direct` | `{"mode": "passthrough", "runtime": "", "reference": "", "engine": "rvc", "rvc_runtime": "", "rvc_model": "", "rvc_index": "", "rvc_pitch": 0, "rvc_index_rate": 0.0, "rvc_device": "auto", "rvc_threads": 0, "rvc_highpass": true}` | batched after 2 seconds | The direct voice and its RVC model. |
 | `RVC_BLOCK_MS` | `i64` | int, validated by `is_valid_rvc_block_ms` | `0` | batched after 2 seconds | The block an RVC conversion cuts the microphone into, in ms; 0 for the worker's choice (#531). |
 | `TTS_OUTPUT_VOLUME` | `i64` | int, validated by `is_valid_output_volume` | `100` | batched after 2 seconds | The volume of the speech the TTS output plays, in percent (#1835). |
@@ -165,6 +165,10 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `SELECTED_PLAMO_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_PLAMO_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
 | `SELECTED_GEMINI_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_GEMINI_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
 | `SELECTED_OPENAI_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_OPENAI_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
+| `SELECTED_CHATGPT_PLAN_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_CHATGPT_PLAN_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
+| `CHATGPT_PLAN_HOST_ID` | `String` | str, custom validation | `""` | batched after 2 seconds | Stable `ext_agent_host_id` (`urn:uuid:<v4>`) for Sign in with ChatGPT. |
+| `CHATGPT_PLAN_CONSENT` | `bool` | bool | `false` | batched after 2 seconds | Explicit user consent for Sign in with ChatGPT translation (own speech only). |
+| `EXTERNAL_CLI_TRANSLATION` | `ExternalCliTranslation` | validated by `external_cli_translation` | `{"preset": "codex", "executable": "", "args": [], "model": "", "effort": "low", "output_format": "codex_jsonl", "timeout_secs": 15, "consent_confirmed": false}` | batched after 2 seconds | Experimental external CLI translation provider settings. |
 | `SELECTED_GROQ_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_GROQ_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
 | `SELECTED_OPENROUTER_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_OPENROUTER_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
 | `SELECTED_LMSTUDIO_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_LMSTUDIO_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
@@ -202,7 +206,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OCR_USE_CHATBOX_DETECTOR` | `bool` | bool | `true` | batched after 2 seconds |  |
 | `OCR_PORTAL_RESTORE_TOKEN` | `String` | str, custom validation | `""` | immediately | The screen cast portal's token for the window chosen last (Linux). |
 
-## Keys in the OS credential store (3)
+## Keys in the OS credential store (4)
 
 Old entries can remain in `config.json` until the store accepts them.
 
@@ -211,8 +215,9 @@ Old entries can remain in `config.json` until the store accepts them.
 | `AUTH_KEYS` | `AuthKeys` | validated by `credentials` | `{"DeepL_API": null, "Plamo_API": null, "Gemini_API": null, "OpenAI_API": null, "OpenAI_Compatible": null, "Groq_API": null, "OpenRouter_API": null, "Google_Cloud_API": null, "Papago_API": null}` | OS credential store | The translation services' keys, by service. |
 | `PAPAGO_CLIENT_ID` | `String` | str, custom validation | `""` | OS credential store |  |
 | `TRANSCRIPTION_AUTH_KEYS` | `TranscriptionKeys` | validated by `credentials` | `{"Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null}` | OS credential store | The recognition services' keys, by service. |
+| `CHATGPT_PLAN_TOKENS` | `String` | str, custom validation | `""` | OS credential store | OAuth tokens kept only in the OS credential store (`SECRET_SETTINGS`). |
 
-## Keys not saved (43)
+## Keys not saved (44)
 
 State that exists only while the app runs, lists of choices and read-only values. The core makes them again at each start, from the default values and from what it detects.
 
@@ -232,7 +237,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTABLE_TAB_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | read-only |  |
 | `SELECTED_TAB_TARGET_LANGUAGES_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | read-only |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST` | `Vec<String>` |  | `["m2m100_418M-ct2-int8", "m2m100_1.2B-ct2-int8", "nllb-200-distilled-600M-ct2-int8", "nllb-200-distilled-1.3B-ct2-int8"]` | read-only |  |
-| `SELECTABLE_TRANSLATION_ENGINE_LIST` | `Vec<String>` |  | `["DeepL_API", "Google_Cloud_API", "Papago_API", "CTranslate2", "Plamo_API", "Gemini_API", "OpenAI_API", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API"]` | read-only |  |
+| `SELECTABLE_TRANSLATION_ENGINE_LIST` | `Vec<String>` |  | `["DeepL_API", "Google_Cloud_API", "Papago_API", "CTranslate2", "Plamo_API", "Gemini_API", "OpenAI_API", "ChatGPT_Plan", "External_CLI", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API"]` | read-only |  |
 | `SELECTABLE_TRANSCRIPTION_ENGINE_LIST` | `Vec<String>` |  | `["SpeechCpp", "Groq_Whisper", "OpenAI_Whisper", "Custom_Whisper", "Deepgram"]` | read-only |  |
 | `SELECTABLE_UI_LANGUAGE_LIST` | `Vec<String>` |  | `["en", "ja"]` | read-only |  |
 | `SELECTABLE_OCR_SOURCE_LANGUAGE_LIST` | `Vec<String>` |  | `["auto", "Arabic", "Hindi", "Korean", "Russian", "Thai", "Ukrainian"]` | read-only |  |
@@ -246,11 +251,12 @@ State that exists only while the app runs, lists of choices and read-only values
 | `ENABLE_CHECK_ENERGY_SEND` | `bool` | bool | `false` | not saved |  |
 | `ENABLE_CHECK_ENERGY_RECEIVE` | `bool` | bool | `false` | not saved |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT` | `Value` | dict | `{"m2m100_418M-ct2-int8": false, "m2m100_1.2B-ct2-int8": false, "nllb-200-distilled-600M-ct2-int8": false, "nllb-200-distilled-1.3B-ct2-int8": false}` | not saved | Which built-in weights are downloaded. |
-| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `Value` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | not saved |  |
+| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `Value` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "ChatGPT_Plan": false, "External_CLI": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | not saved |  |
 | `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS` | `Value` | dict | `{"SpeechCpp": false, "Groq_Whisper": false, "OpenAI_Whisper": false, "Custom_Whisper": false, "Deepgram": false}` | not saved |  |
 | `SELECTABLE_PLAMO_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_GEMINI_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_OPENAI_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
+| `SELECTABLE_CHATGPT_PLAN_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_GROQ_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_OPENROUTER_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_LMSTUDIO_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
@@ -276,7 +282,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（183件）
+## config.jsonに保存するキー（187件）
 
 | キー | Rustの型 | 型・検証 | 既定値 | 保存 | 説明（英語） |
 |---|---|---|---|---|---|
@@ -305,7 +311,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `HOTKEYS` | `Value` | 検証 `hotkeys` | `{"stop_all": null, "open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "talk_ai_resume": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | 即時 | Each action's key combination, or `null`. |
 | `QUICK_CHAT_HOTKEY_MIGRATED` | `bool` | bool | `false` | 即時 | CPUI has offered its default once, even if another action already had the keys. |
 | `SAVED_PHRASES` | `Value` | 検証 `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | 即時 | `{slot: {"text": phrase}}` for the eight slots (#445). |
-| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | 検証 `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false}` | 即時 | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
+| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | 検証 `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "external_cli_translation": false}` | 即時 | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
 | `AVATAR_PARAMETERS` | `AvatarParameters` | 検証 `avatar_parameters` | `{"state": true, "controls": true, "proxy": true, "names": {"speaking": "ASTAROT/Speaking", "translating": "ASTAROT/Translating", "rvc": "ASTAROT/RVC", "toggle_translation": "ASTAROT/Toggle/Translation", "toggle_tts": "ASTAROT/Toggle/TTS", "toggle_captions": "ASTAROT/Toggle/Captions", "your_language": "ASTAROT/Lang/Mine", "target_language": "ASTAROT/Lang/Theirs", "proxy": "ASTAROT/Proxy"}}` | 即時 | The avatar link's parts and the avatar's parameter names (#382). |
 | `TALK_AI_SCREEN_INTERVAL_MS` | `i64` | int（250〜10_000） | `1000` | 2秒後にまとめて |  |
 | `TALK_AI_SCREEN_LONG_EDGE` | `i64` | int（256〜2048） | `1024` | 2秒後にまとめて |  |
@@ -351,7 +357,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `IO_FLOW_OVERLAY_SETTINGS` | `Value` | 検証 `io_flow_overlay` | `{"desktop": false, "count": 1}` | 2秒後にまとめて |  |
 | `SEND_MESSAGE_FORMAT_PARTS` | `MessageFormat` | 検証 `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | 2秒後にまとめて | How a message sent and its translations are joined. |
 | `RECEIVED_MESSAGE_FORMAT_PARTS` | `MessageFormat` | 検証 `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | 2秒後にまとめて | How a message received and its translations are joined. |
-| `VOICE_SETTINGS` | `VoiceSettings` | 検証 `tts_settings` | `{"mode": "off", "mic_mode": "off", "direct_policy": "suppress", "target_slot": "1", "japanese_server": "bundled", "japanese_url": "http://127.0.0.1:8080", "japanese_voice": "none", "multilingual_url": "", "multilingual_voice": "ryan", "multilingual_server": "bundled", "japanese_seed": "", "multilingual_seed": "", "japanese_instructions": "", "multilingual_instructions": "", "japanese_codec_decoder": "original", "japanese_voice_caption": "", "multilingual_voice_caption": "", "japanese_style_tag": "", "multilingual_style_tag": "", "output_device": "", "routing": "external", "monitor": "off", "monitor_device": "", "monitor_volume": "100", "conversion": "off", "japanese_engine": "speechcpp", "voicevox_url": "http://127.0.0.1:50021", "coeiroink_url": "http://127.0.0.1:50032", "aivis_url": "http://127.0.0.1:10101", "sharevox_url": "http://127.0.0.1:50025", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "", "coeiroink_speed": "1.0", "coeiroink_volume": "1.0", "coeiroink_pitch": "0.0", "coeiroink_intonation": "1.0", "coeiroink_pre_phoneme": "0.1", "coeiroink_post_phoneme": "0.1", "coeiroink_sampling_rate": "24000", "voicevox_speed": "1.0", "voicevox_volume": "1.0", "voicevox_pitch": "0.0", "voicevox_intonation": "1.0", "aivis_speed": "1.0", "aivis_volume": "1.0", "aivis_pitch": "0.0", "aivis_intonation": "1.0", "sharevox_speed": "1.0", "sharevox_volume": "1.0", "sharevox_pitch": "0.0", "sharevox_intonation": "1.0", "voicevox_core_device": "gpu", "voicevox_core_speed": "1.0", "voicevox_core_volume": "1.0", "voicevox_core_pitch": "0.0", "voicevox_core_intonation": "1.0"}` | 2秒後にまとめて | Text to speech: the engines, the voices and the servers. |
+| `VOICE_SETTINGS` | `VoiceSettings` | 検証 `tts_settings` | `{"mode": "off", "mic_mode": "off", "direct_policy": "suppress", "target_slot": "1", "japanese_server": "bundled", "japanese_url": "http://127.0.0.1:8080", "japanese_voice": "none", "multilingual_url": "", "multilingual_voice": "ryan", "multilingual_server": "bundled", "japanese_seed": "", "multilingual_seed": "", "japanese_instructions": "", "multilingual_instructions": "", "japanese_codec_decoder": "original", "japanese_voice_caption": "", "multilingual_voice_caption": "", "japanese_style_tag": "", "multilingual_style_tag": "", "output_device": "", "routing": "external", "monitor": "off", "monitor_device": "", "monitor_volume": "100", "conversion": "off", "japanese_engine": "speechcpp", "voicevox_url": "http://127.0.0.1:50021", "coeiroink_url": "http://127.0.0.1:50032", "aivis_url": "http://127.0.0.1:10101", "sharevox_url": "http://127.0.0.1:50025", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "", "coeiroink_speed": "1.0", "coeiroink_volume": "1.0", "coeiroink_pitch": "0.0", "coeiroink_intonation": "1.0", "coeiroink_pre_phoneme": "0.1", "coeiroink_post_phoneme": "0.1", "coeiroink_sampling_rate": "24000", "voicevox_speed": "1.0", "voicevox_volume": "1.0", "voicevox_pitch": "0.0", "voicevox_intonation": "1.0", "aivis_speed": "1.0", "aivis_volume": "1.0", "aivis_pitch": "0.0", "aivis_intonation": "1.0", "sharevox_speed": "1.0", "sharevox_volume": "1.0", "sharevox_pitch": "0.0", "sharevox_intonation": "1.0", "voicevox_core_device": "gpu", "voicevox_core_speed": "1.0", "voicevox_core_volume": "1.0", "voicevox_core_pitch": "0.0", "voicevox_core_intonation": "1.0", "irodori_cpu_precision": "int8", "irodori_cpu_threads": "auto", "irodori_cpu_low_memory": "off"}` | 2秒後にまとめて | Text to speech: the engines, the voices and the servers. |
 | `DIRECT_VOICE_SETTINGS` | `DirectSettings` | 検証 `voice_settings::load_direct` | `{"mode": "passthrough", "runtime": "", "reference": "", "engine": "rvc", "rvc_runtime": "", "rvc_model": "", "rvc_index": "", "rvc_pitch": 0, "rvc_index_rate": 0.0, "rvc_device": "auto", "rvc_threads": 0, "rvc_highpass": true}` | 2秒後にまとめて | The direct voice and its RVC model. |
 | `RVC_BLOCK_MS` | `i64` | int、検証 `is_valid_rvc_block_ms` | `0` | 2秒後にまとめて | The block an RVC conversion cuts the microphone into, in ms; 0 for the worker's choice (#531). |
 | `TTS_OUTPUT_VOLUME` | `i64` | int、検証 `is_valid_output_volume` | `100` | 2秒後にまとめて | The volume of the speech the TTS output plays, in percent (#1835). |
@@ -427,6 +433,10 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTED_PLAMO_MODEL` | `Option<String>` | str か null（`SELECTABLE_PLAMO_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
 | `SELECTED_GEMINI_MODEL` | `Option<String>` | str か null（`SELECTABLE_GEMINI_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
 | `SELECTED_OPENAI_MODEL` | `Option<String>` | str か null（`SELECTABLE_OPENAI_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
+| `SELECTED_CHATGPT_PLAN_MODEL` | `Option<String>` | str か null（`SELECTABLE_CHATGPT_PLAN_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
+| `CHATGPT_PLAN_HOST_ID` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | Stable `ext_agent_host_id` (`urn:uuid:<v4>`) for Sign in with ChatGPT. |
+| `CHATGPT_PLAN_CONSENT` | `bool` | bool | `false` | 2秒後にまとめて | Explicit user consent for Sign in with ChatGPT translation (own speech only). |
+| `EXTERNAL_CLI_TRANSLATION` | `ExternalCliTranslation` | 検証 `external_cli_translation` | `{"preset": "codex", "executable": "", "args": [], "model": "", "effort": "low", "output_format": "codex_jsonl", "timeout_secs": 15, "consent_confirmed": false}` | 2秒後にまとめて | Experimental external CLI translation provider settings. |
 | `SELECTED_GROQ_MODEL` | `Option<String>` | str か null（`SELECTABLE_GROQ_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
 | `SELECTED_OPENROUTER_MODEL` | `Option<String>` | str か null（`SELECTABLE_OPENROUTER_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
 | `SELECTED_LMSTUDIO_MODEL` | `Option<String>` | str か null（`SELECTABLE_LMSTUDIO_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
@@ -464,7 +474,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OCR_USE_CHATBOX_DETECTOR` | `bool` | bool | `true` | 2秒後にまとめて |  |
 | `OCR_PORTAL_RESTORE_TOKEN` | `String` | str、独自の検証 | `""` | 即時 | The screen cast portal's token for the window chosen last (Linux). |
 
-## OSの資格情報ストアに保存するキー（3件）
+## OSの資格情報ストアに保存するキー（4件）
 
 移行が済むまで、以前の値が`config.json`に残ることがある。
 
@@ -473,8 +483,9 @@ State that exists only while the app runs, lists of choices and read-only values
 | `AUTH_KEYS` | `AuthKeys` | 検証 `credentials` | `{"DeepL_API": null, "Plamo_API": null, "Gemini_API": null, "OpenAI_API": null, "OpenAI_Compatible": null, "Groq_API": null, "OpenRouter_API": null, "Google_Cloud_API": null, "Papago_API": null}` | OSの資格情報ストア | The translation services' keys, by service. |
 | `PAPAGO_CLIENT_ID` | `String` | str、独自の検証 | `""` | OSの資格情報ストア |  |
 | `TRANSCRIPTION_AUTH_KEYS` | `TranscriptionKeys` | 検証 `credentials` | `{"Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null}` | OSの資格情報ストア | The recognition services' keys, by service. |
+| `CHATGPT_PLAN_TOKENS` | `String` | str、独自の検証 | `""` | OSの資格情報ストア | OAuth tokens kept only in the OS credential store (`SECRET_SETTINGS`). |
 
-## 保存しないキー（43件）
+## 保存しないキー（44件）
 
 実行中だけの状態、選択肢の一覧、読み取り専用の値。起動のたびに既定値や検出結果から作り直す。
 
@@ -494,7 +505,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTABLE_TAB_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | 読み取り専用 |  |
 | `SELECTED_TAB_TARGET_LANGUAGES_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | 読み取り専用 |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST` | `Vec<String>` |  | `["m2m100_418M-ct2-int8", "m2m100_1.2B-ct2-int8", "nllb-200-distilled-600M-ct2-int8", "nllb-200-distilled-1.3B-ct2-int8"]` | 読み取り専用 |  |
-| `SELECTABLE_TRANSLATION_ENGINE_LIST` | `Vec<String>` |  | `["DeepL_API", "Google_Cloud_API", "Papago_API", "CTranslate2", "Plamo_API", "Gemini_API", "OpenAI_API", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API"]` | 読み取り専用 |  |
+| `SELECTABLE_TRANSLATION_ENGINE_LIST` | `Vec<String>` |  | `["DeepL_API", "Google_Cloud_API", "Papago_API", "CTranslate2", "Plamo_API", "Gemini_API", "OpenAI_API", "ChatGPT_Plan", "External_CLI", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API"]` | 読み取り専用 |  |
 | `SELECTABLE_TRANSCRIPTION_ENGINE_LIST` | `Vec<String>` |  | `["SpeechCpp", "Groq_Whisper", "OpenAI_Whisper", "Custom_Whisper", "Deepgram"]` | 読み取り専用 |  |
 | `SELECTABLE_UI_LANGUAGE_LIST` | `Vec<String>` |  | `["en", "ja"]` | 読み取り専用 |  |
 | `SELECTABLE_OCR_SOURCE_LANGUAGE_LIST` | `Vec<String>` |  | `["auto", "Arabic", "Hindi", "Korean", "Russian", "Thai", "Ukrainian"]` | 読み取り専用 |  |
@@ -508,11 +519,12 @@ State that exists only while the app runs, lists of choices and read-only values
 | `ENABLE_CHECK_ENERGY_SEND` | `bool` | bool | `false` | 保存しない |  |
 | `ENABLE_CHECK_ENERGY_RECEIVE` | `bool` | bool | `false` | 保存しない |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT` | `Value` | dict | `{"m2m100_418M-ct2-int8": false, "m2m100_1.2B-ct2-int8": false, "nllb-200-distilled-600M-ct2-int8": false, "nllb-200-distilled-1.3B-ct2-int8": false}` | 保存しない | Which built-in weights are downloaded. |
-| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `Value` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | 保存しない |  |
+| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `Value` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "ChatGPT_Plan": false, "External_CLI": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | 保存しない |  |
 | `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS` | `Value` | dict | `{"SpeechCpp": false, "Groq_Whisper": false, "OpenAI_Whisper": false, "Custom_Whisper": false, "Deepgram": false}` | 保存しない |  |
 | `SELECTABLE_PLAMO_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_GEMINI_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_OPENAI_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
+| `SELECTABLE_CHATGPT_PLAN_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_GROQ_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_OPENROUTER_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_LMSTUDIO_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |

@@ -40,6 +40,12 @@ pub const FEATURES: &[(&str, Key, Key, Key)] = &[
     ("talk_ai_conversation", text::items::talk_ai_conversation::LABEL, text::items::talk_ai_conversation::DESC, text::items::talk_ai_conversation::LEAD),
     ("talk_ai_proxy", text::items::talk_ai_proxy::LABEL, text::items::talk_ai_proxy::DESC, text::items::talk_ai_proxy::LEAD),
     ("avatar_parameters", avatar_text::LABEL, avatar_text::DESC, avatar_text::LEAD),
+    (
+        "external_cli_translation",
+        text::items::external_cli_translation::LABEL,
+        text::items::external_cli_translation::DESC,
+        text::items::external_cli_translation::LEAD,
+    ),
 ];
 
 /// The avatar link's parts, with their words, and the parameters each part names.
@@ -84,6 +90,7 @@ pub fn feature_row_id(feature: &str) -> &'static str {
         "talk_ai_conversation" => "experimental_features.talk_ai_conversation",
         "talk_ai_proxy" => "experimental_features.talk_ai_proxy",
         "avatar_parameters" => "experimental_features.avatar_parameters",
+        "external_cli_translation" => "experimental_features.external_cli_translation",
         _ => "experimental_features.other",
     }
 }

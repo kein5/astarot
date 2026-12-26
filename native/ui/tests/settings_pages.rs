@@ -2497,6 +2497,7 @@ fn every_visible_feature_is_off_until_turned_on_and_says_what_turning_it_on_chan
             (text::items::talk_ai_conversation::LABEL, text::items::talk_ai_conversation::LEAD),
             (text::items::saved_phrases::LABEL, text::items::saved_phrases::LEAD),
             (text::items::avatar_parameters::LABEL, text::items::avatar_parameters::LEAD),
+            (text::items::external_cli_translation::LABEL, text::items::external_cli_translation::LEAD),
         ] {
             let switch = stage.node(Role::Switch, &label.to_string());
             assert_eq!(switch.toggled(), Some(Toggled::False), "{language}: {label:?}");
@@ -2538,7 +2539,7 @@ fn the_features_turned_on_show_their_page_and_the_avatar_links_parts_and_names()
 #[test]
 fn the_search_catalog_lists_every_experimental_switch() {
     let ids: Vec<&str> = SETTINGS.iter().filter(|entry| entry.page == PageId::ExperimentalFeatures).map(|entry| entry.id).collect();
-    assert_eq!(ids, ["experimental_features.saved_phrases", "experimental_features.talk_ai_conversation", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters"]);
+    assert_eq!(ids, ["experimental_features.saved_phrases", "experimental_features.talk_ai_conversation", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters", "experimental_features.external_cli_translation"]);
 }
 
 #[test]
@@ -2560,7 +2561,8 @@ fn experimental_feature_headings_and_leads_stay_single_line_and_keep_talk_ai_con
                         "saved_phrases": false,
                         "talk_ai_conversation": true,
                         "talk_ai_proxy": false,
-                        "avatar_parameters": false
+                        "avatar_parameters": false,
+                        "external_cli_translation": false
                     }),
                 )
                 .expect("saved");
@@ -2582,6 +2584,7 @@ fn experimental_feature_headings_and_leads_stay_single_line_and_keep_talk_ai_con
                 (text::items::talk_ai_conversation::LABEL, text::items::talk_ai_conversation::LEAD),
                 (text::items::talk_ai_proxy::LABEL, text::items::talk_ai_proxy::LEAD),
                 (text::items::avatar_parameters::LABEL, text::items::avatar_parameters::LEAD),
+                (text::items::external_cli_translation::LABEL, text::items::external_cli_translation::LEAD),
             ] {
                 let label_s = label.to_string();
                 let lead_s = lead.to_string();

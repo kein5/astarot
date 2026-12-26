@@ -325,6 +325,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         } else {
             core.stop_talk_ai();
         }
+        core.sync_external_cli_availability();
         reply
     });
     // The route switches (#1077): which outputs take their input, and whether with the translation.

@@ -650,19 +650,29 @@ const VOICE_ADDED_FOR_IN_APP_VOICEVOX: [&str; 5] = ["voicevox_core_device", "voi
 /// caption and tag, and the Japanese codec decoder.
 const VOICE_ADDED_FOR_IRODORI_V5: [&str; 5] = ["japanese_codec_decoder", "japanese_voice_caption", "multilingual_voice_caption", "japanese_style_tag", "multilingual_style_tag"];
 
+/// The fields in-app `irodori-cpu` added to the speech settings (ADR-031): precision, thread cap
+/// and low-memory mode.
+const VOICE_ADDED_FOR_IRODORI_CPU: [&str; 3] = ["irodori_cpu_precision", "irodori_cpu_threads", "irodori_cpu_low_memory"];
+
 /// The speech settings as `config.json` holds them: the fields added since 0.6 (the AudioQuery
-/// readings, in-app VOICEVOX, Irodori-TTS v5's controls) are left out while they hold their
-/// defaults, which a load fills in again. An earlier version refuses the whole value when it
-/// finds a field it does not know and would reset every speech setting; so a file saved without
-/// those values changed stays readable by it. A changed value is saved, and an earlier version
-/// then still resets.
+/// readings, in-app VOICEVOX, Irodori-TTS v5's controls, in-app `irodori-cpu`) are left out while
+/// they hold their defaults, which a load fills in again. An earlier version refuses the whole
+/// value when it finds a field it does not know and would reset every speech setting; so a file
+/// saved without those values changed stays readable by it. A changed value is saved, and an
+/// earlier version then still resets.
 pub fn file_voice(value: &Value) -> Value {
     let defaults = astarot_tts::settings::VoiceSettings::default().to_value();
     let mut value = value.clone();
     if let Value::Object(object) = &mut value {
         // `retain` keeps the order of the other fields; `remove` would move the last field into
         // the place of each field it takes out.
-        let added = || VOICE_ADDED_IN_0_6.into_iter().chain(VOICE_ADDED_FOR_IN_APP_VOICEVOX).chain(VOICE_ADDED_FOR_IRODORI_V5);
+        let added = || {
+            VOICE_ADDED_IN_0_6
+                .into_iter()
+                .chain(VOICE_ADDED_FOR_IN_APP_VOICEVOX)
+                .chain(VOICE_ADDED_FOR_IRODORI_V5)
+                .chain(VOICE_ADDED_FOR_IRODORI_CPU)
+        };
         object.retain(|field, item| !(added().any(|added| added == field) && Some(&*item) == defaults.get(field)));
     }
     value

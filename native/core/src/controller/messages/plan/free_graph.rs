@@ -42,6 +42,7 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.tts.irodori",
     "core.tts.voicevox",
     "core.tts.speechcpp",
+    "core.tts.irodori_cpu",
     "core.tts.voicevox_core",
     "core.tts.voicevox_app",
     "core.tts.coeiroink",
@@ -78,6 +79,7 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     "core.talk_ai",
     // Speech (TTS)
     "core.tts.speechcpp",
+    "core.tts.irodori_cpu",
     "core.tts.voicevox_core",
     "core.tts.voicevox_app",
     "core.tts.coeiroink",
@@ -197,6 +199,8 @@ pub struct NodeConfigSummary {
     pub recognition_services: BTreeMap<String, String>,
     /// Whether the recognition services run on this system.
     pub services_run: bool,
+    /// Whether `irodori-cpu` runs on this system (Linux only, ADR-031).
+    pub irodori_cpu_runs: bool,
     pub vocabulary_builtin: bool,
     pub vocabulary_builtin_count: usize,
     pub vocabulary_user_count: usize,
@@ -304,6 +308,7 @@ impl NodeConfigSummary {
             asr_external: (!transcription.realtime.bundled()).then_some(transcription.realtime.model),
             recognition_services,
             services_run: config.environment().platform == CorePlatform::Windows,
+            irodori_cpu_runs: config.environment().platform == CorePlatform::Linux,
             vocabulary_builtin: transcription.realtime.vocabulary.builtin,
             vocabulary_builtin_count: builtin_active,
             vocabulary_user_count: transcription.realtime.vocabulary.terms.len(),
@@ -2948,6 +2953,7 @@ mod tests {
             "core.tts.irodori",
             "core.tts.voicevox",
             "core.tts.speechcpp",
+            "core.tts.irodori_cpu",
             "core.tts.voicevox_core",
             "core.tts.voicevox_app",
             "core.tts.coeiroink",

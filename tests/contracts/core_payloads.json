@@ -9094,6 +9094,20 @@
           "available": false
         },
         {
+          "id": "ChatGPT_Plan",
+          "origin": "builtin",
+          "name": "ChatGPT_Plan",
+          "kind": "cloud",
+          "available": false
+        },
+        {
+          "id": "External_CLI",
+          "origin": "builtin",
+          "name": "External_CLI",
+          "kind": "cloud",
+          "available": false
+        },
+        {
           "id": "LMStudio",
           "origin": "builtin",
           "name": "LMStudio",
@@ -9201,7 +9215,10 @@
       "voicevox_core_speed": "1.0",
       "voicevox_core_volume": "1.0",
       "voicevox_core_pitch": "0.0",
-      "voicevox_core_intonation": "1.0"
+      "voicevox_core_intonation": "1.0",
+      "irodori_cpu_precision": "int8",
+      "irodori_cpu_threads": "auto",
+      "irodori_cpu_low_memory": "off"
     },
     "/get/data/voice_status": {
       "accepted": 0,
@@ -10476,13 +10493,15 @@
       "saved_phrases": false,
       "talk_ai_conversation": false,
       "talk_ai_proxy": false,
-      "avatar_parameters": false
+      "avatar_parameters": false,
+      "external_cli_translation": false
     },
     "/set/data/experimental_features": {
       "saved_phrases": false,
       "talk_ai_conversation": false,
       "talk_ai_proxy": false,
-      "avatar_parameters": false
+      "avatar_parameters": false,
+      "external_cli_translation": false
     },
     "/get/data/talk_ai_proxy_options": {
       "resume_seconds": 20,

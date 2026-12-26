@@ -30,7 +30,7 @@ pub use persistence::{
     infer_linux_ui_language, linux_ui_language_from_env, to_python_json, version_newer,
 };
 pub use objects::{
-    AvatarParameters, EngineVoices, ExperimentalFeatures, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
+    AvatarParameters, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
 };
 pub use astarot_tts::settings::EngineVoice;
 pub use service_keys::{
@@ -58,9 +58,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 
 /// Settings whose change ends what the translation history may reuse.
-const TRANSLATION_HISTORY_SETTINGS: [&str; 17] = [
+const TRANSLATION_HISTORY_SETTINGS: [&str; 19] = [
     "ENABLE_TRANSLATION", "SELECTED_TAB_NO", "SELECTED_TRANSLATION_ENGINES", "CTRANSLATE2_WEIGHT_TYPE", "AUTH_KEYS",
-    "LMSTUDIO_URL", "OLLAMA_URL", "PAPAGO_CLIENT_ID", "OPENAI_COMPATIBLE_URL", "SELECTED_PLAMO_MODEL", "SELECTED_GEMINI_MODEL", "SELECTED_OPENAI_MODEL",
+    "LMSTUDIO_URL", "OLLAMA_URL", "PAPAGO_CLIENT_ID", "OPENAI_COMPATIBLE_URL", "EXTERNAL_CLI_TRANSLATION",
+    "SELECTED_PLAMO_MODEL", "SELECTED_GEMINI_MODEL", "SELECTED_OPENAI_MODEL", "SELECTED_CHATGPT_PLAN_MODEL",
     "SELECTED_GROQ_MODEL", "SELECTED_OPENROUTER_MODEL", "SELECTED_LMSTUDIO_MODEL", "SELECTED_OPENAI_COMPATIBLE_MODEL",
     "SELECTED_OLLAMA_MODEL",
 ];
@@ -234,6 +235,14 @@ impl Config {
         self.state.lock().unwrap().history_generation
     }
 
+    /// Invalidates cached translation history explicitly (for example on SIWC sign-out or
+    /// account switch without penalizing same-account token refreshes).
+    pub(crate) fn bump_history_generation(&self) -> u64 {
+        let mut state = self.state.lock().unwrap();
+        state.history_generation += 1;
+        state.history_generation
+    }
+
     fn check(&self, state: &State, name: &str, value: &Value) -> Result<Value, Invalid> {
         let invalid = || Invalid { key: name.to_string() };
         let key = self.key(name).ok_or_else(invalid)?;
@@ -370,6 +379,7 @@ impl Config {
             ("SELECTED_PLAMO_MODEL", "SELECTABLE_PLAMO_MODEL_LIST"),
             ("SELECTED_GEMINI_MODEL", "SELECTABLE_GEMINI_MODEL_LIST"),
             ("SELECTED_OPENAI_MODEL", "SELECTABLE_OPENAI_MODEL_LIST"),
+            ("SELECTED_CHATGPT_PLAN_MODEL", "SELECTABLE_CHATGPT_PLAN_MODEL_LIST"),
             ("SELECTED_GROQ_MODEL", "SELECTABLE_GROQ_MODEL_LIST"),
             ("SELECTED_OPENROUTER_MODEL", "SELECTABLE_OPENROUTER_MODEL_LIST"),
             ("SELECTED_LMSTUDIO_MODEL", "SELECTABLE_LMSTUDIO_MODEL_LIST"),

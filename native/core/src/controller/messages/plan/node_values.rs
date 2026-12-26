@@ -24,7 +24,7 @@ use super::runtimes::{RECOGNITION_KINDS, SPEECH, SPEECH_KINDS, SettingsEngines, 
 use crate::config::{EngineVoices, TABS};
 use crate::voice_settings::DirectSettings;
 pub use astarot_audio_routing::selection::Saved;
-use astarot_tts::settings::{EngineVoice, SPEECHCPP, VoiceSettings};
+use astarot_tts::settings::{EngineVoice, IRODORI_CPU, SPEECHCPP, VoiceSettings};
 use serde_json::{Number, Value, json};
 
 const TRANSLATION_KINDS: &[&str] = &["core.translate"];
@@ -52,6 +52,12 @@ pub enum TextSource {
 
 impl TextSource {
     pub const ALL: [Self; 4] = [Self::Mic, Self::Chat, Self::Speaker, Self::Ocr];
+
+    /// Whether the text came from the user themselves (microphone or typed chat), as opposed to
+    /// other people's speech (speaker capture or OCR).
+    pub fn is_own_speech(self) -> bool {
+        matches!(self, Self::Mic | Self::Chat)
+    }
 
     pub(super) fn node_kind(self) -> &'static str {
         match self {
@@ -123,7 +129,7 @@ fn keys(kind: &str) -> &'static [&'static str] {
     match kind {
         "core.mic" | "core.speaker" | "core.output" => &[DEVICE],
         SPEECH | "core.tts.irodori" => &[VOICE],
-        kind if runtime_of(kind).is_some_and(|runtime| runtime.engine == SPEECHCPP) => &[VOICE],
+        kind if runtime_of(kind).is_some_and(|runtime| matches!(runtime.engine, SPEECHCPP | IRODORI_CPU)) => &[VOICE],
         kind if voices_of(kind).is_some() => &[ENGINE_VOICE],
         "core.rvc" => &[PITCH, INDEX_RATE],
         "core.translate" => &[LANGUAGES, TRANSLATION_INSTRUCTIONS],
@@ -135,10 +141,12 @@ fn stored_voice(engine: &str, voice: &EngineVoice) -> Value {
     json!({ "engine": engine, "id": voice.id, "speaker": voice.speaker, "style": voice.style })
 }
 
-/// The engine whose voices a speech node of `kind` reads with. `None` for speech.cpp, which reads
-/// with a reference recording, and for what is no speech node.
+/// The engine whose voices a speech node of `kind` reads with. `None` for speech.cpp and
+/// `irodori-cpu`, which read with a reference recording, and for what is no speech node.
 pub fn voices_of(kind: &str) -> Option<&'static str> {
-    runtime_of(kind).filter(|runtime| runtime.feature == SPEECH && runtime.engine != SPEECHCPP).map(|runtime| runtime.engine)
+    runtime_of(kind)
+        .filter(|runtime| runtime.feature == SPEECH && !matches!(runtime.engine, SPEECHCPP | IRODORI_CPU))
+        .map(|runtime| runtime.engine)
 }
 
 impl GraphNode {

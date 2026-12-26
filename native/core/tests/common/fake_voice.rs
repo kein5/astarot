@@ -57,6 +57,9 @@ struct Inner {
     capture_fails: Mutex<Option<String>>,
     /// How in-app VOICEVOX starts its worker, when not as the app does (`hold_voicevox_ends`).
     voicevox_launcher: Mutex<Option<Arc<dyn Launcher>>>,
+    /// Optional stand-in worker binary and launcher for in-app `irodori-cpu` (ADR-031).
+    irodori_cpu_worker: Mutex<Option<PathBuf>>,
+    irodori_cpu_launcher: Mutex<Option<Arc<dyn astarot_tts::irodori_cpu::Launcher>>>,
 }
 
 /// The fake; clone it to keep a handle after giving it to the tests' `Setup`.
@@ -85,6 +88,11 @@ impl FakeVoice {
         let held = Arc::new(HeldEnds::default());
         *self.0.voicevox_launcher.lock().unwrap() = Some(held.clone());
         held
+    }
+
+    pub fn set_irodori_cpu(&self, worker: PathBuf, launcher: Arc<dyn astarot_tts::irodori_cpu::Launcher>) {
+        *self.0.irodori_cpu_worker.lock().unwrap() = Some(worker);
+        *self.0.irodori_cpu_launcher.lock().unwrap() = Some(launcher);
     }
 
     /// Microphones as WASAPI lists them (`None`: the list cannot be read).
@@ -391,6 +399,20 @@ impl VoicePlatform for FakeVoice {
         // does (`build/` of the app); nothing in those tests starts it.
         let name = if cfg!(windows) { "astarot-voicevox-worker.exe" } else { "astarot-voicevox-worker" };
         Some(app_dir.join("build").join(name)).filter(|path| path.is_file())
+    }
+    fn irodori_cpu_worker(&self, app_dir: &Path) -> Option<PathBuf> {
+        if let Some(worker) = self.0.irodori_cpu_worker.lock().unwrap().clone() {
+            return Some(worker);
+        }
+        Some(app_dir.join("build").join("irodori-cpu").join("irodori-cpu")).filter(|path| path.is_file())
+    }
+    fn irodori_cpu_launcher(&self) -> Arc<dyn astarot_tts::irodori_cpu::Launcher> {
+        self.0
+            .irodori_cpu_launcher
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| Arc::new(astarot_tts::irodori_cpu::OwnedLauncher))
     }
     fn runtime_transport(&self) -> Arc<dyn Transport> {
         Arc::new(self.0.served.clone())
