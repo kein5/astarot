@@ -99,6 +99,7 @@ pub fn is_loopback_host(host: &str) -> bool {
 pub fn local_url(value: &str) -> Result<String, SettingsError> {
     const INVALID: SettingsError = SettingsError("Use http:// for a local or LAN server, or https://");
     let trimmed = value.trim();
+    let trimmed = trimmed.strip_suffix('?').unwrap_or(trimmed);
     if trimmed.is_empty() || trimmed.contains('?') {
         return Err(INVALID);
     }
@@ -1260,5 +1261,19 @@ mod tests {
         assert_eq!(saved.len(), VoiceSettings::FIELDS.len());
         assert_eq!(saved["mode"], "original");
         assert!(normalize_settings(&json!({"mode": "loud"})).is_none());
+    }
+
+    #[test]
+    fn local_url_accepts_legacy_trailing_empty_query_and_rejects_non_empty_queries() {
+        assert_eq!(local_url("http://127.0.0.1:8080?").unwrap(), "http://127.0.0.1:8080");
+        assert_eq!(local_url("http://127.0.0.1:8080/?").unwrap(), "http://127.0.0.1:8080");
+        assert!(local_url("http://127.0.0.1:8080?x=1").is_err());
+        assert!(local_url("http://127.0.0.1:8080??").is_err());
+        let loaded = VoiceSettings::from_value_on(
+            &json!({"japanese_url": "http://127.0.0.1:8080?", "japanese_server": "external"}),
+            Platform::Other,
+        )
+        .unwrap();
+        assert_eq!(local_url(&loaded.japanese_url).unwrap(), "http://127.0.0.1:8080");
     }
 }

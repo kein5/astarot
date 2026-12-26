@@ -57,9 +57,10 @@ impl SpeechCppTts {
     pub fn with_timeouts(base_url: &str, timeout: Duration, first_audio_timeout: Duration) -> Result<Self, SettingsError> {
         let base_url = local_url(base_url)?;
         let parsed = astarot_net_transport::Url::parse(&base_url).map_err(|_| SettingsError("Use http:// for a local or LAN server, or https://"))?;
-        let loopback = !parsed.tls && is_loopback_host(&parsed.host);
+        let host = parsed.host.parse::<std::net::IpAddr>().map_or_else(|_| parsed.host.clone(), |ip| ip.to_string());
+        let loopback = !parsed.tls && is_loopback_host(&host);
         Ok(Self {
-            host: parsed.host,
+            host,
             port: parsed.port,
             loopback,
             base_url,
@@ -143,8 +144,7 @@ impl SpeechCppTts {
         let cancel = interrupter.cancel();
         token.register(move || interrupter.interrupt());
         token.check()?;
-        let mut connection = http::connect(&self.base_url, self.timeout, cancel).map_err(|_| fail(token))?;
-        connection.set_deadline(Some(deadline));
+        let mut connection = http::connect_until(&self.base_url, self.timeout, deadline, cancel).map_err(|_| fail(token))?;
         token.check()?;
         if Instant::now() >= deadline {
             return Err(SpeechError::new(error_code));
@@ -525,5 +525,30 @@ mod tests {
         assert_eq!(pcm_wait(Duration::from_millis(100)), Duration::from_secs(2));
         assert_eq!(pcm_wait(Duration::from_secs(3)), Duration::from_secs(12));
         assert_eq!(pcm_wait(Duration::from_secs(9)), Duration::from_secs(16));
+    }
+
+    #[test]
+    fn expanded_ipv6_loopback_host_is_normalized_for_listener_matching() {
+        let client = SpeechCppTts::new("http://[0:0:0:0:0:0:0:1]:8080").unwrap();
+        assert_eq!(client.host, "::1");
+        assert!(client.loopback);
+    }
+
+    #[test]
+    fn check_health_bounds_slow_drip_tls_handshake_to_timeout() {
+        let (port, stop_tx, server) = crate::http::tests::spawn_slow_drip_tls_server();
+        let client = SpeechCppTts::with_timeouts(
+            &format!("https://127.0.0.1:{port}"),
+            Duration::from_millis(220),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let started = Instant::now();
+        let err = client.check_health().unwrap_err();
+        let elapsed = started.elapsed();
+        let _ = stop_tx.send(());
+        let _ = server.join();
+        assert_eq!(err.code(), Code::SpeechServerNotReady.as_str());
+        assert!(elapsed < Duration::from_millis(1200), "check_health waited {elapsed:?}");
     }
 }

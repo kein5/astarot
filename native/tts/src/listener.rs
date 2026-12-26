@@ -382,6 +382,32 @@ pub fn table_listener_missing(address: &Address, stopped: &Event, table: &Listen
 /// confirmation of an absence together.
 const TABLE_BUDGET: f64 = 0.05;
 
+/// Whether a listener table row at `row_ip` accepts loopback connections targeting `host`.
+/// Compares canonical [`std::net::IpAddr`] values so expanded IPv6 forms (e.g. `0:0:0:0:0:0:0:1`)
+/// and non-`.1` loopback IPv4 addresses (e.g. `127.0.0.2`) match their exact or wildcard entries.
+fn listener_matches(host: &str, row_ip: &str) -> bool {
+    let Ok(row) = row_ip.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    let clean = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(target) = clean.parse::<std::net::IpAddr>() {
+        return match (target, row) {
+            (std::net::IpAddr::V6(t), std::net::IpAddr::V6(r)) => r == t || r.is_unspecified(),
+            (std::net::IpAddr::V4(t), std::net::IpAddr::V4(r)) => r == t || r.is_unspecified(),
+            // Dual-stack wildcard `::` also accepts IPv4 loopback connections.
+            (std::net::IpAddr::V4(_), std::net::IpAddr::V6(r)) => r.is_unspecified(),
+            _ => false,
+        };
+    }
+    if clean.trim_end_matches('.').eq_ignore_ascii_case("localhost") {
+        return match row {
+            std::net::IpAddr::V4(r) => r == std::net::Ipv4Addr::LOCALHOST || r.is_unspecified(),
+            std::net::IpAddr::V6(r) => r == std::net::Ipv6Addr::LOCALHOST || r.is_unspecified(),
+        };
+    }
+    false
+}
+
 /// [`table_listener_missing`] with its time budget in seconds (tests that check the
 /// matching, not the budget, give the table worker time to be scheduled).
 fn table_listener_missing_within(address: &Address, stopped: &Event, table: &ListenerTableProbe, budget: f64) -> Option<bool> {
@@ -389,11 +415,7 @@ fn table_listener_missing_within(address: &Address, stopped: &Event, table: &Lis
         return None;
     }
     let (host, port) = (address.0.as_str(), address.1);
-    let mut addresses: Vec<&str> = if host == "::1" { vec!["::1", "::"] } else { vec!["127.0.0.1", "0.0.0.0", "::"] };
-    if host == "localhost" {
-        addresses.push("::1");
-    }
-    let listening = |rows: &ListenerRows| rows.iter().any(|(ip, local)| *local == port && addresses.contains(&ip.as_str()));
+    let listening = |rows: &ListenerRows| rows.iter().any(|(ip, local)| *local == port && listener_matches(host, ip));
     let started = table.now();
     let mut rows = table.read(stopped, budget, None)?;
     if !listening(&rows) {
@@ -845,7 +867,20 @@ mod tests {
 
     #[test]
     fn listener_table_requires_exact_address_and_port() {
-        for (host, listener_ip) in [("127.0.0.1", "127.0.0.1"), ("127.0.0.1", "0.0.0.0"), ("127.0.0.1", "::"), ("::1", "::1"), ("::1", "::"), ("localhost", "127.0.0.1"), ("localhost", "::1")] {
+        for (host, listener_ip) in [
+            ("127.0.0.1", "127.0.0.1"),
+            ("127.0.0.1", "0.0.0.0"),
+            ("127.0.0.1", "::"),
+            ("127.0.0.2", "127.0.0.2"),
+            ("127.0.0.2", "0.0.0.0"),
+            ("127.0.0.2", "::"),
+            ("::1", "::1"),
+            ("::1", "::"),
+            ("0:0:0:0:0:0:0:1", "::1"),
+            ("0:0:0:0:0:0:0:1", "::"),
+            ("localhost", "127.0.0.1"),
+            ("localhost", "::1"),
+        ] {
             let table = Arc::new(Mutex::new(rows(&[(listener_ip, 1234)])));
             let reader = table.clone();
             let probe = ListenerTableProbe::new(move || Some(lock(&reader).clone()), 0.0);
@@ -855,6 +890,10 @@ mod tests {
             assert_eq!(missing(&(host.into(), 1234), &probe), Some(true));
             assert!(probe.close(Duration::from_millis(500)));
         }
+        // 127.0.0.2 must not match a listener bound only to 127.0.0.1.
+        let probe = ListenerTableProbe::new(|| Some(rows(&[("127.0.0.1", 1234)])), 0.0);
+        assert_eq!(missing(&("127.0.0.2".into(), 1234), &probe), Some(true));
+        assert!(probe.close(Duration::from_millis(500)));
     }
 
     #[test]

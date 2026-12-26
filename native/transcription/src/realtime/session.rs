@@ -31,7 +31,7 @@ use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 use astarot_audio_routing::graph::Endpoint;
 use astarot_error_codes::{Area, DiagnosticCause};
-use astarot_net_transport::{open_url, Cancel, Stream, Timeouts, Url};
+use astarot_net_transport::{open_url_by, Cancel, Stream, Timeouts, Url};
 
 pub const RATE: u32 = 24000;
 const MAX_EVENT: usize = 1024 * 1024;
@@ -438,8 +438,9 @@ pub(crate) fn open_socket_with_auth(
 ) -> Option<Socket> {
     let base = speechcpp::local_url(base_url)?;
     let url = Url::parse(&base).ok()?;
+    let deadline = Instant::now() + wait;
     let timeouts = Timeouts { connect: wait, read: wait, write: Duration::from_secs(1) };
-    let stream = open_url(&url, timeouts, cancel, None).ok()?;
+    let stream = open_url_by(&url, timeouts, Some(deadline), cancel, None).ok()?;
     let ws_scheme = if url.tls { "wss" } else { "ws" };
     let prefix = url.target.trim_end_matches('/');
     let mut target = format!("{ws_scheme}://{}{prefix}/v1/realtime", url.host_header());
@@ -453,7 +454,9 @@ pub(crate) fn open_socket_with_auth(
         request.headers_mut().insert("authorization", value);
     }
     let config = WebSocketConfig::default().max_message_size(Some(MAX_EVENT)).max_frame_size(Some(MAX_EVENT));
-    tungstenite::client::client_with_config(request, stream, Some(config)).ok().map(|(socket, _)| socket)
+    let (mut socket, _) = tungstenite::client::client_with_config(request, stream, Some(config)).ok()?;
+    socket.get_mut().socket_mut().set_deadline(None);
+    Some(socket)
 }
 
 impl Session {

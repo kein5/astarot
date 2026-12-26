@@ -15,7 +15,7 @@ use std::io::{self, Read};
 use std::time::{Duration, Instant};
 
 use astarot_net_transport::http::{self as wire, send_request};
-use astarot_net_transport::{open_url, Cancel, OpenError, Stream, Timeouts, Url};
+use astarot_net_transport::{open_url_by, Cancel, OpenError, Stream, Timeouts, Url};
 
 /// Wakes a connection's reader (and any pending connect/lookup) from another thread. Never closes
 /// the socket; the reader owns the final close.
@@ -92,13 +92,22 @@ pub(crate) struct Connection {
 
 /// Resolve and connect to `base_url` under the shared network policy within `timeout`: plain HTTP
 /// only to this PC and the LAN (re-checked after DNS lookup), TLS with the Mozilla roots elsewhere.
-/// `cancel` aborts DNS lookup, connecting, and reads.
+/// `cancel` aborts DNS lookup, connecting, TLS handshake, and reads. The returned connection has no
+/// residual overall deadline (callers may install one via [`Connection::set_deadline`]).
 pub(crate) fn connect(base_url: &str, timeout: Duration, cancel: Cancel) -> Result<Connection, HttpError> {
+    let mut connection = connect_until(base_url, timeout, Instant::now() + timeout, cancel)?;
+    connection.set_deadline(None);
+    Ok(connection)
+}
+
+/// Like [`connect`], enforcing a single overall `deadline` across DNS lookup, TCP connect, and TLS
+/// handshake, and keeping that deadline active on the returned connection.
+pub(crate) fn connect_until(base_url: &str, timeout: Duration, deadline: Instant, cancel: Cancel) -> Result<Connection, HttpError> {
     let url = Url::parse(base_url).map_err(|_| HttpError::Transport(Fault::Socket))?;
     let base_path = url.target.trim_end_matches('/').to_owned();
     let host_header = url.host_header();
     let timeouts = Timeouts { connect: timeout, read: timeout, write: timeout };
-    let stream = open_url(&url, timeouts, Some(&cancel), None).map_err(|error| {
+    let stream = open_url_by(&url, timeouts, Some(deadline), Some(&cancel), None).map_err(|error| {
         if cancel.is_cancelled() {
             return HttpError::Interrupted;
         }
@@ -139,7 +148,17 @@ impl Connection {
         if let (Some((content_type, _)), Some(length)) = (body, &length) {
             headers.extend([("Content-Length", length.as_str()), ("Content-Type", content_type)]);
         }
-        let _ = self.stream.socket_mut().tcp().set_write_timeout(self.timeout);
+        let write_timeout = match (self.timeout, self.stream.socket().deadline()) {
+            (timeout, Some(deadline)) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(HttpError::Timeout);
+                }
+                Some(timeout.map_or(remaining, |t| t.min(remaining)))
+            }
+            (timeout, None) => timeout,
+        };
+        let _ = self.stream.socket_mut().tcp().set_write_timeout(write_timeout);
         send_request(&mut self.stream, method, &full_path, &headers, body.map_or(&[][..], |(_, body)| body)).map_err(|error| classify(error, &cancel))
     }
 
@@ -208,7 +227,7 @@ impl Response {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
     use std::net::TcpListener;
@@ -320,5 +339,43 @@ mod tests {
         let error = connect(&format!("http://127.0.0.1:{port}"), Duration::from_secs(2), Cancel::new()).err().expect("closed port must fail");
         assert!(matches!(error, HttpError::Transport(Fault::Socket)), "expected Socket fault, got {error:?}");
         assert!(started.elapsed() < Duration::from_secs(1), "refused loopback connect waited {:?}", started.elapsed());
+    }
+
+    /// Test server that accepts TCP and drips 1 byte of an incomplete TLS record every 30 ms so
+    /// per-read timeouts reset while only an overall deadline can terminate the handshake.
+    pub(crate) fn spawn_slow_drip_tls_server() -> (u16, std::sync::mpsc::Sender<()>, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        let server = thread::spawn(move || {
+            let Ok((mut socket, _)) = listener.accept() else { return };
+            for step in 0usize.. {
+                if stop_rx.try_recv().is_ok() {
+                    break;
+                }
+                let byte = [0x16u8, 0x03, 0x03, 0x04, 0x00].get(step).copied().unwrap_or(0);
+                if socket.write_all(&[byte]).is_err() {
+                    break;
+                }
+                let _ = socket.flush();
+                thread::sleep(Duration::from_millis(30));
+            }
+        });
+        (port, stop_tx, server)
+    }
+
+    #[test]
+    fn connect_until_bounds_slow_drip_tls_handshake_and_classifies_timeout() {
+        let (port, stop_tx, server) = spawn_slow_drip_tls_server();
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(220);
+        let error = connect_until(&format!("https://127.0.0.1:{port}"), Duration::from_secs(2), deadline, Cancel::new())
+            .err()
+            .expect("slow-drip TLS must time out");
+        let elapsed = started.elapsed();
+        let _ = stop_tx.send(());
+        let _ = server.join();
+        assert!(matches!(error, HttpError::Timeout), "expected HttpError::Timeout, got {error:?}");
+        assert!(elapsed < Duration::from_millis(1200), "connect_until waited {elapsed:?}");
     }
 }

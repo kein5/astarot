@@ -7,7 +7,7 @@
 
 use serde_json::{Value, json};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use astarot_translation::http::{Cancel, HttpError, Request, Timeouts, Transport};
 
 /// A recognition model the server lists (`RecognitionModel`).
@@ -45,6 +45,7 @@ pub fn language_supported(model: &Model, language: &str) -> bool {
 /// (including `100.64.0.0/10`) are refused.
 pub fn local_url(url: &str) -> Option<String> {
     let trimmed = url.trim();
+    let trimmed = trimmed.strip_suffix('?').unwrap_or(trimmed);
     if trimmed.is_empty() || trimmed.contains('?') {
         return None;
     }
@@ -59,8 +60,9 @@ pub fn local_url(url: &str) -> Option<String> {
 pub fn probe(base_url: &str, timeout: Duration) -> bool {
     let Some(base) = local_url(base_url) else { return false };
     let Ok(url) = astarot_net_transport::Url::parse(&base) else { return false };
+    let deadline = Instant::now() + timeout;
     let timeouts = astarot_net_transport::Timeouts { connect: timeout, read: timeout, write: timeout };
-    astarot_net_transport::open_url(&url, timeouts, None, None).is_ok()
+    astarot_net_transport::open_url_by(&url, timeouts, Some(deadline), None, None).is_ok()
 }
 
 /// `_detects`: the language option defaults to "auto" with several choices.
@@ -552,6 +554,36 @@ mod tests {
         assert_eq!(local_url("http://example.com:8080"), None);
         assert_eq!(local_url("http://100.64.0.1:8080"), None);
         assert_eq!(local_url("http://0.0.0.0:8080"), None);
+        assert_eq!(local_url("http://127.0.0.1:8080?").as_deref(), Some("http://127.0.0.1:8080"));
         assert_eq!(local_url("http://127.0.0.1:8080?key=1"), None);
+        assert_eq!(local_url("http://127.0.0.1:8080??"), None);
+    }
+
+    #[test]
+    fn probe_enforces_overall_deadline_on_slow_drip_tls_handshake() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let Ok((mut socket, _)) = listener.accept() else { return };
+            let drip = [0x16u8, 0x03, 0x03, 0x04, 0x00];
+            let mut i = 0usize;
+            while stop_rx.try_recv().is_err() {
+                let byte = if i < drip.len() { drip[i] } else { 0x00 };
+                i += 1;
+                if socket.write_all(&[byte]).is_err() {
+                    break;
+                }
+                let _ = socket.flush();
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        });
+        let started = Instant::now();
+        assert!(!probe(&format!("https://127.0.0.1:{port}"), Duration::from_millis(220)));
+        let elapsed = started.elapsed();
+        let _ = stop_tx.send(());
+        let _ = server.join();
+        assert!(elapsed < Duration::from_millis(1200), "probe waited {elapsed:?}");
     }
 }
