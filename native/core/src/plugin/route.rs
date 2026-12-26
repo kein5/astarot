@@ -716,6 +716,54 @@ impl FreeGraph {
         }
         guards
     }
+    /// Whether every enabled path from `source` to `core.caption` goes through `core.translate`
+    /// (at least one translated caption path exists and no direct untranslated caption path exists).
+    pub(crate) fn caption_only_via_translate(&self, source: &str) -> bool {
+        let source_kind = match source {
+            "chat" => "core.chat",
+            "mic" => "core.mic",
+            "speaker" => "core.speaker",
+            "ocr" => "core.ocr",
+            _ => return false,
+        };
+        let node = |id: &str| self.nodes.iter().find(|n| n.id == id);
+        let mut stack: Vec<(&str, bool)> = self
+            .nodes
+            .iter()
+            .filter(|n| {
+                runtimes::feature_of(&n.kind) == source_kind
+                    && n.explicit_enabled() != Some(false)
+            })
+            .map(|n| (n.id.as_str(), false))
+            .collect();
+        let mut visited: Vec<(&str, bool)> = Vec::new();
+        let mut via_translate = false;
+        let mut direct_caption = false;
+        while let Some((cur, seen_tx)) = stack.pop() {
+            if visited.contains(&(cur, seen_tx)) {
+                continue;
+            }
+            visited.push((cur, seen_tx));
+            for edge in self.edges.iter().filter(|e| e.from[0] == cur && e.is_enabled()) {
+                let Some(next) = node(&edge.to[0]) else { continue };
+                if next.explicit_enabled() == Some(false) {
+                    continue;
+                }
+                match runtimes::feature_of(&next.kind) {
+                    "core.caption" => {
+                        if seen_tx {
+                            via_translate = true;
+                        } else {
+                            direct_caption = true;
+                        }
+                    }
+                    "core.translate" => stack.push((next.id.as_str(), true)),
+                    _ => stack.push((next.id.as_str(), seen_tx)),
+                }
+            }
+        }
+        via_translate && !direct_caption
+    }
     /// Longest serial plugin chain depth among all enabled plugin routes in this graph.
     pub fn max_plugin_chain_depth(&self) -> usize {
         self.plugin_routes()

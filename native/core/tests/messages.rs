@@ -2564,6 +2564,45 @@ fn pre_translate_failure_suppresses_translated_caption_and_removing_pre_plugin_w
     assert_eq!(reply["result"]["desktop_caption"], json!(false), "{reply}");
     assert!(overlay_rx.try_recv().is_err(), "failed pre-translate must not draw raw text on translated caption");
 
+    // 1b. When chat -> caption is a direct untranslated branch in parallel with
+    // chat -> pre_a -> translate -> chatbox, pre_a failure must NOT suppress the direct caption.
+    run.ui.ok("/set/disable/translation", None);
+    let mut p_direct = core.default_project().duplicate("pre-fail-direct-caption".into());
+    p_direct.graph.nodes.clear();
+    p_direct.graph.edges.clear();
+    let d_chat = p_direct.graph.add_node("core.chat", [0, 0]).unwrap();
+    let d_pre = p_direct.graph.add_node("core.plugin", [180, 0]).unwrap();
+    let d_tx = p_direct.graph.add_node("core.translate", [360, 0]).unwrap();
+    p_direct
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == d_tx)
+        .unwrap()
+        .settings
+        .insert("translate".into(), json!(true));
+    let d_cb = p_direct.graph.add_node("core.chatbox", [540, 0]).unwrap();
+    let d_cb_node = p_direct.graph.nodes.iter_mut().find(|n| n.id == d_cb).unwrap();
+    d_cb_node.confirm_consent();
+    d_cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    d_cb_node.settings.insert("enabled".into(), json!(true));
+    let d_cap = p_direct.graph.add_node("core.caption", [360, 180]).unwrap();
+    entry_a.bind(&mut p_direct, &d_pre).unwrap();
+    p_direct.graph.connect_ports(&d_chat, "text", &d_pre, "text").unwrap();
+    p_direct.graph.connect_ports(&d_pre, "text", &d_tx, "text").unwrap();
+    p_direct.graph.connect_ports(&d_tx, "text", &d_cb, "text").unwrap();
+    p_direct.graph.connect_ports(&d_chat, "text", &d_cap, "text").unwrap();
+    core.enable_plugin(&mut p_direct, &d_pre).unwrap();
+    let p_direct = core.save_project(p_direct).unwrap();
+    assert!(core.select_project(p_direct, core.revoke_delivery()));
+    run.ui.ok("/set/enable/translation", None);
+
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "pf1b", "message": "failme"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_ne!(reply["result"]["desktop_caption"], json!(false), "{reply}");
+    let shown = overlay_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(shown.message.as_deref(), Some("failme"));
+
     // 2. Re-select the workflow to clear the prior exit fault, then remove pre-translate plugin A
     // while post-translate plugin B is waiting on OSC lock -> pending chatbox output is withheld.
     run.ui.ok("/set/disable/translation", None);

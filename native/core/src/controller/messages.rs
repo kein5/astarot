@@ -1612,9 +1612,12 @@ impl Core {
         } else {
             None
         };
+        let caption_only_via_translate = active_project
+            .as_ref()
+            .is_some_and(|p| p.graph.caption_only_via_translate(spec.kind));
         if pre_translate_failed
             && !caption_suppressed_by_pre_translate
-            && self.output_route(spec.caption_route()).translate
+            && caption_only_via_translate
         {
             caption_suppressed_by_pre_translate = true;
         }
@@ -1736,7 +1739,7 @@ impl Core {
             if caption_task.is_none() && !caption_suppressed_by_pre_translate {
                 let overlay_guard = pre_translate_guard
                     .as_ref()
-                    .filter(|_| self.output_route(spec.caption_route()).translate)
+                    .filter(|_| caption_only_via_translate)
                     .cloned();
                 draw_overlays(
                     message,
