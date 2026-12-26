@@ -3000,6 +3000,18 @@
       "endpoint": "/run/transcription_ocr_message"
     },
     {
+      "name": "transcription_plugin",
+      "endpoint": "/run/transcription_plugin_message"
+    },
+    {
+      "name": "plugin_notice",
+      "endpoint": "/run/plugin_notice"
+    },
+    {
+      "name": "plugin_fault",
+      "endpoint": "/run/plugin_fault"
+    },
+    {
       "name": "enable_ocr_capture",
       "endpoint": "/run/enable_ocr_capture"
     },
