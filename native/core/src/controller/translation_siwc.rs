@@ -31,7 +31,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -68,16 +68,28 @@ impl StoredTokens {
     }
 }
 
+/// Mutable SIWC session state synchronized under one leaf mutex.
+struct SiwcSession {
+    /// Incremented on sign-out and consent revocation so in-flight sign-in, token refresh, or
+    /// translation retries from an ended session can never restore credentials or send text.
+    auth_generation: u64,
+    /// `Config::history_generation()` at the moment the active signed-in session started.
+    /// History captured at an older generation is dropped before sending to Responses API.
+    history_since: u64,
+    /// Active cancel token for in-flight sign-in / refresh / Responses requests (CT-17).
+    cancel: Cancel,
+    /// Last discovered models with `display_name` metadata.
+    models: Vec<SiwcModel>,
+}
+
 /// Per-run SIWC runtime state held by [`super::translation::Translators`].
 pub(crate) struct SiwcState {
     pub endpoints: SiwcEndpoints,
     pub open_browser: Arc<dyn Fn(&str) -> Result<(), ()> + Send + Sync>,
     /// Serializes token refreshes per registration so refresh token rotation never races.
     refresh_lock: Mutex<()>,
-    /// Active cancel token for in-flight sign-in / Responses requests (CT-17).
-    cancel: Mutex<Cancel>,
-    /// Last discovered models with `display_name` metadata.
-    models: Mutex<Vec<SiwcModel>>,
+    /// Synchronizes auth generation, history generation mark, cancel handle, and cached models.
+    session: Mutex<SiwcSession>,
     /// Set on HTTP 429 or `rate_limit` SSE error to stop further calls until user resets/re-signs.
     rate_limited: AtomicBool,
 }
@@ -88,20 +100,35 @@ impl SiwcState {
             endpoints: ports.siwc_endpoints.clone(),
             open_browser: Arc::clone(&ports.open_browser),
             refresh_lock: Mutex::new(()),
-            cancel: Mutex::new(Cancel::new()),
-            models: Mutex::new(Vec::new()),
+            session: Mutex::new(SiwcSession {
+                auth_generation: 0,
+                history_since: 0,
+                cancel: Cancel::new(),
+                models: Vec::new(),
+            }),
             rate_limited: AtomicBool::new(false),
         }
     }
 
-    pub(crate) fn cancel_all(&self) {
-        let mut guard = self.cancel.lock().unwrap_or_else(|e| e.into_inner());
-        guard.cancel();
-        *guard = Cancel::new();
+    /// Atomically advances `stop_generation` and cancels & replaces the active `Cancel` handle.
+    pub(crate) fn stop_with(&self, stop_generation: &AtomicU64) {
+        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        stop_generation.fetch_add(1, Ordering::AcqRel);
+        session.cancel.cancel();
+        session.cancel = Cancel::new();
     }
 
-    fn current_cancel(&self) -> Cancel {
-        self.cancel.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    /// Invalidates the current auth/consent session and cancels all in-flight operations.
+    fn invalidate_auth(&self) {
+        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        session.auth_generation = session.auth_generation.wrapping_add(1);
+        session.cancel.cancel();
+        session.cancel = Cancel::new();
+    }
+
+    fn snapshot_auth(&self) -> (u64, Cancel) {
+        let session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        (session.auth_generation, session.cancel.clone())
     }
 }
 
@@ -178,10 +205,16 @@ impl Core {
         {
             return true;
         }
-        let Some(tokens) = self.fresh_chatgpt_plan_tokens() else {
-            return false;
+        let (auth_gen, cancel) = self.translation.siwc.snapshot_auth();
+        let tokens = match self.fresh_chatgpt_plan_tokens(auth_gen, &cancel) {
+            Ok(tokens) => tokens,
+            Err(SiwcError::RateLimited) => {
+                self.translation.siwc.rate_limited.store(true, Ordering::Release);
+                self.set_engine_status(CHATGPT_PLAN_ENGINE, false);
+                return false;
+            }
+            Err(_) => return false,
         };
-        let cancel = self.translation.siwc.current_cancel();
         match siwc::list_models(
             &self.translation.transport,
             &self.translation.siwc.endpoints,
@@ -189,6 +222,16 @@ impl Core {
             &cancel,
         ) {
             Ok(models) => {
+                let _guard = self.credential_lock.lock().unwrap();
+                let still_valid = {
+                    let session = self.translation.siwc.session.lock().unwrap_or_else(|e| e.into_inner());
+                    session.auth_generation == auth_gen
+                        && !cancel.is_cancelled()
+                        && self.config().read(keys::CHATGPT_PLAN_CONSENT)
+                };
+                if !still_valid {
+                    return false;
+                }
                 self.publish_chatgpt_plan_models(models);
                 true
             }
@@ -207,7 +250,7 @@ impl Core {
         let choice = previous
             .filter(|saved| slugs.iter().any(|s| s == saved))
             .or_else(|| slugs.first().cloned());
-        *self.translation.siwc.models.lock().unwrap_or_else(|e| e.into_inner()) = models;
+        self.translation.siwc.session.lock().unwrap_or_else(|e| e.into_inner()).models = models;
         self.publish_models(
             keys::SELECTABLE_CHATGPT_PLAN_MODEL_LIST,
             keys::SELECTED_CHATGPT_PLAN_MODEL,
@@ -216,22 +259,73 @@ impl Core {
         );
     }
 
+    fn record_siwc_rate_limited(&self) {
+        self.translation.siwc.rate_limited.store(true, Ordering::Release);
+        self.step("ChatGPT Plan: usage limit reached; halting further requests");
+        self.notify_error(
+            super::run_endpoint("error_translation_engine"),
+            ErrorReply::new(
+                UiErrorCode::ChatgptPlanRateLimited,
+                json!({ "usage_url": USAGE_SETTINGS_URL }),
+            ),
+        );
+    }
+
+    /// Atomically verifies stop generation, consent, rate limit, and optional auth generation,
+    /// returning `(auth_generation, history_since, cancel)` bound to that verified state.
+    fn acquire_siwc_dispatch(
+        &self,
+        stop_generation: u64,
+        expected_auth_gen: Option<u64>,
+    ) -> Option<(u64, u64, Cancel)> {
+        let session = self.translation.siwc.session.lock().unwrap_or_else(|e| e.into_inner());
+        if self.translation.stop_generation.load(Ordering::Acquire) != stop_generation {
+            return None;
+        }
+        if !self.config().read(keys::CHATGPT_PLAN_CONSENT) {
+            return None;
+        }
+        if self.translation.siwc.rate_limited.load(Ordering::Acquire) {
+            return None;
+        }
+        if let Some(expected) = expected_auth_gen
+            && session.auth_generation != expected
+        {
+            return None;
+        }
+        Some((session.auth_generation, session.history_since, session.cancel.clone()))
+    }
+
     /// Returns a fresh token bundle, refreshing under `refresh_lock` when near expiry.
     /// Never deletes credentials on transient 503 errors.
-    fn fresh_chatgpt_plan_tokens(&self) -> Option<StoredTokens> {
-        let tokens = self.read_chatgpt_plan_tokens()?;
+    fn fresh_chatgpt_plan_tokens(&self, auth_gen: u64, cancel: &Cancel) -> Result<StoredTokens, SiwcError> {
+        let tokens = self.read_chatgpt_plan_tokens().ok_or(SiwcError::Unauthorized)?;
         if !tokens.has_direct_scope() {
-            return None;
+            return Err(SiwcError::MissingDirectScope);
         }
         let now = now_epoch_secs();
         if !tokens.needs_refresh(now) {
-            return Some(tokens);
+            return Ok(tokens);
         }
-        self.refresh_chatgpt_plan_tokens(&tokens).ok()
+        self.refresh_chatgpt_plan_tokens(&tokens, auth_gen, cancel)
     }
 
-    fn refresh_chatgpt_plan_tokens(&self, current: &StoredTokens) -> Result<StoredTokens, SiwcError> {
+    fn refresh_chatgpt_plan_tokens(
+        &self,
+        current: &StoredTokens,
+        auth_gen: u64,
+        cancel: &Cancel,
+    ) -> Result<StoredTokens, SiwcError> {
         let _guard = self.translation.siwc.refresh_lock.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let session = self.translation.siwc.session.lock().unwrap_or_else(|e| e.into_inner());
+            if session.auth_generation != auth_gen
+                || cancel.is_cancelled()
+                || !self.config().read(keys::CHATGPT_PLAN_CONSENT)
+            {
+                return Err(SiwcError::Cancelled);
+            }
+        }
         // Re-read in case a concurrent thread already rotated the tokens.
         let latest = self.read_chatgpt_plan_tokens().ok_or(SiwcError::Unauthorized)?;
         let now = now_epoch_secs();
@@ -239,13 +333,12 @@ impl Core {
             return Ok(latest);
         }
         let refresh = latest.refresh_token.as_deref().ok_or(SiwcError::Unauthorized)?;
-        let cancel = self.translation.siwc.current_cancel();
         let refreshed = siwc::refresh_tokens(
             &self.translation.transport,
             &self.translation.siwc.endpoints,
             &latest.client_id,
             refresh,
-            &cancel,
+            cancel,
         )?;
         let updated = StoredTokens {
             access_token: refreshed.access_token,
@@ -257,13 +350,24 @@ impl Core {
             scope: if refreshed.scope.is_empty() { latest.scope } else { refreshed.scope },
             expires_at: now_epoch_secs().saturating_add(refreshed.expires_in),
         };
+        let _cred = self.credential_lock.lock().unwrap();
+        let still_valid = {
+            let session = self.translation.siwc.session.lock().unwrap_or_else(|e| e.into_inner());
+            session.auth_generation == auth_gen
+                && !cancel.is_cancelled()
+                && self.config().read(keys::CHATGPT_PLAN_CONSENT)
+        };
+        if !still_valid {
+            return Err(SiwcError::Cancelled);
+        }
         if !self.save_chatgpt_plan_tokens(&updated) {
             return Err(SiwcError::Failed);
         }
         Ok(updated)
     }
 
-    /// Executes one direct SIWC translation. Strictly enforces own-speech-only (`Mic` / `Chat`).
+    /// Executes one direct SIWC translation. Strictly enforces own-speech-only (`Mic` / `Chat`)
+    /// for both the utterance and any conversation history sent to Responses API.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn attempt_chatgpt_plan(
         &self,
@@ -272,6 +376,7 @@ impl Core {
         target_lang: &str,
         text: &str,
         history: &[HistoryItem],
+        history_generation: u64,
         instructions: &str,
         stop_generation: u64,
     ) -> Attempt {
@@ -279,14 +384,20 @@ impl Core {
         if !source_kind.is_own_speech() {
             return Attempt::OwnSpeechOnly;
         }
-        if !self.config().read(keys::CHATGPT_PLAN_CONSENT) {
+        let Some((auth_gen, history_since, cancel)) = self.acquire_siwc_dispatch(stop_generation, None) else {
             return Attempt::Failed;
-        }
-        if self.translation.siwc.rate_limited.load(Ordering::Acquire) {
-            return Attempt::Failed;
-        }
-        let Some(mut tokens) = self.fresh_chatgpt_plan_tokens() else {
-            return Attempt::Failed;
+        };
+        let mut tokens = match self.fresh_chatgpt_plan_tokens(auth_gen, &cancel) {
+            Ok(tokens) => tokens,
+            Err(SiwcError::RateLimited) => {
+                self.record_siwc_rate_limited();
+                return Attempt::Failed;
+            }
+            Err(SiwcError::ServiceUnavailable) => {
+                self.step("ChatGPT Plan: service temporarily unavailable; credentials preserved");
+                return Attempt::Failed;
+            }
+            Err(_) => return Attempt::Failed,
         };
         if !tokens.has_direct_scope() {
             return Attempt::Failed;
@@ -294,19 +405,29 @@ impl Core {
         let Some(model) = self.config().read(keys::SELECTED_CHATGPT_PLAN_MODEL) else {
             return Attempt::Failed;
         };
-        if self.translation.stop_generation.load(Ordering::Acquire) != stop_generation {
+        let Some((_, history_since_now, cancel)) = self.acquire_siwc_dispatch(stop_generation, Some(auth_gen)) else {
             return Attempt::Failed;
-        }
+        };
 
+        // Hold the shared request lock while the Responses request is in flight, and strictly
+        // filter history to the user's own speech (Mic / Chat) from the same account session.
         let _request = self.translation.requests.read().unwrap();
-        let cancel = self.translation.siwc.current_cancel();
+        let own_history: Vec<HistoryItem> = if history_since.max(history_since_now) <= history_generation {
+            history
+                .iter()
+                .filter(|item| matches!(item.source.as_str(), "mic" | "chat"))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
         let glossary = self.translation_glossary(text);
         let req = SiwcTranslation {
             model: &model,
             text,
             source_lang,
             target_lang,
-            history,
+            history: &own_history,
             glossary: &glossary,
             instructions,
             effort: "low",
@@ -319,39 +440,43 @@ impl Core {
             &req,
             &cancel,
         );
-        // On 401 Unauthorized, perform a single serialized token refresh and try once more.
+        // On 401 Unauthorized, perform a single serialized token refresh and try once more
+        // only while stop_generation, consent, and auth_generation still match.
         // Never retry on 429, 503, or any inference failure.
-        if result == Err(SiwcError::Unauthorized)
-            && let Ok(refreshed) = self.refresh_chatgpt_plan_tokens(&tokens)
-        {
-            tokens = refreshed;
-            if self.translation.stop_generation.load(Ordering::Acquire) == stop_generation {
-                result = siwc::translate(
-                    &self.translation.transport,
-                    &self.translation.siwc.endpoints,
-                    &tokens.access_token,
-                    &req,
-                    &cancel,
-                );
+        if result == Err(SiwcError::Unauthorized) {
+            match self.refresh_chatgpt_plan_tokens(&tokens, auth_gen, &cancel) {
+                Ok(refreshed) => {
+                    tokens = refreshed;
+                    if let Some((_, _, retry_cancel)) = self.acquire_siwc_dispatch(stop_generation, Some(auth_gen)) {
+                        result = siwc::translate(
+                            &self.translation.transport,
+                            &self.translation.siwc.endpoints,
+                            &tokens.access_token,
+                            &req,
+                            &retry_cancel,
+                        );
+                    } else {
+                        return Attempt::Failed;
+                    }
+                }
+                Err(SiwcError::RateLimited) => {
+                    result = Err(SiwcError::RateLimited);
+                }
+                Err(SiwcError::ServiceUnavailable) => {
+                    result = Err(SiwcError::ServiceUnavailable);
+                }
+                Err(_) => {}
             }
         }
 
-        if self.translation.stop_generation.load(Ordering::Acquire) != stop_generation {
+        if self.acquire_siwc_dispatch(stop_generation, Some(auth_gen)).is_none() {
             return Attempt::Failed;
         }
 
         match result {
             Ok(translated) => Attempt::Text(translated),
             Err(SiwcError::RateLimited) => {
-                self.translation.siwc.rate_limited.store(true, Ordering::Release);
-                self.step("ChatGPT Plan: usage limit reached; halting further requests");
-                self.notify_error(
-                    super::run_endpoint("error_translation_engine"),
-                    ErrorReply::new(
-                        UiErrorCode::ChatgptPlanRateLimited,
-                        json!({ "usage_url": USAGE_SETTINGS_URL }),
-                    ),
-                );
+                self.record_siwc_rate_limited();
                 Attempt::Failed
             }
             Err(SiwcError::ServiceUnavailable) => {
@@ -378,7 +503,7 @@ impl Core {
         let selected_model = self.config().read(keys::SELECTED_CHATGPT_PLAN_MODEL);
         let rate_limited = self.translation.siwc.rate_limited.load(Ordering::Acquire);
         let models: Vec<Value> = {
-            let cached = self.translation.siwc.models.lock().unwrap_or_else(|e| e.into_inner());
+            let cached = &self.translation.siwc.session.lock().unwrap_or_else(|e| e.into_inner()).models;
             if !cached.is_empty() {
                 cached
                     .iter()
@@ -412,6 +537,7 @@ impl Core {
             return Reply::status(500, "Internal error");
         }
         if !accepted {
+            self.translation.siwc.invalidate_auth();
             self.set_engine_status(CHATGPT_PLAN_ENGINE, false);
             self.update_translation_engine_and_list();
         } else if self.chatgpt_plan_configured() {
@@ -451,6 +577,7 @@ impl Core {
     }
 
     fn run_chatgpt_plan_sign_in(&self) -> Result<(), SiwcError> {
+        let (start_auth_gen, cancel) = self.translation.siwc.snapshot_auth();
         let existing = self.read_chatgpt_plan_tokens();
         let existing_client_id = existing.as_ref().map(|t| t.client_id.clone());
         let existing_sub = existing.as_ref().map(|t| t.sub.clone());
@@ -476,7 +603,6 @@ impl Core {
         );
         (self.translation.siwc.open_browser)(&authorize_url).map_err(|_| SiwcError::Failed)?;
 
-        let cancel = self.translation.siwc.current_cancel();
         let callback = listener.wait(&state, existing_client_id.is_none(), SIGN_IN_TIMEOUT, &cancel)?;
         let client_id = callback
             .client_id
@@ -518,14 +644,46 @@ impl Core {
             scope: exchanged.scope,
             expires_at: now_epoch_secs().saturating_add(exchanged.expires_in),
         };
+
+        // Discover models before committing credentials so a failed/cancelled discovery never
+        // leaves half-initialized tokens behind.
+        let discovered_models = if stored.has_direct_scope() {
+            Some(siwc::list_models(
+                &self.translation.transport,
+                &self.translation.siwc.endpoints,
+                &stored.access_token,
+                &cancel,
+            )?)
+        } else {
+            None
+        };
+
         let _guard = self.credential_lock.lock().unwrap();
+        {
+            let session = self.translation.siwc.session.lock().unwrap_or_else(|e| e.into_inner());
+            if session.auth_generation != start_auth_gen
+                || cancel.is_cancelled()
+                || !self.config().read(keys::CHATGPT_PLAN_CONSENT)
+            {
+                return Err(SiwcError::Cancelled);
+            }
+        }
         if !self.save_chatgpt_plan_tokens(&stored) {
             return Err(SiwcError::Failed);
+        }
+        let history_gen = if existing_sub.as_deref() != Some(stored.sub.as_str()) {
+            self.config().bump_history_generation()
+        } else {
+            self.config().history_generation()
+        };
+        {
+            let mut session = self.translation.siwc.session.lock().unwrap_or_else(|e| e.into_inner());
+            session.history_since = history_gen;
         }
         self.translation.siwc.rate_limited.store(false, Ordering::Release);
 
         // Even if signed in, direct translation remains disabled without `chatgpt.tokens.use.direct`.
-        if !stored.has_direct_scope() {
+        let Some(models) = discovered_models else {
             self.set_engine_status(CHATGPT_PLAN_ENGINE, false);
             self.publish_models(
                 keys::SELECTABLE_CHATGPT_PLAN_MODEL_LIST,
@@ -535,14 +693,8 @@ impl Core {
             );
             self.update_translation_engine_and_list();
             return Err(SiwcError::MissingDirectScope);
-        }
+        };
 
-        let models = siwc::list_models(
-            &self.translation.transport,
-            &self.translation.siwc.endpoints,
-            &stored.access_token,
-            &cancel,
-        )?;
         self.publish_chatgpt_plan_models(models);
         self.set_engine_status(CHATGPT_PLAN_ENGINE, true);
         self.update_translation_engine_and_list();
@@ -550,8 +702,31 @@ impl Core {
     }
 
     fn chatgpt_plan_sign_out(&self) -> Reply {
-        self.translation.siwc.cancel_all();
-        let tokens = self.read_chatgpt_plan_tokens();
+        let tokens = {
+            let _guard = self.credential_lock.lock().unwrap();
+            let tokens = self.read_chatgpt_plan_tokens();
+            {
+                let mut session = self.translation.siwc.session.lock().unwrap_or_else(|e| e.into_inner());
+                session.auth_generation = session.auth_generation.wrapping_add(1);
+                session.cancel.cancel();
+                session.cancel = Cancel::new();
+                session.models.clear();
+            }
+            self.clear_chatgpt_plan_tokens();
+            let history_gen = self.config().bump_history_generation();
+            self.translation.siwc.session.lock().unwrap_or_else(|e| e.into_inner()).history_since = history_gen;
+            self.translation.siwc.rate_limited.store(false, Ordering::Release);
+            self.set_engine_status(CHATGPT_PLAN_ENGINE, false);
+            self.publish_models(
+                keys::SELECTABLE_CHATGPT_PLAN_MODEL_LIST,
+                keys::SELECTED_CHATGPT_PLAN_MODEL,
+                &[],
+                None,
+            );
+            self.update_translation_engine_and_list();
+            tokens
+        };
+        // Best-effort remote revocation outside locks so network latency cannot stall sign-out.
         if let Some(tokens) = tokens
             && let Some(refresh) = tokens.refresh_token.as_deref()
         {
@@ -562,18 +737,6 @@ impl Core {
                 refresh,
             );
         }
-        let _guard = self.credential_lock.lock().unwrap();
-        self.clear_chatgpt_plan_tokens();
-        self.translation.siwc.rate_limited.store(false, Ordering::Release);
-        self.translation.siwc.models.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        self.set_engine_status(CHATGPT_PLAN_ENGINE, false);
-        self.publish_models(
-            keys::SELECTABLE_CHATGPT_PLAN_MODEL_LIST,
-            keys::SELECTED_CHATGPT_PLAN_MODEL,
-            &[],
-            None,
-        );
-        self.update_translation_engine_and_list();
         self.chatgpt_plan_status()
     }
 }

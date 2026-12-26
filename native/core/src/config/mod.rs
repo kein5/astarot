@@ -58,10 +58,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 
 /// Settings whose change ends what the translation history may reuse.
-const TRANSLATION_HISTORY_SETTINGS: [&str; 20] = [
+const TRANSLATION_HISTORY_SETTINGS: [&str; 19] = [
     "ENABLE_TRANSLATION", "SELECTED_TAB_NO", "SELECTED_TRANSLATION_ENGINES", "CTRANSLATE2_WEIGHT_TYPE", "AUTH_KEYS",
-    "LMSTUDIO_URL", "OLLAMA_URL", "PAPAGO_CLIENT_ID", "OPENAI_COMPATIBLE_URL", "CHATGPT_PLAN_TOKENS",
-    "EXTERNAL_CLI_TRANSLATION",
+    "LMSTUDIO_URL", "OLLAMA_URL", "PAPAGO_CLIENT_ID", "OPENAI_COMPATIBLE_URL", "EXTERNAL_CLI_TRANSLATION",
     "SELECTED_PLAMO_MODEL", "SELECTED_GEMINI_MODEL", "SELECTED_OPENAI_MODEL", "SELECTED_CHATGPT_PLAN_MODEL",
     "SELECTED_GROQ_MODEL", "SELECTED_OPENROUTER_MODEL", "SELECTED_LMSTUDIO_MODEL", "SELECTED_OPENAI_COMPATIBLE_MODEL",
     "SELECTED_OLLAMA_MODEL",
@@ -234,6 +233,14 @@ impl Config {
 
     pub fn history_generation(&self) -> u64 {
         self.state.lock().unwrap().history_generation
+    }
+
+    /// Invalidates cached translation history explicitly (for example on SIWC sign-out or
+    /// account switch without penalizing same-account token refreshes).
+    pub(crate) fn bump_history_generation(&self) -> u64 {
+        let mut state = self.state.lock().unwrap();
+        state.history_generation += 1;
+        state.history_generation
     }
 
     fn check(&self, state: &State, name: &str, value: &Value) -> Result<Value, Invalid> {

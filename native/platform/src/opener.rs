@@ -221,6 +221,8 @@ mod tests {
             "https://github.com/Aivis-Project/ACML",
             "https://github.com/Aivis-Project/AivisSpeech-Engine/blob/master/LICENSE",
             "https://www.sharevox.app/terms",
+            "https://auth.openai.com/api/accounts/authorize?response_type=code&client_id=dynamic_agent_client",
+            "https://chatgpt.com/settings/usage",
         ] {
             assert!(scope.allows(url), "{url} should open");
         }
@@ -242,6 +244,9 @@ mod tests {
             "https://huggingface.co@example.com/",
             "https://vb-audio.com/Voicemeeter/",
             "https://discord.gg/other-invite",
+            "https://auth.openai.com/other",
+            "https://auth.openai.com/api/accounts/authorize",
+            "https://chatgpt.com/settings/other",
             "file:///C:/Windows/System32/calc.exe",
             "mailto:someone@example.com",
             "ms-settings:privacy",
