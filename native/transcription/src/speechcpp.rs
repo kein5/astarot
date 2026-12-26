@@ -7,7 +7,7 @@
 
 use serde_json::{Value, json};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use astarot_translation::http::{Cancel, HttpError, Request, Timeouts, Transport};
 
 /// A recognition model the server lists (`RecognitionModel`).
@@ -39,13 +39,30 @@ pub fn language_supported(model: &Model, language: &str) -> bool {
     if language == "auto" { model.detects_language } else { model.languages.iter().any(|l| l == language) }
 }
 
-/// `local_url`: speech.cpp is reached on this PC only, over plain HTTP.
+/// `local_url`: speech.cpp under the shared client network policy (ADR-030): plain HTTP on this PC
+/// and the LAN (RFC 1918, link-local, IPv6 ULA, `.local`), or HTTPS elsewhere, with an optional
+/// base path prefix. Query strings, fragments, userinfo, and plain HTTP outside this PC and the LAN
+/// (including `100.64.0.0/10`) are refused.
 pub fn local_url(url: &str) -> Option<String> {
-    let parsed = astarot_translation::http::Url::parse(url).ok()?;
-    let host = parsed.host.trim_start_matches('[').trim_end_matches(']');
-    let loopback =
-        host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
-    (!parsed.tls && loopback).then(|| url.trim_end_matches('/').to_string())
+    let trimmed = url.trim();
+    let trimmed = trimmed.strip_suffix('?').unwrap_or(trimmed);
+    if trimmed.is_empty() || trimmed.contains('?') {
+        return None;
+    }
+    let parsed = astarot_translation::http::Url::parse(trimmed).ok()?;
+    if parsed.host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_unspecified()) {
+        return None;
+    }
+    Some(trimmed.trim_end_matches('/').to_string())
+}
+
+/// Whether `base_url` passes the network policy and answers a TCP/TLS connection within `timeout`.
+pub fn probe(base_url: &str, timeout: Duration) -> bool {
+    let Some(base) = local_url(base_url) else { return false };
+    let Ok(url) = astarot_net_transport::Url::parse(&base) else { return false };
+    let deadline = Instant::now() + timeout;
+    let timeouts = astarot_net_transport::Timeouts { connect: timeout, read: timeout, write: timeout };
+    astarot_net_transport::open_url_by(&url, timeouts, Some(deadline), None, None).is_ok()
 }
 
 /// `_detects`: the language option defaults to "auto" with several choices.
@@ -71,9 +88,23 @@ pub fn survey(
     timeout: Duration,
     cancel: Option<&Cancel>,
 ) -> Result<(Vec<Model>, bool), String> {
+    survey_with_auth(transport, base_url, None, timeout, cancel)
+}
+
+/// [`survey`] with an optional `Authorization: Bearer` key for external servers (ADR-030).
+pub fn survey_with_auth(
+    transport: &Transport,
+    base_url: &str,
+    auth_key: Option<&str>,
+    timeout: Duration,
+    cancel: Option<&Cancel>,
+) -> Result<(Vec<Model>, bool), String> {
     let url = format!("{}/v1/models", base_url.trim_end_matches('/'));
     let timeouts = Timeouts { connect: timeout, read: timeout, write: timeout };
     let mut request = Request::get(&url);
+    if let Some(key) = auth_key.map(str::trim).filter(|k| !k.is_empty()) {
+        request = request.header("Authorization", format!("Bearer {key}"));
+    }
     if let Some(cancel) = cancel {
         request = request.cancellable(cancel);
     }
@@ -525,10 +556,67 @@ mod tests {
     }
 
     #[test]
-    fn only_this_pc_over_plain_http() {
+    fn speechcpp_urls_follow_the_shared_lan_and_https_policy() {
         assert_eq!(local_url("http://127.0.0.1:8080/").as_deref(), Some("http://127.0.0.1:8080"));
         assert_eq!(local_url("http://localhost:1"), Some("http://localhost:1".into()));
-        assert_eq!(local_url("http://192.168.1.2:8080"), None);
-        assert_eq!(local_url("https://127.0.0.1:8080"), None);
+        assert_eq!(local_url("http://192.168.1.2:8080/"), Some("http://192.168.1.2:8080".into()));
+        assert_eq!(local_url("http://192.168.1.2:8080/asr/"), Some("http://192.168.1.2:8080/asr".into()));
+        assert_eq!(local_url("http://studio.local:8080"), Some("http://studio.local:8080".into()));
+        assert_eq!(local_url("http://[fd00::1]:8080"), Some("http://[fd00::1]:8080".into()));
+        assert_eq!(local_url("https://127.0.0.1:8080"), Some("https://127.0.0.1:8080".into()));
+        assert_eq!(local_url("https://asr.example.com/asr/"), Some("https://asr.example.com/asr".into()));
+        assert_eq!(local_url("http://example.com:8080"), None);
+        assert_eq!(local_url("http://100.64.0.1:8080"), None);
+        assert_eq!(local_url("http://0.0.0.0:8080"), None);
+        assert_eq!(local_url("http://127.0.0.1:8080?").as_deref(), Some("http://127.0.0.1:8080"));
+        assert_eq!(local_url("http://127.0.0.1:8080?key=1"), None);
+        assert_eq!(local_url("http://127.0.0.1:8080??"), None);
+    }
+
+    #[test]
+    fn probe_enforces_overall_deadline_on_slow_drip_tls_handshake() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let Ok((mut socket, _)) = listener.accept() else { return };
+            let drip = [0x16u8, 0x03, 0x03, 0x04, 0x00];
+            let mut i = 0usize;
+            while stop_rx.try_recv().is_err() {
+                let byte = if i < drip.len() { drip[i] } else { 0x00 };
+                i += 1;
+                if socket.write_all(&[byte]).is_err() {
+                    break;
+                }
+                let _ = socket.flush();
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        });
+        let started = Instant::now();
+        assert!(!probe(&format!("https://127.0.0.1:{port}"), Duration::from_millis(220)));
+        let elapsed = started.elapsed();
+        let _ = stop_tx.send(());
+        let _ = server.join();
+        assert!(elapsed < Duration::from_millis(1200), "probe waited {elapsed:?}");
+    }
+
+    #[test]
+    fn survey_with_auth_sends_bearer_header_only_when_configured() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Option<String>>::new()));
+        let captured = seen.clone();
+        let transport: Transport = std::sync::Arc::new(move |request, _| {
+            let auth = request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("authorization")).map(|(_, v)| v.clone());
+            captured.lock().unwrap().push(auth);
+            Ok(astarot_translation::http::Response {
+                status: 200,
+                headers: vec![("Content-Type".into(), "application/json".into())],
+                body: br#"{"data":[]}"#.to_vec(),
+            })
+        });
+        survey_with_auth(&transport, "http://192.168.1.10:8080/asr", None, Duration::from_secs(1), None).unwrap();
+        survey_with_auth(&transport, "http://192.168.1.10:8080/asr", Some("  "), Duration::from_secs(1), None).unwrap();
+        survey_with_auth(&transport, "http://192.168.1.10:8080/asr", Some("tok-42"), Duration::from_secs(1), None).unwrap();
+        assert_eq!(*seen.lock().unwrap(), [None, None, Some("Bearer tok-42".into())]);
     }
 }

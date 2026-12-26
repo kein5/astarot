@@ -151,6 +151,7 @@ fn valid_row(row: &Value) -> bool {
                     && row["url"].as_str().is_some_and(plain_url)
                     && row["model"].as_str().is_some_and(plain_model)
                     && row["key"].is_boolean()
+                    && row.get("key_optional").is_none_or(Value::is_boolean)
             }
             _ => false,
         }
@@ -254,7 +255,7 @@ impl TranslationCatalog {
         let shaped = match group {
             "engine" if llamacpp => has_only(&["group", "name", "runtime", "file"], &["languages", "device"]),
             "engine" => has_only(&["group", "name", "runtime", "folder"], &["languages"]),
-            _ => has_only(&["group", "name", "protocol", "url", "model", "key"], &[]),
+            _ => has_only(&["group", "name", "protocol", "url", "model", "key"], &["key_optional"]),
         };
         if !shaped {
             return Err(invalid);
@@ -296,7 +297,16 @@ impl TranslationCatalog {
         let url = text("url").filter(|u| plain_url(u)).ok_or(Error::Code(codes::URL_INVALID))?;
         let model = text("model").filter(|m| plain_model(m)).ok_or(Error::Code(codes::MODEL_INVALID))?;
         let key = fields["key"].as_bool().ok_or(Error::Code(codes::INVALID))?;
-        Ok(json!({ "group": group, "name": name, "protocol": protocol, "url": url, "model": model, "key": key }))
+        let key_optional = match fields.get("key_optional") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(v)) => *v,
+            Some(_) => return Err(Error::Code(codes::INVALID)),
+        };
+        let mut row = json!({ "group": group, "name": name, "protocol": protocol, "url": url, "model": model, "key": key });
+        if key_optional {
+            row["key_optional"] = json!(true);
+        }
+        Ok(row)
     }
 
     /// Adds a row made by [`TranslationCatalog::normalize`] (and checked by the core). Returns the

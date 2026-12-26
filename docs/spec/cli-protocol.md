@@ -176,10 +176,10 @@ Language resolution order: `--lang en|ja` -> connected app's `UI_LANGUAGE` (live
 
 `schema`, `error.code`, enum values in `data`, and exit codes are always fixed English regardless of `--lang`. Human-readable `error.message`, `--help`, and stderr guidance localize to English or Japanese.
 
-## Migration from experimental `astarot-graph` and open policy items
+## Migration from experimental `astarot-graph` and retention policy
 
-- **Command rename (D19, provisional)**: `astarot-cli` replaces the unshipped developer binary `astarot-graph`. Provisionally, no `astarot-graph` compatibility binary is shipped; documentation guides existing developer scripts to switch to `astarot-cli` and Schema 3 commands. File names (`<id>.astarot-graph.json`), storage directories, and PipeWire worker names (`astarot-graph-feed`, `astarot-graph-receiver`) do not change.
-- **Audit log retention (D18, provisional)**: unmute audit records provisionally follow the existing diagnostic log retention policy, while still persisting mandatory unmute audit entries even when normal diagnostic logging is turned off.
+- **Command rename (D19)**: `astarot-cli` replaces the unshipped developer binary `astarot-graph`. No `astarot-graph` compatibility shim is bundled; only `astarot-cli` is shipped, and documentation guides existing developer scripts to switch to `astarot-cli` and Schema 3 commands. File names (`<id>.astarot-graph.json`), storage directories, and PipeWire worker names (`astarot-graph-feed`, `astarot-graph-receiver`) do not change.
+- **Audit log retention (D18)**: output-unmute audit records follow the same retention period as existing diagnostic logs, while still persisting mandatory unmute audit entries even when normal diagnostic logging is turned off.
 
 ---
 
@@ -359,7 +359,7 @@ UIは`(open_plan_id, dirty, editor_generation)`を`native/core`側の軽量な�
 
 `schema`、`error.code`、`data`内の列挙値、終了コードは`--lang`によらず常に英語固定とする。人間向けの`error.message`、`--help`、標準エラーの案内を日英で切り替える。
 
-## 実験版`astarot-graph`からの移行と未決事項
+## 実験版`astarot-graph`からの移行と保存方針
 
-- **コマンド名の変更（D19、暫定）**: `astarot-cli`が未同梱の開発ツール`astarot-graph`を置き換える。暫定案として`astarot-graph`の互換バイナリは同梱せず、文書で既存の開発用スクリプトへ`astarot-cli`とSchema 3コマンドへの移行を案内する。ファイル名（`<id>.astarot-graph.json`）、保存ディレクトリ、PipeWireワーカー名（`astarot-graph-feed`、`astarot-graph-receiver`）は変更しない。
-- **監査記録の保存期間（D18、暫定）**: 解除の監査記録は暫定案として既存の診断ログと同じ保存期間に合わせ、通常の診断ログを無効にしても必須の解除監査記録は残す。
+- **コマンド名の変更（D19）**: `astarot-cli`が未同梱の開発ツール`astarot-graph`を置き換える。旧開発名`astarot-graph`の移行シムは同梱せず、新名`astarot-cli`のみを提供し、文書で既存の開発用スクリプトへ`astarot-cli`とSchema 3コマンドへの移行を案内する。ファイル名（`<id>.astarot-graph.json`）、保存ディレクトリ、PipeWireワーカー名（`astarot-graph-feed`、`astarot-graph-receiver`）は変更しない。
+- **監査記録の保存期間（D18）**: 出力ミュート解除の監査記録の保存期間は既存の診断ログと同じ保存期間に合わせ、通常の診断ログを無効にしても必須の解除監査記録は残す。

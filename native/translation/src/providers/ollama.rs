@@ -11,7 +11,7 @@
 //! [`translation_ollama.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/translation/translation_ollama.py
 
 use super::{
-    checked, join, json_of, listed, reply_text, Access, Api, Error, Provider, Translation, LOCAL_PROBE, OLLAMA_TAGS,
+    checked, join, json_of, listed, probe_wait, reply_text, Access, Api, Error, Provider, Translation, OLLAMA_TAGS,
 };
 use crate::http::{Request, Transport};
 use crate::prompt;
@@ -29,7 +29,7 @@ impl Api for Ollama {
 
     /// Whether the server answers.
     fn reach(transport: &Transport, a: &Access<'_>) -> Result<(), Error> {
-        let response = transport(&Request::get(a.base), LOCAL_PROBE)?;
+        let response = transport(&Request::get(a.base), probe_wait(a.base))?;
         if response.status == 200 {
             Ok(())
         } else {

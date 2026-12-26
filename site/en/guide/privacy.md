@@ -80,6 +80,14 @@ You choose the speech recognition engine yourself the first time you turn transc
 
 When you change the URL of an OpenAI-compatible endpoint or Custom Whisper, you enter the API key again. A saved key is never sent to the new URL on its own.
 
+### Servers on another PC on your LAN (beta)
+
+> **Beta:** Connecting external speech.cpp servers, external Japanese synthesis engines, and keyless OpenAI-compatible translation servers across a LAN is available in the 0.10.0 beta. The stable version does not have it yet.
+
+- When you configure an external `speech.cpp` server, VOICEVOX-family engine, COEIROINK, or translation server on another PC on your LAN, the audio or text of the features you turn on is sent to that PC.
+- Plain `http://` and `ws://` connections to another PC on your LAN are not encrypted; Settings displays a warning while such a URL is configured. Plain HTTP and WebSocket are refused for `100.64.0.0/10` (such as Tailscale), where `https://` or `wss://` is required.
+- Optional API keys for external `speech.cpp` servers are stored in the operating system's credential store rather than `config.json`. Changing an external `speech.cpp` URL while a key is saved asks you to re-enter or remove the key so it is never sent to the new URL on its own.
+
 ## What is stored on your PC
 
 - The settings file (`config.json`) holds the keys for the OBS browser source and WebSocket.

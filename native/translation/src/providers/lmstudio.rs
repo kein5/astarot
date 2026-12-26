@@ -8,7 +8,7 @@
 //! [`translation_lmstudio.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/translation/translation_lmstudio.py
 
 use super::chat::ChatCompletions;
-use super::{join, listed, Access, Api, Error, Provider, Translation, LOCAL_PROBE};
+use super::{join, listed, probe_wait, Access, Api, Error, Provider, Translation};
 use crate::http::{Request, Transport};
 
 /// `LMSTUDIO_URL` of a fresh start.
@@ -17,8 +17,8 @@ pub const DEFAULT_URL: &str = "http://127.0.0.1:1234/v1";
 pub struct LmStudio;
 
 impl ChatCompletions for LmStudio {
-    fn authorization(_key: &str) -> String {
-        "Bearer lmstudio".into()
+    fn authorization(_key: &str) -> Option<String> {
+        Some("Bearer lmstudio".into())
     }
 }
 
@@ -30,7 +30,7 @@ impl Api for LmStudio {
     /// Whether the server answers.
     fn reach(transport: &Transport, a: &Access<'_>) -> Result<(), Error> {
         let url = join(a.base, "/models");
-        let response = transport(&Request::get(&url), LOCAL_PROBE)?;
+        let response = transport(&Request::get(&url), probe_wait(a.base))?;
         if response.status == 200 {
             Ok(())
         } else {
@@ -40,7 +40,7 @@ impl Api for LmStudio {
 
     /// Every listed model, without a key; none when the server cannot be read.
     fn list(transport: &Transport, a: &Access<'_>) -> Result<Vec<String>, Error> {
-        Ok(listed(transport, &join(a.base, "/models"), LOCAL_PROBE, "data", "id"))
+        Ok(listed(transport, &join(a.base, "/models"), probe_wait(a.base), "data", "id"))
     }
 
     fn translate(transport: &Transport, a: &Access<'_>, t: &Translation<'_>) -> Result<String, Error> {
