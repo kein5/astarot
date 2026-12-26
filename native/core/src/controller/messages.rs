@@ -1206,7 +1206,15 @@ impl Core {
         let stage_cache = Arc::new(StageCache::default());
         let sink_alive: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(session_current.clone());
         let file_run = if feature_enabled && current() {
-            self.file_text_with_cache(spec.kind, admitted_at, interval, Some(message), false, Some(&stage_cache))
+            self.file_text_with_cache(
+                spec.kind,
+                admitted_at,
+                interval,
+                Some(message),
+                false,
+                Some(&stage_cache),
+                MAX_CHAIN_TIMEOUT,
+            )
         } else {
             None
         };
@@ -1385,7 +1393,15 @@ impl Core {
 
         if feature_enabled {
             let first = outcomes.first().filter(|o| o.success && o.provenance == "translated").map(|o| o.text.as_str());
-            self.file_text_with_cache(spec.kind, admitted_at, interval, first, true, Some(&stage_cache));
+            self.file_text_with_cache(
+                spec.kind,
+                admitted_at,
+                interval,
+                first,
+                true,
+                Some(&stage_cache),
+                post_translate_budget,
+            );
         }
         let mut post_sink_tasks: Vec<SinkTask> = Vec::new();
         if feature_enabled && current() && !post_sinks.is_empty() && !pre_translate_failed {

@@ -1217,7 +1217,7 @@ pub(crate) fn build_memory_graph(
     let mut off_segments = Vec::new();
     let mut preview_segment = None;
     let mut preview_over_limit = false;
-    let mut estimate_has_unmeasured = false;
+    let mut estimate_has_unmeasured = snap.plugins.active_nodes > 0;
 
     if let Some(outlook) = snap.outlook {
         let budget = outlook.budget();
@@ -2396,5 +2396,38 @@ mod tests {
     #[test]
     fn poll_interval_exceeds_core_refresh_cooldown() {
         assert!(POLL_EVERY > Duration::from_millis(1500));
+    }
+
+    #[test]
+    fn memory_graph_marks_estimate_unmeasured_when_active_plugins_exist() {
+        let theme = SegalTheme::lilac();
+        let measured_pred = Prediction {
+            load: Load { vram: GIB, ram: GIB },
+            measured: true,
+            ..Default::default()
+        };
+        let mut snap = ResourcesSnapshot {
+            outlook: Some(Outlook {
+                machine: Machine { gpu: Some(12 * GIB), ram: Some(32 * GIB) },
+                vram_limit: Some(8 * GIB),
+                ram_limit: Some(28 * GIB),
+                predictions: [measured_pred; 6],
+                kinds: [None; 6],
+                on: [true, false, false, false, false, false],
+                recognition_apart: true,
+                left_running: Load::default(),
+                after_stop: Load::default(),
+            }),
+            ..Default::default()
+        };
+        for resource in [Resource::Vram, Resource::Ram] {
+            let graph = build_memory_graph(&snap, &theme, resource, None).unwrap();
+            assert!(!graph.estimate_has_unmeasured);
+        }
+        snap.plugins.active_nodes = 1;
+        for resource in [Resource::Vram, Resource::Ram] {
+            let graph = build_memory_graph(&snap, &theme, resource, None).unwrap();
+            assert!(graph.estimate_has_unmeasured);
+        }
     }
 }

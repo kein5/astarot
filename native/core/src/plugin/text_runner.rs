@@ -458,13 +458,15 @@ impl Branch {
         self.run_with_budget_and_cache(text, MAX_CHAIN_TIMEOUT, self.cache.as_ref())
             .map(|(out, _)| out)
     }
-    /// Runs every plugin stage in this branch using an explicit per-message [`StageCache`].
-    pub(crate) fn run_with_cache(
+    /// Runs every plugin stage in this branch using an explicit per-message [`StageCache`]
+    /// within `budget` (capped at [`MAX_CHAIN_TIMEOUT`]).
+    pub(crate) fn run_with_cache_and_budget(
         &self,
         text: &str,
+        budget: Duration,
         cache: Option<&Arc<StageCache>>,
     ) -> Result<String, Fault> {
-        self.run_with_budget_and_cache(text, MAX_CHAIN_TIMEOUT, cache.or(self.cache.as_ref()))
+        self.run_with_budget_and_cache(text, budget, cache.or(self.cache.as_ref()))
             .map(|(out, _)| out)
     }
     /// Runs every plugin stage in this branch in serial order within `budget` (capped at

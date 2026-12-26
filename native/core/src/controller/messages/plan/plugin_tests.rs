@@ -1459,6 +1459,33 @@ fn serial_plugin_chain_runs_up_to_limit_refuses_deeper_and_enforces_cumulative_t
         Err(Fault::Timeout)
     );
     assert_eq!(c.plugin_fault(slow_p.id, &s2), Some(Fault::Timeout));
+
+    // Translated SRT recording worker also honors the remaining cumulative chain budget.
+    let mut srt_p = c.default_project().duplicate("budget-translated-srt".into());
+    srt_p.graph.nodes.clear();
+    srt_p.graph.edges.clear();
+    let t_in = srt_p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let tr_node = srt_p.graph.add_node("core.translate", [200, 0]).unwrap();
+    let t_s1 = srt_p.graph.add_node("core.plugin", [400, 0]).unwrap();
+    let t_s2 = srt_p.graph.add_node("core.plugin", [600, 0]).unwrap();
+    let t_out = srt_p.graph.add_node("core.file.translated_srt", [800, 0]).unwrap();
+    for id in [&t_s1, &t_s2] {
+        entry.bind_node(&mut srt_p, id, Some("slow")).unwrap();
+    }
+    srt_p.graph.connect_ports(&t_in, "text", &tr_node, "text").unwrap();
+    srt_p.graph.connect_ports(&tr_node, "text", &t_s1, "text").unwrap();
+    srt_p.graph.connect_ports(&t_s1, "text", &t_s2, "text").unwrap();
+    srt_p.graph.connect_ports(&t_s2, "text", &t_out, "text").unwrap();
+    c.enable_plugin(&mut srt_p, &t_s1).unwrap();
+    c.enable_plugin(&mut srt_p, &t_s2).unwrap();
+    let srt_p = c.save_project(srt_p).unwrap();
+    assert!(c.select_project(srt_p.clone(), c.delivery_epoch()));
+    let srt_branch = c.plugin_branch(&srt_p, "chat", "core.file.translated_srt").unwrap();
+    assert_eq!(
+        srt_branch.run_with_cache_and_budget("go", Duration::from_millis(280), None),
+        Err(Fault::Timeout)
+    );
+    assert_eq!(c.plugin_fault(srt_p.id, &t_s2), Some(Fault::Timeout));
 }
 
 #[cfg(unix)]

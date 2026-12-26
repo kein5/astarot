@@ -51,6 +51,8 @@ struct Use {
     load: Load,
     measured: bool,
     state: State,
+    /// Whether multiple aggregated nodes share one in-app model server.
+    shares_server: bool,
 }
 
 impl Use {
@@ -60,17 +62,26 @@ impl Use {
 }
 
 /// The models (and external plugins as an unmeasured slot) of `project` in the order of its nodes.
-fn uses(project: &Project, outlook: &Outlook, held: &[Feature], workflow_running: bool) -> Vec<Use> {
+fn uses(
+    project: &Project,
+    outlook: &Outlook,
+    held: &[Feature],
+    workflow_running: bool,
+    faulted_plugins: &std::collections::HashSet<String>,
+) -> Vec<Use> {
     let mut found: Vec<(Option<Feature>, Use)> = Vec::new();
     for meta in build_node_catalog(project) {
         let Some(node) = project.graph.nodes.iter().find(|node| node.id == meta.id) else { continue };
         if meta.kind == "core.plugin" {
-            let state = if workflow_running && project.graph.node_is_enabled_in_graph(&meta.id) {
+            let state = if workflow_running
+                && project.graph.node_is_enabled_in_graph(&meta.id)
+                && !faulted_plugins.contains(&meta.id)
+            {
                 State::Running
             } else {
                 State::Stopped
             };
-            let new = new_use(meta, Load::default(), false, state);
+            let new = new_use(meta, Load::default(), false, state, false);
             match found.iter_mut().find(|(other, each)| other.is_none() && each.kind == "core.plugin") {
                 None => found.push((None, new)),
                 Some((_, old)) => {
@@ -96,7 +107,7 @@ fn uses(project: &Project, outlook: &Outlook, held: &[Feature], workflow_running
         let recognition = |feature| matches!(feature, Feature::MicInput | Feature::Listening);
         let same = |other: Option<Feature>| other.is_some_and(|other| other == feature || !outlook.recognition_apart && recognition(other) && recognition(feature));
         let state = if !in_use { State::Stopped } else if outlook.on[index] { State::Running } else if held.contains(&feature) { State::Held } else { State::Stopped };
-        let new = new_use(meta, prediction.load, prediction.measured, state);
+        let new = new_use(meta, prediction.load, prediction.measured, state, true);
         match found.iter_mut().find(|(other, each)| each.kind == new.kind && same(*other)) {
             None => found.push((Some(feature), new)),
             Some((_, old)) => {
@@ -112,8 +123,8 @@ fn uses(project: &Project, outlook: &Outlook, held: &[Feature], workflow_running
     found.into_iter().map(|(_, each)| each).collect()
 }
 
-fn new_use(meta: NodeMeta, load: Load, measured: bool, state: State) -> Use {
-    Use { kind: meta.kind, node: meta.id, name: meta.title, nodes: 1, load, measured, state }
+fn new_use(meta: NodeMeta, load: Load, measured: bool, state: State, shares_server: bool) -> Use {
+    Use { kind: meta.kind, node: meta.id, name: meta.title, nodes: 1, load, measured, state, shares_server }
 }
 
 /// The parts of the estimate's bar, one for each model.
@@ -163,7 +174,8 @@ impl NodeGraphViewState {
         let held: Vec<Feature> = snap.held.iter().map(|held| held.feature).collect();
         let known = project.unresolved.is_empty();
         let workflow_running = running.is_some();
-        let uses = snap.outlook.filter(|_| known).map(|outlook| uses(&project, &outlook, &held, workflow_running));
+        let faulted_plugins = self.plugins.faulted_nodes(&project);
+        let uses = snap.outlook.filter(|_| known).map(|outlook| uses(&project, &outlook, &held, workflow_running, &faulted_plugins));
         let plugin_summary = project.plugin_resource_summary();
         // A PC without a GPU of its own runs everything in the main memory.
         let resource = if build_memory_graph(&snap, theme, Resource::Vram, None).is_some() || build_memory_graph(&snap, theme, Resource::Ram, None).is_none() {
@@ -284,7 +296,7 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
             } else {
                 format_bytes(Some(bytes))
             };
-            let shared = each.nodes > 1;
+            let shared = each.shares_server && each.nodes > 1;
             let shared_note = shared.then(|| astarot_i18n::keys::node_graph::multi_input::SHARED_SERVER_SUMMARY.to_string());
             let name = |ui: &mut Ui<'_>| {
                 let row = ui.row().gap(theme.spacing.small + theme.spacing.xsmall).items_center();
@@ -404,8 +416,9 @@ mod tests {
         let all = |kind: &str| project.graph.nodes.iter().filter(|node| node.kind == kind).count();
         let (asr, translate) = (all("core.asr.speechcpp"), all("core.translate"));
         assert!(asr > 1 && translate > 1, "the default workflow has several of both");
+        let no_faults = std::collections::HashSet::new();
         let mut looked = outlook([true, true, false, false, false, false]);
-        let shared = uses(&project, &looked, &[Feature::Rvc], true);
+        let shared = uses(&project, &looked, &[Feature::Rvc], true, &no_faults);
         let recognition: Vec<_> = kinds(&shared).into_iter().filter(|(kind, ..)| *kind == "core.asr.speechcpp").collect();
         assert_eq!(recognition, [("core.asr.speechcpp", asr, State::Running)], "one server for both");
         assert!(kinds(&shared).contains(&("core.translate", translate, State::Running)));
@@ -416,13 +429,13 @@ mod tests {
         assert!(shared.iter().find(|each| each.kind == "core.translate").unwrap().title().contains(&translate.to_string()));
 
         looked.recognition_apart = true;
-        let apart = uses(&project, &looked, &[], true);
+        let apart = uses(&project, &looked, &[], true, &no_faults);
         assert_eq!(kinds(&apart).iter().filter(|(kind, ..)| *kind == "core.asr.speechcpp").count(), 2);
         // An engine that runs elsewhere takes nothing here.
         looked.predictions[0].load = Load::default();
-        assert!(!kinds(&uses(&project, &looked, &[], true)).iter().any(|(kind, ..)| *kind == "core.translate"));
+        assert!(!kinds(&uses(&project, &looked, &[], true, &no_faults)).iter().any(|(kind, ..)| *kind == "core.translate"));
         looked.predictions[0].measured = false;
-        assert!(kinds(&uses(&project, &looked, &[], true)).iter().any(|(kind, ..)| *kind == "core.translate"), "not measured is not nothing");
+        assert!(kinds(&uses(&project, &looked, &[], true, &no_faults)).iter().any(|(kind, ..)| *kind == "core.translate"), "not measured is not nothing");
     }
 
     #[test]
@@ -431,9 +444,11 @@ mod tests {
         let mut projects = sample_projects();
         let plugin_id = projects.default.graph.add_node("core.plugin", [400, 300]).unwrap();
         let looked = outlook([false; 6]);
-        let rows = uses(&projects.default, &looked, &[], false);
+        let no_faults = std::collections::HashSet::new();
+        let rows = uses(&projects.default, &looked, &[], false, &no_faults);
         let plugin_row = rows.iter().find(|u| u.kind == "core.plugin").expect("plugin row appears as unmeasured");
         assert!(!plugin_row.measured);
+        assert!(!plugin_row.shares_server);
         assert_eq!(plugin_row.node, plugin_id);
         assert_eq!(plugin_row.load, Load::default());
 
@@ -470,6 +485,86 @@ mod tests {
             assert!(texts.contains(&text::STATE_UNMEASURED.to_string()), "{width}: unmeasured badge missing");
             assert!(tree.nodes.iter().all(|(_, node)| node.bounds().is_none_or(|bounds| bounds.x1 <= f64::from(width) + 0.5)), "{width} overflow");
         }
+    }
+
+    #[test]
+    fn faulted_plugins_are_stopped_and_multiple_plugins_never_show_shared_server_note() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = astarot_core::backend::Options::new(astarot_core::config::Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().into(),
+            data_dir: dir.path().into(),
+            app_dir: dir.path().into(),
+            platform: astarot_core::config::Platform::current(),
+            compute_devices: vec![astarot_core::config::Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        });
+        options.logs = false;
+        let link = crate::core_link::CoreLink::start(options, crate::core_link::Hooks::default());
+        let core = link.backend().core();
+        let entry = core.install_plugin(&astarot_core::plugin::Candidate::example(), None).unwrap().entry;
+
+        let mut projects = sample_projects();
+        projects.default.graph.nodes.clear();
+        projects.default.graph.edges.clear();
+        let chat = projects.default.graph.add_node("core.chat", [0, 100]).unwrap();
+        let p1 = projects.default.graph.add_node("core.plugin", [200, 100]).unwrap();
+        let p2 = projects.default.graph.add_node("core.plugin", [400, 100]).unwrap();
+        let srt = projects.default.graph.add_node("core.file.srt", [600, 100]).unwrap();
+        projects.default.graph.connect_ports(&chat, "text", &p1, "text").unwrap();
+        projects.default.graph.connect_ports(&p1, "text", &p2, "text").unwrap();
+        projects.default.graph.connect_ports(&p2, "text", &srt, "text").unwrap();
+        entry.bind(&mut projects.default, &p1).unwrap();
+        entry.bind(&mut projects.default, &p2).unwrap();
+        core.enable_plugin(&mut projects.default, &p1).unwrap();
+        core.enable_plugin(&mut projects.default, &p2).unwrap();
+        let looked = outlook([false; 6]);
+
+        // Both healthy -> aggregated row is Running.
+        let no_faults = std::collections::HashSet::new();
+        let rows = uses(&projects.default, &looked, &[], true, &no_faults);
+        assert_eq!(kinds(&rows), [("core.plugin", 2, State::Running)]);
+        assert!(!rows[0].shares_server);
+
+        // Both faulted -> aggregated row is Stopped (never Running or Held).
+        let both_faulted: std::collections::HashSet<String> = [p1.clone(), p2.clone()].into_iter().collect();
+        let rows = uses(&projects.default, &looked, &[], true, &both_faulted);
+        assert_eq!(kinds(&rows), [("core.plugin", 2, State::Stopped)]);
+
+        // One faulted and one healthy -> aggregated row stays Running.
+        let one_faulted: std::collections::HashSet<String> = [p1.clone()].into_iter().collect();
+        let rows = uses(&projects.default, &looked, &[], true, &one_faulted);
+        assert_eq!(kinds(&rows), [("core.plugin", 2, State::Running)]);
+
+        // Rendering two plugins shows unmeasured load and never displays Shared server / No extra memory.
+        let mut host = Host(NodeGraphView::new(), projects, 1280.);
+        host.0.sidebar.show_resources();
+        host.0.resources = crate::resources_page::ResourcesSnapshot {
+            outlook: Some(looked),
+            ..Default::default()
+        };
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1280., 900., 1.).unwrap();
+        for _ in 0..4 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        let tree = ctx.accessibility();
+        let texts: Vec<_> = tree
+            .nodes
+            .iter()
+            .flat_map(|(_, node)| [node.label(), node.value(), node.description()])
+            .flatten()
+            .map(str::to_owned)
+            .collect();
+        let shared_summary = astarot_i18n::keys::node_graph::multi_input::SHARED_SERVER_SUMMARY.to_string();
+        assert!(texts.contains(&text::STATE_UNMEASURED.to_string()), "unmeasured badge missing: {texts:?}");
+        assert!(
+            !texts.iter().any(|t| t.contains(&shared_summary)),
+            "plugin aggregate must not display shared server summary: {texts:?}"
+        );
     }
 
     struct Host(NodeGraphView, crate::io_flow::Projects, f32);
