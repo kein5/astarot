@@ -88,9 +88,23 @@ pub fn survey(
     timeout: Duration,
     cancel: Option<&Cancel>,
 ) -> Result<(Vec<Model>, bool), String> {
+    survey_with_auth(transport, base_url, None, timeout, cancel)
+}
+
+/// [`survey`] with an optional `Authorization: Bearer` key for external servers (ADR-030).
+pub fn survey_with_auth(
+    transport: &Transport,
+    base_url: &str,
+    auth_key: Option<&str>,
+    timeout: Duration,
+    cancel: Option<&Cancel>,
+) -> Result<(Vec<Model>, bool), String> {
     let url = format!("{}/v1/models", base_url.trim_end_matches('/'));
     let timeouts = Timeouts { connect: timeout, read: timeout, write: timeout };
     let mut request = Request::get(&url);
+    if let Some(key) = auth_key.map(str::trim).filter(|k| !k.is_empty()) {
+        request = request.header("Authorization", format!("Bearer {key}"));
+    }
     if let Some(cancel) = cancel {
         request = request.cancellable(cancel);
     }
@@ -585,5 +599,24 @@ mod tests {
         let _ = stop_tx.send(());
         let _ = server.join();
         assert!(elapsed < Duration::from_millis(1200), "probe waited {elapsed:?}");
+    }
+
+    #[test]
+    fn survey_with_auth_sends_bearer_header_only_when_configured() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Option<String>>::new()));
+        let captured = seen.clone();
+        let transport: Transport = std::sync::Arc::new(move |request, _| {
+            let auth = request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("authorization")).map(|(_, v)| v.clone());
+            captured.lock().unwrap().push(auth);
+            Ok(astarot_translation::http::Response {
+                status: 200,
+                headers: vec![("Content-Type".into(), "application/json".into())],
+                body: br#"{"data":[]}"#.to_vec(),
+            })
+        });
+        survey_with_auth(&transport, "http://192.168.1.10:8080/asr", None, Duration::from_secs(1), None).unwrap();
+        survey_with_auth(&transport, "http://192.168.1.10:8080/asr", Some("  "), Duration::from_secs(1), None).unwrap();
+        survey_with_auth(&transport, "http://192.168.1.10:8080/asr", Some("tok-42"), Duration::from_secs(1), None).unwrap();
+        assert_eq!(*seen.lock().unwrap(), [None, None, Some("Bearer tok-42".into())]);
     }
 }

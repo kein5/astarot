@@ -333,11 +333,32 @@ struct Inner {
 /// The host supplies its own executable with the platform's child environment.
 pub type CaptionWorker = fn() -> std::io::Result<std::process::Command>;
 
+/// Redacted bearer key for an external realtime ASR server (ADR-030).
+#[derive(Clone, PartialEq, Eq)]
+pub struct AuthKey(String);
+
+impl AuthKey {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for AuthKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AuthKey(..)")
+    }
+}
+
 /// A single-use session. Clone it to share.
 #[derive(Clone)]
 pub struct Session {
     preview: Option<Arc<stream::Preview>>,
     caption_worker: Option<CaptionWorker>,
+    auth_key: Option<AuthKey>,
     inner: Arc<Inner>,
     start_guard: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
@@ -470,6 +491,7 @@ impl Session {
         Session {
             preview: None,
             caption_worker: None,
+            auth_key: None,
             start_guard: None,
             inner: Arc::new(Inner {
                 preview_ready: AtomicBool::new(false),
@@ -499,6 +521,12 @@ impl Session {
     /// Use the app's private PCM child only for the microphone caption plan.
     pub fn with_caption_child(mut self, worker: CaptionWorker) -> Self {
         self.caption_worker = (self.source() == Source::Mic).then_some(worker);
+        self
+    }
+
+    /// Optional `Authorization: Bearer` key sent when opening `/v1/realtime` on an external server.
+    pub fn with_auth_key(mut self, auth_key: Option<AuthKey>) -> Self {
+        self.auth_key = auth_key.filter(|key| !key.as_str().trim().is_empty());
         self
     }
 
@@ -846,7 +874,16 @@ impl Session {
 
     fn connect(&self) -> Result<(Link, Instant), Failure> {
         let options = &self.inner.options;
-        let socket = Link::open(self.caption_worker, &options.base_url, &options.model.id, options.limits.setup, &self.inner.cancel, &self.inner.worker);
+        let auth_key = self.auth_key.as_ref().map(AuthKey::as_str);
+        let socket = Link::open(
+            self.caption_worker,
+            &options.base_url,
+            &options.model.id,
+            auth_key,
+            options.limits.setup,
+            &self.inner.cancel,
+            &self.inner.worker,
+        );
         match socket {
             Some(socket) => Ok(socket),
             None if self.stopped() => Err(Failure::Stopped),

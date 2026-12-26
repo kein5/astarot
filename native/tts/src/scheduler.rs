@@ -82,6 +82,9 @@ pub type EngineFactory = Arc<dyn Fn(&str, &str) -> Result<Box<dyn Synthesizer>, 
 /// The base URL of a running bundled server for a role (`japanese` or `multilingual`).
 pub type ResolveServer = Arc<dyn Fn(&str) -> Result<String, TtsError> + Send + Sync>;
 
+/// Optional `Authorization: Bearer` key for an external speech.cpp role (`japanese` or `multilingual`).
+pub type AuthForRole = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// What a speech monitor is opened with.
 pub struct MonitorRequest {
     pub device: String,
@@ -135,6 +138,9 @@ pub struct BusOptions {
     /// Optional whole-utterance limit for streamed speech.cpp requests only.
     pub speechcpp_timeout: Option<Duration>,
     pub resolve_server: Option<ResolveServer>,
+    /// Optional Bearer key lookup for external speech.cpp servers, keyed by role (`japanese` or `multilingual`).
+    /// Never called for `bundled` servers.
+    pub auth_for_role: Option<AuthForRole>,
     /// Speech starts disabled in the app; the user turns it on.
     pub enabled: bool,
     pub monitor_factory: Option<MonitorFactory>,
@@ -159,6 +165,7 @@ impl BusOptions {
             request_timeout: Duration::from_secs(30),
             speechcpp_timeout: None,
             resolve_server: None,
+            auth_for_role: None,
             enabled: true,
             monitor_factory: None,
             on_monitor_error: None,
@@ -304,6 +311,7 @@ struct Inner {
     request_timeout: Duration,
     speechcpp_timeout: Option<Duration>,
     resolve_server: Option<ResolveServer>,
+    auth_for_role: Option<AuthForRole>,
     on_monitor_error: Option<Notice>,
     on_failure: Option<Notice>,
 }
@@ -386,6 +394,7 @@ impl VoiceEventBus {
                 request_timeout: options.request_timeout,
                 speechcpp_timeout: options.speechcpp_timeout,
                 resolve_server: options.resolve_server,
+                auth_for_role: options.auth_for_role,
                 on_monitor_error: options.on_monitor_error,
                 on_failure: options.on_failure,
             }),
@@ -536,11 +545,21 @@ impl VoiceEventBus {
             finish_warm(&self.inner, &token, false);
             return false;
         };
+        let role = if language == "ja" { "japanese" } else { "multilingual" };
+        let bundled = if role == "japanese" { settings.japanese_server == "bundled" } else { settings.multilingual_server == "bundled" };
+        let auth_key = (!bundled).then(|| self.inner.auth_for_role.as_ref().and_then(|auth| auth(role))).flatten();
         let inner = self.inner.clone();
         let running = token.clone();
         let spawned = thread::Builder::new().name("astarot-tts-warm".into()).spawn(move || {
             // A refusal or a server that is not there is left to the speech that follows to report.
-            let done = catch_unwind(AssertUnwindSafe(|| (inner.warm_up)(&url, &voice, language, &running))).is_ok_and(|r| r.is_ok());
+            let done = catch_unwind(AssertUnwindSafe(|| {
+                if let Some(key) = auth_key {
+                    SpeechCppTts::new(&url)?.with_auth_key(Some(key)).warm_up(&voice, language, &running).map_err(TtsError::from)
+                } else {
+                    (inner.warm_up)(&url, &voice, language, &running)
+                }
+            }))
+            .is_ok_and(|r| r.is_ok());
             finish_warm(&inner, &running, done);
         });
         if spawned.is_err() {
@@ -1030,7 +1049,15 @@ fn synthesize(inner: &Inner, settings: &VoiceSettings, event: &SpeechMessageEven
     let resolver = resolve.as_ref().map(|resolve| &**resolve as &dyn Fn(&str) -> Result<String, TtsError>);
     let request = settings.request_for(event, resolver)?;
     let provider = if request.engine == SPEECHCPP {
-        (inner.provider_factory)(&request.url)?
+        let role = if request.language == "ja" { "japanese" } else { "multilingual" };
+        let bundled = if role == "japanese" { settings.japanese_server == "bundled" } else { settings.multilingual_server == "bundled" };
+        if !bundled
+            && let Some(key) = inner.auth_for_role.as_ref().and_then(|auth| auth(role))
+        {
+            Box::new(SpeechCppTts::new(&request.url)?.with_auth_key(Some(key))) as Box<dyn Synthesizer>
+        } else {
+            (inner.provider_factory)(&request.url)?
+        }
     } else {
         let factory = inner.engine_factory.as_ref().ok_or(TtsError::Unavailable("Unknown speech engine"))?;
         factory(request.engine, &request.url)?

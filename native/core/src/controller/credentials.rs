@@ -16,12 +16,82 @@
 
 use super::routes::{Builder, OPEN, WAIT};
 use super::{Core, error, ok};
-use crate::config::{Config, Setting, keys};
+use crate::config::{Config, Kept, Setting, keys};
 use crate::errors::UiErrorCode;
 use crate::net_policy::validate_api_url;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+/// Secret store slots for optional external speech.cpp Bearer keys (ADR-013, ADR-030).
+pub(crate) const REALTIME_ASR_SECRET: &str = "SPEECH_REMOTE_KEYS/realtime_asr";
+pub(crate) const TTS_JAPANESE_SECRET: &str = "SPEECH_REMOTE_KEYS/tts_japanese";
+pub(crate) const TTS_MULTILINGUAL_SECRET: &str = "SPEECH_REMOTE_KEYS/tts_multilingual";
+
+/// Whether a bearer key for an external speech.cpp server is syntactically valid:
+/// 1..=4096 printable ASCII characters with no whitespace or control characters.
+pub(crate) fn valid_speech_remote_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 4096 && key.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+/// Parses a JSON bearer key field (`null`/blank string clears, valid string sets).
+pub(crate) fn parse_speech_remote_key_value(value: &Value) -> Result<Option<String>, ()> {
+    match value {
+        Value::Null => Ok(None),
+        Value::String(text) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else if valid_speech_remote_key(trimmed) {
+                Ok(Some(trimmed.to_owned()))
+            } else {
+                Err(())
+            }
+        }
+        _ => Err(()),
+    }
+}
+
+/// Whether `slot` currently holds (or may hold, if the secret store is unreadable) a saved key.
+/// Failing closed on store error prevents silent URL reassignment without re-entering the key.
+pub(crate) fn has_saved_speech_secret(config: &Config, slot: &str) -> bool {
+    config.secret_in_memory(slot) || !matches!(config.secret(slot), Ok(None))
+}
+
+/// Reads an optional external speech.cpp bearer key from the secret store.
+pub(crate) fn read_speech_remote_key(config: &Config, slot: &str) -> Option<String> {
+    config
+        .secret(slot)
+        .ok()
+        .flatten()
+        .map(|k| k.trim().to_owned())
+        .filter(|k| valid_speech_remote_key(k))
+}
+
+/// Metadata-only status for a speech.cpp bearer key slot (never returns the raw secret).
+pub(crate) fn speech_secret_status(config: &Config, slot: &str) -> Reply {
+    match config.secret(slot) {
+        Ok(key) => ok(json!({
+            "configured": key.is_some(),
+            "stored": key.is_some() && !config.secret_in_memory(slot),
+        })),
+        Err(_) => Reply::conflict(UiErrorCode::SecretStoreFailed.as_str()),
+    }
+}
+
+/// Stores or clears a speech.cpp bearer key in the secret store and returns `(configured, stored)`.
+pub(crate) fn apply_speech_remote_key(config: &Config, slot: &str, key: Option<&str>) -> (bool, bool) {
+    match key {
+        Some(key) => {
+            let kept = config.keep_secret(slot, key, Box::new(|| {}));
+            (true, matches!(kept, Kept::Stored))
+        }
+        None => {
+            config.forget_secret(slot);
+            (false, false)
+        }
+    }
+}
 
 /// A translation provider that keeps a key and a list of models (`TRANSLATION_PROVIDER_REGISTRY`).
 struct Translation {

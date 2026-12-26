@@ -132,6 +132,23 @@ You can use models you trained, models published elsewhere, and models you bough
 
 See [Use your own models](./custom-models).
 
+## Run speech and translation on another PC on your LAN (beta)
+
+> **Beta:** Connecting speech recognition, text to speech, external Japanese synthesis engines, and keyless OpenAI-compatible translation servers across a LAN is available in the 0.10.0 beta. The stable version does not have it yet.
+
+<Needs>You need: a second PC on the same local network running the server you want to use</Needs>
+
+ASTAROT can connect to speech and translation servers running on another PC on your local network while keeping your microphone, virtual microphone, voice changer (RVC), and VRChat chatbox on your VR PC.
+
+1. On the remote PC, start the server so it listens on the LAN (for example, `speech serve --host 0.0.0.0 --port 8080 --model <model> --vad-model <vad>` for speech.cpp ASR, `speech serve --host 0.0.0.0 --port 8081 --model <model>` for speech.cpp TTS, VOICEVOX/COEIROINK/AivisSpeech/SHAREVOX listening on the LAN, or LM Studio / Ollama / an OpenAI-compatible server on the LAN).
+2. In ASTAROT Settings, choose **External server** on **Speech recognition (ASR)** or **Text to speech (TTS)**, or open the **Translation** page, and enter the remote PC's URL (for example, `http://192.168.1.20:8080` or an HTTPS URL with a reverse proxy).
+3. If your server or proxy requires authentication, enter the optional API key and press Enter. Keyless servers on the LAN work without an API key; for OpenAI-compatible translation, press **Connection check** to fetch models without a key.
+4. Press **Check connection** on the speech page to load models or voices from the remote server. ASTAROT does not probe external URLs automatically when you open Settings.
+
+When you use plain `http://` or `ws://` to another PC on your LAN, Settings shows a warning that voice and text are sent unencrypted across the local network. Addresses in `100.64.0.0/10` (such as Tailscale) require `https://` or `wss://` and are refused over plain HTTP/WebSocket.
+
+See [Privacy](./privacy#servers-on-another-pc-on-your-lan-beta) for what is sent to LAN servers.
+
 ## Check where your voice and text go right now
 
 See [Inputs and outputs](../features/io-flow).

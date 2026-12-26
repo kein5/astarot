@@ -2850,3 +2850,81 @@ fn a_language_chosen_while_the_microphone_starts_is_the_one_it_listens_for() {
     run.ui.ok("/set/disable/transcription_send", None);
     run.ui.stop();
 }
+
+#[test]
+fn external_realtime_asr_optional_auth_key_and_url_reentry_guard() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+    let recorded = Arc::clone(&seen);
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let auth = req
+                .lines()
+                .find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    k.eq_ignore_ascii_case("authorization").then(|| v.trim().to_owned())
+                });
+            recorded.lock().unwrap().push(auth);
+            let body = r#"{"data":[{"id":"haas-ja","speech":{"task":"recognition","languages":["ja"],"options":[{"name":"language","choices":["ja"],"default":"ja"}]}}]}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+
+    let run = start(Platform::Linux, json!({}), false);
+    let base = format!("http://127.0.0.1:{port}");
+    let updated = run.ui.ok("/set/data/realtime_asr_settings", Some(json!({ "server": "external", "base_url": base })));
+    assert_eq!(updated["base_url"], base);
+
+    // Initially no key is configured.
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_auth_key", None), json!({ "configured": false, "stored": false }));
+
+    // Save an optional Bearer key: metadata only is returned, never the raw secret, and config.json stays clean.
+    assert_eq!(
+        run.ui.ok("/set/data/realtime_asr_auth_key", Some(json!("asr-lan-secret"))),
+        json!({ "configured": true, "stored": true })
+    );
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_auth_key", None), json!({ "configured": true, "stored": true }));
+    let saved_text = serde_json::to_string(&run.ui.saved()).unwrap();
+    assert!(!saved_text.contains("asr-lan-secret"), "secret must never be written to config.json");
+
+    // External model survey carries the Bearer header.
+    let models = run.ui.ok("/get/data/realtime_asr_models", Some(json!({ "source": "mic" })));
+    assert_eq!(models["error_code"], Value::Null, "{models}");
+    assert_eq!(models["models"][0]["id"], "haas-ja");
+
+    // Changing base_url while a key is saved is refused with CREDENTIAL_REENTRY_REQUIRED.
+    let other_url = format!("http://127.0.0.1:{}", common::net::free_port());
+    let refused = run.ui.request("/set/data/realtime_asr_settings", Some(json!({ "base_url": other_url })));
+    assert_eq!(error_code(&refused), "CREDENTIAL_REENTRY_REQUIRED", "{refused}");
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_settings", None)["base_url"], base);
+
+    // Paired update changes URL and key atomically (and can clear the key when switching to a keyless server).
+    let paired = run.ui.ok(
+        "/set/data/realtime_asr_auth_key",
+        Some(json!({ "url": other_url, "auth_key": "second-key" })),
+    );
+    assert_eq!(paired, json!({ "url": other_url, "configured": true, "stored": true }));
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_settings", None)["base_url"], other_url);
+
+    // Clear key and point back to the mock server: survey omits Authorization header.
+    assert_eq!(run.ui.ok("/delete/data/realtime_asr_auth_key", None), json!({ "configured": false, "stored": false }));
+    run.ui.ok("/set/data/realtime_asr_settings", Some(json!({ "base_url": base })));
+    let models = run.ui.ok("/get/data/realtime_asr_models", Some(json!({ "source": "mic" })));
+    assert_eq!(models["error_code"], Value::Null, "{models}");
+
+    server.join().unwrap();
+    assert_eq!(*seen.lock().unwrap(), [Some("Bearer asr-lan-secret".into()), None]);
+    run.ui.stop();
+}

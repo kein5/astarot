@@ -18,7 +18,7 @@
 //! running, refusing `server_vad`, or gone). The reason is reported once. Nothing here logs audio.
 
 use crate::pcm::{self, Resampler};
-use crate::realtime::session::{RATE, Socket, base64, open_socket};
+use crate::realtime::session::{RATE, Socket, base64, open_socket_with_auth};
 use crate::vad::{Cut, Noted, Segment, Segmenter, Segments, VadEngine};
 use astarot_error_codes::UiErrorCode;
 use serde_json::{Value, json};
@@ -46,6 +46,8 @@ pub const PYTHON: Options = Options { threshold: 0.25, prefix_padding_ms: 160, s
 
 /// The base URL of a speech.cpp server to detect speech on, or why there is none.
 pub type Resolve = Arc<dyn Fn() -> Result<String, Unusable> + Send + Sync>;
+/// The base URL and optional `Authorization: Bearer` key of a speech.cpp server to detect speech on.
+pub type ResolveAuth = Arc<dyn Fn() -> Result<(String, Option<String>), Unusable> + Send + Sync>;
 /// Told once why a segmenter cuts by volume instead.
 pub type Report = Arc<dyn Fn(&Unusable) + Send + Sync>;
 
@@ -103,13 +105,21 @@ const PIECE: usize = RATE as usize / 5;
 
 /// The engine: a segmenter per device format, each with its own session.
 pub struct ServerVad {
-    resolve: Resolve,
+    resolve: ResolveAuth,
     report: Report,
     options: Options,
 }
 
 impl ServerVad {
     pub fn new(resolve: Resolve, report: Report, options: Options) -> ServerVad {
+        ServerVad {
+            resolve: Arc::new(move || resolve().map(|url| (url, None))),
+            report,
+            options,
+        }
+    }
+
+    pub fn new_with_auth(resolve: ResolveAuth, report: Report, options: Options) -> ServerVad {
         ServerVad { resolve, report, options }
     }
 }
@@ -137,10 +147,11 @@ enum Link {
 }
 
 /// Opens and configures a session, or says why not.
-fn open(resolve: &Resolve, options: Options) -> Result<Socket, Unusable> {
-    let base = resolve()?;
+fn open(resolve: &ResolveAuth, options: Options) -> Result<Socket, Unusable> {
+    let (base, auth_key) = resolve()?;
     let setup = Duration::from_secs(2);
-    let mut socket = open_socket(&base, None, setup, None).ok_or(Unusable::Code(UiErrorCode::SpeechServerNotReady))?;
+    let mut socket = open_socket_with_auth(&base, None, auth_key.as_deref(), setup, None)
+        .ok_or(Unusable::Code(UiErrorCode::SpeechServerNotReady))?;
     let deadline = Instant::now() + setup;
     let created = read_setup(&mut socket, deadline)?;
     if created["type"] != "session.created" {
@@ -221,7 +232,7 @@ pub struct ServerSegmenter {
 
 impl ServerSegmenter {
     fn new(
-        resolve: Resolve,
+        resolve: ResolveAuth,
         report: Report,
         options: Options,
         rate: u32,
@@ -846,5 +857,36 @@ mod tests {
         let carried = Unusable::from_code("speech_server_busy");
         assert_eq!(carried, Unusable::Reported("speech_server_busy".into()));
         assert_eq!(carried.code(), "speech_server_busy");
+    }
+
+    #[test]
+    fn new_with_auth_sends_optional_bearer_header_on_handshake() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(std::sync::Mutex::new(None::<String>));
+        let recorded = Arc::clone(&seen);
+        let handle = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept_hdr(
+                stream,
+                |req: &tungstenite::handshake::server::Request, resp: tungstenite::handshake::server::Response| {
+                    *recorded.lock().unwrap() =
+                        req.headers().get("authorization").and_then(|v| v.to_str().ok()).map(str::to_owned);
+                    Ok(resp)
+                },
+            )
+            .unwrap();
+            ws.send(Message::text(json!({ "type": "session.created" }).to_string())).unwrap();
+            let msg = ws.read().unwrap();
+            let update: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            ws.send(Message::text(json!({ "type": "session.updated", "session": update["session"] }).to_string())).unwrap();
+            let _ = ws.close(None);
+        });
+        let base = format!("http://127.0.0.1:{port}/vad");
+        let resolve: ResolveAuth = Arc::new(move || Ok((base.clone(), Some("vad-secret".into()))));
+        let socket = open(&resolve, PYTHON).unwrap();
+        drop(socket);
+        handle.join().unwrap();
+        assert_eq!(seen.lock().unwrap().as_deref(), Some("Bearer vad-secret"));
     }
 }

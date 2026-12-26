@@ -3495,3 +3495,78 @@ fn mic_only_tts_with_monitor_reports_local_speaker_route() {
 
     run.ui.stop();
 }
+
+#[test]
+fn external_tts_optional_auth_key_and_url_reentry_guard() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+    let recorded = Arc::clone(&seen);
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let auth = req
+                .lines()
+                .find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    k.eq_ignore_ascii_case("authorization").then(|| v.trim().to_owned())
+                });
+            recorded.lock().unwrap().push(auth);
+            let body = r#"{"data":[{"id":"irodori-v5","speech":{"task":"synthesis","options":[]}}]}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+
+    let run = start(json!({}), Platform::Windows);
+    let base = format!("http://127.0.0.1:{port}");
+    assert_eq!(
+        run.settings(json!({ "japanese_server": "external", "japanese_url": base }))["status"],
+        200
+    );
+
+    assert_eq!(run.ui.ok("/get/data/tts_japanese_auth_key", None), json!({ "configured": false, "stored": false }));
+    assert_eq!(
+        run.ui.ok("/set/data/tts_japanese_auth_key", Some(json!("tts-lan-secret"))),
+        json!({ "configured": true, "stored": true })
+    );
+    let saved_text = serde_json::to_string(&run.ui.saved()).unwrap();
+    assert!(!saved_text.contains("tts-lan-secret"), "secret must never be written to config.json");
+
+    // Model options request sends the Bearer header.
+    let opts = run.ui.ok("/get/data/tts_model_options", Some(json!({ "role": "japanese" })));
+    assert_eq!(opts["error_code"], Value::Null, "{opts}");
+
+    // Changing japanese_url while japanese key is saved is refused with CREDENTIAL_REENTRY_REQUIRED,
+    // while multilingual_url (separate slot without a saved key) still updates freely.
+    let other_url = format!("http://127.0.0.1:{}", common::net::free_port());
+    let blocked = run.settings(json!({ "japanese_url": other_url }));
+    assert_eq!(error_code(&blocked), "CREDENTIAL_REENTRY_REQUIRED", "{blocked}");
+    assert_eq!(run.settings(json!({ "multilingual_url": other_url }))["status"], 200);
+
+    // Paired update changes japanese_url and key together.
+    let paired = run.ui.ok(
+        "/set/data/tts_japanese_auth_key",
+        Some(json!({ "url": other_url, "auth_key": "tts-next-key" })),
+    );
+    assert_eq!(paired, json!({ "url": other_url, "configured": true, "stored": true }));
+
+    // Delete key, switch back to mock server, and verify Authorization header is omitted.
+    assert_eq!(run.ui.ok("/delete/data/tts_japanese_auth_key", None), json!({ "configured": false, "stored": false }));
+    assert_eq!(run.settings(json!({ "japanese_url": base }))["status"], 200);
+    let opts = run.ui.ok("/get/data/tts_model_options", Some(json!({ "role": "japanese" })));
+    assert_eq!(opts["error_code"], Value::Null, "{opts}");
+
+    server.join().unwrap();
+    assert_eq!(*seen.lock().unwrap(), [Some("Bearer tts-lan-secret".into()), None]);
+    run.ui.stop();
+}
