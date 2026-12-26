@@ -2470,3 +2470,124 @@ fn pre_and_post_translate_plugin_pipeline_transforms_and_stops_branch_on_pre_fai
     assert!(logged.contains("\"hello\""), "independent sibling sink still ran: {logged}");
     run.ui.stop();
 }
+
+#[cfg(unix)]
+#[test]
+fn pre_translate_failure_suppresses_translated_caption_and_removing_pre_plugin_withholds_pending_post_output() {
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "SEND_ONLY_TRANSLATED_MESSAGES": true,
+            "OVERLAY_LARGE_LOG": true,
+        }),
+        None,
+    );
+    run.translate_with_deepl();
+    run.ui.ok("/set/disable/translation", None);
+    let core = run.ui.backend.core().clone();
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let write_prog = |dir: &std::path::Path, id: &str, script: &str| {
+        let manifest = json!({
+            "id": id,
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": "prog",
+            "protocol": 1,
+            "kind": "text.final"
+        });
+        std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.join("prog"), script).unwrap();
+        core.install_plugin(&astarot_core::plugin::Candidate::read(dir).unwrap(), None)
+            .unwrap()
+            .entry
+    };
+    let entry_a = write_prog(
+        dir_a.path(),
+        "org.example.prea",
+        "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q 'failme'; then exit 1; fi\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nprintf '{\"text\":\"A(%s)\"}\\n' \"$text\"\n",
+    );
+    let entry_b = write_prog(
+        dir_b.path(),
+        "org.example.postb",
+        "#!/bin/sh\nline=$(/bin/cat)\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nprintf '{\"text\":\"B(%s)\"}\\n' \"$text\"\n",
+    );
+
+    let (overlay_tx, overlay_rx) = channel();
+    core.set_message_hooks(
+        Some(Arc::new(move |event: &OverlayMessage| {
+            overlay_tx.send(event.clone()).unwrap();
+            Ok(())
+        })),
+        None,
+    );
+
+    // 1. chat -> pre_a -> translate -> caption (NO post-translate caption plugin):
+    // when pre_a fails, translated caption must be suppressed (both overlay and desktop_caption).
+    let mut p = core.default_project().duplicate("pre-fail-caption-and-guard".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let pre = p.graph.add_node("core.plugin", [180, 0]).unwrap();
+    let tx = p.graph.add_node("core.translate", [360, 0]).unwrap();
+    p.graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == tx)
+        .unwrap()
+        .settings
+        .insert("translate".into(), json!(true));
+    let post = p.graph.add_node("core.plugin", [540, 0]).unwrap();
+    let cb = p.graph.add_node("core.chatbox", [720, 0]).unwrap();
+    let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+    cb_node.confirm_consent();
+    cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    cb_node.settings.insert("enabled".into(), json!(true));
+    let cap = p.graph.add_node("core.caption", [540, 180]).unwrap();
+    entry_a.bind(&mut p, &pre).unwrap();
+    entry_b.bind(&mut p, &post).unwrap();
+    p.graph.connect_ports(&chat, "text", &pre, "text").unwrap();
+    p.graph.connect_ports(&pre, "text", &tx, "text").unwrap();
+    p.graph.connect_ports(&tx, "text", &post, "text").unwrap();
+    p.graph.connect_ports(&post, "text", &cb, "text").unwrap();
+    p.graph.connect_ports(&tx, "text", &cap, "text").unwrap();
+    core.enable_plugin(&mut p, &pre).unwrap();
+    core.enable_plugin(&mut p, &post).unwrap();
+    let p = core.save_project(p).unwrap();
+    assert!(core.select_project(p.clone(), core.delivery_epoch()));
+    run.ui.ok("/set/enable/translation", None);
+
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "pf1", "message": "failme"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["desktop_caption"], json!(false), "{reply}");
+    assert!(overlay_rx.try_recv().is_err(), "failed pre-translate must not draw raw text on translated caption");
+
+    // 2. Re-select the workflow to clear the prior exit fault, then remove pre-translate plugin A
+    // while post-translate plugin B is waiting on OSC lock -> pending chatbox output is withheld.
+    run.ui.ok("/set/disable/translation", None);
+    assert!(core.select_project(p, core.revoke_delivery()));
+    run.ui.ok("/set/enable/translation", None);
+    let osc = run.osc.last();
+    osc.hold_sends(true);
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "pf2", "message": "hello"})));
+    eventually("post-translate output waiting for OSC", || {
+        osc.sends_waiting.load(std::sync::atomic::Ordering::SeqCst) == 1
+    });
+    core.remove_plugin(&entry_a).unwrap();
+    osc.hold_sends(false);
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(
+        run.chatbox_text(Duration::from_millis(150)),
+        None,
+        "removing pre-translate plugin A must withhold pending output from post-translate plugin B"
+    );
+    assert!(
+        reply["result"]["output_failures"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|f| f["output"] == "osc")),
+        "{reply}"
+    );
+    run.ui.stop();
+}

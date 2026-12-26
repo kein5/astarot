@@ -1830,4 +1830,36 @@ fn pre_and_post_translate_plugins_enforce_total_depth_and_safety_boundaries() {
         enabled: None,
     });
     assert_eq!(c.enable_plugin(&mut recv, &rp), Err(Refusal::Received));
+
+    // Multiple `core.translate` branches from the same source are refused when a pre-translate
+    // plugin feeds one of them (both two-plugin and plugin+direct variants).
+    for second_has_plugin in [false, true] {
+        let mut multi = c.default_project().duplicate(format!("multi-tx-{second_has_plugin}"));
+        multi.graph.nodes.clear();
+        multi.graph.edges.clear();
+        let chat = multi.graph.add_node("core.chat", [0, 0]).unwrap();
+        let pre_a = multi.graph.add_node("core.plugin", [150, 0]).unwrap();
+        let tx1 = multi.graph.add_node("core.translate", [300, 0]).unwrap();
+        let cb = multi.graph.add_node("core.chatbox", [450, 0]).unwrap();
+        let cb_node = multi.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+        cb_node.confirm_consent();
+        cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+        cb_node.settings.insert("enabled".into(), json!(true));
+        let tx2 = multi.graph.add_node("core.translate", [300, 180]).unwrap();
+        let cap = multi.graph.add_node("core.caption", [450, 180]).unwrap();
+        entry.bind(&mut multi, &pre_a).unwrap();
+        multi.graph.connect_ports(&chat, "text", &pre_a, "text").unwrap();
+        multi.graph.connect_ports(&pre_a, "text", &tx1, "text").unwrap();
+        multi.graph.connect_ports(&tx1, "text", &cb, "text").unwrap();
+        if second_has_plugin {
+            let pre_b = multi.graph.add_node("core.plugin", [150, 180]).unwrap();
+            entry.bind(&mut multi, &pre_b).unwrap();
+            multi.graph.connect_ports(&chat, "text", &pre_b, "text").unwrap();
+            multi.graph.connect_ports(&pre_b, "text", &tx2, "text").unwrap();
+        } else {
+            multi.graph.connect_ports(&chat, "text", &tx2, "text").unwrap();
+        }
+        multi.graph.connect_ports(&tx2, "text", &cap, "text").unwrap();
+        assert_eq!(c.enable_plugin(&mut multi, &pre_a), Err(Refusal::SameOutput));
+    }
 }

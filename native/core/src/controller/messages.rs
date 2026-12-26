@@ -1231,6 +1231,7 @@ impl Core {
         let mut post_translate_budget = MAX_CHAIN_TIMEOUT;
         let mut pre_translate_failed = false;
         let mut translate_input: Option<String> = None;
+        let mut pre_translate_guard: Option<Arc<Branch>> = None;
         if translate && feature_enabled && current()
             && let Some(pre_branch) = active_project
                 .as_ref()
@@ -1247,6 +1248,7 @@ impl Core {
                 {
                     post_translate_budget = remaining;
                     translate_input = Some(transformed);
+                    pre_translate_guard = Some(Arc::new(pre_branch));
                 }
                 _ => {
                     pre_translate_failed = true;
@@ -1450,6 +1452,15 @@ impl Core {
                         return Some(formatted);
                     }
                     let translated = snapshot.translation_enabled && live.translate;
+                    if translated
+                        && let Some(pre) = &pre_translate_guard
+                    {
+                        let Some(guard) = pre.delivery_guard() else {
+                            rejected.set(true);
+                            return None;
+                        };
+                        delivery.set(Some(guard));
+                    }
                     let original = if snapshot.send_only_translated && translated { "" } else { message };
                     let sent: &[String] = if translated { &translations } else { &[] };
                     Some(format_message(&snapshot.format_parts, sent, original))
@@ -1601,6 +1612,12 @@ impl Core {
         } else {
             None
         };
+        if pre_translate_failed
+            && !caption_suppressed_by_pre_translate
+            && self.output_route(spec.caption_route()).translate
+        {
+            caption_suppressed_by_pre_translate = true;
+        }
         if caption_suppressed_by_pre_translate {
             payload.insert("desktop_caption".into(), json!(false));
         }
@@ -1717,7 +1734,18 @@ impl Core {
         if feature_enabled {
             // The VR overlay (runs synchronously when no caption plugin is attached)
             if caption_task.is_none() && !caption_suppressed_by_pre_translate {
-                draw_overlays(message, &translations, &readings_message, &readings_translations, None, &mut failures);
+                let overlay_guard = pre_translate_guard
+                    .as_ref()
+                    .filter(|_| self.output_route(spec.caption_route()).translate)
+                    .cloned();
+                draw_overlays(
+                    message,
+                    &translations,
+                    &readings_message,
+                    &readings_translations,
+                    overlay_guard,
+                    &mut failures,
+                );
             }
 
             // The clipboard (the microphone only)

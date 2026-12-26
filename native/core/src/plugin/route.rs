@@ -441,6 +441,21 @@ impl Route {
                     if same_source_competes {
                         return Err(Refusal::SharedOutput);
                     }
+                    // The pipeline carries one pre-translation text per source into `core.translate`.
+                    // Reject graphs where another `core.translate` node also takes text from the
+                    // same source, whether via another pre-translate plugin or directly.
+                    let other_translate_for_source = g
+                        .nodes
+                        .iter()
+                        .filter(|n| n.kind == "core.translate" && n.id != tx.id)
+                        .any(|other| {
+                            g.nodes.iter().any(|src| {
+                                src.kind == source_kind && g.is_reachable(&src.id, &other.id)
+                            })
+                        });
+                    if other_translate_for_source {
+                        return Err(Refusal::SameOutput);
+                    }
                 }
             }
         }
@@ -683,6 +698,23 @@ impl FreeGraph {
         }
         chain.push(leaf);
         Some(chain)
+    }
+    /// Resolves upstream plugin dependencies that ran before a `core.translate` boundary (so a
+    /// post-translate [`crate::plugin::Branch`] checks their authorization/revocation at delivery
+    /// time without re-executing them).
+    pub(crate) fn stage_guard_routes(&self, chain: &[Route]) -> Vec<Route> {
+        let Some(leaf) = chain.last() else {
+            return Vec::new();
+        };
+        let mut guards = Vec::new();
+        for up_id in &leaf.upstream_plugins {
+            if !leaf.stage_upstream_plugins.iter().any(|s| s == up_id)
+                && let Some(Ok(route)) = self.plugin_route(up_id)
+            {
+                guards.push(route);
+            }
+        }
+        guards
     }
     /// Longest serial plugin chain depth among all enabled plugin routes in this graph.
     pub fn max_plugin_chain_depth(&self) -> usize {
