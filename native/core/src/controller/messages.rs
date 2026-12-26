@@ -581,6 +581,8 @@ pub(crate) struct Snapshot {
     pub format_parts: MessageFormat,
     pub multi_target: bool,
     pub history_generation: u64,
+    /// Per-node custom translation instructions override (`None` inherits common settings).
+    pub custom_instructions: Option<String>,
 }
 
 impl Snapshot {
@@ -591,7 +593,7 @@ impl Snapshot {
         let _guard = core.language_lock.lock().unwrap();
         let config = core.config();
         let generation = config.history_generation();
-        let plan::DeliveryInputs { epoch: delivery_epoch, routes, tab, your, target, engine, available } = core.delivery_inputs(spec.source());
+        let plan::DeliveryInputs { epoch: delivery_epoch, routes, tab, your, target, engine, available, custom_instructions } = core.delivery_inputs(spec.source());
         let source = if spec.multi_target { &your } else { &target };
         let pushed_recognition = matches!(spec.kind, "mic" | "speaker") && spec.push.is_some();
         let source_language = if pushed_recognition {
@@ -621,6 +623,7 @@ impl Snapshot {
             format_parts: config.read(format_key),
             multi_target: spec.multi_target,
             history_generation: generation,
+            custom_instructions,
         }
     }
 
@@ -1552,6 +1555,7 @@ impl Core {
                 message,
                 voices,
                 snapshot.history_generation,
+                snapshot.custom_instructions.as_deref(),
             )
         };
         if targets.len() <= 1 {

@@ -2930,6 +2930,7 @@ mod tests {
             format_parts: crate::config::SettingValue::from_stored(&Value::Null),
             multi_target,
             history_generation: 0,
+            custom_instructions: None,
         }
     }
 
