@@ -1549,6 +1549,7 @@ impl Core {
             self.translate(
                 &snapshot.engine,
                 &snapshot.weight,
+                spec.source(),
                 snapshot.source_language.as_deref(),
                 language,
                 country,
