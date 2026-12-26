@@ -193,6 +193,7 @@ pub(crate) struct Host {
     // be able to acquire state while the filesystem is blocked.
     recording: Arc<RwLock<()>>,
     pub(super) registry: Arc<Mutex<()>>,
+    pub(super) catalog: Arc<Mutex<super::catalog::CatalogRuntime>>,
 }
 impl Host {
     /// Saves a workflow. What its plugins had on the way with connections it no longer has is

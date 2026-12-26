@@ -1119,6 +1119,7 @@ impl NodeGraphViewState {
                 }
                 Err(_) => self.plugin_warning(t::PLUGIN_DAMAGED.to_string()),
             },
+            PluginConsent::Download { .. } => {}
         }
     }
 
