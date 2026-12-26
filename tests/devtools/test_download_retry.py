@@ -107,7 +107,7 @@ class RetryTests(unittest.TestCase):
 
 class DownloadersUseTheRetryTests(unittest.TestCase):
     def test_each_downloader_runs_its_download_through_the_retry(self):
-        for name in ("runtime_libraries.py", "speechcpp_bundle.py", "sudachi_dictionary.py", "build_appimage.py",
+        for name in ("runtime_libraries.py", "speechcpp_bundle.py", "irodori_cpu_bundle.py", "sudachi_dictionary.py", "build_appimage.py",
                      "update_channels.py"):
             self.assertIn("retrying(", (ROOT / "tools" / name).read_text(encoding="utf-8"), name)
 

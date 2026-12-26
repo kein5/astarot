@@ -41,6 +41,8 @@ LINUX_HELPERS = ('astarot-voice-gate', 'astarot-source-bridge', 'astarot-screen-
 # build only; Linux ships the Vulkan build and the CPU build, and the user chooses in the
 # settings which one runs (native/speech-server/src/builds.rs).
 SPEECH_BUNDLES = {'windows': ('speechcpp',), 'linux': ('speechcpp', 'speechcpp-cpu')}
+# Linux-only fast CPU TTS runtime for Irodori-TTS v5 (irodori_cpu_bundle.py, ADR-031).
+IRODORI_CPU_BUNDLE = 'irodori-cpu'
 
 # The readings' dictionary and the texts its license asks to ship with it (sudachi_dictionary.py).
 SUDACHI_FILES = ('system.dic', 'LEGAL', 'LICENSE-2.0.txt', 'dictionary.json')
@@ -90,6 +92,7 @@ def required(platform, *, include_cpui_fonts=False):
         names += [f'build/speechcpp/{name}' for name in WINDOWS_DLLS]
         names.append('licenses/nscurl/LICENSE.md')
     else:
+        names += [f'build/{IRODORI_CPU_BUNDLE}/irodori-cpu', f'build/{IRODORI_CPU_BUNDLE}/bundle.json']
         names += [f'build/{name}' for name in LINUX_HELPERS]
     return names
 
@@ -114,6 +117,13 @@ def pairs(platform, build=ROOT / 'build', root=ROOT, *, include_cpui_fonts=False
             notices = bundle / 'notices'
             if notices.is_dir():
                 result += [(file, f'build/{name}/notices/{file.name}') for file in sorted(notices.iterdir()) if file.is_file()]
+    if platform == 'linux':
+        irodori = build / IRODORI_CPU_BUNDLE
+        if irodori.is_dir():
+            result += [(file, f'build/{IRODORI_CPU_BUNDLE}/{file.name}') for file in sorted(irodori.iterdir()) if file.is_file()]
+            notices = irodori / 'notices'
+            if notices.is_dir():
+                result += [(file, f'build/{IRODORI_CPU_BUNDLE}/notices/{file.name}') for file in sorted(notices.iterdir()) if file.is_file()]
     # The readings' SudachiDict (sudachi_dictionary.py), required (SUDACHI_FILES).
     sudachi = build / 'sudachi'
     if sudachi.is_dir():

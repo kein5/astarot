@@ -15,7 +15,7 @@ use serde::{Serialize, Serializer};
 use super::speechcpp;
 use crate::url::quote;
 
-pub const CATALOG_VERSION: &str = "2026-12-23.1";
+pub const CATALOG_VERSION: &str = "2026-12-26.1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Artifact {
@@ -137,7 +137,7 @@ pub fn license_restrictions(license: &str) -> Vec<&'static str> {
 // and nothing goes into the settings when it is applied: the local translation finds verified
 // downloads by catalog id, as chat reading does.
 pub use astarot_model_catalog::{
-    kind, voicevox, Kind, DETECTOR_FILE_NAME, DETECTOR_MODEL_ID, KINDS, TARGETS, TRANSLATION_TARGET, VOICEVOX_TARGET,
+    kind, voicevox, Kind, CODEC_DECODER_TARGET, DETECTOR_FILE_NAME, DETECTOR_MODEL_ID, IRODORI_FAST_24K_ID, KINDS, TARGETS, TRANSLATION_TARGET, VOICEVOX_TARGET,
 };
 
 /// The notices a translation entry may name (`model_downloads.notice_<notice>` in locales/):

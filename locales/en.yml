@@ -2133,6 +2133,7 @@ model_downloads:
     notice_irodori_v5: "Japanese TTS for speech.cpp 0.15.0 or later. MIT model and codec, with an Apache-2.0 codec base. It misreads less than v4.1 MF (CER 2.2% against 6.1% in speech.cpp's measurement), but its voice starts later and it uses close to 4 GiB of GPU memory while reading. The provider prohibits impersonation without consent and misleading synthetic speech. Text-only voices can coincidentally resemble a person; review all model-card restrictions."
     notice_irodori_v5_mf: "Japanese TTS for speech.cpp 0.16.0 or later. MIT model and codec, with an Apache-2.0 codec base. It is v5 Small made to read in 4 steps: its voice starts about as soon as v4.1 MF's, and it reads tags, but it does not take a voice description. It misreads a little more than v5 Small (CER 2.9–3.7% against 2.2% in speech.cpp's measurement) and uses about 3 GiB of GPU memory while reading. The provider prohibits impersonation without consent and misleading synthetic speech. Text-only voices can coincidentally resemble a person; review all model-card restrictions."
     notice_irodori_v5_pdd: "The model, codec and both distilled decoders use the MIT license. The codec base uses Apache-2.0. Do not imitate someone without consent or mislead people with synthetic speech. A generated voice may resemble a real person. Review the model card before downloading."
+    notice_irodori_fast_24k: "Optional 24 kHz fast codec decoder for Irodori-TTS v5 on irodori-cpu (Linux only). MIT license. Reduces CPU decoding time and memory use, with output limited to 24 kHz (no frequencies above 12 kHz). Review the model card before downloading."
     notice_qwen: "Multilingual TTS with nine preset speakers for speech.cpp 0.9.0. Apache-2.0. Use the model and generated speech responsibly and respect the rights of others."
     notice_rvc: "RVC v2 voice conversion, trained on the author's own voice according to the model card. CC BY 4.0 requires attribution: Voice model created by Saisho Utane — https://huggingface.co/Saisho-Utane — Used under the CC BY 4.0 license. Include credit in public content and project documentation, link the license, and indicate changes. Voice quality in this runtime has not yet been verified."
     notice_ppocr: "Text detection and recognition for Chat reading from PaddleOCR (PaddlePaddle), Apache-2.0. Runs on your PC's CPU; screen contents are never uploaded."
@@ -2302,6 +2303,7 @@ model_catalog:
         translation: "Translation"
         engines: "Speech engines you install"
         voicevox: "VOICEVOX voice packs"
+        codec_decoder: "Speech codec decoders (optional)"
     group_help:
         japanese: "Models that read Japanese text. A downloaded model runs in the bundled speech.cpp server."
         multilingual: "Models that read text in other languages, such as English and Chinese, and translations."
@@ -2312,6 +2314,7 @@ model_catalog:
         translation: "Models that translate text. A downloaded model runs on your own computer."
         engines: "Text-to-speech programs you install and start on your own PC. This app neither downloads nor installs them. Get one from its official site, start it, then choose it in \"Engine that reads Japanese\" above."
         voicevox: "Voice models for in-app VOICEVOX. A pack holds several characters: download the pack with the voice you want."
+        codec_decoder: "Optional lightweight decoders for Irodori-TTS v5 on irodori-cpu (Linux only)."
     languages: "Languages"
     size: "Download size"
     hardware: "Hardware"
