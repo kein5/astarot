@@ -301,6 +301,7 @@ impl Host {
             root,
             plan,
             routes,
+            guard_routes: Vec::new(),
             log,
             config,
             host: self.clone(),
@@ -336,12 +337,21 @@ pub(crate) struct Branch {
     root: PathBuf,
     plan: u64,
     routes: Vec<Route>,
+    /// Upstream plugin dependencies (e.g. pre-translation stages) checked at delivery and
+    /// publication time without being re-executed by this branch.
+    guard_routes: Vec<Route>,
     host: Host,
     cache: Option<Arc<StageCache>>,
     cancel: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     generation: u64,
 }
 impl Branch {
+    /// Attaches upstream dependency routes that must stay valid through delivery without being
+    /// executed by this branch.
+    pub(crate) fn with_guard_routes(mut self, routes: Vec<Route>) -> Self {
+        self.guard_routes = routes;
+        self
+    }
     /// Attaches a per-message [`StageCache`] so sibling output branches share upstream stage results.
     pub(crate) fn with_cache(mut self, cache: Arc<StageCache>) -> Self {
         self.cache = Some(cache);
@@ -365,11 +375,15 @@ impl Branch {
             || (state.closing && !route.is_recording_only())
     }
     fn stopped(&self, state: &State) -> bool {
-        self.routes.iter().any(|r| self.stopped_route(r, state))
+        self.routes
+            .iter()
+            .chain(&self.guard_routes)
+            .any(|r| self.stopped_route(r, state))
     }
-    /// Checks authorization and faults across the entire route prefix carrying text into `stage_idx`.
+    /// Checks authorization and faults across upstream dependencies and the route prefix carrying
+    /// text into `stage_idx`.
     fn prefix_fault(&self, stage_idx: usize, state: &State) -> Option<Fault> {
-        for r in &self.routes[..=stage_idx] {
+        for r in self.guard_routes.iter().chain(&self.routes[..=stage_idx]) {
             if self.stopped_route(r, state) {
                 return Some(Fault::Stopped);
             }
@@ -394,6 +408,7 @@ impl Branch {
             || self
                 .routes
                 .iter()
+                .chain(&self.guard_routes)
                 .any(|r| state.failures.contains_key(&self.key_of(r)))
         {
             return None;
@@ -409,12 +424,14 @@ impl Branch {
             let state = self.host.state.lock().unwrap();
             self.routes
                 .iter()
+                .chain(&self.guard_routes)
                 .any(|r| state.failures.get(&self.key_of(r)) == Some(&Fault::Rewired))
         };
         if rewired
             || self
                 .routes
                 .iter()
+                .chain(&self.guard_routes)
                 .any(|r| r.entry().permitted(&self.root).is_err())
         {
             return Err(std::io::ErrorKind::PermissionDenied.into());
@@ -477,8 +494,13 @@ impl Branch {
         ))
     }
     /// Runs a branch ending in an output-only `text.sink` stage, discarding any output text.
+    #[cfg(test)]
     pub(crate) fn run_sink(&self, text: &str) -> Result<(), Fault> {
-        let chain_deadline = Instant::now() + MAX_CHAIN_TIMEOUT;
+        self.run_sink_with_budget(text, MAX_CHAIN_TIMEOUT)
+    }
+    /// Runs a sink branch within `budget` (capped at [`MAX_CHAIN_TIMEOUT`]).
+    pub(crate) fn run_sink_with_budget(&self, text: &str, budget: Duration) -> Result<(), Fault> {
+        let chain_deadline = Instant::now() + budget.min(MAX_CHAIN_TIMEOUT);
         let mut current = text.to_owned();
         let last_idx = self.routes.len().saturating_sub(1);
         for idx in 0..self.routes.len() {

@@ -1738,7 +1738,7 @@ impl FreeGraph {
             files::SOURCES.get(slot) == Some(&r.source())
                 && r.recording_nodes_for(target).is_some()
         })?;
-        self.assemble_chain(leaf.clone())?;
+        self.assemble_stage_chain(leaf.clone())?;
         leaf.recording_nodes_for(target)
     }
 

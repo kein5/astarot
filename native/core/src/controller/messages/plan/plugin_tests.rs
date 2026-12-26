@@ -1745,3 +1745,121 @@ fn disabled_direct_caption_edge_does_not_block_caption_plugin() {
     c.enable_plugin(&mut p, &plugin).unwrap();
     assert!(c.plugin_caption_branch(&p, "chat").is_some());
 }
+
+#[cfg(unix)]
+#[test]
+fn pre_and_post_translate_plugins_enforce_total_depth_and_safety_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = example(&c);
+
+    // 2 plugins before translate + 2 plugins after translate = 4 total (MAX_SERIAL_STAGES) succeeds.
+    let mut p = c.default_project().duplicate("across-translate-4".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let p1 = p.graph.add_node("core.plugin", [150, 0]).unwrap();
+    let p2 = p.graph.add_node("core.plugin", [300, 0]).unwrap();
+    let tx = p.graph.add_node("core.translate", [450, 0]).unwrap();
+    let p3 = p.graph.add_node("core.plugin", [600, 0]).unwrap();
+    let p4 = p.graph.add_node("core.plugin", [750, 0]).unwrap();
+    let cb = p.graph.add_node("core.chatbox", [900, 0]).unwrap();
+    let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+    cb_node.confirm_consent();
+    cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    cb_node.settings.insert("enabled".into(), json!(true));
+    for id in [&p1, &p2, &p3, &p4] {
+        entry.bind(&mut p, id).unwrap();
+    }
+    p.graph.connect_ports(&chat, "text", &p1, "text").unwrap();
+    p.graph.connect_ports(&p1, "text", &p2, "text").unwrap();
+    p.graph.connect_ports(&p2, "text", &tx, "text").unwrap();
+    p.graph.connect_ports(&tx, "text", &p3, "text").unwrap();
+    p.graph.connect_ports(&p3, "text", &p4, "text").unwrap();
+    p.graph.connect_ports(&p4, "text", &cb, "text").unwrap();
+    for id in [&p1, &p2, &p3, &p4] {
+        c.enable_plugin(&mut p, id).unwrap();
+    }
+    assert_eq!(p.graph.max_plugin_chain_depth(), crate::plugin::MAX_SERIAL_STAGES);
+    let pre = p.graph.plugin_pre_translate_chain("chat").unwrap();
+    let post = p.graph.plugin_chain_for_sink("chat", "core.chatbox").unwrap();
+    assert_eq!(pre.len(), 2, "pre-translate chain contains only p1, p2");
+    assert_eq!(post.len(), 2, "post-translate chain contains only p3, p4");
+
+    // Adding a 5th plugin across translate is refused with Refusal::ChainLimit.
+    let mut p5_graph = p.clone();
+    let p5 = p5_graph.graph.add_node("core.plugin", [820, 0]).unwrap();
+    entry.bind(&mut p5_graph, &p5).unwrap();
+    p5_graph.graph.disconnect_edge(&p4, "text", &cb, "text").unwrap();
+    p5_graph.graph.connect_ports(&p4, "text", &p5, "text").unwrap();
+    p5_graph.graph.connect_ports(&p5, "text", &cb, "text").unwrap();
+    assert_eq!(c.enable_plugin(&mut p5_graph, &p5), Err(Refusal::ChainLimit));
+    assert_eq!(p5_graph.plugin_refusal(&p1), Some(Refusal::ChainLimit));
+
+    // Unconfirmed chatbox downstream of core.translate refuses pre-translate plugin with Chatbox.
+    let mut unconfirmed = p.clone();
+    unconfirmed
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == cb)
+        .unwrap()
+        .settings
+        .remove("consentConfirmed");
+    assert_eq!(unconfirmed.plugin_refusal(&p1), Some(Refusal::Chatbox));
+
+    // Received source -> pre-translate plugin -> core.translate -> chatbox is refused with Received.
+    let mut recv = c.default_project().duplicate("recv-across-translate".into());
+    recv.graph.nodes.clear();
+    recv.graph.edges.clear();
+    let spk = recv.graph.add_node("core.speaker", [0, 0]).unwrap();
+    let asr = recv.graph.add_node("core.asr.speechcpp", [120, 0]).unwrap();
+    let rp = recv.graph.add_node("core.plugin", [260, 0]).unwrap();
+    let rtx = recv.graph.add_node("core.translate", [420, 0]).unwrap();
+    let rcb = recv.graph.add_node("core.chatbox", [600, 0]).unwrap();
+    let rcb_node = recv.graph.nodes.iter_mut().find(|n| n.id == rcb).unwrap();
+    rcb_node.confirm_consent();
+    rcb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    entry.bind(&mut recv, &rp).unwrap();
+    recv.graph.connect_ports(&spk, "audio", &asr, "audio").unwrap();
+    recv.graph.connect_ports(&asr, "text", &rp, "text").unwrap();
+    recv.graph.connect_ports(&rp, "text", &rtx, "text").unwrap();
+    recv.graph.edges.push(super::free_graph::GraphEdge {
+        from: [rtx.clone(), "text".into()],
+        to: [rcb.clone(), "text".into()],
+        enabled: None,
+    });
+    assert_eq!(c.enable_plugin(&mut recv, &rp), Err(Refusal::Received));
+
+    // Multiple `core.translate` branches from the same source are refused when a pre-translate
+    // plugin feeds one of them (both two-plugin and plugin+direct variants).
+    for second_has_plugin in [false, true] {
+        let mut multi = c.default_project().duplicate(format!("multi-tx-{second_has_plugin}"));
+        multi.graph.nodes.clear();
+        multi.graph.edges.clear();
+        let chat = multi.graph.add_node("core.chat", [0, 0]).unwrap();
+        let pre_a = multi.graph.add_node("core.plugin", [150, 0]).unwrap();
+        let tx1 = multi.graph.add_node("core.translate", [300, 0]).unwrap();
+        let cb = multi.graph.add_node("core.chatbox", [450, 0]).unwrap();
+        let cb_node = multi.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+        cb_node.confirm_consent();
+        cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+        cb_node.settings.insert("enabled".into(), json!(true));
+        let tx2 = multi.graph.add_node("core.translate", [300, 180]).unwrap();
+        let cap = multi.graph.add_node("core.caption", [450, 180]).unwrap();
+        entry.bind(&mut multi, &pre_a).unwrap();
+        multi.graph.connect_ports(&chat, "text", &pre_a, "text").unwrap();
+        multi.graph.connect_ports(&pre_a, "text", &tx1, "text").unwrap();
+        multi.graph.connect_ports(&tx1, "text", &cb, "text").unwrap();
+        if second_has_plugin {
+            let pre_b = multi.graph.add_node("core.plugin", [150, 180]).unwrap();
+            entry.bind(&mut multi, &pre_b).unwrap();
+            multi.graph.connect_ports(&chat, "text", &pre_b, "text").unwrap();
+            multi.graph.connect_ports(&pre_b, "text", &tx2, "text").unwrap();
+        } else {
+            multi.graph.connect_ports(&chat, "text", &tx2, "text").unwrap();
+        }
+        multi.graph.connect_ports(&tx2, "text", &cap, "text").unwrap();
+        assert_eq!(c.enable_plugin(&mut multi, &pre_a), Err(Refusal::SameOutput));
+    }
+}

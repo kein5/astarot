@@ -21,7 +21,9 @@ pub(crate) const PLUGIN_SINK_KIND: &str = "core.plugin.sink";
 pub(crate) struct RouteDestination {
     pub(crate) target: String,
     pub(crate) sink: String,
+    pub(crate) entering_node: String,
     pub(crate) reaches_public: bool,
+    pub(crate) via_translate: bool,
     pub(crate) downstream_plugins: Vec<String>,
 }
 
@@ -36,7 +38,10 @@ pub(crate) struct Route {
     destinations: Vec<RouteDestination>,
     upstream_path: Vec<String>,
     upstream_plugins: Vec<String>,
+    /// Upstream plugins on the same side of `core.translate` as this node.
+    stage_upstream_plugins: Vec<String>,
     after_translate: bool,
+    feeds_translate: bool,
     max_chain_depth: usize,
 }
 
@@ -86,7 +91,9 @@ impl Route {
             && self.destinations == other.destinations
             && self.upstream_path == other.upstream_path
             && self.upstream_plugins == other.upstream_plugins
+            && self.stage_upstream_plugins == other.stage_upstream_plugins
             && self.after_translate == other.after_translate
+            && self.feeds_translate == other.feeds_translate
     }
     pub(crate) fn source(&self) -> &str {
         self.source
@@ -141,6 +148,7 @@ impl Route {
     fn collect_downstream(
         g: &FreeGraph,
         current_id: &str,
+        via_translate: bool,
         downstream_plugins: &mut Vec<String>,
         visiting: &mut BTreeSet<String>,
         out: &mut Vec<RouteDestination>,
@@ -166,7 +174,9 @@ impl Route {
                     out.push(RouteDestination {
                         target: target.id.clone(),
                         sink: target.kind.clone(),
+                        entering_node: current_id.to_owned(),
                         reaches_public: false,
+                        via_translate,
                         downstream_plugins: downstream_plugins.clone(),
                     });
                     Ok(())
@@ -183,10 +193,28 @@ impl Route {
                         out.push(RouteDestination {
                             target: target.id.clone(),
                             sink: target.kind.clone(),
+                            entering_node: current_id.to_owned(),
                             reaches_public: true,
+                            via_translate,
                             downstream_plugins: downstream_plugins.clone(),
                         });
                         Ok(())
+                    }
+                }
+                "core.translate" => {
+                    if via_translate {
+                        Err(Refusal::Output)
+                    } else if target.explicit_enabled() == Some(false) {
+                        Err(Refusal::Off)
+                    } else {
+                        Self::collect_downstream(
+                            g,
+                            &target.id,
+                            true,
+                            downstream_plugins,
+                            visiting,
+                            out,
+                        )
                     }
                 }
                 "core.plugin" => {
@@ -206,7 +234,9 @@ impl Route {
                                 out.push(RouteDestination {
                                     target: target.id.clone(),
                                     sink: PLUGIN_SINK_KIND.to_owned(),
+                                    entering_node: current_id.to_owned(),
                                     reaches_public: false,
+                                    via_translate,
                                     downstream_plugins: downstream_plugins.clone(),
                                 });
                                 Ok(())
@@ -215,6 +245,7 @@ impl Route {
                             Self::collect_downstream(
                                 g,
                                 &target.id,
+                                via_translate,
                                 downstream_plugins,
                                 visiting,
                                 out,
@@ -294,16 +325,32 @@ impl Route {
             destinations.push(RouteDestination {
                 target: id.to_owned(),
                 sink: PLUGIN_SINK_KIND.to_owned(),
+                entering_node: id.to_owned(),
                 reaches_public: false,
+                via_translate: false,
                 downstream_plugins: Vec::new(),
             });
         } else {
             let mut downstream_plugins = Vec::new();
             let mut visiting = BTreeSet::from([id.to_owned()]);
-            Self::collect_downstream(g, id, &mut downstream_plugins, &mut visiting, &mut destinations)?;
+            Self::collect_downstream(
+                g,
+                id,
+                false,
+                &mut downstream_plugins,
+                &mut visiting,
+                &mut destinations,
+            )?;
             destinations.sort();
             destinations.dedup();
         }
+
+        let feeds_translate = !is_sink
+            && g.edges.iter().any(|e| {
+                e.from[0] == id
+                    && e.is_enabled()
+                    && node(&e.to[0]).is_some_and(|n| n.kind == "core.translate")
+            });
 
         let all_files = !destinations.is_empty()
             && destinations.iter().all(|d| is_file_sink(&d.sink));
@@ -312,6 +359,7 @@ impl Route {
         // Walk upstream to find the single source and any upstream plugins.
         let mut upstream_path = Vec::new();
         let mut upstream_plugins = Vec::new();
+        let mut stage_upstream_plugins = Vec::new();
         let mut after_translate = false;
         let mut cursor = id;
         let source = loop {
@@ -348,12 +396,20 @@ impl Route {
                         return Err(Refusal::Input);
                     }
                     upstream_plugins.push(prev.id.clone());
+                    if !after_translate {
+                        stage_upstream_plugins.push(prev.id.clone());
+                    }
                     cursor = &prev.id;
                 }
                 _ => return Err(Refusal::Input),
             }
         };
         upstream_plugins.reverse();
+        stage_upstream_plugins.reverse();
+
+        if after_translate && destinations.iter().any(|d| d.via_translate) {
+            return Err(Refusal::Output);
+        }
 
         // Enforce serial stage depth cap across every path through this node.
         let mut max_chain_depth = 0usize;
@@ -370,18 +426,46 @@ impl Route {
             .last()
             .and_then(|nid| node(nid))
             .map_or("", |n| n.kind.as_str());
+        if feeds_translate {
+            for edge in g.edges.iter().filter(|e| e.from[0] == id && e.is_enabled()) {
+                if let Some(tx) = node(&edge.to[0]).filter(|n| n.kind == "core.translate") {
+                    let same_source_competes = g
+                        .edges
+                        .iter()
+                        .filter(|e| e.to[0] == tx.id && e.from[0] != id)
+                        .any(|e| {
+                            g.nodes.iter().any(|n| {
+                                n.kind == source_kind && g.is_reachable(&n.id, &e.from[0])
+                            })
+                        });
+                    if same_source_competes {
+                        return Err(Refusal::SharedOutput);
+                    }
+                    // The pipeline carries one pre-translation text per source into `core.translate`.
+                    // Reject graphs where another `core.translate` node also takes text from the
+                    // same source, whether via another pre-translate plugin or directly.
+                    let other_translate_for_source = g
+                        .nodes
+                        .iter()
+                        .filter(|n| n.kind == "core.translate" && n.id != tx.id)
+                        .any(|other| {
+                            g.nodes.iter().any(|src| {
+                                src.kind == source_kind && g.is_reachable(&src.id, &other.id)
+                            })
+                        });
+                    if other_translate_for_source {
+                        return Err(Refusal::SameOutput);
+                    }
+                }
+            }
+        }
         for dest in &destinations {
             if dest.sink == PLUGIN_SINK_KIND {
                 continue;
             }
-            let last_hop = dest
-                .downstream_plugins
-                .last()
-                .map(String::as_str)
-                .unwrap_or(id);
             let other_inputs = g.edges.iter().filter(|e| {
                 e.to[0] == dest.target
-                    && e.from[0] != last_hop
+                    && e.from[0] != dest.entering_node
                     && (dest.sink != "core.caption" || e.is_enabled())
             });
             if matches!(dest.sink.as_str(), "core.chatbox" | "core.caption") {
@@ -419,7 +503,9 @@ impl Route {
             destinations,
             upstream_path,
             upstream_plugins,
+            stage_upstream_plugins,
             after_translate,
+            feeds_translate,
             max_chain_depth,
         })
     }
@@ -542,34 +628,45 @@ impl FreeGraph {
             .filter_map(|id| self.plugin_route(id)?.ok())
     }
     /// Resolves the ordered chain of enabled plugin [`Route`]s feeding a built-in sink
-    /// (`core.chatbox` or `core.file.*`) from `source`. Every plugin stage on the chain
-    /// and the destination node itself must be enabled.
+    /// (`core.chatbox` or `core.file.*`) directly (not through `core.translate`) from `source`.
+    /// Every plugin stage on the chain and the destination node itself must be enabled.
     pub(crate) fn plugin_chain_for_sink(&self, source: &str, sink: &str) -> Option<Vec<Route>> {
-        // Find the terminal plugin directly feeding the enabled sink node.
+        // Find the terminal plugin directly feeding the enabled sink node (post-translate or direct).
         let leaf = self.plugin_routes().find(|r| {
             r.source == source
                 && r.destinations.iter().any(|d| {
                     d.sink == sink
+                        && !d.via_translate
                         && d.downstream_plugins.is_empty()
                         && self.node_is_enabled_in_graph(&d.target)
                 })
         })?;
-        self.assemble_chain(leaf)
+        self.assemble_stage_chain(leaf)
     }
-    /// Resolves the ordered chain of enabled plugin [`Route`]s feeding `core.caption` from
-    /// `source`, along with whether the chain sits after `core.translate`.
+    /// Resolves the ordered chain of enabled plugin [`Route`]s feeding `core.caption` directly
+    /// (not through `core.translate`) from `source`, along with whether the chain sits after
+    /// `core.translate`.
     pub(crate) fn plugin_caption_chain(&self, source: &str) -> Option<(Vec<Route>, bool)> {
         let leaf = self.plugin_routes().find(|r| {
             r.source == source
                 && r.destinations.iter().any(|d| {
                     d.sink == "core.caption"
+                        && !d.via_translate
                         && d.downstream_plugins.is_empty()
                         && self.node_is_enabled_in_graph(&d.target)
                 })
         })?;
         let after_translate = leaf.after_translate;
-        let chain = self.assemble_chain(leaf)?;
+        let chain = self.assemble_stage_chain(leaf)?;
         Some((chain, after_translate))
+    }
+    /// Resolves the ordered chain of enabled plugin [`Route`]s sitting immediately before
+    /// `core.translate` for `source`.
+    pub(crate) fn plugin_pre_translate_chain(&self, source: &str) -> Option<Vec<Route>> {
+        let leaf = self
+            .plugin_routes()
+            .find(|r| r.source == source && r.feeds_translate && !r.after_translate)?;
+        self.assemble_stage_chain(leaf)
     }
     /// Resolves all enabled output-only sink plugin chains reachable from `source`,
     /// returning `(ordered_routes, after_translate)` for each sink node.
@@ -583,19 +680,89 @@ impl FreeGraph {
             .into_iter()
             .filter_map(|leaf| {
                 let after_translate = leaf.after_translate;
-                let chain = self.assemble_chain(leaf)?;
+                let chain = self.assemble_stage_chain(leaf)?;
                 Some((chain, after_translate))
             })
             .collect()
     }
-    pub(crate) fn assemble_chain(&self, leaf: Route) -> Option<Vec<Route>> {
-        let mut chain = Vec::with_capacity(leaf.upstream_plugins.len() + 1);
+    pub(crate) fn assemble_stage_chain(&self, leaf: Route) -> Option<Vec<Route>> {
+        // Verify every upstream plugin across the whole path is enabled (so an off pre-translate
+        // plugin never lets a post-translate chain run with untransformed text).
         for up_id in &leaf.upstream_plugins {
+            self.plugin_route(up_id)?.ok()?;
+        }
+        let mut chain = Vec::with_capacity(leaf.stage_upstream_plugins.len() + 1);
+        for up_id in &leaf.stage_upstream_plugins {
             let up_route = self.plugin_route(up_id)?.ok()?;
             chain.push(up_route);
         }
         chain.push(leaf);
         Some(chain)
+    }
+    /// Resolves upstream plugin dependencies that ran before a `core.translate` boundary (so a
+    /// post-translate [`crate::plugin::Branch`] checks their authorization/revocation at delivery
+    /// time without re-executing them).
+    pub(crate) fn stage_guard_routes(&self, chain: &[Route]) -> Vec<Route> {
+        let Some(leaf) = chain.last() else {
+            return Vec::new();
+        };
+        let mut guards = Vec::new();
+        for up_id in &leaf.upstream_plugins {
+            if !leaf.stage_upstream_plugins.iter().any(|s| s == up_id)
+                && let Some(Ok(route)) = self.plugin_route(up_id)
+            {
+                guards.push(route);
+            }
+        }
+        guards
+    }
+    /// Whether every enabled path from `source` to `core.caption` goes through `core.translate`
+    /// (at least one translated caption path exists and no direct untranslated caption path exists).
+    pub(crate) fn caption_only_via_translate(&self, source: &str) -> bool {
+        let source_kind = match source {
+            "chat" => "core.chat",
+            "mic" => "core.mic",
+            "speaker" => "core.speaker",
+            "ocr" => "core.ocr",
+            _ => return false,
+        };
+        let node = |id: &str| self.nodes.iter().find(|n| n.id == id);
+        let mut stack: Vec<(&str, bool)> = self
+            .nodes
+            .iter()
+            .filter(|n| {
+                runtimes::feature_of(&n.kind) == source_kind
+                    && n.explicit_enabled() != Some(false)
+            })
+            .map(|n| (n.id.as_str(), false))
+            .collect();
+        let mut visited: Vec<(&str, bool)> = Vec::new();
+        let mut via_translate = false;
+        let mut direct_caption = false;
+        while let Some((cur, seen_tx)) = stack.pop() {
+            if visited.contains(&(cur, seen_tx)) {
+                continue;
+            }
+            visited.push((cur, seen_tx));
+            for edge in self.edges.iter().filter(|e| e.from[0] == cur && e.is_enabled()) {
+                let Some(next) = node(&edge.to[0]) else { continue };
+                if next.explicit_enabled() == Some(false) {
+                    continue;
+                }
+                match runtimes::feature_of(&next.kind) {
+                    "core.caption" => {
+                        if seen_tx {
+                            via_translate = true;
+                        } else {
+                            direct_caption = true;
+                        }
+                    }
+                    "core.translate" => stack.push((next.id.as_str(), true)),
+                    _ => stack.push((next.id.as_str(), seen_tx)),
+                }
+            }
+        }
+        via_translate && !direct_caption
     }
     /// Longest serial plugin chain depth among all enabled plugin routes in this graph.
     pub fn max_plugin_chain_depth(&self) -> usize {

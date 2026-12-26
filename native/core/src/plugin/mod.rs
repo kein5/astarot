@@ -126,28 +126,28 @@ impl Core {
     pub fn plugin_fault(&self, plan: u64, node: &str) -> Option<Fault> {
         self.plugins.fault(plan, node)
     }
+    fn make_branch(&self, p: &Project, chain: Vec<Route>) -> Branch {
+        let guard_routes = p.graph.stage_guard_routes(&chain);
+        self.plugins
+            .branch(
+                self.plugin_root(),
+                p.id,
+                chain,
+                self.log().clone(),
+                self.config().clone(),
+            )
+            .with_guard_routes(guard_routes)
+    }
     pub(crate) fn plugin_branch(&self, p: &Project, source: &str, sink: &str) -> Option<Branch> {
         let chain = p.graph.plugin_chain_for_sink(source, sink)?;
-        Some(self.plugins.branch(
-            self.plugin_root(),
-            p.id,
-            chain,
-            self.log().clone(),
-            self.config().clone(),
-        ))
+        Some(self.make_branch(p, chain))
     }
     pub(crate) fn plugin_sinks(&self, p: &Project, source: &str) -> Vec<SinkBranch> {
         p.graph
             .plugin_sink_chains(source)
             .into_iter()
             .map(|(chain, after_translate)| SinkBranch {
-                branch: self.plugins.branch(
-                    self.plugin_root(),
-                    p.id,
-                    chain,
-                    self.log().clone(),
-                    self.config().clone(),
-                ),
+                branch: self.make_branch(p, chain),
                 after_translate,
             })
             .collect()
@@ -155,14 +155,12 @@ impl Core {
     pub(crate) fn plugin_caption_branch(&self, p: &Project, source: &str) -> Option<CaptionBranch> {
         let (chain, after_translate) = p.graph.plugin_caption_chain(source)?;
         Some(CaptionBranch {
-            branch: self.plugins.branch(
-                self.plugin_root(),
-                p.id,
-                chain,
-                self.log().clone(),
-                self.config().clone(),
-            ),
+            branch: self.make_branch(p, chain),
             after_translate,
         })
+    }
+    pub(crate) fn plugin_pre_translate_branch(&self, p: &Project, source: &str) -> Option<Branch> {
+        let chain = p.graph.plugin_pre_translate_chain(source)?;
+        Some(self.make_branch(p, chain))
     }
 }
