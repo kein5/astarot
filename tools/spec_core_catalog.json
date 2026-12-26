@@ -2352,6 +2352,11 @@
       "immediate": false
     },
     {
+      "endpoint": "/run/openai_compatible_connection",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
       "endpoint": "/set/data/selected_openai_compatible_model",
       "wait_for_init": true,
       "immediate": false
@@ -2712,6 +2717,21 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/realtime_asr_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/realtime_asr_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/delete/data/realtime_asr_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/realtime_asr_endpoints",
       "wait_for_init": false,
       "immediate": false
@@ -2743,6 +2763,36 @@
     },
     {
       "endpoint": "/set/data/voice_settings",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/tts_japanese_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/tts_japanese_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/delete/data/tts_japanese_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/tts_multilingual_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/tts_multilingual_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/delete/data/tts_multilingual_auth_key",
       "wait_for_init": false,
       "immediate": false
     },

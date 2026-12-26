@@ -133,7 +133,9 @@ pub fn canonical_lock_key(endpoint: &str) -> String {
             || endpoint == format!("/set/data/selected_{provider}_model")
             || (provider == "papago" && endpoint == "/set/data/papago_client_id");
         let url = matches!(provider, "openai_compatible" | "custom_whisper")
-            && (endpoint == format!("/set/data/{provider}_url") || endpoint == format!("/set/data/{provider}_auth_key_and_url"));
+            && (endpoint == format!("/set/data/{provider}_url")
+                || endpoint == format!("/set/data/{provider}_auth_key_and_url")
+                || (provider == "openai_compatible" && endpoint == "/run/openai_compatible_connection"));
         // LM Studio and Ollama have no key: saving the address, checking the saved one, reading
         // the model list and choosing a model each replace or read the one connection, so they
         // take turns too (#2020). A check of the old address no longer drops the connection a new

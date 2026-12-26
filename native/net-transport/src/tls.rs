@@ -36,12 +36,22 @@ pub enum Stream {
 
 impl Stream {
     /// TLS to `host` over `socket`, with the handshake done now, so that a certificate the
-    /// roots do not accept fails here.
+    /// roots do not accept fails here. Any deadline set on `socket` bounds the whole handshake.
     pub fn tls(socket: Socket, host: &str, config: Arc<ClientConfig>) -> io::Result<Stream> {
         let name = ServerName::try_from(host.to_string()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "server name"))?;
         let connection = ClientConnection::new(config, name).map_err(io::Error::other)?;
         let mut stream = StreamOwned::new(connection, socket);
         while stream.conn.is_handshaking() {
+            if stream.sock.cancel().is_cancelled() {
+                return Err(crate::socket::cancelled());
+            }
+            if let Some(deadline) = stream.sock.deadline() {
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "TLS handshake timed out"));
+                }
+                let _ = stream.sock.tcp().set_write_timeout(Some(remaining));
+            }
             stream.conn.complete_io(&mut stream.sock)?;
         }
         Ok(Stream::Tls(Box::new(stream)))

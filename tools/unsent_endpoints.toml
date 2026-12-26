@@ -234,7 +234,6 @@ endpoints = [
     "/run/start_speech_server",
     "/run/stop_speech_server",
     "/get/data/speech_server_devices",
-    "/get/data/realtime_asr_models",
 ]
-reason = "Starting and stopping one bundled server, the devices it can run on and the models an external recognition server offers. The CPUI app starts the bundled servers with their feature or at launch"
-reason_ja = "同梱サーバーを1つずつ起動し停止する操作、動かせる装置、外部の認識サーバーが持つモデル。CPUIは、機能をオンにしたときか起動時に同梱サーバーを起動する"
+reason = "Starting and stopping one bundled server and the devices it can run on. The CPUI app starts the bundled servers with their feature or at launch"
+reason_ja = "同梱サーバーを1つずつ起動し停止する操作と、動かせる装置。CPUIは、機能をオンにしたときか起動時に同梱サーバーを起動する"

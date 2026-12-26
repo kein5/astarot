@@ -3817,7 +3817,15 @@ cpui:
             compatible_title: "Server compatible with OpenAI"
             compatible_url: "Server URL"
             compatible_key: "Server API key"
+            compatible_key_optional_desc: "Optional for a server on this PC or your LAN. Required for an external HTTPS server."
+            compatible_connection: "Connection check"
             compatible_model: "Server model"
+            plaintext_lan_warning: "This URL sends audio or text to another PC on your LAN without encryption. Use it only on a trusted LAN, or use HTTPS."
+            remote_key_not_set: "Not set (optional)"
+            remote_key_stored: "Saved in secure storage"
+            remote_key_memory: "Kept in memory until the app closes"
+            remote_key_placeholder: "Optional Bearer API key"
+            remote_command_hint: "Minimal command on the remote PC:"
         transcription:
             # An engine the user cannot choose yet, and why. The shipping screen greys the option
             # out with its hint; this screen lists it under the choice.
@@ -3831,8 +3839,12 @@ cpui:
             local_desc: "Audio stays on your PC. Download a speech recognition model and Silero VAD below, then choose which models to use."
             # Top-of-page notice while local speech recognition still misses its model or Silero VAD.
             server: "Speech recognition server"
-            caption_address: "Local ASR server URL"
+            caption_address: "External ASR server URL"
             caption_model: "ASR model ID"
+            external_asr_auth_key: "Server API key (optional)"
+            external_asr_check: "Check connection"
+            external_asr_connected: "Connected ({{count}} models)"
+            external_asr_models_found: "Models on server"
             caption_scope: "For microphone captions only, ASTAROT can pass audio to a separate ASTAROT process that uses {{model}} at {{address}}. This stops Mic input. Start it again to see captions without sending messages. Approval lasts until the app, server address or model changes."
             caption_allow: "Allow for captions only"
             caption_revoke: "Revoke and use direct recognition"
@@ -3884,6 +3896,10 @@ cpui:
             monitor_choose_other: "The monitor cannot play on the device speech plays on. Choose another device."
             # A voice name the core would refuse is not sent.
             voice_invalid: "A voice name is up to 128 characters, without line breaks, tabs or other control characters. Remove them and try again."
+            external_tts_auth_key: "Server API key (optional)"
+            external_tts_check: "Check connection"
+            external_tts_connected: "Connected ({{model}})"
+            external_tts_failed: "Could not reach the server. Check the URL, API key, and server status."
         # The desktop captions' rows on the "Captions and VR" page. The CPUI caption window shows
         # the latest words the running workflow leads to its captions; it does not move with Ctrl
         # or show the message log.
